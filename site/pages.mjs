@@ -117,6 +117,21 @@ const L = {
     clipsTitle: 'See it in action',
     clipsLead: 'Recorded in Bloxkeep itself, with made-up accounts.',
     clipAlt: t => `Bloxkeep: ${t}`,
+    robloxTitle: "The Roblox tab",
+    robloxLead: "Each account’s Roblox inside Bloxkeep, no browser needed: one tab per account, each with every page below.",
+    robloxPages: [
+      ["roblox.webp", "Games", "Friends online with Join, the games each account keeps playing, Roblox's charts, and search as you type."],
+      ["roblox/friends.webp", "Friends", "Every friend, who is online or playing, and friend requests to accept in one click."],
+      ["roblox/avatar.webp", "Avatar", "The avatar in 3D, everything it wears, skin colour, R6 or R15, and what the outfit is worth."],
+      ["roblox/profile.webp", "Profile", "The account's profile with a banner, a profile song, its figures and a collection of games."],
+      ["roblox/communities.webp", "Communities", "Each community's members, roles and your permissions, its store, games and allies; join with several accounts at once."],
+      ["roblox/shop.webp", "Marketplace", "Clothing, accessories and animations, new free items, Limiteds, and the items you watch for a lower price."],
+      ["roblox/deals.webp", "Limited deals", "Limiteds selling now below their RAP or Value, the best deal first."],
+      ["roblox/inbox.webp", "Inbox", "Chats and group chats, messages, notifications, Robux and trades."],
+      ["roblox/inventory.webp", "Inventory", "What each account owns, by kind, and every private server it pays for."],
+      ["roblox/mods.webp", "Mods", "Skyboxes, textures, fonts and effects for Roblox, installed in one click."],
+      ["roblox/settings.webp", "Settings", "The account's Roblox settings: its status and violations, privacy, where it is signed in and trades."],
+    ],
     moreTitle: 'And plenty more',
     faqTabs: ['General', 'Technical'],
     endTitle: 'Get Bloxkeep',
@@ -229,6 +244,21 @@ const L = {
     clipsTitle: 'Xem Bloxkeep chạy',
     clipsLead: 'Quay ngay trong Bloxkeep, với tài khoản giả.',
     clipAlt: t => `Bloxkeep: ${t}`,
+    robloxTitle: "Tab Roblox",
+    robloxLead: "Roblox của từng tài khoản ngay trong Bloxkeep, không cần mở trình duyệt: mỗi tài khoản một tab, mỗi tab đủ các trang dưới đây.",
+    robloxPages: [
+      ["roblox.webp", "Game", "Bạn bè đang online kèm nút Vào cùng, các game từng tài khoản đang chơi dở, bảng xếp hạng của Roblox, và tìm game ngay khi gõ."],
+      ["roblox/friends.webp", "Bạn bè", "Mọi người bạn, ai đang online hay đang chơi, và lời mời kết bạn chấp nhận bằng một cú bấm."],
+      ["roblox/avatar.webp", "Avatar", "Avatar 3D, mọi món đang mặc, màu da, R6 hay R15, và bộ đồ trị giá bao nhiêu."],
+      ["roblox/profile.webp", "Hồ sơ", "Hồ sơ của tài khoản với banner, bài hát hồ sơ, các con số và bộ sưu tập game."],
+      ["roblox/communities.webp", "Cộng đồng", "Thành viên, vai trò và quyền của bạn trong từng cộng đồng, cửa hàng, game và đồng minh; nhiều tài khoản cùng tham gia một lúc."],
+      ["roblox/shop.webp", "Cửa hàng", "Quần áo, phụ kiện và hoạt ảnh, đồ miễn phí mới, Limited, và các món bạn theo dõi chờ giảm giá."],
+      ["roblox/deals.webp", "Limited giá hời", "Các Limited đang bán dưới RAP hoặc Value, món hời nhất lên đầu."],
+      ["roblox/inbox.webp", "Hộp thư", "Chat riêng và chat nhóm, tin nhắn, thông báo, Robux và giao dịch."],
+      ["roblox/inventory.webp", "Kho đồ", "Mọi thứ từng tài khoản sở hữu, theo từng loại, và các server riêng đang trả phí."],
+      ["roblox/mods.webp", "Mod", "Skybox, texture, font và hiệu ứng cho Roblox, cài bằng một cú bấm."],
+      ["roblox/settings.webp", "Cài đặt", "Cài đặt Roblox của tài khoản: tình trạng và vi phạm, quyền riêng tư, nơi đang đăng nhập và giao dịch."],
+    ],
     moreTitle: 'Và còn nhiều nữa',
     faqTabs: ['Chung', 'Kỹ thuật'],
     endTitle: 'Tải Bloxkeep',
@@ -416,6 +446,21 @@ ${CLIPS.map(([name, i, img]) => { const [page, , title, text] = l.features[i]; r
 <script>{ /* The clips play while they are on screen and stop when scrolled away. */
   const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? e.target.play().catch(() => {}) : e.target.pause()), { threshold: .35 });
   document.querySelectorAll('.clip video').forEach(v => io.observe(v)); }</script>
+
+<section class="band" aria-labelledby="roblox-tab">
+  <div class="wrap">
+    <h2 id="roblox-tab">${esc(l.robloxTitle)}</h2>
+    <p class="intro">${esc(l.robloxLead)}</p>
+    <div class="clips">
+${l.robloxPages.map(([img, title, text]) => `      <article class="clip">
+        <div class="clip-media"><img src="${rel(`screenshots/1.1/${img}`)}" width="1920" height="1146" loading="lazy" decoding="async" alt="${esc(title)}"></div>
+        <h3>${esc(title)}</h3>
+        <p>${esc(text)}</p>
+      </article>`).join('\n')}
+    </div>
+    <a class="more" href="${link(l.features[16][0])}">${esc(l.more)} ›</a>
+  </div>
+</section>
 
 <section class="band more-band" aria-labelledby="more">
   <div class="wrap">

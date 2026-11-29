@@ -53,21 +53,69 @@ Server riêng có nhãn **Server riêng**, game có Job ID ghi **Server cụ th�
 
 **Roblox** ở thanh bên trái (có logo của Roblox) là Roblox ngay trong Bloxkeep. Mỗi tài khoản một tab ở trên cùng: **+** để thêm, nên bạn xem Roblox dưới tên tài khoản nào cũng được mà không phải đăng nhập ở đâu.
 
-<img src="../screenshots/vi/games.png" width="760" alt="Tab Roblox: Chơi tiếp với Blox Fruits cỡ lớn, các game chơi gần đây bên cạnh, Bảng xếp hạng Roblox ở dưới, và hàng các trang ở trên cùng">
-
 Hàng ở trên cùng chuyển giữa các trang:
 
-| Trang | Có gì |
-|---|---|
-| **Game** | **Chơi tiếp** (các game tài khoản của bạn đang chơi, game đang chơi đứng đầu), **Bảng xếp hạng Roblox**, và ô **Tìm game trên Roblox** ở góc phải: tìm ngay khi gõ, gõ tắt (gpo, ps99) hay gõ sai vẫn ra. |
-| **Bạn bè** | Bạn bè của tài khoản và mỗi người đang ở đâu (trong game, online, offline), **Vào** để vào cùng một người bạn khi Roblox cho thấy server, lời mời kết bạn và **Thêm bạn**. |
-| **Avatar** | Avatar (cả 3D), đồ đang mặc, các bộ đồ và kho đồ để thay; kèm mọi lần Bloxkeep từng thấy avatar đó, mặc lại được. |
-| **Hồ sơ** | Tài khoản là ai, bạn bè và người theo dõi, Robux và các nhóm đang tham gia. |
-| **Cửa hàng** | Danh mục đồ của Roblox: trang của món đồ cho biết tài khoản nào của bạn đã có. |
-| **Hộp thư** | Tin chat, tin nhắn, thông báo, lịch sử Robux và giao dịch (có Nhận và Từ chối). |
-| **Kho đồ** | Những gì các tài khoản của bạn có, server riêng của mọi tài khoản gom lại ở đầu. |
-| **Mod** | Mod Roblox, cài bằng một cú bấm, bật tắt từng cái; áp dụng cho mọi tài khoản trên máy này. |
-| **Cài đặt** | Cài đặt Roblox của tài khoản, như **Tình trạng tài khoản** và **Riêng tư**. |
+### Game
+
+**Chơi tiếp** (các game tài khoản của bạn đang chơi, game đang chơi đứng đầu), bạn bè đang online kèm nút **Vào**, **Bảng xếp hạng Roblox**, và ô **Tìm game trên Roblox** ở góc phải: tìm ngay khi gõ, gõ tắt (gpo, ps99) hay gõ sai vẫn ra.
+
+<img src="../screenshots/1.1/roblox.webp" width="760" alt="Trang Game: bạn bè kèm nút Vào cùng và các game đang chơi dở">
+
+### Bạn bè
+
+Bạn bè của tài khoản và mỗi người đang ở đâu (trong game, online, offline), **Vào** để vào cùng một người bạn khi Roblox cho thấy server, nhãn để chia nhóm, lời mời kết bạn với **Chấp nhận**, và **Thêm bạn**.
+
+<img src="../screenshots/1.1/roblox/friends.webp" width="760" alt="Bạn bè: lời mời kết bạn với nút Chấp nhận">
+
+### Avatar
+
+Avatar (cả 3D), đồ đang mặc, màu da, R6 hay R15, bộ đồ trị giá bao nhiêu, các bộ đồ và kho đồ để thay; kèm mọi lần Bloxkeep từng thấy avatar đó, mặc lại được.
+
+<img src="../screenshots/1.1/roblox/avatar.webp" width="760" alt="Avatar: avatar 3D cạnh các món đang mặc">
+
+### Hồ sơ
+
+Tài khoản là ai: banner và bài hát hồ sơ, bạn bè và người theo dõi, Robux, bộ sưu tập game và các cộng đồng đang tham gia.
+
+<img src="../screenshots/1.1/roblox/profile.webp" width="760" alt="Hồ sơ: banner, bài hát hồ sơ và các con số của tài khoản">
+
+### Cộng đồng
+
+Thành viên, vai trò và quyền của tài khoản trong từng cộng đồng, cửa hàng, game và đồng minh. Ở mục **Tài khoản của bạn**, mỗi tài khoản chưa vào có nút **Tham gia**, còn **Tham gia cả** cho tất cả vào lần lượt; bước xác minh Roblox hỏi sẽ mở ngay trong Bloxkeep.
+
+<img src="../screenshots/1.1/roblox/communities.webp" width="760" alt="Cộng đồng: một cộng đồng với thành viên và quyền của bạn">
+
+### Cửa hàng
+
+Danh mục đồ của Roblox: quần áo, phụ kiện và hoạt ảnh, đồ miễn phí mới và Limited. Trang của món đồ cho biết tài khoản nào của bạn đã có, còn **Theo dõi** giữ các món bạn chờ giảm giá. **Limited giá hời** liệt kê các Limited đang bán dưới RAP hoặc Value (theo Rolimons), món hời nhất lên đầu.
+
+<img src="../screenshots/1.1/roblox/shop.webp" width="760" alt="Cửa hàng: lưới các món miễn phí">
+
+<img src="../screenshots/1.1/roblox/deals.webp" width="760" alt="Limited giá hời: các Limited kèm mức rẻ hơn RAP">
+
+### Hộp thư
+
+Chat riêng và chat nhóm, tin nhắn, thông báo, lịch sử Robux và giao dịch (có Nhận và Từ chối).
+
+<img src="../screenshots/1.1/roblox/inbox.webp" width="760" alt="Hộp thư: chat với bạn bè và nhóm">
+
+### Kho đồ
+
+Những gì các tài khoản của bạn có, theo từng loại, server riêng của mọi tài khoản gom lại ở đầu.
+
+<img src="../screenshots/1.1/roblox/inventory.webp" width="760" alt="Kho đồ: phụ kiện của tài khoản">
+
+### Mod
+
+Mod Roblox (skybox, texture, font, hiệu ứng), cài bằng một cú bấm, bật tắt từng cái; áp dụng cho mọi tài khoản trên máy này.
+
+<img src="../screenshots/1.1/roblox/mods.webp" width="760" alt="Mod: skybox, texture và hiệu ứng để cài">
+
+### Cài đặt
+
+Cài đặt Roblox của tài khoản, như **Tình trạng tài khoản** (kèm vi phạm nếu có), **Riêng tư**, nơi đang đăng nhập, và giao dịch.
+
+<img src="../screenshots/1.1/roblox/settings.webp" width="760" alt="Cài đặt: tình trạng và thông tin của tài khoản">
 
 Các trang này dùng phiên đăng nhập của chính tài khoản đó, giống app Roblox.
 
