@@ -91,6 +91,8 @@ export function readBeat(body) {
       .slice(0, DROPS_MAX).map(d => ({ game: d.game, why: d.why })),
     name: BOARD_NAME.test(name) ? name : null,
     theme: typeof body.theme === 'string' && THEME_ID.test(body.theme) && body.theme !== 'custom' && body.theme !== 'system' ? body.theme : null,
+    // Watch remotely on (its private link is up): counted; the link itself is never sent.
+    watching: body.watching === true,
   };
 }
 
@@ -212,6 +214,7 @@ export function onlineMessage(o, link, bot, full = true) {
     ...(gone ? [`Removed by: ${gone}`] : []),
     `Had it a day **${ages.new ?? 0}** · a week **${ages.week ?? 0}** · longer **${ages.old ?? 0}**`,
     ...(versions ? [`Versions ${versions}`] : []),
+    `Watch remotely ${count(o.watching ?? 0, 'PC', 'PCs')} now · ${count(t.watchers ?? 0, 'PC', 'PCs')} today`,
     ...(bot ? [`Bot in ${count(bot.servers, 'server', 'servers')} · ${count(bot.installs, 'user install', 'user installs')} · ${count(bot.linked, 'PC linked', 'PCs linked')}`] : []),
     `-# Online: the app said it's open within ${o.forMinutes} minutes. People: different PCs that day.`,
   ].join('\n') : null;
