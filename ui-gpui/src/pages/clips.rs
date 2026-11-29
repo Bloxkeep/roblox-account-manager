@@ -228,12 +228,17 @@ pub fn playing(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<AnyEle
     )
     .absolute()
     .inset_0();
-    // Sound off / on, in the clip's top right corner as a video site's preview has it, for every clip from then on.
-    let speaker = video.as_ref().filter(|v| v.read(cx).has_sound()).map(|_| {
+    let speaker = video.as_ref().filter(|v| v.read(cx).has_sound()).map(|_| sound_button(root, ("clip-sound", place as u64), cx));
+    Some(div().absolute().inset_0().children(video).child(watch).children(speaker).into_any_element())
+}
+
+/// Sound off / on, in a clip's top right corner as a video site's preview has it, for every clip from then on.
+pub fn sound_button(root: &Root, id: (&'static str, u64), cx: &mut Context<Root>) -> impl IntoElement {
+    {
         let on = crate::video::sound_on();
         let tip: SharedString = root.tr(if on { "clip.mute" } else { "clip.unmute" }).into();
         div()
-            .id(("clip-sound", place as u64))
+            .id(id)
             .absolute()
             .top(px(8.))
             .right(px(8.))
@@ -253,8 +258,7 @@ pub fn playing(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<AnyEle
                 cx.stop_propagation();
                 cx.notify();
             }))
-    });
-    Some(div().absolute().inset_0().children(video).child(watch).children(speaker).into_any_element())
+    }
 }
 
 /// What a tile needs for its clip: the clip over its picture (while it plays) and the picture's mouse watch.

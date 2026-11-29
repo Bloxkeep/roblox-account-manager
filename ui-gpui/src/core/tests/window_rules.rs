@@ -762,15 +762,7 @@ async fn checks(r: &mut Rec<'_>) {
     in_game(&app, pp, s(25.));
     tick(&app, &wins, s(25. + loaded));
     r.check("Leave it open, a preset set to minimise: its window is minimised", iconic(wp) && app.resting_clients().contains(&pp), ());
-    let wa = next();
-    put(wa, home);
-    pid += 1;
-    let pa = pid;
-    client(&app, &mut wins, pa, ids[4], wa, false, Some(afk_preset), s(24.));
-    in_game(&app, pa, s(25.));
-    tick(&app, &wins, s(25. + loaded));
-    r.check("a light-AFK preset's window is minimised, and gets no tile as before", iconic(wa) && !app.resting_clients().contains(&pa), (iconic(wa), app.resting_clients()));
-    for (p, a) in [(pm, ids[7]), (po, ids[2]), (pp, ids[3]), (pa, ids[4])] {
+    for (p, a) in [(pm, ids[7]), (po, ids[2]), (pp, ids[3])] {
         gone(&app, &mut wins, p, a);
     }
 

@@ -7,6 +7,7 @@
 // the camera Roblox would look through. The camera here starts where Roblox's does and circles the model: the avatar
 // and the floor it stands on turn together (yaw), the camera rises or sinks (pitch) and comes closer (zoom, nearer
 // the head the closer it comes).
+use crate::threads::Hold;
 use std::{collections::HashMap, sync::Arc};
 
 /// The most bands a picture is drawn in at once.
@@ -28,6 +29,37 @@ fn run_bands(bands: Vec<Band<'_>>) {
 }
 
 type V3 = [f32; 3];
+
+/// `x.floor()`, without the C library call it is on this target (several of them for every dot of a picture): the
+/// same answer for every x.
+fn floor(x: f32) -> f32 {
+    if x.abs() < 8_388_608. {
+        let i = x as i32 as f32;
+        if i > x { i - 1. } else { i }
+    } else {
+        x.floor()
+    }
+}
+
+/// `x.rem_euclid(1.)`: where in its step of 1 a value is. The same answer, without the C library's fmodf (which the
+/// floor's tiles called twice for every dot).
+fn frac(x: f32) -> f32 {
+    x - floor(x)
+}
+
+/// `x.powi(n)` for n ≥ 0 by squaring: with a power known only as it draws, `powi` became the C library's powf here
+/// (for every lit dot of the avatar).
+fn powi(mut x: f32, mut n: u32) -> f32 {
+    let mut out = 1.;
+    while n > 0 {
+        if n & 1 == 1 {
+            out *= x;
+        }
+        x *= x;
+        n >>= 1;
+    }
+    out
+}
 
 fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -144,12 +176,20 @@ impl Tex {
     /// The colour and how solid it is at a place on the picture (0..1 each way, repeating), between its four nearest
     /// dots.
     fn at(&self, u: f32, v: f32) -> [f32; 4] {
-        let x = (u - u.floor()) * self.w as f32 - 0.5;
-        let y = (1. - (v - v.floor())) * self.h as f32 - 0.5;
-        let (x0, y0) = (x.floor(), y.floor());
+        let x = (u - floor(u)) * self.w as f32 - 0.5;
+        let y = (1. - (v - floor(v))) * self.h as f32 - 0.5;
+        let (x0, y0) = (floor(x), floor(y));
         let (fx, fy) = (x - x0, y - y0);
         let px = |xi: f32, yi: f32| {
-            let xi = (xi as isize).rem_euclid(self.w as isize) as usize;
+            // (Always within one width of the picture: no division to bring it back.)
+            let (xi, w) = (xi as isize, self.w as isize);
+            let xi = if xi < 0 && xi >= -w {
+                xi + w
+            } else if xi >= w && xi < 2 * w {
+                xi - w
+            } else {
+                xi.rem_euclid(w)
+            } as usize;
             let yi = (yi as isize).clamp(0, self.h as isize - 1) as usize;
             let i = (yi * self.w + xi) * 4;
             [self.rgba[i] as f32, self.rgba[i + 1] as f32, self.rgba[i + 2] as f32, self.rgba[i + 3] as f32]
@@ -186,7 +226,8 @@ struct Shown {
     nn: [V3; 3],
     uv: [[f32; 2]; 3],
     mat: usize,
-    area: f32,
+    /// 1 / its area on the stage (a dot's share of each corner is a product with it, not a division per dot).
+    per_area: f32,
     x0: usize,
     x1: usize,
     y0: usize,
@@ -420,7 +461,6 @@ static MOTIONS: std::sync::Mutex<Vec<(i64, std::sync::Arc<Motion>)>> = std::sync
 
 /// Keeps an emote's motion for `motion` (the last 16 played).
 pub fn keep_motion(emote: i64, m: Motion) {
-    use crate::threads::Hold;
     let mut l = MOTIONS.hold();
     l.retain(|(id, _)| *id != emote);
     if l.len() >= 16 {
@@ -431,7 +471,6 @@ pub fn keep_motion(emote: i64, m: Motion) {
 
 /// An emote's motion, when kept.
 pub fn motion(emote: i64) -> Option<std::sync::Arc<Motion>> {
-    use crate::threads::Hold;
     MOTIONS.hold().iter().find(|(id, _)| *id == emote).map(|(_, m)| m.clone())
 }
 
@@ -914,6 +953,32 @@ pub struct Model {
     /// finds one worn thing among them (`handle_with`, `moved`).
     groups: Vec<String>,
     faces: Vec<u32>,
+    /// The room as the last pictures showed it (`draw_on`).
+    room: RoomSeen,
+}
+
+/// The room around the avatar (the floor, its tiles, the plate, the shadow, the wall) as the last pictures showed it,
+/// dot for dot of the stage, for as long as the camera stays where it is. It was worked out again for every dot of
+/// every picture, 60 pictures a second while the avatar stood in its idle: most of a picture is room, and Bloxkeep took
+/// about five cores on its Avatar tab. Kept only once two pictures in a row see the room the same way (a turning
+/// camera keeps nothing), dropped as soon as the camera moves, and let go with the tab (`let_go`).
+#[derive(Default)]
+struct RoomSeen(std::sync::Mutex<RoomKept>);
+
+#[derive(Default)]
+struct RoomKept {
+    /// What the room's dots depend on, in the last picture (the stage's size, the room, the camera, where the avatar
+    /// stands and faces, how high it jumped).
+    seen: Option<[u32; 9]>,
+    /// Each dot of the stage worked out so far (NaN: not yet).
+    dots: Vec<[f32; 3]>,
+}
+
+impl Clone for RoomSeen {
+    /// A changed model's room is its own (the shadow moves with what it wears).
+    fn clone(&self) -> Self {
+        RoomSeen::default()
+    }
 }
 
 /// How a worn thing sits where it is worn (Roblox's accessory adjustment): moved (studs, the avatar's own way: it faces
@@ -1086,7 +1151,8 @@ impl Model {
                         }
                     });
                     if let Some(m) = mats.last_mut() {
-                        m.mask = mask;
+                        // (Its own picture as its mask: the colour's own alpha, read once with the colour.)
+                        m.mask = if own && m.tex.is_some() { None } else { mask };
                     }
                 }
                 _ => {}
@@ -1207,7 +1273,7 @@ impl Model {
         let mut body: Vec<usize> = tris.iter().filter(|t| group_names.get(t.group as usize).is_some_and(|g| g.to_ascii_lowercase().starts_with("player"))).map(|t| t.mat).collect();
         body.sort_unstable();
         body.dedup();
-        Some(Model { tris, mats, center, radius, eye, floor: olo[1], plate, shadow, rig, body, groups: group_names, faces })
+        Some(Model { tris, mats, center, radius, eye, floor: olo[1], plate, shadow, rig, body, groups: group_names, faces, room: RoomSeen::default() })
     }
 
     /// The model with its skin in another colour, at once: on the body's parts, the dots and material colours that are
@@ -1307,6 +1373,11 @@ impl Model {
         } else {
             v.pace = (v.pace - dt * 5.).max(0.);
         }
+    }
+
+    /// Lets go of the room kept for the next pictures (the 3D box off screen).
+    pub fn let_go(&self) {
+        *self.room.0.hold() = RoomKept::default();
     }
 
     /// The model looked at as `view` says, drawn into a square of `size` dots: BGRA, in its room (clear where the model
@@ -1432,20 +1503,24 @@ impl Model {
                 continue;
             }
             let mat = tri.mat.min(self.mats.len() - 1);
-            let projected = Shown { sx, sy, iz: [1. / z[0], 1. / z[1], 1. / z[2]], nn, uv: tri.uv, mat, area, x0, x1: x1 as usize, y0, y1: y1 as usize };
+            let projected = Shown { sx, sy, iz: [1. / z[0], 1. / z[1], 1. / z[2]], nn, uv: tri.uv, mat, per_area: 1. / area, x0, x1: x1 as usize, y0, y1: y1 as usize };
             if self.mats[mat].d < 1. {
                 transparent.push(projected);
             } else {
                 shown.push(projected);
             }
         }
-        // Draw opaque depth first, then blend translucent triangles from far to near.
+        // Draw opaque depth first, nearest first (what is behind them then fails the depth test before its picture is
+        // read and lit, instead of being lit and painted over), then blend translucent triangles from far to near.
+        shown.sort_by(|a, b| b.iz.iter().sum::<f32>().total_cmp(&a.iz.iter().sum::<f32>()));
         transparent.sort_by(|a, b| a.iz.iter().sum::<f32>().total_cmp(&b.iz.iter().sum::<f32>()));
         shown.extend(transparent);
         let room = &ROOMS[view.room.min(ROOMS.len() - 1)];
         let walled = room.wall != 0;
         // The room where the model isn't: the floor where a dot's line of sight comes down to it, else the wall.
         let (wall, floor, plate, rim) = (rgb(room.wall), rgb(room.floor), rgb(room.plate), rgb(room.rim));
+        // (Where the avatar faces, for its shadow: the same for every dot.)
+        let (ws, wc) = view.heading.sin_cos();
         let ground = |x: usize, y: usize| -> [f32; 3] {
             let nx = (x as f32 + 0.5 - half) / half * t;
             let ny = (half - (y as f32 + 0.5)) / half * t;
@@ -1462,15 +1537,14 @@ impl Model {
             // (the plate stays where it was as the avatar walks off it) and the avatar's own (its shadow).
             let (mx, mz) = (hit[0] * cos - hit[2] * sin, hit[0] * sin + hit[2] * cos);
             let (wx, wz) = (mx + view.at[0], mz + view.at[1]);
-            let (hs, hc) = view.heading.sin_cos();
-            let (lx, lz) = (mx * hc - mz * hs, mx * hs + mz * hc);
+            let (lx, lz) = (mx * wc - mz * ws, mx * ws + mz * wc);
             let rho = (wx * wx + wz * wz).sqrt();
             if !walled {
                 // No room, over the page or Roblox's background: only the tiles' lines, faint and dark, and gone far
                 // off, so a walk or a run shows going by (with nothing on the floor a run looked like standing still).
                 let tile = self.radius * 0.6;
                 let near = |v: f32| {
-                    let f = (v / tile).rem_euclid(1.);
+                    let f = frac(v / tile);
                     f.min(1. - f) * tile < self.radius * 0.007
                 };
                 let far = (((mx * mx + mz * mz).sqrt() - self.radius * 2.) / (self.radius * 6.)).clamp(0., 1.);
@@ -1484,7 +1558,7 @@ impl Model {
                 // Faint tiles, so a walk shows going by.
                 let tile = self.radius * 0.6;
                 let line = |v: f32| {
-                    let f = (v / tile).rem_euclid(1.);
+                    let f = frac(v / tile);
                     f.min(1. - f) * tile < self.radius * 0.007
                 };
                 if line(wx) || line(wz) {
@@ -1510,15 +1584,32 @@ impl Model {
         let mut out = vec![0u8; size * size * 4];
         let cores = cores.clamp(1, BAND_THREADS);
         let rows_out = size.div_ceil(cores).max(1);
+        // The room as the picture before saw it, when it sees it the same way.
+        let seen = [n as u32, view.room.min(ROOMS.len() - 1) as u32, view.yaw.to_bits(), view.pitch.to_bits(), zoom.to_bits(), view.at[0].to_bits(), view.at[1].to_bits(), view.heading.to_bits(), view.up.to_bits()];
+        let mut kept = {
+            let mut k = self.room.0.hold();
+            let same = k.seen == Some(seen);
+            k.seen = Some(seen);
+            let dots = std::mem::take(&mut k.dots);
+            match same {
+                false => Vec::new(),
+                true if dots.len() == n * n => dots,
+                true => vec![[f32::NAN; 3]; n * n],
+            }
+        };
         {
+            let mut parts: Vec<Option<&mut [[f32; 3]]>> = kept.chunks_mut(rows_out * SS * n).map(Some).collect();
             let mut bands: Vec<Band<'_>> = Vec::new();
             for (i, chunk) in out.chunks_mut(rows_out * size * 4).enumerate() {
                 let (shown, ground, lit_dot) = (&shown, &ground, &lit_dot);
+                let mut room = parts.get_mut(i).and_then(Option::take);
                 bands.push(Box::new(move || {
                     let y_out = i * rows_out;
                     let rows = chunk.len() / (size * 4);
                     let (top, bottom) = (y_out * SS, (y_out + rows) * SS);
-                    let mut depth = vec![f32::MAX; (bottom - top) * n];
+                    // (How near each dot's paint is, as 1 / depth: 0 where nothing is yet. A dot behind is turned
+                    // away before the division that gives its depth.)
+                    let mut near = vec![0f32; (bottom - top) * n];
                     let mut col = vec![[0u8; 4]; (bottom - top) * n];
                     for t in shown.iter() {
                         if t.y1 < top || t.y0 >= bottom {
@@ -1527,21 +1618,22 @@ impl Model {
                         let material = &self.mats[t.mat];
                         for y in t.y0.max(top)..=t.y1.min(bottom - 1) {
                             let py = y as f32 + 0.5;
+                            let (d0, d1, d2) = ((t.sy[2] - py) * t.per_area, (t.sy[1] - py) * t.per_area, (t.sy[0] - py) * t.per_area);
                             for x in t.x0..=t.x1 {
                                 let px = x as f32 + 0.5;
                                 // How much of the dot belongs to each corner (all of one sign: the dot is inside).
-                                let w0 = ((t.sx[1] - px) * (t.sy[2] - py) - (t.sx[2] - px) * (t.sy[1] - py)) / t.area;
-                                let w1 = ((t.sx[2] - px) * (t.sy[0] - py) - (t.sx[0] - px) * (t.sy[2] - py)) / t.area;
+                                let w0 = (t.sx[1] - px) * d0 - (t.sx[2] - px) * d1;
+                                let w1 = (t.sx[2] - px) * d2 - (t.sx[0] - px) * d0;
                                 let w2 = 1. - w0 - w1;
                                 if w0 < 0. || w1 < 0. || w2 < 0. {
                                     continue;
                                 }
                                 let inv = w0 * t.iz[0] + w1 * t.iz[1] + w2 * t.iz[2];
-                                let zz = 1. / inv;
                                 let at = (y - top) * n + x;
-                                if zz >= depth[at] {
+                                if inv <= near[at] {
                                     continue;
                                 }
+                                let zz = 1. / inv;
                                 // (Through the depth, so a picture doesn't swim on a face seen at a slant.)
                                 let (a, b, c) = (w0 * t.iz[0] * zz, w1 * t.iz[1] * zz, w2 * t.iz[2] * zz);
                                 let (tu, tv) = (a * t.uv[0][0] + b * t.uv[1][0] + c * t.uv[2][0], a * t.uv[0][1] + b * t.uv[1][1] + c * t.uv[2][1]);
@@ -1559,7 +1651,7 @@ impl Model {
                                 let nrm = if dot(nrm, f) > 0. { mul(nrm, -1.) } else { nrm };
                                 let (lit, gloss) = lit_dot(nrm, material.shine);
                                 if material.d >= 1. {
-                                    depth[at] = zz;
+                                    near[at] = inv;
                                     col[at] = [(base[0] * lit + gloss).min(255.) as u8, (base[1] * lit + gloss).min(255.) as u8, (base[2] * lit + gloss).min(255.) as u8, 255];
                                 } else {
                                     let alpha = material.d;
@@ -1574,6 +1666,19 @@ impl Model {
                         }
                     }
                     let out = chunk;
+                    // The room at a dot: kept from the picture before, or worked out (and kept when the room is).
+                    let mut ground = |x: usize, y: usize| -> [f32; 3] {
+                        match room.as_deref_mut() {
+                            Some(kept) => {
+                                let at = (y - top) * n + x;
+                                if kept[at][0].is_nan() {
+                                    kept[at] = ground(x, y);
+                                }
+                                kept[at]
+                            }
+                            None => ground(x, y),
+                        }
+                    };
                     for y in y_out..y_out + rows {
                         for x in 0..size {
                             let (mut r, mut g, mut b, mut hit) = (0f32, 0f32, 0f32, 0f32);
@@ -1614,6 +1719,12 @@ impl Model {
             }
             run_bands(bands);
         }
+        if !kept.is_empty() {
+            let mut k = self.room.0.hold();
+            if k.seen == Some(seen) && k.dots.is_empty() {
+                k.dots = kept;
+            }
+        }
         out
     }
 
@@ -1643,7 +1754,7 @@ fn shade(nrm: V3, light: V3, halfway: V3, f: V3, ns: f32) -> (f32, f32) {
     let edge = (1. - dot(nrm, mul(f, -1.)).clamp(0., 1.)).powi(3) * 0.16;
     // Roblox's plain parts are plastic, with a soft sheen; a shiny surface (Ns) a tighter, brighter one.
     let (power, strength) = if ns > 0. { ((ns * 0.5).clamp(16., 128.), 0.42) } else { (24., 0.1) };
-    let gloss = 255. * strength * dot(nrm, halfway).max(0.).powi(power as i32);
+    let gloss = 255. * strength * powi(dot(nrm, halfway).max(0.), power as u32);
     ((sky + key + edge).min(1.), gloss)
 }
 

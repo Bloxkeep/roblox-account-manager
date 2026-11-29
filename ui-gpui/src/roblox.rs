@@ -1861,6 +1861,86 @@ fn layer(kind: &str) -> Option<i64> {
     })
 }
 
+/// Rigid accessories (hats, hair, face, neck, shoulder, front, back and waist things) and layered clothes: worn many at
+/// once, up to ten of each group, whatever avatar-rules says of one kind (three hats, one hair: the website editor's
+/// own limits; its Advanced box, RoValra's and RoSeal's take ten).
+pub const ACCESSORY_KINDS: [i64; 8] = [8, 41, 42, 43, 44, 45, 46, 47];
+pub const LAYERED_KINDS: [i64; 9] = [64, 65, 66, 67, 68, 69, 70, 71, 72];
+pub const MOST_STACKED: usize = 10;
+
+/// How many accessories and layered clothes are worn.
+pub fn stacked(items: &[Item]) -> (usize, usize) {
+    (items.iter().filter(|i| ACCESSORY_KINDS.contains(&i.kind)).count(), items.iter().filter(|i| LAYERED_KINDS.contains(&i.kind)).count())
+}
+
+/// The signed-in account puts one more thing on by its number: an accessory or a layered piece beside those worn (ten of
+/// each group at most), anything else in the place of the one of its kind (as put_on), an emote on the wheel. A refusal
+/// the page words itself starts with "!": already, notWearable, accessoryLimit, layeredLimit, notFound, notOwned.
+pub fn add_worn(cookie: &str, user: i64, asset: i64) -> Result<(), String> {
+    let d = get(&format!("https://economy.roblox.com/v2/assets/{asset}/details"), Some(cookie)).map_err(|e| if e.starts_with("Roblox 4") { "!notFound".to_string() } else { e })?;
+    let kind = d.get("AssetTypeId").and_then(Value::as_i64).filter(|k| *k > 0).ok_or("!notFound")?;
+    // (61: an emote.)
+    if kind == 61 {
+        return put_emote(cookie, user, asset);
+    }
+    let rules = get("https://avatar.roblox.com/v1/avatar-rules", None)?;
+    let (name, most) = rules
+        .get("wearableAssetTypes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|t| int(t, "id") == kind)
+        .map(|t| (text(t, "name").replace([' ', '-'], ""), int(t, "maxNumber").max(1)))
+        .ok_or("!notWearable")?;
+    let a = get(&format!("https://avatar.roblox.com/v4/avatar/users/{user}"), Some(cookie))?;
+    // (No model in the answer: setting the list from nothing would take everything off.)
+    let mut items = items_of(a.get("avatarModel").filter(|m| m.is_object()).ok_or("Roblox")?);
+    if items.iter().any(|i| i.id == asset) {
+        return Err("!already".into());
+    }
+    let (acc, layered) = stacked(&items);
+    if ACCESSORY_KINDS.contains(&kind) {
+        if acc >= MOST_STACKED {
+            return Err("!accessoryLimit".into());
+        }
+    } else if LAYERED_KINDS.contains(&kind) {
+        if layered >= MOST_STACKED {
+            return Err("!layeredLimit".into());
+        }
+    } else {
+        while items.iter().filter(|i| i.kind == kind).count() as i64 >= most {
+            let at = items.iter().position(|i| i.kind == kind).ok_or("Roblox")?;
+            items.remove(at);
+        }
+    }
+    items.push(Item { id: asset, kind, meta: layer(&name).map(|o| serde_json::json!({ "order": o, "version": 1 })), ..Default::default() });
+    let said = post("https://avatar.roblox.com/v2/avatar/set-wearing-assets", &serde_json::json!({ "assets": wear_list(&items) }), Some(cookie))?;
+    // (A thing the account doesn't own comes back among the invalid ones.)
+    let refused = |k: &str| said.get(k).and_then(Value::as_array).is_some_and(|l| l.iter().any(|v| v.as_i64() == Some(asset) || v.get("id").and_then(Value::as_i64) == Some(asset)));
+    if refused("invalidAssetIds") || refused("invalidAssets") {
+        return Err("!notOwned".into());
+    }
+    worn(&said)
+}
+
+/// Everything the signed-in account owns that can be worn (accessories, clothes, body parts, animations; 300 of each
+/// shelf at most), to find one by its name.
+pub fn owned_wearables(cookie: &str, user: i64) -> Result<Vec<Owned>, String> {
+    let mut out = Vec::new();
+    for (_, kinds) in &SHELVES[..4] {
+        let mut cursor = String::new();
+        for _ in 0..6 {
+            let (page, next) = inventory(cookie, user, kinds, &cursor)?;
+            out.extend(page);
+            if next.is_empty() {
+                break;
+            }
+            cursor = next;
+        }
+    }
+    Ok(out)
+}
+
 /// The signed-in account puts one owned thing on. Roblox allows so many of a kind (avatar-rules: one shirt, three
 /// hats…): when that kind is full, the one worn longest makes room. Then the whole list is set again.
 pub fn put_on(cookie: &str, user: i64, asset: i64, kind: &str) -> Result<(), String> {
@@ -2380,6 +2460,14 @@ mod pics {
         (out, missing)
     }
 
+    /// An address no longer trusted (the picture was drawn again): asked for the next time.
+    pub fn forget(kind: &str, id: i64) {
+        let mut k = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if k.map.remove(&format!("{kind}|{id}")).is_some() {
+            k.dirty = true;
+        }
+    }
+
     /// Addresses just given by Roblox; written to the PC at most every few seconds.
     pub fn learn(kind: &str, got: &HashMap<i64, String>) {
         let mut k = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
@@ -2739,6 +2827,86 @@ pub fn wear_outfit(cookie: &str, outfit: i64) -> Result<(), String> {
     let d = get(&format!("https://avatar.roblox.com/v4/outfits/{outfit}/details"), Some(cookie))?;
     let o = d.get("outfitModel").ok_or("Roblox")?;
     become_model(cookie, &text(o, "playerAvatarType"), o.get("scale"), o.get("bodyColors"), &items_of(o))
+}
+
+/// How Roblox draws one of an account's two pictures, the headshot and the full body (what its profile, friends lists
+/// and games show): the emote the avatar stands in (0: its idle pose) and the camera, its field of view and turn in
+/// degrees and how far it stands (the headshot's alone; -1: Roblox's own camera, nothing customized). Read and sent at
+/// avatar.roblox.com/v1/avatar/thumbnail-customization(s), as RoSeal and RoValra do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PictureLook {
+    /// 1 the headshot, 2 the full body.
+    pub kind: u8,
+    pub emote: i64,
+    pub fov: f64,
+    pub turn: f64,
+    pub distance: f64,
+}
+
+impl PictureLook {
+    /// Whether the camera is the account's own (Roblox's when not).
+    pub fn custom(&self) -> bool {
+        self.distance > 0.
+    }
+}
+
+/// How far each part of a picture's camera may go, least and most: field of view, turn, distance (the full body's stays
+/// 1). Roblox's bounds, as RoSeal keeps them.
+pub fn picture_bounds(kind: u8) -> [(f64, f64); 3] {
+    [(15., 45.), (-60., 60.), if kind == 1 { (0.5, 4.) } else { (1., 1.) }]
+}
+
+/// How the signed-in account's pictures are drawn now (a kind not listed: Roblox's own).
+pub fn picture_looks(cookie: &str) -> Result<Vec<PictureLook>, String> {
+    let d = get("https://avatar.roblox.com/v1/avatar/thumbnail-customizations", Some(cookie))?;
+    Ok(d
+        .get("avatarThumbnailCustomizations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            let kind = u8::try_from(int(v, "thumbnailType")).ok().filter(|k| (1..=2).contains(k))?;
+            let cam = v.get("camera");
+            let num = |k: &str, or: f64| cam.and_then(|c| c.get(k)).and_then(Value::as_f64).unwrap_or(or);
+            Some(PictureLook { kind, emote: int(v, "emoteAssetId"), fov: num("fieldOfViewDeg", 30.), turn: num("yRotDeg", 0.), distance: num("distanceScale", -1.) })
+        })
+        .collect())
+}
+
+/// One of the signed-in account's pictures drawn so from now on (Roblox draws it again a few seconds later).
+pub fn set_picture_look(cookie: &str, look: &PictureLook) -> Result<(), String> {
+    let round = |v: f64| (v * 100.).round() / 100.;
+    let body = serde_json::json!({
+        "thumbnailType": look.kind,
+        "emoteAssetId": look.emote,
+        "camera": { "fieldOfViewDeg": round(look.fov), "yRotDeg": round(look.turn), "distanceScale": round(look.distance) },
+    });
+    send_text("POST", "https://avatar.roblox.com/v1/avatar/thumbnail-customization", &body, Some(cookie)).map(|_| ())
+}
+
+/// A user's face kept on this PC forgotten (its avatar or headshot changed): the pages ask Roblox for it again.
+pub fn forget_face(user: i64) {
+    pics::forget("faces", user);
+}
+
+/// A user's picture of that kind (1 the headshot, 2 the full body) as Roblox has drawn it now: asked anew, never as kept.
+pub fn picture_now(user: i64, kind: u8) -> String {
+    let path = if kind == 1 { "users/avatar-headshot?size=420x420&userIds=" } else { "users/avatar?size=420x420&userIds=" };
+    thumbs_from(path, &[user], false).remove(&user).unwrap_or_default()
+}
+
+/// The emotes the signed-in account owns, newest first (200 at most): what a picture can be posed in.
+pub fn owned_emotes(cookie: &str, user: i64) -> Result<Vec<Owned>, String> {
+    let (mut out, mut cursor) = (Vec::new(), String::new());
+    for _ in 0..4 {
+        let (page, next) = inventory(cookie, user, "EmoteAnimation", &cursor)?;
+        out.extend(page);
+        if next.is_empty() {
+            break;
+        }
+        cursor = next;
+    }
+    Ok(out)
 }
 
 /// A community (group) a user is in, with their rank's name there.

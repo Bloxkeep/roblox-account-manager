@@ -118,6 +118,8 @@ export class Gateway extends DurableObject {
       // Who stays, counted the same way (numbers per day, nothing per PC): new installs (an app's first "open"), the
       // day's people by how long they've had Bloxkeep, and removals by reason (from the uninstaller).
       ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS installs (day TEXT PRIMARY KEY, n INTEGER NOT NULL)');
+      // The PCs that had Watch remotely on that day, each once.
+      ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS watchers (day TEXT PRIMARY KEY, n INTEGER NOT NULL)');
       ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS ages (day TEXT NOT NULL, age TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, age))');
       ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS removals (day TEXT NOT NULL, why TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, why))');
       // Removals by how long the PC had Bloxkeep (kind "age") and by the version removed ("app"), when the uninstaller says.
@@ -1080,9 +1082,11 @@ export class Gateway extends DurableObject {
       if (b.first)
         sql.exec('INSERT INTO installs (day, n) VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET n = n + 1', day);
     }
+    if (b.watching && await this.notePerson('watch:' + b.id, now, false))
+      sql.exec('INSERT INTO watchers (day, n) VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET n = n + 1', day);
     const was = this.here.get(b.id);
     this.here.set(b.id, { until: now, app: b.app, lang: b.lang, counted: dayOf(now), games: b.games, alts: b.alts, name: b.name,
-      theme: b.theme, update: b.update, held: b.held, since: b.name ? (was?.name ? was.since : now) : null });
+      theme: b.theme, update: b.update, held: b.held, watching: b.watching, since: b.name ? (was?.name ? was.since : now) : null });
     for (const d of b.drops)
       this.drops.push({ id: b.id, game: d.game, why: d.why, at: now });
     const count = this.countHere(now), next = this.beatEvery(count), until = now + this.onlineFor(next);
@@ -1199,6 +1203,7 @@ export class Gateway extends DurableObject {
     const peaks = new Map([...this.ctx.storage.sql.exec('SELECT * FROM peaks WHERE day >= ?', days[0])].map(p => [p.day, p]));
     const people = new Map([...this.ctx.storage.sql.exec('SELECT * FROM people WHERE day >= ?', days[0])].map(p => [p.day, p.n]));
     const installs = new Map([...this.ctx.storage.sql.exec('SELECT * FROM installs WHERE day >= ?', days[0])].map(p => [p.day, p.n]));
+    const watchers = new Map([...this.ctx.storage.sql.exec('SELECT * FROM watchers WHERE day >= ?', days[0])].map(p => [p.day, p.n]));
     const ages = new Map(), why = new Map();
     for (const r of this.ctx.storage.sql.exec('SELECT * FROM ages WHERE day >= ?', days[0]))
       ages.set(r.day, { ...ages.get(r.day), [r.age]: r.n });
@@ -1212,11 +1217,11 @@ export class Gateway extends DurableObject {
     // People: none counted yet today is 0; an earlier day without a number is one from before they were counted (null).
     const today = days.at(-1);
     const shown = days.map(day => ({ day, peak: peaks.get(day)?.peak ?? 0, at: peaks.get(day)?.at ?? null,
-      people: people.get(day) ?? (day === today ? 0 : null), installs: installs.get(day) ?? 0, ages: ages.get(day) ?? {},
+      people: people.get(day) ?? (day === today ? 0 : null), installs: installs.get(day) ?? 0, watchers: watchers.get(day) ?? 0, ages: ages.get(day) ?? {},
       removed: Object.values(why.get(day) ?? {}).reduce((a, n) => a + n, 0), why: why.get(day) ?? {},
       goneAges: goneAges.get(day) ?? {}, goneApps: goneApps.get(day) ?? {} }));
     return {
-      now: count, at: new Date(now).toISOString(), forMinutes: Math.round(this.onlineFor(this.beatEvery(count)) / 60_000),
+      now: count, watching: [...this.here.values()].filter(h => h.watching).length, at: new Date(now).toISOString(), forMinutes: Math.round(this.onlineFor(this.beatEvery(count)) / 60_000),
       today: shown.at(-1), days: shown, apps: versionsOf(this.here), languages: tally('lang'), community: (({ ranked, ...c }) => c)(this.community(now)),
     };
   }

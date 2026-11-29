@@ -1198,6 +1198,7 @@ impl Root {
         pages::rsettings::settle(self, window, cx);
         pages::wiki::settle(self, window, cx);
         pages::communities::settle(self, window, cx);
+        pages::avatar::settle(self, window, cx);
         pages::servers::settle(self, window, cx);
         pages::accounts::settle_job(window, cx);
         // Settings left (or the app locked): typed passwords emptied, the Discord link hidden again.
@@ -4594,14 +4595,32 @@ fn account_row(a: &Value, dropped: bool, root: &Root, cx: &mut Context<Root>) ->
     let open_tip: SharedString = root.tr("tabs.openAccount").into();
     let trouble = side_trouble(a);
     // (Banned: grey, not red, critique 2026-11-13: nothing to do now, Play skips it; red is for a sign-in to do.)
-    let dot = match trouble { Some("chip.banned") => MUTED, Some(_) => BAD, None if dropped => WARN, None if menu => ONLINE, None if running => OK, None => DIM };
+    // What Roblox says of it when it isn't open here (as the Accounts page's dot): in a game elsewhere green, online blue.
+    let presence = a.pointer("/presence/type").and_then(Value::as_str).unwrap_or_default();
+    let dot = match trouble {
+        Some("chip.banned") => MUTED,
+        Some(_) => BAD,
+        None if dropped => WARN,
+        None if menu => ONLINE,
+        None if running || presence == "ingame" => OK,
+        None if presence == "online" || presence == "studio" => ONLINE,
+        None => DIM,
+    };
     let game = game.map(|g| crate::pages::home::clean(&g));
     // Playing: for how long (it counts up); not open: when it last was.
     let now = crate::time::now_secs();
     let when = if running {
         a.pointer("/session/since").and_then(Value::as_str).and_then(crate::time::iso_secs).map(|t| crate::time::clock(now - t))
+    } else if matches!(presence, "online" | "ingame" | "studio") {
+        // Online on Roblox now: "Yesterday" beside "Online" read as a contradiction (it was when Bloxkeep last opened it).
+        None
     } else {
-        a.get("lastUsed").and_then(Value::as_str).and_then(crate::time::iso_secs).map(|t| crate::time::ago(now - t, &root.i18n))
+        // When Roblox last saw it online, as the Accounts page says; else when Bloxkeep last opened it.
+        a.pointer("/presence/lastOnline")
+            .and_then(Value::as_str)
+            .and_then(crate::time::iso_secs)
+            .or_else(|| a.get("lastUsed").and_then(Value::as_str).and_then(crate::time::iso_secs))
+            .map(|t| crate::time::ago(now - t, &root.i18n))
     };
     // Every row has its second line (a row without one stood shorter, review 1.2): the game here, else the game Roblox
     // says it plays elsewhere, else online, offline or never opened.
@@ -4617,7 +4636,8 @@ fn account_row(a: &Value, dropped: bool, root: &Root, cx: &mut Context<Root>) ->
     let (sub, sub_col) = match trouble {
         // (One account: the card's words, not the filter chip's: Spanish and Portuguese say the chip's in the plural.)
         Some(k) => (Some(root.tr(if k == "chip.banned" { "card.banned" } else { "card.expired" })), c(if k == "chip.banned" { MUTED } else { BAD })),
-        None => (game, if dropped { c(WARN) } else { c(MUTED) }),
+        // (Online in Roblox's blue, as the Accounts page writes it.)
+        None => (game, if dropped { c(WARN) } else if !running && !menu && presence == "online" { c(ONLINE) } else { c(MUTED) }),
     };
     let first: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
     let fix: Option<AnyElement> = if dropped {
@@ -4727,6 +4747,11 @@ impl Render for Root {
         }
         crate::theme::set_glass_blocks(crate::scene::carries_words(cx));
         crate::kit::set_screen_scale(window.scale_factor());
+        // Roblox's "Updated Agreements" window for the Roblox tab's account, once it is owed (opened after this
+        // frame: not while the window draws).
+        if !self.locked() && !window.has_active_dialog(cx) && pages::games::take_agreements_due(self) {
+            cx.on_next_frame(window, |r, window, cx| pages::games::open_agreements(r, window, cx));
+        }
         // The window takes the keys from the start (Ctrl+K, Tab), and again once nothing has them (the box that had them
         // dropped, or let go of by a closing dialog). Looked at in each frame: GPUI says when the focused element leaves
         // the page (`on_focus_lost`), not when the focus itself is let go, and a box only hidden for now (the lock

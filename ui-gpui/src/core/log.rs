@@ -230,10 +230,131 @@ fn module_base() -> usize {
 // ── The window stopping ─────────────────────────────────────────────────────────────────────────────────────────
 
 static BEAT: Mutex<Option<Instant>> = Mutex::new(None);
+/// The window's thread (the one that beats), so a stop can say where that thread is.
+static WINDOW_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Called by the window every half second (shell.rs): it is still answering.
 pub fn window_beat() {
+    #[cfg(windows)]
+    // SAFETY: a plain call.
+    WINDOW_THREAD.store(unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }, std::sync::atomic::Ordering::Relaxed);
     *BEAT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
+/// Where the window's thread is while it doesn't answer: its calls, the nearest first, as places in Bloxkeep.exe
+/// ("+0x1A2B3C", read back with the build's pdb) and in Windows' files ("win32u.dll+0x14E4"). Without it a stop said
+/// only that it happened. The thread is held for a moment while its stack is copied (nothing else is done then: it
+/// may hold a lock this one would need), and the copy is walked once it runs again.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn window_stack() -> String {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::Debug::{CONTEXT, CONTEXT_FULL_AMD64, GetThreadContext, RtlLookupFunctionEntry, RtlVirtualUnwind, UNW_FLAG_NHANDLER};
+    use windows_sys::Win32::System::LibraryLoader::{GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW};
+    use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION, THREAD_SUSPEND_RESUME};
+    const COPIED: usize = 1024 * 1024;
+    let id = WINDOW_THREAD.load(std::sync::atomic::Ordering::Relaxed);
+    if id == 0 {
+        return String::new();
+    }
+    // Made before the thread is held: nothing may be asked of the heap while it is. (A little more than is copied, so
+    // an unwind reading just past the copied part reads zeros.)
+    let mut copy = vec![0u8; COPIED + 4096];
+    // SAFETY: CONTEXT is plain data; all zero is a valid start.
+    let mut ctx: Box<CONTEXT> = Box::new(unsafe { std::mem::zeroed() });
+    ctx.ContextFlags = CONTEXT_FULL_AMD64;
+    let (low, high);
+    // SAFETY: the handle is closed below; the thread is resumed on every path that suspended it; the copy reads only
+    // the committed part of its stack that VirtualQuery names, into a buffer of the size given.
+    unsafe {
+        let thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, 0, id);
+        if thread.is_null() {
+            return String::new();
+        }
+        if SuspendThread(thread) == u32::MAX {
+            CloseHandle(thread);
+            return String::new();
+        }
+        let mut info: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+        let got = GetThreadContext(thread, &mut *ctx) != 0
+            && VirtualQuery(ctx.Rsp as *const _, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) != 0;
+        let top = info.BaseAddress as usize + info.RegionSize;
+        let size = if got { top.saturating_sub(ctx.Rsp as usize).min(COPIED) } else { 0 };
+        if size > 0 {
+            std::ptr::copy_nonoverlapping(ctx.Rsp as *const u8, copy.as_mut_ptr(), size);
+        }
+        ResumeThread(thread);
+        CloseHandle(thread);
+        if size == 0 {
+            return String::new();
+        }
+        low = ctx.Rsp;
+        high = low + size as u64;
+    }
+    // Walked on the copy: a register pointing into the stack is moved to the same place in it.
+    let shift = copy.as_ptr() as u64;
+    let moved = |v: u64| if (low..high).contains(&v) { v - low + shift } else { v };
+    let mut out = String::from(" stack:");
+    let base = module_base();
+    let mut name_of: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+    for _ in 0..48 {
+        let pc = ctx.Rip;
+        if pc == 0 {
+            break;
+        }
+        let at = pc as usize;
+        if at >= base && at - base < 0x2000_0000 {
+            out.push_str(&format!(" +0x{:X}", at - base));
+        } else {
+            let mut module = std::ptr::null_mut();
+            // SAFETY: asks which loaded file holds the address; the count of its use isn't changed.
+            let found = unsafe {
+                GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, at as *const u16, &mut module) != 0
+            };
+            if found {
+                let name = name_of.entry(module as usize).or_insert_with(|| {
+                    let mut path = [0u16; 260];
+                    // SAFETY: writes at most 260 characters.
+                    let n = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) } as usize;
+                    let path = String::from_utf16_lossy(&path[..n]);
+                    // (The file's name alone: its folder may hold the Windows user's name.)
+                    path.rsplit('\\').next().unwrap_or("?").to_string()
+                });
+                out.push_str(&format!(" {name}+0x{:X}", at - module as usize));
+            } else {
+                out.push_str(&format!(" 0x{at:X}"));
+            }
+        }
+        for r in [&mut ctx.Rsp, &mut ctx.Rbp, &mut ctx.Rbx, &mut ctx.Rsi, &mut ctx.Rdi, &mut ctx.R12, &mut ctx.R13, &mut ctx.R14, &mut ctx.R15] {
+            *r = moved(*r);
+        }
+        let in_copy = |v: u64| v >= shift && v + 8 <= shift + (high - low);
+        if !in_copy(ctx.Rsp) {
+            break;
+        }
+        let mut image = 0u64;
+        // SAFETY: looks the address up in the loaded files' unwind tables (the held thread runs again by now).
+        let entry = unsafe { RtlLookupFunctionEntry(pc, &mut image, std::ptr::null_mut()) };
+        if entry.is_null() {
+            // A leaf: its return address is on top of the stack.
+            // SAFETY: Rsp is inside the copy (checked above).
+            ctx.Rip = unsafe { std::ptr::read_unaligned(ctx.Rsp as *const u64) };
+            ctx.Rsp += 8;
+        } else {
+            let (mut data, mut frame) = (std::ptr::null_mut(), 0u64);
+            // SAFETY: unwinds one call on the copied stack, the context moved into it.
+            unsafe { RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, pc, entry, &mut *ctx, &mut data, &mut frame, std::ptr::null_mut()) };
+        }
+        if !in_copy(ctx.Rsp) && !(low..high).contains(&ctx.Rsp) {
+            break;
+        }
+    }
+    out
+}
+
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+fn window_stack() -> String {
+    String::new()
 }
 
 /// A thread of its own, for as long as the app runs, that notes when the window stops answering for 5 s or more, and for how long. A watch that
@@ -241,6 +362,7 @@ pub fn window_beat() {
 pub fn watch_window() {
     let _ = crate::threads::own("window-watch", || {
         let mut stuck_since: Option<Instant> = None;
+        let mut sampled_late = false;
         let mut woke = Instant::now();
         loop {
             std::thread::sleep(Duration::from_secs(1));
@@ -255,7 +377,13 @@ pub fn watch_window() {
             match stuck_since {
                 None if quiet >= Duration::from_secs(5) => {
                     stuck_since = Some(beat);
-                    note("The window stopped answering (5 s so far).");
+                    sampled_late = false;
+                    note(&format!("The window stopped answering (5 s so far).{}", window_stack()));
+                }
+                // Still at it later: where it is then (the same place: one long wait; elsewhere: a long run of work).
+                Some(_) if quiet >= Duration::from_secs(20) && !sampled_late => {
+                    sampled_late = true;
+                    note(&format!("The window still isn't answering (20 s).{}", window_stack()));
                 }
                 Some(since) if quiet < Duration::from_secs(2) => {
                     note(&format!("The window answered again after {}.", span(since.elapsed().saturating_sub(quiet))));
@@ -484,7 +612,10 @@ mod tests {
         let dir = temp("freeze");
         let (ok, log) = child("core::log::tests::child_freezes", &dir, &[]);
         assert!(ok);
-        assert!(log.contains("The window stopped answering (5 s so far)."), "{log}");
+        assert!(log.contains("The window stopped answering (5 s so far). stack:"), "{log}");
+        // Where it was: asleep in Windows (ntdll's wait), called from Bloxkeep's own code.
+        let line = log.lines().find(|l| l.contains("stopped answering")).unwrap_or_default();
+        assert!(line.contains("ntdll.dll+0x") && line.contains(" +0x"), "{line}");
         assert!(log.contains("The window answered again after 7 s."), "{log}");
         let _ = std::fs::remove_dir_all(&dir);
     }

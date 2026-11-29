@@ -273,12 +273,15 @@ fn hero_art(root: &Root, place: Option<i64>, w: f32, h: f32, (top, foot): (f32, 
 /// picture of its own (`hero_card`): the game's name and the row of buttons under it.
 const HERO_WORDS: f32 = 440.;
 
-/// The hero's banner is a picture of its own: the panel is thin glass or clear (a custom theme at a low fade, glass
-/// on the blocks only), no ground for a picture to melt into; or the hero is too narrow for a banner at its full
-/// height to leave the words their room (it then stands smaller, beside them: the name and the buttons lay on the
-/// picture itself in a 1280 px window, the shots of 2026-11-18).
+/// The hero's banner is a picture of its own: the panel is see-through at all (glass, clear with glass on the blocks
+/// only, or a picture theme's page over its frosted picture), no flat ground for a picture to melt into; or the hero
+/// is too narrow for a banner at its full height to leave the words their room (it then stands smaller, beside them:
+/// the name and the buttons lay on the picture itself in a 1280 px window).
+/// (The melt ends in the panel's colour laid solid. Over a see-through panel that is no colour the panel shows: a
+/// picture theme's page at 64-72 % over its picture left the melt a flat slab of another shade beside the words,
+/// cut square at the hero's top and foot.)
 fn hero_card(width: f32, h: f32) -> bool {
-    c(PANEL).a < 0.6 || width - (h * 16. / 9.).min(width) < HERO_WORDS + 48.
+    c(PANEL).a < 1. || crate::theme::frosted() || width - (h * 16. / 9.).min(width) < HERO_WORDS + 48.
 }
 
 /// The banner as a picture of its own in a hero `width`×`h`: how wide and tall. Its own 16:9, as tall as the hero

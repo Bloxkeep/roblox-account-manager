@@ -115,8 +115,12 @@ fn show_async(h: isize, cmd: i32) -> bool {
     unsafe { ShowWindowAsync(w(h), cmd) != 0 }
 }
 fn set_window_pos(h: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> bool {
-    // SAFETY: plain call.
-    unsafe { SetWindowPos(w(h), w(after), x, y, cx, cy, flags) != 0 }
+    // (Waits for the window's answer: on a thread of its own, see window_calls.)
+    super::window_calls::wait(h, "move", move || {
+        // SAFETY: plain call.
+        unsafe { SetWindowPos(w(h), w(after), x, y, cx, cy, flags) != 0 }
+    })
+    .unwrap_or(false)
 }
 fn set_foreground(h: isize) -> bool {
     // SAFETY: plain call.
@@ -570,11 +574,16 @@ pub fn set_windows_title(windows: &[isize], title: &str) {
         if current == title || !current.starts_with("Roblox") {
             continue;
         }
-        let mut result = 0usize;
-        // SAFETY: the text lives on this frame for the call, which waits at most 500 ms.
-        unsafe {
-            SendMessageTimeoutW(w(h), WM_SETTEXT, 0, text.as_ptr() as LPARAM, SMTO_ABORTIFHUNG, 500, &mut result);
-        }
+        // Not waited for (it held the app's thread 500 ms a window while Roblox was slow to answer): set from a thread of
+        // its own, which waits for it; a window still at the last one is left until the next check.
+        let text = text.clone();
+        super::window_calls::send(h, move || {
+            let mut result = 0usize;
+            // SAFETY: the text lives in this closure for the call, which waits at most 500 ms.
+            unsafe {
+                SendMessageTimeoutW(w(h), WM_SETTEXT, 0, text.as_ptr() as LPARAM, SMTO_ABORTIFHUNG, 500, &mut result);
+            }
+        });
     }
 }
 
@@ -1326,7 +1335,7 @@ pub fn restore_to(h: isize, r: Rect) -> bool {
         wp.flags &= !WPF_RESTORETOMAXIMIZED;
         wp.showCmd = SW_SHOWMINNOACTIVE;
         wp.rcNormalPosition = normal;
-        SetWindowPlacement(hwnd(h), &wp) != 0
+        placement(h, wp)
     }
 }
 
@@ -1347,8 +1356,17 @@ pub fn restore_maximised(h: isize) -> bool {
         }
         wp.flags |= WPF_RESTORETOMAXIMIZED;
         wp.showCmd = SW_SHOWMINNOACTIVE;
-        SetWindowPlacement(hwnd(h), &wp) != 0
+        placement(h, wp)
     }
+}
+
+/// SetWindowPlacement, which waits for the window's answer: on a thread of its own (window_calls).
+fn placement(h: isize, wp: WINDOWPLACEMENT) -> bool {
+    super::window_calls::wait(h, "placement", move || {
+        // SAFETY: the structure is whole, its length set by the caller.
+        unsafe { SetWindowPlacement(hwnd(h), &wp) != 0 }
+    })
+    .unwrap_or(false)
 }
 
 /// A minimised window opens maximised the next time it is opened (`restore_maximised` was taken, or it was maximised

@@ -124,10 +124,13 @@ fn get_ex_style(h: isize) -> i32 {
     unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) }
 }
 fn set_ex_style(h: isize, value: i32) {
-    // SAFETY: plain call; only the extended style is written.
-    unsafe {
-        SetWindowLongW(hwnd(h), GWL_EXSTYLE, value);
-    }
+    // (Sends WM_STYLECHANGING/WM_STYLECHANGED and waits for them: on a thread of its own, see window_calls.)
+    super::window_calls::wait(h, "style", move || {
+        // SAFETY: plain call; only the extended style is written.
+        unsafe {
+            SetWindowLongW(hwnd(h), GWL_EXSTYLE, value);
+        }
+    });
 }
 fn redraw(h: isize) {
     // SAFETY: plain call over the whole window.
@@ -174,13 +177,16 @@ fn prev(h: isize) -> isize {
 /// `h` straight under `after` in the stack; Windows' error code when it refused (5: `after` belongs to a program run as
 /// administrator, Task Manager say).
 pub(crate) fn set_under(h: isize, after: isize) -> Result<(), u32> {
-    // SAFETY: plain call; no size or place is given (RESTACK keeps them).
-    if unsafe { SetWindowPos(hwnd(h), hwnd(after), 0, 0, 0, 0, RESTACK) } != 0 {
-        Ok(())
-    } else {
-        // SAFETY: plain call, right after the one that failed.
-        Err(unsafe { GetLastError() })
-    }
+    // On a thread of its own (window_calls): it waits for the window's answer. Not answered in time: ERROR_TIMEOUT.
+    const ERROR_TIMEOUT: u32 = 1460;
+    super::window_calls::wait(h, "restack", move || {
+        // SAFETY: plain call; no size or place is given (RESTACK keeps them). The error is read on the same thread,
+        // right after.
+        unsafe {
+            if SetWindowPos(hwnd(h), hwnd(after), 0, 0, 0, 0, RESTACK) != 0 { Ok(()) } else { Err(GetLastError()) }
+        }
+    })
+    .unwrap_or(Err(ERROR_TIMEOUT))
 }
 
 /// A window others are placed by: shown, not always-on-top. Hidden ones don't count: a program's hidden input-method

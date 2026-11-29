@@ -105,8 +105,12 @@ fn get_ex_style(h: isize) -> i32 {
     unsafe { GetWindowLongW(w(h), GWL_EXSTYLE) }
 }
 fn set_window_pos(h: isize, after: isize, flags: u32) -> bool {
-    // SAFETY: plain call; no size or place is given (RESTACK keeps them).
-    unsafe { SetWindowPos(w(h), w(after), 0, 0, 0, 0, flags) != 0 }
+    // (Waits for the window's answer: on a thread of its own, see window_calls.)
+    super::window_calls::wait(h, "restack", move || {
+        // SAFETY: plain call; no size or place is given (RESTACK keeps them).
+        unsafe { SetWindowPos(w(h), w(after), 0, 0, 0, 0, flags) != 0 }
+    })
+    .unwrap_or(false)
 }
 
 /// As Windows judges it for its notifications (a game, a video, a presentation).
@@ -383,17 +387,22 @@ pub fn focus(h: isize) -> bool {
     if fg == h {
         return true;
     }
-    // SAFETY: plain calls; the input sharing is undone before returning.
-    unsafe {
-        let me = GetCurrentThreadId();
-        let other = if fg == 0 { 0 } else { GetWindowThreadProcessId(w(fg), std::ptr::null_mut()) };
-        // Not to a program that has stopped answering: sharing its input could leave Bloxkeep waiting on it too.
-        let attached = other != 0 && other != me && !is_hung(fg) && AttachThreadInput(me, other, 1) != 0;
-        BringWindowToTop(w(h));
-        let ok = SetForegroundWindow(w(h)) != 0;
-        if attached {
-            AttachThreadInput(me, other, 0);
+    // On a thread of its own (window_calls): BringWindowToTop waits for the window's answer, and while the input is
+    // shared a slow foreground window holds the sharing thread too. Not the app's thread, then.
+    super::window_calls::wait(h, "focus", move || {
+        // SAFETY: plain calls; the input sharing is undone before returning.
+        unsafe {
+            let me = GetCurrentThreadId();
+            let other = if fg == 0 { 0 } else { GetWindowThreadProcessId(w(fg), std::ptr::null_mut()) };
+            // Not to a program that has stopped answering: sharing its input could leave this thread waiting on it too.
+            let attached = other != 0 && other != me && !is_hung(fg) && AttachThreadInput(me, other, 1) != 0;
+            BringWindowToTop(w(h));
+            let ok = SetForegroundWindow(w(h)) != 0;
+            if attached {
+                AttachThreadInput(me, other, 0);
+            }
+            ok
         }
-        ok
-    }
+    })
+    .unwrap_or(false)
 }

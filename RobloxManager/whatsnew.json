@@ -1,5 +1,47 @@
 [
   {
+    "version": "1.1.9",
+    "date": "2026-11-30",
+    "new": {
+      "en": [
+        "Games that need paid access show their price, and you can buy them right in Bloxkeep.",
+        "Profile picture in the Avatar tab: pose your headshot with an emote you own and set the camera for the headshot and the full body picture.",
+        "Add an item to your avatar by its name or ID; wear up to 10 accessories and 10 layered clothing items at once."
+      ],
+      "vi": [
+        "Game cần trả phí để vào hiện giá, và bạn mua được ngay trong Bloxkeep.",
+        "Ảnh đại diện trong tab Avatar: tạo dáng cho ảnh chân dung bằng emote bạn có, chỉnh góc máy cho ảnh chân dung và ảnh toàn thân.",
+        "Thêm đồ cho avatar bằng tên hoặc ID; mặc cùng lúc tới 10 phụ kiện và 10 quần áo nhiều lớp."
+      ]
+    },
+    "improved": {
+      "en": [
+        "The Avatar tab uses much less CPU.",
+        "The tab bar on the Roblox tab slides smoothly between tabs.",
+        "Your account's face in the sidebar updates after you change its avatar.",
+        "The sidebar shows the same online and in-game status as Roblox.",
+        "Roblox's Updated Agreements notice shows in the Roblox tab.",
+        "The Home picture sits on a card when panels are see-through."
+      ],
+      "vi": [
+        "Tab Avatar tốn ít CPU hơn nhiều.",
+        "Thanh tab trong tab Roblox trượt mượt khi chuyển tab.",
+        "Ảnh tài khoản ở thanh bên đổi theo sau khi bạn đổi avatar.",
+        "Thanh bên hiện trạng thái online và đang chơi giống Roblox.",
+        "Thông báo Điều khoản cập nhật của Roblox hiện trong tab Roblox.",
+        "Ảnh ở Trang chủ nằm trên một thẻ khi các bảng trong suốt."
+      ]
+    },
+    "fixed": {
+      "en": [
+        "Bloxkeep could freeze while a Roblox window was slow to answer or closing."
+      ],
+      "vi": [
+        "Bloxkeep có lúc bị đơ khi cửa sổ Roblox phản hồi chậm hoặc đang đóng."
+      ]
+    }
+  },
+  {
     "version": "1.1.8",
     "date": "2026-11-28",
     "new": {

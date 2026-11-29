@@ -547,6 +547,20 @@ try {
     && !('ranked' in seen.community) && ![P1, P2, P3].some(id => JSON.stringify(seen).includes(id)), JSON.stringify(seen));
   for (const id of [P1, P2, P3])
     await beat({ id, gone: true });
+  // Watch remotely: the PCs with it on now, and the day's PCs that had it on, each once; only a plain true counts.
+  const W1 = '4'.repeat(32), W2 = '5'.repeat(32);
+  await beat({ id: W1, app: '1.0.19', watching: true });
+  await beat({ id: W1, app: '1.0.19', watching: true });
+  await beat({ id: W2, app: '1.0.19', watching: 'yes' });
+  o = await numbers();
+  check('Watch remotely: 1 PC with it on now, 1 today however often it says so', o.watching === 1 && o.today.watchers === 1, JSON.stringify({ now: o.watching, today: o.today.watchers }));
+  await beat({ id: W1, app: '1.0.19' });
+  o = await numbers();
+  const watchCard = textsOf({ body: (await interact(asDeveloper)).json?.data }).join('\n');
+  check('…turned off: 0 now, still 1 today, in /online', o.watching === 0 && o.today.watchers === 1 && watchCard.includes('Watch remotely **0** PCs now · **1** PC today'), watchCard);
+  check('…not in what others see', !textsOf({ body: (await interact(asSomeoneElse)).json?.data }).join('\n').includes('Watch remotely'));
+  for (const id of [W1, W2])
+    await beat({ id, gone: true });
 
   // A build on Roblox's test channel, checked by the watch: "coming", to both news channels, pinging r1 in g1.
   const base = () => ({ c1: posts('c1').length, c3: posts('c3').length, patches: patches().length });

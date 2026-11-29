@@ -1393,6 +1393,27 @@ impl App {
         });
     }
 
+    /// An account's avatar or its headshot was changed from the Roblox tab: its face (the list, the tray, the windows'
+    /// icons) is asked for again until Roblox has drawn the new one (it takes a few seconds; twenty at most). Loaded once
+    /// per account otherwise, the old face stayed until the app was opened again.
+    pub fn spawn_face_changed(self: &Rc<Self>, user_id: i64) {
+        if user_id <= 0 {
+            return;
+        }
+        let app = self.clone();
+        rt::spawn(async move {
+            let old = app.controller.avatar_urls.borrow().get(&user_id).cloned();
+            for _ in 0..10 {
+                rt::sleep(Duration::from_secs(2)).await;
+                let Ok(got) = rt::blocking(move || roblox_api::get_headshot_urls([user_id], &Cancel::new())).await else { continue };
+                let Some(url) = got.get(&user_id).filter(|u| old.as_ref() != Some(*u)).cloned() else { continue };
+                app.controller.avatar_urls.borrow_mut().insert(user_id, url);
+                app.push_state();
+                return;
+            }
+        });
+    }
+
     pub async fn load_avatars(self: &Rc<Self>, user_ids: Vec<i64>) -> Res<()> {
         let missing: Vec<i64> = {
             let urls = self.controller.avatar_urls.borrow();

@@ -184,6 +184,56 @@ pub fn get_auth_ticket(cookie: &str, ct: &Cancel, realm: &str) -> Res<String> {
     .into())
 }
 
+/// A paid-access game's price in Robux while it is for sale (games-product-info, as Roblox's game page asks; no
+/// sign-in: Deepwoken 400, checked 2026-11-29). None: free to enter, or not for sale.
+pub fn get_access_price(universe_id: i64, ct: &Cancel) -> Res<Option<i64>> {
+    Ok(get_access_product(universe_id, ct)?.map(|(price, _, _)| price))
+}
+
+/// `get_access_price` with what buying it needs: (price, its product's id, its seller's id).
+fn get_access_product(universe_id: i64, ct: &Cancel) -> Res<Option<(i64, i64, i64)>> {
+    let doc = get_json(&format!("https://games.roblox.com/v1/games/games-product-info?universeIds={universe_id}"), ct, None)?;
+    let Some(Value::Array(items)) = doc.as_ref().and_then(|d| d.get("data")).cloned() else { return Ok(None) };
+    let num = |e: &Value, k: &str| e.get(k).and_then(Value::as_i64).unwrap_or(0);
+    Ok(items
+        .iter()
+        .find(|e| e.get("universeId").and_then(Value::as_i64) == Some(universe_id))
+        .filter(|e| e.get("isForSale").and_then(Value::as_bool) == Some(true))
+        .map(|e| (num(e, "price"), num(e, "productId"), num(e, "sellerId")))
+        .filter(|(price, product, _)| *price > 0 && *product > 0))
+}
+
+/// Buys entry to a paid-access game for `price` Robux, as Roblox's own client buys a product: economy's
+/// /v1/purchases/products/{product} with the fields its RobloxPlayerBeta.exe sends (expectedCurrency 1 = Robux,
+/// expectedPrice, expectedSellerId; read in its strings 2026-11-29). The price is read again first and a changed one
+/// is not bought; a purchase Roblox holds for a check is not bought either (its answer says so).
+pub fn buy_access(cookie: &str, universe_id: i64, price: i64, ct: &Cancel) -> Res<()> {
+    let Some((now, product, seller)) = get_access_product(universe_id, ct)? else {
+        return Err(crate::core::base::Fail::user(l::t("This game isn't for sale now.")));
+    };
+    if now != price {
+        return Err(crate::core::base::Fail::user(l::t("The game's price has changed. Look at it again before buying.")));
+    }
+    let body = json!({ "expectedCurrency": 1, "expectedPrice": price, "expectedSellerId": seller }).to_string();
+    let res = post_with_csrf(&format!("https://economy.roblox.com/v1/purchases/products/{product}"), cookie, &body, None, ct, realm::GLOBAL)?;
+    let text = res.text();
+    let d = parse_json(&text).unwrap_or(Value::Null);
+    // Roblox's reason and words only: never the rest of the reply.
+    log::note(&format!("Buy game access: HTTP {}, purchased {}, reason {}", res.status, d.get("purchased").and_then(Value::as_bool).unwrap_or(false), d.get("reason").and_then(Value::as_str).unwrap_or("-")));
+    if d.get("purchased").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    let reason = d.get("reason").and_then(Value::as_str).unwrap_or_default();
+    let said = ["errorMsg", "title"].iter().find_map(|k| d.get(*k).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string));
+    Err(crate::core::base::Fail::user(match reason {
+        "InsufficientFunds" => l::t("Not enough Robux."),
+        "AlreadyOwned" => l::t("This account owns the game already."),
+        "PriceChanged" => l::t("The game's price has changed. Look at it again before buying."),
+        _ if header(&res, "rblx-challenge-id").is_some_and(|c| !c.is_empty()) => l::t("Roblox asks for a check before this purchase. Buy it on the game's roblox.com page."),
+        _ => said.unwrap_or_else(|| l::f("Roblox didn't sell it (HTTP {0}).", &[&res.status.to_string()])),
+    }))
+}
+
 /// Whether the account may play the game (universe), as Roblox's client asks before joining
 /// (multiget-playability-status). None when Roblox gave no answer for that game.
 pub fn get_playability(cookie: &str, realm: &str, universe_id: i64, ct: &Cancel) -> Res<Option<Playability>> {

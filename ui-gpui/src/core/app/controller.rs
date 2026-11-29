@@ -910,6 +910,7 @@ impl App {
             "deleteAccounts" => done(self.delete_accounts(&ids_of(a))),
             "checkAccounts" => done(self.check_accounts(&ids_of(a)).await),
             "solveBotCheck" => done(self.solve_bot_check(id_of(a)).await),
+            "faceChanged" => done(self.spawn_face_changed(long_of(a, "userId"))),
             "switchServer" => done(self.switch_server(&ids_of(a)).await),
             "hideWindows" => done(self.hide_windows(&ids_of(a))),
             "showWindows" => done(self.show_windows(&ids_of(a))),
@@ -922,6 +923,8 @@ impl App {
             "servers" => done(self.servers(long_of(a, "placeId"), bool_of(a, "fewest"), opt_str(a, "cursor")).await),
             "gameDetails" => done(self.game_details(long_of(a, "placeId")).await),
             "gameSocialLinks" => done(self.game_social_links(long_of(a, "universeId"), id_of(a)).await),
+            "gameAccess" => done(self.game_access(long_of(a, "universeId"), id_of(a)).await),
+            "gameBuy" => done(self.game_buy(long_of(a, "universeId"), id_of(a), long_of(a, "price")).await),
             "openGameWiki" => done(App::open_game_wiki(&str_of(a, "name"))),
             "openGamePage" => done(App::open_game_page(long_of(a, "placeId"))),
             "serverRegions" => done(self.server_regions(long_of(a, "placeId"), &ids_of(a), a.get("ask").and_then(Value::as_u64).unwrap_or(60) as usize).await),
@@ -1017,7 +1020,12 @@ impl App {
                 done(App::open_url(&url))
             }
             // (page "settings": on Roblox's own Settings page, for what it keeps there only: privacy, security…)
-            "openWebsite" => done(self.open_website(id_of(a), (str_of(a, "page") == "settings").then_some(super::website::SETTINGS_URL))),
+            // (page "game": on a game's own roblox.com page, `placeId`: to buy a paid-access game as Roblox sells it.)
+            "openWebsite" => {
+                let game = (str_of(a, "page") == "game" && long_of(a, "placeId") > 0).then(|| format!("https://www.roblox.com/games/{}", long_of(a, "placeId")));
+                let url = if str_of(a, "page") == "settings" { Some(super::website::SETTINGS_URL) } else { game.as_deref() };
+                done(self.open_website(id_of(a), url))
+            }
             "openAppeal" => done(self.open_website(id_of(a), Some(super::website::APPEAL_URL))),
             // Marketplace › Watching: a change to a watched thing, said as Bloxkeep's other news is.
             "notifyItem" => {

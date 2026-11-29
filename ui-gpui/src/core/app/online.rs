@@ -262,6 +262,8 @@ impl App {
             "drops": drops.iter().map(|d| json!({ "game": d.universe, "why": d.why })).collect::<Vec<_>>(),
             "board": board,
             "theme": if theme == themes::FOLLOW_WINDOWS || theme == themes::CUSTOM { None } else { Some(theme) },
+            // Watch remotely on (its link up): counted by the bot; the link stays on this PC.
+            "watching": matches!(crate::core::remote_watch::status(), crate::core::remote_watch::Status::Ready(_)),
         });
         let outcome: Res<()> = async {
             let (status, text) = rt::blocking(move || post_online(&body)).await?;

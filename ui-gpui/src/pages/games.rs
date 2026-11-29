@@ -81,6 +81,55 @@ thread_local! {
     /// The yellow's own spring (left, width, their speeds, when last stepped): kept here, as the capsule is drawn anew
     /// by each view's header.
     static SLIDE: std::cell::Cell<Option<(f32, f32, f32, f32, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+    /// How open each pill is (0 an icon, 1 its name out), with its speed, on a spring of its own, and each name's width
+    /// as measured once it was all out: the pill closing and the one opening change together, so the pills between
+    /// them slide instead of jumping (the closing one lost its name at once, and every pill after it jumped by that much
+    /// in one frame while the other grew).
+    static OPEN: std::cell::RefCell<PillsOpen> = const { std::cell::RefCell::new(PillsOpen { o: Vec::new(), v: Vec::new(), name_w: Vec::new(), at: None }) };
+}
+
+struct PillsOpen {
+    o: Vec<f32>,
+    v: Vec<f32>,
+    name_w: Vec<f32>,
+    at: Option<std::time::Instant>,
+}
+
+/// Each pill stepped on toward open (the chosen one) or shut; how open each is now, each name's width (measured, or
+/// guessed from its letters until it is), and whether any still moves. The first drawing starts at rest.
+fn pills_open(chosen: usize, names: &[usize]) -> (Vec<f32>, Vec<f32>, bool) {
+    OPEN.with(|p| {
+        let mut p = p.borrow_mut();
+        let n = names.len();
+        let now = std::time::Instant::now();
+        if p.o.len() != n {
+            p.o = (0..n).map(|i| if i == chosen { 1. } else { 0. }).collect();
+            p.v = vec![0.; n];
+            p.name_w = vec![0.; n];
+            p.at = Some(now);
+        }
+        let dt = p.at.map_or(0., |a| now.duration_since(a).as_secs_f32());
+        p.at = Some(now);
+        let mut moving = false;
+        for i in 0..n {
+            // (On a scale of 100, so spring_step's rest test fits; nearly critically damped: no bounce in the widths.)
+            let (mut x, mut v) = (p.o[i] * 100., p.v[i] * 100.);
+            moving |= spring_step(&mut x, &mut v, if i == chosen { 100. } else { 0. }, 300., 33., dt);
+            p.o[i] = x / 100.;
+            p.v[i] = v / 100.;
+        }
+        let widths = (0..n).map(|i| if p.name_w[i] > 0. { p.name_w[i] } else { names[i] as f32 * 8.2 + 4. }).collect();
+        (p.o.iter().map(|o| o.clamp(0., 1.)).collect(), widths, moving)
+    })
+}
+
+/// The chosen pill's name measured, once it is all out (the pill's width less its padding, icon and gap).
+fn note_name_w(i: usize, w: f32) {
+    OPEN.with(|p| {
+        if let Some(x) = p.borrow_mut().name_w.get_mut(i) {
+            *x = w.max(0.);
+        }
+    });
 }
 
 /// The yellow stepped on toward `to` (left, width) on the soft spring (kit::BOUNCE_SOFT: 260 stiff, 20 damping, a
@@ -163,13 +212,16 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     // The chosen view's yellow: one pill under them all that slides (and stretches) to the one chosen, where it was
     // last drawn; it follows as that one opens into its name. Before the first drawing each chosen pill is yellow itself.
     let chosen = items.iter().position(|it| it.0 == root.games.view).unwrap_or(0);
+    let names: Vec<SharedString> = items.iter().map(|it| root.tr(it.2).into()).collect();
+    let (open, name_w, opening) = pills_open(chosen, &names.iter().map(|n| n.chars().count()).collect::<Vec<_>>());
+    let all_out = open.get(chosen).is_some_and(|o| *o > 0.999);
     let spots = VIEW_SPOTS.with(|s| s.borrow().clone());
     let (at, moving) = match spots.get(chosen) {
         Some(&to) => {
             let (at, moving) = slide_to(to);
-            (Some(at), moving)
+            (Some(at), moving || opening)
         }
-        None => (None, false),
+        None => (None, opening),
     };
     // (It goes a little past where it lands and back, but never out of the capsule: held to the first pill's left and
     // the last one's right.)
@@ -199,6 +251,12 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
             // The pills follow the slider (its own box first, when there is one); `live` may come after them.
             let pills = &bounds[usize::from(sliding)..];
             let Some(first) = pills.first() else { return };
+            // (The chosen one all out: its name is as wide as the pill less 14 each side, the icon and the gap.)
+            if all_out {
+                if let Some(b) = pills.get(chosen) {
+                    note_name_w(chosen, f32::from(b.size.width) - 28. - 16. - 6.);
+                }
+            }
             let origin = first.left() - px(4.);
             let now: Vec<(f32, f32)> = pills.iter().take(10).map(|b| (f32::from(b.left() - origin), f32::from(b.size.width))).collect();
             let moved = VIEW_SPOTS.with(|s| {
@@ -215,18 +273,20 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
         .id("rbx-view").flex().flex_none().items_center().gap(px(2.)).h(px(40.)).p(px(4.)).rounded_full().bg(c(ISLAND))
         .children(slider)
         .children(items.into_iter().enumerate().map(
-        move |(i, (view, ic, words, n, tone, dot))| {
+        move |(i, (view, ic, _words, n, tone, dot))| {
             let on = root.games.view == view;
             let this = this.clone();
-            let name: SharedString = root.tr(words).into();
+            let name = names[i].clone();
+            // How far its name is out, and its count in (the two trade places as the pill opens and shuts).
+            let o = open.get(i).copied().unwrap_or(if on { 1. } else { 0. });
+            let nw = name_w.get(i).copied().unwrap_or(150.);
             hot(("rbx-view", i))
                 .h(px(32.))
                 .flex()
                 .flex_none()
                 .items_center()
                 .rounded_full()
-                .px(px(if on { 14. } else { 10. }))
-                .gap(px(6.))
+                .px(px(10. + 4. * o))
                 .relative()
                 .text_size(px(T_M))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -238,16 +298,27 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
                 })
                 // (Its icon turns dark as the yellow comes under it, and light again as it leaves.)
                 .child(icon(ic, 16., if sliding { mix(on_island(0.6), crate::theme::on_text(), under(i).clamp(0., 1.)) } else if on { crate::theme::on_text() } else { on_island(0.6) }))
-                .when(on, |d| {
+                .when(o > 0.002, |d| {
+                    // (All out, it takes its own width, which is measured then; on its way, as much of that as it is open.)
+                    d.child(div().ml(px(6. * o)).when(!(on && o > 0.999), |d| d.max_w(px(nw * o))).overflow_hidden().whitespace_nowrap().opacity(o).child(name.clone()))
+                })
+                .when(n > 0 && o < 0.998, |d| {
+                    let words = if n > 99 { "99+".to_string() } else { n.to_string() };
+                    let cw = words.len() as f32 * 9. + 2.;
                     d.child(
                         div()
+                            .ml(px(6. * (1. - o)))
+                            .max_w(px(cw * (1. - o)))
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .child(name.clone())
-                            .with_animation(("rbx-view-name", i), Animation::new(std::time::Duration::from_millis(260)).with_easing(ease_out_quint()), |d, t| d.when(t < 1., |d| d.max_w(px(150. * t))).opacity(t)),
+                            .opacity(1. - o)
+                            .text_size(px(T_S))
+                            .font_weight(FontWeight::BOLD)
+                            .font_features(tnum())
+                            .text_color(c(tone))
+                            .child(words),
                     )
                 })
-                .when(!on && n > 0, |d| d.child(div().text_size(px(T_S)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(tone)).child(if n > 99 { "99+".to_string() } else { n.to_string() })))
                 .when(!on && dot, |d| d.child(div().absolute().top(px(6.)).right(px(6.)).size(px(5.)).rounded_full().bg(c(OK))))
                 .when(!on, |d| d.tooltip(move |_, cx| cx.new(|_| Tip(name.clone())).into()))
                 .on_click(move |_, _, cx| {
@@ -616,9 +687,16 @@ pub struct Data {
     /// A game's page: the play history as the app handed it last (raw stays, history.rs), and each game's accounts
     /// summed from it here (by place), which the app's gameDetails summed until 2026-11-11.
     pub(crate) history: Option<Value>,
-    /// A game's own pictures (by place) and the carousel that turns through them (GPUI Component's), once Roblox
-    /// has given two or more.
+    /// A game's own pictures (by place) and the carousel that turns through them (GPUI Component's), with its
+    /// gameplay clip first when it has one (`shot_clips`), as Roblox's page has it.
     pub shots: HashMap<i64, (Vec<String>, Entity<CarouselState>)>,
+    /// A game's gameplay clip (Roblox's "GamePreviewVideo"), first in its row of pictures, by place.
+    pub shot_clips: HashMap<i64, Entity<crate::video::Video>>,
+    /// A paid-access game's price and whether the account Play would take first still has to buy it (the app's
+    /// gameAccess), by (place, account), with when it was asked: Roblox's page shows the price in place of Play then.
+    access: HashMap<(i64, String), (Option<(i64, Option<bool>)>, std::time::Instant)>,
+    /// Paid-access games being bought now, by place (its Buy says so and waits).
+    buying: HashSet<i64>,
     asked_shots: HashSet<i64>,
     /// A game's events that are on or to come (Roblox's Events), by place: asked once the account's sign-in is in.
     pub events: HashMap<i64, Vec<roblox::GameEvent>>,
@@ -1475,6 +1553,9 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
         settle_stays(r, place);
     }
     want_details(r, &link, place, cx);
+    if r.games.view == View::Games {
+        want_access(r, &link, place, cx);
+    }
     // The countries its servers run in, asked as soon as its page shows, once a run (not only when the country menu
     // beside Play is opened). Each round shows what it found at once, so the menu fills while the rest are asked; a
     // failed or cut-short asking is asked again when the menu opens.
@@ -2243,14 +2324,15 @@ fn want_shots(r: &mut Root, place: i64, universe: i64, cx: &mut Context<Root>) {
     if universe <= 0 || !r.games.asked_shots.insert(place) {
         return;
     }
+    want_shot_clip(r, place, universe, cx);
     let rx = roblox::run(move || roblox::shots(universe));
     cx.spawn(async move |this, cx| {
         let got = rx.await.unwrap_or_default();
         // (None at all is a failed asking: Roblox sends its placeholder for a game without pictures.)
         let failed = got.is_empty();
         let _ = this.update(cx, |r, cx| {
-            if got.len() >= 2 {
-                let state = cx.new(|_| CarouselState::new(got.len()));
+            if !got.is_empty() {
+                let state = cx.new(|_| CarouselState::new(got.len() + usize::from(r.games.shot_clips.contains_key(&place))));
                 // (Shots: the row moved to picture n, BLOXKEEP_SHOT_PIC.)
                 #[cfg(feature = "shot")]
                 if let Some(n) = std::env::var("BLOXKEEP_SHOT_PIC").ok().and_then(|v| v.parse::<usize>().ok()) {
@@ -2272,24 +2354,75 @@ fn want_shots(r: &mut Root, place: i64, universe: i64, cx: &mut Context<Root>) {
     .detach();
 }
 
+/// A game's gameplay clip, fetched once its pictures are in (~10 MB the first time, kept on this PC as a tile's is):
+/// it goes first in the row, the row's turning made again for one more.
+fn want_shot_clip(r: &mut Root, place: i64, universe: i64, cx: &mut Context<Root>) {
+    if r.games.shot_clips.contains_key(&place) {
+        return;
+    }
+    let dir = images::kept_dir("videos");
+    let rx = roblox::run(move || roblox::preview_video(universe).and_then(|asset| roblox::video_file(asset, &dir)));
+    cx.spawn(async move |this, cx| {
+        let Ok(Some(path)) = rx.await else { return };
+        let _ = this.update(cx, |r, cx| {
+            let video = cx.new(|cx| crate::video::Video::new(path, cx));
+            // Not playable on this PC (no decoder): the pictures alone.
+            cx.subscribe(&video, move |r, _, _: &crate::video::Failed, cx| {
+                r.games.shot_clips.remove(&place);
+                restate_shots(r, place, cx);
+            })
+            .detach();
+            r.games.shot_clips.insert(place, video);
+            restate_shots(r, place, cx);
+        });
+    })
+    .detach();
+}
+
+/// The row's turning made again for what it holds now (its clip came or went), at its start.
+fn restate_shots(r: &mut Root, place: i64, cx: &mut Context<Root>) {
+    let clip = usize::from(r.games.shot_clips.contains_key(&place));
+    if let Some((pics, state)) = r.games.shots.get_mut(&place) {
+        let n = pics.len() + clip;
+        *state = cx.new(|_| CarouselState::new(n));
+    }
+    cx.notify();
+}
+
 /// The game's own pictures in a row you drag, wheel or step through (GPUI Component's carousel: it snaps to a
 /// picture on a spring); three across on a wide page, two, then one. The arrows are the kit's.
 fn gallery(root: &Root, place: i64, width: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
     let (pics, state) = root.games.shots.get(&place)?;
+    let clip = root.games.shot_clips.get(&place);
+    let count = pics.len() + usize::from(clip.is_some());
+    if count < 2 {
+        return None;
+    }
     let per = if width >= 1300. { 3. } else if width >= 620. { 2. } else { 1. };
     let w = ((width - GAP * (per - 1.)) / per).floor();
     let h = (w * 9. / 16.).round();
-    let items: Vec<CarouselItem> = pics.iter().enumerate().map(|(i, url)| {
+    // The last one ends at the row's edge: with a gap after it too, the row had one more 24 px stop past the last
+    // full view, and Next stayed lit there.
+    let item = |i: usize| {
+        let last = i + 1 == count;
+        CarouselItem::new(("gp-shot", i), i, state).w(px(if last { w } else { w + GAP })).pl(px(0.)).pr(px(if last { 0. } else { GAP }))
+    };
+    let mut items: Vec<CarouselItem> = Vec::with_capacity(count);
+    // The gameplay clip first, playing as the page shows it (Roblox's page plays it first in its row), its sound as
+    // a tile's clip has it, with the same button.
+    if let Some(video) = clip {
+        let sound = video.read(cx).has_sound().then(|| crate::pages::clips::sound_button(root, ("gp-shot-sound", place as u64), cx));
+        items.push(item(0).child(div().relative().w(px(w)).h(px(h)).rounded(px(R_L)).overflow_hidden().bg(gpui_kit::hsla(0., 0., 0., 1.)).child(video.clone()).children(sound)));
+    }
+    let skip = items.len();
+    for (n, url) in pics.iter().enumerate() {
         let pic = images::pic_pair(url, w, h, cx);
-        // The last picture ends at the row's edge: with a gap after it too, the row had one more 24 px stop past the
-        // last full view, and Next stayed lit there.
-        let last = i + 1 == pics.len();
-        CarouselItem::new(("gp-shot", i), i, state).w(px(if last { w } else { w + GAP })).pl(px(0.)).pr(px(if last { 0. } else { GAP })).child(
+        items.push(item(skip + n).child(
             div().w(px(w)).h(px(h)).rounded(px(R_L)).overflow_hidden().bg(ca(WHITE, 0.045)).when_some(pic, |d, p| {
                 d.child(fade_in(img(p.0).size_full().rounded(px(R_L)).object_fit(ObjectFit::Cover), &p.1))
             }),
-        )
-    }).collect();
+        ));
+    }
     let (back, on) = { let s = state.read(cx); (s.has_previous(), s.has_next()) };
     let step = |next: bool| {
         let state = state.clone();
@@ -2299,7 +2432,7 @@ fn gallery(root: &Root, place: i64, width: f32, cx: &mut Context<Root>) -> Optio
             })
         }
     };
-    let arrows = pics.len() as f32 > per;
+    let arrows = count as f32 > per;
     Some(
         div()
             .relative()
@@ -3075,6 +3208,92 @@ fn accept_deals(r: &mut Root, cx: &mut Context<Root>) {
             Err(why) => r.toast = Some((r.i18n.tv("rs.failed", &[("why", if why.is_empty() { "Roblox" } else { &why })]), "bad".into())),
         }
         cx.notify();
+    });
+}
+
+/// Accounts whose "Updated Agreements" window was shown in this run: once each (closed with ×, the bar over the
+/// page keeps the agreements and their "I Agree").
+static AGREE_SHOWN: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
+
+/// Roblox's "Updated Agreements" window is owed now, as Roblox shows it when the account is used: on the Roblox tab,
+/// its account has agreements waiting and has not had the window in this run. Counted as shown once this says so.
+pub fn take_agreements_due(r: &Root) -> bool {
+    let k = &r.games.corner;
+    if r.page != Page::Games || k.deals.is_empty() || k.agreeing || !crate::pages::friends::signed(r).is_some_and(|(_, user, _)| user == k.of) {
+        return false;
+    }
+    let mut shown = AGREE_SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if shown.contains(&k.of) {
+        return false;
+    }
+    shown.push(k.of);
+    true
+}
+
+/// Roblox's "Updated Agreements" window for the Roblox tab's account, laid out as Roblox's: the title over a
+/// hairline, Roblox's words, each agreement to read on a line of its own, "I Agree" in the middle under them; over
+/// it all, which of the accounts it is for.
+pub fn open_agreements(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::dialog::DialogEntrance;
+    let k = &r.games.corner;
+    if k.deals.is_empty() || window.has_active_dialog(cx) {
+        return;
+    }
+    let user = k.of;
+    let said = k.deals.iter().find_map(|d| d.text.clone()).filter(|_| r.i18n.lang == "en").unwrap_or_else(|| r.tr("rn.agreeBody"));
+    let docs: Vec<(String, String)> = k
+        .deals
+        .iter()
+        .map(|d| {
+            let key = format!("rn.doc.{}", d.kind);
+            (if r.i18n.has(&key) { r.tr(&key) } else { d.kind.clone() }, d.url.clone())
+        })
+        .collect();
+    let who = crate::pages::friends::looking_ref(r).1.map(|a| (crate::pages::accounts::label(a), s(a, "avatarUrl").to_string()));
+    let words: [SharedString; 3] = [r.tr("rn.agreeTitle").into(), r.tr("rn.agreeBtn").into(), r.tr("common.close").into()];
+    let this = cx.weak_entity();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let account = who.as_ref().map(|(name, url)| {
+            let face = match images::pic_sq(url, 24., cx) {
+                Some(src) => div().size(px(24.)).flex_none().rounded(px(7.)).overflow_hidden().bg(c(RAISED_2)).child(img(src).size_full()),
+                None => face(name, None, 24.),
+            };
+            div().flex().items_center().gap(px(8.)).child(face).child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).child(name.clone()))
+        });
+        let links = div().flex().flex_col().gap(px(10.)).children(docs.iter().enumerate().map(|(i, (name, url))| {
+            let url = url.clone();
+            div()
+                .id(("rn-doc-pop", i))
+                .text_size(px(T_L))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c(TEXT))
+                .when(url.starts_with("https://"), |d| d.cursor_pointer().hover(|d| d.underline()).on_click(move |_, _, cx| cx.open_url(&url)))
+                .child(name.clone())
+        }));
+        let agree = this.clone();
+        let button = Button::new("rn-agree-pop", words[1].clone()).on_click(move |_, w, cx| {
+            w.close_dialog(cx);
+            let _ = agree.update(cx, |r, cx| {
+                if r.games.corner.of == user {
+                    accept_deals(r, cx);
+                }
+            });
+        });
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .children(account)
+            .child(div().text_size(px(T_L)).line_height(px(22.)).text_color(c(TEXT)).child(said.clone()))
+            .child(links)
+            .child(div().pt(px(4.)).flex().justify_center().child(button));
+        framed(dialog, words[0].clone(), words[2].clone(), |_, w, cx| w.close_dialog(cx))
+            .w(px(DIALOG_AUTH_W))
+            .centered()
+            .overlay_closable(false)
+            .entrance(DialogEntrance::FadeSlide)
+            .child(dialog_body(body))
     });
 }
 
@@ -4718,6 +4937,129 @@ fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut Context<Root
     ))
 }
 
+/// The account Play takes first on a game's page: the first ticked for play, else the first that can join.
+fn first_player(root: &Root) -> Option<String> {
+    let pre = preselected_join_accounts(root);
+    root.accounts()
+        .iter()
+        .map(|a| s(a, "id").to_string())
+        .find(|id| pre.contains(id))
+        .or_else(|| root.accounts().iter().find(|a| crate::pages::accounts::can_join_game(a)).map(|a| s(a, "id").to_string()))
+}
+
+/// Whether a paid-access game must still be bought by the account Play takes first (asked of the app once its
+/// details name the universe). An answer that it must is asked again after a while: bought on Roblox's page meanwhile,
+/// Play comes back.
+fn want_access(r: &mut Root, link: &crate::link::Link, place: i64, cx: &mut Context<Root>) {
+    let Some(universe) = r.games.details.get(&place).map(|d| int(d, "universe")).filter(|u| *u > 0) else { return };
+    let Some(first) = first_player(r) else { return };
+    let key = (place, first.clone());
+    let fresh = match r.games.access.get(&key) {
+        Some((Some((_, Some(true))), at)) => at.elapsed().as_secs() < 20,
+        Some((None, at)) => at.elapsed().as_secs() < 10,
+        Some(_) => true,
+        None => false,
+    };
+    if fresh {
+        return;
+    }
+    // (Asking: what was known stands meanwhile, and nothing asks again before this answer.)
+    let kept = r.games.access.get(&key).and_then(|(v, _)| *v);
+    r.games.access.insert(key.clone(), (kept, std::time::Instant::now() + std::time::Duration::from_secs(3600)));
+    let rx = link.call("gameAccess", json!({ "universeId": universe, "id": first }));
+    cx.spawn(async move |this, cx| {
+        let got = rx.await.ok().and_then(Result::ok);
+        let _ = this.update(cx, |r, cx| {
+            let answer = got.map(|v| (int(&v, "price"), v.get("mustBuy").and_then(Value::as_bool)));
+            r.games.access.insert(key, (answer.or(kept), std::time::Instant::now()));
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Roblox's "Buy Item" window for a paid-access game: the account that pays, the game and its price, Buy and Cancel.
+fn open_buy(r: &mut Root, place: i64, price: i64, account: String, window: &mut Window, cx: &mut Context<Root>) {
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::dialog::DialogEntrance;
+    let Some(universe) = r.games.details.get(&place).map(|d| int(d, "universe")).filter(|u| *u > 0) else { return };
+    if window.has_active_dialog(cx) || r.games.buying.contains(&place) {
+        return;
+    }
+    let game = r.games.open.as_ref().map(|o| o.name.clone()).unwrap_or_default();
+    let who = r.accounts().iter().find(|a| s(a, "id") == account).map(|a| (crate::pages::accounts::label(a), s(a, "avatarUrl").to_string()));
+    let ask = r.i18n.tv("gp.buyAsk", &[("game", game.as_str()), ("price", thousands(price).as_str())]);
+    let words: [SharedString; 4] = [r.tr("gp.buyTitle").into(), r.tr("shop.buy").into(), r.tr("common.cancel").into(), r.tr("common.close").into()];
+    let this = cx.weak_entity();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let payer = who.as_ref().map(|(name, url)| {
+            let face = match images::pic_sq(url, 24., cx) {
+                Some(src) => div().size(px(24.)).flex_none().rounded(px(7.)).overflow_hidden().bg(c(RAISED_2)).child(img(src).size_full()),
+                None => face(name, None, 24.),
+            };
+            div().flex().items_center().gap(px(8.)).child(face).child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).child(name.clone()))
+        });
+        let (go, game, account) = (this.clone(), game.clone(), account.clone());
+        let buy = Button::new("gm-buy-yes", words[1].clone()).icon("robux").primary().on_click(move |_, w, cx| {
+            w.close_dialog(cx);
+            let (game, account) = (game.clone(), account.clone());
+            let _ = go.update(cx, |r, cx| buy_access(r, place, universe, price, account, game, cx));
+        });
+        let cancel = Button::new("gm-buy-no", words[2].clone()).on_click(|_, w, cx| w.close_dialog(cx));
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .children(payer)
+            .child(div().text_size(px(T_L)).line_height(px(22.)).text_color(c(TEXT)).child(ask.clone()))
+            .child(div().pt(px(4.)).flex().justify_end().gap(px(8.)).child(cancel).child(buy));
+        framed(dialog, words[0].clone(), words[3].clone(), |_, w, cx| w.close_dialog(cx))
+            .w(px(DIALOG_AUTH_W))
+            .centered()
+            .entrance(DialogEntrance::FadeSlide)
+            .child(dialog_body(body))
+    });
+}
+
+/// Buys a paid-access game for the account at the price shown (the app's gameBuy, which checks the price again with
+/// Roblox first); bought, Play comes back, else Roblox's reason says why not.
+fn buy_access(r: &mut Root, place: i64, universe: i64, price: i64, account: String, game: String, cx: &mut Context<Root>) {
+    let Some(link) = r.link.clone() else { return };
+    if !r.games.buying.insert(place) {
+        return;
+    }
+    cx.notify();
+    let rx = link.call("gameBuy", json!({ "universeId": universe, "id": account, "price": price }));
+    cx.spawn(async move |this, cx| {
+        let got = rx.await.unwrap_or_else(|_| Err(String::new()));
+        let _ = this.update(cx, |r, cx| {
+            r.games.buying.remove(&place);
+            match got {
+                Ok(_) => {
+                    // (Owned now: asked again, so Play comes back from Roblox's own answer.)
+                    r.games.access.remove(&(place, account));
+                    r.toast = Some((r.i18n.tv("gp.buyDone", &[("game", game.as_str())]), "ok".into()));
+                }
+                Err(why) => {
+                    let why = if why.is_empty() { r.tr("gp.buyNoAnswer") } else { why };
+                    r.toast = Some((r.i18n.tv("gp.buyFailed", &[("why", why.as_str())]), "warn".into()));
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// The price of a paid-access game the account Play takes first hasn't bought yet (Robux), when known.
+fn must_buy(root: &Root, place: i64) -> Option<(i64, String)> {
+    let first = first_player(root)?;
+    match root.games.access.get(&(place, first.clone()))? {
+        (Some((price, Some(true))), _) if *price > 0 => Some((*price, first)),
+        _ => None,
+    }
+}
+
 fn preselected_join_accounts(root: &Root) -> HashSet<String> {
     root.accounts()
         .iter()
@@ -5418,7 +5760,22 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
     let follow_on = news.as_ref().and_then(|n| n.get("followed")).and_then(Value::as_bool).unwrap_or(false);
     let game_id = open.id.clone();
     let mut acts = div().flex().flex_wrap().items_center().gap(px(8.));
-    if place > 0 {
+    // A paid-access game the account Play takes first hasn't bought: its price in place of Play, as Roblox's page
+    // has it, buying it here for that account (Roblox's Buy window first).
+    let buy = (place > 0).then(|| must_buy(root, place)).flatten();
+    if let Some((price, account)) = buy.clone() {
+        let tip: SharedString = root.tr("gp.buyTip").into();
+        let busy = root.games.buying.contains(&place);
+        acts = acts.child(
+            Button::new("gm-buy", if busy { root.tr("shop.buying") } else { thousands(price) })
+                .icon("robux")
+                .primary()
+                .disabled(busy)
+                .tip(tip)
+                .on_click(cx.listener(move |r, _, window, cx| open_buy(r, place, price, account.clone(), window, cx))),
+        );
+    }
+    if place > 0 && buy.is_none() {
         let (id, picking) = (open.id.clone(), root.games.picking.as_ref().is_some_and(|(g, _)| *g == open.id));
         acts = acts.child(Button::new("gm-play", root.tr("gp.play")).icon("play").primary().on_click(cx.listener(move |r, _, _, cx| {
             r.games.picking = if picking { None } else { Some((id.clone(), preselected_join_accounts(r))) };
@@ -5441,6 +5798,8 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
             }
             cx.notify();
         })));
+    }
+    if place > 0 {
         acts = acts.child(region_button(root, place, cx));
         // Privacy for this game, read from the first account Play would take.
         let pre = preselected_join_accounts(root);

@@ -5,6 +5,7 @@
 // with that account's own sign-in, lent by the app. Roblox draws the new picture a moment after a change, so the
 // avatar is read again then.
 use gpui_kit::{prelude::*, *};
+use gpui_kit::component::input::{InputEvent, InputState};
 use crate::ask::{found, reply};
 
 use crate::{
@@ -130,6 +131,14 @@ pub struct Data {
     swap: Option<Swap>,
     /// What is worn being moved, turned and sized (Adjust accessories, open over the page).
     fit: Option<FitView>,
+    /// The account's pictures being set (Profile picture, open over the page).
+    pic: Option<PicView>,
+    /// The box under Wearing that puts one more thing on by its name or number; what the account owns that can be
+    /// worn (asked once something is typed), and why Roblox didn't put the last one on.
+    add_box: Option<Entity<InputState>>,
+    add_owned: Option<Result<Vec<Owned>, String>>,
+    add_loading: bool,
+    add_said: Option<String>,
     /// The ticket of the avatar's read and of the shelf's page under way (`ticket`): an answer with another is old.
     load_ask: u64,
     shelf_ask: u64,
@@ -177,6 +186,8 @@ enum Change {
     Look(usize),
     /// An emote off the wheel: the emote, and its place there.
     EmoteOff(i64, i64),
+    /// One more thing worn, by its number (the box under Wearing).
+    Add(i64),
 }
 
 const TILE: f32 = 150.;
@@ -721,6 +732,7 @@ fn remember(r: &Root) {
 /// The avatar was read after a change: its model is one kept (shown at once), or Roblox is asked for it.
 fn after_change(r: &mut Root, read: bool, cx: &mut Context<Root>) {
     let user = r.avatar.of;
+    face_changed(r, user);
     let key = r.avatar.got.as_ref().and_then(|g| g.as_ref().ok()).filter(|_| read).and_then(|a| a.key());
     let kept = key.and_then(|key| LOOK_MODELS.with(|l| l.borrow().iter().find(|(u, k, _)| *u == user && *k == key).map(|(_, _, kept)| kept.clone())));
     let Some((model, file)) = kept else {
@@ -738,6 +750,13 @@ fn after_change(r: &mut Root, read: bool, cx: &mut Context<Root>) {
     if lively(&r.avatar) && !r.avatar.spinning {
         start_spin(r, cx);
     }
+}
+
+/// The account's face changed (what it wears, or its headshot): the one kept on this PC is forgotten, and the list's
+/// is asked for again once Roblox has drawn it.
+fn face_changed(r: &Root, user: i64) {
+    roblox::forget_face(user);
+    r.send("faceChanged", serde_json::json!({ "userId": user }));
 }
 
 /// How far round the avatar stands when it first shows; it turns to face you from there.
@@ -920,6 +939,10 @@ fn start_spin(r: &mut Root, cx: &mut Context<Root>) {
                     if r.avatar.of != user || r.avatar.spin_run != run || !lively(&r.avatar) || !on_view(r) {
                         if r.avatar.spin_run == run {
                             r.avatar.spinning = false;
+                        }
+                        // (No picture follows soon: the room kept for the next ones goes.)
+                        if let Some(model) = &r.avatar.solid {
+                            model.let_go();
                         }
                         return false;
                     }
@@ -1493,7 +1516,7 @@ fn change(r: &mut Root, what: Change, cx: &mut Context<Root>) {
     }
     // (The body's changes have no thing of their own to fade: a mark below zero says one is under way.)
     r.avatar.busy = Some(match &what {
-        Change::Off(id) | Change::Outfit(id) | Change::On(id, _) | Change::EmoteOff(id, _) => *id,
+        Change::Off(id) | Change::Outfit(id) | Change::On(id, _) | Change::EmoteOff(id, _) | Change::Add(id) => *id,
         Change::Rig(_) | Change::Colour(_) | Change::Scale(..) => -1,
         Change::Look(i) => -2 - *i as i64,
     });
@@ -1533,6 +1556,7 @@ fn change(r: &mut Root, what: Change, cx: &mut Context<Root>) {
             Change::Scale(which, value) => roblox::set_scale(&cookie, user, *which, *value),
             Change::Look(_) => look.as_ref().ok_or(String::new()).and_then(|l| roblox::wear_look(&cookie, l)),
             Change::EmoteOff(_, slot) => roblox::clear_emote(&cookie, *slot),
+            Change::Add(id) => roblox::add_worn(&cookie, user, *id),
         };
         if done.is_ok() {
             std::thread::sleep(std::time::Duration::from_millis(1200));
@@ -1553,6 +1577,11 @@ fn change(r: &mut Root, what: Change, cx: &mut Context<Root>) {
                 r.avatar.solid_ask = 0;
                 r.avatar.swapping = true;
                 load(r, cx)
+            }
+            // (A refusal the page words itself, under the box.)
+            Err(why) if why.starts_with('!') => {
+                r.avatar.busy = None;
+                r.avatar.add_said = Some(why[1..].to_string());
             }
             Err(why) => {
                 r.avatar.busy = None;
@@ -1685,6 +1714,10 @@ fn stage(root: &Root, a: &Avatar, side: f32, cx: &mut Context<Root>) -> Stateful
         .on_key_down(cx.listener(|r, e: &KeyDownEvent, _, cx| {
             if e.keystroke.key == "escape" && r.avatar.fit.is_some() {
                 close_fit(r, cx);
+                return;
+            }
+            if e.keystroke.key == "escape" && r.avatar.pic.is_some() {
+                close_pic(r, cx);
                 return;
             }
             if e.keystroke.key == "escape" && r.avatar.big {
@@ -1888,6 +1921,27 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
     let tile_w = ((lists_w - TGAP * (cols - 1.)) / cols).floor();
     let busy = av.busy;
 
+    // The account's pictures: Roblox's picture big, its settings beside it (under it, in a narrow window).
+    if av.pic.is_some() {
+        const PANEL_W: f32 = 340.;
+        let side_by = inner >= PANEL_W + 24. + 360.;
+        let tall = (root.window_h.get() - 290.).max(280.);
+        let stage_side = if side_by { (inner - PANEL_W - 24.).clamp(360., 560.).min(tall.max(360.)) } else { inner.min(480.).min(tall) };
+        return crate::scrolled::body(
+            "av-body-pic",
+            div()
+                .px(px(PAGE_X))
+                .pt(px(4.))
+                .pb(px(24.))
+                .flex()
+                .when(side_by, |d| d.items_start().justify_center().gap(px(24.)))
+                .when(!side_by, |d| d.flex_col().items_center().gap(px(16.)))
+                .child(pic_stage(root, stage_side, cx))
+                .child(pic_panel(root, if side_by { (inner - stage_side - 24.).clamp(PANEL_W, 440.) } else { stage_side }, cx)),
+        )
+        .into_any_element();
+    }
+
     // Fitting what is worn: the avatar big (as below), the things to fit beside it (under it, in a narrow window).
     if av.fit.is_some() {
         // Side by side down to the narrowest window (at 860 the list went under the avatar and its sliders under the
@@ -2012,7 +2066,11 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
         .child(div().w_full().flex().justify_center().child(stage(root, a, if wide { side - 28. } else { (side - 28.).min(420.) }, cx)))
         .when(has_picture(av), |d| d.child(div().flex().flex_wrap().items_center().gap(px(8.)).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av3.rooms"))).child(rooms_row(root, cx))))
         .children(worth(root, a))
-        .child(body(root, a, cx));
+        .child(body(root, a, cx))
+        // Its pictures as Roblox shows them to everyone (signed in as it).
+        .when(friends::signed(root).is_some_and(|(_, u, c)| !c.is_empty() && u == av.of), |d| {
+            d.child(div().flex().child(Button::new("av-pic", root.tr("av.pic.open")).icon("image").small().disabled(busy.is_some()).on_click(cx.listener(|r, _, _, cx| open_pic(r, cx)))))
+        });
 
     let section = |title: String, count: Option<usize>, tiles: Vec<AnyElement>, none: &str| {
         div()
@@ -2162,18 +2220,31 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
         .when(av.swap.is_some(), |d| d.child(swap_panel(root, lists_w, cx)))
         .map(|d| if outfits.is_empty() { d.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("av.noOutfits"))) } else { d.child(div().flex().flex_wrap().gap(px(TGAP)).children(outfits)) });
 
-    // What it wears, with "Adjust accessories" in its head when something worn can be (signed in as it).
+    // What it wears, with "Adjust accessories" in its head when something worn can be, and (signed in as it) how many
+    // accessories and layered clothes of the ten each, and the box that puts one more on by its name or number.
     let fit_here = can_fit(root) && !fittable(a).is_empty();
-    let wearing = if fit_here {
+    let wearing = if can_save {
+        let (acc, layered) = roblox::stacked(&a.items);
+        let counts = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .text_size(px(T_S))
+            .font_features(tnum())
+            .text_color(c(MUTED))
+            .child(div().when(acc >= roblox::MOST_STACKED, |d| d.text_color(c(WARN))).child(root.i18n.tv("av.add.accessories", &[("n", &acc.to_string()), ("most", &roblox::MOST_STACKED.to_string())])))
+            .child(sep())
+            .child(div().when(layered >= roblox::MOST_STACKED, |d| d.text_color(c(WARN))).child(root.i18n.tv("av.add.layered", &[("n", &layered.to_string()), ("most", &roblox::MOST_STACKED.to_string())])));
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(
                 section_head(root.tr("av.wearing"), Some(a.items.len()))
-                    .child(Button::new("av-fit", root.tr("av.fit.open")).icon("sliders").small().disabled(busy.is_some()).on_click(cx.listener(|r, _, _, cx| open_fit(r, cx)))),
+                    .when(fit_here, |d| d.child(Button::new("av-fit", root.tr("av.fit.open")).icon("sliders").small().disabled(busy.is_some()).on_click(cx.listener(|r, _, _, cx| open_fit(r, cx))))),
             )
-            .child(div().flex().flex_wrap().gap(px(TGAP)).children(worn))
+            .child(add_box(root, a, lists_w.min(460.), counts, cx))
+            .map(|d| if worn.is_empty() { d.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("av.nothing"))) } else { d.child(div().flex().flex_wrap().gap(px(TGAP)).children(worn)) })
     } else {
         section(root.tr("av.wearing"), Some(a.items.len()), worn, "av.nothing")
     };
@@ -3171,26 +3242,24 @@ const FIT_STEPS: i32 = 50;
 /// One axis: its letter in Roblox's colour for it (X red, Y green, Z blue, as its editor's), the track with its middle
 /// marked and the part from the middle filled, and the value in words. Pressed or dragged anywhere on the track, the
 /// knob goes there; let go, it is saved.
-fn fit_slider(id: usize, letter: Option<&'static str>, tone: u32, s: f32, shown: String, cx: &mut Context<Root>, set: impl Fn(&mut Root, f32, &mut Context<Root>) + 'static) -> Div {
+fn fit_slider(id: usize, pic: bool, lead: Option<Div>, s: f32, shown: String, off: bool, cx: &mut Context<Root>, set: impl Fn(&mut Root, f32, &mut Context<Root>) + 'static) -> Div {
     let set = std::rc::Rc::new(set);
     let mut zones = div().absolute().inset_0().flex();
-    for i in -FIT_STEPS..=FIT_STEPS {
+    for i in (-FIT_STEPS..=FIT_STEPS).filter(|_| !off) {
         let at = i as f32 / FIT_STEPS as f32;
         let (a, b) = (set.clone(), set.clone());
         zones = zones.child(
             div()
-                .id(("fit-z", id * 1000 + (i + FIT_STEPS) as usize))
+                .id((if pic { "pic-z" } else { "fit-z" }, id * 1000 + (i + FIT_STEPS) as usize))
                 .flex_1()
                 .h_full()
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, cx.listener(move |r, _, _, cx| {
-                    if let Some(f) = r.avatar.fit.as_mut() {
-                        f.held = true;
-                    }
+                    hold_slider(r, pic, true);
                     a(r, at, cx);
                 }))
                 .on_mouse_move(cx.listener(move |r, e: &MouseMoveEvent, _, cx| {
-                    if e.pressed_button == Some(MouseButton::Left) && r.avatar.fit.as_ref().is_some_and(|f| f.held) {
+                    if e.pressed_button == Some(MouseButton::Left) && slider_held(r, pic) {
                         b(r, at, cx);
                     }
                 })),
@@ -3198,22 +3267,25 @@ fn fit_slider(id: usize, letter: Option<&'static str>, tone: u32, s: f32, shown:
     }
     let part = (s + 1.) / 2.;
     let fill = if s >= 0. { (0.5, part - 0.5) } else { (part, 0.5 - part) };
-    let let_go = |r: &mut Root, cx: &mut Context<Root>| {
-        if r.avatar.fit.as_mut().is_some_and(|f| std::mem::take(&mut f.held)) {
-            save_fit(r, cx);
+    let let_go = move |r: &mut Root, cx: &mut Context<Root>| {
+        if slider_held(r, pic) {
+            hold_slider(r, pic, false);
+            if pic {
+                save_pic(r, cx);
+            } else {
+                save_fit(r, cx);
+            }
         }
     };
     div()
         .flex()
         .items_center()
         .gap(px(10.))
-        .child(match letter {
-            Some(l) => div().size(px(20.)).flex_none().rounded_full().bg(c(tone)).flex().items_center().justify_center().text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(c(WHITE)).child(l),
-            None => div().size(px(20.)).flex_none().flex().items_center().justify_center().child(icon("focus", 14., c(TEXT_2))),
-        })
+        .when(off, |d| d.opacity(0.45))
+        .children(lead)
         .child(
             div()
-                .id(("fit-track", id))
+                .id((if pic { "pic-track" } else { "fit-track" }, id))
                 .relative()
                 .flex_1()
                 .h(px(24.))
@@ -3235,6 +3307,21 @@ fn fit_slider(id: usize, letter: Option<&'static str>, tone: u32, s: f32, shown:
                 .on_mouse_up_out(MouseButton::Left, cx.listener(move |r, _, _, cx| let_go(r, cx))),
         )
         .child(div().w(px(52.)).flex_none().text_right().text_size(px(T_S)).font_features(tnum()).text_color(c(TEXT_2)).child(shown))
+}
+
+/// Whether a slider of Adjust accessories (or of Profile picture) is held; held or let go.
+fn slider_held(r: &Root, pic: bool) -> bool {
+    if pic { r.avatar.pic.as_ref().is_some_and(|p| p.held) } else { r.avatar.fit.as_ref().is_some_and(|f| f.held) }
+}
+
+fn hold_slider(r: &mut Root, pic: bool, on: bool) {
+    if pic {
+        if let Some(p) = r.avatar.pic.as_mut() {
+            p.held = on;
+        }
+    } else if let Some(f) = r.avatar.fit.as_mut() {
+        f.held = on;
+    }
 }
 
 /// A value in words: a place in studs with its sign, a turn in degrees, a size in per cent.
@@ -3342,7 +3429,11 @@ fn fit_panel(root: &Root, a: &Avatar, w: f32, cx: &mut Context<Root>) -> Div {
                 let letter = (way != 2).then(|| ["X", "Y", "Z"][axis]);
                 // (The number goes the way the knob does: on an axis Roblox runs the other way it is said with its
                 // sign turned, so a knob right of the middle never reads as minus.)
-                sliders = sliders.child(fit_slider(way * 3 + axis, letter, TONES[axis], slider_at(v, lo, mid, hi, inv), fit_words(way, if inv { -v } else { v }), cx, move |r, s, cx| {
+                let lead = match letter {
+                    Some(l) => div().size(px(20.)).flex_none().rounded_full().bg(c(TONES[axis])).flex().items_center().justify_center().text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(c(WHITE)).child(l),
+                    None => div().size(px(20.)).flex_none().flex().items_center().justify_center().child(icon("focus", 14., c(TEXT_2))),
+                };
+                sliders = sliders.child(fit_slider(way * 3 + axis, false, Some(lead), slider_at(v, lo, mid, hi, inv), fit_words(way, if inv { -v } else { v }), false, cx, move |r, s, cx| {
                     set_fit(r, id, way, axis, slider_value(s, lo, mid, hi, inv), cx)
                 }));
             }
@@ -3399,4 +3490,551 @@ fn fit_panel(root: &Root, a: &Avatar, w: f32, cx: &mut Context<Root>) -> Div {
                     }
                 }))),
         )
+}
+
+// ───────────────────────── the account's pictures ─────────────────────────
+
+/// The account's two pictures as Roblox draws them for everyone (its profile, friends lists, games): the headshot and
+/// the full body, each posed in an emote it owns and seen through its own camera (field of view, turn, and the
+/// headshot's distance), as the Roblox app's avatar editor lets. Roblox's picture shows big beside the settings; a
+/// change is saved to Roblox at once (a slider when let go), and Roblox's new picture is asked for until it comes.
+pub struct PicView {
+    /// 1 the headshot, 2 the full body.
+    kind: u8,
+    /// How Roblox draws each now (None while asked; index kind - 1), and as set here.
+    looks: Option<Result<[roblox::PictureLook; 2], String>>,
+    set: [roblox::PictureLook; 2],
+    /// Roblox's picture of each as last drawn, and whether a new one is awaited.
+    pics: [String; 2],
+    redrawing: [bool; 2],
+    /// The emotes the account owns (None while asked), and all of them shown (else the first few).
+    emotes: Option<Result<Vec<Owned>, String>>,
+    all_emotes: bool,
+    /// A slider held; a save on its way, and another wanted after it.
+    held: bool,
+    saving: bool,
+    again: bool,
+    /// When Roblox last took a save (said for a moment).
+    saved_at: Option<std::time::Instant>,
+}
+
+const PIC_PLAIN: [roblox::PictureLook; 2] = [
+    roblox::PictureLook { kind: 1, emote: 0, fov: 30., turn: 0., distance: -1. },
+    roblox::PictureLook { kind: 2, emote: 0, fov: 30., turn: 0., distance: -1. },
+];
+
+/// Emotes shown before "Show all".
+const PIC_EMOTES_FIRST: usize = 12;
+
+fn open_pic(r: &mut Root, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r).filter(|(_, u, c)| !c.is_empty() && *u == r.avatar.of) else { return };
+    r.avatar.pic = Some(PicView {
+        kind: 1,
+        looks: None,
+        set: PIC_PLAIN,
+        pics: [String::new(), String::new()],
+        redrawing: [false; 2],
+        emotes: None,
+        all_emotes: false,
+        held: false,
+        saving: false,
+        again: false,
+        saved_at: None,
+    });
+    let looks = {
+        let cookie = cookie.clone();
+        roblox::run(move || roblox::picture_looks(&cookie))
+    };
+    reply(looks, cx, move |r, got, cx| {
+        if r.avatar.of != user {
+            return;
+        }
+        let Some(p) = r.avatar.pic.as_mut() else { return };
+        let got = got.map(|list| {
+            let mut both = PIC_PLAIN;
+            for l in list {
+                both[usize::from(l.kind - 1)] = l;
+            }
+            both
+        });
+        if let Ok(both) = &got {
+            p.set = *both;
+        }
+        p.looks = Some(got);
+        cx.notify();
+    });
+    let emotes = {
+        let cookie = cookie.clone();
+        roblox::run(move || roblox::owned_emotes(&cookie, user))
+    };
+    reply(emotes, cx, move |r, got, cx| {
+        if r.avatar.of != user {
+            return;
+        }
+        if let Some(p) = r.avatar.pic.as_mut() {
+            p.emotes = Some(got);
+        }
+        cx.notify();
+    });
+    for kind in [1u8, 2] {
+        let rx = roblox::run(move || -> Result<String, String> { Ok(roblox::picture_now(user, kind)) });
+        reply(rx, cx, move |r, got, cx| {
+            if r.avatar.of != user {
+                return;
+            }
+            if let (Some(p), Ok(url)) = (r.avatar.pic.as_mut(), got) {
+                p.pics[usize::from(kind - 1)] = url;
+            }
+            cx.notify();
+        });
+    }
+    cx.notify();
+}
+
+/// Back to the page. A slider moved and not yet saved is saved first.
+fn close_pic(r: &mut Root, cx: &mut Context<Root>) {
+    save_pic(r, cx);
+    r.avatar.pic = None;
+    cx.notify();
+}
+
+/// The picture shown's settings changed here (`f` on the one shown); saved at once unless a slider is held.
+fn set_pic(r: &mut Root, cx: &mut Context<Root>, f: impl FnOnce(&mut roblox::PictureLook)) {
+    let Some(p) = r.avatar.pic.as_mut() else { return };
+    let k = usize::from(p.kind - 1);
+    f(&mut p.set[k]);
+    let held = p.held;
+    if !held {
+        save_pic(r, cx);
+    }
+    cx.notify();
+}
+
+/// What was set here and Roblox doesn't have yet, sent (one picture at a time); then Roblox's new picture of it is
+/// asked for every two seconds until it is another than the one shown (twenty seconds at most).
+fn save_pic(r: &mut Root, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r).filter(|(_, u, c)| !c.is_empty() && *u == r.avatar.of) else { return };
+    let Some(p) = r.avatar.pic.as_mut() else { return };
+    let Some(Ok(had)) = &p.looks else { return };
+    let Some(look) = (0..2).map(|k| p.set[k]).find(|l| *l != had[usize::from(l.kind - 1)]) else { return };
+    if p.saving {
+        p.again = true;
+        return;
+    }
+    p.saving = true;
+    p.again = false;
+    r.avatar.refused = None;
+    let old_pic = p.pics[usize::from(look.kind - 1)].clone();
+    cx.notify();
+    let rx = roblox::run(move || roblox::set_picture_look(&cookie, &look));
+    reply(rx, cx, move |r, done, cx| {
+        if r.avatar.of != user {
+            return;
+        }
+        let Some(p) = r.avatar.pic.as_mut() else { return };
+        p.saving = false;
+        let k = usize::from(look.kind - 1);
+        match done {
+            Ok(()) => {
+                if let Some(Ok(had)) = p.looks.as_mut() {
+                    had[k] = look;
+                }
+                p.saved_at = Some(std::time::Instant::now());
+                p.redrawing[k] = true;
+                if look.kind == 1 {
+                    face_changed(r, user);
+                }
+                let rx = roblox::run(move || -> Result<String, String> {
+                    let mut now = String::new();
+                    for _ in 0..10 {
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        now = roblox::picture_now(user, look.kind);
+                        if !now.is_empty() && now != old_pic {
+                            break;
+                        }
+                    }
+                    Ok(now)
+                });
+                reply(rx, cx, move |r, got, cx| {
+                    if r.avatar.of != user {
+                        return;
+                    }
+                    if let Some(p) = r.avatar.pic.as_mut() {
+                        p.redrawing[k] = false;
+                        if let Ok(url) = got {
+                            if !url.is_empty() {
+                                p.pics[k] = url;
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+                // ("Saved" goes after a moment.)
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(2600)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+            Err(why) => {
+                // (What Roblox refused goes back to what it has.)
+                if let Some(Ok(had)) = &p.looks {
+                    p.set[k] = had[k];
+                }
+                r.avatar.refused = Some(if why.is_empty() { "Roblox".into() } else { why });
+            }
+        }
+        let again = r.avatar.pic.as_mut().is_some_and(|p| std::mem::take(&mut p.again));
+        if again {
+            save_pic(r, cx);
+        }
+        cx.notify();
+    });
+}
+
+/// Roblox's picture of the kind shown, big: the headshot in a circle as Roblox shows it, the full body whole; a word
+/// over it while Roblox draws a new one.
+fn pic_stage(root: &Root, side: f32, cx: &mut Context<Root>) -> Div {
+    let Some(p) = &root.avatar.pic else { return div() };
+    let k = usize::from(p.kind - 1);
+    let url = &p.pics[k];
+    let shown = (!url.is_empty()).then(|| images::pic_pair(url, side, side, cx)).flatten();
+    let head = p.kind == 1;
+    let inner = if head { (side * 0.78).floor() } else { side };
+    let pic = div()
+        .size(px(inner))
+        .flex_none()
+        .when(head, |d| d.rounded_full().overflow_hidden().bg(c(RAISED_2)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .map(|d| match shown {
+            Some((src, key)) => d.child(fade_in(img(src).size(px(inner)).object_fit(ObjectFit::Contain), &key)),
+            None => d.child(spinner(18., c(MUTED))),
+        });
+    div()
+        .relative()
+        .flex_none()
+        .w(px(side))
+        .h(px(side))
+        .rounded(px(R_M))
+        .overflow_hidden()
+        .bg(c(INSET))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(pic)
+        .when(p.redrawing[k], |d| d.child(stage_note(root.tr("av.pic.redrawing"), true)))
+}
+
+/// A camera setting's value in words: the field of view and turn in degrees, the distance in per cent.
+fn pic_words(part: usize, v: f64) -> String {
+    match part {
+        0 => format!("{v:.0}°"),
+        1 if v.abs() < 0.5 => "0°".into(),
+        1 => format!("{v:+.0}°"),
+        _ => format!("{:.0}%", v * 100.),
+    }
+}
+
+/// Beside the picture: Back and the title, what saving is doing; which picture; its own camera on or Roblox's; the
+/// emote it is posed in (or the emotes owned to pick one); the camera's sliders; Reset.
+fn pic_panel(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
+    let av = &root.avatar;
+    let Some(p) = &av.pic else { return div() };
+    let k = usize::from(p.kind - 1);
+    let look = p.set[k];
+    let ready = matches!(p.looks, Some(Ok(_)));
+    let status: Option<Div> = if p.saving {
+        Some(div().flex().items_center().gap(px(6.)).text_size(px(T_S)).text_color(c(TEXT_2)).child(spinner(12., c(TEXT_2))).child(root.tr("av.fit.saving")))
+    } else if p.saved_at.is_some_and(|t| t.elapsed().as_secs_f32() < 2.5) {
+        Some(div().flex().items_center().gap(px(6.)).text_size(px(T_S)).text_color(c(OK)).child(icon("check", 13., c(OK))).child(root.tr("av.fit.saved")))
+    } else {
+        None
+    };
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(Button::new("pic-back", root.tr("av.back")).icon("chevronLeft").small().quiet().on_click(cx.listener(|r, _, _, cx| close_pic(r, cx))))
+        .child(div().flex_1().min_w_0().truncate().text_size(px(T_GROUP)).font_weight(FontWeight::SEMIBOLD).child(root.tr("av.pic.open")))
+        .children(status);
+    let this = cx.entity().downgrade();
+    let kinds = Segmented::new("pic-kind", p.kind.to_string()).item("1", root.tr("av.pic.headshot")).item("2", root.tr("av.pic.body")).on_select(move |v, _, cx| {
+        let kind: u8 = if v.parse::<u8>().unwrap_or(1) == 2 { 2 } else { 1 };
+        let _ = this.update(cx, |r, cx| {
+            save_pic(r, cx);
+            if let Some(p) = r.avatar.pic.as_mut() {
+                p.kind = kind;
+            }
+            cx.notify();
+        });
+    });
+    let mut panel = surface()
+        .w(px(w))
+        .flex_none()
+        .p(px(18.))
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(head)
+        .when_some(av.refused.clone(), |d, why| d.child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.i18n.tv("av.refused", &[("why", &why)]))))
+        .child(div().flex().child(kinds));
+    match &p.looks {
+        None => return panel.child(div().flex().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(MUTED)).child(spinner(14., c(MUTED))).child(root.tr("av.loading"))),
+        Some(Err(why)) => {
+            return panel.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("av.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])));
+        }
+        Some(Ok(_)) => {}
+    }
+
+    // Its own camera, or Roblox's.
+    panel = panel.child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.tr("av.pic.own")))
+                    .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(if look.custom() { "av.pic.ownOn" } else { "av.pic.ownOff" }))),
+            )
+            .child(Switch::new("pic-own", look.custom()).disabled(!ready || p.saving).on_toggle(cx.listener(|r, on: &bool, _, cx| {
+                let on = *on;
+                set_pic(r, cx, |l| l.distance = if on { 1. } else { -1. });
+            }))),
+    );
+
+    // The emote it stands in: the one set, or those owned to pick from. (Roblox poses the headshot only with its own
+    // camera on; the full body either way.)
+    let posable = look.kind == 2 || look.custom();
+    let emote_head = div().flex().items_baseline().gap(px(8.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.tr("av.pic.emote"))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av.pic.emoteHow")));
+    let owned: &[Owned] = match &p.emotes {
+        Some(Ok(list)) => list,
+        _ => &[],
+    };
+    let emote_body: AnyElement = if look.emote != 0 {
+        let it = owned.iter().find(|o| o.id == look.emote);
+        let wheel = match &av.got {
+            Some(Ok(a)) => a.emotes.iter().find(|e| e.id == look.emote).map(|e| (e.name.clone(), e.pic.clone())),
+            _ => None,
+        };
+        let (name, url) = it.map(|o| (o.name.clone(), o.pic.clone())).or(wheel).unwrap_or_else(|| (format!("#{}", look.emote), String::new()));
+        div()
+            .p(px(10.))
+            .rounded(px(R_M))
+            .border_1()
+            .border_color(c(LINE))
+            .bg(ca(WHITE, 0.025))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(div().size(px(44.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).flex().items_center().justify_center().when_some(picture(&url, cx), |d, pic| d.child(img(pic).size_full().object_fit(ObjectFit::Contain))))
+            .child(div().flex_1().min_w_0().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(name))
+            .child(IconButton::new("pic-emote-off", "x").size(28.).disabled(p.saving).tip(root.tr("av.pic.emoteOff")).on_click(cx.listener(|r, _, _, cx| set_pic(r, cx, |l| l.emote = 0))))
+            .into_any_element()
+    } else {
+        match &p.emotes {
+            None => div().flex().items_center().gap(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(spinner(12., c(MUTED))).child(root.tr("av.loading")).into_any_element(),
+            Some(Err(why)) => div().text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("av.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
+            Some(Ok(list)) if list.is_empty() => div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av.pic.noEmotes")).into_any_element(),
+            Some(Ok(list)) => {
+                // (Three or four to a row, as the panel is wide.)
+                let gap = 8.;
+                let cols = ((w - 36. + gap) / (84. + gap)).floor().max(3.);
+                let tile = ((w - 36. - gap * (cols - 1.)) / cols).floor();
+                let shown = if p.all_emotes { list.len() } else { list.len().min(PIC_EMOTES_FIRST) };
+                let tiles = list[..shown].iter().map(|o| {
+                    let id = o.id;
+                    pick_tile(("pic-emote", (id as u64 % 1_000_000_007) as usize), tile, &o.pic, None, o.name.clone(), None, false, cx)
+                        .when(!p.saving, |d| d.on_click(cx.listener(move |r, _, _, cx| set_pic(r, cx, |l| l.emote = id))))
+                        .into_any_element()
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(div().flex().flex_wrap().gap(px(gap)).children(tiles))
+                    .when(list.len() > PIC_EMOTES_FIRST && !p.all_emotes, |d| {
+                        d.child(div().flex().child(Button::new("pic-emotes-all", root.i18n.tv("av.pic.allEmotes", &[("n", &list.len().to_string())])).small().quiet().on_click(cx.listener(|r, _, _, cx| {
+                            if let Some(p) = r.avatar.pic.as_mut() {
+                                p.all_emotes = true;
+                            }
+                            cx.notify();
+                        }))))
+                    })
+                    .into_any_element()
+            }
+        }
+    };
+    panel = panel.child(div().flex().flex_col().gap(px(10.)).when(!posable, |d| d.opacity(0.45)).child(emote_head).child(if posable { emote_body } else { div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av.pic.emoteNeedsOwn")).into_any_element() }));
+
+    // The camera: field of view, turn, and (the headshot's) distance; each slider's middle Roblox's own setting.
+    let bounds = roblox::picture_bounds(look.kind);
+    let parts: Vec<usize> = if look.kind == 1 { vec![0, 1, 2] } else { vec![0, 1] };
+    let mut camera = div().flex().flex_col().gap(px(12.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.tr("av.pic.camera")));
+    for part in parts {
+        let (lo, hi) = bounds[part];
+        let mid = [30., 0., 1.][part];
+        let v = [look.fov, look.turn, if look.custom() { look.distance } else { 1. }][part];
+        let label = root.tr(["av.pic.fov", "av.pic.turn", "av.pic.distance"][part]);
+        let slider = fit_slider(part, true, None, slider_at(v, lo, mid, hi, false), pic_words(part, v), !look.custom() || p.saving, cx, move |r, s, cx| {
+            let v = slider_value(s, lo, mid, hi, false);
+            set_pic(r, cx, |l| match part {
+                0 => l.fov = v,
+                1 => l.turn = v,
+                _ => l.distance = v,
+            });
+        });
+        camera = camera.child(div().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_S)).text_color(c(TEXT_2)).child(label)).child(slider));
+    }
+    if !look.custom() {
+        camera = camera.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av.pic.cameraNeedsOwn")));
+    }
+    let changed = look != PIC_PLAIN[k];
+    panel
+        .child(camera)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.))
+                .child(div().flex_1().min_w_0().text_size(px(T_S)).line_height(px(18.)).text_color(c(MUTED)).child(root.tr("av.pic.how")))
+                .child(Button::new("pic-reset", root.tr("av.fit.resetOne")).icon("refresh").small().disabled(!changed || p.saving).on_click(cx.listener(move |r, _, _, cx| {
+                    let plain = PIC_PLAIN[k];
+                    set_pic(r, cx, |l| *l = plain);
+                }))),
+        )
+}
+
+// ───────────────────────── one more thing worn, by its name or number ─────────────────────────
+
+/// The box under Wearing, made the first time the Avatar view shows. Typing asks once for what the account owns (to
+/// find a thing by its name); Enter puts on the number typed, or the first thing found by the name.
+pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    if r.avatar.add_box.is_some() || r.page != crate::pages::Page::Games || r.games.view != crate::pages::games::View::Avatar {
+        return;
+    }
+    let e = cx.new(|cx| InputState::new(window, cx).placeholder(r.tr("av.add.hint")));
+    cx.subscribe_in(&e, window, |r: &mut Root, e, ev: &InputEvent, window, cx| match ev {
+        InputEvent::PressEnter { .. } => {
+            let words = e.read(cx).value().trim().to_string();
+            let id = match words.parse::<i64>() {
+                Ok(id) if id > 0 => Some(id),
+                _ => add_matches(r, &words).first().map(|o| o.id),
+            };
+            if let Some(id) = id {
+                r.avatar.add_said = None;
+                change(r, Change::Add(id), cx);
+                e.update(cx, |st, cx| st.set_value("", window, cx));
+            }
+            cx.notify();
+        }
+        InputEvent::Change => {
+            r.avatar.add_said = None;
+            want_owned(r, cx);
+            cx.notify();
+        }
+        _ => {}
+    })
+    .detach();
+    r.avatar.add_box = Some(e);
+}
+
+/// What the account owns that can be worn, asked once (a name typed in the box).
+fn want_owned(r: &mut Root, cx: &mut Context<Root>) {
+    if r.avatar.add_owned.is_some() || r.avatar.add_loading {
+        return;
+    }
+    let Some((_, user, cookie)) = friends::signed(r).filter(|(_, u, c)| !c.is_empty() && *u == r.avatar.of) else { return };
+    let words = r.avatar.add_box.as_ref().map(|e| input_text(e, cx)).unwrap_or_default();
+    if words.trim().is_empty() || words.trim().parse::<i64>().is_ok() {
+        return;
+    }
+    r.avatar.add_loading = true;
+    let rx = roblox::run(move || roblox::owned_wearables(&cookie, user));
+    reply(rx, cx, move |r, got, cx| {
+        if r.avatar.of != user {
+            return;
+        }
+        r.avatar.add_loading = false;
+        r.avatar.add_owned = Some(got);
+        cx.notify();
+    });
+}
+
+/// The things owned whose name holds the words, not worn already (eight at most).
+fn add_matches<'a>(r: &'a Root, words: &str) -> Vec<&'a Owned> {
+    let words = words.trim().to_lowercase();
+    let (Some(Ok(owned)), false) = (&r.avatar.add_owned, words.is_empty()) else { return Vec::new() };
+    let worn: Vec<i64> = match &r.avatar.got {
+        Some(Ok(a)) => a.items.iter().map(|i| i.id).collect(),
+        _ => Vec::new(),
+    };
+    owned.iter().filter(|o| !worn.contains(&o.id) && o.name.to_lowercase().contains(&words)).take(8).collect()
+}
+
+/// The box, the counts beside it, and under it: what was found by the name typed (a click puts it on), the number to
+/// press Enter on, or why Roblox didn't put the last one on.
+fn add_box(root: &Root, _a: &Avatar, w: f32, counts: Div, cx: &mut Context<Root>) -> Div {
+    let av = &root.avatar;
+    let Some(e) = &av.add_box else { return div().child(counts) };
+    let words = input_text(e, cx).trim().to_string();
+    let id = words.parse::<i64>().ok().filter(|n| *n > 0);
+    let busy = av.busy.is_some();
+    let below: Option<AnyElement> = if let Some(why) = &av.add_said {
+        Some(div().text_size(px(T_S)).text_color(c(WARN)).child(root.tr(&format!("av.add.err.{why}"))).into_any_element())
+    } else if words.is_empty() {
+        None
+    } else if let Some(id) = id {
+        Some(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("av.add.byId", &[("id", &id.to_string())])).into_any_element())
+    } else if av.add_loading || av.add_owned.is_none() {
+        Some(div().flex().items_center().gap(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(spinner(12., c(MUTED))).child(root.tr("av.loading")).into_any_element())
+    } else if let Some(Err(why)) = &av.add_owned {
+        Some(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("av.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element())
+    } else {
+        let found = add_matches(root, &words);
+        if found.is_empty() {
+            Some(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av.add.none")).into_any_element())
+        } else {
+            let rows = found.into_iter().map(|o| {
+                let id = o.id;
+                let pic = (!o.pic.is_empty()).then(|| images::pic_sq(&o.pic, 32., cx)).flatten();
+                hot(("av-add-row", (id as u64 % 1_000_000_007) as usize))
+                    .h(px(44.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .rounded(px(R_M))
+                    .when(busy, |d| d.opacity(0.5))
+                    .child(div().size(px(32.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Contain))))
+                    .child(div().flex_1().min_w_0().text_size(px(T_M)).truncate().child(o.name.clone()))
+                    .child(icon("plus", 14., c(MUTED)))
+                    .when(!busy, |d| {
+                        d.on_click(cx.listener(move |r, _, window, cx| {
+                            r.avatar.add_said = None;
+                            change(r, Change::Add(id), cx);
+                            if let Some(b) = r.avatar.add_box.clone() {
+                                b.update(cx, |st, cx| st.set_value("", window, cx));
+                            }
+                        }))
+                    })
+                    .into_any_element()
+            });
+            Some(div().p(px(4.)).rounded(px(R_M)).border_1().border_color(c(LINE)).bg(c(RAISED)).flex().flex_col().children(rows).into_any_element())
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(div().flex().flex_wrap().items_center().gap(px(12.)).child(div().w(px(w)).child(field(e, Some("plus")).h(px(34.)))).child(counts))
+        .when_some(below, |d, b| d.child(div().w(px(w)).child(b)))
 }

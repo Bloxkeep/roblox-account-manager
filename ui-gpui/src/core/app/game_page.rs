@@ -84,6 +84,41 @@ impl App {
         Ok(change(Some(passed)).await?.0)
     }
 
+    /// A paid-access game's price in Robux (Roblox's games-product-info, no sign-in) and whether this account still
+    /// has to buy it (its playability says PurchaseRequired, as Roblox's client asks before joining): Roblox's page
+    /// shows the price in place of Play then. `price` 0: free to enter; `mustBuy` null: not known for this account.
+    pub async fn game_access(&self, universe: i64, account: Guid) -> Res<Value> {
+        self.vault(|_| ())?;
+        if universe <= 0 {
+            return Ok(json!({ "price": 0, "mustBuy": null }));
+        }
+        let price = rt::blocking(move || roblox_api::get_access_price(universe, &Cancel::new())).await.unwrap_or(None).unwrap_or(0);
+        let account = self.find_account(account).filter(|a| a.realm.is_empty() && a.cookie_valid != Some(false) && !a.cookie.is_empty());
+        let must_buy = match account.filter(|_| price > 0) {
+            Some(a) => rt::blocking(move || roblox_api::get_playability(&a.cookie, &a.realm, universe, &Cancel::new()))
+                .await
+                .ok()
+                .flatten()
+                .map(|p| matches!(p.status, Some(10 | 21))),
+            None => None,
+        };
+        Ok(json!({ "price": price, "mustBuy": must_buy }))
+    }
+
+    /// Buys a paid-access game for this account at the `price` its page showed (roblox_api::buy_access: a changed
+    /// price is not bought).
+    pub async fn game_buy(&self, universe: i64, account: Guid, price: i64) -> Res<Value> {
+        self.vault(|_| ())?;
+        let Some(a) = self.find_account(account).filter(|a| a.realm.is_empty() && a.cookie_valid != Some(false) && !a.cookie.is_empty()) else {
+            return Err(Fail::user(l::t("Select a signed-in Roblox Global account.")));
+        };
+        if universe <= 0 || price <= 0 {
+            return Err(Fail::user(l::t("This game isn't for sale now.")));
+        }
+        rt::blocking(move || roblox_api::buy_access(&a.cookie, universe, price, &Cancel::new())).await?;
+        Ok(json!({ "bought": true }))
+    }
+
     pub async fn game_social_links(&self, universe: i64, account: Guid) -> Res<Value> {
         self.vault(|_| ())?;
         let Some(account) = self.find_account(account).filter(|a| {

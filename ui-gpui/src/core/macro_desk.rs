@@ -556,8 +556,7 @@ impl Turn {
         self.turns.lock().unwrap_or_else(|e| e.into_inner()).remove(&((self as *const Turn).cast::<()>() as usize));
         for (window, style) in through {
             if is_window(window) {
-                // SAFETY: plain call on a window of ours.
-                unsafe { SetWindowLongW(hwnd(window), GWL_EXSTYLE, style) };
+                set_ex_style(window, style);
             }
         }
         if let Some(c) = self.cursor {
@@ -682,13 +681,11 @@ impl IMacroTurn for Turn {
                 st.through.push((root, style));
                 style
             };
-            // SAFETY: plain calls on a window of ours.
-            unsafe {
-                SetWindowLongW(hwnd(root), GWL_EXSTYLE, style | WS_EX_LAYERED as i32 | WS_EX_TRANSPARENT as i32);
-                // Newly layered, a window shows nothing until it is given its opacity.
-                if style & WS_EX_LAYERED as i32 == 0 {
-                    SetLayeredWindowAttributes(hwnd(root), 0, 255, LWA_ALPHA);
-                }
+            set_ex_style(root, style | WS_EX_LAYERED as i32 | WS_EX_TRANSPARENT as i32);
+            // Newly layered, a window shows nothing until it is given its opacity.
+            if style & WS_EX_LAYERED as i32 == 0 {
+                // SAFETY: plain call on a window of ours.
+                unsafe { SetLayeredWindowAttributes(hwnd(root), 0, 255, LWA_ALPHA) };
             }
             // Given back meanwhile (abort, from the app's thread): its style was put back before this change, so again.
             let missed = {
@@ -696,8 +693,7 @@ impl IMacroTurn for Turn {
                 st.done && !st.through.iter().any(|w| w.0 == root)
             };
             if missed && is_window(root) {
-                // SAFETY: plain call on a window of ours.
-                unsafe { SetWindowLongW(hwnd(root), GWL_EXSTYLE, style) };
+                set_ex_style(root, style);
                 return false;
             }
         }
@@ -789,4 +785,13 @@ impl<T: Clone> Default for HeldInputs<T> {
     fn default() -> Self {
         HeldInputs::new()
     }
+}
+
+/// A Roblox window's extended style. SetWindowLong sends WM_STYLECHANGING/WM_STYLECHANGED and waits for them: on a
+/// thread of its own (window_calls), so a window slow to answer doesn't hold this one.
+fn set_ex_style(window: isize, style: i32) {
+    super::window_calls::wait(window, "style", move || {
+        // SAFETY: plain call; only the extended style is written.
+        unsafe { SetWindowLongW(hwnd(window), GWL_EXSTYLE, style) };
+    });
 }
