@@ -39,6 +39,36 @@ Thêm nữa: chống AFK và tự vào lại để ở lại trong game, Theo d�
 
 Danh sách đầy đủ mọi tính năng và hướng dẫn có ảnh: [trang web của Bloxkeep](https://bloxkeep.github.io/roblox-account-manager/vi/#all).
 
+### Tab Roblox
+
+Roblox của từng tài khoản ngay trong Bloxkeep, không cần mở trình duyệt: mỗi tài khoản một tab, mỗi tab đủ các trang dưới đây.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox.webp" width="420" alt="Trang Game: bạn bè kèm nút Vào cùng và các game đang chơi dở"><br><b>Game</b><br>Bạn bè đang online kèm nút Vào cùng, các game từng tài khoản đang chơi dở, bảng xếp hạng của Roblox, và tìm game ngay khi gõ.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/friends.webp" width="420" alt="Bạn bè: lời mời kết bạn với nút Chấp nhận"><br><b>Bạn bè</b><br>Mọi người bạn, ai đang online hay đang chơi, và lời mời kết bạn chấp nhận bằng một cú bấm.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/avatar.webp" width="420" alt="Avatar: avatar 3D cạnh các món đang mặc"><br><b>Avatar</b><br>Avatar 3D, mọi món đang mặc, màu da, R6 hay R15, và bộ đồ trị giá bao nhiêu.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/profile.webp" width="420" alt="Hồ sơ: banner, bài hát hồ sơ và các con số của tài khoản"><br><b>Hồ sơ</b><br>Hồ sơ của tài khoản với banner, bài hát hồ sơ, các con số và bộ sưu tập game.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/communities.webp" width="420" alt="Cộng đồng: một cộng đồng với thành viên và quyền của bạn"><br><b>Cộng đồng</b><br>Thành viên, vai trò và quyền của bạn trong từng cộng đồng, cửa hàng, game và đồng minh; nhiều tài khoản cùng tham gia một lúc.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/shop.webp" width="420" alt="Cửa hàng: lưới các món miễn phí"><br><b>Cửa hàng</b><br>Quần áo, phụ kiện và hoạt ảnh, đồ miễn phí mới, Limited, và các món bạn theo dõi chờ giảm giá.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/deals.webp" width="420" alt="Limited giá hời: các Limited kèm mức rẻ hơn RAP"><br><b>Limited giá hời</b><br>Các Limited đang bán dưới RAP hoặc Value, món hời nhất lên đầu.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/inbox.webp" width="420" alt="Hộp thư: chat với bạn bè và nhóm"><br><b>Hộp thư</b><br>Chat riêng và chat nhóm, tin nhắn, thông báo, Robux và giao dịch.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/inventory.webp" width="420" alt="Kho đồ: phụ kiện của tài khoản"><br><b>Kho đồ</b><br>Mọi thứ từng tài khoản sở hữu, theo từng loại, và các server riêng đang trả phí.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/mods.webp" width="420" alt="Mod: skybox, texture và hiệu ứng để cài"><br><b>Mod</b><br>Skybox, texture, font và hiệu ứng cho Roblox, cài bằng một cú bấm.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/settings.webp" width="420" alt="Cài đặt: tình trạng và thông tin của tài khoản"><br><b>Cài đặt</b><br>Cài đặt Roblox của tài khoản: tình trạng và vi phạm, quyền riêng tư, nơi đang đăng nhập và giao dịch.</td>
+</tr>
+</table>
+
 ## Tải về và cài đặt
 
 Windows 10 hoặc 11, 64-bit. Không cần cài thêm gì trước.

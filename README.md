@@ -46,6 +46,36 @@ Also: anti-AFK and auto-rejoin to stay in game, the Game monitor and a mini wind
 
 Every feature in one list and the illustrated guide: [Bloxkeep's website](https://bloxkeep.github.io/roblox-account-manager/#all).
 
+### The Roblox tab
+
+Each account's Roblox inside Bloxkeep, no browser needed: one tab per account, each with every page below.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox.webp" width="420" alt="The Games page: friends with Join and the games to keep playing"><br><b>Games</b><br>Friends online with Join, the games each account keeps playing, Roblox's charts, and search as you type.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/friends.webp" width="420" alt="Friends: friend requests with Accept"><br><b>Friends</b><br>Every friend, who is online or playing, and friend requests to accept in one click.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/avatar.webp" width="420" alt="Avatar: the avatar in 3D beside what it wears"><br><b>Avatar</b><br>The avatar in 3D, everything it wears, skin colour, R6 or R15, and what the outfit is worth.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/profile.webp" width="420" alt="Profile: banner, profile song and the account's figures"><br><b>Profile</b><br>The account's profile with a banner, a profile song, its figures and a collection of games.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/communities.webp" width="420" alt="Communities: a community with its members and your permissions"><br><b>Communities</b><br>Each community's members, roles and your permissions, its store, games and allies; join with several accounts at once.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/shop.webp" width="420" alt="Marketplace: free items in a grid"><br><b>Marketplace</b><br>Clothing, accessories and animations, new free items, Limiteds, and the items you watch for a lower price.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/deals.webp" width="420" alt="Limited deals: Limiteds with how far under their RAP they sell"><br><b>Limited deals</b><br>Limiteds selling now below their RAP or Value, the best deal first.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/inbox.webp" width="420" alt="Inbox: chats with friends and groups"><br><b>Inbox</b><br>Chats and group chats, messages, notifications, Robux and trades.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/inventory.webp" width="420" alt="Inventory: the account's accessories"><br><b>Inventory</b><br>What each account owns, by kind, and every private server it pays for.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/mods.webp" width="420" alt="Mods: skyboxes, textures and effects to install"><br><b>Mods</b><br>Skyboxes, textures, fonts and effects for Roblox, installed in one click.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/settings.webp" width="420" alt="Settings: the account's status and details"><br><b>Settings</b><br>The account's Roblox settings: its status and violations, privacy, where it is signed in and trades.</td>
+</tr>
+</table>
+
 ## Download and install
 
 Windows 10 or 11, 64-bit. Nothing else to install first.
