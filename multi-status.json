@@ -312,15 +312,15 @@
     "hash": "version-2c6fd5e09aaf4cfa"
   },
   "future": {
-    "version": "0.748.0.7481526",
-    "uploadedAt": "11/16/2026 3:48:34 PM"
+    "version": "0.749.0.7491426",
+    "uploadedAt": "11/30/2026 3:01:15 PM"
   },
   "flags": {
     "DFFlagEnableWindowsAppReloadCheck": "True",
     "DFIntWindowsAppReloadTrackingThrottleHundredthsPercent": "50",
     "FFlagRemoveSingleInstanceSempahore": "True"
   },
-  "changedAt": "2026-11-17T17:00:49Z",
+  "changedAt": "2026-11-30T23:01:36Z",
   "beta": {
     "version": "0.748.0.7481526",
     "hash": "version-2c6fd5e09aaf4cfa"
