@@ -475,8 +475,13 @@ impl RenderOnce for Button {
             b = b.opacity(0.45);
         } else {
             b = sense(b, &st).cursor_pointer();
+            // (A press on a button is the button's alone: not also a press on what it lies over, a picture that opens
+            // its game under a ×, or the card it sits in.)
             if let Some(f) = self.on_click {
-                b = b.on_click(move |e, w, cx| f(e, w, cx));
+                b = b.on_click(move |e, w, cx| {
+                    cx.stop_propagation();
+                    f(e, w, cx)
+                });
             }
         }
         // Flat, every kind: the raised yellow block on a darker base was taken out. The press still shows through
@@ -628,7 +633,13 @@ impl RenderOnce for IconButton {
                 if self.busy { d.child(spinner(size, fg)) } else { d.child(icon2(self.icon, size, fg, if self.selected { c(FACE) } else { fg })) }
             })
             .when(live, |d| sense(d, &st).cursor_pointer());
-        with_tip(d, self.tip).when_some(self.on_click.filter(|_| live), |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
+        // (Its press is its own, as a Button's: not also one on the picture or card under it.)
+        with_tip(d, self.tip).when_some(self.on_click.filter(|_| live), |d, f| {
+            d.on_click(move |e, w, cx| {
+                cx.stop_propagation();
+                f(e, w, cx)
+            })
+        })
     }
 }
 

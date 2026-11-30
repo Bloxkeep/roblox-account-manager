@@ -1166,6 +1166,29 @@ fn friend_ids(cookie: &str, user: i64) -> Result<Vec<i64>, String> {
     Ok(out)
 }
 
+/// Faces of the players in public servers, by the tokens the server list gives for them (Roblox's own server cards ask
+/// the same: the thumbnails batch, type AvatarHeadShot), 100 a call. A face Roblox is still drawing is left out: the
+/// card keeps its plain circle.
+pub fn token_faces(tokens: &[String]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for chunk in tokens.chunks(100) {
+        let body: Vec<Value> = chunk
+            .iter()
+            .map(|t| serde_json::json!({ "requestId": t, "token": t, "type": "AvatarHeadShot", "size": "150x150", "format": "Png", "isCircular": false }))
+            .collect();
+        let Ok(d) = post("https://thumbnails.roblox.com/v1/batch", &Value::Array(body), None) else { continue };
+        for v in d.get("data").and_then(Value::as_array).into_iter().flatten() {
+            if v.get("state").and_then(Value::as_str) != Some("Completed") {
+                continue;
+            }
+            if let (Some(t), Some(u)) = (v.get("requestId").and_then(Value::as_str), v.get("imageUrl").and_then(Value::as_str).filter(|u| !u.is_empty())) {
+                out.insert(t.to_string(), u.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// The square faces of users, 100 a call.
 fn faces(users: &[i64]) -> HashMap<i64, String> {
     let (mut out, missing) = pics::known("faces", users);
@@ -1566,6 +1589,7 @@ fn fixture_people(key: &str) -> Option<Vec<Friend>> {
                 universe: int(v, "universeId"),
                 job: text(v, "jobId"),
                 game_icon: text(v, "gameIcon"),
+                face: text(v, "face"),
                 // (In a game for a while: a shot's own spread of times, by id.)
                 sent: sent_at(v),
                 since: if int(v, "kind") == 2 { crate::time::now_secs() - 60 * (int(v, "id").rem_euclid(150) + 1) } else { 0 },

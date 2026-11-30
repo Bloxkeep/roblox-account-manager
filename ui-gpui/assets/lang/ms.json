@@ -1514,7 +1514,7 @@
   "set.mute": "Senyapkan tetingkap latar belakang",
   "set.muteDesc": "Hanya tetingkap Roblox yang anda main berbunyi.",
   "set.ramLimit": "Had RAM apabila diminimumkan atau disembunyikan",
-  "set.ramLimitDesc": "Terlalu rendah boleh membuatkan tetingkap perlahan.","set.ramLimitOpen":"Hadkan juga tetingkap yang terbuka","set.ramLimitOpenDesc":"Kedua-dua had juga pada tetingkap yang terbuka; mungkin tersekat-sekat. Kecuali tetingkap di hadapan dan akaun utama.","set.cpuLimit":"Had CPU untuk tetingkap yang berehat","set.cpuLimitDesc":"CPU maksimum PC ini yang boleh digunakan setiap tetingkap. Terlalu rendah boleh memutuskan sambungan permainan.",
+  "set.ramLimitDesc": "Terlalu rendah boleh membuatkan tetingkap perlahan.","set.ramLimitOpen":"Hadkan juga tetingkap yang terbuka","set.ramLimitOpenDesc":"Kedua-dua had juga pada tetingkap yang terbuka; mungkin tersekat-sekat. Kecuali tetingkap di hadapan dan akaun utama.","set.cpuLimit":"Had CPU untuk tetingkap yang berehat","set.cpuLimitDesc":"CPU maksimum PC ini yang boleh digunakan setiap tetingkap. Terlalu rendah boleh memutuskan sambungan permainan.","set.cpuTotal":"Had CPU untuk semua Roblox","set.cpuTotalDesc":"Semua tetingkap Roblox bersama-sama menggunakan paling banyak sebanyak ini CPU PC ini. Tetingkap yang anda main dan akaun utama tidak dihadkan.","macro.waitL":"Tunggu dalam permainan","macro.waitTo":"hingga","macro.waitDesc":"Setiap larian menunggu masa rawak antara kedua-duanya. Biarkan yang kedua kosong untuk sentiasa menunggu nombor pertama; kedua-duanya kosong: 30 s.","macro.err.joinWait":"Tunggu 5 saat hingga 1 jam dalam permainan; nombor kedua tidak boleh lebih kecil daripada yang pertama.","macro.tg.allOwn":"Akaun yang dipilih namanya dalam makro lain yang bermula dengan cara sama menjalankan makro itu sebagai ganti.","ps.opt.macro":"Makro dalam permainan","ps.opt.macroNone":"Tiada","ps.opt.macroNote":"Tetingkapnya menjalankan makro ini sekali dalam permainan, menggantikan makro yang ditetapkan Selepas masuk permainan.",
   "set.ramLimitOff": "Tiada had",
   "set.ramLimitAuto": "Auto (setiap permainan)",
   "set.heavy": "Mulakan semula tetingkap yang berat",
@@ -4006,6 +4006,9 @@
   "rs.unsaved": "Belum disimpan",
   "news.noPicture": "Gambar tidak dimuatkan",
   "games.friendsN": "Rakan ({n})",
+  "gp.pcsNow": "PC Bloxkeep",
+  "gp.friendsHere": "{n} rakan sedang bermain",
+  "gp.friendsHereTitle": "{n} rakan dalam permainan ini sekarang",
   "games.addFriend": "Tambah rakan",
   "games.keepPlaying": "Teruskan bermain",
   "games.recommended": "Disyorkan untuk anda",
@@ -4599,6 +4602,9 @@
   "country.ZW": "Zimbabwe"
  },
  "core": {
+  "Roblox isn't on this PC yet: installing it…": "Roblox belum ada pada PC ini: sedang dipasang…",
+  "Roblox isn't installed, and Bloxkeep couldn't download its installer. Install it from roblox.com/download, then try again.": "Roblox tidak dipasang, dan Bloxkeep tidak dapat memuat turun pemasangnya. Pasangnya daripada roblox.com/download, kemudian cuba lagi.",
+  "Roblox's installer ended, but Roblox still isn't found. Install it from roblox.com/download, then try again.": "Pemasang Roblox sudah selesai, tetapi Roblox masih tidak ditemui. Pasangnya daripada roblox.com/download, kemudian cuba lagi.",
   "Wrong master password.": "Kata laluan induk salah.",
   "The launcher you picked is gone. Choose it again under Settings › Launching › Open Roblox with.": "Pelancar yang anda pilih sudah tiada. Pilihnya semula di bawah Tetapan › Pelancaran › Buka Roblox dengan.",
   "Choose the program that opens Roblox": "Pilih program yang membuka Roblox",

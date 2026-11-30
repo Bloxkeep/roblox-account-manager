@@ -22,7 +22,7 @@ use crate::core::roblox_api::{self, realm};
 use crate::core::roblox_installs::{self, ClientVersion};
 use crate::core::roblox_processes::{self, PlayerProcess};
 use crate::core::roblox_watch::{self, Build};
-use crate::core::{l, log, multi_instance, prefs, rt, win_kit};
+use crate::core::{l, log, multi_instance, prefs, roblox_launcher, roblox_setup, rt, win_kit};
 
 pub const MAX_ROBLOX_HISTORY: usize = 30;
 /// A client that ends this soon after another one started may have been closed by it.
@@ -188,6 +188,63 @@ pub fn launcher_running_since(launcher: &str, since: Stamp) -> bool {
 }
 
 impl App {
+    /// A launch with no Roblox on this PC for its option to open (roblox_launcher::nothing_to_open): Roblox's installer
+    /// for the build Roblox serves is downloaded, its signature checked, and run; the Roblox app it opens when done is
+    /// closed, and the launch goes on with the Roblox it put in. Up to 10 minutes; Stop ends the wait.
+    pub async fn install_roblox_if_missing(self: &Rc<Self>, launch_via: &str, ct: &Cancel) -> Res<()> {
+        let via = launch_via.to_string();
+        if !rt::blocking(move || roblox_launcher::nothing_to_open(&via)).await {
+            return Ok(());
+        }
+        let probe = rt::blocking(roblox_installs::probe_report).await;
+        log::note(&format!("Launch: no Roblox here to open ({probe}); Roblox's installer is downloaded and run."));
+        self.progress(Some(&l::t("Roblox isn't on this PC yet: installing it…")));
+        let c = ct.clone();
+        let installer = match rt::blocking(move || roblox_setup::download_installer(&c)).await {
+            Ok(path) => path,
+            Err(ex) => {
+                ct.check()?;
+                log::note(&format!("Launch: Roblox's installer couldn't be fetched: {ex}"));
+                return Err(Fail::user(l::t("Roblox isn't installed, and Bloxkeep couldn't download its installer. Install it from roblox.com/download, then try again.")));
+            }
+        };
+        let started_at = Stamp::utc_now();
+        let mut cmd = std::process::Command::new(&installer);
+        if let Some(dir) = Path::new(&installer).parent() {
+            cmd.current_dir(dir);
+        }
+        cmd.spawn().map_err(|e| roblox_api::fail_of("Win32Exception", e))?;
+        let until = started_at.plus_secs(10.0 * 60.0);
+        // (It copies itself to %TEMP% and starts again under the same name: waited for by name until both have ended.)
+        rt::sleep(Duration::from_secs(3)).await;
+        loop {
+            ct.check()?;
+            let running = rt::blocking(move || launcher_running_since(roblox_installs::OWN_INSTALLER.trim_end_matches(".exe"), started_at)).await;
+            if !running {
+                break;
+            }
+            if Stamp::utc_now() > until {
+                log::note("Launch: Roblox's installer still running after 10 min; the launch goes on without waiting.");
+                break;
+            }
+            rt::sleep(Duration::from_secs(1)).await;
+        }
+        self.close_installer_app(started_at).await;
+        self.controller.installs_read_at.set(stamp_min());
+        let via = launch_via.to_string();
+        if rt::blocking(move || roblox_launcher::nothing_to_open(&via)).await {
+            log::note("Launch: Roblox's installer ended, and still no Roblox is found to open.");
+            return Err(Fail::user(l::t("Roblox's installer ended, but Roblox still isn't found. Install it from roblox.com/download, then try again.")));
+        }
+        let client = rt::blocking(roblox_installs::find_official_client).await;
+        log::note(&format!(
+            "Launch: Roblox installed (build {}); the launch goes on.",
+            client.as_deref().and_then(roblox_installs::dir_name).map(|d| roblox_installs::file_name(&d)).unwrap_or_else(|| "unknown".into())
+        ));
+        self.progress(None);
+        Ok(())
+    }
+
     /// Closes the Roblox app Roblox's installer opened since `since` (no game in it), looking a few seconds in case it
     /// is still starting. Found on a worker; closed through the close desk, as a window Bloxkeep didn't open.
     pub async fn close_installer_app(&self, since: Stamp) {

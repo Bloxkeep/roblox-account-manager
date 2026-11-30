@@ -12,7 +12,7 @@ use serde_json::json;
 use super::{call, cores::memory_priority, unlock, user_error, window::quiet_app as app, Checks, PASSWORD};
 use crate::core::{
     app::memory::{
-        auto_cap, cpu_plan, ram_plan, settling, AutoRam, CpuAsk, CpuCap, CpuMemory, Game, RamAsk, RamCap, RamFacts, RamMemory, RamSetting, RamWanted, CPU_LIMIT_CHOICES,
+        auto_cap, cpu_plan, ram_plan, settling, shares_total, total_share, AutoRam, CpuAsk, CpuCap, CpuMemory, Game, RamAsk, RamCap, RamFacts, RamMemory, RamSetting, RamWanted, CPU_LIMIT_CHOICES, CPU_TOTAL_CHOICES,
         TRIM_GAP_FIRST, TRIM_GAP_LONGEST,
     },
     base::Stamp,
@@ -48,6 +48,9 @@ fn facts(now: Stamp) -> RamFacts {
         memory: RamMemory::default(),
         cpu_percent: 0,
         cpu: CpuMemory::default(),
+        played: false,
+        cpu_total: 0,
+        cpu_share: None,
     }
 }
 
@@ -476,6 +479,108 @@ fn cpu_cases(c: &mut Checks) {
 }
 
 /// This process's CPU time so far (user and kernel), in seconds.
+/// CPU limit for all Roblox: who shares it, each one's share, and the plan with it (alone and beside the limit for
+/// resting windows).
+fn cpu_total_cases(c: &mut Checks) {
+    const SHARE: &str = "its share of the limit for all Roblox";
+    let now = Stamp::utc_now();
+    let ago = |s: f64| now.plus_secs(-s);
+    c.check(
+        "CPU total: an even share each, rounded down: 30 % over 3 = 10, over 4 = 7, 10 % over 20 = 1 (never 0), off or none sharing = none",
+        total_share(30, 3) == Some(10) && total_share(30, 4) == Some(7) && total_share(10, 20) == Some(1) && total_share(0, 3).is_none() && total_share(30, 0).is_none(),
+        (total_share(30, 3), total_share(30, 4), total_share(10, 20)),
+    );
+    let mut over = Vec::new();
+    for total in CPU_TOTAL_CHOICES.into_iter().filter(|t| *t > 0) {
+        for n in 1..=60usize {
+            let share = total_share(total, n).unwrap_or(0);
+            if share < 1 || (share > 1 && share as usize * n > total as usize) {
+                over.push((total, n, share));
+            }
+        }
+    }
+    c.check("CPU total: every choice over 1 to 60 windows: together never over the total (unless at 1 % each)", over.is_empty(), over);
+
+    let base = || {
+        let mut f = facts(now);
+        f.cpu_total = 30;
+        f
+    };
+    let who = |change: &dyn Fn(&mut RamFacts)| {
+        let mut f = base();
+        change(&mut f);
+        shares_total(&f)
+    };
+    c.check("CPU total: a minimized window in its game shares it", who(&|_| {}), ());
+    c.check("CPU total: …and one in view (all Roblox, not only resting ones)", who(&|f| f.minimised = false), ());
+    c.check("CPU total: …and one back in the menu after leaving its game", who(&|f| f.game = Game::Left), ());
+    for (what, change) in [
+        ("the window played", &(|f: &mut RamFacts| f.played = true) as &dyn Fn(&mut RamFacts)),
+        ("the one in front", &|f: &mut RamFacts| f.front = true),
+        ("a main account's", &|f: &mut RamFacts| f.main = true),
+        ("one lent for a moment", &|f: &mut RamFacts| f.lent = true),
+        ("one with no window yet", &|f: &mut RamFacts| (f.has_window, f.minimised) = (false, false)),
+        ("one whose log says nothing yet", &|f: &mut RamFacts| f.game = Game::Unknown),
+        ("one joining", &|f: &mut RamFacts| f.game = Game::Joining { at: ago(3.0) }),
+        ("one teleporting", &|f: &mut RamFacts| f.game = Game::InGame { at: ago(300.0), teleport: Some(ago(2.0)) }),
+    ] {
+        c.check(&format!("CPU total: {what} runs free (doesn't share it)"), !who(change), ());
+    }
+
+    let plan = |change: &dyn Fn(&mut RamFacts)| {
+        let mut f = base();
+        f.cpu_share = Some(10);
+        change(&mut f);
+        cpu_plan(&f)
+    };
+    let w = plan(&|_| {});
+    c.check("CPU total plan: 30 % over 3: a sharing window limited to 10 % (its share)", w.ask == Some(Some(10)) && w.why == SHARE, (w.ask, w.why));
+    let w = plan(&|f| f.minimised = false);
+    c.check("CPU total plan: …one in view too, with the open-windows switch off", w.ask == Some(Some(10)), w.ask);
+    let w = plan(&|f| f.cpu.held = Some(10));
+    c.check("CPU total plan: …already held at its share: nothing asked", w.ask.is_none() && w.cap == CpuCap::Percent(10), (w.ask, w.cap));
+    let w = plan(&|f| (f.cpu.held, f.cpu_share) = (Some(10), Some(7)));
+    c.check("CPU total plan: another window came: the share drops, asked again", w.ask == Some(Some(7)), w.ask);
+    let w = plan(&|f| (f.cpu.held, f.played) = (Some(10), true));
+    c.check("CPU total plan: the window played: lifted", w.ask == Some(None) && w.cap == CpuCap::Lift, (w.ask, w.cap));
+    let w = plan(&|f| (f.cpu.held, f.main) = (Some(10), true));
+    c.check("CPU total plan: a main account's: lifted", w.ask == Some(None), w.ask);
+    let w = plan(&|f| (f.cpu.held, f.game) = (Some(10), Game::InGame { at: ago(300.0), teleport: Some(ago(2.0)) }));
+    c.check("CPU total plan: teleporting: lifted, moving to a server", w.ask == Some(None) && w.why == "moving to a server", (w.ask, w.why));
+    let w = plan(&|f| (f.cpu.held, f.cpu_total, f.cpu_share) = (Some(10), 0, None));
+    c.check("CPU total plan: turned off (and no limit for resting windows): lifted", w.ask == Some(None) && w.why == "the option off", (w.ask, w.why));
+    let w = plan(&|f| f.cpu_percent = 5);
+    c.check("CPU total plan: beside the limit for resting windows at 5 %: the lower holds (5 %, chosen)", w.ask == Some(Some(5)) && w.why == "chosen", (w.ask, w.why));
+    let w = plan(&|f| f.cpu_percent = 20);
+    c.check("CPU total plan: …at 20 %: its share of 10 % holds", w.ask == Some(Some(10)) && w.why == SHARE, (w.ask, w.why));
+    let w = plan(&|f| (f.cpu_percent, f.minimised) = (20, false));
+    c.check("CPU total plan: …in view (the resting limit doesn't take it): its share", w.ask == Some(Some(10)), w.ask);
+    let w = plan(&|f| (f.cpu.held, f.lent) = (Some(10), true));
+    c.check("CPU total plan: a lent window keeps what it has", w.cap == CpuCap::Leave && w.ask.is_none(), (w.cap, w.ask));
+
+    // A tick as limit_resting_cpu works it out: four windows, one played, the share over the other three.
+    let mut four: Vec<RamFacts> = (0..4)
+        .map(|i| {
+            let mut f = base();
+            f.pid = 2000 + i;
+            f.played = i == 0;
+            f.minimised = i == 3;
+            f
+        })
+        .collect();
+    let sharing = four.iter().filter(|f| shares_total(f)).count();
+    let share = total_share(30, sharing);
+    for f in &mut four {
+        f.cpu_share = share;
+    }
+    let asks: Vec<_> = four.iter().map(|f| cpu_plan(f).ask).collect();
+    c.check(
+        "CPU total: four windows at 30 %, one played: it runs free, the other three 10 % each",
+        sharing == 3 && asks == [None, Some(Some(10)), Some(Some(10)), Some(Some(10))],
+        (sharing, asks),
+    );
+}
+
 fn own_cpu_seconds() -> f64 {
     use windows_sys::Win32::{Foundation::FILETIME, System::Threading::{GetCurrentProcess, GetProcessTimes}};
     let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
@@ -685,6 +790,7 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     plan_cases(c);
     cpu_table(c);
     cpu_cases(c);
+    cpu_total_cases(c);
 
     for what in [
         "the stand-in holds its 800 MB",

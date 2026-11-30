@@ -32,6 +32,8 @@ pub struct Data {
     owned: Option<Result<Vec<Owned>, String>>,
     next: String,
     reading: Option<usize>,
+    /// The shelf's page shown (crate::pages::LIST_PAGE tiles each).
+    shelf_at: usize,
     /// What the worn things are worth (None until Roblox has said), the things it was asked for, and whether an
     /// asking is under way.
     worth: Option<Worth>,
@@ -1388,6 +1390,7 @@ fn shelf_page(r: &mut Root, cx: &mut Context<Root>) {
 fn pick_shelf(r: &mut Root, shelf: usize, cx: &mut Context<Root>) {
     if r.avatar.shelf != shelf {
         r.avatar.shelf = shelf;
+        r.avatar.shelf_at = 0;
         r.avatar.owned = None;
         r.avatar.next.clear();
         r.avatar.reading = None;
@@ -2438,10 +2441,16 @@ fn shelves(root: &Root, a: &Avatar, tile_w: f32, cx: &mut Context<Root>) -> impl
         None => waiting_tiles(10, tile_w, TGAP).into_any_element(),
         Some(Err(why)) => said(root.i18n.tv("av.shelfFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
         Some(Ok(l)) if l.is_empty() => said(root.tr("av.shelfEmpty")).into_any_element(),
-        Some(Ok(l)) => {
-            let key = crate::near::sig((av.shelf, l.len(), l.first().map(|o| o.id)));
+        Some(Ok(all)) => {
+            // A page of them at a time (crate::pages::pager): only its tiles made, its pictures asked for.
+            const PER: usize = crate::pages::LIST_PAGE;
+            let page = crate::pages::page_in(av.shelf_at, all.len(), PER, av.reading.is_some());
+            let off = page * PER;
+            let l = &all[off.min(all.len())..(off + PER).min(all.len())];
+            let key = crate::near::sig((av.shelf, page, all.len(), l.first().map(|o| o.id)));
             let tile = |n: usize| {
                     let o = &l[n];
+                    let n = off + n;
                     let (id, kind) = (o.id, o.kind.clone());
                     let on = a.items.iter().any(|i| i.id == id) || a.emotes.iter().any(|e| e.id == id);
                     let background = kind == "AvatarBackground";
@@ -2470,15 +2479,15 @@ fn shelves(root: &Root, a: &Avatar, tile_w: f32, cx: &mut Context<Root>) -> impl
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .child(crate::near::tiles("av-shelf-tiles", l.len(), tile_w, TGAP, key, false, tile_w + 60., tile))
-                .when(!av.next.is_empty(), |d| {
-                    d.child(div().flex().child(Button::new("av-more", root.tr("av.more")).disabled(av.reading.is_some()).on_click(cx.listener(|r, _, _, cx| {
-                        if r.avatar.reading.is_none() {
-                            shelf_page(r, cx);
-                            cx.notify();
-                        }
-                    }))))
-                })
+                .child(if l.is_empty() { waiting_tiles(10, tile_w, TGAP).into_any_element() } else { crate::near::tiles("av-shelf-tiles", l.len(), tile_w, TGAP, key, false, tile_w + 60., tile).into_any_element() })
+                .children(crate::pages::pager(root, "av-shelf-page", page, PER, all.len(), !av.next.is_empty(), av.reading.is_some(), |r, to, cx| {
+                    r.avatar.shelf_at = to;
+                    let have = r.avatar.owned.as_ref().and_then(|o| o.as_ref().ok()).map_or(0, Vec::len);
+                    if r.avatar.reading.is_none() && crate::pages::page_wants_more(to, have, PER, !r.avatar.next.is_empty()) {
+                        shelf_page(r, cx);
+                    }
+                    cx.notify();
+                }, cx))
                 .into_any_element()
         }
     };

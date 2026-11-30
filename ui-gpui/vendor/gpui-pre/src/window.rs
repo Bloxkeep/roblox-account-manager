@@ -1378,6 +1378,27 @@ fn count_frame(drawn: Option<Duration>) {
     c.tally.most_in_a_sec = c.tally.most_in_a_sec.max(c.in_second);
 }
 
+/// Bloxkeep: when a window's paint message was last handled (ms from the first ask), so a window kept from drawing by a
+/// steady stream of the app's own tasks can be told apart (and let through: the Windows platform's foreground tasks).
+static PAINT_CLOCK: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static LAST_PAINT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn paint_clock_ms() -> u64 {
+    PAINT_CLOCK.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// Bloxkeep: a window's paint message is being handled now.
+#[doc(hidden)]
+pub fn note_painted() {
+    LAST_PAINT_MS.store(paint_clock_ms(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Bloxkeep: how long ago a window's paint message was last handled, in ms.
+#[doc(hidden)]
+pub fn ms_since_paint() -> u64 {
+    paint_clock_ms().saturating_sub(LAST_PAINT_MS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// Bloxkeep: the window messages that came while the app was inside an update (`when_free`), by name, since the last
 /// `take_late_window_messages`.
 static LATE: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
@@ -2818,6 +2839,13 @@ impl Window {
     /// visible here.
     pub fn is_visible(&self) -> bool {
         self.visibility.is_visible()
+    }
+
+    /// Bloxkeep: something in this window asked to be drawn and that frame isn't drawn yet. On screen, a frame comes
+    /// within a display refresh or two; one still pending seconds later is a window whose picture stands still.
+    #[doc(hidden)]
+    pub fn draw_pending(&self) -> bool {
+        self.invalidator.is_dirty()
     }
 
     /// Registers a callback to be invoked when the window's visibility changes.

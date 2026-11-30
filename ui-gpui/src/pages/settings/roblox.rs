@@ -744,8 +744,8 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
     group(Some(root.tr("rc.title")), rows)
 }
 
-/// Custom's RAM and CPU rows: the RAM limit, Save RAM, the played window first, the CPU limit (and putting them on
-/// windows already open, with a limit picked).
+/// Custom's RAM and CPU rows: the RAM limit, Save RAM, the played window first, the CPU limit, the CPU limit for all
+/// Roblox (and putting them on windows already open, with a limit picked).
 fn memory_rows(root: &Root, st: &Value, cx: &mut Context<Root>) -> Vec<AnyElement> {
     let ram = st.get("ramLimitMb").and_then(Value::as_i64).unwrap_or(0);
     let mb = |n: f64| crate::lang::cur().mb(n);
@@ -760,6 +760,8 @@ fn memory_rows(root: &Root, st: &Value, cx: &mut Context<Root>) -> Vec<AnyElemen
     ];
     let cpu = st.get("cpuLimit").and_then(Value::as_i64).unwrap_or(0);
     let cpus: Vec<(i64, String, bool)> = [0, 1, 2, 3, 5, 10, 15, 20, 30, 50].into_iter().map(|n| (n, if n == 0 { root.tr("set.ramLimitOff") } else { format!("{n} %") }, false)).collect();
+    let total = st.get("cpuTotal").and_then(Value::as_i64).unwrap_or(0);
+    let totals: Vec<(i64, String, bool)> = [0, 10, 20, 30, 40, 50, 60, 75].into_iter().map(|n| (n, if n == 0 { root.tr("set.ramLimitOff") } else { format!("{n} %") }, false)).collect();
     let cores = st.get("cores").unwrap_or(&Value::Null);
     let cores_desc = if flag(cores, "hybrid") {
         root.i18n.tv("set.coresDesc", &[("e", &cores.get("efficient").and_then(Value::as_i64).unwrap_or(0).to_string())])
@@ -772,6 +774,7 @@ fn memory_rows(root: &Root, st: &Value, cx: &mut Context<Root>) -> Vec<AnyElemen
         row(root.tr("set.mute"), Some(root.tr("set.muteDesc")), switch("s-mute", flag(st, "muteBackground"), cx, |r, on, cx| set(r, json!({ "muteBackground": on }), cx))),
         row(root.tr("set.cores"), Some(cores_desc), switch("s-cores", flag(st, "splitCores"), cx, |r, on, cx| set(r, json!({ "splitCores": on }), cx))),
         row_below(root.tr("set.cpuLimit"), Some(root.tr("set.cpuLimitDesc")), chips(root, cx, "s-cpu", cpus, &cpu, |r, v, cx| set(r, json!({ "cpuLimit": v }), cx))),
+        row_below(root.tr("set.cpuTotal"), Some(root.tr("set.cpuTotalDesc")), chips(root, cx, "s-cpu-total", totals, &total, |r, v, cx| set(r, json!({ "cpuTotal": v }), cx))),
     ];
     // Only with a limit picked (RAM or CPU: the switch covers both): with none, there is nothing to put on open windows.
     if ram != 0 || cpu != 0 {

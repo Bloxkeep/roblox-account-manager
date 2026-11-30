@@ -1329,6 +1329,21 @@ impl WindowsPlatformInner {
     #[inline]
     fn run_foreground_task(&self) -> Option<isize> {
         const MAIN_TASK_TIMEOUT: u128 = 10;
+        // Bloxkeep: Windows hands out WM_PAINT only when no posted message waits, and each burst of tasks posts the next
+        // one: a steady stream of the app's tasks, each burst under the timeout below, kept the window from drawing
+        // for seconds while it still answered (error.log: "its picture stands still", 6 to 11 s). Once no window has
+        // painted for this long, the waiting paint goes first. (A vsync asks for one every display refresh.)
+        const PAINT_STARVED_MS: u64 = 100;
+
+        if gpui::ms_since_paint() >= PAINT_STARVED_MS {
+            let mut msg = MSG::default();
+            if unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE | PM_QS_PAINT).as_bool() } {
+                if !self.translate_accelerator(&msg) {
+                    _ = unsafe { TranslateMessage(&msg) };
+                    unsafe { DispatchMessageW(&msg) };
+                }
+            }
+        }
 
         let start = std::time::Instant::now();
         'tasks: loop {

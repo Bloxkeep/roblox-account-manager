@@ -1514,7 +1514,7 @@
   "set.mute": "I-mute ang mga window sa background",
   "set.muteDesc": "Ang Roblox window lang na nilalaro mo ang may tunog.",
   "set.ramLimit": "RAM limit kapag naka-minimize o nakatago",
-  "set.ramLimitDesc": "Kapag masyadong mababa, puwedeng bumagal ang mga window.","set.ramLimitOpen":"Limitahan din ang mga bukas na window","set.ramLimitOpenDesc":"Ilapat din ang dalawang limit sa mga bukas na window; puwedeng mag-lag. Hindi kasama ang window na nasa harap at ang main account.","set.cpuLimit":"CPU limit para sa mga nakapahingang window","set.cpuLimitDesc":"Ang pinakamataas na CPU ng PC na puwedeng gamitin ng bawat isa. Kapag masyadong mababa, puwedeng ma-disconnect ang laro.",
+  "set.ramLimitDesc": "Kapag masyadong mababa, puwedeng bumagal ang mga window.","set.ramLimitOpen":"Limitahan din ang mga bukas na window","set.ramLimitOpenDesc":"Ilapat din ang dalawang limit sa mga bukas na window; puwedeng mag-lag. Hindi kasama ang window na nasa harap at ang main account.","set.cpuLimit":"CPU limit para sa mga nakapahingang window","set.cpuLimitDesc":"Ang pinakamataas na CPU ng PC na puwedeng gamitin ng bawat isa. Kapag masyadong mababa, puwedeng ma-disconnect ang laro.","set.cpuTotal":"CPU limit para sa lahat ng Roblox","set.cpuTotalDesc":"Hanggang dito lang ang CPU ng PC na magagamit ng lahat ng Roblox window kapag pinagsama. Hindi kasama ang window na nilalaro mo at ang main account.","macro.waitL":"Maghintay sa laro","macro.waitTo":"hanggang","macro.waitDesc":"Bawat takbo ay maghihintay ng random na oras sa pagitan ng dalawa. Iwanang walang laman ang pangalawa para laging ang una; parehong walang laman: 30 s.","macro.err.joinWait":"Maghintay ng 5 segundo hanggang 1 oras sa laro; hindi puwedeng mas maliit ang pangalawang numero sa una.","macro.tg.allOwn":"Ang account na pinili sa pangalan sa ibang macro na pareho ang simula ay iyon ang tatakbuhin.","ps.opt.macro":"Macro sa laro","ps.opt.macroNone":"Wala","ps.opt.macroNote":"Tatakbuhin ng mga window nito ang macro na ito nang isang beses sa laro, kapalit ng mga macro na nakatakda sa Pagkapasok sa laro.",
   "set.ramLimitOff": "Walang limit",
   "set.ramLimitAuto": "Auto (bawat laro)",
   "set.heavy": "I-restart ang mabigat na window",
@@ -4006,6 +4006,9 @@
   "rs.unsaved": "Hindi pa naka-save",
   "news.noPicture": "Hindi nag-load ang larawan",
   "games.friendsN": "Mga kaibigan ({n})",
+  "gp.pcsNow": "PC na may Bloxkeep",
+  "gp.friendsHere": "{n} kaibigan ang naglalaro",
+  "gp.friendsHereTitle": "{n} kaibigan ang nasa larong ito ngayon",
   "games.addFriend": "Mag-add ng kaibigan",
   "games.keepPlaying": "Ituloy ang paglalaro",
   "games.recommended": "Inirerekomenda para sa iyo",
@@ -4599,6 +4602,9 @@
   "country.ZW": "Zimbabwe"
  },
  "core": {
+  "Roblox isn't on this PC yet: installing it…": "Wala pang Roblox sa PC na ito: ini-install…",
+  "Roblox isn't installed, and Bloxkeep couldn't download its installer. Install it from roblox.com/download, then try again.": "Hindi naka-install ang Roblox, at hindi ma-download ng Bloxkeep ang installer nito. I-install ito mula sa roblox.com/download, saka subukan ulit.",
+  "Roblox's installer ended, but Roblox still isn't found. Install it from roblox.com/download, then try again.": "Tapos na ang installer ng Roblox, pero hindi pa rin makita ang Roblox. I-install ito mula sa roblox.com/download, saka subukan ulit.",
   "Wrong master password.": "Maling master password.",
   "The launcher you picked is gone. Choose it again under Settings › Launching › Open Roblox with.": "Wala na ang launcher na pinili mo. Piliin ito ulit sa Mga Setting › Paglulunsad › Buksan ang Roblox gamit ang.",
   "Choose the program that opens Roblox": "Piliin ang program na nagbubukas ng Roblox",

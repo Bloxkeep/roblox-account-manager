@@ -2637,7 +2637,11 @@ pub struct WindowOptions {
 
     /// The minimum frame interval while inactive without sustained high-rate input.
     ///
-    /// Defaults to approximately 30 fps. Set to `None` to disable this limit.
+    /// Defaults to `None` (no limit) in Bloxkeep's copy; upstream defaults to approximately 30 fps.
+    /// An inactive window with the mouse over it is still in use: wheel notches come a few per
+    /// 100 ms, too few to count as high-rate input, so the limit held scrolling and hover there to
+    /// 30 frames a second, and to 20 where the deferred frame waited on a 15.6 ms timer tick. The
+    /// app decides what stands still behind another window (its own loops and theme stop there).
     /// The longest applicable interval wins; mandatory platform presentations bypass all limits.
     pub inactive_frame_interval: Option<Duration>,
 
@@ -2803,7 +2807,7 @@ impl Default for WindowOptions {
             kind: WindowKind::Normal,
             is_movable: true,
             app_owns_titlebar_drag: false,
-            inactive_frame_interval: Some(Duration::from_micros(33_333)),
+            inactive_frame_interval: None,
             low_power_frame_interval: Some(Duration::from_micros(33_333)),
             thermal_frame_interval: Some(Duration::from_micros(16_667)),
             is_resizable: true,

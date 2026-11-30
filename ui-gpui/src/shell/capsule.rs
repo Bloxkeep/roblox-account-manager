@@ -513,12 +513,28 @@ impl Root {
                     .child(div().mt(px(10.)).child(playing_bars("pill-eq", s.playing, tone.map_or(c(OK), |t| lift(c(t)))))),
             )
             .child(div().self_start().flex_none().child(icon(s.player.icon(), 20., c(s.player.colour()))));
+        // A press on the bar goes to that place in the song, a drag carries it along (shown where it is held; the music
+        // app told when the button lets go), as the profile's song bar does.
         let progress = at.map(|(pos, len)| {
-            let part = (pos as f32 / len as f32).clamp(0., 1.);
+            use crate::pages::profile_media::{held, music_zones};
+            let (pos, part, holding) = match held("cap-music") {
+                Some(p) => ((len as f32 * p) as u64, p, true),
+                None => (pos, (pos as f32 / len as f32).clamp(0., 1.), false),
+            };
             div()
-                .mt(px(18.))
-                .child(div().relative().w(px(inner)).h(px(5.)).rounded(px(3.)).bg(white(0.2)).child(div().absolute().left_0().top_0().h_full().w(px(inner * part)).rounded(px(3.)).bg(white(1.))))
-                .child(div().mt(px(6.)).flex().justify_between().text_size(px(11.)).text_color(white(0.6)).font_features(tnum()).child(mmss(pos)).child(format!("-{}", mmss(len.saturating_sub(pos)))))
+                .mt(px(12.))
+                // (The press reaches past the thin line, above and below it.)
+                .child(
+                    div()
+                        .relative()
+                        .w(px(inner))
+                        .h(px(17.))
+                        .child(div().absolute().left_0().right_0().top(px(6.)).h(px(5.)).rounded(px(3.)).bg(white(0.2)))
+                        .child(div().absolute().left_0().top(px(6.)).h(px(5.)).w(px(inner * part)).rounded(px(3.)).bg(white(1.)))
+                        .when(holding, |d| d.child(div().absolute().left(px(inner * part - 6.)).top(px(2.5)).size(px(12.)).rounded_full().bg(white(1.))))
+                        .child(music_zones("cap-music", cx)),
+                )
+                .child(div().mt(px(0.)).flex().justify_between().text_size(px(11.)).text_color(white(0.6)).font_features(tnum()).child(mmss(pos)).child(format!("-{}", mmss(len.saturating_sub(pos)))))
         });
         use crate::media::Act;
         let key = |id: &'static str, name: &'static str, act: Act, cx: &mut Context<Self>| {

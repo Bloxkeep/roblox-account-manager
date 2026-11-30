@@ -61,6 +61,42 @@ pub fn custom_launcher_ready(path: &str) -> bool {
     is_local_program(path) && installs::file_exists(path)
 }
 
+/// One of Bloxkeep's own programs: the one running, or another in its folder or the install's (Velopack's start file
+/// Bloxkeep.exe and Update.exe sit one folder above "current"). Picked as the program that opens Roblox, each start
+/// only brought Bloxkeep's window forward and the link was lost.
+pub fn is_bloxkeep_program(path: &str) -> bool {
+    let full = |p: &str| std::path::absolute(p).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string());
+    let Ok(me) = std::env::current_exe() else { return false };
+    let (me, path) = (full(&me.to_string_lossy()), full(path));
+    if eq_ci(&me, &path) {
+        return true;
+    }
+    let Some(dir) = dir_name(&me) else { return false };
+    let mut homes = vec![dir.clone()];
+    if eq_ci(&file_name(&dir), "current")
+        && let Some(root) = dir_name(&dir)
+    {
+        homes.push(root);
+    }
+    dir_name(&path).is_some_and(|d| homes.iter().any(|h| eq_ci(h, &d)))
+}
+
+/// Starts what stands in for the links' program (`fallback_launcher`) with the link. Roblox from the Microsoft Store
+/// starts inside its package: its client started on its own shows only an empty GameLaunchHelper window (class
+/// GDKActivationWindow, 0×0) that ends a few seconds later, and no Roblox.
+fn start_fallback(exe: &str, args: &[String], uri: &str) -> Res<()> {
+    if installs::is_store_client(exe) {
+        log::note("Roblox start: opened Roblox from the Microsoft Store inside its package.");
+        return start_in_store_package(&installs::find_store_client().unwrap_or_else(|| exe.to_string()), uri);
+    }
+    let all: Vec<String> = args.iter().map(|a| a.replace("%1", uri)).collect();
+    let mut refs: Vec<&str> = all.iter().map(String::as_str).collect();
+    if !args.iter().any(|a| a.contains("%1")) {
+        refs.push(uri);
+    }
+    start(exe, &refs)
+}
+
 pub fn is_protocol_registered() -> bool {
     installs::registry::classes_root(r"roblox-player\shell\open\command").is_some()
 }
@@ -71,8 +107,30 @@ fn links_open() -> bool {
     is_protocol_registered()
         && match installs::protocol_handler_path() {
             None => true,
-            Some(handler) => installs::file_exists(&handler) && !installs::is_vng_client(&handler),
+            // (Nor a Roblox client or launcher in the links' place that isn't Roblox's own: roblox_setup.)
+            Some(handler) => {
+                installs::file_exists(&handler)
+                    && !installs::is_vng_client(&handler)
+                    && !(is_roblox_named(&handler) && crate::core::roblox_setup::known_not_roblox(&handler))
+            }
         }
+}
+
+/// Named as Roblox's own programs are (its client, launcher or installer), whoever made the file.
+pub fn is_roblox_named(exe: &str) -> bool {
+    ["RobloxPlayerBeta.exe", "RobloxPlayerLauncher.exe", "RobloxPlayerInstaller.exe"].iter().any(|n| eq_ci(&file_name(exe), n))
+}
+
+/// No Roblox on this PC for the option to open: none where Roblox, a launcher or the Store keeps it, and no link handler
+/// that opens one. Roblox's installer runs first then (App::install_roblox_if_missing). Only Default, "directly" and
+/// Roblox's own: a launcher or edition picked by name says it isn't installed. Reads folders and the registry: on a worker.
+pub fn nothing_to_open(launch_via: &str) -> bool {
+    match launch_via {
+        "auto" | "" => !links_open() && fallback_launcher().is_none(),
+        "direct" => installs::find_any_client().or_else(installs::find_vng_client).is_none(),
+        "roblox" => installs::find_official_client().is_none(),
+        _ => false,
+    }
 }
 
 /// What opens Roblox when the links don't: Bloxstrap, Fishstrap or Voidstrap, another Bloxstrap-style launcher, the newest
@@ -89,7 +147,12 @@ pub(crate) fn fallback_launcher() -> Option<(String, Vec<String>)> {
             return Some((exe, Vec::new()));
         }
     }
-    installs::find_any_client().or_else(installs::seen_client).or_else(installs::find_vng_client).map(|client| (client, Vec::new()))
+    // The Store's before Roblox VNG's (never ahead of another); it starts inside its package (start_fallback).
+    installs::find_any_client()
+        .or_else(installs::seen_client)
+        .or_else(installs::find_store_client)
+        .or_else(installs::find_vng_client)
+        .map(|client| (client, Vec::new()))
 }
 
 /// "Roblox isn't installed", with what was looked at written to error.log (once until it changes): the sentence alone
@@ -208,7 +271,13 @@ pub fn launch(ticket: &str, target: Option<&GameTarget>, launch_via: &str, custo
             if !custom_launcher_ready(custom_launcher) {
                 return Err(not_found(l::t("The launcher you picked is gone. Choose it again under Settings › Launching › Open Roblox with.")));
             }
-            start(custom_launcher, &[&uri])?;
+            // Picked before Bloxkeep refused its own programs there: opened as Default would.
+            if is_bloxkeep_program(custom_launcher) {
+                log::note("Roblox start: the program picked to open Roblox is Bloxkeep's own; opened as Default instead.");
+                open_auto(&uri)?;
+            } else {
+                start(custom_launcher, &[&uri])?;
+            }
         }
         "bloxstrap" | "fishstrap" | "voidstrap" => {
             // Voidstrap: "-player" and the link as Bloxstrap takes them (its LaunchSettings.cs, 1.1.3.7).
@@ -260,9 +329,7 @@ fn open_auto(uri: &str) -> Res<String> {
                     file_name(&exe),
                     file_name(&dir_name(&exe).unwrap_or_default())
                 ));
-                let mut all: Vec<&str> = args.iter().map(String::as_str).collect();
-                all.push(uri);
-                start(&exe, &all)?;
+                start_fallback(&exe, &args, uri)?;
                 return Ok(file_name(&exe));
             }
             // A FileNotFoundException, like the other options' "not installed": its sentence is shown as it is.
@@ -273,11 +340,7 @@ fn open_auto(uri: &str) -> Res<String> {
                     "Only Roblox VNG is installed. Choose Roblox VNG under Settings › Launching › Open Roblox with, or install Roblox from roblox.com/download.",
                 )));
             }
-            return Err(if installs::store_edition_installed() {
-                not_found(l::t("Only Roblox from the Microsoft Store is installed. Choose it under Settings › Launching › Open Roblox with, or install Roblox from roblox.com/download."))
-            } else {
-                not_installed()
-            });
+            return Err(not_installed());
         }
         // The links on another channel's build with Roblox's live one installed beside it: that one, as Windows would
         // start the links' (roblox_installs::LIVE_BUILD: the other would update and close every Roblox window open).
@@ -354,15 +417,9 @@ fn start_before(uri: &str) -> Res<String> {
     let parts = crate::core::roblox_links::before().and_then(|c| split_command(&c)).filter(|(exe, _)| installs::file_exists(exe));
     let (exe, args) = match parts {
         Some(p) => p,
-        None => {
-            let (exe, mut args) = fallback_launcher().ok_or_else(not_installed)?;
-            args.push("%1".into());
-            (exe, args)
-        }
+        None => fallback_launcher().ok_or_else(not_installed)?,
     };
-    let args: Vec<String> = args.into_iter().map(|a| a.replace("%1", uri)).collect();
-    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    start(&exe, &refs)?;
+    start_fallback(&exe, &args, uri)?;
     Ok(file_name(&exe))
 }
 

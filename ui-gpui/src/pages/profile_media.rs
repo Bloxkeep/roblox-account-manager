@@ -512,14 +512,14 @@ thread_local! {
 }
 
 /// Where the bar `id` is held now, if it is.
-fn held(id: &'static str) -> Option<f32> {
+pub fn held(id: &'static str) -> Option<f32> {
     HELD.with(|h| h.get()).filter(|h| h.0 == id).map(|h| h.1)
 }
 
 /// Over a song's bar: a press goes to that place and a drag carries it along (past the bar's ends too, the mouse
 /// followed over the whole window while held); the song goes there when the button lets go, so the music app is told
 /// once, not at every step.
-fn track(id: &'static str, go: impl Fn(&mut Root, f32, &mut Context<Root>) + 'static, cx: &mut Context<Root>) -> Div {
+pub fn track(id: &'static str, go: impl Fn(&mut Root, f32, &mut Context<Root>) + 'static, cx: &mut Context<Root>) -> Div {
     let this = cx.entity();
     let go = std::rc::Rc::new(go);
     let pad = canvas(|b, window, _| window.insert_hitbox(b, HitboxBehavior::Normal), move |b, hitbox, window, _| {
@@ -605,7 +605,12 @@ fn bar_between(id: &'static str, at: u64, length: Option<u64>, zones: Div) -> Di
 /// Over the bar of Spotify's song: a press or a drag goes to that place in it (Windows' media controls take it to
 /// Spotify), shown at once.
 fn spotify_zones(cx: &mut Context<Root>) -> Div {
-    track("sp", |r, to, cx| {
+    music_zones("sp", cx)
+}
+
+/// The same over another bar of the music app's song (`id` its own: holding one doesn't move the others).
+pub fn music_zones(id: &'static str, cx: &mut Context<Root>) -> Div {
+    track(id, |r, to, cx| {
         let Some((_, length)) = r.music(cx).and_then(|m| m.at()) else { return };
         let ms = (length as f32 * to) as u64;
         r.change_music(cx, |m| m.sought(ms));

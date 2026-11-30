@@ -71,8 +71,12 @@ pub struct GamesState {
 }
 
 /// A public server as the page reads it (camelCase, as the controller's JSON writes ServerInfo).
+/// How many players' faces a public server's card shows.
+pub const SERVER_FACES: usize = 6;
+
 pub fn server_json(s: &ServerInfo) -> Value {
-    json!({ "jobId": s.job_id, "playing": s.playing, "maxPlayers": s.max_players, "ping": s.ping, "fps": s.fps })
+    // (The card shows a few faces and "+N": more tokens would only be more pictures asked for.)
+    json!({ "jobId": s.job_id, "playing": s.playing, "maxPlayers": s.max_players, "ping": s.ping, "fps": s.fps, "tokens": s.player_tokens.iter().take(SERVER_FACES).collect::<Vec<_>>() })
 }
 
 impl App {
@@ -256,7 +260,12 @@ impl App {
                 return Ok(json!({ "servers": servers.iter().map(server_json).collect::<Vec<_>>(), "next": next, "busy": false, "left": roblox_api::server_list_left() }));
             }
         }
-        let answer = rt::blocking(move || roblox_api::get_servers(place_id, fewest_first, cursor.as_deref(), &Cancel::new())).await;
+        // (As a signed-in account when there is one: only then does Roblox give each server's players, for their faces.)
+        let cookie: Option<String> = self
+            .vault(|d| d.accounts.iter().find(|a| a.user_id > 0 && a.cookie_valid != Some(false) && !a.cookie.is_empty() && a.realm == realm::GLOBAL).map(|a| a.cookie.clone()))
+            .ok()
+            .flatten();
+        let answer = rt::blocking(move || roblox_api::get_servers_as(place_id, fewest_first, cursor.as_deref(), cookie.as_deref(), &Cancel::new())).await;
         match answer {
             Ok((servers, next)) => {
                 {

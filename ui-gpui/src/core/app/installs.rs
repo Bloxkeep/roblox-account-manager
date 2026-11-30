@@ -99,6 +99,13 @@ pub fn net_version(text: Option<&str>) -> Option<[i64; 4]> {
 pub fn read_installs(via: &str, custom: &str) -> (InstallsInfo, Option<String>) {
     // What Default opens Roblox with: the links' program, or what stands in for it when they are gone or Roblox
     // VNG's (RobloxLauncher.FallbackLauncher), so Settings names the program really used.
+    // Roblox's files about to be opened checked for Roblox's signature here, on this worker (a second each, once per
+    // file): a launch then only reads the answer (roblox_setup::known_not_roblox), and another program's file left in
+    // Roblox's place is passed over. Read again below without the ones that weren't Roblox's.
+    let named = |exe: &String| roblox_launcher::is_roblox_named(exe) && !roblox_installs::is_store_client(exe) && !roblox_installs::is_vng_client(exe);
+    for exe in [roblox_installs::usable_handler_path(), roblox_installs::client_for(via, custom), roblox_installs::find_any_client()].into_iter().flatten().filter(named) {
+        crate::core::roblox_setup::check_roblox_file(&exe);
+    }
     let used = roblox_installs::usable_handler_path().or_else(|| roblox_launcher::fallback_launcher().map(|f| f.0));
     // PORT: the C# let ClientFor's exception go up from here; roblox_installs::client_for answers None instead.
     let client = roblox_installs::client_for(via, custom);

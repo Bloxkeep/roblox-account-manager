@@ -621,6 +621,8 @@ impl App {
             ));
             self.push_state();
             self.wait_for_sweep(&ct).await?;
+            // No Roblox here to open: Roblox's own installer puts it in first (each window said "Roblox isn't installed").
+            self.install_roblox_if_missing(&s.launch_via, &ct).await?;
             let party = accounts.iter().filter(|acc| (!is_running(self, acc.id) || switching.contains(&acc.id)) && !self.still_opening(acc.id)).count() as i32;
             if let (Some(pick), Some(t)) = (pick_server.as_ref(), target.clone()) {
                 target = Some(pick(t, party, ct.clone()).await?);

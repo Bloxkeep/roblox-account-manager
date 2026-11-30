@@ -3,7 +3,7 @@
 // 240 a second on a 240 Hz screen), the busiest second, and the UI thread's CPU time over those minutes. Measured
 // 2026-11-17 on a real PC: the UI thread used ~30 % of a core while they used the app, ~1 % idle; this line says how
 // many frames that was before anything is capped.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::App;
 
@@ -14,6 +14,7 @@ pub fn start(cx: &mut App) {
     let _ = gpui_kit::take_frame_tally();
     let _ = gpui_kit::take_frame_asks();
     let mut cpu_before = ui_thread_cpu();
+    watch_still(cx);
     // Window messages Windows handed over while the app was inside an update (GPUI's `when_free`: done after it, where
     // they used to crash the start): said once the start is over, then with each count.
     cx.spawn(async move |cx| {
@@ -70,6 +71,80 @@ pub fn start(cx: &mut App) {
 }
 
 const ASKS_EVERY: Duration = Duration::from_secs(60);
+
+/// How long a window on screen may wait for an asked frame before error.log says its picture stands still.
+const STILL: Duration = Duration::from_secs(5);
+
+/// A window on screen asked to draw that doesn't: its picture stands still while the app goes on underneath. The window
+/// still answers Windows, so the watch's "The window stopped answering" never says so (a minimised window closed to
+/// the tray and opened again lost GPUI's frame callback that way, and nothing in error.log showed it). Said once when a
+/// window has waited STILL, and again when it draws, with how long it stood.
+fn watch_still(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let mut waiting: std::collections::HashMap<gpui_kit::WindowId, (Instant, bool)> = Default::default();
+        loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let now = Instant::now();
+            // (With its size and whether it is the one in front: a window shown at no size gets no paint from Windows.)
+            let windows: Vec<(gpui_kit::WindowId, bool, bool, String)> = cx.update(|cx| {
+                cx.windows()
+                    .into_iter()
+                    .filter_map(|w| {
+                        w.update(cx, |_, window, _| {
+                            let size = window.bounds().size;
+                            let about = format!("{:.0}×{:.0}, {}", f32::from(size.width), f32::from(size.height), if window.is_window_active() { "in front" } else { "behind" });
+                            (w.window_id(), window.is_visible() && window.draw_pending(), crate::motion::is_main(window), about)
+                        })
+                        .ok()
+                    })
+                    .collect()
+            });
+            for (id, stuck, main, about) in &windows {
+                let what = if *main { format!("Bloxkeep's window ({about})") } else { format!("A window of Bloxkeep's (not the main one; {about})") };
+                match (waiting.get_mut(id), stuck) {
+                    (None, true) => {
+                        waiting.insert(*id, (now, false));
+                    }
+                    (Some((since, told)), true) => {
+                        if !*told && now.duration_since(*since) >= STILL {
+                            *told = true;
+                            write(&format!("{what} is on screen but hasn't drawn for {} s although asked to: its picture stands still.{}", STILL.as_secs(), still_detail()));
+                        }
+                    }
+                    (Some(&mut (since, told)), false) => {
+                        if told {
+                            write(&format!("{what} drew again after standing still for {:.0} s.", now.duration_since(since).as_secs_f64()));
+                        }
+                        waiting.remove(id);
+                    }
+                    (None, false) => {}
+                }
+            }
+            waiting.retain(|id, _| windows.iter().any(|(w, _, _, _)| w == id));
+        }
+    })
+    .detach();
+}
+
+/// What a picture standing still has to do with: how long since Windows last handed any window its paint, whether a paint
+/// and posted messages wait on this thread now, and where this thread is (the watch runs on it: a draw still under way
+/// beneath, or a loop of Windows' own such as a menu's, shows in the stack).
+fn still_detail() -> String {
+    #[cfg(windows)]
+    let waiting = {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetQueueStatus, QS_PAINT, QS_POSTMESSAGE};
+        // SAFETY: reads this thread's message queue state only.
+        let now = unsafe { GetQueueStatus(QS_PAINT | QS_POSTMESSAGE) } >> 16;
+        format!(" paint waiting: {}, posted waiting: {};", if now & QS_PAINT != 0 { "yes" } else { "no" }, if now & QS_POSTMESSAGE != 0 { "yes" } else { "no" })
+    };
+    #[cfg(not(windows))]
+    let waiting = String::new();
+    #[cfg(feature = "core")]
+    let stack = crate::core::log::stack_here();
+    #[cfg(not(feature = "core"))]
+    let stack = String::new();
+    format!(" Last paint {} ms ago;{waiting}{stack}", gpui_kit::ms_since_paint())
+}
 
 /// "…\src\pages\accounts.rs:120" as "pages/accounts.rs:120"; a library's file by its crate folder and name.
 fn short_path(at: &str) -> String {

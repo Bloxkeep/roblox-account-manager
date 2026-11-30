@@ -278,4 +278,37 @@ async fn body(c: &mut Checks, local: &str) {
         );
         c.check("…and so does Default's fallback", fallback_exe().as_deref() == Some(vng.as_str()), fallback_exe());
     }
+
+    // Roblox's own files told apart from another program's left in Roblox's place (roblox_setup): by their signer.
+    {
+        use crate::core::roblox_setup;
+        let dir = format!(r"{local}\signing");
+        let _ = std::fs::create_dir_all(&dir);
+        let unsigned = format!(r"{dir}\RobloxPlayerBeta.exe");
+        let _ = std::fs::write(&unsigned, b"MZ not Roblox");
+        c.check(
+            "a file with no signature in Roblox's name: not Roblox's, and passed over after",
+            !roblox_setup::check_roblox_file(&unsigned) && roblox_setup::known_not_roblox(&unsigned),
+            (),
+        );
+        let other = format!(r"{dir}\other.exe");
+        let _ = std::fs::copy(notepad(), &other);
+        c.check("a Windows program: not Roblox's either", !roblox_setup::check_roblox_file(&other), ());
+        // Roblox's own installer from this PC's Roblox, when there is one (13 MB: quicker to read than the client).
+        let real = std::env::var("LOCALAPPDATA").ok().and_then(|l| {
+            std::fs::read_dir(format!(r"{l}\Roblox\Versions")).ok()?.flatten().map(|e| e.path().join("RobloxPlayerInstaller.exe")).find(|p| p.is_file())
+        });
+        if let Some(real) = real {
+            let real = real.to_string_lossy().into_owned();
+            c.check("Roblox's own installer: Roblox's", roblox_setup::check_roblox_file(&real) && !roblox_setup::known_not_roblox(&real), &real);
+            let changed = format!(r"{dir}\RobloxPlayerInstaller.exe");
+            if let Ok(mut bytes) = std::fs::read(&real) {
+                let mid = bytes.len() / 2;
+                bytes[mid] ^= 0xFF;
+                let _ = std::fs::write(&changed, bytes);
+                c.check("…one byte of it changed: not Roblox's", !roblox_setup::check_roblox_file(&changed), ());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -267,12 +267,11 @@ float gaussian(float x, float sigma) {
     return exp(-(x * x) / (2. * sigma * sigma)) / (sqrt(2. * M_PI_F) * sigma);
 }
 
+// (Zed #66972: both colours fully see-through divided by zero.)
 float4 over(float4 below, float4 above) {
-    float4 result;
     float alpha = above.a + below.a * (1.0 - above.a);
-    result.rgb = (above.rgb * above.a + below.rgb * below.a * (1.0 - above.a)) / alpha;
-    result.a = alpha;
-    return result;
+    float3 premultiplied = above.rgb * above.a + below.rgb * below.a * (1.0 - above.a);
+    return float4(premultiplied / (alpha == 0.0 ? 1.0 : alpha), alpha);
 }
 
 float2 to_tile_position(float2 unit_vertex, AtlasTile tile) {
@@ -857,11 +856,11 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
             }
         }
 
-        // Blend the border on top of the background and then linearly interpolate
-        // between the two as we slide inside the background.
-        float4 blended_border = over(background_color, border_color);
-        color = lerp(background_color, blended_border,
-                    saturate(antialias_threshold - inner_sdf));
+        // The border's inner edge as its coverage, then over the background (Zed #66972): interpolating
+        // the straight colours mixed a see-through background's RGB (black) into the edge, dark spots
+        // along rounded borders on a transparent ground.
+        border_color.a *= saturate(antialias_threshold - inner_sdf);
+        color = over(background_color, border_color);
     }
 
     return color * float4(1.0, 1.0, 1.0, saturate(antialias_threshold - outer_sdf) * mask_fade(input.position.y, quad.content_mask.fade));

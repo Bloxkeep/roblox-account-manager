@@ -1073,6 +1073,9 @@
   "games.chartsFailed": "ໂຫຼດອັນດັບຂອງ Roblox ບໍ່ໄດ້.",
   "games.chartsSignIn": "Roblox ສະແດງອັນດັບໃຫ້ແຕ່ບັນຊີທີ່ເຂົ້າສູ່ລະບົບ. ເພີ່ມບັນຊີເພື່ອເບິ່ງ.",
   "games.friendsN": "ໝູ່ ({n})",
+  "gp.pcsNow": "PC ທີ່ໃຊ້ Bloxkeep",
+  "gp.friendsHere": "ໝູ່ {n} ຄົນກຳລັງຫຼິ້ນ",
+  "gp.friendsHereTitle": "ໝູ່ {n} ຄົນຢູ່ໃນເກມນີ້ຕອນນີ້",
   "games.items": "{n} ລາຍການ",
   "games.keepAll": "ສະແດງທັງໝົດ",
   "games.keepPlaying": "ຫຼິ້ນຕໍ່",
@@ -3549,7 +3552,7 @@
   "set.pwStrength": "ຄວາມແຂງແຮງ: {s}",
   "set.ramLimit": "ຈຳກັດ RAM ເມື່ອຫຍໍ້ ຫຼື ເຊື່ອງ",
   "set.ramLimitAuto": "ອັດຕະໂນມັດ (ຕາມເກມ)",
-  "set.ramLimitDesc": "ຕ່ຳເກີນໄປອາດເຮັດໃຫ້ໜ້າຕ່າງຊ້າ.","set.ramLimitOpen":"ຈຳກັດປ່ອງຢ້ຽມທີ່ເປີດຢູ່ນຳ","set.ramLimitOpenDesc":"ໃຊ້ທັງສອງການຈຳກັດກັບປ່ອງຢ້ຽມທີ່ເປີດຢູ່ນຳ, ອາດກະຕຸກ. ຍົກເວັ້ນປ່ອງຢ້ຽມທີ່ຢູ່ດ້ານໜ້າ ແລະ ບັນຊີຫຼັກ.","set.cpuLimit":"ຈຳກັດ CPU ສຳລັບປ່ອງຢ້ຽມທີ່ພັກຢູ່","set.cpuLimitDesc":"CPU ຂອງ PC ນີ້ສູງສຸດທີ່ແຕ່ລະປ່ອງຢ້ຽມໃຊ້ໄດ້. ຕ່ຳເກີນໄປອາດເຮັດໃຫ້ເກມຫຼຸດການເຊື່ອມຕໍ່.",
+  "set.ramLimitDesc": "ຕ່ຳເກີນໄປອາດເຮັດໃຫ້ໜ້າຕ່າງຊ້າ.","set.ramLimitOpen":"ຈຳກັດປ່ອງຢ້ຽມທີ່ເປີດຢູ່ນຳ","set.ramLimitOpenDesc":"ໃຊ້ທັງສອງການຈຳກັດກັບປ່ອງຢ້ຽມທີ່ເປີດຢູ່ນຳ, ອາດກະຕຸກ. ຍົກເວັ້ນປ່ອງຢ້ຽມທີ່ຢູ່ດ້ານໜ້າ ແລະ ບັນຊີຫຼັກ.","set.cpuLimit":"ຈຳກັດ CPU ສຳລັບປ່ອງຢ້ຽມທີ່ພັກຢູ່","set.cpuLimitDesc":"CPU ຂອງ PC ນີ້ສູງສຸດທີ່ແຕ່ລະປ່ອງຢ້ຽມໃຊ້ໄດ້. ຕ່ຳເກີນໄປອາດເຮັດໃຫ້ເກມຫຼຸດການເຊື່ອມຕໍ່.","set.cpuTotal":"ຈຳກັດ CPU ສຳລັບ Roblox ທັງໝົດ","set.cpuTotalDesc":"ປ່ອງຢ້ຽມ Roblox ທັງໝົດລວມກັນໃຊ້ CPU ຂອງ PC ນີ້ໄດ້ສູງສຸດເທົ່ານີ້. ປ່ອງຢ້ຽມທີ່ກຳລັງຫຼິ້ນ ແລະ ບັນຊີຫຼັກບໍ່ຖືກຈຳກັດ.","macro.waitL":"ລໍຖ້າໃນເກມ","macro.waitTo":"ເຖິງ","macro.waitDesc":"ແຕ່ລະເທື່ອຈະລໍຖ້າແບບສຸ່ມລະຫວ່າງສອງຄ່ານີ້. ປ່ອຍຊ່ອງທີສອງວ່າງເພື່ອລໍຖ້າຕາມຄ່າທຳອິດສະເໝີ; ວ່າງທັງສອງ: 30 ວິນາທີ.","macro.err.joinWait":"ລໍຖ້າ 5 ວິນາທີ ຫາ 1 ຊົ່ວໂມງໃນເກມ; ຕົວເລກທີສອງຕ້ອງບໍ່ນ້ອຍກວ່າຕົວທຳອິດ.","macro.tg.allOwn":"ບັນຊີທີ່ຖືກເລືອກຊື່ໃນ macro ອື່ນທີ່ເລີ່ມແບບດຽວກັນ ຈະແລ່ນ macro ນັ້ນແທນ.","ps.opt.macro":"Macro ໃນເກມ","ps.opt.macroNone":"ບໍ່ມີ","ps.opt.macroNote":"ປ່ອງຢ້ຽມຂອງ Preset ນີ້ຈະແລ່ນ macro ນີ້ໜຶ່ງເທື່ອເມື່ອເຂົ້າເກມ, ແທນ macro ທີ່ຕັ້ງເປັນ ຫຼັງເຂົ້າເກມ.",
   "set.ramLimitOff": "ບໍ່ຈຳກັດ",
   "set.rbx.newer": "ມີອັບເດດ",
   "set.rbx.same": "ຄືກັນກັບເວີຊັນໃໝ່ສຸດຂອງ Roblox.",
@@ -4460,6 +4463,9 @@
   "pf.media.songOf": "ເພງ {at}/{all}"
  },
  "core": {
+  "Roblox isn't on this PC yet: installing it…": "ຍັງບໍ່ມີ Roblox ໃນ PC ນີ້: ກຳລັງຕິດຕັ້ງ…",
+  "Roblox isn't installed, and Bloxkeep couldn't download its installer. Install it from roblox.com/download, then try again.": "Roblox ບໍ່ໄດ້ຕິດຕັ້ງ ແລະ Bloxkeep ດາວໂຫຼດຕົວຕິດຕັ້ງບໍ່ໄດ້. ຕິດຕັ້ງມັນຈາກ roblox.com/download, ແລ້ວລອງໃໝ່.",
+  "Roblox's installer ended, but Roblox still isn't found. Install it from roblox.com/download, then try again.": "ຕົວຕິດຕັ້ງ Roblox ເຮັດວຽກແລ້ວ ແຕ່ຍັງຊອກບໍ່ເຫັນ Roblox. ຕິດຕັ້ງມັນຈາກ roblox.com/download, ແລ້ວລອງໃໝ່.",
   "Wrong master password.": "ລະຫັດຜ່ານຫຼັກບໍ່ຖືກ.",
   "The launcher you picked is gone. Choose it again under Settings › Launching › Open Roblox with.": "ໂປຣແກຣມເປີດເກມທີ່ເຈົ້າເລືອກບໍ່ມີແລ້ວ. ເລືອກມັນອີກຄັ້ງໃນ ການຕັ້ງຄ່າ › ການເປີດ › ເປີດ Roblox ດ້ວຍ.",
   "Choose the program that opens Roblox": "ເລືອກໂປຣແກຣມທີ່ເປີດ Roblox",

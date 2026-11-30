@@ -1073,6 +1073,9 @@
   "games.chartsFailed": "Roblox listeleri yüklenemedi.",
   "games.chartsSignIn": "Roblox listeleri yalnızca giriş yapmış bir hesaba gösterir. Görmek için bir hesap ekle.",
   "games.friendsN": "Arkadaşlar ({n})",
+  "gp.pcsNow": "Bloxkeep PC'leri",
+  "gp.friendsHere": "{n} arkadaş oynuyor",
+  "gp.friendsHereTitle": "Şu an bu oyunda {n} arkadaş",
   "games.items": "{n} öğe",
   "games.keepAll": "Tümünü göster",
   "games.keepPlaying": "Oynamaya devam et",
@@ -3550,7 +3553,7 @@
   "set.pwStrength": "Güç: {s}",
   "set.ramLimit": "Küçültülmüş veya gizliyken RAM sınırı",
   "set.ramLimitAuto": "Otomatik (oyuna göre)",
-  "set.ramLimitDesc": "Çok düşük olursa pencereler yavaşlayabilir.","set.ramLimitOpen":"Açık pencereleri de sınırla","set.ramLimitOpenDesc":"İki sınır açık pencerelere de uygulanır; takılabilirler. Öndeki pencere ve ana hesap hariç.","set.cpuLimit":"Dinlenen pencereler için CPU sınırı","set.cpuLimitDesc":"Her pencerenin kullanabileceği en fazla CPU payı. Çok düşük olursa oyun bağlantısı kopabilir.",
+  "set.ramLimitDesc": "Çok düşük olursa pencereler yavaşlayabilir.","set.ramLimitOpen":"Açık pencereleri de sınırla","set.ramLimitOpenDesc":"İki sınır açık pencerelere de uygulanır; takılabilirler. Öndeki pencere ve ana hesap hariç.","set.cpuLimit":"Dinlenen pencereler için CPU sınırı","set.cpuLimitDesc":"Her pencerenin kullanabileceği en fazla CPU payı. Çok düşük olursa oyun bağlantısı kopabilir.","set.cpuTotal":"Tüm Roblox için CPU sınırı","set.cpuTotalDesc":"Tüm Roblox pencereleri birlikte bu PC'nin CPU'sunun en fazla bu kadarını kullanır. Oynadığın pencere ve ana hesap serbest kalır.","macro.waitL":"Oyunda bekle","macro.waitTo":"ile","macro.waitDesc":"Her çalıştırma ikisi arasında rastgele bir süre bekler. Hep ilk sayı kadar beklemek için ikinciyi boş bırak; ikisi de boşsa 30 sn.","macro.err.joinWait":"Oyunda 5 saniye ile 1 saat arası bekle; ikinci sayı ilkinden küçük olamaz.","macro.tg.allOwn":"Aynı şekilde başlayan başka bir makroda adıyla seçilen hesap onun yerine o makroyu çalıştırır.","ps.opt.macro":"Oyundaki makro","ps.opt.macroNone":"Yok","ps.opt.macroNote":"Pencereleri oyunda bu makroyu bir kez çalıştırır; Oyuna girdikten sonra olarak ayarlanan makroların yerine.",
   "set.ramLimitOff": "Sınır yok",
   "set.rbx.newer": "Güncelleme var",
   "set.rbx.same": "Roblox'un en yenisiyle aynı.",
@@ -4461,6 +4464,9 @@
   "pf.media.songOf": "Şarkı {at}/{all}"
  },
  "core": {
+  "Roblox isn't on this PC yet: installing it…": "Bu bilgisayarda henüz Roblox yok: yükleniyor…",
+  "Roblox isn't installed, and Bloxkeep couldn't download its installer. Install it from roblox.com/download, then try again.": "Roblox yüklü değil ve Bloxkeep yükleyicisini indiremedi. roblox.com/download adresinden yükle, sonra tekrar dene.",
+  "Roblox's installer ended, but Roblox still isn't found. Install it from roblox.com/download, then try again.": "Roblox yükleyicisi bitti ama Roblox hâlâ bulunamadı. roblox.com/download adresinden yükle, sonra tekrar dene.",
   "Wrong master password.": "Ana parola yanlış.",
   "The launcher you picked is gone. Choose it again under Settings › Launching › Open Roblox with.": "Seçtiğin başlatıcı artık yok. Ayarlar › Açılış › Roblox'u şununla aç bölümünden yeniden seç.",
   "Choose the program that opens Roblox": "Roblox'u açan programı seç",

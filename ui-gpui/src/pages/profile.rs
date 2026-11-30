@@ -62,6 +62,8 @@ pub struct Data {
     asked: Option<String>,
     wares: Option<Result<Vec<Ware>, String>>,
     next: String,
+    /// The Marketplace's page shown (crate::pages::LIST_PAGE tiles each).
+    wares_at: usize,
     reading: bool,
     /// The Marketplace's filters (roblox.com's catalog has them): the kind of thing (CATS) and the order (SORTS); the
     /// order's list open, and when a click outside closed it (so a click on its own button only closes it).
@@ -192,6 +194,8 @@ struct ClubMore {
     roles_open: bool,
     store: Option<Option<Result<(Vec<Ware>, String), String>>>,
     store_busy: bool,
+    /// The Store's page shown (crate::pages::LIST_PAGE tiles each).
+    store_at: usize,
     allies: Option<Option<Result<(Vec<ClubHit>, i64), String>>>,
     /// The signed account's role there and what it may do, for that account.
     perms: Option<(i64, Option<Result<Option<ClubPerms>, String>>)>,
@@ -1792,17 +1796,32 @@ fn club_store(root: &Root, more: &ClubMore, inner: f32, cx: &mut Context<Root>) 
         Some(Ok((list, _))) if list.is_empty() => div().h(px(160.)).flex().child(empty_note(root.tr("club.storeNone"))).into_any_element(),
         Some(Ok((list, next))) => {
             let (_, tile_w) = ware_fit(inner);
+            // A page of them at a time (crate::pages::pager): only its tiles made, its pictures asked for.
+            const PER: usize = crate::pages::LIST_PAGE;
+            let at = crate::pages::page_in(more.store_at, list.len(), PER, more.store_busy);
+            let off = at * PER;
+            let shown = &list[off.min(list.len())..(off + PER).min(list.len())];
             div()
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .child(div().ml(px(-6.)).flex().flex_wrap().gap(px(SGAP)).children(list.iter().enumerate().map(|(n, w)| collected_tile(root, n, w, tile_w, cx))))
-                .when(!next.is_empty(), |d| {
-                    d.child(div().flex().justify_center().child(Button::new("club-store-more", root.tr("gp.more")).small().disabled(more.store_busy).on_click(cx.listener(|r, _, _, cx| {
-                        store_page(r, cx);
-                        cx.notify();
-                    }))))
+                .child(if shown.is_empty() {
+                    div().h(px(160.)).flex().child(empty_note(root.tr("av.reading")))
+                } else {
+                    div().ml(px(-6.)).flex().flex_wrap().gap(px(SGAP)).children(shown.iter().enumerate().map(|(n, w)| collected_tile(root, off + n, w, tile_w, cx)))
                 })
+                .children(crate::pages::pager(root, "club-store-page", at, PER, list.len(), !next.is_empty(), more.store_busy, |r, to, cx| {
+                    let Some(v) = r.profile.club.as_mut() else { return };
+                    v.more.store_at = to;
+                    let (have, more) = match &v.more.store {
+                        Some(Some(Ok((l, next)))) => (l.len(), !next.is_empty()),
+                        _ => (0, false),
+                    };
+                    if crate::pages::page_wants_more(to, have, PER, more) {
+                        store_page(r, cx);
+                    }
+                    cx.notify();
+                }, cx))
                 .into_any_element()
         }
     }
@@ -3239,6 +3258,7 @@ pub fn shop_find(r: &mut Root, cx: &mut Context<Root>) {
     }
     r.profile.asked = Some(q);
     r.profile.wares = None;
+    r.profile.wares_at = 0;
     r.profile.next.clear();
     r.profile.reading = false;
     page(r, cx);
@@ -3279,6 +3299,7 @@ fn refilter(r: &mut Root, cat: usize, sort: usize, cx: &mut Context<Root>) {
     r.profile.cat = cat;
     r.profile.sort = sort;
     r.profile.wares = None;
+    r.profile.wares_at = 0;
     r.profile.next.clear();
     r.profile.reading = false;
     if r.profile.asked.is_none() {
@@ -3495,19 +3516,29 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         None => div().flex_1().px(px(PAGE_X)).child(waiting_tiles(cols as usize * 2, tile_w - 12., 14.)).into_any_element(),
         Some(Err(why)) => empty_note(root.i18n.tv("shop.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
         Some(Ok(l)) if l.is_empty() => empty_note(root.tr("shop.none")).into_any_element(),
-        Some(Ok(l)) => {
-            // (Only the lines near the view are made once there are many: each More adds a page of Roblox's.)
-            let key = crate::near::sig((l.len(), l.first().map(|w| w.id)));
-            let tiles = crate::near::tiles_in(Some(&crate::scrolled::handle("shop-body")), "shop-wares", l.len(), tile_w, SGAP, key, false, tile_w + 80., |n| ware_tile(root, "shop-ware", n, &l[n], tile_w, cx));
+        Some(Ok(all)) => {
+            // A page of them at a time (crate::pages::pager): only its tiles made, its pictures asked for.
+            const PER: usize = crate::pages::LIST_PAGE;
+            let at = crate::pages::page_in(pf.wares_at, all.len(), PER, pf.reading);
+            let off = at * PER;
+            let l = &all[off.min(all.len())..(off + PER).min(all.len())];
+            let key = crate::near::sig((at, all.len(), l.first().map(|w| w.id)));
+            let tiles = if l.is_empty() {
+                waiting_tiles(cols as usize * 2, tile_w - 12., 14.)
+            } else {
+                crate::near::tiles_in(Some(&crate::scrolled::handle("shop-body")), "shop-wares", l.len(), tile_w, SGAP, key, false, tile_w + 80., |n| ware_tile(root, "shop-ware", off + n, &l[n], tile_w, cx)).into_any_element()
+            };
+            let pager = crate::pages::pager(root, "shop-page", at, PER, all.len(), !pf.next.is_empty(), pf.reading, |r, to, cx| {
+                r.profile.wares_at = to;
+                let have = r.profile.wares.as_ref().and_then(|w| w.as_ref().ok()).map_or(0, Vec::len);
+                if !r.profile.reading && crate::pages::page_wants_more(to, have, PER, !r.profile.next.is_empty()) {
+                    page(r, cx);
+                }
+                crate::scrolled::handle("shop-body").set_offset(point(px(0.), px(0.)));
+                cx.notify();
+            }, cx);
             crate::scrolled::body("shop-body", 
-                    div().px(px(PAGE_X)).pt(px(4.)).pb(px(24.)).flex().flex_col().gap(px(18.)).child(div().mx(px(-6.)).child(tiles)).when(!pf.next.is_empty(), |d| {
-                        d.child(div().flex().child(Button::new("shop-more", root.tr("av.more")).disabled(pf.reading).on_click(cx.listener(|r, _, _, cx| {
-                            if !r.profile.reading {
-                                page(r, cx);
-                                cx.notify();
-                            }
-                        }))))
-                    }),
+                    div().px(px(PAGE_X)).pt(px(4.)).pb(px(24.)).flex().flex_col().gap(px(18.)).child(div().mx(px(-6.)).child(tiles)).children(pager),
                 )
                 .into_any_element()
         }

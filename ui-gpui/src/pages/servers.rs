@@ -86,7 +86,15 @@ pub struct Data {
     country: Option<String>,
     /// Private servers whose every account is shown (past the first few, "+N" opens them).
     priv_open: std::collections::HashSet<i64>,
+    /// The players' faces on the public cards, by Roblox's token for each, and the tokens asked for already.
+    token_faces: std::collections::HashMap<String, String>,
+    faces_asked: std::collections::HashSet<String>,
+    /// The page of public servers shown ([`PAGE`] cards each): only its cards are made, and its servers' faces asked.
+    page: usize,
 }
+
+/// Public server cards a page.
+const PAGE: usize = crate::pages::LIST_PAGE;
 
 struct Buy {
     account: String,
@@ -251,17 +259,20 @@ fn want_facts(r: &mut Root, cx: &mut Context<Root>) {
         return;
     }
     let Some(link) = r.link.clone() else { return };
-    let jobs: Vec<String> = r
-        .servers
-        .rows
-        .iter()
+    // The page shown first, then the others loaded (the countries' chips and Newest are over all of them).
+    let mut seen = std::collections::HashSet::new();
+    let jobs: Vec<String> = page_rows(r)
+        .into_iter()
+        .chain(r.servers.rows.iter())
         .filter(|v| {
             let most = v.get("maxPlayers").and_then(Value::as_i64).unwrap_or(0);
             most == 0 || v.get("playing").and_then(Value::as_i64).unwrap_or(0) < most
         })
         .map(|v| s(v, "jobId").to_string())
-        .filter(|j| !j.is_empty() && !r.servers.facts.contains_key(j))
-        .take(40)
+        .filter(|j| !j.is_empty() && !r.servers.facts.contains_key(j) && seen.insert(j.clone()))
+        // A few first, the cards in view: the answer comes once every server asked of is placed (40 took 5 to 6 s, and
+        // no card showed where it was meanwhile); then more at a time.
+        .take(if r.servers.facts.is_empty() { 8 } else { 24 })
         .collect();
     if jobs.is_empty() {
         return;
@@ -299,6 +310,58 @@ fn want_facts(r: &mut Root, cx: &mut Context<Root>) {
     .detach();
 }
 
+/// The faces of the players in the servers listed (the tokens Roblox gives with each), a hundred a call, each call shown
+/// as it comes: the first cards' faces don't wait on the last ones'.
+fn want_faces(r: &mut Root, cx: &mut Context<Root>) {
+    let mut want: Vec<String> = Vec::new();
+    for v in page_rows(r) {
+        for t in v.get("tokens").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            if !t.is_empty() && !r.servers.faces_asked.contains(t) && !want.iter().any(|w| w == t) {
+                want.push(t.to_string());
+            }
+        }
+    }
+    if want.is_empty() {
+        return;
+    }
+    r.servers.faces_asked.extend(want.iter().cloned());
+    let place = r.servers.place;
+    for chunk in want.chunks(100) {
+        let chunk = chunk.to_vec();
+        let rx = crate::roblox::run(move || crate::roblox::token_faces(&chunk));
+        cx.spawn(async move |this, cx| {
+            let got = rx.await.unwrap_or_default();
+            let _ = this.update(cx, |r, cx| {
+                if r.servers.place == place && !got.is_empty() {
+                    r.servers.token_faces.extend(got);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+/// How big a player's face is on a public server's card.
+const PLAYER_FACE: f32 = 24.;
+
+/// The players in a public server, as Roblox's own card shows them: their faces in a row, "+N" for the rest. Always
+/// the row's height, faces or not, so the cards stand level.
+fn players_row(sv: &Data, v: &Value, playing: i64, cx: &mut App) -> Div {
+    let tokens: Vec<&str> = v.get("tokens").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    let rest = playing - tokens.len() as i64;
+    div()
+        .h(px(PLAYER_FACE))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .children(tokens.iter().map(|t| {
+            let pic = sv.token_faces.get(*t).and_then(|u| crate::images::pic_sq(u, PLAYER_FACE, cx));
+            div().size(px(PLAYER_FACE)).flex_none().rounded_full().overflow_hidden().bg(c(RAISED_2)).when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover)))
+        }))
+        .when(rest > 0 && !tokens.is_empty(), |d| d.child(div().ml(px(4.)).text_size(px(T_S)).font_features(tnum()).text_color(c(MUTED)).child(format!("+{rest}"))))
+}
+
 fn spare(r: &Root) -> bool {
     r.servers.left.is_none_or(|n| n < 0 || n >= 2)
 }
@@ -320,6 +383,7 @@ fn load_public(r: &mut Root, more: bool, cx: &mut Context<Root>) {
     if !more {
         r.servers.rows.clear();
         r.servers.next = None;
+        r.servers.page = 0;
     }
     let rx = link.call("servers", json!({ "placeId": place, "fewest": fewest, "cursor": cursor }));
     cx.spawn(async move |this, cx| {
@@ -361,6 +425,7 @@ fn load_public(r: &mut Root, more: bool, cx: &mut Context<Root>) {
                         r.servers.facts_paused = false;
                     }
                     want_facts(r, cx);
+                    want_faces(r, cx);
                     // Ping and FPS: the first page and one more, so the order is over more than one page's servers.
                     if !more && local(r.servers.sort) && r.servers.next.is_some() && spare(r) {
                         load_public(r, true, cx);
@@ -378,6 +443,7 @@ fn load_public(r: &mut Root, more: bool, cx: &mut Context<Root>) {
 fn set_sort(r: &mut Root, sort: &'static str, cx: &mut Context<Root>) {
     let was = r.servers.sort == "fewest";
     r.servers.sort = sort;
+    r.servers.page = 0;
     // Ping and FPS are sorted here, from the fullest servers (the ones people play on); only emptiest-first asks again.
     // (No rows yet with the first page still on its way: that page is the answer; asking again would spend a list.)
     if was != (sort == "fewest") || (r.servers.rows.is_empty() && !r.servers.more) {
@@ -827,16 +893,23 @@ pub fn view(root: &Root, root_place: i64, width: f32, cx: &mut Context<Root>) ->
         .into_any_element()
 }
 
-fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
+fn full(v: &Value) -> bool {
+    let (n, most) = (v.get("playing").and_then(Value::as_i64).unwrap_or(0), v.get("maxPlayers").and_then(Value::as_i64).unwrap_or(0));
+    most > 0 && n >= most
+}
+
+/// The accounts that would go in together (those picked that can play), and whether only servers with a seat for each
+/// are listed.
+fn party_room(root: &Root) -> (i64, bool) {
+    let party = root.accounts().iter().filter(|a| crate::pages::tabs::play_selected(root, s(a, "id")) && can_join_game(a)).count().max(1) as i64;
+    (party, party > 1 && root.servers.room.unwrap_or(true))
+}
+
+/// The public servers loaded as they are listed: room for the party, the order picked, the country picked, full ones last.
+fn listed(root: &Root) -> Vec<&Value> {
     let sv = &root.servers;
     let sort = if sv.sort.is_empty() { "most" } else { sv.sort };
-    let full = |v: &Value| {
-        let (n, most) = (v.get("playing").and_then(Value::as_i64).unwrap_or(0), v.get("maxPlayers").and_then(Value::as_i64).unwrap_or(0));
-        most > 0 && n >= most
-    };
-    // The accounts that would go in together: those picked that can play.
-    let party = root.accounts().iter().filter(|a| crate::pages::tabs::play_selected(root, s(a, "id")) && can_join_game(a)).count().max(1) as i64;
-    let room = party > 1 && sv.room.unwrap_or(true);
+    let (party, room) = party_room(root);
     let mut rows: Vec<&Value> = sv
         .rows
         .iter()
@@ -859,6 +932,39 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
     }
     // Full servers can't be joined: they go last (the sort keeps the rest in order).
     rows.sort_by_key(|v| full(v));
+    rows
+}
+
+/// The page shown, kept within the pages loaded; or the one just past them while Roblox's next page is on its way.
+fn page_at(root: &Root, listed: usize) -> usize {
+    let sv = &root.servers;
+    crate::pages::page_in(sv.page, listed, PAGE, sv.more || sv.wait_until.is_some())
+}
+
+/// The servers of the page shown.
+fn page_rows(root: &Root) -> Vec<&Value> {
+    let rows = listed(root);
+    let at = page_at(root, rows.len()) * PAGE;
+    rows.into_iter().skip(at).take(PAGE).collect()
+}
+
+/// To another page: Roblox's next one asked for when the servers loaded don't fill it.
+fn to_page(r: &mut Root, page: usize, cx: &mut Context<Root>) {
+    r.servers.page = page;
+    if listed(r).len() < (page + 1) * PAGE && r.servers.next.is_some() && r.servers.wait_until.is_none() {
+        load_public(r, true, cx);
+    }
+    want_facts(r, cx);
+    want_faces(r, cx);
+    cx.notify();
+}
+
+fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
+    let sv = &root.servers;
+    let sort = if sv.sort.is_empty() { "most" } else { sv.sort };
+    let (party, room) = party_room(root);
+    let rows = listed(root);
+    let page = page_at(root, rows.len());
     let waiting = sv.wait_until.map(|t| t.saturating_duration_since(Instant::now()).as_secs().max(1));
 
     // The sorts as the page's filters: no track, the one used a yellow block.
@@ -888,6 +994,7 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                 })
                 .on_click(cx.listener(move |r, _, _, cx| {
                     r.servers.room = Some(!room);
+                    to_page(r, 0, cx);
                     cx.notify();
                 })),
         );
@@ -914,6 +1021,7 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                 .child(root.tr("srv.anyCountry"))
                 .on_click(cx.listener(|r, _, _, cx| {
                     r.servers.country = None;
+                    to_page(r, 0, cx);
                     cx.notify();
                 })),
         );
@@ -931,6 +1039,7 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                     .child(div().font_features(tnum()).text_color(c(if on { INK } else { MUTED })).child(n.to_string()))
                     .on_click(cx.listener(move |r, _, _, cx| {
                         r.servers.country = if r.servers.country.as_deref() == Some(to.as_str()) { None } else { Some(to.clone()) };
+                        to_page(r, 0, cx);
                         cx.notify();
                     })),
             );
@@ -966,9 +1075,11 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
         // Each server a card: how full it is, large, with its bar; the ping and frame rate under it; friends there; Join.
         // (Only the lines near the view are made once there are many: each More adds a page of Roblox's.)
         let (_, card_w) = grid_fit(width, 232., GRID_GAP);
-        let key = crate::near::sig((rows.len(), rows.first().map(|v| s(v, "jobId").to_string())));
+        let shown: Vec<&Value> = rows.iter().skip(page * PAGE).take(PAGE).copied().collect();
+        let key = crate::near::sig((page, rows.len(), shown.first().map(|v| s(v, "jobId").to_string())));
         let mut card = |i: usize| {
-                let v = &rows[i];
+                let v = shown[i];
+                let i = page * PAGE + i;
                 let (n, most) = (v.get("playing").and_then(Value::as_i64).unwrap_or(0), v.get("maxPlayers").and_then(Value::as_i64).unwrap_or(0));
                 let is_full = full(v);
                 let ping = v.get("ping").and_then(Value::as_i64).unwrap_or(0);
@@ -1038,6 +1149,7 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                                     )
                                 }),
                         )
+                        .child(players_row(sv, v, n, cx))
                         .child(bar(("srv-fill", i), if most > 0 { n as f32 / most as f32 } else { 0. }, None))
                         // (Two lines high whether the facts take one or two: Join sits level across the cards.)
                         .child(
@@ -1061,19 +1173,22 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                         )
                 .into_any_element()
             };
-        crate::near::tiles_in(Some(&root.games.page_scroll), "srv-cards", rows.len(), card_w, GRID_GAP, key, true, 128., &mut card).into_any_element()
+        if shown.is_empty() {
+            // A page past the servers loaded: Roblox's next one is on its way (or it asked to wait).
+            match waiting {
+                Some(n) => said(root.i18n.tv("srv.wait", &[("n", &n.to_string())]), false).into_any_element(),
+                None => said(root.tr("av.reading"), true).into_any_element(),
+            }
+        } else {
+            crate::near::tiles_in(Some(&root.games.page_scroll), "srv-cards", shown.len(), card_w, GRID_GAP, key, true, 128. + PLAYER_FACE + 10., &mut card).into_any_element()
+        }
     };
-    // More of them: Roblox's next page (it may ask to wait first).
-    let more = (!rows.is_empty() && sv.next.is_some()).then(|| {
-        let label = match waiting {
-            Some(n) => root.i18n.tv("srv.moreIn", &[("n", &n.to_string())]),
-            None => root.tr("srv.more"),
-        };
-        div().pt(px(4.)).flex().justify_center().child(Button::new("srv-more", label).small().disabled(waiting.is_some() || sv.more).on_click(cx.listener(|r, _, _, cx| load_public(r, true, cx))))
-    });
+    // A page at a time (only its cards made, only its players' faces asked): the one before, which ones these are, the
+    // next (Roblox's next page asked for when the servers loaded run out).
+    let pager = crate::pages::pager(root, "srv-page", page, PAGE, rows.len(), sv.next.is_some() && waiting.is_none(), sv.more, to_page, cx);
     // Roblox blocks the game where the account is: no server's country can be told (said once, under the head).
     let blocked = sv.facts_blocked.then(|| said(root.tr("rg.blocked"), false));
-    div().flex().flex_col().gap(px(12.)).child(head).children(countries).children(blocked).child(body).children(more)
+    div().flex().flex_col().gap(px(12.)).child(head).children(countries).children(blocked).child(body).children(pager)
 }
 
 fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {

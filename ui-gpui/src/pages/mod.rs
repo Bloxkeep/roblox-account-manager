@@ -15,7 +15,7 @@ pub mod preset_menu;
 pub mod profile;
 pub mod deco;
 pub mod medals;
-mod profile_media;
+pub mod profile_media;
 pub mod quick;
 pub mod settings;
 pub mod lock;
@@ -49,7 +49,7 @@ pub mod blocks;
 
 use gpui_kit::{prelude::*, *};
 
-use crate::{shell::Root, theme::*};
+use crate::{kit::IconButton, shell::Root, theme::*};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -119,4 +119,49 @@ pub fn not_yet(root: &Root, page: Page) -> impl IntoElement {
         .gap(px(6.))
         .child(div().text_size(px(T_TITLE)).font_weight(FontWeight::SEMIBOLD).child(root.i18n.t(page.label_key())))
         .child(div().text_size(px(T_M)).text_color(c(MUTED)).child("1.1"))
+}
+
+/// Tiles a page in the lists loaded from Roblox a page at a time (servers, the shop, an avatar's things…): only the page
+/// shown is made, its pictures and its facts asked for; the next page of Roblox's is asked for when one goes to it.
+pub const LIST_PAGE: usize = 24;
+
+/// The page to show of `have` loaded, `per` a page: the one asked for, kept within those loaded; or the one just past
+/// them while Roblox's next page is on its way (`busy`).
+pub fn page_in(page: usize, have: usize, per: usize, busy: bool) -> usize {
+    let last = have.div_ceil(per).saturating_sub(1);
+    if busy && have > 0 && have % per == 0 && page == last + 1 { page } else { page.min(last) }
+}
+
+/// Whether going to `page` needs Roblox's next page: the ones loaded don't fill it and Roblox has more.
+pub fn page_wants_more(page: usize, have: usize, per: usize, more: bool) -> bool {
+    more && have < (page + 1) * per
+}
+
+/// A list's page bar: the page before, which are shown ("1–24 of 164"), the next. `more`: Roblox has more past those
+/// loaded; `busy`: a page of them is on its way. None when everything fits on one page.
+#[allow(clippy::too_many_arguments)]
+pub fn pager(root: &Root, id: &'static str, page: usize, per: usize, have: usize, more: bool, busy: bool, go: impl Fn(&mut Root, usize, &mut Context<Root>) + Clone + 'static, cx: &mut Context<Root>) -> Option<Div> {
+    if have <= per && !more && page == 0 {
+        return None;
+    }
+    let (a, b) = (page * per + 1, ((page + 1) * per).min(have));
+    let can_next = (page + 1) * per < have || (more && !busy);
+    let back = go.clone();
+    let words = if a <= b {
+        let n = |v: usize| crate::kit::thousands(v as i64);
+        root.i18n.tv("club.showing", &[("a", &n(a)), ("b", &n(b)), ("n", &n(have))])
+    } else {
+        String::new()
+    };
+    Some(
+        div()
+            .pt(px(4.))
+            .flex()
+            .justify_center()
+            .items_center()
+            .gap(px(8.))
+            .child(IconButton::new((id, 0usize), "chevronLeft").size(28.).tip(root.tr("rx.prev")).disabled(page == 0).on_click(cx.listener(move |r, _, _, cx| back(r, page.saturating_sub(1), cx))))
+            .child(div().min_w(px(120.)).text_center().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(words))
+            .child(IconButton::new((id, 1usize), "chevronRight").size(28.).tip(root.tr("rx.next")).disabled(!can_next).on_click(cx.listener(move |r, _, _, cx| go(r, page + 1, cx)))),
+    )
 }

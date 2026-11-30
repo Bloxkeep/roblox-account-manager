@@ -50,6 +50,8 @@ pub struct Data {
     pub account: String,
     pub group: String,
     limit: i64,
+    /// The log's page shown (PAGE lines each; only that page is read).
+    log_page: usize,
     /// The account filter's menu is open.
     pub menu: bool,
     account_query: Option<Entity<InputState>>,
@@ -135,6 +137,7 @@ impl Default for Data {
             account: String::new(),
             group: String::new(),
             limit: PAGE,
+            log_page: 0,
             menu: false,
             account_query: None,
             active: None,
@@ -327,7 +330,7 @@ fn load_log(r: &mut Root, cx: &mut Context<Root>) {
     r.stats.log_seq += 1;
     let mine = r.stats.log_seq;
     let opt = |v: &str| if v.is_empty() { Value::Null } else { json!(v) };
-    let rx = link.call("activity", json!({ "account": opt(&r.stats.account), "group": opt(&r.stats.group), "limit": r.stats.limit }));
+    let rx = link.call("activity", json!({ "account": opt(&r.stats.account), "group": opt(&r.stats.group), "limit": r.stats.limit, "offset": r.stats.log_page as i64 * PAGE }));
     answer(rx, cx, move |r, got, cx| {
         if r.stats.log_seq != mine {
             return;
@@ -1947,6 +1950,7 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
                         r.stats.account_query = None;
                         r.stats.account = id.clone();
                         r.stats.limit = PAGE;
+                        r.stats.log_page = 0;
                         load_log(r, cx);
                         cx.notify();
                     });
@@ -1970,6 +1974,7 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
                     if r.stats.group != g {
                         r.stats.group = g.clone();
                         r.stats.limit = PAGE;
+                        r.stats.log_page = 0;
                         load_log(r, cx);
                         cx.notify();
                     }
@@ -2059,23 +2064,15 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
         );
         list.into_any_element()
     };
-    let mut list = div().flex().flex_col().child(crate::near::measured_in(Some(&st.scroll), crate::near::FROM, "al-rows", entries.len(), key, 37., 0., |i| line(i, cx)));
-    let total = int(log, "total");
-    if total > entries.len() as i64 {
-        list = list.child(
-            div()
-                .pt(px(12.))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(Button::new("al-more", root.tr("alog.more")).small().on_click(cx.listener(|r, _, _, cx| {
-                    r.stats.limit += PAGE;
-                    load_log(r, cx);
-                    cx.notify();
-                })))
-                .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("alog.shown", &[("n", &thousands(entries.len() as i64)), ("total", &thousands(total))]))),
-        );
-    }
+    let list = div().flex().flex_col().child(crate::near::measured_in(Some(&st.scroll), crate::near::FROM, "al-rows", entries.len(), key, 37., 0., |i| line(i, cx)));
+    // A page at a time (crate::pages::pager): the app reads only that page of the log.
+    let total = int(log, "total").max(0) as usize;
+    let list = list.children(crate::pages::pager(root, "al-page", st.log_page, PAGE as usize, total, false, false, |r, to, cx| {
+        r.stats.log_page = to;
+        r.stats.scroll.set_offset(point(px(0.), px(0.)));
+        load_log(r, cx);
+        cx.notify();
+    }, cx));
     list
 }
 

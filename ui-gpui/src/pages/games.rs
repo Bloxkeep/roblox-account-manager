@@ -667,11 +667,11 @@ pub struct Data {
     sign_gen: u64,
     /// The games list (`list`) as last made, by the fingerprint of what it was made from.
     list_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<Game>>)>>,
-    /// The price list's items in the order shown (its fingerprint with the words and kind, then their places), and how
-    /// many are drawn for that list.
+    /// The price list's items in the order shown (its fingerprint with the words and kind, then their places), and the
+    /// page of that list shown.
     price_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<usize>>)>>,
     price_cap: std::cell::Cell<(u64, usize)>,
-    /// How many news cards are drawn, for the game and source shown ("id|source").
+    /// The page of news cards shown, for the game and source shown ("id|source").
     news_cap: std::cell::RefCell<Option<(String, usize)>>,
     pub icons: HashMap<i64, String>,
     asked_icons: HashSet<i64>,
@@ -4886,12 +4886,12 @@ fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut Context<Root
     let only_overview = !has_news && !has_prices && place <= 0;
 
     let content = match tab {
-        Tab::Overview => overview(root, details, place, inner, cx).into_any_element(),
+        Tab::Overview => div().flex().flex_col().gap(px(18.)).children(stats_row(root, details, game)).child(overview(root, details, place, inner, cx)).into_any_element(),
         Tab::News => news(root, game.and_then(|g| g.news.clone()).unwrap_or(Value::Null), inner, cx).into_any_element(),
         Tab::Prices => prices(root, &open.id, inner, cx).into_any_element(),
         Tab::Passes => crate::pages::passes::view(root, width, cx),
         Tab::Badges => crate::pages::badges::view(root, width, cx),
-        Tab::Servers => crate::pages::servers::view(root, details.map_or(0, |d| int(d, "rootPlaceId")), inner, cx),
+        Tab::Servers => div().flex().flex_col().gap(px(14.)).children(link_row(root, place, cx)).child(crate::pages::servers::view(root, details.map_or(0, |d| int(d, "rootPlaceId")), inner, cx)).into_any_element(),
         Tab::Wiki => crate::pages::wiki::view(root, inner, cx),
         Tab::Codes => codes_block(root, place, cx)
             .unwrap_or_else(|| {
@@ -5205,7 +5205,7 @@ fn region_button(root: &Root, place: i64, cx: &mut Context<Root>) -> AnyElement 
     let tip: SharedString = root.tr("rg.tip").into();
     let key = div()
         .id("gm-region")
-        .h(px(36.))
+        .h(px(ACT_H))
         .px(px(10.))
         .flex()
         .items_center()
@@ -5742,16 +5742,25 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
         let ago = crate::time::ago(crate::time::now_secs() - ms / 1000, &root.i18n);
         mine.push((false, root.i18n.tv("gp.mineLast", &[("t", &ago)])));
     }
-    if let Some(g) = game.filter(|g| g.playing > 0) {
-        mine.push((false, root.i18n.tv("cm.playingN", &[("n", &g.playing.to_string())])));
-    }
-    let mine_line = (!mine.is_empty()).then(|| {
+    // Friends in it now go in the same line, after yours in it (Roblox's page says it of the game; a row of its own
+    // was one row too many beside the buttons).
+    let friends_now = friends_pill(root, place, details.map(|d| int(d, "universe")).unwrap_or(0), cx);
+    let blurb = details.map(|d| s(d, "description").split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+    let mine_line = (!mine.is_empty() || friends_now.is_some()).then(|| {
         let mut l = div().flex().flex_wrap().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(MUTED)).font_features(tnum());
-        for (i, (live, text)) in mine.into_iter().enumerate() {
+        let at = usize::from(mine.first().is_some_and(|(live, _)| *live));
+        let mut items: Vec<AnyElement> = mine
+            .into_iter()
+            .map(|(live, text)| div().flex().items_center().gap(px(7.)).when(live, |d| d.text_color(c(TEXT)).child(div().size(px(7.)).rounded_full().bg(c(OK)))).child(text).into_any_element())
+            .collect();
+        if let Some(f) = friends_now {
+            items.insert(at, f);
+        }
+        for (i, item) in items.into_iter().enumerate() {
             if i > 0 {
                 l = l.child(sep());
             }
-            l = l.child(div().flex().items_center().gap(px(7.)).when(live, |d| d.text_color(c(TEXT)).child(div().size(px(7.)).rounded_full().bg(c(OK)))).child(text));
+            l = l.child(item);
         }
         l
     });
@@ -5770,6 +5779,8 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
             Button::new("gm-buy", if busy { root.tr("shop.buying") } else { thousands(price) })
                 .icon("robux")
                 .primary()
+                .big()
+                .wide()
                 .disabled(busy)
                 .tip(tip)
                 .on_click(cx.listener(move |r, _, window, cx| open_buy(r, place, price, account.clone(), window, cx))),
@@ -5777,7 +5788,7 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
     }
     if place > 0 && buy.is_none() {
         let (id, picking) = (open.id.clone(), root.games.picking.as_ref().is_some_and(|(g, _)| *g == open.id));
-        acts = acts.child(Button::new("gm-play", root.tr("gp.play")).icon("play").primary().on_click(cx.listener(move |r, _, _, cx| {
+        acts = acts.child(Button::new("gm-play", root.tr("gp.play")).icon("play").primary().big().wide().on_click(cx.listener(move |r, _, _, cx| {
             r.games.picking = if picking { None } else { Some((id.clone(), preselected_join_accounts(r))) };
             r.games.pick_job = None;
             r.games.pick_link = None;
@@ -5816,7 +5827,7 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
         let n = in_now.len();
         let ids = in_now.clone();
         let game_name = name.to_string();
-        acts = acts.child(Button::new("gm-stop", format!("{} · {n}", root.tr("card.close"))).icon("power").quiet().on_click(cx.listener(move |r, _, window, cx| {
+        acts = acts.child(act_key("gm-stop", "power", Some(n.to_string()), false, root.tr("card.close").into()).on_click(cx.listener(move |r, _, window, cx| {
             let ids = ids.clone();
             let go = move |r: &mut Root, _: &mut Context<Root>| r.send("closeAccounts", json!({ "ids": ids, "force": false }));
             if n < 2 {
@@ -5828,41 +5839,30 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
         })));
     }
     if news.is_some() {
-        let b = Button::new("gm-follow", root.tr(if follow_on { "news.following" } else { "news.follow" })).icon(if follow_on { "check" } else { "bell" });
-        acts = acts.child(if follow_on || place > 0 { b } else { b.primary() }.on_click(cx.listener(move |r, _, _, _| {
-            r.send("feedFollow", json!({ "game": game_id, "on": !follow_on }))
-        })));
+        let words = root.tr(if follow_on { "news.following" } else { "news.follow" });
+        let go = move |r: &mut Root, _: &ClickEvent, _: &mut Window, _: &mut Context<Root>| r.send("feedFollow", json!({ "game": game_id.clone(), "on": !follow_on }));
+        // (A game with no place to play keeps Follow in words: it is the page's one act.)
+        acts = if place > 0 {
+            acts.child(act_key("gm-follow", "bell", None, follow_on, words.into()).on_click(cx.listener(go)))
+        } else {
+            let b = Button::new("gm-follow", words).icon(if follow_on { "check" } else { "bell" });
+            acts.child(if follow_on { b } else { b.primary() }.on_click(cx.listener(go)))
+        };
     }
     // One added here (no news to follow): Remove, which drops it from the list (GamesView.tsx's Hero).
     if news.is_none() && let Some(g) = game.filter(|g| g.added) {
         let id = g.id.clone();
-        acts = acts.child(Button::new("gm-remove", root.tr("games.remove")).icon("x").quiet().on_click(cx.listener(move |r, _, _, cx| {
+        acts = acts.child(act_key("gm-remove", "x", None, false, root.tr("games.remove").into()).on_click(cx.listener(move |r, _, _, cx| {
             r.send("wikiPick", json!({ "id": id, "site": "" }));
             r.games.open = None;
             cx.notify();
         })));
     }
     if place > 0 {
-        acts = acts.child(IconButton::new("gm-roblox", "external").size(36.).tip(root.tr("gp.roblox")).on_click(cx.listener(move |r, _, _, _| {
+        acts = acts.child(act_key("gm-roblox", "external", None, false, root.tr("gp.roblox").into()).on_click(cx.listener(move |r, _, _, _| {
             r.send("openGamePage", json!({ "placeId": place }))
         })));
     }
-    // A server's link or Job ID pasted at the row's end, then Join: a friend's private server, a server someone shared.
-    let link_row = (place > 0).then(|| root.games.link_box.clone()).flatten().map(|e| {
-        let tip: SharedString = root.tr("gp.linkTip").into();
-        div()
-            .id("gm-link")
-            .flex()
-            .min_w_0()
-            .items_center()
-            .gap(px(8.))
-            .child(div().w(px(260.)).min_w_0().child(field(&e, Some("link")).h(px(36.))))
-            .child(Button::new("gm-link-join", root.tr("gp.linkJoin")).icon("logIn").on_click(cx.listener(|r, _, _, cx| {
-                join_link(r, cx);
-                cx.notify();
-            })))
-            .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-    });
 
     // The game's wide picture whole, beside its name (the old band cut a 16:9 picture to a strip and darkened it): no
     // crop, no fade, no words on it; the game's colour stands in until it loads. (Larger than the 136 it was: the
@@ -5891,13 +5891,8 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
             .child(icon("refresh", 14., c(WARN)).mt(px(2.)))
             .child(div().flex_1().min_w_0().child(n))
     });
-    let (engagement, activity) = details.map(|d| figures(root, d, place, note.is_none(), cx)).unwrap_or_default();
-    let footer = (activity.is_some() || link_row.is_some() || note.is_some()).then(|| {
-        div().flex().flex_col().gap(px(10.)).border_t_1().border_color(c(LINE)).pt(px(12.))
-            .child(div().flex().flex_wrap().items_center().justify_between().gap(px(14.))
-                .children(activity).children(link_row))
-            .children(note)
-    });
+    let engagement = details.and_then(|d| figures(root, d, place, cx));
+    let footer = note.map(|n| div().border_t_1().border_color(c(LINE)).pt(px(12.)).child(n));
     div()
         .flex_none()
         .flex()
@@ -5935,22 +5930,202 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
                         .flex()
                         .flex_col()
                         .gap(px(20.))
+                        .when(wide, |d| d.min_h(px(pic_h)).justify_between())
                         .child(
                             div()
                                 .flex()
-                                .items_center()
+                                .flex_col()
                                 .gap(px(14.))
-                                .child(game_icon(badge, name, 60., cx))
-                                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
-                                    .child(switcher(root, all, open, name, width, cx))
-                                    .child(line)),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(14.))
+                                        .child(game_icon(badge, name, 60., cx))
+                                        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
+                                            .child(switcher(root, all, open, name, width, cx))
+                                            .child(line)),
+                                )
+                                .children(mine_line)
+                                // What the game says of itself, a few lines: beside the picture the room above Play
+                                // stood empty when nobody of yours was in the game.
+                                .when_some(blurb.filter(|_| wide), |d, t| {
+                                    d.child(div().max_w(px(640.)).text_size(px(T_M)).line_height(px(21.)).line_clamp(3).text_color(c(TEXT_2)).child(t))
+                                }),
                         )
-                        .child(acts)
-                        .children(engagement)
-                        .children(mine_line),
+                        .child(div().flex().flex_col().gap(px(12.)).child(acts).children(engagement)),
                 ),
         )
         .children(footer)
+}
+
+/// The friends of the account looked through (the Friends tab's list, read again each minute) who are in this game now.
+/// Roblox's presence names the experience, so a friend in another of its places (another sea, a lobby) counts too.
+fn friends_here(root: &Root, place: i64, universe: i64) -> Vec<&roblox::Friend> {
+    let Some(Ok(list)) = &root.friends.list else { return Vec::new() };
+    let mut here: Vec<&roblox::Friend> = list
+        .iter()
+        .filter(|f| f.kind == 2 && ((universe > 0 && f.universe == universe) || (place > 0 && f.place == place)))
+        .collect();
+    // (The longest in it first, as this PC saw them come in; those it hasn't timed after, by name.)
+    here.sort_by(|a, b| (a.since == 0, a.since, &a.name).cmp(&(b.since == 0, b.since, &b.name)));
+    here
+}
+
+const FRIENDS_FACE: f32 = 20.;
+
+/// A friend's round face for the pill and the list: the picture, else the first letter.
+fn friend_face(f: &roblox::Friend, size: f32, cx: &mut App) -> AnyElement {
+    let shown = if f.display.is_empty() { f.name.as_str() } else { f.display.as_str() };
+    let pic = (!f.face.is_empty()).then(|| images::pic_pair(&f.face, size, size, cx)).flatten();
+    div()
+        .size(px(size))
+        .flex_none()
+        .rounded_full()
+        .overflow_hidden()
+        .bg(c(RAISED_2))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(match pic {
+            Some((p, k)) => fade_in(img(p).size_full().rounded_full().object_fit(ObjectFit::Cover), &k),
+            None => letter(shown, (size * 0.45).round()).into_any_element(),
+        })
+        .into_any_element()
+}
+
+/// Friends in this game now, as Roblox's game page shows its friends: up to three faces overlapping and how many,
+/// opening the list of them; in the line of numbers under the buttons. None while no friend is in it.
+fn friends_pill(root: &Root, place: i64, universe: i64, cx: &mut Context<Root>) -> Option<AnyElement> {
+    let here = friends_here(root, place, universe);
+    if here.is_empty() {
+        return None;
+    }
+    let n = here.len();
+    let shown: Vec<roblox::Friend> = here.into_iter().take(3).cloned().collect();
+    // (Each face sits in a ring of the page's own colour, so the one before shows cut round, as on Roblox's.)
+    let faces = shown
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            div()
+                .size(px(FRIENDS_FACE + 4.))
+                .flex_none()
+                .rounded_full()
+                .p(px(2.))
+                .bg(c(PANEL))
+                .when(i > 0, |d| d.ml(px(-8.)))
+                .child(friend_face(f, FRIENDS_FACE, cx))
+        })
+        .collect::<Vec<_>>();
+    Some(
+        hot("gm-friends")
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .text_color(c(TEXT))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(|d| d.underline())
+            .child(div().flex().items_center().children(faces))
+            .child(root.i18n.tv("gp.friendsHere", &[("n", &n.to_string())]))
+            .on_click(cx.listener(move |r, _, window, cx| open_friends_here(r, place, universe, window, cx)))
+            .into_any_element(),
+    )
+}
+
+/// The friends in this game now, listed as Roblox's "Friends played this experience" window lists them (face, name,
+/// @name), each with how long this PC has seen them in it and Join when Roblox shows their server. Read again as the
+/// list changes; a row opens their profile here.
+fn open_friends_here(r: &mut Root, place: i64, universe: i64, window: &mut Window, cx: &mut Context<Root>) {
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::dialog::DialogEntrance;
+    if window.has_active_dialog(cx) {
+        return;
+    }
+    let close: SharedString = r.tr("common.close").into();
+    let this = cx.weak_entity();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        // (What the app knows now, each time the window draws: a friend who left goes from it.)
+        let (people, join_as, title, join_word) = match this.upgrade() {
+            Some(e) => {
+                let r = e.read(cx);
+                // (Opened before the game's details came, the experience is read from them once they have.)
+                let universe = if universe > 0 { universe } else { r.games.details.get(&place).map(|d| int(d, "universe")).unwrap_or(0) };
+                let people: Vec<roblox::Friend> = friends_here(r, place, universe).into_iter().cloned().collect();
+                let join_as = crate::pages::friends::looking_ref(r).1.map(|a| s(a, "id").to_string()).filter(|id| !id.is_empty());
+                let title = r.i18n.tv("gp.friendsHereTitle", &[("n", &people.len().to_string())]);
+                (people, join_as, title, SharedString::from(r.tr("fr.join")))
+            }
+            None => (Vec::new(), None, String::new(), SharedString::default()),
+        };
+        let now = crate::time::now_secs();
+        let rows = people
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let shown = if f.display.is_empty() { f.name.clone() } else { f.display.clone() };
+                let span = (f.since > 0).then(|| crate::time::span(now - f.since));
+                let who = f.id;
+                let join = join_as.clone().filter(|_| f.place > 0 && !f.job.is_empty()).map(|acc| {
+                    let (go, job, name, at) = (this.clone(), f.job.clone(), f.name.clone(), f.place);
+                    Button::new(("gm-fh-join", i), join_word.clone()).small().tint().on_click(move |_, w, cx| {
+                        w.close_dialog(cx);
+                        let args = json!({ "ids": [acc.clone()], "placeId": at, "jobId": job.clone(), "followUserId": who, "followName": name.clone() });
+                        let _ = go.update(cx, |r, cx| r.launch("joinServer", args, false, cx));
+                    })
+                });
+                let open = this.clone();
+                div()
+                    .id(("gm-fh", i))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(8.))
+                    .py(px(8.))
+                    .rounded(px(R_M))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(ca(WHITE, 0.05)))
+                    .child(friend_face(f, 40., cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(shown))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .text_size(px(T_S))
+                                    .text_color(c(MUTED))
+                                    .child(div().min_w_0().truncate().child(format!("@{}", f.name)))
+                                    .when_some(span, |d, t| d.child(sep()).child(div().flex_none().font_features(tnum()).child(t))),
+                            ),
+                    )
+                    .children(join)
+                    .on_click(move |_, w, cx| {
+                        w.close_dialog(cx);
+                        let _ = open.update(cx, |r, cx| crate::pages::profile::open_person(r, who, cx));
+                    })
+            })
+            .collect::<Vec<_>>();
+        let list = div().id("gm-fh-list").flex().flex_col().gap(px(2.)).max_h(px(440.)).overflow_y_scroll().children(rows);
+        framed(dialog, title, close.clone(), |_, w, cx| w.close_dialog(cx))
+            .w(px(DIALOG_AUTH_W))
+            .centered()
+            .entrance(DialogEntrance::FadeSlide)
+            .child(dialog_body(list))
+    });
+}
+
+/// A shot's list of friends in the game, open (BLOXKEEP_SHOT_FRIENDS_HERE).
+#[cfg(feature = "shot")]
+pub fn shot_friends_here(r: &mut Root, place: i64, window: &mut Window, cx: &mut Context<Root>) {
+    open_friends_here(r, place, 0, window, cx);
 }
 
 /// 48.2 billion, 8.7 million, 412,873 (in the app's words for billion and million).
@@ -5972,11 +6147,10 @@ fn ago_iso(root: &Root, iso: &str) -> Option<String> {
     crate::time::iso_secs(iso).map(|t| crate::time::ago(crate::time::now_secs() - t, &root.i18n))
 }
 
-/// The rating sits by the title. Activity figures are read in the footer beside the server field.
-fn figures(root: &Root, details: &Value, place: i64, show_updated: bool, cx: &mut Context<Root>) -> (Option<Div>, Option<Div>) {
+/// Favourite, the thumbs and the bar between under Play, as Roblox's page has them; each pressed for the account.
+fn figures(root: &Root, details: &Value, place: i64, cx: &mut Context<Root>) -> Option<Div> {
     let count = |key: &str| details.get(key).and_then(Value::as_i64).filter(|v| *v >= 0);
-    let mut engagement = Vec::new();
-    let mut activity = Vec::new();
+    let mut row: Vec<AnyElement> = Vec::new();
     // Favourite, Like and Dislike are the account's own, pressed here (they looked like buttons and weren't):
     // lit when it has, as Roblox's game page lights them.
     let universe = int(details, "universe");
@@ -5993,8 +6167,8 @@ fn figures(root: &Root, details: &Value, place: i64, show_updated: bool, cx: &mu
     };
     if let Some(n) = count("favorites") {
         let on = mine.fav == Some(true);
-        let chip = figure_chip(if on { "starFill" } else { "star" }, root.tr("gp.favorites"), thousands(n), on);
-        engagement.push(press("gp-fav", chip, root.tr(if on { "gp.unfavorite" } else { "gp.favorite" }), None, cx).into_any_element());
+        let chip = vote_chip(if on { "starFill" } else { "star" }, big(root, n as f64), on);
+        row.push(press("gp-fav", chip, root.tr(if on { "gp.unfavorite" } else { "gp.favorite" }), None, cx).into_any_element());
     }
     let votes_up = count("upVotes");
     let votes_down = count("downVotes");
@@ -6003,44 +6177,109 @@ fn figures(root: &Root, details: &Value, place: i64, show_updated: bool, cx: &mu
         (up + down > 0.).then(|| 100. * up / (up + down))
     });
     if votes_up.is_some() || votes_down.is_some() || liked.is_some() {
-        let rating = div().flex().items_center().gap(px(7.))
-            .when_some(votes_up, |d, n| d.child(press("gp-like", figure_chip("like", String::new(), thousands(n), mine.vote == Some(true)), root.tr(if mine.vote == Some(true) { "gp.unlike" } else { "gp.like" }), Some(true), cx)))
-            .when_some(liked, |d, pct| d.child(div().px(px(2.)).text_size(px(T_S))
-                .font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(TEXT_2))
-                .child(if votes_up.is_some() || votes_down.is_some() { format!("{pct:.0}%") } else { format!("{pct:.0}% {}", root.tr("gp.likes")) })))
-            .when_some(votes_down, |d, n| d.child(press("gp-dislike", figure_chip("dislike", String::new(), thousands(n), mine.vote == Some(false)), root.tr(if mine.vote == Some(false) { "gp.undislike" } else { "gp.dislike" }), Some(false), cx)));
-        engagement.push(rating.into_any_element());
+        let bar = liked.map(|pct| {
+            div().w(px(120.)).h(px(4.)).flex_none().rounded_full().bg(c(RAISED_2)).overflow_hidden()
+                .child(div().h_full().w(relative((pct as f32 / 100.).clamp(0., 1.))).rounded_full().bg(c(TEXT_2)))
+        });
+        let rating = div().flex().items_center().gap(px(8.))
+            .when_some(votes_up, |d, n| d.child(press("gp-like", vote_chip("like", big(root, n as f64), mine.vote == Some(true)), root.tr(if mine.vote == Some(true) { "gp.unlike" } else { "gp.like" }), Some(true), cx)))
+            .children(bar)
+            .when_some(votes_down, |d, n| d.child(press("gp-dislike", vote_chip("dislike", big(root, n as f64), mine.vote == Some(false)), root.tr(if mine.vote == Some(false) { "gp.undislike" } else { "gp.dislike" }), Some(false), cx)));
+        row.push(rating.into_any_element());
+        if let Some(pct) = liked {
+            row.push(div().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(format!("{pct:.0}% {}", root.tr("gp.likes"))).into_any_element());
+        }
     }
+    (!row.is_empty()).then(|| div().flex().flex_wrap().items_center().gap_x(px(16.)).gap_y(px(6.)).ml(px(-7.)).children(row))
+}
+
+/// A figure pressed under Play: its mark and its number, no box until the mouse is on it; in the warm colour when it
+/// is the account's own (favoured, liked).
+fn vote_chip(mark: &str, value: String, on: bool) -> Div {
+    let tone = if on { WARN } else { TEXT_2 };
+    div().h(px(28.)).px(px(7.)).flex_none().flex().items_center().gap(px(6.)).rounded(px(R_S))
+        .text_size(px(T_S)).whitespace_nowrap()
+        .child(icon(mark, 15., c(tone)))
+        .child(div().font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(if on { WARN } else { TEXT })).child(value))
+}
+
+/// The game's figures in one row under the tabs, each its word over its value (Roblox's page has them so under
+/// About): who plays it now, its visits, when it was updated, and how many PCs with Bloxkeep play it.
+fn stats_row(root: &Root, details: Option<&Value>, game: Option<&Game>) -> Option<Div> {
+    let d = details?;
+    let count = |key: &str| d.get(key).and_then(Value::as_i64).filter(|v| *v >= 0);
+    let mut cells: Vec<(String, String)> = Vec::new();
     if let Some(n) = count("playing") {
-        activity.push(figure_value("users", root.tr("gp.playing"), thousands(n), false));
+        cells.push((root.tr("gp.playing"), thousands(n)));
     }
     if let Some(n) = count("visits") {
-        activity.push(figure_value("eye", root.tr("gp.visits"), big(root, n as f64), false));
+        cells.push((root.tr("gp.visits"), big(root, n as f64)));
     }
-    if show_updated && let Some(when) = details.get("updated").and_then(Value::as_str).and_then(|iso| ago_iso(root, iso)) {
-        activity.push(figure_value("clock", root.tr("gp.updated"), when, false));
+    if let Some(when) = d.get("updated").and_then(Value::as_str).and_then(|iso| ago_iso(root, iso)) {
+        cells.push((root.tr("gp.updated"), when));
     }
-    (
-        (!engagement.is_empty()).then(|| div().flex().flex_wrap().items_center().gap(px(8.)).children(engagement)),
-        (!activity.is_empty()).then(|| div().flex().flex_wrap().items_center().gap_x(px(18.)).gap_y(px(6.)).children(activity)),
-    )
+    if let Some(g) = game.filter(|g| g.playing > 0) {
+        cells.push((root.tr("gp.pcsNow"), thousands(g.playing)));
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    Some(div().flex().border_t_1().border_b_1().border_color(c(LINE)).children(cells.into_iter().map(|(k, v)| {
+        div().flex_1().min_w_0().py(px(12.)).px(px(8.)).flex().flex_col().items_center().gap(px(4.))
+            .child(div().max_w_full().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(k))
+            .child(div().max_w_full().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(v))
+    })))
 }
 
-fn figure_chip(mark: &str, label: String, value: String, accent: bool) -> Div {
-    figure_value(mark, label, value, accent).h(px(32.)).px(px(9.))
-        .rounded(px(R_M)).border_1()
-        .border_color(if accent { ca(WARN, 0.44) } else { c(LINE) })
-        .bg(if accent { ca(WARN, 0.08) } else { ca(WHITE, 0.025) })
+/// The height of Play and the keys beside it.
+const ACT_H: f32 = 44.;
+
+/// A key of the row beside Play (Roblox's page has its acts so): an icon in a hairline square, with a number when it
+/// has one, its words in a tip; in the face colour when on.
+fn act_key(id: &'static str, mark: &'static str, count: Option<String>, lit: bool, tip: SharedString) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(ACT_H))
+        .min_w(px(ACT_H))
+        .px(px(if count.is_some() { 13. } else { 0. }))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(7.))
+        .rounded(px(R_M))
+        .border_1()
+        .border_color(if lit { ca(FACE, 0.45) } else { c(LINE) })
+        .text_size(px(T_M))
+        .font_weight(FontWeight::SEMIBOLD)
+        .font_features(tnum())
+        .text_color(c(TEXT))
+        .cursor_pointer()
+        .hover(|d| d.bg(c(RAISED_2)))
+        .child(icon(mark, 17., c(if lit { FACE } else { TEXT_2 })))
+        .children(count)
+        .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
 }
 
-fn figure_value(mark: &str, label: String, value: String, accent: bool) -> Div {
-    let tone = if accent { WARN } else { TEXT_2 };
-    div().flex_none().flex().items_center().gap(px(6.))
-        .text_size(px(T_S)).whitespace_nowrap()
-        .child(icon(mark, 14., c(tone)))
-        .when(!label.is_empty(), |d| d.child(div().text_color(c(tone)).child(label)))
-        .child(div().font_weight(FontWeight::SEMIBOLD).font_features(tnum())
-            .text_color(c(if accent { WARN } else { TEXT })).child(value))
+/// A server's link or Job ID pasted, then Join: a friend's private server, a server someone shared. At the head of the
+/// Servers tab (beside the game's name it took a row of its own).
+fn link_row(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Stateful<Div>> {
+    let e = (place > 0).then(|| root.games.link_box.clone()).flatten()?;
+    Some({
+        let tip: SharedString = root.tr("gp.linkTip").into();
+        div()
+            .id("gm-link")
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(8.))
+            .child(div().w(px(260.)).min_w_0().child(field(&e, Some("link")).h(px(36.))))
+            .child(Button::new("gm-link-join", root.tr("gp.linkJoin")).icon("logIn").on_click(cx.listener(|r, _, _, cx| {
+                join_link(r, cx);
+                cx.notify();
+            })))
+            .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+    })
 }
 
 /// 2019-01-16T03:29:19Z as a day: 16/01/2019, or Jan 16, 2019.
@@ -6691,15 +6930,16 @@ fn news(root: &Root, feed: Value, width: f32, cx: &mut Context<Root>) -> impl In
     let w = ((width - GAP * (cols as f32 - 1.)) / cols as f32).floor();
     // The newest first, a page of them at a time (a game with hundreds of posts drew them all on every frame).
     let at = format!("{id}|{}", source.as_deref().unwrap_or_default());
-    let cap = match root.games.news_cap.borrow().as_ref() {
+    let have = list.len();
+    let page = crate::pages::page_in(match root.games.news_cap.borrow().as_ref() {
         Some((k, n)) if *k == at => *n,
-        _ => NEWS_ROWS,
-    };
-    let more = list.len().saturating_sub(cap);
+        _ => 0,
+    }, have, NEWS_ROWS, false);
     // In rows, each row's cards as tall as its tallest: dealt into columns, the cards' feet stood at every height and
     // the page read as a jumble.
     let mut rows: Vec<Vec<AnyElement>> = Vec::new();
-    for (i, card) in list.into_iter().take(cap).enumerate() {
+    for (i, card) in list.into_iter().enumerate().skip(page * NEWS_ROWS).take(NEWS_ROWS) {
+        let i = i - page * NEWS_ROWS;
         if i % cols == 0 {
             rows.push(Vec::new());
         }
@@ -6714,15 +6954,13 @@ fn news(root: &Root, feed: Value, width: f32, cx: &mut Context<Root>) -> impl In
         .gap(px(GAP))
         .child(tell)
         .children(rows.into_iter().map(|row| div().flex().items_stretch().gap(px(GAP)).children(row)))
-        .when(more > 0, |d| {
-            d.child(div().flex().justify_center().child(Button::new("news-more", root.tr("alog.more")).small().on_click(cx.listener(move |r, _, _, cx| {
-                *r.games.news_cap.borrow_mut() = Some((at.clone(), cap + NEWS_ROWS));
-                cx.notify();
-            }))))
-        })
+        .children(crate::pages::pager(root, "news-page", page, NEWS_ROWS, have, false, false, move |r, to, cx| {
+            *r.games.news_cap.borrow_mut() = Some((at.clone(), to));
+            cx.notify();
+        }, cx))
 }
 
-/// News cards drawn at first, and added by each Show more.
+/// News cards a page.
 const NEWS_ROWS: usize = 30;
 
 /// One message from the game's bot: who sent it and when, its title and words, its fields in columns, its picture.
@@ -6881,12 +7119,12 @@ fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) -> impl Int
         o
     });
     // A long list is drawn a page at a time.
-    let cap = match root.games.price_cap.get() {
+    let page = crate::pages::page_in(match root.games.price_cap.get() {
         (k, n) if k == key => n,
-        _ => PRICE_ROWS,
-    };
-    let more = order.len().saturating_sub(cap);
-    let shown: Vec<&Value> = order.iter().take(cap).map(|i| &items[*i]).collect();
+        _ => 0,
+    }, order.len(), PRICE_ROWS, false);
+    let have = order.len();
+    let shown: Vec<&Value> = order.iter().skip(page * PRICE_ROWS).take(PRICE_ROWS).map(|i| &items[*i]).collect();
     let site_url = info.pointer("/source/url").and_then(Value::as_str).filter(|u| u.starts_with("http")).map(str::to_string);
     let narrow = width < 760.;
     let site = info.pointer("/source/name").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -7047,13 +7285,11 @@ fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) -> impl Int
         } else {
             crate::kit::grid(GRID_GAP).pb(px(4.)).children(cards)
         })
-        .when(more > 0, |d| {
-            d.child(div().flex().justify_center().child(Button::new("pk-more", root.tr("alog.more")).small().on_click(cx.listener(move |r, _, _, cx| {
-                r.games.price_cap.set((key, cap + PRICE_ROWS));
-                cx.notify();
-            }))))
-        })
+        .children(crate::pages::pager(root, "pk-page", page, PRICE_ROWS, have, false, false, move |r, to, cx| {
+            r.games.price_cap.set((key, to));
+            cx.notify();
+        }, cx))
 }
 
-/// Price cards drawn at first, and added by each Show more.
-const PRICE_ROWS: usize = 120;
+/// Price cards a page.
+const PRICE_ROWS: usize = 48;

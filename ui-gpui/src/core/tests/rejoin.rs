@@ -429,7 +429,7 @@ async fn body(c: &mut Checks, r: &mut R) {
     let read = roblox_api::read_servers(&page).unwrap_or_default();
     let ids: Vec<String> = read.iter().map(|s| s.job_id.clone()).collect();
     c.check("empty servers (no player count, or 0) left out of the list", ids == ["one", "two"], ids.join(","));
-    let server = |id: &str, playing: i32| ServerInfo { job_id: id.into(), playing, max_players: 7, ping: 50, fps: 60.0 };
+    let server = |id: &str, playing: i32| ServerInfo { job_id: id.into(), playing, max_players: 7, ping: 50, fps: 60.0, ..Default::default() };
     let list = vec![server("a", 1), server("b", 2), server("c", 3), server("d", 6)];
     let roomy = |party: i32, closed: &[&str]| {
         let closed: Vec<String> = closed.iter().map(|s| s.to_string()).collect();

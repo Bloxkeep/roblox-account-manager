@@ -174,6 +174,9 @@ pub struct ServerInfo {
     pub max_players: i32,
     pub ping: i32,
     pub fps: f64,
+    /// Roblox's stand-ins for the players in it (the list's `playerTokens`): each gives a face through the thumbnails
+    /// batch, never who it is.
+    pub player_tokens: Vec<String>,
 }
 
 /// `type`: 0 offline, 1 online (website/app), 2 in game, 3 in Studio, 4 invisible.

@@ -176,6 +176,7 @@ impl App {
             "restartHours": p.restart_hours,
             "arrange": p.arrange,
             "onJoin": p.on_join,
+            "macroId": p.macro_id,
             // The link stays in the app, like Settings' one: the page only gets its masked form.
             "discord": if !p.discord_webhook.is_empty() { Some(discord_webhook::mask(&p.discord_webhook)) } else { None },
             // Its windows open now (or being opened again by auto-rejoin), for the Presets tab's Close.
@@ -309,6 +310,8 @@ impl App {
         let auto_rejoin = opt_bool(a, "autoRejoin");
         let arrange = opt_bool(a, "arrange");
         let on_join = on_join_value(&str_of(a, "onJoin")).to_string();
+        // A macro that is there (one deleted since the form opened is dropped).
+        let macro_id = Guid::parse_str(str_of(a, "macroId").trim()).ok().filter(|id| self.vault(|d| d.settings.macros.iter().any(|m| m.id == *id)).unwrap_or(false));
         let schedule_for_save = schedule.clone();
         // (preset id, its Discord link changed, its schedule changed today)
         let saved: Res<(Guid, bool, bool)> = self.vault_mut(|d| {
@@ -340,6 +343,7 @@ impl App {
             preset.restart_hours = restart_hours;
             preset.arrange = arrange;
             preset.on_join = on_join.clone();
+            preset.macro_id = macro_id;
             let mut route_changed = false;
             if let Some(discord) = discord.as_ref() {
                 if *discord != preset.discord_webhook {

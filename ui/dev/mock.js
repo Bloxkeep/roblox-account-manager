@@ -657,7 +657,7 @@
           if (params.has('srvbusy') || srvAsked.length >= 3)
             return { servers: [], next: null, busy: true, retryIn: params.has('srvbusy') ? 23 : Math.ceil((60000 - (now - srvAsked[0])) / 1000), left: 0 };
           srvAsked.push(now);
-          return { servers: Array.from({ length: Number(params.get('srvmany')) || 12 }, (_, i) => ({ jobId: `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`, playing: Math.max(1, 15 - (i % 15)), maxPlayers: 15, ping: 140 - i * 9, fps: 50 + (i * 7) % 11 })), next: a?.cursor ? null : 'more', busy: false, left: 3 - srvAsked.length };
+          return { servers: Array.from({ length: Number(params.get('srvmany')) || 12 }, (_, i) => ({ jobId: `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`, playing: Math.max(1, 15 - (i % 15)), maxPlayers: 15, ping: 140 - i * 9, fps: 50 + (i * 7) % 11, tokens: Array.from({ length: Math.min(6, Math.max(1, 15 - (i % 15))) }, (_, k) => `tok-${i}-${k}`) })), next: a?.cursor ? null : 'more', busy: false, left: 3 - srvAsked.length };
         }
         case 'seenWhatsNew': return null;
         case 'updateAtLock': lockUpdateGo = !!a.go; push(); return null;

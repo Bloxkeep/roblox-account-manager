@@ -35,6 +35,7 @@ use crate::core::{l, prefs};
 pub async fn run(c: &mut Checks, _dir: &str) {
     input_turn::reset();
     validation(c);
+    join_waits(c);
     geometry(c);
     vision(c);
     tiny_task(c);
@@ -519,6 +520,41 @@ impl Asked {
 }
 
 // ───────────────────────── checks on a macro ─────────────────────────
+
+/// The wait in the game before a macro that starts on a join runs: the usual 30 s, one chosen, a random one between
+/// two (picked once per join, the same for the same seed), kept within 5 s to 1 hour, read from the page.
+fn join_waits(c: &mut Checks) {
+    use crate::core::macro_model::MacroTrigger;
+    let t = |wait: Option<i32>, up: Option<i32>| MacroTrigger { kind: "join".into(), wait_seconds: wait, wait_up_to: up, ..Default::default() };
+    c.check("join wait: none chosen: 30 s", t(None, None).join_wait(12345) == 30, t(None, None).join_wait(12345));
+    c.check("join wait: 90 s chosen: 90 s whatever the seed", (0..50u64).all(|seed| t(Some(90), None).join_wait(seed) == 90), ());
+    let picks: Vec<i32> = (0..400u64).map(|seed| t(Some(20), Some(60)).join_wait(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15))).collect();
+    c.check(
+        "join wait: 20 to 60 s: every pick within, and spread over the range",
+        picks.iter().all(|w| (20..=60).contains(w)) && picks.iter().any(|w| *w < 30) && picks.iter().any(|w| *w > 50),
+        (picks.iter().min(), picks.iter().max()),
+    );
+    c.check("join wait: the same seed picks the same wait", t(Some(20), Some(60)).join_wait(777) == t(Some(20), Some(60)).join_wait(777), ());
+    c.check("join wait: a most below the wait counts as none", t(Some(40), Some(10)).join_wait(5) == 40, t(Some(40), Some(10)).join_wait(5));
+
+    let read_wait = |trigger: &str| {
+        let mut m = read(r#"[{"kind":"wait","ms":10}]"#, &format!(r#","targets":"all","trigger":{trigger}"#));
+        let e = check_macro(&mut m);
+        (e, m.trigger.wait_seconds, m.trigger.wait_up_to)
+    };
+    let got = read_wait(r#"{"kind":"join","waitSeconds":45,"waitUpTo":120}"#);
+    c.check("join wait: read from the page (waitSeconds, waitUpTo) and kept", got == (None, Some(45), Some(120)), &got);
+    let got = read_wait(r#"{"kind":"join","waitSeconds":1,"waitUpTo":99999}"#);
+    c.check("join wait: held within 5 s to 1 hour", got == (None, Some(5), Some(3600)), &got);
+    let got = read_wait(r#"{"kind":"rejoin","waitSeconds":60,"waitUpTo":30}"#);
+    c.check("join wait: a most not above the wait is dropped", got == (None, Some(60), None), &got);
+    let got = read_wait(r#"{"kind":"join"}"#);
+    c.check("join wait: an older macro without one keeps none (30 s)", got == (None, None, None), &got);
+    let mut m = read(r#"[{"kind":"wait","ms":10}]"#, r#","targets":"all","trigger":{"kind":"join","waitSeconds":45,"waitUpTo":120}"#);
+    check_macro(&mut m);
+    let back = page(&m);
+    c.check("join wait: given back to the page", back.contains("\"waitSeconds\":45") && back.contains("\"waitUpTo\":120"), &back);
+}
 
 fn validation(c: &mut Checks) {
     let mut nameless = Macro { steps: vec![MacroStep { kind: "wait".into(), ms: Some(1), ..Default::default() }], ..Default::default() };

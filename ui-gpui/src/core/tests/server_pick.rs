@@ -12,7 +12,7 @@ use crate::core::{
 };
 
 fn s(job: &str, playing: i32, max: i32) -> ServerInfo {
-    ServerInfo { job_id: job.into(), playing, max_players: max, ping: 0, fps: 60.0 }
+    ServerInfo { job_id: job.into(), playing, max_players: max, ping: 0, fps: 60.0, ..Default::default() }
 }
 
 fn set(items: &[&str]) -> HashSet<String> {

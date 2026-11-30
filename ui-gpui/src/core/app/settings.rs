@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::App;
 use super::auto_lock::AUTO_LOCK_CHOICES;
 use super::controller::{JsonKind, error_text, has, int32_of, long_of, opt_bool, opt_str};
-use super::memory::{CPU_LIMIT_CHOICES, RAM_LIMIT_CHOICES};
+use super::memory::{CPU_LIMIT_CHOICES, CPU_TOTAL_CHOICES, RAM_LIMIT_CHOICES};
 use super::presets::RESTART_ABOVE_CHOICES;
 use super::server_hop::HOP_ABOVE_CHOICES;
 use super::tray::MULTI_CLOSE_FIRST;
@@ -111,16 +111,6 @@ pub fn shell_open(target: &str) -> Res<()> {
     let result = unsafe { ShellExecuteW(std::ptr::null_mut(), std::ptr::null(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
     let code = result as isize;
     if code > 32 { Ok(()) } else { Err(Fail::other(format!("Windows couldn't open it (os error {code})"))) }
-}
-
-/// Application.ExecutablePath.
-fn executable_path() -> String {
-    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
-/// Path.GetFullPath.
-fn full_path(path: &str) -> String {
-    std::path::absolute(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| path.to_string())
 }
 
 /// Collected while the vault's settings change, done once its lock is let go.
@@ -280,6 +270,12 @@ impl App {
             {
                 s.cpu_limit_percent = v;
             }
+            if has(a, "cpuTotal", JsonKind::Number)
+                && let Ok(v) = i32::try_from(long_of(a, "cpuTotal"))
+                && CPU_TOTAL_CHOICES.contains(&v)
+            {
+                s.cpu_total_percent = v;
+            }
             if has(a, "restartAboveMb", JsonKind::Number)
                 && let Ok(v) = i32::try_from(long_of(a, "restartAboveMb"))
                 && RESTART_ABOVE_CHOICES.contains(&v)
@@ -419,7 +415,7 @@ impl App {
             if self.vault_token() != token {
                 return Err(Fail::user(l::t("Bloxkeep was locked.")));
             }
-            if full_path(&chosen).to_lowercase() == full_path(&executable_path()).to_lowercase() {
+            if roblox_launcher::is_bloxkeep_program(&chosen) {
                 return Err(Fail::user(l::t("Pick the program that opens Roblox, not Bloxkeep itself.")));
             }
             if !roblox_launcher::is_local_program(&chosen) {

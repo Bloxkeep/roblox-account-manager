@@ -1115,12 +1115,45 @@ impl App {
         if now.secs_since(self.relaunch.started.get()) < settle {
             return;
         }
-        let Ok(macros) = self.vault(|d| d.settings.macros.clone()) else { return };
+        let Ok((macros, preset_macros)) = self.vault(|d| {
+            // (A macro deleted since is no macro: its windows go by the join macros again.)
+            let there = |id: &Guid| d.settings.macros.iter().any(|m| m.id == *id);
+            let presets: HashMap<Guid, Guid> = d.settings.presets.iter().filter_map(|p| p.macro_id.filter(there).map(|m| (p.id, m))).collect();
+            (d.settings.macros.clone(), presets)
+        }) else {
+            return;
+        };
+        // The accounts an "After rejoining" macro takes: on a rejoin it runs, not the join ones.
+        let rejoin_takes: HashSet<Guid> = macros.iter().filter(|o| o.enabled && o.trigger.kind == "rejoin").flat_map(|o| self.macro_accounts(o, None).unwrap_or_default()).collect();
+        let running: Vec<(Guid, i32, Option<Guid>, bool)> = self.controller.running.borrow().iter().map(|(id, (pid, l))| (*id, *pid, l.preset_id, l.rejoin)).collect();
+        // A Preset's macro: once on each of its windows in a game, whatever starts the macro itself.
+        let mut preset_due: Vec<(Macro, Guid)> = Vec::new();
+        for (id, pid, preset, rejoin) in &running {
+            let Some(m) = preset.and_then(|p| preset_macros.get(&p)).and_then(|mid| macros.iter().find(|m| m.id == *mid)) else { continue };
+            if *rejoin && rejoin_takes.contains(id) {
+                continue;
+            }
+            if self.join_due(m, *id, *pid, now) {
+                preset_due.push((m.clone(), *id));
+            }
+        }
+        for (m, id) in &preset_due {
+            let queued = self.queue_macro(m, &[*id]).unwrap_or_else(|e| {
+                log::write(&e);
+                0
+            });
+            self.note_trigger(m, &format!("its Preset's join fired on 1 account, {queued} runs started"), true);
+        }
+        let by_preset: HashSet<Guid> = running.iter().filter(|r| r.2.is_some_and(|p| preset_macros.contains_key(&p))).map(|r| r.0).collect();
         for m in &macros {
             if !m.enabled || m.trigger.kind == "manual" {
                 continue;
             }
-            let accounts = self.macro_accounts(m, None).unwrap_or_default();
+            let mut accounts = self.macro_accounts(m, None).unwrap_or_default();
+            // For all accounts: one another macro that starts the same way names for itself runs that one instead.
+            if m.targets == "all" {
+                accounts.retain(|id| !macros.iter().any(|o| o.id != m.id && o.enabled && o.trigger.kind == m.trigger.kind && o.targets == "accounts" && o.account_ids.contains(id)));
+            }
             if m.trigger.kind == "interval" {
                 let every = m.trigger.every_seconds.unwrap_or(60) as f64;
                 let last = self.macros.macro_interval_at.borrow().get(&m.id).copied();
@@ -1147,21 +1180,17 @@ impl App {
             }
             let mut due: Vec<Guid> = Vec::new();
             for id in &accounts {
-                let run = self.controller.running.borrow().get(id).cloned();
-                let Some((pid, launch)) = run else { continue };
-                let state = self.controller.logs.borrow().state_of(pid);
-                let Some(state) = state.filter(|s| s.status == "ingame") else { continue };
-                if now.secs_since(state.at) < settle {
+                let Some((_, pid, _, rejoin)) = running.iter().find(|r| r.0 == *id).copied() else { continue };
+                if m.trigger.kind == "rejoin" && !rejoin {
                     continue;
                 }
-                if m.trigger.kind == "rejoin" && !launch.rejoin {
+                // A join: its Preset's macro runs instead, and on a rejoin the "After rejoining" one.
+                if m.trigger.kind == "join" && (by_preset.contains(id) || rejoin && rejoin_takes.contains(id)) {
                     continue;
                 }
-                if self.macros.macro_join_ran.borrow().get(&(m.id, *id)) == Some(&state.at) {
-                    continue;
+                if self.join_due(m, *id, pid, now) {
+                    due.push(*id);
                 }
-                self.macros.macro_join_ran.borrow_mut().insert((m.id, *id), state.at);
-                due.push(*id);
             }
             if !due.is_empty() {
                 let queued = self.queue_macro(m, &due).unwrap_or_else(|e| {
@@ -1171,6 +1200,28 @@ impl App {
                 self.note_trigger(m, &format!("{} trigger fired on {} accounts, {queued} runs started", m.trigger.kind, due.len()), true);
             }
         }
+    }
+
+    /// Whether a macro that starts on a join is due on this account's window now: in its game for the macro's wait (a
+    /// random one between its two numbers, picked once for this join), and not run yet since that join. Due is noted as
+    /// run.
+    fn join_due(&self, m: &Macro, id: Guid, pid: i32, now: Stamp) -> bool {
+        let state = self.controller.logs.borrow().state_of(pid);
+        let Some(state) = state.filter(|s| s.status == "ingame") else { return false };
+        if self.macros.macro_join_ran.borrow().get(&(m.id, id)) == Some(&state.at) {
+            return false;
+        }
+        let seed = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            (m.id, id, format!("{:?}", state.at)).hash(&mut h);
+            h.finish()
+        };
+        if now.secs_since(state.at) < m.trigger.join_wait(seed) as f64 {
+            return false;
+        }
+        self.macros.macro_join_ran.borrow_mut().insert((m.id, id), state.at);
+        true
     }
 
     /// error.log: what a macro's trigger did, written again only when it changes (a 10 s repeat would fill the log).

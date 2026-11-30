@@ -164,6 +164,12 @@ pub struct RamFacts {
     /// Settings › CPU limit for resting windows, in % of the PC's whole CPU (0: off).
     pub cpu_percent: i32,
     pub cpu: CpuMemory,
+    /// The Roblox window played: the one in front, else the last one that was (going to another program keeps it).
+    pub played: bool,
+    /// Settings › CPU limit for all Roblox, in % of the PC's whole CPU (0: off), and this window's even share of it now
+    /// (`total_share` over the windows that share it, `shares_total`); None until worked out, or with none sharing.
+    pub cpu_total: i32,
+    pub cpu_share: Option<i32>,
 }
 
 /// The limit wanted for a window.
@@ -309,24 +315,28 @@ pub struct CpuWanted {
 
 /// The CPU limit for one window: what `limit_resting_cpu` carries out. No Win32 and no clock of its own.
 ///
-/// The same windows as the RAM limit's chosen number: limited when not in front, not a main account's, it has a
-/// window, and it is minimized or hidden (or, with "Limit open windows too", in view with its log read). A window
-/// moving to a server has no CPU limit at all: loading the place needs the CPU, and a starved join or teleport drops.
-/// Anything else lifts what Bloxkeep set. A lent window keeps what it has.
+/// The limit for resting windows takes the same windows as the RAM limit's chosen number: not in front, not a main
+/// account's, it has a window, and it is minimized or hidden (or, with "Limit open windows too", in view with its log
+/// read). The limit for all Roblox takes the windows that share it (`shares_total`), each at its even share; a window
+/// under both is held at the lower. A window moving to a server has no CPU limit at all: loading the place needs the
+/// CPU, and a starved join or teleport drops. Anything else lifts what Bloxkeep set. A lent window keeps what it has.
 pub fn cpu_plan(f: &RamFacts) -> CpuWanted {
     let mut m = f.cpu.clone();
     if f.lent {
         return CpuWanted { cap: CpuCap::Leave, ask: None, why: "", memory: m };
     }
     let put_away = !f.front && !f.main && f.has_window && (f.minimised || f.hidden || (f.open_too && f.game != Game::Unknown));
-    let (cap, why) = if f.cpu_percent <= 0 {
-        (CpuCap::Lift, "the option off")
-    } else if !put_away {
-        (CpuCap::Lift, "shown, in front, or a main account's")
-    } else if f.game.settling(f.now) {
-        (CpuCap::Lift, "moving to a server")
-    } else {
-        (CpuCap::Percent(f.cpu_percent), "chosen")
+    let settling = f.game.settling(f.now);
+    let own = (f.cpu_percent > 0 && put_away && !settling).then_some(f.cpu_percent);
+    let share = f.cpu_share.filter(|_| f.cpu_total > 0 && shares_total(f));
+    let would_share = f.cpu_total > 0 && f.has_window && !f.front && !f.played && !f.main && f.game != Game::Unknown;
+    let (cap, why) = match (own, share) {
+        _ if f.cpu_percent <= 0 && f.cpu_total <= 0 => (CpuCap::Lift, "the option off"),
+        (Some(o), Some(s)) if s < o => (CpuCap::Percent(s), SHARE_WHY),
+        (Some(o), _) => (CpuCap::Percent(o), "chosen"),
+        (None, Some(s)) => (CpuCap::Percent(s), SHARE_WHY),
+        (None, None) if settling && (put_away || would_share) => (CpuCap::Lift, "moving to a server"),
+        (None, None) => (CpuCap::Lift, "shown, in front, or a main account's"),
     };
     let ask = match cap {
         CpuCap::Leave => None,
@@ -341,6 +351,26 @@ pub fn cpu_plan(f: &RamFacts) -> CpuWanted {
 
 /// The choices of Settings › Staying in game › CPU limit for resting windows, in % of the PC's whole CPU (0 = off).
 pub const CPU_LIMIT_CHOICES: [i32; 10] = [0, 1, 2, 3, 5, 10, 15, 20, 30, 50];
+
+/// The choices of Settings › Staying in game › CPU limit for all Roblox, in % of the PC's whole CPU (0 = off).
+pub const CPU_TOTAL_CHOICES: [i32; 8] = [0, 10, 20, 30, 40, 50, 60, 75];
+
+/// The word for the log of a window held at its share of the limit for all Roblox.
+const SHARE_WHY: &str = "its share of the limit for all Roblox";
+
+/// Whether a window shares Settings › CPU limit for all Roblox: every Roblox window that has one, but the window played,
+/// a main account's, one lent for a moment, one whose log says nothing yet (still opening) and one moving to a server
+/// (each of those runs free, as the limit for resting windows leaves them).
+pub fn shares_total(f: &RamFacts) -> bool {
+    !f.lent && f.has_window && !f.front && !f.played && !f.main && f.game != Game::Unknown && !f.game.settling(f.now)
+}
+
+/// Each window's even share of `total` % of the PC's CPU over the `sharing` windows that share it, rounded down so
+/// together they stay under it; never under 1 % (and cpu_cap.rs holds a window at no less than a quarter of one core
+/// whatever is asked, as a window held lower stops drawing). None when off or with none sharing.
+pub fn total_share(total: i32, sharing: usize) -> Option<i32> {
+    (total > 0 && sharing > 0).then(|| (total / i32::try_from(sharing).unwrap_or(i32::MAX)).max(1))
+}
 
 /// Auto's limit for a resting window now (MB), or None for none: not before it rested `AUTO_RAM_RESTED`, nor below
 /// `AUTO_RAM_LOAD` % of RAM used (a limit already set stays), nor while it is left alone after needing more twice. Its
@@ -514,6 +544,8 @@ pub struct MemoryState {
     pub cpu_lift_refused: RefCell<HashSet<i32>>,
     /// When the jobs of ended clients were last closed (cpu_cap::tidy).
     pub cpu_tidied: Cell<Option<Stamp>>,
+    /// The Roblox window played for the CPU limit for all Roblox (the one in front, else the last that was), 0 none.
+    pub cpu_played: Cell<i32>,
     /// "Mute background windows": each window's sound as Bloxkeep last set it (true: muted), only for ones whose sound
     /// session Windows found.
     pub sound_set: RefCell<HashMap<i32, bool>>,
@@ -694,7 +726,7 @@ impl App {
             return;
         }
         // Only the rest is taken from the plan here; the limit is limit_resting_ram's.
-        for (p, f) in players.iter().zip(self.ram_facts(players, windows, now, None, RamSetting::of(setting), open_too, trim_background, 0)) {
+        for (p, f) in players.iter().zip(self.ram_facts(players, windows, now, None, RamSetting::of(setting), open_too, trim_background, 0, 0)) {
             let w = ram_plan(&f);
             match w.memory.resting_since {
                 Some(since) => self.memory.resting_since.borrow_mut().insert(p.pid, since),
@@ -737,8 +769,13 @@ impl App {
         open_too: bool,
         save_ram: bool,
         cpu_percent: i32,
+        cpu_total: i32,
     ) -> Vec<RamFacts> {
         let (front, mains) = self.ram_look(now);
+        let alive = |pid: i32| pid != 0 && players.iter().any(|p| p.pid == pid);
+        let was = self.memory.cpu_played.get();
+        let played = if alive(front) { front } else if alive(was) { was } else { 0 };
+        self.memory.cpu_played.set(played);
         let logs = self.controller.logs.borrow();
         players
             .iter()
@@ -765,6 +802,9 @@ impl App {
                     memory: self.ram_memory(p.pid),
                     cpu_percent,
                     cpu: self.cpu_memory(p.pid),
+                    played: played != 0 && p.pid == played,
+                    cpu_total,
+                    cpu_share: None,
                 }
             })
             .collect()
@@ -835,16 +875,17 @@ impl App {
         self.sync_ram_limited();
         self.sync_ram_limited();
         // PORT: `_vault!` threw when locked; the caller runs it only while unlocked.
-        let Ok((setting, open_too, trim_background, cpu_percent)) =
-            self.vault(|d| (d.settings.ram_limit_mb as i64, d.settings.ram_limit_open, d.settings.trim_background, d.settings.cpu_limit_percent))
-        else {
+        let Ok((setting, open_too, trim_background, cpu_percent, cpu_total)) = self.vault(|d| {
+            let s = &d.settings;
+            (s.ram_limit_mb as i64, s.ram_limit_open, s.trim_background, s.cpu_limit_percent, s.cpu_total_percent)
+        }) else {
             return;
         };
         let setting = RamSetting::of(setting);
         if setting != RamSetting::Auto {
             self.memory.auto_ram.borrow_mut().clear(); // back on Auto later, it waits and measures again
         }
-        let facts = self.ram_facts(players, windows, now, Some(memory), setting, open_too, trim_background, cpu_percent);
+        let facts = self.ram_facts(players, windows, now, Some(memory), setting, open_too, trim_background, cpu_percent, cpu_total);
         // Only the limit is taken from the plan here; the rest is empty_resting_ram_once's.
         for (p, f) in players.iter().zip(&facts) {
             let w = ram_plan(f);
@@ -910,10 +951,17 @@ impl App {
 
     /// CPU limit for resting windows: a Roblox window that isn't drawing (minimized, or hidden by Bloxkeep; or open, with
     /// "Limit open windows too") may use at most the chosen share of the PC's whole CPU, held by a job object's hard cap
-    /// (cpu_cap.rs), so more accounts run on one PC. Decided by `cpu_plan` from the facts the RAM limit read this tick, and
-    /// asked through the same turn and the same checked path. Not for a window Bloxkeep is closing for a rejoin.
+    /// (cpu_cap.rs), so more accounts run on one PC. CPU limit for all Roblox: the windows that share it (all but the one
+    /// played, a main account's and one opening or moving to a server) are each held at an even share of it, worked out
+    /// again every tick, so a window that opens, closes or is played changes the others' share. A process stays in its
+    /// job for life, so one shared job couldn't let the window played go free: each keeps its own. Decided by `cpu_plan`
+    /// from the facts the RAM limit read this tick, and asked through the same turn and the same checked path. Not for a
+    /// window Bloxkeep is closing for a rejoin.
     fn limit_resting_cpu(&self, facts: &[RamFacts], now: Stamp) {
+        let sharing = facts.iter().filter(|f| shares_total(f)).count();
+        let share = total_share(facts.first().map_or(0, |f| f.cpu_total), sharing);
         for f in facts {
+            let f = &RamFacts { cpu_share: share, ..f.clone() };
             let w = cpu_plan(f);
             let Some(limit) = w.ask else { continue };
             if roblox_processes::is_closing(f.pid) || limit.is_some() && self.close_desk.own_close(f.pid) {

@@ -196,9 +196,11 @@ impl DirectWriteTextSystem {
 
         let system_font_collection = unsafe {
             let mut result = None;
+            // Not asked to look for newly installed fonts here (Zed #66001: a synchronous refresh, ~70 ms
+            // before the first window); a font not found is looked for again with a refresh below.
             components
                 .factory
-                .GetSystemFontCollection(false, &mut result, true)?;
+                .GetSystemFontCollection(false, &mut result, false)?;
             result.context("Failed to get system font collection")?
         };
         let custom_font_set = unsafe { components.builder.CreateFontSet()? };

@@ -219,6 +219,8 @@ pub fn merge_import(target: &mut VaultData, source: &VaultData, keys: &HashSet<i
             copy.delay_seconds = p.delay_seconds.map(|delay| delay.clamp(0, 120));
             copy.profile = String::new();
             copy.on_join = super::presets::on_join_value(&p.on_join).to_string();
+            // The other vault's macros aren't this one's.
+            copy.macro_id = None;
             copy.restart_hours =
                 if (!p.place_input.is_empty() || copy.server == "follow") && RESTART_CHOICES.contains(&p.restart_hours) { p.restart_hours } else { 0 };
             // "Rejoin into" one of its accounts: that account as it is here.

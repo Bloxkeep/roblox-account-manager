@@ -135,6 +135,9 @@ pub struct Form {
     max: Entity<InputState>,
     jit_ms: Entity<InputState>,
     jit_px: Entity<InputState>,
+    /// A join's wait in the game before it runs (seconds), and the most of a random one.
+    wait: Entity<InputState>,
+    wait_up: Entity<InputState>,
     /// The step open, its boxes (what each holds is the step's to say: `specs`) and its note.
     open: Option<usize>,
     boxes: Vec<Entity<InputState>>,
@@ -241,7 +244,7 @@ fn snapshot(f: &Form, cx: &App) -> Value {
     strip_marks(&mut m);
     json!({
         "m": m,
-        "boxes": [text(&f.name, cx), text(&f.every, cx), text(&f.max, cx), text(&f.jit_ms, cx), text(&f.jit_px, cx)],
+        "boxes": [text(&f.name, cx), text(&f.every, cx), text(&f.max, cx), text(&f.jit_ms, cx), text(&f.jit_px, cx), text(&f.wait, cx), text(&f.wait_up, cx)],
         "everyMin": f.every_min,
     })
 }
@@ -1944,6 +1947,8 @@ fn load_top(f: &mut Form, window: &mut Window, cx: &mut Context<Root>) {
         (f.max.clone(), f.m.get("maxMinutes").and_then(Value::as_f64).map(trim).unwrap_or_default()),
         (f.jit_ms.clone(), f.m.get("jitterMs").and_then(Value::as_f64).map(|n| trim(n / 1000.)).unwrap_or_default()),
         (f.jit_px.clone(), f.m.get("jitterPx").and_then(Value::as_f64).map(trim).unwrap_or_default()),
+        (f.wait.clone(), f.m.pointer("/trigger/waitSeconds").and_then(Value::as_f64).map(trim).unwrap_or_default()),
+        (f.wait_up.clone(), f.m.pointer("/trigger/waitUpTo").and_then(Value::as_f64).map(trim).unwrap_or_default()),
     ];
     for (e, v) in vals {
         set_box(&e, v, window, cx);
@@ -1986,7 +1991,9 @@ pub fn open(r: &mut Root, m: Option<Value>, window: &mut Window, cx: &mut Contex
     let max = mk_box("10".into(), String::new(), window, cx);
     let jit_ms = mk_box("0.04".into(), String::new(), window, cx);
     let jit_px = mk_box("3".into(), String::new(), window, cx);
-    for e in [&name, &every, &max, &jit_ms, &jit_px] {
+    let wait = mk_box("30".into(), String::new(), window, cx);
+    let wait_up = mk_box("60".into(), String::new(), window, cx);
+    for e in [&name, &every, &max, &jit_ms, &jit_px, &wait, &wait_up] {
         watch(e, cx);
     }
     let boxes = (0..BOXES)
@@ -2117,6 +2124,8 @@ pub fn open(r: &mut Root, m: Option<Value>, window: &mut Window, cx: &mut Contex
         max,
         jit_ms,
         jit_px,
+        wait,
+        wait_up,
         open: None,
         boxes,
         note,
@@ -2437,7 +2446,22 @@ fn collect(root: &Root, f: &Form, cx: &App) -> Result<Value, (String, At)> {
         }
         set(&mut m, "trigger", json!({ "kind": kind, "everySeconds": secs }));
     } else {
-        set(&mut m, "trigger", json!({ "kind": kind }));
+        // A join's wait (empty: the usual 30 s), and the most of a random one (empty: always the same). Kept with any
+        // kind: a Preset may run this macro on a join.
+        let wait = parse(&text(&f.wait, cx));
+        let up = parse(&text(&f.wait_up, cx));
+        let least = wait.unwrap_or(30.);
+        if wait.is_some_and(|w| !(5. ..=3600.).contains(&w)) || up.is_some_and(|u| u < least || u > 3600.) {
+            return Err((root.tr("macro.err.joinWait"), (None, None)));
+        }
+        let mut trigger = json!({ "kind": kind });
+        if let Some(w) = wait {
+            trigger["waitSeconds"] = json!(w.round() as i64);
+        }
+        if let Some(u) = up.filter(|u| *u > least) {
+            trigger["waitUpTo"] = json!(u.round() as i64);
+        }
+        set(&mut m, "trigger", trigger);
     }
     if let Some(n) = parse(&text(&f.max, cx)) {
         set(&mut m, "maxMinutes", json!(n.round().clamp(1., 240.) as i64));
@@ -5776,6 +5800,27 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .child(pick(cx, "mf-unit", vec![("s".into(), t("macro.every.s"), true), ("min".into(), t("macro.every.min"), true)], if f.every_min { "min" } else { "s" }, |form, v| form.every_min = v == "min")),
         );
     }
+    if trig == "join" || trig == "rejoin" {
+        let unit = |u: String| div().text_size(px(T_M)).text_color(c(TEXT_2)).child(u);
+        when = when.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(unit(t("macro.waitL")))
+                        .child(field(&f.wait, None).h(px(36.)).w(px(72.)))
+                        .child(unit(t("macro.waitTo")))
+                        .child(field(&f.wait_up, None).h(px(36.)).w(px(72.)))
+                        .child(unit(t("macro.unit.s"))),
+                )
+                .child(small_note(t("macro.waitDesc"))),
+        );
+    }
     if trig != "manual" {
         let on = m.get("enabled").and_then(Value::as_bool) != Some(false);
         when = when.child(
@@ -5817,6 +5862,9 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             })));
         }
         who = who.child(list);
+    }
+    if targets == "all" && trig != "manual" {
+        who = who.child(small_note(t("macro.tg.allOwn")));
     }
 
     // Hotkey: Ctrl+Alt and a digit; one another macro has can't be picked.

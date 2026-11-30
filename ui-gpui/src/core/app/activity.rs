@@ -409,7 +409,9 @@ impl App {
     pub fn activity_list(&self, a: &Value) -> Res<Value> {
         let shown = self.shown_activity(a)?;
         let limit = crate::core::app::controller::long(a, "limit").clamp(ACTIVITY_PAGE, MAX_ACTIVITY as i64) as usize;
-        let mut page: Vec<ActivityEntry> = shown.iter().take(limit).cloned().collect();
+        // (A page further on: from `offset`, the ones before it not read.)
+        let offset = crate::core::app::controller::long(a, "offset").max(0) as usize;
+        let mut page: Vec<ActivityEntry> = shown.iter().skip(offset).take(limit).cloned().collect();
         if self.name_activity_games(&mut page) {
             self.store_activity_names(&page);
             self.persist_soon();

@@ -509,6 +509,12 @@ fn rate_limited_for(wait: Duration) -> Fail {
 
 /// A page of a game's public servers, busiest or emptiest first, without full ones.
 pub fn get_servers(place_id: i64, fewest_first: bool, cursor: Option<&str>, ct: &Cancel) -> Res<(Vec<ServerInfo>, Option<String>)> {
+    get_servers_as(place_id, fewest_first, cursor, None, ct)
+}
+
+/// The same list asked as a signed-in account (`cookie`): Roblox gives the players' tokens (their faces, as its own
+/// server list shows) only then; without a sign-in every server's `playerTokens` is empty (checked 2026-11-30).
+pub fn get_servers_as(place_id: i64, fewest_first: bool, cursor: Option<&str>, cookie: Option<&str>, ct: &Cancel) -> Res<(Vec<ServerInfo>, Option<String>)> {
     {
         let gate = lock(&SERVER_LIST_GATE);
         if let Some(reset) = gate.reset {
@@ -526,7 +532,7 @@ pub fn get_servers(place_id: i64, fewest_first: bool, cursor: Option<&str>, ct: 
             None => String::new(),
         }
     );
-    let req = request("GET", &url, None, false, realm::GLOBAL);
+    let req = request("GET", &url, cookie, false, realm::GLOBAL);
     let res = send(&req, ct)?;
     let left = first_number(&res, "x-ratelimit-remaining");
     let reset = first_number(&res, "x-ratelimit-reset").or_else(|| retry_after_secs(&res));
@@ -587,6 +593,10 @@ pub(crate) fn read_servers(root: &Value) -> Res<Vec<ServerInfo>> {
                 max_players: int("maxPlayers")?,
                 ping: num("ping")?.round_ties_even() as i32,
                 fps: num("fps")?.round_ties_even(),
+                player_tokens: match try_prop(s, "playerTokens")? {
+                    Some(Value::Array(list)) => list.iter().filter_map(|t| t.as_str().filter(|t| !t.is_empty()).map(str::to_string)).collect(),
+                    _ => Vec::new(),
+                },
             });
         }
     }

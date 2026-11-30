@@ -563,6 +563,7 @@ impl App {
             "ramLimitMb": s.ram_limit_mb,
             "ramLimitOpen": s.ram_limit_open,
             "cpuLimit": s.cpu_limit_percent,
+            "cpuTotal": s.cpu_total_percent,
             "restartAboveMb": s.restart_above_mb,
             "splitCores": s.split_cores,
             "cores": App::cores_dto(),

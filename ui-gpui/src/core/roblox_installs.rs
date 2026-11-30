@@ -34,6 +34,41 @@ pub(crate) fn program_files_x86() -> String {
     std::env::var("ProgramFiles(x86)").or_else(|_| std::env::var("ProgramFiles")).unwrap_or_default()
 }
 
+/// The folders Roblox's own installer puts Roblox in (each holding Versions\version-…): per user, for all users (in
+/// either Program Files), and wherever its installer wrote that the client is (Environments\roblox-player's
+/// `clientExe`, per user and for all): a Roblox set up in another folder or on another drive opened nothing here, and
+/// each launch said "Roblox isn't installed". Only %LOCALAPPDATA%'s and Program Files (x86)'s while tests put a
+/// %LOCALAPPDATA% of their own (`set_local`), so the PC's own Roblox stays out of them.
+fn roblox_roots() -> Vec<String> {
+    let mut roots = vec![combine(&local(), "Roblox"), combine(&program_files_x86(), "Roblox")];
+    if LOCAL.read().unwrap_or_else(|e| e.into_inner()).is_some() {
+        return roots;
+    }
+    if let Ok(pf) = std::env::var("ProgramW6432").or_else(|_| std::env::var("ProgramFiles")) {
+        roots.push(combine(&pf, "Roblox"));
+    }
+    const ENV: &str = r"Software\ROBLOX Corporation\Environments\roblox-player";
+    let keys = [registry::current_user(ENV), registry::local_machine(ENV), registry::local_machine(r"SOFTWARE\WOW6432Node\ROBLOX Corporation\Environments\roblox-player")];
+    for key in keys.into_iter().flatten() {
+        let Some(exe) = key.string(Some("clientExe")) else { continue };
+        let exe = exe.trim().trim_matches('"').to_string();
+        // …\<root>\Versions\version-…\RobloxPlayerBeta.exe. Never Roblox VNG's or the Store's (their own options), nor
+        // a copy of Bloxkeep's.
+        if !eq_ci(&file_name(&exe), "RobloxPlayerBeta.exe") || is_vng_client(&exe) || is_store_client(&exe) {
+            continue;
+        }
+        if let Some(root) = dir_name(&exe).and_then(|build| dir_name(&build)).and_then(|versions| dir_name(&versions))
+            && !under(&exe, &kept_root())
+            && !under(&exe, &mods_root())
+        {
+            roots.push(root);
+        }
+    }
+    let mut seen = HashSet::new();
+    roots.retain(|r| !r.is_empty() && seen.insert(r.trim_end_matches(['\\', '/']).to_lowercase()));
+    roots
+}
+
 // ---- Path's ways ----
 
 /// Path.Combine.
@@ -86,7 +121,7 @@ pub(crate) mod registry {
     use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
     use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
     use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ, REG_EXPAND_SZ, REG_SZ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
+        HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
     };
 
     use super::wide;
@@ -117,6 +152,11 @@ pub(crate) mod registry {
     /// Registry.CurrentUser.OpenSubKey.
     pub fn current_user(sub: &str) -> Option<Key> {
         open_under(HKEY_CURRENT_USER, sub)
+    }
+
+    /// Registry.LocalMachine.OpenSubKey.
+    pub fn local_machine(sub: &str) -> Option<Key> {
+        open_under(HKEY_LOCAL_MACHINE, sub)
     }
 
     impl Key {
@@ -294,7 +334,8 @@ fn clients_in(root: Option<&str>) -> Vec<String> {
                     match entry {
                         Ok(e) if e.path().is_dir() => {
                             let exe = combine(&e.path().to_string_lossy(), "RobloxPlayerBeta.exe");
-                            if file_exists(&exe) && !is_broken(&exe) {
+                            // (Not one known to be another program's in Roblox's name: roblox_setup.)
+                            if file_exists(&exe) && !is_broken(&exe) && !crate::core::roblox_setup::known_not_roblox(&exe) {
                                 found.push(exe);
                             }
                         }
@@ -526,7 +567,7 @@ pub fn live_beside(exe: Option<String>) -> Option<String> {
 
 /// In Roblox's own install (its installer's, per user or for all), not a launcher's copy.
 pub fn is_roblox_own(exe: &str) -> bool {
-    under(exe, &combine(&local(), "Roblox")) || under(exe, &combine(&program_files_x86(), "Roblox"))
+    roblox_roots().iter().any(|root| under(exe, root))
 }
 
 /// Tests: the registered build in place of the registry's.
@@ -555,9 +596,7 @@ pub fn has_build(exe: Option<&str>, folder: Option<&str>) -> bool {
 
 /// Newest client installed by Roblox's own installer.
 pub fn find_official_client() -> Option<String> {
-    let mut all = clients_in(Some(&combine(&local(), "Roblox")));
-    all.extend(clients_in(Some(&combine(&program_files_x86(), "Roblox"))));
-    newest(all)
+    newest(roblox_roots().iter().flat_map(|root| clients_in(Some(root))).collect())
 }
 
 /// A Roblox client seen running on this PC (its file), kept across runs: what opens Roblox when the links, the
@@ -581,7 +620,8 @@ pub fn note_running(exe: &str) {
 /// The client seen running, while its file is there; after a Roblox update, the newest beside it (its build folder
 /// goes with the update).
 pub fn seen_client() -> Option<String> {
-    let seen = crate::core::prefs::lock().seen_roblox.clone()?;
+    // (One noted before a Store client in the Xbox app's folder was told apart: never started on its own.)
+    let seen = crate::core::prefs::lock().seen_roblox.clone().filter(|s| !is_store_client(s))?;
     if file_exists(&seen) && !is_broken(&seen) {
         return Some(seen);
     }
@@ -616,9 +656,11 @@ pub fn probe_report() -> String {
     // (Read on its own line: the lock is let go before seen_client takes it again.)
     let seen_before = crate::core::prefs::lock().seen_roblox.is_some();
     format!(
-        "{links}; usable clients: {} in Roblox's own folder, {} in Program Files (x86), {} in Roblox VNG's; launchers: {}; the Microsoft Store's Roblox: {}; a client seen running before: {}",
+        "{links}; usable clients: {} in Roblox's own folder, {} in Program Files (x86), {} in Roblox's other folders ({} more named by Program Files or its installer), {} in Roblox VNG's; launchers: {}; the Microsoft Store's Roblox: {}; a client seen running before: {}",
         clients_in(Some(&combine(&local(), "Roblox"))).len(),
         clients_in(Some(&combine(&program_files_x86(), "Roblox"))).len(),
+        roblox_roots().iter().skip(2).map(|root| clients_in(Some(root)).len()).sum::<usize>(),
+        roblox_roots().len().saturating_sub(2),
         clients_in(Some(&combine(&local(), "RobloxPCVNG"))).len(),
         if launchers.is_empty() { "none".to_string() } else { launchers.join(", ") },
         if store_edition_installed() { "installed" } else { "not found" },
@@ -632,9 +674,8 @@ pub fn probe_report() -> String {
 
 /// Newest client from any install, bootstrappers included.
 pub fn find_any_client() -> Option<String> {
-    let mut clients = clients_in(Some(&combine(&local(), "Roblox")));
-    // (Roblox installed for every user: the links' handler may be gone while its clients are there.)
-    clients.extend(clients_in(Some(&combine(&program_files_x86(), "Roblox"))));
+    // (Roblox installed for every user or elsewhere: the links' handler may be gone while its clients are there.)
+    let mut clients: Vec<String> = roblox_roots().iter().flat_map(|root| clients_in(Some(root))).collect();
     let names: Vec<String> = KNOWN_BOOTSTRAPPERS.iter().map(|s| s.to_string()).chain(find_other_bootstrappers()).collect();
     for name in names {
         if let Some(exe) = find_bootstrapper(&name) {
@@ -718,7 +759,8 @@ pub fn client_for(launch_via: &str, custom_launcher: &str) -> Option<String> {
                     newest(clients_in(dir_name(&handler).as_deref())).or_else(find_any_client)
                 }
             }
-            None => find_any_client().or_else(find_vng_client),
+            // As roblox_launcher's fallback_launcher.
+            None => find_any_client().or_else(seen_client).or_else(find_store_client).or_else(find_vng_client),
         },
     }
 }
@@ -908,7 +950,7 @@ fn version_text(exe: &str) -> Option<String> {
     }
     // The Store's exe reads 0.0.0.0: its package folder's name has the version (and no Roblox build id).
     if is_store_client(exe) {
-        return store_version(&file_name(&dir_name(exe).unwrap_or_default()));
+        return store_version(&file_name(&dir_name(exe).unwrap_or_default())).or_else(|| store_package().and_then(|(_, full)| store_version(&full)));
     }
     let (text, parts) = file_version(exe);
     // The text form ("0, 742, 0, 7421053"): the numeric parts are 16-bit, and Roblox's build number is larger.
@@ -980,6 +1022,12 @@ const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 
 /// The Microsoft Store edition's RobloxPlayerBeta.exe, or None when it isn't installed for this user.
 pub fn find_store_client() -> Option<String> {
+    store_package().map(|(exe, _)| exe)
+}
+
+/// The Store edition's client and its package's full name ("ROBLOXCorporation.RobloxGDK_2.748.1526.0_x64__…": the
+/// version, whatever folder the package is in).
+fn store_package() -> Option<(String, String)> {
     use windows_sys::Win32::Storage::Packaging::Appx::{GetPackagePathByFullName, GetPackagesByPackageFamily};
     let family = wide(STORE_FAMILY);
     let (mut count, mut length) = (0u32, 0u32);
@@ -1020,7 +1068,7 @@ pub fn find_store_client() -> Option<String> {
         }
         let exe = combine(&String::from_utf16_lossy(&path[..(size as usize).saturating_sub(1)]), "RobloxPlayerBeta.exe");
         if file_exists(&exe) {
-            return Some(exe);
+            return Some((exe, String::from_utf16_lossy(&full_name[..full_name.len() - 1])));
         }
     }
     None
@@ -1042,10 +1090,13 @@ fn note_once(what: &str, ex: &std::io::Error) {
     }
 }
 
-/// A client in the Store edition's package folder (…\WindowsApps\ROBLOXCorporation.RobloxGDK_…).
+/// A client of the Store edition's package: in its folder under WindowsApps (…\ROBLOXCorporation.RobloxGDK_…), or
+/// wherever the Xbox app put it (…\XboxGames\Roblox\Content), told by the package's MicrosoftGame.config or
+/// appxmanifest.xml beside it. Started on its own, outside the package, it never opens Roblox.
 pub fn is_store_client(exe: &str) -> bool {
     let family = STORE_FAMILY.split('_').next().unwrap_or("");
-    crate::core::roblox_api::starts_with_ci(&file_name(&dir_name(exe).unwrap_or_default()), &format!("{family}_"))
+    let dir = dir_name(exe).unwrap_or_default();
+    crate::core::roblox_api::starts_with_ci(&file_name(&dir), &format!("{family}_")) || (!dir.is_empty() && (file_exists(&combine(&dir, "MicrosoftGame.config")) || file_exists(&combine(&dir, "appxmanifest.xml"))))
 }
 
 /// The Store client's version in Roblox's form, from its package folder: "…RobloxGDK_2.743.1134.0_x64__…" gives

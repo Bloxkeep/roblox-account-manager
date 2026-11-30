@@ -172,7 +172,9 @@ mod win {
     /// The sessions watched, with their handlers' tokens (song, playing, place).
     static WATCHED: Mutex<Vec<(Session, i64, i64, i64)>> = Mutex::new(Vec::new());
     static LAST: Mutex<Option<(Option<Playing>, std::time::Instant)>> = Mutex::new(None);
-    const CHECK: std::time::Duration = std::time::Duration::from_secs(30);
+    // (Read anew at least this often: a step of a skip Windows didn't announce (Spotify names the song in steps) stood
+    // on the card for up to half a minute at 30 s. A reading takes a few ms.)
+    const CHECK: std::time::Duration = std::time::Duration::from_secs(3);
 
     fn on_change<S: RuntimeType + 'static, A: RuntimeType + 'static>() -> TypedEventHandler<S, A> {
         TypedEventHandler::new(|_, _| {

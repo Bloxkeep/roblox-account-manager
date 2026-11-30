@@ -204,6 +204,10 @@ pub struct AppSettings {
     /// The most of the PC's whole CPU a minimized or hidden Roblox window may use, in % (as Task Manager's CPU column
     /// shows it; 0 = no limit, the default). Held by a job object's hard cap (cpu_cap.rs); see App::limit_resting_cpu.
     pub cpu_limit_percent: i32,
+    /// The most of the PC's whole CPU all Roblox windows together may use, in % (0 = no limit, the default): an even
+    /// share each, held by each one's own job (cpu_cap.rs); the window played, a main account's and one opening or
+    /// moving to a server run free. See memory.rs `shares_total`.
+    pub cpu_total_percent: i32,
     /// A Roblox window whose own memory (commit, which a RAM limit doesn't lower) stays above this many MB is
     /// closed and opened again into its server (0 = never, the default). See AppController.RestartDueClients.
     pub restart_above_mb: i32,
@@ -284,6 +288,7 @@ impl Default for AppSettings {
             ram_limit_mb: 0,
             ram_limit_open: true,
             cpu_limit_percent: 0,
+            cpu_total_percent: 0,
             restart_above_mb: 0,
             split_cores: false,
             anti_afk: false,
@@ -346,6 +351,9 @@ pub struct LaunchPreset {
     pub arrange: Option<bool>,
     /// What its windows do once in their game ("show", "minimise"); "" follows Settings' `on_join`.
     pub on_join: String,
+    /// A macro each of its windows runs once in its game (after the macro's own wait), in place of the macros started
+    /// "After joining a game"; a rejoin runs the "After rejoining" ones instead, if any take it. None: none.
+    pub macro_id: Option<Guid>,
     /// Its own Discord webhook for its schedule messages, stop summary and window alerts; "" uses the one in
     /// Settings (see AppController.Discord.cs).
     pub discord_webhook: String,
@@ -375,6 +383,7 @@ impl Default for LaunchPreset {
             restart_hours: 0,
             arrange: None,
             on_join: String::new(),
+            macro_id: None,
             discord_webhook: String::new(),
             extra: Extra::new(),
         }
@@ -405,6 +414,7 @@ impl std::fmt::Debug for LaunchPreset {
             .field("restart_hours", &self.restart_hours)
             .field("arrange", &self.arrange)
             .field("on_join", &self.on_join)
+            .field("macro_id", &self.macro_id)
             .field("discord_webhook", &crate::core::base::Redacted)
             .field("extra", &self.extra)
             .finish()

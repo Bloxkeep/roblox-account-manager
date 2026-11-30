@@ -63,6 +63,8 @@ pub struct Form {
     arrange: Option<bool>,
     /// "On joining a game": "" follows Settings, "show", "minimise".
     on_join: String,
+    /// The macro its windows run once in their game ("" none).
+    macro_id: String,
     dc_own: bool,
     sch_on: bool,
     once: bool,
@@ -324,6 +326,7 @@ pub fn open(r: &mut Root, p: Option<Value>, window: &mut Window, cx: &mut Contex
         restart: base.get("restartHours").and_then(Value::as_i64).unwrap_or(0),
         arrange: tri_of(&base, "arrange"),
         on_join: s(&base, "onJoin").to_string(),
+        macro_id: s(&base, "macroId").to_string(),
         dc_own: saved_discord.is_some(),
         sch_on: sc.get("enabled").and_then(Value::as_bool).unwrap_or(false),
         once: !s(&sc, "date").is_empty(),
@@ -494,7 +497,7 @@ fn collect(r: &Root, f: &Form, cx: &App) -> Result<Value, String> {
     let mut args = json!({
         "id": f.id, "name": input_text(&f.name, cx), "placeInput": place, "server": server, "jobId": input_text(&f.job, cx), "followPlayer": input_text(&f.follow, cx),
         "ids": ids, "delaySeconds": f.delay, "antiAfk": f.afk, "autoRejoin": f.rejoin, "rejoinWith": with, "profile": f.profile,
-        "restartHours": f.restart, "arrange": f.arrange, "onJoin": f.on_join, "schedule": schedule,
+        "restartHours": f.restart, "arrange": f.arrange, "onJoin": f.on_join, "macroId": f.macro_id, "schedule": schedule,
     });
     if let Some(d) = discord {
         args["discordWebhook"] = d;
@@ -1101,6 +1104,16 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         opt_notes.push(root.tr(if place_set || server == "follow" { "ps.opt.restartNote" } else { "ps.opt.restartNoGame" }));
     }
     let with_box = select(root, cx, "ps-with", vec![(None, with_items)], &with_sel, |f, v| f.rejoin_with = v.to_string());
+    // The macros there are, by name; one deleted since shows as none.
+    let macros: Vec<(String, String)> =
+        root.state.get("macros").and_then(Value::as_array).into_iter().flatten().map(|m| (s(m, "id").to_string(), s(m, "name").to_string())).filter(|(id, _)| !id.is_empty()).collect();
+    let macro_sel = if macros.iter().any(|(id, _)| *id == f.macro_id) { f.macro_id.clone() } else { String::new() };
+    let mut macro_items = vec![(String::new(), root.tr("ps.opt.macroNone"), false)];
+    macro_items.extend(macros.into_iter().map(|(id, name)| (id, name, false)));
+    if !macro_sel.is_empty() {
+        opt_notes.push(root.tr("ps.opt.macroNote"));
+    }
+    let macro_box = select(root, cx, "ps-macro", vec![(None, macro_items)], &macro_sel, |f, v| f.macro_id = v.to_string());
     let restart_box = select(
         root,
         cx,
@@ -1118,6 +1131,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .when(with_on, |d| d.child(setting(root.tr("ps.opt.rejoinWith"), stacked, false, with_box)))
         .child(setting(root.tr("ps.opt.restart"), stacked, false, restart_box))
         .child(setting(root.tr("ps.opt.arrange"), stacked, false, tri(root, cx, "ps-arrange", f.arrange, follow_set(tile_on), |f, v| f.arrange = v)))
+        .child(setting(root.tr("ps.opt.macro"), stacked, false, macro_box))
         .map(|d| {
             let set_word = root.tr(&format!("set.onJoin.{}", if s(&root.state["settings"], "onJoin") == "minimise" { "minimise" } else { "keep" }));
             let follow = root.i18n.tv("ps.opt.followSet", &[("state", &set_word.to_lowercase())]);

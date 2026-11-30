@@ -230,10 +230,14 @@ impl WindowsWindowInner {
 
         // Don't resize the renderer when the window is minimized, but record that it was minimized so
         // that on restore the swap chain can be recreated via `update_drawable_size_even_if_unchanged`.
+        // A second `SIZE_MINIMIZED` before the restore (a minimized window hidden and shown again, as a
+        // window closed to the tray and opened from it is) finds the callback already put away: taking
+        // it again set the kept one to None, and the window never asked for a frame again (it answered
+        // messages but its picture stood still). Only a callback that is there is put away.
         if wparam.0 == SIZE_MINIMIZED as usize {
-            self.state
-                .restore_from_minimized
-                .set(self.state.callbacks.request_frame.take());
+            if let Some(request_frame) = self.state.callbacks.request_frame.take() {
+                self.state.restore_from_minimized.set(Some(request_frame));
+            }
             return Some(0);
         }
 
@@ -1370,6 +1374,7 @@ impl WindowsWindowInner {
 
     #[inline]
     fn draw_window(&self, handle: HWND, force_render: bool) -> Option<isize> {
+        gpui::note_painted();
         let Some(_guard) = self.state.draw_coordinator.try_begin_draw() else {
             log::debug!("deferring re-entrant draw of window {handle:?}");
             if force_render {

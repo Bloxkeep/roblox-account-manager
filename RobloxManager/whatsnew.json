@@ -1,5 +1,51 @@
 [
   {
+    "version": "1.1.10",
+    "date": "2026-11-30",
+    "new": {
+      "en": [
+        "Public servers show the faces of the players in them, as on Roblox.",
+        "A game's page shows which of your friends are playing it.",
+        "Bloxkeep finds and opens Roblox installed from the Microsoft Store; with no Roblox on the PC, it installs Roblox for you.",
+        "Drag or click the time bar in the music card to move through the song."
+      ],
+      "vi": [
+        "Server công khai hiện mặt những người chơi trong đó, giống Roblox.",
+        "Trang game hiện những bạn bè đang chơi game đó.",
+        "Bloxkeep tìm và mở được Roblox cài từ Microsoft Store; máy chưa có Roblox thì Bloxkeep tự cài Roblox cho bạn.",
+        "Kéo hoặc bấm vào thanh thời gian trong thẻ nhạc để tua bài."
+      ]
+    },
+    "improved": {
+      "en": [
+        "A game's page has a new top: its picture beside the title, description, Play and the game's figures.",
+        "Long lists go page by page instead of Load more: public servers, the Marketplace, avatar items, a community's store, game news and prices, and activity.",
+        "The song in the status bar shows its album cover with a ring for how far it has played.",
+        "Server countries show up sooner.",
+        "Scrolling stays smooth while Bloxkeep isn't the window in front."
+      ],
+      "vi": [
+        "Phần đầu trang game mới: ảnh game nằm cạnh tên, mô tả, nút Chơi và các số liệu của game.",
+        "Danh sách dài chia theo trang thay cho Tải thêm: server công khai, Cửa hàng, đồ avatar, cửa hàng của cộng đồng, tin tức và bảng giá game, nhật ký hoạt động.",
+        "Bài hát ở thanh trạng thái hiện ảnh bìa album và một vòng cho biết bài đã phát tới đâu.",
+        "Quốc gia của server hiện nhanh hơn.",
+        "Cuộn trang vẫn mượt khi Bloxkeep không phải cửa sổ đang ở trước."
+      ]
+    },
+    "fixed": {
+      "en": [
+        "Bloxkeep's window could stop drawing after it was minimised, closed to the tray and opened again.",
+        "The status bar could keep showing the previous song after the music changed.",
+        "Closing a box with × could also click what was under it."
+      ],
+      "vi": [
+        "Cửa sổ Bloxkeep có lúc đứng hình sau khi thu nhỏ, đóng xuống khay rồi mở lại.",
+        "Thanh trạng thái có lúc vẫn hiện bài cũ sau khi đã đổi nhạc.",
+        "Bấm × để đóng một hộp có lúc bấm luôn vào thứ nằm bên dưới."
+      ]
+    }
+  },
+  {
     "version": "1.1.9",
     "date": "2026-11-30",
     "new": {

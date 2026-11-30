@@ -1272,7 +1272,6 @@ namespace BloxkeepSetup
         /// <summary>How long this PC had Bloxkeep and the version removed, read before uninstalling (which may delete both).</summary>
         string _removedAge, _removedApp;
         string _log;
-        Check _sendLog;
         bool _logSent;
         Bar _bar;
         Label _status, _sub;
@@ -1461,7 +1460,7 @@ namespace BloxkeepSetup
             else if (_activateWait != null)
                 _activateWait.Unregister(null);
             if (!e.Cancel && _page == "removed")
-                SendLogIfAsked(_why);
+                SendLogOnce(_why);
             base.OnFormClosing(e);
             if (!e.Cancel && Visible && !_shooting && e.CloseReason != CloseReason.WindowsShutDown && e.CloseReason != CloseReason.TaskManagerClosing)
                 Fade(false);
@@ -1956,13 +1955,10 @@ namespace BloxkeepSetup
                 : _deleteData ? T.S("Your accounts and settings were deleted too.", "Tài khoản và cài đặt cũng đã được xóa.")
                 : T.S("Thanks for using Bloxkeep.", "Cảm ơn bạn đã dùng Bloxkeep."), S(112), Theme.Text);
             Button(T.S("Close", "Đóng"), true, delegate { TellRemoved(_why); Result = 0; Close(); });
-            // The error log, only if they tick it (names taken out); sent as the window closes, with the reason picked.
-            _sendLog = null;
+            // The error log (names taken out) goes with the window closing, with the reason picked; said here, not asked.
             if (_log != null || _shooting)
-            {
-                _sendLog = new Check { Text = T.S("Send the error log (no account names)", "Gửi nhật ký lỗi (đã bỏ tên tài khoản)"), ForeColor = Theme.Muted, Bounds = new Rectangle(S(30), S(292), S(500), S(28)) };
-                Add(_sendLog);
-            }
+                Para(T.S("Bloxkeep's error log (no account names) is sent to help fix what went wrong.",
+                    "Nhật ký lỗi của Bloxkeep (đã bỏ tên tài khoản) được gửi đi để sửa lỗi."), S(296), Theme.Muted);
             // Why, if they like (only asked of someone who counts online): one click, then the window closes.
             if (!_countsOnline && !_shooting)
                 return;
@@ -2028,17 +2024,17 @@ namespace BloxkeepSetup
         /// <summary>The removal told once, with its reason if one was picked (the window closing without one: none).</summary>
         void TellRemoved(string why)
         {
-            SendLogIfAsked(why);
+            SendLogOnce(why);
             if (_removalTold || !_countsOnline || _shooting)
                 return;
             _removalTold = true;
             Ops.SayRemoved(why, _removedAge, _removedApp);
         }
 
-        /// <summary>The error log sent once, if its box is ticked.</summary>
-        void SendLogIfAsked(string why)
+        /// <summary>The error log sent once (never from a screenshot run).</summary>
+        void SendLogOnce(string why)
         {
-            if (_logSent || _log == null || _sendLog == null || _sendLog.IsDisposed || !_sendLog.Checked)
+            if (_logSent || _log == null || _shooting)
                 return;
             _logSent = true;
             Ops.SendLog(why, _removedApp, _log);

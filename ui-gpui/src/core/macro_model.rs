@@ -130,13 +130,37 @@ pub struct MacroTrigger {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub every_seconds: Option<i32>,
+    /// "join", "rejoin" (and a Preset's macro): seconds in the game before it runs (None: `JOIN_WAIT_DEFAULT`), and,
+    /// when set above it, the most: each run then waits a random time between the two.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_seconds: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_up_to: Option<i32>,
     #[serde(flatten)]
     pub extra: Extra,
 }
 
 impl Default for MacroTrigger {
     fn default() -> MacroTrigger {
-        MacroTrigger { kind: "manual".into(), every_seconds: None, extra: Extra::new() }
+        MacroTrigger { kind: "manual".into(), every_seconds: None, wait_seconds: None, wait_up_to: None, extra: Extra::new() }
+    }
+}
+
+/// Seconds in the game a macro that starts on a join waits when none were chosen: the game settles first.
+pub const JOIN_WAIT_DEFAULT: i32 = 30;
+/// The shortest and longest wait after a join that may be chosen.
+pub const JOIN_WAIT_LEAST: i32 = 5;
+pub const JOIN_WAIT_MOST: i32 = 3600;
+
+impl MacroTrigger {
+    /// The seconds one run waits after its join: the wait chosen, or with a most above it, a point between the two
+    /// that `seed` picks (the same seed, the same point, so a tick doesn't pick again).
+    pub fn join_wait(&self, seed: u64) -> i32 {
+        let least = self.wait_seconds.unwrap_or(JOIN_WAIT_DEFAULT);
+        match self.wait_up_to.filter(|most| *most > least) {
+            Some(most) => least + (seed % (most - least + 1) as u64) as i32,
+            None => least,
+        }
     }
 }
 
@@ -541,6 +565,10 @@ pub mod macro_rules {
         } else {
             m.trigger.every_seconds = None;
         }
+        // The wait after a join is kept for any kind (a Preset can run a macro started by hand), held within its range.
+        m.trigger.wait_seconds = m.trigger.wait_seconds.map(|w| w.clamp(JOIN_WAIT_LEAST, JOIN_WAIT_MOST));
+        let least = m.trigger.wait_seconds.unwrap_or(JOIN_WAIT_DEFAULT);
+        m.trigger.wait_up_to = m.trigger.wait_up_to.map(|w| w.min(JOIN_WAIT_MOST)).filter(|w| *w > least);
         // A macro that starts by itself has no selection to go by.
         if m.trigger.kind != "manual" && m.targets == "selected" {
             return Err(user(l::t("A macro that starts by itself needs its accounts: choose All or pick them.")));
@@ -1425,7 +1453,7 @@ pub mod macro_rules {
                     ("Features", Many(Shape::Feature)),
                 ],
                 Shape::Feature => &[("Id", Plain), ("Option", Plain), ("EveryMs", Int), ("OnFail", Plain), ("Steps", Many(Shape::Step))],
-                Shape::Trigger => &[("Kind", Plain), ("EverySeconds", Int)],
+                Shape::Trigger => &[("Kind", Plain), ("EverySeconds", Int), ("WaitSeconds", Int), ("WaitUpTo", Int)],
                 Shape::Size => &[("W", Int), ("H", Int)],
                 Shape::Rect => &[("X", Real), ("Y", Real), ("W", Real), ("H", Real)],
                 Shape::Step => &[

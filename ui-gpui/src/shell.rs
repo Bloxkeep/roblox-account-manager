@@ -1131,6 +1131,13 @@ impl Root {
                             App::notify(cx, p.over.entity_id());
                         }
                     }
+                    // (…and the line under the song's pill, only when it has moved on by a whole pixel: a long song on a
+                    // narrow pill stays still for seconds.)
+                    if let Some(p) = r.parts.clone()
+                        && bar_line_moved(r.music(cx).as_ref())
+                    {
+                        App::notify(cx, p.status.entity_id());
+                    }
                 });
                 if alive.is_err() {
                     break;
@@ -2017,6 +2024,7 @@ impl Root {
                 Ok("news") => pages::games::Tab::News,
                 Ok("prices") => pages::games::Tab::Prices,
                 Ok("wiki") => pages::games::Tab::Wiki,
+                Ok("servers") => pages::games::Tab::Servers,
                 _ => pages::games::Tab::Overview,
             };
             // BLOXKEEP_SHOT_PLAY=1: with Play's row open, the first two eligible accounts ticked.
@@ -2039,6 +2047,10 @@ impl Root {
             }
             if std::env::var("BLOXKEEP_SHOT_PRIVACY").is_ok() {
                 pages::game_privacy::shot_open(self, place, cx);
+            }
+            // BLOXKEEP_SHOT_FRIENDS_HERE=1 (with BLOXKEEP_SHOT_FRIENDS): the list of friends in the game open.
+            if std::env::var("BLOXKEEP_SHOT_FRIENDS_HERE").is_ok() {
+                pages::games::shot_friends_here(self, place, window, cx);
             }
         }
         if accounts_changed {
@@ -2179,8 +2191,70 @@ impl Root {
         });
     }
 
-    /// What Spotify plays now, as read (every second, or after a key: media::now).
+    /// What Spotify plays now, as read (every second, or after a key: media::now). Another song is shown once it has
+    /// stood SONG_SETTLE: on a skip Spotify tells Windows in steps (a passing name such as "I'm Yours - 2023
+    /// Remaster" with a stand-in picture and the last song's length, the real name and picture a moment later), and
+    /// each step showed, the card going blank and coming in anew for each.
     fn take_music(&mut self, now: Option<crate::media::Playing>, cx: &mut Context<Self>) {
+        let same_song = |a: &Option<crate::media::Playing>, b: &Option<crate::media::Playing>| match (a, b) {
+            (Some(a), Some(b)) => a.player == b.player && a.title == b.title && a.artist == b.artist,
+            (None, None) => true,
+            _ => false,
+        };
+        let was = self.music.read(cx).0.clone();
+        // (A song starting or stopping shows at once: only one song giving way to another waits.)
+        if was.is_none() || now.is_none() || same_song(&was, &now) {
+            SONG_HOLD.with(|h| h.borrow_mut().take());
+            return self.show_music(now, cx);
+        }
+        // (The same song read again once it has stood long enough is shown by that reading too: whatever happened to the
+        // wait, a song read every second can't stay held.)
+        let (first, ripe) = SONG_HOLD.with(|h| {
+            let mut h = h.borrow_mut();
+            match h.as_mut() {
+                Some((held, since)) if same_song(held, &now) => {
+                    *held = now.clone();
+                    (false, since.elapsed() >= SONG_SETTLE)
+                }
+                _ => {
+                    *h = Some((now.clone(), std::time::Instant::now()));
+                    (true, false)
+                }
+            }
+        });
+        if ripe {
+            SONG_HOLD.with(|h| h.borrow_mut().take());
+            return self.show_music(now, cx);
+        }
+        if first {
+            cx.spawn(async move |this, cx| {
+                // (Windows' timers may end a little early: the wait is made up to the full time, else the song stayed
+                // held, each later reading only holding it on, and the card kept the last song.)
+                loop {
+                    let left = SONG_HOLD.with(|h| h.borrow().as_ref().map(|(_, since)| SONG_SETTLE.saturating_sub(since.elapsed())));
+                    match left {
+                        None => return,
+                        Some(left) if !left.is_zero() => cx.background_executor().timer(left + Duration::from_millis(5)).await,
+                        Some(_) => break,
+                    }
+                }
+                let _ = this.update(cx, |r, cx| {
+                    // (Still the song it waited for, standing as long: shown, with its latest reading.)
+                    let held = SONG_HOLD.with(|h| {
+                        let mut h = h.borrow_mut();
+                        if h.as_ref().is_some_and(|(_, since)| since.elapsed() >= SONG_SETTLE) { h.take().map(|(p, _)| p) } else { None }
+                    });
+                    if let Some(now) = held {
+                        r.show_music(now, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// The song as read, shown.
+    fn show_music(&mut self, now: Option<crate::media::Playing>, cx: &mut Context<Self>) {
         let was = &self.music.read(cx).0;
         if *was == now {
             return;
@@ -2328,8 +2402,8 @@ impl Root {
             pages::tabs::pulse(self, cx);
             pages::games::want_corner(self, cx);
         }
-        // (The Game view shows the friends' faces too, as Roblox's home does.)
-        if self.page == Page::Games && matches!(self.games.view, pages::games::View::Friends | pages::games::View::Games) && !self.state.is_null() && !self.locked() {
+        // (The Game view shows the friends' faces too, as Roblox's home does; a game's page, those in it now.)
+        if self.page == Page::Games && (matches!(self.games.view, pages::games::View::Friends | pages::games::View::Games) || self.games.open.is_some()) && !self.state.is_null() && !self.locked() {
             pages::friends::want(self, &link, cx);
         }
         if self.page == Page::Games && self.games.view == pages::games::View::Avatar && !self.state.is_null() && !self.locked() {
@@ -3770,8 +3844,10 @@ impl Root {
             let title = if l < 8 { title_w.min(if l >= 4 { 110. } else { 190. }) } else { 0. };
             let artist = if l < 5 && l < 8 { artist_w } else { 0. };
             let words = if title > 0. { title + if artist > 0. { 6. + artist } else { 0. } } else { 0. };
+            // (With a picture, the music app's mark goes before the title: its width and the gap after it.)
+            let words = if title > 0. && cover.is_some() { words + 12. + 6. } else { words };
             let keys = if l < 3 { 3. } else { 2. };
-            row(&[if cover.is_some() { 18. } else { 15. }, words, keys * BAR_KEY + (keys - 1.) * 2.], 12., 4.)
+            row(&[BAR_RING, words, keys * BAR_KEY + (keys - 1.) * 2.], BAR_RING_IN, 4.)
         };
         let chip_w = |l: u8| if ready { 8. + 13. + if l < 9 { 5. + tw(&upd_words, 11.5, FontWeight::SEMIBOLD) } else { 0. } + 8. } else { 0. };
         // (The right pill's groups open with their mark, not a word: Roblox's, Multi's, Bloxkeep's.)
@@ -3934,6 +4010,11 @@ impl Root {
                 .children(privacy.map(no_pick))
         };
 
+        // Where the song is, for the ring round its picture (none when the app doesn't say).
+        let song_line = song.as_ref().and_then(|(s, _)| Some((s.at().filter(|(_, len)| *len > 0)?, s.playing)));
+        if song_line.is_none() {
+            BAR_LINE.with(|l| l.set(None));
+        }
         let music = song.map(|(s, _)| {
             let tip: SharedString = format!("{}: {}{}", s.player.name(), s.title, if s.artist.trim().is_empty() { String::new() } else { format!(" · {}", s.artist) }).into();
             let (title_room, artist_on, back_on) = (if level >= 4 { 110f32 } else { 190. }.min(title_w), level < 5 && artist_w > 0., level < 3);
@@ -3942,19 +4023,23 @@ impl Root {
                 .flex()
                 .items_center()
                 .gap(px(BAR_PILL_GAP))
-                // The album's picture with the music app's mark in its corner (Spotify, Apple Music, YouTube Music);
-                // no picture, the mark alone.
-                .child(match cover {
-                    Some(src) => div()
+                // The album's picture, round; no picture, the music app's mark (Spotify, Apple Music, YouTube Music)
+                // alone, in its own colour. Round it, where the song is: a ring that fills as it plays (bar_song_ring).
+                // (The mark in the picture's corner sat on the ring: with a picture it goes before the title instead.)
+                .child(
+                    div()
                         .relative()
-                        .size(px(18.))
+                        .size(px(BAR_RING))
                         .flex_none()
-                        .child(img(src).size(px(18.)).rounded(px(4.)).object_fit(ObjectFit::Cover))
-                        .child(div().absolute().right(px(-4.)).bottom(px(-4.)).size(px(12.)).rounded_full().bg(c(PANEL)).flex().items_center().justify_center().child(icon(s.player.icon(), 8., c(s.player.colour()))))
-                        .into_any_element(),
-                    // (The mark in its own colour, Spotify's green.)
-                    None => icon(s.player.icon(), 15., c(s.player.colour())).into_any_element(),
-                })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().absolute().inset_0().child(bar_song_ring(song_line)))
+                        .child(match &cover {
+                            Some(src) => img(src.clone()).size(px(BAR_RING - 4.)).rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+                            None => icon(s.player.icon(), 12., c(s.player.colour())).into_any_element(),
+                        }),
+                )
                 .when(level < 8, |d| {
                     d.child(
                         div()
@@ -3964,6 +4049,7 @@ impl Root {
                             .items_center()
                             .gap(px(6.))
                             .opacity(m_words * if s.playing { 1. } else { 0.55 })
+                            .when(cover.is_some(), |d| d.child(icon(s.player.icon(), 12., c(s.player.colour()))))
                             // (Longer than its room: the title runs, as a player's does, kit::marquee.)
                             .child(div().w(px(title_room)).flex_none().text_size(px(BAR_VALUE)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(marquee("music-status", s.title.clone())))
                             .when(artist_on, |d| d.child(div().max_w(px(BAR_ARTIST_MAX)).flex_none().truncate().text_size(px(12.)).text_color(c(MUTED)).child(format!("· {}", s.artist))))
@@ -4123,7 +4209,8 @@ impl Root {
             // (A click on a pill's empty part opens its card, capsule.rs; its buttons keep their own clicks.)
             .child(bar_pill("bar-left", lw_now, lw, BAR_PAD, left_pad_r, 1., None, left.into_any_element()).on_click(cx.listener(|r, _, _, cx| r.pill_toggle(capsule::Pill::Left, cx))))
             .child(div().flex_1().min_w_0().flex().justify_center().children(music.map(|d| {
-                bar_pill("bar-music", mw_now, mw, 12., 4., m_fade, music_shade, d.into_any_element()).on_click(cx.listener(|r, _, _, cx| r.pill_toggle(capsule::Pill::Music, cx)))
+                bar_pill("bar-music", mw_now, mw, BAR_RING_IN, 4., m_fade, music_shade, d.into_any_element())
+                    .on_click(cx.listener(|r, _, _, cx| r.pill_toggle(capsule::Pill::Music, cx)))
             })))
             .child(bar_pill("bar-right", rw_now, rw, if ready { 4. } else { BAR_PAD }, BAR_PAD, 1., None, right.into_any_element()).on_click(cx.listener(|r, _, _, cx| r.pill_toggle(capsule::Pill::Right, cx))))
             .child(crate::scene::on_page(false))
@@ -4302,6 +4389,12 @@ const BAR_CHIP: f32 = 8.5;
 const BAR_CHIP_PAD: f32 = 4.;
 const BAR_CHIP_TEXT: u32 = 0x0b0d12;
 const BAR_KEY: f32 = 24.;
+/// How long another song must stand before it is shown (Root::take_music).
+const SONG_SETTLE: Duration = Duration::from_millis(450);
+/// The song's ring round its picture: across, its line, and its room from the pill's left edge (as from the top).
+const BAR_RING: f32 = 22.;
+const BAR_RING_W: f32 = 2.;
+const BAR_RING_IN: f32 = (BAR_PILL_H - BAR_RING) / 2.;
 /// How far the close-all button sits into the room before it: its round ground is wider than its mark, so at the
 /// groups' even gap its mark looked further off than the figures from each other.
 const BAR_CLOSE_IN: f32 = 7.;
@@ -4319,6 +4412,10 @@ thread_local! {
     static BAR_LEFT_FIX: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     static BAR_LEAVE_ASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static BAR_TWEENS: std::cell::RefCell<std::collections::HashMap<&'static str, BarTween>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    /// Another song read, waiting to stand SONG_SETTLE before it is shown (Root::take_music), and since when.
+    static SONG_HOLD: std::cell::RefCell<Option<(Option<crate::media::Playing>, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+    /// The song ring as last drawn: its length round and how much of it was filled (whole pixels).
+    static BAR_LINE: std::cell::Cell<Option<(f32, f32)>> = const { std::cell::Cell::new(None) };
     static BAR_SONG: std::cell::RefCell<Option<(crate::media::Playing, Option<std::time::Instant>)>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -4413,6 +4510,26 @@ fn bar_text_w(window: &Window, s: &str, size: f32, weight: FontWeight) -> f32 {
     f.features = tnum();
     let run = TextRun { len: s.len(), font: f, color: c(TEXT), background_color: None, underline: None, strikethrough: None };
     f32::from(window.text_system().shape_line(SharedString::from(s.to_string()), px(size), &[run], None).width).ceil()
+}
+
+/// Where the song is: a ring round the song's picture, filled from the top as it plays, as a pill music player has it
+/// (Framer's Music Pill, VMake Studios); dimmer while paused. Nothing when the app doesn't say where the song is.
+fn bar_song_ring(line: Option<((u64, u64), bool)>) -> AnyElement {
+    let Some(((at, length), playing)) = line else {
+        BAR_LINE.with(|l| l.set(None));
+        return div().into_any_element();
+    };
+    let part = (at as f32 / length as f32).clamp(0., 1.);
+    let round = std::f32::consts::PI * (BAR_RING - BAR_RING_W);
+    BAR_LINE.with(|l| l.set(Some((round, (round * part).round()))));
+    crate::kit::ring(part * 100., BAR_RING, BAR_RING_W, if playing { c(TEXT) } else { ca(TEXT, 0.45) }).into_any_element()
+}
+
+/// The song ring would be drawn fuller now than it was last drawn (a playing song, a whole pixel on).
+fn bar_line_moved(now: Option<&crate::media::Playing>) -> bool {
+    let Some((room, fill)) = BAR_LINE.with(|l| l.get()) else { return false };
+    let Some((at, length)) = now.filter(|p| p.playing).and_then(|p| p.at()).filter(|(_, len)| *len > 0) else { return false };
+    (room * (at as f32 / length as f32).clamp(0., 1.)).round() != fill
 }
 
 /// One of the bar's pills, `now` wide on its way to `to`: its things laid out at `to` (so they don't move while it
@@ -5018,14 +5135,8 @@ fn music_go(r: &mut Root, act: crate::media::Act, cx: &mut Context<Root>) {
         for wait in [120u64, 350, 700] {
             cx.background_executor().timer(Duration::from_millis(wait)).await;
             let now = cx.background_executor().spawn(async { crate::media::now() }).await;
-            let alive = this.update(cx, |r, cx| {
-                r.music.update(cx, |m, cx| {
-                    if m.0 != now {
-                        m.0 = now;
-                        cx.notify();
-                    }
-                });
-            });
+            // (Through take_music: these quick reads are the ones that caught Spotify's passing name and picture.)
+            let alive = this.update(cx, |r, cx| r.take_music(now, cx));
             if alive.is_err() {
                 break;
             }
