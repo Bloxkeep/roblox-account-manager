@@ -148,9 +148,17 @@ impl App {
         // Its RAM limit too, asked at once and remembered as lifted only when Windows says yes (memory.rs
         // ask_ram_limit). Not for a window lent for a moment (anti-AFK's moment in front): limited again right after, for
         // nothing. A lift already on its way isn't asked twice.
+        let roblox = front != 0 && self.memory.ram_seen.borrow().contains(&front);
         let limited = front != 0 && self.memory.ram_asks.borrow().get(&front).is_some_and(|a| a.limited_to().is_some() && a.asked != Some(None));
         let cpu_limited = front != 0 && self.memory.cpu_asks.borrow().get(&front).is_some_and(|a| a.limited_to().is_some() && a.asked != Some(None));
-        if !(limited || cpu_limited) || crate::core::window_loan::is_lent(roblox_processes::main_window(front)) {
+        if !(roblox || limited || cpu_limited) || crate::core::window_loan::is_lent(roblox_processes::main_window(front)) {
+            return;
+        }
+        // In use from now: not limited again until `USED_LATELY` after it leaves the front (memory.rs is_put_away).
+        if roblox {
+            self.memory.front_seen.borrow_mut().insert(front, crate::core::base::Stamp::utc_now());
+        }
+        if !(limited || cpu_limited) {
             return;
         }
         if limited {

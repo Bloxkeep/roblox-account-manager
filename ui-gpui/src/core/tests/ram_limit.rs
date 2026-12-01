@@ -12,8 +12,8 @@ use serde_json::json;
 use super::{call, cores::memory_priority, unlock, user_error, window::quiet_app as app, Checks, PASSWORD};
 use crate::core::{
     app::memory::{
-        auto_cap, cpu_plan, ram_plan, settling, shares_total, total_share, AutoRam, CpuAsk, CpuCap, CpuMemory, Game, RamAsk, RamCap, RamFacts, RamMemory, RamSetting, RamWanted, CPU_LIMIT_CHOICES, CPU_TOTAL_CHOICES,
-        TRIM_GAP_FIRST, TRIM_GAP_LONGEST,
+        auto_cap, cpu_plan, is_put_away, ram_plan, settling, shares_total, total_share, AutoRam, CpuAsk, CpuCap, CpuMemory, Game, RamAsk, RamCap, RamFacts, RamMemory, RamSetting, RamWanted, CPU_LIMIT_CHOICES, CPU_TOTAL_CHOICES,
+        TRIM_GAP_FIRST, TRIM_GAP_LONGEST, USED_LATELY,
     },
     base::Stamp,
     cpu_cap::{self, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE, JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP},
@@ -35,6 +35,7 @@ fn facts(now: Stamp) -> RamFacts {
         open_too: false,
         save_ram: true,
         front: false,
+        used_at: None,
         main: false,
         has_window: true,
         minimised: true,
@@ -232,6 +233,17 @@ fn plan_cases(c: &mut Checks) {
     c.check("plan: \"Limit open windows too\": one in view in its game is limited", w.ask == Some(Some(1024)), w.ask);
     let w = plan(&|f| (f.minimised, f.open_too, f.game) = (false, true, Game::Unknown));
     c.check("plan: …but not one still opening (its log says nothing yet)", w.ask.is_none() && w.cap == RamCap::Lift, (w.ask, w.cap));
+    let w = plan(&|f| (f.minimised, f.open_too, f.used_at) = (false, true, Some(ago(5.0))));
+    c.check("plan: …nor one in view that was in front 5 s ago (switched to and from)", w.ask.is_none() && w.cap == RamCap::Lift, (w.ask, w.cap));
+    let w = plan(&|f| (f.minimised, f.open_too, f.used_at, f.memory.held) = (false, true, Some(ago(30.0)), Some(1024)));
+    c.check("plan: …one limited before it came forward stays lifted while in use (in front 30 s ago)", w.ask == Some(None), w.ask);
+    let w = plan(&|f| (f.minimised, f.open_too, f.used_at) = (false, true, Some(ago(USED_LATELY.as_secs_f64() + 1.0))));
+    c.check("plan: …in front over a minute ago: limited", w.ask == Some(Some(1024)), w.ask);
+    let w = plan(&|f| f.used_at = Some(ago(5.0)));
+    c.check("plan: a minimized window is put away at once, though it was in front 5 s ago", w.ask == Some(Some(1024)), w.ask);
+    let mut f = facts(now);
+    (f.minimised, f.open_too, f.used_at) = (false, true, Some(ago(5.0)));
+    c.check("plan: …the RAM and the CPU limit read the same rule (is_put_away)", !is_put_away(&f) && cpu_plan(&f).cap != CpuCap::Percent(f.cpu_percent.max(1)), ());
 
     // A window lent for a moment is left alone, it alone (it was the whole pass for every window).
     let lent = plan(&|f| (f.memory.held, f.minimised, f.lent) = (Some(1024), false, true));
@@ -436,6 +448,8 @@ fn cpu_cases(c: &mut Checks) {
     };
     let w = plan(&|_| {});
     c.check("CPU plan: minimized, 10 % chosen, in its game 5 min: limited to 10 % (chosen)", w.ask == Some(Some(10)) && w.why == "chosen", (w.ask, w.why));
+    let w = plan(&|f| (f.minimised, f.open_too, f.used_at) = (false, true, Some(ago(5.0))));
+    c.check("CPU plan: in view, in front 5 s ago: not limited (the same windows as the RAM limit's)", w.cap == CpuCap::Lift, w.cap);
     let w = plan(&|f| f.cpu.held = Some(10));
     c.check("CPU plan: …already held there: nothing asked", w.ask.is_none() && w.cap == CpuCap::Percent(10), (w.ask, w.cap));
     let w = plan(&|f| f.cpu.held = Some(20));
@@ -731,7 +745,7 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     roblox_processes::limit_ram(me, Some(512));
     c.check(
         "a limit is kept with no hard cap: one left by an older Bloxkeep is taken off",
-        roblox_processes::keep_ram_under(me, 64) && !roblox_processes::has_ram_limit(me),
+        roblox_processes::drop_hard_cap(me) && !roblox_processes::has_ram_limit(me),
         roblox_processes::has_ram_limit(me),
     );
     // A user's 4 minimized windows held at 512 MB froze in a teleport and all dropped (2026-11-24): no limit while moving.
@@ -820,10 +834,10 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         memory: RamMemory { held: Some(64), ..Default::default() },
         note: None,
     };
-    let gap = || app.memory.ram_trimmed.borrow().get(&me).map(|(at, g, _)| (*at, *g));
+    let gap = || app.memory.ram_trimmed.borrow().get(&me).map(|t| (t.at, t.gap));
     let first = TRIM_GAP_FIRST.as_secs_f64();
     app.trim_again(&big, &held(Some(Some(64))), false, t);
-    c.check("a new limit starts the waits (its ask empties it)", gap() == Some((t, first)), gap());
+    c.check("a new limit: emptied at once, the waits started", gap() == Some((t, first)), gap());
     app.trim_again(&big, &held(None), false, t.plus_secs(first - 1.0));
     c.check("…grown past it again: not emptied before the first wait", gap() == Some((t, first)), gap());
     app.trim_again(&big, &held(None), false, t.plus_secs(first + 1.0));
@@ -845,8 +859,34 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     c.check("…away: not again before half a minute", gap() == Some((away, first)), gap());
     app.trim_again(&big, &held(None), true, away.plus_secs(first + 1.0));
     c.check("…away: again after it, the wait not growing", gap() == Some((away.plus_secs(first + 1.0), first)), gap());
-    app.trim_again(&big, &RamWanted { cap: RamCap::Lift, ..held(Some(None)) }, false, t.plus_secs(at + 199_999.0));
-    c.check("…lifted: the waits forgotten", gap().is_none(), gap());
+    // Lifted (it came to the front) and limited again a few seconds after it left: not emptied again for that. A user's
+    // 6 windows in view were emptied from ~1 GB each time they left the front, and stood still 2–3 s coming back.
+    let kept = gap();
+    let lift_at = away.plus_secs(first + 2.0);
+    app.trim_again(&big, &RamWanted { cap: RamCap::Lift, ..held(Some(None)) }, false, lift_at);
+    c.check("…lifted (it came to the front): its waits go on", gap() == kept, gap());
+    app.trim_again(&big, &held(Some(Some(64))), false, lift_at.plus_secs(5.0));
+    c.check("…limited again 5 s later: not emptied again before its wait", gap() == kept, gap());
+    let mut emptied = 0;
+    let mut last = gap();
+    for round in 1..=20 {
+        let at = lift_at.plus_secs(round as f64 * 10.0);
+        app.trim_again(&big, &RamWanted { cap: RamCap::Lift, ..held(Some(None)) }, false, at);
+        app.trim_again(&big, &held(Some(Some(64))), false, at.plus_secs(5.0));
+        if gap() != last {
+            emptied += 1;
+            last = gap();
+        }
+    }
+    c.check(
+        "…brought forward every 10 s for 200 s: emptied twice (after waits of 30 and 60 s), not 20 times",
+        emptied == 2 && last.is_some_and(|(_, g)| g == first * 4.0),
+        (emptied, last),
+    );
+    let lower = lift_at.plus_secs(400.0);
+    let lower_cap = RamWanted { cap: RamCap::Mb(32), ..held(Some(Some(32))) };
+    app.trim_again(&big, &lower_cap, false, lower);
+    c.check("…a lower limit (Auto stepping down): emptied down to it at once, the waits started over", gap() == Some((lower, first)), gap());
 
     let refused = call(&app, "setSettings", json!({ "ramLimitMb": 777 })).await;
     c.check(

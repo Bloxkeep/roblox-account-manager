@@ -146,6 +146,8 @@ pub struct RamFacts {
     /// Save RAM (`trim_background`).
     pub save_ram: bool,
     pub front: bool,
+    /// When it was last seen in front (None: not since Bloxkeep started); see `USED_LATELY`.
+    pub used_at: Option<Stamp>,
     pub main: bool,
     pub has_window: bool,
     pub minimised: bool,
@@ -197,12 +199,26 @@ pub struct RamWanted {
     pub note: Option<String>,
 }
 
+/// A window in view stays the person's for this long after it was last in front: one switched away from and back to (by
+/// hand, or by a program that brings each window forward in turn) isn't limited in between. Limited, it was emptied a few
+/// seconds after leaving the front and had to read its whole game back when it came forward again, standing still 2–3 s
+/// (a user's log: 6 windows in view, each emptied from ~1 GB about every 10 s, some 10 000 times in 5 hours). A minimized
+/// or hidden window was put away by the person or by Bloxkeep and is limited at once, as before.
+pub const USED_LATELY: Duration = Duration::from_secs(60);
+
+/// Whether a window is put away, the same for the RAM and the CPU limit: not in front, not a main account's, it has a
+/// window, and it is minimized or hidden, or (with "Limit open windows too") in view with its log read and not in front
+/// under `USED_LATELY` ago.
+pub fn is_put_away(f: &RamFacts) -> bool {
+    let used_lately = f.used_at.is_some_and(|at| f.now.secs_since(at) < secs(USED_LATELY));
+    !f.front && !f.main && f.has_window && (f.minimised || f.hidden || (f.open_too && f.game != Game::Unknown && !used_lately))
+}
+
 /// The RAM limit and Save RAM's emptying for one window: what `limit_resting_ram` and `empty_resting_ram_once` carry out.
 /// No Win32 and no clock of its own: the same facts give the same answer.
 ///
-/// Limited when not in front, not a main account's, it has a window, and it is minimized or hidden (or, with "Limit open
-/// windows too", in view with its log read), and not moving to a server. Anything else lifts what Bloxkeep set. A lent window keeps what it has. Save RAM empties a
-/// window once a rest, after it rested `EMPTY_RAM_RESTED` minimized or hidden, not in front, not a main account's, and
+/// Limited when put away (`is_put_away`) and not moving to a server. Anything else lifts what Bloxkeep set. A lent
+/// window keeps what it has. Save RAM empties a window once a rest, after it rested `EMPTY_RAM_RESTED` minimized or hidden, not in front, not a main account's, and
 /// not moving.
 pub fn ram_plan(f: &RamFacts) -> RamWanted {
     let mut m = f.memory.clone();
@@ -233,13 +249,9 @@ pub fn ram_plan(f: &RamFacts) -> RamWanted {
         }
     }
 
-    let put_away = f.setting != RamSetting::Off
-        && !f.front
-        && !f.main
-        && f.has_window
-        // "Limit open windows too": one in view as well. Not one still opening: its log says nothing yet, so it isn't
-        // "moving", and it was held at the chosen limit for the seconds it was starting up in.
-        && (f.minimised || f.hidden || (f.open_too && f.game != Game::Unknown));
+    // "Limit open windows too": one in view as well. Not one still opening: its log says nothing yet, so it isn't
+    // "moving", and it was held at the chosen limit for the seconds it was starting up in.
+    let put_away = f.setting != RamSetting::Off && is_put_away(f);
     let moving = put_away && f.game.settling(f.now);
     let mut note = None;
     let (cap, why) = if moving {
@@ -315,17 +327,15 @@ pub struct CpuWanted {
 
 /// The CPU limit for one window: what `limit_resting_cpu` carries out. No Win32 and no clock of its own.
 ///
-/// The limit for resting windows takes the same windows as the RAM limit's chosen number: not in front, not a main
-/// account's, it has a window, and it is minimized or hidden (or, with "Limit open windows too", in view with its log
-/// read). The limit for all Roblox takes the windows that share it (`shares_total`), each at its even share; a window
-/// under both is held at the lower. A window moving to a server has no CPU limit at all: loading the place needs the
+/// The limit for resting windows takes the same windows as the RAM limit's chosen number (`is_put_away`). The limit for
+/// all Roblox takes the windows that share it (`shares_total`), each at its even share; a window under both is held at the lower. A window moving to a server has no CPU limit at all: loading the place needs the
 /// CPU, and a starved join or teleport drops. Anything else lifts what Bloxkeep set. A lent window keeps what it has.
 pub fn cpu_plan(f: &RamFacts) -> CpuWanted {
     let mut m = f.cpu.clone();
     if f.lent {
         return CpuWanted { cap: CpuCap::Leave, ask: None, why: "", memory: m };
     }
-    let put_away = !f.front && !f.main && f.has_window && (f.minimised || f.hidden || (f.open_too && f.game != Game::Unknown));
+    let put_away = is_put_away(f);
     let settling = f.game.settling(f.now);
     let own = (f.cpu_percent > 0 && put_away && !settling).then_some(f.cpu_percent);
     let share = f.cpu_share.filter(|_| f.cpu_total > 0 && shares_total(f));
@@ -518,9 +528,10 @@ pub struct MemoryState {
     pub resting_since: RefCell<HashMap<i32, Stamp>>,
     pub ram_emptied: RefCell<HashSet<i32>>,
     pub auto_ram: RefCell<HashMap<i32, AutoRam>>,
-    /// Windows under a RAM limit: when each was last emptied for it, the wait before the next time (seconds), and
-    /// whether it was resting (minimized or hidden) when last seen.
-    pub ram_trimmed: RefCell<HashMap<i32, (Stamp, f64, bool)>>,
+    /// When each window was last emptied for its RAM limit, and its wait before the next time (see `trim_again`).
+    pub ram_trimmed: RefCell<HashMap<i32, Trimmed>>,
+    /// When each window was last seen in front (not lent for a moment): `USED_LATELY`.
+    pub front_seen: RefCell<HashMap<i32, Stamp>>,
     /// Windows Windows refused a limit for, and a lift for, said once each in the log.
     pub ram_limit_refused: RefCell<HashSet<i32>>,
     pub ram_lift_refused: RefCell<HashSet<i32>>,
@@ -583,6 +594,16 @@ impl CpuAsk {
 
 /// How often the jobs of ended clients are looked for and closed.
 const CPU_TIDY_EVERY: Duration = Duration::from_secs(60);
+
+/// One window's emptying for its RAM limit: when it was last emptied, the wait before the next time (seconds), whether it
+/// was put away (minimized or hidden) when last seen, and the limit it was last held to (MB).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Trimmed {
+    pub at: Stamp,
+    pub gap: f64,
+    pub resting: bool,
+    pub mb: i64,
+}
 
 /// One client's RAM limit as asked and as Windows answered.
 #[derive(Clone, Debug, Default)]
@@ -777,11 +798,17 @@ impl App {
         let played = if alive(front) { front } else if alive(was) { was } else { 0 };
         self.memory.cpu_played.set(played);
         let logs = self.controller.logs.borrow();
+        let mut seen = self.memory.front_seen.borrow_mut();
         players
             .iter()
             .map(|p| {
                 let window = windows.get(&p.pid).map_or(0, |list| roblox_processes::main_window_of(list));
                 let has_window = window != 0;
+                let lent = has_window && crate::core::window_loan::is_lent(window);
+                // In front for the person (a nudge's moment in front is no use).
+                if p.pid == front && !lent {
+                    seen.insert(p.pid, now);
+                }
                 RamFacts {
                     pid: p.pid,
                     now,
@@ -789,11 +816,12 @@ impl App {
                     open_too,
                     save_ram,
                     front: p.pid == front,
+                    used_at: seen.get(&p.pid).copied(),
                     main: mains.contains(&p.pid),
                     has_window,
                     minimised: has_window && roblox_processes::is_minimised(window),
                     hidden: has_window && roblox_processes::is_hidden(window),
-                    lent: has_window && crate::core::window_loan::is_lent(window),
+                    lent,
                     game: Game::of(logs.state_of(p.pid).as_ref()),
                     working_set: p.working_set,
                     page_faults: p.page_faults,
@@ -865,6 +893,7 @@ impl App {
         self.memory.ram_asks.borrow_mut().retain(|pid, _| alive(pid));
         self.memory.auto_ram.borrow_mut().retain(|pid, _| alive(pid));
         self.memory.ram_trimmed.borrow_mut().retain(|pid, _| alive(pid));
+        self.memory.front_seen.borrow_mut().retain(|pid, _| alive(pid));
         self.memory.ram_limit_refused.borrow_mut().retain(|pid| alive(pid));
         self.memory.ram_lift_refused.borrow_mut().retain(|pid| alive(pid));
         self.memory.ram_seen.borrow_mut().retain(|pid| alive(pid));
@@ -906,33 +935,40 @@ impl App {
         self.limit_resting_cpu(&facts, now);
     }
 
-    /// A window kept under its RAM limit that grew past it again is emptied again, the wait between two doubling from
-    /// `TRIM_GAP_FIRST` up to `TRIM_GAP_LONGEST`; a new limit (its ask empties it) starts the waits over, and a window no
-    /// longer limited forgets them.
+    /// The one place a window is emptied for its RAM limit (the limit's ask only takes off a hard cap an older Bloxkeep
+    /// left): when it holds more than its limit, and no sooner than its wait after the last time, the wait doubling from
+    /// `TRIM_GAP_FIRST` up to `TRIM_GAP_LONGEST`. The waits are the window's for as long as it runs: a lift (it came to
+    /// the front, it was shown) and the limit set again after it don't start them over, so no back and forth between
+    /// lifted and limited empties a window more often than its wait. A lower limit than the last (Auto stepping down) is
+    /// emptied down to at once, its waits started over.
     ///
     /// A window put away (minimized or hidden) is emptied at once, and every `TRIM_GAP_FIRST` while it stays away: a
     /// game away keeps running and reads back what it uses, so without a hard cap only a short wait keeps it down.
     pub fn trim_again(&self, p: &PlayerProcess, w: &RamWanted, resting: bool, now: Stamp) {
+        let first = secs(TRIM_GAP_FIRST);
+        let mut trimmed = self.memory.ram_trimmed.borrow_mut();
+        let was = trimmed.get(&p.pid).copied();
         let RamCap::Mb(mb) = w.cap else {
-            if w.cap != RamCap::Leave {
-                self.memory.ram_trimmed.borrow_mut().remove(&p.pid);
+            // Lifted: its waits go on; it is no longer away. (Lent: left as it is.)
+            if let Some(t) = was.filter(|_| w.cap == RamCap::Lift) {
+                trimmed.insert(p.pid, Trimmed { resting: false, ..t });
             }
             return;
         };
-        let first = secs(TRIM_GAP_FIRST);
-        if w.ask.is_some() {
-            self.memory.ram_trimmed.borrow_mut().insert(p.pid, (now, first, resting));
+        let put_away = resting && !was.is_some_and(|t| t.resting);
+        let lower = was.is_some_and(|t| mb < t.mb);
+        let due = was.is_none_or(|t| now.secs_since(t.at) >= t.gap);
+        if p.working_set <= mb * MB || roblox_processes::is_closing(p.pid) || !(put_away || lower || due) {
+            if let Some(t) = was {
+                trimmed.insert(p.pid, Trimmed { resting, mb, ..t });
+            }
             return;
         }
-        let mut trimmed = self.memory.ram_trimmed.borrow_mut();
-        let (last, gap, was_resting) = *trimmed.entry(p.pid).or_insert((now, first, false));
-        let put_away = resting && !was_resting;
-        if w.memory.held != Some(mb) || p.working_set <= mb * MB || roblox_processes::is_closing(p.pid) || !put_away && now.secs_since(last) < gap {
-            trimmed.insert(p.pid, (last, gap, resting));
-            return;
-        }
-        let next = if resting { first } else { (gap * 2.0).min(secs(TRIM_GAP_LONGEST)) };
-        trimmed.insert(p.pid, (now, next, resting));
+        let next = match was {
+            Some(t) if !resting && !lower => (t.gap * 2.0).min(secs(TRIM_GAP_LONGEST)),
+            _ => first,
+        };
+        trimmed.insert(p.pid, Trimmed { at: now, gap: next, resting, mb });
         drop(trimmed);
         // (Away, emptied every half minute: said when it was put away, not each time after.)
         let said = !resting || put_away;
@@ -942,6 +978,8 @@ impl App {
             if answer.await && said {
                 log::note(&if resting {
                     format!("RAM limit: Roblox window {pid} put away holding {held_mb} MB, over its {mb} MB: emptied, and every {next:.0} s while it is away.")
+                } else if next < 60.0 {
+                    format!("RAM limit: Roblox window {pid} held {held_mb} MB, over its {mb} MB: emptied (again no sooner than {next:.0} s).")
                 } else {
                     format!("RAM limit: Roblox window {pid} held {held_mb} MB, over its {mb} MB: emptied (again no sooner than {:.0} min).", next / 60.0)
                 });
@@ -1170,11 +1208,12 @@ impl App {
         async move { rx.await.unwrap_or(false) }
     }
 
-    /// A limit is no hard cap (one froze games that needed more for seconds at a time): the window's RAM is emptied if it
-    /// holds more than `mb`, and any hard cap an older Bloxkeep left is taken off. A lift takes a hard cap off.
+    /// A limit is no hard cap (one froze games that needed more for seconds at a time): asking one only takes off any hard
+    /// cap an older Bloxkeep left, and `trim_again` empties the window when it holds more, on its own waits. A lift takes
+    /// a hard cap off.
     pub fn limit_ram_in_turn(&self, pid: i32, mb: Option<i64>) -> impl Future<Output = bool> + 'static {
         self.in_ram_turn(move || match mb {
-            Some(mb) => roblox_processes::keep_ram_under(pid, mb),
+            Some(_) => roblox_processes::drop_hard_cap(pid),
             None => roblox_processes::limit_ram(pid, None),
         })
     }
