@@ -191,6 +191,7 @@ const src = http.createServer((req, res) => {
     req.on('data', c => { body += c; });
     return req.on('end', () => {
       geminiAsked.push({ auth: req.headers.authorization, ...JSON.parse(body) });
+      if (geminiDown === 'hang') return; // a busy Gemini that never answers
       if (geminiDown) { res.writeHead(429); return res.end('{"error":{"code":429}}'); }
       json({ choices: [{ message: { content: typeof aiAnswer === 'string' ? aiAnswer : 'Here it is:\n```json\n' + JSON.stringify(aiAnswer) + '\n```' } }] });
     });
@@ -276,7 +277,7 @@ function startDev(extra = {}) {
     ROBLOX_GAMES_URL: `http://127.0.0.1:${SRC}/games?universeIds=`, COMMUNITY_EVERY_MS: '0', REPOST_RELEASE: 'v1.0.10',
     PRICES_API: `http://127.0.0.1:${SRC}/prices`, WIKI_API: `http://127.0.0.1:${SRC}/wikiapi`, WIKI_REQUESTS: '60', WIKI_CACHE_S: '0',
     AI_URL: `http://127.0.0.1:${SRC}/ai`, README_URL: `http://127.0.0.1:${SRC}/readme`, IDEAS_PER_DAY: '3',
-    GEMINI_API_KEY: 'gem-key', GEMINI_URL: `http://127.0.0.1:${SRC}/gemini`, KNOWLEDGE_URL: `http://127.0.0.1:${SRC}/knowledge`, ASK_GAP_MS: '3000', ...extra,
+    GEMINI_API_KEY: 'gem-key', GEMINI_URL: `http://127.0.0.1:${SRC}/gemini`, KNOWLEDGE_URL: `http://127.0.0.1:${SRC}/knowledge`, ASK_GAP_MS: '3000', GEMINI_WAIT_MS: '2000', ...extra,
   };
   dev = spawn(process.execPath, [WRANGLER, 'dev', '--local', '--ip', '127.0.0.1', '--port', String(DEV), '--test-scheduled', '--persist-to', PERSIST,
     ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`]), '--show-interactive-dev-session=false'],
@@ -1041,6 +1042,18 @@ try {
   check('…a thank-you: just a reaction with the server\'s emoji, no message; the person remembered by the note kept from before',
     calls.some(c => c.method === 'PUT' && c.url === '/channels/ask1/messages/q8/reactions/bloxkeep%3A1001/@me') && toBot('ask1').length === 1
     && /About Asker: you last talked earlier today; your note: multi-roblox closes windows; english\./.test(aiAsked.at(-1)?.messages[1].content ?? ''), aiAsked.at(-1)?.messages?.[1]?.content);
+  geminiDown = 'hang';
+  aiAnswer = { reply: 'Anti-AFK is in **Settings › Launching**.', react: '', note: '' };
+  await sleep(3000);
+  const hungAt = Date.now();
+  say('q10', 'ask1', { content: 'where is anti-afk?' });
+  await waitFor(() => toBot('ask1').length === 2, 12000);
+  const sHang = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
+  check('…Gemini busy and silent: the other model answers once its wait (2 s here) is up, not minutes later',
+    toBot('ask1')[1]?.body?.content === aiAnswer.reply && Date.now() - hungAt < 10000
+    && sHang.recent.some(e => e.kind === 'ask' && /^q10 chat by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017 \(Gemini silent for 2 s\): answer HTTP 200/.test(e.detail)),
+    `${toBot('ask1').length} ${Date.now() - hungAt} ms ${JSON.stringify(sHang.recent?.filter(e => e.kind === 'ask').slice(-2))}`);
+  geminiDown = true;
 
   let s = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
   check('the bot stayed online throughout', s.state === 'online', s.state);

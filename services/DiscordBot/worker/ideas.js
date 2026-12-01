@@ -9,6 +9,8 @@ import { COLOR } from './texts.js';
 // worker's secret GEMINI_API_KEY, a free-tier key; Google may use what it's sent to improve its products, PRIVACY.md).
 export const GEMINI_MODEL = 'gemini-4-hydrogen';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+// How long Gemini gets, thinking included, before the other model answers instead.
+const GEMINI_WAIT = 30_000;
 // After that, Workers AI's model: DeepSeek V4.1 Flash, thinking first (paid plan: $0.30 per million tokens in, $1.20
 // out; well under a cent an idea).
 export const IDEA_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1017';
@@ -81,17 +83,21 @@ export const aiOf = env => (env.AI_URL
 export async function complete(env, messages, parse, { json = false, effort = 'high' } = {}) {
   let geminiError = null;
   if (env.GEMINI_API_KEY) {
+    // A busy Gemini can hang for minutes before it gives up (HTTP 524), with the asker waiting; past GEMINI_WAIT the
+    // other model answers instead. The wait covers reading the answer too, so a stalled body can't hang either.
+    const wait = Number(env.GEMINI_WAIT_MS) || GEMINI_WAIT;
     try {
       const res = await fetch(env.GEMINI_URL || GEMINI_URL, {
         method: 'POST',
         headers: { Authorization: `Bearer ${env.GEMINI_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: GEMINI_MODEL, messages, reasoning_effort: effort }),
+        signal: AbortSignal.timeout(wait),
       });
       if (!res.ok)
         throw new Error(`Gemini HTTP ${res.status}`);
       return { ...parse(await res.json()), by: GEMINI_MODEL };
     } catch (e) {
-      geminiError = e.message;
+      geminiError = e.name === 'TimeoutError' ? `Gemini silent for ${Math.round(wait / 1000)} s` : e.message;
     }
   }
   const out = await aiOf(env).run(IDEA_MODEL, {
