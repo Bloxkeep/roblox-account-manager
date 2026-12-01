@@ -23,7 +23,7 @@ import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SO
 import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { FEATURES_EVERY, IDEAS_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
-import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook } from './asks.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
   COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
@@ -1598,6 +1598,19 @@ export class Gateway extends DurableObject {
   }
 
   /** The knowledge book (asks.js), read again every BOOK_EVERY; the last one read while it can't be. */
+  /** Roblox's most played games now (asks.js topGames), read at most every TOP_EVERY; empty when Roblox can't be read. */
+  async topGames() {
+    if (this.topAt && Date.now() - this.topAt < TOP_EVERY)
+      return this.topList ?? [];
+    try {
+      this.topList = await topGames(this.env);
+    } catch (e) {
+      this.log('ask', `top games not read: ${e.message}`);
+    }
+    this.topAt = Date.now();
+    return this.topList ?? [];
+  }
+
   async book() {
     if (this.bookAt && Date.now() - this.bookAt < BOOK_EVERY)
       return this.bookText ?? '';
@@ -1680,11 +1693,12 @@ export class Gateway extends DurableObject {
       this.forgetOldPeople(now).catch(() => {});
     api(this.env, 'POST', `/channels/${d.channel_id}/typing`).catch(() => {});
 
-    const [history, emojis, book, features, snap, pictures] = await Promise.all([
+    const [history, emojis, book, features, snap, pictures, top] = await Promise.all([
       this.recentLines(d, place, now), this.communityEmojis(), this.book(), this.features(), this.snapshot().catch(() => null),
-      picturesOf(d.attachments),
+      picturesOf(d.attachments), this.topGames(),
     ]);
-    const live = [`Today: ${day} (UTC).`, ...presenceLines(snap, this.countHere(now)).slice(0, -1)].join('\n');
+    const live = [`Today: ${day} (UTC).`, ...presenceLines(snap, this.countHere(now)).slice(0, -1),
+      ...(top.length ? ['', "Most played on Roblox now (Roblox's Top Playing Now chart, players in game):", ...top] : [])].join('\n');
     const commands = words('en').cmds.map(([c, t]) => `${c}: ${t}`).join('\n')
       + '\n/pc status, /pc preset, /pc close, /pc switch, /pc screenshot, /pc watch, /pc link, /pc unlink';
     // The two models take turns going first, so both get used and neither's limits are reached as fast.
@@ -1700,7 +1714,8 @@ export class Gateway extends DurableObject {
       reacted = await api(this.env, 'PUT', `/channels/${d.channel_id}/messages/${d.id}/reactions/${encodeURIComponent(reaction)}/@me`);
     await this.ctx.storage.put(`who:${who}`, { seen: now, note: got.note || person?.note || '', day, n: theirs + 1 });
     const pics = pictures.seen.length || pictures.skipped ? `, ${pictures.seen.length} picture(s) seen${pictures.skipped ? `, ${pictures.skipped} not` : ''}` : '';
-    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${pics}: `
+    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${pics}`
+      + `${got.looked ? `, looked up "${got.looked}"${got.lookupError ? ` (${got.lookupError})` : ''}` : ''}: `
       + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${reacted ? `, react HTTP ${reacted.status}` : ''}`
       + (sent?.status === 403 ? ' (the bot needs Send Messages there)' : '') + (reacted?.status === 403 ? ' (the bot needs Add Reactions there)' : ''));
   }
