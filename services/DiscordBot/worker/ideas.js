@@ -9,9 +9,9 @@ import { COLOR } from './texts.js';
 // worker's secret GEMINI_API_KEY, a free-tier key; Google may use what it's sent to improve its products, PRIVACY.md).
 export const GEMINI_MODEL = 'gemini-4-hydrogen';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
-// After that, Workers AI's model: Kimi K2.6, thinking first (paid plan: $0.95 per million tokens in, $4 out; about 1
-// cent an idea).
-export const IDEA_MODEL = '@cf/moonshotai/kimi-k2.6';
+// After that, Workers AI's model: DeepSeek V4.1 Flash, thinking first (paid plan: $0.30 per million tokens in, $1.20
+// out; well under a cent an idea).
+export const IDEA_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1017';
 // At most this many ideas read a day (UTC), whatever happens: a flood of posts can't run up the bill.
 export const IDEAS_PER_DAY = 100;
 // The post as read: its title and text, cut here.
@@ -75,8 +75,8 @@ export const aiOf = env => (env.AI_URL
 
 /**
  * One answer from a model, read by `parse`: Gemini first while its free tier lasts (only with GEMINI_API_KEY set; 20 a
- * day, 5 a minute, shared by every use), else, or when it says no or answers something `parse` refuses, Kimi on Workers
- * AI. Throws when neither said anything usable. `by` says which answered, `geminiError` why Gemini didn't.
+ * day, 5 a minute, shared by every use), else, or when it says no or answers something `parse` refuses, DeepSeek on
+ * Workers AI. Throws when neither said anything usable. `by` says which answered, `geminiError` why Gemini didn't.
  */
 export async function complete(env, messages, parse, { json = false, effort = 'high' } = {}) {
   let geminiError = null;

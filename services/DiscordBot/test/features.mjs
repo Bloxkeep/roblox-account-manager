@@ -976,7 +976,7 @@ try {
   check("…a post in Vietnamese that can't be built: answered in Vietnamese, why not, no plan", ie?.title === 'Tóm lại'
     && JSON.stringify(ie.fields.map(f => [f.name, f.value])) === JSON.stringify([['Độ lớn', 'Không làm được'], ['Vì sao không làm được', 'Trái luật của Roblox.'], ['Hỏi thêm bạn', 'Bạn chơi game nào?']])
     && /bình chọn/.test(ie.footer?.text ?? ''), JSON.stringify(ie));
-  check("…Gemini's free day used (429): Kimi on Workers AI answers instead", geminiAsked.length === 2 && aiAsked.length === 1 && aiAsked[0].model === '@cf/moonshotai/kimi-k2.6'
+  check("…Gemini's free day used (429): DeepSeek on Workers AI answers instead", geminiAsked.length === 2 && aiAsked.length === 1 && aiAsked[0].model === '@cf/deepseek-ai/deepseek-v4.1-flash-1017'
     && aiAsked[0].messages[1].content.endsWith('Cho bot tự farm giúp mình'), `${geminiAsked.length} ${aiAsked.length} ${aiAsked[0]?.model}`);
   aiAnswer = { lang: 'en', summary: 'Dark mode.', exists: 'Settings › Appearance has 99 themes.', size: 'small', time: '1 hour', why_no: '', plan: ['Nothing new'], ask: '' };
   ideaPost('ip3', 'Dark mode please');
@@ -986,7 +986,7 @@ try {
   ie = answers('ip3')[0]?.body?.embeds?.[0];
   const s0 = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
   check("…what Bloxkeep has already said first; past the day's limit (3 here) no more read", ie?.fields?.[0]?.name === 'Already in Bloxkeep' && aiAsked.length === 2 && geminiAsked.length === 3 && !answers('ip4').length
-    && s0.recent.some(e => e.kind === 'idea' && /ideas are used/.test(e.detail)) && s0.recent.some(e => e.kind === 'idea' && /^ip2 vi no by @cf\/moonshotai\/kimi-k2\.6 \(Gemini HTTP 429\): answer HTTP 200/.test(e.detail)), `${JSON.stringify(ie)} ${aiAsked.length} ${geminiAsked.length} ${JSON.stringify(s0.recent?.filter(e => e.kind === 'idea'))}`);
+    && s0.recent.some(e => e.kind === 'idea' && /ideas are used/.test(e.detail)) && s0.recent.some(e => e.kind === 'idea' && /^ip2 vi no by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017 \(Gemini HTTP 429\): answer HTTP 200/.test(e.detail)), `${JSON.stringify(ie)} ${aiAsked.length} ${geminiAsked.length} ${JSON.stringify(s0.recent?.filter(e => e.kind === 'idea'))}`);
 
   // Talking (asks.js): every message in #ask-bloxkeep answered without a ping, from the knowledge book, what the bot
   // knows right now and the last messages there, pinging no one; the same person again within the gap, people talking
