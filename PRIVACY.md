@@ -54,7 +54,10 @@ your Discord id, in memory only, and gives you the server's role once you type t
 in `#ask-bloxkeep`, and messages that mention it in a `#help` post. For each answer, your message, the last few
 messages before it there (up to 10, from the last two hours) and the names shown with them go once to that AI, with
 the pictures in your message (up to 3; not the pictures in the messages before it). To find the bot's notes closest to
-your question, your message's text also goes to Cloudflare's Workers AI, which keeps nothing. The bot keeps, under your Discord id, when you last talked to it, how many answers it gave you that day, and
+your question, your message's text also goes to Cloudflare's Workers AI, which keeps nothing. When those notes don't cover
+it and it is more than a greeting or thanks, the bot looks it up on the web first: your message's text (with your
+previous message there when it is short, and no name) goes to [Exa](https://exa.ai)'s search, which may keep what it
+is sent. The bot keeps, under your Discord id, when you last talked to it, how many answers it gave you that day, and
 one short line the AI writes about what you asked (for example "Multi-Roblox closes windows; English"); all of it is
 forgotten after 60 days without talking to the bot. Ask a moderator to have it removed sooner. When the bot's notes
 don't cover a question, the AI also names its topic in a few words (for example "Mac version"); the bot keeps that topic
@@ -69,7 +72,7 @@ Each of these services has its own privacy policy: [Roblox](https://www.roblox.c
 [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement),
 [Microsoft](https://privacy.microsoft.com/privacystatement), [Cloudflare](https://www.cloudflare.com/privacypolicy/),
 [Discord](https://discord.com/privacy), [Google (Gemini API)](https://ai.google.dev/gemini-api/terms),
-[OpenRouter](https://openrouter.ai/privacy), [GIPHY](https://support.giphy.com/hc/en-us/articles/360032872931-GIPHY-Privacy-Policy).
+[OpenRouter](https://openrouter.ai/privacy), [Exa](https://exa.ai/privacy-policy), [GIPHY](https://support.giphy.com/hc/en-us/articles/360032872931-GIPHY-Privacy-Policy).
 
 ## Removing everything
 

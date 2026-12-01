@@ -23,7 +23,7 @@ import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SO
 import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { FEATURES_EVERY, IDEAS_PER_DAY, PAID_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
-import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, MUTE_FOR, OUT_EVERY, REACT_MOODS, outMessage, spamLine, spamOf, HISTORY_FOR, POINTER_GAP, answer, answerMessage, embedTexts, findGif, nearestNotes, sectionsOf, gifMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, MUTE_FOR, OUT_EVERY, REACT_MOODS, outMessage, spamLine, spamOf, HISTORY_FOR, POINTER_GAP, answer, answerMessage, embedTexts, findGif, nearestNotes, searchWeb, sectionsOf, WEB_PER_DAY, WEB_PER_PERSON, webQuery, gifMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
   COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
@@ -1664,6 +1664,40 @@ export class Gateway extends DurableObject {
     }
   }
 
+  /**
+   * A web search before the answer (asks.js searchWeb) for a message the book has no note for and that asks something
+   * (webQuery): {lines} found, {why} when it wasn't searched, or null when there's nothing to search. Within the day's
+   * WEB_PER_DAY in all (kept on disk) and WEB_PER_PERSON for one person; none for the rest of the day once Exa says the
+   * month's searches are used (HTTP 402).
+   */
+  async webSearch(text, history, name, who, day, notes) {
+    if (!this.env.EXA_API_KEY || notes.length)
+      return null;
+    const query = webQuery(text, history, name);
+    if (!query)
+      return null;
+    if (this.webOut === day)
+      return { why: "Exa's searches are used" };
+    const used = (await this.ctx.storage.get('web-day')) ?? {};
+    const count = used.day === day ? used.n : 0;
+    if (count >= (Number(this.env.WEB_PER_DAY) || WEB_PER_DAY))
+      return { why: `the day's ${count} searches are used` };
+    if (this.webBy?.day !== day)
+      this.webBy = { day, by: new Map() };
+    const theirs = this.webBy.by.get(who) ?? 0;
+    if (theirs >= WEB_PER_PERSON)
+      return { why: `their ${theirs} searches today are used` };
+    this.webBy.by.set(who, theirs + 1);
+    await this.ctx.storage.put('web-day', { day, n: count + 1 });
+    try {
+      return { query, lines: await searchWeb(this.env, query) };
+    } catch (e) {
+      if (/HTTP 402$/.test(e.message))
+        this.webOut = day;
+      return { why: e.message };
+    }
+  }
+
   async book() {
     if (this.bookAt && Date.now() - this.bookAt < BOOK_EVERY)
       return this.bookText ?? '';
@@ -1759,6 +1793,7 @@ export class Gateway extends DurableObject {
       this.recentLines(d, place, now), this.communityEmojis(), this.book(), this.features(), this.snapshot().catch(() => null),
       picturesOf(d.attachments), this.topGames(), this.book().then(b => this.nearNotes(b, questionOf(d.content, me))),
     ]);
+    const web = await this.webSearch(questionOf(d.content, me), history, nameOf(d), who, day, notes);
     const live = [`Today: ${day} (UTC).`, ...presenceLines(snap, this.countHere(now)).slice(0, -1),
       ...(top.length ? ['', "Most played on Roblox now (Roblox's Top Playing Now chart, players in game):", ...top] : [])].join('\n');
     const commands = words('en').cmds.map(([c, t]) => `${c}: ${t}`).join('\n')
@@ -1766,7 +1801,7 @@ export class Gateway extends DurableObject {
     let got;
     try {
       got = await answer(this.env, { book, features, live, places, commands, emoji: emojiList(emojis) }, {
-        history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, notes, mayPay: freeOnly ? async () => false : () => this.mayPay(), now,
+        history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, notes, web, mayPay: freeOnly ? async () => false : () => this.mayPay(), now,
       });
     } catch (e) {
       // No model could answer: say so (once an hour per person) instead of going quiet.
@@ -1817,7 +1852,7 @@ export class Gateway extends DurableObject {
     }
     const tokens = got.tokens ? `, ${got.tokens.cached}/${got.tokens.read} tokens cached` : '';
     const pics = pictures.seen.length || pictures.skipped ? `, ${pictures.seen.length} picture(s) seen${pictures.skipped ? `, ${pictures.skipped} not` : ''}` : '';
-    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${notes.length ? `, beside it ${notes.map(n => `"${n.title}"`).join(', ')}` : ''}${got.section ? `, section "${got.section}"` : ''}${freeOnly ? `, free models only (${freeOnly})` : ''}${pics}${tokens}`
+    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${notes.length ? `, beside it ${notes.map(n => `"${n.title}"`).join(', ')}` : ''}${got.section ? `, section "${got.section}"` : ''}${web ? (web.lines ? `, web: ${web.lines.length} result(s)` : `, web not searched (${web.why})`) : ''}${freeOnly ? `, free models only (${freeOnly})` : ''}${pics}${tokens}`
       + `${got.looked ? `, looked up "${got.looked}"${got.lookupError ? ` (${got.lookupError})` : ''}` : ''}: `
       + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${muted}${gif}${dropped}${reacted ? `, react HTTP ${reacted.status}` : ''}`
       + (sent?.status === 403 ? ' (the bot needs Send Messages there)' : '') + (reacted?.status === 403 ? ' (the bot needs Add Reactions there)' : ''));
