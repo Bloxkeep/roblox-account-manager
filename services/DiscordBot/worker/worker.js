@@ -23,7 +23,7 @@ import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SO
 import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { FEATURES_EVERY, IDEAS_PER_DAY, PAID_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
-import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, MUTE_FOR, OUT_EVERY, REACT_MOODS, outMessage, spamLine, spamOf, HISTORY_FOR, POINTER_GAP, answer, answerMessage, findGif, gifMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, MUTE_FOR, OUT_EVERY, REACT_MOODS, outMessage, spamLine, spamOf, HISTORY_FOR, POINTER_GAP, answer, answerMessage, embedTexts, findGif, nearestNotes, sectionsOf, gifMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
   COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
@@ -1644,6 +1644,26 @@ export class Gateway extends DurableObject {
     return this.topList ?? [];
   }
 
+  /**
+   * The book's notes closest to a message (asks.js nearestNotes), often none. The notes' vectors are made once for each
+   * book read and kept in the object. Nothing when Workers AI can't be asked: the whole book is still there.
+   */
+  async nearNotes(book, text) {
+    if (!book || text.length < 3)
+      return [];
+    try {
+      if (this.notesOf?.book !== book) {
+        const notes = sectionsOf(book);
+        this.notesOf = { book, notes, vectors: await embedTexts(this.env, notes.map(n => n.text)) };
+      }
+      const [vector] = await embedTexts(this.env, [text.slice(0, 1000)]);
+      return nearestNotes(this.notesOf.notes, this.notesOf.vectors, vector);
+    } catch (e) {
+      this.log('ask', `notes not searched: ${e.message}`);
+      return [];
+    }
+  }
+
   async book() {
     if (this.bookAt && Date.now() - this.bookAt < BOOK_EVERY)
       return this.bookText ?? '';
@@ -1735,9 +1755,9 @@ export class Gateway extends DurableObject {
       this.forgetOldPeople(now).catch(() => {});
     api(this.env, 'POST', `/channels/${d.channel_id}/typing`).catch(() => {});
 
-    const [history, emojis, book, features, snap, pictures, top] = await Promise.all([
+    const [history, emojis, book, features, snap, pictures, top, notes] = await Promise.all([
       this.recentLines(d, place, now), this.communityEmojis(), this.book(), this.features(), this.snapshot().catch(() => null),
-      picturesOf(d.attachments), this.topGames(),
+      picturesOf(d.attachments), this.topGames(), this.book().then(b => this.nearNotes(b, questionOf(d.content, me))),
     ]);
     const live = [`Today: ${day} (UTC).`, ...presenceLines(snap, this.countHere(now)).slice(0, -1),
       ...(top.length ? ['', "Most played on Roblox now (Roblox's Top Playing Now chart, players in game):", ...top] : [])].join('\n');
@@ -1746,7 +1766,7 @@ export class Gateway extends DurableObject {
     let got;
     try {
       got = await answer(this.env, { book, features, live, places, commands, emoji: emojiList(emojis) }, {
-        history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, mayPay: freeOnly ? async () => false : () => this.mayPay(), now,
+        history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, notes, mayPay: freeOnly ? async () => false : () => this.mayPay(), now,
       });
     } catch (e) {
       // No model could answer: say so (once an hour per person) instead of going quiet.
@@ -1797,7 +1817,7 @@ export class Gateway extends DurableObject {
     }
     const tokens = got.tokens ? `, ${got.tokens.cached}/${got.tokens.read} tokens cached` : '';
     const pics = pictures.seen.length || pictures.skipped ? `, ${pictures.seen.length} picture(s) seen${pictures.skipped ? `, ${pictures.skipped} not` : ''}` : '';
-    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${freeOnly ? `, free models only (${freeOnly})` : ''}${pics}${tokens}`
+    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${notes.length ? `, beside it ${notes.map(n => `"${n.title}"`).join(', ')}` : ''}${got.section ? `, section "${got.section}"` : ''}${freeOnly ? `, free models only (${freeOnly})` : ''}${pics}${tokens}`
       + `${got.looked ? `, looked up "${got.looked}"${got.lookupError ? ` (${got.lookupError})` : ''}` : ''}: `
       + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${muted}${gif}${dropped}${reacted ? `, react HTTP ${reacted.status}` : ''}`
       + (sent?.status === 403 ? ' (the bot needs Send Messages there)' : '') + (reacted?.status === 403 ? ' (the bot needs Add Reactions there)' : ''));
