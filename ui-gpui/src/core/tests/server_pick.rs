@@ -20,6 +20,22 @@ fn set(items: &[&str]) -> HashSet<String> {
 }
 
 pub async fn run(c: &mut Checks, _dir: &str) {
+    // Where a server is (server_regions.rs): Roblox's own blocks from the table, Amazon's cloud from its DNS name.
+    use crate::core::server_regions::{amazon_place, region_of};
+    let at = |cc: &str, city: &str| Some((cc.to_string(), city.to_string()));
+    let roblox = region_of("128.116.86.33");
+    c.check("a Roblox block a player met that the 2024 list hadn't is placed (128.116.86 São Paulo)", roblox == at("BR", "São Paulo"), &roblox);
+    let tokyo = region_of("128.116.55.33");
+    c.check("a block of the 2024 list still is (128.116.55 Tokyo)", tokyo == at("JP", "Tokyo"), &tokyo);
+    let cape = amazon_place("ec2-16-28-169-10.af-south-1.compute.amazonaws.com");
+    c.check("an Amazon server is placed by its DNS name (af-south-1 Cape Town)", cape == at("ZA", "Cape Town"), &cape);
+    let mx = amazon_place("EC2-78-13-162-10.MX-CENTRAL-1.compute.amazonaws.com");
+    c.check("…in any case (mx-central-1 Querétaro)", mx == at("MX", "Querétaro"), &mx);
+    let virginia = amazon_place("ec2-3-80-1-2.compute-1.amazonaws.com");
+    c.check("…and us-east-1's older names (ec2-….compute-1.amazonaws.com)", virginia == at("US", "Ashburn"), &virginia);
+    let other = (amazon_place("ec2-1-2-3-4.eu-west-1.compute.amazonaws.com.evil.example"), amazon_place("host.example.com"));
+    c.check("…and nothing else is taken for one", other.0.is_none() && other.1.is_none(), &other);
+
     // A seeded stand-in for C#'s Random(7): any index below n.
     let seed = Cell::new(7u64);
     let random = |n: usize| {

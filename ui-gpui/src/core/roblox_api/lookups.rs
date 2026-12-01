@@ -128,10 +128,25 @@ pub fn get_user_by_name(username: &str, ct: &Cancel) -> Res<Option<RobloxUser>> 
 /// where "not there" must mean that Roblox knows nobody by that id.
 pub fn get_users(user_ids: impl IntoIterator<Item = i64>, ct: &Cancel, strict: bool) -> Res<HashMap<i64, RobloxUser>> {
     let mut result = HashMap::new();
+    const URL: &str = "https://users.roblox.com/v1/users";
     for chunk in chunks(user_ids, 100) {
-        let mut req = request("POST", "https://users.roblox.com/v1/users", None, false, realm::GLOBAL);
+        let mut req = request("POST", URL, None, false, realm::GLOBAL);
         req.set_json_body(&json!({ "userIds": chunk, "excludeBannedUsers": true }).to_string());
-        let res = send(&req, ct)?;
+        // A 429 (Roblox's rate limit) waits the time out with every read to that host and asks again (net::wait_cool),
+        // instead of leaving a hundred names out.
+        let mut tries = 0;
+        let res = loop {
+            crate::net::wait_cool(URL);
+            let res = send(&req, ct)?;
+            tries += 1;
+            if res.status != 429 || tries >= crate::net::RATE_TRIES || ct.is_cancelled() {
+                break res;
+            }
+            crate::net::cooled(URL, first_number(&res, "x-ratelimit-reset").or_else(|| retry_after_secs(&res)).map(|s| std::time::Duration::from_secs(s.max(1) as u64)));
+        };
+        if res.is_success() {
+            crate::net::calm(URL);
+        }
         if strict && res.status == 429 {
             return Err(rate_limited_by(&res));
         }

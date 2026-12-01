@@ -479,7 +479,8 @@ impl LoginWindow {
                         return Ok(());
                     }
                     me.slow.stop();
-                    me.show_unreachable(&format!("WebView2 error {}", status.0));
+                    let why = format!("WebView2 error {}", status.0);
+                    host::spawn(async move { me.failed_load(why).await });
                     Ok(())
                 })),
                 &mut token,
@@ -505,6 +506,22 @@ impl LoginWindow {
         if let Some(core) = core {
             self.open_login_page(&core);
         }
+    }
+
+    /// A page that didn't load. With the account's session already there it is saved as usual, not called
+    /// unreachable: Roblox's sign-up cuts off its own redirect once the account is made (WebView2 error 9 in a player's
+    /// log, "Can't reach roblox.com" shown, the account saved the same second and playing a minute later).
+    async fn failed_load(self: Rc<Self>, why: String) {
+        let core = self.web.borrow().as_ref().and_then(|w| w.core());
+        if let Some(core) = core
+            && let Ok(cookies) = host::cookies(&core, "https://www.roblox.com").await
+            && cookies.iter().any(|(name, value)| name == ".ROBLOSECURITY" && !value.is_empty())
+        {
+            log::note(&format!("Sign-in window: a page didn't load ({why}), but the account is signed in; saved as usual."));
+            self.poll_cookie().await;
+            return;
+        }
+        self.show_unreachable(&why);
     }
 
     fn show_unreachable(&self, why: &str) {

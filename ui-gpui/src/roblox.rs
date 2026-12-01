@@ -90,26 +90,36 @@ pub(crate) fn signed(cookie: &str) -> String {
 }
 
 fn get(url: &str, cookie: Option<&str>) -> Result<Value, String> {
-    // A 429 (Roblox's rate limit) waits the time out with every read to that host and asks again (net::wait_cool):
-    // a page asks its parts at once, and the first refused one failed the page.
+    reading("Roblox tab", url, || get_once(url, cookie))
+}
+
+/// A read Roblox's API takes as a POST (names, presence, pictures, item details for a list of ids): asked again like
+/// any read (`reading`). Not for a write: a purchase or a request is never sent twice by itself.
+fn read_post(url: &str, body: &Value, cookie: Option<&str>) -> Result<Value, String> {
+    reading("Roblox tab (POST)", url, || send_text_once("POST", url, body, cookie).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())))
+}
+
+/// A read, asked again where Roblox's answer says to. A 429 (Roblox's rate limit) waits the time out with every read
+/// to that host and asks again (net::wait_cool): a page asks its parts at once, and the first refused one failed the
+/// page (a Roblox tab once lost all 176 names of its list to one). Roblox's servers fail a read now and then (500,
+/// 502, 503, 504) that a second ask a moment later answers, so that gets one more try before the page shows it.
+fn reading(what: &str, url: &str, once: impl Fn() -> Result<Value, String>) -> Result<Value, String> {
     let mut out = Err(String::new());
     for _ in 0..crate::net::RATE_TRIES {
         crate::net::wait_cool(url);
-        out = get_once(url, cookie);
+        out = once();
         if out.as_ref().is_ok() || out.as_ref().is_err_and(|why| why != "Roblox 429") {
             break;
         }
     }
-    // Roblox's servers fail a read now and then (500, 502, 503, 504) that a second ask a moment later answers; a read
-    // is safe to ask again, so it gets one more try before the page shows the failure.
     if out.as_ref().is_err_and(|why| matches!(why.as_str(), "Roblox 500" | "Roblox 502" | "Roblox 503" | "Roblox 504")) {
         std::thread::sleep(std::time::Duration::from_millis(800));
-        out = get_once(url, cookie);
+        out = once();
     }
     // (One that got no answer is in error.log already, with its real error.)
     if let Err(why) = &out {
         if why != crate::net::UNREACHABLE {
-            crate::net::note_failed("Roblox tab", url, why);
+            crate::net::note_failed(what, url, why);
         }
     }
     out
@@ -178,8 +188,7 @@ fn get_once(url: &str, cookie: Option<&str>) -> Result<Value, String> {
             serde_json::from_str(&text).map_err(|e| e.to_string())
         }
         Err(ureq::Error::Status(429, r)) => {
-            let said = ["x-ratelimit-reset", "Retry-After"].iter().find_map(|h| r.header(h).and_then(|v| v.split(',').next()?.trim().parse::<u64>().ok()));
-            crate::net::cooled(url, said.map(|s| std::time::Duration::from_secs(s.max(1))));
+            crate::net::cooled(url, rate_reset(&r));
             Err(refused(url, 429, r))
         }
         Err(ureq::Error::Status(code, r)) => Err(refused(url, code, r)),
@@ -352,7 +361,7 @@ fn home_universes(d: &Value, topic: i64, name: &str) -> Vec<i64> {
 
 /// The account's two personalized Home rows in the order Roblox returns them.
 pub fn home_games(cookie: &str) -> Result<HomeGames, String> {
-    let d = post("https://apis.roblox.com/discovery-api/omni-recommendation", &serde_json::json!({ "pageType": "Home", "sessionId": session() }), Some(cookie))?;
+    let d = read_post("https://apis.roblox.com/discovery-api/omni-recommendation", &serde_json::json!({ "pageType": "Home", "sessionId": session() }), Some(cookie))?;
     let continued = home_universes(&d, 100_000_003, "Continue");
     let mut recommended = home_universes(&d, 100_000_000, "Recommended for you");
     recommended.truncate(72);
@@ -1094,13 +1103,26 @@ fn send_text_once(method: &str, url: &str, body: &Value, cookie: Option<&str>) -
     };
     match res {
         Ok(r) => {
+            crate::net::calm(url);
             let mut text = String::new();
             r.into_reader().take(8 << 20).read_to_string(&mut text).map_err(|e| e.to_string())?;
             Ok(text)
         }
+        Err(ureq::Error::Status(429, r)) => {
+            crate::net::cooled(url, rate_reset(&r));
+            Err(refused(url, 429, r))
+        }
         Err(ureq::Error::Status(code, r)) => Err(refused(url, code, r)),
         Err(e) => Err(crate::net::unreachable("Roblox tab", url, &e.to_string())),
     }
+}
+
+/// How long a 429 says to wait: its x-ratelimit-reset or Retry-After, in seconds.
+fn rate_reset(r: &ureq::Response) -> Option<std::time::Duration> {
+    ["x-ratelimit-reset", "Retry-After"]
+        .iter()
+        .find_map(|h| r.header(h).and_then(|v| v.split(',').next()?.trim().parse::<u64>().ok()))
+        .map(|s| std::time::Duration::from_secs(s.max(1)))
 }
 
 /// A friend as the Friends page shows them: who, and where Roblox says they are (`kind`: 0 offline, 1 online, 2 in a
@@ -1176,7 +1198,7 @@ pub fn token_faces(tokens: &[String]) -> HashMap<String, String> {
             .iter()
             .map(|t| serde_json::json!({ "requestId": t, "token": t, "type": "AvatarHeadShot", "size": "150x150", "format": "Png", "isCircular": false }))
             .collect();
-        let Ok(d) = post("https://thumbnails.roblox.com/v1/batch", &Value::Array(body), None) else { continue };
+        let Ok(d) = read_post("https://thumbnails.roblox.com/v1/batch", &Value::Array(body), None) else { continue };
         for v in d.get("data").and_then(Value::as_array).into_iter().flatten() {
             if v.get("state").and_then(Value::as_str) != Some("Completed") {
                 continue;
@@ -1240,8 +1262,8 @@ pub fn friends(cookie: &str, user: i64) -> Result<Vec<Friend>, String> {
     let ((places, names), pictures) = both(
         || {
             both(
-                || each(hundreds(), |chunk| post("https://presence.roblox.com/v1/presence/users", &serde_json::json!({ "userIds": chunk }), Some(cookie))),
-                || each(hundreds(), |chunk| post("https://users.roblox.com/v1/users", &serde_json::json!({ "userIds": chunk, "excludeBannedUsers": false }), None)),
+                || each(hundreds(), |chunk| read_post("https://presence.roblox.com/v1/presence/users", &serde_json::json!({ "userIds": chunk }), Some(cookie))),
+                || each(hundreds(), |chunk| read_post("https://users.roblox.com/v1/users", &serde_json::json!({ "userIds": chunk, "excludeBannedUsers": false }), None)),
             )
         },
         || faces(&ids),
@@ -1284,7 +1306,7 @@ fn put_places(list: &mut [Friend], d: &Value) {
 /// game: in one, with none named), a hundred an ask.
 fn place_people(cookie: &str, list: &mut [Friend]) -> Result<(), String> {
     let ids: Vec<i64> = list.iter().map(|f| f.id).collect();
-    for d in each(ids.chunks(100).collect::<Vec<&[i64]>>(), |chunk| post("https://presence.roblox.com/v1/presence/users", &serde_json::json!({ "userIds": chunk }), Some(cookie))) {
+    for d in each(ids.chunks(100).collect::<Vec<&[i64]>>(), |chunk| read_post("https://presence.roblox.com/v1/presence/users", &serde_json::json!({ "userIds": chunk }), Some(cookie))) {
         put_places(list, &d?);
     }
     Ok(())
@@ -1364,7 +1386,7 @@ pub fn following(cookie: &str, user: i64) -> Result<bool, String> {
     if let Ok(v) = std::env::var("BLOXKEEP_SHOT_FOLLOW") {
         return Ok(v == "1");
     }
-    let d = send("POST", "https://friends.roblox.com/v1/user/following-exists", &serde_json::json!({ "targetUserIds": [user] }), Some(cookie))?;
+    let d = read_post("https://friends.roblox.com/v1/user/following-exists", &serde_json::json!({ "targetUserIds": [user] }), Some(cookie))?;
     Ok(d.get("followings").and_then(Value::as_array).into_iter().flatten().any(|f| int(f, "userId") == user && f.get("isFollowing").and_then(Value::as_bool) == Some(true)))
 }
 
@@ -1526,7 +1548,7 @@ fn dress(mut list: Vec<Friend>) -> Vec<Friend> {
     if !nameless.is_empty() {
         let chunks: Vec<&[i64]> = nameless.chunks(100).collect();
         let mut named = 0;
-        for d in each(chunks, |chunk| post("https://users.roblox.com/v1/users", &serde_json::json!({ "userIds": chunk, "excludeBannedUsers": false }), None)).into_iter().flatten() {
+        for d in each(chunks, |chunk| read_post("https://users.roblox.com/v1/users", &serde_json::json!({ "userIds": chunk, "excludeBannedUsers": false }), None)).into_iter().flatten() {
             for v in d.get("data").and_then(Value::as_array).into_iter().flatten() {
                 let id = int(v, "id");
                 if let Some(f) = list.iter_mut().find(|f| f.id == id) {
@@ -1640,7 +1662,7 @@ pub fn worth(ids: &[i64]) -> Result<Worth, String> {
     let mut loose: Vec<i64> = Vec::new();
     for part in ask.chunks(100) {
         let items: Vec<Value> = part.iter().map(|id| serde_json::json!({ "itemType": "Asset", "id": id })).collect();
-        let d = post("https://catalog.roblox.com/v1/catalog/items/details", &serde_json::json!({ "items": items }), None)?;
+        let d = read_post("https://catalog.roblox.com/v1/catalog/items/details", &serde_json::json!({ "items": items }), None)?;
         for v in d.get("data").and_then(Value::as_array).into_iter().flatten() {
             let id = int(v, "id");
             let limited = v.get("itemRestrictions").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).any(|r| r.starts_with("Limited"));
@@ -3500,7 +3522,7 @@ pub struct Offer {
 }
 
 pub fn offer(collectible: &str) -> Result<Offer, String> {
-    let d = post("https://apis.roblox.com/marketplace-items/v1/items/details", &serde_json::json!({ "itemIds": [collectible] }), None)?;
+    let d = read_post("https://apis.roblox.com/marketplace-items/v1/items/details", &serde_json::json!({ "itemIds": [collectible] }), None)?;
     let v = d.get(0).ok_or("Roblox")?;
     let product = text(v, "collectibleProductId");
     // (productSaleStatus 3: on sale; 0: off sale. A stock of 0 is a thing with no limit.)
@@ -4003,8 +4025,8 @@ static PRICES: std::sync::LazyLock<std::sync::Mutex<Prices>> = std::sync::LazyLo
 /// How often every price is asked of Roblox again (some 22 calls, spaced): Roblox refuses (429) a burst of them.
 const PRICES_FULL: Duration = Duration::from_secs(30 * 60);
 
-/// All the prices, asked of Roblox a call at a time with a pause between; one refused for asking too often is asked
-/// once more after a wait, then the rest wait for the next full read. Err only when none came.
+/// All the prices, asked of Roblox a call at a time with a pause between; one still refused for asking too often after
+/// `read_post`'s waits stops the read, and the rest wait for the next full read. Err only when none came.
 fn read_all_prices(rated: &[Rated]) -> Result<HashMap<(bool, i64), i64>, String> {
     let mut prices: HashMap<(bool, i64), i64> = HashMap::new();
     let mut failed: Option<String> = None;
@@ -4014,12 +4036,7 @@ fn read_all_prices(rated: &[Rated]) -> Result<HashMap<(bool, i64), i64>, String>
         }
         let items: Vec<Value> = chunk.iter().map(|r| serde_json::json!({ "itemType": if r.0 { "Bundle" } else { "Asset" }, "id": r.1 })).collect();
         let body = serde_json::json!({ "items": items });
-        let mut got = post("https://catalog.roblox.com/v1/catalog/items/details", &body, None);
-        if got.as_ref().is_err_and(|e| e.contains("429")) {
-            std::thread::sleep(Duration::from_secs(5));
-            got = post("https://catalog.roblox.com/v1/catalog/items/details", &body, None);
-        }
-        match got {
+        match read_post("https://catalog.roblox.com/v1/catalog/items/details", &body, None) {
             Ok(d) => {
                 for v in d.get("data").and_then(Value::as_array).into_iter().flatten() {
                     let resale = int(v, "lowestResalePrice");
@@ -5473,7 +5490,7 @@ pub fn collection(user: i64) -> Vec<Ware> {
     }
     let ids: Vec<i64> = list.iter().map(|w| w.id).collect();
     let items: Vec<Value> = ids.iter().map(|id| serde_json::json!({ "itemType": "Asset", "id": id })).collect();
-    let (details, pics) = both(|| post("https://catalog.roblox.com/v1/catalog/items/details", &serde_json::json!({ "items": items }), None).ok(), || thumbs("assets?size=420x420&assetIds=", &ids));
+    let (details, pics) = both(|| read_post("https://catalog.roblox.com/v1/catalog/items/details", &serde_json::json!({ "items": items }), None).ok(), || thumbs("assets?size=420x420&assetIds=", &ids));
     for v in details.as_ref().and_then(|d| d.get("data")).and_then(Value::as_array).into_iter().flatten() {
         if let Some(w) = list.iter_mut().find(|w| w.id == int(v, "id")) {
             let status = text(v, "priceStatus").replace(' ', "").to_lowercase();
@@ -5508,7 +5525,7 @@ pub struct Resale {
 /// page doesn't have it). Ok(None): it isn't resold (not a Limited, or no sale yet).
 pub fn resale(asset: i64, collectible: &str) -> Result<Option<Resale>, String> {
     let id = if collectible.is_empty() {
-        let d = post("https://catalog.roblox.com/v1/catalog/items/details", &serde_json::json!({ "items": [{ "itemType": "Asset", "id": asset }] }), None)?;
+        let d = read_post("https://catalog.roblox.com/v1/catalog/items/details", &serde_json::json!({ "items": [{ "itemType": "Asset", "id": asset }] }), None)?;
         let v = d.pointer("/data/0").cloned().unwrap_or_default();
         let limited = v.get("itemRestrictions").and_then(Value::as_array).is_some_and(|l| l.iter().filter_map(Value::as_str).any(|r| r.starts_with("Limited") || r == "Collectible"));
         if !limited {
