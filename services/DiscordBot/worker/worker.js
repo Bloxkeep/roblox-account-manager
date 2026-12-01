@@ -1561,9 +1561,15 @@ export class Gateway extends DurableObject {
       + (reacted.includes(403) ? ' (the bot needs Add Reactions in #ideas)' : ''));
   }
 
-  /** The community server's channels, asked Discord at most hourly; the last list while it can't be. */
-  async communityChannels() {
-    if (this.channelsAt && Date.now() - this.channelsAt < 3600_000)
+  /**
+   * The community server's channels, asked Discord at most hourly; the last list while it can't be. A message from a
+   * channel the list doesn't have (one made or remade since) asks again, at most once a minute (posts in forums, which
+   * the list never has, would otherwise ask on every message).
+   */
+  async communityChannels(seen = null) {
+    const age = this.channelsAt ? Date.now() - this.channelsAt : Infinity;
+    const unknown = seen && Array.isArray(this.channelsList) && !this.channelsList.some(c => c.id === seen);
+    if (age < 3600_000 && !(unknown && age >= 60_000))
       return this.channelsList ?? [];
     const res = await api(this.env, 'GET', `/guilds/${this.env.COMMUNITY_GUILD}/channels`);
     if (res.ok) {
@@ -1619,7 +1625,7 @@ export class Gateway extends DurableObject {
     if (this.asksSeen.size > 500)
       this.asksSeen = new Set([d.id]);
     const mentioned = (d.mentions ?? []).some(u => u.id === me);
-    const places = placesOf(await this.communityChannels());
+    const places = placesOf(await this.communityChannels(d.channel_id));
     let place = 'chat';
     if (d.channel_id !== places.chat) {
       if (!mentioned)
