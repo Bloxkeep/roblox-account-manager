@@ -176,7 +176,7 @@ const wikiAnswer = q => {
 };
 
 // Workers AI's stand-in (ideas.js aiOf): what it was asked, and what it answers next.
-const aiAsked = [], geminiAsked = [], openrouterAsked = [];
+const aiAsked = [], geminiAsked = [], gemini2Asked = [], openrouterAsked = [];
 let aiAnswer = null, geminiDown = false, openrouterDown = true;
 const src = http.createServer((req, res) => {
   const json = v => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); };
@@ -189,14 +189,16 @@ const src = http.createServer((req, res) => {
       json({ choices: [{ message: { content: typeof next === 'string' ? next : JSON.stringify(next) } }] });
     });
   }
-  // Gemini's stand-in (Google's OpenAI-style address): the same answer, or 429 once its free day is used.
+  // Gemini's stand-in (Google's OpenAI-style address): the same answer, or 429 once its free day is used ('first': only
+  // the first model's). The first model's asks are kept in geminiAsked, the second's in gemini2Asked.
   if (req.url === '/gemini') {
     let body = '';
     req.on('data', c => { body += c; });
     return req.on('end', () => {
-      geminiAsked.push({ auth: req.headers.authorization, ...JSON.parse(body) });
+      const asked = { auth: req.headers.authorization, ...JSON.parse(body) }, first = asked.model === 'gemini-3.5-flash-lite';
+      (first ? geminiAsked : gemini2Asked).push(asked);
       if (geminiDown === 'hang') return; // a busy Gemini that never answers
-      if (geminiDown) { res.writeHead(429); return res.end('{"error":{"code":429}}'); }
+      if (geminiDown === true || (geminiDown === 'first' && first)) { res.writeHead(429); return res.end('{"error":{"code":429}}'); }
       json({ choices: [{ message: { content: typeof aiAnswer === 'string' ? aiAnswer : 'Here it is:\n```json\n' + JSON.stringify(aiAnswer) + '\n```' } }] });
     });
   }
@@ -1071,12 +1073,12 @@ try {
   geminiDown = 'hang';
   aiAnswer = { reply: 'Anti-AFK is in **Settings › Launching**.', react: '', note: '' };
   await sleep(3000);
-  const hungAt = Date.now();
+  const hungAt = Date.now(), g2Hang = gemini2Asked.length;
   say('q10', 'ask1', { content: 'where is anti-afk?' });
   await waitFor(() => toBot('ask1').length === 2, 12000);
   const sHang = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
-  check('…Gemini busy and silent: the other model answers once its wait (2 s here) is up, not minutes later',
-    toBot('ask1')[1]?.body?.content === aiAnswer.reply && Date.now() - hungAt < 10000
+  check('…Gemini busy and silent: the other model answers once its wait (2 s here) is up, not minutes later; no second Gemini wait',
+    toBot('ask1')[1]?.body?.content === aiAnswer.reply && Date.now() - hungAt < 10000 && gemini2Asked.length === g2Hang
     && sHang.recent.some(e => e.kind === 'ask' && /^q10 chat by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017 \(Gemini silent for 2 s; OpenRouter HTTP 429\): answer HTTP 200/.test(e.detail)),
     `${toBot('ask1').length} ${Date.now() - hungAt} ms ${JSON.stringify(sHang.recent?.filter(e => e.kind === 'ask').slice(-2))}`);
   geminiDown = true;
@@ -1134,6 +1136,19 @@ try {
     && JSON.stringify(orAsked.models) === '["google/gemma-4-31b-it:free","nvidia/nemotron-3-ultra-550b-a55b:free"]' && orAsked.response_format?.type === 'json_object'
     && orAsked.reasoning?.effort === 'medium' && sOr.recent.some(e => e.kind === 'ask' && /^q14 chat by google\/gemma-4-31b-it:free \(Gemini HTTP 429\): answer HTTP 200$/.test(e.detail)),
     `${toBot('ask1').length - repliesBefore} ${openrouterAsked.length - orBefore} ${JSON.stringify({ ...orAsked, messages: undefined })} ${JSON.stringify(sOr.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
+  // Only the first Gemini model's quota used: the second answers, OpenRouter isn't asked.
+  geminiDown = 'first';
+  aiAnswer = { reply: 'second gemini here', react: '', note: '' };
+  const g1Before = geminiAsked.length, g2Before = gemini2Asked.length, or2Before = openrouterAsked.length;
+  await sleep(3000);
+  say('q15', 'ask1', { content: 'and now?' });
+  await waitFor(() => toBot('ask1').length === repliesBefore + 2, 8000);
+  const sG2 = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
+  check("…the first Gemini's quota used (429): the second Gemini model answers at once, with the same key; OpenRouter not asked",
+    toBot('ask1').at(-1)?.body?.content === 'second gemini here' && geminiAsked.length === g1Before + 1 && gemini2Asked.length === g2Before + 1
+    && gemini2Asked.at(-1)?.model === 'gemini-3.1-flash-lite' && gemini2Asked.at(-1)?.auth === 'Bearer gem-key' && openrouterAsked.length === or2Before
+    && sG2.recent.some(e => e.kind === 'ask' && /^q15 chat by gemini-3\.1-flash-lite: answer HTTP 200$/.test(e.detail)),
+    `${toBot('ask1').length - repliesBefore} ${geminiAsked.length - g1Before} ${gemini2Asked.length - g2Before} ${openrouterAsked.length - or2Before} ${JSON.stringify(sG2.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
 
   let s = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
   check('the bot stayed online throughout', s.state === 'online', s.state);

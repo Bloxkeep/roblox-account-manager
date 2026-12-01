@@ -5,9 +5,10 @@
 
 import { COLOR } from './texts.js';
 
-// Google's Gemini 3.5 Flash-Lite, thinking first, through Google's OpenAI-style address: free for 500 answers a day (the
-// worker's secret GEMINI_API_KEY, a free-tier key; Google may use what it's sent to improve its products, PRIVACY.md).
-export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+// Google's Gemini Flash-Lite, thinking first, through Google's OpenAI-style address (the worker's secret GEMINI_API_KEY,
+// a free-tier key; Google may use what it's sent to improve its products, PRIVACY.md). Each model has its own free
+// quota (500 answers a day, 15 a minute each), so when the first says it's used up (HTTP 429) the next is asked.
+export const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 // How long Gemini gets, thinking included, before the next model answers instead.
 const GEMINI_WAIT = 15_000;
@@ -86,7 +87,7 @@ export const aiOf = env => (env.AI_URL
 
 /**
  * One answer from a model, read by `parse`, from the first that answers something `parse` takes: the free Gemini
- * (with GEMINI_API_KEY; 500 a day, 15 a minute, shared by every use), then OpenRouter's free models (with
+ * models (with GEMINI_API_KEY; shared by every use), then OpenRouter's free models (with
  * OPENROUTER_API_KEY), then DeepSeek on Workers AI (paid), if `mayPay` (the day's PAID_PER_DAY, kept by the caller)
  * lets it. Throws when none did. `by` says which model answered, `missed` why the ones before it didn't.
  */
@@ -112,9 +113,23 @@ export async function complete(env, messages, parse, { json = false, effort = 'h
     }
   };
   const tries = [];
+  // The next Gemini model only when one said its quota is used (429): that answer comes at once. One that stayed silent
+  // has had its wait, so OpenRouter goes next rather than another wait.
   if (env.GEMINI_API_KEY)
-    tries.push(() => openAiStyle('Gemini', env.GEMINI_URL || GEMINI_URL, env.GEMINI_API_KEY,
-      { model: GEMINI_MODEL, reasoning_effort: effort }, Number(env.GEMINI_WAIT_MS) || GEMINI_WAIT));
+    tries.push(async () => {
+      const said = [];
+      for (const model of GEMINI_MODELS) {
+        try {
+          return await openAiStyle('Gemini', env.GEMINI_URL || GEMINI_URL, env.GEMINI_API_KEY,
+            { model, reasoning_effort: effort }, Number(env.GEMINI_WAIT_MS) || GEMINI_WAIT);
+        } catch (e) {
+          said.push(e.message.replace(/^Gemini /, ''));
+          if (!/^Gemini HTTP 429$/.test(e.message))
+            break;
+        }
+      }
+      throw new Error(`Gemini ${[...new Set(said)].join(' / ')}`);
+    });
   if (env.OPENROUTER_API_KEY)
     tries.push(() => openAiStyle('OpenRouter', env.OPENROUTER_URL || OPENROUTER_URL, env.OPENROUTER_API_KEY,
       { model: OPENROUTER_MODELS[0], models: OPENROUTER_MODELS, reasoning: { effort }, ...(json ? { response_format: { type: 'json_object' } } : {}) },
