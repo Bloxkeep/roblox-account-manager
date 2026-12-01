@@ -59,7 +59,10 @@ forgotten after 60 days without talking to the bot. Ask a moderator to have it r
 don't cover a question, the AI also names its topic in a few words (for example "Mac version"); the bot keeps that topic
 for 14 days with no name, id or message, and shows the most asked ones only to Bloxkeep's developers, to know what to
 write notes about. Now and then, for a reaction GIF, the AI's few search words (not your message) go to
-[GIPHY](https://giphy.com)'s search; the GIF is GIPHY's link, which Discord loads from GIPHY.
+[GIPHY](https://giphy.com)'s search; the GIF is GIPHY's link, which Discord loads from GIPHY. To spot spam in
+`#ask-bloxkeep`, the bot keeps your last few messages there in memory for two minutes; someone who spams, or keeps
+insulting the bot, is timed out for 5 minutes (at most once a day), which the bot keeps under their Discord id until the
+day is over and notes for the server's moderators.
 
 Each of these services has its own privacy policy: [Roblox](https://www.roblox.com/info/privacy),
 [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement),

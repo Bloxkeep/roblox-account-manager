@@ -23,7 +23,7 @@ import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SO
 import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { FEATURES_EVERY, IDEAS_PER_DAY, PAID_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
-import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, OUT_EVERY, outMessage, HISTORY_FOR, POINTER_GAP, answer, answerMessage, findGif, gifMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, MUTE_FOR, OUT_EVERY, REACT_MOODS, outMessage, spamLine, spamOf, HISTORY_FOR, POINTER_GAP, answer, answerMessage, findGif, gifMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
   COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
@@ -1701,6 +1701,20 @@ export class Gateway extends DurableObject {
     }
 
     const now = Date.now(), last = (this.askedAt ??= new Map()).get(who) ?? 0;
+    // Spam, measured: a short time out and one light line, instead of an answer.
+    const said = [...((this.said ??= new Map()).get(who) ?? []).filter(m => now - m.at < 120_000),
+      { at: now, text: String(d.content ?? '').trim().toLowerCase() || (d.sticker_items ?? []).map(s => s.id).join() }];
+    this.said.set(who, said.slice(-10));
+    if (this.said.size > 300)
+      for (const [id, list] of this.said)
+        if (now - (list.at(-1)?.at ?? 0) > 120_000)
+          this.said.delete(id);
+    const spam = spamOf(said, now);
+    if (spam && await this.mute(d, `spam: ${spam}`)) {
+      const line = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, spamLine(d.content, null, d.id));
+      this.log('ask', `${d.id} ${place}: muted for spam (${spam}), line HTTP ${line.status}`);
+      return;
+    }
     if (now - last < (Number(this.env.ASK_GAP_MS) || ASK_GAP)) {
       this.log('ask', `skipped ${d.id}: the same person wrote ${Math.round((now - last) / 1000)} s ago`);
       return;
@@ -1747,7 +1761,10 @@ export class Gateway extends DurableObject {
       }
       throw e;
     }
-    let sent = null, reacted = null;
+    let sent = null, reacted = null, muted = '';
+    // The model's mute: only someone it has talked with before, never for a first message.
+    if (got.mute && place === 'chat')
+      muted = person ? (await this.mute(d, `the AI: ${got.reply || '(no words)'}`) ? ', muted' : ', not muted') : ', not muted (new)';
     if (got.reply)
       sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, answerMessage(got.reply, d.id));
     // A GIF the model asked for, in the chat channel only, after the words (or as the answer when there are none).
@@ -1766,7 +1783,10 @@ export class Gateway extends DurableObject {
         }
       }
     }
-    const reaction = got.react ? reactionOf(got.react, emojis) : null;
+    // A reaction only where one fits the message (the model's "mood"): never on a question, a problem, someone upset.
+    const fits = REACT_MOODS.includes(got.mood);
+    const reaction = got.react && fits ? reactionOf(got.react, emojis) : null;
+    const dropped = got.react && !fits ? `, react "${got.react}" left off (${got.mood || 'no mood'})` : '';
     if (reaction)
       reacted = await api(this.env, 'PUT', `/channels/${d.channel_id}/messages/${d.id}/reactions/${encodeURIComponent(reaction)}/@me`);
     await this.ctx.storage.put(`who:${who}`, { seen: now, note: got.note || person?.note || '', day, n: theirs + 1 });
@@ -1779,8 +1799,42 @@ export class Gateway extends DurableObject {
     const pics = pictures.seen.length || pictures.skipped ? `, ${pictures.seen.length} picture(s) seen${pictures.skipped ? `, ${pictures.skipped} not` : ''}` : '';
     this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${freeOnly ? `, free models only (${freeOnly})` : ''}${pics}${tokens}`
       + `${got.looked ? `, looked up "${got.looked}"${got.lookupError ? ` (${got.lookupError})` : ''}` : ''}: `
-      + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${gif}${reacted ? `, react HTTP ${reacted.status}` : ''}`
+      + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${muted}${gif}${dropped}${reacted ? `, react HTTP ${reacted.status}` : ''}`
       + (sent?.status === 403 ? ' (the bot needs Send Messages there)' : '') + (reacted?.status === 403 ? ' (the bot needs Add Reactions there)' : ''));
+  }
+
+  /**
+   * A 5-minute time out for the sender of `d` in the community server, unless they're one of Bloxkeep's developers,
+   * the server's owner or one of its moderators (the trap's exempt roles), or were already muted today. Said in
+   * #mod-log. True once Discord has done it.
+   */
+  async mute(d, why) {
+    const who = d.author?.id, day = new Date().toISOString().slice(0, 10), t = this.traps.get(d.guild_id);
+    if (!who || who === t?.owner || (d.member?.roles ?? []).some(r => t?.exempt?.includes(r)) || await this.isDeveloper(who))
+      return false;
+    const done = (await this.ctx.storage.get('muted')) ?? {};
+    const today = done.day === day ? done.ids : [];
+    if (today.includes(who))
+      return false;
+    await this.ctx.storage.put('muted', { day, ids: [...today, who] });
+    const res = await api(this.env, 'PATCH', `/guilds/${d.guild_id}/members/${who}`,
+      { communication_disabled_until: new Date(Date.now() + MUTE_FOR).toISOString() },
+      { 'X-Audit-Log-Reason': encodeURIComponent(`Bloxkeep bot, 5 minutes: ${why}`.slice(0, 400)) });
+    this.log('mute', `${d.id} HTTP ${res.status}: ${why.slice(0, 120)}`);
+    if (t?.log) {
+      const name = String(d.author?.username ?? '').replace(/[\\*_`~|>]/g, m => `\\${m}`);
+      await api(this.env, 'POST', `/channels/${t.log}/messages`, {
+        embeds: [{
+          title: res.ok ? 'Muted 5 minutes by the bot' : "The bot couldn't mute",
+          color: res.ok ? 0xFEE75C : 0xED4245,
+          description: `<@${who}> (${name}) in <#${d.channel_id}>: ${why.slice(0, 300)}` + (res.ok ? ''
+            : ` Discord answered HTTP ${res.status}: the bot needs Timeout Members, and its role above the member's roles.`),
+          footer: { text: 'Bloxkeep · Chat' }, timestamp: new Date().toISOString(),
+        }],
+        allowed_mentions: { parse: [] },
+      }).catch(() => {});
+    }
+    return res.ok;
   }
 
   /**

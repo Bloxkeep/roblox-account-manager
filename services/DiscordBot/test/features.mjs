@@ -1074,7 +1074,7 @@ try {
   check("…a reply carries no foreign link, invite, @everyone or ping text; Bloxkeep's guide and channel links stay", toBot('hp2')[1]?.body?.content
     === 'sure: (link removed) (link removed) @​everyone @someone @someone, guide https://bloxkeep.github.io/roblox-account-manager/guide/ and <#fhelp>', JSON.stringify(toBot('hp2')[1]?.body?.content));
   await sleep(2500);
-  aiAnswer = { reply: '', react: '<:bloxkeep:1001>', note: '' };
+  aiAnswer = { reply: '', react: '<:bloxkeep:1001>', note: '', mood: 'thanks' };
   say('q8', 'ask1', { content: 'it works now, thanks!' });
   await waitFor(() => calls.some(c => c.method === 'PUT' && c.url.startsWith('/channels/ask1/messages/q8/reactions/')), 8000);
   check('…a thank-you: just a reaction with the server\'s emoji, no message; the person remembered by the note kept from before',
@@ -1171,7 +1171,7 @@ try {
     && sG2.recent.some(e => e.kind === 'ask' && /^q15 chat by gemini-3\.1-flash-lite: answer HTTP 200$/.test(e.detail)),
     `${toBot('ask1').length - repliesBefore} ${geminiAsked.length - g1Before} ${gemini2Asked.length - g2Before} ${openrouterAsked.length - or2Before} ${JSON.stringify(sG2.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
   // A sticker with no words: answered too, the model told which sticker.
-  aiAnswer = { reply: '', react: '😭', note: '' };
+  aiAnswer = { reply: '', react: '😭', note: '', mood: 'joke' };
   const g2Sticker = gemini2Asked.length;
   await sleep(3000);
   say('q16', 'ask1', { content: '', sticker_items: [{ id: 's1', name: 'Wilted Rose', format_type: 1 }] });
@@ -1192,6 +1192,62 @@ try {
     && giphyAsked.at(-1)?.q === 'happy dance' && giphyAsked.at(-1)?.rating === 'pg' && giphyAsked.at(-1)?.api_key === 'gif-key'
     && sGif.recent.some(e => e.kind === 'ask' && /^q17 chat by .*: answer HTTP 200, gif "happy dance" HTTP 200$/.test(e.detail)),
     `${toBot('ask1').length - before17} ${JSON.stringify(gifSent)} ${JSON.stringify(giphyAsked.at(-1))} ${JSON.stringify(sGif.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
+  // Muting: spam measured by the bot (6 messages within 15 s) gets a 5-minute time out and one light line; the
+  // model's mute only for someone it has talked with, never a developer; at most once a day per person.
+  const mutes = who => calls.filter(c => c.method === 'PATCH' && c.url === `/guilds/g1/members/${who}`);
+  aiAnswer = { reply: 'hi there', react: '', note: '' };
+  await sleep(1000);
+  for (let n = 1; n <= 7; n++) {
+    say(`sp${n}`, 'ask1', { content: `spam ${n}`, author: { id: 'u12', username: 'spammer' } });
+    await sleep(300);
+  }
+  await waitFor(() => toBot('ask1').some(c => c.body?.message_reference?.message_id === 'sp6'), 8000);
+  await sleep(1000);
+  const sSpam = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json(), spamMute = mutes('u12')[0];
+  const until = Date.parse(spamMute?.body?.communication_disabled_until ?? '') - Date.now();
+  check('…spam (6 messages in 15 s): a 5-minute time out once, with a reason in the audit log, and one light line',
+    mutes('u12').length === 1 && until > 4 * 60_000 && until <= 5 * 60_000 && /^Bloxkeep bot, 5 minutes: spam: 6 messages in 15 s$/.test(decodeURIComponent(spamMute?.reason ?? ''))
+    && toBot('ask1').find(c => c.body?.message_reference?.message_id === 'sp6')?.body?.content === 'Easy there, take 5 minutes off 😴'
+    && sSpam.recent.some(e => e.kind === 'ask' && /^sp6 chat: muted for spam \(6 messages in 15 s\), line HTTP 200$/.test(e.detail))
+    && sSpam.recent.some(e => e.kind === 'mute' && /^sp6 HTTP 200: spam: 6 messages in 15 s$/.test(e.detail)),
+    `${mutes('u12').length} ${until} ${spamMute?.reason} ${JSON.stringify(sSpam.recent?.filter(e => ['ask', 'mute'].includes(e.kind)).slice(-3))}`);
+  // The same words over and over (what slow mode still lets through): 4 times within a minute.
+  for (let n = 1; n <= 4; n++) {
+    say(`rp${n}`, 'ask1', { content: 'FREE ROBUX??', author: { id: 'u14', username: 'repeater' } });
+    await sleep(300);
+  }
+  await waitFor(() => mutes('u14').length === 1, 8000);
+  check('…the same message 4 times: a time out too', /^Bloxkeep bot, 5 minutes: spam: the same message 4 times$/.test(decodeURIComponent(mutes('u14')[0]?.reason ?? '')), mutes('u14')[0]?.reason);
+  const devHi = toBot('ask1').length;
+  say('q18h', 'ask1', { content: 'hello', author: { id: 'u1', username: 'dev' } });
+  await waitFor(() => toBot('ask1').length === devHi + 1, 8000);
+  aiAnswer = { reply: 'nghỉ 5 phút nhé 😴', react: '', note: '', mute: true };
+  await sleep(3200);
+  say('q18m', 'ask1', { content: 'bot ngu vcl' });
+  await waitFor(() => mutes('u7').length === 1, 8000);
+  say('q18n', 'ask1', { content: 'bot ngu', author: { id: 'u15', username: 'newbie' } });
+  say('q18d', 'ask1', { content: 'bot ngu', author: { id: 'u1', username: 'dev' } });
+  await sleep(5000);
+  const sMute = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
+  check("…the model's mute: someone it knows is timed out and gets its line; a newcomer and a developer are not",
+    mutes('u7').length === 1 && mutes('u15').length === 0 && mutes('u1').length === 0
+    && /^Bloxkeep bot, 5 minutes: the AI: nghỉ 5 phút nhé 😴$/.test(decodeURIComponent(mutes('u7')[0]?.reason ?? ''))
+    && sMute.recent.some(e => e.kind === 'ask' && /^q18m chat by .*: answer HTTP 200, muted$/.test(e.detail))
+    && sMute.recent.some(e => e.kind === 'ask' && /^q18n chat by .*: answer HTTP 200, not muted \(new\)$/.test(e.detail))
+    && sMute.recent.some(e => e.kind === 'ask' && /^q18d chat by .*: answer HTTP 200, not muted$/.test(e.detail)),
+    `${mutes('u7').length} ${mutes('u15').length} ${mutes('u1').length} ${JSON.stringify(sMute.recent?.filter(e => e.kind === 'ask').slice(-3))}`);
+  // A reaction that doesn't fit (a 🔥 on a plain question): left off, the answer sent.
+  aiAnswer = { reply: 'about 150 right now', react: '🔥', note: '', mood: 'question' };
+  const rBefore = toBot('ask1').length;
+  await sleep(3200);
+  say('q18r', 'ask1', { content: 'how many use bloxkeep?', author: { id: 'u1', username: 'dev' } });
+  await waitFor(() => toBot('ask1').length === rBefore + 1, 8000);
+  await sleep(500);
+  const sReact = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
+  check("…a reaction that doesn't fit the message (🔥 on a plain question): left off, the answer sent, the log says so",
+    toBot('ask1').at(-1)?.body?.content === 'about 150 right now' && !calls.some(c => c.method === 'PUT' && c.url.startsWith('/channels/ask1/messages/q18r/reactions/'))
+    && sReact.recent.some(e => e.kind === 'ask' && /^q18r chat by .*: answer HTTP 200, react "🔥" left off \(question\)$/.test(e.detail)),
+    JSON.stringify(sReact.recent?.filter(e => e.kind === 'ask').slice(-1)));
 
   let s = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
   check('the bot stayed online throughout', s.state === 'online', s.state);
