@@ -12,8 +12,11 @@ const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat
 // How long Gemini gets, thinking included, before the other model answers instead.
 const GEMINI_WAIT = 15_000;
 // The other model, Workers AI's: DeepSeek V4.1 Flash, thinking first (paid plan: $0.30 per million tokens in, $1.20
-// out; well under a cent an idea).
+// out; about half a cent an answer with the book).
 export const IDEA_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1017';
+// It answers at most this many times a day (UTC), ideas and chat together, so it costs at most about $0.25 a day
+// whatever happens; past that only the free Gemini answers.
+export const PAID_PER_DAY = 40;
 // At most this many ideas read a day (UTC), whatever happens: a flood of posts can't run up the bill.
 export const IDEAS_PER_DAY = 100;
 // The post as read: its title and text, cut here.
@@ -76,12 +79,12 @@ export const aiOf = env => (env.AI_URL
   : env.AI);
 
 /**
- * One answer from a model, read by `parse`: Gemini first (only with GEMINI_API_KEY set; its free tier gives 500 a day,
- * 15 a minute, shared by every use), or DeepSeek on Workers AI first when `deepseekFirst`; when the first one says no,
- * stays silent or answers something `parse` refuses, the other answers. Throws when neither said anything usable.
- * `by` says which answered, `missed` why the first one didn't.
+ * One answer from a model, read by `parse`: the free Gemini first (only with GEMINI_API_KEY set; its free tier gives
+ * 500 a day, 15 a minute, shared by every use); when it says no, stays silent or answers something `parse` refuses,
+ * DeepSeek on Workers AI (paid), if `mayPay` (the day's PAID_PER_DAY, kept by the caller) lets it. Throws when neither
+ * said anything usable. `by` says which answered, `missed` why Gemini didn't.
  */
-export async function complete(env, messages, parse, { json = false, effort = 'high', deepseekFirst = false } = {}) {
+export async function complete(env, messages, parse, { json = false, effort = 'high', mayPay = async () => true } = {}) {
   const gemini = async () => {
     // A busy Gemini can hang for minutes before it gives up (HTTP 524), with the asker waiting; past GEMINI_WAIT the
     // other model answers instead. The wait covers reading the answer too, so a stalled body can't hang either.
@@ -101,6 +104,8 @@ export async function complete(env, messages, parse, { json = false, effort = 'h
     }
   };
   const deepseek = async () => {
+    if (!(await mayPay()))
+      throw new Error("DeepSeek not asked: the day's paid answers are used");
     try {
       const out = await aiOf(env).run(IDEA_MODEL, {
         messages,
@@ -114,26 +119,28 @@ export async function complete(env, messages, parse, { json = false, effort = 'h
       throw new Error(`DeepSeek ${e.message}`);
     }
   };
-  const order = env.GEMINI_API_KEY ? (deepseekFirst ? [deepseek, gemini] : [gemini, deepseek]) : [deepseek];
   let missed = null;
-  for (const [i, run] of order.entries()) {
+  if (env.GEMINI_API_KEY) {
     try {
-      return { ...(await run()), missed };
+      return { ...(await gemini()), missed };
     } catch (e) {
-      if (i === order.length - 1)
-        throw e;
       missed = e.message;
     }
+  }
+  try {
+    return { ...(await deepseek()), missed };
+  } catch (e) {
+    throw new Error([missed, e.message].filter(Boolean).join('; '));
   }
 }
 
 /** What a model said about one post, checked (complete above). */
-export async function readIdea(env, features, post, book = '') {
+export async function readIdea(env, features, post, book = '', mayPay = undefined) {
   const user = [`Title: ${post.title}`, post.tags.length ? `Tags: ${post.tags.join(', ')}` : '', '', post.text]
     .filter((l, i) => l || i === 2).join('\n').slice(0, POST_MAX);
   const system = SYSTEM(features || FEATURES_FALLBACK)
     + (book ? `\n\nWhat users run into with Bloxkeep, and its known limits (use it to judge what exists and what can't be done):\n${book}` : '');
-  return complete(env, [{ role: 'system', content: system }, { role: 'user', content: user }], parseIdea, { json: true });
+  return complete(env, [{ role: 'system', content: system }, { role: 'user', content: user }], parseIdea, { json: true, mayPay });
 }
 
 /** A model's answer (OpenAI's shape) as the card's fields; its JSON may come wrapped in a code block or words. */

@@ -22,7 +22,7 @@ import { PRICES_EVERY, PRICES_RETRY, PRICE_SOURCES, readPrices } from './prices.
 import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SOURCES, POPULAR_GAMES, apiOf, readBatch } from './wiki.js';
 import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
-import { FEATURES_EVERY, IDEAS_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
+import { FEATURES_EVERY, IDEAS_PER_DAY, PAID_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
 import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
@@ -1551,7 +1551,7 @@ export class Gateway extends DurableObject {
       text: String(d.content ?? ''),
       tags: (thread.applied_tags ?? []).map(id => names.get(id)).filter(Boolean),
     };
-    const idea = await readIdea(this.env, await this.features(), post, await this.book());
+    const idea = await readIdea(this.env, await this.features(), post, await this.book(), () => this.mayPay());
     const sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, ideaMessage(idea, d.id));
     const reacted = [];
     for (const emoji of ['👍', '👎'])
@@ -1598,6 +1598,25 @@ export class Gateway extends DurableObject {
   }
 
   /** The knowledge book (asks.js), read again every BOOK_EVERY; the last one read while it can't be. */
+  /**
+   * Whether the paid model (ideas.js complete) may answer once more today: true, and counted, while the day's
+   * PAID_PER_DAY (UTC) aren't used; the first time they are, a log line says so.
+   */
+  async mayPay() {
+    const day = new Date().toISOString().slice(0, 10), most = Number(this.env.PAID_PER_DAY) || PAID_PER_DAY;
+    const used = (await this.ctx.storage.get('paid-day')) ?? {};
+    const n = used.day === day ? used.n : 0;
+    if (n >= most) {
+      if (!used.full)
+        await this.ctx.storage.put('paid-day', { day, n, full: true });
+      if (!used.full)
+        this.log('ask', `the day's ${most} paid answers are used: only the free model answers until tomorrow (UTC)`);
+      return false;
+    }
+    await this.ctx.storage.put('paid-day', { day, n: n + 1 });
+    return true;
+  }
+
   /** Roblox's most played games now (asks.js topGames), read at most every TOP_EVERY; empty when Roblox can't be read. */
   async topGames() {
     if (this.topAt && Date.now() - this.topAt < TOP_EVERY)
@@ -1701,10 +1720,8 @@ export class Gateway extends DurableObject {
       ...(top.length ? ['', "Most played on Roblox now (Roblox's Top Playing Now chart, players in game):", ...top] : [])].join('\n');
     const commands = words('en').cmds.map(([c, t]) => `${c}: ${t}`).join('\n')
       + '\n/pc status, /pc preset, /pc close, /pc switch, /pc screenshot, /pc watch, /pc link, /pc unlink';
-    // The two models take turns going first, so both get used and neither's limits are reached as fast.
-    const deepseekFirst = (this.askTurn = (this.askTurn ?? 0) + 1) % 2 === 0;
     const got = await answer(this.env, { book, features, live, places, commands, emoji: emojiList(emojis) }, {
-      history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, deepseekFirst, now,
+      history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, mayPay: () => this.mayPay(), now,
     });
     let sent = null, reacted = null;
     if (got.reply)
