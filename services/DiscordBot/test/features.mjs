@@ -390,12 +390,12 @@ try {
   check('/board set posts the board', posts('b1').length === 1 && embedOf(posts('b1')[0])?.title === 'Roblox and Bloxkeep now' && /<#b1>/.test(r.json?.data.content ?? ''), JSON.stringify(posts('b1')[0]?.body));
   // …and the downloads board beside it in the same server: how to get Bloxkeep, its version, date and downloads, the files.
   r = await interact(command('board', { guild: 'g2', locale: 'en-US', sub: 'set', options: [opt('channel', 'd1'), opt('kind', 'downloads', 3)] }));
-  const dl = posts('d1')[0], dlFields = Object.fromEntries((embedOf(dl)?.fields ?? []).map(f => [f.name, f.value]));
+  const dl = posts('d1')[0], dlText = embedOf(dl)?.description ?? '';
   check('/board set kind:downloads posts the downloads board', posts('d1').length === 1 && embedOf(dl)?.title === 'Get Bloxkeep' && /<#d1>/.test(r.json?.data.content ?? '')
-    && /Only get Bloxkeep from these links/.test(embedOf(dl)?.description ?? '') && /`1\.0\.7`/.test(dlFields.Version ?? '')
-    && dlFields.Released === `<t:${Date.parse('2026-11-30T11:12:44Z') / 1000}:R>` && dlFields.Downloads === '45'
-    && ['Bloxkeep-Setup.exe', 'Bloxkeep-Setup-Offline.exe', 'Bloxkeep-Portable.zip'].every(n => JSON.stringify(dlFields).includes(n))
-    && linksOf(dl).length === 5 && linksOf(dl)[1].endsWith('/Bloxkeep-Portable.zip'), JSON.stringify(dl?.body));
+    && /^Official links are only here/.test(dlText) && /\*\*Bloxkeep · 1\.0\.7\*\*/.test(dlText)
+    && dlText.includes(`Out <t:${Date.parse('2026-11-30T11:12:44Z') / 1000}:R>`) && dlText.includes('45 downloads')
+    && ['Bloxkeep-Setup.exe', 'Bloxkeep-Setup-Offline.exe', 'Bloxkeep-Portable.zip'].every(n => dlText.includes(`/releases/latest/download/${n})`))
+    && !embedOf(dl)?.fields?.length && !embedOf(dl)?.timestamp && linksOf(dl).length === 0, JSON.stringify(dl?.body));
   r = await interact(command('board', { guild: 'g2', locale: 'en-US', sub: 'off', options: [opt('kind', 'downloads', 3)] }));
   check('/board off kind:downloads: only that board stops', /no longer updated/.test(r.json?.data.content ?? ''), r.json?.data.content);
 

@@ -71,11 +71,10 @@ const W = {
     bloxkeepAbout: 'A free Windows app for your Roblox accounts: sign in once, open several Roblox windows at once, presets, auto-rejoin and play-time statistics. Everything stays on your PC.',
     next: 'Coming', nothing: 'Nothing yet', robloxNow: 'Roblox now', changedAt: 'Last change', bloxkeep: 'Bloxkeep',
     board: 'Roblox and Bloxkeep now',
-    getBloxkeep: 'Get Bloxkeep', downloads: 'Downloads', installer: 'Installer', offline: 'Offline installer', portable: 'Portable',
-    whatsNew: "What's new",
-    needs: 'Windows 10 or 11, 64-bit. The installer keeps Bloxkeep up to date by itself; the portable ZIP runs without installing.',
-    onlyHere: "**Only get Bloxkeep from these links.** It is free, and it is never sent as a ZIP in DMs or under a YouTube video: copies like that steal Roblox accounts.",
-    keptUp: 'This message updates itself with each new version.',
+    getBloxkeep: 'Get Bloxkeep', installer: 'Installer', offline: 'Offline installer', portable: 'Portable ZIP',
+    official: site => `Official links are only here and on [the website](${site}). Bloxkeep is never sent in DMs or under YouTube videos.`,
+    needs: 'Windows 10 or 11, 64-bit. Updates itself.',
+    out: 'Out', downloadsN: n => `${n} downloads`, byBot: 'kept up to date by the bot',
     help: "What Bloxkeep's bot can do", addBot: 'Add to your server',
     cmds: [
       ['/multi', 'Does Multi-Roblox work on the current Roblox, and on the one coming next'],
@@ -107,11 +106,10 @@ const W = {
     bloxkeepAbout: 'App miễn phí trên Windows để quản lý tài khoản Roblox: đăng nhập một lần, mở nhiều cửa sổ Roblox cùng lúc, Preset, tự vào lại game và thống kê thời gian chơi. Mọi thứ nằm trên máy bạn.',
     next: 'Sắp ra', nothing: 'Chưa có', robloxNow: 'Roblox hiện tại', changedAt: 'Thay đổi lần cuối', bloxkeep: 'Bloxkeep',
     board: 'Roblox và Bloxkeep lúc này',
-    getBloxkeep: 'Tải Bloxkeep', downloads: 'Lượt tải', installer: 'Bộ cài', offline: 'Bộ cài offline', portable: 'Bản portable',
-    whatsNew: 'Có gì mới',
-    needs: 'Windows 10 hoặc 11, 64-bit. Bộ cài tự giữ Bloxkeep luôn là bản mới; bản portable giải nén là chạy, không cần cài.',
-    onlyHere: '**Chỉ tải Bloxkeep từ các link này.** Bloxkeep miễn phí và không bao giờ được gửi dạng ZIP qua tin nhắn hay dưới video YouTube: những bản như vậy lấy trộm tài khoản Roblox.',
-    keptUp: 'Tin này tự cập nhật mỗi khi có bản mới.',
+    getBloxkeep: 'Tải Bloxkeep', installer: 'Bộ cài', offline: 'Bộ cài offline', portable: 'Bản ZIP',
+    official: site => `Link chính thức chỉ có ở đây và trên [trang web](${site}). Bloxkeep không bao giờ được gửi qua tin nhắn hay dưới video YouTube.`,
+    needs: 'Windows 10 hoặc 11, 64-bit. Tự cập nhật.',
+    out: 'Ra', downloadsN: n => `${n} lượt tải`, byBot: 'bot tự cập nhật tin này',
     help: 'Bot Bloxkeep làm được gì', addBot: 'Thêm vào server của bạn',
     cmds: [
       ['/multi', 'Multi-Roblox có chạy trên bản Roblox hiện tại và bản sắp ra không'],
@@ -287,22 +285,24 @@ export function boardEmbed(l, snap) {
 }
 
 /**
- * The downloads board (/board set kind:downloads): what Bloxkeep is, where to get it and nowhere else, its newest version
- * and the install files; edited in place with each new version. downloads: the install files' downloads (null until read).
+ * The downloads board (/board set kind:downloads): where to get Bloxkeep and nowhere else, the newest version and its three
+ * files, in a few short lines; edited in place with each new version. downloads: the install files' downloads (null until read).
  */
 export function downloadsMessage(l, snap, downloads) {
   const w = W[l], b = snap?.bloxkeep;
-  const file = (name, url) => `[${code(name)}](${url})`;
+  const facts = [b?.at ? `${w.out} ${stamp(b.at)}` : null, b ? `[${w.whatsNew}](${b.url})` : null,
+    Number.isInteger(downloads) ? w.downloadsN(atLeast(downloads)) : null].filter(Boolean);
+  const lines = [
+    w.official(SITE), '',
+    `**Bloxkeep${b ? ` · ${b.version}` : ''}**`,
+    `**Windows** → [${w.installer}](${SETUP}) · [${w.offline}](${OFFLINE}) · [${w.portable}](${PORTABLE})`,
+    w.needs,
+    ...(facts.length ? [`-# ${facts.join(' · ')}`] : []),
+  ];
+  // No time on it and no buttons: the links are in the lines (components [] also clears an older board's buttons).
   return {
-    embeds: [embed(w.getBloxkeep, COLOR.blurple, [w.bloxkeepAbout, w.needs, w.onlyHere, `-# ${w.keptUp}`].join('\n\n'), [
-      { name: w.version, value: b ? `[${code(b.version)}](${b.url})` : '?', inline: true },
-      { name: w.released, value: b?.at ? stamp(b.at) : '?', inline: true },
-      { name: w.downloads, value: Number.isInteger(downloads) ? atLeast(downloads) : '?', inline: true },
-      { name: w.installer, value: file('Bloxkeep-Setup.exe', SETUP), inline: true },
-      { name: w.offline, value: file('Bloxkeep-Setup-Offline.exe', OFFLINE), inline: true },
-      { name: w.portable, value: file('Bloxkeep-Portable.zip', PORTABLE), inline: true },
-    ], 'Downloads', { url: SITE })],
-    components: [buttons([[w.download, SETUP], [w.portable, PORTABLE], [w.site, SITE], ['GitHub', REPO], ...(b ? [[w.whatsNew, b.url]] : [])])],
+    embeds: [embed(w.getBloxkeep, COLOR.yellow, lines.join('\n'), [], w.byBot, { url: SITE, timestamp: undefined })],
+    components: [],
     allowed_mentions: { parse: [] },
   };
 }
