@@ -198,6 +198,7 @@ const src = http.createServer((req, res) => {
   }
   // The knowledge book's stand-in (asks.js readBook; the real one is in the worker's KV store).
   if (req.url === '/knowledge') { res.writeHead(200); return res.end('# Book\n### Roblox closes my other windows\n- Close every Roblox, including the one in the tray.'); }
+  if (req.url === '/pic.png') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end('PNG!'); }
   if (req.url === '/readme') { res.writeHead(200); return res.end('# Bloxkeep\n## Features\n<b>Multi-Roblox</b><br>Several Roblox windows at once.\n## Download and install\nRun the setup.'); }
   if (req.url === '/watch.json') return json(watch);
   if (req.url === '/status.json') return json({ result: { status_overall: { status_code: status.code }, status: ['User', 'Player', 'Creator'].map(name => ({ name, status_code: status.code })), incidents: status.code > 100 ? [{ name: 'Players can\'t join' }] : [] } });
@@ -1054,6 +1055,20 @@ try {
     && sHang.recent.some(e => e.kind === 'ask' && /^q10 chat by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017 \(Gemini silent for 2 s\): answer HTTP 200/.test(e.detail)),
     `${toBot('ask1').length} ${Date.now() - hungAt} ms ${JSON.stringify(sHang.recent?.filter(e => e.kind === 'ask').slice(-2))}`);
   geminiDown = true;
+  aiAnswer = { reply: 'That yellow **Not working yet**: close the Roblox in the tray first.', react: '', note: '' };
+  await sleep(3000);
+  say('q11', 'ask1', { content: '', attachments: [
+    { id: 'a1', filename: 'shot.png', content_type: 'image/png', size: 4, url: `http://127.0.0.1:${SRC}/pic.png` },
+    { id: 'a2', filename: 'funny.gif', content_type: 'image/gif', size: 4, url: `http://127.0.0.1:${SRC}/pic.png` },
+  ] });
+  await waitFor(() => toBot('ask1').length === 3, 8000);
+  const sPic = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json(), picTurn = aiAsked.at(-1)?.messages?.[1]?.content;
+  check('…a picture with no words: answered, the picture sent to the model with the message (a GIF not), the log says so',
+    toBot('ask1')[2]?.body?.content === aiAnswer.reply && Array.isArray(picTurn) && picTurn.length === 2
+    && picTurn[0].type === 'text' && /Their new message:\nAsker: \(\+2 pictures\)\n\(1 picture from it shown below; 1 not shown/.test(picTurn[0].text)
+    && picTurn[1].type === 'image_url' && picTurn[1].image_url.url === `data:image/png;base64,${Buffer.from('PNG!').toString('base64')}`
+    && sPic.recent.some(e => e.kind === 'ask' && /^q11 chat by .*, 1 picture\(s\) seen, 1 not: answer HTTP 200/.test(e.detail)),
+    `${toBot('ask1').length} ${picTurn?.length} ${JSON.stringify(picTurn?.[0]?.text?.slice(-160))} ${JSON.stringify(picTurn?.[1])?.slice(0, 120)} ${JSON.stringify(sPic.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
 
   let s = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
   check('the bot stayed online throughout', s.state === 'online', s.state);

@@ -52,8 +52,8 @@ and when its connection started and ended), each server's choices made with `/no
 shows you a captcha; the bot remembers its code (for five minutes) and when you asked (for ten, to limit tries) with
 your Discord id, in memory only, and gives you the server's role once you type the code right. The chart in `/online` (for Bloxkeep's developers) is drawn by [QuickChart](https://quickchart.io) from the last seven days' highest numbers of Bloxkeep apps open at once, and nothing else. In the Bloxkeep server's `#ideas`, a new post's title, tags and text (not your name) are sent once to an AI that writes the bot's answer under it: Google's Gemini, on its free tier, where Google may use what it is sent to improve its products, or else Cloudflare's Workers AI, which keeps nothing. The bot keeps only that it answered the post. The bot also talks in that server: every message
 in `#ask-bloxkeep`, and messages that mention it in a `#help` post. For each answer, your message, the last few
-messages before it there (up to 10, from the last two hours) and the names shown with them go once to that AI (not
-pictures). The bot keeps, under your Discord id, when you last talked to it, how many answers it gave you that day, and
+messages before it there (up to 10, from the last two hours) and the names shown with them go once to that AI, with
+the pictures in your message (up to 3; not the pictures in the messages before it). The bot keeps, under your Discord id, when you last talked to it, how many answers it gave you that day, and
 one short line the AI writes about what you asked (for example "Multi-Roblox closes windows; English"); all of it is
 forgotten after 60 days without talking to the bot. Ask a moderator to have it removed sooner.
 

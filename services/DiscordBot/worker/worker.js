@@ -23,7 +23,7 @@ import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SO
 import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { FEATURES_EVERY, IDEAS_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
-import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, emojiList, lineOf, nameOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook } from './asks.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
   COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
@@ -1680,14 +1680,15 @@ export class Gateway extends DurableObject {
       this.forgetOldPeople(now).catch(() => {});
     api(this.env, 'POST', `/channels/${d.channel_id}/typing`).catch(() => {});
 
-    const [history, emojis, book, features, snap] = await Promise.all([
+    const [history, emojis, book, features, snap, pictures] = await Promise.all([
       this.recentLines(d, place, now), this.communityEmojis(), this.book(), this.features(), this.snapshot().catch(() => null),
+      picturesOf(d.attachments),
     ]);
     const live = [`Today: ${day} (UTC).`, ...presenceLines(snap, this.countHere(now)).slice(0, -1)].join('\n');
     const commands = words('en').cmds.map(([c, t]) => `${c}: ${t}`).join('\n')
       + '\n/pc status, /pc preset, /pc close, /pc switch, /pc screenshot, /pc watch, /pc link, /pc unlink';
     const got = await answer(this.env, { book, features, live, places, commands, emoji: emojiList(emojis) }, {
-      history, message: lineOf(d, me), name: nameOf(d), person, place, now,
+      history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, now,
     });
     let sent = null, reacted = null;
     if (got.reply)
@@ -1696,7 +1697,8 @@ export class Gateway extends DurableObject {
     if (reaction)
       reacted = await api(this.env, 'PUT', `/channels/${d.channel_id}/messages/${d.id}/reactions/${encodeURIComponent(reaction)}/@me`);
     await this.ctx.storage.put(`who:${who}`, { seen: now, note: got.note || person?.note || '', day, n: theirs + 1 });
-    this.log('ask', `${d.id} ${place} by ${got.by}${got.geminiError ? ` (${got.geminiError})` : ''}${book ? '' : ' without the book'}: `
+    const pics = pictures.seen.length || pictures.skipped ? `, ${pictures.seen.length} picture(s) seen${pictures.skipped ? `, ${pictures.skipped} not` : ''}` : '';
+    this.log('ask', `${d.id} ${place} by ${got.by}${got.geminiError ? ` (${got.geminiError})` : ''}${book ? '' : ' without the book'}${pics}: `
       + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${reacted ? `, react HTTP ${reacted.status}` : ''}`
       + (sent?.status === 403 ? ' (the bot needs Send Messages there)' : '') + (reacted?.status === 403 ? ' (the bot needs Add Reactions there)' : ''));
   }
