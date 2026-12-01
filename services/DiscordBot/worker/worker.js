@@ -23,7 +23,7 @@ import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SO
 import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { FEATURES_EVERY, IDEAS_PER_DAY, PAID_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
-import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
   COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
@@ -938,7 +938,7 @@ export class Gateway extends DurableObject {
         if (!await this.isDeveloper(i.member?.user?.id ?? i.user?.id))
           return reply(onlineMessage(this.onlineNow(), null, null, false));
         const key = await dashboardKey(this.env.DISCORD_TOKEN);
-        return reply(onlineMessage(this.onlineNow(), key ? `${this.env.PUBLIC_URL || PUBLIC_URL}/online?key=${key}` : null, await this.botReach()), true);
+        return reply(onlineMessage(this.onlineNow(), key ? `${this.env.PUBLIC_URL || PUBLIC_URL}/online?key=${key}` : null, await this.botReach(), true, await this.gapsNow()), true);
       }
     }
     if (!i.guild_id)
@@ -1049,6 +1049,20 @@ export class Gateway extends DurableObject {
       return { reply: instead(res.ok ? r.verifyDone : r.verifyCant(v.role)) };
     }
     return { reply: mine({ content: '?' }) };
+  }
+
+  /** The topics the bot's notes didn't answer in the last 7 days, the most asked first: [{topic, n}]. */
+  async gapsNow(now = Date.now()) {
+    const counts = new Map();
+    for (const g of (await this.ctx.storage.get('gaps')) ?? []) {
+      if (now - g.at > 7 * 86_400_000)
+        continue;
+      const key = g.topic.toLowerCase();
+      const seen = counts.get(key) ?? { topic: g.topic, n: 0 };
+      seen.n++;
+      counts.set(key, seen);
+    }
+    return [...counts.values()].sort((a, b) => b.n - a.n);
   }
 
   /** Bloxkeep's developers: the application's owner, or its team's owner and admins (asked Discord now and then). */
@@ -1730,8 +1744,14 @@ export class Gateway extends DurableObject {
     if (reaction)
       reacted = await api(this.env, 'PUT', `/channels/${d.channel_id}/messages/${d.id}/reactions/${encodeURIComponent(reaction)}/@me`);
     await this.ctx.storage.put(`who:${who}`, { seen: now, note: got.note || person?.note || '', day, n: theirs + 1 });
+    if (got.gap) {
+      const gaps = ((await this.ctx.storage.get('gaps')) ?? []).filter(g => now - g.at < GAPS_FOR);
+      gaps.push({ at: now, topic: got.gap });
+      await this.ctx.storage.put('gaps', gaps.slice(-GAPS_KEPT));
+    }
+    const tokens = got.tokens ? `, ${got.tokens.cached}/${got.tokens.read} tokens cached` : '';
     const pics = pictures.seen.length || pictures.skipped ? `, ${pictures.seen.length} picture(s) seen${pictures.skipped ? `, ${pictures.skipped} not` : ''}` : '';
-    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${pics}`
+    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${pics}${tokens}`
       + `${got.looked ? `, looked up "${got.looked}"${got.lookupError ? ` (${got.lookupError})` : ''}` : ''}: `
       + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${reacted ? `, react HTTP ${reacted.status}` : ''}`
       + (sent?.status === 403 ? ' (the bot needs Send Messages there)' : '') + (reacted?.status === 403 ? ' (the bot needs Add Reactions there)' : ''));
@@ -1759,6 +1779,10 @@ export class Gateway extends DurableObject {
     const gone = [...(await this.ctx.storage.list({ prefix: 'who:' }))].filter(([, p]) => now - (p?.seen ?? 0) > FORGET_AFTER).map(([k]) => k);
     for (let i = 0; i < gone.length; i += 128)
       await this.ctx.storage.delete(gone.slice(i, i + 128));
+    const gaps = (await this.ctx.storage.get('gaps')) ?? [];
+    const kept = gaps.filter(g => now - g.at < GAPS_FOR);
+    if (kept.length < gaps.length)
+      await this.ctx.storage.put('gaps', kept);
   }
 
   /** The community server's custom emoji, asked Discord at most hourly. */

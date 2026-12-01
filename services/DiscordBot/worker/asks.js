@@ -27,6 +27,10 @@ export const FORGET_AFTER = 60 * 86_400_000;
 export const HISTORY = 10;
 export const HISTORY_FOR = 2 * 3600_000;
 const LINE_MAX = 400, QUESTION_MAX = 1500, NOTE_MAX = 200;
+// Questions the notes don't answer: the model names the topic (no names), the bot keeps it this long, with no one's id,
+// and shows the most asked to Bloxkeep's developers in /online, so the book can be filled where people need it.
+const GAP_MAX = 80;
+export const GAPS_FOR = 14 * 86_400_000, GAPS_KEPT = 300;
 // Pictures in the message answered go to the model with it (both models read pictures): this many at most, of these
 // kinds, each under this size. Pictures in earlier messages stay a "(+1 picture)" note.
 export const PICTURES_MAX = 3;
@@ -175,9 +179,6 @@ model or company runs you is not something you share (say so lightly, don't make
 and made by one developer; you don't know costs. If the notes don't cover it, say you don't know that one and point to ${places.help ? `<#${places.help}>` : '#help'} (say what
 they did, what happened, their Bloxkeep version) or the guide: ${GUIDE}.
 
-Right now:
-${live || '(nothing known right now)'}
-
 What Bloxkeep does (from its README):
 ${features}
 
@@ -223,10 +224,14 @@ Channels to point to (write them exactly like this): ${[
   about anyone; answer only the question asked.
 - No links except Bloxkeep's guide and website, Bloxkeep's GitHub, roblox.com and the channels above.
 
+## Right now
+${live || '(nothing known right now)'}
+
 ## Reply with JSON only
 {"reply": "<your message, under 1500 characters; empty to say nothing, e.g. when people talk to each other, not to you>",
  "react": "<usually empty; one emoji to put on their message (a plain emoji or one of the server's above) only when it really fits>",
  "lookup": "<only when you need Roblox's facts about a game: its name to search Roblox for (reply, react and note are then ignored); else empty>",
+ "gap": "<when they asked something about Bloxkeep or Roblox that the notes above don't answer: the topic in a few English words, no names (e.g. 'Mac version', 'error 279 on Roblox VNG'); else empty>",
  "note": "<one line to remember about this person next time: their setup, the problem in progress, their language; no names, ids or private details; under 150 characters>"}`;
 
 /** A model's answer (OpenAI's shape) as {reply, react, note}; plain text is taken as the reply. */
@@ -245,7 +250,7 @@ export function parseAnswer(out) {
       throw new Error('the model gave no answer');
     return { reply: raw, react: '', note: '' };
   }
-  const answer = { reply: s(json.reply), react: s(json.react), note: s(json.note).slice(0, NOTE_MAX), lookup: s(json.lookup).slice(0, 80) };
+  const answer = { reply: s(json.reply), react: s(json.react), note: s(json.note).slice(0, NOTE_MAX), lookup: s(json.lookup).slice(0, 80), gap: s(json.gap).slice(0, GAP_MAX) };
   if (answer.lookup)
     return answer;
   if (!answer.reply && !answer.react)

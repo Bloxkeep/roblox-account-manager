@@ -193,8 +193,8 @@ const clean = s => s.replace(/[\\_*~`|>#-]/g, m => '\\' + m);
 
 /** /online's card: online now with today's peak and the last 7 days as a chart, then what's played; for Bloxkeep's
  * developers (full) also, under a line, today's installs and removals, the versions in use, how far the bot reaches and
- * the dashboard link. */
-export function onlineMessage(o, link, bot, full = true) {
+ * the dashboard link, and the questions the bot's notes didn't answer this week (`gaps`, [{topic, n}]). */
+export function onlineMessage(o, link, bot, full = true, gaps = []) {
   const time = at => `<t:${Math.floor(at / 1000)}:t>`;
   const text = content => ({ type: 10, content });
   const line = { type: 14, divider: true, spacing: 1 };
@@ -215,6 +215,7 @@ export function onlineMessage(o, link, bot, full = true) {
     `Had it a day **${ages.new ?? 0}** · a week **${ages.week ?? 0}** · longer **${ages.old ?? 0}**`,
     ...(versions ? [`Versions ${versions}`] : []),
     `Watch remotely ${count(o.watching ?? 0, 'PC', 'PCs')} now · ${count(t.watchers ?? 0, 'PC', 'PCs')} today`,
+    ...(gaps.length ? [`Bot didn't know (7 days): ${gaps.slice(0, 8).map(g => `${clean(g.topic)}${g.n > 1 ? ` (**${g.n}**)` : ''}`).join(' · ')}`] : []),
     ...(bot ? [`Bot in ${count(bot.servers, 'server', 'servers')} · ${count(bot.installs, 'user install', 'user installs')} · ${count(bot.linked, 'PC linked', 'PCs linked')}`] : []),
     `-# Online: the app said it's open within ${o.forMinutes} minutes. People: different PCs that day.`,
   ].join('\n') : null;

@@ -55,7 +55,10 @@ in `#ask-bloxkeep`, and messages that mention it in a `#help` post. For each ans
 messages before it there (up to 10, from the last two hours) and the names shown with them go once to that AI, with
 the pictures in your message (up to 3; not the pictures in the messages before it). The bot keeps, under your Discord id, when you last talked to it, how many answers it gave you that day, and
 one short line the AI writes about what you asked (for example "Multi-Roblox closes windows; English"); all of it is
-forgotten after 60 days without talking to the bot. Ask a moderator to have it removed sooner.
+forgotten after 60 days without talking to the bot. Ask a moderator to have it removed sooner. When the bot's notes
+don't cover a question, the AI also names its topic in a few words (for example "Mac version"); the bot keeps that topic
+for 14 days with no name, id or message, and shows the most asked ones only to Bloxkeep's developers, to know what to
+write notes about.
 
 Each of these services has its own privacy policy: [Roblox](https://www.roblox.com/info/privacy),
 [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement),

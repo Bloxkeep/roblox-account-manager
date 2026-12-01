@@ -19,7 +19,7 @@ export const OPENROUTER_MODELS = ['google/gemma-4-31b-it:free', 'nvidia/nemotron
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const OPENROUTER_WAIT = 20_000;
 // Last, Workers AI's: DeepSeek V4.1 Flash, thinking first (paid plan: $0.30 per million tokens in, $1.20
-// out; about half a cent an answer with the book).
+// out; about half a cent an answer with the book, about a fifth of a cent once the book is in its cache).
 export const IDEA_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1017';
 // It answers at most this many times a day (UTC), ideas and chat together, so it costs at most about $0.25 a day
 // whatever happens; past that only the free models answer.
@@ -82,8 +82,19 @@ built. Use size "no" only for something against Roblox's rules, unsafe for accou
  * stand-in at AI_URL that gets the model and its input as JSON.
  */
 export const aiOf = env => (env.AI_URL
-  ? { run: async (model, input) => (await fetch(env.AI_URL, { method: 'POST', body: JSON.stringify({ model, ...input }) })).json() }
+  ? { run: async (model, input, options) => (await fetch(env.AI_URL, { method: 'POST', headers: options?.extraHeaders ?? {}, body: JSON.stringify({ model, ...input }) })).json() }
   : env.AI);
+
+// Workers AI keeps the start of a prompt it has seen (the instructions and the knowledge book, the same every time) and
+// bills it at a fiftieth of the price ($0.006 per million tokens instead of $0.30), on the copy of the model that saw it:
+// this name sends the bot's asks to the same copy. The prompts put what changes (the conversation, "Right now") last.
+const AI_AFFINITY = 'bloxkeep-bot';
+
+/** How many tokens a model read, and how many of them came from its cache (OpenAI's usage shape), when it says. */
+const tokensOf = out => {
+  const u = out?.usage, read = u?.prompt_tokens;
+  return typeof read === 'number' ? { read, cached: u.prompt_tokens_details?.cached_tokens ?? u.cached_tokens ?? 0 } : null;
+};
 
 /**
  * One answer from a model, read by `parse`, from the first that answers something `parse` takes: the free Gemini
@@ -107,7 +118,7 @@ export async function complete(env, messages, parse, { json = false, effort = 'h
       const out = await res.json();
       if (out?.error)
         throw new Error(`error ${out.error.code ?? ''}`.trim());
-      return { ...parse(out), by: typeof out?.model === 'string' && out.model ? out.model : body.model };
+      return { ...parse(out), by: typeof out?.model === 'string' && out.model ? out.model : body.model, tokens: tokensOf(out) };
     } catch (e) {
       throw new Error(`${name} ${e.name === 'TimeoutError' ? `silent for ${Math.round(wait / 1000)} s` : e.message}`);
     }
@@ -145,8 +156,8 @@ export async function complete(env, messages, parse, { json = false, effort = 'h
         reasoning_effort: effort,
         max_completion_tokens: 6000,
         temperature: 0.3,
-      });
-      return { ...parse(out), by: IDEA_MODEL };
+      }, { extraHeaders: { 'x-session-affinity': AI_AFFINITY } });
+      return { ...parse(out), by: IDEA_MODEL, tokens: tokensOf(out) };
     } catch (e) {
       throw new Error(`DeepSeek ${e.message}`);
     }
