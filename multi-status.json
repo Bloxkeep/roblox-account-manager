@@ -333,12 +333,13 @@
         "WndProcessCheck"
       ],
       "added": [],
-      "removed": []
+      "removed": [],
+      "liveAt": "2026-12-01T17:03:47Z"
     }
   ],
   "live": {
-    "version": "0.748.0.7481526",
-    "hash": "version-2c6fd5e09aaf4cfa"
+    "version": "0.749.0.7491426",
+    "hash": "version-a6be0dc9d0dd480e"
   },
   "future": {
     "version": "0.749.0.7491426",
@@ -349,7 +350,7 @@
     "DFIntWindowsAppReloadTrackingThrottleHundredthsPercent": "50",
     "FFlagRemoveSingleInstanceSempahore": "True"
   },
-  "changedAt": "2026-12-01T00:13:46Z",
+  "changedAt": "2026-12-01T17:03:48Z",
   "beta": {
     "version": "0.749.0.7491426",
     "hash": "version-a6be0dc9d0dd480e"
