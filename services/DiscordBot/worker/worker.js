@@ -1556,7 +1556,7 @@ export class Gateway extends DurableObject {
     const reacted = [];
     for (const emoji of ['👍', '👎'])
       reacted.push((await api(this.env, 'PUT', `/channels/${d.channel_id}/messages/${d.id}/reactions/${encodeURIComponent(emoji)}/@me`)).status);
-    this.log('idea', `${d.id} ${idea.lang} ${idea.size} by ${idea.by}${idea.geminiError ? ` (${idea.geminiError})` : ''}: answer HTTP ${sent.status}, votes HTTP ${reacted.join('/')}`
+    this.log('idea', `${d.id} ${idea.lang} ${idea.size} by ${idea.by}${idea.missed ? ` (${idea.missed})` : ''}: answer HTTP ${sent.status}, votes HTTP ${reacted.join('/')}`
       + (sent.status === 403 ? ' (the bot needs Send Messages in Threads in #ideas)' : '')
       + (reacted.includes(403) ? ' (the bot needs Add Reactions in #ideas)' : ''));
   }
@@ -1687,8 +1687,10 @@ export class Gateway extends DurableObject {
     const live = [`Today: ${day} (UTC).`, ...presenceLines(snap, this.countHere(now)).slice(0, -1)].join('\n');
     const commands = words('en').cmds.map(([c, t]) => `${c}: ${t}`).join('\n')
       + '\n/pc status, /pc preset, /pc close, /pc switch, /pc screenshot, /pc watch, /pc link, /pc unlink';
+    // The two models take turns going first, so both get used and neither's limits are reached as fast.
+    const deepseekFirst = (this.askTurn = (this.askTurn ?? 0) + 1) % 2 === 0;
     const got = await answer(this.env, { book, features, live, places, commands, emoji: emojiList(emojis) }, {
-      history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, now,
+      history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, deepseekFirst, now,
     });
     let sent = null, reacted = null;
     if (got.reply)
@@ -1698,7 +1700,7 @@ export class Gateway extends DurableObject {
       reacted = await api(this.env, 'PUT', `/channels/${d.channel_id}/messages/${d.id}/reactions/${encodeURIComponent(reaction)}/@me`);
     await this.ctx.storage.put(`who:${who}`, { seen: now, note: got.note || person?.note || '', day, n: theirs + 1 });
     const pics = pictures.seen.length || pictures.skipped ? `, ${pictures.seen.length} picture(s) seen${pictures.skipped ? `, ${pictures.skipped} not` : ''}` : '';
-    this.log('ask', `${d.id} ${place} by ${got.by}${got.geminiError ? ` (${got.geminiError})` : ''}${book ? '' : ' without the book'}${pics}: `
+    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${pics}: `
       + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${reacted ? `, react HTTP ${reacted.status}` : ''}`
       + (sent?.status === 403 ? ' (the bot needs Send Messages there)' : '') + (reacted?.status === 403 ? ' (the bot needs Add Reactions there)' : ''));
   }

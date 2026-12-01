@@ -11,7 +11,7 @@ export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 // How long Gemini gets, thinking included, before the other model answers instead.
 const GEMINI_WAIT = 15_000;
-// After that, Workers AI's model: DeepSeek V4.1 Flash, thinking first (paid plan: $0.30 per million tokens in, $1.20
+// The other model, Workers AI's: DeepSeek V4.1 Flash, thinking first (paid plan: $0.30 per million tokens in, $1.20
 // out; well under a cent an idea).
 export const IDEA_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1017';
 // At most this many ideas read a day (UTC), whatever happens: a flood of posts can't run up the bill.
@@ -76,13 +76,13 @@ export const aiOf = env => (env.AI_URL
   : env.AI);
 
 /**
- * One answer from a model, read by `parse`: Gemini first while its free tier lasts (only with GEMINI_API_KEY set; 500 a
- * day, 15 a minute, shared by every use), else, or when it says no or answers something `parse` refuses, DeepSeek on
- * Workers AI. Throws when neither said anything usable. `by` says which answered, `geminiError` why Gemini didn't.
+ * One answer from a model, read by `parse`: Gemini first (only with GEMINI_API_KEY set; its free tier gives 500 a day,
+ * 15 a minute, shared by every use), or DeepSeek on Workers AI first when `deepseekFirst`; when the first one says no,
+ * stays silent or answers something `parse` refuses, the other answers. Throws when neither said anything usable.
+ * `by` says which answered, `missed` why the first one didn't.
  */
-export async function complete(env, messages, parse, { json = false, effort = 'high' } = {}) {
-  let geminiError = null;
-  if (env.GEMINI_API_KEY) {
+export async function complete(env, messages, parse, { json = false, effort = 'high', deepseekFirst = false } = {}) {
+  const gemini = async () => {
     // A busy Gemini can hang for minutes before it gives up (HTTP 524), with the asker waiting; past GEMINI_WAIT the
     // other model answers instead. The wait covers reading the answer too, so a stalled body can't hang either.
     const wait = Number(env.GEMINI_WAIT_MS) || GEMINI_WAIT;
@@ -94,20 +94,37 @@ export async function complete(env, messages, parse, { json = false, effort = 'h
         signal: AbortSignal.timeout(wait),
       });
       if (!res.ok)
-        throw new Error(`Gemini HTTP ${res.status}`);
+        throw new Error(`HTTP ${res.status}`);
       return { ...parse(await res.json()), by: GEMINI_MODEL };
     } catch (e) {
-      geminiError = e.name === 'TimeoutError' ? `Gemini silent for ${Math.round(wait / 1000)} s` : e.message;
+      throw new Error(`Gemini ${e.name === 'TimeoutError' ? `silent for ${Math.round(wait / 1000)} s` : e.message}`);
+    }
+  };
+  const deepseek = async () => {
+    try {
+      const out = await aiOf(env).run(IDEA_MODEL, {
+        messages,
+        ...(json ? { response_format: { type: 'json_object' } } : {}),
+        reasoning_effort: effort,
+        max_completion_tokens: 6000,
+        temperature: 0.3,
+      });
+      return { ...parse(out), by: IDEA_MODEL };
+    } catch (e) {
+      throw new Error(`DeepSeek ${e.message}`);
+    }
+  };
+  const order = env.GEMINI_API_KEY ? (deepseekFirst ? [deepseek, gemini] : [gemini, deepseek]) : [deepseek];
+  let missed = null;
+  for (const [i, run] of order.entries()) {
+    try {
+      return { ...(await run()), missed };
+    } catch (e) {
+      if (i === order.length - 1)
+        throw e;
+      missed = e.message;
     }
   }
-  const out = await aiOf(env).run(IDEA_MODEL, {
-    messages,
-    ...(json ? { response_format: { type: 'json_object' } } : {}),
-    reasoning_effort: effort,
-    max_completion_tokens: 6000,
-    temperature: 0.3,
-  });
-  return { ...parse(out), by: IDEA_MODEL, geminiError };
 }
 
 /** What a model said about one post, checked (complete above). */

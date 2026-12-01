@@ -998,7 +998,7 @@ try {
   const say = (id, channel, d) => dispatch('MESSAGE_CREATE', { id, channel_id: channel, guild_id: 'g1', author: { id: 'u7', username: 'asker', global_name: 'Asker' }, embeds: [], mentions: [], ...d });
   const toBot = (ch, n) => calls.filter(c => c.method === 'POST' && c.url === `/channels/${ch}/messages`).slice(n ?? 0);
   aiAnswer = { reply: 'Close every Roblox, **including the one in the tray**, then turn **Multi-Roblox** on again.', react: '', note: 'multi-roblox closes windows; english' };
-  const aiBefore = aiAsked.length;
+  const aiBefore = aiAsked.length, geminiBefore = geminiAsked.length;
   say('q1', 'ask1', { content: 'roblox closes my other windows' });
   await waitFor(() => toBot('ask1').length, 8000);
   let qa = toBot('ask1')[0]?.body, qAsked = aiAsked[aiBefore];
@@ -1067,8 +1067,10 @@ try {
     toBot('ask1')[2]?.body?.content === aiAnswer.reply && Array.isArray(picTurn) && picTurn.length === 2
     && picTurn[0].type === 'text' && /Their new message:\nAsker: \(\+2 pictures\)\n\(1 picture from it shown below; 1 not shown/.test(picTurn[0].text)
     && picTurn[1].type === 'image_url' && picTurn[1].image_url.url === `data:image/png;base64,${Buffer.from('PNG!').toString('base64')}`
-    && sPic.recent.some(e => e.kind === 'ask' && /^q11 chat by .*, 1 picture\(s\) seen, 1 not: answer HTTP 200/.test(e.detail)),
+    && sPic.recent.some(e => e.kind === 'ask' && /^q11 chat by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017, 1 picture\(s\) seen, 1 not: answer HTTP 200/.test(e.detail)),
     `${toBot('ask1').length} ${picTurn?.length} ${JSON.stringify(picTurn?.[0]?.text?.slice(-160))} ${JSON.stringify(picTurn?.[1])?.slice(0, 120)} ${JSON.stringify(sPic.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
+  check('…the two models take turns going first: Gemini asked for every other answer only (q1, q9, q10), DeepSeek straight away for the rest (q11 above)',
+    geminiAsked.length - geminiBefore === 3 && aiAsked.length - aiBefore === 6, `${geminiAsked.length - geminiBefore} ${aiAsked.length - aiBefore}`);
 
   let s = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
   check('the bot stayed online throughout', s.state === 'online', s.state);
