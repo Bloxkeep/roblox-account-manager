@@ -23,7 +23,7 @@ import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SO
 import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { FEATURES_EVERY, IDEAS_PER_DAY, PAID_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
-import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, findGif, gifMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
   COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
@@ -1695,7 +1695,7 @@ export class Gateway extends DurableObject {
         || (d.referenced_message && d.referenced_message.author?.id !== me && !d.referenced_message.author?.bot);
       if (!mentioned && toOthers)
         return;
-      if (!questionOf(d.content, me) && !(d.attachments ?? []).length)
+      if (!questionOf(d.content, me) && !(d.attachments ?? []).length && !(d.sticker_items ?? []).length)
         return;
     }
 
@@ -1740,6 +1740,22 @@ export class Gateway extends DurableObject {
     let sent = null, reacted = null;
     if (got.reply)
       sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, answerMessage(got.reply, d.id));
+    // A GIF the model asked for, in the chat channel only, after the words (or as the answer when there are none).
+    let gif = '';
+    if (got.gif && place === 'chat' && this.env.GIPHY_API_KEY) {
+      const hour = Math.floor(now / 3600_000);
+      if ((this.gifHour?.hour === hour ? this.gifHour.n : 0) >= GIFS_PER_HOUR) {
+        gif = `, no gif "${got.gif}" (the hour's ${GIFS_PER_HOUR} are used)`;
+      } else {
+        this.gifHour = { hour, n: (this.gifHour?.hour === hour ? this.gifHour.n : 0) + 1 };
+        try {
+          const posted = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, gifMessage(await findGif(this.env, got.gif), got.reply ? null : d.id));
+          gif = `, gif "${got.gif}" HTTP ${posted.status}`;
+        } catch (e) {
+          gif = `, no gif "${got.gif}" (${e.message})`;
+        }
+      }
+    }
     const reaction = got.react ? reactionOf(got.react, emojis) : null;
     if (reaction)
       reacted = await api(this.env, 'PUT', `/channels/${d.channel_id}/messages/${d.id}/reactions/${encodeURIComponent(reaction)}/@me`);
@@ -1753,7 +1769,7 @@ export class Gateway extends DurableObject {
     const pics = pictures.seen.length || pictures.skipped ? `, ${pictures.seen.length} picture(s) seen${pictures.skipped ? `, ${pictures.skipped} not` : ''}` : '';
     this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${pics}${tokens}`
       + `${got.looked ? `, looked up "${got.looked}"${got.lookupError ? ` (${got.lookupError})` : ''}` : ''}: `
-      + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${reacted ? `, react HTTP ${reacted.status}` : ''}`
+      + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${gif}${reacted ? `, react HTTP ${reacted.status}` : ''}`
       + (sent?.status === 403 ? ' (the bot needs Send Messages there)' : '') + (reacted?.status === 403 ? ' (the bot needs Add Reactions there)' : ''));
   }
 

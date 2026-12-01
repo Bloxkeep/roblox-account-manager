@@ -176,7 +176,7 @@ const wikiAnswer = q => {
 };
 
 // Workers AI's stand-in (ideas.js aiOf): what it was asked, and what it answers next.
-const aiAsked = [], geminiAsked = [], gemini2Asked = [], openrouterAsked = [];
+const aiAsked = [], geminiAsked = [], gemini2Asked = [], openrouterAsked = [], giphyAsked = [];
 let aiAnswer = null, geminiDown = false, openrouterDown = true;
 const src = http.createServer((req, res) => {
   const json = v => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); };
@@ -201,6 +201,11 @@ const src = http.createServer((req, res) => {
       if (geminiDown === true || (geminiDown === 'first' && first)) { res.writeHead(429); return res.end('{"error":{"code":429}}'); }
       json({ choices: [{ message: { content: typeof aiAnswer === 'string' ? aiAnswer : 'Here it is:\n```json\n' + JSON.stringify(aiAnswer) + '\n```' } }] });
     });
+  }
+  // GIPHY's search stand-in: one GIF for any words.
+  if (req.url.startsWith('/giphy?')) {
+    giphyAsked.push(Object.fromEntries(new URL(req.url, 'http://x').searchParams));
+    return json({ data: [{ url: 'https://giphy.com/gifs/happy-dance-abc123' }] });
   }
   // OpenRouter's stand-in: down (429) until a check turns it on.
   if (req.url === '/openrouter') {
@@ -304,7 +309,7 @@ function startDev(extra = {}) {
     ROBLOX_GAMES_URL: `http://127.0.0.1:${SRC}/games?universeIds=`, COMMUNITY_EVERY_MS: '0', REPOST_RELEASE: 'v1.0.10',
     PRICES_API: `http://127.0.0.1:${SRC}/prices`, WIKI_API: `http://127.0.0.1:${SRC}/wikiapi`, WIKI_REQUESTS: '60', WIKI_CACHE_S: '0',
     AI_URL: `http://127.0.0.1:${SRC}/ai`, README_URL: `http://127.0.0.1:${SRC}/readme`, IDEAS_PER_DAY: '3',
-    GEMINI_API_KEY: 'gem-key', GEMINI_URL: `http://127.0.0.1:${SRC}/gemini`, KNOWLEDGE_URL: `http://127.0.0.1:${SRC}/knowledge`, ASK_GAP_MS: '3000', GEMINI_WAIT_MS: '2000', ROBLOX_APIS: `http://127.0.0.1:${SRC}/roblox`, PAID_PER_DAY: '10', OPENROUTER_API_KEY: 'or-key', OPENROUTER_URL: `http://127.0.0.1:${SRC}/openrouter`, ...extra,
+    GEMINI_API_KEY: 'gem-key', GEMINI_URL: `http://127.0.0.1:${SRC}/gemini`, KNOWLEDGE_URL: `http://127.0.0.1:${SRC}/knowledge`, ASK_GAP_MS: '3000', GEMINI_WAIT_MS: '2000', ROBLOX_APIS: `http://127.0.0.1:${SRC}/roblox`, PAID_PER_DAY: '10', OPENROUTER_API_KEY: 'or-key', OPENROUTER_URL: `http://127.0.0.1:${SRC}/openrouter`, GIPHY_API_KEY: 'gif-key', GIPHY_URL: `http://127.0.0.1:${SRC}/giphy`, ...extra,
   };
   dev = spawn(process.execPath, [WRANGLER, 'dev', '--local', '--ip', '127.0.0.1', '--port', String(DEV), '--test-scheduled', '--persist-to', PERSIST,
     ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`]), '--show-interactive-dev-session=false'],
@@ -1154,6 +1159,28 @@ try {
     && gemini2Asked.at(-1)?.model === 'gemini-3.1-flash-lite' && gemini2Asked.at(-1)?.auth === 'Bearer gem-key' && openrouterAsked.length === or2Before
     && sG2.recent.some(e => e.kind === 'ask' && /^q15 chat by gemini-3\.1-flash-lite: answer HTTP 200$/.test(e.detail)),
     `${toBot('ask1').length - repliesBefore} ${geminiAsked.length - g1Before} ${gemini2Asked.length - g2Before} ${openrouterAsked.length - or2Before} ${JSON.stringify(sG2.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
+  // A sticker with no words: answered too, the model told which sticker.
+  aiAnswer = { reply: '', react: '😭', note: '' };
+  const g2Sticker = gemini2Asked.length;
+  await sleep(3000);
+  say('q16', 'ask1', { content: '', sticker_items: [{ id: 's1', name: 'Wilted Rose', format_type: 1 }] });
+  await waitFor(() => calls.some(c => c.method === 'PUT' && c.url.startsWith('/channels/ask1/messages/q16/reactions/')), 8000);
+  const stickerTurn = String(gemini2Asked[g2Sticker]?.messages?.[1]?.content ?? '');
+  check('…a sticker alone: the model told its name, the bot reacts',
+    calls.some(c => c.method === 'PUT' && c.url === `/channels/ask1/messages/q16/reactions/${encodeURIComponent('😭')}/@me`)
+    && /Their new message:\nAsker: \(a sticker: "Wilted Rose"\)$/.test(stickerTurn), JSON.stringify(stickerTurn.slice(-120)));
+  // A reaction GIF the model asks for: GIPHY searched with its words, the GIF's link posted after the words.
+  aiAnswer = { reply: 'gg 🔥', react: '', note: '', gif: 'happy dance' };
+  const before17 = toBot('ask1').length;
+  await sleep(3000);
+  say('q17', 'ask1', { content: 'i finally got the dragon fruit!!' });
+  await waitFor(() => toBot('ask1').length === before17 + 2, 8000);
+  const sGif = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json(), gifSent = toBot('ask1').at(-1)?.body;
+  check('…a GIF: GIPHY searched with the model\'s words (rated PG), its link posted after the reply and shown (no flag hiding it), the log says so',
+    toBot('ask1').at(-2)?.body?.content === 'gg 🔥' && gifSent?.content === 'https://giphy.com/gifs/happy-dance-abc123' && !gifSent.flags && !gifSent.message_reference
+    && giphyAsked.at(-1)?.q === 'happy dance' && giphyAsked.at(-1)?.rating === 'pg' && giphyAsked.at(-1)?.api_key === 'gif-key'
+    && sGif.recent.some(e => e.kind === 'ask' && /^q17 chat by .*: answer HTTP 200, gif "happy dance" HTTP 200$/.test(e.detail)),
+    `${toBot('ask1').length - before17} ${JSON.stringify(gifSent)} ${JSON.stringify(giphyAsked.at(-1))} ${JSON.stringify(sGif.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
 
   let s = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
   check('the bot stayed online throughout', s.state === 'online', s.state);

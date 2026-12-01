@@ -58,13 +58,14 @@ one short line the AI writes about what you asked (for example "Multi-Roblox clo
 forgotten after 60 days without talking to the bot. Ask a moderator to have it removed sooner. When the bot's notes
 don't cover a question, the AI also names its topic in a few words (for example "Mac version"); the bot keeps that topic
 for 14 days with no name, id or message, and shows the most asked ones only to Bloxkeep's developers, to know what to
-write notes about.
+write notes about. Now and then, for a reaction GIF, the AI's few search words (not your message) go to
+[GIPHY](https://giphy.com)'s search; the GIF is GIPHY's link, which Discord loads from GIPHY.
 
 Each of these services has its own privacy policy: [Roblox](https://www.roblox.com/info/privacy),
 [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement),
 [Microsoft](https://privacy.microsoft.com/privacystatement), [Cloudflare](https://www.cloudflare.com/privacypolicy/),
 [Discord](https://discord.com/privacy), [Google (Gemini API)](https://ai.google.dev/gemini-api/terms),
-[OpenRouter](https://openrouter.ai/privacy).
+[OpenRouter](https://openrouter.ai/privacy), [GIPHY](https://support.giphy.com/hc/en-us/articles/360032872931-GIPHY-Privacy-Policy).
 
 ## Removing everything
 
