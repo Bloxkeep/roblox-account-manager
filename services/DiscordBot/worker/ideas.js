@@ -10,7 +10,7 @@ import { COLOR } from './texts.js';
 export const GEMINI_MODEL = 'gemini-4-hydrogen';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 // How long Gemini gets, thinking included, before the other model answers instead.
-const GEMINI_WAIT = 30_000;
+const GEMINI_WAIT = 15_000;
 // After that, Workers AI's model: DeepSeek V4.1 Flash, thinking first (paid plan: $0.30 per million tokens in, $1.20
 // out; well under a cent an idea).
 export const IDEA_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1017';
