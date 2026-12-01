@@ -1121,17 +1121,28 @@ try {
     && !lookTurn.includes('Ad Game') && sLook.recent.some(e => e.kind === 'ask' && /^q12 chat by .*, looked up "Blox Fruits": answer HTTP 200$/.test(e.detail)),
     `${toBot('ask1').length} ${aiAsked.length - aiLook} ${JSON.stringify(lookTurn.slice(-420))} ${JSON.stringify(sLook.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
   // The paid model's day (10 here): ideas and chat have used it 10 times; past that only the free one answers.
-  const paidBefore = aiAsked.length, repliesBefore = toBot('ask1').length;
+  const paidBefore = aiAsked.length;
+  let repliesBefore = toBot('ask1').length;
   aiAnswer = { reply: 'should not be sent', react: '', note: '' };
   await sleep(3000);
   say('q13', 'ask1', { content: 'one more question' });
   await sleep(4000);
   const sPaid = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
-  check("…the paid model's day used: it isn't asked, the free ones said no, so no answer; the log says why, once",
-    paidBefore === 10 && aiAsked.length === paidBefore && toBot('ask1').length === repliesBefore
+  check("…the paid model's day used: it isn't asked, the free ones said no, so the person is told the bot is out of answers for now (not silence); the log says why, once",
+    paidBefore === 10 && aiAsked.length === paidBefore && toBot('ask1').length === repliesBefore + 1
+    && toBot('ask1').at(-1)?.body?.content === "I'm out of answers for now, ask again a bit later ⏳" && toBot('ask1').at(-1)?.body?.message_reference?.message_id === 'q13'
     && sPaid.recent.filter(e => e.kind === 'ask' && /^the day's 10 paid answers are used: only the free model answers until tomorrow \(UTC\)$/.test(e.detail)).length === 1
-    && sPaid.recent.some(e => e.kind === 'ask' && e.detail === "failed: Gemini HTTP 429; OpenRouter HTTP 429; DeepSeek not asked: the day's paid answers are used"),
-    `${paidBefore} ${aiAsked.length} ${toBot('ask1').length - repliesBefore} ${JSON.stringify(sPaid.recent?.filter(e => e.kind === 'ask').slice(-2))}`);
+    && sPaid.recent.some(e => e.kind === 'ask' && e.detail === "failed: Gemini HTTP 429; OpenRouter HTTP 429; DeepSeek not asked: the day's paid answers are used; told them so, HTTP 200"),
+    `${paidBefore} ${aiAsked.length} ${toBot('ask1').length - repliesBefore} ${JSON.stringify(toBot('ask1').at(-1)?.body)} ${JSON.stringify(sPaid.recent?.filter(e => e.kind === 'ask').slice(-2))}`);
+  await sleep(3000);
+  say('q13b', 'ask1', { content: 'còn đó không?' });
+  await sleep(4000);
+  const sPaid2 = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
+  check('…out of answers again within the hour: not told twice',
+    toBot('ask1').length === repliesBefore + 1
+    && sPaid2.recent.some(e => e.kind === 'ask' && e.detail === "failed: Gemini HTTP 429; OpenRouter HTTP 429; DeepSeek not asked: the day's paid answers are used"),
+    `${toBot('ask1').length - repliesBefore} ${JSON.stringify(sPaid2.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
+  repliesBefore = toBot('ask1').length;
   // OpenRouter's free models answer when Gemini doesn't, paid day used or not.
   openrouterDown = false;
   aiAnswer = { reply: 'gemma here 👀', react: '', note: '' };
@@ -1191,7 +1202,7 @@ try {
   // boards, the old one stops for good, and the news goes on from the new one.
   stopDev();
   await waitFor(() => open === 0, 5000);
-  startDev({ OBJECT_NAME: 'bot-next', OLD_OBJECT_NAME: 'bot-test' });
+  startDev({ OBJECT_NAME: 'bot-next', OLD_OBJECT_NAME: 'bot-test', ASKS_PER_PERSON: '1' });
   check('wrangler dev back, with the new object', await devUp());
   await minute(3500);
   s = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
@@ -1207,6 +1218,46 @@ try {
     && patches().length === before.patches + 1, `${posts('c3').length - before.c3} ${patches().length - before.patches}`);
   await minute();
   check('…the old one never connects again', open === 1, open);
+
+  // Past a person's answers for the day (1 here): only the free models answer them, never the paid one; Bloxkeep's
+  // developers have no such limit.
+  geminiDown = false;
+  aiAnswer = { reply: 'first one', react: '', note: '' };
+  let mine = toBot('ask1').length;
+  say('q18', 'ask1', { content: 'hello again' });
+  await waitFor(() => toBot('ask1').length === mine + 1, 8000);
+  geminiDown = true;
+  openrouterDown = true;
+  const paidAt = aiAsked.length;
+  await sleep(3200);
+  say('q19', 'ask1', { content: 'and another' });
+  await waitFor(() => toBot('ask1').length === mine + 2, 8000);
+  let sMine = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
+  check("…a person's answers for the day used, the free models down: the paid one isn't asked for them; they're told, not met with silence",
+    toBot('ask1')[mine]?.body?.content === 'first one' && aiAsked.length === paidAt && toBot('ask1').at(-1)?.body?.content === "I'm out of answers for now, ask again a bit later ⏳"
+    && sMine.recent.some(e => e.kind === 'ask' && /^failed: Gemini HTTP 429; OpenRouter HTTP 429; DeepSeek not asked: .*; told them so, HTTP 200$/.test(e.detail)),
+    `${toBot('ask1').length - mine} ${aiAsked.length - paidAt} ${JSON.stringify(sMine.recent?.filter(e => e.kind === 'ask').slice(-2))}`);
+  geminiDown = false;
+  aiAnswer = { reply: 'free answer', react: '', note: '' };
+  mine = toBot('ask1').length;
+  await sleep(3200);
+  say('q20', 'ask1', { content: 'gemini back?' });
+  await waitFor(() => toBot('ask1').length === mine + 1, 8000);
+  sMine = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
+  check('…the free models back: they answer that person, the log says only the free ones may',
+    toBot('ask1').at(-1)?.body?.content === 'free answer'
+    && sMine.recent.some(e => e.kind === 'ask' && /^q20 chat by gemini-3\.5-flash-lite, free models only \(their 1 answers today are used\).*: answer HTTP 200$/.test(e.detail)),
+    JSON.stringify(sMine.recent?.filter(e => e.kind === 'ask').slice(-1)));
+  const dev = (id, content) => say(id, 'ask1', { content, author: { id: 'u1', username: 'dev' } });
+  dev('q21', 'test one');
+  await waitFor(() => toBot('ask1').length === mine + 2, 8000);
+  await sleep(3200);
+  dev('q22', 'test two');
+  await waitFor(() => toBot('ask1').length === mine + 3, 8000);
+  sMine = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
+  check("…one of Bloxkeep's developers: no limit of their own",
+    sMine.recent.some(e => e.kind === 'ask' && /^q22 chat by gemini-3\.5-flash-lite.*: answer HTTP 200$/.test(e.detail) && !/free models only/.test(e.detail)),
+    JSON.stringify(sMine.recent?.filter(e => e.kind === 'ask').slice(-2)));
 } finally {
   stopDev();
   gw.close();

@@ -375,6 +375,15 @@ export function gifMessage(url, messageId) {
   };
 }
 
+// When no model can answer (every free one's quota and the paid day used), the person is told so, at most once an
+// hour, rather than met with silence: in Vietnamese when they wrote it or their note says so, else in English.
+export const OUT_EVERY = 3600_000;
+const VI_LETTERS = /[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i;
+export function outMessage(text, note, messageId) {
+  const vi = VI_LETTERS.test(text ?? '') || /vietnamese|tiếng việt/i.test(note ?? '');
+  return answerMessage(vi ? 'Mình đang hết lượt trả lời, lát nữa hỏi lại nhé ⏳' : "I'm out of answers for now, ask again a bit later ⏳", messageId);
+}
+
 export function answerMessage(text, messageId) {
   return {
     content: cut(safeText(text), ANSWER_MAX),

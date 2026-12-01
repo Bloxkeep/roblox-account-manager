@@ -23,7 +23,7 @@ import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SO
 import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { FEATURES_EVERY, IDEAS_PER_DAY, PAID_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
-import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, findGif, gifMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, OUT_EVERY, outMessage, HISTORY_FOR, POINTER_GAP, answer, answerMessage, findGif, gifMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
   COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
@@ -1659,7 +1659,8 @@ export class Gateway extends DurableObject {
   /**
    * A message in the community server where the bot talks (asks.js): every message in the chat channel that isn't
    * for someone else, a mention in a #help post; a mention anywhere else gets a pointer. Not a new #ideas post (idea
-   * answers those). At most ASKS_PER_DAY answers a day, ASKS_PER_PERSON for one person, one per person every ASK_GAP.
+   * answers those). One per person every ASK_GAP. Past ASKS_PER_DAY answers a day, or ASKS_PER_PERSON for one person (not
+   * Bloxkeep's developers), only the free models answer: never the paid one, never silence because of a count.
    */
   async ask(d) {
     const guild = this.env.COMMUNITY_GUILD, me = this.env.DISCORD_APP_ID, who = d.author?.id;
@@ -1707,16 +1708,10 @@ export class Gateway extends DurableObject {
     const day = new Date(now).toISOString().slice(0, 10);
     const used = (await this.ctx.storage.get('asks-day')) ?? {};
     const count = used.day === day ? used.count : 0;
-    if (count >= (Number(this.env.ASKS_PER_DAY) || ASKS_PER_DAY)) {
-      this.log('ask', `skipped ${d.id}: the day's ${count} answers are used`);
-      return;
-    }
     const person = (await this.ctx.storage.get(`who:${who}`)) ?? null;
     const theirs = person?.day === day ? person.n : 0;
-    if (theirs >= ASKS_PER_PERSON) {
-      this.log('ask', `skipped ${d.id}: that person's ${theirs} answers today are used`);
-      return;
-    }
+    const freeOnly = count >= (Number(this.env.ASKS_PER_DAY) || ASKS_PER_DAY) ? `the day's ${count} answers are used`
+      : theirs >= (Number(this.env.ASKS_PER_PERSON) || ASKS_PER_PERSON) && !await this.isDeveloper(who) ? `their ${theirs} answers today are used` : '';
     this.askedAt.set(who, now);
     for (const [id, at] of this.askedAt)
       if (now - at > ASK_GAP)
@@ -1734,9 +1729,24 @@ export class Gateway extends DurableObject {
       ...(top.length ? ['', "Most played on Roblox now (Roblox's Top Playing Now chart, players in game):", ...top] : [])].join('\n');
     const commands = words('en').cmds.map(([c, t]) => `${c}: ${t}`).join('\n')
       + '\n/pc status, /pc preset, /pc close, /pc switch, /pc screenshot, /pc watch, /pc link, /pc unlink';
-    const got = await answer(this.env, { book, features, live, places, commands, emoji: emojiList(emojis) }, {
-      history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, mayPay: () => this.mayPay(), now,
-    });
+    let got;
+    try {
+      got = await answer(this.env, { book, features, live, places, commands, emoji: emojiList(emojis) }, {
+        history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, mayPay: freeOnly ? async () => false : () => this.mayPay(), now,
+      });
+    } catch (e) {
+      // No model could answer: say so (once an hour per person) instead of going quiet.
+      const told = (this.toldOut ??= new Map()).get(who) ?? 0;
+      if (now - told >= OUT_EVERY) {
+        for (const [id, at] of this.toldOut)
+          if (now - at >= OUT_EVERY)
+            this.toldOut.delete(id);
+        this.toldOut.set(who, now);
+        const out = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, outMessage(d.content, person?.note, d.id));
+        e.message += `; told them so, HTTP ${out.status}`;
+      }
+      throw e;
+    }
     let sent = null, reacted = null;
     if (got.reply)
       sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, answerMessage(got.reply, d.id));
@@ -1767,7 +1777,7 @@ export class Gateway extends DurableObject {
     }
     const tokens = got.tokens ? `, ${got.tokens.cached}/${got.tokens.read} tokens cached` : '';
     const pics = pictures.seen.length || pictures.skipped ? `, ${pictures.seen.length} picture(s) seen${pictures.skipped ? `, ${pictures.skipped} not` : ''}` : '';
-    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${pics}${tokens}`
+    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${freeOnly ? `, free models only (${freeOnly})` : ''}${pics}${tokens}`
       + `${got.looked ? `, looked up "${got.looked}"${got.lookupError ? ` (${got.lookupError})` : ''}` : ''}: `
       + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${gif}${reacted ? `, react HTTP ${reacted.status}` : ''}`
       + (sent?.status === 403 ? ' (the bot needs Send Messages there)' : '') + (reacted?.status === 403 ? ' (the bot needs Add Reactions there)' : ''));
