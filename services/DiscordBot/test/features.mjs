@@ -961,7 +961,7 @@ try {
     && ie.description === 'Join a friend with every account at once.' && ia.message_reference?.message_id === 'ip1'
     && JSON.stringify(ie.fields.map(f => [f.name, f.value])) === JSON.stringify([['Size', 'Medium · 2–3 days'], ['How it could be built', '1. Read who is online from the Friends page\n2. Add a Join all button']])
     && votes('ip1').join() === '👍,👎', JSON.stringify(ia));
-  check("…Gemini first, given the post's title, tag and text, and Bloxkeep's features from the README", asked?.model === 'gemini-4-hydrogen' && asked.auth === 'Bearer gem-key'
+  check("…Gemini first, given the post's title, tag and text, and Bloxkeep's features from the README", asked?.model === 'gemini-3.5-flash-lite' && asked.auth === 'Bearer gem-key'
     && asked.messages[1].content === 'Title: Post ip1\nTags: Idea\n\nA button that sends all my accounts to my friend.'
     && /Multi-Roblox\s*:\s*Several Roblox windows at once\./.test(asked.messages[0].content)
     && !asked.messages[0].content.includes('Run the setup') && asked.messages[0].content.includes('including the one in the tray'), JSON.stringify(asked).slice(0, 600));

@@ -5,9 +5,9 @@
 
 import { COLOR } from './texts.js';
 
-// Google's Gemini 4 Hydrogen, thinking first, through Google's OpenAI-style address: free for 20 posts a day (the
+// Google's Gemini 3.5 Flash-Lite, thinking first, through Google's OpenAI-style address: free for 500 answers a day (the
 // worker's secret GEMINI_API_KEY, a free-tier key; Google may use what it's sent to improve its products, PRIVACY.md).
-export const GEMINI_MODEL = 'gemini-4-hydrogen';
+export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 // How long Gemini gets, thinking included, before the other model answers instead.
 const GEMINI_WAIT = 15_000;
@@ -76,8 +76,8 @@ export const aiOf = env => (env.AI_URL
   : env.AI);
 
 /**
- * One answer from a model, read by `parse`: Gemini first while its free tier lasts (only with GEMINI_API_KEY set; 20 a
- * day, 5 a minute, shared by every use), else, or when it says no or answers something `parse` refuses, DeepSeek on
+ * One answer from a model, read by `parse`: Gemini first while its free tier lasts (only with GEMINI_API_KEY set; 500 a
+ * day, 15 a minute, shared by every use), else, or when it says no or answers something `parse` refuses, DeepSeek on
  * Workers AI. Throws when neither said anything usable. `by` says which answered, `geminiError` why Gemini didn't.
  */
 export async function complete(env, messages, parse, { json = false, effort = 'high' } = {}) {
