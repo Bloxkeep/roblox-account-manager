@@ -37,3 +37,15 @@ class_name = "Gateway"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Gateway"]
+
+# Workers AI (the #ideas answers, ideas.js, and answers to mentions, asks.js): paid plan, billed per use.
+[ai]
+binding = "AI"
+
+# The knowledge book the bot answers mentions from (asks.js), kept out of this public repository: it lives only in
+# this KV store, put there from the PC that has it, from services/DiscordBot/worker:
+#   npx --prefix ../test wrangler kv key put knowledge.md --path knowledge.md --binding KNOWLEDGE --remote
+# The bot reads it again within 10 minutes; no deploy needed.
+[[kv_namespaces]]
+binding = "KNOWLEDGE"
+id = "f1d51248f6484e39bffc028c58467293"

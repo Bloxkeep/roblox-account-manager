@@ -129,7 +129,7 @@ function startDev() {
     DISCORD_API: `http://127.0.0.1:${REST}`, DISCORD_APP_ID: 'app1', DISCORD_PUBLIC_KEY: PUBLIC_HEX, ICON_URL: `http://127.0.0.1:${REST}/icon.png`,
     WATCH_URL: 'http://127.0.0.1:9/', STATUS_URL: 'http://127.0.0.1:9/', LATEST_URL: 'http://127.0.0.1:9/',
   };
-  dev = spawn(process.execPath, [WRANGLER, 'dev', '--ip', '127.0.0.1', '--port', String(DEV), '--test-scheduled', '--persist-to', PERSIST,
+  dev = spawn(process.execPath, [WRANGLER, 'dev', '--local', '--ip', '127.0.0.1', '--port', String(DEV), '--test-scheduled', '--persist-to', PERSIST,
     ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`]), '--show-interactive-dev-session=false'],
   { cwd: WORKER, stdio: ['ignore', out, out], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } });
 }
@@ -164,8 +164,8 @@ try {
   check('a voice channel saying how many use Bloxkeep, at the very top (no category): seen by all, joined by nobody, renamed by the bot alone',
     count && !count.parent_id && named('dont-type-here').position === 0
     && ows.some(o => o.id === G && BigInt(o.deny) & (1n << 20n)) && ows.some(o => o.id === BOT && o.type === 1 && BigInt(o.allow) & (1n << 4n)), JSON.stringify(count));
-  check('Community: general (Discord\'s #chung, renamed), general-vn, bot-commands, the voice channel (renamed General), no showcase or off-topic',
-    under(cat('Community'), [['general', 0], ['general-vn', 0], ['bot-commands', 0], ['General', 2]])
+  check('Community: general (Discord\'s #chung, renamed), general-vn, ask-bloxkeep (5 s slow mode), bot-commands, the voice channel (renamed General), no showcase or off-topic',
+    under(cat('Community'), [['general', 0], ['general-vn', 0], ['ask-bloxkeep', 0], ['bot-commands', 0], ['General', 2]]) && named('ask-bloxkeep').rate_limit_per_user === 5
     && !named('showcase') && !named('off-topic') && named('general').id === 'c1' && named('General').id === 'v1');
   check('Support: the help, bug-reports and ideas forums, with tags', under(cat('Support'), [['help', 15], ['bug-reports', 15], ['ideas', 15]]) && named('help').available_tags.some(t => t.name === 'Solved'));
   check('Staff: mod-chat and mod-log, hidden from everyone else', under(cat('Staff'), [['mod-chat', 0], ['mod-log', 0]])
@@ -186,6 +186,7 @@ try {
   check('…the rules: six, bot commands in #bot-commands, nothing about exploits', (rulesText.match(/^\*\*\d+\.\*\*/gm) ?? []).length === 6
     && rulesText.includes('#bot-commands') && !/exploit/i.test(rulesText), rulesText);
   check('…the welcome post points Vietnamese speakers to #general-vn', messages[named('welcome').id][0].embeds[0].description.includes(`<#${named('general-vn').id}>`));
+  check('…and quick questions to the bot in #ask-bloxkeep', messages[named('welcome').id][0].embeds[0].description.includes(`<#${named('ask-bloxkeep').id}>`));
   check('the board in #roblox-updates, pinned', messages[named('roblox-updates').id]?.some(p => p.embeds?.[0]?.title === 'Roblox and Bloxkeep now') && calls.some(c => c.m === 'PUT' && c.u.startsWith(`/channels/${named('roblox-updates').id}/pins/`)));
 
   // Again, one role's emoji taken off by hand and the count channel renamed by the bot since: nothing new.

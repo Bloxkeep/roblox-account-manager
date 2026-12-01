@@ -2,6 +2,7 @@
 // may post where, Community, AutoMod (spam, mention raids, bad words, a Roblox cookie or free-Robux scam pasted in chat),
 // #dont-type-here (a trap: whoever posts there is banned, worker.js trap), its icon, the rules and welcome posts. Run again,
 // it only adds what is missing and updates its own posts. A step Discord refuses is reported; the others still run.
+import { CHAT_NAME } from './asks.js';
 import { api } from './discord.js';
 import { REPO } from './sources.js';
 import { COUNT_CHANNEL, LOGO, SITE, countChannelName } from './texts.js';
@@ -121,6 +122,9 @@ export async function setupServer(env, guildId, bot, runner) {
   const rules = await channel('rules', TEXT, info, { topic: 'Read these before you post', permission_overwrites: readOnly(everyone, mod.id, bot) });
   const general = await channel('general', TEXT, community, { topic: 'Anything about Bloxkeep and Roblox' });
   const generalVn = await channel('general-vn', TEXT, community, { topic: 'Trò chuyện bằng tiếng Việt' });
+  // Where people talk with the bot (asks.js answers every message there): one already named with it stays.
+  const ask = channels.find(x => x.type === TEXT && (x.name ?? '').includes(CHAT_NAME))
+    ?? await channel(CHAT_NAME, TEXT, community, { topic: "Talk to Bloxkeep's bot: questions about Bloxkeep and Roblox, no ping needed. It's an AI and can be wrong.", rate_limit_per_user: 5 });
   const commands = await channel('bot-commands', TEXT, community, { topic: "Bot commands here: /help, /download, /robloxstatus and the other bots' commands" });
   const modChat = await channel('mod-chat', TEXT, staff, { permission_overwrites: only(everyone, [mod.id], bot) });
   const modLog = await channel('mod-log', TEXT, staff, { topic: 'AutoMod alerts and Discord updates', permission_overwrites: only(everyone, [mod.id], bot) });
@@ -157,7 +161,7 @@ export async function setupServer(env, guildId, bot, runner) {
   await step('order', () => call('PATCH', `${g}/channels`, [
     [info, community, support, staff],
     [trap, welcome, rules, announcements, updates],
-    [general, generalVn, commands, ...channels.filter(c => c.type === VOICE && c.parent_id === community.id)],
+    [general, generalVn, ask, commands, ...channels.filter(c => c.type === VOICE && c.parent_id === community.id)],
     [help, bugs, ideas],
     [modChat, modLog],
   ].flatMap(list => list.filter(Boolean).map((c, position) => ({ id: c.id, position })))));
@@ -230,6 +234,7 @@ export async function setupServer(env, guildId, bot, runner) {
     embeds: [embed('Welcome to Bloxkeep', [
       'Bloxkeep is a free Windows app for your Roblox accounts: sign in once, open several Roblox windows at once, presets, auto-rejoin and play-time statistics. Everything stays on your PC.',
       `**Start here:** ${rules ? `<#${rules.id}>` : '#rules'}, then download Bloxkeep below.`,
+      `**Quick question?** Ask the bot in ${ask ? `<#${ask.id}>` : `#${CHAT_NAME}`}, no ping needed.`,
       `**Need help?** Post in ${help ? `<#${help.id}>` : '#help'}. **Found a bug?** ${bugs ? `<#${bugs.id}>` : '#bug-reports'}. **An idea?** ${ideas ? `<#${ideas.id}>` : '#ideas'}.`,
       `**Roblox updates:** ${updates ? `<#${updates.id}>` : '#roblox-updates'} says when a Roblox build is coming, and whether Multi-Roblox still works on it.`,
       `-# English in every channel; Vietnamese in ${generalVn ? `<#${generalVn.id}>` : '#general-vn'}.`,

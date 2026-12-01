@@ -22,10 +22,12 @@ import { PRICES_EVERY, PRICES_RETRY, PRICE_SOURCES, readPrices } from './prices.
 import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SOURCES, POPULAR_GAMES, apiOf, readBatch } from './wiki.js';
 import { setupServer } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
+import { FEATURES_EVERY, IDEAS_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, emojiList, lineOf, nameOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
   COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, helpMessage, lang,
-  multiEmbed, outageMessage, presenceLines, releaseMessage, replies, statusEmbed, verifyPanel,
+  multiEmbed, outageMessage, presenceLines, releaseMessage, replies, statusEmbed, verifyPanel, words,
 } from './texts.js';
 
 const GATEWAY = 'wss://gateway.discord.gg';
@@ -1491,6 +1493,219 @@ export class Gateway extends DurableObject {
     });
   }
 
+  /**
+   * A new post in the community server's #ideas forum (its first message has the thread's own id): Workers AI reads
+   * it once (ideas.js) and the bot answers in the thread, then puts 👍 and 👎 on the post for votes.
+   */
+  async idea(d) {
+    const guild = this.env.COMMUNITY_GUILD;
+    if (!aiOf(this.env) || !guild || d.guild_id !== guild || d.id !== d.channel_id || d.author?.bot || d.webhook_id)
+      return;
+    if ((this.ideasSeen ??= new Set()).has(d.id) || await this.ctx.storage.get(`idea:${d.id}`))
+      return;
+    this.ideasSeen.add(d.id);
+    const forum = await this.ideasForum();
+    if (!forum)
+      return;
+    const res = await api(this.env, 'GET', `/channels/${d.channel_id}`);
+    const thread = res.ok ? await res.json() : null;
+    if (thread?.parent_id !== forum.id)
+      return;
+    await this.ctx.storage.put(`idea:${d.id}`, Date.now());
+    const day = new Date().toISOString().slice(0, 10);
+    const used = (await this.ctx.storage.get('ideas-day')) ?? {};
+    const count = used.day === day ? used.count : 0;
+    if (count >= (Number(this.env.IDEAS_PER_DAY) || IDEAS_PER_DAY)) {
+      this.log('idea', `skipped ${d.id}: the day's ${count} ideas are used`);
+      return;
+    }
+    await this.ctx.storage.put('ideas-day', { day, count: count + 1 });
+    api(this.env, 'POST', `/channels/${d.channel_id}/typing`).catch(() => {});
+    const names = new Map((forum.available_tags ?? []).map(t => [t.id, t.name]));
+    const post = {
+      title: String(thread.name ?? ''),
+      text: String(d.content ?? ''),
+      tags: (thread.applied_tags ?? []).map(id => names.get(id)).filter(Boolean),
+    };
+    const idea = await readIdea(this.env, await this.features(), post, await this.book());
+    const sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, ideaMessage(idea, d.id));
+    const reacted = [];
+    for (const emoji of ['👍', '👎'])
+      reacted.push((await api(this.env, 'PUT', `/channels/${d.channel_id}/messages/${d.id}/reactions/${encodeURIComponent(emoji)}/@me`)).status);
+    this.log('idea', `${d.id} ${idea.lang} ${idea.size} by ${idea.by}${idea.geminiError ? ` (${idea.geminiError})` : ''}: answer HTTP ${sent.status}, votes HTTP ${reacted.join('/')}`
+      + (sent.status === 403 ? ' (the bot needs Send Messages in Threads in #ideas)' : '')
+      + (reacted.includes(403) ? ' (the bot needs Add Reactions in #ideas)' : ''));
+  }
+
+  /** The community server's channels, asked Discord at most hourly; the last list while it can't be. */
+  async communityChannels() {
+    if (this.channelsAt && Date.now() - this.channelsAt < 3600_000)
+      return this.channelsList ?? [];
+    const res = await api(this.env, 'GET', `/guilds/${this.env.COMMUNITY_GUILD}/channels`);
+    if (res.ok) {
+      this.channelsList = await res.json();
+      this.channelsAt = Date.now();
+    }
+    return Array.isArray(this.channelsList) ? this.channelsList : [];
+  }
+
+  /** The community server's #ideas forum (its id and tags). */
+  async ideasForum() {
+    return (await this.communityChannels()).find(c => c.type === 15 && /\bideas?\b/i.test(c.name ?? '')) ?? null;
+  }
+
+  /** What Bloxkeep does now, for the model: the README's features, read again every few hours. */
+  async features() {
+    if (this.featuresText && Date.now() - this.featuresAt < FEATURES_EVERY)
+      return this.featuresText;
+    try {
+      this.featuresText = await readFeatures(this.env);
+      this.featuresAt = Date.now();
+    } catch (e) {
+      this.log('idea', `README not read: ${e.message}`);
+    }
+    return this.featuresText ?? '';
+  }
+
+  /** The knowledge book (asks.js), read again every BOOK_EVERY; the last one read while it can't be. */
+  async book() {
+    if (this.bookAt && Date.now() - this.bookAt < BOOK_EVERY)
+      return this.bookText ?? '';
+    try {
+      this.bookText = await readBook(this.env);
+    } catch (e) {
+      this.log('ask', `book not read: ${e.message}`);
+    }
+    this.bookAt = Date.now();
+    return this.bookText ?? '';
+  }
+
+  /**
+   * A message in the community server where the bot talks (asks.js): every message in the chat channel that isn't
+   * for someone else, a mention in a #help post; a mention anywhere else gets a pointer. Not a new #ideas post (idea
+   * answers those). At most ASKS_PER_DAY answers a day, ASKS_PER_PERSON for one person, one per person every ASK_GAP.
+   */
+  async ask(d) {
+    const guild = this.env.COMMUNITY_GUILD, me = this.env.DISCORD_APP_ID, who = d.author?.id;
+    if (!aiOf(this.env) || !guild || d.guild_id !== guild || d.author?.bot || d.webhook_id || !who)
+      return;
+    if ((this.asksSeen ??= new Set()).has(d.id))
+      return;
+    this.asksSeen.add(d.id);
+    if (this.asksSeen.size > 500)
+      this.asksSeen = new Set([d.id]);
+    const mentioned = (d.mentions ?? []).some(u => u.id === me);
+    const places = placesOf(await this.communityChannels());
+    let place = 'chat';
+    if (d.channel_id !== places.chat) {
+      if (!mentioned)
+        return;
+      const res = await api(this.env, 'GET', `/channels/${d.channel_id}`);
+      place = placeOf(places, d.channel_id, res.ok ? (await res.json()).parent_id ?? null : null, d.id === d.channel_id);
+      if (place === 'idea')
+        return;
+      if (place === 'other') {
+        const now = Date.now(), last = (this.pointedAt ??= new Map()).get(who) ?? 0;
+        if (now - last >= POINTER_GAP) {
+          this.pointedAt.set(who, now);
+          const sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, pointerMessage(places, d.id));
+          this.log('ask', `${d.id} outside the places: pointer HTTP ${sent.status}`);
+        }
+        return;
+      }
+    } else {
+      // In the chat channel, people talking to each other are left alone, and so is a message with no words.
+      const toOthers = (d.mentions ?? []).some(u => u.id !== me && !u.bot)
+        || (d.referenced_message && d.referenced_message.author?.id !== me && !d.referenced_message.author?.bot);
+      if (!mentioned && toOthers)
+        return;
+      if (!questionOf(d.content, me) && !(d.attachments ?? []).length)
+        return;
+    }
+
+    const now = Date.now(), last = (this.askedAt ??= new Map()).get(who) ?? 0;
+    if (now - last < (Number(this.env.ASK_GAP_MS) || ASK_GAP)) {
+      this.log('ask', `skipped ${d.id}: the same person wrote ${Math.round((now - last) / 1000)} s ago`);
+      return;
+    }
+    const day = new Date(now).toISOString().slice(0, 10);
+    const used = (await this.ctx.storage.get('asks-day')) ?? {};
+    const count = used.day === day ? used.count : 0;
+    if (count >= (Number(this.env.ASKS_PER_DAY) || ASKS_PER_DAY)) {
+      this.log('ask', `skipped ${d.id}: the day's ${count} answers are used`);
+      return;
+    }
+    const person = (await this.ctx.storage.get(`who:${who}`)) ?? null;
+    const theirs = person?.day === day ? person.n : 0;
+    if (theirs >= ASKS_PER_PERSON) {
+      this.log('ask', `skipped ${d.id}: that person's ${theirs} answers today are used`);
+      return;
+    }
+    this.askedAt.set(who, now);
+    for (const [id, at] of this.askedAt)
+      if (now - at > ASK_GAP)
+        this.askedAt.delete(id);
+    await this.ctx.storage.put('asks-day', { day, count: count + 1 });
+    if (used.day !== day)
+      this.forgetOldPeople(now).catch(() => {});
+    api(this.env, 'POST', `/channels/${d.channel_id}/typing`).catch(() => {});
+
+    const [history, emojis, book, features, snap] = await Promise.all([
+      this.recentLines(d, place, now), this.communityEmojis(), this.book(), this.features(), this.snapshot().catch(() => null),
+    ]);
+    const live = [`Today: ${day} (UTC).`, ...presenceLines(snap, this.countHere(now)).slice(0, -1)].join('\n');
+    const commands = words('en').cmds.map(([c, t]) => `${c}: ${t}`).join('\n')
+      + '\n/pc status, /pc preset, /pc close, /pc switch, /pc screenshot, /pc watch, /pc link, /pc unlink';
+    const got = await answer(this.env, { book, features, live, places, commands, emoji: emojiList(emojis) }, {
+      history, message: lineOf(d, me), name: nameOf(d), person, place, now,
+    });
+    let sent = null, reacted = null;
+    if (got.reply)
+      sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, answerMessage(got.reply, d.id));
+    const reaction = got.react ? reactionOf(got.react, emojis) : null;
+    if (reaction)
+      reacted = await api(this.env, 'PUT', `/channels/${d.channel_id}/messages/${d.id}/reactions/${encodeURIComponent(reaction)}/@me`);
+    await this.ctx.storage.put(`who:${who}`, { seen: now, note: got.note || person?.note || '', day, n: theirs + 1 });
+    this.log('ask', `${d.id} ${place} by ${got.by}${got.geminiError ? ` (${got.geminiError})` : ''}${book ? '' : ' without the book'}: `
+      + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${reacted ? `, react HTTP ${reacted.status}` : ''}`
+      + (sent?.status === 403 ? ' (the bot needs Send Messages there)' : '') + (reacted?.status === 403 ? ' (the bot needs Add Reactions there)' : ''));
+  }
+
+  /**
+   * The messages before `d` the model reads: the last HISTORY within HISTORY_FOR, oldest first; in a #help post its
+   * first message too (the question). Needs Read Message History; nothing when that's refused.
+   */
+  async recentLines(d, place, now) {
+    const me = this.env.DISCORD_APP_ID;
+    const res = await api(this.env, 'GET', `/channels/${d.channel_id}/messages?before=${d.id}&limit=${HISTORY}`);
+    let list = res.ok ? await res.json() : [];
+    list = (Array.isArray(list) ? list : []).filter(m => !m.timestamp || now - Date.parse(m.timestamp) < HISTORY_FOR).reverse();
+    if (place === 'help' && d.id !== d.channel_id && !list.some(m => m.id === d.channel_id)) {
+      const first = await api(this.env, 'GET', `/channels/${d.channel_id}/messages/${d.channel_id}`);
+      if (first.ok)
+        list.unshift(await first.json());
+    }
+    return list.map(m => lineOf(m, me));
+  }
+
+  /** People not talked with for FORGET_AFTER: forgotten (once a day). */
+  async forgetOldPeople(now) {
+    const gone = [...(await this.ctx.storage.list({ prefix: 'who:' }))].filter(([, p]) => now - (p?.seen ?? 0) > FORGET_AFTER).map(([k]) => k);
+    for (let i = 0; i < gone.length; i += 128)
+      await this.ctx.storage.delete(gone.slice(i, i + 128));
+  }
+
+  /** The community server's custom emoji, asked Discord at most hourly. */
+  async communityEmojis() {
+    if (this.emojisAt && Date.now() - this.emojisAt < 3600_000)
+      return this.emojis ?? [];
+    const res = await api(this.env, 'GET', `/guilds/${this.env.COMMUNITY_GUILD}/emojis`);
+    if (res.ok)
+      this.emojis = await res.json();
+    this.emojisAt = Date.now();
+    return Array.isArray(this.emojis) ? this.emojis : [];
+  }
+
   // ───────────────────────────── news ─────────────────────────────
 
   /** What the sources said last; read now if never yet (a first command before the first minute's look). */
@@ -1809,8 +2024,11 @@ export class Gateway extends DurableObject {
           // Every message in every server the bot is in: kept cheap, and the session saved only now and then (below).
           if (this.feeds.has(msg.d.channel_id))
             this.keepRaw(msg.d, msg.t === 'MESSAGE_CREATE' ? 'new' : 'edit');
-          if (msg.t === 'MESSAGE_CREATE')
+          if (msg.t === 'MESSAGE_CREATE') {
             this.trap(msg.d).catch(() => {});
+            this.idea(msg.d).catch(e => this.log('idea', `failed: ${e.message}`));
+            this.ask(msg.d).catch(e => this.log('ask', `failed: ${e.message}`));
+          }
           break;
         }
         if (msg.t === 'READY') {
