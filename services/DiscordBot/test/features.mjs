@@ -218,7 +218,7 @@ const src = http.createServer((req, res) => {
   if (pg) { const all = priceItems(), p = Number(pg[1]); return json({ items: all.slice((p - 1) * 24, p * 24), pagination: { page: p, limit: 24, totalItems: all.length, hasMore: p * 24 < all.length } }); }
   const m = /^\/api\/tags\/(.+)$/.exec(req.url);
   if (m && apiDown) { res.writeHead(403); return res.end('{"message":"API rate limit exceeded"}'); }
-  if (m) return json({ html_url: `https://github.com/Bloxkeep/roblox-account-manager/releases/tag/${m[1]}`, body: notesBody });
+  if (m) return json({ html_url: `https://github.com/Bloxkeep/roblox-account-manager/releases/tag/${m[1]}`, published_at: '2026-11-30T11:12:44Z', body: notesBody });
   const f = /^\/raw\/([^/]+)\/RobloxManager\/whatsnew\.json$/.exec(req.url);
   if (f && !fileDown) return json([{ version: f[1].replace(/^v/, ''), highlights: [{ icon: 'lock', en: ['Private servers', 'listed.'], vi: ['Server riêng', 'đã có.'] }] }]);
   const n = /^\/notes\/release-notes-(\d+)$/.exec(req.url);
@@ -375,9 +375,29 @@ try {
   check('a channel the bot may not post in: said, and the old choice kept', /can't post in <#nochan>/.test(r.json?.data.content ?? '') && /<#c1>/.test((await interact(command('notify', { sub: 'show' }))).json?.data.content ?? ''), r.json?.data.content);
   // g3 (English): Roblox updates only, to c3.
   await interact(command('notify', { guild: 'g3', locale: 'en-US', sub: 'set', options: [opt('channel', 'c3'), opt('outages', false, 5), opt('bloxkeep', false, 5)] }));
+  // g4: Roblox's news in one channel, Bloxkeep's in another; each kind in one channel only.
+  await interact(command('notify', { guild: 'g4', locale: 'en-US', sub: 'set', options: [opt('channel', 'c4r')] }));
+  await interact(command('notify', { guild: 'g4', locale: 'en-US', sub: 'set', options: [opt('channel', 'c4b'), opt('roblox', false, 5), opt('outages', false, 5)] }));
+  r = await interact(command('notify', { guild: 'g4', locale: 'en-US', sub: 'show' }));
+  check('/notify set in a second channel: the kinds split, both shown', /<#c4r>.*\(Roblox updates, Roblox outages\)/.test(r.json?.data.content ?? '') && /<#c4b>.*\(new Bloxkeep versions\)/.test(r.json?.data.content ?? ''), r.json?.data.content);
+  check('…its first post names only its kinds', posts('c4b').at(-1)?.body.content === 'Bloxkeep will post new Bloxkeep versions here.', posts('c4b').at(-1)?.body.content);
+  await interact(command('notify', { guild: 'g4', locale: 'en-US', sub: 'set', options: [opt('channel', 'c4b')] }));
+  r = await interact(command('notify', { guild: 'g4', locale: 'en-US', sub: 'show' }));
+  check('…every kind set in one channel again: the emptied one dropped', !/<#c4r>/.test(r.json?.data.content ?? '') && /<#c4b>/.test(r.json?.data.content ?? ''), r.json?.data.content);
+  await interact(command('notify', { guild: 'g4', sub: 'off' }));
   // g2 (English): a board in b1.
   r = await interact(command('board', { guild: 'g2', locale: 'en-US', sub: 'set', options: [opt('channel', 'b1')] }));
   check('/board set posts the board', posts('b1').length === 1 && embedOf(posts('b1')[0])?.title === 'Roblox and Bloxkeep now' && /<#b1>/.test(r.json?.data.content ?? ''), JSON.stringify(posts('b1')[0]?.body));
+  // …and the downloads board beside it in the same server: how to get Bloxkeep, its version, date and downloads, the files.
+  r = await interact(command('board', { guild: 'g2', locale: 'en-US', sub: 'set', options: [opt('channel', 'd1'), opt('kind', 'downloads', 3)] }));
+  const dl = posts('d1')[0], dlFields = Object.fromEntries((embedOf(dl)?.fields ?? []).map(f => [f.name, f.value]));
+  check('/board set kind:downloads posts the downloads board', posts('d1').length === 1 && embedOf(dl)?.title === 'Get Bloxkeep' && /<#d1>/.test(r.json?.data.content ?? '')
+    && /Only get Bloxkeep from these links/.test(embedOf(dl)?.description ?? '') && /`1\.0\.7`/.test(dlFields.Version ?? '')
+    && dlFields.Released === `<t:${Date.parse('2026-11-30T11:12:44Z') / 1000}:R>` && dlFields.Downloads === '45'
+    && ['Bloxkeep-Setup.exe', 'Bloxkeep-Setup-Offline.exe', 'Bloxkeep-Portable.zip'].every(n => JSON.stringify(dlFields).includes(n))
+    && linksOf(dl).length === 5 && linksOf(dl)[1].endsWith('/Bloxkeep-Portable.zip'), JSON.stringify(dl?.body));
+  r = await interact(command('board', { guild: 'g2', locale: 'en-US', sub: 'off', options: [opt('kind', 'downloads', 3)] }));
+  check('/board off kind:downloads: only that board stops', /no longer updated/.test(r.json?.data.content ?? ''), r.json?.data.content);
 
   // /verify set only for someone who could give the role by hand: not with Manage Server alone, not a role at or above
   // their highest one, never a role an app manages; nothing posted.

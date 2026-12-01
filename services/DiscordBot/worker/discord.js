@@ -51,6 +51,12 @@ export const replyUrl = (env, token) => `${env.DISCORD_API || API}/webhooks/${en
 const vi = () => undefined;
 const channelOption = { type: 7, name: 'channel', description: 'Where to post', description_localizations: vi('Kênh để đăng'), required: true, channel_types: [0, 5] };
 
+// A server keeps one board of each kind.
+const boardKind = {
+  type: 3, name: 'kind', description: 'Which board (the status board unless you choose)', description_localizations: vi('Bảng nào (mặc định là bảng trạng thái)'),
+  choices: [{ name: 'Status: Roblox, Multi-Roblox, outages, Bloxkeep', value: 'status' }, { name: 'Downloads: how to get Bloxkeep', value: 'downloads' }],
+};
+
 import { FEED_COMMAND } from './feeds.js';
 import { PC_COMMAND } from './remote.js';
 
@@ -100,8 +106,8 @@ export const COMMANDS = [
     description_localizations: vi('Một tin nhắn tự cập nhật: Roblox, Multi-Roblox, sự cố, Bloxkeep'),
     default_member_permissions: MANAGE_GUILD, contexts: [0],
     options: [
-      { type: 1, name: 'set', description: 'Post the board in a channel', description_localizations: vi('Đăng bảng vào một kênh'), options: [channelOption] },
-      { type: 1, name: 'off', description: 'Stop updating the board', description_localizations: vi('Ngừng cập nhật bảng') },
+      { type: 1, name: 'set', description: 'Post the board in a channel', description_localizations: vi('Đăng bảng vào một kênh'), options: [channelOption, boardKind] },
+      { type: 1, name: 'off', description: 'Stop updating the board', description_localizations: vi('Ngừng cập nhật bảng'), options: [boardKind] },
     ],
   },
   {

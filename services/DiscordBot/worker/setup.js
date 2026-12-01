@@ -36,6 +36,38 @@ const RULES = [
   "Keep to [Discord's Terms](https://discord.com/terms) and [Roblox's Terms of Use](https://www.roblox.com/info/terms). Moderators may remove anything that breaks these.",
 ];
 
+/** Why the trap bans: the ban's audit reason, and how the trap's catches are counted (trapCount). */
+export const TRAP_REASON = 'Posted in #dont-type-here, the trap for scam bots and hacked accounts';
+
+/** The trap's post in #dont-type-here; caught: how many it has banned so far (no count when unknown). */
+export function trapEmbed(caught = null) {
+  return {
+    title: "Don't type here",
+    description: [
+      '**Anything posted here bans its sender at once**, and deletes their messages from the last hour in every channel.',
+      'Scam bots and hacked accounts post in every channel they can, this one included, so this is where they get caught. People reading this: just leave it be.',
+      '-# Moderators and bots are not affected.',
+    ].join('\n\n'),
+    color: 0xED4245, thumbnail: { url: LOGO }, footer: { text: 'Bloxkeep', icon_url: LOGO },
+    ...(Number.isInteger(caught) ? { fields: [{ name: 'Caught', value: caught.toLocaleString('en-US'), inline: true }] } : {}),
+  };
+}
+
+/** How many the trap has banned: the server's bans given for its reason (null when Discord won't list them). get(path): the JSON or null. */
+export async function trapCount(get, guildId) {
+  let n = 0, after = null;
+  for (let page = 0; page < 50; page++) {
+    const list = await get(`/guilds/${guildId}/bans?limit=1000${after ? `&after=${after}` : ''}`);
+    if (!Array.isArray(list))
+      return null;
+    n += list.filter(b => b?.reason === TRAP_REASON).length;
+    if (list.length < 1000)
+      break;
+    after = list.at(-1)?.user?.id;
+  }
+  return n;
+}
+
 /** What /setup made (or found) that the bot keeps using, and what it did; runner: who ran it (made an Admin). */
 export async function setupServer(env, guildId, bot, runner) {
   const made = [], failed = [];
@@ -224,11 +256,7 @@ export async function setupServer(env, guildId, bot, runner) {
       }
     });
   }
-  await post(trap, { embeds: [embed("Don't type here", [
-    '**Anything posted here bans its sender at once**, and deletes their messages from the last hour in every channel.',
-    'Scam bots and hacked accounts post in every channel they can, this one included, so this is where they get caught. People reading this: just leave it be.',
-    '-# Moderators and bots are not affected.',
-  ].join('\n\n'), 0xED4245)] });
+  await post(trap, { embeds: [trapEmbed(await trapCount(path => call('GET', path).catch(() => null), guildId))] });
   await post(rules, { embeds: [embed('Rules', RULES.map((r, i) => `**${i + 1}.** ${r}`).join('\n\n'), 0xED4245)] });
   await post(welcome, {
     embeds: [embed('Welcome to Bloxkeep', [

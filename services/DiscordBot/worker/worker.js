@@ -20,13 +20,13 @@ import { ALL_ACCOUNTS_COMMANDS, ALLOW_FOR, APP_COMMANDS, ANSWER_WAIT, CODE_FOR, 
 import { CARDS_KEPT, MAX_FEED_SOCKETS, RAW_KEPT, cardsOf, gameId, isNotice, makeFeedChannel, rawLine, rawOf } from './feeds.js';
 import { PRICES_EVERY, PRICES_RETRY, PRICE_SOURCES, readPrices } from './prices.js';
 import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SOURCES, POPULAR_GAMES, apiOf, readBatch } from './wiki.js';
-import { setupServer } from './setup.js';
+import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { FEATURES_EVERY, IDEAS_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
 import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, HISTORY, HISTORY_FOR, POINTER_GAP, answer, answerMessage, emojiList, lineOf, nameOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
-  COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, helpMessage, lang,
+  COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
   multiEmbed, outageMessage, presenceLines, releaseMessage, replies, statusEmbed, verifyPanel, words,
 } from './texts.js';
 
@@ -88,12 +88,30 @@ export class Gateway extends DurableObject {
     this.connecting = null;
     ctx.blockConcurrencyWhile(async () => {
       ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS events (at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT)');
-      // Where each server wants its news, and which kinds; its language for the posts.
-      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS subs (guild TEXT PRIMARY KEY, channel TEXT NOT NULL, role TEXT,
-        roblox INTEGER NOT NULL, outages INTEGER NOT NULL, bloxkeep INTEGER NOT NULL, locale TEXT)`);
-      // Each server's board: the message edited in place, and a fingerprint of what it shows now.
-      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS boards (guild TEXT PRIMARY KEY, channel TEXT NOT NULL, message TEXT NOT NULL,
-        locale TEXT, shown TEXT)`);
+      // Where each server wants its news, and which kinds; its language for the posts. A server may split the kinds
+      // over several channels (Roblox's news in one, Bloxkeep's in another), each kind in one channel only.
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS subs (guild TEXT NOT NULL, channel TEXT NOT NULL, role TEXT,
+        roblox INTEGER NOT NULL, outages INTEGER NOT NULL, bloxkeep INTEGER NOT NULL, locale TEXT, PRIMARY KEY (guild, channel))`);
+      // Made before that, with one channel per server: the same rows in the new shape.
+      if ([...ctx.storage.sql.exec('PRAGMA table_info(subs)')].filter(c => c.pk).length === 1) {
+        ctx.storage.sql.exec(`CREATE TABLE subs_new (guild TEXT NOT NULL, channel TEXT NOT NULL, role TEXT,
+          roblox INTEGER NOT NULL, outages INTEGER NOT NULL, bloxkeep INTEGER NOT NULL, locale TEXT, PRIMARY KEY (guild, channel))`);
+        ctx.storage.sql.exec('INSERT INTO subs_new SELECT guild, channel, role, roblox, outages, bloxkeep, locale FROM subs');
+        ctx.storage.sql.exec('DROP TABLE subs');
+        ctx.storage.sql.exec('ALTER TABLE subs_new RENAME TO subs');
+      }
+      // Each server's boards, one of each kind (status, downloads): the message edited in place, and a fingerprint of
+      // what it shows now.
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS boards (guild TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'status', channel TEXT NOT NULL,
+        message TEXT NOT NULL, locale TEXT, shown TEXT, PRIMARY KEY (guild, kind))`);
+      // Made before there were kinds, with one board per server: the same rows as status boards.
+      if (![...ctx.storage.sql.exec('PRAGMA table_info(boards)')].some(c => c.name === 'kind')) {
+        ctx.storage.sql.exec(`CREATE TABLE boards_new (guild TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'status', channel TEXT NOT NULL,
+          message TEXT NOT NULL, locale TEXT, shown TEXT, PRIMARY KEY (guild, kind))`);
+        ctx.storage.sql.exec("INSERT INTO boards_new (guild, kind, channel, message, locale, shown) SELECT guild, 'status', channel, message, locale, shown FROM boards");
+        ctx.storage.sql.exec('DROP TABLE boards');
+        ctx.storage.sql.exec('ALTER TABLE boards_new RENAME TO boards');
+      }
       // Roblox updates posted before Roblox's notes were out, to edit them in: which release, which post, as it was made.
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS waiting (release INTEGER NOT NULL, kind TEXT NOT NULL, build TEXT NOT NULL,
         channel TEXT NOT NULL, message TEXT NOT NULL, locale TEXT, role TEXT, at INTEGER NOT NULL)`);
@@ -936,11 +954,16 @@ export class Gateway extends DurableObject {
       if (!kinds.roblox && !kinds.outages && !kinds.bloxkeep)
         return reply({ content: r.noKinds }, true);
       // A first post there says what will come, and proves the bot may post in that channel.
-      const hello = await api(this.env, 'POST', `/channels/${channel}/messages`, { content: replies(lang(locale)).hello, allowed_mentions: { parse: [] } });
+      const posted = replies(lang(locale)), named = Object.keys(kinds).filter(k => kinds[k]).map(k => posted.kinds[k]).join(', ');
+      const hello = await api(this.env, 'POST', `/channels/${channel}/messages`, { content: posted.hello(named), allowed_mentions: { parse: [] } });
       if (!hello.ok)
         return reply({ content: r.cantPost(channel) }, true);
       sql.exec('INSERT OR REPLACE INTO subs (guild, channel, role, roblox, outages, bloxkeep, locale) VALUES (?, ?, ?, ?, ?, ?, ?)',
         guild, channel, role, +kinds.roblox, +kinds.outages, +kinds.bloxkeep, locale);
+      // Each kind goes to one channel: the kinds chosen here leave the server's other channels, emptied ones dropped.
+      for (const k of Object.keys(kinds).filter(k => kinds[k]))
+        sql.exec(`UPDATE subs SET ${k} = 0 WHERE guild = ? AND channel != ?`, guild, channel);
+      sql.exec('DELETE FROM subs WHERE guild = ? AND roblox = 0 AND outages = 0 AND bloxkeep = 0', guild);
       const muted = role && i.data.resolved?.roles?.[role]?.mentionable === false;
       const list = Object.entries(kinds).filter(([, on]) => on).map(([k]) => r.kinds[k]).join(', ');
       return reply({ content: r.notifyOn(channel, role, list) + (muted ? r.roleMuted(role) : '') }, true);
@@ -950,24 +973,23 @@ export class Gateway extends DurableObject {
       return reply({ content: r.notifyOff }, true);
     }
     if (name === 'notify' && sub?.name === 'show') {
-      const s = [...sql.exec('SELECT * FROM subs WHERE guild = ?', guild)][0];
-      if (!s)
+      const all = [...sql.exec('SELECT * FROM subs WHERE guild = ?', guild)];
+      if (!all.length)
         return reply({ content: r.notifyNone }, true);
-      const list = ['roblox', 'outages', 'bloxkeep'].filter(k => s[k]).map(k => r.kinds[k]).join(', ');
-      return reply({ content: r.notifyOn(s.channel, s.role, list) }, true);
+      return reply({ content: all.map(s => r.notifyOn(s.channel, s.role, ['roblox', 'outages', 'bloxkeep'].filter(k => s[k]).map(k => r.kinds[k]).join(', '))).join('\n') }, true);
     }
     if (name === 'board' && sub?.name === 'set') {
-      const channel = opt('channel'), board = { embeds: [boardEmbed(lang(locale), snap)], allowed_mentions: { parse: [] } };
+      const channel = opt('channel'), kind = opt('kind') ?? 'status', board = await this.boardBody(kind, lang(locale), snap);
       const res = await api(this.env, 'POST', `/channels/${channel}/messages`, board);
       if (!res.ok)
         return reply({ content: r.cantPost(channel) }, true);
       const message = (await res.json()).id;
-      sql.exec('INSERT OR REPLACE INTO boards (guild, channel, message, locale, shown) VALUES (?, ?, ?, ?, ?)',
-        guild, channel, message, locale, await tokenHash(JSON.stringify(boardShown(lang(locale), snap))));
+      sql.exec('INSERT OR REPLACE INTO boards (guild, kind, channel, message, locale, shown) VALUES (?, ?, ?, ?, ?, ?)',
+        guild, kind, channel, message, locale, await boardShown(board));
       return reply({ content: r.boardOn(channel) }, true);
     }
     if (name === 'board' && sub?.name === 'off') {
-      sql.exec('DELETE FROM boards WHERE guild = ?', guild);
+      sql.exec('DELETE FROM boards WHERE guild = ? AND kind = ?', guild, opt('kind') ?? 'status');
       return reply({ content: r.boardOff }, true);
     }
     if (name === 'verify' && sub?.name === 'set') {
@@ -1437,13 +1459,13 @@ export class Gateway extends DurableObject {
       const sql = this.ctx.storage.sql;
       sql.exec('INSERT OR REPLACE INTO subs (guild, channel, role, roblox, outages, bloxkeep, locale) VALUES (?, ?, ?, 1, 1, 1, ?)',
         i.guild_id, result.updates, result.pings, 'en-US');
-      if (![...sql.exec('SELECT guild FROM boards WHERE guild = ?', i.guild_id)].length) {
-        const snap = await this.snapshot(), l = lang('en-US');
-        const res = await api(this.env, 'POST', `/channels/${result.updates}/messages`, { embeds: [boardEmbed(l, snap)], allowed_mentions: { parse: [] } });
+      if (![...sql.exec("SELECT guild FROM boards WHERE guild = ? AND kind = 'status'", i.guild_id)].length) {
+        const board = await this.boardBody('status', lang('en-US'), await this.snapshot());
+        const res = await api(this.env, 'POST', `/channels/${result.updates}/messages`, board);
         if (res.ok) {
           const message = (await res.json()).id;
-          sql.exec('INSERT OR REPLACE INTO boards (guild, channel, message, locale, shown) VALUES (?, ?, ?, ?, ?)',
-            i.guild_id, result.updates, message, 'en-US', await tokenHash(JSON.stringify(boardShown(l, snap))));
+          sql.exec("INSERT OR REPLACE INTO boards (guild, kind, channel, message, locale, shown) VALUES (?, 'status', ?, ?, ?, ?)",
+            i.guild_id, result.updates, message, 'en-US', await boardShown(board));
           await api(this.env, 'PUT', `/channels/${result.updates}/pins/${message}`);
           result.made.push('board in #roblox-updates');
         } else {
@@ -1475,8 +1497,10 @@ export class Gateway extends DurableObject {
     this.banned.add(key);
     setTimeout(() => this.banned.delete(key), 10 * 60_000);
     const res = await api(this.env, 'PUT', `/guilds/${d.guild_id}/bans/${user}`, { delete_message_seconds: 3600 },
-      { 'X-Audit-Log-Reason': encodeURIComponent('Posted in #dont-type-here, the trap for scam bots and hacked accounts') });
+      { 'X-Audit-Log-Reason': encodeURIComponent(TRAP_REASON) });
     this.log('trap', `${d.guild_id} HTTP ${res.status}`);
+    if (res.ok)
+      await this.countTrapped(d.guild_id, t.channel).catch(() => {});
     if (!t.log)
       return;
     const name = String(d.author?.username ?? '').replace(/[\\*_`~|>]/g, m => `\\${m}`);
@@ -1706,6 +1730,18 @@ export class Gateway extends DurableObject {
     return Array.isArray(this.emojis) ? this.emojis : [];
   }
 
+  /** The trap's post shows how many it has caught: the server's bans for the trap's reason, counted again after each. */
+  async countTrapped(guild, channel) {
+    const get = async path => {
+      const res = await api(this.env, 'GET', path);
+      return res.ok ? res.json() : null;
+    };
+    const n = await trapCount(get, guild), me = await get('/users/@me'), list = await get(`/channels/${channel}/messages?limit=20`);
+    const post = me && Array.isArray(list) ? list.find(m => m.author?.id === me.id) : null;
+    if (Number.isInteger(n) && post)
+      await api(this.env, 'PATCH', `/channels/${channel}/messages/${post.id}`, { embeds: [trapEmbed(n)] });
+  }
+
   // ───────────────────────────── news ─────────────────────────────
 
   /** What the sources said last; read now if never yet (a first command before the first minute's look). */
@@ -1794,12 +1830,16 @@ export class Gateway extends DurableObject {
       } else {
         delete snap.releaseTries;
         changed = true;
-        snap.bloxkeep = { version: rel.version, url: rel.url };
+        snap.bloxkeep = { version: rel.version, url: rel.url, at: rel.at ?? now };
         if (prev && (!snap.announced.release || newer(tag, snap.announced.release)))
           posts.push({ kind: 'bloxkeep', make: l => releaseMessage(l, rel) });
         snap.announced.release = tag;
       }
     }
+    // The newest version's date (the downloads board's "Released"), once, when it was announced before dates were kept;
+    // 0 when GitHub didn't say.
+    if (releaseDue && snap.bloxkeep && snap.bloxkeep.at === undefined && tag === `v${snap.bloxkeep.version}`)
+      snap.bloxkeep.at = (await readRelease(this.env, tag).catch(() => null))?.at ?? 0;
     // Posted once more, the release whose first post went out wrong (1.0.20's was empty, 2026-11-07): only while it is
     // still the newest, announced before this look (not twice in a row), once its notes read, and never twice (snap.reposted).
     const REPOST = this.env.REPOST_RELEASE ?? REPOST_DEFAULT;
@@ -1864,7 +1904,7 @@ export class Gateway extends DurableObject {
     for (const s of [...sql.exec(`SELECT * FROM subs WHERE ${kind} = 1`)]) {
       const res = await api(this.env, 'POST', `/channels/${s.channel}/messages`, addressed(make(lang(s.locale)), s.role));
       if (res.status === 404) // the channel is gone: so is the subscription
-        sql.exec('DELETE FROM subs WHERE guild = ?', s.guild);
+        sql.exec('DELETE FROM subs WHERE guild = ? AND channel = ?', s.guild, s.channel);
       else if (res.ok) {
         const id = (await res.json()).id;
         if (waiting)
@@ -1905,20 +1945,27 @@ export class Gateway extends DurableObject {
     await this.ctx.storage.put('notesAsked', asked);
   }
 
+  /** A board's message by its kind: the status board (Roblox, Multi-Roblox, outages, Bloxkeep) or the downloads board. */
+  async boardBody(kind, l, snap) {
+    return kind === 'downloads'
+      ? downloadsMessage(l, snap, await this.downloads())
+      : { embeds: [boardEmbed(l, snap)], allowed_mentions: { parse: [] } };
+  }
+
   /** Each board edited when what it shows has changed; one whose message was deleted is forgotten. */
   async updateBoards(snap) {
     if (!this.env.DISCORD_TOKEN)
       return;
     const sql = this.ctx.storage.sql;
     for (const b of [...sql.exec('SELECT * FROM boards')]) {
-      const l = lang(b.locale), shown = await tokenHash(JSON.stringify(boardShown(l, snap)));
+      const board = await this.boardBody(b.kind, lang(b.locale), snap), shown = await boardShown(board);
       if (shown === b.shown)
         continue;
-      const res = await api(this.env, 'PATCH', `/channels/${b.channel}/messages/${b.message}`, { embeds: [boardEmbed(l, snap)] });
+      const res = await api(this.env, 'PATCH', `/channels/${b.channel}/messages/${b.message}`, board);
       if (res.ok)
-        sql.exec('UPDATE boards SET shown = ? WHERE guild = ?', shown, b.guild);
+        sql.exec('UPDATE boards SET shown = ? WHERE guild = ? AND kind = ?', shown, b.guild, b.kind);
       else if (res.status === 404)
-        sql.exec('DELETE FROM boards WHERE guild = ?', b.guild);
+        sql.exec('DELETE FROM boards WHERE guild = ? AND kind = ?', b.guild, b.kind);
     }
   }
 
@@ -2240,10 +2287,10 @@ async function mayGive(env, i, role) {
   return target.position < top;
 }
 
-/** What a board shows, without its timestamp: the board is edited only when this changes. */
-function boardShown(l, snap) {
-  const { timestamp, ...rest } = boardEmbed(l, snap);
-  return rest.fields;
+/** A fingerprint of what a board shows, without its timestamp: the board is edited only when this changes. */
+function boardShown(board) {
+  const embeds = board.embeds.map(({ timestamp, ...rest }) => rest);
+  return tokenHash(JSON.stringify({ embeds, components: board.components ?? [] }));
 }
 
 /**

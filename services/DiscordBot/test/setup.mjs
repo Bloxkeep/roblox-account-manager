@@ -99,6 +99,7 @@ const rest = http.createServer((req, res) => {
     if ((x = /^\/channels\/(\w+)\/messages\/(\w+)$/.exec(u)) && m === 'PATCH') { Object.assign(messages[x[1]].find(p => p.id === x[2]), body); return send(200, {}); }
     if (/^\/channels\/\w+\/pins\/\w+$/.test(u)) return send(204);
     if (/^\/webhooks\/app1\/\w+\/messages\/@original$/.test(u)) { answers.push(body.content); return send(200, {}); }
+    if (u === `/guilds/${G}/bans` && m === 'GET') return send(200, [{ user: { id: '1' }, reason: 'spam' }, ...bans.map(b => ({ user: { id: b.user }, reason: b.reason }))]);
     if ((x = new RegExp(`^/guilds/${G}/bans/(\\d+)$`).exec(u)) && m === 'PUT') { bans.push({ user: x[1], ...body, reason: decodeURIComponent(req.headers['x-audit-log-reason'] ?? '') }); return send(204); }
     if (m === 'PUT' && u.startsWith('/applications/')) return send(200, []);
     if (u === '/icon.png') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(Buffer.from('89504e470d0a1a0a', 'hex')); }
@@ -202,6 +203,8 @@ try {
   message(trap, '444');
   check('a message in #dont-type-here: its sender banned, the last hour of their messages deleted', await waitFor(() => bans.length === 1, 5000)
     && bans[0].user === '444' && bans[0].delete_message_seconds === 3600 && /dont-type-here/.test(bans[0].reason), JSON.stringify(bans));
+  check("…and the trap's post counts it: Caught 1 (bans for other reasons not counted)", await waitFor(() => messages[trap]?.[0]?.embeds?.[0]?.fields?.[0]?.value === '1', 3000)
+    && messages[trap][0].embeds[0].fields[0].name === 'Caught', JSON.stringify(messages[trap]?.[0]?.embeds?.[0]?.fields));
   check('…and #mod-log told', await waitFor(() => messages[named('mod-log').id]?.some(p => p.embeds?.[0]?.title === 'Banned by the trap'), 3000));
   message(trap, '444');
   message(trap, '555', [modRole]);
