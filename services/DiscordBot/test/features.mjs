@@ -176,8 +176,8 @@ const wikiAnswer = q => {
 };
 
 // Workers AI's stand-in (ideas.js aiOf): what it was asked, and what it answers next.
-const aiAsked = [], geminiAsked = [];
-let aiAnswer = null, geminiDown = false;
+const aiAsked = [], geminiAsked = [], openrouterAsked = [];
+let aiAnswer = null, geminiDown = false, openrouterDown = true;
 const src = http.createServer((req, res) => {
   const json = v => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); };
   if (req.url === '/ai') {
@@ -198,6 +198,16 @@ const src = http.createServer((req, res) => {
       if (geminiDown === 'hang') return; // a busy Gemini that never answers
       if (geminiDown) { res.writeHead(429); return res.end('{"error":{"code":429}}'); }
       json({ choices: [{ message: { content: typeof aiAnswer === 'string' ? aiAnswer : 'Here it is:\n```json\n' + JSON.stringify(aiAnswer) + '\n```' } }] });
+    });
+  }
+  // OpenRouter's stand-in: down (429) until a check turns it on.
+  if (req.url === '/openrouter') {
+    let body = '';
+    req.on('data', c => { body += c; });
+    return req.on('end', () => {
+      openrouterAsked.push({ auth: req.headers.authorization, referer: req.headers['http-referer'], title: req.headers['x-title'], ...JSON.parse(body) });
+      if (openrouterDown) { res.writeHead(429); return res.end('{"error":{"code":429}}'); }
+      json({ model: 'google/gemma-4-31b-it:free', choices: [{ message: { content: JSON.stringify(aiAnswer) } }] });
     });
   }
   // The knowledge book's stand-in (asks.js readBook; the real one is in the worker's KV store).
@@ -292,7 +302,7 @@ function startDev(extra = {}) {
     ROBLOX_GAMES_URL: `http://127.0.0.1:${SRC}/games?universeIds=`, COMMUNITY_EVERY_MS: '0', REPOST_RELEASE: 'v1.0.10',
     PRICES_API: `http://127.0.0.1:${SRC}/prices`, WIKI_API: `http://127.0.0.1:${SRC}/wikiapi`, WIKI_REQUESTS: '60', WIKI_CACHE_S: '0',
     AI_URL: `http://127.0.0.1:${SRC}/ai`, README_URL: `http://127.0.0.1:${SRC}/readme`, IDEAS_PER_DAY: '3',
-    GEMINI_API_KEY: 'gem-key', GEMINI_URL: `http://127.0.0.1:${SRC}/gemini`, KNOWLEDGE_URL: `http://127.0.0.1:${SRC}/knowledge`, ASK_GAP_MS: '3000', GEMINI_WAIT_MS: '2000', ROBLOX_APIS: `http://127.0.0.1:${SRC}/roblox`, PAID_PER_DAY: '10', ...extra,
+    GEMINI_API_KEY: 'gem-key', GEMINI_URL: `http://127.0.0.1:${SRC}/gemini`, KNOWLEDGE_URL: `http://127.0.0.1:${SRC}/knowledge`, ASK_GAP_MS: '3000', GEMINI_WAIT_MS: '2000', ROBLOX_APIS: `http://127.0.0.1:${SRC}/roblox`, PAID_PER_DAY: '10', OPENROUTER_API_KEY: 'or-key', OPENROUTER_URL: `http://127.0.0.1:${SRC}/openrouter`, ...extra,
   };
   dev = spawn(process.execPath, [WRANGLER, 'dev', '--local', '--ip', '127.0.0.1', '--port', String(DEV), '--test-scheduled', '--persist-to', PERSIST,
     ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`]), '--show-interactive-dev-session=false'],
@@ -1002,7 +1012,7 @@ try {
   ie = answers('ip3')[0]?.body?.embeds?.[0];
   const s0 = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
   check("…what Bloxkeep has already said first; past the day's limit (3 here) no more read", ie?.fields?.[0]?.name === 'Already in Bloxkeep' && aiAsked.length === 2 && geminiAsked.length === 3 && !answers('ip4').length
-    && s0.recent.some(e => e.kind === 'idea' && /ideas are used/.test(e.detail)) && s0.recent.some(e => e.kind === 'idea' && /^ip2 vi no by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017 \(Gemini HTTP 429\): answer HTTP 200/.test(e.detail)), `${JSON.stringify(ie)} ${aiAsked.length} ${geminiAsked.length} ${JSON.stringify(s0.recent?.filter(e => e.kind === 'idea'))}`);
+    && s0.recent.some(e => e.kind === 'idea' && /ideas are used/.test(e.detail)) && s0.recent.some(e => e.kind === 'idea' && /^ip2 vi no by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017 \(Gemini HTTP 429; OpenRouter HTTP 429\): answer HTTP 200/.test(e.detail)), `${JSON.stringify(ie)} ${aiAsked.length} ${geminiAsked.length} ${JSON.stringify(s0.recent?.filter(e => e.kind === 'idea'))}`);
 
   // Talking (asks.js): every message in #ask-bloxkeep answered without a ping, from the knowledge book, what the bot
   // knows right now and the last messages there, pinging no one; the same person again within the gap, people talking
@@ -1067,7 +1077,7 @@ try {
   const sHang = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
   check('…Gemini busy and silent: the other model answers once its wait (2 s here) is up, not minutes later',
     toBot('ask1')[1]?.body?.content === aiAnswer.reply && Date.now() - hungAt < 10000
-    && sHang.recent.some(e => e.kind === 'ask' && /^q10 chat by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017 \(Gemini silent for 2 s\): answer HTTP 200/.test(e.detail)),
+    && sHang.recent.some(e => e.kind === 'ask' && /^q10 chat by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017 \(Gemini silent for 2 s; OpenRouter HTTP 429\): answer HTTP 200/.test(e.detail)),
     `${toBot('ask1').length} ${Date.now() - hungAt} ms ${JSON.stringify(sHang.recent?.filter(e => e.kind === 'ask').slice(-2))}`);
   geminiDown = true;
   aiAnswer = { reply: 'That yellow **Not working yet**: close the Roblox in the tray first.', react: '', note: '' };
@@ -1082,7 +1092,7 @@ try {
     toBot('ask1')[2]?.body?.content === aiAnswer.reply && Array.isArray(picTurn) && picTurn.length === 2
     && picTurn[0].type === 'text' && /Their new message:\nAsker: \(\+2 pictures\)\n\(1 picture from it shown below; 1 not shown/.test(picTurn[0].text)
     && picTurn[1].type === 'image_url' && picTurn[1].image_url.url === `data:image/png;base64,${Buffer.from('PNG!').toString('base64')}`
-    && sPic.recent.some(e => e.kind === 'ask' && /^q11 chat by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017 \(Gemini HTTP 429\), 1 picture\(s\) seen, 1 not: answer HTTP 200/.test(e.detail)),
+    && sPic.recent.some(e => e.kind === 'ask' && /^q11 chat by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017 \(Gemini HTTP 429; OpenRouter HTTP 429\), 1 picture\(s\) seen, 1 not: answer HTTP 200/.test(e.detail)),
     `${toBot('ask1').length} ${picTurn?.length} ${JSON.stringify(picTurn?.[0]?.text?.slice(-160))} ${JSON.stringify(picTurn?.[1])?.slice(0, 120)} ${JSON.stringify(sPic.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
   check('…the free Gemini always asked first, the paid DeepSeek only after it said no',
     geminiAsked.length - geminiBefore === 6 && aiAsked.length - aiBefore === 6, `${geminiAsked.length - geminiBefore} ${aiAsked.length - aiBefore}`);
@@ -1105,11 +1115,25 @@ try {
   say('q13', 'ask1', { content: 'one more question' });
   await sleep(4000);
   const sPaid = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
-  check("…the paid model's day used: it isn't asked, the free one said no, so no answer; the log says why, once",
+  check("…the paid model's day used: it isn't asked, the free ones said no, so no answer; the log says why, once",
     paidBefore === 10 && aiAsked.length === paidBefore && toBot('ask1').length === repliesBefore
     && sPaid.recent.filter(e => e.kind === 'ask' && /^the day's 10 paid answers are used: only the free model answers until tomorrow \(UTC\)$/.test(e.detail)).length === 1
-    && sPaid.recent.some(e => e.kind === 'ask' && e.detail === "failed: Gemini HTTP 429; DeepSeek not asked: the day's paid answers are used"),
+    && sPaid.recent.some(e => e.kind === 'ask' && e.detail === "failed: Gemini HTTP 429; OpenRouter HTTP 429; DeepSeek not asked: the day's paid answers are used"),
     `${paidBefore} ${aiAsked.length} ${toBot('ask1').length - repliesBefore} ${JSON.stringify(sPaid.recent?.filter(e => e.kind === 'ask').slice(-2))}`);
+  // OpenRouter's free models answer when Gemini doesn't, paid day used or not.
+  openrouterDown = false;
+  aiAnswer = { reply: 'gemma here 👀', react: '', note: '' };
+  const orBefore = openrouterAsked.length;
+  await sleep(3000);
+  say('q14', 'ask1', { content: 'still there?' });
+  await waitFor(() => toBot('ask1').length === repliesBefore + 1, 8000);
+  const sOr = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json(), orAsked = openrouterAsked[orBefore];
+  check("…Gemini says no: OpenRouter's free models answer, Gemma first then Nemotron, JSON asked; no paid model",
+    toBot('ask1').at(-1)?.body?.content === 'gemma here 👀' && openrouterAsked.length === orBefore + 1 && aiAsked.length === paidBefore
+    && orAsked.auth === 'Bearer or-key' && orAsked.title === 'Bloxkeep bot' && /^https:\/\/bloxkeep\.github\.io\//.test(orAsked.referer ?? '')
+    && JSON.stringify(orAsked.models) === '["google/gemma-4-31b-it:free","nvidia/nemotron-3-ultra-550b-a55b:free"]' && orAsked.response_format?.type === 'json_object'
+    && orAsked.reasoning?.effort === 'medium' && sOr.recent.some(e => e.kind === 'ask' && /^q14 chat by google\/gemma-4-31b-it:free \(Gemini HTTP 429\): answer HTTP 200$/.test(e.detail)),
+    `${toBot('ask1').length - repliesBefore} ${openrouterAsked.length - orBefore} ${JSON.stringify({ ...orAsked, messages: undefined })} ${JSON.stringify(sOr.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
 
   let s = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
   check('the bot stayed online throughout', s.state === 'online', s.state);

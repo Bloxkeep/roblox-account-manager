@@ -9,13 +9,19 @@ import { COLOR } from './texts.js';
 // worker's secret GEMINI_API_KEY, a free-tier key; Google may use what it's sent to improve its products, PRIVACY.md).
 export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
-// How long Gemini gets, thinking included, before the other model answers instead.
+// How long Gemini gets, thinking included, before the next model answers instead.
 const GEMINI_WAIT = 15_000;
-// The other model, Workers AI's: DeepSeek V4.1 Flash, thinking first (paid plan: $0.30 per million tokens in, $1.20
+// When Gemini doesn't answer: OpenRouter's free models (the worker's secret OPENROUTER_API_KEY; 50 answers a day, 20 a
+// minute; their providers may keep and use what they're sent, PRIVACY.md), the first of these that answers. Gemma reads
+// pictures; Nemotron is the biggest free one. They get this long.
+export const OPENROUTER_MODELS = ['google/gemma-4-31b-it:free', 'nvidia/nemotron-3-ultra-550b-a55b:free'];
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const OPENROUTER_WAIT = 20_000;
+// Last, Workers AI's: DeepSeek V4.1 Flash, thinking first (paid plan: $0.30 per million tokens in, $1.20
 // out; about half a cent an answer with the book).
 export const IDEA_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1017';
 // It answers at most this many times a day (UTC), ideas and chat together, so it costs at most about $0.25 a day
-// whatever happens; past that only the free Gemini answers.
+// whatever happens; past that only the free models answer.
 export const PAID_PER_DAY = 40;
 // At most this many ideas read a day (UTC), whatever happens: a flood of posts can't run up the bill.
 export const IDEAS_PER_DAY = 100;
@@ -79,31 +85,42 @@ export const aiOf = env => (env.AI_URL
   : env.AI);
 
 /**
- * One answer from a model, read by `parse`: the free Gemini first (only with GEMINI_API_KEY set; its free tier gives
- * 500 a day, 15 a minute, shared by every use); when it says no, stays silent or answers something `parse` refuses,
- * DeepSeek on Workers AI (paid), if `mayPay` (the day's PAID_PER_DAY, kept by the caller) lets it. Throws when neither
- * said anything usable. `by` says which answered, `missed` why Gemini didn't.
+ * One answer from a model, read by `parse`, from the first that answers something `parse` takes: the free Gemini
+ * (with GEMINI_API_KEY; 500 a day, 15 a minute, shared by every use), then OpenRouter's free models (with
+ * OPENROUTER_API_KEY), then DeepSeek on Workers AI (paid), if `mayPay` (the day's PAID_PER_DAY, kept by the caller)
+ * lets it. Throws when none did. `by` says which model answered, `missed` why the ones before it didn't.
  */
 export async function complete(env, messages, parse, { json = false, effort = 'high', mayPay = async () => true } = {}) {
-  const gemini = async () => {
-    // A busy Gemini can hang for minutes before it gives up (HTTP 524), with the asker waiting; past GEMINI_WAIT the
-    // other model answers instead. The wait covers reading the answer too, so a stalled body can't hang either.
-    const wait = Number(env.GEMINI_WAIT_MS) || GEMINI_WAIT;
+  // One of the OpenAI-style addresses. A busy one can hang for minutes before it gives up (HTTP 524), with the asker
+  // waiting; past `wait` the next answers instead. The wait covers reading the answer too, so a stalled body can't hang.
+  const openAiStyle = async (name, url, key, body, wait, headers = {}) => {
     try {
-      const res = await fetch(env.GEMINI_URL || GEMINI_URL, {
+      const res = await fetch(url, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${env.GEMINI_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: GEMINI_MODEL, messages, reasoning_effort: effort }),
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ messages, ...body }),
         signal: AbortSignal.timeout(wait),
       });
       if (!res.ok)
         throw new Error(`HTTP ${res.status}`);
-      return { ...parse(await res.json()), by: GEMINI_MODEL };
+      const out = await res.json();
+      if (out?.error)
+        throw new Error(`error ${out.error.code ?? ''}`.trim());
+      return { ...parse(out), by: typeof out?.model === 'string' && out.model ? out.model : body.model };
     } catch (e) {
-      throw new Error(`Gemini ${e.name === 'TimeoutError' ? `silent for ${Math.round(wait / 1000)} s` : e.message}`);
+      throw new Error(`${name} ${e.name === 'TimeoutError' ? `silent for ${Math.round(wait / 1000)} s` : e.message}`);
     }
   };
-  const deepseek = async () => {
+  const tries = [];
+  if (env.GEMINI_API_KEY)
+    tries.push(() => openAiStyle('Gemini', env.GEMINI_URL || GEMINI_URL, env.GEMINI_API_KEY,
+      { model: GEMINI_MODEL, reasoning_effort: effort }, Number(env.GEMINI_WAIT_MS) || GEMINI_WAIT));
+  if (env.OPENROUTER_API_KEY)
+    tries.push(() => openAiStyle('OpenRouter', env.OPENROUTER_URL || OPENROUTER_URL, env.OPENROUTER_API_KEY,
+      { model: OPENROUTER_MODELS[0], models: OPENROUTER_MODELS, reasoning: { effort }, ...(json ? { response_format: { type: 'json_object' } } : {}) },
+      Number(env.OPENROUTER_WAIT_MS) || OPENROUTER_WAIT,
+      { 'HTTP-Referer': 'https://bloxkeep.github.io/roblox-account-manager/', 'X-Title': 'Bloxkeep bot' }));
+  tries.push(async () => {
     if (!(await mayPay()))
       throw new Error("DeepSeek not asked: the day's paid answers are used");
     try {
@@ -118,20 +135,16 @@ export async function complete(env, messages, parse, { json = false, effort = 'h
     } catch (e) {
       throw new Error(`DeepSeek ${e.message}`);
     }
-  };
-  let missed = null;
-  if (env.GEMINI_API_KEY) {
+  });
+  const misses = [];
+  for (const run of tries) {
     try {
-      return { ...(await gemini()), missed };
+      return { ...(await run()), missed: misses.join('; ') || null };
     } catch (e) {
-      missed = e.message;
+      misses.push(e.message);
     }
   }
-  try {
-    return { ...(await deepseek()), missed };
-  } catch (e) {
-    throw new Error([missed, e.message].filter(Boolean).join('; '));
-  }
+  throw new Error(misses.join('; '));
 }
 
 /** What a model said about one post, checked (complete above). */
