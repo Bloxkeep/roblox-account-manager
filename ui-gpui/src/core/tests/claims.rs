@@ -127,6 +127,51 @@ pub async fn run(c: &mut Checks, dir: &str) {
     app.controller.pending.borrow_mut().push(launch(b, 10.0, SECOND, None));
     claim(&[(1006, None)]);
     c.check("…and one whose command line can't be read", window(&app, b) == 1006, window(&app, b));
+    // Roblox's notification-area copy left running as the launch started (other windows open): its client hands the start
+    // to it, and the copy's window is the launch's though it ran before it (a run on Roblox 0.749, 2026-12-03).
+    reset(&app);
+    let via_tray = |tray_copies: Vec<i32>| {
+        let mut l = PendingLaunch::new(b, HashSet::from([2001, 2002]), Stamp::utc_now().plus_secs(-10.0), Some(GameTarget::new(1818, None, None, None)), false, None);
+        l.tracker = Some(SECOND.to_string());
+        l.tray_copies = tray_copies;
+        Rc::new(l)
+    };
+    app.controller.pending.borrow_mut().push(via_tray(vec![2001]));
+    claim(&[(2001, Some("")), (2002, Some(""))]);
+    c.check("a tray copy left running as the launch started takes it: its window is the launch's (fails on the old code)", window(&app, b) == 2001, window(&app, b));
+    reset(&app);
+    app.controller.pending.borrow_mut().push(via_tray(Vec::new()));
+    claim(&[(2001, Some("")), (2002, Some(""))]);
+    c.check("…a window that ran before it, no tray copy of its: not the launch's", window(&app, b) == 0 && pending_len() == 1, window(&app, b));
+    reset(&app);
+    app.launching.late.borrow_mut().push(via_tray(vec![2002]));
+    claim(&[(2002, Some(""))]);
+    c.check("…a late launch takes its tray copy's window too", window(&app, b) == 2002, window(&app, b));
+
+    // Ending a tray copy while another Roblox runs leaves Roblox's record of where a start goes naming a window that is
+    // gone, and every start after it crashes (error 1400): ended only with every other Roblox.
+    c.check("a tray copy alone: may be ended", roblox_processes::tray_copy_may_end(7, &[7], &[]), ());
+    c.check("…with an account's window open: left (fails on the old code)", !roblox_processes::tray_copy_may_end(7, &[7, 8], &[]), ());
+    c.check("…two tray copies and nothing else, ended together: may be", roblox_processes::tray_copy_may_end(7, &[7, 9], &[7, 9]), ());
+    c.check("…a closed window's copy while that window is closing with every other one (Close all): may be", roblox_processes::tray_copy_may_end(7, &[7, 8], &[8, 7]), ());
+    c.check("…while a window not being closed runs: left", !roblox_processes::tray_copy_may_end(7, &[7, 8, 10], &[8, 7]), ());
+
+    // The client's own words: handed to the copy and quit (the copy opens the window), or crashed handing it.
+    let said = |lines: &[&str]| crate::core::app::roblox_words::handed_to_tray_by(&lines.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+    c.check(
+        "a client that handed its start to the tray copy and quit: handed over",
+        said(&["[FLog::Output] NoReload Detector: warm start adjustment: 212", "[FLog::Output] NoReload Detector: WebPlay NoReload with Tray only!"]),
+        (),
+    );
+    c.check(
+        "…one that crashed handing it (the copy's window gone): not",
+        !said(&[
+            "[FLog::Output] NoReload Detector: WebPlay NoReload with Tray only!",
+            r"[LOGCHANNELS + 1] RBXCRASH: UnhandledException (class wil::ResultException B:\Client\WindowsClient\SingleInstanceGuard.cpp(146)",
+        ]),
+        (),
+    );
+    c.check("…one that said nothing of it: not", !said(&["[FLog::Network] Sending disconnect with reason: 277"]), ());
     reset(&app);
 
     // An outdated client hands its launch to Roblox's updater and quits; the updated client comes a while later.

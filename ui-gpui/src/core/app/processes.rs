@@ -306,14 +306,19 @@ impl App {
             t.get_or_insert_with(|| roblox_processes::player_children(&scanned)).iter().find(|(_, v)| v.contains(&child)).map(|(k, _)| *k).unwrap_or(0)
         };
         // Roblox's copy in the notification area (roblox_processes::is_tray_copy) is not a client. Once a window of ours
-        // closed, or after Close all, it is ended: it would take over the next launch and open nothing.
+        // closed, or after Close all, it is ended with no other Roblox left (tray_copy_may_end); while others run it stays,
+        // and takes the next launch (PendingLaunch::tray_copies).
         part = Instant::now();
         let trays: HashSet<i32> = players.iter().filter(|p| !has_window(p.pid) && roblox_processes::is_tray_copy(p.pid, p.created)).map(|p| p.pid).collect();
         let sweeping = now < self.controller.sweep_background_until.get() || self.controller.tray_sweep.borrow().values().any(|until| now <= *until);
         if sweeping {
-            for &pid in &trays {
-                roblox_processes::kill(pid);
-                self.forget_client_start(pid);
+            let running: Vec<i32> = players.iter().map(|p| p.pid).collect();
+            let copies: Vec<i32> = trays.iter().copied().collect();
+            for &pid in &copies {
+                if roblox_processes::tray_copy_may_end(pid, &running, &copies) {
+                    roblox_processes::kill(pid);
+                    self.forget_client_start(pid);
+                }
             }
         }
         pids.retain(|p| !trays.contains(p));
@@ -430,8 +435,12 @@ impl App {
                 continue;
             }
             let tracked = running_pids(self);
+            let running: Vec<i32> = pids.iter().copied().chain(trays.iter().copied()).collect();
             for child in children_of(parent) {
                 if !pids.contains(&child) || has_window(child) || tracked.contains(&child) || pending(self).iter().any(|l| !l.before.contains(&child)) {
+                    continue;
+                }
+                if !roblox_processes::tray_copy_may_end(child, &running, &[]) {
                     continue;
                 }
                 roblox_processes::kill(child);
@@ -1045,6 +1054,8 @@ impl App {
                 open_retries: 0,
                 fps_limit: 0,
                 home_screen: false,
+                tray_copies: Vec::new(),
+                handed_to_tray: Cell::new(false),
             });
             self.controller.running.borrow_mut().insert(account_id, (p.pid, launch));
             // Not one Bloxkeep opened: Settings' Maximise leaves it as the person has it.

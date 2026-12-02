@@ -439,7 +439,7 @@ impl App {
                 && !players.is_empty()
                 && roblox_processes::visible_windows(&players.iter().map(|p| p.pid).collect::<Vec<_>>()).values().all(|w| w.is_empty())
                 && players.iter().all(|p| roblox_processes::is_tray_copy(p.pid, p.created))
-                && self.close_tray_copies(&ct).await?
+                && self.close_tray_copies(&ct).await?.ended > 0
             {
                 players = roblox_processes::get_players();
             }
@@ -1251,14 +1251,16 @@ impl App {
                     Some(h) => children_of(h.0),
                     None => Vec::new(),
                 };
+                // (A tray copy left as it started ran before it, and takes its start: see PendingLaunch::tray_copies.)
                 let mut candidates: Vec<(bool, bool, i32)> = sorted_pids
                     .iter()
                     .copied()
-                    .filter(|p| !launch.before.contains(p) && !claimed.contains(p))
+                    .filter(|p| (!launch.before.contains(p) || launch.tray_copies.contains(p)) && !claimed.contains(p))
                     .filter(|p| has_window(*p))
                     .filter_map(|p| {
                         let t = tracker_of(p);
-                        may_be_launch_of(t.as_deref(), &launch).then(|| (is_launch_of(t.as_deref(), &launch), children.contains(&p), p))
+                        may_be_launch_of(t.as_deref(), &launch)
+                            .then(|| (is_launch_of(t.as_deref(), &launch) || launch.tray_copies.contains(&p), children.contains(&p), p))
                     })
                     .collect();
                 candidates.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
@@ -1267,6 +1269,10 @@ impl App {
                     continue;
                 }
                 claimed.insert(pid);
+                if launch.tray_copies.contains(&pid) {
+                    roblox_processes::took_a_launch(pid);
+                    log::note(&format!("Launch: account {}'s start was taken by Roblox's notification-area copy {pid}.", short(launch.account_id)));
+                }
                 remove_launch(&mut self.controller.pending.borrow_mut(), &launch);
                 remove_by(&mut self.launching.handed_over.borrow_mut(), &launch);
                 let close_it = closing_remove(&self, &launch);
@@ -1299,6 +1305,17 @@ impl App {
                     && now.secs_since(seen) > secs(super::controller::PENDING_GONE_GRACE)
                 {
                     if updating(&launch) {
+                        set_seen_alive(&self, &launch, now);
+                        continue;
+                    }
+                    // Handed to a tray copy left running (its log says so, no crash): that copy's window is waited for.
+                    if launch.tray_copies.iter().any(|t| !roblox_processes::ended(*t)) && self.handed_to_tray(&launch) {
+                        if !launch.handed_to_tray.replace(true) {
+                            log::note(&format!(
+                                "Launch: account {}'s Roblox handed its start to Roblox's notification-area copy; its window is waited for.",
+                                short(launch.account_id)
+                            ));
+                        }
                         set_seen_alive(&self, &launch, now);
                         continue;
                     }
@@ -1362,14 +1379,14 @@ impl App {
                 .iter()
                 .copied()
                 .filter_map(|p| {
-                    if launch.before.contains(&p) || claimed.contains(&p) || !has_window(p) {
+                    if (launch.before.contains(&p) && !launch.tray_copies.contains(&p)) || claimed.contains(&p) || !has_window(p) {
                         return None;
                     }
                     let t = tracker_of(p);
                     if !may_be_launch_of(t.as_deref(), &launch) {
                         return None;
                     }
-                    let own = is_launch_of(t.as_deref(), &launch);
+                    let own = is_launch_of(t.as_deref(), &launch) || launch.tray_copies.contains(&p);
                     let free = pending_now.iter().all(|l| l.before.contains(&p)) && owner.as_ref().is_none_or(|o| self.claim_user_matches(p, o));
                     (own || free).then_some((own, p))
                 })
@@ -1380,6 +1397,9 @@ impl App {
                 continue;
             }
             claimed.insert(pid);
+            if launch.tray_copies.contains(&pid) {
+                roblox_processes::took_a_launch(pid);
+            }
             remove_launch(&mut self.launching.late.borrow_mut(), &launch);
             let close_it = closing_remove(&self, &launch);
             log::note(&format!(
@@ -1543,8 +1563,9 @@ impl App {
         while roblox_processes::soft_close_under_way() && Stamp::utc_now().secs_since(closing_since) < 15.0 {
             delay(ct, Duration::from_millis(250)).await?;
         }
-        // Roblox's tray copy would take this launch over and open no window (Bloxstrap: "Roblox failed to launch").
-        self.close_tray_copies(ct).await?;
+        // Roblox's tray copy would take this launch over: ended when nothing else runs, else left, and its window is this
+        // launch's (roblox_processes::tray_copy_may_end).
+        let tray_copies = self.close_tray_copies(ct).await?.kept;
         let chosen_via = launch_via.to_string();
         let launch_via = roblox_installs::updating_option(launch_via, self.roblox_version_dto().up_to_date);
         if launch_via != chosen_via {
@@ -1671,6 +1692,8 @@ impl App {
             tracker: Some(tracker),
             open_retries,
             fps_limit: own.as_ref().map(|o| o.fps).unwrap_or(0),
+            tray_copies,
+            handed_to_tray: std::cell::Cell::new(false),
         });
         self.controller.pending.borrow_mut().push(launch);
         self.note_activity(
@@ -1695,30 +1718,39 @@ impl App {
         Ok(())
     }
 
-    /// Ends Roblox's notification-area copies (roblox_processes::is_tray_copy); true when there were any. One holds
+    /// Ends Roblox's notification-area copies (roblox_processes::is_tray_copy) when no other Roblox runs; with others
+    /// open they are left (roblox_processes::tray_copy_may_end) and said, and the launch may go to one. One holds
     /// the name Multi-Roblox takes (ROBLOX_singletonEvent), so Multi-Roblox couldn't be ready while it ran and nothing
     /// took the name once it was ended: the launch opened its window unarmed and the next account's closed it (review,
     /// 2026-10-30). With no Roblox left, the name is taken now, before the new client can.
-    pub async fn close_tray_copies(self: &Rc<Self>, ct: &Cancel) -> Res<bool> {
-        let tray_copies = roblox_processes::close_tray_copies();
-        if tray_copies == 0 {
-            return Ok(false);
+    pub async fn close_tray_copies(self: &Rc<Self>, ct: &Cancel) -> Res<roblox_processes::TrayCopies> {
+        let copies = roblox_processes::close_tray_copies();
+        if !copies.kept.is_empty() {
+            log::note(&format!(
+                "Roblox start: Roblox's notification-area copy {} left running: other Roblox windows are open, and ending it would make every Roblox started after it crash; the start may be handed to it.",
+                copies.kept.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ")
+            ));
         }
-        log::note(&format!("Roblox start: closed {tray_copies} Roblox notification-area copy(ies) first."));
+        if copies.ended == 0 {
+            return Ok(copies);
+        }
+        log::note(&format!("Roblox start: closed {} Roblox notification-area copy(ies) first.", copies.ended));
         delay(ct, Duration::from_millis(500)).await?;
         self.arm_multi_if_free(&roblox_processes::get_player_pids());
-        Ok(true)
+        Ok(copies)
     }
 
-    /// A new client crashed at once in Roblox's SingleInstanceGuard ("Failed to send message …, error: 1400"): it found a
-    /// Roblox already running and handed its launch to it ("NoReload Detector: WebPlay NoReload with Tray only!", a real
-    /// Roblox log), whose window wasn't there to take it. Every start after it crashed the same way until that Roblox was
-    /// gone: a person's error.log, 2026-11-16 to 11-21, nine crashes in four runs, each with "1 Roblox already running"
-    /// and each over once Close all ended it. So the Roblox with no window that no account owns and no launch under way
-    /// may be starting is ended now, and the next start opens. Each is said, with what it was, so the next report shows
-    /// it. The number ended. `handoff`: the quit client's log shows the hand-over; false: clients quit before their
-    /// windows twice in a row with other windows open and left no word why (most leave no log at all), and such a Roblox
-    /// is ended all the same.
+    /// A new client crashed at once in Roblox's SingleInstanceGuard ("Failed to send message …, error: 1400"): Roblox's
+    /// record of where a start goes named a notification-area copy's window that is gone ("NoReload Detector: WebPlay
+    /// NoReload with Tray only!", a real Roblox log), and every start after it crashes the same way while any Roblox
+    /// runs (roblox_processes::tray_copy_may_end). A person's error.log, 2026-11-16 to 11-21, nine crashes in four runs,
+    /// each over once Close all ended every Roblox; another's, 2026-12-02, four, each right after Bloxkeep ended a tray
+    /// copy with windows open. With an account's window open, a new tray copy is started: it writes the record afresh,
+    /// and the next start goes to it and opens (roblox_processes::start_tray_copy). The Roblox with no window that no
+    /// account owns and no launch under way may be starting, not a tray copy, is ended too. Each is said, with what it
+    /// was, so the next report shows it. The number ended or started. `handoff`: the quit client's log shows the
+    /// hand-over; false: clients quit before their windows twice in a row with other windows open and left no word why
+    /// (most leave no log at all), and such a Roblox is ended all the same.
     pub fn end_handoff_targets(&self, handoff: bool) -> usize {
         let why = if handoff { "a new Roblox crashed handing its launch to it" } else { "new Roblox clients keep quitting before their windows" };
         let players = roblox_processes::get_players();
@@ -1735,18 +1767,30 @@ impl App {
                 (Some(_), None) => true,
                 (None, _) => false,
             };
-            if has_window || owned.contains(&p.pid) || maybe_opening {
+            // (A tray copy is left: ended while others run, it would break Roblox's record again.)
+            if has_window || owned.contains(&p.pid) || maybe_opening || roblox_processes::is_tray_copy(p.pid, p.created) {
                 continue;
             }
-            let tray = roblox_processes::is_tray_copy(p.pid, p.created);
             log::note(&format!(
-                "Launch: Roblox {} (no window, {}, started {}) ended: {why}.",
+                "Launch: Roblox {} (no window, no account's, started {}) ended: {why}.",
                 p.pid,
-                if tray { "its notification-area copy" } else { "no account's" },
                 started.map_or("when not known".to_string(), |at| format!("{:.0} s ago", Stamp::utc_now().secs_since(at)))
             ));
             roblox_processes::kill(p.pid);
             ended += 1;
+        }
+        // Roblox's record named a window that is gone: a new tray copy of the build a window runs writes it afresh.
+        let shown = players.iter().find(|p| windows.get(&p.pid).is_some_and(|w| !w.is_empty()));
+        if handoff && let Some(exe) = shown.and_then(|p| roblox_processes::launch_path(p.pid, p.created)) {
+            let build = std::path::Path::new(&exe).parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if roblox_processes::start_tray_copy(&exe) {
+                log::note(&format!(
+                    "Launch: {why}, its record naming a notification-area copy that is gone; a new notification-area copy of {build} was started to take the next start."
+                ));
+                ended += 1;
+            } else {
+                log::note(&format!("Launch: {why}; a new notification-area copy of {build} didn't start."));
+            }
         }
         if ended == 0 {
             log::note(&format!(

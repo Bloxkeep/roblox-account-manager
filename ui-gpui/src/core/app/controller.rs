@@ -51,11 +51,30 @@ pub struct PendingLaunch {
     /// Opened by Bloxkeep on Roblox's home screen: every game in it is the person's pick, and a drop goes back to the one
     /// it was in. Not a window adopted from outside Bloxkeep, whose server may be a private one (audit R9).
     pub home_screen: bool,
+    /// Roblox's notification-area copies left running as it started, because other Roblox windows were open
+    /// (roblox_processes::tray_copy_may_end): its client hands its start to one of them, whose window is then this
+    /// launch's although it ran before it.
+    pub tray_copies: Vec<i32>,
+    /// Its client's log said it handed the start to a tray copy (said once; its window is waited for).
+    pub handed_to_tray: Cell<bool>,
 }
 
 impl PendingLaunch {
     pub fn new(account_id: Guid, before: HashSet<i32>, started_at: Stamp, target: Option<GameTarget>, rejoin: bool, preset_id: Option<Guid>) -> PendingLaunch {
-        PendingLaunch { account_id, before, started_at: Cell::new(started_at), target, rejoin, preset_id, tracker: None, open_retries: 0, fps_limit: 0, home_screen: false }
+        PendingLaunch {
+            account_id,
+            before,
+            started_at: Cell::new(started_at),
+            target,
+            rejoin,
+            preset_id,
+            tracker: None,
+            open_retries: 0,
+            fps_limit: 0,
+            home_screen: false,
+            tray_copies: Vec::new(),
+            handed_to_tray: Cell::new(false),
+        }
     }
 }
 

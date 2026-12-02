@@ -54,6 +54,17 @@ impl App {
         self.note_roblox_lines(pid, why);
     }
 
+    /// The launch's client handed its start to a notification-area copy and quit as it should (its log says so, with no
+    /// crash after): the copy opens the window (PendingLaunch::tray_copies).
+    pub fn handed_to_tray(&self, launch: &PendingLaunch) -> bool {
+        let logs = self.controller.logs.borrow();
+        let mut lines: Vec<String> = logs.ended_since(launch.started_at.get(), &launch.before).into_iter().flat_map(|(_, l)| l).collect();
+        if lines.is_empty() {
+            lines = logs.unfollowed_logs_since(launch.started_at.get()).into_iter().flat_map(|(_, l)| l).collect();
+        }
+        handed_to_tray_by(&lines)
+    }
+
     /// A window came up: the run of quits (note_quit) is over.
     pub fn window_came_up(&self) {
         QUITS_IN_A_ROW.with(|q| q.set(0));
@@ -96,4 +107,10 @@ impl App {
         }
         (in_a_row, handoff)
     }
+}
+
+/// Roblox's words for a start handed to its notification-area copy, without the crash that follows when the copy's
+/// window is gone (see App::end_handoff_targets).
+pub fn handed_to_tray_by(lines: &[String]) -> bool {
+    lines.iter().any(|l| l.contains("NoReload with Tray only")) && !lines.iter().any(|l| l.contains("SingleInstanceGuard"))
 }
