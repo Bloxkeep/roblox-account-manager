@@ -23,7 +23,7 @@ import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SO
 import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { FEATURES_EVERY, IDEAS_PER_DAY, PAID_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
-import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, MUTE_FOR, OUT_EVERY, REACT_MOODS, outMessage, spamLine, spamOf, HISTORY_FOR, POINTER_GAP, answer, answerMessage, embedTexts, findGif, nearestNotes, searchWeb, sectionsOf, WEB_PER_DAY, WEB_PER_PERSON, webQuery, gifMessage, emojiList, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, MUTE_FOR, OUT_EVERY, REACT_MOODS, outMessage, spamLine, spamOf, HISTORY_FOR, POINTER_GAP, answer, answerMessage, embedTexts, findGif, nearestNotes, searchWeb, sectionsOf, WEB_PER_DAY, WEB_PER_PERSON, webQuery, gifMessage, emojiList, muteNotice, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
   COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
@@ -1720,11 +1720,15 @@ export class Gateway extends DurableObject {
     const guild = this.env.COMMUNITY_GUILD, me = this.env.DISCORD_APP_ID, who = d.author?.id;
     if (!aiOf(this.env) || !guild || d.guild_id !== guild || d.author?.bot || d.webhook_id || !who)
       return;
-    if ((this.asksSeen ??= new Set()).has(d.id))
+    // A message is looked at once, also across a restart: a deploy or eviction loses the object's memory, and the
+    // resumed connection then hands over again what came since the last saved sequence number (a message answered
+    // twice, a person muted and told so twice). The ids it went on to answer are kept in storage.
+    this.asksSeen ??= new Set((await this.ctx.storage.get('asks-seen')) ?? []);
+    if (this.asksSeen.has(d.id))
       return;
     this.asksSeen.add(d.id);
     if (this.asksSeen.size > 500)
-      this.asksSeen = new Set([d.id]);
+      this.asksSeen = new Set([...this.asksSeen].slice(-100));
     const mentioned = (d.mentions ?? []).some(u => u.id === me);
     const places = placesOf(await this.communityChannels(d.channel_id));
     let place = 'chat';
@@ -1764,8 +1768,10 @@ export class Gateway extends DurableObject {
         if (now - (list.at(-1)?.at ?? 0) > 120_000)
           this.said.delete(id);
     const spam = spamOf(said, now);
-    if (spam && await this.mute(d, `spam: ${spam}`)) {
-      const line = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, spamLine(d.content, null, d.id));
+    const spamUntil = spam ? await this.mute(d, `spam: ${spam}`) : 0;
+    if (spamUntil) {
+      await this.ctx.storage.put('asks-seen', [...this.asksSeen].slice(-100));
+      const line = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, spamLine(d.content, null, d.id, muteNotice(who, spamUntil, d.content)));
       this.log('ask', `${d.id} ${place}: muted for spam (${spam}), line HTTP ${line.status}`);
       return;
     }
@@ -1781,6 +1787,7 @@ export class Gateway extends DurableObject {
     const freeOnly = count >= (Number(this.env.ASKS_PER_DAY) || ASKS_PER_DAY) ? `the day's ${count} answers are used`
       : theirs >= (Number(this.env.ASKS_PER_PERSON) || ASKS_PER_PERSON) && !await this.isDeveloper(who) ? `their ${theirs} answers today are used` : '';
     this.askedAt.set(who, now);
+    await this.ctx.storage.put('asks-seen', [...this.asksSeen].slice(-100));
     for (const [id, at] of this.askedAt)
       if (now - at > ASK_GAP)
         this.askedAt.delete(id);
@@ -1816,12 +1823,15 @@ export class Gateway extends DurableObject {
       }
       throw e;
     }
-    let sent = null, reacted = null, muted = '';
+    let sent = null, reacted = null, muted = '', until = 0;
     // The model's mute: only someone it has talked with before, never for a first message.
-    if (got.mute && place === 'chat')
-      muted = person ? (await this.mute(d, `the AI: ${got.reply || '(no words)'}`) ? ', muted' : ', not muted') : ', not muted (new)';
-    if (got.reply)
-      sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, answerMessage(got.reply, d.id));
+    if (got.mute && place === 'chat') {
+      until = person ? await this.mute(d, `the AI: ${got.reply || '(no words)'}`) : 0;
+      muted = person ? (until ? ', muted' : ', not muted') : ', not muted (new)';
+    }
+    const notice = until ? muteNotice(who, until, d.content, got.reply) : '';
+    if (got.reply || notice)
+      sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, answerMessage(got.reply, d.id, notice));
     // A GIF the model asked for, in the chat channel only, after the words (or as the answer when there are none).
     let gif = '';
     if (got.gif && place === 'chat' && this.env.GIPHY_API_KEY) {
@@ -1861,7 +1871,7 @@ export class Gateway extends DurableObject {
   /**
    * A 5-minute time out for the sender of `d` in the community server, unless they're one of Bloxkeep's developers,
    * the server's owner or one of its moderators (the trap's exempt roles), or were already muted today. Said in
-   * #mod-log. True once Discord has done it.
+   * #mod-log. When it ends (a time) once Discord has done it, else false.
    */
   async mute(d, why) {
     const who = d.author?.id, day = new Date().toISOString().slice(0, 10), t = this.traps.get(d.guild_id);
@@ -1872,8 +1882,9 @@ export class Gateway extends DurableObject {
     if (today.includes(who))
       return false;
     await this.ctx.storage.put('muted', { day, ids: [...today, who] });
+    const until = Date.now() + MUTE_FOR;
     const res = await api(this.env, 'PATCH', `/guilds/${d.guild_id}/members/${who}`,
-      { communication_disabled_until: new Date(Date.now() + MUTE_FOR).toISOString() },
+      { communication_disabled_until: new Date(until).toISOString() },
       { 'X-Audit-Log-Reason': encodeURIComponent(`Bloxkeep bot, 5 minutes: ${why}`.slice(0, 400)) });
     this.log('mute', `${d.id} HTTP ${res.status}: ${why.slice(0, 120)}`);
     if (t?.log) {
@@ -1889,7 +1900,7 @@ export class Gateway extends DurableObject {
         allowed_mentions: { parse: [] },
       }).catch(() => {});
     }
-    return res.ok;
+    return res.ok ? until : false;
   }
 
   /**

@@ -1241,7 +1241,8 @@ try {
   const until = Date.parse(spamMute?.body?.communication_disabled_until ?? '') - Date.now();
   check('…spam (6 messages in 15 s): a 5-minute time out once, with a reason in the audit log, and one light line',
     mutes('u12').length === 1 && until > 4 * 60_000 && until <= 5 * 60_000 && /^Bloxkeep bot, 5 minutes: spam: 6 messages in 15 s$/.test(decodeURIComponent(spamMute?.reason ?? ''))
-    && toBot('ask1').find(c => c.body?.message_reference?.message_id === 'sp6')?.body?.content === 'Easy there, take 5 minutes off 😴'
+    && /^Easy there, take 5 minutes off 😴\n-# 🔇 <@u12> is timed out for 5 minutes, ends <t:\d+:R>$/.test(toBot('ask1').find(c => c.body?.message_reference?.message_id === 'sp6')?.body?.content)
+    && toBot('ask1').find(c => c.body?.message_reference?.message_id === 'sp6')?.body?.allowed_mentions?.parse?.length === 0
     && sSpam.recent.some(e => e.kind === 'ask' && /^sp6 chat: muted for spam \(6 messages in 15 s\), line HTTP 200$/.test(e.detail))
     && sSpam.recent.some(e => e.kind === 'mute' && /^sp6 HTTP 200: spam: 6 messages in 15 s$/.test(e.detail)),
     `${mutes('u12').length} ${until} ${spamMute?.reason} ${JSON.stringify(sSpam.recent?.filter(e => ['ask', 'mute'].includes(e.kind)).slice(-3))}`);
@@ -1263,13 +1264,15 @@ try {
   say('q18d', 'ask1', { content: 'bot ngu', author: { id: 'u1', username: 'dev' } });
   await sleep(5000);
   const sMute = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
-  check("…the model's mute: someone it knows is timed out and gets its line; a newcomer and a developer are not",
-    mutes('u7').length === 1 && mutes('u15').length === 0 && mutes('u1').length === 0
+  const lineTo = id => toBot('ask1').find(c => c.body?.message_reference?.message_id === id)?.body?.content ?? '';
+  check("…the model's mute: someone it knows is timed out and gets its line, with a notice everyone sees (in their language, when it ends); a newcomer and a developer are not",
+    mutes('u7').length === 1 && /^nghỉ 5 phút nhé 😴\n-# 🔇 <@u7> bị hạn chế 5 phút, hết hạn <t:\d+:R>$/.test(lineTo('q18m'))
+    && lineTo('q18n') === 'nghỉ 5 phút nhé 😴' && lineTo('q18d') === 'nghỉ 5 phút nhé 😴' && mutes('u15').length === 0 && mutes('u1').length === 0
     && /^Bloxkeep bot, 5 minutes: the AI: nghỉ 5 phút nhé 😴$/.test(decodeURIComponent(mutes('u7')[0]?.reason ?? ''))
     && sMute.recent.some(e => e.kind === 'ask' && /^q18m chat by .*: answer HTTP 200, muted$/.test(e.detail))
     && sMute.recent.some(e => e.kind === 'ask' && /^q18n chat by .*: answer HTTP 200, not muted \(new\)$/.test(e.detail))
     && sMute.recent.some(e => e.kind === 'ask' && /^q18d chat by .*: answer HTTP 200, not muted$/.test(e.detail)),
-    `${mutes('u7').length} ${mutes('u15').length} ${mutes('u1').length} ${JSON.stringify(sMute.recent?.filter(e => e.kind === 'ask').slice(-3))}`);
+    `${mutes('u7').length} ${mutes('u15').length} ${mutes('u1').length} ${JSON.stringify([lineTo('q18m'), lineTo('q18n')])} ${JSON.stringify(sMute.recent?.filter(e => e.kind === 'ask').slice(-3))}`);
   // A reaction that doesn't fit (a 🔥 on a plain question): left off, the answer sent.
   aiAnswer = { reply: 'about 150 right now', react: '🔥', note: '', mood: 'question' };
   const rBefore = toBot('ask1').length;

@@ -91,7 +91,8 @@ export function webQuery(text, history, name) {
     if (before && wordsOf(before).length)
       query = `${before} ${query}`;
   }
-  return wordsOf(query).length >= WEB_WORDS ? query.slice(0, WEB_QUERY_MAX) : '';
+  // Different words, so "bot ngu" said twice isn't four words to look up.
+  return new Set(wordsOf(query).map(w => w.toLowerCase())).size >= WEB_WORDS ? query.slice(0, WEB_QUERY_MAX) : '';
 }
 
 /** Exa's results for `query` as lines for the model (title, site, date, the passages that match); throws when it can't. */
@@ -577,14 +578,26 @@ export function spamOf(said, now) {
   const same = last ? said.filter(m => now - m.at < SAME_WITHIN && m.text === last).length : 0;
   return same >= SAME_COUNT ? `the same message ${same} times` : '';
 }
-export function spamLine(text, note, messageId) {
+export function spamLine(text, note, messageId, notice = '') {
   const vi = VI_LETTERS.test(text ?? '') || /vietnamese|tiếng việt/i.test(note ?? '');
-  return answerMessage(vi ? 'Từ từ thôi, nghỉ 5 phút uống nước đã 😴' : 'Easy there, take 5 minutes off 😴', messageId);
+  return answerMessage(vi ? 'Từ từ thôi, nghỉ 5 phút uống nước đã 😴' : 'Easy there, take 5 minutes off 😴', messageId, notice);
 }
 
-export function answerMessage(text, messageId) {
+/**
+ * The line under the bot's words when it timed someone out, so everyone in the channel sees it was done (Discord itself
+ * shows a time out to no one but that person): who, and when it ends as Discord's live time. In Vietnamese when their
+ * message or the bot's words are, with Discord's own word for it ("Bị hạn chế").
+ */
+export function muteNotice(who, until, ...texts) {
+  const at = `<t:${Math.round(until / 1000)}:R>`;
+  return texts.some(t => VI_LETTERS.test(t ?? '')) ? `-# 🔇 <@${who}> bị hạn chế 5 phút, hết hạn ${at}`
+    : `-# 🔇 <@${who}> is timed out for 5 minutes, ends ${at}`;
+}
+
+/** The bot's words under a message; `notice` (muteNotice) goes after them as it is, its mention showing without a ping. */
+export function answerMessage(text, messageId, notice = '') {
   return {
-    content: cut(safeText(text), ANSWER_MAX),
+    content: [cut(safeText(text ?? ''), ANSWER_MAX - notice.length - 1), notice].filter(Boolean).join('\n'),
     message_reference: { message_id: messageId, fail_if_not_exists: false },
     allowed_mentions: { parse: [] },
     flags: 4, // no link previews
