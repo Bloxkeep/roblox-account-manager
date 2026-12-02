@@ -1076,7 +1076,7 @@ try {
   const sQ1 = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
   check('…thinking first: the book\'s closest note found by meaning (Workers AI\'s embeddings, the book\'s notes made once) and put beside the message; examples and the think-first fields asked for; the note it used logged',
     embedAsked.length === 2 && embedAsked[0].length === 1 && embedAsked[0][0].startsWith('### Roblox closes my other windows') && embedAsked[1][0] === 'roblox closes my other windows'
-    && sys.includes('## Examples') && sys.includes('{"asking": "<first:') && sys.includes('Potassium, Synapse X') && sys.indexOf('## Examples') < sys.indexOf('## Right now')
+    && sys.includes('## Examples') && sys.includes('{"asking": "<first:') && sys.includes('Potassium, Synapse X') && sys.includes('never end a reply with an offer') && sys.includes('only when they said so plainly') && sys.includes('Them: 操場是什麼意思') && !sys.includes('then what you can help with') && sys.indexOf('## Examples') < sys.indexOf('## Right now')
     && sQ1.recent.some(e => e.kind === 'ask' && /^q1 chat by .+, beside it "Roblox closes my other windows", section "Roblox closes my other windows", \d+\/\d+ tokens cached: answer HTTP 200/.test(e.detail)),
     `${JSON.stringify(embedAsked)} ${JSON.stringify(sQ1.recent?.filter(e => e.kind === 'ask').slice(-2))}`);
   say('q2', 'ask1', { content: 'and another thing' });
