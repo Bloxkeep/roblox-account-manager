@@ -23,7 +23,7 @@ import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SO
 import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { FEATURES_EVERY, IDEAS_PER_DAY, PAID_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
-import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, MUTE_FOR, OUT_EVERY, REACT_MOODS, outMessage, spamLine, spamOf, HISTORY_FOR, POINTER_GAP, answer, answerMessage, embedTexts, findGif, nearestNotes, searchWeb, sectionsOf, WEB_PER_DAY, WEB_PER_PERSON, webQuery, gifMessage, emojiList, muteNotice, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, MUTES_PER_DAY, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, MUTE_FOR, OUT_EVERY, REACT_MOODS, outMessage, spamLine, spamOf, HISTORY_FOR, POINTER_GAP, answer, answerMessage, embedTexts, findGif, nearestNotes, searchWeb, sectionsOf, WEB_PER_DAY, WEB_PER_PERSON, webQuery, gifMessage, emojiList, muteNotice, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
   COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
@@ -1801,6 +1801,7 @@ export class Gateway extends DurableObject {
       picturesOf(d.attachments), this.topGames(), this.book().then(b => this.nearNotes(b, questionOf(d.content, me))),
     ]);
     const web = await this.webSearch(questionOf(d.content, me), history, nameOf(d), who, day, notes);
+    const noMute = place === 'chat' && person ? await this.muteBlock(d) : '';
     const live = [`Today: ${day} (UTC).`, ...presenceLines(snap, this.countHere(now)).slice(0, -1),
       ...(top.length ? ['', "Most played on Roblox now (Roblox's Top Playing Now chart, players in game):", ...top] : [])].join('\n');
     const commands = words('en').cmds.map(([c, t]) => `${c}: ${t}`).join('\n')
@@ -1808,7 +1809,7 @@ export class Gateway extends DurableObject {
     let got;
     try {
       got = await answer(this.env, { book, features, live, places, commands, emoji: emojiList(emojis) }, {
-        history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, notes, web, mayPay: freeOnly ? async () => false : () => this.mayPay(), now,
+        history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, notes, web, noMute, mayPay: freeOnly ? async () => false : () => this.mayPay(), now,
       });
     } catch (e) {
       // No model could answer: say so (once an hour per person) instead of going quiet.
@@ -1824,10 +1825,13 @@ export class Gateway extends DurableObject {
       throw e;
     }
     let sent = null, reacted = null, muted = '', until = 0;
-    // The model's mute: only someone it has talked with before, never for a first message.
+    // The model's mute: only someone it has talked with before, never for a first message. Words written for a time
+    // out that didn't happen ("take 5 more minutes") would be a lie: they're left out.
     if (got.mute && place === 'chat') {
-      until = person ? await this.mute(d, `the AI: ${got.reply || '(no words)'}`) : 0;
-      muted = person ? (until ? ', muted' : ', not muted') : ', not muted (new)';
+      until = person && !noMute ? await this.mute(d, `the AI: ${got.reply || '(no words)'}`) : 0;
+      muted = until ? ', muted' : `, not muted (${!person ? 'new' : noMute || 'Discord refused'})${got.reply ? ', its words left out' : ''}`;
+      if (!until)
+        got.reply = '';
     }
     const notice = until ? muteNotice(who, until, d.content, got.reply) : '';
     if (got.reply || notice)
@@ -1869,20 +1873,33 @@ export class Gateway extends DurableObject {
   }
 
   /**
-   * A 5-minute time out for the sender of `d` in the community server, unless they're one of Bloxkeep's developers,
-   * the server's owner or one of its moderators (the trap's exempt roles), or were already muted today. Said in
-   * #mod-log. When it ends (a time) once Discord has done it, else false.
+   * Why the sender of `d` can't be timed out now, or '' when they can: Bloxkeep's developers, the server's owner and
+   * its moderators (the trap's exempt roles) never; someone timed out already not again until it ends (their messages
+   * sent just before it still come in); anyone else up to MUTES_PER_DAY times a day.
+   */
+  async muteBlock(d) {
+    const who = d.author?.id, day = new Date().toISOString().slice(0, 10), t = this.traps.get(d.guild_id);
+    if (!who || who === t?.owner || (d.member?.roles ?? []).some(r => t?.exempt?.includes(r)) || await this.isDeveloper(who))
+      return 'a developer or moderator';
+    const done = (await this.ctx.storage.get('muted')) ?? {};
+    if ((done.until?.[who] ?? 0) > Date.now())
+      return 'timed out right now';
+    const times = (done.day === day ? done.ids : []).filter(id => id === who).length;
+    return times >= MUTES_PER_DAY ? `timed out ${times} times today already` : '';
+  }
+
+  /**
+   * A 5-minute time out for the sender of `d` in the community server, when muteBlock allows it. Said in #mod-log.
+   * When it ends (a time) once Discord has done it, else false.
    */
   async mute(d, why) {
     const who = d.author?.id, day = new Date().toISOString().slice(0, 10), t = this.traps.get(d.guild_id);
-    if (!who || who === t?.owner || (d.member?.roles ?? []).some(r => t?.exempt?.includes(r)) || await this.isDeveloper(who))
+    if (await this.muteBlock(d))
       return false;
-    const done = (await this.ctx.storage.get('muted')) ?? {};
-    const today = done.day === day ? done.ids : [];
-    if (today.includes(who))
-      return false;
-    await this.ctx.storage.put('muted', { day, ids: [...today, who] });
-    const until = Date.now() + MUTE_FOR;
+    const done = (await this.ctx.storage.get('muted')) ?? {}, now = Date.now();
+    const ends = Object.fromEntries(Object.entries(done.until ?? {}).filter(([, at]) => at > now));
+    const until = now + (Number(this.env.MUTE_FOR_MS) || MUTE_FOR); // shorter only in tests
+    await this.ctx.storage.put('muted', { day, ids: [...(done.day === day ? done.ids : []), who], until: { ...ends, [who]: until } });
     const res = await api(this.env, 'PATCH', `/guilds/${d.guild_id}/members/${who}`,
       { communication_disabled_until: new Date(until).toISOString() },
       { 'X-Audit-Log-Reason': encodeURIComponent(`Bloxkeep bot, 5 minutes: ${why}`.slice(0, 400)) });

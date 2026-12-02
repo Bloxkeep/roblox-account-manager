@@ -1267,12 +1267,24 @@ try {
   const lineTo = id => toBot('ask1').find(c => c.body?.message_reference?.message_id === id)?.body?.content ?? '';
   check("…the model's mute: someone it knows is timed out and gets its line, with a notice everyone sees (in their language, when it ends); a newcomer and a developer are not",
     mutes('u7').length === 1 && /^nghỉ 5 phút nhé 😴\n-# 🔇 <@u7> bị hạn chế 5 phút, hết hạn <t:\d+:R>$/.test(lineTo('q18m'))
-    && lineTo('q18n') === 'nghỉ 5 phút nhé 😴' && lineTo('q18d') === 'nghỉ 5 phút nhé 😴' && mutes('u15').length === 0 && mutes('u1').length === 0
+    && !lineTo('q18n') && !lineTo('q18d') && mutes('u15').length === 0 && mutes('u1').length === 0
+    && [...aiAsked, ...geminiAsked].some(a => (a.messages?.[1]?.content ?? '').includes(`dev can't be timed out now (a developer or moderator): leave "mute" false`))
     && /^Bloxkeep bot, 5 minutes: the AI: nghỉ 5 phút nhé 😴$/.test(decodeURIComponent(mutes('u7')[0]?.reason ?? ''))
     && sMute.recent.some(e => e.kind === 'ask' && /^q18m chat by .*: answer HTTP 200, muted$/.test(e.detail))
-    && sMute.recent.some(e => e.kind === 'ask' && /^q18n chat by .*: answer HTTP 200, not muted \(new\)$/.test(e.detail))
-    && sMute.recent.some(e => e.kind === 'ask' && /^q18d chat by .*: answer HTTP 200, not muted$/.test(e.detail)),
+    && sMute.recent.some(e => e.kind === 'ask' && /^q18n chat by .*: no answer, not muted \(new\), its words left out$/.test(e.detail))
+    && sMute.recent.some(e => e.kind === 'ask' && /^q18d chat by .*: no answer, not muted \(a developer or moderator\), its words left out$/.test(e.detail)),
     `${mutes('u7').length} ${mutes('u15').length} ${mutes('u1').length} ${JSON.stringify([lineTo('q18m'), lineTo('q18n')])} ${JSON.stringify(sMute.recent?.filter(e => e.kind === 'ask').slice(-3))}`);
+  // Someone already timed out (a message sent just before it took hold): not again, and no words about it.
+  await sleep(3200);
+  say('q18m2', 'ask1', { content: 'bot ngu thật' });
+  for (let t = 0; t < 40 && !(await (await fetch(`http://127.0.0.1:${DEV}/status`)).json()).recent?.some(e => e.kind === 'ask' && e.detail.startsWith('q18m2 ')); t++)
+    await sleep(200);
+  const sMute2 = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
+  check('…someone timed out already: not again until it ends, the model told so, its words about it not sent',
+    mutes('u7').length === 1 && !lineTo('q18m2')
+    && [...aiAsked, ...geminiAsked].some(a => /can't be timed out now \(timed out right now\)[^]*bot ngu thật/.test(a.messages?.[1]?.content ?? ''))
+    && sMute2.recent.some(e => e.kind === 'ask' && /^q18m2 chat by .*: no answer, not muted \(timed out right now\), its words left out$/.test(e.detail)),
+    `${mutes('u7').length} ${JSON.stringify(lineTo('q18m2'))} ${JSON.stringify(sMute2.recent?.filter(e => e.kind === 'ask').slice(-1))}`);
   // A reaction that doesn't fit (a 🔥 on a plain question): left off, the answer sent.
   aiAnswer = { reply: 'about 150 right now', react: '🔥', note: '', mood: 'question' };
   const rBefore = toBot('ask1').length;
@@ -1295,7 +1307,7 @@ try {
   // boards, the old one stops for good, and the news goes on from the new one.
   stopDev();
   await waitFor(() => open === 0, 5000);
-  startDev({ OBJECT_NAME: 'bot-next', OLD_OBJECT_NAME: 'bot-test', ASKS_PER_PERSON: '1', EXA_API_KEY: 'exa-key', EXA_URL: `http://127.0.0.1:${SRC}/exa` });
+  startDev({ OBJECT_NAME: 'bot-next', OLD_OBJECT_NAME: 'bot-test', ASKS_PER_PERSON: '1', MUTE_FOR_MS: '2500', EXA_API_KEY: 'exa-key', EXA_URL: `http://127.0.0.1:${SRC}/exa` });
   check('wrangler dev back, with the new object', await devUp());
   await minute(3500);
   s = await (await fetch(`http://127.0.0.1:${DEV}/status`)).json();
@@ -1389,6 +1401,35 @@ try {
     /, web not searched \(Exa HTTP 402\)/.test(q26) && /, web not searched \(Exa's searches are used\)/.test(q27) && exaAsked.length === exaAt
     && toBot('ask1').at(-1)?.body?.content === 'web answer',
     `${q26} | ${q27} ${exaAsked.length - exaAt}`);
+
+  // After a time out ends the same person can be timed out again, up to 3 times a day; past that the model is told it
+  // can't, and its words about a time out aren't sent (time outs last 2.5 s here).
+  const mutesOf = who => calls.filter(c => c.method === 'PATCH' && c.url === `/guilds/g1/members/${who}`);
+  const lineOf = id => toBot('ask1').find(c => c.body?.message_reference?.message_id === id)?.body?.content ?? '';
+  const loggedOf = async id => {
+    for (let t = 0; t < 40; t++) {
+      const line = await logOf(id);
+      if (line) return line;
+      await sleep(200);
+    }
+    return '';
+  };
+  aiAnswer = { reply: 'chào', react: '', note: '' };
+  await sleep(3200);
+  say('m0', 'ask1', { content: 'chào bot', author: { id: 'u30', username: 'rude' } });
+  await loggedOf('m0');
+  aiAnswer = { reply: 'nghỉ 5 phút nhé', react: '', note: '', mute: true };
+  for (const [id, text] of [['m1', 'bot ngu thật'], ['m2', 'bot ngốc quá'], ['m3', 'bot dở ẹc luôn'], ['m4', 'bot tệ ghê luôn']]) {
+    await sleep(3200);
+    say(id, 'ask1', { content: text, author: { id: 'u30', username: 'rude' } });
+    await loggedOf(id);
+  }
+  const m4 = await logOf('m4');
+  check("…timed out again once a time out ends, 3 times a day; the 4th time the model is told it can't and its words aren't sent",
+    mutesOf('u30').length === 3 && /^nghỉ 5 phút nhé\n-# 🔇 <@u30> bị hạn chế/.test(lineOf('m3')) && !lineOf('m4')
+    && [...aiAsked, ...geminiAsked].some(a => /can't be timed out now \(timed out 3 times today already\)[^]*bot tệ ghê luôn/.test(a.messages?.[1]?.content ?? ''))
+    && /: no answer, not muted \(timed out 3 times today already\), its words left out$/.test(m4),
+    `${mutesOf('u30').length} ${JSON.stringify([lineOf('m3'), lineOf('m4')])} ${m4}`);
 } finally {
   stopDev();
   gw.close();
