@@ -9,7 +9,7 @@ use std::{collections::HashMap, time::Duration};
 
 use serde_json::json;
 
-use super::{call, cores::memory_priority, unlock, user_error, window::quiet_app as app, Checks, PASSWORD};
+use super::{call, cores::memory_priority, hidden_desktop as hd, ram_limit_windows, unlock, user_error, window::quiet_app as app, Checks, PASSWORD};
 use crate::core::{
     app::memory::{
         auto_cap, cpu_plan, is_put_away, ram_plan, settling, shares_total, total_share, AutoRam, CpuAsk, CpuCap, CpuMemory, Game, RamAsk, RamCap, RamFacts, RamMemory, RamSetting, RamWanted, CPU_LIMIT_CHOICES, CPU_TOTAL_CHOICES,
@@ -735,7 +735,19 @@ async fn answered(app: &crate::core::app::App, pid: i32) -> RamAsk {
     app.memory.ram_asks.borrow().get(&pid).cloned().unwrap_or_default()
 }
 
-pub async fn run(c: &mut Checks, _dir: &str) {
+pub async fn run(c: &mut Checks, dir: &str) {
+    // The checks on a real window: on a desktop that is never shown (ram_limit_windows.rs).
+    if !hd::in_view() {
+        let mut r = hd::Rec::new(c);
+        ram_limit_windows::checks(&mut r).await;
+        r.save(dir);
+        return;
+    }
+    without_windows(c).await;
+    hd::run_there(c, dir, "ram-limit", 180_000);
+}
+
+async fn without_windows(c: &mut Checks) {
     let me = std::process::id() as i32;
     c.check(
         "a hard RAM limit is set and lifted",
@@ -821,8 +833,6 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     let limit_mb = || app.vault(|d| d.settings.ram_limit_mb).unwrap_or(i32::MIN);
     let limited = || roblox_processes::has_ram_limit(me);
 
-    c.skip("off by default: a minimized window isn't limited", "needs a window");
-
     // Grown past its limit again: emptied again, the waits doubling up to the longest, started over by a new limit.
     let t = Stamp::utc_now();
     let big = PlayerProcess { pid: me, working_set: 4096 * MB, ..Default::default() };
@@ -900,34 +910,10 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     }
     let _ = call(&app, "setSettings", json!({ "ramLimitMb": 0 })).await;
 
-    for what in [
-        "1 GB chosen: the minimized window is limited",
-        "…left limited while anti-AFK shows it for a moment",
-        "in view: lifted",
-        "hidden by Bloxkeep: limited",
-        "…shown again: lifted",
-        "the process check doesn't wait for a limit being set",
-        "…and a lift asked meanwhile comes after it, so the window isn't left limited",
-        "Ctrl+Alt+M with a window open: minimized",
-        "…and so the RAM limit applies to it",
-        "Ctrl+Alt+M with all minimized: opened again",
-        "Ctrl+Alt+N: the next window opened from minimized",
-        "…a window hidden with Ctrl+Alt+H is left hidden by Ctrl+Alt+M",
-        "Auto: a window minimized a moment ago isn't limited yet",
-        "…nor with the PC's RAM mostly free (40 % used)",
-        "…rested a minute with RAM 80 % used: limited to 3/4 of what it holds (2200 -> 1600 MB)",
-        "…calm a minute: a quarter lower (1152 MB)",
-        "…faulting with Windows taking its RAM (400 of 1152 MB held): not raised, the limit isn't why",
-        "…faulting a lot: half again (1728 MB)",
-        "…still faulting after two raises: left alone, the limit lifted",
-        "…and not limited again for a while",
-        "shown and minimized again: Auto starts over, waiting its minute",
-    ] {
-        c.skip(what, "needs a window");
-    }
+    // The window's part of these (minimized, hidden, lent, shown, the hotkeys, Auto waiting and starting over) is in
+    // ram_limit_windows.rs; Auto's steps by the RAM held and the faults are the "plan: Auto" checks above, with their numbers.
     let _ = call(&app, "setSettings", json!({ "ramLimitMb": -1 })).await;
     c.check("Auto is one of the choices Settings offers", limit_mb() == -1, limit_mb());
-    c.skip("turned off: lifted, though still minimized", "needs a window");
     let _ = call(&app, "setSettings", json!({ "ramLimitMb": 0 })).await;
 
     // The limit pass on the test's own process (the option off, no window): a client found with a limit nobody here
@@ -971,20 +957,6 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     app.memory.ram_asks.borrow_mut().remove(&GONE);
     app.memory.ram_limited.borrow_mut().remove(&GONE);
 
-    for what in [
-        "Save RAM off: a resting window keeps its RAM",
-        "Save RAM on: not emptied when its rest begins",
-        "…nor half a minute on",
-        "…emptied a minute on",
-        "…only once",
-        "…left alone while anti-AFK shows it for a moment",
-        "…and that doesn't start a new rest",
-        "shown and minimized again: a new rest, waiting its minute",
-        "…then emptied once more",
-    ] {
-        c.skip(what, "needs a window");
-    }
-
     // Save RAM's low memory priority (guard_resources), on the same process: a window left low by a Bloxkeep that crashed
     // gets its priority set at the first look, and one lowered is raised again when Bloxkeep closes.
     roblox_processes::set_memory_priority(me, true);
@@ -1015,7 +987,6 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         (limited_before_lock, limited(), memory_priority()),
     );
     let _ = call(&app, "unlock", json!({ "password": PASSWORD })).await;
-    c.skip("…unlocked: limited again", "needs a window");
     roblox_processes::set_memory_priority(me, true);
     app.memory.low_memory_priority.borrow_mut().insert(me);
 

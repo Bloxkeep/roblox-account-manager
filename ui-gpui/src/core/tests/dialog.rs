@@ -1,5 +1,6 @@
 // Tests/Bloxkeep.Tests/DialogSuite.cs: the app's message box (forms/dialog.rs). What its fallback is given of the wait is
-// checked here; the box itself is a page in a window of its own (WebView2), shown and answered: none of that runs here.
+// checked here; the box itself (its face drawn by the interface, ui-gpui/src/toolpage/dialog.rs) is shown and answered only
+// with the interface running, which the core suites don't start.
 use std::time::Duration;
 
 use super::Checks;
@@ -30,6 +31,6 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         "Confirm: yes",
         "no box left open",
     ] {
-        c.skip(what, "needs a window");
+        c.skip(what, "needs the interface: the box's face is drawn by it");
     }
 }

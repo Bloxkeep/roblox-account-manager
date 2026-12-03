@@ -185,8 +185,23 @@ fn uninstall_guards(c: &mut Checks) {
     // PORT: Opened has no other failure than no access or nothing there; nothing else can come out of `guarded`.
     c.skip("any other failure still shows", "the port's guarded has no other failure to let through (Opened is Handle, Denied or Missing)");
 
-    program::close_running_app_with(|| Opened::Denied, || Opened::Denied);
-    c.check("uninstall: a running Bloxkeep it has no access to is skipped, the hook goes on to delete", true, ());
+    // Refused at the first step: it returns at once, without waiting on the app's single-instance lock (10 s) or for
+    // its browser (1.5 s), so the hook goes on to delete.
+    let waited_on = std::cell::Cell::new(false);
+    let at = std::time::Instant::now();
+    program::close_running_app_with(
+        || Opened::Denied,
+        || {
+            waited_on.set(true);
+            Opened::Denied
+        },
+    );
+    let took = at.elapsed();
+    c.check(
+        "uninstall: a running Bloxkeep it has no access to is skipped, the hook goes on to delete",
+        !waited_on.get() && took < std::time::Duration::from_millis(500),
+        (waited_on.get(), took),
+    );
     const NAME: &str = r"Local\Bloxkeep.Tests.Quit";
     let quit = program::create_event(NAME, true);
     program::close_running_app_with(|| program::open_event(NAME), || Opened::Denied);

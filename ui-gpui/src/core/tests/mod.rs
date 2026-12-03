@@ -13,6 +13,7 @@ use crate::core::{
 };
 
 pub mod afk;
+pub mod afk_windows;
 pub mod restart;
 pub mod rejoin;
 pub mod rejoin_place;
@@ -63,6 +64,7 @@ pub mod launch_choice;
 pub mod hide_windows;
 pub mod hidden_desktop;
 pub mod ram_limit;
+pub mod ram_limit_windows;
 pub mod flags;
 pub mod fps_cap;
 pub mod roblox_usage;

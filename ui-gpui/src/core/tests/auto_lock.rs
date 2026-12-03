@@ -288,7 +288,7 @@ async fn sign_in_windows(c: &mut Checks, app: &Rc<App>, windows_toasts: &Rc<RefC
     let notify = |kind: &str| app.notify("Farm was kicked", "warn", kind, new_guid(), true, None);
 
     // The lock screen.
-    c.skip("a sign-in window is closed when the lock screen comes up", "needs a window");
+    c.skip("a sign-in window is closed when the lock screen comes up", "opens a browser: the sign-in window is a WebView2 page");
     app.screen_lock();
     c.check("…the lock screen is up", app.auto_lock.screen_locked.get(), ());
     let refused = app.add_or_merge(Account { cookie: "cookie".into(), user_id: 999, username: "LateSignIn".into(), ..Default::default() });
@@ -301,6 +301,6 @@ async fn sign_in_windows(c: &mut Checks, app: &Rc<App>, windows_toasts: &Rc<RefC
     c.check("…and they are shown again once it is down", toasts() == before + 1, toasts() - before);
 
     // The Lock button closes the vault: the window goes with it.
-    c.skip("a sign-in window is closed when Lock closes the vault", "needs a window");
+    c.skip("a sign-in window is closed when Lock closes the vault", "opens a browser: the sign-in window is a WebView2 page");
     let _ = call(app, "lock", json!({})).await;
 }
