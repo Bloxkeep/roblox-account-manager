@@ -1456,7 +1456,7 @@ impl App {
             return Ok(None);
         }
         let Some(have) = roblox_installs::version_of(Some(&client)) else { return Ok(None) };
-        if have.folder.eq_ignore_ascii_case(&live.folder) {
+        if roblox_installs::same_build(&have, &live) {
             return Ok(None);
         }
         let open = roblox_processes::get_player_pids().len();

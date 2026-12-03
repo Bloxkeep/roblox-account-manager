@@ -924,14 +924,25 @@ pub fn is_own_installer(exe: Option<&str>) -> bool {
 }
 
 /// A client's build is behind Roblox's newest. Only builds in "version-<hash>" folders can tell (the Store's has
-/// none); a newer number than Roblox serves is another channel's.
+/// none); a newer number than Roblox serves is another channel's. The number stamped in the file decides, not the
+/// folder's name: the same build turns up under other folder names (0.749.0.7491426 in Roblox's version-a6be0dc9d0dd480e
+/// on one PC, in the old version-2c6fd5e09aaf4cfa its files were updated in on another), and Roblox's own client on it
+/// asks Roblox, updates nothing and plays. The folders only decide when a number can't be read.
 pub fn is_behind(client: Option<&ClientVersion>, latest: Option<&ClientVersion>) -> bool {
     let (Some(client), Some(latest)) = (client, latest) else { return false };
     use crate::core::roblox_api::starts_with_ci;
-    client.folder != latest.folder
-        && starts_with_ci(&client.folder, "version-")
-        && starts_with_ci(&latest.folder, "version-")
-        && !matches!((parse_version(&client.version), parse_version(&latest.version)), (Some(have), Some(newest)) if have > newest)
+    if !starts_with_ci(&client.folder, "version-") || !starts_with_ci(&latest.folder, "version-") {
+        return false;
+    }
+    match (parse_version(&client.version), parse_version(&latest.version)) {
+        (Some(have), Some(newest)) => have < newest,
+        _ => !client.folder.eq_ignore_ascii_case(&latest.folder),
+    }
+}
+
+/// Two clients are the same Roblox build: the same folder, or the same number stamped in their files (see is_behind).
+pub fn same_build(a: &ClientVersion, b: &ClientVersion) -> bool {
+    a.folder.eq_ignore_ascii_case(&b.folder) || matches!((parse_version(&a.version), parse_version(&b.version)), (Some(x), Some(y)) if x == y)
 }
 
 /// Reads the version stamped in a client's file (the file is only read, never run).

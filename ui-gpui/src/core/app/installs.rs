@@ -204,9 +204,9 @@ impl App {
     pub fn roblox_version_dto(&self) -> RobloxVersionInfo {
         let installed = self.installs().client;
         let latest = self.updates.latest_roblox.borrow().clone();
-        // Roblox can ship a new build under the same version number: the build folder ("version-<hash>") tells them
-        // apart. A newer number than Roblox serves (another channel) still counts as up to date.
-        let same_build = matches!((&installed, &latest), (Some(i), Some(l)) if i.folder == l.folder);
+        // The same build: the same folder, or the same number in another folder (roblox_installs::is_behind). A newer
+        // number than Roblox serves (another channel) still counts as up to date.
+        let same_build = matches!((&installed, &latest), (Some(i), Some(l)) if roblox_installs::same_build(i, l));
         let newer = match (&installed, &latest) {
             (Some(i), Some(l)) => matches!((net_version(Some(&i.version)), net_version(Some(&l.version))), (Some(have), Some(latest)) if have > latest),
             _ => false,
