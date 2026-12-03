@@ -16,7 +16,8 @@
 //! and Windows asks no more, for the button and for auto clean; the task has no trigger of its own, so it stays when
 //! auto clean is turned off. The task can't be given arguments, so what it is to do is left in a file (`mark("ask")`:
 //! the areas, or "remove"), and the copy only reads it; it says it is done through a named event, never writing a
-//! file.
+//! file. Uninstalling Bloxkeep tells the task to remove itself and its copy (`remove_for_uninstall`): it runs as an
+//! administrator, so Windows asks nothing then either.
 use std::{
     ffi::c_void,
     os::windows::process::CommandExt,
@@ -457,32 +458,52 @@ fn task_there() -> bool {
     schtasks(&["/query", "/tn", TASK])
 }
 
-/// Starts the task with an order (the areas, or "remove") and waits for its copy (run off the UI thread): whether it
-/// said it was done in time.
-fn run_task(order: &str) -> Result<(), Cleaned> {
+/// Starts the task with an order (the areas, or "remove") and waits for its copy up to `wait` (run off the UI
+/// thread): whether it said it was done in time. `under_me`: the copy does it as a child of this Bloxkeep (a clean, in
+/// Task Manager with Bloxkeep's own); else it does it itself (this run may be gone before it starts: uninstalling).
+fn run_task(order: &str, wait: std::time::Duration, under_me: bool) -> Result<(), Cleaned> {
     if !task_there() {
         return Err(Cleaned::Gone);
     }
     if std::fs::write(mark("ask"), order).is_err() {
         return Err(Cleaned::Failed("the order couldn't be written".into()));
     }
-    // (Which Bloxkeep asked: the task's copy runs its clean under it, in Task Manager with Bloxkeep's own.)
-    let _ = std::fs::write(mark("by"), std::process::id().to_string());
+    if under_me {
+        let _ = std::fs::write(mark("by"), std::process::id().to_string());
+    } else {
+        let _ = std::fs::remove_file(mark("by"));
+    }
     let name = wide(DONE_EVENT);
     let done = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
     if done.is_null() {
         return Err(Cleaned::Failed("no event".into()));
     }
-    let answered = schtasks(&["/run", "/tn", TASK]) && unsafe { WaitForSingleObject(done, 60_000) } == WAIT_OBJECT_0;
+    let started = schtasks(&["/run", "/tn", TASK]);
+    let answered = started && unsafe { WaitForSingleObject(done, wait.as_millis().min(u32::MAX as u128) as u32) } == WAIT_OBJECT_0;
     unsafe { CloseHandle(done) };
-    let _ = std::fs::remove_file(mark("ask"));
+    // (Not answered yet but started: the order stays for the copy to read.)
+    if answered || !started {
+        let _ = std::fs::remove_file(mark("ask"));
+    }
     if answered { Ok(()) } else { Err(Cleaned::Failed("the task gave no answer".into())) }
+}
+
+/// Uninstalling: the task told to remove itself and its copy in Program Files, waited for up to `wait` (it goes on by
+/// itself after). None: there was no task; else whether it is gone.
+pub fn remove_for_uninstall(wait: std::time::Duration) -> Option<Result<(), String>> {
+    match run_task("remove", wait, false) {
+        Err(Cleaned::Gone) => None,
+        Ok(()) if !task_there() => Some(Ok(())),
+        Ok(()) => Some(Err("the task is still there".into())),
+        Err(Cleaned::Failed(why)) => Some(Err(why)),
+        Err(_) => Some(Err("no answer".into())),
+    }
 }
 
 /// A clean through the task (no question): `Gone` when auto clean is off.
 fn clean_by_task(areas: u32) -> Cleaned {
     let before = in_use();
-    match run_task(&areas.to_string()) {
+    match run_task(&areas.to_string(), std::time::Duration::from_secs(60), true) {
         Ok(()) => Cleaned::Freed(before.saturating_sub(in_use())),
         Err(e) => e,
     }
