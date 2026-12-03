@@ -4437,7 +4437,7 @@
   "ram.autoNoAdmin": "Otomatik temizleme açılmadı: Windows yönetici izni almadı.",
   "ram.autoFailed": "Otomatik temizleme açılamadı",
   "ram.auto": "RAM'i otomatik temizle",
-  "ram.autoDesc": "İlk açışta Windows bir kez yönetici izni ister. Sonra bir daha sormaz.",
+  "ram.autoDesc": "Windows yönetici iznini yalnızca bir kez ister: ilk temizlemede ya da otomatik temizlemeyi ilk açışta. Sonra bir daha sormaz.",
   "ram.areasCount": "8'de {n}",
   "ram.memReductTip": "Mem Reduct sayfası",
   "ram.open": "Aç",

@@ -4430,7 +4430,7 @@
   "ram.autoNoAdmin": "自動解放はオンになっていません: 管理者権限が許可されませんでした。",
   "ram.autoFailed": "自動解放をオンにできませんでした",
   "ram.auto": "メモリの自動解放",
-  "ram.autoDesc": "初めてオンにするとき、Windows が管理者権限を 1 回だけ確認します。その後は確認されません。",
+  "ram.autoDesc": "Windows が管理者権限を確認するのは 1 回だけです（初めて解放するか、自動解放をオンにしたとき）。その後は確認されません。",
   "ram.areasCount": "{n}/8",
   "ram.memReductTip": "Mem Reduct のページ",
   "ram.open": "開く",

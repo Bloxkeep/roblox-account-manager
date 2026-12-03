@@ -4678,7 +4678,7 @@
   "ram.autoNoAdmin": "A limpeza automática não foi ligada: o Windows não recebeu permissão de administrador.",
   "ram.autoFailed": "Não foi possível ligar a limpeza automática",
   "ram.auto": "Limpeza automática",
-  "ram.autoDesc": "Na primeira vez que você liga, o Windows pede permissão de administrador uma vez. Depois disso não pede mais.",
+  "ram.autoDesc": "O Windows pede permissão de administrador só uma vez: na primeira limpeza ou quando você liga a limpeza automática. Depois disso não pede mais.",
   "ram.areasCount": "{n} de 8",
   "ram.memReductTip": "Página do Mem Reduct",
   "ram.open": "Abrir",

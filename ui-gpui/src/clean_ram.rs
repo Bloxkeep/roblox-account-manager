@@ -8,14 +8,15 @@
 //! registry's cache and identical pages combined. The modified list and the whole standby list are off unless picked,
 //! as in Mem Reduct: they can freeze a PC for a moment.
 //!
-//! Auto clean (above a RAM level, or every so many minutes; Mem Reduct does both, being an administrator all along):
-//! turned on, an administrator copy (`SETUP_ARG`, Windows asks once) copies Bloxkeep.exe to Program Files and adds a
-//! Task Scheduler task that runs that copy with the highest rights. A copy where only an administrator can change it:
-//! the task then can't be used to run something else as one (Bloxkeep.exe itself sits in the person's own AppData).
-//! From then on Bloxkeep starts the task (a person may start their own task) and Windows asks no more, for the button
-//! too. The task can't be given arguments, so what it is to do is left in a file (`mark("ask")`: the areas, or
-//! "remove"), and the copy only reads it; it says it is done through a named event, never writing a file. Both auto
-//! cleans turned off, the task removes itself and its copy.
+//! Windows asks once, at the first clean or when auto clean (above a RAM level, or every so many minutes; Mem Reduct
+//! does both, being an administrator all along) is first turned on: an administrator copy (`SETUP_ARG`) copies
+//! Bloxkeep.exe to Program Files and adds a Task Scheduler task that runs that copy with the highest rights. A copy
+//! where only an administrator can change it: the task then can't be used to run something else as one (Bloxkeep.exe
+//! itself sits in the person's own AppData). From then on Bloxkeep starts the task (a person may start their own task)
+//! and Windows asks no more, for the button and for auto clean; the task has no trigger of its own, so it stays when
+//! auto clean is turned off. The task can't be given arguments, so what it is to do is left in a file (`mark("ask")`:
+//! the areas, or "remove"), and the copy only reads it; it says it is done through a named event, never writing a
+//! file.
 use std::{
     ffi::c_void,
     os::windows::process::CommandExt,
@@ -314,7 +315,7 @@ pub fn set_up_task() -> i32 {
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Bloxkeep's Clean RAM. Started by Bloxkeep, so Windows asks for administrator rights only once. Turning auto clean off in Bloxkeep deletes it.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Bloxkeep's Clean RAM. Started by Bloxkeep, so Windows asks for administrator rights only once. It runs only when Bloxkeep starts it.</Description></RegistrationInfo>
   <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
@@ -487,12 +488,23 @@ fn clean_by_task(areas: u32) -> Cleaned {
     }
 }
 
-/// The button's clean (run off the UI thread): through the task when auto clean is on, else a copy started as an
-/// administrator (Windows' question first).
+/// The button's clean (run off the UI thread): through the task, added first when it isn't there yet (Windows' one
+/// question); a copy started as an administrator only when the task can't be added.
 fn clean(areas: u32) -> Cleaned {
-    if task_there() && copy_is_old() {
-        // (Refused or failed: the old copy still cleans.)
-        let _ = elevated(SETUP_ARG);
+    if task_there() {
+        if copy_is_old() {
+            // (Refused or failed: the old copy still cleans.)
+            let _ = elevated(SETUP_ARG);
+        }
+    } else {
+        match elevated(SETUP_ARG) {
+            Ok(0) => {}
+            Err(Cleaned::Refused) => return Cleaned::Refused,
+            // Said yes, but no task: this clean is done by a copy of its own (a second question), as before the task.
+            Ok(code) => eprintln!("Clean RAM: the task wasn't added (setup answered {code})"),
+            Err(Cleaned::Failed(why)) => eprintln!("Clean RAM: the task wasn't added ({why})"),
+            Err(_) => {}
+        }
     }
     match clean_by_task(areas) {
         Cleaned::Gone => {}
@@ -568,7 +580,7 @@ pub fn auto_clean(areas: u32) -> Cleaned {
     got
 }
 
-/// The Clean RAM button's press: Windows asks (unless auto clean is on), then a toast says how much RAM it freed.
+/// The Clean RAM button's press: Windows asks the first time (`clean`), then a toast says how much RAM it freed.
 pub fn press(r: &Root, cx: &mut Context<Root>) {
     if RUNNING.swap(true, Relaxed) {
         return;
@@ -603,19 +615,14 @@ pub fn press(r: &Root, cx: &mut Context<Root>) {
 }
 
 /// Auto clean picked in Settings: above `at` % or every `every` minutes (one of them; both 0: off). On: the task is
-/// added first (Windows asks) and the choice is kept only once it is there. Off: kept at once, and the task removes
-/// itself and its copy.
+/// added first when it isn't there (Windows asks) and the choice is kept only once it is. Off: kept at once; the task
+/// stays, for the button.
 pub fn choose_auto(r: &mut Root, cx: &mut Context<Root>, at: i64, every: i64) {
     let keep = move |r: &mut Root, cx: &mut Context<Root>| {
         r.ask("setSettings", serde_json::json!({ "autoCleanAt": at, "autoCleanEvery": every }), cx, |_, _| {});
     };
     if at <= 0 && every <= 0 {
         keep(r, cx);
-        crate::threads::run(|| {
-            if let Err(Cleaned::Failed(why)) = run_task("remove") {
-                eprintln!("Clean RAM: the task wasn't removed ({why})");
-            }
-        });
         return;
     }
     let got = crate::threads::call(|| if task_there() { Ok(0) } else { elevated(SETUP_ARG) });
@@ -877,7 +884,7 @@ fn body(r: &Root, this: &WeakEntity<Root>, each_mb: f64) -> Div {
 }
 
 /// Auto clean, as Mem Reduct has it: above a RAM level, every so many minutes, or both. Turning one on asks Windows
-/// once (choose_auto).
+/// once, unless a clean already did (choose_auto).
 fn auto_part(r: &Root, this: &WeakEntity<Root>, total_mb: f64, each_mb: f64) -> Div {
     let at = r.state.pointer("/settings/autoCleanAt").and_then(serde_json::Value::as_i64).unwrap_or(0);
     let every = r.state.pointer("/settings/autoCleanEvery").and_then(serde_json::Value::as_i64).unwrap_or(0);

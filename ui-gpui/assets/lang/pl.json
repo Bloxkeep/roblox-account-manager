@@ -4847,7 +4847,7 @@
   "ram.autoNoAdmin": "Automatyczne czyszczenie nie jest włączone: Windows nie dostał uprawnień administratora.",
   "ram.autoFailed": "Nie udało się włączyć automatycznego czyszczenia",
   "ram.auto": "Automatyczne czyszczenie RAM",
-  "ram.autoDesc": "Przy pierwszym włączeniu Windows raz pyta o uprawnienia administratora. Potem już nie pyta.",
+  "ram.autoDesc": "Windows pyta o uprawnienia administratora tylko raz: przy pierwszym czyszczeniu albo pierwszym włączeniu automatycznego czyszczenia. Potem już nie pyta.",
   "ram.areasCount": "{n} z 8",
   "ram.memReductTip": "Strona Mem Reduct",
   "ram.open": "Otwórz",

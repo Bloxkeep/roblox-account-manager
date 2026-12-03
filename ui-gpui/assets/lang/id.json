@@ -4563,7 +4563,7 @@
   "ram.autoNoAdmin": "Pembersihan otomatis belum menyala: Windows tidak mendapat izin administrator.",
   "ram.autoFailed": "Tidak bisa menyalakan pembersihan otomatis",
   "ram.auto": "Pembersihan otomatis",
-  "ram.autoDesc": "Pertama kali dinyalakan, Windows meminta izin administrator sekali. Setelah itu tidak meminta lagi.",
+  "ram.autoDesc": "Windows meminta izin administrator sekali saja: saat pertama kali membersihkan atau menyalakan pembersihan otomatis. Setelah itu tidak meminta lagi.",
   "ram.areasCount": "{n} dari 8",
   "ram.memReductTip": "Halaman Mem Reduct",
   "ram.open": "Buka",

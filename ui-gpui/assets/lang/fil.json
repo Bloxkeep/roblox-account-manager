@@ -4326,7 +4326,7 @@
   "ram.autoNoAdmin": "Hindi naka-on ang auto clean: hindi nakakuha ng administrator rights ang Windows.",
   "ram.autoFailed": "Hindi ma-on ang auto clean",
   "ram.auto": "Auto clean ng RAM",
-  "ram.autoDesc": "Sa unang beses na i-on mo ito, hihingi ng administrator rights ang Windows nang isang beses. Pagkatapos noon, hindi na ito magtatanong ulit.",
+  "ram.autoDesc": "Isang beses lang hihingi ng administrator rights ang Windows: sa unang beses na maglinis ka o i-on ang auto clean. Pagkatapos noon, hindi na ito magtatanong ulit.",
   "ram.areasCount": "{n} sa 8",
   "ram.memReductTip": "Page ng Mem Reduct",
   "ram.open": "Buksan",

@@ -4564,7 +4564,7 @@
   "ram.autoNoAdmin": "La limpieza automática no se activó: Windows no recibió permisos de administrador.",
   "ram.autoFailed": "No se pudo activar la limpieza automática",
   "ram.auto": "Limpieza automática",
-  "ram.autoDesc": "La primera vez que la activas, Windows pide permisos de administrador una vez. Después no vuelve a pedirlos.",
+  "ram.autoDesc": "Windows pide permisos de administrador una sola vez: la primera vez que liberas RAM o activas la limpieza automática. Después no vuelve a pedirlos.",
   "ram.areasCount": "{n} de 8",
   "ram.memReductTip": "Página de Mem Reduct",
   "ram.open": "Abrir",

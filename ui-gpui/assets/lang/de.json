@@ -4565,7 +4565,7 @@
   "ram.autoNoAdmin": "Automatisches Bereinigen ist nicht an: Windows hat keine Administratorrechte bekommen.",
   "ram.autoFailed": "Automatisches Bereinigen ließ sich nicht einschalten",
   "ram.auto": "RAM automatisch bereinigen",
-  "ram.autoDesc": "Beim ersten Einschalten fragt Windows einmal nach Administratorrechten. Danach fragt es nicht mehr.",
+  "ram.autoDesc": "Windows fragt nur einmal nach Administratorrechten: beim ersten Bereinigen oder beim ersten Einschalten der automatischen Bereinigung. Danach fragt es nicht mehr.",
   "ram.areasCount": "{n} von 8",
   "ram.memReductTip": "Seite von Mem Reduct",
   "ram.open": "Öffnen",

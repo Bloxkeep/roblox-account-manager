@@ -4679,7 +4679,7 @@
   "ram.autoNoAdmin": "Le nettoyage auto n'est pas activé : Windows n'a pas reçu les droits d'administrateur.",
   "ram.autoFailed": "Impossible d'activer le nettoyage auto",
   "ram.auto": "Nettoyage auto de la RAM",
-  "ram.autoDesc": "À la première activation, Windows demande une fois les droits d'administrateur. Ensuite, il ne demande plus.",
+  "ram.autoDesc": "Windows ne demande les droits d'administrateur qu'une fois : au premier nettoyage ou à la première activation du nettoyage auto. Ensuite, il ne demande plus.",
   "ram.areasCount": "{n} sur 8",
   "ram.memReductTip": "Page de Mem Reduct",
   "ram.open": "Ouvrir",

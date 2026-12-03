@@ -4326,7 +4326,7 @@
   "ram.autoNoAdmin": "Pembersihan automatik tidak hidup: Windows tidak mendapat hak pentadbir.",
   "ram.autoFailed": "Tidak dapat menghidupkan pembersihan automatik",
   "ram.auto": "Bersihkan RAM secara automatik",
-  "ram.autoDesc": "Kali pertama anda menghidupkannya, Windows meminta hak pentadbir sekali. Selepas itu ia tidak bertanya lagi.",
+  "ram.autoDesc": "Windows meminta hak pentadbir sekali sahaja: kali pertama anda membersihkan atau menghidupkan pembersihan automatik. Selepas itu ia tidak bertanya lagi.",
   "ram.areasCount": "{n} daripada 8",
   "ram.memReductTip": "Halaman Mem Reduct",
   "ram.open": "Buka",

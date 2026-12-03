@@ -4437,7 +4437,7 @@
   "ram.autoNoAdmin": "자동 정리가 켜지지 않았어요: Windows에서 관리자 권한을 받지 못했어요.",
   "ram.autoFailed": "자동 정리를 켜지 못했어요",
   "ram.auto": "RAM 자동 정리",
-  "ram.autoDesc": "처음 켤 때 Windows가 관리자 권한을 한 번 물어요. 그 뒤로는 묻지 않아요.",
+  "ram.autoDesc": "Windows는 관리자 권한을 한 번만 물어요. 처음 정리하거나 자동 정리를 켤 때예요. 그 뒤로는 묻지 않아요.",
   "ram.areasCount": "{n}/8",
   "ram.memReductTip": "Mem Reduct 페이지",
   "ram.open": "열기",
