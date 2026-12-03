@@ -25,6 +25,7 @@ use super::Checks;
 use crate::core::{
     anti_afk::HIDDEN_ALPHA,
     win_kit::Rect,
+    window_calls,
     window_loan::{self as wl, Back, How, Kept, Restacked, Seen, Was},
 };
 
@@ -599,6 +600,57 @@ fn windows(r: &mut Rec<'_>) {
         loan.forget_front();
         loan.give_back_with(Some(false), wait);
         r.check("…and seen again at its give-back", !unseen(x), ());
+    }
+
+    // ── a call into it that didn't answer in time (a Roblox held to little CPU): given back once it answers ──
+    {
+        // Their calls made on threads of their own, as a Roblox window's are.
+        window_calls::treat_own_as_foreign(true);
+        // The stand-in for a nudge's bringing it forward: to the top of the stack, waited for as Bloxkeep waits.
+        let raise = |w: isize| {
+            // SAFETY: plain call on the test's own window, from the call's own thread.
+            window_calls::wait(w, "focus", move || unsafe { SetWindowPos(w as HWND, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != 0 })
+        };
+        let (above, w, below) = (next(), next(), next());
+        stack(&[above, w, below]);
+        let mut round = wl::borrow_round(&[w], How::NUDGE);
+        round.forget_front();
+        let lent = round.lend(w);
+        r.check("a nudge whose bringing forward doesn't answer in time: the window lent and unseen first", lent.is_some() && unseen(w), ());
+        hold_thread(w, 1500);
+        let raised = raise(w);
+        r.check("…(the bringing forward didn't answer in time, and is still under way)", raised.is_none() && window_calls::busy(w), raised);
+        let back = round.give_back_with(Some(false), wait);
+        r.check(
+            "…given back meanwhile: left unseen and lent, said as not held (put back now, it would come up over your window when the call lands)",
+            unseen(w) && wl::is_lent(w) && back.first().is_some_and(|b| !b.held),
+            back,
+        );
+        let until = Instant::now() + Duration::from_secs(5);
+        while wl::is_lent(w) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        r.check(
+            "…once it answers (the late call took it to the top): back under the window that was above it, then seen again",
+            in_order(&[above, w, below]) && !unseen(w) && !wl::is_lent(w),
+            (in_order(&[above, w, below]), unseen(w), wl::is_lent(w)),
+        );
+
+        let x = next();
+        hold_thread(x, 800);
+        let pending = raise(x);
+        let loan = wl::borrow(x, How::NUDGE);
+        r.check(
+            "a window still busy with a call that didn't answer isn't lent (it couldn't be made unseen, nor put back)",
+            pending.is_none() && loan.is_none() && !unseen(x) && !wl::is_lent(x),
+            (pending, loan.is_some(), unseen(x)),
+        );
+        drop(loan);
+        let until = Instant::now() + Duration::from_secs(3);
+        while window_calls::busy(x) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        window_calls::treat_own_as_foreign(false);
     }
 
     // SAFETY: plain call; the windows end with their thread.

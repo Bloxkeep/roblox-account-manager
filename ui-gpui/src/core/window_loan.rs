@@ -123,14 +123,17 @@ fn get_ex_style(h: isize) -> i32 {
     // SAFETY: plain query of a handle.
     unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) }
 }
-fn set_ex_style(h: isize, value: i32) {
+/// False when the window didn't answer in time (or is still busy with an earlier call): the style may come later, or
+/// not at all.
+fn set_ex_style(h: isize, value: i32) -> bool {
     // (Sends WM_STYLECHANGING/WM_STYLECHANGED and waits for them: on a thread of its own, see window_calls.)
     super::window_calls::wait(h, "style", move || {
         // SAFETY: plain call; only the extended style is written.
         unsafe {
             SetWindowLongW(hwnd(h), GWL_EXSTYLE, value);
         }
-    });
+    })
+    .is_some()
 }
 fn redraw(h: isize) {
     // SAFETY: plain call over the whole window.
@@ -556,7 +559,8 @@ impl Round {
     pub fn lend(&mut self, h: isize) -> Option<Lent> {
         let how = self.how;
         let e = self.entries.iter_mut().find(|e| e.snap.window == h && !e.lent)?;
-        if !is_window(h) || is_hung(h) || pid_of(h) != e.snap.pid {
+        // A window still busy with an earlier call can't be made unseen now, nor put back afterwards.
+        if !is_window(h) || is_hung(h) || pid_of(h) != e.snap.pid || super::window_calls::busy(h) {
             return None;
         }
         let s = &mut e.snap;
@@ -576,8 +580,11 @@ impl Round {
             Unseen::Always => true,
         };
         if unseen {
-            // Unseen first, so neither its coming up nor a click at that moment shows.
-            set_ex_style(h, s.ex_style | WS_EX_LAYERED | if how.click_through { WS_EX_TRANSPARENT } else { 0 });
+            // Unseen first, so neither its coming up nor a click at that moment shows. Not lent when it didn't answer:
+            // brought up then, it would show.
+            if !set_ex_style(h, s.ex_style | WS_EX_LAYERED | if how.click_through { WS_EX_TRANSPARENT } else { 0 }) {
+                return None;
+            }
             set_layered_attributes(h, 0, HIDDEN_ALPHA, LWA_ALPHA);
             // A minimised one also loses Windows' restore animation, which the taskbar would show.
             if s.minimised {
@@ -653,6 +660,8 @@ impl Round {
         let mut notes: Vec<Vec<String>> = Vec::new();
         // (its place in `out`, and what it goes down to)
         let mut down: Vec<(usize, Down)> = Vec::new();
+        // Windows given back once they answer.
+        let mut late: Vec<Snapshot> = Vec::new();
         for &i in &order {
             let e = &mut self.entries[i];
             let h = e.snap.window;
@@ -665,6 +674,21 @@ impl Round {
                 continue;
             }
             let exists = is_window(h) && pid_of(h) == e.snap.pid;
+            // A call into it that didn't answer in time (bringing it to the front, say) is still under way and lands
+            // when it answers: put back now, it would come up over your window then. Left unseen and click-through
+            // until it answers, and put back then (`give_back_late`).
+            if exists && e.made_unseen && super::window_calls::busy(h) {
+                late.push(e.snap.clone());
+                said.push("still busy with a call that didn't answer in time; left unseen until it answers, put back then".into());
+                if e.opened && e.asked == 0 {
+                    ask_down(h, e.snap.minimised, e.snap.unshown);
+                    e.asked = 1;
+                }
+                r.held = false;
+                out.push(r);
+                notes.push(said);
+                continue;
+            }
             let seen = Seen {
                 exists,
                 hung: exists && is_hung(h),
@@ -762,7 +786,7 @@ impl Round {
         for (k, r) in out.iter_mut().enumerate() {
             let Some(e) = self.entries.iter().find(|e| e.snap.window == r.window) else { continue };
             r.asked = e.asked;
-            if !e.made_unseen || !is_window(r.window) || pid_of(r.window) != e.snap.pid {
+            if !e.made_unseen || !is_window(r.window) || pid_of(r.window) != e.snap.pid || late.iter().any(|s| s.window == r.window) {
                 continue;
             }
             if is_hung(r.window) {
@@ -779,9 +803,58 @@ impl Round {
             }
         }
         for e in &self.entries {
-            unmark(e.snap.window);
+            if !late.iter().any(|s| s.window == e.snap.window) {
+                unmark(e.snap.window);
+            }
+        }
+        if !late.is_empty() {
+            give_back_late(late, self.front_before, how);
         }
         out
+    }
+}
+
+/// How long a window left unseen by `finish` is waited for.
+const LATE: Duration = Duration::from_secs(120);
+
+/// The rest of give-back for windows that were still busy with a call at give-back, on a thread of its own, each once
+/// its call has returned: the keyboard back to the window that had it if that call gave it to the Roblox window, the
+/// Roblox window back in its place, then seen again. Each stays lent until then, so no other rule touches it.
+fn give_back_late(late: Vec<Snapshot>, front_before: isize, how: How) {
+    let run = move || {
+        let until = Instant::now() + LATE;
+        for s in late {
+            let h = s.window;
+            let began = Instant::now();
+            while Instant::now() < until && is_window(h) && super::window_calls::busy(h) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if !is_window(h) || pid_of(h) != s.pid {
+                unmark(h);
+                continue;
+            }
+            if super::window_calls::busy(h) || is_hung(h) {
+                // `recover` makes it visible once it answers.
+                unmark(h);
+                log::note(&format!("Window loan: Roblox window {} ({}): still not answering after {} s; left unseen until it does.", s.pid, how.who, LATE.as_secs()));
+                continue;
+            }
+            if how.to_front && foreground() == h && front_before != h {
+                anti_afk::give_back(front_before);
+            }
+            let back = restack(h, &s.above, &s.below, &set_under);
+            seen_again(&s);
+            unmark(h);
+            let place = match back {
+                Restacked::Top | Restacked::Under { .. } => "back in its place",
+                Restacked::Over { .. } => "back over the window that was under it",
+                Restacked::Stuck { .. } => "couldn't be put back in its place",
+            };
+            log::note(&format!("Window loan: Roblox window {} ({}): answered {:.1} s late; {place}, then seen again.", s.pid, how.who, began.elapsed().as_secs_f32()));
+        }
+    };
+    if crate::threads::own("window-loan-late", run).is_err() {
+        log::note("Window loan: couldn't start the thread that puts late windows back; they stay unseen until Bloxkeep's next check.");
     }
 }
 
@@ -890,7 +963,7 @@ pub fn recover(windows: &[isize]) {
     const OURS: i32 = WS_EX_LAYERED | WS_EX_TRANSPARENT;
     let mut recovered: Vec<u32> = Vec::new();
     for &win in windows {
-        if is_lent(win) {
+        if is_lent(win) || super::window_calls::busy(win) {
             continue;
         }
         let ex = get_ex_style(win);
