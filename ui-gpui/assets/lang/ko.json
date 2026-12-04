@@ -4744,6 +4744,7 @@
   "Didn't rejoin {0}: Multi-Roblox isn't ready, so a new Roblox window would close the one that's open.": "{0}을(를) 재참가시키지 않았어요: Multi-Roblox가 준비되지 않아 새 Roblox 창이 열려 있는 창을 닫을 거예요.",
   "Waiting for the previous Roblox window to open…": "이전 Roblox 창이 열리기를 기다리는 중…",
   "Waiting for the previous account to join its game…": "이전 계정이 게임에 들어가기를 기다리는 중…",
+  "Waiting for the windows still loading to free RAM before the next account…": "로딩 중인 창이 RAM을 비울 때까지 기다린 뒤 다음 계정을 엽니다…",
   "Couldn't restart to update. It installs by itself when you quit Bloxkeep.": "업데이트하려고 다시 시작하지 못했어요. Bloxkeep을 종료하면 알아서 설치돼요.",
   "Bloxkeep couldn't update to {0}: a program it opened earlier (Bloxstrap, or a Roblox window) was still using its folder. Close those, then click Restart to update again.": "Bloxkeep을 {0}(으)로 업데이트하지 못했어요: 전에 연 프로그램(Bloxstrap 또는 Roblox 창)이 아직 폴더를 쓰고 있었어요. 그것들을 닫고 다시 시작해서 업데이트를 다시 누르세요.",
   "Bloxkeep couldn't update to {0}. Click Restart to update to try again.": "Bloxkeep을 {0}(으)로 업데이트하지 못했어요. 다시 시도하려면 다시 시작해서 업데이트를 누르세요.",

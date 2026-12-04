@@ -568,6 +568,7 @@ static PAIRS: &[(&str, &str)] = &[
     ("Didn't rejoin {0}: Multi-Roblox isn't ready, so a new Roblox window would close the one that's open.", "Chưa cho {0} vào lại: Multi-Roblox chưa sẵn sàng, mở Roblox mới sẽ đóng mất cửa sổ đang mở."),
     ("Waiting for the previous Roblox window to open…", "Đang chờ cửa sổ Roblox trước mở xong…"),
     ("Waiting for the previous account to join its game…", "Đang chờ tài khoản trước vào game…"),
+    ("Waiting for the windows still loading to free RAM before the next account…", "Đang chờ các cửa sổ đang tải nhả bớt RAM rồi mới mở tài khoản tiếp…"),
     ("Couldn't restart to update. It installs by itself when you quit Bloxkeep.", "Chưa khởi động lại được để cập nhật. Bản cập nhật sẽ tự cài khi bạn thoát Bloxkeep."),
     ("Bloxkeep couldn't update to {0}: a program it opened earlier (Bloxstrap, or a Roblox window) was still using its folder. Close those, then click Restart to update again.", "Chưa cập nhật lên {0} được vì một chương trình Bloxkeep mở trước đó (Bloxstrap hoặc cửa sổ Roblox) vẫn đang dùng thư mục của Bloxkeep. Đóng chúng rồi bấm Khởi động lại để cập nhật lần nữa."),
     ("Bloxkeep couldn't update to {0}. Click Restart to update to try again.", "Bloxkeep chưa cập nhật lên {0} được. Muốn thử lại, hãy bấm Khởi động lại để cập nhật."),

@@ -4859,6 +4859,7 @@
   "Didn't rejoin {0}: Multi-Roblox isn't ready, so a new Roblox window would close the one that's open.": "{0} belum masuk ulang: Multi-Roblox belum siap, jadi jendela Roblox baru akan menutup yang sedang terbuka.",
   "Waiting for the previous Roblox window to open…": "Menunggu jendela Roblox sebelumnya terbuka…",
   "Waiting for the previous account to join its game…": "Menunggu akun sebelumnya masuk ke game…",
+  "Waiting for the windows still loading to free RAM before the next account…": "Menunggu jendela yang masih memuat melepas RAM sebelum akun berikutnya…",
   "Couldn't restart to update. It installs by itself when you quit Bloxkeep.": "Gagal memulai ulang untuk memperbarui. Pembaruan terpasang sendiri saat kamu keluar dari Bloxkeep.",
   "Bloxkeep couldn't update to {0}: a program it opened earlier (Bloxstrap, or a Roblox window) was still using its folder. Close those, then click Restart to update again.": "Bloxkeep gagal diperbarui ke {0}: program yang dibukanya tadi (Bloxstrap, atau jendela Roblox) masih memakai foldernya. Tutup program itu, lalu klik Mulai ulang untuk memperbarui lagi.",
   "Bloxkeep couldn't update to {0}. Click Restart to update to try again.": "Bloxkeep gagal diperbarui ke {0}. Klik Mulai ulang untuk memperbarui untuk mencoba lagi.",

@@ -131,7 +131,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     {
         use crate::core::capacity::{Each, Now, estimate};
         let each = Each { ram_mb: 1500., peak_mb: 0., commit_mb: 2500., cpu: 6., gpu: 8. };
-        let roomy = Now { windows: 2, total_mb: 32768., available_mb: 20000., loading_mb: 0., commit_limit_mb: 60000., commit_room_mb: 40000., cpu_busy: Some(20.), gpu_busy: Some(16.) };
+        let roomy = Now { windows: 2, total_mb: 32768., available_mb: 20000., commit_limit_mb: 60000., commit_room_mb: 40000., cpu_busy: Some(20.), gpu_busy: Some(16.) };
         // RAM (20000 - 2621) / 1500 = 11; commit 39000 / 2500 = 15; CPU 70 / 6 = 11; GPU 79 / 8 = 9.
         let fit = estimate(&each, &roomy);
         c.check("the GPU runs out first: two open and nine more", fit.is_some_and(|f| f.max == 11 && f.by == "gpu"), fit);
@@ -145,18 +145,30 @@ pub async fn run(c: &mut Checks, dir: &str) {
         let fit = estimate(&each, &unknown);
         c.check("with only RAM known, RAM sets it", fit.is_some_and(|f| f.max == 11 && f.by == "ram"), fit);
         c.check("nothing measured: nothing said", estimate(&Each::default(), &roomy).is_none(), ());
-        // A player's 16 GB PC: 620 MB each once settled, about 2.45 GB each while loading. Told 9 fit; 3 opened
-        // together ran it out of RAM and Roblox closed all 3. (16306 - 7319 free, 1304 kept: 6014 / 2450 = 2.)
+        // A player's 16 GB PC: 620 MB each once settled, about 2.45 GB each while loading. 9 fit (7319 free, 1304 kept:
+        // 6015 / 620 = 9), and 9 do run opened one after another; 3 opened 12 s apart all loaded at once, ran it out of
+        // RAM and Roblox closed all 3. So the number stays 9, and a launch waits for room for the next one's peak.
         let small = Each { ram_mb: 620., peak_mb: 2450., commit_mb: 2551., cpu: 3., gpu: 2.2 };
-        let idle = Now { windows: 0, total_mb: 16306., available_mb: 7319., loading_mb: 0., commit_limit_mb: 60000., commit_room_mb: 50097., cpu_busy: Some(5.), gpu_busy: None };
+        let idle = Now { windows: 0, total_mb: 16306., available_mb: 7319., commit_limit_mb: 60000., commit_room_mb: 50097., cpu_busy: Some(5.), gpu_busy: None };
         let fit = estimate(&small, &idle);
-        c.check("windows to open count at their loading peak: 2 fit, not 9", fit.is_some_and(|f| f.max == 2 && f.by == "ram"), fit);
-        let unmeasured = estimate(&Each { peak_mb: 0., ..small }, &idle);
-        c.check("…with no peak measured yet, the settled size as before", unmeasured.is_some_and(|f| f.max == 9), unmeasured);
-        // Two just opened, at 600 MB each so far: they may take 2 × 1850 MB more, so none more fits yet.
-        let two_loading = Now { windows: 2, available_mb: 6100., loading_mb: 3700., ..idle };
-        let fit = estimate(&small, &two_loading);
-        c.check("…and windows still loading keep room for what they may yet take", fit.is_some_and(|f| f.max == 2 && f.by == "ram"), fit);
+        c.check("the number is what fits once settled: 9, its loading peak aside", fit.is_some_and(|f| f.max == 9 && f.by == "ram"), fit);
+        use crate::core::capacity::room_for_one;
+        let first = room_for_one(2450., 16306., 7319., &[]);
+        c.check("a launch: the first opens at once", !first.wait(), first);
+        // One opened, 900 MB so far: it may take 1550 MB more; 6419 free - 1304 - 1550 = 3565 holds a 2450 MB peak.
+        let one = room_for_one(2450., 16306., 6419., &[(900., None)]);
+        c.check("…the second too, with room for its peak past what the first may yet take", !one.wait(), one);
+        // Two loading (1500 and 600 MB): 4319 free - 1304 - 950 - 1850 = 215, short of 2450: the third waits.
+        let two = room_for_one(2450., 16306., 4319., &[(1500., None), (600., None)]);
+        c.check("…the third waits while the two still loading may take what it needs", two.wait(), two);
+        // Their RAM limit came on (512 MB): they take no more than that, and the room is back.
+        let limited = room_for_one(2450., 16306., 5800., &[(500., Some(512.)), (510., Some(512.))]);
+        c.check("…a RAM limit on them counts as all they may take", !limited.wait(), limited);
+        let unknown_limit = room_for_one(2450., 16306., 4319., &[(1500., Some(-1.)), (600., None)]);
+        c.check("…one limited to an unknown size counts at the peak", unknown_limit.wait(), unknown_limit);
+        // All settled and still short: waiting frees nothing, so it goes on as before.
+        let full = room_for_one(2450., 16306., 2000., &[]);
+        c.check("…with none loading it doesn't wait, however full", !full.wait(), full);
         let old_file: Option<Each> = serde_json::from_str(r#"{"ram_mb":620.0,"commit_mb":2551.0,"cpu":3.0,"gpu":2.2}"#).ok();
         c.check("…a capacity.json from before reads, its peak not measured", old_file.is_some_and(|e| e.peak_mb == 0. && e.ram_mb == 620.), old_file);
     }

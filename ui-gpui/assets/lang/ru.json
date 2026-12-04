@@ -5223,6 +5223,7 @@
   "Didn't rejoin {0}: Multi-Roblox isn't ready, so a new Roblox window would close the one that's open.": "{0} не перезашёл: Multi-Roblox не готов, и новое окно Roblox закрыло бы открытое.",
   "Waiting for the previous Roblox window to open…": "Ждём открытия предыдущего окна Roblox…",
   "Waiting for the previous account to join its game…": "Ждём, пока предыдущий аккаунт войдёт в игру…",
+  "Waiting for the windows still loading to free RAM before the next account…": "Ждём, пока загружающиеся окна освободят RAM, перед следующим аккаунтом…",
   "Couldn't restart to update. It installs by itself when you quit Bloxkeep.": "Не удалось перезапустить для обновления. Оно установится само, когда ты выйдешь из Bloxkeep.",
   "Bloxkeep couldn't update to {0}: a program it opened earlier (Bloxstrap, or a Roblox window) was still using its folder. Close those, then click Restart to update again.": "Bloxkeep не смог обновиться до {0}: программа, которую он открыл раньше (Bloxstrap или окно Roblox), ещё использовала его папку. Закрой их и снова нажми «Перезапустить для обновления».",
   "Bloxkeep couldn't update to {0}. Click Restart to update to try again.": "Bloxkeep не смог обновиться до {0}. Нажми «Перезапустить для обновления», чтобы попробовать снова.",

@@ -956,8 +956,7 @@ impl App {
             .map(|(id, r)| serde_json::json!({ "id": id, "ramMb": working_sets.get(&r.0).copied().unwrap_or(0) / MB }))
             .collect();
         // About how many windows fit on this PC, from what these take (capacity.rs).
-        let filetime_now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) + 11_644_473_600) * 10_000_000;
-        let fit = crate::core::capacity::tick(players, memory, cpu, gpu, filetime_now);
+        let fit = crate::core::capacity::tick(players, memory, cpu, gpu, crate::core::capacity::now_filetime());
         let json = serde_json::json!({
             "accounts": accounts,
             "playRevision": self.stats.play_revision.get(),

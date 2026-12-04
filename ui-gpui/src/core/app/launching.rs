@@ -19,6 +19,7 @@ use super::{
 };
 use crate::core::{
     base::{Cancel, Fail, Guid, Res, Stamp},
+    capacity,
     close_plan::{Cause, End, Open, Then, Who},
     game_target::GameTarget,
     l, log,
@@ -221,6 +222,8 @@ pub const SERVER_CHECK: Duration = Duration::from_secs(12);
 pub const SERVER_CHECK_LIMIT: Duration = Duration::from_secs(25);
 /// How long after its window a new client may still be closing the one it replaces.
 pub const REPLACED_GRACE: Duration = Duration::from_secs(15);
+/// The longest a launch waits for RAM before its next window (`wait_for_ram`): windows still loading settle in 90 s.
+pub const RAM_WAIT_LONGEST: Duration = Duration::from_secs(3 * 60);
 pub const LATE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long windows opened into a game are waited for to be in it before they are tiled.
 pub const JOIN_WAIT_FOR_TILES: Duration = Duration::from_secs(60);
@@ -1104,7 +1107,7 @@ impl App {
         // Rejoins may go during the wait, or one dropped early in a long launch would wait for all of it. A rejoin
         // started meanwhile counts as a start, so windows still open one every delay_seconds.
         if delay_seconds <= 0 {
-            return Ok(());
+            return self.wait_for_ram(account, ct).await;
         }
         let own_start = self.controller.last_session_start.get();
         let mut said: Option<String> = None;
@@ -1127,7 +1130,7 @@ impl App {
                             if joined { "joined its game" } else { "not in its game" }
                         ));
                     }
-                    return Ok(());
+                    return self.wait_for_ram(account, ct).await;
                 }
                 waited_join |= rest <= 0.0 && !opening && joining;
                 let text = if rest > 0.0 {
@@ -1155,6 +1158,53 @@ impl App {
         .await;
         *self.controller.launch_waiting.borrow_mut() = None;
         result
+    }
+
+    /// Then RAM for the next window's loading peak, past what the windows still loading may yet take (capacity.rs,
+    /// `launch_room`): windows opened a few seconds apart all load at once, about 2.5 GB each before they settle, and on
+    /// a 16 GB PC three of them ran it out of RAM and Roblox closed all three on its own low-memory signal. With none
+    /// loading any more, it goes on. Off with the memory warnings, as a rejoin's hold for memory is.
+    async fn wait_for_ram(self: &Rc<Self>, account: &Account, ct: &Cancel) -> Res<()> {
+        if self.vault(|d| d.settings.memory_warnings).ok() == Some(false) {
+            return Ok(());
+        }
+        let began = Stamp::utc_now();
+        let mut said = false;
+        loop {
+            let reader = self.rejoin.read_memory.borrow().clone();
+            let memory = match reader {
+                Some(f) => f(),
+                None => system_memory::read(),
+            };
+            let limited = self.memory.ram_limited.borrow().clone();
+            let room = capacity::launch_room(&roblox_processes::get_players(), &memory, &limited);
+            let waited = Stamp::utc_now().secs_since(began);
+            if !room.wait() || waited >= secs(RAM_WAIT_LONGEST) {
+                if said {
+                    log::note(&format!(
+                        "Launch: RAM for the next window after {:.0} s ({:.0} MB free of the {:.0} MB it needs, {} window(s) still loading){}.",
+                        waited,
+                        room.free_mb.max(0.),
+                        room.need_mb,
+                        room.loading,
+                        if room.wait() { "; waited long enough, the next goes on" } else { "" }
+                    ));
+                }
+                return Ok(());
+            }
+            if !said {
+                log::note(&format!(
+                    "Launch: waiting for RAM before the account after {}: {:.0} MB free past what is kept for Windows and what {} window(s) still loading may yet take; one loading takes about {:.0} MB.",
+                    short(account.id),
+                    room.free_mb.max(0.),
+                    room.loading,
+                    room.need_mb
+                ));
+                self.progress(Some(&l::t("Waiting for the windows still loading to free RAM before the next account…")));
+                said = true;
+            }
+            delay(ct, Duration::from_secs(1)).await?;
+        }
     }
 
     pub fn current_place(&self, account_id: Guid) -> i64 {

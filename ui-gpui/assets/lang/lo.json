@@ -4743,6 +4743,7 @@
   "Didn't rejoin {0}: Multi-Roblox isn't ready, so a new Roblox window would close the one that's open.": "ບໍ່ໄດ້ເຂົ້າຄືນ {0}: Multi-Roblox ບໍ່ພ້ອມ, ດັ່ງນັ້ນໜ້າຕ່າງ Roblox ໃໝ່ຈະປິດອັນທີ່ເປີດຢູ່.",
   "Waiting for the previous Roblox window to open…": "ກຳລັງລໍໃຫ້ໜ້າຕ່າງ Roblox ກ່ອນໜ້າເປີດ…",
   "Waiting for the previous account to join its game…": "ກຳລັງລໍໃຫ້ບັນຊີກ່ອນໜ້າເຂົ້າເກມ…",
+  "Waiting for the windows still loading to free RAM before the next account…": "ກຳລັງລໍໃຫ້ໜ້າຕ່າງທີ່ຍັງໂຫຼດຢູ່ປ່ອຍ RAM ກ່ອນເປີດບັນຊີຖັດໄປ…",
   "Couldn't restart to update. It installs by itself when you quit Bloxkeep.": "ເປີດໃໝ່ເພື່ອອັບເດດບໍ່ໄດ້. ມັນຈະຕິດຕັ້ງເອງເມື່ອເຈົ້າອອກຈາກ Bloxkeep.",
   "Bloxkeep couldn't update to {0}: a program it opened earlier (Bloxstrap, or a Roblox window) was still using its folder. Close those, then click Restart to update again.": "Bloxkeep ອັບເດດເປັນ {0} ບໍ່ໄດ້: ໂປຣແກຣມທີ່ມັນເປີດກ່ອນໜ້າ (Bloxstrap, ຫຼື ໜ້າຕ່າງ Roblox) ຍັງໃຊ້ໂຟນເດີຂອງມັນຢູ່. ປິດພວກມັນ, ແລ້ວຄລິກ ເປີດໃໝ່ເພື່ອອັບເດດ ອີກຄັ້ງ.",
   "Bloxkeep couldn't update to {0}. Click Restart to update to try again.": "Bloxkeep ອັບເດດເປັນ {0} ບໍ່ໄດ້. ຄລິກ ເປີດໃໝ່ເພື່ອອັບເດດ ເພື່ອລອງໃໝ່.",
