@@ -777,6 +777,16 @@ pub struct JoinAnswer {
     pub start_status: Option<i32>,
 }
 
+/// A game's ban as Roblox's join answer records it (JoinAnswer::creator_ban).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CreatorBan {
+    /// The game's words (displayReason).
+    pub reason: Option<String>,
+    pub since: Option<Stamp>,
+    /// When a timed ban ends; None for a ban for good.
+    pub until: Option<Stamp>,
+}
+
 static JOIN_CODE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"Unable to join Game (\d+)").unwrap());
 
 impl JoinAnswer {
@@ -803,17 +813,39 @@ impl JoinAnswer {
         found[1].parse::<i32>().ok()
     }
 
-    /// The game or its moderators banned the account: status 12, "Unable to join Game 211" (seen 2026-10-21 with
-    /// the window's Join Error 600, "You were banned by this experience or its moderators"), unless the game's start
-    /// place lets the account in (`start_status`). Words about a ban count too.
+    /// The game or its moderators banned the account: the answer carries Roblox's ban record (`creator_ban`) and the
+    /// ban hasn't ended, or Roblox's words say "banned". "Unable to join Game 211" alone is no ban: it came for a full
+    /// server too, and Roblox's own window shows its ban (Join Error 600) only from the record.
     pub fn banned(&self) -> bool {
-        (self.status == Some(12) && self.code() == Some(211) && self.start_status.is_none()) || self.says_banned()
+        self.creator_ban().is_some_and(|b| !b.until.is_some_and(|u| u <= Stamp::utc_now())) || self.says_banned()
     }
 
-    /// Status 12, "Unable to join Game 211", with no words of a ban and no reason from the game: alone, not proof of
-    /// a ban (see `start_status`).
+    /// Status 12, "Unable to join Game 211", without a ban: refused here, maybe only at this place (see `start_status`).
     pub fn bare_211(&self) -> bool {
-        self.status == Some(12) && self.code() == Some(211) && !self.says_banned() && self.reason().is_none()
+        self.status == Some(12) && self.code() == Some(211) && !self.banned()
+    }
+
+    /// Roblox's record of a game's ban in the answer, statusData › creatorExperienceBan: what Roblox's own client reads
+    /// for its "You were banned from this experience" (Join Error 600), with startTime, durationSeconds and the game's
+    /// displayReason. None when the answer has none.
+    pub fn creator_ban(&self) -> Option<CreatorBan> {
+        let data: Value = serde_json::from_str(self.data.as_deref()?.trim()).ok()?;
+        let record = match data.get("creatorExperienceBan")? {
+            Value::String(s) => serde_json::from_str::<Value>(s).ok()?,
+            v @ Value::Object(_) => v.clone(),
+            _ => return None,
+        };
+        let text = |k: &str| match record.get(k) {
+            Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+            Some(Value::Number(n)) => Some(n.to_string()),
+            _ => None,
+        };
+        let since = text("startTime");
+        // The end as the kick line's ban metadata gives it: a duration of -1 (or none) is a ban for good.
+        let until = crate::core::roblox_log_watcher::ban_end_of(
+            &json!({ "beginTimestamp": since.clone().unwrap_or_default(), "durationSeconds": text("durationSeconds").unwrap_or_default() }).to_string(),
+        );
+        Some(CreatorBan { reason: text("displayReason"), since: since.and_then(|s| Stamp::parse(&s)), until })
     }
 
     fn says_banned(&self) -> bool {
@@ -823,6 +855,9 @@ impl JoinAnswer {
     /// The game's own words: after "Moderation message:", or a message or reason in statusData; None otherwise
     /// (the 211 answer carries none).
     pub fn reason(&self) -> Option<String> {
+        if let Some(words) = self.creator_ban().and_then(|b| b.reason) {
+            return Some(words);
+        }
         if let Some(m) = &self.message
             && let Some(at) = find_ci(m, "Moderation message:")
         {
@@ -931,7 +966,7 @@ pub fn join_check(cookie: &str, place_id: i64, job_id: Option<&str>, realm: &str
             && let Some(d @ (Value::Object(_) | Value::String(_))) = try_prop(&root, "statusData")?
         {
             let raw = raw_text(d);
-            data = Some(if raw.chars().count() > 400 { raw.chars().take(400).collect() } else { raw });
+            data = Some(if raw.chars().count() > 1200 { raw.chars().take(1200).collect() } else { raw });
         }
     }
     Ok(JoinAnswer { http: res.status as i32, status, message, data, queue_position: queue, challenge, server_gone: false, start_status: None })

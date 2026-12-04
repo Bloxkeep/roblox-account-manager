@@ -5212,6 +5212,8 @@
   "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.": "{0} не может попасть в игру: Roblox сначала хочет убедиться, что это не бот, поэтому Bloxkeep оставляет окно открытым и больше не пробует.",
   "Roblox answered status {0}": "Roblox ответил статусом {0}",
   "{0} was banned from {1} by the game: {2}": "Игра {1} забанила {0}: {2}",
+  "{0} was banned from {1} by the game until {2}.": "Игра {1} забанила {0} до {2}.",
+  "{0} was banned from {1} by the game until {2}: {3}": "Игра {1} забанила {0} до {2}: {3}",
   "{0} was banned from {1} by the game.": "Игра {1} забанила {0}.",
   "{0} was banned from this game, so Roblox will most likely not let them in (Join Error 600).": "{0} забанен в этой игре, поэтому Roblox, скорее всего, его не пустит (Join Error 600).",
   "{0} were banned from this game, so Roblox will most likely not let them in (Join Error 600).": "{0} забанены в этой игре, поэтому Roblox, скорее всего, их не пустит (Join Error 600).",
@@ -5687,6 +5689,7 @@
   "Kicked for being AFK": "Кик за AFK",
   "Banned on Roblox": "Забанен в Roblox",
   "Banned by the game": "Забанен игрой",
+  "Ban ends": "Бан до",
   "Bloxkeep won't rejoin this game for this account.": "Bloxkeep не будет перезаходить в эту игру для этого аккаунта.",
   "Bloxkeep won't open this account. Once the ban is over, Check sign-in clears it.": "Bloxkeep не будет открывать этот аккаунт. Когда бан закончится, «Проверить вход» это снимет.",
   "{0} accounts banned on Roblox": {

@@ -154,7 +154,14 @@ impl App {
                         None => won_t,
                         Some(w) => format!("{}\n-# {won_t}", webhook::escape(Some(&w[..]))),
                     };
-                    return self.account_alert(AlertSubject { reason: None, ..who }, self.dt("Banned by the game"), Some(description), webhook::RED, now, true);
+                    let ban_place = who.place_id;
+                    let mut alert = self.account_alert(AlertSubject { reason: None, ..who }, self.dt("Banned by the game"), Some(description), webhook::RED, now, true);
+                    // A timed ban: when it ends, on each reader's own clock.
+                    let until = self.find_account(subject).and_then(|a| a.game_bans.iter().filter(|b| ban_place.is_none_or(|p| self.same_game(b.place_id, p))).filter_map(|b| b.until).filter(|u| *u > now).max());
+                    if let Some(until) = until {
+                        alert.fields.push(DiscordField::new(self.dt("Ban ends"), format!("<t:{}:f>", until.unix_secs()), true));
+                    }
+                    return alert;
                 }
             }
             _ => {}
