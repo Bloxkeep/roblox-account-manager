@@ -112,14 +112,18 @@ pub(crate) fn each_mb(r: &Root, cx: &App) -> f64 {
     r.metrics(cx).pointer("/fit/eachMb").and_then(Value::as_f64).filter(|e| *e >= 50.).unwrap_or(FIRST_EACH_MB)
 }
 
+/// What one Roblox window takes while it loads its game, before any was measured on this PC: windows opened together
+/// all load at once, and real ones rose to 1.6–2.6 GB each before settling (two players' error.logs).
+const FIRST_PEAK_MB: f64 = 2000.;
+
 /// About how many windows fit now: capacity.rs's number once a window was measured; before that (a first run) from
-/// the RAM free now at FIRST_EACH_MB each. None when the PC's memory isn't read yet.
+/// the RAM free now at FIRST_PEAK_MB each. None when the PC's memory isn't read yet.
 fn fit_now(r: &Root, cx: &App) -> Option<i64> {
     let m = r.metrics(cx);
     m.pointer("/fit/max").and_then(Value::as_i64).or_else(|| {
         let free = m.get("availableMb").and_then(Value::as_f64).filter(|f| *f > 0.)?;
         let total = m.get("systemMb").and_then(Value::as_f64).unwrap_or(free);
-        Some((((free - kept_mb(total)) / FIRST_EACH_MB).floor() as i64).max(1))
+        Some((((free - kept_mb(total)) / FIRST_PEAK_MB).floor() as i64).max(1))
     })
 }
 

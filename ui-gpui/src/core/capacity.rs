@@ -2,7 +2,12 @@
 //! (RAM, memory Windows has promised them, CPU, GPU), against what the PC has left of each; the one that runs out first
 //! sets the number. With no window open, what the windows took last time (kept in capacity.json). Nothing is said before
 //! a window has been measured.
-use std::sync::Mutex;
+//!
+//! A window takes far more while it loads its game than once it has settled (and its RAM limit, if any, is on): a
+//! player's 16 GB PC was told 9 fit at 620 MB each, opened 3, and all 3 rose to about 2.5 GB while loading; Roblox
+//! closed itself on its own low-memory signal ("memoryPrioritizationCallback (level:3)"). So a window still to open is
+//! counted at its loading peak, and one still loading at what it may yet take.
+use std::{collections::HashMap, sync::Mutex};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +27,9 @@ const GPU_TOP: f64 = 95.;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Each {
     pub ram_mb: f64,
+    /// The most RAM one window took while loading (its first SETTLED_SECS); 0 when not measured yet (then `ram_mb`).
+    #[serde(default)]
+    pub peak_mb: f64,
     pub commit_mb: f64,
     /// Percent of the whole CPU; 0 when not known.
     pub cpu: f64,
@@ -35,6 +43,8 @@ pub struct Now {
     pub windows: i64,
     pub total_mb: f64,
     pub available_mb: f64,
+    /// What the windows still loading may yet take, over what they hold now.
+    pub loading_mb: f64,
     /// 0 when Windows doesn't say.
     pub commit_limit_mb: f64,
     pub commit_room_mb: f64,
@@ -59,7 +69,9 @@ pub fn estimate(each: &Each, now: &Now) -> Option<Fit> {
     }
     let mut more: Vec<(f64, &'static str)> = Vec::new();
     let kept = RAM_KEPT_MB.max(now.total_mb * 0.08);
-    more.push(((now.available_mb - kept) / each.ram_mb, "ram"));
+    // (Each one to open needs room for its loading peak: Bloxkeep opens them one after another, a few seconds apart,
+    // and they load at the same time.)
+    more.push(((now.available_mb - kept - now.loading_mb) / each.peak_mb.max(each.ram_mb), "ram"));
     if now.commit_limit_mb > 0. && each.commit_mb >= 50. {
         more.push(((now.commit_room_mb - COMMIT_KEPT_MB) / each.commit_mb, "commit"));
     }
@@ -82,9 +94,18 @@ struct Kept {
     cpu_before: Option<(u64, u64)>,
     /// The whole PC's CPU in use at the last tick, percent.
     busy: Option<f64>,
+    /// Each window still loading (pid, start): the most RAM it took so far, in bytes.
+    loading: Option<HashMap<(i32, i64), i64>>,
 }
 
-static KEPT: Mutex<Kept> = Mutex::new(Kept { each: None, read: false, saved: None, cpu_before: None, busy: None });
+static KEPT: Mutex<Kept> = Mutex::new(Kept { each: None, read: false, saved: None, cpu_before: None, busy: None, loading: None });
+
+/// A window's loading peak folded into what is kept, eased (one heavy game doesn't swing it).
+fn with_peak(each: Option<Each>, peak_mb: f64) -> Option<Each> {
+    let mut e = each?;
+    e.peak_mb = if e.peak_mb <= 0. { peak_mb } else { e.peak_mb * 0.7 + peak_mb * 0.3 };
+    Some(e)
+}
 
 /// The whole PC's CPU in use at the last tick, percent (the Game monitor's load).
 pub fn pc_busy() -> Option<f64> {
@@ -125,6 +146,24 @@ pub fn tick(players: &[PlayerProcess], memory: &MemoryStatus, cpu: Option<i32>, 
     }
     let busy = cpu_busy(&mut kept);
     kept.busy = busy;
+    let age = |p: &PlayerProcess| if p.created == 0 { i64::MAX } else { (now_filetime - p.created) / 10_000_000 };
+    // The windows still loading: the most each took so far. One that has loaded gives its peak; one gone before that
+    // (closed, crashed) gives none, as it may not have reached it.
+    let mut loading = kept.loading.take().unwrap_or_default();
+    let mut peaks = Vec::new();
+    loading.retain(|key, most| match players.iter().find(|p| (p.pid, p.created) == *key) {
+        Some(p) if age(p) >= SETTLED_SECS => {
+            peaks.push(*most as f64 / MB as f64);
+            false
+        }
+        Some(_) => true,
+        None => false,
+    });
+    for p in players.iter().filter(|p| age(p) < SETTLED_SECS) {
+        let most = loading.entry((p.pid, p.created)).or_insert(0);
+        *most = (*most).max(p.ram());
+    }
+
     // What the settled windows take each, eased into what is kept (a window changing games doesn't swing the number).
     let settled: Vec<&PlayerProcess> = players.iter().filter(|p| p.created == 0 || (now_filetime - p.created) / 10_000_000 >= SETTLED_SECS).collect();
     if !settled.is_empty() {
@@ -132,18 +171,23 @@ pub fn tick(players: &[PlayerProcess], memory: &MemoryStatus, cpu: Option<i32>, 
         let share = n / players.len().max(1) as f64;
         let sample = Each {
             ram_mb: settled.iter().map(|p| p.ram()).sum::<i64>() as f64 / MB as f64 / n,
+            peak_mb: 0.,
             commit_mb: settled.iter().map(|p| p.private).sum::<i64>() as f64 / MB as f64 / n,
             cpu: cpu.map_or(0., |c| c as f64 * share / n),
             gpu: gpu.map_or(0., |g| g as f64 * share / n),
         };
         let ease = |old: f64, new: f64| if old <= 0. || new <= 0. { old.max(new) } else { old * 0.8 + new * 0.2 };
         kept.each = Some(match kept.each {
-            Some(old) => Each { ram_mb: ease(old.ram_mb, sample.ram_mb), commit_mb: ease(old.commit_mb, sample.commit_mb), cpu: ease(old.cpu, sample.cpu), gpu: ease(old.gpu, sample.gpu) },
+            Some(old) => Each { ram_mb: ease(old.ram_mb, sample.ram_mb), peak_mb: old.peak_mb, commit_mb: ease(old.commit_mb, sample.commit_mb), cpu: ease(old.cpu, sample.cpu), gpu: ease(old.gpu, sample.gpu) },
             None => sample,
         });
+        // (A window that has just loaded is among the settled ones, so what is kept exists by now.)
+        for peak in peaks.iter().copied().filter(|p| *p >= 50.) {
+            kept.each = with_peak(kept.each, peak);
+        }
         // Kept for the next run when it moved by a tenth (not on every tick).
         let moved = match (kept.saved, kept.each) {
-            (Some(s), Some(e)) => (s.ram_mb - e.ram_mb).abs() > s.ram_mb * 0.1 || (s.cpu - e.cpu).abs() > s.cpu.max(1.) * 0.25,
+            (Some(s), Some(e)) => (s.ram_mb - e.ram_mb).abs() > s.ram_mb * 0.1 || (s.peak_mb - e.peak_mb).abs() > s.peak_mb.max(50.) * 0.1 || (s.cpu - e.cpu).abs() > s.cpu.max(1.) * 0.25,
             (None, Some(_)) => true,
             _ => false,
         };
@@ -155,11 +199,19 @@ pub fn tick(players: &[PlayerProcess], memory: &MemoryStatus, cpu: Option<i32>, 
             }
         }
     }
-    let Some(each) = kept.each else { return serde_json::Value::Null };
+    let Some(each) = kept.each else {
+        kept.loading = Some(loading);
+        return serde_json::Value::Null;
+    };
+    // (What a window loading now may still take: up to the peak measured, past what it holds.)
+    let peak = each.peak_mb.max(each.ram_mb) * MB as f64;
+    let loading_mb = players.iter().filter(|p| age(p) < SETTLED_SECS).map(|p| (peak - p.ram() as f64).max(0.)).sum::<f64>() / MB as f64;
+    kept.loading = Some(loading);
     let now = Now {
         windows: players.len() as i64,
         total_mb: memory.total_mb as f64,
         available_mb: memory.available_mb as f64,
+        loading_mb,
         commit_limit_mb: memory.commit_limit_mb as f64,
         commit_room_mb: memory.commit_room_mb() as f64,
         cpu_busy: busy,
@@ -176,15 +228,17 @@ pub fn tick(players: &[PlayerProcess], memory: &MemoryStatus, cpu: Option<i32>, 
             if said.is_none_or(|(max, at)| (max != fit.max && at.elapsed().as_secs() >= 60) || at.elapsed().as_secs() >= 600) {
                 *said = Some((fit.max, std::time::Instant::now()));
                 log::note_file(&format!(
-                    "Capacity: about {} window(s) fit ({} first): each takes {:.0} MB RAM, {:.0} MB promised, {:.1} % CPU, {:.1} % GPU; the PC has {:.0} of {:.0} MB RAM free, {:.0} MB left to promise, CPU {} % busy.",
+                    "Capacity: about {} window(s) fit ({} first): each takes {:.0} MB RAM ({} while loading), {:.0} MB promised, {:.1} % CPU, {:.1} % GPU; the PC has {:.0} of {:.0} MB RAM free ({:.0} MB more held for windows still loading), {:.0} MB left to promise, CPU {} % busy.",
                     fit.max,
                     fit.by,
                     each.ram_mb,
+                    if each.peak_mb > 0. { format!("{:.0} MB", each.peak_mb) } else { "not measured yet".to_string() },
                     each.commit_mb,
                     each.cpu,
                     each.gpu,
                     now.available_mb,
                     now.total_mb,
+                    now.loading_mb,
                     now.commit_room_mb,
                     busy.map_or("?".to_string(), |b| format!("{b:.0}"))
                 ));
