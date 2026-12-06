@@ -5800,6 +5800,8 @@
   "Roblox didn't accept any of these cookies.": "O Roblox não aceitou nenhum destes cookies.",
   "Pasted list": "Lista colada",
   "RAM was at {0}%. Bloxkeep cleaned it and freed {1}.": "A RAM chegou a {0}%. O Bloxkeep limpou e liberou {1}.",
-  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "A limpeza automática foi desligada: a tarefa dela sumiu do Agendador de Tarefas. Ligue de novo em Configurações › RAM e CPU."
+  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "A limpeza automática foi desligada: a tarefa dela sumiu do Agendador de Tarefas. Ligue de novo em Configurações › RAM e CPU.",
+  "Roblox refused {0}'s sign-in (error {1}). Trying once more with a new one…": "O Roblox recusou o login de {0} (erro {1}). Tentando mais uma vez com um novo…",
+  "Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.": "O Roblox recusou o login de {0} na janela dele (erro {1}). Tente de novo em alguns minutos; uma VPN ou proxy que muda seu endereço pode causar isso."
  }
 }

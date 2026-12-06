@@ -97,6 +97,8 @@ pub(crate) struct Tail {
     out_of_memory: Option<Stamp>,
     closed_in_order: Option<Stamp>,
     pub(crate) join_challenged: Option<Stamp>,
+    /// Its sign-in ticket refused, with the status (see WEB_LOGIN_ERROR_MARK).
+    pub(crate) sign_in_refused: Option<i32>,
     /// Roblox's updater was told to install in the background: this client goes on (see UPDATE_THREAD_MARK).
     background_update: bool,
     update_hand_off: Option<Stamp>,
@@ -140,6 +142,7 @@ impl Tail {
             out_of_memory: None,
             closed_in_order: None,
             join_challenged: None,
+            sign_in_refused: None,
             background_update: false,
             update_hand_off: None,
             user_id: None,
@@ -324,6 +327,11 @@ const TRAY_RELAUNCH_MARK: &str = "Successfully launched new process in systray m
 // "https://gamejoin.roblox.com/v1/join-game" } … challengedByGcs". The window shows Roblox's "Security" page, blank
 // where the check can't load (Vietnam, 2026-10-23), and Join Error 529 once closed.
 const CHALLENGED_MARK: &str = "challengedByGcs";
+// Roblox's client refused the sign-in ticket it was started with: "[FLog::Warning] WebLogin HTTP error, statusCode: 403"
+// after auth.roblox.com/v1/authentication-ticket/redeem answered 403, then "WebLogin authentication is failed and App is
+// quitting". The window shows "Authentication failed, Error Code: 403" and quits ~25 s later, leaving a tray copy, so
+// it read as closed by the person (a user's uninstall log, 4 accounts in a row).
+const WEB_LOGIN_ERROR_MARK: &str = "WebLogin HTTP error, statusCode:";
 const GAME_JOIN_MARK: &str = "gamejoin.";
 const JOIN_REQUEST_MARK: &str = "/v1/join-";
 // An outdated client starts Roblox's updater with its own launch link: "[FLog::UpdateController] Update thread: start
@@ -427,6 +435,11 @@ impl RobloxLogWatcher {
     /// Roblox held its join for a bot check (CHALLENGED_MARK); cleared once a game starts or a server is reached.
     pub fn join_challenged_at(&self, pid: i32) -> Option<Stamp> {
         self.tails.get(&pid).and_then(|t| t.join_challenged)
+    }
+
+    /// The HTTP status Roblox's client got when it redeemed its sign-in ticket, when it refused it (WEB_LOGIN_ERROR_MARK).
+    pub fn sign_in_refused_of(&self, pid: i32) -> Option<i32> {
+        self.tails.get(&pid).and_then(|t| t.sign_in_refused)
     }
 
     /// The client handed its launch to Roblox's updater and quits: the updated client comes from the updater
@@ -1035,6 +1048,12 @@ fn drop_on_reason(tail: &mut Tail, code: Option<i32>, line: &str) {
 
 /// One line of the log: what it changes in the client's state.
 pub(crate) fn apply(tail: &mut Tail, line: &str) {
+    if let Some(at) = line.find(WEB_LOGIN_ERROR_MARK) {
+        let code: String = line[at + WEB_LOGIN_ERROR_MARK.len()..].trim_start().chars().take_while(|c| c.is_ascii_digit()).collect();
+        if tail.sign_in_refused.is_none() {
+            tail.sign_in_refused = Some(code.parse().unwrap_or(0));
+        }
+    }
     if line.contains(SESSION_MARK) {
         session_line(tail, line);
         return;

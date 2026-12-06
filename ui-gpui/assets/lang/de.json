@@ -5629,6 +5629,8 @@
   "{0} waits to rejoin: opening it now would make Roblox update and close every Roblox window open. It rejoins once the other windows are closed or Roblox is updated.": "{0} wartet auf den erneuten Beitritt: Beim Öffnen würde Roblox sich aktualisieren und alle offenen Roblox-Fenster schließen. Der Beitritt folgt, sobald die anderen Fenster zu sind oder Roblox aktuell ist.",
   "The recording was longer than a macro holds ({0} steps): its last {1} steps were left out.": "Die Aufnahme war länger, als ein Makro fasst ({0} Schritte): Die letzten {1} Schritte wurden ausgelassen.",
   "RAM was at {0}%. Bloxkeep cleaned it and freed {1}.": "Der RAM war bei {0} %. Bloxkeep hat ihn bereinigt und {1} freigegeben.",
-  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "Automatisches Bereinigen ist aus: Seine Aufgabe in der Aufgabenplanung fehlt. Schalte es unter Einstellungen › RAM & CPU wieder ein."
+  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "Automatisches Bereinigen ist aus: Seine Aufgabe in der Aufgabenplanung fehlt. Schalte es unter Einstellungen › RAM & CPU wieder ein.",
+  "Roblox refused {0}'s sign-in (error {1}). Trying once more with a new one…": "Roblox hat die Anmeldung von {0} abgelehnt (Fehler {1}). Noch ein Versuch mit einer neuen…",
+  "Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.": "Roblox hat die Anmeldung von {0} im Roblox-Fenster abgelehnt (Fehler {1}). Versuch es in ein paar Minuten noch einmal; ein VPN oder Proxy, der deine Adresse ändert, kann das auslösen."
  }
 }

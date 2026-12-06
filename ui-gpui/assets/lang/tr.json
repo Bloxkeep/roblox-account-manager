@@ -5496,6 +5496,8 @@
   "This link has no Place ID.": "Bu bağlantıda Place ID yok.",
   "Can't write to this folder.": "Bu klasöre yazılamıyor.",
   "RAM was at {0}%. Bloxkeep cleaned it and freed {1}.": "RAM %{0} dolmuştu. Bloxkeep temizledi ve {1} boşalttı.",
-  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "Otomatik temizleme kapatıldı: Görev Zamanlayıcı'daki görevi yok. Ayarlar › RAM ve CPU'dan yeniden aç."
+  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "Otomatik temizleme kapatıldı: Görev Zamanlayıcı'daki görevi yok. Ayarlar › RAM ve CPU'dan yeniden aç.",
+  "Roblox refused {0}'s sign-in (error {1}). Trying once more with a new one…": "Roblox, {0} için girişi reddetti (hata {1}). Yenisiyle bir kez daha deneniyor…",
+  "Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.": "Roblox, {0} için penceresindeki girişi reddetti (hata {1}). Birkaç dakika sonra tekrar dene; adresini değiştiren bir VPN ya da proxy buna yol açabilir."
  }
 }

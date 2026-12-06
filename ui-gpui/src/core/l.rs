@@ -583,6 +583,8 @@ static PAIRS: &[(&str, &str)] = &[
     ("Couldn't reach the update server. Check your internet connection.", "Không kết nối được máy chủ cập nhật. Kiểm tra mạng."),
     ("The update couldn't be checked or downloaded. Bloxkeep tries again later.", "Không kiểm tra hay tải được bản cập nhật. Bloxkeep sẽ thử lại sau."),
     ("Your PC is using {0}% of its RAM. Close some Roblox windows if things get slow.", "Máy đang dùng {0}% RAM. Đóng bớt cửa sổ Roblox nếu thấy lag."),
+    ("Roblox refused {0}'s sign-in (error {1}). Trying once more with a new one…", "Roblox từ chối đăng nhập của {0} (lỗi {1}). Đang thử lại một lần với vé mới…"),
+    ("Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.", "Roblox từ chối đăng nhập của {0} trong cửa sổ Roblox (lỗi {1}). Thử lại sau vài phút; VPN hoặc proxy làm đổi địa chỉ mạng có thể gây ra lỗi này."),
     ("Already launching — wait a moment or press Stop.", "Đang mở Roblox rồi, chờ chút hoặc bấm Dừng."),
     ("Select at least one account.", "Chọn ít nhất một tài khoản."),
     ("Reading the share link…", "Đang đọc link chia sẻ…"),

@@ -5639,6 +5639,8 @@
   "{0} waits to rejoin: opening it now would make Roblox update and close every Roblox window open. It rejoins once the other windows are closed or Roblox is updated.": "{0} menunggu untuk menyertai semula: membukanya sekarang akan membuatkan Roblox dikemas kini dan menutup setiap tetingkap Roblox yang dibuka. Ia menyertai semula sebaik tetingkap lain ditutup atau Roblox dikemas kini.",
   "The recording was longer than a macro holds ({0} steps): its last {1} steps were left out.": "Rakaman lebih panjang daripada yang dimuatkan oleh makro ({0} langkah): {1} langkah terakhirnya tidak dimasukkan.",
   "RAM was at {0}%. Bloxkeep cleaned it and freed {1}.": "RAM berada pada {0}%. Bloxkeep membersihkannya dan mengosongkan {1}.",
-  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "Pembersihan RAM automatik mati: tugasnya dalam Task Scheduler sudah tiada. Hidupkannya semula dalam Tetapan › RAM & CPU."
+  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "Pembersihan RAM automatik mati: tugasnya dalam Task Scheduler sudah tiada. Hidupkannya semula dalam Tetapan › RAM & CPU.",
+  "Roblox refused {0}'s sign-in (error {1}). Trying once more with a new one…": "Roblox menolak log masuk {0} (ralat {1}). Mencuba sekali lagi dengan yang baharu…",
+  "Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.": "Roblox menolak log masuk {0} dalam tetingkapnya (ralat {1}). Cuba lagi dalam beberapa minit; VPN atau proksi yang menukar alamat anda boleh menyebabkannya."
  }
 }

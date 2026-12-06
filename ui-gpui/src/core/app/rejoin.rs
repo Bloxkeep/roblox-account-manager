@@ -31,6 +31,9 @@ use crate::core::{
     system_memory::{self, MemoryStatus},
 };
 
+/// A second refusal of an account's sign-in within this is said rather than opened again (sign_in_refused).
+const SIGN_IN_RETRY_SPAN: Duration = Duration::from_secs(10 * 60);
+
 /// A join check's answer as it comes: None while asked, Some(None) no answer (asked again later), Some(Some(..)) Roblox's.
 /// (C#'s Task<JoinAnswer?>, read for IsCompleted and Result.)
 pub type JoinSlot = Rc<RefCell<Option<Option<JoinAnswer>>>>;
@@ -79,6 +82,8 @@ pub struct RejoinState {
     /// Accounts whose window was hidden when their client ended: the window their rejoin opens is hidden too.
     pub hide_when_in: RefCell<HashSet<Guid>>,
     pub ran_out_of_memory: RefCell<HashSet<Guid>>,
+    /// When Roblox's client last refused each account's sign-in ticket (sign_in_refused).
+    pub sign_in_refused: RefCell<HashMap<Guid, Stamp>>,
     /// The rejoin `rejoin` is doing now: out of the queue, its window not asked for yet.
     pub rejoin_in_flight: RefCell<Option<Rc<RejoinRequest>>>,
     /// Rejoins that took `rejoin_cts` so far (see rejoin).
@@ -329,6 +334,50 @@ impl App {
             self.notify(&l::f("{0} left the game — rejoining in {1}s…", &[&n, &w]), "info", "drop", account.id, true, None);
         }
         true
+    }
+
+    /// Roblox's client refused the sign-in ticket it was started with (`code`) and quit. The ticket is bound to the
+    /// address that asked for it, so a new one may pass: the game is opened once more with a new ticket (Some: the
+    /// target, as a reopen). Refused again within SIGN_IN_RETRY_SPAN, or a window with no game to go back to (the home
+    /// screen): said, not opened again. It read as a close by the person before, with nothing said.
+    pub(crate) fn sign_in_refused(&self, id: Guid, pid: i32, launch: &Rc<PendingLaunch>, code: i32, now: Stamp) -> Option<GameTarget> {
+        let account = self.find_account(id)?;
+        let again = {
+            let mut seen = self.rejoin.sign_in_refused.borrow_mut();
+            let lately = seen.get(&id).is_some_and(|at| *at <= now && now.secs_since(*at) < secs(SIGN_IN_RETRY_SPAN));
+            seen.insert(id, now);
+            !lately
+        };
+        let n = self.name(&account);
+        match launch.target.clone().filter(|t| t.place_id > 0 && again) {
+            Some(target) => {
+                log::note(&format!("Sign-in: Roblox's client refused account {}'s ticket in window {pid} (HTTP {code}); opened once more with a new ticket.", short(id)));
+                // The start may have gone to a notification-area copy that read Roblox's shared cookie jar while it held
+                // another account's sign-in (one Roblox may since have moderated: every ticket refused). The jar is
+                // cleared, and with other windows open (that copy can't be ended) a new copy reads it clean and takes
+                // the next start.
+                super::launching::forget_shared_sign_in("Sign-in");
+                super::launching::fresh_tray_copy("a ticket was refused, perhaps over another account's sign-in a notification-area copy holds");
+                self.notify(&l::f("Roblox refused {0}'s sign-in (error {1}). Trying once more with a new one…", &[&n, &code]), "info", "launch", account.id, true, None);
+                Some(target)
+            }
+            None => {
+                log::note(&format!(
+                    "Sign-in: Roblox's client refused account {}'s ticket in window {pid} (HTTP {code}); not opened again ({}).",
+                    short(id),
+                    if again { "no game to go back to" } else { "refused again" }
+                ));
+                self.notify(
+                    &l::f("Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.", &[&n, &code]),
+                    "warn",
+                    "launch",
+                    account.id,
+                    true,
+                    None,
+                );
+                None
+            }
+        }
     }
 
     /// An account whose window another device took (273, 276) and that Roblox's own status now says is in no game:

@@ -5489,6 +5489,8 @@
   "This link has no Place ID.": "このリンクにはPlace IDがありません。",
   "Can't write to this folder.": "このフォルダーには書き込めません。",
   "RAM was at {0}%. Bloxkeep cleaned it and freed {1}.": "メモリ使用率が {0}% になったため、Bloxkeep が解放しました ({1} 空きました)。",
-  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "自動解放をオフにしました: タスク スケジューラのタスクがありません。設定 › RAMとCPU でもう一度オンにしてください。"
+  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "自動解放をオフにしました: タスク スケジューラのタスクがありません。設定 › RAMとCPU でもう一度オンにしてください。",
+  "Roblox refused {0}'s sign-in (error {1}). Trying once more with a new one…": "Robloxが{0}のサインインを拒否しました（エラー {1}）。新しいもので再試行しています…",
+  "Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.": "Robloxがウィンドウ内で{0}のサインインを拒否しました（エラー {1}）。数分後にもう一度お試しください。アドレスを変えるVPNやプロキシが原因のことがあります。"
  }
 }

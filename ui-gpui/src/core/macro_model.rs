@@ -1587,6 +1587,12 @@ pub mod macro_rules {
                                 Ok(n) => Json::from(n),
                                 Err(_) => Json::String(text),
                             },
+                            // A whole number written as a float (1002.0, the form's f64 sizes): serde won't read it
+                            // as an int, and the whole macro was refused as "That isn't a macro."
+                            (Kid::Int, Json::Number(n)) if n.is_f64() => match n.as_f64().filter(|d| d.is_finite() && d.abs() < i64::MAX as f64) {
+                                Some(d) => Json::from(d.round_ties_even() as i64),
+                                None => Json::Number(n),
+                            },
                             (Kid::Real, Json::String(text)) => match net::parse_json_number(&text) {
                                 Some(d) => serde_json::Number::from_f64(d).map(Json::Number).unwrap_or(Json::String(text)),
                                 None => Json::String(text),

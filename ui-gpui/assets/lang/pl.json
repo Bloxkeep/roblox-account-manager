@@ -5906,6 +5906,8 @@
   "This link has no Place ID.": "Ten link nie zawiera Place ID.",
   "Can't write to this folder.": "Nie można zapisywać w tym folderze.",
   "RAM was at {0}%. Bloxkeep cleaned it and freed {1}.": "RAM był zajęty w {0}%. Bloxkeep go wyczyścił i zwolnił {1}.",
-  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "Automatyczne czyszczenie jest wyłączone: jego zadania nie ma już w Harmonogramie zadań. Włącz je ponownie w Ustawienia › RAM i CPU."
+  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "Automatyczne czyszczenie jest wyłączone: jego zadania nie ma już w Harmonogramie zadań. Włącz je ponownie w Ustawienia › RAM i CPU.",
+  "Roblox refused {0}'s sign-in (error {1}). Trying once more with a new one…": "Roblox odrzucił logowanie {0} (błąd {1}). Próba jeszcze raz z nowym…",
+  "Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.": "Roblox odrzucił logowanie {0} w jego oknie (błąd {1}). Spróbuj ponownie za kilka minut; może to powodować VPN lub proxy, które zmienia Twój adres."
  }
 }

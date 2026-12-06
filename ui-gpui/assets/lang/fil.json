@@ -5639,6 +5639,8 @@
   "{0} waits to rejoin: opening it now would make Roblox update and close every Roblox window open. It rejoins once the other windows are closed or Roblox is updated.": "Naghihintay si {0} na mag-rejoin: kapag binuksan ito ngayon, mag-a-update ang Roblox at isasara ang bawat bukas na Roblox window. Magre-rejoin ito kapag naisara na ang ibang window o na-update na ang Roblox.",
   "The recording was longer than a macro holds ({0} steps): its last {1} steps were left out.": "Mas mahaba ang recording kaysa kaya ng isang macro ({0} hakbang): hindi isinama ang huling {1} hakbang nito.",
   "RAM was at {0}%. Bloxkeep cleaned it and freed {1}.": "Nasa {0}% ang RAM. Nilinis ito ng Bloxkeep at nakapagbakante ng {1}.",
-  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "Naka-off ang auto clean ng RAM: wala na ang task nito sa Task Scheduler. I-on ito ulit sa Mga Setting › RAM at CPU."
+  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "Naka-off ang auto clean ng RAM: wala na ang task nito sa Task Scheduler. I-on ito ulit sa Mga Setting › RAM at CPU.",
+  "Roblox refused {0}'s sign-in (error {1}). Trying once more with a new one…": "Tinanggihan ng Roblox ang pag-sign in ng {0} (error {1}). Susubukan ulit gamit ang bago…",
+  "Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.": "Tinanggihan ng Roblox ang pag-sign in ng {0} sa window nito (error {1}). Subukan ulit pagkalipas ng ilang minuto; maaaring dahil ito sa VPN o proxy na nagpapalit ng address mo."
  }
 }

@@ -28,7 +28,7 @@ use crate::core::{
     roblox_api::{self, ServerInfo, is_fail_kind, realm},
     roblox_flags, roblox_game_settings, roblox_installs, roblox_launcher,
     roblox_log_watcher::ClientState,
-    roblox_processes, rt, system_memory,
+    roblox_cookie_jar, roblox_processes, rt, system_memory,
     vault::Vault,
     win_kit::{self, Rect, Size},
     window_desk::{Arrangement, Lift, choose_tiles},
@@ -188,6 +188,33 @@ pub const UPDATE_HOLD_TEXT: &str = "Roblox would install an update as this windo
 pub fn is_update_hold(ex: &Fail) -> bool {
     let tail = |s: &str| s.rsplit_once(". ").map(|(_, t)| t.to_string()).unwrap_or_default();
     matches!(ex, Fail::User(m) if *m == l::t(UPDATE_HOLD_TEXT) || (!tail(m).is_empty() && tail(m) == tail(&l::t(UPDATE_HOLD_TEXT))))
+}
+
+/// Roblox's shared cookie jar (roblox_cookie_jar) emptied of the sign-in the last client left there, before a client
+/// redeems a ticket: with it there, an account Roblox has since moderated got every account's ticket refused (403).
+pub(crate) fn forget_shared_sign_in(context: &str) {
+    match roblox_cookie_jar::forget_sign_in() {
+        Ok(0) => {}
+        Ok(_) => log::note(&format!("{context}: the sign-in the last Roblox left in Roblox's shared cookie jar was taken out, so this ticket is redeemed on its own.")),
+        Err(e) => log::note(&format!("{context}: Roblox's shared cookie jar couldn't be cleared of the last sign-in: {e}")),
+    }
+}
+
+/// A new Roblox notification-area copy of the build a shown window runs: Roblox hands the next start to the newest one,
+/// and this one reads the cookie jar as it is now. False: no window to take the build from, or it didn't start.
+pub(crate) fn fresh_tray_copy(why: &str) -> bool {
+    let players = roblox_processes::get_players();
+    let windows = roblox_processes::visible_windows(&players.iter().map(|p| p.pid).collect::<Vec<_>>());
+    let shown = players.iter().find(|p| windows.get(&p.pid).is_some_and(|w| !w.is_empty()));
+    let Some(exe) = shown.and_then(|p| roblox_processes::launch_path(p.pid, p.created)) else { return false };
+    let build = std::path::Path::new(&exe).parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let started = roblox_processes::start_tray_copy(&exe);
+    if started {
+        log::note(&format!("Launch: {why}; a new notification-area copy of {build} was started to take the next start."));
+    } else {
+        log::note(&format!("Launch: {why}; a new notification-area copy of {build} didn't start."));
+    }
+    started
 }
 
 pub(super) fn sign_in_refused(ex: &Fail) -> bool {
@@ -1706,6 +1733,7 @@ impl App {
         // Stopped meanwhile (Stop, Close, a scheduled stop): nothing is opened.
         ct.check()?;
         let custom = self.vault(|d| d.settings.custom_launcher.clone()).unwrap_or_default();
+        forget_shared_sign_in("Roblox start");
         let tracker = roblox_launcher::launch(&ticket, target.as_ref(), &launch_via, &custom, kept_client.as_deref().or(mod_client.as_deref()))?;
         log::note(&format!(
             "Roblox start: account {} via {launch_via}, {}{}{}, {} Roblox already running.",
@@ -1830,17 +1858,8 @@ impl App {
             ended += 1;
         }
         // Roblox's record named a window that is gone: a new tray copy of the build a window runs writes it afresh.
-        let shown = players.iter().find(|p| windows.get(&p.pid).is_some_and(|w| !w.is_empty()));
-        if handoff && let Some(exe) = shown.and_then(|p| roblox_processes::launch_path(p.pid, p.created)) {
-            let build = std::path::Path::new(&exe).parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if roblox_processes::start_tray_copy(&exe) {
-                log::note(&format!(
-                    "Launch: {why}, its record naming a notification-area copy that is gone; a new notification-area copy of {build} was started to take the next start."
-                ));
-                ended += 1;
-            } else {
-                log::note(&format!("Launch: {why}; a new notification-area copy of {build} didn't start."));
-            }
+        if handoff && fresh_tray_copy(&format!("{why}, its record naming a notification-area copy that is gone")) {
+            ended += 1;
         }
         if ended == 0 {
             log::note(&format!(

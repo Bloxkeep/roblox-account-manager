@@ -17,7 +17,7 @@ use super::{
 use crate::core::{
     anti_afk,
     base::{Fail, Guid, Res, Stamp},
-    close_plan::{Cause, Then},
+    close_plan::{Cause, End, Then},
     game_target::GameTarget,
     log, multi_instance, prefs,
     roblox_input::RobloxInput,
@@ -359,10 +359,18 @@ impl App {
             let in_order = self.controller.logs.borrow().closed_in_order_at(info.0).is_some() || children_of(info.0).iter().any(|c| trays.contains(c));
             let closed_by_roblox = self.check_closed_by_roblox(id, info.0, info.1.started_at.get(), now, in_order, &children_of);
             // What follows its end, once (its close's record goes): closed for good, a rejoin, a reopen, or nobody's close.
-            let end = self.close_ended(id, info.0, log.as_ref());
+            let mut end = self.close_ended(id, info.0, log.as_ref());
+            // Roblox's client refused its sign-in ticket and quit (leaving a tray copy, as a close by the person does):
+            // opened once more with a new ticket, or said (sign_in_refused).
+            let refused = self.controller.logs.borrow().sign_in_refused_of(info.0).filter(|_| !end.asked() && !closed_by_roblox);
+            if let Some(code) = refused
+                && let Some(again) = self.sign_in_refused(id, info.0, &info.1, code, now)
+            {
+                end = End::Reopen(again);
+            }
             // No log, but a notification-area copy left behind: Roblox starts that only when its window is closed (X or
             // Bloxkeep's close), never on a drop or crash. So a leave by choice, not a drop to rejoin.
-            if log.is_none() && !closed_by_roblox && !end.own() && children_of(info.0).iter().any(|c| trays.contains(c)) {
+            if log.is_none() && refused.is_none() && !closed_by_roblox && !end.own() && children_of(info.0).iter().any(|c| trays.contains(c)) {
                 let t = info.1.target.as_ref();
                 log = Some(ClientState::new("left", t.map(|t| t.place_id), t.and_then(|t| t.job_id.clone()), None, now));
             }

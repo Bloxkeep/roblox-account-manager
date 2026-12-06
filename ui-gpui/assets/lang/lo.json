@@ -5495,6 +5495,8 @@
   "This link has no Place ID.": "ລິ້ງນີ້ບໍ່ມີ Place ID.",
   "Can't write to this folder.": "ຂຽນໃສ່ໂຟນເດີນີ້ບໍ່ໄດ້.",
   "RAM was at {0}%. Bloxkeep cleaned it and freed {1}.": "RAM ຖືກໃຊ້ຮອດ {0}%. Bloxkeep ລ້າງໃຫ້ແລ້ວ ໄດ້ຄືນມາ {1}.",
-  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "ປິດລ້າງອັດຕະໂນມັດແລ້ວ ເພາະວຽກຂອງມັນໃນ Task Scheduler ຫາຍໄປ. ເປີດໃໝ່ໄດ້ທີ່ ການຕັ້ງຄ່າ › RAM ແລະ CPU."
+  "Auto clean RAM is off: its task in Task Scheduler is gone. Turn it on again in Settings › RAM & CPU.": "ປິດລ້າງອັດຕະໂນມັດແລ້ວ ເພາະວຽກຂອງມັນໃນ Task Scheduler ຫາຍໄປ. ເປີດໃໝ່ໄດ້ທີ່ ການຕັ້ງຄ່າ › RAM ແລະ CPU.",
+  "Roblox refused {0}'s sign-in (error {1}). Trying once more with a new one…": "Roblox ປະຕິເສດການເຂົ້າສູ່ລະບົບຂອງ {0} (ຂໍ້ຜິດພາດ {1}). ກຳລັງລອງອີກເທື່ອໜຶ່ງດ້ວຍອັນໃໝ່…",
+  "Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.": "Roblox ປະຕິເສດການເຂົ້າສູ່ລະບົບຂອງ {0} ໃນໜ້າຕ່າງຂອງມັນ (ຂໍ້ຜິດພາດ {1}). ລອງໃໝ່ໃນອີກສອງສາມນາທີ; VPN ຫຼື proxy ທີ່ປ່ຽນທີ່ຢູ່ຂອງທ່ານອາດເປັນສາເຫດ."
  }
 }
