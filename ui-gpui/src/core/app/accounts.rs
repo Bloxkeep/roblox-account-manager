@@ -73,6 +73,8 @@ pub struct AccountsState {
     pub two_step: RefCell<Option<Rc<RefCell<TwoStepPrompt>>>>,
     pub captcha: RefCell<Option<Rc<CaptchaPrompt>>>,
     pub human_captcha: RefCell<Option<Rc<HumanCaptchaPrompt>>>,
+    /// When Roblox asked for `human_captcha`: its challenge expires about a minute later.
+    pub human_captcha_at: Cell<Option<std::time::Instant>>,
     /// The puzzle of this sign-in attempt was already shown and closed: it can't be opened again (it comes up blank).
     pub captcha_used: Cell<bool>,
     /// Puzzles asked for again in this attempt after their window was closed; each one sends the password again.
@@ -93,6 +95,10 @@ pub struct AccountsState {
 }
 
 pub const MAX_FRESH_PUZZLES: i32 = 3;
+/// A press-and-hold challenge older than this is asked for again before its window opens. Roblox answers 404 ("session
+/// not found") to one solved about a minute after it was asked: real logs had the puzzle solved 50 s after the ask go
+/// through and every one finished past 60 s refused, and holding it takes a person up to 45 s.
+pub const HUMAN_PUZZLE_FRESH: Duration = Duration::from_secs(20);
 pub const TWO_STEP_WAIT: Duration = Duration::from_secs(60);
 pub const CHECK_PARALLELISM: usize = 6;
 pub const SETTLED_DELAY_MS: u64 = 1500;
@@ -540,6 +546,7 @@ impl App {
         if let Some(human) = result.human_captcha.clone() {
             log::note("Password sign-in: Roblox asked for a puzzle (human check).");
             *self.accounts.human_captcha.borrow_mut() = Some(Rc::new(human));
+            self.accounts.human_captcha_at.set(Some(std::time::Instant::now()));
             self.accounts.captcha_used.set(false);
             return Ok(json!({ "status": "captcha" }));
         }
@@ -565,7 +572,15 @@ impl App {
         let captcha = self.accounts.captcha.borrow().clone();
         let human = self.accounts.human_captcha.borrow().clone();
         let username = captcha.as_ref().map(|c| c.username.clone()).or_else(|| human.as_ref().map(|h| h.username.clone()));
-        if self.accounts.captcha_used.get()
+        let asked = self.accounts.human_captcha_at.get().map(|t| t.elapsed());
+        let stale = human.is_some() && asked.is_some_and(|a| a >= HUMAN_PUZZLE_FRESH);
+        if stale && !self.accounts.captcha_used.get() {
+            log::note(&format!(
+                "Password sign-in: the press-and-hold Roblox asked for {} s ago would expire before it is solved; a fresh one asked.",
+                asked.map(|a| a.as_secs()).unwrap_or(0)
+            ));
+        }
+        if (self.accounts.captcha_used.get() || stale)
             && let Some(username) = username
         {
             // Each fresh puzzle sends the password again: a few per attempt, then the attempt ends.
@@ -605,15 +620,22 @@ impl App {
         }
         let human = self.accounts.human_captcha.borrow().clone();
         if let Some(human) = human {
-            let redemption = self.show_captcha(CaptchaForm::human(&human.realm, &human.captcha_challenge_id)).await;
+            let form = Rc::new(CaptchaForm::human(&human.realm, &human.captcha_challenge_id));
+            self.show_sign_in_window(SignInWindow::Captcha(form.clone())).await;
+            let redemption = form.token();
             // Cancelled, locked or the page gone while the puzzle was open: nothing more goes to Roblox.
             let same = matches!(&*self.accounts.human_captcha.borrow(), Some(h) if Rc::ptr_eq(h, &human));
             if generation != self.accounts.login_generation.get() || self.vault_ref().is_none() || !same {
                 return Ok(Value::Null);
             }
             let Some(redemption) = redemption else {
-                log::note("Password sign-in: the puzzle window was closed unsolved.");
                 self.accounts.captcha_used.set(true);
+                if form.expired() {
+                    // Roblox forgot it while it was being solved: a fresh one at once (MAX_FRESH_PUZZLES ends a run of them).
+                    log::note("Password sign-in: Roblox no longer knew the puzzle; a fresh one asked.");
+                    return Box::pin(self.login_captcha()).await;
+                }
+                log::note("Password sign-in: the puzzle window was closed unsolved.");
                 return Ok(json!({ "status": "captcha", "closed": true }));
             };
             *self.accounts.human_captcha.borrow_mut() = None;

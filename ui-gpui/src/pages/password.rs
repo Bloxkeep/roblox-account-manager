@@ -136,6 +136,18 @@ fn ask(r: &mut Root, cmd: &'static str, args: Value, window: &mut Window, cx: &m
     .detach();
 }
 
+/// Opens the puzzle window; the sign-in goes on once it is solved.
+fn solve(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    ask(r, "loginCaptcha", json!({}), window, cx, |r, v, w, cx| {
+        // The puzzle window was closed: "Solve" asks for a fresh one.
+        if s(&v, "status") == "captcha" && v.get("closed").and_then(Value::as_bool) == Some(true) {
+            r.pwl.err = Some(r.tr("pw.captchaClosed"));
+        } else {
+            handle(r, v, w, cx);
+        }
+    });
+}
+
 /// What the app said about the sign-in.
 fn handle(r: &mut Root, v: Value, window: &mut Window, cx: &mut Context<Root>) {
     match s(&v, "status") {
@@ -158,6 +170,9 @@ fn handle(r: &mut Root, v: Value, window: &mut Window, cx: &mut Context<Root>) {
         "captcha" => {
             let again = if r.pwl.step == Step::Captcha { r.tr("pw.captchaAgain") } else { String::new() };
             draw(r, Step::Captcha, again, window, cx);
+            // Opened at once: Roblox's press-and-hold expires about a minute after it is asked, and waiting for a click
+            // on Solve let it run out before it was solved.
+            solve(r, window, cx);
         }
         "twostep" => {
             reset_two(r, window, cx);
@@ -447,14 +462,11 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                     .children(error)
                     .child(block(main_button("pw-solve", r.tr(if captcha { "pw.solve" } else { "pw.retry" }), false, p.pending).on_click(move |_, w, cx| {
                         let _ = go.update(cx, |r, cx| {
-                            ask(r, if captcha { "loginCaptcha" } else { "loginFinish" }, json!({}), w, cx, |r, v, w, cx| {
-                                // The puzzle window was closed: "Solve" asks for a fresh one.
-                                if s(&v, "status") == "captcha" && v.get("closed").and_then(Value::as_bool) == Some(true) {
-                                    r.pwl.err = Some(r.tr("pw.captchaClosed"));
-                                } else {
-                                    handle(r, v, w, cx);
-                                }
-                            })
+                            if captcha {
+                                solve(r, w, cx);
+                            } else {
+                                ask(r, "loginFinish", json!({}), w, cx, handle);
+                            }
                         });
                     })))
                     .child(div().flex().justify_center().child(back));
