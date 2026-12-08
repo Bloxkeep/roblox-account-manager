@@ -66,6 +66,8 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     let mut kicked = log("disconnected", PLACE, Some(SERVER), Some(267));
     kicked.kick_message = Some("Server is restarting, please rejoin".into());
     c.check("sent out by the game in words: the game", same_server(&game, &opened, Some(&kicked), false).is_none(), ());
+    let kicked_silently = log("disconnected", PLACE, Some(SERVER), Some(267));
+    c.check("kicked by the game without words: the game", same_server(&game, &opened, Some(&kicked_silently), false).is_none(), ());
     let idle = log("disconnected", PLACE, Some(SERVER), Some(278));
     c.check("kicked for being idle: back to that server", same_server(&game, &opened, Some(&idle), false).as_deref() == Some(SERVER), ());
     let joining = log("joining", PLACE, None, None);

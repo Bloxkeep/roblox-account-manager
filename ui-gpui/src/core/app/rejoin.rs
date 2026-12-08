@@ -198,7 +198,8 @@ const SERVER_CLOSED: [i32; 6] = [271, 274, 275, 287, SERVER_SHUTDOWN, 309];
 
 /// The server a dropped window was in, when its rejoin goes back there first (Settings' "Rejoin the same server"): a
 /// public server of the very place the rejoin goes to, left by a drop or a crash. Not one that closed, not one the game
-/// sent it out of in words (a kick: the server restarting, an anti-cheat), and not the one it was just rejoined into and
+/// sent it out of (a kick, code 267, with words or without: the server restarting, an anti-cheat, a game that allows
+/// one account per server; going back there only meets the same kick), and not the one it was just rejoined into and
 /// dropped from again before settling (`again`): that one goes to the game. A server that has ended or is full by the
 /// time the window opens is met as any chosen one is (never_got_in, server_gone): the window goes to the game.
 pub fn same_server(target: &GameTarget, launch: &PendingLaunch, last_log: Option<&ClientState>, again: bool) -> Option<String> {
@@ -209,7 +210,7 @@ pub fn same_server(target: &GameTarget, launch: &PendingLaunch, last_log: Option
     let job = log.job_id.as_deref().map(str::trim).filter(|j| !j.is_empty())?;
     let left_by_drop = log.status == "disconnected" || log.status == "ingame";
     let closed = log.reason.is_some_and(|c| SERVER_CLOSED.contains(&c));
-    let sent_out = log.banned_by_game || log.kick_message.as_deref().is_some_and(|m| !m.trim().is_empty());
+    let sent_out = log.banned_by_game || log.reason == Some(267) || log.kick_message.as_deref().is_some_and(|m| !m.trim().is_empty());
     let same_again = again && launch.target.as_ref().and_then(|t| t.job_id.as_deref()).is_some_and(|j| j.eq_ignore_ascii_case(job));
     (left_by_drop && log.place_id == Some(target.place_id) && !closed && !sent_out && !same_again).then(|| job.to_string())
 }
