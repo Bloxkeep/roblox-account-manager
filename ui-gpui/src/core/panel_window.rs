@@ -59,7 +59,8 @@ struct Shared {
 
 thread_local! {
     /// The panels' windows, on the windows thread, by macro.
-    static WINDOWS: RefCell<HashMap<Guid, Rc<PanelWindow>>> = RefCell::new(HashMap::new());
+    /// Never dropped at the process' end, as shell_form.rs' SHELL.
+    static WINDOWS: std::mem::ManuallyDrop<RefCell<HashMap<Guid, Rc<PanelWindow>>>> = std::mem::ManuallyDrop::new(RefCell::new(HashMap::new()));
 }
 
 // ───────────────────────── the App's half ─────────────────────────

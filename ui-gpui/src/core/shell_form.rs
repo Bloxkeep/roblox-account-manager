@@ -107,7 +107,13 @@ fn start_marker() -> std::path::PathBuf {
 // ───────── reaching the shell ─────────
 
 thread_local! {
-    static SHELL: RefCell<Option<Rc<ShellForm>>> = const { RefCell::new(None) };
+    /// ManuallyDrop: the windows thread ends only with the process, and its thread-locals are dropped then, inside
+    /// ExitProcess (Windows shutting down, `std::process::exit`, `main` returning), after Windows has ended every other
+    /// thread. A drop down the shell's tree that waits for one of its threads (a join, a lock it held) would panic or
+    /// hang there: Windows' shutdown ended Bloxkeep with "threads should not terminate unexpectedly" from the game
+    /// monitor's picture thread. Replacing the value still drops the old one; only that last drop is skipped, as the
+    /// process' memory and handles go with it anyway.
+    static SHELL: std::mem::ManuallyDrop<RefCell<Option<Rc<ShellForm>>>> = const { std::mem::ManuallyDrop::new(RefCell::new(None)) };
 }
 
 /// The shell's window, for questions from any thread (0: not attached yet, or closed).
