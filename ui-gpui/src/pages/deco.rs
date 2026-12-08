@@ -199,11 +199,6 @@ pub fn sweep(cx: &mut App) {
     }
 }
 
-/// A still picture of assets/deco at its small size, for a picture shown as it is (pages::medals).
-pub fn still(name: &'static str, cx: &App) -> Option<Arc<RenderImage>> {
-    pic(name, cx)
-}
-
 fn pic(name: &'static str, cx: &App) -> Option<Arc<RenderImage>> {
     PICS.with(|p| {
         let mut p = p.borrow_mut();
