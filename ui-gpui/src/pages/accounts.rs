@@ -2369,7 +2369,7 @@ fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, lines: usize, m
                 game_base
             };
             let srv = job_of(&windows, a).and_then(|j| letters.iter().find(|(k, _)| *k == j).map(|(_, ch)| *ch));
-            on_base(base, RISE, R_CARD + 1., tile(root, a, col_w, lines, srv, compact, cx)).w(px(col_w)).into_any_element()
+            on_base(game_base, RISE, R_CARD + 1., tile(root, a, col_w, lines, srv, compact, cx).ring(ring_for(base), R_CARD)).w(px(col_w)).into_any_element()
         })
         .collect();
     div().w(px(w)).flex_none().flex().flex_col().gap(px(16.)).child(head).child(grid(GRID_GAP).pb(px(RISE)).children(tiles))
@@ -2462,7 +2462,7 @@ const SRV_TONES: [u32; 4] = [0x60a5fa, 0xf472b6, 0x34d399, 0xfbbf24];
 /// front, as the old Game monitor did; the round tick (or Ctrl+click) picks the account for the bar.
 /// `compact`: one of many windows (MON_MANY): the picture, the name, the state, the RAM and Close with the menu; the
 /// handle, playing time, PID, chips, note, day strip, Main and Edit go (Edit stays in the menu).
-fn tile(root: &Root, a: &Value, w: f32, lines: usize, srv: Option<char>, compact: bool, cx: &mut Context<Root>) -> impl IntoElement {
+fn tile(root: &Root, a: &Value, w: f32, lines: usize, srv: Option<char>, compact: bool, cx: &mut Context<Root>) -> Hot {
     const INSET_PAD: f32 = 6.;
     let lines = if compact { 0 } else { lines };
     want_strips(root, cx);
@@ -3500,8 +3500,9 @@ fn card(root: &Root, a: &Value, w: f32, lines: usize, cx: &mut Context<Root>) ->
                 .child(more_button(root, a, "card", 30., cx)),
         )
         .children(menu::place(root, a, false, cx))
-        .relative();
-    on_base(if on { c(FACE_BASE) } else { base_dark() }, RISE, R_CARD + 1., body).w(px(w))
+        .relative()
+        .ring(if on { ring_for(c(FACE_BASE)) } else { None }, R_CARD);
+    on_base(base_dark(), RISE, R_CARD + 1., body).w(px(w))
 }
 
 /// Play for the picked accounts that are free (Root::play reads the Job ID box, as every Play does).

@@ -110,6 +110,9 @@ pub struct Hot {
     offset: f32,
     /// A glass block's (`hot_block`), shared with its pane.
     glass: Option<std::rc::Rc<Glass>>,
+    /// A ring over its edge (picked, in trouble) and its corners' radius: drawn on the block itself, so it rises with
+    /// it under the mouse (a ring left on the base below showed the block's edge and the ring apart).
+    ring: Option<(Hsla, f32)>,
 }
 
 /// What a pressable glass block tells its pane as it is drawn: how far under the mouse it is (0 to 2), and its plain
@@ -140,14 +143,14 @@ pub fn hot_block(id: impl Into<ElementId>, radius: f32) -> Hot {
 /// See [`Hot`]. It rests clear and takes the page's hover and pressed tints (app.css's --hover and --active).
 pub fn hot(id: impl Into<ElementId>) -> Hot {
     let id = id.into();
-    Hot { base: focusable(div().id(id.clone())), id, rest: ca(WHITE, 0.), over: ca(WHITE, 0.06), down: ca(WHITE, 0.09), edge: None, lift: 0., offset: 0., glass: None }
+    Hot { base: focusable(div().id(id.clone())), id, rest: ca(WHITE, 0.), over: ca(WHITE, 0.06), down: ca(WHITE, 0.09), edge: None, lift: 0., offset: 0., glass: None, ring: None }
 }
 
 /// The same for something you only point at (a row with its own buttons): its ground eases, but it is no tab stop
 /// and takes no ring.
 pub fn hover_only(id: impl Into<ElementId>) -> Hot {
     let id = id.into();
-    Hot { base: div().id(id.clone()), id, rest: ca(WHITE, 0.), over: ca(WHITE, 0.06), down: ca(WHITE, 0.06), edge: None, lift: 0., offset: 0., glass: None }
+    Hot { base: div().id(id.clone()), id, rest: ca(WHITE, 0.), over: ca(WHITE, 0.06), down: ca(WHITE, 0.06), edge: None, lift: 0., offset: 0., glass: None, ring: None }
 }
 
 impl Hot {
@@ -177,6 +180,11 @@ impl Hot {
         if self.over == ca(WHITE, 0.06) {
             (self.rest, self.over, self.down) = (ca(WHITE, 0.), ca(WHITE, 0.), ca(WHITE, 0.));
         }
+        self
+    }
+    /// A ring over its edge in a colour (`ring_for`: picked, in trouble), `radius` its corners'. None: no ring.
+    pub fn ring(mut self, col: Option<Hsla>, radius: f32) -> Self {
+        self.ring = col.map(|c| (c, radius));
         self
     }
     /// It stands this far below its place now (a move in, driven from outside).
@@ -212,8 +220,12 @@ impl RenderOnce for Hot {
         let Touch { over, down } = *st.read(cx);
         let (rest, hot, deep, edge, lift, offset) = (self.rest, self.over, self.down, self.edge, self.lift, self.offset);
         let glass = self.glass;
+        let base = match self.ring {
+            Some((col, radius)) => self.base.relative().child(div().absolute().top_0().left_0().right_0().bottom_0().rounded(px(radius)).border_2().border_color(col)),
+            None => self.base,
+        };
         // One spring for both: 0 at rest, 1 under the mouse, 2 pressed.
-        sense(self.base, &st).with_spring(self.id, SpringAnimation::new(if down { SNAP } else { EASE }).to(if down { 2f32 } else if over { 1. } else { 0. }), move |d, v| {
+        sense(base, &st).with_spring(self.id, SpringAnimation::new(if down { SNAP } else { EASE }).to(if down { 2f32 } else if over { 1. } else { 0. }), move |d, v| {
             // Under the mouse it rises by its lift; pressed, it gives a little (the web page's translateY(1px)).
             if let Some(glass) = &glass {
                 glass.level.set(v);
@@ -1362,20 +1374,28 @@ fn dotted_with(parts: impl Iterator<Item = Div>) -> Div {
 /// Flat since 2026-11-12 (then "Flatten cards too"): nothing stands on a raised base any more. What the base used to
 /// say is kept as an edge: picked (the face's base) a yellow ring, in trouble (`bad_base`) a red one; a game's own
 /// colour or the plain dark base, nothing.
+///
+/// A block that rises under the mouse (`Hot::lift`) takes its ring itself (`Hot::ring` with `ring_for`) and stands in
+/// `on_base` with a base that has none, or the ring stays below while the block rises.
 pub fn on_base(base: Hsla, rise: f32, radius: f32, el: impl IntoElement) -> Div {
     let _ = rise;
-    let ring = if base == c(FACE_BASE) {
-        Some(ca(FACE, 0.9))
-    } else if base == bad_base() {
-        Some(ca(BAD, 0.7))
-    } else {
-        None
-    };
+    let ring = ring_for(base);
     div()
         .relative()
         .flex_none()
         .child(el)
         .when_some(ring, |d, col| d.child(div().absolute().top_0().left_0().right_0().bottom_0().rounded(px(radius)).border_2().border_color(col)))
+}
+
+/// The ring a base stands for: picked (the face's base) yellow, in trouble (`bad_base`) red, else none.
+pub fn ring_for(base: Hsla) -> Option<Hsla> {
+    if base == c(FACE_BASE) {
+        Some(ca(FACE, 0.9))
+    } else if base == bad_base() {
+        Some(ca(BAD, 0.7))
+    } else {
+        None
+    }
 }
 
 /// The base under a block of this colour: the colour gone dark, as a block's side is (never the bright colour itself,
