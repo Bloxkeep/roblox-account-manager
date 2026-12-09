@@ -57,7 +57,11 @@ impl App {
         if roblox_builds::wanted_build().as_ref().map(|w| w.0.as_str()) != Some(live.folder.as_str()) {
             log::note(&format!(
                 "Roblox builds: Roblox's build for this PC ({}) is {} ({}){}.",
-                channel.as_deref().unwrap_or("main channel"),
+                match (live.source.as_deref(), channel.as_deref().filter(|c| !c.is_empty())) {
+                    (Some(c), _) => format!("channel {c}"),
+                    (None, Some(c)) => format!("main channel; channel {c} isn't open to this PC"),
+                    (None, None) => "main channel".to_string(),
+                },
                 live.version,
                 live.folder,
                 if roblox_builds::client_of(&live.folder).is_some() { ", already here" } else { "" }
@@ -65,7 +69,7 @@ impl App {
         }
         roblox_builds::set_wanted(&live.folder, &live.version);
         if self.own_builds_used() && roblox_builds::client_of(&live.folder).is_none() {
-            roblox_builds::start(&live.folder, &live.version, channel.as_deref());
+            roblox_builds::start(&live.folder, &live.version, live.source.as_deref());
         }
         Some((live.folder, live.version))
     }

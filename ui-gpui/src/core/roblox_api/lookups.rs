@@ -49,11 +49,12 @@ pub fn get_latest_client_version(ct: &Cancel) -> Res<Option<ClientVersion>> {
 
 /// The Windows client Roblox serves on this channel (Roblox puts some PCs on a test channel, each with its own build).
 /// A channel Roblox doesn't answer for without a sign-in (a private one) gets the main channel's build: a client of the
-/// main build plays on a test channel's account (tried 2026-12-09).
+/// main build plays on a test channel's account (tried 2026-12-09). `source` names the channel when it answered (a test
+/// channel this PC isn't let into answers 401, and Roblox's client then runs the main build).
 pub fn get_channel_client_version(channel: Option<&str>, ct: &Cancel) -> Res<Option<ClientVersion>> {
     if let Some(c) = channel.filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) {
         match client_version_at(&format!("https://clientsettingscdn.roblox.com/v2/client-version/WindowsPlayer/channel/{}", c.to_ascii_lowercase()), ct) {
-            Ok(Some(v)) => return Ok(Some(v)),
+            Ok(Some(v)) => return Ok(Some(ClientVersion { source: Some(c.to_string()), ..v })),
             Ok(None) => {}
             Err(e) if is_expected_error(&e) => {}
             Err(e) => return Err(e),
