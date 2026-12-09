@@ -576,10 +576,12 @@ fn fetch_as(what: &str, url: &str, most: u64) -> Option<Vec<u8>> {
 /// The name and square icon (its address) of the game a place belongs to. No sign-in needed.
 pub fn place_game(place: i64) -> Option<(String, Option<String>)> {
     let universe = universe_of(place)?;
-    let g = get(&format!("https://games.roblox.com/v1/games?universeIds={universe}"), None).ok()?;
+    // (games.roblox.com hides a title from a request that isn't signed in, "[TITLE UNAVAILABLE]"; develop.roblox.com
+    // gives it, as `resolve` asks.)
+    let g = get(&format!("https://develop.roblox.com/v1/universes/multiget?ids={universe}"), None).ok()?;
     let name = text_of(g.pointer("/data/0")?, "name");
     // (A game Roblox took down or made private is named "[TITLE UNAVAILABLE]": no name.)
-    (!name.is_empty() && !name.starts_with('[')).then(|| (name, icons(&[universe]).remove(&universe)))
+    (!name.is_empty() && !name.starts_with("[TITLE UNAVAILABLE")).then(|| (name, icons(&[universe]).remove(&universe)))
 }
 
 /// The universe (the game) a place belongs to. No sign-in needed.
