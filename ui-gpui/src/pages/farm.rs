@@ -22,6 +22,8 @@ const ROWS: usize = 24;
 /// Points along a row's trend line and a card's chart.
 const LINE_N: usize = 72;
 const CARD_N: usize = 60;
+/// Points along the big chart.
+const BIG_N: usize = 96;
 
 thread_local! {
     static SPAN: Cell<usize> = const { Cell::new(0) };
@@ -40,6 +42,8 @@ thread_local! {
     static BAG_USER: Cell<i64> = const { Cell::new(0) };
     /// The bag's page.
     static BAG_PAGE: Cell<usize> = const { Cell::new(0) };
+    /// The bag shows only things with this attribute's value (a switch's value is "").
+    static BAG_SPLIT: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static WATCHING: Cell<bool> = const { Cell::new(false) };
     #[cfg(feature = "shot")]
     static SEEDED: Cell<bool> = const { Cell::new(false) };
@@ -61,6 +65,27 @@ fn short(v: f64) -> String {
         return thousands(v as i64);
     }
     l.decimal(&game_stats::number::compact(v))
+}
+
+/// A time left as games say it: 49s, 3m 49s, 1h 02m.
+fn time_left(secs: f64) -> String {
+    let s = secs.max(0.).round() as i64;
+    let (us, um, uh) = crate::lang::cur().units;
+    match s {
+        0..60 => format!("{s}{us}"),
+        60..3600 if s % 60 == 0 => format!("{}{um}", s / 60),
+        60..3600 => format!("{}{um} {}{us}", s / 60, s % 60),
+        _ => format!("{}{uh} {:02}{um}", s / 3600, s / 60 % 60),
+    }
+}
+
+/// A number as its kind shows it: a time left as a time, progress toward a goal as "34 / 50".
+fn as_kind(v: f64, kind: Kind, max: f64) -> String {
+    match kind {
+        Kind::Time => time_left(v),
+        Kind::Progress if max > 0. => format!("{} / {}", short(v), short(max)),
+        _ => short(v),
+    }
 }
 
 fn signed(v: f64) -> String {
@@ -95,6 +120,8 @@ struct Game {
     name: String,
     icon: Option<String>,
     accounts: usize,
+    /// Accounts in it now.
+    playing: usize,
     /// Not tracked (game_stats::set_tracked).
     muted: bool,
 }
@@ -109,7 +136,12 @@ fn games(root: &Root, store: &game_stats::Store) -> Vec<Game> {
             .and_then(acc::game_name)
             .or_else(|| (!a.game.is_empty()).then(|| a.game.clone()))
             .unwrap_or_else(|| if a.place > 0 { root.i18n.tv("gs.place", &[("id", &a.place.to_string())]) } else { root.tr("gs.someGame") });
-        out.push(Game { key: key.clone(), name, icon: ours.and_then(acc::game_icon).or_else(|| (!a.icon.is_empty()).then(|| a.icon.clone())), accounts: accounts.len(), muted: store.muted.contains(key) });
+        // (Playing: an account of the vault in this game's place now.)
+        let playing = accounts
+            .iter()
+            .filter(|(user, x)| x.place > 0 && root.accounts().iter().any(|v| user_of(v) == **user && acc::in_game(v) && store.same_game(acc::game_place(v), x.place)))
+            .count();
+        out.push(Game { key: key.clone(), name, icon: ours.and_then(acc::game_icon).or_else(|| (!a.icon.is_empty()).then(|| a.icon.clone())), accounts: accounts.len(), playing, muted: store.muted.contains(key) });
     }
     out
 }
@@ -155,6 +187,8 @@ fn sum_line(rows: &[(i64, &Account)], name: &str, kind: Kind, from: i64, to: i64
                 None
             } else if kind == Kind::Progress {
                 Some(vals.iter().cloned().fold(f64::MIN, f64::max))
+            } else if kind == Kind::Time {
+                Some(vals.iter().cloned().fold(f64::MAX, f64::min))
             } else {
                 Some(vals.iter().sum())
             }
@@ -168,6 +202,9 @@ fn total_now(rows: &[(i64, &Account)], name: &str, kind: Kind) -> Option<f64> {
         None
     } else if kind == Kind::Progress {
         Some(vals.iter().cloned().fold(f64::MIN, f64::max))
+    } else if kind == Kind::Time {
+        // (A time left over the accounts: the soonest.)
+        Some(vals.iter().cloned().fold(f64::MAX, f64::min))
     } else {
         Some(vals.iter().sum())
     }
@@ -241,9 +278,10 @@ fn tracking_controls(root: &Root, cx: &mut Context<Root>) -> Div {
 fn collector_state(root: &Root) -> AnyElement {
     let now = crate::time::now_secs();
     let seen = automatic::seen();
-    let fresh = seen.iter().filter(|s| s.sent_at.is_some_and(|t| now - t <= 90)).count();
+    // (A window whose last read failed isn't receiving, whatever it sent before it.)
+    let fresh = seen.iter().filter(|s| s.error.is_none() && s.sent_at.is_some_and(|t| now - t <= 90)).count();
     let last = seen.iter().filter_map(|s| s.sent_at).max();
-    let failing = seen.iter().find(|s| s.error.is_some() && !s.sent_at.is_some_and(|t| now - t <= 90));
+    let failing = seen.iter().find(|s| s.error.is_some());
     let (words, tone) = if fresh > 0 {
         (root.i18n.tv("gs.receiving", &[("n", &fresh.to_string())]), OK)
     } else if let Some(t) = last {
@@ -256,10 +294,10 @@ fn collector_state(root: &Root) -> AnyElement {
     } else {
         (root.tr("gs.lookingRoblox"), MUTED)
     };
-    let pill = tint_pill(words, tone);
+    let said = div().min_w_0().truncate().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(tone)).child(words);
     match failing.and_then(|s| s.error.clone()) {
-        Some(why) => div().id("gs-collector").child(pill).tooltip(move |_, cx| cx.new(|_| Tip(why.clone().into())).into()).into_any_element(),
-        None => pill.into_any_element(),
+        Some(why) => div().id("gs-collector").min_w_0().child(said).tooltip(move |_, cx| cx.new(|_| Tip(why.clone().into())).into()).into_any_element(),
+        None => said.into_any_element(),
     }
 }
 
@@ -267,36 +305,9 @@ thread_local! {
     static SCROLL: ScrollHandle = ScrollHandle::new();
 }
 
-/// The place on the rail: its title and what it holds over the dashboard, which scrolls (Statistics' frame).
+/// The place on the rail: the games' column at the left (its title over it) and the game's page beside it, which
+/// scrolls; on a narrow window the column is a list over the page.
 pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
-    let side = PAGE_X;
-    let header = div()
-        .flex_none()
-        .px(px(side))
-        .pt(px(22.))
-        .pb(px(16.))
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(div().text_size(px(T_TITLE)).line_height(px(38.)).font_weight(FontWeight::BOLD).child(root.tr("gs.title")))
-        .child(div().truncate().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gs.note")));
-    let scroll = SCROLL.with(Clone::clone);
-    let body = view(root, width - 2. * side, cx);
-    div()
-        .id("farm")
-        .size_full()
-        .rounded(px(R_PANEL))
-        .bg(c(PANEL))
-        .overflow_hidden()
-        .relative()
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(crate::scrolled::with_bar("farm-body", &scroll, div().id("farm-body").size_full().overflow_y_scroll().track_scroll(&scroll).child(div().px(px(side)).pt(px(4.)).pb(px(32.)).child(body))))
-        .into_any_element()
-}
-
-pub fn view(root: &Root, w: f32, cx: &mut Context<Root>) -> AnyElement {
     let this = cx.entity().downgrade();
     cx.defer(move |cx| {
         let _ = this.update(cx, |_, cx| watch(cx));
@@ -318,21 +329,23 @@ pub fn view(root: &Root, w: f32, cx: &mut Context<Root>) -> AnyElement {
         }
     }
 
+    const SIDE_X: f32 = 28.;
+    let side = width >= 860.;
+    let scroll = SCROLL.with(Clone::clone);
     game_stats::with(|store| {
         use crate::pages::farm_hub::{self as hub, View};
         let games = games(root, store);
         let picked = GAME.with(|g| g.borrow().clone()).filter(|k| games.iter().any(|g| g.key == *k)).or_else(|| games.first().map(|g| g.key.clone()));
-        let items: Vec<hub::Item> = games.iter().map(|g| hub::Item { key: g.key.clone(), name: g.name.clone(), icon: g.icon.clone(), accounts: g.accounts, muted: g.muted }).collect();
-        let rail = hub::rail(root, &items, picked.as_deref(), |key: &str| {
+        let items: Vec<hub::Item> = games.iter().map(|g| hub::Item { key: g.key.clone(), name: g.name.clone(), icon: g.icon.clone(), accounts: g.accounts, playing: g.playing, muted: g.muted }).collect();
+        let rail = hub::rail(root, &items, picked.as_deref(), side, |key: &str| {
             GAME.with(|x| *x.borrow_mut() = Some(key.to_owned()));
             PAGE.with(|p| p.set(0));
             BAG_USER.with(|u| u.set(0));
             BAG_PAGE.with(|p| p.set(0));
             HOVER.with(|h| h.set(None));
+            COLS_OPEN.with(|o| o.set(false));
         }, cx);
-        // Side by side when there's room; the column above the page on a narrow window.
-        let side = w >= 860.;
-        let main_w = if side { w - hub::RAIL_W - 28. } else { w };
+        let main_w = if side { width - hub::RAIL_W - 2. * SIDE_X } else { width - 2. * PAGE_X };
         let main: AnyElement = match (hub::view(), picked.as_ref()) {
             (View::Hub, _) => hub::community(root, main_w, cx).into_any_element(),
             (_, None) => empty(root, cx).into_any_element(),
@@ -346,10 +359,16 @@ pub fn view(root: &Root, w: f32, cx: &mut Context<Root>) -> AnyElement {
                 }
             }
         };
-        if side {
-            div().flex().items_start().gap(px(28.)).child(rail).child(div().flex_1().min_w_0().child(main)).into_any_element()
+        let (column, inner) = if side {
+            (Some(rail), div().px(px(SIDE_X)).pt(px(22.)).pb(px(32.)).child(main))
         } else {
-            div().flex().flex_col().gap(px(16.)).child(rail.w_full()).child(main).into_any_element()
+            (None, div().px(px(PAGE_X)).pt(px(18.)).pb(px(32.)).flex().flex_col().gap(px(16.)).child(rail).child(main))
+        };
+        let body = crate::scrolled::with_bar("farm-body", &scroll, div().id("farm-body").size_full().overflow_y_scroll().track_scroll(&scroll).child(inner));
+        let frame = div().id("farm").size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().relative().flex();
+        match column {
+            Some(column) => frame.child(column).child(div().flex_1().min_w_0().h_full().child(body)).into_any_element(),
+            None => frame.flex_col().child(body).into_any_element(),
         }
     })
 }
@@ -382,7 +401,8 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
 
     let muted = store.muted.contains(&picked);
     let bags = game_stats::items::bags(&picked);
-    let mut page = div().flex().flex_col().gap(px(GRID_GAP)).child(game_head(root, game, place, cx));
+    let updated = rows.iter().map(|(_, a)| a.at).max();
+    let mut page = div().flex().flex_col().gap(px(GRID_GAP)).child(game_head(root, game, place, updated, now, cx));
     if !bags.is_empty() {
         let tab = TAB.with(Cell::get).min(1);
         let this = cx.entity().downgrade();
@@ -398,10 +418,10 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     if muted {
         page = page.child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.tr("gs.notTrackedNote")));
     }
-    if let Some(cards) = cards(root, &rows, &numeric, &pics, per, span, now, w, cx) {
-        page = page.child(cards);
+    if let Some(top) = overview(root, &rows, &numeric, &pics, trend.as_deref(), per, span, now, w, cx) {
+        page = page.child(top);
     }
-    page.child(table(root, &rows, &names, &pics, trend.as_deref(), per, span, now, w, cx))
+    page.child(table(root, store, &rows, &names, trend.as_deref(), span, now, w, cx))
 }
 
 /// One kind of thing in a bag: how many, whether one is in the hands, its picture.
@@ -409,6 +429,9 @@ struct Pile<'a> {
     first: &'a game_stats::items::Thing,
     count: usize,
     held: bool,
+    /// How many of them a game screen lists among a few (its first such screen).
+    listed: usize,
+    screen: Option<&'a str>,
 }
 
 /// What an account carries: its accounts to pick from, then its things as tiles (the Inventory's tiles), the same
@@ -418,17 +441,24 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
     let user = Some(BAG_USER.with(Cell::get)).filter(|u| bags.contains_key(u)).unwrap_or(users[0]);
     let name_of = |u: i64| rows.iter().find(|(id, _)| *id == u).map(|(_, a)| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| u.to_string());
     let bag = &bags[&user];
+    let splits = game_stats::items::splits(&bag.things);
+    // (A pick another account's bag doesn't sort by is dropped.)
+    let picked = BAG_SPLIT.with(|s| s.borrow().clone()).filter(|(a, v)| splits.iter().any(|s| s.attribute == *a && s.values.iter().any(|x| x.0 == *v)));
     let mut piles: Vec<Pile> = Vec::new();
-    for t in &bag.things {
+    for t in bag.things.iter().filter(|t| picked.as_ref().is_none_or(|(a, v)| game_stats::items::is_in(t, a, v))) {
         match piles.iter_mut().find(|p| p.first.name == t.name) {
             Some(p) => {
                 p.count += 1;
                 p.held |= t.equipped;
+                if let Some(s) = t.screens.first() {
+                    p.listed += 1;
+                    p.screen.get_or_insert(s);
+                }
             }
-            None => piles.push(Pile { first: t, count: 1, held: t.equipped }),
+            None => piles.push(Pile { first: t, count: 1, held: t.equipped, listed: usize::from(!t.screens.is_empty()), screen: t.screens.first().map(String::as_str) }),
         }
     }
-    piles.sort_by(|a, b| b.held.cmp(&a.held).then(b.count.cmp(&a.count)).then_with(|| a.first.name.cmp(&b.first.name)));
+    piles.sort_by(|a, b| b.held.cmp(&a.held).then((b.listed > 0).cmp(&(a.listed > 0))).then(b.count.cmp(&a.count)).then_with(|| a.first.name.cmp(&b.first.name)));
     let urls = game_stats::icons(&piles.iter().map(|p| p.first.icon).filter(|i| *i > 0).collect::<Vec<_>>());
 
     let mut out = div().flex().flex_col().gap(px(16.));
@@ -443,12 +473,61 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
         })));
     }
     let now = crate::time::now_secs();
+    let kinds = bag.things.iter().map(|t| t.name.as_str()).collect::<std::collections::BTreeSet<_>>().len();
+    let gained = bag.gained_all();
     out = out.child(
         div()
+            .flex()
+            .flex_wrap()
+            .gap_x(px(14.))
+            .gap_y(px(2.))
             .text_size(px(T_S))
             .text_color(c(MUTED))
-            .child(root.i18n.tv("gs.bagSummary", &[("n", &crate::kit::thousands(bag.things.len() as i64)), ("k", &piles.len().to_string()), ("t", &crate::time::ago(now - bag.at, &root.i18n))])),
+            .child(root.i18n.tv("gs.bagSummary", &[("n", &crate::kit::thousands(bag.things.len() as i64)), ("k", &kinds.to_string()), ("t", &crate::time::ago(now - bag.at, &root.i18n))]))
+            // (This play session: how many came in, and the last one.)
+            .when(gained > 0, |d| d.child(div().text_color(c(OK)).font_features(tnum()).child(root.i18n.tv("gs.newSession", &[("n", &crate::kit::thousands(gained as i64))]))))
+            .when(!bag.newest.is_empty() && bag.newest_at >= bag.since, |d| {
+                d.child(div().flex_none().child(root.i18n.tv("gs.newestThing", &[("name", &bag.newest), ("t", &crate::time::ago(now - bag.newest_at, &root.i18n))])))
+            }),
     );
+    // The game's own sorting, as chips: a row per way it sorts, its values with how many; a pick shows only those.
+    if !splits.is_empty() {
+        let mut n = 0usize;
+        let mut rows = div().flex().flex_col().gap(px(8.));
+        for (r, split) in splits.iter().enumerate() {
+            let mut row = div().flex().flex_wrap().items_center().gap(px(6.));
+            if r == 0 {
+                row = row.child(chip("gs-split-all", picked.is_none()).child(root.i18n.tv("gs.allN", &[("n", &crate::kit::thousands(bag.things.len() as i64))])).on_click(cx.listener(|_, _, _, cx| {
+                    BAG_SPLIT.with(|s| *s.borrow_mut() = None);
+                    BAG_PAGE.with(|p| p.set(0));
+                    cx.notify();
+                })));
+            }
+            let words = game_stats::items::screen_words(&split.attribute);
+            for (value, count) in &split.values {
+                let on = picked.as_ref().is_some_and(|(a, v)| *a == split.attribute && v == value);
+                let label = if value.is_empty() { words.clone() } else { value.clone() };
+                let pick = (split.attribute.clone(), value.clone());
+                n += 1;
+                row = row.child(
+                    chip(("gs-split", n), on)
+                        .child(div().flex().gap(px(6.)).child(label).child(div().font_features(tnum()).text_color(c(if on { TEXT_2 } else { DIM })).child(crate::kit::thousands(*count as i64))))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            BAG_SPLIT.with(|s| {
+                                let mut s = s.borrow_mut();
+                                *s = if s.as_ref() == Some(&pick) { None } else { Some(pick.clone()) };
+                            });
+                            BAG_PAGE.with(|p| p.set(0));
+                            cx.notify();
+                        })),
+                );
+            }
+            // (Which attribute the values are of, when they are values: "Item Type", "Mutations".)
+            let row = if split.values.iter().any(|v| !v.0.is_empty()) { div().flex().items_start().gap(px(10.)).child(div().w(px(96.)).flex_none().pt(px(6.)).truncate().text_size(px(T_S)).text_color(c(DIM)).child(words)).child(row.flex_1().min_w_0()) } else { row };
+            rows = rows.child(row);
+        }
+        out = out.child(rows);
+    }
     let per = 48;
     let page = BAG_PAGE.with(Cell::get).min(piles.len().saturating_sub(1) / per);
     let (_, tile_w) = grid_fit(w, 124., GRID_GAP);
@@ -462,10 +541,21 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
             let pic = urls.get(&p.first.icon).and_then(|u| images::pic_pair(u, side, side, cx));
             let mut sub: Vec<AnyElement> = Vec::new();
             if p.count > 1 {
-                sub.push(div().font_features(tnum()).child(format!("×{}", crate::kit::thousands(p.count as i64))).into_any_element());
+                sub.push(div().flex_none().font_features(tnum()).child(format!("×{}", crate::kit::thousands(p.count as i64))).into_any_element());
             }
             if p.held {
-                sub.push(div().text_color(c(OK)).child(root.tr("gs.inHand")).into_any_element());
+                sub.push(div().flex_none().text_color(c(OK)).child(root.tr("gs.inHand")).into_any_element());
+            }
+            // (How many of it came in this session.)
+            let came = bag.gained(&p.first.name);
+            if came > 0 {
+                sub.push(div().flex_none().font_features(tnum()).text_color(c(OK)).child(root.i18n.tv("gs.newN", &[("n", &crate::kit::thousands(came as i64))])).into_any_element());
+            }
+            // (The game's own screen that lists them, by its name: "2 in Active Pets".)
+            if let Some(screen) = p.screen {
+                let screen = game_stats::items::screen_words(screen);
+                let words = if p.count > 1 { root.i18n.tv("gs.onScreenN", &[("n", &p.listed.to_string()), ("screen", &screen)]) } else { root.i18n.tv("gs.onScreen", &[("screen", &screen)]) };
+                sub.push(div().min_w_0().truncate().text_color(c(OK)).child(words).into_any_element());
             }
             div()
                 .id(("gs-bag-thing", i))
@@ -477,8 +567,10 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
                     Some((src, key)) => d.child(fade_in(img(src).size(px(side)).object_fit(ObjectFit::Contain), &key)),
                     None => d.child(icon("image", 20., c(DIM))),
                 }))
-                .child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).line_clamp(2).child(p.first.name.clone()))
-                .when(!sub.is_empty(), |d| d.child(div().flex().gap(px(10.)).text_size(px(T_S)).text_color(c(MUTED)).children(sub)))
+                // (Every tile as tall as the next: two lines for the name, one for what it is up to, so a row's names and
+                // lines sit level whatever the name's length.)
+                .child(div().h(px(32.)).text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).line_clamp(2).child(p.first.name.clone()))
+                .child(div().h(px(16.)).flex().items_center().gap_x(px(10.)).overflow_hidden().whitespace_nowrap().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).children(sub))
                 .into_any_element()
         })
         .collect();
@@ -491,26 +583,39 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
 }
 
 /// The game's picture and name, its accounts, and its setup's buttons (a game the collector reads, by its place).
-fn game_head(root: &Root, g: &Game, place: i64, cx: &mut Context<Root>) -> Div {
-    let pic = g.icon.as_deref().and_then(|u| images::pic_sq(u, 44., cx));
+/// The game's head: its picture, its name, how many accounts, how many play it now and when it last sent; its setup's
+/// buttons at the right.
+fn game_head(root: &Root, g: &Game, place: i64, updated: Option<i64>, now: i64, cx: &mut Context<Root>) -> Div {
+    let pic = g.icon.as_deref().and_then(|u| images::pic_sq(u, 48., cx));
     div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap(px(14.))
         .child(match pic {
-            Some(p) => img(p).size(px(44.)).flex_none().rounded(px(R_M)).object_fit(ObjectFit::Cover).into_any_element(),
-            None => mark_chip("trendUp", FACE, 44.).into_any_element(),
+            Some(p) => img(p).size(px(48.)).flex_none().rounded(px(R_L)).object_fit(ObjectFit::Cover).into_any_element(),
+            None => mark_chip("trendUp", FACE, 48.).into_any_element(),
         })
         .child(
             div()
                 .flex_1()
-                .min_w(px(180.))
+                .min_w(px(200.))
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .child(div().truncate().text_size(px(T_SEC)).font_weight(FontWeight::BOLD).child(g.name.clone()))
-                .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("gs.accountsN", &[("n", &g.accounts.to_string())]))),
+                .gap(px(3.))
+                .child(div().truncate().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).child(g.name.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(14.))
+                        .overflow_hidden()
+                        .text_size(px(T_M))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c(MUTED))
+                        .child(div().flex_none().child(root.i18n.tv("gs.accountsN", &[("n", &g.accounts.to_string())])))
+                        .when(g.playing > 0, |d| d.child(div().flex_none().text_color(c(OK)).child(root.i18n.tv("gs.playingN", &[("n", &g.playing.to_string())]))))
+                        .when_some(updated, |d, at| d.child(div().flex_none().font_features(tnum()).child(root.i18n.tv("gs.updatedAgo", &[("t", &crate::time::ago(now - at, &root.i18n))])))),
+                ),
         )
         .when(place > 0, |d| d.child(crate::pages::farm_hub::game_buttons(root, cx)))
 }
@@ -535,34 +640,77 @@ fn empty(root: &Root, cx: &mut Context<Root>) -> Div {
         ))
 }
 
+/// The row under the head (Umami's Filter … Last 24 hours row): tracking this game and what the collector is doing at
+/// the left; starting or stopping it, the script and the span at the right.
 fn toolbar(root: &Root, picked: &str, span_i: usize, muted: bool, cx: &mut Context<Root>) -> Div {
-    let spans = SPANS.iter().enumerate().fold(Segmented::new("gs-span", span_i.to_string()), |seg, (i, (_, key))| seg.item(i.to_string(), root.tr(key))).on_select({
-        let this = cx.entity().downgrade();
-        move |v, _, cx| {
-            let i: usize = v.parse().unwrap_or(0);
-            SPAN.with(|s| s.set(i));
-            HOVER.with(|h| h.set(None));
-            let _ = this.update(cx, |_, cx| cx.notify());
-        }
-    });
+    use automatic::Status;
+    let running = automatic::status() == Status::Running;
+    let track = if running {
+        Button::new("gs-track", root.tr("gs.stopTracking")).icon("stop")
+    } else {
+        Button::new("gs-track", root.tr("gs.startTracking")).icon("play").primary()
+    };
+    let mut spans = div().h(px(36.)).flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(R_M)).bg(block_ground()).border_1().border_color(c(LINE));
+    for (i, (_, key)) in SPANS.iter().enumerate() {
+        let on = i == span_i;
+        spans = spans.child(
+            hot(("gs-span", i))
+                .h_full()
+                .px(px(12.))
+                .rounded(px(7.))
+                .flex()
+                .items_center()
+                .text_size(px(T_M))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c(if on { TEXT } else { MUTED }))
+                .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { c(RAISED) })
+                .when(!on, |d| d.cursor_pointer())
+                .child(root.tr(key))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    SPAN.with(|s| s.set(i));
+                    HOVER.with(|h| h.set(None));
+                    cx.notify();
+                })),
+        );
+    }
     div()
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(12.))
+        .gap(px(10.))
         .child(
-            div().flex().items_center().gap(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("gs.trackGame")).child(Switch::new("gs-track-game", !muted).on_toggle({
+            div().flex().flex_none().items_center().gap(px(10.)).child(Switch::new("gs-track-game", !muted).on_toggle({
                 let key = picked.to_owned();
                 let this = cx.entity().downgrade();
                 move |on, _, cx| {
                     game_stats::set_tracked(&key, *on);
                     let _ = this.update(cx, |_, cx| cx.notify());
                 }
-            })),
+            }))
+            .child(div().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).child(root.tr("gs.trackGame"))),
         )
-        .child(spans)
+        .children(running.then(|| div().ml(px(8.)).min_w_0().child(collector_state(root))))
         .child(div().flex_1())
-        .child(tracking_controls(root, cx))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .child(track.on_click(cx.listener(move |r, _, _, cx| {
+                    if let Err(error) = automatic::turn(!running) {
+                        let key = match error {
+                            automatic::Error::Missing => "gs.collectorMissing",
+                            automatic::Error::Launch => "gs.collectorLaunchFailed",
+                            automatic::Error::Stop => "gs.collectorStopFailed",
+                        };
+                        r.say(r.tr(key), "bad");
+                    }
+                    cx.notify();
+                })))
+                .child(Button::new("gs-copy", root.tr("gs.copy")).icon("copy").on_click(cx.listener(|r, _, _, cx| copy_script(r, cx))))
+                .child(spans),
+        )
 }
 
 // ───────────────────────── the cards (KPI Card Row) ─────────────────────────
@@ -622,112 +770,202 @@ fn stat_mark(pics: &Pics, name: &str, size: f32, chip: bool, cx: &mut Context<Ro
     if chip { mark_chip(name, tone, size).into_any_element() } else { icon2(name, size, c(TEXT_2), c(tone)).into_any_element() }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn cards(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], pics: &Pics, per: game_stats::Per, span: i64, now: i64, w: f32, cx: &mut Context<Root>) -> Option<Div> {
-    // In the order they come: the collector sends the player's picks, then the numbers that most look like what is
-    // played for, first; four at the most.
-    let mut picked: Vec<&(String, Kind)> = numeric.to_vec();
-    let per_row = if w >= 1100. { 4 } else if w >= 760. { 3 } else { 2 };
-    picked.truncate(per_row.max(2));
-    if picked.is_empty() {
-        return None;
-    }
-    let mut row = div().flex().gap(px(GRID_GAP));
-    for (i, (name, kind)) in picked.into_iter().enumerate() {
-        let now_line = total_line(rows, name, *kind, now - span, now, CARD_N);
-        let before = total_line(rows, name, *kind, now - 2 * span, now - span, CARD_N);
-        // (Progress: the best reached in the span, as its line draws it.)
-        let value = if *kind == Kind::Progress { now_line.iter().rev().flatten().next().copied().unwrap_or(0.) } else { total_now(rows, name, *kind).unwrap_or(0.) };
-        let start = now_line.iter().flatten().next().copied();
-        let money = *kind == Kind::Currency;
-        // Money is spent as it is farmed: earned and spent in the span say more than a change from its start.
-        let flows = money.then(|| {
-            rows.iter().filter_map(|(_, a)| a.stat(name)?.flows(now - span, now)).fold(None, |sum: Option<(f64, f64)>, (u, d)| {
-                let (su, sd) = sum.unwrap_or_default();
-                Some((su + u, sd + d))
-            })
-        }).flatten();
-        let change = if money { None } else { start.filter(|s| s.abs() > 1e-9).map(|s| (value - s) / s.abs() * 100.) };
-        let rate: Option<f64> = (*kind == Kind::Currency).then(|| rows.iter().filter_map(|(_, a)| a.stat(name)?.per_hour(now)).sum());
-        let tone = match change {
-            _ if money => if flows.is_some_and(|(u, _)| u > 0.) { OK } else { MUTED },
-            Some(p) if p > 0.05 => OK,
-            Some(p) if p < -0.05 => BAD,
-            _ => MUTED,
-        };
-        // One sample so far (no change to show yet): said, rather than a line from nothing.
-        let one = rows.iter().filter_map(|(_, a)| a.stat(name)).all(|s| s.points.len() <= 1);
-        let sub = match (rate, start) {
-            _ if one => root.tr("gs.oneSample"),
-            (Some(r), _) => rate_words(root, per, r),
-            (None, Some(s)) => root.i18n.tv("gs.since", &[("n", &short(s))]),
-            _ => String::new(),
-        };
-        let label = if *kind == Kind::Progress { root.i18n.tv("gs.highest", &[("name", name)]) } else { name.clone() };
-        let pct = change.map(|p| format!("{}{}%", if p > 0. { "+" } else { "" }, crate::lang::cur().decimal(&format!("{p:.1}"))));
-        let line_col = if tone == MUTED { TEXT_2 } else { tone };
-        row = row.child(
-            surface()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .px(px(16.))
-                        .pt(px(14.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(div().h(px(28.)).flex().items_center().gap(px(10.)).text_size(px(T_M)).text_color(c(MUTED)).child(stat_mark(pics, name, 28., true, cx)).child(div().truncate().child(label)))
-                        .child(
-                            div()
-                                .flex()
-                                .items_baseline()
-                                .gap(px(8.))
-                                .child(div().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(TEXT)).child(short(value)))
-                                .when_some(pct, |d, p| d.child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(tone)).child(p))),
-                        )
-                        .child(div().h(px(16.)).text_size(px(T_S)).text_color(c(if rate.is_some_and(|r| r < 0.) { BAD } else { MUTED })).font_features(tnum()).child(sub))
-                        .when_some(flows.filter(|_| !one), |d, (up, down)| {
-                            d.child(
-                                div()
-                                    .h(px(16.))
-                                    .flex()
-                                    .gap(px(14.))
-                                    .text_size(px(T_S))
-                                    .font_features(tnum())
-                                    .overflow_hidden()
-                                    .child(div().flex_none().text_color(c(OK)).child(root.i18n.tv("gs.earned", &[("n", &format!("+{}", short(up)))])))
-                                    .child(div().flex_none().text_color(c(MUTED)).child(root.i18n.tv("gs.spent", &[("n", &short(down))]))),
-                            )
-                        }),
-                )
-                .child(div().mt(px(8.)).h(px(64.)).w_full().child(area_chart(("gs-card", i), now_line, before, c(line_col)))),
-        );
-    }
-    Some(row)
+/// A change in its colour (Umami's and Tremor's badges): green up, red down, quiet when nothing moved.
+fn change_badge(words: String, tone: u32) -> Div {
+    div().flex_none().h(px(22.)).px(px(7.)).flex().items_center().rounded(px(6.)).bg(ca(tone, 0.14)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(words)
 }
 
-/// A card's chart: the span as a line over a soft fill, the span before as a dashed line, edge to edge at the card's
-/// foot.
-fn area_chart(_id: (&'static str, usize), now_line: Vec<Option<f64>>, before: Vec<Option<f64>>, col: Hsla) -> impl IntoElement {
-    canvas(
+/// What a stat's tile says: its words, its value now, its change over the span (in its colour) and the line under it.
+struct Tile {
+    label: String,
+    /// The value as its kind shows it.
+    text: String,
+    change: Option<(String, u32)>,
+    sub: String,
+    sub_bad: bool,
+}
+
+fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, per: game_stats::Per, span: i64, now: i64) -> Tile {
+    let line = total_line(rows, name, kind, now - span, now, CARD_N);
+    // (Progress: the best reached in the span, as its line draws it.)
+    let value = if kind == Kind::Progress { line.iter().rev().flatten().next().copied().unwrap_or(0.) } else { total_now(rows, name, kind).unwrap_or(0.) };
+    let start = line.iter().flatten().next().copied();
+    // One sample so far (no change to show yet): said, rather than a change from nothing.
+    let one = rows.iter().filter_map(|(_, a)| a.stat(name)).all(|s| s.points.len() <= 1);
+    let money = kind == Kind::Currency;
+    let change = start.filter(|_| !one).map(|s| {
+        let d = value - s;
+        let tone = if d > 0. { OK } else if d < 0. { BAD } else { MUTED };
+        // Money moves by amounts (earned and spent); other numbers by how much of themselves.
+        let words = if money || s.abs() < 1e-9 {
+            signed(d)
+        } else {
+            let p = d / s.abs() * 100.;
+            format!("{}{}%", if p > 0. { "+" } else { "" }, crate::lang::cur().decimal(&format!("{p:.1}")))
+        };
+        (words, tone)
+    });
+    let rate: Option<f64> = money.then(|| rows.iter().filter_map(|(_, a)| a.stat(name)?.per_hour(now)).sum());
+    let sub = match (rate, start) {
+        _ if one => root.tr("gs.oneSample"),
+        (Some(r), _) => rate_words(root, per, r),
+        (None, Some(s)) => root.i18n.tv("gs.since", &[("n", &short(s))]),
+        _ => String::new(),
+    };
+    let label = if kind == Kind::Progress { root.i18n.tv("gs.highest", &[("name", name)]) } else { name.to_owned() };
+    let max = rows.iter().filter_map(|(_, a)| a.stat(name)).map(|s| s.max).fold(0., f64::max);
+    // (A time left has no change or rate worth saying: it runs down and starts again.)
+    if kind == Kind::Time {
+        return Tile { label, text: as_kind(value, kind, max), change: None, sub: String::new(), sub_bad: false };
+    }
+    Tile { label, text: as_kind(value, kind, max), change, sub, sub_bad: rate.is_some_and(|r| r < 0.) }
+}
+
+/// The game's stats in one block (Plausible's top block): a strip of tiles, one a stat summed over the accounts with
+/// its change, the picked one raised; under it the picked stat over the span as a big line, the span before dashed.
+#[allow(clippy::too_many_arguments)]
+fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], pics: &Pics, picked: Option<&str>, per: game_stats::Per, span: i64, now: i64, w: f32, cx: &mut Context<Root>) -> Option<Div> {
+    // In the order they come (the collector sends the player's picks, then the numbers most like what is played
+    // for), as many as the width holds; the picked one always among them.
+    let per_row = if w >= 1100. { 5 } else if w >= 860. { 4 } else if w >= 620. { 3 } else { 2 };
+    let mut shown: Vec<&(String, Kind)> = numeric.iter().take(per_row).copied().collect();
+    if let Some(p) = picked.and_then(|p| numeric.iter().find(|(n, _)| n == p)).filter(|p| !shown.iter().any(|s| s.0 == p.0)) {
+        shown.pop();
+        shown.push(p);
+    }
+    if shown.is_empty() {
+        return None;
+    }
+    let mut strip = div().flex().p(px(8.));
+    for (i, (name, kind)) in shown.iter().enumerate() {
+        let on = Some(name.as_str()) == picked;
+        let after_on = i > 0 && Some(shown[i - 1].0.as_str()) == picked;
+        let tile = tile_of(root, rows, name, *kind, per, span, now);
+        let pick = name.clone();
+        strip = strip.child(
+            hot(("gs-tile", i))
+                .flex_1()
+                .min_w_0()
+                .relative()
+                .px(px(14.))
+                .pt(px(12.))
+                .pb(px(14.))
+                .rounded(px(9.))
+                .flex()
+                .flex_col()
+                .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { c(RAISED) })
+                .when(!on, |d| d.cursor_pointer())
+                // (The hairline between two tiles, not beside the raised one.)
+                .when(i > 0 && !on && !after_on, |d| d.child(div().absolute().left_0().top(px(14.)).bottom(px(14.)).w(px(1.)).bg(c(LINE))))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(stat_mark(pics, name, 18., true, cx))
+                        .child(div().min_w_0().line_clamp(2).text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(tile.label)),
+                )
+                .child(
+                    div()
+                        .mt(px(8.))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(px(8.))
+                        .gap_y(px(4.))
+                        // (The number whole: its change goes under it when the tile is narrow.)
+                        .child(div().flex_none().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(tile.text.clone()))
+                        .when_some(tile.change, |d, (words, tone)| d.child(change_badge(words, tone))),
+                )
+                .child(div().mt(px(5.)).truncate().text_size(px(T_S)).font_features(tnum()).text_color(c(if tile.sub_bad { BAD } else { MUTED })).child(tile.sub))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    PICK.with(|p| *p.borrow_mut() = Some(pick.clone()));
+                    HOVER.with(|h| h.set(None));
+                    PAGE.with(|p| p.set(0));
+                    cx.notify();
+                })),
+        );
+    }
+    let mut block = surface().flex().flex_col().child(strip);
+    if let Some((name, kind)) = picked.and_then(|p| numeric.iter().find(|(n, _)| n == p)) {
+        let label = if *kind == Kind::Progress { root.i18n.tv("gs.highest", &[("name", name)]) } else { name.clone() };
+        let swatch = |tone: Hsla| div().w(px(10.)).h(px(3.)).rounded(px(2.)).bg(tone);
+        let legend = |tone: Hsla, words: String| div().flex().flex_none().items_center().gap(px(6.)).child(swatch(tone)).child(words);
+        block = block.child(
+            div()
+                .px(px(22.))
+                .pb(px(16.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .pt(px(6.))
+                        .flex()
+                        .items_center()
+                        .gap(px(18.))
+                        .text_size(px(T_S))
+                        .text_color(c(MUTED))
+                        .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(root.i18n.tv("gs.chartAll", &[("name", &label)])))
+                        .child(legend(c(FACE), root.tr("gs.colNow")))
+                        .child(legend(c(DIM), root.tr("gs.before"))),
+                )
+                .child(big_chart(root, rows, name, *kind, span, now)),
+        );
+    }
+    Some(block)
+}
+
+/// Where the lines of a chart from `lo` to `hi` go: about four round steps, from a step at or under `lo` to one at or
+/// over `hi`.
+fn ticks(lo: f64, hi: f64) -> Vec<f64> {
+    let (lo, hi) = if hi - lo < 1e-9 { (lo - 1., hi + 1.) } else { (lo, hi) };
+    let raw = (hi - lo) / 3.;
+    let mag = 10f64.powf(raw.log10().floor());
+    let step = [1., 2., 2.5, 5., 10.].iter().map(|m| m * mag).find(|s| *s >= raw).unwrap_or(10. * mag);
+    let first = (lo / step).floor() * step;
+    let mut out = Vec::new();
+    let mut v = first;
+    while v < hi + step * 0.999 && out.len() < 8 {
+        out.push(v);
+        v += step;
+    }
+    out
+}
+
+/// The picked stat over the span (Plausible's chart): its line over a soft fill, the span before as a dashed line,
+/// the values' steps at the left and the times under it.
+fn big_chart(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, span: i64, now: i64) -> Div {
+    const H: f32 = 190.;
+    const LEFT: f32 = 48.;
+    const TOP: f32 = 8.;
+    const FOOT: f32 = 22.;
+    let now_line = total_line(rows, name, kind, now - span, now, BIG_N);
+    let before = total_line(rows, name, kind, now - 2 * span, now - span, BIG_N);
+    let all: Vec<f64> = now_line.iter().chain(before.iter()).flatten().copied().collect();
+    let (lo, hi) = all.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    let steps = if all.is_empty() { Vec::new() } else { ticks(lo, hi) };
+    let (bottom, top) = (steps.first().copied().unwrap_or(0.), steps.last().copied().unwrap_or(1.));
+    let range = (top - bottom).max(1e-9);
+    let plot_h = H - TOP - FOOT;
+    let y_at = move |v: f64| TOP + plot_h * (1. - ((v - bottom) / range) as f32);
+    let mut chart = div().relative().h(px(H)).w_full();
+    for v in &steps {
+        chart = chart.child(div().absolute().left_0().w(px(LEFT - 8.)).top(px(y_at(*v) - 8.)).h(px(16.)).flex().items_center().justify_end().text_size(px(T_XS)).font_features(tnum()).text_color(c(DIM)).child(short(*v)));
+    }
+    let lines = steps.iter().map(|v| y_at(*v) - TOP).collect::<Vec<f32>>();
+    let plot = canvas(
         |_, _, _| (),
         move |b, _, window, _| {
             let (x0, y0, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
-            let all: Vec<f64> = now_line.iter().chain(before.iter()).flatten().copied().collect();
-            if all.is_empty() {
-                return;
+            for y in &lines {
+                window.paint_quad(fill(Bounds::new(point(px(x0), px(y0 + y)), size(px(w), px(1.))), c(LINE).opacity(0.6)));
             }
-            let (lo, hi) = all.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
-            let range = (hi - lo).max(1e-9);
             let n = now_line.len().max(2);
             let x_of = |i: usize| x0 + w * i as f32 / (n - 1) as f32;
-            let y_of = |v: f64| y0 + 4. + (h - 8.) * (1. - ((v - lo) / range) as f32);
+            let y_of = |v: f64| y0 + h * (1. - ((v - bottom) / range) as f32);
             // The span before: a dashed line.
-            let mut dash = PathBuilder::stroke(px(1.2));
+            let mut dash = PathBuilder::stroke(px(1.5));
             let mut any = false;
             for i in 1..before.len() {
                 if let (Some(a), Some(z)) = (before[i - 1], before[i])
@@ -739,79 +977,161 @@ fn area_chart(_id: (&'static str, usize), now_line: Vec<Option<f64>>, before: Ve
                 }
             }
             if any && let Ok(p) = dash.build() {
-                window.paint_path(p, ca(WHITE, 0.22));
+                window.paint_path(p, c(DIM));
             }
             let pts: Vec<Point<Pixels>> = now_line.iter().enumerate().filter_map(|(i, v)| v.map(|v| point(px(x_of(i)), px(y_of(v))))).collect();
             if pts.len() < 2 {
                 return;
             }
-            let mut fill_path = PathBuilder::fill();
+            let mut area = PathBuilder::fill();
             let mut poly = pts.clone();
             poly.push(point(pts[pts.len() - 1].x, px(y0 + h)));
             poly.push(point(pts[0].x, px(y0 + h)));
-            fill_path.add_polygon(&poly, true);
-            if let Ok(p) = fill_path.build() {
-                window.paint_path(p, col.opacity(0.12));
+            area.add_polygon(&poly, true);
+            if let Ok(p) = area.build() {
+                window.paint_path(p, c(FACE).opacity(0.14));
             }
-            let mut line = PathBuilder::stroke(px(2.));
+            let mut line = PathBuilder::stroke(px(2.2));
             for (i, p) in pts.iter().enumerate() {
                 if i == 0 { line.move_to(*p) } else { line.line_to(*p) }
             }
             if let Ok(p) = line.build() {
-                window.paint_path(p, col);
+                window.paint_path(p, c(FACE));
             }
         },
     )
-    .size_full()
+    .size_full();
+    chart = chart.child(div().absolute().left(px(LEFT)).right_0().top(px(TOP)).h(px(plot_h)).child(plot));
+    // The times under it: the span's start, five between and now.
+    const MARKS: usize = 7;
+    let mut times = div().absolute().left(px(LEFT)).right_0().bottom_0().h(px(16.)).flex().justify_between().text_size(px(T_XS)).font_features(tnum()).text_color(c(DIM));
+    for i in 0..MARKS {
+        let words = if i + 1 == MARKS { root.tr("gs.colNow") } else { moment(now - span + span * i as i64 / (MARKS as i64 - 1), span) };
+        times = times.child(div().flex_none().child(words));
+    }
+    chart.child(times)
 }
 
 // ───────────────────────── the table (Leads Data Table + Spark Table) ─────────────────────────
 
+/// A state as a badge in its colour (Tremor's table): square-cornered as the change badges are.
+fn badge(words: String, tone: u32) -> Div {
+    div().h(px(22.)).max_w_full().min_w_0().px(px(8.)).flex().flex_none().items_center().rounded(px(6.)).bg(ca(tone, 0.14)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(div().min_w_0().truncate().child(words))
+}
+
 /// A row's state: quiet too long (its script stopped), playing and for how long, or not playing. With the collector
 /// tracking, an account it no longer reads has left the game (its Roblox closed): not playing, not quiet.
-fn state_pill(root: &Root, vault: Option<&Value>, user: i64, at: i64, now: i64) -> Div {
+fn state_pill(root: &Root, vault: Option<&Value>, user: i64, place: i64, at: i64, now: i64) -> Div {
     let playing = vault.is_some_and(acc::in_game);
     let collector = automatic::status() == automatic::Status::Running;
-    let read = !collector || automatic::seen().iter().any(|s| s.user == user && s.sent_at.is_some_and(|t| now - t <= 90));
+    // (Read in this game: the same account's numbers from another game say nothing of this row.)
+    let read = !collector || automatic::seen().iter().any(|s| s.user == user && (place <= 0 || s.place == place) && s.error.is_none() && s.sent_at.is_some_and(|t| now - t <= 90));
     if now - at > SILENT && (playing || (vault.is_none() && read)) {
-        return tint_pill(root.i18n.tv("gs.silent", &[("t", &crate::time::span(now - at))]), WARN);
+        return badge(root.i18n.tv("gs.silent", &[("t", &crate::time::span(now - at))]), WARN);
     }
     if let Some(a) = vault.filter(|a| acc::in_game(a)) {
         let since = a.pointer("/session/since").and_then(Value::as_str).and_then(crate::time::iso_secs);
         return match since {
-            Some(t) => tint_pill(root.i18n.tv("gs.playing", &[("t", &crate::time::span(now - t))]), OK),
-            None => tint_pill(root.tr("gs.playingNow"), OK),
+            Some(t) => badge(root.i18n.tv("gs.playing", &[("t", &crate::time::span(now - t))]), OK),
+            None => badge(root.tr("gs.playingNow"), OK),
         };
     }
     if now - at <= SILENT && read {
-        return tint_pill(root.tr("gs.sending"), OK);
+        return badge(root.tr("gs.sending"), OK);
     }
-    tint_pill(root.tr("gs.notPlaying"), DIM)
+    badge(root.tr("gs.notPlaying"), MUTED)
 }
 
-/// The header's words: small, quiet capitals (the references' table heads).
+/// A column's head (Tremor's): its whole name, on a second line rather than cut short.
 fn head(text: String) -> Div {
-    div().truncate().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(text.to_uppercase())
+    div().min_w_0().line_clamp(2).text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(text)
 }
 
+thread_local! {
+    /// The stats left out of the table (the Columns menu), by name.
+    static HIDDEN: RefCell<std::collections::HashSet<String>> = RefCell::new(std::collections::HashSet::new());
+    static COLS_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// When a click outside the open menu closed it: the same click on its button then only closes it.
+    static COLS_CLOSED: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+}
+
+/// The Columns button and its menu: every stat of the game with a tick when the table shows it.
+fn columns_menu(root: &Root, names: &[(String, Kind)], cx: &mut Context<Root>) -> Div {
+    let open = COLS_OPEN.with(Cell::get);
+    let mut wrap = div().relative().flex_none().child(Button::new("gs-cols", root.tr("gs.columns")).icon("rows").on_click(cx.listener(|_, _, _, cx| {
+        let just = COLS_CLOSED.with(Cell::get).is_some_and(|at| at.elapsed().as_millis() < 300);
+        COLS_CLOSED.with(|c| c.set(None));
+        COLS_OPEN.with(|o| o.set(!just && !o.get()));
+        cx.notify();
+    })));
+    if acc::pop_alive("gs-cols", open) {
+        let mut menu = div()
+            .id("gs-cols-menu")
+            .occlude()
+            .min_w(px(220.))
+            .max_h(px(360.))
+            .overflow_y_scroll()
+            .p(px(4.))
+            .rounded(px(R_M))
+            .bg(c(RAISED))
+            .border_1()
+            .border_color(c(LINE))
+            .flex()
+            .flex_col()
+            .on_mouse_down_out(cx.listener(|_, _, _, cx| {
+                if COLS_OPEN.with(Cell::get) {
+                    COLS_OPEN.with(|o| o.set(false));
+                    COLS_CLOSED.with(|c| c.set(Some(std::time::Instant::now())));
+                    cx.notify();
+                }
+            }));
+        for (i, (name, _)) in names.iter().enumerate() {
+            let on = !HIDDEN.with(|h| h.borrow().contains(name));
+            let flip = name.clone();
+            menu = menu.child(
+                menu_row(("gs-col-pick", i))
+                    .text_color(if on { c(TEXT) } else { c(TEXT_2) })
+                    .child(div().min_w_0().flex_1().truncate().child(name.clone()))
+                    .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        HIDDEN.with(|h| {
+                            let mut h = h.borrow_mut();
+                            if !h.remove(&flip) {
+                                h.insert(flip.clone());
+                            }
+                        });
+                        cx.notify();
+                    })),
+            );
+        }
+        wrap = wrap.child(popup(PopAt::BelowRight(40.), "gs-cols-pop", open, menu));
+    }
+    wrap
+}
+
+/// The accounts (Tremor's Details table): a row each with its face, its state, its numbers lined up at the right under
+/// their whole names, the picked stat's line over the span and when it last sent; the picked stat's column first and
+/// the rows by it, highest first. Its foot says how many and turns the pages.
 #[allow(clippy::too_many_arguments)]
-fn table(root: &Root, rows: &[(i64, &Account)], names: &[(String, Kind)], pics: &Pics, trend: Option<&str>, per: game_stats::Per, span: i64, now: i64, w: f32, cx: &mut Context<Root>) -> Div {
+fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names: &[(String, Kind)], trend: Option<&str>, span: i64, now: i64, w: f32, cx: &mut Context<Root>) -> Div {
     let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
-    const PAD: f32 = 16.;
+    const PAD: f32 = 18.;
+    const CELL: f32 = 12.;
     let inner = w - 2. * PAD;
     let wide = inner >= 980.;
-    let (acc_w, state_w, trend_w, upd_w) = (if wide { 210. } else { 170. }, if wide { 200. } else { 0. }, if inner >= 780. { 190. } else { 0. }, 96.);
+    let (acc_w, state_w, trend_w, upd_w) = (if wide { 200. } else { 170. }, if inner >= 860. { 130. } else { 0. }, if inner >= 760. { 140. } else { 0. }, 100.);
     let room = inner - acc_w - state_w - trend_w - upd_w;
-    let most = ((room / 104.).floor() as usize).max(1);
-    // The trend's stat always has its column; then the others in their order, as many as fit.
+    let most = ((room / 96.).floor() as usize).max(1);
+    // The picked stat always has its column; then the others the Columns menu leaves in, as many as fit.
+    let hidden = HIDDEN.with(|h| h.borrow().clone());
     let mut cols: Vec<&(String, Kind)> = names.iter().filter(|(n, _)| Some(n.as_str()) == trend).collect();
-    cols.extend(names.iter().filter(|(n, _)| Some(n.as_str()) != trend));
+    cols.extend(names.iter().filter(|(n, _)| Some(n.as_str()) != trend && !hidden.contains(n)));
     cols.truncate(most);
     let col_w = (room / cols.len().max(1) as f32).floor();
     let hover = HOVER.with(Cell::get);
     let at_t = hover.map(|f| now - span + (span as f32 * f) as i64);
 
-    // Rows sorted by the trend's stat, highest first.
+    // Rows sorted by the picked stat, highest first.
     let mut sorted: Vec<(i64, &Account)> = rows.to_vec();
     if let Some(t) = trend {
         sorted.sort_by(|a, b| {
@@ -823,29 +1143,40 @@ fn table(root: &Root, rows: &[(i64, &Account)], names: &[(String, Kind)], pics: 
     let page = PAGE.with(Cell::get).min(total.saturating_sub(1) / ROWS);
     let shown = &sorted[page * ROWS..((page + 1) * ROWS).min(total)];
 
-    // The header.
-    let mut header = div().h(px(38.)).px(px(PAD)).flex().items_center().border_b_1().border_color(c(LINE));
-    header = header.child(div().w(px(acc_w)).flex_none().child(head(root.tr("gs.account"))));
+    let caption = div()
+        .px(px(PAD))
+        .pt(px(14.))
+        .pb(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(div().flex_1().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(root.tr("gs.accounts")))
+        .child(columns_menu(root, names, cx));
+
+    // The header: the names at their columns' foot, numbers' at the right.
+    let cell = |wd: f32| div().w(px(wd)).flex_none().min_w_0().px(px(CELL));
+    let mut header = div().px(px(PAD - CELL)).py(px(10.)).flex().items_end().border_t_1().border_b_1().border_color(c(LINE));
+    header = header.child(cell(acc_w).child(head(root.tr("gs.account"))));
     if state_w > 0. {
-        header = header.child(div().w(px(state_w)).flex_none().child(head(root.tr("gs.state"))));
+        header = header.child(cell(state_w).child(head(root.tr("gs.state"))));
     }
     for (i, (name, _)) in cols.iter().enumerate() {
         let on = Some(name.as_str()) == trend;
         let pick = name.clone();
-        let mark = stat_mark(pics, name, 16., false, cx);
         header = header.child(
             div()
                 .id(("gs-col", i))
                 .w(px(col_w))
                 .flex_none()
-                .pr(px(10.))
+                .min_w_0()
+                .px(px(CELL))
                 .flex()
-                .items_center()
-                .gap(px(6.))
+                .items_end()
+                .justify_end()
+                .gap(px(4.))
                 .cursor_pointer()
-                .when(on, |d| d.child(div().size(px(6.)).flex_none().rounded_full().bg(c(FACE))))
-                .child(mark)
-                .child(head(name.clone()).when(on, |d| d.text_color(c(TEXT))))
+                .when(on, |d| d.child(div().flex_none().mb(px(2.)).child(icon("chevronDown", 12., c(FACE)))))
+                .child(head(name.clone()).text_right().when(on, |d| d.text_color(c(TEXT))))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     PICK.with(|p| *p.borrow_mut() = Some(pick.clone()));
                     HOVER.with(|h| h.set(None));
@@ -859,15 +1190,16 @@ fn table(root: &Root, rows: &[(i64, &Account)], names: &[(String, Kind)], pics: 
             (None, Some(name)) => root.i18n.tv("gs.trendOf", &[("name", name), ("span", &root.tr(SPANS.iter().find(|(s, _)| *s == span).map(|(_, k)| *k).unwrap_or("gs.d1")))]),
             _ => root.tr("gs.trend"),
         };
-        header = header.child(div().w(px(trend_w)).flex_none().pr(px(12.)).child(head(words).when(at_t.is_some(), |d| d.text_color(c(FACE)))));
+        header = header.child(cell(trend_w).child(head(words).when(at_t.is_some(), |d| d.text_color(c(FACE)))));
     }
-    header = header.child(div().w(px(upd_w)).flex_none().flex().justify_end().child(head(root.tr("gs.updated"))));
+    header = header.child(cell(upd_w).flex().justify_end().child(head(root.tr("gs.updated")).text_right()));
 
     let mut list = div().flex().flex_col();
+    let count = shown.len();
     for (ri, (user, a)) in shown.iter().enumerate() {
         let vault = root.accounts().iter().find(|x| user_of(x) == *user);
         // (Playing says so only when the account plays this game: its numbers from another game are its own rows.)
-        let playing_here = vault.filter(|v| a.place > 0 && acc::game_place(v) == Some(a.place));
+        let playing_here = vault.filter(|v| a.place > 0 && store.same_game(acc::game_place(v), a.place));
         let name = match vault {
             Some(v) => acc::label(v),
             None if hide => root.tr("gs.other"),
@@ -875,86 +1207,78 @@ fn table(root: &Root, rows: &[(i64, &Account)], names: &[(String, Kind)], pics: 
             None => root.tr("gs.other"),
         };
         let face = match vault {
-            Some(v) => acc::face(v, 32., c(PANEL), cx),
-            None => div().size(px(32.)).flex_none().rounded(px(10.)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("user", 15., c(MUTED))),
+            Some(v) => acc::face(v, 26., c(PANEL), cx),
+            None => div().size(px(26.)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("user", 13., c(MUTED))),
         };
+        let state = state_pill(root, playing_here.or(vault.filter(|_| a.place <= 0)), *user, a.place, a.at, now);
         let mut row = div()
             .id(("gs-row", ri))
-            .h(px(58.))
-            .px(px(PAD))
+            .h(px(46.))
+            .px(px(PAD - CELL))
             .flex()
             .items_center()
-            .when(ri > 0, |d| d.border_t_1().border_color(ca(WHITE, 0.06)))
-            .hover(|d| d.bg(ca(WHITE, 0.025)))
+            .when(ri + 1 < count, |d| d.border_b_1().border_color(c(LINE)))
+            .hover(|d| d.bg(c(RAISED)))
             .child(
-                div()
-                    .w(px(acc_w))
-                    .flex_none()
-                    .min_w_0()
-                    .pr(px(10.))
+                cell(acc_w)
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .child(face)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
-                            .when(state_w <= 0., |d| d.child(div().min_w_0().flex().child(state_pill(root, playing_here.or(vault.filter(|_| a.place <= 0)), *user, a.at, now)))),
-                    ),
+                    .child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name)),
             );
         if state_w > 0. {
-            row = row.child(div().w(px(state_w)).flex_none().min_w_0().overflow_hidden().pr(px(10.)).flex().child(state_pill(root, playing_here.or(vault.filter(|_| a.place <= 0)), *user, a.at, now)));
+            row = row.child(cell(state_w).overflow_hidden().flex().child(state));
         }
-        for (name, kind) in &cols {
+        for (name, _) in &cols {
             let st = a.stat(name);
             let on = Some(name.as_str()) == trend;
-            let (main, sub, sub_col): (String, Option<String>, u32) = match st {
-                None => ("—".into(), None, MUTED),
-                Some(s) if s.kind == Kind::Text => (s.text.clone(), None, MUTED),
+            let (words, tone): (String, u32) = match st {
+                None => ("—".into(), MUTED),
+                Some(s) if s.kind == Kind::Text => (s.text.clone(), TEXT_2),
                 Some(s) => match at_t.filter(|_| on) {
-                    Some(t) => (s.at(t).map(short).unwrap_or_else(|| "—".into()), Some(moment(t, span)), FACE),
-                    None => match kind {
-                        Kind::Currency => match s.per_hour(now) {
-                            Some(r) => (short(s.value), Some(rate_words(root, per, r)), if r < 0. { BAD } else if r > 0. { OK } else { MUTED }),
-                            None => (short(s.value), None, MUTED),
-                        },
-                        Kind::Progress => (short(s.value), Some(root.i18n.tv("gs.best", &[("n", &short(s.best))])), MUTED),
-                        _ => (short(s.value), None, MUTED),
-                    },
+                    Some(t) => (s.at(t).map(|v| as_kind(v, s.kind, s.max)).unwrap_or_else(|| "—".into()), FACE),
+                    None => (as_kind(s.value, s.kind, s.max), TEXT),
                 },
             };
-            row = row.child(
-                div()
-                    .w(px(col_w))
-                    .flex_none()
-                    .min_w_0()
-                    .pr(px(10.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .child(div().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(TEXT)).child(main))
-                    .when_some(sub, |d, t| d.child(div().truncate().text_size(px(T_XS)).font_features(tnum()).text_color(c(sub_col)).child(t))),
-            );
+            row = row.child(cell(col_w).flex().justify_end().child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(c(tone)).child(words)));
         }
         if trend_w > 0. {
             let line: Vec<Option<f64>> = match trend.and_then(|t| a.stat(t)).filter(|s| s.numeric()) {
                 Some(s) => (0..LINE_N).map(|i| s.at(now - span + span * i as i64 / (LINE_N as i64 - 1))).collect(),
                 None => Vec::new(),
             };
-            row = row.child(div().w(px(trend_w)).flex_none().pr(px(12.)).h(px(34.)).child(spark(ri, line, hover, cx)));
+            row = row.child(cell(trend_w).h(px(26.)).child(spark(ri, line, hover, cx)));
         }
-        row = row.child(div().w(px(upd_w)).flex_none().flex().justify_end().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(crate::time::ago(now - a.at, &root.i18n)));
+        row = row.child(cell(upd_w).flex().justify_end().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(crate::time::ago(now - a.at, &root.i18n)));
         list = list.child(row);
     }
-    let card = surface().overflow_hidden().flex().flex_col().child(header).child(list);
-    div().flex().flex_col().gap(px(8.)).child(card).children(crate::pages::pager(root, "gs-page", page, ROWS, total, false, false, |_, to, cx| {
-        PAGE.with(|p| p.set(to));
-        cx.notify();
-    }, cx))
+
+    // The foot: how many, the rows shown and the pages.
+    let (from, to) = (page * ROWS + 1, ((page + 1) * ROWS).min(total));
+    let n = |v: usize| thousands(v as i64);
+    let foot = div()
+        .px(px(PAD))
+        .py(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .border_t_1()
+        .border_color(c(LINE))
+        .text_size(px(T_S))
+        .text_color(c(MUTED))
+        .font_features(tnum())
+        .child(div().flex_1().min_w_0().truncate().child(root.i18n.tv("gs.accountsN", &[("n", &total.to_string())])))
+        .when(total > 0, |d| d.child(div().flex_none().child(root.i18n.tv("club.showing", &[("a", &n(from)), ("b", &n(to)), ("n", &n(total))]))))
+        .child(IconButton::new(("gs-page", 0usize), "chevronLeft").size(28.).tip(root.tr("rx.prev")).disabled(page == 0).on_click(cx.listener(move |_, _, _, cx| {
+            PAGE.with(|p| p.set(page.saturating_sub(1)));
+            cx.notify();
+        })))
+        .child(IconButton::new(("gs-page", 1usize), "chevronRight").size(28.).tip(root.tr("rx.next")).disabled(to >= total).on_click(cx.listener(move |_, _, _, cx| {
+            PAGE.with(|p| p.set(page + 1));
+            cx.notify();
+        })));
+    surface().flex().flex_col().child(caption).child(header).child(list).child(foot)
 }
 
 /// A row's trend line (green going up over the span, red going down), and the shared crosshair: the mouse along any

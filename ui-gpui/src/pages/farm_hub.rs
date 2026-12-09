@@ -124,51 +124,73 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 
 // ───────────────────────── the column on the left ─────────────────────────
 
-/// A game in the column: its key, its words, its picture, how many accounts, not tracked.
+/// A game in the column: its key, its words, its picture, how many accounts and how many play it now, not tracked.
 pub struct Item {
     pub key: String,
     pub name: String,
     pub icon: Option<String>,
     pub accounts: usize,
+    pub playing: usize,
     pub muted: bool,
 }
 
-pub const RAIL_W: f32 = 224.;
+/// The column's width, beside the page (its padding inside).
+pub const RAIL_W: f32 = 248.;
 
-fn rail_row(id: impl Into<ElementId>, on: bool) -> Hot {
-    menu_row(id)
-        .h(px(38.))
+/// A line in the column (Umami's / Tremor's left column): its picture, its name on up to two lines and a line under
+/// it; the one shown on the theme's raised ground.
+fn rail_item(id: impl Into<ElementId>, on: bool) -> Hot {
+    hot(id)
         .w_full()
         .px(px(10.))
-        .border_1()
-        .edge(if on { ca(FACE, 0.25) } else { ca(WHITE, 0.) }, if on { ca(FACE, 0.40) } else { ca(WHITE, 0.10) })
-        .tones(if on { ca(FACE, 0.11) } else { ca(WHITE, 0.) }, if on { ca(FACE, 0.17) } else { ca(WHITE, 0.05) })
-        .text_color(c(if on { TEXT } else { TEXT_2 }))
-        .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+        .py(px(8.))
+        .rounded(px(R_M))
+        .flex()
+        .items_center()
+        .gap(px(11.))
+        .cursor_pointer()
+        .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { c(RAISED) })
 }
 
-fn rail_label(words: String) -> Div {
-    div().mt(px(4.)).mb(px(2.)).px(px(10.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(words)
+/// A line's words: its name (two lines at most) and what is under it.
+fn rail_words(name: String, under: Div) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(1.))
+        .child(div().text_size(px(T_M)).line_height(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).line_clamp(2).child(name))
+        .child(under.text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)))
 }
 
-/// The games tracked, then the Community. `picked`: the game shown; `set_game` picks another.
-pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, set_game: impl Fn(&str) + Clone + 'static, cx: &mut Context<Root>) -> Div {
+/// The games tracked, then the Community. `side`: the column beside the page (its title over it, the list scrolling,
+/// the Community at its foot); else a plain list over the page. `picked`: the game shown; `set_game` picks another.
+pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_game: impl Fn(&str) + Clone + 'static, cx: &mut Context<Root>) -> Div {
     let v = view();
-    let mut col = div().w(px(RAIL_W)).flex_none().flex().flex_col().gap(px(3.)).child(rail_label(root.tr("gs.games")));
+    let mut list = div().id("gs-rail-list").flex().flex_col().gap(px(2.));
+    if side {
+        list = list.flex_1().min_h_0().overflow_y_scroll();
+    }
     for (i, g) in items.iter().enumerate() {
         let on = v != View::Hub && picked == Some(g.key.as_str());
         let key = g.key.clone();
         let set = set_game.clone();
-        let pic = g.icon.as_deref().and_then(|u| images::pic_sq(u, 22., cx));
-        col = col.child(
-            rail_row(("gs-rail", i), on)
+        let pic = g.icon.as_deref().and_then(|u| images::pic_sq(u, 36., cx));
+        let under = div()
+            .flex()
+            .gap(px(8.))
+            .overflow_hidden()
+            .child(div().flex_none().child(root.i18n.tv("gs.accountsN", &[("n", &g.accounts.to_string())])))
+            .when(g.playing > 0, |d| d.child(div().flex_none().text_color(c(OK)).child(root.i18n.tv("gs.playingN", &[("n", &g.playing.to_string())]))));
+        list = list.child(
+            rail_item(("gs-rail", i), on)
                 .when(g.muted, |d| d.opacity(0.55))
                 .child(match pic {
-                    Some(p) => img(p).size(px(22.)).flex_none().rounded(px(6.)).object_fit(ObjectFit::Cover).into_any_element(),
-                    None => mark_chip("trendUp", MUTED, 22.).into_any_element(),
+                    Some(p) => img(p).size(px(36.)).flex_none().rounded(px(9.)).object_fit(ObjectFit::Cover).into_any_element(),
+                    None => mark_chip("trendUp", MUTED, 36.).into_any_element(),
                 })
-                .child(div().flex_1().min_w_0().truncate().child(g.name.clone()))
-                .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(g.accounts.to_string()))
+                .child(rail_words(g.name.clone(), under))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     set(&key);
                     if view() != View::Stats {
@@ -179,18 +201,36 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, set_game: impl Fn
         );
     }
     if items.is_empty() {
-        col = col.child(div().px(px(10.)).py(px(6.)).text_size(px(T_S)).text_color(c(DIM)).child(root.tr("gs.noGamesYet")));
+        list = list.child(div().px(px(10.)).py(px(6.)).text_size(px(T_S)).text_color(c(DIM)).child(root.tr("gs.noGamesYet")));
     }
-    col.child(div().my(px(8.)).h(px(1.)).bg(c(LINE))).child(
-        rail_row("gs-rail-hub", v == View::Hub)
-            .child(icon("users", 17., if v == View::Hub { c(FACE) } else { c(MUTED) }))
-            .child(div().flex_1().min_w_0().truncate().child(root.tr("gs.community")))
-            .on_click(cx.listener(|r, _, _, cx| {
-                go(View::Hub);
-                load_hub(r, false, cx);
-                cx.notify();
-            })),
-    )
+    let hub_on = v == View::Hub;
+    let community = rail_item("gs-rail-hub", hub_on)
+        .child(div().size(px(36.)).flex_none().rounded(px(9.)).bg(c(RAISED)).flex().items_center().justify_center().child(icon("globe", 18., if hub_on { c(FACE) } else { c(TEXT_2) })))
+        .child(rail_words(root.tr("gs.community"), div().truncate().child(root.tr("gs.communityShort"))))
+        .on_click(cx.listener(|r, _, _, cx| {
+            go(View::Hub);
+            load_hub(r, false, cx);
+            cx.notify();
+        }));
+    let label = div().px(px(10.)).pt(px(4.)).pb(px(6.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(DIM)).child(root.tr("gs.games").to_uppercase());
+    if !side {
+        return div().w_full().flex().flex_col().gap(px(2.)).child(label).child(list).child(div().mt(px(6.)).child(community));
+    }
+    div()
+        .w(px(RAIL_W))
+        .flex_none()
+        .h_full()
+        .px(px(14.))
+        .pt(px(22.))
+        .pb(px(14.))
+        .border_r_1()
+        .border_color(c(LINE))
+        .flex()
+        .flex_col()
+        .child(div().px(px(10.)).pb(px(14.)).text_size(px(20.)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(root.tr("gs.title")))
+        .child(label)
+        .child(list)
+        .child(div().mt(px(8.)).pt(px(8.)).border_t_1().border_color(c(LINE)).child(community))
 }
 
 // ───────────────────────── a game's own setup ─────────────────────────

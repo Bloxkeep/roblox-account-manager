@@ -57,6 +57,8 @@ pub enum Kind {
     Number,
     Currency,
     Progress,
+    /// A time left, in seconds (an event's or a round's timer).
+    Time,
     Text,
 }
 
@@ -75,6 +77,13 @@ pub struct Stat {
     /// The game's own picture for it (a Roblox image asset the script found in the game's screens), 0 for none.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub icon: i64,
+    /// The place that last sent it, 0 when not known: a game's other places (a lobby, its matches) don't send it, and
+    /// it stays while the account is there.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub place: i64,
+    /// What it counts toward, as the game shows it ("34/50": 50), 0 for none.
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub max: f64,
     /// (seconds since 1970, value), oldest first; none for a word.
     #[serde(default)]
     pub points: Vec<(i64, f64)>,
@@ -201,6 +210,9 @@ pub struct Store {
     /// The games not tracked (their keys): a report from one keeps only that the account is there.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub muted: BTreeSet<String>,
+    /// Each place's universe, as Roblox told it: a game's places (a lobby and its matches) are kept as one game.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub universes: BTreeMap<i64, i64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -227,14 +239,80 @@ impl Store {
         store
     }
 
-    fn account_for_report(&mut self, user: i64, place: i64, game: &str) -> &mut Account {
-        let account = self.games.entry(game_key(place, game)).or_default().entry(user).or_default();
+    /// The key a place's numbers are kept under: its universe's once that is known.
+    pub fn key(&self, place: i64, name: &str) -> String {
+        match self.universes.get(&place) {
+            Some(u) if place > 0 => format!("u{u}"),
+            _ => game_key(place, name),
+        }
+    }
+
+    /// Whether two places are of one game (one place, or one universe).
+    pub fn same_game(&self, a: Option<i64>, b: i64) -> bool {
+        let Some(a) = a.filter(|a| *a > 0) else { return false };
+        a == b || matches!((self.universes.get(&a), self.universes.get(&b)), (Some(x), Some(y)) if x == y)
+    }
+
+    /// A place's universe is known: its numbers kept apart till now join the universe's (and whether it was tracked).
+    fn join(&mut self, place: i64, universe: i64) {
+        self.universes.insert(place, universe);
+        let (from, to) = (game_key(place, ""), format!("u{universe}"));
+        if self.muted.remove(&from) {
+            self.muted.insert(to.clone());
+        }
+        let Some(old) = self.games.remove(&from) else { return };
+        let into = self.games.entry(to).or_default();
+        for (user, a) in old {
+            let a = match into.remove(&user) {
+                Some(b) => merged(a, b),
+                None => a,
+            };
+            into.insert(user, a);
+        }
+    }
+
+    fn account_for_report(&mut self, key: &str, user: i64, place: i64, game: &str) -> &mut Account {
+        let account = self.games.entry(key.to_owned()).or_default().entry(user).or_default();
         account.place = place;
         if !game.is_empty() {
             account.game = game.to_owned();
         }
         account
     }
+}
+
+/// One account's numbers from two places of a game, as one: the newer report's place and name, each number's points
+/// together.
+fn merged(a: Account, b: Account) -> Account {
+    let (mut new, old) = if a.at >= b.at { (a, b) } else { (b, a) };
+    for s in new.stats.iter_mut().filter(|s| s.place == 0) {
+        s.place = new.place;
+    }
+    for mut s in old.stats {
+        if s.place == 0 {
+            s.place = old.place;
+        }
+        let room = new.stats.len() < MOST_STATS;
+        match new.stats.iter_mut().find(|x| x.name == s.name) {
+            Some(x) => {
+                x.points.append(&mut s.points);
+                x.points.sort_by_key(|p| p.0);
+                x.points.dedup_by_key(|p| p.0);
+                x.best = x.best.max(s.best);
+                if x.icon == 0 {
+                    x.icon = s.icon;
+                }
+            }
+            None if room => new.stats.push(s),
+            None => {}
+        }
+    }
+    for (mine, theirs) in [(&mut new.game, old.game), (&mut new.icon, old.icon), (&mut new.name, old.name)] {
+        if mine.is_empty() {
+            *mine = theirs;
+        }
+    }
+    new
 }
 
 static FILE: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -282,14 +360,16 @@ pub fn set_tracked(key: &str, on: bool) {
 pub fn tracking_now() -> Vec<i64> {
     static TOLD: Mutex<Option<HashMap<i64, i64>>> = Mutex::new(None);
     let now = crate::time::now_secs();
-    let muted = STORE.hold().muted.clone();
-    let mut places: Vec<i64> = automatic::seen()
+    let seen = automatic::seen();
+    let st = STORE.hold();
+    let mut places: Vec<i64> = seen
         .into_iter()
-        .filter(|s| s.place > 0 && s.sent_at.is_some_and(|t| now - t <= 90) && !muted.contains(&game_key(s.place, "")))
+        .filter(|s| s.place > 0 && s.sent_at.is_some_and(|t| now - t <= 90) && !st.muted.contains(&st.key(s.place, "")))
         .map(|s| s.place)
         .collect();
     places.sort_unstable();
     places.dedup();
+    drop(st);
     for &place in &places {
         let Some(id) = setup::load(place).from else { continue };
         let day = now.div_euclid(86_400);
@@ -367,9 +447,16 @@ pub fn start() {
         return;
     }
     // (Games kept from before a game's name was asked: named now, not only once a report comes again.)
-    let unnamed: Vec<i64> = STORE.hold().games.values().flat_map(|accounts| accounts.values()).filter(|a| a.place > 0 && a.game.is_empty()).map(|a| a.place).collect();
-    for place in unnamed {
-        learn_game(place);
+    // (And grouped by game: places kept before their universe was asked.)
+    let asked: Vec<(i64, bool)> = {
+        let st = STORE.hold();
+        let mut out: Vec<(i64, bool)> = st.games.values().flat_map(|accounts| accounts.values()).filter(|a| a.place > 0 && (a.game.is_empty() || !st.universes.contains_key(&a.place))).map(|a| (a.place, a.game.is_empty())).collect();
+        out.sort_unstable();
+        out.dedup_by_key(|p| p.0);
+        out
+    };
+    for (place, name) in asked {
+        learn_game(place, name);
     }
     let mut listener: Option<TcpListener> = None;
     let _ = crate::threads::keep("game-stats", move || {
@@ -487,6 +574,7 @@ fn kind_of(word: &str) -> Option<Kind> {
     match word.to_ascii_lowercase().as_str() {
         "currency" | "money" | "coin" | "coins" => Some(Kind::Currency),
         "progress" | "level" | "wave" => Some(Kind::Progress),
+        "time" | "timer" | "countdown" => Some(Kind::Time),
         "text" | "word" => Some(Kind::Text),
         "number" => Some(Kind::Number),
         _ => None,
@@ -508,87 +596,10 @@ fn take(v: &Value, now: i64) -> Result<(), String> {
     .ok_or("userId is missing")?;
     let stats = v.get("stats").and_then(Value::as_object).ok_or("stats is missing")?;
     let named = v.get("game").and_then(Value::as_str).is_some_and(|g| !g.trim().is_empty());
-    if let Some(place) = v.get("placeId").and_then(Value::as_i64).filter(|p| *p > 0 && !named) {
-        learn_game(place);
+    if let Some(place) = v.get("placeId").and_then(Value::as_i64).filter(|p| *p > 0) {
+        learn_game(place, !named);
     }
-    {
-        let mut st = STORE.hold();
-        let place = v.get("placeId").and_then(Value::as_i64).filter(|p| *p > 0).unwrap_or(0);
-        let game = v.get("game").and_then(Value::as_str).map(|g| clip(g, MOST_NAME * 2)).unwrap_or_default();
-        let muted = st.muted.contains(&game_key(place, &game));
-        let acc = st.account_for_report(user, place, &game);
-        if let Some(n) = v.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()) {
-            acc.name = clip(n, MOST_NAME);
-        }
-        acc.at = now;
-        // (A report holds every number tracked: one it no longer holds was turned off or isn't a stat.)
-        if !muted {
-            let sent: std::collections::HashSet<String> = stats.keys().map(|n| clip(n, MOST_NAME)).collect();
-            acc.stats.retain(|s| sent.contains(&s.name));
-        }
-        for (name, raw) in stats.iter().filter(|_| !muted) {
-            let name = clip(name, MOST_NAME);
-            if name.is_empty() {
-                continue;
-            }
-            let (raw, said, icon) = match raw {
-                Value::Object(o) => (o.get("value").cloned().unwrap_or(Value::Null), o.get("kind").and_then(Value::as_str).and_then(kind_of), o.get("icon").and_then(asset_id)),
-                other => (other.clone(), None, None),
-            };
-            let (number, text) = match &raw {
-                Value::Number(n) => (n.as_f64().filter(|f| f.is_finite()), String::new()),
-                Value::Bool(b) => (Some(if *b { 1. } else { 0. }), String::new()),
-                Value::String(s) => (number_in(s), clip(s, MOST_TEXT)),
-                _ => continue,
-            };
-            let kind = match (said, number) {
-                (Some(Kind::Text), _) | (_, None) => Kind::Text,
-                (Some(k), Some(_)) => k,
-                (None, Some(_)) => acc.stat(&name).map(|s| s.kind).filter(|k| *k != Kind::Text).unwrap_or(Kind::Number),
-            };
-            let i = match acc.stats.iter().position(|s| s.name == name) {
-                Some(i) => i,
-                None => {
-                    if acc.stats.len() >= MOST_STATS {
-                        continue;
-                    }
-                    acc.stats.push(Stat { name: name.clone(), ..Default::default() });
-                    acc.stats.len() - 1
-                }
-            };
-            let s = &mut acc.stats[i];
-            s.kind = kind;
-            if let Some(icon) = icon {
-                s.icon = icon;
-            }
-            if kind == Kind::Text {
-                s.text = text;
-                s.value = 0.;
-                s.points.clear();
-                s.recent.clear();
-                continue;
-            }
-            let value = number.unwrap_or(0.);
-            s.text.clear();
-            s.value = value;
-            s.observe_recent(now, value);
-            s.best = if s.points.is_empty() { value } else { s.best.max(value) };
-            match s.points.last_mut() {
-                // Within the minute: the minute's point becomes the latest.
-                Some(last) if now - last.0 < STEP && now >= last.0 => last.1 = value,
-                _ => s.points.push((now, value)),
-            }
-            if s.points.len() % 64 == 0 {
-                thin(&mut s.points, now);
-            }
-        }
-        // In the report's order: the collector sends the player's picks, then its strongest finds, first (the page's
-        // big cards are the first numbers).
-        if !muted {
-            let order: Vec<String> = stats.keys().map(|n| clip(n, MOST_NAME)).collect();
-            acc.stats.sort_by_key(|s| order.iter().position(|n| *n == s.name).unwrap_or(usize::MAX));
-        }
-    }
+    record(&mut STORE.hold(), user, stats, v, now);
     VERSION.fetch_add(1, Ordering::AcqRel);
     DIRTY.store(true, Ordering::Release);
     let due = {
@@ -612,22 +623,126 @@ fn take(v: &Value, now: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// One report into the kept numbers.
+fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: &Value, now: i64) {
+    let place = v.get("placeId").and_then(Value::as_i64).filter(|p| *p > 0).unwrap_or(0);
+    let game = v.get("game").and_then(Value::as_str).map(|g| clip(g, MOST_NAME * 2)).unwrap_or_default();
+    let key = st.key(place, &game);
+    let muted = st.muted.contains(&key);
+    let acc = st.account_for_report(&key, user, place, &game);
+    if let Some(n) = v.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()) {
+        acc.name = clip(n, MOST_NAME);
+    }
+    acc.at = now;
+    // (A report holds every number tracked: one it no longer holds was turned off or isn't a stat.)
+    if !muted {
+        let sent: std::collections::HashSet<String> = stats.keys().map(|n| clip(n, MOST_NAME)).collect();
+        // (A number another place of the game sent stays: the lobby doesn't send a match's wave.)
+        acc.stats.retain(|s| sent.contains(&s.name) || (s.place > 0 && s.place != place));
+    }
+    for (name, raw) in stats.iter().filter(|_| !muted) {
+        let name = clip(name, MOST_NAME);
+        if name.is_empty() {
+            continue;
+        }
+        let max = raw.as_object().and_then(|o| o.get("max")).and_then(Value::as_f64).filter(|m| m.is_finite() && *m > 0.).unwrap_or(0.);
+        let (raw, said, icon) = match raw {
+            Value::Object(o) => (o.get("value").cloned().unwrap_or(Value::Null), o.get("kind").and_then(Value::as_str).and_then(kind_of), o.get("icon").and_then(asset_id)),
+            other => (other.clone(), None, None),
+        };
+        let (number, text) = match &raw {
+            Value::Number(n) => (n.as_f64().filter(|f| f.is_finite()), String::new()),
+            Value::Bool(b) => (Some(if *b { 1. } else { 0. }), String::new()),
+            Value::String(s) => (number_in(s), clip(s, MOST_TEXT)),
+            _ => continue,
+        };
+        let kind = match (said, number) {
+            (Some(Kind::Text), _) | (_, None) => Kind::Text,
+            (Some(k), Some(_)) => k,
+            (None, Some(_)) => acc.stat(&name).map(|s| s.kind).filter(|k| *k != Kind::Text).unwrap_or(Kind::Number),
+        };
+        let i = match acc.stats.iter().position(|s| s.name == name) {
+            Some(i) => i,
+            None => {
+                if acc.stats.len() >= MOST_STATS {
+                    continue;
+                }
+                acc.stats.push(Stat { name: name.clone(), ..Default::default() });
+                acc.stats.len() - 1
+            }
+        };
+        let s = &mut acc.stats[i];
+        s.kind = kind;
+        s.place = place;
+        s.max = max;
+        if let Some(icon) = icon {
+            s.icon = icon;
+        }
+        if kind == Kind::Text {
+            s.text = text;
+            s.value = 0.;
+            s.points.clear();
+            s.recent.clear();
+            continue;
+        }
+        let value = number.unwrap_or(0.);
+        s.text.clear();
+        s.value = value;
+        s.observe_recent(now, value);
+        s.best = if s.points.is_empty() { value } else { s.best.max(value) };
+        match s.points.last_mut() {
+            // Within the minute: the minute's point becomes the latest.
+            Some(last) if now - last.0 < STEP && now >= last.0 => last.1 = value,
+            _ => s.points.push((now, value)),
+        }
+        if s.points.len() % 64 == 0 {
+            thin(&mut s.points, now);
+        }
+    }
+    // In the report's order: the collector sends the player's picks, then its strongest finds, first (the page's
+    // big cards are the first numbers).
+    if !muted {
+        let order: Vec<String> = stats.keys().map(|n| clip(n, MOST_NAME)).collect();
+        acc.stats.sort_by_key(|s| order.iter().position(|n| *n == s.name).unwrap_or(usize::MAX));
+    }
+}
+
 /// The name and icon of the game at `place` asked of Roblox once a run, then kept with its accounts: the page names a
 /// game by them once no account is in it any more (an account in it names it by what it plays).
-fn learn_game(place: i64) {
+/// Its universe too, once (a game's lobby and matches are one game on the page).
+fn learn_game(place: i64, name: bool) {
     static ASKED: LazyLock<Mutex<std::collections::HashSet<i64>>> = LazyLock::new(Default::default);
-    if !ASKED.hold().insert(place) {
+    let known = STORE.hold().universes.contains_key(&place);
+    if (known && !name) || !ASKED.hold().insert(place) {
         return;
     }
     crate::threads::run(move || {
+        if !known {
+            match crate::roblox::universe_of(place) {
+                Some(universe) => {
+                    STORE.hold().join(place, universe);
+                    items::join(place, universe);
+                    VERSION.fetch_add(1, Ordering::AcqRel);
+                    save_now();
+                }
+                None => {
+                    // (Asked again at the next report.)
+                    ASKED.hold().remove(&place);
+                    return;
+                }
+            }
+        }
+        if !name {
+            return;
+        }
         let Some((name, icon)) = crate::roblox::place_game(place) else {
-            // (Asked again at the next report.)
             ASKED.hold().remove(&place);
             return;
         };
         {
             let mut st = STORE.hold();
-            let Some(accounts) = st.games.get_mut(&game_key(place, "")) else { return };
+            let key = st.key(place, "");
+            let Some(accounts) = st.games.get_mut(&key) else { return };
             for a in accounts.values_mut().filter(|a| a.place == place) {
                 a.game = name.clone();
                 if let Some(icon) = &icon {
@@ -688,6 +803,10 @@ fn save_now() {
 
 /// The script the page gives to copy: the player list's numbers (leaderstats) every 30 s, with a line showing how to
 /// add one's own.
+fn is_zero_f(n: &f64) -> bool {
+    *n == 0.
+}
+
 pub(crate) fn is_zero(n: &i64) -> bool {
     *n == 0
 }
@@ -812,6 +931,8 @@ pub fn seed_demo(users: &[(i64, String)], place: i64) {
         let mut pearl = Stat { name: "Summer Pearl".into(), kind: Kind::Currency, icon: 3926305904, ..Default::default() };
         let mut rerolls = Stat { name: "Trait Reroll".into(), kind: Kind::Currency, ..Default::default() };
         let mut wave = Stat { name: "Wave".into(), kind: Kind::Progress, ..Default::default() };
+        let mut quest = Stat { name: "Forest Eggs".into(), kind: Kind::Progress, max: 20., ..Default::default() };
+        let mut night = Stat { name: "Night Timer".into(), kind: Kind::Time, ..Default::default() };
         let rate = 900. + 260. * k;
         let mut t = now - 2 * 86_400;
         let mut g = 4_000. + 3_100. * k;
@@ -825,15 +946,17 @@ pub fn seed_demo(users: &[(i64, String)], place: i64) {
             pearl.points.push((t, ((t - now + 2 * 86_400) as f64 / 3600. * (14. + k * 3.)).round()));
             rerolls.points.push((t, (12. + k * 4. + ((t - now + 2 * 86_400) as f64 / 7200.).floor()).round()));
             wave.points.push((t, (((t / 60) % 45) as f64 + k * 3.).min(50.)));
+            quest.points.push((t, (((t - now + 2 * 86_400) / 5400) as f64 + k * 2.).min(20.)));
+            night.points.push((t, (600 - (t + k as i64 * 37) % 600) as f64));
             t += STEP;
         }
-        for s in [&mut gems, &mut pearl, &mut rerolls, &mut wave] {
+        for s in [&mut gems, &mut pearl, &mut rerolls, &mut wave, &mut quest, &mut night] {
             thin(&mut s.points, now);
             s.value = s.points.last().map(|p| p.1).unwrap_or(0.);
             s.best = s.points.iter().map(|p| p.1).fold(0., f64::max);
         }
         let map = Stat { name: "Map".into(), kind: Kind::Text, text: ["Namek", "Shibuya", "Marine Ford", "Spirit Society"][k as usize % 4].into(), ..Default::default() };
-        acc.stats = vec![gems, pearl, rerolls, wave, map];
+        acc.stats = vec![gems, quest, night, pearl, rerolls, wave, map];
         st.games.entry(game_key(place, "")).or_default().insert(*user, acc);
     }
     VERSION.fetch_add(1, Ordering::AcqRel);
@@ -841,6 +964,75 @@ pub fn seed_demo(users: &[(i64, String)], place: i64) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn stat(name: &str, place: i64, points: &[(i64, f64)]) -> Stat {
+        Stat { name: name.into(), place, value: points.last().map(|p| p.1).unwrap_or(0.), points: points.to_vec(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_games_lobby_and_matches_are_one_game() {
+        // The lobby (1) and a match (2) of universe 9, kept apart before the universe was known.
+        let mut st = Store::default();
+        st.games.entry("p1".into()).or_default().insert(7, Account { place: 1, game: "TD".into(), at: 100, stats: vec![stat("Gems", 0, &[(50, 10.), (100, 20.)])], ..Default::default() });
+        st.games.entry("p2".into()).or_default().insert(7, Account { place: 2, at: 200, stats: vec![stat("Gems", 2, &[(150, 25.), (200, 30.)]), stat("Wave", 2, &[(200, 12.)])], ..Default::default() });
+        st.muted.insert("p1".into());
+        st.join(1, 9);
+        st.join(2, 9);
+        assert_eq!(st.games.keys().collect::<Vec<_>>(), ["u9"]);
+        assert!(st.muted.contains("u9") && !st.muted.contains("p1"));
+        let a = &st.games["u9"][&7];
+        assert_eq!((a.place, a.at, a.game.as_str()), (2, 200, "TD"));
+        let gems = a.stat("Gems").unwrap();
+        assert_eq!(gems.points, [(50, 10.), (100, 20.), (150, 25.), (200, 30.)]);
+        assert_eq!(st.key(1, ""), "u9");
+        assert!(st.same_game(Some(1), 2) && !st.same_game(Some(3), 2) && !st.same_game(None, 2));
+    }
+
+    #[test]
+    fn a_bar_keeps_its_goal_and_a_timer_is_a_time() {
+        let mut st = Store::default();
+        let v = serde_json::json!({"userId": 7, "placeId": 1, "game": "Eggs", "stats": {
+            "Forest Eggs": {"value": 3, "kind": "progress", "max": 20},
+            "Night Timer": {"value": 229, "kind": "time"},
+            "Money": {"value": 5, "kind": "currency"}
+        }});
+        record(&mut st, 7, v["stats"].as_object().unwrap(), &v, 1000);
+        let a = &st.games["p1"][&7];
+        let quest = a.stat("Forest Eggs").unwrap();
+        assert_eq!((quest.kind, quest.value, quest.max), (Kind::Progress, 3., 20.));
+        let night = a.stat("Night Timer").unwrap();
+        assert_eq!((night.kind, night.value, night.max), (Kind::Time, 229., 0.));
+        assert_eq!(a.stat("Money").unwrap().max, 0.);
+    }
+
+    #[test]
+    fn a_report_from_the_lobby_keeps_the_matchs_numbers() {
+        let mut st = Store::default();
+        st.universes.insert(1, 9);
+        st.universes.insert(2, 9);
+        let mut send = |place: i64, stats: Value, at: i64| {
+            let v = serde_json::json!({"userId": 7, "placeId": place, "game": "TD", "stats": stats});
+            record(&mut st, 7, v["stats"].as_object().unwrap(), &v, at);
+        };
+        send(2, serde_json::json!({"Gems": 30, "Wave": 12}), 1000);
+        send(1, serde_json::json!({"Gems": 31}), 1060);
+        // (A number the same place stops sending goes.)
+        send(2, serde_json::json!({"Gems": 32}), 1120);
+        let a = &st.games["u9"][&7];
+        assert_eq!(a.place, 2);
+        assert!(a.stat("Wave").is_none());
+        let mut st2 = Store::default();
+        st2.universes.insert(1, 9);
+        st2.universes.insert(2, 9);
+        for (place, stats, at) in [(2, serde_json::json!({"Gems": 30, "Wave": 12}), 1000), (1, serde_json::json!({"Gems": 31}), 1060)] {
+            let v = serde_json::json!({"userId": 7, "placeId": place, "game": "TD", "stats": stats});
+            record(&mut st2, 7, v["stats"].as_object().unwrap(), &v, at);
+        }
+        let a = &st2.games["u9"][&7];
+        assert_eq!((a.place, a.stat("Wave").map(|s| s.value)), (1, Some(12.)));
+    }
+
     #[test]
     fn the_games_own_time_first() {
         assert_eq!(per_of(["Money", "Money/s", "Speed"], 10.), Per::Sec);
@@ -857,8 +1049,6 @@ mod tests {
         assert_eq!(per_of(["Wins/stage", "1/5"], 50.), Per::Hour);
     }
 
-    use super::*;
-
     #[test]
     fn migrates_the_account_and_keeps_two_places_separate() {
         let mut store = Store::from_legacy(LegacyStore {
@@ -868,10 +1058,10 @@ mod tests {
                 ..Default::default()
             })]),
         });
-        let second = store.account_for_report(12, 20, "Other game");
+        let second = store.account_for_report(&game_key(20, "Other game"), 12, 20, "Other game");
         assert!(second.stat("Money").is_none());
         second.stats.push(Stat { name: "Money".into(), value: 3., ..Default::default() });
-        let unattributed = store.account_for_report(12, 0, "");
+        let unattributed = store.account_for_report(&game_key(0, ""), 12, 0, "");
         assert!(unattributed.stats.is_empty());
         assert_eq!(store.games["p10"][&12].stat("Money").unwrap().value, 8.);
         assert_eq!(store.games["p20"][&12].stat("Money").unwrap().value, 3.);
@@ -890,7 +1080,7 @@ mod tests {
 
     #[test]
     fn spending_is_not_a_loss() {
-        let stat = Stat { name: "Money".into(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new() };
+        let stat = Stat { name: "Money".into(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, place: 0, max: 0., points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new() };
         let (up, down) = stat.flows(0, 3600).unwrap();
         assert!((up - 1.3).abs() < 1e-9 && (down - 4.3).abs() < 1e-9, "{up} {down}");
         assert_eq!(stat.flows(4000, 5000), None);
@@ -911,7 +1101,7 @@ mod tests {
         let shown = |t: i64| ((1e9 + 111. * t as f64) / 1e5).floor() * 1e5;
         let mut points: Vec<(i64, f64)> = (0..=3000).step_by(60).map(|t| (t, shown(t))).collect();
         points.extend((7200..=10_800).step_by(60).map(|t| (t, shown(t))));
-        let stat = Stat { name: "Money".into(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, points, recent: VecDeque::new() };
+        let stat = Stat { name: "Money".into(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, place: 0, max: 0., points, recent: VecDeque::new() };
         let per_sec = stat.per_hour(10_800).unwrap() / 3600.;
         assert!((per_sec - 111.).abs() < 10., "{per_sec}");
     }
