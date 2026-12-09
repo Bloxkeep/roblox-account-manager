@@ -366,7 +366,11 @@ pub fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    LazyLock::force(&STORE);
+    // (Games kept from before a game's name was asked: named now, not only once a report comes again.)
+    let unnamed: Vec<i64> = STORE.hold().games.values().flat_map(|accounts| accounts.values()).filter(|a| a.place > 0 && a.game.is_empty()).map(|a| a.place).collect();
+    for place in unnamed {
+        learn_game(place);
+    }
     let mut listener: Option<TcpListener> = None;
     let _ = crate::threads::keep("game-stats", move || {
         let Some(l) = listener.as_ref() else {
@@ -621,7 +625,7 @@ fn learn_game(place: i64) {
             }
         }
         VERSION.fetch_add(1, Ordering::AcqRel);
-        DIRTY.store(true, Ordering::Release);
+        save_now();
     });
 }
 

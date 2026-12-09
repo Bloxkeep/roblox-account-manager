@@ -578,7 +578,8 @@ pub fn place_game(place: i64) -> Option<(String, Option<String>)> {
     let universe = universe_of(place)?;
     let g = get(&format!("https://games.roblox.com/v1/games?universeIds={universe}"), None).ok()?;
     let name = text_of(g.pointer("/data/0")?, "name");
-    (!name.is_empty()).then(|| (name, icons(&[universe]).remove(&universe)))
+    // (A game Roblox took down or made private is named "[TITLE UNAVAILABLE]": no name.)
+    (!name.is_empty() && !name.starts_with('[')).then(|| (name, icons(&[universe]).remove(&universe)))
 }
 
 /// The universe (the game) a place belongs to. No sign-in needed.
