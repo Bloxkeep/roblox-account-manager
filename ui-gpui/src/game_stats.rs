@@ -582,6 +582,12 @@ fn take(v: &Value, now: i64) -> Result<(), String> {
                 thin(&mut s.points, now);
             }
         }
+        // In the report's order: the collector sends the player's picks, then its strongest finds, first (the page's
+        // big cards are the first numbers).
+        if !muted {
+            let order: Vec<String> = stats.keys().map(|n| clip(n, MOST_NAME)).collect();
+            acc.stats.sort_by_key(|s| order.iter().position(|n| *n == s.name).unwrap_or(usize::MAX));
+        }
     }
     VERSION.fetch_add(1, Ordering::AcqRel);
     DIRTY.store(true, Ordering::Release);

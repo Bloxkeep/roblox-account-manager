@@ -624,11 +624,9 @@ fn stat_mark(pics: &Pics, name: &str, size: f32, chip: bool, cx: &mut Context<Ro
 
 #[allow(clippy::too_many_arguments)]
 fn cards(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], pics: &Pics, per: game_stats::Per, span: i64, now: i64, w: f32, cx: &mut Context<Root>) -> Option<Div> {
-    // Money first (what is farmed), then plain numbers, then progress; four at the most.
-    let mut picked: Vec<&(String, Kind)> = Vec::new();
-    for want in [Kind::Currency, Kind::Number, Kind::Progress] {
-        picked.extend(numeric.iter().filter(|(_, k)| *k == want).copied());
-    }
+    // In the order they come: the collector sends the player's picks, then the numbers that most look like what is
+    // played for, first; four at the most.
+    let mut picked: Vec<&(String, Kind)> = numeric.to_vec();
     let per_row = if w >= 1100. { 4 } else if w >= 760. { 3 } else { 2 };
     picked.truncate(per_row.max(2));
     if picked.is_empty() {
