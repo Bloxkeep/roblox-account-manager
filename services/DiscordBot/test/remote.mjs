@@ -38,6 +38,15 @@ gw.on('connection', ws => {
 // The fake REST API: every call kept.
 const calls = [];
 let userInstall = false;
+const missing = new Set();
+/** A /pc stats card as the app sends it: Discord's newer layout, {{i:KEY}} where its pictures go, and their addresses. */
+const statsCard = game => ({
+  components: [{ type: 17, accent_color: 0x57F287, components: [
+    { type: 10, content: `## ${game}` },
+    { type: 10, content: '{{i:a555}} **22.5Qa** Money\n{{i:bcoins}} **7** Gems\n{{i:a999}} **3** Wins' },
+  ] }],
+  icons: { a555: `http://127.0.0.1:${REST}/pictures/money.png`, a999: 'https://evil.example/x.png' },
+});
 const rest = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', c => { chunks.push(c); });
@@ -54,8 +63,12 @@ const rest = http.createServer((req, res) => {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ message: 'Invalid Form Body', code: 50035 }));
     }
+    if (missing.has(`${req.method} ${req.url}`)) { // a message deleted in Discord
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ message: 'Unknown Message', code: 10008 }));
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(req.method === 'PUT' ? [] : { id: 'm1' }));
+    res.end(JSON.stringify(req.method === 'PUT' ? [] : { id: req.url === '/users/@me/channels' ? 'dm5' : 'm1' }));
   });
 }).listen(REST);
 
@@ -72,7 +85,7 @@ async function interact(payload) {
 let tokenNo = 0;
 const pc = (sub, options = {}, { user = 'u5', name = 'Five', username = name.toLowerCase(), type = 2, focused } = {}) => ({
   type, id: 'i', application_id: 'app1', token: `tok${++tokenNo}`, locale: 'en-US', user: { id: user, global_name: name, username, discriminator: '0' },
-  data: { id: 'c', name: 'pc', type: 1, options: [{ type: 1, name: sub, options: Object.entries(options).map(([n, value]) => ({ type: 3, name: n, value, ...(n === focused ? { focused: true } : {}) })) }] },
+  data: { id: 'c', name: 'pc', type: 1, options: [{ type: 1, name: sub, options: Object.entries(options).map(([n, value]) => ({ type: typeof value === 'boolean' ? 5 : 3, name: n, value, ...(n === focused ? { focused: true } : {}) })) }] },
 });
 const contentOf = r => r?.data?.content ?? '';
 
@@ -102,7 +115,7 @@ function startDev() {
   const out = fs.openSync(path.join(PERSIST, 'wrangler-dev.log'), 'a');
   const vars = {
     OBJECT_NAME: 'bot-remote', OLD_OBJECT_NAME: '', GATEWAY_URL: `ws://127.0.0.1:${GW}`, DISCORD_TOKEN: 'test-token', DISCORD_API: `http://127.0.0.1:${REST}`,
-    DISCORD_APP_ID: 'app1', DISCORD_PUBLIC_KEY: PUBLIC_HEX, TRACE_URL: 'http://127.0.0.1:9/', ANSWER_WAIT_MS: '800', COMMANDS_PER_MINUTE: '24', ANSWER_LATE_MS: '3000', COMMANDS_RETRY_MS: '1000', MAX_CODES: '4', MAX_UNLINKED: '6',
+    DISCORD_APP_ID: 'app1', DISCORD_PUBLIC_KEY: PUBLIC_HEX, TRACE_URL: 'http://127.0.0.1:9/', ANSWER_WAIT_MS: '800', COMMANDS_PER_MINUTE: '40', BOARD_GAP_MS: '300', EMOJI_HOSTS: '127.0.0.1', ANSWER_LATE_MS: '3000', COMMANDS_RETRY_MS: '1000', MAX_CODES: '4', MAX_UNLINKED: '6',
     WATCH_URL: 'http://127.0.0.1:9/', STATUS_URL: 'http://127.0.0.1:9/', LATEST_URL: 'http://127.0.0.1:9/', RELEASE_API_URL: 'http://127.0.0.1:9/',
     DOWNLOADS_URL: 'http://127.0.0.1:9/', RELEASE_FILE_URL: 'http://127.0.0.1:9/', NOTES_URL: 'http://127.0.0.1:9/', COMMUNITY_GUILD: 'g1',
   };
@@ -147,6 +160,7 @@ try {
     if (m.command === 'close') return { content: `Closed ${m.value}` };
     if (m.command === 'screenshot') return m.value === 'Beta' ? { content: 'Beta has no Roblox window open.' } : null; // pictures go up on their own
     if (m.command === 'watch') return m.value === 'stop' ? { content: 'Watch remotely stopped.' } : null; // its link goes up on its own
+    if (m.command === 'stats') return statsCard(m.value || 'Steal An Egg');
     return null;
   };
   /** The app's pictures for a screenshot, as Bloxkeep sends them: straight to the answer link it was handed (Discord's). */
@@ -300,6 +314,68 @@ try {
   r = await interact(pc('watch', { action: 'stop' }));
   check('/pc watch stop: an ordinary command, answered in words, with no link of its own', await waitFor(() => commands.at(-1)?.command === 'watch' && commands.at(-1).value === 'stop', 3000)
     && commands.at(-1).reply === undefined && contentOf(r) === 'Watch remotely stopped.', JSON.stringify(r));
+
+  // ── stats ──
+  r = await interact(pc('stats', {}));
+  check('/pc stats to an app that never said it can: told to update it, nothing sent', /show game stats/.test(contentOf(r)) && r.data.flags === 64
+    && commands.at(-1)?.command !== 'stats', contentOf(r));
+  a.send({ t: 'hello', name: 'GAMING-PC', accounts: ['Alpha', 'Beta'], presets: ['Farm', 'Daily'], lang: 'en', ask: true, shots: true, watch: true, stats: true, games: ['Steal An Egg', 'Blox Fruits'] });
+  await sleep(200);
+  r = await interact(pc('stats', { game: 'Blox Fruits' }));
+  const cardOf = x => x?.data?.components?.[0]?.components ?? x?.body?.components?.[0]?.components ?? [];
+  const emojisMade = () => calls.filter(c => c.method === 'POST' && c.url === '/applications/app1/emojis');
+  check("/pc stats: the game asked for handed to the PC, its card shown to them only, in Discord's newer layout", await waitFor(() => commands.at(-1)?.command === 'stats', 3000)
+    && commands.at(-1).value === 'Blox Fruits' && r.type === 4 && r.data.flags === (64 | (1 << 15)) && cardOf(r)[0]?.content === '## Blox Fruits' && !r.data.embeds && !r.data.content, JSON.stringify(r));
+  check("…its pictures made the bot's emojis: the game's own (fetched), Bloxkeep's own; one from elsewhere left out", cardOf(r)[1]?.content === '<:bk_a555:m1> **22.5Qa** Money\n<:bk_bcoins:m1> **7** Gems\n**3** Wins'
+    && emojisMade().length === 2 && emojisMade().every(c => /^data:image\/png;base64,/.test(c.body.image) || /^data:image\/webp;base64,/.test(c.body.image))
+    && calls.some(c => c.method === 'GET' && c.url === '/pictures/money.png'), JSON.stringify([cardOf(r)[1], emojisMade().map(c => c.body.name)]));
+  r = await interact(pc('stats', { game: 'Blox Fruits' }));
+  check('…made once: the next card uses them again', cardOf(r)[1]?.content.startsWith('<:bk_a555:m1>') && emojisMade().length === 2, emojisMade().length);
+  r = await interact(pc('stats', {}));
+  check('…with no game, the value is empty (all tracked games)', await waitFor(() => commands.at(-1)?.command === 'stats' && commands.at(-1).value === '', 3000), JSON.stringify(commands.at(-1)));
+  r = await interact(pc('stats', { game: 'st' }, { type: 4, focused: 'game' }));
+  check('autocomplete: the games the PC tracks that match, those that start with it first', JSON.stringify(r.data.choices.map(c => c.name)) === JSON.stringify(['Steal An Egg']), JSON.stringify(r));
+
+  // ── live stats cards ──
+  r = await interact(pc('stats', { game: 'Blox Fruits', live: true }));
+  const dmPost = calls.find(c => c.method === 'POST' && c.url === '/channels/dm5/messages');
+  check('/pc stats live:True: a DM opened with them, a card posted there, its link answered to them only', calls.some(c => c.url === '/users/@me/channels' && c.body?.recipient_id === 'u5')
+    && dmPost && /discord\.com\/channels\/@me\/dm5\/m1/.test(contentOf(r)) && r.data.flags === 64, JSON.stringify(r));
+  const boards = await waitFor(() => a.last('boards')?.boards?.length === 1, 3000) && a.last('boards').boards;
+  check('…its PC told of the card (id and game)', boards && boards[0].game === 'Blox Fruits' && typeof boards[0].id === 'string', JSON.stringify(a.last('boards')));
+  const boardId = boards?.[0]?.id;
+  a.send({ t: 'board', id: boardId, ...statsCard('Blox Fruits') });
+  const edit = await waitFor(() => calls.find(c => c.method === 'PATCH' && c.url === '/channels/dm5/messages/m1'), 3000) && calls.find(c => c.method === 'PATCH' && c.url === '/channels/dm5/messages/m1');
+  check('…its card edited into that DM, its emojis in, with when it stops at its foot', edit && cardOf(edit)[0]?.content === '## Blox Fruits' && cardOf(edit)[1]?.content.startsWith('<:bk_a555:m1>')
+    && /Updates every minute until <t:\d+:t>/.test(cardOf(edit).at(-1)?.content) && edit.body.flags === 1 << 15 && dmPost.body.flags === 1 << 15, JSON.stringify(edit));
+  const edits = () => calls.filter(c => c.method === 'PATCH' && c.url === '/channels/dm5/messages/m1').length;
+  const editsBefore = edits();
+  a.send({ t: 'board', id: boardId, ...statsCard('again') });
+  await sleep(150);
+  check('…not edited again sooner than allowed', edits() === editsBefore, edits());
+  const toldBoards = () => a.heard.filter(x => x.t === 'boards').length;
+  let told = toldBoards();
+  a.send({ t: 'board', id: 'made-up', ...statsCard('x') });
+  check("…a card it doesn't have: nothing edited, told its cards again", await waitFor(() => toldBoards() > told, 3000) && edits() === editsBefore, edits());
+  told = toldBoards();
+  a.send({ t: 'hello', name: 'GAMING-PC', accounts: ['Alpha', 'Beta'], presets: ['Farm', 'Daily'], lang: 'en', ask: true, shots: true, watch: true, stats: true, games: ['Steal An Egg'] });
+  check('…told its cards again after a hello (a restarted app goes on)', await waitFor(() => toldBoards() > told, 3000), told);
+  await interact(pc('stats', { live: true }));
+  await interact(pc('stats', { live: true }));
+  r = await interact(pc('stats', { live: true }));
+  check('…3 cards at most a person', /3 live cards already/.test(contentOf(r)), contentOf(r));
+  r = await interact(pc('stats', { live: false }));
+  check('/pc stats live:False: all their cards stop, each saying so, the PC told it has none', /Stopped your 3 live cards/.test(contentOf(r))
+    && await waitFor(() => a.last('boards')?.boards?.length === 0, 3000) && await waitFor(() => calls.some(c => c.method === 'PATCH' && cardOf(c)[0]?.content === '## Blox Fruits' && /^-# Stopped/.test(cardOf(c).at(-1)?.content ?? '')), 3000), contentOf(r));
+  r = await interact(pc('stats', { live: false }));
+  check('…none left: said so', /No live card/.test(contentOf(r)), contentOf(r));
+  await interact(pc('stats', { live: true }));
+  const second = await waitFor(() => a.last('boards')?.boards?.length === 1, 3000) && a.last('boards').boards[0].id;
+  missing.add('PATCH /channels/dm5/messages/m1');
+  await sleep(350);
+  a.send({ t: 'board', id: second, ...statsCard('x') });
+  check('…a card deleted in Discord goes, and its PC is told', await waitFor(() => a.last('boards')?.boards?.length === 0, 3000), JSON.stringify(a.last('boards')));
+  missing.clear();
 
   // ── autocomplete ──
   r = await interact(pc('preset', { name: 'fa' }, { type: 4, focused: 'name' }));
@@ -473,9 +549,9 @@ try {
 
   // ── too many at once ──
   let refused = 0;
-  for (let n = 0; n < 26; n++)
+  for (let n = 0; n < 42; n++)
     if (/Too many commands/.test(contentOf(await interact(pc('status', {}, { user: 'u7' }))))) refused++;
-  check('more commands in a minute than allowed (24 in this test, 20 live): the rest are refused', refused === 2, refused);
+  check('more commands in a minute than allowed (40 in this test, 20 live): the rest are refused', refused === 2, refused);
 } finally {
   stopDev();
   gw.close();

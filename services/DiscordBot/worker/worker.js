@@ -16,7 +16,8 @@ import { onceMore } from './calls.js';
 import { CODE_LENGTH, captcha } from './captcha.js';
 import { COMMANDS, api, inviteUrl, replyUrl, verify } from './discord.js';
 import { DAYS_SHOWN, GRACE, GRACE_SLACK_SECONDS, RADAR_MINUTES, beatEvery, communityOf, scramble, dashboardKey, dashboardPage, dayOf, onlineMessage, readBeat } from './online.js';
-import { ALL_ACCOUNTS_COMMANDS, ALLOW_FOR, APP_COMMANDS, ANSWER_WAIT, CODE_FOR, CODE_GRACE, COMMANDS_PER_MINUTE, MAX_CODES, MAX_MESSAGE, MAX_PCS, MAX_UNLINKED, MESSAGES_PER_MINUTE, PC_TEXT, REASKED_GAP, SHOTS_PER_MINUTE, TOKEN_FOR, WRONG_CODES, WRONG_WINDOW, choices, handleOf, makeCode, pcId, readAnswer, readCode, readHello } from './remote.js';
+import { ALL_ACCOUNTS_COMMANDS, ALLOW_FOR, APP_COMMANDS, ANSWER_WAIT, BOARD_FOR, BOARD_GAP, MAX_BOARDS, CODE_FOR, CODE_GRACE, COMMANDS_PER_MINUTE, MAX_CODES, MAX_MESSAGE, MAX_PCS, MAX_UNLINKED, MESSAGES_PER_MINUTE, PC_TEXT, REASKED_GAP, SHOTS_PER_MINUTE, TOKEN_FOR, WRONG_CODES, WRONG_WINDOW, choices, handleOf, makeCode, pcId, readAnswer, readCode, readHello, readIcons, CARD as LAYOUT } from './remote.js';
+import { MAKE_AT_ONCE, MAX_EMOJIS, emojiName, keysIn, pictureOf, putEmojis } from './emojis.js';
 import { CARDS_KEPT, MAX_FEED_SOCKETS, RAW_KEPT, cardsOf, gameId, isNotice, makeFeedChannel, rawLine, rawOf } from './feeds.js';
 import { PRICES_EVERY, PRICES_RETRY, PRICE_SOURCES, readPrices } from './prices.js';
 import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SOURCES, POPULAR_GAMES, apiOf, readBatch } from './wiki.js';
@@ -149,6 +150,12 @@ export class Gateway extends DurableObject {
       // PC's name as its app last said it (to name it while it's offline).
       ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS pc_names (pc TEXT PRIMARY KEY, accounts TEXT NOT NULL, presets TEXT NOT NULL)');
       ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS links (pc TEXT PRIMARY KEY, user TEXT NOT NULL, label TEXT NOT NULL, at INTEGER NOT NULL)');
+      // Live game stats cards (/pc stats live): a DM message the PC's numbers are edited into, until `until`.
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS stat_boards (id TEXT PRIMARY KEY, pc TEXT NOT NULL, user TEXT NOT NULL, channel TEXT NOT NULL,
+        message TEXT NOT NULL, game TEXT NOT NULL, until INTEGER NOT NULL)`);
+      // The bot's own emojis made from pictures in /pc stats cards (emojis.js): a picture's KEY → the emoji, and when it
+      // was last used (the least used lately go past MAX_EMOJIS).
+      ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS app_emojis (key TEXT PRIMARY KEY, id TEXT NOT NULL, name TEXT NOT NULL, used INTEGER NOT NULL)');
       // Codes waiting to be typed (code → { pc, until }), commands waiting for their PC's answer (id → { pc, done }),
       // commands whose outcome may still be followed up (id → { pc, token, until }), each person's last commands and
       // screenshots, and the names Discord shows linked people by (for their app's Settings).
@@ -158,6 +165,9 @@ export class Gateway extends DurableObject {
       this.sent = new Map();
       this.shots = new Map();
       this.names = new Map();
+      this.boardEdits = new Map(); // live card id → when it was last edited
+      this.boardLast = new Map(); // live card id → the card it last showed (its numbers stay when it stops)
+      this.emojiMaking = new Map(); // a picture's KEY → its emoji being made
       // Their unique usernames (@name), what a PC asked to allow a link is told (remote.js handleOf).
       this.handles = new Map();
       // Links waiting for the PC to allow them (pc → { user, label, token, until, replacedAt }), each person's wrong
@@ -685,6 +695,8 @@ export class Gateway extends DurableObject {
       me.hello = hello;
       ws.serializeAttachment(me);
       sql.exec('UPDATE links SET label = ? WHERE pc = ?', me.hello.name, pc);
+      if (me.hello.stats) // its live cards, again after a restart
+        ws.send(JSON.stringify(this.boardsOf(pc)));
       return;
     }
     if (m.t === 'code') { // a code to link it, replacing any earlier one
@@ -711,6 +723,8 @@ export class Gateway extends DurableObject {
       ws.send(JSON.stringify({ t: 'code', code, until }));
       return;
     }
+    if (m.t === 'board' && typeof m.id === 'string') // a live card's numbers
+      return this.editBoard(ws, pc, m);
     if (m.t === 'unlink') { // turned off in the app, or unlinked there
       sql.exec('DELETE FROM links WHERE pc = ?', pc);
       sql.exec('DELETE FROM pc_names WHERE pc = ?', pc);
@@ -723,9 +737,13 @@ export class Gateway extends DurableObject {
       return;
     }
     if (m.t === 'answer' && typeof m.id === 'string') {
+      if (this.answers.get(m.id)?.pc !== pc)
+        return;
+      const data = await this.withEmojis(readAnswer(m), readIcons(m));
+      // (Looked up again: making emojis can outlast the quick answer, which then waits as a late one.)
       const waiting = this.answers.get(m.id);
       if (waiting?.pc === pc)
-        waiting.done(readAnswer(m));
+        waiting.done(data);
       return;
     }
     if (m.t === 'shown' && typeof m.id === 'string') { // a screenshot's pictures sent to Discord by the PC itself
@@ -853,6 +871,8 @@ export class Gateway extends DurableObject {
     }
     if (!Object.hasOwn(APP_COMMANDS, sub?.name ?? ''))
       return mine({ content: '?' });
+    if (sub.name === 'stats' && opt('live') === false) // works with the PC off too
+      return mine(this.stopBoards(user, pc, app));
     if (!app)
       return mine({ content: PC_TEXT.offline(pc.label) });
     // A screenshot is always "thinking…" first: the PC is handed this answer's own link (replyUrl) and edits its
@@ -861,6 +881,10 @@ export class Gateway extends DurableObject {
     const watch = sub.name === 'watch' && opt('action') !== 'stop';
     if (sub.name === 'watch' && !app.hello?.watch)
       return mine({ content: PC_TEXT.updateFirstWatch(pc.label) });
+    if (sub.name === 'stats' && !app.hello?.stats)
+      return mine({ content: PC_TEXT.updateFirstStats(pc.label) });
+    if (sub.name === 'stats' && opt('live') === true)
+      return mine(await this.startBoard(user, pc, app, opt('game')));
     const shot = sub.name === 'screenshot' || watch;
     if (sub.name === 'screenshot' && !app.hello?.shots)
       return mine({ content: PC_TEXT.updateFirst(pc.label) });
@@ -895,6 +919,139 @@ export class Gateway extends DurableObject {
     return { type: 5, data: { flags: 64 } };
   }
 
+  /** A PC's live cards still running, as its app is told them (it sends each one's numbers every minute). */
+  boardsOf(pc) {
+    const rows = [...this.ctx.storage.sql.exec('SELECT id, game FROM stat_boards WHERE pc = ? AND until > ?', pc, Date.now())];
+    return { t: 'boards', boards: rows.map(r => ({ id: r.id, game: r.game })) };
+  }
+
+  /** /pc stats live:True: a card in the person's DMs (any game, or the one named), its numbers edited in by the PC. */
+  async startBoard(user, pc, app, game) {
+    const sql = this.ctx.storage.sql, now = Date.now();
+    if ([...sql.exec('SELECT id FROM stat_boards WHERE user = ? AND until > ?', user.id, now)].length >= MAX_BOARDS)
+      return { content: PC_TEXT.tooManyBoards };
+    const dm = await api(this.env, 'POST', '/users/@me/channels', { recipient_id: user.id }).catch(() => null);
+    const channel = dm?.ok ? (await dm.json().catch(() => ({}))).id : null;
+    const first = { flags: LAYOUT, components: [{ type: 17, accent_color: 0x4E5058, components: [{ type: 10, content: PC_TEXT.boardStarting(pc.label) }] }], allowed_mentions: { parse: [] } };
+    const posted = channel ? await api(this.env, 'POST', `/channels/${channel}/messages`, first).catch(() => null) : null;
+    const message = posted?.ok ? (await posted.json().catch(() => ({}))).id : null;
+    if (!message)
+      return { content: PC_TEXT.noDm };
+    const id = crypto.randomUUID(), until = now + Number(this.env.BOARD_FOR_MS ?? BOARD_FOR);
+    sql.exec('DELETE FROM stat_boards WHERE until <= ?', now);
+    sql.exec('INSERT INTO stat_boards (id, pc, user, channel, message, game, until) VALUES (?, ?, ?, ?, ?, ?, ?)', id, pc.pc, user.id, channel, message, String(game ?? '').slice(0, 100), until);
+    app.ws.send(JSON.stringify(this.boardsOf(pc.pc)));
+    return { content: PC_TEXT.boardStarted(`https://discord.com/channels/@me/${channel}/${message}`, Math.round(until / 1000)) };
+  }
+
+  /** /pc stats live:False: the person's live cards from that PC stop, each saying so under its last numbers. */
+  stopBoards(user, pc, app) {
+    const sql = this.ctx.storage.sql;
+    const rows = [...sql.exec('SELECT id, channel, message FROM stat_boards WHERE pc = ? AND user = ?', pc.pc, user.id)];
+    sql.exec('DELETE FROM stat_boards WHERE pc = ? AND user = ?', pc.pc, user.id);
+    for (const r of rows) {
+      this.boardEdits.delete(r.id);
+      api(this.env, 'PATCH', `/channels/${r.channel}/messages/${r.message}`, this.boardCard(this.boardLast.get(r.id), PC_TEXT.boardStopped)).catch(() => {});
+      this.boardLast.delete(r.id);
+    }
+    app?.ws.send(JSON.stringify(this.boardsOf(pc.pc)));
+    return { content: rows.length ? PC_TEXT.boardsStopped(rows.length) : PC_TEXT.noBoards };
+  }
+
+  /** A live card's numbers from its PC, edited in (once a minute at most); one that ended, was deleted in Discord or
+   *  whose PC was unlinked goes, and the PC is told. */
+  async editBoard(ws, pc, m) {
+    const sql = this.ctx.storage.sql, now = Date.now();
+    const b = [...sql.exec('SELECT s.* FROM stat_boards s JOIN links l ON l.pc = s.pc AND l.user = s.user WHERE s.id = ? AND s.pc = ?', m.id, pc)][0];
+    if (!b) {
+      sql.exec('DELETE FROM stat_boards WHERE id = ? AND pc = ?', m.id, pc);
+      return ws.send(JSON.stringify(this.boardsOf(pc)));
+    }
+    if (now - (this.boardEdits.get(b.id) ?? 0) < Number(this.env.BOARD_GAP_MS ?? BOARD_GAP))
+      return;
+    this.boardEdits.set(b.id, now);
+    const ended = b.until <= now, answer = await this.withEmojis(readAnswer(m), readIcons(m));
+    // (Words only, a game gone from Game stats: in a card all the same, as the message was posted.)
+    const components = answer.components ?? [{ type: 17, accent_color: 0x4E5058, components: [{ type: 10, content: answer.content ?? '…' }] }];
+    this.boardLast.set(b.id, components);
+    const line = ended ? PC_TEXT.boardEnded : PC_TEXT.boardLive(Math.round(b.until / 1000));
+    const res = await api(this.env, 'PATCH', `/channels/${b.channel}/messages/${b.message}`, this.boardCard(components, line)).catch(() => null);
+    if (ended || res?.status === 404 || res?.status === 403) {
+      sql.exec('DELETE FROM stat_boards WHERE id = ?', b.id);
+      this.boardEdits.delete(b.id);
+      this.boardLast.delete(b.id);
+      ws.send(JSON.stringify(this.boardsOf(pc)));
+    }
+  }
+
+  /** A live card as it is edited in: its last card (or none) with a small line at its foot (when it stops updating). */
+  boardCard(components, line) {
+    const card = structuredClone(components ?? [{ type: 17, accent_color: 0x4E5058, components: [] }]);
+    const box = card.findLast(c => c.type === 17);
+    (box ? box.components : card).push({ type: 10, content: line });
+    return { flags: LAYOUT, components: card, allowed_mentions: { parse: [] } };
+  }
+
+  /** A card's {{i:KEY}} made the bot's emojis (emojis.js): those it has, and up to MAKE_AT_ONCE new ones made now. */
+  async withEmojis(data, icons) {
+    if (!data.components)
+      return data;
+    const keys = keysIn(data.components);
+    if (!keys.length)
+      return data;
+    const sql = this.ctx.storage.sql, now = Date.now(), found = new Map();
+    let made = 0;
+    for (const key of keys) {
+      const row = [...sql.exec('SELECT id, name FROM app_emojis WHERE key = ?', key)][0];
+      if (row) {
+        sql.exec('UPDATE app_emojis SET used = ? WHERE key = ?', now, key);
+        found.set(key, `<:${row.name}:${row.id}>`);
+        continue;
+      }
+      if (made >= MAKE_AT_ONCE)
+        continue;
+      made++;
+      const emoji = await this.makeEmoji(key, icons.get(key));
+      if (emoji)
+        found.set(key, `<:${emoji.name}:${emoji.id}>`);
+    }
+    putEmojis(data.components, found);
+    return data;
+  }
+
+  /** One of the bot's emojis made from a picture (once: two cards asking at the same time share it); null when it can't be. */
+  makeEmoji(key, address) {
+    if (this.emojiMaking.has(key))
+      return this.emojiMaking.get(key);
+    const making = (async () => {
+      const sql = this.ctx.storage.sql, app = this.env.DISCORD_APP_ID, name = emojiName(key);
+      const image = await pictureOf(key, address, this.env.EMOJI_HOSTS ?? 'rbxcdn.com').catch(() => null);
+      if (!image)
+        return null;
+      // Room first: the least used lately go.
+      const over = [...sql.exec('SELECT COUNT(*) AS n FROM app_emojis')][0].n - (Number(this.env.MAX_EMOJIS ?? MAX_EMOJIS) - 1);
+      if (over > 0)
+        for (const old of [...sql.exec('SELECT key, id FROM app_emojis ORDER BY used LIMIT ?', over)]) {
+          await api(this.env, 'DELETE', `/applications/${app}/emojis/${old.id}`).catch(() => null);
+          sql.exec('DELETE FROM app_emojis WHERE key = ?', old.key);
+        }
+      let res = await api(this.env, 'POST', `/applications/${app}/emojis`, { name, image }).catch(() => null);
+      let emoji = res?.ok ? await res.json().catch(() => null) : null;
+      // One of that name made before (a restart forgot it): found among the bot's emojis.
+      if (!emoji?.id) {
+        res = await api(this.env, 'GET', `/applications/${app}/emojis`).catch(() => null);
+        const all = res?.ok ? (await res.json().catch(() => ({}))).items ?? [] : [];
+        emoji = all.find(e => e.name === name) ?? null;
+      }
+      if (!emoji?.id)
+        return null;
+      sql.exec('INSERT OR REPLACE INTO app_emojis (key, id, name, used) VALUES (?, ?, ?, ?)', key, emoji.id, name, Date.now());
+      return { id: emoji.id, name };
+    })().finally(() => this.emojiMaking.delete(key));
+    this.emojiMaking.set(key, making);
+    return making;
+  }
+
   /** /pc's autocomplete: the person's PCs, and the chosen (or only) PC's presets or accounts, as its app last said them. */
   pcChoices(i) {
     const user = (i.member?.user ?? i.user)?.id, sub = i.data?.options?.[0], options = sub?.options ?? [];
@@ -908,6 +1065,8 @@ export class Gateway extends DurableObject {
     const hello = typeof pc !== 'string' && this.appOf(pc.pc) ? this.namesOf(pc.pc) : null;
     if (focused.name === 'name')
       return answer(hello?.presets ?? []);
+    if (focused.name === 'game') // the games its Game stats tracks, kept with its socket
+      return answer(typeof pc !== 'string' ? this.appOf(pc.pc)?.hello?.games ?? [] : []);
     if (focused.name === 'account')
       return answer([...(ALL_ACCOUNTS_COMMANDS.includes(sub.name) ? [PC_TEXT.allAccounts] : []), ...(hello?.accounts ?? [])]);
     return answer([]);
