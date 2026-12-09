@@ -46,6 +46,7 @@
   .small { font-size: 12px; color: #949ba4; display: block; }
   .quote { display: block; border-left: 4px solid #4e5058; padding-left: 12px; }
   .ts { background: rgba(255, 255, 255, .06); border-radius: 3px; padding: 0 2px; }
+  .emoji { width: 1.375em; height: 1.375em; vertical-align: -.3em; object-fit: contain; }
   .err { color: #f23f43; }
   /* Discord's newer message layout (flag 1 << 15): a container with an accent, sections, texts, separators, buttons. */
   .card { max-width: 516px; margin-top: 4px; background: #2b2d31; border: 1px solid #3f4147; border-left: 4px solid #4e5058;
@@ -74,6 +75,9 @@
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
     .replace(/https:\/\/raw\.githubusercontent\.com\/Bloxkeep\/roblox-account-manager\/main\//g, '../../');
   // Discord shows <t:unix:style> in the reader's own time zone and language: here the browser's.
+  // Pictures for custom emojis a mock-up uses (its "emojis": { id: url }), when they aren't on Discord's server yet.
+  const EMOJIS = {};
+  const ICONS = {};
   function stamp(unix, style) {
     const d = new Date(unix * 1000), lang = navigator.language;
     const fmt = o => new Intl.DateTimeFormat(lang, o).format(d);
@@ -108,6 +112,11 @@
       .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>')
       .replace(/__([^_]+)__/g, '<u>$1</u>')
       .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>')
+      // A picture the app asks the bot to make an emoji of ({{i:KEY}}, services/DiscordBot/worker/emojis.js): the game's
+      // own from the item's "icons", Bloxkeep's own (b<name>) from stats-mock/.
+      .replace(/\{\{i:(\w+)\}\} ?/g, (_, k) => { const u = ICONS[k] || (k[0] === 'b' ? `stats-mock/${k.slice(1)}.svg` : ''); return u ? `<img class="emoji" alt=":${k}:" src="${esc(u)}"> ` : ''; })
+      // A custom emoji as Discord draws it: its picture from Discord's server, or the file a mock-up gives for its id.
+      .replace(/&lt;a?:(\w+):(\d+)&gt;/g, (_, n, id) => `<img class="emoji" alt=":${n}:" src="${esc(EMOJIS[id] || `https://cdn.discordapp.com/emojis/${id}.png`)}">`)
       .replace(/&lt;t:(\d+)(?::([tTdDfFR]))?&gt;/g, (_, u, s) => `<span class="ts">${esc(stamp(+u, s))}</span>`)
       .replace(/&lt;@&amp;?(\d+)&gt;|@everyone|@here/g, m => `<span class="mention">${m.startsWith('@') ? m : '@someone'}</span>`)
       .replace(/\\([\\*_~`|>\[\]<@])/g, '$1');
@@ -180,6 +189,8 @@
       const list = Array.isArray(data) ? data : [data];
       out.innerHTML = list.map(item => {
         const p = item.payload || item;
+        Object.assign(EMOJIS, item.emojis || {});
+        Object.assign(ICONS, item.icons || {});
         return (item.label ? `<div class="label">${esc(item.label)}</div>` : '') + messageHtml(p, item.files || {});
       }).join('');
     } catch (err) {

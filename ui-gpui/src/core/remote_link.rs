@@ -89,6 +89,8 @@ struct LinkState {
     busy: bool,
     hello: Option<String>,
     want_code: bool,
+    /// Live game stats cards in Discord (`/pc stats live`): each one's id and the game it shows ("" for all).
+    boards: Vec<(String, String)>,
 }
 
 struct Inner {
@@ -159,7 +161,7 @@ impl RemoteLink {
     }
 
     /// What the bot shows while someone types (the PC's, accounts' and presets' names): sent when it changes.
-    pub fn hello(&self, name: &str, accounts: &[String], presets: &[String], language: &str) {
+    pub fn hello(&self, name: &str, accounts: &[String], presets: &[String], games: &[String], language: &str) {
         let (preset_names, used) = fit(presets, PRESETS_BUDGET);
         let (account_names, _) = fit(accounts, NAMES_BUDGET.saturating_sub(used));
         let mut m = Map::new();
@@ -172,6 +174,9 @@ impl RemoteLink {
         m.insert("shots".into(), json!(true));
         // It answers /pc watch (Watch remotely started from Discord).
         m.insert("watch".into(), json!(true));
+        // It answers /pc stats (Game stats' numbers), and the games it tracks for its autocomplete (15, cut short).
+        m.insert("stats".into(), json!(true));
+        m.insert("games".into(), json!(games.iter().take(15).map(|g| g.chars().take(40).collect::<String>()).collect::<Vec<_>>()));
         m.insert("accounts".into(), json!(account_names));
         m.insert("presets".into(), json!(preset_names));
         let hello = to_net_json_string(&Value::Object(m)).unwrap_or_default();
@@ -230,6 +235,21 @@ impl RemoteLink {
     pub fn unlink(&self) {
         if self.connected() {
             send(&self.inner, r#"{"t":"unlink"}"#.into());
+        }
+    }
+
+    /// The live game stats cards the bot has for this PC, as it last said.
+    pub fn boards(&self) -> Vec<(String, String)> {
+        guard(&self.inner.state).boards.clone()
+    }
+
+    /// A live card's numbers (`{embeds}` or `{content}`), edited into its Discord message by the bot.
+    pub fn board(&self, id: &str, answer: &Value) {
+        let mut m = answer.as_object().cloned().unwrap_or_default();
+        m.insert("t".into(), json!("board"));
+        m.insert("id".into(), json!(id));
+        if self.connected() {
+            send(&self.inner, to_net_json_string(&Value::Object(m)).unwrap_or_default());
         }
     }
 
@@ -609,6 +629,22 @@ fn on_message(inner: &Arc<Inner>, text: &str) -> Res<()> {
             if let Some(asker) = str_of(m, "user").filter(|u| !u.is_empty()) {
                 changed(inner, |s| s.asking = Some(Asking { user: asker, replacing: str_of(m, "replacing"), id: str_of(m, "id") }));
             }
+        }
+        Some("boards") => {
+            let list: Vec<(String, String)> = m
+                .get("boards")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|b| {
+                            let b = b.as_object()?;
+                            Some((str_of(b, "id").filter(|i| !i.is_empty())?, str_of(b, "game").unwrap_or_default()))
+                        })
+                        .take(10)
+                        .collect()
+                })
+                .unwrap_or_default();
+            guard(&inner.state).boards = list;
         }
         Some("busy") => changed(inner, |s| {
             s.busy = true;

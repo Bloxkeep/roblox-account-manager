@@ -382,6 +382,52 @@ pub async fn run(c: &mut Checks, dir: &str) {
         status["embeds"][0]["title"] == "Nobody is playing" && status["embeds"][0]["footer"]["text"].as_str() == Some(format!("Bloxkeep · {}", machine_name()).as_str()),
         status.to_string(),
     );
+    // ── /pc stats: Game stats' numbers as cards, and live cards kept up to date ──
+    let said = text(&ask(&app, &bot, "stats", None).await);
+    c.check("/pc stats with no game tracked: said how to start", said.starts_with("No game stats yet"), &said);
+    crate::game_stats::seed_demo(&[(3001, "Alpha".into()), (3002, "Beta".into())], 4924922222);
+    let stats = ask(&app, &bot, "stats", None).await.unwrap_or(Value::Null);
+    let parts = stats["components"][0]["components"].as_array().cloned().unwrap_or_default();
+    let words: Vec<String> = parts.iter().filter_map(|p| p["content"].as_str().map(str::to_string)).collect();
+    let numbers = words.iter().find(|w| w.contains("Gems")).cloned().unwrap_or_default();
+    c.check(
+        "/pc stats: a card in Discord's newer layout: the game (named by its place), who plays, its numbers each with a picture and this session's gains, each account",
+        stats["components"][0]["type"] == 17
+            && stats["components"][0]["accent_color"] == 0x57F287
+            && words.first().is_some_and(|w| w.starts_with("## ") && w.ends_with(" 4924922222"))
+            && words.iter().any(|w| w == "{{i:busers}} Playing now: **2** of 2 accounts")
+            && words.iter().any(|w| w.starts_with("-# Game stats from **") && w.contains("<t:"))
+            && numbers.lines().count() == 6
+            && numbers.lines().all(|l| l.starts_with("{{i:") && l.contains("**"))
+            && numbers.lines().next().is_some_and(|l| l.contains(" Gems") && l.contains("this session`"))
+            && words.iter().any(|w| w == "**Alpha**")
+            && words.iter().any(|w| w == "**Beta**")
+            && words.iter().filter(|w| *w == "-# Playing now").count() == 2
+            && stats["icons"].is_object()
+            && stats.get("embeds").is_none(),
+        stats.to_string(),
+    );
+    // (Kept beside the data for ui/dev/discord-preview.html, to look at the card as Discord draws it.)
+    let _ = std::fs::write(
+        std::path::Path::new(dir).join("stats-card.json"),
+        json!({ "label": "/pc stats", "icons": stats["icons"], "payload": { "username": "Bloxkeep", "flags": 1 << 15, "components": stats["components"] } }).to_string(),
+    );
+    let said = text(&ask(&app, &bot, "stats", Some("Nope")).await);
+    c.check("/pc stats with a game it doesn't keep: said so", said == "No game in Game stats is called Nope.", &said);
+    c.check(
+        "the bot is told this app answers /pc stats, and the games it keeps",
+        until(&app, || bot.last("hello").is_some_and(|h| h["stats"] == true && names(&h, "games").ends_with(" 4924922222")), 4000).await,
+        bot.last("hello"),
+    );
+    bot.send(json!({ "t": "boards", "boards": [{ "id": "card1", "game": "" }] })).await;
+    let sent = until(&app, || bot.last("board").is_some_and(|b| b["id"] == "card1"), 4000).await;
+    c.check("a live card: its numbers sent to the bot at once", sent && bot.last("board").is_some_and(|b| b["components"][0]["type"] == 17 && b["icons"].is_object()), bot.last("board"));
+    let before = bot.count("board");
+    until(&app, || false, 600).await;
+    c.check("…not again within the minute", bot.count("board") == before, bot.count("board"));
+    bot.send(json!({ "t": "boards", "boards": [] })).await;
+    until(&app, || false, 200).await;
+    c.check("…stopped by the bot: none kept", app.remote.boards_sent.borrow().is_empty(), ());
     let said = text(&ask(&app, &bot, "preset", Some("Nope")).await);
     c.check("/pc preset with a name it doesn't have: said so", said == "No preset is called Nope.", &said);
     let said = text(&ask(&app, &bot, "close", Some("All accounts")).await);
@@ -480,7 +526,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     // PORT: the C# read the link's private _hello; here the hello the stand-in bot got is measured (the link is connected).
     let many: Vec<String> = (0..300).map(|n| format!("Tài khoản số {n} của tôi, với một cái tên dài thật là dài")).collect();
     let hellos = bot.count("hello");
-    link.hello(&machine_name(), &many, &many, "vi");
+    link.hello(&machine_name(), &many, &many, &[], "vi");
     until(&app, || bot.count("hello") > hellos, 5000).await;
     let big = bot.last("hello").unwrap_or(Value::Null);
     let big_text = crate::core::models::to_net_json_string(&big).unwrap_or_default();

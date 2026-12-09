@@ -63,6 +63,8 @@ pub struct RemoteState {
     pub picturing: Cell<bool>,
     /// When the last screenshot was done.
     pub last_shot: Cell<Stamp>,
+    /// Live game stats cards: what each was last sent (a hash, without its time) and when.
+    pub boards_sent: RefCell<std::collections::HashMap<String, (u64, Stamp)>>,
 }
 
 impl Default for RemoteState {
@@ -78,6 +80,7 @@ impl Default for RemoteState {
             remote_switching: Cell::new(false),
             picturing: Cell::new(false),
             last_shot: Cell::new(stamp_min()),
+            boards_sent: RefCell::default(),
         }
     }
 }
@@ -205,6 +208,9 @@ impl App {
         }
         let Some(link) = self.remote.remote.borrow().clone() else { return };
         let open = self.remote_open();
+        if open {
+            self.tick_stats_boards(&link);
+        }
         let machine = machine_name();
         let language = l::language();
         // What it would say, hashed from what its names are made of (read in place: no copies, no names built every
@@ -213,6 +219,9 @@ impl App {
         open.hash(&mut said);
         language.hash(&mut said);
         machine.hash(&mut said);
+        // (The games Game stats tracks, for /pc stats's autocomplete.)
+        let games = if open { self.stats_game_names() } else { Vec::new() };
+        games.hash(&mut said);
         if open {
             let _ = self.vault(|d| {
                 d.discord.hide_names.hash(&mut said);
@@ -248,7 +257,7 @@ impl App {
         };
         let account_names = if open { distinct(names) } else { Vec::new() };
         let preset_names = if open { distinct(presets.iter().map(|p| p.name.clone()).filter(|n| !n.is_empty()).collect()) } else { Vec::new() };
-        link.hello(&machine, &account_names, &preset_names, &language);
+        link.hello(&machine, &account_names, &preset_names, &games, &language);
     }
 
     /// Links turned off or of vaults gone, told to the bot until it has said so (prefs remote_gone).
@@ -410,7 +419,7 @@ impl App {
     /// A command from Discord, on the core's thread: its answer (an error is said, never thrown); None when it was
     /// answered already (the pictures of /pc screenshot go up on their own).
     pub async fn remote_command(self: &Rc<Self>, c: RemoteCommand) -> Option<Value> {
-        let cmd = if matches!(c.name.as_str(), "status" | "preset" | "close" | "switch" | "screenshot" | "watch") { c.name.as_str() } else { "unknown" };
+        let cmd = if matches!(c.name.as_str(), "status" | "stats" | "preset" | "close" | "switch" | "screenshot" | "watch") { c.name.as_str() } else { "unknown" };
         log::note(&format!("Remote: /pc {cmd} received."));
         // Another vault open (the link's own is closed a moment later): as locked, nothing of it said.
         if !self.remote_open() {
@@ -420,6 +429,10 @@ impl App {
         }
         let answer: Res<Option<Value>> = match c.name.as_str() {
             "status" => self.remote_status().map(Some),
+            "stats" => {
+                self.fetch_stat_icons().await;
+                self.remote_stats(c.value.as_deref()).map(Some)
+            }
             "preset" => self.remote_preset(&c).await.map(Some),
             "close" => self.remote_close(c.value.as_deref().unwrap_or("")).map(Some),
             "switch" => self.remote_switch(c.value.as_deref().unwrap_or("")).await.map(Some),

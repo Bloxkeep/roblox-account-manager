@@ -61,6 +61,7 @@ pub mod presence;
 pub mod presets;
 pub mod processes;
 pub mod recap;
+pub mod remote_stats;
 pub mod rejoin;
 pub mod rejoin_place;
 pub mod relaunch;

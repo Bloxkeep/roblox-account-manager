@@ -47,6 +47,9 @@ pub const LIVE_SPAN: i64 = 120;
 const OLD_STEP: i64 = 600;
 const FINE_FOR: i64 = 86_400;
 const KEPT_FOR: i64 = 30 * 86_400;
+/// Reports further apart than this are two play sessions.
+pub const SESSION_GAP: i64 = 600;
+
 /// How often the file is written while numbers come in.
 const SAVE_EVERY: i64 = 60;
 
@@ -81,6 +84,9 @@ pub struct Stat {
     /// it stays while the account is there.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub place: i64,
+    /// Its value when this play session started (or when it first came in the session).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
     /// What it counts toward, as the game shows it ("34/50": 50), 0 for none.
     #[serde(default, skip_serializing_if = "is_zero_f")]
     pub max: f64,
@@ -195,11 +201,24 @@ pub struct Account {
     /// The last report, seconds since 1970.
     pub at: i64,
     pub stats: Vec<Stat>,
+    /// When this play session's first report came (reports further apart than SESSION_GAP are two sessions).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub since: i64,
 }
 
 impl Account {
     pub fn stat(&self, name: &str) -> Option<&Stat> {
         self.stats.iter().find(|s| s.name == name)
+    }
+}
+
+impl Stat {
+    /// How much it moved this play session (none for a word, a time left, or no move).
+    pub fn session_gain(&self) -> Option<f64> {
+        if matches!(self.kind, Kind::Text | Kind::Time) {
+            return None;
+        }
+        self.start.map(|s| self.value - s).filter(|d| d.abs() > 1e-9 && d.is_finite())
     }
 }
 
@@ -306,6 +325,9 @@ fn merged(a: Account, b: Account) -> Account {
             None if room => new.stats.push(s),
             None => {}
         }
+    }
+    if new.since == 0 {
+        new.since = old.since;
     }
     for (mine, theirs) in [(&mut new.game, old.game), (&mut new.icon, old.icon), (&mut new.name, old.name)] {
         if mine.is_empty() {
@@ -437,6 +459,53 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// Reads the kept numbers (briefly: the lock is held while `f` runs).
+/// A game as the numbers kept name it: the account heard from last gives its name, place and picture.
+pub struct GameNow {
+    pub key: String,
+    pub name: String,
+    pub place: i64,
+    pub icon: String,
+    /// The last report from any of its accounts.
+    pub at: i64,
+    pub accounts: Vec<(i64, Account)>,
+}
+
+/// The games kept (turned off ones left out), newest report first. `name` is "" when no report named the game.
+pub fn games_now() -> Vec<GameNow> {
+    let mut out: Vec<GameNow> = with(|st| {
+        st.games
+            .iter()
+            .filter(|(key, _)| !st.muted.contains(*key))
+            .filter_map(|(key, accounts)| {
+                let last = accounts.values().max_by_key(|a| a.at)?;
+                let name = accounts.values().filter(|a| !a.game.is_empty()).max_by_key(|a| a.at).map(|a| a.game.clone()).unwrap_or_default();
+                let mut list: Vec<(i64, Account)> = accounts.iter().map(|(u, a)| (*u, a.clone())).collect();
+                list.sort_by_key(|(_, a)| std::cmp::Reverse(a.at));
+                Some(GameNow { key: key.clone(), name, place: last.place, icon: last.icon.clone(), at: last.at, accounts: list })
+            })
+            .collect()
+    });
+    out.sort_by_key(|g| std::cmp::Reverse(g.at));
+    out
+}
+
+/// Only the games' places and names (`games_now` without copying their numbers): what Discord's autocomplete offers.
+pub fn names_now() -> Vec<(i64, String)> {
+    let mut out: Vec<(i64, i64, String)> = with(|st| {
+        st.games
+            .iter()
+            .filter(|(key, _)| !st.muted.contains(*key))
+            .filter_map(|(_, accounts)| {
+                let last = accounts.values().max_by_key(|a| a.at)?;
+                let name = accounts.values().filter(|a| !a.game.is_empty()).max_by_key(|a| a.at).map(|a| a.game.clone()).unwrap_or_default();
+                Some((last.at, last.place, name))
+            })
+            .collect()
+    });
+    out.sort_by_key(|g| std::cmp::Reverse(g.0));
+    out.into_iter().map(|(_, place, name)| (place, name)).collect()
+}
+
 pub fn with<R>(f: impl FnOnce(&Store) -> R) -> R {
     f(&STORE.hold())
 }
@@ -633,6 +702,13 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
     if let Some(n) = v.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()) {
         acc.name = clip(n, MOST_NAME);
     }
+    // (A report after a long quiet starts a new play session: each number's gain counts from here.)
+    if acc.since == 0 || now - acc.at > SESSION_GAP || now < acc.at {
+        acc.since = now;
+        for s in &mut acc.stats {
+            s.start = None;
+        }
+    }
     acc.at = now;
     // (A report holds every number tracked: one it no longer holds was turned off or isn't a stat.)
     if !muted {
@@ -688,6 +764,7 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
         let value = number.unwrap_or(0.);
         s.text.clear();
         s.value = value;
+        s.start.get_or_insert(value);
         s.observe_recent(now, value);
         s.best = if s.points.is_empty() { value } else { s.best.max(value) };
         match s.points.last_mut() {
@@ -852,6 +929,23 @@ pub fn icons(ids: &[i64]) -> HashMap<i64, String> {
     out
 }
 
+/// The icons of these assets looked up at Roblox now when not known yet (waits: off the core's thread), kept for `icons`.
+pub fn fetch_icons(ids: &[i64]) {
+    let mut ask: Vec<i64> = {
+        let known = ICONS.hold();
+        ids.iter().copied().filter(|i| *i > 0 && !known.get(i).is_some_and(Option::is_some)).collect()
+    };
+    ask.sort_unstable();
+    ask.dedup();
+    if ask.is_empty() {
+        return;
+    }
+    if let Ok(got) = crate::roblox::asset_pictures(&ask, "150x150") {
+        ICONS.hold().extend(got.into_iter().map(|(k, v)| (k, Some(v))));
+        VERSION.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
 pub fn script() -> String {
     format!(
         r#"-- Bloxkeep: game stats. Sends this account's numbers to Bloxkeep on this PC every 30 seconds.
@@ -926,7 +1020,7 @@ pub fn seed_demo(users: &[(i64, String)], place: i64) {
     }
     for (k, (user, name)) in users.iter().enumerate() {
         let k = k as f64;
-        let mut acc = Account { name: name.clone(), place, game: String::new(), icon: String::new(), at: now - (k as i64 % 3) * 20, stats: Vec::new() };
+        let mut acc = Account { name: name.clone(), place, game: String::new(), icon: String::new(), at: now - (k as i64 % 3) * 20, stats: Vec::new(), since: now - 5400 - k as i64 * 600 };
         let mut gems = Stat { name: "Gems".into(), kind: Kind::Currency, icon: 6031075938, ..Default::default() };
         let mut pearl = Stat { name: "Summer Pearl".into(), kind: Kind::Currency, icon: 3926305904, ..Default::default() };
         let mut rerolls = Stat { name: "Trait Reroll".into(), kind: Kind::Currency, ..Default::default() };
@@ -954,6 +1048,8 @@ pub fn seed_demo(users: &[(i64, String)], place: i64) {
             thin(&mut s.points, now);
             s.value = s.points.last().map(|p| p.1).unwrap_or(0.);
             s.best = s.points.iter().map(|p| p.1).fold(0., f64::max);
+            // (Where this play session started: its value an hour and a half ago.)
+            s.start = s.points.iter().rev().find(|p| p.0 <= acc.since).map(|p| p.1);
         }
         let map = Stat { name: "Map".into(), kind: Kind::Text, text: ["Namek", "Shibuya", "Marine Ford", "Spirit Society"][k as usize % 4].into(), ..Default::default() };
         acc.stats = vec![gems, quest, night, pearl, rerolls, wave, map];
@@ -987,6 +1083,27 @@ mod tests {
         assert_eq!(gems.points, [(50, 10.), (100, 20.), (150, 25.), (200, 30.)]);
         assert_eq!(st.key(1, ""), "u9");
         assert!(st.same_game(Some(1), 2) && !st.same_game(Some(3), 2) && !st.same_game(None, 2));
+    }
+
+    #[test]
+    fn a_session_counts_each_numbers_gain() {
+        let mut st = Store::default();
+        let send = |st: &mut Store, stats: Value, at: i64| {
+            let v = serde_json::json!({"userId": 7, "placeId": 1, "game": "G", "stats": stats});
+            record(st, 7, v["stats"].as_object().unwrap(), &v, at);
+        };
+        send(&mut st, serde_json::json!({"Money": 100, "Night Timer": {"value": 200, "kind": "time"}}), 1000);
+        send(&mut st, serde_json::json!({"Money": 160, "Night Timer": {"value": 140, "kind": "time"}, "Eggs": 3}), 1060);
+        send(&mut st, serde_json::json!({"Money": 150, "Night Timer": {"value": 80, "kind": "time"}, "Eggs": 5}), 1120);
+        let a = &st.games["p1"][&7];
+        assert_eq!(a.since, 1000);
+        assert_eq!(a.stat("Money").unwrap().session_gain(), Some(50.));
+        assert_eq!(a.stat("Eggs").unwrap().session_gain(), Some(2.));
+        assert_eq!(a.stat("Night Timer").unwrap().session_gain(), None);
+        // (Back after an hour: a new session.)
+        send(&mut st, serde_json::json!({"Money": 170, "Eggs": 5}), 1120 + 3600);
+        let a = &st.games["p1"][&7];
+        assert_eq!((a.since, a.stat("Money").unwrap().session_gain()), (4720, None));
     }
 
     #[test]
@@ -1080,7 +1197,7 @@ mod tests {
 
     #[test]
     fn spending_is_not_a_loss() {
-        let stat = Stat { name: "Money".into(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, place: 0, max: 0., points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new() };
+        let stat = Stat { name: "Money".into(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, place: 0, start: None, max: 0., points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new() };
         let (up, down) = stat.flows(0, 3600).unwrap();
         assert!((up - 1.3).abs() < 1e-9 && (down - 4.3).abs() < 1e-9, "{up} {down}");
         assert_eq!(stat.flows(4000, 5000), None);
@@ -1101,7 +1218,7 @@ mod tests {
         let shown = |t: i64| ((1e9 + 111. * t as f64) / 1e5).floor() * 1e5;
         let mut points: Vec<(i64, f64)> = (0..=3000).step_by(60).map(|t| (t, shown(t))).collect();
         points.extend((7200..=10_800).step_by(60).map(|t| (t, shown(t))));
-        let stat = Stat { name: "Money".into(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, place: 0, max: 0., points, recent: VecDeque::new() };
+        let stat = Stat { name: "Money".into(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, place: 0, start: None, max: 0., points, recent: VecDeque::new() };
         let per_sec = stat.per_hour(10_800).unwrap() / 3600.;
         assert!((per_sec - 111.).abs() < 10., "{per_sec}");
     }

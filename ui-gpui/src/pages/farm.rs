@@ -58,7 +58,7 @@ fn user_of(a: &Value) -> i64 {
 }
 
 /// A figure in a small place: 12,500 then 125K, 3.4M.
-fn short(v: f64) -> String {
+pub(crate) fn short(v: f64) -> String {
     let a = v.abs();
     let l = crate::lang::cur();
     if a < 100_000. && v.fract() == 0. {
@@ -80,7 +80,7 @@ fn time_left(secs: f64) -> String {
 }
 
 /// A number as its kind shows it: a time left as a time, progress toward a goal as "34 / 50".
-fn as_kind(v: f64, kind: Kind, max: f64) -> String {
+pub(crate) fn as_kind(v: f64, kind: Kind, max: f64) -> String {
     match kind {
         Kind::Time => time_left(v),
         Kind::Progress if max > 0. => format!("{} / {}", short(v), short(max)),
@@ -88,7 +88,7 @@ fn as_kind(v: f64, kind: Kind, max: f64) -> String {
     }
 }
 
-fn signed(v: f64) -> String {
+pub(crate) fn signed(v: f64) -> String {
     if v > 0. { format!("+{}", short(v)) } else { short(v) }
 }
 
@@ -196,7 +196,7 @@ fn sum_line(rows: &[(i64, &Account)], name: &str, kind: Kind, from: i64, to: i64
         .collect()
 }
 
-fn total_now(rows: &[(i64, &Account)], name: &str, kind: Kind) -> Option<f64> {
+pub(crate) fn total_now(rows: &[(i64, &Account)], name: &str, kind: Kind) -> Option<f64> {
     let vals: Vec<f64> = rows.iter().filter_map(|(_, a)| a.stat(name).filter(|s| s.numeric()).map(|s| s.value)).collect();
     if vals.is_empty() {
         None
@@ -1241,7 +1241,16 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
                     None => (as_kind(s.value, s.kind, s.max), TEXT),
                 },
             };
-            row = row.child(cell(col_w).flex().justify_end().child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(c(tone)).child(words)));
+            // (Under it, how much it moved this play session: the stolen, the hatched, the earned.)
+            let gain = st.filter(|_| at_t.is_none() || !on).and_then(|s| s.session_gain());
+            row = row.child(
+                cell(col_w)
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .child(div().max_w_full().truncate().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(c(tone)).child(words))
+                    .when_some(gain, |d, g| d.child(div().max_w_full().truncate().text_size(px(11.)).line_height(px(13.)).font_features(tnum()).text_color(c(if g > 0. { OK } else { BAD })).child(signed(g)))),
+            );
         }
         if trend_w > 0. {
             let line: Vec<Option<f64>> = match trend.and_then(|t| a.stat(t)).filter(|s| s.numeric()) {

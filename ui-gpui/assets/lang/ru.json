@@ -5563,6 +5563,16 @@
    "many": "окон"
   },
   "Accounts": "Аккаунты",
+  "No game stats yet: turn on Track this game in Bloxkeep's Game stats first.": "Статистики пока нет: сначала включите «Отслеживать эту игру» в статистике игр Bloxkeep.",
+  "No game in Game stats is called {0}.": "В статистике игр нет игры {0}.",
+  "Playing now: **{0}** of {1} accounts": "Сейчас играют: **{0}** из {1} аккаунтов",
+  "Game stats from **{0}**, updated {1}": "Статистика игр с **{0}**, обновлено {1}",
+  "Playing now": "Играет сейчас",
+  "Last numbers {0}": "Последние числа {0}",
+  "Also tracked: {0}": "Также отслеживается: {0}",
+  "No account is playing now. Last numbers {0}.": "Сейчас никто не играет. Последние числа {0}.",
+  "{0} this session": "{0} за сессию",
+  "Other account": "Другой аккаунт",
   "played": "сыграно",
   "{0} account": "{0} аккаунт",
   "{0} accounts": {
