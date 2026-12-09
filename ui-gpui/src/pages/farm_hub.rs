@@ -569,8 +569,9 @@ fn share_error(r: &Root, e: &str) -> String {
         "many" => r.tr("gs.errMany"),
         "data" | "bad" => r.tr("gs.errData"),
         "rate" => r.tr("gs.errRate"),
-        "gone" | "not found" => r.tr("gs.errGone"),
-        "" => r.tr("gs.errNetPlain"),
+        "gone" => r.tr("gs.errGone"),
+        // (The bot's "not found" is an address it doesn't serve: its Community isn't there.)
+        "" | "not found" => r.tr("gs.errNetPlain"),
         other => r.i18n.tv("gs.errNet", &[("why", other)]),
     }
 }

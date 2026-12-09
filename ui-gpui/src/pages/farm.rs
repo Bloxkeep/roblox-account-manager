@@ -109,7 +109,7 @@ fn games(root: &Root, store: &game_stats::Store) -> Vec<Game> {
             .and_then(acc::game_name)
             .or_else(|| (!a.game.is_empty()).then(|| a.game.clone()))
             .unwrap_or_else(|| if a.place > 0 { root.i18n.tv("gs.place", &[("id", &a.place.to_string())]) } else { root.tr("gs.someGame") });
-        out.push(Game { key: key.clone(), name, icon: ours.and_then(acc::game_icon), accounts: accounts.len(), muted: store.muted.contains(key) });
+        out.push(Game { key: key.clone(), name, icon: ours.and_then(acc::game_icon).or_else(|| (!a.icon.is_empty()).then(|| a.icon.clone())), accounts: accounts.len(), muted: store.muted.contains(key) });
     }
     out
 }
@@ -769,10 +769,13 @@ fn area_chart(_id: (&'static str, usize), now_line: Vec<Option<f64>>, before: Ve
 
 // ───────────────────────── the table (Leads Data Table + Spark Table) ─────────────────────────
 
-/// A row's state: quiet too long (its script stopped), playing and for how long, or not playing.
-fn state_pill(root: &Root, vault: Option<&Value>, at: i64, now: i64) -> Div {
+/// A row's state: quiet too long (its script stopped), playing and for how long, or not playing. With the collector
+/// tracking, an account it no longer reads has left the game (its Roblox closed): not playing, not quiet.
+fn state_pill(root: &Root, vault: Option<&Value>, user: i64, at: i64, now: i64) -> Div {
     let playing = vault.is_some_and(acc::in_game);
-    if now - at > SILENT && (playing || vault.is_none()) {
+    let collector = automatic::status() == automatic::Status::Running;
+    let read = !collector || automatic::seen().iter().any(|s| s.user == user && s.sent_at.is_some_and(|t| now - t <= 90));
+    if now - at > SILENT && (playing || (vault.is_none() && read)) {
         return tint_pill(root.i18n.tv("gs.silent", &[("t", &crate::time::span(now - at))]), WARN);
     }
     if let Some(a) = vault.filter(|a| acc::in_game(a)) {
@@ -782,7 +785,7 @@ fn state_pill(root: &Root, vault: Option<&Value>, at: i64, now: i64) -> Div {
             None => tint_pill(root.tr("gs.playingNow"), OK),
         };
     }
-    if now - at <= SILENT {
+    if now - at <= SILENT && read {
         return tint_pill(root.tr("gs.sending"), OK);
     }
     tint_pill(root.tr("gs.notPlaying"), DIM)
@@ -902,11 +905,11 @@ fn table(root: &Root, rows: &[(i64, &Account)], names: &[(String, Kind)], pics: 
                             .flex_col()
                             .gap(px(2.))
                             .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
-                            .when(state_w <= 0., |d| d.child(div().min_w_0().flex().child(state_pill(root, playing_here.or(vault.filter(|_| a.place <= 0)), a.at, now)))),
+                            .when(state_w <= 0., |d| d.child(div().min_w_0().flex().child(state_pill(root, playing_here.or(vault.filter(|_| a.place <= 0)), *user, a.at, now)))),
                     ),
             );
         if state_w > 0. {
-            row = row.child(div().w(px(state_w)).flex_none().min_w_0().overflow_hidden().pr(px(10.)).flex().child(state_pill(root, playing_here.or(vault.filter(|_| a.place <= 0)), a.at, now)));
+            row = row.child(div().w(px(state_w)).flex_none().min_w_0().overflow_hidden().pr(px(10.)).flex().child(state_pill(root, playing_here.or(vault.filter(|_| a.place <= 0)), *user, a.at, now)));
         }
         for (name, kind) in &cols {
             let st = a.stat(name);

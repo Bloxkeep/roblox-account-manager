@@ -573,6 +573,14 @@ fn fetch_as(what: &str, url: &str, most: u64) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// The name and square icon (its address) of the game a place belongs to. No sign-in needed.
+pub fn place_game(place: i64) -> Option<(String, Option<String>)> {
+    let universe = universe_of(place)?;
+    let g = get(&format!("https://games.roblox.com/v1/games?universeIds={universe}"), None).ok()?;
+    let name = text_of(g.pointer("/data/0")?, "name");
+    (!name.is_empty()).then(|| (name, icons(&[universe]).remove(&universe)))
+}
+
 /// The universe (the game) a place belongs to. No sign-in needed.
 pub fn universe_of(place: i64) -> Option<i64> {
     let universe = int(&get(&format!("https://apis.roblox.com/universes/v1/places/{place}/universe"), None).ok()?, "universeId");

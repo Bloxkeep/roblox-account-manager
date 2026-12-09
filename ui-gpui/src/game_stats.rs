@@ -177,9 +177,12 @@ pub struct Account {
     pub name: String,
     #[serde(default)]
     pub place: i64,
-    /// The game's name, when the script sent it.
+    /// The game's name, when the script sent it or Roblox told it (place_game).
     #[serde(default)]
     pub game: String,
+    /// The game's icon (its address), as Roblox told it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
     /// The last report, seconds since 1970.
     pub at: i64,
     pub stats: Vec<Stat>,
@@ -500,6 +503,10 @@ fn take(v: &Value, now: i64) -> Result<(), String> {
     .filter(|u| *u > 0)
     .ok_or("userId is missing")?;
     let stats = v.get("stats").and_then(Value::as_object).ok_or("stats is missing")?;
+    let named = v.get("game").and_then(Value::as_str).is_some_and(|g| !g.trim().is_empty());
+    if let Some(place) = v.get("placeId").and_then(Value::as_i64).filter(|p| *p > 0 && !named) {
+        learn_game(place);
+    }
     {
         let mut st = STORE.hold();
         let place = v.get("placeId").and_then(Value::as_i64).filter(|p| *p > 0).unwrap_or(0);
@@ -588,6 +595,34 @@ fn take(v: &Value, now: i64) -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+/// The name and icon of the game at `place` asked of Roblox once a run, then kept with its accounts: the page names a
+/// game by them once no account is in it any more (an account in it names it by what it plays).
+fn learn_game(place: i64) {
+    static ASKED: LazyLock<Mutex<std::collections::HashSet<i64>>> = LazyLock::new(Default::default);
+    if !ASKED.hold().insert(place) {
+        return;
+    }
+    crate::threads::run(move || {
+        let Some((name, icon)) = crate::roblox::place_game(place) else {
+            // (Asked again at the next report.)
+            ASKED.hold().remove(&place);
+            return;
+        };
+        {
+            let mut st = STORE.hold();
+            let Some(accounts) = st.games.get_mut(&game_key(place, "")) else { return };
+            for a in accounts.values_mut().filter(|a| a.place == place) {
+                a.game = name.clone();
+                if let Some(icon) = &icon {
+                    a.icon = icon.clone();
+                }
+            }
+        }
+        VERSION.fetch_add(1, Ordering::AcqRel);
+        DIRTY.store(true, Ordering::Release);
+    });
 }
 
 /// Older points thinned: past a day, one per ten minutes (the last of each); past 30 days, none.
@@ -757,7 +792,7 @@ pub fn seed_demo(users: &[(i64, String)], place: i64) {
     }
     for (k, (user, name)) in users.iter().enumerate() {
         let k = k as f64;
-        let mut acc = Account { name: name.clone(), place, game: String::new(), at: now - (k as i64 % 3) * 20, stats: Vec::new() };
+        let mut acc = Account { name: name.clone(), place, game: String::new(), icon: String::new(), at: now - (k as i64 % 3) * 20, stats: Vec::new() };
         let mut gems = Stat { name: "Gems".into(), kind: Kind::Currency, icon: 6031075938, ..Default::default() };
         let mut pearl = Stat { name: "Summer Pearl".into(), kind: Kind::Currency, icon: 3926305904, ..Default::default() };
         let mut rerolls = Stat { name: "Trait Reroll".into(), kind: Kind::Currency, ..Default::default() };
