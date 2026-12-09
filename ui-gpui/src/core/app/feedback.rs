@@ -22,8 +22,9 @@ pub const FEEDBACK_CONTACT_MAX: usize = 100;
 /// All of error.log.2, error.log.1 and error.log (1 MB each at most, a little over with the last line): trouble from early
 /// in the week reported at its end still has its lines. Sent gzipped as `logGz`.
 pub const FEEDBACK_LOG_MAX: usize = 3_600_000;
-/// The plain `log` sent beside it, what the feedback service took before `logGz` (its end, 200 000 characters): a service
-/// from before still gets that much. 12 000 characters cut off a rejoin's first tries and the start of what went wrong
+/// The plain `log`, what the feedback service took before `logGz` (its end, 200 000 characters): sent only when the log
+/// couldn't be packed. Beside `logGz` it added about two thirds again to the upload for nothing (the service unpacks
+/// `logGz` first), and on a slow upload that was seconds of waiting on Send. 12 000 characters cut off a rejoin's first tries and the start of what went wrong
 /// (a report of 2026-11-11 began at "try 4").
 pub const FEEDBACK_LOG_PLAIN_MAX: usize = 200_000;
 /// Lines of the log shown in Preview (each is a line on screen): the rest is counted above them.
@@ -34,7 +35,7 @@ pub const FEEDBACK_GAP: Duration = Duration::from_secs(60);
 
 /// No cookies, no redirects followed, 20 s at most (C#'s FeedbackHttp).
 static FEEDBACK_HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| crate::net::builder().redirects(0).timeout(Duration::from_secs(20)).build());
-static COOKIE_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"_\|WARNING:-DO-NOT-SHARE-THIS[^\s"']*"#).expect("cookie pattern"));
+static COOKIE_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"_\|WARNING:-DO-NOT-SHARE-THIS[^\t\n\x0B\x0C\r "']*"#).expect("cookie pattern"));
 static WEBHOOK_TEXT: LazyLock<Regex> =
     LazyLock::new(|| RegexBuilder::new(r"https?://(?:[a-z]+\.)?discord(?:app)?\.com/api/webhooks/\S+").case_insensitive(true).build().expect("webhook pattern"));
 static EMAIL_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}").expect("email pattern"));
@@ -307,8 +308,17 @@ impl App {
                 answer.map_err(|_| Fail::user(l::t("Couldn't reach the feedback service. Check the internet connection and try again.")))
             }
         };
-        let plain = f.log.as_deref().map(|l| last_lines(l, FEEDBACK_LOG_PLAIN_MAX));
-        let mut status = post(plain, gz).await?;
+        let plain = if gz.is_some() { None } else { f.log.as_deref().map(|l| last_lines(l, FEEDBACK_LOG_PLAIN_MAX)) };
+        let size = plain.as_deref().map_or(0, str::len) + gz.as_deref().map_or(0, str::len);
+        let started = std::time::Instant::now();
+        let answered = post(plain, gz).await;
+        crate::core::log::note(&format!(
+            "Feedback: {} KB sent in {:.1} s, {}.",
+            size / 1024,
+            started.elapsed().as_secs_f64(),
+            match &answered { Ok(code) => format!("answered {code}"), Err(_) => "not reached".into() }
+        ));
+        let mut status = answered?;
         // A service from before the longer log refuses it as too large: the report still goes, with the log's end.
         if status == 413
             && let Some(log) = f.log.as_deref().filter(|l| units(l) > FEEDBACK_LOG_OLD_MAX)

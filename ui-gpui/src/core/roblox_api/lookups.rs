@@ -44,7 +44,26 @@ fn joined(ids: &[i64], sep: &str) -> String {
 
 /// The Windows client Roblox currently serves, i.e. what a launcher updates to (no cookie involved).
 pub fn get_latest_client_version(ct: &Cancel) -> Res<Option<ClientVersion>> {
-    let Some(doc) = get_json("https://clientsettingscdn.roblox.com/v2/client-version/WindowsPlayer", ct, None)? else {
+    client_version_at("https://clientsettingscdn.roblox.com/v2/client-version/WindowsPlayer", ct)
+}
+
+/// The Windows client Roblox serves on this channel (Roblox puts some PCs on a test channel, each with its own build).
+/// A channel Roblox doesn't answer for without a sign-in (a private one) gets the main channel's build: a client of the
+/// main build plays on a test channel's account (tried 2026-12-09).
+pub fn get_channel_client_version(channel: Option<&str>, ct: &Cancel) -> Res<Option<ClientVersion>> {
+    if let Some(c) = channel.filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) {
+        match client_version_at(&format!("https://clientsettingscdn.roblox.com/v2/client-version/WindowsPlayer/channel/{}", c.to_ascii_lowercase()), ct) {
+            Ok(Some(v)) => return Ok(Some(v)),
+            Ok(None) => {}
+            Err(e) if is_expected_error(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    get_latest_client_version(ct)
+}
+
+fn client_version_at(url: &str, ct: &Cancel) -> Res<Option<ClientVersion>> {
+    let Some(doc) = get_json(url, ct, None)? else {
         return Ok(None);
     };
     let text = |name: &str| -> Res<Option<String>> {

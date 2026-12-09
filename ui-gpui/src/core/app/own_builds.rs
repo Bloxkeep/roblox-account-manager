@@ -1,0 +1,175 @@
+// Bloxkeep's own Roblox builds (core/roblox_builds.rs) in the app: Roblox's live build for this PC's channel asked every
+// 10 minutes and fetched at once when it is new, a window opening on it (waiting for it while it comes), and the builds
+// nobody needs any more cleared out.
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::time::Duration;
+
+use super::App;
+use super::launching::{delay, short};
+use crate::core::base::{Cancel, Guid, Res, Stamp};
+use crate::core::models::stamp_min;
+use crate::core::{l, log, roblox_api, roblox_builds, roblox_processes, rt};
+
+/// How often Roblox is asked for its live build.
+const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
+/// A launch asks again when the last answer is older than this (Roblox may have released a build since).
+const ASK_AT_LAUNCH: Duration = Duration::from_secs(60);
+/// The longest a window waits for a build to come before it opens on the newest one here.
+const WAIT_AT_MOST: Duration = Duration::from_secs(10 * 60);
+
+#[derive(Default)]
+pub struct OwnBuildsState {
+    next_check: Cell<Option<Stamp>>,
+    asked_at: Cell<Option<Stamp>>,
+    /// The builds whose download ended since the last tick, so the client shown and the sweep follow them.
+    seen_ended: RefCell<HashSet<String>>,
+    swept_at_start: Cell<bool>,
+    /// The one failure said in a toast for each build.
+    told: RefCell<HashSet<String>>,
+}
+
+impl App {
+    fn own_builds_used(&self) -> bool {
+        roblox_builds::applies_to(&self.launch_option().0)
+    }
+
+    /// Asks Roblox which build this PC's channel plays (the main channel's if Roblox won't say for it) and starts
+    /// fetching it when it isn't here. Returns that build (folder, version).
+    pub async fn refresh_own_build(self: &Rc<Self>) -> Option<(String, String)> {
+        let channel = roblox_builds::channel();
+        let asked = {
+            let channel = channel.clone();
+            rt::blocking(move || roblox_api::get_channel_client_version(channel.as_deref(), &Cancel::new())).await
+        };
+        let live = match asked {
+            Ok(Some(v)) if !v.folder.is_empty() => v,
+            Ok(_) => return roblox_builds::wanted_build(),
+            Err(e) => {
+                if !roblox_api::is_expected_error(&e) {
+                    log::write(&e);
+                }
+                return roblox_builds::wanted_build();
+            }
+        };
+        self.own_builds.asked_at.set(Some(Stamp::utc_now()));
+        if roblox_builds::wanted_build().as_ref().map(|w| w.0.as_str()) != Some(live.folder.as_str()) {
+            log::note(&format!(
+                "Roblox builds: Roblox's build for this PC ({}) is {} ({}){}.",
+                channel.as_deref().unwrap_or("main channel"),
+                live.version,
+                live.folder,
+                if roblox_builds::client_of(&live.folder).is_some() { ", already here" } else { "" }
+            ));
+        }
+        roblox_builds::set_wanted(&live.folder, &live.version);
+        if self.own_builds_used() && roblox_builds::client_of(&live.folder).is_none() {
+            roblox_builds::start(&live.folder, &live.version, channel.as_deref());
+        }
+        Some((live.folder, live.version))
+    }
+
+    /// Every process tick: asks Roblox every 10 minutes, notices a download that ended (the client shown changes, the
+    /// old builds are cleared), and clears out once at start.
+    pub fn tick_own_builds(self: &Rc<Self>, now: Stamp) {
+        if !self.own_builds_used() {
+            return;
+        }
+        if self.own_builds.next_check.get().is_none_or(|at| now >= at) && !self.controller.background.get() {
+            self.own_builds.next_check.set(Some(now.plus_secs(CHECK_EVERY.as_secs_f64())));
+            let app = self.clone();
+            rt::spawn(async move {
+                app.refresh_own_build().await;
+            });
+        }
+        let mut ended = false;
+        if let Some((folder, _)) = roblox_builds::wanted_build()
+            && let Some(job) = roblox_builds::job(&folder)
+            && !job.running
+            && self.own_builds.seen_ended.borrow_mut().insert(folder.to_ascii_lowercase())
+        {
+            ended = true;
+            if let Some(why) = job.failed
+                && self.own_builds.told.borrow_mut().insert(folder.clone())
+            {
+                self.toast(&l::f("Roblox {0} couldn't be downloaded; windows open on the build Bloxkeep already has. It's tried again in 10 minutes.", &[&job.version]), "warn");
+                log::note(&format!("Roblox builds: {} not here, Roblox windows open on {}: {why}", job.version, roblox_builds::newest_installed().unwrap_or_else(|| "nothing yet".into())));
+                self.own_builds.seen_ended.borrow_mut().remove(&folder.to_ascii_lowercase());
+            }
+        }
+        if ended || !self.own_builds.swept_at_start.replace(true) {
+            self.controller.installs_read_at.set(stamp_min()); // the client shown is the new one
+            self.sweep_own_builds();
+        }
+    }
+
+    /// Removes the builds Roblox doesn't serve any more that no Roblox runs from.
+    pub fn sweep_own_builds(&self) {
+        let mut keep: HashSet<String> = HashSet::new();
+        match roblox_builds::wanted_build() {
+            Some((folder, _)) => {
+                keep.insert(folder.clone());
+                // Until the live one is here, the newest one stays to open on.
+                if roblox_builds::client_of(&folder).is_none()
+                    && let Some(newest) = roblox_builds::newest_installed()
+                {
+                    keep.insert(newest);
+                }
+            }
+            // Roblox not asked yet: nothing is known to be old.
+            None => return,
+        }
+        let running: Vec<String> =
+            roblox_processes::get_players().iter().filter_map(|p| roblox_processes::launch_path(p.pid, p.created)).collect();
+        crate::threads::run(move || {
+            for removed in roblox_builds::sweep(&keep, &running) {
+                log::note(&format!("Roblox builds: {removed} removed, Roblox serves a newer build and no Roblox runs from it."));
+            }
+        });
+    }
+
+    /// The client a window opens on when this launch option uses Bloxkeep's builds: Roblox's live build for this PC,
+    /// waited for while it downloads (the progress shown); the newest build here when it can't be had. None: no build
+    /// here at all and none could be fetched (the window opens the way it did before Bloxkeep had its own builds).
+    pub async fn own_client(self: &Rc<Self>, account_id: Guid, ct: &Cancel) -> Res<Option<String>> {
+        let stale = self.own_builds.asked_at.get().is_none_or(|at| Stamp::utc_now().secs_since(at) > ASK_AT_LAUNCH.as_secs_f64());
+        let wanted = if stale { self.refresh_own_build().await } else { roblox_builds::wanted_build() };
+        let Some((folder, version)) = wanted else {
+            log::note(&format!("Roblox start: account {} — Roblox didn't say its live build; opens on the newest build Bloxkeep has.", short(account_id)));
+            return Ok(roblox_builds::current_client());
+        };
+        if let Some(client) = roblox_builds::client_of(&folder) {
+            return Ok(Some(client));
+        }
+        roblox_builds::start(&folder, &version, roblox_builds::channel().as_deref());
+        log::note(&format!("Roblox start: account {} waits for Roblox {version} ({folder}) to download.", short(account_id)));
+        let started = Stamp::utc_now();
+        loop {
+            let job = roblox_builds::job(&folder).unwrap_or_default();
+            if !job.running {
+                break;
+            }
+            if Stamp::utc_now().secs_since(started) > WAIT_AT_MOST.as_secs_f64() {
+                log::note(&format!("Roblox start: account {} stopped waiting for Roblox {version} after {} s.", short(account_id), WAIT_AT_MOST.as_secs()));
+                break;
+            }
+            let percent = if job.total > 0 { job.done * 100 / job.total } else { 0 };
+            self.progress(Some(&l::f("Downloading Roblox {0}… {1}%", &[&version, &percent.to_string()])));
+            delay(ct, Duration::from_millis(500)).await?;
+        }
+        self.progress(None);
+        if let Some(client) = roblox_builds::client_of(&folder) {
+            self.controller.installs_read_at.set(stamp_min());
+            return Ok(Some(client));
+        }
+        let fallback = roblox_builds::current_client();
+        log::note(&format!(
+            "Roblox start: account {} opens on {} — Roblox {version} couldn't be downloaded{}.",
+            short(account_id),
+            fallback.as_deref().and_then(crate::core::roblox_installs::dir_name).map(|d| crate::core::roblox_installs::file_name(&d)).unwrap_or_else(|| "Roblox's own install".into()),
+            roblox_builds::job(&folder).and_then(|j| j.failed).map(|f| format!(": {f}")).unwrap_or_default()
+        ));
+        Ok(fallback)
+    }
+}

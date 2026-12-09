@@ -252,7 +252,9 @@ impl App {
         };
         // PORT: the C# caught Win32Exception/IOException/UnauthorizedAccessException from ClientFor here and said
         // "Couldn't open a separate Roblox sign-in window…"; roblox_installs::client_for answers None instead.
-        let Some(client) = roblox_installs::client_for(&via, &custom) else {
+        // Bloxkeep's own build when the windows open on those (roblox_builds): Roblox's own could update and close them all.
+        let own = crate::core::roblox_builds::applies_to(&via).then(crate::core::roblox_builds::current_client).flatten();
+        let Some(client) = own.or_else(|| roblox_installs::client_for(&via, &custom)) else {
             self.warn(&l::t("Roblox isn't installed on this PC."));
             return;
         };
@@ -320,7 +322,7 @@ impl App {
         if !self.home_launch_ready(&warn) {
             return Ok(());
         }
-        if roblox_processes::close_tray_copies() > 0 {
+        if roblox_processes::close_tray_copies().ended > 0 {
             rt::sleep(Duration::from_millis(250)).await;
         }
         let aliases = home_aliases().to_string_lossy().into_owned();
@@ -405,9 +407,14 @@ impl App {
             Some(s) => s.find_clients(players, None),
             None => return,
         };
-        // Only our own windowless copies are ended. A normal client or tray copy never extends this session's life.
-        for pid in pids.iter().filter(|p| trays.contains(p)) {
-            roblox_processes::kill(*pid);
+        // Only our own windowless copies are ended, and only with no other Roblox running (tray_copy_may_end). A normal
+        // client or tray copy never extends this session's life.
+        let running: Vec<i32> = players.iter().map(|p| p.pid).collect();
+        let ours: Vec<i32> = pids.iter().copied().filter(|p| trays.contains(p)).collect();
+        for &pid in &ours {
+            if roblox_processes::tray_copy_may_end(pid, &running, &ours) {
+                roblox_processes::kill(pid);
+            }
         }
         // Even a tray we just ended stays counted until a later snapshot confirms it really exited.
         if !pids.is_empty() || uncertain {

@@ -64,10 +64,32 @@ enum CopyState {
 }
 
 struct Smaller {
-    /// Its longer side in pixels (the key: a picture's copies all keep its shape).
+    /// Its longer side in pixels (the key, with `look`: a picture's plain copies all keep its shape).
     long: u32,
+    /// A banner copy (`banner_at`): how it fades and its own width and height in pixels; None for a plain copy.
+    look: Option<(Fade, u32, u32)>,
     state: CopyState,
     used: Instant,
+}
+
+/// How a banner copy of a picture melts away (`banner_at`): from each side, the share of its width or height (in
+/// hundredths) over which it goes from nothing to whole, and how much of it shows where whole (hundredths). The fade
+/// is in the picture's own pixels, so it melts into whatever is under it: a dark panel, a light one, glass.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fade {
+    pub left: u8,
+    pub right: u8,
+    pub top: u8,
+    pub foot: u8,
+    pub most: u8,
+    /// Laid on a dark ground: a bright picture is shown fainter there (a white house glared off a charcoal card), as a
+    /// dark one is on a light ground.
+    pub dark: bool,
+}
+
+/// Whether two copies are of one kind (plain, or a banner that fades the same way), whatever their size.
+fn same_kind(a: Option<(Fade, u32, u32)>, b: Option<(Fade, u32, u32)>) -> bool {
+    a.map(|l| l.0) == b.map(|l| l.0)
 }
 
 /// A copy not drawn for this long while another size of the same picture was drawn after it is let go (a window
@@ -504,6 +526,46 @@ fn to_disk(url: &str, b: &[u8]) {
     }
 }
 
+/// A picture's bytes and its own colour, fetched (or read from the cache folder) on the calling thread: for pictures
+/// drawn into one of the app's own (the Recap's wall of games).
+pub fn fetch_bytes(url: &str) -> Option<(Vec<u8>, Option<u32>)> {
+    static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| crate::net::builder().build());
+    let b = fetch(&AGENT, url).ok()?;
+    format_of(&b)?;
+    let tone = tones_of(&b).0;
+    Some((b, tone))
+}
+
+/// Where a figure stands in a picture with a see-through ground (Roblox's whole-body pictures, which frame each
+/// avatar their own way): the box round its opaque pixels, as shares of the picture's width and height (left, top,
+/// right, bottom). `rgba` is the picture's pixels, four bytes each, alpha last.
+pub fn figure_box(rgba: &[u8], w: u32, h: u32) -> Option<(f32, f32, f32, f32)> {
+    let (w, h) = (w as usize, h as usize);
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return None;
+    }
+    let (mut l, mut t, mut r, mut b) = (w, h, 0, 0);
+    for y in 0..h {
+        let row = &rgba[y * w * 4..(y + 1) * w * 4];
+        for x in 0..w {
+            if row[x * 4 + 3] > 40 {
+                l = l.min(x);
+                r = r.max(x);
+                t = t.min(y);
+                b = b.max(y);
+            }
+        }
+    }
+    (r > l && b > t).then(|| (l as f32 / w as f32, t as f32 / h as f32, (r + 1) as f32 / w as f32, (b + 1) as f32 / h as f32))
+}
+
+/// `figure_box` of the picture at `url` (fetched).
+pub fn figure_box_at(url: &str) -> Option<(f32, f32, f32, f32)> {
+    let (bytes, _) = fetch_bytes(url)?;
+    let pic = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    figure_box(pic.as_raw(), pic.width(), pic.height())
+}
+
 /// Once a run, a little after it starts: the pictures kept longest go while the folder is over its size.
 fn prune_often() {
     std::thread::sleep(Duration::from_secs(30));
@@ -810,6 +872,36 @@ pub(crate) fn shrink(bytes: &[u8], w: u32, h: u32, sigma: f32) -> Option<RenderI
     Some(RenderImage::new(vec![image::Frame::new(out)]))
 }
 
+/// A banner copy of a picture: cut to `w`×`h` pixels from its middle (as ObjectFit::Cover would show it), then made
+/// to melt away toward the sides `fade` names, in its own pixels (its alpha), so the same copy melts into any ground.
+pub(crate) fn banner(bytes: &[u8], w: u32, h: u32, fade: Fade) -> Option<RenderImage> {
+    let rgba = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (sw, sh) = rgba.dimensions();
+    let (w, h) = (w.max(1), h.max(1));
+    // (The part of the picture with the box's shape, from its middle.)
+    let (pw, ph) = if sw as u64 * h as u64 > sh as u64 * w as u64 { (((sh as u64 * w as u64) / h as u64).max(1) as u32, sh) } else { (sw, ((sw as u64 * h as u64) / w as u64).max(1) as u32) };
+    let mut out = resize_part(&rgba, ((sw - pw.min(sw)) / 2, (sh - ph.min(sh)) / 2, pw, ph), w, h, Kernel::CatmullRom);
+    let smooth = |t: f32| {
+        let t = t.clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    let side = |share: u8, at: f32| if share == 0 { 1. } else { smooth(at / (share as f32 / 100.)) };
+    // How light the picture is, on the whole (0 to 1): the further from its ground, the fainter it is laid, so a white
+    // picture on a dark card and a dark one on a light card stand out no more than the others.
+    let n = (w as f64 * h as f64).max(1.);
+    let luma = (out.pixels().map(|p| 0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64).sum::<f64>() / n / 255.) as f32;
+    let off = if fade.dark { luma - 0.32 } else { 0.68 - luma };
+    let most = fade.most as f32 / 100. * (1. - 0.9 * off.max(0.)).clamp(0.55, 1.);
+    for (x, y, p) in out.enumerate_pixels_mut() {
+        let (fx, fy) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+        let a = most * side(fade.left, fx) * side(fade.right, 1. - fx) * side(fade.top, fy) * side(fade.foot, 1. - fy);
+        p[3] = (p[3] as f32 * a).round().clamp(0., 255.) as u8;
+        // (Kept as GPUI keeps pictures: blue, green, red, alpha, not premultiplied.)
+        p.0.swap(0, 2);
+    }
+    Some(RenderImage::new(vec![image::Frame::new(out)]))
+}
+
 /// The longer side, in pixels, of the copy a box of `bw`×`bh` pixels wants of a `w`×`h` picture filling it (as
 /// ObjectFit::Cover), or None when the picture is near that size already. Rounded up to a step, so a box that grows
 /// a few pixels at a time (a window dragged wider) doesn't ask for a new copy each frame.
@@ -842,7 +934,7 @@ enum Use {
 /// waits until it comes near. Made for every tile of a list, the copies of those never drawn kept their pixels, as only
 /// a drawn one gives them to the graphics card: on a real PC, 491 copies and 79 MB of pixels after a few pages of games
 /// (error.log, 2026-11-20).
-fn copy(url: &str, long: u32, original: &Arc<Image>, (w, h): (u32, u32), sigma: f32, near: Option<bool>, cx: &mut App) -> Use {
+fn copy(url: &str, long: u32, original: &Arc<Image>, (w, h): (u32, u32), sigma: f32, look: Option<(Fade, u32, u32)>, near: Option<bool>, cx: &mut App) -> Use {
     let now = Instant::now();
     let images = cx.global_mut::<Images>();
     if let Some(near) = near {
@@ -863,7 +955,7 @@ fn copy(url: &str, long: u32, original: &Arc<Image>, (w, h): (u32, u32), sigma: 
         images.copies.insert(url.to_string(), Vec::new());
     }
     let Some(copies) = images.copies.get_mut(url) else { return Use::Original };
-    match copies.iter_mut().find(|c| c.long == long) {
+    match copies.iter_mut().find(|c| c.long == long && c.look == look) {
         Some(c) => {
             c.used = now;
             match &c.state {
@@ -873,18 +965,23 @@ fn copy(url: &str, long: u32, original: &Arc<Image>, (w, h): (u32, u32), sigma: 
             }
         }
         None if may_make => {
-            copies.push(Smaller { long, state: CopyState::Loading, used: now });
+            copies.push(Smaller { long, look, state: CopyState::Loading, used: now });
             let discard = !images.keep_pixels.contains(url);
             let bytes = original.clone();
             let (cw, ch) = copy_dims(w, h, long);
-            let made = cx.background_executor().spawn(async move { shrink(&bytes.bytes, cw, ch, sigma) });
+            let made = cx.background_executor().spawn(async move {
+                match look {
+                    Some((fade, bw, bh)) => banner(&bytes.bytes, bw, bh, fade),
+                    None => shrink(&bytes.bytes, cw, ch, sigma),
+                }
+            });
             let key = url.to_string();
             cx.spawn(async move |cx| {
                 let made = made.await;
                 let _ = cx.update(|cx| {
                     let images = cx.global_mut::<Images>();
                     // Let go meanwhile (its picture was): dropped with it.
-                    let Some(c) = images.copies.get_mut(&key).and_then(|l| l.iter_mut().find(|c| c.long == long)) else { return };
+                    let Some(c) = images.copies.get_mut(&key).and_then(|l| l.iter_mut().find(|c| c.long == long && c.look == look)) else { return };
                     c.state = match made {
                         // (Its pixels go once they are on the graphics card: kept there, not twice; `lost` if wanted
                         // again where they aren't.)
@@ -904,7 +1001,8 @@ fn copy(url: &str, long: u32, original: &Arc<Image>, (w, h): (u32, u32), sigma: 
     }
     let copies = cx.global_mut::<Images>().copies.get_mut(url);
     let nearest = copies.and_then(|l| {
-        l.iter_mut().filter(|c| matches!(c.state, CopyState::Ready(_))).min_by_key(|c| c.long.abs_diff(long))
+        // (Of the same kind: a plain picture is never shown for a banner that melts away, nor the other way round.)
+        l.iter_mut().filter(|c| matches!(c.state, CopyState::Ready(_)) && same_kind(c.look, look)).min_by_key(|c| c.long.abs_diff(long))
     });
     match nearest {
         Some(c) => {
@@ -993,8 +1091,14 @@ fn trim(cx: &mut App, asked: Option<Instant>) {
     let slots = &images.slots;
     images.copies.retain(|url, list| {
         let kept = matches!(slots.get(url.as_str()), Some(Slot::Ready(..)));
-        let latest = list.iter().map(|c| c.used).max();
+        // (Another size drawn since takes a copy's place only if it is of the same kind: a banner and the plain
+        // picture are drawn side by side, neither in place of the other.)
+        let latest = |look: Option<(Fade, u32, u32)>| list.iter().filter(|c| same_kind(c.look, look)).map(|c| c.used).max();
+        let latest: Vec<Option<Instant>> = list.iter().map(|c| latest(c.look)).collect();
+        let mut at = 0;
         list.retain_mut(|c| {
+            let latest = latest[at];
+            at += 1;
             if matches!(c.state, CopyState::Loading) {
                 return true;
             }
@@ -1012,17 +1116,17 @@ fn trim(cx: &mut App, asked: Option<Instant>) {
     });
     let ready = images.copies.values().flatten().filter(|c| matches!(c.state, CopyState::Ready(_))).count();
     if ready > MAX_READY {
-        let mut idle: Vec<(Instant, String, u32)> = images
+        let mut idle: Vec<(Instant, String, u32, Option<(Fade, u32, u32)>)> = images
             .copies
             .iter()
             .flat_map(|(k, l)| l.iter().map(move |c| (k, c)))
             .filter(|(_, c)| matches!(c.state, CopyState::Ready(_)) && now.duration_since(c.used) >= IDLE)
-            .map(|(k, c)| (c.used, k.clone(), c.long))
+            .map(|(k, c)| (c.used, k.clone(), c.long, c.look))
             .collect();
-        idle.sort_unstable_by_key(|(used, _, _)| *used);
-        for (_, k, long) in idle.into_iter().take(ready.saturating_sub(KEEP)) {
+        idle.sort_unstable_by_key(|(used, _, _, _)| *used);
+        for (_, k, long, look) in idle.into_iter().take(ready.saturating_sub(KEEP)) {
             if let Some(list) = images.copies.get_mut(&k)
-                && let Some(at) = list.iter().position(|c| c.long == long)
+                && let Some(at) = list.iter().position(|c| c.long == long && c.look == look)
                 && let CopyState::Ready(r) = list.remove(at).state
             {
                 gone_copies.push(r);
@@ -1112,11 +1216,37 @@ pub fn pic_at(url: &str, w: f32, h: f32, cx: &mut App) -> Option<ImageSource> {
         // pixels leave memory once on the graphics card, GPUI's stay.)
         let long = copy_long(dims.0, dims.1, w * scale, h * scale).unwrap_or(dims.0.max(dims.1));
         let near = gpui_kit::painting_view().map(|(at, shown)| near_view(at, shown));
-        let made = copy(&key, long, &original, dims, 0., near, cx);
+        let made = copy(&key, long, &original, dims, 0., None, near, cx);
         match made {
             Use::Copy(r) => Some(Ok(r)),
             Use::Original => original.clone().use_render_image(window, cx).map(Ok),
             Use::Wait => None,
+        }
+    };
+    Some(ImageSource::Custom(Arc::new(load)))
+}
+
+/// The picture at an address as a banner for a box of `w`×`h` logical px: cut to the box's shape from its middle and
+/// melting away as `fade` says (see `banner`), made off the UI thread at the box's pixels on this window's screen and
+/// kept and let go as the other copies are. Nothing while it loads, nor for a picture that can't be cut (an SVG, a
+/// GIF): a banner is never shown whole without its fade. Draw it with ObjectFit::Cover (a size made for a box a few
+/// pixels off, shown meanwhile, keeps its shape).
+pub fn banner_at(url: &str, w: f32, h: f32, fade: Fade, cx: &mut App) -> Option<ImageSource> {
+    let original = pic(url, cx)?;
+    let dims = match cx.global::<Images>().slots.get(url) {
+        Some(Slot::Ready(_, _, _, dims)) => *dims,
+        _ => None,
+    }?;
+    let key = url.to_string();
+    let load = move |window: &mut Window, cx: &mut App| -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        let scale = window.scale_factor();
+        // (In steps of 8 pixels: a box that grows a few pixels at a time doesn't ask for a new copy each frame.)
+        let step = |v: f32| (((v * scale) / 8.).ceil().max(1.) as u32) * 8;
+        let (bw, bh) = (step(w), step(h));
+        let near = gpui_kit::painting_view().map(|(at, shown)| near_view(at, shown));
+        match copy(&key, bw.max(bh), &original, dims, 0., Some((fade, bw, bh)), near, cx) {
+            Use::Copy(r) => Some(Ok(r)),
+            Use::Original | Use::Wait => None,
         }
     };
     Some(ImageSource::Custom(Arc::new(load)))

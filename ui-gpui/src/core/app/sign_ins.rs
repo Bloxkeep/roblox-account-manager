@@ -18,7 +18,7 @@ use crate::core::{log, rt};
 /// Tries at asking Roblox whose a renewed cookie is, before it is let go.
 pub const RENEWED_CHECK_TRIES: i32 = 4;
 
-static HTTP_STATUS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"HTTP (\d{3})").unwrap());
+static HTTP_STATUS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"HTTP ((?-u:\d){3})").unwrap());
 
 /// Why a request got no answer, in a few fixed words for error.log (never the message itself: it starts with the
 /// address, which can hold an account's id). ureq writes "<url>: <kind>[: message][: source]", so only what follows its

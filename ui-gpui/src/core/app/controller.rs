@@ -51,11 +51,30 @@ pub struct PendingLaunch {
     /// Opened by Bloxkeep on Roblox's home screen: every game in it is the person's pick, and a drop goes back to the one
     /// it was in. Not a window adopted from outside Bloxkeep, whose server may be a private one (audit R9).
     pub home_screen: bool,
+    /// Roblox's notification-area copies left running as it started, because other Roblox windows were open
+    /// (roblox_processes::tray_copy_may_end): its client hands its start to one of them, whose window is then this
+    /// launch's although it ran before it.
+    pub tray_copies: Vec<i32>,
+    /// Its client's log said it handed the start to a tray copy (said once; its window is waited for).
+    pub handed_to_tray: Cell<bool>,
 }
 
 impl PendingLaunch {
     pub fn new(account_id: Guid, before: HashSet<i32>, started_at: Stamp, target: Option<GameTarget>, rejoin: bool, preset_id: Option<Guid>) -> PendingLaunch {
-        PendingLaunch { account_id, before, started_at: Cell::new(started_at), target, rejoin, preset_id, tracker: None, open_retries: 0, fps_limit: 0, home_screen: false }
+        PendingLaunch {
+            account_id,
+            before,
+            started_at: Cell::new(started_at),
+            target,
+            rejoin,
+            preset_id,
+            tracker: None,
+            open_retries: 0,
+            fps_limit: 0,
+            home_screen: false,
+            tray_copies: Vec::new(),
+            handed_to_tray: Cell::new(false),
+        }
     }
 }
 
@@ -127,6 +146,9 @@ pub const REGISTRY_CACHE_LIFETIME: Duration = Duration::from_secs(30);
 pub const SAVE_DELAY: Duration = Duration::from_secs(3);
 pub const BACKGROUND_SWEEP: Duration = Duration::from_secs(15);
 pub const MEMORY_WARNING_LOAD: i32 = 92;
+/// RAM use the low-RAM warning has to fall under before it may come again (a PC that sits at 92–98 % with one window
+/// was told every five minutes for hours).
+pub const MEMORY_WARNING_REARM: i32 = 85;
 pub const DEFAULT_CLIENT_MB: i64 = 900;
 /// A Roblox client's in-game share of Windows' commit limit when none runs to measure: 2.1–2.4 GB on 0.743,
 /// 3.05–3.16 GB on 0.744 (the three biggest in Windows' low-virtual-memory event of 2026-10-22).
@@ -224,6 +246,9 @@ pub struct ControllerState {
     pub next_presence: Cell<Stamp>,
     pub last_full_presence: Cell<Stamp>,
     pub last_memory_warning: Cell<Stamp>,
+    /// Roblox windows open at the last low-RAM warning; 0 once RAM fell back (memory.rs: told again only then, or with
+    /// more windows).
+    pub memory_warned_windows: Cell<usize>,
     /// Auto clean RAM's last run, either kind (memory.rs).
     pub last_auto_clean: Cell<Stamp>,
     /// When the timed auto clean started counting (the first look with it on).
@@ -302,6 +327,7 @@ impl Default for ControllerState {
             next_presence: Cell::new(min),
             last_full_presence: Cell::new(min),
             last_memory_warning: Cell::new(min),
+            memory_warned_windows: Cell::new(0),
             last_auto_clean: Cell::new(min),
             auto_clean_since: Cell::new(min),
             installs_read_at: Cell::new(min),
@@ -1067,6 +1093,9 @@ impl App {
             "removeVault" => done(self.remove_vault(&str_of(a, "id"))),
             "setAskVault" => done(self.set_ask_vault(bool_of(a, "enabled"))),
             "pickLauncher" => done(self.pick_launcher().await),
+            "recapMonths" => done(self.recap_months()),
+            "recapPicture" => done(self.recap_picture(a).await),
+            "recap" => done(self.recap_async(opt_str(a, "month").filter(|m| !m.is_empty())).await),
             "playStats" => {
                 let game = opt_str(a, "game").filter(|g| !g.is_empty());
                 done(self.play_stats_async(long_of(a, "days") as i32, game).await)

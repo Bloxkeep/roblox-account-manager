@@ -1,0 +1,23 @@
+The Recap's songs, one a month in turn. All are CC0 1.0 (public domain dedication),
+https://creativecommons.org/publicdomain/zero/1.0/, from OpenGameArt. Each was made louder to one level
+(EBU R128, -14 LUFS) and encoded to MP3 at 112 kbps; otherwise unchanged.
+
+elevate.mp3 (inside the app): "Elevate" by Fupi, https://opengameart.org/node/109773
+Encoded from the author's FLAC to MP3 at 128 kbps; otherwise unchanged.
+
+Fetched the first time their month's Recap opens:
+techno-hype.mp3: "// Magpie // TECHNO // Hype Energetic Fun Charged" by madworldgames, https://opengameart.org/content/magpie-techno-hype-energetic-fun-charged
+mutant-club.mp3: "Mutant Club (Retro Wave collection)" by Holizna, https://opengameart.org/content/retro-wave-collection
+let-the-games-begin.mp3: "Let the Games Begin" by section31, https://opengameart.org/content/let-the-games-begin-0
+funky-disco-beats.mp3: "Funky Disco Beats to Boogie/Woogie to" by Fupi, https://opengameart.org/content/funky-disco-beats-to-boogiewoogie-to
+retro-soundtrack.mp3: "Retro Soundtrack (Retro Wave collection)" by Holizna, https://opengameart.org/content/retro-wave-collection
+omw-to-beat-the-big-bad.mp3: "OMW to beat the big bad" by Fupi, https://opengameart.org/content/omw-to-beat-the-big-bad
+day-dreams.mp3: "Day Dreams (Retro Wave collection)" by Holizna, https://opengameart.org/content/retro-wave-collection
+fever-stadium.mp3: "Fever Stadium" by MintoDog, https://opengameart.org/content/fever-stadium
+dear-mr-super-computer.mp3: "Dear Mr Super Computer (Retro Wave collection)" by Holizna, https://opengameart.org/content/retro-wave-collection
+cool-city.mp3: "Cool City" by MintoDog, https://opengameart.org/content/cool-city
+50-over-the-speed-limit.mp3: "50 Over The Speed Limit (Retro Wave collection)" by Holizna, https://opengameart.org/content/retro-wave-collection
+back-in-the-80s.mp3: "Back In The 80s (Happy Pop Electronic collection)" by Holizna, https://opengameart.org/content/happy-pop-electronic-collection
+transcendental-earth-people.mp3: "transcendental earth people (Happy Pop Electronic collection)" by Holizna, https://opengameart.org/content/happy-pop-electronic-collection
+bouncing.mp3: "Bouncing (Happy Pop Electronic collection)" by Holizna, https://opengameart.org/content/happy-pop-electronic-collection
+drama.mp3: "Drama (Retro Wave collection)" by Holizna, https://opengameart.org/content/retro-wave-collection

@@ -508,7 +508,7 @@ pub mod macro_options {
     }
 
     /// `\s*(ms|px|s|giây|%)$`, ignoring case.
-    static UNIT_AFTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*(ms|px|s|giây|%)\n?\z").unwrap());
+    static UNIT_AFTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?-u:\s)*(ms|px|s|giây|%)\n?\z").unwrap());
 
     /// The number typed (in seconds for seconds, a decimal comma or point, its unit or none) as the option keeps
     /// it, before it is kept in its range; null when it isn't one.

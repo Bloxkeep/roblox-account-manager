@@ -159,6 +159,16 @@ impl DispatchTree {
         self.view_node_ids.clear();
     }
 
+    /// Lets go of the room kept from earlier, bigger frames (called right after `clear`).
+    pub(crate) fn shrink(&mut self) {
+        self.node_stack.shrink_to_fit();
+        self.context_stack.shrink_to_fit();
+        self.view_stack.shrink_to_fit();
+        self.nodes.shrink_to_fit();
+        self.focusable_node_ids.shrink_to_fit();
+        self.view_node_ids.shrink_to_fit();
+    }
+
     pub fn len(&self) -> usize {
         self.nodes.len()
     }

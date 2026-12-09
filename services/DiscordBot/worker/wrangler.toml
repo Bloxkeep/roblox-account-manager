@@ -29,6 +29,12 @@ name = "PING_LIMITER"
 namespace_id = "1201"
 simple = { limit = 60, period = 60 }
 
+# Game stats setups (setups.js): the Community tab's asks, from one address.
+[[ratelimits]]
+name = "SETUPS_LIMITER"
+namespace_id = "1202"
+simple = { limit = 120, period = 60 }
+
 [[durable_objects.bindings]]
 name = "GATEWAY"
 class_name = "Gateway"

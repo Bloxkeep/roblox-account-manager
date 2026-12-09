@@ -4,7 +4,10 @@
 //! and only then is it visible again. The cursor doesn't move; real input stops it; impossible while locked.
 use std::{
     ffi::c_void,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
     time::Duration,
 };
 
@@ -234,8 +237,8 @@ pub fn nudge_held(windows: &[isize], longer: &[isize], keep_going: &dyn Fn() -> 
         let (minimized, unshown) = (lent.minimised, lent.unshown);
         // try … finally: the window goes back to minimized or hidden whatever happened.
         (|| {
-            if !focus(h) {
-                outcomes.push(format!("{} skipped (Windows refused to bring it to the front)", pid_of(h)));
+            if !focus_for_nudge(h) {
+                outcomes.push(format!("{} skipped (Windows refused to bring it to the front, or it didn't answer in time)", pid_of(h)));
                 return;
             }
             let long = longer.contains(&h);
@@ -383,6 +386,21 @@ fn pid_of(h: isize) -> u32 {
 
 /// Windows only lets the app that last received input do it, so the foreground thread's input is shared meanwhile.
 pub fn focus(h: isize) -> bool {
+    focus_with(h, None)
+}
+
+/// `focus` for a nudge: when the window doesn't answer in time, the call (still under way on its own thread) doesn't
+/// give it the keyboard when it does answer: the nudge has gone on by then, and it would come up over your window.
+fn focus_for_nudge(h: isize) -> bool {
+    let given_up = Arc::new(AtomicBool::new(false));
+    let ok = focus_with(h, Some(given_up.clone()));
+    if !ok {
+        given_up.store(true, Ordering::SeqCst);
+    }
+    ok
+}
+
+fn focus_with(h: isize, given_up: Option<Arc<AtomicBool>>) -> bool {
     let fg = foreground();
     if fg == h {
         return true;
@@ -395,9 +413,13 @@ pub fn focus(h: isize) -> bool {
             let me = GetCurrentThreadId();
             let other = if fg == 0 { 0 } else { GetWindowThreadProcessId(w(fg), std::ptr::null_mut()) };
             // Not to a program that has stopped answering: sharing its input could leave this thread waiting on it too.
+            let late = || given_up.as_ref().is_some_and(|g| g.load(Ordering::SeqCst));
+            if late() {
+                return false;
+            }
             let attached = other != 0 && other != me && !is_hung(fg) && AttachThreadInput(me, other, 1) != 0;
             BringWindowToTop(w(h));
-            let ok = SetForegroundWindow(w(h)) != 0;
+            let ok = !late() && SetForegroundWindow(w(h)) != 0;
             if attached {
                 AttachThreadInput(me, other, 0);
             }

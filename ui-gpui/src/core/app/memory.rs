@@ -15,7 +15,7 @@ use std::{
 use futures::channel::oneshot;
 
 use super::App;
-use super::controller::{COMMIT_MARGIN_MB, DEFAULT_CLIENT_COMMIT_MB, MB, MEMORY_WARNING_INTERVAL, MEMORY_WARNING_LOAD};
+use super::controller::{COMMIT_MARGIN_MB, DEFAULT_CLIENT_COMMIT_MB, MB, MEMORY_WARNING_INTERVAL, MEMORY_WARNING_LOAD, MEMORY_WARNING_REARM};
 use super::presets::secs;
 use crate::core::{
     base::{Guid, Stamp},
@@ -660,14 +660,29 @@ impl App {
         // PORT: `_vault!.Data.Settings` threw when locked; the caller runs it only while unlocked, so locked does nothing.
         let Ok((memory_warnings, trim_background)) = self.vault(|d| (d.settings.memory_warnings, d.settings.trim_background)) else { return };
         self.auto_clean(players, memory, now);
-        let warned_lately = now.secs_since(self.controller.last_memory_warning.get()) <= secs(MEMORY_WARNING_INTERVAL);
+        // Told once a stretch: again only after RAM fell back under MEMORY_WARNING_REARM (and the commit room came back),
+        // or once more windows are open than at the last warning; never sooner than MEMORY_WARNING_INTERVAL.
+        let commit_short = memory.commit_limit_mb > 0 && memory.commit_room_mb() < COMMIT_MARGIN_MB;
+        if players.is_empty() || (memory.load_percent < MEMORY_WARNING_REARM && !commit_short) {
+            self.controller.memory_warned_windows.set(0);
+        }
+        let warned = self.controller.memory_warned_windows.get();
+        let warned_lately = now.secs_since(self.controller.last_memory_warning.get()) <= secs(MEMORY_WARNING_INTERVAL) || (warned > 0 && players.len() <= warned);
         if memory_warnings && !players.is_empty() && memory.load_percent >= MEMORY_WARNING_LOAD && !warned_lately {
             self.controller.last_memory_warning.set(now);
-            self.notify(&l::f("Your PC is using {0}% of its RAM. Close some Roblox windows if things get slow.", &[&memory.load_percent]), "warn", "ram", Guid::nil(), true, None);
+            self.controller.memory_warned_windows.set(players.len());
+            // One window: closing Roblox windows isn't the way out, other apps are.
+            let text = if players.len() == 1 {
+                l::f("Your PC is using {0}% of its RAM with one Roblox window. Close other apps if Roblox gets slow.", &[&memory.load_percent])
+            } else {
+                l::f("Your PC is using {0}% of its RAM. Close some Roblox windows if things get slow.", &[&memory.load_percent])
+            };
+            self.notify(&text, "warn", "ram", Guid::nil(), true, None);
         }
         // RAM may be fine while the commit limit is nearly used up: a Roblox window that needs more then crashes.
-        else if memory_warnings && !players.is_empty() && memory.commit_limit_mb > 0 && memory.commit_room_mb() < COMMIT_MARGIN_MB && !warned_lately {
+        else if memory_warnings && !players.is_empty() && commit_short && !warned_lately {
             self.controller.last_memory_warning.set(now);
+            self.controller.memory_warned_windows.set(players.len());
             self.notify(
                 &l::t("RAM is free, but Windows' virtual memory is almost full, so a Roblox window may crash. Close other apps or increase virtual memory."),
                 "warn",

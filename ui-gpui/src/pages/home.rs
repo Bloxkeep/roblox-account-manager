@@ -175,6 +175,8 @@ pub fn home(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                         .flex()
                         .flex_col()
                         .gap(px(SECTION_GAP))
+                        // (A month's first week: last month's Recap, till it's watched or put away.)
+                        .children(crate::pages::recap::home_banner(root, inner, cx))
                         // (No strip of the accounts here: the column beside the page lists them already.)
                         .child(shelf(root, &all, focus, inner, None, cx))
                         .child(presets(root, inner, cx))
@@ -382,7 +384,7 @@ fn hero_back(root: &Root, place: Option<i64>, width: f32, h: f32, over: Option<A
 }
 
 /// A shade over a picture toward one side (laid twice: GPUI's see-through gradients come out about half as strong).
-fn shade(angle: f32, color: u32, from: f32, to: f32, strength: f32, (top, foot): (f32, f32)) -> Vec<Div> {
+pub(crate) fn shade(angle: f32, color: u32, from: f32, to: f32, strength: f32, (top, foot): (f32, f32)) -> Vec<Div> {
     (0..2).map(|_| div().absolute().inset_0().rounded_t(px(top)).rounded_b(px(foot)).bg(linear_gradient(angle, linear_color_stop(ca(color, strength), from), linear_color_stop(ca(color, 0.), to)))).collect()
 }
 

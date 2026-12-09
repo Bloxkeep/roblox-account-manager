@@ -109,7 +109,6 @@ fn start(h: isize, job: Job) -> bool {
 /// Bloxkeep's own windows are called as before, on the caller's thread: their threads answer, and one of them may be
 /// the caller's own (a call from another thread would then wait for the very thread that waits for it).
 fn ours(h: isize) -> bool {
-    #[cfg(test)]
     if FOREIGN_IN_CHECKS.load(std::sync::atomic::Ordering::Relaxed) {
         return false;
     }
@@ -127,8 +126,13 @@ fn ours(h: isize) -> bool {
 }
 
 /// The checks' windows are this process's own: taken as another program's.
-#[cfg(test)]
 static FOREIGN_IN_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the checks: their own windows' calls go through here as another program's do (a window that doesn't answer in
+/// time, a call still under way).
+pub(crate) fn treat_own_as_foreign(on: bool) {
+    FOREIGN_IN_CHECKS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// `call` on the window `h` from a thread of its own; its answer if it came within WAIT. None: the window is still busy
 /// with an earlier call, or didn't answer in time (the call goes on there, and is done when it answers).

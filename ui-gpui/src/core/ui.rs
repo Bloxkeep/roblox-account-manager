@@ -56,6 +56,45 @@ fn known_folder(id: &windows_sys::core::GUID) -> Option<std::path::PathBuf> {
     out
 }
 
+/// The user's Pictures folder, where a picture made to keep is offered to be saved.
+pub fn pictures_folder() -> Option<std::path::PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Pictures)
+}
+
+/// A picture (PNG bytes) on the clipboard: as PNG for the apps that take it (a browser, Discord) and as a bitmap for
+/// the rest (Paint, Word).
+pub fn copy_picture(png: &[u8]) -> bool {
+    let Ok(picture) = image::load_from_memory(png) else { return false };
+    let picture = picture.to_rgba8();
+    let (w, h) = picture.dimensions();
+    // CF_DIB: a BITMAPINFOHEADER, then the rows bottom up, blue-green-red-unused.
+    let mut dib = Vec::with_capacity(40 + (w * h * 4) as usize);
+    for v in [40u32.to_le_bytes(), (w as i32).to_le_bytes(), (h as i32).to_le_bytes()] {
+        dib.extend_from_slice(&v);
+    }
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&32u16.to_le_bytes());
+    dib.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    dib.extend_from_slice(&(w * h * 4).to_le_bytes());
+    dib.extend_from_slice(&[0u8; 16]);
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let p = picture.get_pixel(x, y).0;
+            dib.extend_from_slice(&[p[2], p[1], p[0], 255]);
+        }
+    }
+    if !open_clipboard() {
+        return false;
+    }
+    // SAFETY: the clipboard is open here, closed below.
+    unsafe { EmptyClipboard() };
+    let ok = put(windows_sys::Win32::System::Ole::CF_DIB as u32, &dib);
+    let png_ok = put(format_named("PNG"), png);
+    // SAFETY: opened above.
+    unsafe { CloseClipboard() };
+    ok || png_ok
+}
+
 /// Makes Explorer redraw our shortcuts' icons: an update replaces the program folder, and Explorer can keep a
 /// blank icon it cached meanwhile.
 pub fn refresh_shell_icons() {

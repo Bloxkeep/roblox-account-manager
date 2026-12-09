@@ -31,6 +31,9 @@ use crate::core::{
     system_memory::{self, MemoryStatus},
 };
 
+/// A second refusal of an account's sign-in within this is said rather than opened again (sign_in_refused).
+const SIGN_IN_RETRY_SPAN: Duration = Duration::from_secs(10 * 60);
+
 /// A join check's answer as it comes: None while asked, Some(None) no answer (asked again later), Some(Some(..)) Roblox's.
 /// (C#'s Task<JoinAnswer?>, read for IsCompleted and Result.)
 pub type JoinSlot = Rc<RefCell<Option<Option<JoinAnswer>>>>;
@@ -79,6 +82,8 @@ pub struct RejoinState {
     /// Accounts whose window was hidden when their client ended: the window their rejoin opens is hidden too.
     pub hide_when_in: RefCell<HashSet<Guid>>,
     pub ran_out_of_memory: RefCell<HashSet<Guid>>,
+    /// When Roblox's client last refused each account's sign-in ticket (sign_in_refused).
+    pub sign_in_refused: RefCell<HashMap<Guid, Stamp>>,
     /// The rejoin `rejoin` is doing now: out of the queue, its window not asked for yet.
     pub rejoin_in_flight: RefCell<Option<Rc<RejoinRequest>>>,
     /// Rejoins that took `rejoin_cts` so far (see rejoin).
@@ -98,6 +103,16 @@ pub const GAME_BAN_RECHECK_LIMIT: Duration = Duration::from_secs(6);
 pub const MEMORY_HOLD_RECHECK: Duration = Duration::from_secs(30);
 /// A rejoin held back by hold_for_roblox_update looks again this often; each account is told once.
 pub const UPDATE_HOLD_RECHECK: Duration = Duration::from_secs(60);
+
+/// When a timed ban ends on this PC's clock: "14:30", with its day ("14:30 05/12") when not today.
+fn ban_end_local(at: Stamp) -> String {
+    let (end, today) = (at.local(), Stamp::utc_now().local());
+    if (end.year, end.month, end.day) == (today.year, today.month, today.day) {
+        format!("{:02}:{:02}", end.hour, end.minute)
+    } else {
+        format!("{:02}:{:02} {:02}/{:02}", end.hour, end.minute, end.day, end.month)
+    }
+}
 
 /// "yyyy-MM-dd HH:mm:ss" of a UTC time, for error.log.
 fn ban_time(at: Stamp) -> String {
@@ -183,7 +198,8 @@ const SERVER_CLOSED: [i32; 6] = [271, 274, 275, 287, SERVER_SHUTDOWN, 309];
 
 /// The server a dropped window was in, when its rejoin goes back there first (Settings' "Rejoin the same server"): a
 /// public server of the very place the rejoin goes to, left by a drop or a crash. Not one that closed, not one the game
-/// sent it out of in words (a kick: the server restarting, an anti-cheat), and not the one it was just rejoined into and
+/// sent it out of (a kick, code 267, with words or without: the server restarting, an anti-cheat, a game that allows
+/// one account per server; going back there only meets the same kick), and not the one it was just rejoined into and
 /// dropped from again before settling (`again`): that one goes to the game. A server that has ended or is full by the
 /// time the window opens is met as any chosen one is (never_got_in, server_gone): the window goes to the game.
 pub fn same_server(target: &GameTarget, launch: &PendingLaunch, last_log: Option<&ClientState>, again: bool) -> Option<String> {
@@ -194,7 +210,7 @@ pub fn same_server(target: &GameTarget, launch: &PendingLaunch, last_log: Option
     let job = log.job_id.as_deref().map(str::trim).filter(|j| !j.is_empty())?;
     let left_by_drop = log.status == "disconnected" || log.status == "ingame";
     let closed = log.reason.is_some_and(|c| SERVER_CLOSED.contains(&c));
-    let sent_out = log.banned_by_game || log.kick_message.as_deref().is_some_and(|m| !m.trim().is_empty());
+    let sent_out = log.banned_by_game || log.reason == Some(267) || log.kick_message.as_deref().is_some_and(|m| !m.trim().is_empty());
     let same_again = again && launch.target.as_ref().and_then(|t| t.job_id.as_deref()).is_some_and(|j| j.eq_ignore_ascii_case(job));
     (left_by_drop && log.place_id == Some(target.place_id) && !closed && !sent_out && !same_again).then(|| job.to_string())
 }
@@ -319,6 +335,50 @@ impl App {
             self.notify(&l::f("{0} left the game — rejoining in {1}s…", &[&n, &w]), "info", "drop", account.id, true, None);
         }
         true
+    }
+
+    /// Roblox's client refused the sign-in ticket it was started with (`code`) and quit. The ticket is bound to the
+    /// address that asked for it, so a new one may pass: the game is opened once more with a new ticket (Some: the
+    /// target, as a reopen). Refused again within SIGN_IN_RETRY_SPAN, or a window with no game to go back to (the home
+    /// screen): said, not opened again. It read as a close by the person before, with nothing said.
+    pub(crate) fn sign_in_refused(&self, id: Guid, pid: i32, launch: &Rc<PendingLaunch>, code: i32, now: Stamp) -> Option<GameTarget> {
+        let account = self.find_account(id)?;
+        let again = {
+            let mut seen = self.rejoin.sign_in_refused.borrow_mut();
+            let lately = seen.get(&id).is_some_and(|at| *at <= now && now.secs_since(*at) < secs(SIGN_IN_RETRY_SPAN));
+            seen.insert(id, now);
+            !lately
+        };
+        let n = self.name(&account);
+        match launch.target.clone().filter(|t| t.place_id > 0 && again) {
+            Some(target) => {
+                log::note(&format!("Sign-in: Roblox's client refused account {}'s ticket in window {pid} (HTTP {code}); opened once more with a new ticket.", short(id)));
+                // The start may have gone to a notification-area copy that read Roblox's shared cookie jar while it held
+                // another account's sign-in (one Roblox may since have moderated: every ticket refused). The jar is
+                // cleared, and with other windows open (that copy can't be ended) a new copy reads it clean and takes
+                // the next start.
+                super::launching::forget_shared_sign_in("Sign-in");
+                super::launching::fresh_tray_copy("a ticket was refused, perhaps over another account's sign-in a notification-area copy holds");
+                self.notify(&l::f("Roblox refused {0}'s sign-in (error {1}). Trying once more with a new one…", &[&n, &code]), "info", "launch", account.id, true, None);
+                Some(target)
+            }
+            None => {
+                log::note(&format!(
+                    "Sign-in: Roblox's client refused account {}'s ticket in window {pid} (HTTP {code}); not opened again ({}).",
+                    short(id),
+                    if again { "no game to go back to" } else { "refused again" }
+                ));
+                self.notify(
+                    &l::f("Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.", &[&n, &code]),
+                    "warn",
+                    "launch",
+                    account.id,
+                    true,
+                    None,
+                );
+                None
+            }
+        }
     }
 
     /// An account whose window another device took (273, 276) and that Roblox's own status now says is in no game:
@@ -542,8 +602,8 @@ impl App {
                     && r.banned()
                 {
                     self.rejoin.game_ban_noted.borrow_mut().insert(info.0);
-                    // Roblox's join answer gives no end: a timed ban noted earlier keeps its own.
-                    let until = self.game_ban_of(&asking, Some(wanted.place_id)).and_then(|b| b.until);
+                    // The end from Roblox's ban record, else a timed ban noted earlier keeps its own.
+                    let until = r.creator_ban().and_then(|b| b.until).or_else(|| self.game_ban_of(&asking, Some(wanted.place_id)).and_then(|b| b.until));
                     self.note_game_ban(asking.id, Some(wanted.place_id), r.reason(), info.1.started_at.get(), until);
                     continue;
                 }
@@ -854,31 +914,32 @@ impl App {
     pub async fn check_join(self: &Rc<Self>, account: &Account, target: &GameTarget, why: &str, ct: &Cancel) -> Option<JoinAnswer> {
         match self.ask_join_once(account, target, ct).await {
             Ok(mut answer) => {
-                // A bare 211 (no words of a ban) is a ban only if the game's start place says it too: a game's ban holds
-                // for the whole game, while one of its other places answered 211 for a join to a full server
-                // (JoinAnswer::start_status). Asked again later when the start place can't be known or asked.
+                // A bare 211 (no ban record) is a refusal only if the game's start place refuses too: one of a game's
+                // other places answered 211 for a join to a full server (JoinAnswer::start_status). Asked again later
+                // when the start place can't be known or asked. Never a ban: that takes Roblox's ban record.
                 if answer.bare_211() {
                     match self.start_place_of(target.place_id).await {
                         Some(start) if start == target.place_id => {}
                         None => {
-                            log::note(&format!("{why}: Roblox answered 211 without words of a ban; the game's start place isn't known yet, so it is asked again."));
+                            log::note(&format!("{why}: Roblox answered 211 without a ban record; the game's start place isn't known yet, so it is asked again."));
                             return None;
                         }
                         Some(start) => {
                             let at_start = GameTarget { place_id: start, ..Default::default() };
                             match self.ask_join_once(account, &at_start, ct).await {
                                 Ok(there) if there.banned() => {
-                                    log::note(&format!("{why}: Roblox answered 211 here and at the game's start place {start} too."));
+                                    log::note(&format!("{why}: Roblox answered 211 here and a ban at the game's start place {start}."));
+                                    answer.data = there.data.clone();
                                 }
                                 Ok(there) if there.status.is_some() => {
                                     log::note(&format!(
-                                        "{why}: Roblox answered 211 here, but status {} at the game's start place {start}: not a ban.",
+                                        "{why}: Roblox answered 211 here and status {} at the game's start place {start}, without a ban record: not a ban.",
                                         there.status.unwrap_or_default()
                                     ));
                                     answer.start_status = there.status;
                                 }
                                 _ => {
-                                    log::note(&format!("{why}: Roblox answered 211 without words of a ban; the game's start place {start} gave no answer, so it is asked again."));
+                                    log::note(&format!("{why}: Roblox answered 211 without a ban record; the game's start place {start} gave no answer, so it is asked again."));
                                     return None;
                                 }
                             }
@@ -895,7 +956,14 @@ impl App {
                     answer.status.map(|s| s.to_string()).unwrap_or_default(),
                     answer.message.as_deref().unwrap_or("(no message)"),
                     answer.data.as_ref().map(|d| format!(" · statusData {d}")).unwrap_or_default(),
-                    if answer.banned() { " (a ban by the game)" } else { "" },
+                    match answer.creator_ban().filter(|_| answer.banned()) {
+                        Some(b) => format!(
+                            " (a ban by the game, Roblox's ban record{})",
+                            b.until.map(|u| format!(", until {} UTC", ban_time(u))).unwrap_or_else(|| ", for good".into())
+                        ),
+                        None if answer.banned() => " (a ban by the game, Roblox's words)".into(),
+                        None => String::new(),
+                    },
                     if answer.server_gone { " (that server is gone)" } else { "" }
                 ));
                 // No status: the request itself was refused (rate limit, server error, sign-in), so it is asked again.
@@ -928,9 +996,11 @@ impl App {
         known(self)
     }
 
-    /// Status 2 (a join under way), or a 211 the game's start place doesn't share: a ban noted for this game is over.
+    /// Roblox answered the join without a ban record (Roblox's own window would show no ban either): a ban noted for this
+    /// game is over, or was never one (noted from a bare 211 by an older Bloxkeep).
     fn forget_ban_if_let_in(&self, account_id: Guid, place_id: i64, answer: Option<&JoinAnswer>) -> bool {
-        if !answer.is_some_and(|a| !a.banned() && (a.status == Some(2) || a.start_status.is_some_and(|s| !matches!(s, 12 | 29..=33)))) {
+        // Let in, or refused without a ban record. A full game (status 6) or a line says nothing either way.
+        if !answer.is_some_and(|a| !a.banned() && matches!(a.status, Some(2) | Some(12))) {
             return false;
         }
         let Some(account) = self.find_account(account_id) else {
@@ -941,7 +1011,7 @@ impl App {
             return false;
         }
         let _ = self.update_account(account_id, |a| a.game_bans.retain(|b| !gone.contains(&b.place_id)));
-        log::note(&format!("Game ban: account {}'s ban from place {place_id} is over (Roblox lets it join).", short(account_id)));
+        log::note(&format!("Game ban: account {}'s ban from place {place_id} is over (Roblox's join answer holds no ban).", short(account_id)));
         self.persist_soon();
         self.push_state();
         true
@@ -1016,9 +1086,11 @@ impl App {
         ));
         self.persist_soon();
         let n = self.name(&account);
-        let text = match message.as_deref().filter(|m| !m.is_empty()) {
-            Some(m) => l::f("{0} was banned from {1} by the game: {2}", &[&n, &game, &m]),
-            None => l::f("{0} was banned from {1} by the game.", &[&n, &game]),
+        let text = match (message.as_deref().filter(|m| !m.is_empty()), until) {
+            (Some(m), Some(u)) => l::f("{0} was banned from {1} by the game until {2}: {3}", &[&n, &game, &ban_end_local(u), &m]),
+            (Some(m), None) => l::f("{0} was banned from {1} by the game: {2}", &[&n, &game, &m]),
+            (None, Some(u)) => l::f("{0} was banned from {1} by the game until {2}.", &[&n, &game, &ban_end_local(u)]),
+            (None, None) => l::f("{0} was banned from {1} by the game.", &[&n, &game]),
         };
         self.notify(&text, "error", "gameBan", account_id, true, None);
         self.push_state();

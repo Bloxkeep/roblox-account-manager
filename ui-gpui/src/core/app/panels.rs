@@ -85,7 +85,9 @@ pub struct PanelsState {
 
 thread_local! {
     /// The overlay's window, on the windows thread, with its serial.
-    static OVERLAY: RefCell<Option<(u64, Rc<OverlayWindow>)>> = const { RefCell::new(None) };
+    /// Never dropped at the process' end, as shell_form.rs' SHELL.
+    static OVERLAY: std::mem::ManuallyDrop<RefCell<Option<(u64, Rc<OverlayWindow>)>>> =
+        const { std::mem::ManuallyDrop::new(RefCell::new(None)) };
 }
 
 /// Work for the overlay with this serial, on the windows thread (dropped when it is gone or replaced).

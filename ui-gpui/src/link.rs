@@ -82,12 +82,14 @@ pub fn connect(name: &str) -> anyhow::Result<(Link, mpsc::UnboundedReceiver<Even
 
 /// One of the app's lines: a reply goes to whoever waits for it, an event to the window. False once nobody listens.
 fn take(line: &str, waiting: &Mutex<HashMap<u32, oneshot::Sender<Reply>>>, tx: &mpsc::UnboundedSender<Event>) -> bool {
-    let Ok(msg) = serde_json::from_str::<Value>(line) else { return true };
+    // The parsed line is taken apart, not copied: a state event is the whole state, and a copy of it doubled what one
+    // message held while it was handed over.
+    let Ok(Value::Object(mut msg)) = serde_json::from_str::<Value>(line) else { return true };
     match msg.get("type").and_then(Value::as_str) {
         Some("reply") => {
             let id = msg.get("id").and_then(Value::as_u64).unwrap_or(0) as u32;
             let reply = if msg.get("ok").and_then(Value::as_bool) == Some(true) {
-                Ok(msg.get("result").cloned().unwrap_or(Value::Null))
+                Ok(msg.remove("result").unwrap_or(Value::Null))
             } else {
                 Err(msg.get("error").and_then(Value::as_str).unwrap_or("Unknown error").to_string())
             };
@@ -97,8 +99,11 @@ fn take(line: &str, waiting: &Mutex<HashMap<u32, oneshot::Sender<Reply>>>, tx: &
             }
         }
         Some("event") => {
-            let name = msg.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-            let data = msg.get("data").cloned().unwrap_or(Value::Null);
+            let data = msg.remove("data").unwrap_or(Value::Null);
+            let name = match msg.remove("name") {
+                Some(Value::String(name)) => name,
+                _ => String::new(),
+            };
             if tx.unbounded_send((name, data)).is_err() {
                 return false;
             }

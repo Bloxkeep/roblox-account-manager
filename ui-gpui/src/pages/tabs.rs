@@ -270,6 +270,13 @@ fn shown_account(r: &Root) -> Option<String> {
     friends::signed(r).map(|s| s.0).or(r.friends.account.clone())
 }
 
+/// The 3D avatar models the tabs put away hold go (avatar_page::forget_if_away).
+pub(crate) fn forget_models(r: &mut Root) {
+    for t in &mut r.tabs.list {
+        t.avatar.forget_model();
+    }
+}
+
 /// What is shown goes into its tab.
 fn put_away(r: &mut Root) {
     let account = shown_account(r);

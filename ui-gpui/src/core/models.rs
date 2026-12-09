@@ -544,6 +544,10 @@ pub struct VaultData {
     /// so they are kept here as they come: app/screen_time.rs), by Roblox user id and local day ("2026-11-25");
     /// missing in older vaults.
     pub screen_time: std::collections::BTreeMap<i64, std::collections::BTreeMap<String, i64>>,
+    /// How many times Bloxkeep put a dropped account back in its game, by local month ("2026-12"), for the month's
+    /// Recap: Activity keeps only its last 1000 events, fewer than a month of rejoins on a busy PC. The last 24 months
+    /// are kept; missing in older vaults.
+    pub rejoins: std::collections::BTreeMap<String, i64>,
     /// Scheduled runs whose stop is still to come when the app closes; armed again at the next unlock.
     pub scheduled_runs: Vec<ScheduledRunState>,
     /// Settings › Discord (see AppController.Discord.cs); kept here because the webhook link is a secret.
@@ -566,6 +570,7 @@ impl Default for VaultData {
             play_sessions: Vec::new(),
             activity: Vec::new(),
             screen_time: Default::default(),
+            rejoins: Default::default(),
             scheduled_runs: Vec::new(),
             discord: DiscordSettings::default(),
             phone: PhoneSettings::default(),

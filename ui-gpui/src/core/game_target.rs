@@ -47,7 +47,7 @@ pub const SHARE_TYPES: [&str; 7] =
 
 static GAME_PATH: LazyLock<Regex> = LazyLock::new(|| RegexBuilder::new(r"/games/(\d+)").case_insensitive(true).build().unwrap());
 // A pair also right after "roblox://" or at the start ("placeId=…&gameInstanceId=…"), not only after ? or &.
-static QUERY_PAIR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:[?&]|//|^)([^=&#\s/?]+)=([^&#\s]*)").unwrap());
+static QUERY_PAIR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:[?&]|//|^)([^=&#\t\n\x0B\x0C\r /?]+)=([^&#\t\n\x0B\x0C\r ]*)").unwrap());
 
 impl GameTarget {
     pub fn new(place_id: i64, job_id: Option<String>, link_code: Option<String>, share_code: Option<String>) -> Self {

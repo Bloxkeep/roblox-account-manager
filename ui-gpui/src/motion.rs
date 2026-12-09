@@ -106,7 +106,7 @@ pub fn here(paint: impl Fn(Bounds<Pixels>, bool, &mut Window, &mut App) -> bool 
             let (paint, id) = (paint.clone(), hitbox.id);
             window.paint_live(
                 Rc::new(move |window, cx| {
-                    let seen = window.hitbox_reached(id, bounds.center());
+                    let seen = !covered(window, id, bounds.center());
                     if paint(bounds, seen, window, cx) {
                         ask_step(window, cx);
                     }
@@ -142,7 +142,7 @@ fn placed(paint: Paint) -> impl IntoElement {
                     paint(bounds, None, window, cx);
                     return;
                 }
-                if !window.hitbox_reached(hitbox.id, bounds.center()) {
+                if covered(window, hitbox.id, bounds.center()) {
                     paint(bounds, now(cx), window, cx);
                     return;
                 }
@@ -163,7 +163,7 @@ pub fn layer() -> impl IntoElement {
             let moving = t.is_some();
             let places: Vec<_> = PLACES.with(|p| p.borrow().iter().map(|p| (p.bounds, p.mask.clone(), p.opacity, p.rounded.clone(), p.hitbox, p.paint.clone())).collect());
             for (bounds, mask, opacity, rounded, hitbox, paint) in &places {
-                if !window.hitbox_reached(*hitbox, bounds.center()) {
+                if covered(window, *hitbox, bounds.center()) {
                     continue;
                 }
                 window.with_content_mask(Some(mask.clone()), |window| {
@@ -181,6 +181,12 @@ pub fn layer() -> impl IntoElement {
     )
     .absolute()
     .inset_0()
+}
+
+/// Whether something over a place keeps the mouse from its middle and hides it (a dialog's backdrop, a menu): its motion
+/// stands then. An open status-bar card's see-through room around it hides nothing (shell/capsule.rs).
+fn covered(window: &Window, hitbox: HitboxId, at: Point<Pixels>) -> bool {
+    !window.hitbox_reached(hitbox, at) && !crate::shell::capsule::only_away_over(at)
 }
 
 /// `f` painted inside each of `rounded` (outermost first), as it would be where its place lies.

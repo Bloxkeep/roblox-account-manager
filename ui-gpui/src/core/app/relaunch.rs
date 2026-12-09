@@ -311,14 +311,17 @@ impl App {
     /// A late window counts too: a restart would forget its account. A rejoin due later than REJOIN_SOON is kept with the
     /// vault and picked up after the restart: on 2026-10-21 a banned account's long rejoin wait kept "Restart to update"
     /// refused while nothing was opening.
+    /// A rejoin held back for a Roblox update (update_held_told) opens nothing until Roblox is updated: counted, it kept
+    /// Close, update, reopen refused for good, the one way out its own notice names.
     pub fn opening_roblox(&self) -> bool {
         let now = Stamp::utc_now();
+        let held = self.rejoin.update_held_told.borrow();
         self.tray.opening_home.get()
             || self.controller.launch_cts.borrow().is_some()
             || pending_count(self) > 0
             || !self.launching.late.borrow().is_empty()
             || !self.launching.handed_over.borrow().is_empty()
-            || self.controller.rejoin_queue.borrow().iter().any(|r| r.due.secs_since(now) < secs(REJOIN_SOON))
+            || self.controller.rejoin_queue.borrow().iter().any(|r| r.due.secs_since(now) < secs(REJOIN_SOON) && !held.contains(&r.account_id))
             || self.controller.rejoining.get()
             || self.close_desk.any_own()
     }

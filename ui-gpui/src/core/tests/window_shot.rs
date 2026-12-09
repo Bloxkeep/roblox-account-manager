@@ -1,9 +1,14 @@
-// Tests/Bloxkeep.Tests/WindowShotSuite.cs: /pc screenshot's picture of a window (window_shot.rs). The C# pictured a red
-// window of its own in view, minimized and hidden: those need a window and are skipped here. What runs: a picture all
-// white is taken for nothing drawn yet (one like that red window, with its blue spot, isn't), and no window gives no
-// picture.
-use super::Checks;
-use crate::core::{win_kit::Picture, window_shot};
+// Tests/Bloxkeep.Tests/WindowShotSuite.cs: /pc screenshot's picture of a window (window_shot.rs). Windows of the checks'
+// own, hidden, pictured one after another; a picture all white taken for nothing drawn yet; no window, no picture. A
+// window in view and a minimized one are pictured on a desktop that is never shown (hidden_desktop.rs).
+use super::{
+    Checks,
+    hidden_desktop::{self as hd, Kind, ORANGE, Rec, STEEL_BLUE, make_windows},
+};
+use crate::core::{
+    win_kit::{Picture, Rect},
+    window_shot,
+};
 
 /// Six windows of the checks' own, never shown: red, a blue spot at 20,40, drawn by their own thread as a game draws
 /// its window. Hidden, so nothing comes up on the desktop: the picture code shows each unseen for its picture, as it
@@ -101,9 +106,72 @@ fn hidden_windows(n: usize, slow_ms: u64) -> Option<(Vec<isize>, std::sync::mpsc
     (made.len() == n).then_some((made, stop_tx))
 }
 
-pub async fn run(c: &mut Checks, _dir: &str) {
-    for what in ["a window in view: pictured whole, its game only (no title bar)", "a minimized window: pictured whole all the same", "…minimized again after, with its own look back (not unseen, not click-through)"] {
-        c.skip(what, "needs a window seen on the desktop");
+/// The picture's pixel at x, y is near this COLORREF (0x00BBGGRR); a JPEG's colours move a little.
+fn near_colour(p: &image::RgbImage, x: u32, y: u32, colour: u32) -> bool {
+    let px = p.get_pixel(x, y).0;
+    let want = [(colour & 0xFF) as i32, ((colour >> 8) & 0xFF) as i32, ((colour >> 16) & 0xFF) as i32];
+    (0..3).all(|i| (px[i] as i32 - want[i]).abs() <= 40)
+}
+
+/// The whole client area as drawn (steel blue, its right and bottom edges orange), nothing of a title bar or frame.
+fn whole(shot: &Option<window_shot::Shot>, client: crate::core::win_kit::Size) -> Result<(), String> {
+    let Some(s) = shot else { return Err("no picture".into()) };
+    let p = image::load_from_memory(&s.jpeg).map_err(|e| e.to_string())?.to_rgb8();
+    let (w, h) = (p.width(), p.height());
+    if w as i32 != client.width || h as i32 != client.height {
+        return Err(format!("{w}×{h}, its client area {}×{}", client.width, client.height));
+    }
+    let edge = hd::EDGE as u32;
+    let spots = [
+        (5, 5, STEEL_BLUE, "top left"),
+        (w / 2, 3, STEEL_BLUE, "top middle"),
+        (w - edge / 2, h / 3, ORANGE, "right edge"),
+        (w / 3, h - edge / 2, ORANGE, "bottom edge"),
+    ];
+    match spots.iter().find(|(x, y, colour, _)| !near_colour(&p, *x, *y, *colour)) {
+        None => Ok(()),
+        Some((x, y, _, what)) => Err(format!("{what} at {x},{y} is {:?}", p.get_pixel(*x, *y).0)),
+    }
+}
+
+/// A window in view and a minimized one, pictured; the minimized one put back as it was.
+async fn on_desk(r: &mut Rec<'_>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongW, SW_SHOWMINNOACTIVE, WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW};
+    let ws = make_windows(2, WS_OVERLAPPEDWINDOW);
+    let (seen, small) = (ws.all[0], ws.all[1]);
+    for &w in &ws.all {
+        hd::set_kind(w, Kind { painted: true, ..Default::default() });
+    }
+    hd::put(seen, Rect::new(60, 60, 640, 480));
+    hd::put(small, Rect::new(120, 120, 600, 420));
+    hd::settle();
+    let client = hd::client_size(seen);
+    let (shot, how) = crate::core::rt::blocking(move || window_shot::capture(seen, 1920)).await;
+    let got = whole(&shot, client);
+    r.check("a window in view: pictured whole, its game only (no title bar)", got.is_ok(), format!("{got:?}; {how}"));
+
+    let client = hd::client_size(small);
+    hd::show(small, SW_SHOWMINNOACTIVE);
+    hd::wait_for(2000, || hd::iconic(small));
+    let (shot, how) = crate::core::rt::blocking(move || window_shot::capture(small, 1920)).await;
+    let got = whole(&shot, client);
+    r.check("a minimized window: pictured whole all the same", got.is_ok(), format!("{got:?}; {how}"));
+    let back = hd::wait_for(2000, || hd::iconic(small));
+    // SAFETY: plain query of the checks' own window.
+    let ex = unsafe { GetWindowLongW(hd::h(small), GWL_EXSTYLE) } as u32;
+    r.check(
+        "…minimized again after, with its own look back (not unseen, not click-through)",
+        back && ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT) == 0,
+        (back, format!("{ex:#x}")),
+    );
+}
+
+pub async fn run(c: &mut Checks, dir: &str) {
+    if !hd::in_view() {
+        let mut r = Rec::new(c);
+        on_desk(&mut r).await;
+        r.save(dir);
+        return;
     }
     // Six hidden windows pictured one after another, as /pc screenshot does for six accounts (a user's report: the
     // first whole, the next four white, 2026-11-14): each must come out drawn, and be hidden again with its own look.
@@ -172,4 +240,5 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     );
 
     c.check("no window: no picture", window_shot::capture(0, 1920).0.is_none(), ());
+    hd::run_there(c, dir, "window-shot", 60_000);
 }

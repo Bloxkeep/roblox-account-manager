@@ -209,7 +209,24 @@ async fn body(c: &mut Checks, local: &str) {
     let newest_build = build("0.745.0.100", "version-new");
     c.check("a window on the newest build isn't behind", !installs::is_behind(Some(&build("0.745.0.100", "version-new")), Some(&newest_build)), ());
     c.check("a window on an older build is", installs::is_behind(Some(&build("0.744.0.100", "version-old")), Some(&newest_build)), ());
-    c.check("a new build under the same number counts too", installs::is_behind(Some(&build("0.745.0.100", "version-old")), Some(&newest_build)), ());
+    c.check(
+        "the newest number in an older folder (its files updated in place) isn't behind",
+        !installs::is_behind(Some(&build("0.745.0.100", "version-old")), Some(&newest_build)),
+        (),
+    );
+    c.check(
+        "a number that can't be read: the folders decide",
+        installs::is_behind(Some(&build("", "version-old")), Some(&newest_build))
+            && !installs::is_behind(Some(&build("", "version-new")), Some(&newest_build)),
+        (),
+    );
+    c.check(
+        "the same build by folder or by number",
+        installs::same_build(&build("0.744.0.1", "VERSION-NEW"), &newest_build)
+            && installs::same_build(&build("0.745.0.100", "version-old"), &newest_build)
+            && !installs::same_build(&build("0.744.0.100", "version-old"), &newest_build),
+        (),
+    );
     c.check("a newer number is another channel's, not behind", !installs::is_behind(Some(&build("0.746.0.100", "version-test")), Some(&newest_build)), ());
     c.check("the Store's copy has no build folder: not compared", !installs::is_behind(Some(&build("2.744.1.0", "")), Some(&newest_build)), ());
     c.check(

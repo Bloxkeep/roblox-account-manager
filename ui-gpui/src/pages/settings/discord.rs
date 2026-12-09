@@ -984,8 +984,18 @@ fn preview(root: &Root, cx: &mut Context<Root>) -> Div {
     let avatar = s(d, "avatarUrl").to_string();
     let face = if avatar.is_empty() { None } else { crate::images::pic_sq(&avatar, 36., cx) };
     let face = match face {
-        Some(src) => img(src).size(px(36.)).flex_none().rounded_full(),
-        None => img("logo.svg").size(px(36.)).flex_none().rounded_full(),
+        Some(src) => img(src).size(px(36.)).flex_none().rounded_full().into_any_element(),
+        // (The logo is a rounded square with a faint rim at its edge: cut round as it is, the rim showed in short arcs
+        // where the square's sides touch the circle. A little larger inside the round frame, only its dark ground and
+        // the mark are left, as Discord shows a round picture.)
+        None => div()
+            .size(px(36.))
+            .flex_none()
+            .rounded_full()
+            .overflow_hidden()
+            .bg(rgb(0x15181e))
+            .child(img("logo.svg").size(px(40.)).ml(px(-2.)).mt(px(-2.)))
+            .into_any_element(),
     };
     let small_t = |t: String| div().text_size(px(T_XS)).text_color(c(MUTED)).child(t);
     let body: AnyElement = if plain {

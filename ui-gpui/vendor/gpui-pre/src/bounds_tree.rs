@@ -104,6 +104,13 @@ where
         + Half
         + Default,
 {
+    /// Lets go of the room kept from earlier, bigger trees (called right after `clear`).
+    pub(crate) fn shrink(&mut self) {
+        self.nodes.shrink_to_fit();
+        self.insert_path.shrink_to_fit();
+        self.search_stack.shrink_to_fit();
+    }
+
     /// Clears all nodes from the tree.
     pub fn clear(&mut self) {
         self.nodes.clear();

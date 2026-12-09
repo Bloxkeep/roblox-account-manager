@@ -19,7 +19,7 @@ thread_local! {
 }
 
 /// A Windows user folder in a path (C:\Users\<name>\…): the scrub misses names under three letters.
-static USER_FOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\\users\\[^\\/\s]+").expect("user-folder pattern"));
+static USER_FOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\\users\\[^\\/\t\n\x0B\x0C\r ]+").expect("user-folder pattern"));
 
 impl App {
     fn scrub_roblox_words(&self, text: &str) -> String {
@@ -52,6 +52,17 @@ impl App {
             said.insert(account, now);
         }
         self.note_roblox_lines(pid, why);
+    }
+
+    /// The launch's client handed its start to a notification-area copy and quit as it should (its log says so, with no
+    /// crash after): the copy opens the window (PendingLaunch::tray_copies).
+    pub fn handed_to_tray(&self, launch: &PendingLaunch) -> bool {
+        let logs = self.controller.logs.borrow();
+        let mut lines: Vec<String> = logs.ended_since(launch.started_at.get(), &launch.before).into_iter().flat_map(|(_, l)| l).collect();
+        if lines.is_empty() {
+            lines = logs.unfollowed_logs_since(launch.started_at.get()).into_iter().flat_map(|(_, l)| l).collect();
+        }
+        handed_to_tray_by(&lines)
     }
 
     /// A window came up: the run of quits (note_quit) is over.
@@ -96,4 +107,10 @@ impl App {
         }
         (in_a_row, handoff)
     }
+}
+
+/// Roblox's words for a start handed to its notification-area copy, without the crash that follows when the copy's
+/// window is gone (see App::end_handoff_targets).
+pub fn handed_to_tray_by(lines: &[String]) -> bool {
+    lines.iter().any(|l| l.contains("NoReload with Tray only")) && !lines.iter().any(|l| l.contains("SingleInstanceGuard"))
 }

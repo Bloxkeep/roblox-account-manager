@@ -375,6 +375,15 @@ pub fn open_link(uri: &str) -> Res<String> {
         start(&exe, &[uri])?;
         return Ok(file_name(&exe));
     }
+    // The links were Roblox's own: Bloxkeep's build of Roblox (roblox_builds), which never runs Roblox's updater, so a
+    // Play on the website can't close the Roblox windows open. Its mods as the windows Bloxkeep opens get them.
+    if crate::core::roblox_builds::applies_to("auto")
+        && let Some(exe) = crate::core::roblox_builds::current_client()
+    {
+        let with = crate::core::roblox_mods::mod_copy(Some(&exe));
+        start(with.as_deref().unwrap_or(&exe), &[uri])?;
+        return Ok(format!("Bloxkeep's build {}{}", file_name(&dir_name(&exe).unwrap_or_default()), if with.is_some() { " with the mods" } else { "" }));
+    }
     if let Some(exe) = link_mods_client() {
         start(&exe, &[uri])?;
         return Ok(format!("Bloxkeep's copy with the mods ({})", file_name(&exe)));
@@ -527,7 +536,7 @@ fn start(exe: &str, args: &[&str]) -> Res<()> {
 }
 
 /// The ticket in a launch link, and any long token-like run (a wrapped line may cut "gameinfo:" off).
-static TICKET_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"gameinfo:[^+\s'"]*|[A-Za-z0-9_\-]{40,}"#).unwrap());
+static TICKET_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"gameinfo:[^+\t\n\x0B\x0C\r '"]*|[A-Za-z0-9_\-]{40,}"#).unwrap());
 
 /// The text with the sign-in ticket of any launch link in it hidden (see TICKET_TEXT).
 pub fn hide_ticket(text: &str) -> String {

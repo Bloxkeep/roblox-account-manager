@@ -18,7 +18,7 @@ const PREFIX: &str = "Bloxkeep-backup-";
 const KEEP_LATEST: usize = 10;
 const KEEP_DAYS: i64 = 30;
 // Bloxkeep-backup-<vault id>-<time>.rmv; the first releases wrote no id. (.NET's `$` also matches before a final "\n".)
-static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^Bloxkeep-backup-(?:([0-9a-f]{8})-)?(\d{8}-\d{6})\.rmv\n?\z").unwrap());
+static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^Bloxkeep-backup-(?:([0-9a-f]{8})-)?((?-u:\d){8}-(?-u:\d){6})\.rmv\n?\z").unwrap());
 const SUGGESTION_CACHE_LIFETIME: Duration = Duration::from_secs(60);
 
 struct Cache {

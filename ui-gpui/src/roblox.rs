@@ -573,6 +573,12 @@ fn fetch_as(what: &str, url: &str, most: u64) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// The universe (the game) a place belongs to. No sign-in needed.
+pub fn universe_of(place: i64) -> Option<i64> {
+    let universe = int(&get(&format!("https://apis.roblox.com/universes/v1/places/{place}/universe"), None).ok()?, "universeId");
+    (universe > 0).then_some(universe)
+}
+
 /// The banner of the game at `place` as it was uploaded, its file on this PC (`dir`/{asset}.img), fetched the first
 /// time. Roblox's picture servers give a game's wide picture at 768×432 at most ("The requested size is invalid" to
 /// any more, asked 2026-11-18); asset delivery gives the picture itself without a sign-in, 1024×576 (three games
@@ -1041,7 +1047,11 @@ pub fn set_vote(cookie: &str, universe: i64, up: bool) -> Result<(), String> {
 /// null vote after it. What Roblox then holds is read back by the caller, so a wrong answer can't stay on screen.
 pub fn clear_vote(cookie: &str, universe: i64, place: i64) -> Result<(), String> {
     post_ok(&format!("https://www.roblox.com/voting/vote?assetId={place}&vote=null"), &serde_json::json!({}), Some(cookie)).or_else(|first| {
-        send_text("PATCH", &format!("https://games.roblox.com/v1/games/{universe}/user-votes"), &serde_json::json!({ "vote": null }), Some(cookie)).map(|_| ()).map_err(|_| first)
+        // (Roblox's own answer is the one to tell: from Vietnam www.roblox.com refused the connection, then the games API
+        // said 403 "Play game required", yet "can't be reached" was shown.)
+        send_text("PATCH", &format!("https://games.roblox.com/v1/games/{universe}/user-votes"), &serde_json::json!({ "vote": null }), Some(cookie))
+            .map(|_| ())
+            .map_err(|second| if first == crate::net::UNREACHABLE || first.contains("Connection Failed") { second } else { first })
     })
 }
 
@@ -1452,25 +1462,38 @@ pub fn game_events(cookie: &str, universe: i64) -> Result<Vec<GameEvent>, String
 /// Each event's picture: its own (thumbnails' assets at 768x432, 420x420 when Roblox refuses that size), else the
 /// game's first.
 fn event_pictures(list: &mut [GameEvent], universe: i64) {
-    let ids: Vec<String> = list.iter().filter(|e| e.media > 0).map(|e| e.media.to_string()).collect();
+    let ids: Vec<i64> = list.iter().filter(|e| e.media > 0).map(|e| e.media).collect();
     let mut got: HashMap<i64, String> = HashMap::new();
     if !ids.is_empty() {
         for size in ["768x432", "420x420"] {
-            let url = format!("https://thumbnails.roblox.com/v1/assets?assetIds={}&returnPolicy=PlaceHolder&size={size}&format=Webp&isCircular=false", ids.join(","));
-            let Ok(d) = get(&url, None) else { continue };
-            for t in d.get("data").and_then(Value::as_array).into_iter().flatten() {
-                let pic = text(t, "imageUrl");
-                if !pic.is_empty() && text(t, "state") == "Completed" {
-                    got.insert(int(t, "targetId"), pic);
-                }
+            if let Ok(g) = asset_pictures(&ids, size) {
+                got = g;
+                break;
             }
-            break;
         }
     }
     let game = if list.iter().any(|e| !got.contains_key(&e.media)) { shots(universe).into_iter().next().unwrap_or_default() } else { String::new() };
     for e in list.iter_mut() {
         e.pic = got.get(&e.media).cloned().unwrap_or_else(|| game.clone());
     }
+}
+
+/// Image assets' pictures (thumbnails' assets, Webp at `size`): those Roblox finished; Err when it couldn't be asked.
+pub fn asset_pictures(ids: &[i64], size: &str) -> Result<HashMap<i64, String>, String> {
+    let mut got = HashMap::new();
+    for part in ids.chunks(100) {
+        let list: Vec<String> = part.iter().map(i64::to_string).collect();
+        let url = format!("https://thumbnails.roblox.com/v1/assets?assetIds={}&returnPolicy=PlaceHolder&size={size}&format=Webp&isCircular=false", list.join(","));
+        let d = get(&url, None)?;
+        for t in d.get("data").and_then(Value::as_array).into_iter().flatten() {
+            let pic = text(t, "imageUrl");
+            // (A game's private image comes back "Completed" with Roblox's grey stand-in: no picture at all.)
+            if !pic.is_empty() && text(t, "state") == "Completed" && !pic.contains("/PrivateImage/") {
+                got.insert(int(t, "targetId"), pic);
+            }
+        }
+    }
+    Ok(got)
 }
 
 /// Going to an event or not (v1's rsvps, as RoValra's Notify me sends it).
@@ -1861,6 +1884,72 @@ pub fn badges_page(cookie: &str, user: i64, cursor: &str) -> Result<(Vec<Owned>,
         o.pic = got.get(&o.id).cloned().unwrap_or_default();
     }
     Ok((list, text(&d, "nextPageCursor")))
+}
+
+/// A badge an account won, for the month's Recap: when (seconds) and the place it came from.
+pub struct WonBadge {
+    pub id: i64,
+    pub name: String,
+    pub pic: String,
+    pub at: i64,
+    pub place: i64,
+}
+
+/// The badges a user won from `from` up to `to` (seconds), newest first: their badges newest first (pages of 100, four
+/// at most) and when each was won (awarded-dates, which answers only a signed-in call), till one won before `from`.
+pub fn badges_won(cookie: &str, user: i64, from: i64, to: i64) -> Result<Vec<WonBadge>, String> {
+    let mut out = Vec::new();
+    let mut cursor = String::new();
+    for _ in 0..4 {
+        let mut url = format!("https://badges.roblox.com/v1/users/{user}/badges?limit=100&sortOrder=Desc");
+        if !cursor.is_empty() {
+            url += &format!("&cursor={}", enc(&cursor));
+        }
+        let d = get(&url, Some(cookie))?;
+        let rows: Vec<(i64, String, i64)> = d
+            .get("data")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|v| int(v, "id") > 0)
+            .map(|v| (int(v, "id"), text(v, "name").trim().to_string(), v.get("awarder").map_or(0, |a| int(a, "id"))))
+            .collect();
+        if rows.is_empty() {
+            break;
+        }
+        let list: Vec<String> = rows.iter().map(|r| r.0.to_string()).collect();
+        let dates = get(&format!("https://badges.roblox.com/v1/users/{user}/badges/awarded-dates?badgeIds={}", list.join(",")), Some(cookie))?;
+        let when: HashMap<i64, i64> =
+            dates.get("data").and_then(Value::as_array).into_iter().flatten().map(|v| (int(v, "badgeId"), crate::time::iso_secs(&text(v, "awardedDate")).unwrap_or(0))).collect();
+        let mut older = false;
+        for (id, name, place) in rows {
+            let Some(at) = when.get(&id).copied().filter(|a| *a > 0) else { continue };
+            if at < from {
+                older = true;
+            } else if at < to {
+                out.push(WonBadge { id, name, pic: String::new(), at, place });
+            }
+        }
+        cursor = text(&d, "nextPageCursor");
+        if older || cursor.is_empty() {
+            break;
+        }
+    }
+    let ids: Vec<i64> = out.iter().map(|b| b.id).collect();
+    let got = thumbs("badges/icons?size=150x150&badgeIds=", &ids);
+    for b in &mut out {
+        b.pic = got.get(&b.id).cloned().unwrap_or_default();
+    }
+    Ok(out)
+}
+
+/// `badges_won` for several accounts at once, each (its id, Roblox user and sign-in) asked with its own sign-in; newest
+/// first, each with its account's id. An account Roblox refused is left out.
+pub fn badges_won_all(list: Vec<(String, i64, String)>, from: i64, to: i64) -> Vec<(String, WonBadge)> {
+    let got = each(list, |(id, user, cookie)| badges_won(&cookie, user, from, to).map(|v| v.into_iter().map(|b| (id.clone(), b)).collect::<Vec<_>>()).unwrap_or_default());
+    let mut all: Vec<(String, WonBadge)> = got.into_iter().flatten().collect();
+    all.sort_by(|a, b| b.1.at.cmp(&a.1.at));
+    all
 }
 
 /// How many games a user has played, as far as Roblox tells anyone: the games their won badges came from (nearly every
@@ -2941,6 +3030,16 @@ pub fn picture_now(user: i64, kind: u8) -> String {
     thumbs_from(path, &[user], false).remove(&user).unwrap_or_default()
 }
 
+/// Users' whole-body pictures (Roblox's 420×420, the avatar standing with room round it), 100 a call.
+pub fn bodies(users: &[i64]) -> HashMap<i64, String> {
+    thumbs("users/avatar?size=420x420&userIds=", users)
+}
+
+/// Users' busts (Roblox's 420×420 of the head and shoulders), 100 a call.
+pub fn busts(users: &[i64]) -> HashMap<i64, String> {
+    thumbs("users/avatar-bust?size=420x420&userIds=", users)
+}
+
 /// The emotes the signed-in account owns, newest first (200 at most): what a picture can be posed in.
 pub fn owned_emotes(cookie: &str, user: i64) -> Result<Vec<Owned>, String> {
     let (mut out, mut cursor) = (Vec::new(), String::new());
@@ -3328,6 +3427,11 @@ pub struct Profile {
     /// Each banner picture's id as uploaded (0: none), for the page to swap in the picture at 1024×576
     /// (`uploaded_picture`) once it is fetched.
     pub banner_assets: Vec<i64>,
+    /// The marks Roblox puts beside the name at the top of the page: its verified mark, Roblox Plus, and Roblox's own
+    /// staff.
+    pub verified: bool,
+    pub plus: bool,
+    pub staff: bool,
 }
 
 /// A badge won in a game.
@@ -3352,9 +3456,26 @@ pub fn stand_in(url: &str) -> bool {
     url.split('/').any(|part| part.starts_with("GameIcon") || part.starts_with("GameMediaItem"))
 }
 
+/// Roblox Plus and Roblox's staff, as the profile page's top asks them of the profile platform. Only a signed-in ask
+/// is told: answered without one, Plus is left out and staff reads false. Neither when it doesn't answer.
+fn header_marks(viewer: &str, user: i64) -> (bool, bool) {
+    if viewer.is_empty() {
+        return (false, false);
+    }
+    let head = post(
+        "https://apis.roblox.com/profile-platform-api/v1/profiles/get",
+        &serde_json::json!({ "profileType": "User", "profileId": user.to_string(), "components": [{ "component": "UserProfileHeader" }] }),
+        Some(viewer),
+    )
+    .ok();
+    let flag = |k: &str| head.as_ref().and_then(|h| h.pointer(&format!("/components/UserProfileHeader/{k}"))).and_then(Value::as_bool) == Some(true);
+    (flag("isRobloxPlus"), flag("isRobloxAdmin"))
+}
+
 /// A user's profile. The user must come; the counts, the Robux and the communities are left out when Roblox doesn't
-/// give them.
-pub fn profile(cookie: &str, user: i64) -> Result<Profile, String> {
+/// give them. `cookie` is the user's own sign-in (their own profile; empty for anyone else's); `viewer` is the
+/// sign-in that asks for the marks beside the name, which Roblox tells only a signed-in ask.
+pub fn profile(cookie: &str, viewer: &str, user: i64) -> Result<Profile, String> {
     let count = |url: String, with: Option<&str>| get(&url, with).ok().map(|d| int(&d, "count")).unwrap_or(0);
     let signed = !cookie.is_empty();
     let communities = || {
@@ -3411,10 +3532,10 @@ pub fn profile(cookie: &str, user: i64) -> Result<Profile, String> {
     };
     let won = || both(won_badges, || collection(user));
     // Nothing here waits for anything else, so it is all asked at once (ten asks one after another took 3 s).
-    let ((d, (friends, robux)), ((groups, (favs, made, made_more, banner)), ((badges, collection), ((face, body), (followers, following))))) = both(
+    let (((d, (plus, staff)), (friends, robux)), ((groups, (favs, made, made_more, banner)), ((badges, collection), ((face, body), (followers, following))))) = both(
         || {
             both(
-                || get(&format!("https://users.roblox.com/v1/users/{user}"), None),
+                || both(|| get(&format!("https://users.roblox.com/v1/users/{user}"), None), || header_marks(viewer, user)),
                 || {
                     both(
                         // Roblox counts friends only for a signed-in request (it answers 0 to others).
@@ -3443,6 +3564,9 @@ pub fn profile(cookie: &str, user: i64) -> Result<Profile, String> {
         },
     );
     let d = d?;
+    // (A hidden shot has no real sign-in to be told the marks: BLOXKEEP_SHOT_MARKS=1 shows all three.)
+    #[cfg(feature = "shot")]
+    let (plus, staff) = if std::env::var("BLOXKEEP_SHOT_MARKS").is_ok() { (true, true) } else { (plus, staff) };
     Ok(Profile {
         name: text(&d, "name"),
         display: text(&d, "displayName"),
@@ -3462,6 +3586,9 @@ pub fn profile(cookie: &str, user: i64) -> Result<Profile, String> {
         collection,
         banner_assets: banner.iter().map(|b| b.1).collect(),
         banner: banner.into_iter().map(|b| b.0).collect(),
+        verified: d.get("hasVerifiedBadge").and_then(Value::as_bool) == Some(true),
+        plus,
+        staff,
     })
 }
 

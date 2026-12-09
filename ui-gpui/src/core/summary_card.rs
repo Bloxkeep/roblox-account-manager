@@ -71,7 +71,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
 }
 
 impl Rgb {
-    fn color(self) -> Color {
+    pub(crate) fn color(self) -> Color {
         Color::from_rgba8(self.r, self.g, self.b, 255)
     }
 }
@@ -161,7 +161,7 @@ pub(crate) fn load_avatar(url: &str, ct: &Cancel) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn decode(bytes: &[u8]) -> Option<Pixmap> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<Pixmap> {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     let mut pixmap = Pixmap::new(w, h)?;
@@ -177,7 +177,7 @@ fn decode(bytes: &[u8]) -> Option<Pixmap> {
 // it, and kept for good they held 400 MB after one summary (a real error.log: Segoe UI 17 MB, its Semibold 16,
 // Symbol 43, Emoji 56, Microsoft YaHei 142, Malgun Gothic 119, Arial 12). A fallback font is read only when the card
 // has a letter Segoe UI lacks and that font has (asked of the file itself, without reading it whole).
-struct Fonts {
+pub(crate) struct Fonts {
     regular: Font,
     semibold: Font,
     /// Where a character Segoe UI lacks is looked for (GDI+ falls back to other fonts by itself), in this order.
@@ -216,18 +216,30 @@ fn load_fonts() -> Result<Fonts, String> {
 }
 
 #[derive(Clone, Copy)]
-struct TextFont {
-    semibold: bool,
+pub(crate) struct TextFont {
+    pub(crate) semibold: bool,
     /// Pixels (GraphicsUnit.Pixel): the em size.
-    size: f32,
+    pub(crate) size: f32,
 }
 
-const fn regular(size: f32) -> TextFont {
+pub(crate) const fn regular(size: f32) -> TextFont {
     TextFont { semibold: false, size }
 }
 
-const fn semibold(size: f32) -> TextFont {
+pub(crate) const fn semibold(size: f32) -> TextFont {
     TextFont { semibold: true, size }
+}
+
+/// The same with the given faces first (the app's own Be Vietnam Pro, for the month's Recap), Windows' fonts after them
+/// for any letter they lack.
+pub(crate) fn fonts_with(regular: &[u8], semibold: &[u8]) -> Res<Fonts> {
+    let load = |bytes: &[u8]| Font::from_bytes(bytes, FontSettings::default()).map_err(|e| Fail::other(format!("Recap card fonts: {e}")));
+    let dir = std::env::var("WINDIR").map(|w| format!("{w}\\Fonts")).unwrap_or_else(|_| "C:\\Windows\\Fonts".into());
+    let fallback = ["segoeui.ttf", "seguisym.ttf", "seguiemj.ttf", "msyh.ttc", "malgun.ttf", "LeelawUI.ttf", "YuGothM.ttc", "arial.ttf"]
+        .iter()
+        .map(|f| Fallback { path: format!("{dir}\\{f}"), bytes: OnceCell::new(), font: OnceCell::new() })
+        .collect();
+    Ok(Fonts { regular: load(regular)?, semibold: load(semibold)?, fallback })
 }
 
 fn fonts() -> Res<Fonts> {
@@ -274,14 +286,14 @@ fn side_pad(f: TextFont) -> f32 {
 }
 
 /// MeasureString: (width, height).
-fn measure(fonts: &Fonts, f: TextFont, text: &str) -> (f32, f32) {
+pub(crate) fn measure(fonts: &Fonts, f: TextFont, text: &str) -> (f32, f32) {
     // PORT: GDI+ measures with its own layout (hinted with AntiAliasGridFit); fontdue's advances are unhinted, so widths
     // can differ by a pixel or two.
     (advance(fonts, f, text) + 2.0 * side_pad(f), line_height(fonts, f))
 }
 
 /// DrawString at (x, y): the layout box's top left, as GDI+ places it.
-fn draw_text(pixmap: &mut Pixmap, fonts: &Fonts, f: TextFont, text: &str, color: Rgb, x: f32, y: f32) {
+pub(crate) fn draw_text(pixmap: &mut Pixmap, fonts: &Fonts, f: TextFont, text: &str, color: Rgb, x: f32, y: f32) {
     let baseline = y + ascent(fonts, f);
     let mut pen = x + side_pad(f);
     let mut prev: Option<char> = None;
@@ -324,7 +336,7 @@ fn blend(pixmap: &mut Pixmap, x: i32, y: i32, color: Rgb, coverage: u8) {
 }
 
 /// The text cut with "…" to fit the width.
-fn fit(fonts: &Fonts, text: &str, f: TextFont, width: f32) -> String {
+pub(crate) fn fit(fonts: &Fonts, text: &str, f: TextFont, width: f32) -> String {
     if measure(fonts, f, text).0 <= width {
         return text.to_string();
     }
@@ -348,7 +360,7 @@ fn paint(color: Rgb) -> Paint<'static> {
 }
 
 /// A rectangle with round corners as GDI+'s four AddArc calls make it.
-fn rounded(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<tiny_skia::Path> {
+pub(crate) fn rounded(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<tiny_skia::Path> {
     let d = (radius * 2.0).min(w.min(h)).max(1.0);
     let r = d / 2.0;
     // A quarter circle as one cubic Bézier.
@@ -367,13 +379,13 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<tiny_skia::Pat
     pb.finish()
 }
 
-fn fill_path(pixmap: &mut Pixmap, path: &Option<tiny_skia::Path>, color: Rgb, mask: Option<&Mask>) {
+pub(crate) fn fill_path(pixmap: &mut Pixmap, path: &Option<tiny_skia::Path>, color: Rgb, mask: Option<&Mask>) {
     if let Some(path) = path {
         pixmap.fill_path(path, &paint(color), FillRule::Winding, Transform::identity(), mask);
     }
 }
 
-fn fill_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, color: Rgb, mask: Option<&Mask>) {
+pub(crate) fn fill_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, color: Rgb, mask: Option<&Mask>) {
     if let Some(rect) = Rect::from_xywh(x, y, w, h) {
         pixmap.fill_rect(rect, &paint(color), Transform::identity(), mask);
     }
@@ -390,7 +402,7 @@ fn line(pixmap: &mut Pixmap, x1: f32, y1: f32, x2: f32, y2: f32, color: Rgb, wid
 }
 
 /// A clip (Graphics.SetClip) of this path.
-fn clip_of(pixmap: &Pixmap, path: &Option<tiny_skia::Path>) -> Option<Mask> {
+pub(crate) fn clip_of(pixmap: &Pixmap, path: &Option<tiny_skia::Path>) -> Option<Mask> {
     let mut mask = Mask::new(pixmap.width(), pixmap.height())?;
     mask.fill_path(path.as_ref()?, FillRule::Winding, true, Transform::identity());
     Some(mask)

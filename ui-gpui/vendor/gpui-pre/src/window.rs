@@ -1058,6 +1058,11 @@ pub(crate) struct Frame {
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) inspector_hitboxes: FxHashMap<HitboxId, crate::InspectorElementId>,
     pub(crate) tab_stops: TabStopMap,
+    /// The most dispatch nodes a frame had room made for, and when a smaller page has used far less of it for long.
+    /// Every list here keeps its room when cleared: a long page left for a short one held it for good (two frames a
+    /// window, the drawn one and the next).
+    kept: usize,
+    high_water: crate::arena::HighWater,
 }
 
 #[derive(Clone, Default)]
@@ -1117,10 +1122,14 @@ impl Frame {
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
+            kept: 0,
+            high_water: Default::default(),
         }
     }
 
     pub(crate) fn clear(&mut self) {
+        let used = self.dispatch_tree.len();
+        self.kept = self.kept.max(used);
         self.element_states.clear();
         self.accessed_element_states.clear();
         self.mouse_listeners.clear();
@@ -1145,6 +1154,22 @@ impl Frame {
         {
             self.next_inspector_instance_ids.clear();
             self.inspector_hitboxes.clear();
+        }
+
+        // (A small page for 20 s after a long one: the room goes, and the next frames make what they need again.)
+        if let Some(room) = self.high_water.note(used, self.kept, 4096) {
+            self.kept = room;
+            self.element_states.shrink_to_fit();
+            self.accessed_element_states.shrink_to_fit();
+            self.mouse_listeners.shrink_to_fit();
+            self.dispatch_tree.shrink();
+            self.scene.shrink();
+            self.input_handlers.shrink_to_fit();
+            self.tooltip_requests.shrink_to_fit();
+            self.cursor_styles.shrink_to_fit();
+            self.hitboxes.shrink_to_fit();
+            self.window_control_hitboxes.shrink_to_fit();
+            self.deferred_draws.shrink_to_fit();
         }
     }
 

@@ -2,7 +2,7 @@
 // times, lock and full-screen states: which windows are nudged, why the others wait, retries, and windows already open
 // when Bloxkeep starts. The nudge itself never runs (`nudging` set, anti_afk_due called directly), so nothing on the
 // desktop is touched. The C#'s checks on real windows of its own (made unseen, put back in their place) and on Windows'
-// raw input are skipped here: they need windows.
+// raw input run on a desktop that is never shown (afk_windows.rs).
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{unlock, window::quiet_app as app, Checks, PASSWORD};
+use super::{afk_windows, hidden_desktop as hd, unlock, window::quiet_app as app, Checks, PASSWORD};
 use crate::core::{
     anti_afk::{self, LAST_CHANCE},
     app::App,
@@ -26,7 +26,18 @@ fn mins(m: f64) -> f64 {
     m * 60.0
 }
 
-pub async fn run(c: &mut Checks, _dir: &str) {
+pub async fn run(c: &mut Checks, dir: &str) {
+    if !hd::in_view() {
+        let mut r = hd::Rec::new(c);
+        afk_windows::checks(&mut r);
+        r.save(dir);
+        return;
+    }
+    decisions(c).await;
+    hd::run_there(c, dir, "afk", 90_000);
+}
+
+async fn decisions(c: &mut Checks) {
     let seed = Vault::create(PASSWORD, None).expect("vault");
     seed.data().settings.anti_afk = true;
     seed.save().expect("saved");
@@ -233,11 +244,6 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         roblox_input::reached(false, D, D) == D && roblox_input::reached(false, D, OTHER) == 0,
         (),
     );
-    // Windows' raw input: a window of its own registered for the whole PC's input.
-    c.skip("Windows' raw input set up, for the background too", "needs a window");
-    c.skip("…and let go with no Roblox window", "needs a window");
-    c.skip("…taken again when one opens", "needs a window");
-
     unseen(c);
 
     // A nudge due while a macro's turn has the PC waits for it; an idle kick meanwhile is told as the macro's doing. The
@@ -272,28 +278,13 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     input_turn::reset();
 }
 
-/// The nudge's parts on windows of the test's own: only what needs no window is checked here.
+/// The nudge's parts that need no window (the ones on windows: afk_windows.rs).
 fn unseen(c: &mut Checks) {
     c.check(
         "INPUT is the size SendInput expects (40 bytes in a 64-bit process)",
         anti_afk::input_size() == if cfg!(target_pointer_width = "64") { 40 } else { 28 },
         anti_afk::input_size(),
     );
-    for what in [
-        "hidden: layered and click-through",
-        "hidden: all but invisible",
-        "shown again: its own style back",
-        "own opacity: hidden all the same",
-        "own opacity: back to its own, still layered, not click-through",
-        "its place: under the shown window that was above it",
-        "put back under the same window",
-        "first of the usual windows: goes under none of the always-on-top ones",
-        "recovered: neither layered nor click-through",
-        "another app's faded window untouched",
-        "turned off: no window reached, its style untouched",
-    ] {
-        c.skip(what, "needs a window");
-    }
     // A nudge that touches nothing: no window that answers. Nothing pressed, nothing changed.
     let pressed = Cell::new(0);
     let press = |_h: isize| pressed.set(pressed.get() + 1);

@@ -133,7 +133,10 @@ pub fn most(r: &Root, cx: &App) -> i64 {
     }
 }
 
-fn plan(r: &Root, target: i64, cx: &App) -> Plan {
+/// `keep_look`: the first run's plan, which leaves how Roblox looks, sounds and how fast it draws as it is. It once put a
+/// new 8 GB laptop on AFK farming (20 FPS, lowest graphics, muted) for every window, the one being played too, before
+/// that person had opened a game; a mode is picked by hand (Settings, or this box).
+fn plan(r: &Root, target: i64, keep_look: bool, cx: &App) -> Plan {
     let st = st(r);
     let m = r.metrics(cx);
     let fit = fit_now(r, cx);
@@ -148,7 +151,8 @@ fn plan(r: &Root, target: i64, cx: &App) -> Plan {
     let now = crate::pages::settings::level_now(st);
     let mut patch = json!({});
     let mut rows = Vec::new();
-    if Some(mode) != now
+    if !keep_look
+        && Some(mode) != now
         && let Some(set) = crate::pages::settings::level_settings(mode)
     {
         patch = set;
@@ -202,7 +206,7 @@ pub fn facts(r: &Root, target: i64, cx: &App) -> Facts {
             r.tr(&format!("cap.by.{}", f.get("by").and_then(Value::as_str).unwrap_or("ram"))),
         )
     });
-    let p = plan(r, target, cx);
+    let p = plan(r, target, true, cx);
     Facts {
         cpu: Some(cpu.clone()).filter(|c| !c.is_empty()),
         threads: r.state.pointer("/cores/logical").and_then(Value::as_i64).unwrap_or(0),
@@ -226,7 +230,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         let Some(root) = this.upgrade() else { return dialog };
         let r = root.read(cx);
         let m = r.metrics(cx);
-        let p = plan(r, r.easy.target, cx);
+        let p = plan(r, r.easy.target, false, cx);
 
         // This PC: three tiles.
         let (cpu, gpus) = pc();
@@ -400,7 +404,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             }))
             .child(Button::new("es-apply", r.tr("vis.apply")).icon("check").primary().disabled(!changed).on_click(move |_, w, cx| {
                 let _ = go.update(cx, |r, cx| {
-                    let p = plan(r, r.easy.target, cx);
+                    let p = plan(r, r.easy.target, false, cx);
                     if p.patch.as_object().is_some_and(|o| !o.is_empty()) {
                         r.send("setSettings", p.patch);
                         r.toast = Some((r.tr("es.done"), "ok".into()));

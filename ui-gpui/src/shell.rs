@@ -11,7 +11,7 @@ use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
 use crate::ask::answer;
 
-mod capsule;
+pub mod capsule;
 pub mod parts;
 
 use crate::{
@@ -44,6 +44,13 @@ pub struct Metrics(std::rc::Rc<Value>);
 /// song, or a song paused or played, draws again only the parts that show it (the status bar's pill, its card, the
 /// profile's song card).
 pub struct Music(Option<crate::media::Playing>);
+
+impl Music {
+    /// Another music app is playing (Spotify, Apple Music, YouTube Music): the month's Recap keeps its own quiet.
+    pub fn other_playing(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| p.playing)
+    }
+}
 
 /// The Roblox windows as the app sent them last ("monitor": every 1.5 s while Accounts shows their pictures), in a model
 /// of their own as `Metrics` is: what reads them (the Accounts page) is drawn again when they change, not the app.
@@ -347,7 +354,7 @@ pub struct Root {
     lost: bool,
     shown: bool,
     /// The window's own focus, so the keys (Ctrl+K, Tab) work before anything is clicked.
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
     /// The avatar's 3D box, which takes W A S D while clicked (pages/avatar.rs).
     pub avatar_focus: FocusHandle,
     tasks: Vec<Task<()>>,
@@ -359,6 +366,8 @@ pub struct Root {
     toast_core: Option<String>,
     /// The app's parts over the theme, each a view kept between frames (shell/parts.rs); made at the first frame.
     parts: Option<parts::Parts>,
+    /// The month's Recap, over the whole window while it shows (pages/recap.rs).
+    pub recap: Option<Box<pages::recap::Recap>>,
     /// What the frame worked out this frame, for the parts.
     frame: parts::Frame,
     /// The top bar's glass, made by the frame (which needs to know whether there is one) for the top bar to hold.
@@ -885,6 +894,7 @@ impl Root {
             toast_timed: None,
             toast_core: None,
             parts: None,
+            recap: None,
             frame: Default::default(),
             top_glass: None,
         };
@@ -1105,6 +1115,15 @@ impl Root {
                 }
             }
         }));
+        // The 3D avatar models go once the Avatar page has been out of sight for 45 s (pages/avatar.rs), as pictures do.
+        root.tasks.push(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(10)).await;
+                if this.update(cx, |r, _| crate::pages::avatar::forget_if_away(r)).is_err() {
+                    break;
+                }
+            }
+        }));
         // The playing times count up each second while someone plays. They are worked out from the clock as they are
         // drawn, so only the parts that show them are drawn again (shell/parts.rs), not the whole app: the page (Home's
         // stage, the Accounts page's cards, the column slid in over a narrow Home), the accounts' column beside Home,
@@ -1205,6 +1224,7 @@ impl Root {
         pages::rsettings::settle(self, window, cx);
         pages::wiki::settle(self, window, cx);
         pages::communities::settle(self, window, cx);
+        pages::farm_hub::settle(self, window, cx);
         pages::avatar::settle(self, window, cx);
         pages::servers::settle(self, window, cx);
         pages::accounts::settle_job(window, cx);
@@ -1291,6 +1311,13 @@ impl Root {
                 "gcadd" => return pages::collection::shot_add(r, 0, window, cx),
                 // (=ram: the Clean RAM panel.)
                 "ram" => return crate::clean_ram::shot_open(r, window, cx),
+                // (=recap: the month's Recap; BLOXKEEP_SHOT_RECAP=page:seconds holds it on that page, that far in.)
+                "recap" => return pages::recap::open(r, None, window, cx),
+                // (=person:<id>: that Roblox user's profile in the Roblox tab.)
+                w if w.starts_with("person:") => {
+                    r.go(Page::Games);
+                    return pages::profile::open_person(r, w[7..].parse().unwrap_or(0), cx);
+                }
                 _ => {}
             }
             if let Some(cmd) = which.strip_prefix("send:") {
@@ -1480,6 +1507,8 @@ impl Root {
         }
         // (Home's newest events follow the app's states, not only its half-minute clock.)
         pages::stats::state_changed(self, cx);
+        // (A month's first week: last month's Recap, announced once.)
+        pages::recap::announce(self, cx);
         // Try it's log follows every state the app sends, not only the ones a frame draws.
         pages::macro_form::on_state(self);
         // (The first question's auto-rejoin, put on the first accounts once they are here.)
@@ -2195,7 +2224,17 @@ impl Root {
     /// stood SONG_SETTLE: on a skip Spotify tells Windows in steps (a passing name such as "I'm Yours - 2023
     /// Remaster" with a stand-in picture and the last song's length, the real name and picture a moment later), and
     /// each step showed, the card going blank and coming in anew for each.
-    fn take_music(&mut self, now: Option<crate::media::Playing>, cx: &mut Context<Self>) {
+    fn take_music(&mut self, mut now: Option<crate::media::Playing>, cx: &mut Context<Self>) {
+        // After Play/Pause here, a reading made before the music app said its state changed is from before the key
+        // (the reading 120 ms after it said "playing" still, and turned the mark back until the next one): it doesn't
+        // undo the key. A reading made after the app said so, one that agrees, or none said at all (the key not
+        // taken), leads again.
+        if let Some((want, said, at)) = PRESSED.with(|k| k.get()) {
+            match now.as_mut() {
+                Some(p) if p.said <= said && p.playing != want && at.elapsed() < PRESS_UNANSWERED => p.playing = want,
+                _ => PRESSED.with(|k| k.set(None)),
+            }
+        }
         let same_song = |a: &Option<crate::media::Playing>, b: &Option<crate::media::Playing>| match (a, b) {
             (Some(a), Some(b)) => a.player == b.player && a.title == b.title && a.artist == b.artist,
             (None, None) => true,
@@ -2468,7 +2507,8 @@ impl Root {
             crate::pages::home::game_library(self, false)
         };
         let mut places: Vec<i64> = home_games.iter().map(|g| g.place).collect();
-        places.extend(self.accounts().iter().filter_map(|a| a.pointer("/session/game/placeId").and_then(Value::as_i64)));
+        // (Every account in a game, here or elsewhere: its card and line show that game's picture.)
+        places.extend(self.accounts().iter().filter_map(crate::pages::accounts::game_place));
         places.extend(
             self.state.pointer("/community/data/games").and_then(Value::as_array).into_iter().flatten().filter_map(|g| g.get("place").and_then(Value::as_i64)),
         );
@@ -3506,7 +3546,7 @@ impl Root {
             ))
             // Settings apart from the places you work in, below a line.
             .child(div().w(px(28.)).h(px(1.)).my(px(14.)).bg(c(LINE)))
-            .child(tab_in(6, nav_button(Page::Settings, page, &self.i18n, cx)))
+            .child(tab_in(Page::ALL.len() - 1, nav_button(Page::Settings, page, &self.i18n, cx)))
             .child(div().flex_1())
             // Switch vault (its face) whenever one is open, as Sidebar.tsx: with one vault it is the way to the lock screen's
             // picker and its Create a new vault. The open vault locks only when another is picked.
@@ -4391,6 +4431,9 @@ const BAR_CHIP_TEXT: u32 = 0x0b0d12;
 const BAR_KEY: f32 = 24.;
 /// How long another song must stand before it is shown (Root::take_music).
 const SONG_SETTLE: Duration = Duration::from_millis(450);
+/// Play/Pause pressed here and the music app never saying its state changed: it didn't take the key, and what is
+/// read leads again.
+const PRESS_UNANSWERED: Duration = Duration::from_secs(5);
 /// The song's ring round its picture: across, its line, and its room from the pill's left edge (as from the top).
 const BAR_RING: f32 = 22.;
 const BAR_RING_W: f32 = 2.;
@@ -4414,6 +4457,9 @@ thread_local! {
     static BAR_TWEENS: std::cell::RefCell<std::collections::HashMap<&'static str, BarTween>> = std::cell::RefCell::new(std::collections::HashMap::new());
     /// Another song read, waiting to stand SONG_SETTLE before it is shown (Root::take_music), and since when.
     static SONG_HOLD: std::cell::RefCell<Option<(Option<crate::media::Playing>, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+    /// Play/Pause pressed here: playing or not, how many state changes the music app had said by then
+    /// (media::state_changes), and when.
+    static PRESSED: std::cell::Cell<Option<(bool, u64, std::time::Instant)>> = const { std::cell::Cell::new(None) };
     /// The song ring as last drawn: its length round and how much of it was filled (whole pixels).
     static BAR_LINE: std::cell::Cell<Option<(f32, f32)>> = const { std::cell::Cell::new(None) };
     static BAR_SONG: std::cell::RefCell<Option<(crate::media::Playing, Option<std::time::Instant>)>> = const { std::cell::RefCell::new(None) };
@@ -4851,6 +4897,17 @@ impl Render for Root {
     /// Drawn at every frame, most of which only move what motion.rs paints (a song's bars, a clip): only what the frame
     /// itself needs is worked out here; what follows from Root's data is worked out as it changes (`settle`).
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // BLOXKEEP_SHOT_EVENT=n (with BLOXKEEP_SHOT_GAMEPAGE and BLOXKEEP_SHOT_EVENTS): that event's page open once the list came.
+        #[cfg(feature = "shot")]
+        {
+            static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let want = std::env::var("BLOXKEEP_SHOT_EVENT").ok().and_then(|v| v.parse::<usize>().ok());
+            if let (Some(n), Some(place)) = (want, self.games.open.as_ref().map(|o| o.place)) {
+                if self.games.events.get(&place).is_some_and(|l| l.len() > n) && !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    pages::games::shot_event(self, place, n, window, cx);
+                }
+            }
+        }
         // (Settings > Appearance > "Stand still while behind": off, the motion goes on with another window in front.)
         let away = !window.is_window_active() && crate::kit::still_behind() && !crate::kit::mouse_over_lately();
         // (A hidden clip, BLOXKEEP_SHOT_FRAMES: its window is never the one in front, yet what moves is what the
@@ -5144,7 +5201,10 @@ fn music_go(r: &mut Root, act: crate::media::Act, cx: &mut Context<Root>) {
     })
     .detach();
     if let crate::media::Act::Toggle = act {
-        r.change_music(cx, |p| p.playing = !p.playing);
+        r.change_music(cx, |p| {
+            p.playing = !p.playing;
+            PRESSED.with(|k| k.set(Some((p.playing, crate::media::state_changes(), std::time::Instant::now()))));
+        });
     }
 }
 
@@ -5167,6 +5227,19 @@ impl Root {
         // (Line lost: nothing of the app is left but the words saying so; the accounts' column, the rail and the status
         // bar would show the last figures as if they were live.)
         let lost = self.lost && !locked;
+        // The month's Recap: nothing of the app under it is drawn (its live pictures of the Roblox windows go too).
+        if self.recap.is_some() && !locked && !lost {
+            let shown = vec![p.recap.entity_id()];
+            crate::motion::keep(&shown);
+            self.live.keep(&shown);
+            return div()
+                .size_full()
+                .relative()
+                .child(p.recap.cached(StyleRefinement::default().absolute().inset_0()))
+                .child(crate::kit::mouse_watch())
+                .child(self.live.reporter(self.link.clone()))
+                .into_any_element();
+        }
         // (No accounts yet: no column of them either; it stood tall and empty beside the welcome.)
         let with_side = !narrow && page == Page::Home && !locked && !lost && !self.accounts().is_empty();
         let main_w = f32::from(window.viewport_size().width) - RAIL - (GAP + 4.) - GAP - if with_side { SIDE + GAP } else { 0. };
@@ -5294,6 +5367,8 @@ impl Root {
                 div().size_full().child(pages::auto::auto(self, main_w, cx))
             } else if page == Page::Stats {
                 div().size_full().child(pages::stats::stats(self, main_w, cx))
+            } else if page == Page::Farm {
+                div().size_full().child(pages::farm::page(self, main_w, cx))
             } else if page == Page::Settings {
                 div().size_full().child(pages::settings::settings(self, main_w, cx))
             } else {
@@ -5344,6 +5419,12 @@ impl Root {
     }
 
     /// What floats over the rest (parts::OverPart): the status bar's open card, the notices.
+    /// The month's Recap (parts::RecapPart).
+    fn recap_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let view = pages::recap::view(self, window, cx);
+        parts::begin(me, &self.live).child(div().absolute().inset_0().child(view)).child(parts::end()).into_any_element()
+    }
+
     fn over_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let toast = self.toast_layer(window, cx);
         let covered = capsule::covered();

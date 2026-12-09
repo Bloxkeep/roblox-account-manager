@@ -777,6 +777,9 @@ fn sweep_once() {
     let same = |pid: i32, since: i64| since == 0 || created.get(&pid).is_none_or(|&at| at == since);
     let newer = |child: i32, since: i64| since == 0 || created.get(&child).is_none_or(|&at| at >= since);
     let now = Stamp::utc_now();
+    // Every Roblox now, and the ones being closed with their children (see tray_copy_may_end below).
+    let running: Vec<i32> = alive.iter().copied().collect();
+    let ending: Vec<i32> = items.iter().flat_map(|(p, _)| std::iter::once(*p).chain(tree.get(p).into_iter().flatten().copied())).collect();
     for (pid, item) in items {
         // Read under the lock: a second close of the same client may be stretching the entry.
         let (kill_at, until) = closing().map.get(&pid).map(|c| (c.kill_at, c.until)).unwrap_or((item.kill_at, item.until));
@@ -792,8 +795,10 @@ fn sweep_once() {
                 }
             }
         }
+        // Its tray copy only with every other Roblox gone (tray_copy_may_end): left while others run, it takes the next
+        // launch (PendingLaunch::tray_copies).
         for &child in tree.get(&pid).map(|v| v.as_slice()).unwrap_or(&[]) {
-            if newer(child, item.created) {
+            if newer(child, item.created) && tray_copy_may_end(child, &running, &ending) {
                 kill(child);
             }
         }
@@ -1645,7 +1650,7 @@ pub fn updater_running_since(since_utc: Stamp) -> bool {
 
 static TRACKERS: LazyLock<Mutex<HashMap<(i32, i64), String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 // .NET's "(?<=\s)-b" is "\s-b" here (the regex crate has no look-behind); only the groups are read, so it matches the same.
-static TRACKER_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)browsertrackerid[:=](\d+)|\s-b\s+(\d+)").expect("tracker"));
+static TRACKER_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)browsertrackerid[:=]((?-u:\d)+)|(?-u:\s)-b(?-u:\s)+((?-u:\d)+)").expect("tracker"));
 
 /// Each launch link Bloxkeep makes has a new one ("+browsertrackerid:N"), and every launcher (Bloxstrap included)
 /// passes the link to RobloxPlayerBeta.exe untouched; the old launcher passed "-b N". "" when none, None when
@@ -1674,7 +1679,7 @@ pub fn launch_tracker_of(pid: i32, created: i64) -> Option<String> {
 }
 
 // As TRACKER_TEXT: "(?<=\s)-j" is "\s-j".
-static LAUNCHER_URL_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)placelauncherurl:([^+\s"]+)|\s-j\s+"?([^\s"]+)"#).expect("launcher url"));
+static LAUNCHER_URL_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)placelauncherurl:([^+\t\n\x0B\x0C\r "]+)|(?-u:\s)-j(?-u:\s)+"?([^\t\n\x0B\x0C\r "]+)"#).expect("launcher url"));
 
 /// The Roblox app Roblox's installer opened after an update (RobloxInstalls.OwnInstaller): started with
 /// "-isInstallerLaunch" and no roblox-player link (a game the installer was asked to open has one).
@@ -1729,19 +1734,66 @@ fn command_line_of(pid: i32, expected_creation: i64) -> Option<String> {
     }
 }
 
-/// Before a launch, which they would take over (`is_tray_copy`). Returns how many were ended.
-pub fn close_tray_copies() -> i32 {
+/// Before a launch, which they would take over (`is_tray_copy`): ended when nothing else runs, else left to take it
+/// (tray_copy_may_end).
+pub fn close_tray_copies() -> TrayCopies {
     let players = get_players();
     let windows = visible_windows(&players.iter().map(|p| p.pid).collect::<Vec<_>>());
-    let mut ended = 0;
-    for p in &players {
-        if windows.get(&p.pid).is_some_and(|l| !l.is_empty()) || !is_tray_copy(p.pid, p.created) {
-            continue;
+    let copies: Vec<i32> =
+        players.iter().filter(|p| !windows.get(&p.pid).is_some_and(|l| !l.is_empty()) && is_tray_copy(p.pid, p.created)).map(|p| p.pid).collect();
+    let running: Vec<i32> = players.iter().map(|p| p.pid).collect();
+    let mut result = TrayCopies::default();
+    for &pid in &copies {
+        if tray_copy_may_end(pid, &running, &copies) {
+            kill(pid);
+            result.ended += 1;
+        } else {
+            result.kept.push(pid);
         }
-        kill(p.pid);
-        ended += 1;
     }
-    ended
+    result
+}
+
+/// What `close_tray_copies` did: copies ended, and the ones left because another Roblox runs (tray_copy_may_end).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct TrayCopies {
+    pub ended: i32,
+    pub kept: Vec<i32>,
+}
+
+/// Roblox's clients share one record of the window a new client hands its start to (SingleInstanceGuard's "{}.shm"):
+/// a notification-area copy names its own window there as it starts, and nothing takes that out when the copy ends,
+/// however it ends (TerminateProcess, WM_CLOSE, or WM_QUIT and its own clean exit: all three measured on 0.749,
+/// 2026-12-03). The record lasts while any Roblox runs. So a copy ended while another Roblox runs leaves it naming a
+/// window that is gone, and every client started after that crashes at once ("NoReload Detector: WebPlay NoReload
+/// with Tray only!", then "SingleInstanceGuard.cpp(146) … Failed to send message …, error: 1400") until the last Roblox
+/// ends: a player's error.log, 2026-12-02, four such crashes, each right after "closed 1 Roblox notification-area
+/// copy first" with one or two windows open. Ended only together with every other Roblox, then: `running` the Roblox
+/// processes now, `also_ending` the ones ended or closed with it.
+pub fn tray_copy_may_end(tray: i32, running: &[i32], also_ending: &[i32]) -> bool {
+    running.iter().all(|p| *p == tray || also_ending.contains(p))
+}
+
+/// A tray copy that took a launch (its window is an account's now): no longer a tray copy anywhere.
+pub fn took_a_launch(pid: i32) {
+    for (key, tray) in TRAY_COPIES.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
+        if key.0 == pid {
+            *tray = false;
+        }
+    }
+}
+
+/// Starts a notification-area copy of the Roblox at `exe` ("--launch-to-tray", as Roblox starts one when its window
+/// closes). It names its own window in Roblox's record (see tray_copy_may_end), so a record left naming a window that
+/// is gone is right again, and the next client hands its start to this copy, which opens it. False when it didn't start.
+pub fn start_tray_copy(exe: &str) -> bool {
+    let dir = std::path::Path::new(exe).parent().map(|d| d.to_path_buf());
+    let mut command = std::process::Command::new(exe);
+    command.arg("--launch-to-tray");
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    command.spawn().is_ok()
 }
 
 /// Process.Kill: TerminateProcess with exit code -1; nothing when it is gone or refused.

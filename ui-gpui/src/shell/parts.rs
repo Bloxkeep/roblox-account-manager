@@ -50,6 +50,7 @@ part!(TopPart, top_part, "The top bar: back and forward, the quick search, the w
 part!(PagePart, page_part, "The page shown (or the lock screen, or the line lost), with the strip of dropped accounts over it.");
 part!(SidePart, side_part, "The accounts' column beside Home.");
 part!(StatusPart, status_part, "The status bar's pills.");
+part!(RecapPart, recap_part, "The month's Recap over the whole window, while it shows (pages/recap.rs).");
 part!(OverPart, over_part, "What floats over the rest: the status bar's cards, the notices (and a shot's tray menu).");
 
 thread_local! {
@@ -76,6 +77,7 @@ pub struct Parts {
     pub page: Entity<PagePart>,
     pub side: Entity<SidePart>,
     pub status: Entity<StatusPart>,
+    pub recap: Entity<RecapPart>,
     pub over: Entity<OverPart>,
 }
 
@@ -87,6 +89,7 @@ impl Parts {
             page: cx.new(|_| PagePart { root: root.clone() }),
             side: cx.new(|_| SidePart { root: root.clone() }),
             status: cx.new(|_| StatusPart { root: root.clone() }),
+            recap: cx.new(|_| RecapPart { root: root.clone() }),
             over: cx.new(|_| OverPart { root }),
         };
         IDS.with(|i| {
@@ -96,6 +99,7 @@ impl Parts {
                 parts.page.entity_id(),
                 parts.side.entity_id(),
                 parts.status.entity_id(),
+                parts.recap.entity_id(),
                 parts.over.entity_id(),
             ]
         });

@@ -189,6 +189,14 @@ impl Video {
         v
     }
 
+    /// A quiet clip painted in its place among what is drawn over and under it (the month's Recap lays words over a
+    /// game's clip), not over the page as a game tile's is.
+    pub fn under(path: PathBuf, cx: &mut Context<Self>) -> Self {
+        let mut v = Self::quiet(path, cx);
+        v.kept = false;
+        v
+    }
+
     /// A window's live picture behind the page (Wallpaper Engine's, wallpaper_engine.rs), drawn as a video is.
     pub fn live(hwnd: isize, cx: &mut Context<Self>) -> Self {
         let mut v = Self::behind(PathBuf::new(), cx);

@@ -13,6 +13,7 @@ use crate::core::{
 };
 
 pub mod afk;
+pub mod afk_windows;
 pub mod restart;
 pub mod rejoin;
 pub mod rejoin_place;
@@ -63,6 +64,7 @@ pub mod launch_choice;
 pub mod hide_windows;
 pub mod hidden_desktop;
 pub mod ram_limit;
+pub mod ram_limit_windows;
 pub mod flags;
 pub mod fps_cap;
 pub mod roblox_usage;
@@ -131,6 +133,7 @@ pub fn use_data_folder(dir: &str) {
     std::fs::create_dir_all(dir_path).expect("data folder");
     // SAFETY: set before any other thread of this process reads the environment (the suite's process is its own).
     unsafe { std::env::set_var("BLOXKEEP_DATA", dir) };
+    crate::core::roblox_builds::turn_off();
     crate::core::prefs::load();
     crate::core::vaults::load();
 }

@@ -21,6 +21,7 @@ import { CARDS_KEPT, MAX_FEED_SOCKETS, RAW_KEPT, cardsOf, gameId, isNotice, make
 import { PRICES_EVERY, PRICES_RETRY, PRICE_SOURCES, readPrices } from './prices.js';
 import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SOURCES, POPULAR_GAMES, apiOf, readBatch } from './wiki.js';
 import { setupServer } from './setup.js';
+import * as setups from './setups.js';
 import { errorChoices, errorMessage } from './errors.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
@@ -170,6 +171,8 @@ export class Gateway extends DurableObject {
         ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${table} (game TEXT NOT NULL, id TEXT NOT NULL, cat TEXT NOT NULL, n INTEGER NOT NULL,
           data TEXT NOT NULL, PRIMARY KEY (game, id))`);
       this.feeds = new Set([...ctx.storage.sql.exec('SELECT channel FROM feeds')].map(r => r.channel));
+      // Game stats setups players share (setups.js).
+      setups.makeTables(ctx.storage.sql);
       this.noContent = (await ctx.storage.get('noContent')) ?? false; // Discord refused Message Content: not asked for
       this.session = (await ctx.storage.get('session')) ?? null; // { id, url, seq }
       this.stopped = (await ctx.storage.get('stopped')) ?? null;
@@ -1086,7 +1089,7 @@ export class Gateway extends DurableObject {
       sql.exec('INSERT INTO watchers (day, n) VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET n = n + 1', day);
     const was = this.here.get(b.id);
     this.here.set(b.id, { until: now, app: b.app, lang: b.lang, counted: dayOf(now), games: b.games, alts: b.alts, name: b.name,
-      theme: b.theme, update: b.update, held: b.held, watching: b.watching, since: b.name ? (was?.name ? was.since : now) : null });
+      theme: b.theme, update: b.update, held: b.held, watching: b.watching, tracking: b.tracking, since: b.name ? (was?.name ? was.since : now) : null });
     for (const d of b.drops)
       this.drops.push({ id: b.id, game: d.game, why: d.why, at: now });
     const count = this.countHere(now), next = this.beatEvery(count), until = now + this.onlineFor(next);
@@ -1097,6 +1100,25 @@ export class Gateway extends DurableObject {
     const c = this.community(now), rank = c.ranked.indexOf(b.id);
     const { ranked, ...shown } = c;
     return { next, community: { ...shown, you: b.name ? { rank: rank >= 0 ? rank + 1 : null, of: ranked.length } : null } };
+  }
+
+  /** Game stats setups (setups.js): a game's, or all; one whole; the games; share one; take, like, report… one. */
+  setupList(q) {
+    return { setups: setups.list(this.ctx.storage.sql, q) };
+  }
+  setupOne(id, pc) {
+    return { setup: setups.one(this.ctx.storage.sql, id, pc) };
+  }
+  setupGames() {
+    const { tracking } = this.community();
+    const named = new Map([...this.universes.values()].filter(u => u.place).map(u => [u.place, u.name]));
+    return { games: setups.games(this.ctx.storage.sql, tracking ?? []).map(g => ({ ...g, game: g.game ?? named.get(g.place) ?? null })) };
+  }
+  setupShare(s) {
+    return setups.share(this.ctx.storage.sql, s);
+  }
+  setupMark(id, pc, what) {
+    return setups.mark(this.ctx.storage.sql, id, pc, what);
   }
 
   /** The sums alone, for an app not in the count (GET /online/community): no PC's id, no place of its own. */
@@ -1111,7 +1133,7 @@ export class Gateway extends DurableObject {
       return this.communityNow;
     this.countHere(now);
     this.drops = this.drops.filter(d => d.at >= now - RADAR_MINUTES * 60_000).slice(-5000);
-    const min = this.env.COMMUNITY_MIN ? { game: Number(this.env.COMMUNITY_MIN), radar: Number(this.env.COMMUNITY_MIN) } : {};
+    const min = this.env.COMMUNITY_MIN ? { game: Number(this.env.COMMUNITY_MIN), radar: Number(this.env.COMMUNITY_MIN), track: Number(this.env.COMMUNITY_MIN) } : {};
     this.communityNow = communityOf(this.here, this.drops, this.universes, now, min);
     this.communityAt = now;
     return this.communityNow;
@@ -2097,6 +2119,67 @@ async function communityNow(env, ctx) {
   return res;
 }
 
+/**
+ * Game stats setups (setups.js): GET /setups?place=&pc=&sort=top|new (a game's, or all), GET /setups/games (the games,
+ * how many track each now: cached a little), GET /setups/{id}?pc= (one whole), POST /setups (share: setups.readShare),
+ * POST /setups/{id}/{take|like|unlike|dislike|undislike|report|works|remove} { pc }. 120 asks a minute from one address at most.
+ */
+async function setupsRoute(request, url, env, ctx) {
+  if (env.SETUPS_LIMITER && !(await env.SETUPS_LIMITER.limit({ key: request.headers.get('CF-Connecting-IP') || 'unknown' })).success)
+    return Response.json({ error: 'rate' }, { status: 429 });
+  const noStore = { headers: { 'Cache-Control': 'no-store' } };
+  const parts = url.pathname.split('/').filter(Boolean); // ['setups', id?, what?]
+  const pc = setups.pcOf({ pc: url.searchParams.get('pc') ?? '' });
+  try {
+    if (request.method === 'GET') {
+      if (parts[1] === 'games') {
+        const seconds = Number(env.SETUPS_CACHE_S ?? 30);
+        const key = new Request('https://bloxkeep-bot.invalid/setups/games'), hit = seconds > 0 && await caches.default.match(key);
+        if (hit)
+          return hit;
+        const res = Response.json(await ask(env, g => g.setupGames()), { headers: { 'Cache-Control': seconds > 0 ? `public, max-age=${seconds}` : 'no-store' } });
+        if (seconds > 0)
+          ctx.waitUntil(caches.default.put(key, res.clone()));
+        return res;
+      }
+      if (parts.length === 1) {
+        const place = Number(url.searchParams.get('place') ?? 0);
+        const q = { place: Number.isSafeInteger(place) && place > 0 ? place : null, pc, sort: url.searchParams.get('sort') === 'new' ? 'new' : 'top' };
+        return Response.json(await ask(env, g => g.setupList(q)), noStore);
+      }
+      const id = Number(parts[1]);
+      if (parts.length === 2 && Number.isSafeInteger(id))
+        return Response.json(await ask(env, g => g.setupOne(id, pc)), noStore);
+      return Response.json({ error: 'not found' }, { status: 404 });
+    }
+    if (request.method !== 'POST')
+      return Response.json({ error: 'not found' }, { status: 404 });
+    const raw = await request.text();
+    if (raw.length > 16_000)
+      return Response.json({ error: 'too large' }, { status: 413 });
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return Response.json({ error: 'bad' }, { status: 400 });
+    }
+    if (parts.length === 1) {
+      const s = setups.readShare(body);
+      if (s.error)
+        return Response.json(s, { status: 400 });
+      const done = await ask(env, g => g.setupShare(s));
+      return Response.json(done, { status: done.error ? 429 : 200 });
+    }
+    const id = Number(parts[1]), who = setups.pcOf(body);
+    if (parts.length !== 3 || !Number.isSafeInteger(id) || !who)
+      return Response.json({ error: 'bad' }, { status: 400 });
+    const done = await ask(env, g => g.setupMark(id, who, parts[2]));
+    return Response.json(done, { status: done.error ? 400 : 200 });
+  } catch {
+    return Response.json({ error: 'busy' }, { status: 503 });
+  }
+}
+
 async function latestVersion(env, ctx) {
   const key = new Request('https://bloxkeep-bot.invalid/latest'), cache = caches.default;
   const hit = await cache.match(key);
@@ -2179,6 +2262,8 @@ export default {
       return downloadsBadge(env, ctx);
     if (url.pathname === '/online/ping' && request.method === 'POST') // a Bloxkeep app, open now (online.js)
       return ping(request, env, gateway);
+    if (url.pathname === '/setups' || url.pathname.startsWith('/setups/')) // Game stats setups players share (setups.js)
+      return setupsRoute(request, url, env, ctx);
     if (url.pathname === '/online/community') // what Bloxkeep's users play, for an app not in the count: sums only
       return communityNow(env, ctx);
     if (url.pathname === '/online' || url.pathname === '/online.json') { // the dashboard, with the key /online gives

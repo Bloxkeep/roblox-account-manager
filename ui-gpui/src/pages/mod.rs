@@ -8,6 +8,8 @@ pub mod accounts;
 mod remote_watch;
 pub mod auto;
 pub mod extras;
+pub mod farm;
+pub mod farm_hub;
 pub mod avatar;
 pub mod friends;
 pub mod preset_form;
@@ -17,6 +19,7 @@ pub mod deco;
 pub mod medals;
 pub mod profile_media;
 pub mod quick;
+pub mod recap;
 pub mod settings;
 pub mod lock;
 pub mod macro_form;
@@ -58,11 +61,13 @@ pub enum Page {
     Games,
     Auto,
     Stats,
+    /// The numbers each account's own script sends from its game (farm.rs).
+    Farm,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [Page::Home, Page::Accounts, Page::Games, Page::Auto, Page::Stats, Page::Settings];
+    pub const ALL: [Page; 7] = [Page::Home, Page::Accounts, Page::Games, Page::Auto, Page::Stats, Page::Farm, Page::Settings];
 
     /// The place for a saved view's name, the old places' names included (they moved into the new ones).
     pub fn from_key(key: &str) -> Option<Page> {
@@ -81,6 +86,7 @@ impl Page {
             Page::Games => "news",
             Page::Auto => "presets",
             Page::Stats => "stats",
+            Page::Farm => "farm",
             Page::Settings => "settings",
         }
     }
@@ -92,6 +98,7 @@ impl Page {
             Page::Games => "roblox",
             Page::Auto => "repeat",
             Page::Stats => "clock",
+            Page::Farm => "trendUp",
             Page::Settings => "sliders",
         }
     }
@@ -103,6 +110,7 @@ impl Page {
             Page::Games => "nav.roblox",
             Page::Auto => "nav.auto",
             Page::Stats => "nav.stats",
+            Page::Farm => "nav.farm",
             Page::Settings => "nav.settings",
         }
     }

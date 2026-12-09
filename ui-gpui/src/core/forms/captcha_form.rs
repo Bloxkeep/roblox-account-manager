@@ -44,6 +44,9 @@ static RELAY: LazyLock<ureq::Agent> = LazyLock::new(|| crate::net::builder().tim
 static FIRST_PARTY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^/(?<app>[A-Za-z0-9]{6,12})/(?<kind>init\.js|xhr|captcha)(?<rest>/.*)?$").expect("first-party pattern"));
 
+/// The page's word for a 404 on solving: Roblox forgot the challenge (it expires about a minute after it is asked).
+const EXPIRED: &str = "session not found";
+
 /// Shows the captcha Roblox put in front of a password sign-in, as roblox.com would:
 /// - Arkose Labs' FunCaptcha ("captcha") from arkoselabs.roblox.com; `token` is its token.
 /// - HUMAN's press-and-hold ("captchav2") from apis.roblox.com/v2/captcha; `token` is Roblox's redemption token.
@@ -70,6 +73,8 @@ struct Slot {
     close_asked: bool,
     token: Option<String>,
     result: Option<DialogResult>,
+    /// Roblox no longer knows the puzzle (404 on solving it): its challenge expired while it waited.
+    expired: bool,
 }
 
 impl CaptchaForm {
@@ -103,6 +108,11 @@ impl CaptchaForm {
     /// Token: set once the puzzle is solved.
     pub fn token(&self) -> Option<String> {
         self.window.lock().unwrap_or_else(|e| e.into_inner()).token.clone()
+    }
+
+    /// Closed because Roblox no longer knew the puzzle: a fresh one can be asked for and shown at once.
+    pub fn expired(&self) -> bool {
+        self.window.lock().unwrap_or_else(|e| e.into_inner()).expired
     }
 
     /// ShowDialog(owner): over the owner (disabled meanwhile) until solved (Ok) or closed (Cancel).
@@ -487,8 +497,15 @@ impl CaptchaWindow {
             host::close(self.hwnd);
         } else if let Some(error) = o.get("error") {
             self.slow.stop();
-            log::note(&format!("Captcha error: {}", error.as_str().unwrap_or("")));
-            self.say(&l::t("The puzzle couldn't load. Close this window and sign in again."));
+            let error = error.as_str().unwrap_or("");
+            log::note(&format!("Captcha error: {error}"));
+            if error == EXPIRED {
+                // Nothing to solve here any more: closed, so whoever opened it can ask Roblox for a fresh puzzle.
+                self.slot.lock().unwrap_or_else(|e| e.into_inner()).expired = true;
+                host::close(self.hwnd);
+            } else {
+                self.say(&l::t("The puzzle couldn't load. Close this window and sign in again."));
+            }
         }
     }
 

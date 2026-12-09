@@ -18,7 +18,7 @@ use crate::core::{
 };
 
 const BROWSER: &str = "opens a browser";
-const WINDOW: &str = "needs a window";
+const WINDOW: &str = "needs the interface: the panel and the overlay are its windows";
 
 fn status(total: i64, available: i64, load: i32, limit: i64, free: i64, room: i64) -> MemoryStatus {
     MemoryStatus { total_mb: total, available_mb: available, load_percent: load, commit_limit_mb: limit, commit_available_mb: free, page_file_room_mb: room }

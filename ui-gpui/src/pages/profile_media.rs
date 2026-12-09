@@ -352,6 +352,11 @@ fn command(words: &str) -> Option<String> {
 #[cfg(not(windows))]
 fn command(_: &str) -> Option<String> { None }
 
+/// A word to Windows' own player (the month's Recap plays its music on it too: pages/recap.rs).
+pub(crate) fn mci(words: &str) -> Option<String> {
+    command(words)
+}
+
 fn visible(root: &Root, user: i64) -> bool {
     !root.locked() && root.page == crate::pages::Page::Games && root.games.view == super::games::View::Profile
         && root.games.open.is_none() && root.profile.showing_own(user)

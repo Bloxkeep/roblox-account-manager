@@ -17,7 +17,7 @@ use super::{
 use crate::core::{
     anti_afk,
     base::{Fail, Guid, Res, Stamp},
-    close_plan::{Cause, Then},
+    close_plan::{Cause, End, Then},
     game_target::GameTarget,
     log, multi_instance, prefs,
     roblox_input::RobloxInput,
@@ -306,14 +306,19 @@ impl App {
             t.get_or_insert_with(|| roblox_processes::player_children(&scanned)).iter().find(|(_, v)| v.contains(&child)).map(|(k, _)| *k).unwrap_or(0)
         };
         // Roblox's copy in the notification area (roblox_processes::is_tray_copy) is not a client. Once a window of ours
-        // closed, or after Close all, it is ended: it would take over the next launch and open nothing.
+        // closed, or after Close all, it is ended with no other Roblox left (tray_copy_may_end); while others run it stays,
+        // and takes the next launch (PendingLaunch::tray_copies).
         part = Instant::now();
         let trays: HashSet<i32> = players.iter().filter(|p| !has_window(p.pid) && roblox_processes::is_tray_copy(p.pid, p.created)).map(|p| p.pid).collect();
         let sweeping = now < self.controller.sweep_background_until.get() || self.controller.tray_sweep.borrow().values().any(|until| now <= *until);
         if sweeping {
-            for &pid in &trays {
-                roblox_processes::kill(pid);
-                self.forget_client_start(pid);
+            let running: Vec<i32> = players.iter().map(|p| p.pid).collect();
+            let copies: Vec<i32> = trays.iter().copied().collect();
+            for &pid in &copies {
+                if roblox_processes::tray_copy_may_end(pid, &running, &copies) {
+                    roblox_processes::kill(pid);
+                    self.forget_client_start(pid);
+                }
             }
         }
         pids.retain(|p| !trays.contains(p));
@@ -354,10 +359,18 @@ impl App {
             let in_order = self.controller.logs.borrow().closed_in_order_at(info.0).is_some() || children_of(info.0).iter().any(|c| trays.contains(c));
             let closed_by_roblox = self.check_closed_by_roblox(id, info.0, info.1.started_at.get(), now, in_order, &children_of);
             // What follows its end, once (its close's record goes): closed for good, a rejoin, a reopen, or nobody's close.
-            let end = self.close_ended(id, info.0, log.as_ref());
+            let mut end = self.close_ended(id, info.0, log.as_ref());
+            // Roblox's client refused its sign-in ticket and quit (leaving a tray copy, as a close by the person does):
+            // opened once more with a new ticket, or said (sign_in_refused).
+            let refused = self.controller.logs.borrow().sign_in_refused_of(info.0).filter(|_| !end.asked() && !closed_by_roblox);
+            if let Some(code) = refused
+                && let Some(again) = self.sign_in_refused(id, info.0, &info.1, code, now)
+            {
+                end = End::Reopen(again);
+            }
             // No log, but a notification-area copy left behind: Roblox starts that only when its window is closed (X or
             // Bloxkeep's close), never on a drop or crash. So a leave by choice, not a drop to rejoin.
-            if log.is_none() && !closed_by_roblox && !end.own() && children_of(info.0).iter().any(|c| trays.contains(c)) {
+            if log.is_none() && refused.is_none() && !closed_by_roblox && !end.own() && children_of(info.0).iter().any(|c| trays.contains(c)) {
                 let t = info.1.target.as_ref();
                 log = Some(ClientState::new("left", t.map(|t| t.place_id), t.and_then(|t| t.job_id.clone()), None, now));
             }
@@ -430,8 +443,12 @@ impl App {
                 continue;
             }
             let tracked = running_pids(self);
+            let running: Vec<i32> = pids.iter().copied().chain(trays.iter().copied()).collect();
             for child in children_of(parent) {
                 if !pids.contains(&child) || has_window(child) || tracked.contains(&child) || pending(self).iter().any(|l| !l.before.contains(&child)) {
+                    continue;
+                }
+                if !roblox_processes::tray_copy_may_end(child, &running, &[]) {
                     continue;
                 }
                 roblox_processes::kill(child);
@@ -646,6 +663,10 @@ impl App {
         self.step("TickRobloxUpdates(now, ingame)", || {
             let in_game = pids.iter().filter(|pid| log_of(self, **pid).is_some_and(|l| l.status == "ingame")).count() as i32;
             self.tick_roblox_updates(now, in_game);
+            Ok(())
+        });
+        self.step("TickOwnBuilds(now)", || {
+            self.tick_own_builds(now);
             Ok(())
         });
 
@@ -947,8 +968,7 @@ impl App {
             .map(|(id, r)| serde_json::json!({ "id": id, "ramMb": working_sets.get(&r.0).copied().unwrap_or(0) / MB }))
             .collect();
         // About how many windows fit on this PC, from what these take (capacity.rs).
-        let filetime_now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) + 11_644_473_600) * 10_000_000;
-        let fit = crate::core::capacity::tick(players, memory, cpu, gpu, filetime_now);
+        let fit = crate::core::capacity::tick(players, memory, cpu, gpu, crate::core::capacity::now_filetime());
         let json = serde_json::json!({
             "accounts": accounts,
             "playRevision": self.stats.play_revision.get(),
@@ -1045,6 +1065,8 @@ impl App {
                 open_retries: 0,
                 fps_limit: 0,
                 home_screen: false,
+                tray_copies: Vec::new(),
+                handed_to_tray: Cell::new(false),
             });
             self.controller.running.borrow_mut().insert(account_id, (p.pid, launch));
             // Not one Bloxkeep opened: Settings' Maximise leaves it as the person has it.

@@ -34,6 +34,9 @@ struct FontInfo {
     features: IDWriteTypography,
     fallbacks: Option<IDWriteFontFallback>,
     font_collection: IDWriteFontCollection1,
+    /// Asked for tabular figures ("tnum"): its digits are laid out at one width even where the font has no such
+    /// feature (DirectWrite then ignores it and every digit keeps its own width).
+    tabular: bool,
 }
 
 pub(crate) struct DirectWriteTextSystem {
@@ -80,6 +83,8 @@ struct DirectWriteState {
     font_to_font_id: HashMap<Font, FontId>,
     font_info_cache: HashMap<usize, FontId>,
     layout_line_scratch: Vec<u16>,
+    /// By font face: its widest digit's advance over its units per em (None: it has no digits).
+    digit_widths: HashMap<usize, Option<f32>>,
 }
 
 impl GPUState {
@@ -220,6 +225,7 @@ impl DirectWriteTextSystem {
                 font_to_font_id: HashMap::default(),
                 font_info_cache: HashMap::default(),
                 layout_line_scratch: Vec::new(),
+                digit_widths: HashMap::default(),
             }),
         })
     }
@@ -514,6 +520,7 @@ impl DirectWriteState {
                     features: direct_write_features,
                     fallbacks,
                     font_collection: collection.clone(),
+                    tabular: features.tag_value_list().iter().any(|(tag, value)| tag == "tnum" && *value != 0),
                 };
                 Some(font_info)
             });
@@ -611,6 +618,7 @@ impl DirectWriteState {
 
             let mut utf8_offset = 0usize;
             let mut utf16_offset = 0u32;
+            let mut tabular: Vec<(usize, usize)> = Vec::new();
             let text_layout = {
                 let first_run = &font_runs[0];
                 let font_info = &self.fonts[first_run.font_id.0];
@@ -645,6 +653,9 @@ impl DirectWriteState {
                     length: current_text_utf16_length,
                 };
                 layout.SetTypography(&font_info.features, text_range)?;
+                if font_info.tabular {
+                    tabular.push((utf16_offset as usize, (utf16_offset + current_text_utf16_length) as usize));
+                }
                 utf16_offset += current_text_utf16_length;
 
                 layout
@@ -671,6 +682,9 @@ impl DirectWriteState {
                     startPosition: utf16_offset,
                     length: current_text_utf16_length,
                 };
+                if font_info.tabular {
+                    tabular.push((utf16_offset as usize, (utf16_offset + current_text_utf16_length) as usize));
+                }
                 utf16_offset += current_text_utf16_length;
                 text_layout.SetFontCollection(collection, text_range)?;
                 text_layout.SetFontFamilyName(&font_info.font_family_h, text_range)?;
@@ -694,6 +708,7 @@ impl DirectWriteState {
                 index_converter: StringIndexConverter::new(text),
                 runs: &mut runs,
                 width: 0.0,
+                tabular,
             };
             text_layout.Draw(
                 Some((&raw mut renderer_context).cast::<c_void>().cast_const()),
@@ -1477,6 +1492,8 @@ struct RendererContext<'t, 'a, 'b> {
     index_converter: StringIndexConverter<'a>,
     runs: &'b mut Vec<ShapedRun>,
     width: f32,
+    /// The text's ranges (UTF-16) whose digits take one width.
+    tabular: Vec<(usize, usize)>,
 }
 
 #[derive(Debug)]
@@ -1660,12 +1677,27 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
             )?
         };
 
+        // Tabular figures the font can't give: each digit as wide as its widest, drawn in the middle of that width.
+        let digit_em = if context.tabular.is_empty() {
+            None
+        } else {
+            *context.text_system.digit_widths.entry(font_face_key).or_insert_with(|| widest_digit(font_face))
+        };
         let cluster_analyzer = ClusterAnalyzer::new(cluster_map, glyph_count);
         let mut utf16_idx = desc.textPosition as usize;
         let mut glyph_idx = 0;
         let mut glyphs = Vec::with_capacity(glyph_count);
         for (cluster_utf16_len, cluster_glyph_count) in cluster_analyzer {
             context.index_converter.advance_to_utf16_ix(utf16_idx);
+            let even = digit_em.filter(|_| {
+                cluster_glyph_count == 1
+                    && cluster_utf16_len == 1
+                    && context.tabular.iter().any(|(from, to)| (*from..*to).contains(&utf16_idx))
+                    && context.index_converter.text[context.index_converter.utf8_ix..]
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_digit())
+            });
             utf16_idx += cluster_utf16_len;
             for (cluster_glyph_idx, glyph_id) in glyph_ids
                 [glyph_idx..(glyph_idx + cluster_glyph_count)]
@@ -1676,16 +1708,23 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                 let is_emoji =
                     color_font && is_color_glyph(font_face, id, &context.components.factory);
                 let this_glyph_idx = glyph_idx + cluster_glyph_idx;
+                let (advance, lead) = match even {
+                    Some(em) => {
+                        let wide = em * glyphrun.fontEmSize;
+                        (wide, (wide - glyph_advances[this_glyph_idx]) / 2.)
+                    }
+                    None => (glyph_advances[this_glyph_idx], 0.),
+                };
                 glyphs.push(ShapedGlyph {
                     id,
                     position: point(
-                        px(context.width + glyph_offsets[this_glyph_idx].advanceOffset),
+                        px(context.width + lead + glyph_offsets[this_glyph_idx].advanceOffset),
                         px(-glyph_offsets[this_glyph_idx].ascenderOffset),
                     ),
                     index: context.index_converter.utf8_ix,
                     is_emoji,
                 });
-                context.width += glyph_advances[this_glyph_idx];
+                context.width += advance;
             }
             glyph_idx += cluster_glyph_count;
         }
@@ -1864,6 +1903,24 @@ fn font_face_to_font(font_face: &IDWriteFontFace3, locale: &HSTRING) -> Option<F
 }
 
 // https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ne-dwrite-dwrite_font_feature_tag
+/// The widest of a face's digits 0-9, over its units per em; None when it has none of them.
+fn widest_digit(face: &IDWriteFontFace3) -> Option<f32> {
+    unsafe {
+        let codepoints: [u32; 10] = std::array::from_fn(|i| '0' as u32 + i as u32);
+        let mut glyphs = [0u16; 10];
+        face.GetGlyphIndices(codepoints.as_ptr(), 10, glyphs.as_mut_ptr()).ok()?;
+        if glyphs.contains(&0) {
+            return None;
+        }
+        let mut metrics = [DWRITE_GLYPH_METRICS::default(); 10];
+        face.GetDesignGlyphMetrics(glyphs.as_ptr(), 10, metrics.as_mut_ptr(), false).ok()?;
+        let mut font_metrics = std::mem::zeroed::<DWRITE_FONT_METRICS1>();
+        face.GetMetrics(&mut font_metrics);
+        let per_em = font_metrics.Base.designUnitsPerEm as f32;
+        (per_em > 0.).then(|| metrics.iter().map(|m| m.advanceWidth).max().unwrap_or(0) as f32 / per_em)
+    }
+}
+
 fn apply_font_features(
     direct_write_features: &IDWriteTypography,
     features: &FontFeatures,

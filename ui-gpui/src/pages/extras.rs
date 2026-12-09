@@ -82,6 +82,8 @@ fn send(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                     }
                     r.toast = Some((r.tr("fb.sent"), "ok".into()));
                 }
+                // Shut meanwhile (the send went on without it): the problem as a toast, else nobody would see it.
+                Ok(Err(e)) if !mine => r.toast = Some((e.to_string(), "error".into())),
                 Ok(Err(e)) => r.extras.error = Some(e.to_string()),
                 Err(_) => {}
             }
@@ -210,7 +212,9 @@ pub fn open_feedback(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) 
                 let _ = cancel.update(cx, |r, _| r.extras.fb_open = false);
                 w.close_dialog(cx);
             }))
-            .child(Button::new("fb-send", r.tr("fb.send")).primary().on_click(move |_, w, cx| {
+            // While it goes: says so and takes no second press (it took seconds with nothing to show, so it was closed or
+            // pressed again).
+            .child(Button::new("fb-send", r.tr(if f.busy { "fb.sending" } else { "fb.send" })).primary().disabled(f.busy).on_click(move |_, w, cx| {
                 let _ = go.update(cx, |r, cx| send(r, w, cx));
             }));
         framed(dialog, r.tr("fb.title"), r.tr("common.close"), move |_, w, cx| {

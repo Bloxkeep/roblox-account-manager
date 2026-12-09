@@ -28,6 +28,8 @@ struct Cols {
     gap: f32,
     /// The list is cut into a part a group: a line says no group (its part's head does).
     sectioned: bool,
+    /// About how wide the status is left (what a playing line's game picture is sized by).
+    status: f32,
 }
 
 /// Keep the status and row actions visible as the pane narrows. Secondary details are still available per account.
@@ -59,7 +61,8 @@ fn cols_of(shown: &[&Value], width: f32, sectioned: bool) -> Cols {
         }
         on[i] = false;
     }
-    Cols { fps: on[0], pid: on[1], rejoin: on[2], ram: on[3], group: if on[4] { group } else { 0. }, robux: on[5], name, button, gap, sectioned }
+    let status = left(&on).max(0.);
+    Cols { fps: on[0], pid: on[1], rejoin: on[2], ram: on[3], group: if on[4] { group } else { 0. }, robux: on[5], name, button, gap, sectioned, status }
 }
 
 /// The accounts as a list. With groups among them, a part a group: its head (folds it; its name, how many; select all
@@ -196,6 +199,8 @@ fn block(root: &Root, id: &'static str, shown: &[&Value], cols: &Cols, cx: &mut 
 
 /// A line's height.
 const ROW_H: f32 = 56.;
+/// The detail's width beside the list (accounts.rs keeps the list 356 px narrower: this and the gap).
+const DETAIL_W: f32 = 340.;
 /// The frame-rate column's width ("144 FPS" fits).
 const FPS_W: f32 = 64.;
 
@@ -217,6 +222,11 @@ fn row(root: &Root, a: &Value, cols: &Cols, cx: &mut Context<Root>) -> impl Into
     let main = action(root, a, "row", cx);
     let key = SharedString::from(format!("row-{id}"));
     let stuck = is_kicked(a) || super::held(a);
+    // Playing: the game's picture at the status's right end, the line's whole height (a band between its hairlines:
+    // melting at the top and foot too, it read as a smudge), melting leftward under the words and a little at its
+    // right. Only where the status has room for it beside its words.
+    let art_w = (cols.status * 0.6).min(300.).floor();
+    let art = (art_w >= 120.).then(|| super::playing_cover(root, a)).flatten().and_then(|u| super::banner_el(&u, art_w, ROW_H, super::banner_fade(80, 8, 0, 0, 62), cx));
     // (A line inside the surface doesn't rise: it would leave its hairlines behind. Its ground eases in instead.)
     hot(key.clone())
         .group(key.clone())
@@ -300,10 +310,13 @@ fn row(root: &Root, a: &Value, cols: &Cols, cx: &mut Context<Root>) -> impl Into
             div()
                 .flex_1()
                 .min_w_0()
+                .h_full()
+                .relative()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .text_size(px(T_M))
+                .children(art.map(|p| p.top_0().right_0()))
                 // (Every line's dot and words start at the same place: nothing stands before them but the red pill
                 // that takes their place; the tags come after the time.)
                 .when(pill, |d| d.child(badge(line.clone(), Tone::Bad)))
@@ -366,13 +379,22 @@ pub fn detail(root: &Root, a: &Value, cx: &mut Context<Root>) -> Div {
     let main = action(root, a, "detail", cx);
     let fact = |mark: &'static str, text: String| small_line(mark, text).h(px(22.)).text_size(px(T_M)).text_color(c(TEXT_2));
     let hair = || div().h(px(1.)).flex_none().bg(c(LINE));
+    // Playing: the game's wide picture across the top, whole (its own 16:9 at the block's width), melting down into the
+    // block; the face stands on its foot, the name beside it where it has all but gone.
+    let (art_w, art_h) = (DETAIL_W, (DETAIL_W * 9. / 16.).floor());
+    let art = super::playing_cover(root, a).and_then(|u| super::banner_el(&u, art_w, art_h, super::banner_fade(0, 0, 0, 52, 84), cx));
+    let behind = art.is_some();
     crate::kit::block_of(R_L + 2., c(RAISED))
-        .w(px(340.))
+        .w(px(DETAIL_W))
         .flex_none()
+        .relative()
         .p(px(18.))
         .flex()
         .flex_col()
         .gap(px(14.))
+        .children(art.map(|p| div().absolute().inset_0().rounded(px(R_L + 2.)).overflow_hidden().child(p.top_0().left_0())))
+        // (The room above the face: the picture's height but the part the face stands on, the padding and the gap.)
+        .when(behind, |d| d.child(div().flex_none().h(px(art_h - 18. - 40. - 14.))))
         // Who: the face large, the number and name, @username, Robux.
         .child(
             div()

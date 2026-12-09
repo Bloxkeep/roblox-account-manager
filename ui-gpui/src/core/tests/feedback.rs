@@ -237,13 +237,14 @@ pub async fn run(c: &mut Checks, dir: &str) {
     let answer = Arc::new(AtomicU16::new(200));
     // Set: the next request is answered only when it is let go (the ones after it at once).
     let gate: Arc<Mutex<Option<mpsc::Receiver<()>>>> = Arc::new(Mutex::new(None));
-    // Set (not 0): a body over it is refused as too large, as the service before the longer log.
+    // Set (not 0): a body over it, or one with the packed log (small now, packed), is refused as too large, as the
+    // service before the longer log.
     let old_service_max = Arc::new(AtomicUsize::new(0));
     let (status, held, old_max) = (answer.clone(), gate.clone(), old_service_max.clone());
     let mut server = StandInServer::start(Box::new(move |got| {
         let slow = held.lock().unwrap().take();
         let most = old_max.load(Ordering::SeqCst);
-        let code = if most > 0 && got.body.len() > most { 413 } else { status.load(Ordering::SeqCst) };
+        let code = if most > 0 && (got.body.len() > most || String::from_utf8_lossy(&got.body).contains("\"logGz\":\"")) { 413 } else { status.load(Ordering::SeqCst) };
         if let Some(slow) = slow {
             let _ = slow.recv_timeout(Duration::from_secs(30));
         }
@@ -264,7 +265,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     let got = received(&server);
     if got.len() == 2 {
         let body = &got[1];
-        let log = body["log"].as_str().unwrap_or("").to_string();
+        let log = sent_log(body);
         c.check(
             "sent: kind, text, contact, version, Windows, language",
             body["kind"] == "bug"
@@ -281,6 +282,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
             !log.is_empty() && preview.contains(&first_line) && !secrets.iter().any(|s| log.contains(s.as_str())),
             (),
         );
+        c.check("sent: the log packed only, not a plain copy beside it", body["logGz"].is_string() && body["log"].is_null(), &body["log"]);
     }
     let again = call(&app, "sendFeedback", args("And another thing.", true, "bug")).await;
     c.check("twice in a minute: refused", user_error(&again).is_some() && server.count() == 2, &again);
@@ -337,7 +339,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     let before_long = server.count();
     let long_sent = call(&app, "sendFeedback", args("A long log.", true, "bug")).await;
     let got = received(&server);
-    let long_log = if got.len() > before_long { got.last().and_then(|g| g["log"].as_str()).unwrap_or("").to_string() } else { String::new() };
+    let long_log = if got.len() > before_long { got.last().map(sent_log).unwrap_or_default() } else { String::new() };
     c.check(
         "a long log goes about whole: its early lines too, far past 12 000 characters",
         user_error(&long_sent).is_none()
@@ -360,7 +362,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
             && cut_units > 0
             && cut_units <= 12_000
             && cut_log.starts_with("[2026-11-11")
-            && cut_log.trim_end().ends_with("Long log line 1500 of a rejoin's tries."),
+            && ends_at_last_line(&cut_log),
         format!("{old_sent:?} {} {cut_units}", got.len() - before_old),
     );
 
@@ -381,4 +383,26 @@ pub async fn run(c: &mut Checks, dir: &str) {
         }),
         FEEDBACK_URL,
     );
+}
+
+/// The log a request carried: `logGz` unpacked (the plain `log` goes only when it couldn't be packed), else `log`.
+fn sent_log(body: &Value) -> String {
+    use base64::Engine;
+    use std::io::Read;
+    if let Some(gz) = body["logGz"].as_str()
+        && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(gz)
+    {
+        let mut text = String::new();
+        if flate2::read::GzDecoder::new(&bytes[..]).read_to_string(&mut text).is_ok() {
+            return text;
+        }
+    }
+    body["log"].as_str().unwrap_or("").to_string()
+}
+
+/// The long log's last line is the log's last, but for the "Feedback: … sent" lines the sends before wrote after it.
+fn ends_at_last_line(log: &str) -> bool {
+    let lines: Vec<&str> = log.trim_end().lines().collect();
+    let Some(at) = lines.iter().rposition(|l| l.ends_with("Long log line 1500 of a rejoin's tries.")) else { return false };
+    lines[at + 1..].iter().all(|l| l.contains("] Feedback: "))
 }

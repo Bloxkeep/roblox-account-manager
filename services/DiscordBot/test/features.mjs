@@ -240,7 +240,7 @@ function startDev(extra = {}) {
     ONLINE_FOR_MS: '8000', BEAT_BUDGET: '1440', PUBLIC_URL: `http://127.0.0.1:${DEV}`,
     NOTES_URL: `http://127.0.0.1:${SRC}/notes/release-notes-`, NOTES_EVERY_MS: '1', COUNT_EVERY_MS: '3500', LATEST_CACHE_S: '0',
     ROBLOX_GAMES_URL: `http://127.0.0.1:${SRC}/games?universeIds=`, COMMUNITY_EVERY_MS: '0', REPOST_RELEASE: 'v1.0.10',
-    PRICES_API: `http://127.0.0.1:${SRC}/prices`, WIKI_API: `http://127.0.0.1:${SRC}/wikiapi`, WIKI_REQUESTS: '60', WIKI_CACHE_S: '0', ...extra,
+    PRICES_API: `http://127.0.0.1:${SRC}/prices`, WIKI_API: `http://127.0.0.1:${SRC}/wikiapi`, WIKI_REQUESTS: '60', WIKI_CACHE_S: '0', SETUPS_CACHE_S: '0', ...extra,
   };
   dev = spawn(process.execPath, [WRANGLER, 'dev', '--ip', '127.0.0.1', '--port', String(DEV), '--test-scheduled', '--persist-to', PERSIST,
     ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`]), '--show-interactive-dev-session=false'],
@@ -559,6 +559,65 @@ try {
   const watchCard = textsOf({ body: (await interact(asDeveloper)).json?.data }).join('\n');
   check('…turned off: 0 now, still 1 today, in /online', o.watching === 0 && o.today.watchers === 1 && watchCard.includes('Watch remotely **0** PCs now · **1** PC today'), watchCard);
   check('…not in what others see', !textsOf({ body: (await interact(asSomeoneElse)).json?.data }).join('\n').includes('Watch remotely'));
+  // Game stats setups players share: one per PC and game (sharing again replaces it), checked (data alone, names
+  // without bad words), listed by how many it worked for in the last day, taken and liked once a PC, hidden after 3
+  // reports, removed by its maker only; and how many PCs track each game now, from the beats (2 or more).
+  const S1 = '6'.repeat(32), S2 = '7'.repeat(32), S3 = '8'.repeat(32), S4 = '9'.repeat(32), PLACE = 4242;
+  const api = async (path, body) => {
+    const res = await fetch(`http://127.0.0.1:${DEV}${path}`, body ? { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {});
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+  const data = (stats, place = PLACE) => ({ placeId: place, stats, hide: ['Player/leaderstats/Deaths'], auto: true });
+  const gems = { path: 'Player/PlayerGui/HUD/Gems/Amount', name: 'Gems', kind: 'currency' };
+  let sh = await api('/setups', { pc: S1, place: PLACE, game: 'Gem Farm', title: 'Gems from the HUD', author: 'Hoang', data: data([gems]) });
+  check('setups: one shared', sh.status === 200 && Number.isSafeInteger(sh.json?.id), JSON.stringify(sh));
+  const first = sh.json?.id;
+  sh = await api('/setups', { pc: S1, place: PLACE, game: 'Gem Farm', title: 'Gems + Coins', author: 'Hoang',
+    data: data([gems, { path: 'Player/leaderstats/Coins', name: 'Coins' }]) });
+  check('…sharing again for the same game replaces it', sh.json?.id === first, JSON.stringify(sh));
+  const refused = await Promise.all([
+    api('/setups', { pc: S2, place: PLACE, title: 'x', author: 'A', data: data([gems]) }),
+    api('/setups', { pc: S2, place: PLACE, title: 'đm game', author: 'Anh', data: data([gems]) }),
+    api('/setups', { pc: S2, place: PLACE, title: 'Bad path', author: 'Anh', data: data([{ path: 'Workspace/Gems', name: 'Gems' }]) }),
+    api('/setups', { pc: S2, place: PLACE, title: 'Other game', author: 'Anh', data: data([gems], 99) }),
+  ]);
+  check('…a bad name, a bad word, a path outside the player, another game’s data: refused', refused.map(r => r.json?.error).join() === 'author,words,data,data', refused.map(r => r.json?.error).join());
+  sh = await api('/setups', { pc: S2, place: PLACE, title: 'Only coins', author: 'Minh', data: data([{ path: 'Player/leaderstats/Coins', name: 'Coins' }]) });
+  const second = sh.json?.id;
+  await api(`/setups/${second}/works`, { pc: S3 });
+  await api(`/setups/${first}/take`, { pc: S3 });
+  await api(`/setups/${first}/take`, { pc: S3 });
+  await api(`/setups/${first}/like`, { pc: S3 });
+  let ls = await api(`/setups?place=${PLACE}&pc=${S3}`);
+  const [top, next] = ls.json?.setups ?? [];
+  check('…listed: the one that worked for someone today first', top?.id === second && top.works === 1 && next?.id === first, JSON.stringify(ls.json));
+  check('…taken and liked once a PC, liked shown to that PC, names of its stats', next?.taken === 1 && next.likes === 1 && next.liked && next.stats.join() === 'Gems,Coins', JSON.stringify(next));
+  const whole = await api(`/setups/${first}?pc=${S1}`);
+  check('…one whole, to use, "mine" to its maker', whole.json?.setup?.data?.stats?.length === 2 && whole.json.setup.mine === true, JSON.stringify(whole.json));
+  await api(`/setups/${first}/dislike`, { pc: S3 });
+  await api(`/setups/${first}/dislike`, { pc: S2 });
+  let disliked = (await api(`/setups/${first}?pc=${S3}`)).json?.setup;
+  check('…a dislike takes the same PC’s like back; disliked shown to that PC', disliked?.likes === 0 && disliked.dislikes === 2 && disliked.disliked && !disliked.liked, JSON.stringify(disliked));
+  await api(`/setups/${first}/like`, { pc: S3 });
+  disliked = (await api(`/setups/${first}?pc=${S3}`)).json?.setup;
+  check('…and a like takes the dislike back', disliked?.likes === 1 && disliked.dislikes === 1 && disliked.liked && !disliked.disliked, JSON.stringify(disliked));
+  await api(`/setups/${first}/unlike`, { pc: S3 });
+  await api(`/setups/${first}/undislike`, { pc: S2 });
+  disliked = (await api(`/setups/${first}`)).json?.setup;
+  check('…unliked, undisliked', disliked?.likes === 0 && disliked.dislikes === 0, JSON.stringify(disliked));
+  for (const pc of [S2, S3, S4])
+    await api(`/setups/${first}/report`, { pc });
+  ls = await api(`/setups?place=${PLACE}`);
+  check('…hidden after 3 PCs reported it', ls.json?.setups?.length === 1 && ls.json.setups[0].id === second, JSON.stringify(ls.json));
+  check('…removed by its maker only', (await api(`/setups/${second}/remove`, { pc: S1 })).status === 400
+    && (await api(`/setups/${second}/remove`, { pc: S2 })).status === 200 && (await api(`/setups?place=${PLACE}`)).json?.setups?.length === 0);
+  await beat({ id: S1, app: '1.1.11', tracking: [PLACE, 7] });
+  await beat({ id: S2, app: '1.1.11', tracking: [PLACE] });
+  let gs = await api('/setups/games');
+  check('…the games: tracked now by 2 PCs (a game tracked by one isn’t shown)', gs.json?.games?.some(g => g.place === PLACE && g.tracking === 2)
+    && !gs.json.games.some(g => g.place === 7), JSON.stringify(gs.json));
+  for (const id of [S1, S2])
+    await beat({ id, gone: true });
   for (const id of [W1, W2])
     await beat({ id, gone: true });
 

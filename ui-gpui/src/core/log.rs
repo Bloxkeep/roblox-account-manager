@@ -41,7 +41,7 @@ pub fn note_file(text: &str) {
 /// A last guard on what is written: a session cookie or a Discord webhook link that reached a message (an exception's
 /// text can hold a request's address or a header) never lands in a file that is sent with a bug report and shown on request.
 static SECRETS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)_\|WARNING:-DO-NOT-SHARE-THIS[^\s"']*|https?://(?:[a-z]+\.)?discord(?:app)?\.com/api/webhooks/\S+"#).expect("secrets pattern")
+    Regex::new(r#"(?i)_\|WARNING:-DO-NOT-SHARE-THIS[^\t\n\x0B\x0C\r "']*|https?://(?:[a-z]+\.)?discord(?:app)?\.com/api/webhooks/\S+"#).expect("secrets pattern")
 });
 
 /// The line written last, and how many times it came again since (not written): a check failing every few seconds

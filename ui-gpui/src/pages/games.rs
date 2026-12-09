@@ -7,7 +7,7 @@
 // feedFollow, feedRead, feedSeen, wikiOpen, openGamePage, feedOpen, launch).
 use std::collections::{HashMap, HashSet};
 
-use gpui_kit::component::carousel::{Carousel, CarouselContent, CarouselItem, CarouselState};
+use gpui_kit::component::carousel::CarouselState;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
@@ -629,6 +629,8 @@ pub struct Data {
     pub back_to: Option<View>,
     pub tab: Tab,
     pub about: bool,
+    /// The page of the game's pictures its page's top shows (place, page): the dots over them turn it.
+    pub strip: (i64, usize),
     /// Each game's codes (game_codes.rs: Roblox Den and its wiki), by place: None while asked. Whether every working
     /// one is shown (else the first few), and the expired ones.
     pub codes: HashMap<i64, Option<Value>>,
@@ -914,7 +916,9 @@ fn set_mine(r: &mut Root, place: i64, universe: i64, vote: Option<bool>, cx: &mu
     if before.busy {
         return;
     }
-    if vote.is_some() && before.no_vote && !again {
+    // (Roblox refuses taking a vote back too while the account may not vote: "Play game required", as Roblox's own page
+    // greys both thumbs then.)
+    if vote.is_some() && before.no_vote {
         r.toast = Some((r.tr("gp.votePlayFirst"), "bad".into()));
         cx.notify();
         return;
@@ -957,8 +961,8 @@ fn set_mine(r: &mut Root, place: i64, universe: i64, vote: Option<bool>, cx: &mu
     crate::ask::reply(rx, cx, move |r, done, cx| {
         let ours = r.games.mine.get(&universe).is_some_and(|m| m.of == user);
         if let Err(why) = done {
-            // (A vote's 403 is Roblox's "Play game required": the account hasn't played it.)
-            let play_first = vote.is_some() && !again && why.contains("403");
+            // (A vote's 403 is Roblox's "Play game required": the account hasn't played it, for a vote taken back too.)
+            let play_first = vote.is_some() && why.contains("403");
             if ours {
                 r.games.mine.insert(universe, Mine { no_vote: before.no_vote || play_first, ..before });
                 counts(r, true);
@@ -2076,19 +2080,6 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
     )
 }
 
-/// How long until a moment, in days and hours past a day ("2d 5h", "2 ngày 5 giờ"), else the short span.
-fn left(secs: i64) -> String {
-    let s = secs.max(0);
-    let (d, h) = (s / 86_400, s % 86_400 / 3_600);
-    let l = crate::lang::cur();
-    let (day, hour) = (l.day_abbr, if l.code == "en" { "h" } else { l.units.2 });
-    match d {
-        0 => crate::time::span(s),
-        _ if h == 0 => format!("{d}{day}"),
-        _ => format!("{d}{day} {h}{hour}"),
-    }
-}
-
 /// A word on a picture (an event's kind, its date): a solid chip on the picture, as the Home tiles' window count.
 fn photo_chip(text: String, dot: Option<u32>) -> Div {
     div()
@@ -2136,12 +2127,6 @@ fn toggle_going(r: &mut Root, place: i64, id: String, cx: &mut Context<Root>) {
     .detach();
 }
 
-/// An event's page on roblox.com, from its picture or its Event page button.
-fn event_page(id: &str, cx: &mut Context<Root>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    let id = id.to_string();
-    cx.listener(move |r, _, _, _| r.send("openRobloxPage", json!({ "kind": "event", "id": id })))
-}
-
 /// Join from an event that is on: the game's Play row opens at the top of the page, the accounts picked on the
 /// Accounts page ticked.
 fn join_event(r: &mut Root, cx: &mut Context<Root>) {
@@ -2154,171 +2139,372 @@ fn join_event(r: &mut Root, cx: &mut Context<Root>) {
     cx.notify();
 }
 
-/// A game's events with everything Roblox's game page shows for each (its picture, kind, name, line, the going
-/// count, Notify me or Join), and more: the one on now as a large block with its words and the time left, the rest as
-/// picture tiles with their start and how long until it. None when nothing is on or to come.
+/// An event's own page, opened here (not on roblox.com): from its picture or its name.
+fn event_page(place: i64, id: &str, cx: &mut Context<Root>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let id = id.to_string();
+    cx.listener(move |r, _, w, cx| open_event(r, place, id.clone(), w, cx))
+}
+
+/// An event's kind in words. (A kind Roblox adds later, with no word here yet: its own name in words, "specialEvent"
+/// as "Special event", not the key.)
+fn ev_kind(root: &Root, k: &str) -> String {
+    let key = format!("gp.evKind.{k}");
+    if k.is_empty() {
+        return String::new();
+    }
+    if root.i18n.has(&key) {
+        return root.tr(&key);
+    }
+    let mut out = String::new();
+    for (i, ch) in k.chars().enumerate() {
+        match (i, ch.is_uppercase()) {
+            (0, _) => out.extend(ch.to_uppercase()),
+            (_, true) => {
+                out.push(' ');
+                out.extend(ch.to_lowercase());
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// A day as this PC's calendar writes it short.
+fn ev_day(secs: i64) -> String {
+    let (_, m, d) = crate::time::civil((secs + crate::time::utc_offset_secs()).div_euclid(86_400));
+    crate::time::dm(d, m)
+}
+
+/// A moment with its weekday: "Tue, 12/01 06:00".
+fn ev_moment(secs: i64) -> String {
+    let days = (secs + crate::time::utc_offset_secs()).div_euclid(86_400);
+    format!("{}, {}", crate::time::day_short(crate::time::weekday(days)), crate::time::day_time(secs))
+}
+
+/// When an event runs, short: its first and last day, or its day and time when it starts and ends the same day.
+fn ev_span(e: &roblox::GameEvent) -> String {
+    let (a, b) = (ev_day(e.start), ev_day(e.end));
+    if a == b { crate::time::day_time(e.start) } else { format!("{a} – {b}") }
+}
+
+/// A fact with its mark (a day, a count).
+fn ev_fact(mark: &'static str, text: String) -> Div {
+    div().flex().flex_none().items_center().gap(px(6.)).child(icon(mark, 15., c(MUTED))).child(text)
+}
+
+/// "On now · ends in" in green, or "Starts in", over the clock.
+fn ev_status(root: &Root, e: &roblox::GameEvent, now: i64) -> Div {
+    let on = e.start <= now;
+    let tone = if on { OK } else { TEXT_2 };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(T_S))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c(tone))
+        .child(icon("clock", 15., c(tone)))
+        .child(root.tr(if on { "gp.evEndsLabel" } else { "gp.evStartsLabel" }))
+}
+
+/// The time left as three boxes: days, hours, minutes.
+fn ev_clock(root: &Root, secs: i64) -> Div {
+    let s = secs.max(0);
+    let parts = [(s / 86_400, "gp.evDays"), (s % 86_400 / 3_600, "gp.evHours"), (s % 3_600 / 60, "gp.evMins")];
+    div().flex().gap(px(8.)).children(parts.into_iter().map(|(n, key)| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h(px(56.))
+            .rounded(px(R_M))
+            .bg(ca(WHITE, 0.07))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child(div().text_size(px(19.)).line_height(px(23.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(format!("{n:02}")))
+            .child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(root.tr(key)))
+    }))
+}
+
+/// Join when the event is on (the game's Play row, the accounts picked); else Notify me (or Going, pressed again to
+/// take it back), for a signed-in account only. `close`: the event's window shuts first.
+fn ev_act(root: &Root, place: i64, e: &roblox::GameEvent, id: (&'static str, usize), now: i64, close: bool, this: WeakEntity<Root>) -> Button {
+    use gpui_kit::component::WindowExt as _;
+    if e.start <= now {
+        return Button::new(id, root.tr("gp.evJoin")).icon("play").primary().on_click(move |_, w, cx| {
+            if close {
+                w.close_dialog(cx);
+            }
+            let _ = this.update(cx, |r, cx| join_event(r, cx));
+        });
+    }
+    let signed = crate::pages::friends::signed(root).is_some_and(|s| !s.2.is_empty());
+    let (going, ev) = (e.going, e.id.clone());
+    let b = Button::new(id, root.tr(if going { "gp.evGoing" } else { "gp.evNotify" })).icon(if going { "check" } else { "bell" });
+    let b = if going { b.tint() } else { b };
+    b.disabled(!signed).on_click(move |_, _, cx| {
+        let _ = this.update(cx, |r, cx| toggle_going(r, place, ev.clone(), cx));
+    })
+}
+
+/// A game's events as cards, each its picture over its name, line, days and going count, the time left in boxes and
+/// Join or Notify me (one event alone: its picture beside its words). A card's picture or name opens the event's page
+/// here. None when nothing is on or to come.
 fn events_block(root: &Root, place: i64, width: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
     let list = root.games.events.get(&place).filter(|l| !l.is_empty())?;
     let now = crate::time::now_secs();
-    let signed = crate::pages::friends::signed(root).is_some_and(|s| !s.2.is_empty());
-    // (No box round it now: its tiles take the column's width, 2 px short so a row of two never wraps.)
+    let this = cx.weak_entity();
     let inner = (width - 2.).max(200.);
-    // (A kind Roblox adds later, with no word here yet: its own name in words, "specialEvent" as "Special event", not
-    // the key.)
-    let kind_word = |k: &str| {
-        let key = format!("gp.evKind.{k}");
-        if k.is_empty() {
-            String::new()
-        } else if root.i18n.has(&key) {
-            root.tr(&key)
-        } else {
-            let mut out = String::new();
-            for (i, ch) in k.chars().enumerate() {
-                match (i, ch.is_uppercase()) {
-                    (0, _) => out.extend(ch.to_uppercase()),
-                    (_, true) => {
-                        out.push(' ');
-                        out.extend(ch.to_lowercase());
-                    }
-                    _ => out.push(ch),
-                }
-            }
-            out
-        }
+    let shown: Vec<(usize, &roblox::GameEvent)> = list.iter().take(9).enumerate().collect();
+    let n = shown.len();
+    let alone = n == 1 && inner >= 760.;
+    // Equal cards sharing the row: up to 3 on a wide page, 2 on a middling one, and 4 as two rows of two, so no row
+    // is left with one card and a hole.
+    let most = if inner >= 900. { 3 } else if inner >= 520. { 2 } else { 1 };
+    let per = match n.min(most) {
+        3 if n % 3 != 0 && n % 2 == 0 => 2,
+        p => p.max(1),
     };
-    let going_word = |n: Option<i64>| n.map(|n| root.i18n.tv("gp.evPeople", &[("n", &thousands(n))]));
-    let fact = |name: &'static str, text: String| div().flex().flex_none().items_center().gap(px(6.)).child(icon(name, 14., c(TEXT_2))).child(text);
-    let picture = |e: &roblox::GameEvent, w: f32, h: f32, idx: usize, dated: bool, cx: &mut Context<Root>| {
-        let pic = (!e.pic.is_empty()).then(|| images::pic_pair(&e.pic, w, h, cx)).flatten();
-        let on = e.start <= now;
-        let kind = kind_word(&e.kind);
-        let when = if on { root.tr("gp.evNow") } else { crate::time::day_time(e.start) };
-        div()
+    let gap = GAP + 2.;
+    let tw = ((inner - gap * (per as f32 - 1.)) / per as f32).floor();
+    let mut grid = div().flex().flex_wrap().gap(px(gap));
+    for (idx, e) in shown {
+        let pw = if alone { (tw * 0.5).floor() } else { tw };
+        let ph = (pw * 9. / 16.).round();
+        let pic = (!e.pic.is_empty()).then(|| images::pic_pair(&e.pic, pw, ph, cx)).flatten();
+        let kind = ev_kind(root, &e.kind);
+        let picture = div()
             .id(("gp-ev-pic", idx))
             .relative()
-            .w(px(w))
-            .h(px(h))
+            .w(px(pw))
+            .h(px(ph))
             .flex_none()
-            .rounded(px(R_L))
-            .overflow_hidden()
             .bg(ca(WHITE, 0.045))
+            .map(|d| if alone { d.rounded_l(px(R_L)) } else { d.rounded_t(px(R_L)) })
+            .overflow_hidden()
             .cursor_pointer()
-            .on_click(event_page(&e.id, cx))
-            .when_some(pic, |d, p| d.child(fade_in(img(p.0).size_full().rounded(px(R_L)).object_fit(ObjectFit::Cover), &p.1)))
-            .when(!kind.is_empty(), |d| d.child(div().absolute().left(px(10.)).top(px(10.)).child(photo_chip(kind, None))))
-            .when(dated, |d| d.child(div().absolute().left(px(10.)).bottom(px(10.)).child(photo_chip(when, Some(if on { ONLINE } else { FACE })))))
-    };
-    let notify = |e: &roblox::GameEvent, idx: usize, big: bool, cx: &mut Context<Root>| {
-        let (id, going) = (e.id.clone(), e.going);
-        let b = Button::new(("gp-ev-rsvp", idx), root.tr(if going { "gp.evGoing" } else { "gp.evNotify" })).icon(if going { "check" } else { "bell" });
-        let b = if going { b.tint() } else { b.quiet() };
-        let b = if big { b.big() } else { b.small() };
-        b.disabled(!signed).on_click(cx.listener(move |r, _, _, cx| toggle_going(r, place, id.clone(), cx)))
-    };
-
-    // Every event in one look, as Roblox's own page has them: two on at once had been one big and one small tile
-    // alone in half a row. Only a game with one event gives it the whole width, its
-    // picture beside its words.
-    let shown: Vec<(usize, &roblox::GameEvent)> = list.iter().take(9).enumerate().collect();
-    // "On now · ends in 10d 20h" / "Coming · in 2d": the state in the accent, the time after it (no dot: against
-    // plain status dots).
-    let status = |e: &roblox::GameEvent, size: f32| {
+            .on_click(event_page(place, &e.id, cx))
+            .when_some(pic, |d, p| d.child(fade_in(img(p.0).size_full().object_fit(ObjectFit::Cover), &p.1)))
+            .when(!kind.is_empty(), |d| d.child(div().absolute().left(px(12.)).top(px(12.)).child(photo_chip(kind, None))));
         let on = e.start <= now;
-        let (state, when) = if on {
-            (root.tr("gp.evNow"), root.i18n.tv("gp.evEndsIn", &[("t", &left(e.end - now))]))
-        } else {
-            (root.tr("gp.evSoon"), root.i18n.tv("gp.evStarts", &[("t", &left(e.start - now))]))
-        };
-        div()
+        let sub = Some(e.sub.clone()).filter(|t| !t.is_empty()).or_else(|| Some(e.about.clone()).filter(|t| !t.is_empty()));
+        let about = Some(e.about.clone()).filter(|a| alone && !a.is_empty() && *a != e.sub);
+        let meta = div()
             .flex()
-            .min_w_0()
+            .flex_wrap()
             .items_center()
-            .gap(px(6.))
-            .text_size(px(size))
+            .gap_x(px(16.))
+            .gap_y(px(4.))
+            .text_size(px(T_S))
+            .text_color(c(TEXT_2))
             .font_features(tnum())
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(c(FACE)).child(state))
-            .child(div().min_w_0().truncate().text_color(c(TEXT_2)).child(format!("· {when}")))
-    };
-    let act = |e: &roblox::GameEvent, idx: usize, big: bool, cx: &mut Context<Root>| -> Button {
-        if e.start <= now {
-            let b = Button::new(("gp-ev-join", idx), root.tr("gp.evJoin")).icon("play").primary().on_click(cx.listener(|r, _, _, cx| join_event(r, cx)));
-            if big { b.big() } else { b }
-        } else {
-            notify(e, idx, big, cx)
-        }
-    };
-    let mut body = div().flex().flex_col().gap(px(18.));
-
-    if let [(idx, e)] = shown[..] {
-        let wide = inner >= 760.;
-        let pw = if wide { (inner * 0.52).floor() } else { inner };
-        let ph = (pw * 9. / 16.).round();
-        let about = Some(e.about.clone()).filter(|a| !a.is_empty() && *a != e.sub);
+            .child(ev_fact("calendar", ev_span(e)))
+            .when_some(e.count, |d, n| d.child(ev_fact("users", root.i18n.tv("gp.evPeople", &[("n", &thousands(n))]))));
         let words = div()
             .flex_1()
             .min_w_0()
+            .px(px(18.))
+            .pt(px(16.))
+            .pb(px(18.))
             .flex()
             .flex_col()
-            .gap(px(10.))
-            .child(status(e, T_M))
-            .child(div().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).line_clamp(2).child(e.title.clone()))
-            .when(!e.sub.is_empty(), |d| d.child(div().text_size(px(T_L)).line_height(px(20.)).text_color(c(TEXT_2)).line_clamp(2).child(e.sub.clone())))
-            .when_some(about, |d, a| d.child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(MUTED)).line_clamp(4).child(a)))
-            .when_some(going_word(e.count), |d, w| d.child(div().text_size(px(T_M)).text_color(c(TEXT_2)).font_features(tnum()).child(fact("users", w))))
             .child(
                 div()
-                    .pt(px(4.))
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(act(e, idx, true, cx))
-                    .child(Button::new(("gp-ev-page", idx), root.tr("gp.evPage")).icon_end("external").quiet().big().on_click(event_page(&e.id, cx))),
-            );
-        body = body.child(div().flex().when(wide, |d| d.flex_row().items_start()).when(!wide, |d| d.flex_col()).gap(px(20.)).child(picture(e, pw, ph, idx, false, cx)).child(words));
-    } else {
-        // Equal tiles sharing the row: as many across as there are (up to 3 on a wide page, 2 on a middling one), and
-        // 4 as two rows of two, so no row is left with one tile and a hole.
-        let n = shown.len();
-        let most = if inner >= 900. { 3 } else if inner >= 520. { 2 } else { 1 };
-        let per = match n.min(most) {
-            3 if n % 3 != 0 && n % 2 == 0 => 2,
-            p => p.max(1),
-        };
-        let gap = GAP * 1.5;
-        let tw = ((inner - gap * (per as f32 - 1.)) / per as f32).floor();
-        let th = (tw * 9. / 16.).round();
-        let mut grid = div().flex().flex_wrap().gap_x(px(gap)).gap_y(px(24.));
-        for (idx, e) in shown {
-            let sub = Some(e.sub.clone()).filter(|t| !t.is_empty()).or_else(|| Some(e.about.clone()).filter(|t| !t.is_empty()));
-            grid = grid.child(
-                div()
-                    .w(px(tw))
-                    .flex()
-                    .flex_col()
-                    .child(picture(e, tw, th, idx, false, cx))
-                    .child(div().mt(px(12.)).child(status(e, T_S)))
-                    .child(div().mt(px(4.)).text_size(px(T_H)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).truncate().child(e.title.clone()))
-                    .when_some(sub, |d, t| d.child(div().text_size(px(T_S)).line_height(px(18.)).text_color(c(MUTED)).truncate().child(t)))
-                    .child(
-                        div()
-                            .mt(px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .child(act(e, idx, false, cx).wide())
-                            .when_some(e.count, |d, n| d.child(div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(fact("users", thousands(n))))),
-                    ),
-            );
-        }
-        body = body.child(grid);
+                    .id(("gp-ev-name", idx))
+                    .cursor_pointer()
+                    .text_size(px(17.))
+                    .line_height(px(22.))
+                    .font_weight(FontWeight::BOLD)
+                    .truncate()
+                    .hover(|d| d.text_color(c(FACE)))
+                    .on_click(event_page(place, &e.id, cx))
+                    .child(e.title.clone()),
+            )
+            .when_some(sub, |d, t| d.child(div().mt(px(2.)).text_size(px(T_M)).text_color(c(MUTED)).truncate().child(t)))
+            .when_some(about, |d, a| d.child(div().mt(px(8.)).text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).line_clamp(3).child(a)))
+            .child(div().mt(px(10.)).child(meta))
+            .when(alone, |d| d.child(div().flex_1()))
+            .child(div().mt(px(16.)).child(ev_status(root, e, now)))
+            .child(div().mt(px(8.)).child(ev_clock(root, if on { e.end - now } else { e.start - now })))
+            .child(div().mt(px(16.)).child(ev_act(root, place, e, ("gp-ev-act", idx), now, false, this.clone()).wide()));
+        grid = grid.child(
+            div()
+                .w(px(tw))
+                .flex()
+                .map(|d| if alone { d.flex_row() } else { d.flex_col() })
+                .rounded(px(R_L))
+                .bg(block_ground())
+                .shadow(block_edge())
+                .child(picture)
+                .child(words),
+        );
     }
-
     let sub = root.i18n.tv("gp.evCount", &[("n", &list.len().min(9).to_string())]);
-    let head = if rich() { heading_rich("calendar", FACE, root.tr("gp.events"), Some(sub)).into_any_element() } else { heading(root.tr("gp.events"), Some(sub)).into_any_element() };
-    Some(div().flex().flex_col().gap(px(16.)).child(head).child(body).into_any_element())
+    Some(div().flex().flex_col().gap(px(12.)).child(heading(root.tr("gp.events"), Some(sub))).child(grid).into_any_element())
 }
 
+/// An event's page in a window over the game's, as Roblox's event page has it: its picture with its kind, name, line,
+/// when it starts and ends, Join or Notify me, its link to copy and roblox.com's page; then how many are going and
+/// the time left, its words in full and who holds it. Read again each time it draws (Notify me shows at once).
+fn open_event(r: &mut Root, place: i64, id: String, window: &mut Window, cx: &mut Context<Root>) {
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::dialog::DialogEntrance;
+    if window.has_active_dialog(cx) {
+        return;
+    }
+    let close: SharedString = r.tr("common.close").into();
+    let title: SharedString = r.tr("gp.evPage").into();
+    let this = cx.weak_entity();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let now = crate::time::now_secs();
+        let got = this.upgrade().and_then(|e| {
+            let r = e.read(cx);
+            let ev = r.games.events.get(&place)?.iter().find(|x| x.id == id)?.clone();
+            let d = r.games.details.get(&place);
+            let host = d.map(|d| s(d, "creator").to_string()).filter(|h| !h.is_empty());
+            let verified = d.and_then(|d| d.get("creatorVerified")).and_then(Value::as_bool) == Some(true);
+            let on = ev.start <= now;
+            let link = format!("https://www.roblox.com/events/{}", ev.id);
+            let copy_word = r.tr("gp.linkCopied");
+            let (go, go2) = (this.clone(), this.clone());
+            let keys = div()
+                .mt(px(16.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(ev_act(r, place, &ev, ("gp-evd-act", 0), now, true, this.clone()).big())
+                .child(Button::new("gp-evd-copy", r.tr("gp.evCopy")).icon("link").big().on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                    let word = copy_word.clone();
+                    let _ = go.update(cx, |r, cx| {
+                        r.toast = Some((word, "ok".into()));
+                        cx.notify();
+                    });
+                }))
+                .child({
+                    let ev_id = ev.id.clone();
+                    Button::new("gp-evd-roblox", r.tr("gp.evOpenRoblox")).icon_end("external").quiet().big().on_click(move |_, _, cx| {
+                        let ev_id = ev_id.clone();
+                        let _ = go2.update(cx, |r, _| r.send("openRobloxPage", json!({ "kind": "event", "id": ev_id })));
+                    })
+                });
+            let words = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().text_size(px(24.)).line_height(px(30.)).font_weight(FontWeight::BOLD).line_clamp(2).child(ev.title.clone()))
+                .when(!ev.sub.is_empty(), |d| d.child(div().mt(px(4.)).text_size(px(T_L)).line_height(px(20.)).text_color(c(TEXT_2)).line_clamp(2).child(ev.sub.clone())))
+                .child(div().mt(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).font_features(tnum()).child(ev_fact("calendar", format!("{} – {}", ev_moment(ev.start), ev_moment(ev.end)))))
+                .child(keys);
+            let going = ev.count.map(|n| {
+                div()
+                    .w(px(200.))
+                    .flex_none()
+                    .rounded(px(R_M))
+                    .bg(ca(WHITE, 0.05))
+                    .p(px(16.))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(4.))
+                    .child(icon("users", 18., c(FACE)))
+                    .child(div().mt(px(4.)).text_size(px(26.)).line_height(px(30.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(n)))
+                    .child(div().text_size(px(T_XS + 0.5)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(r.tr("gp.evGoingNow").to_uppercase()))
+            });
+            let time = div()
+                .flex_1()
+                .min_w_0()
+                .rounded(px(R_M))
+                .bg(ca(WHITE, 0.05))
+                .p(px(16.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(ev_status(r, &ev, now))
+                .child(ev_clock(r, if on { ev.end - now } else { ev.start - now }));
+            let about = Some(ev.about.clone()).filter(|a| !a.is_empty()).map(|a| {
+                div()
+                    .mt(px(22.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(heading(r.tr("gp.evAbout"), None))
+                    .child(div().text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT_2)).child(a))
+            });
+            let host = host.map(|h| {
+                div()
+                    .mt(px(20.))
+                    .pt(px(14.))
+                    .border_t_1()
+                    .border_color(c(LINE))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(T_M))
+                    .child(div().text_color(c(MUTED)).child(r.tr("gp.evHost")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c(FACE))
+                            .child(h)
+                            .when(verified, |d| d.child(icon("creatorVerified", 16., rgb(0x335fff).into()))),
+                    )
+            });
+            let rest = div()
+                .mt(px(22.))
+                .flex()
+                .gap(px(12.))
+                .children(going)
+                .child(time);
+            Some((ev.pic.clone(), ev_kind(r, &ev.kind), words, rest, about, host))
+        });
+        let body = match got {
+            Some((pic_url, kind, words, rest, about, host)) => {
+                let (pw, ph) = (320., 180.);
+                let pic = (!pic_url.is_empty()).then(|| images::pic_pair(&pic_url, pw, ph, cx)).flatten();
+                let picture = div()
+                    .relative()
+                    .w(px(pw))
+                    .h(px(ph))
+                    .flex_none()
+                    .rounded(px(R_L))
+                    .overflow_hidden()
+                    .bg(ca(WHITE, 0.045))
+                    .when_some(pic, |d, p| d.child(fade_in(img(p.0).size_full().object_fit(ObjectFit::Cover), &p.1)))
+                    .when(!kind.is_empty(), |d| d.child(div().absolute().left(px(12.)).top(px(12.)).child(photo_chip(kind, None))));
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex().items_start().gap(px(22.)).child(picture).child(words))
+                    .child(rest)
+                    .children(about)
+                    .children(host)
+                    .into_any_element()
+            }
+            // (The event ended and left the list while open.)
+            None => div().py(px(24.)).text_color(c(MUTED)).child("—").into_any_element(),
+        };
+        framed(dialog, title.clone(), close.clone(), |_, w, cx| w.close_dialog(cx))
+            .w(px(780.))
+            .centered()
+            .entrance(DialogEntrance::FadeSlide)
+            .child(dialog_body(body))
+    });
+}
+
+/// A shot's event page, open (BLOXKEEP_SHOT_EVENT=n: the list's nth).
+#[cfg(feature = "shot")]
+pub fn shot_event(r: &mut Root, place: i64, n: usize, window: &mut Window, cx: &mut Context<Root>) {
+    if let Some(id) = r.games.events.get(&place).and_then(|l| l.get(n)).map(|e| e.id.clone()) {
+        open_event(r, place, id, window, cx);
+    }
+}
 /// A game's own pictures, asked once its details have named its universe.
 fn want_shots(r: &mut Root, place: i64, universe: i64, cx: &mut Context<Root>) {
     if universe <= 0 || !r.games.asked_shots.insert(place) {
@@ -2387,69 +2573,6 @@ fn restate_shots(r: &mut Root, place: i64, cx: &mut Context<Root>) {
         *state = cx.new(|_| CarouselState::new(n));
     }
     cx.notify();
-}
-
-/// The game's own pictures in a row you drag, wheel or step through (GPUI Component's carousel: it snaps to a
-/// picture on a spring); three across on a wide page, two, then one. The arrows are the kit's.
-fn gallery(root: &Root, place: i64, width: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
-    let (pics, state) = root.games.shots.get(&place)?;
-    let clip = root.games.shot_clips.get(&place);
-    let count = pics.len() + usize::from(clip.is_some());
-    if count < 2 {
-        return None;
-    }
-    let per = if width >= 1300. { 3. } else if width >= 620. { 2. } else { 1. };
-    let w = ((width - GAP * (per - 1.)) / per).floor();
-    let h = (w * 9. / 16.).round();
-    // The last one ends at the row's edge: with a gap after it too, the row had one more 24 px stop past the last
-    // full view, and Next stayed lit there.
-    let item = |i: usize| {
-        let last = i + 1 == count;
-        CarouselItem::new(("gp-shot", i), i, state).w(px(if last { w } else { w + GAP })).pl(px(0.)).pr(px(if last { 0. } else { GAP }))
-    };
-    let mut items: Vec<CarouselItem> = Vec::with_capacity(count);
-    // The gameplay clip first, playing as the page shows it (Roblox's page plays it first in its row), its sound as
-    // a tile's clip has it, with the same button.
-    if let Some(video) = clip {
-        let sound = video.read(cx).has_sound().then(|| crate::pages::clips::sound_button(root, ("gp-shot-sound", place as u64), cx));
-        items.push(item(0).child(div().relative().w(px(w)).h(px(h)).rounded(px(R_L)).overflow_hidden().bg(gpui_kit::hsla(0., 0., 0., 1.)).child(video.clone()).children(sound)));
-    }
-    let skip = items.len();
-    for (n, url) in pics.iter().enumerate() {
-        let pic = images::pic_pair(url, w, h, cx);
-        items.push(item(skip + n).child(
-            div().w(px(w)).h(px(h)).rounded(px(R_L)).overflow_hidden().bg(ca(WHITE, 0.045)).when_some(pic, |d, p| {
-                d.child(fade_in(img(p.0).size_full().rounded(px(R_L)).object_fit(ObjectFit::Cover), &p.1))
-            }),
-        ));
-    }
-    let (back, on) = { let s = state.read(cx); (s.has_previous(), s.has_next()) };
-    let step = |next: bool| {
-        let state = state.clone();
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            state.update(cx, |s, cx| {
-                if next { s.select_next(cx) } else { s.select_previous(cx) };
-            })
-        }
-    };
-    let arrows = count as f32 > per;
-    Some(
-        div()
-            .relative()
-            .w(px(width))
-            .h(px(h))
-            // (The next picture is cut at the column's edge, not drawn under what stands beside it.)
-            .overflow_hidden()
-            .child(Carousel::new(("gp-shots", place as usize), state).w(px(width)).h(px(h)).child(CarouselContent::new(state).h(px(h)).children(items)))
-            // An arrow shows only while it can move the row (none over the first or the last picture).
-            .when(arrows && back, |d| {
-                d.child(div().absolute().top(px(h / 2. - 17.)).left(px(10.)).child(IconButton::new("gp-shot-back", "chevronLeft").size(34.).glass().on_click(step(false))))
-            })
-            .when(arrows && on, |d| {
-                d.child(div().absolute().top(px(h / 2. - 17.)).right(px(10.)).child(IconButton::new("gp-shot-on", "chevronRight").size(34.).glass().on_click(step(true))))
-            })
-            .into_any_element(),
-    )
 }
 
 /// A game's accounts over 7 days, summed here from the raw stays once both they and the game's details (which name
@@ -4172,7 +4295,9 @@ fn chart_row(root: &Root, wide: bool, sort: &roblox::Sort, title: String, width:
 /// Players as Roblox's charts write them: 301.5K, 1.2M.
 fn short_count(n: i64) -> String {
     let f = n as f64;
-    let (v, unit) = if f >= 1e6 {
+    let (v, unit) = if f >= 1e9 {
+        (f / 1e9, "B")
+    } else if f >= 1e6 {
         (f / 1e6, "M")
     } else if f >= 1e3 {
         (f / 1e3, "K")
@@ -4854,7 +4979,7 @@ fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut Context<Root
 
     // The page's parts as a row of choices at a toolbar's height, the one shown a yellow block (the Accounts page's
     // filters): no underline under a tab.
-    let mut tabs = div().mx(px(PAGE_X)).flex().flex_wrap().items_center().gap(px(4.));
+    let mut tabs = div().flex().flex_wrap().items_center().gap(px(4.)).p(px(4.)).rounded(px(R_M + 4.)).bg(block_ground());
     for (t, icon_name, label, count) in [
         (Tab::Overview, "info", root.tr("gp.overview"), 0),
         (Tab::News, "news", root.tr("games.news"), game.map(unread).unwrap_or(0)),
@@ -4876,7 +5001,7 @@ fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut Context<Root
         }
         tabs = tabs.child(
             tab_button(t, icon_name, label, tab == t)
-                .when(count > 0, |d| d.child(chip_count(count as usize, false)))
+                .when(count > 0, |d| d.child(chip_count(count as usize, tab == t)))
                 .on_click(cx.listener(move |r, _, _, cx| {
                     r.games.tab = t;
                     cx.notify();
@@ -4884,9 +5009,18 @@ fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut Context<Root
         );
     }
     let only_overview = !has_news && !has_prices && place <= 0;
+    // The tabs in their track at the left, the page's keys at the right.
+    let tabs = div()
+        .mx(px(PAGE_X))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.))
+        .child(if only_overview { div() } else { tabs })
+        .child(page_keys(root, game, &open, &name, place, cx));
 
     let content = match tab {
-        Tab::Overview => div().flex().flex_col().gap(px(18.)).children(stats_row(root, details, game)).child(overview(root, details, place, inner, cx)).into_any_element(),
+        Tab::Overview => div().flex().flex_col().gap(px(GAP + 2.)).children(stat_tiles(root, details, place, inner, cx)).child(overview(root, details, place, inner, cx)).into_any_element(),
         Tab::News => news(root, game.and_then(|g| g.news.clone()).unwrap_or(Value::Null), inner, cx).into_any_element(),
         Tab::Prices => prices(root, &open.id, inner, cx).into_any_element(),
         Tab::Passes => crate::pages::passes::view(root, width, cx),
@@ -4932,7 +5066,7 @@ fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut Context<Root
             .when_some(root.games.picking.as_ref().filter(|(g, _)| *g == open.id).map(|(_, p)| p.clone()), |d, ticked| {
                 d.child(div().px(px(PAGE_X)).child(join(root, place, ticked, inner, cx)))
             })
-            .when(!only_overview, |d| d.child(tabs))
+            .child(tabs)
             .child(div().px(px(PAGE_X)).child(content)),
     ))
 }
@@ -5543,13 +5677,12 @@ fn tab_button(t: Tab, icon_name: &'static str, label: String, on: bool) -> Hot {
         Tab::Wiki => "gt-wiki",
         Tab::Codes => "gt-codes",
     };
-    // (The tab shown: a yellow ring on a faint yellow ground, not a solid yellow block: that was Play's colour, and the
-    // two pulled at the eye together, a user's review.)
-    let base = hot(id).h(px(TOOL_H)).px(px(12.)).flex().flex_none().items_center().gap(px(8.)).rounded(px(R_M)).border_1().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
-    let base = if on { base.tones(ca(FACE, 0.10), ca(FACE, 0.14)).edge(c(FACE), c(FACE)).text_color(c(TEXT)) } else { base.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).edge(ca(WHITE, 0.), ca(WHITE, 0.)).text_color(c(TEXT_2)) };
+    // (The tab shown: a Bloxkeep-yellow block in the row's dark track, as every chosen chip of the app is.)
+    let base = hot(id).h(px(TOOL_H)).px(px(14.)).flex().flex_none().items_center().gap(px(8.)).rounded(px(R_M)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
+    let base = if on { base.tones(c(FACE), c(FACE_HI)).text_color(c(INK)) } else { base.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).text_color(c(TEXT_2)) };
     // (The row's own icons: Lucide's, in assets/icons/tab, for this row only; the rail and the rest of the app keep
     // Bloxkeep's set.)
-    let glyph = svg().path(SharedString::from(format!("icons/tab/{icon_name}.svg"))).size(px(15.)).flex_none().text_color(if on { c(FACE) } else { c(MUTED) });
+    let glyph = svg().path(SharedString::from(format!("icons/tab/{icon_name}.svg"))).size(px(15.)).flex_none().text_color(if on { c(INK) } else { c(MUTED) });
     base.child(glyph).child(label)
 }
 
@@ -5663,29 +5796,182 @@ fn switcher(root: &Root, all: &[Game], open: &Open, name: &str, width: f32, cx: 
     wrap.into_any_element()
 }
 
-/// The game on its own picture (as Home's stage): back to all games, its icon and name, who makes it, and what to do.
+/// How many of the game's pictures stand abreast across the top of its page.
+fn strip_per(width: f32) -> usize {
+    if width >= 1100. {
+        3
+    } else if width >= 620. {
+        2
+    } else {
+        1
+    }
+}
+
+/// The room between two pictures of the strip.
+const STRIP_GAP: f32 = 4.;
+/// How far the head (icon, name, Play) reaches under the pictures, onto the panel.
+const HEAD_DROP: f32 = 18.;
+
+/// Yours in the game now (their ids), from the Overview's rows.
+fn mine_in_now(root: &Root, place: i64) -> Vec<String> {
+    if place <= 0 {
+        return Vec::new();
+    }
+    root.games
+        .stays
+        .get(&place)
+        .map(|rows| {
+            rows.iter()
+                .filter(|a| s(a, "now") == "ingame")
+                .map(|a| s(a, "id").to_string())
+                .filter(|id| root.accounts().iter().any(|x| s(x, "id") == id))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The game on its own pictures (the game pages users showed us): its pictures abreast across the top, each whole at
+/// 16:9, melting into the panel at the foot and the left; its icon, name and figures over the foot with Play at the
+/// right; under it Join friends, Last server and Copy link.
 #[allow(clippy::too_many_arguments)]
 fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>, open: &Open, name: &str, place: i64, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
-    // (Its height follows the width, as Home's picture does: at 220 it was a strip of a 16:9 picture on a wide
-    // window.)
-    // On the other tabs (a wiki table, the values, the servers) the page under it is what is read: the picture keeps
-    // to a band, so the first screen shows more than a row of it.
-    // One height on every tab (review 3b.3: the title jumped from one place to another between tabs), low enough that
-    // the Overview's figures, tabs and your accounts come on the first screen (3b.1).
-    let cover = crate::pages::home::look(root, place, "cover").map(str::to_string).and_then(|u| images::pic(&u, cx));
+    let per = strip_per(width);
+    // A panel of glass (a picture theme, Sunset) is no ground to melt into: a shade toward the panel's colour stood
+    // there as a slab with a hard foot, and the name over a bright picture couldn't be read. There the pictures are
+    // one band, side by side with no gap in one round frame, nothing shaded, and the name and Play stand under it.
+    let glass = c(PANEL).a < 1. || crate::theme::frosted() || crate::theme::backdrop().is_some();
+    let (strip_w, gap) = if glass { (width - 2. * PAGE_X, 0.) } else { (width, STRIP_GAP) };
+    let pic_w = ((strip_w - gap * (per as f32 - 1.)) / per as f32).floor();
+    let strip_h = (pic_w * 9. / 16.).round();
     let badge = crate::pages::home::look(root, place, "icon").map(str::to_string)
         .or_else(|| game.and_then(|g| g.icon.clone()))
         .or_else(|| details.map(|d| s(d, "iconUrl").to_string()).filter(|u| !u.is_empty()));
-    // While the wide picture isn't there (not loaded yet, or the game has none): the game's own colour from its icon,
-    // not a blank dark band.
-    let ground = if cover.is_none() { badge.as_deref().and_then(|u| images::tone(u, cx)) } else { None };
-    let mut line = div().flex().flex_wrap().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2));
+    // While the pictures aren't there: the game's own colour from its icon, not a blank dark band.
+    let ground = badge.as_deref().and_then(|u| images::tone(u, cx));
+
+    // The game's gameplay clip first (Roblox's page plays it first in its row), then its pictures; none of them yet,
+    // its wide cover.
+    enum Slot {
+        Clip,
+        Pic(String),
+    }
+    let clip = root.games.shot_clips.get(&place);
+    let mut slots: Vec<Slot> = Vec::new();
+    if clip.is_some() {
+        slots.push(Slot::Clip);
+    }
+    match root.games.shots.get(&place).map(|(p, _)| p).filter(|p| !p.is_empty()) {
+        Some(pics) => slots.extend(pics.iter().cloned().map(Slot::Pic)),
+        None => slots.extend(crate::pages::home::look(root, place, "cover").map(|u| Slot::Pic(u.to_string()))),
+    }
+    let pages = slots.len().div_ceil(per).max(1);
+    let at = if root.games.strip.0 == place { root.games.strip.1.min(pages - 1) } else { 0 };
+    // (The last page shows the last few whole, not one picture beside empty room.)
+    let first = (at * per).min(slots.len().saturating_sub(per));
+    // Fewer than a row: they stand at the right, each at its own 16:9 (a picture is never blown up past its size).
+    // On glass there is no shade to fill the room left of them: there the few share the whole row (a lone cover was a
+    // card at the right with empty glass beside it), cut to the row's height.
+    let few = slots.len().clamp(1, per);
+    let cell_w = if glass && few < per { ((strip_w - gap * (few as f32 - 1.)) / few as f32).floor() } else { pic_w };
+    let mut row = div().absolute().inset_0().flex().justify_end().gap(px(gap));
+    for slot in slots.iter().skip(first).take(per) {
+        // (Its ground only under a picture still coming in; room with no picture stays the panel.)
+        let cell = div().w(px(cell_w)).h_full().flex_none().relative().overflow_hidden().bg(if glass { ca(WHITE, 0.04) } else { ground.map(|t| ca(t, 0.35)).unwrap_or(ca(WHITE, 0.04)) });
+        row = row.child(match slot {
+            Slot::Clip => {
+                let video = clip.cloned();
+                let has_sound = video.as_ref().is_some_and(|v| v.read(cx).has_sound());
+                let sound = has_sound.then(|| crate::pages::clips::sound_button(root, ("gp-shot-sound", place as u64), cx));
+                cell.bg(gpui_kit::hsla(0., 0., 0., 1.)).children(video).children(sound.map(|b| div().absolute().top(px(56.)).right(px(14.)).child(b)))
+            }
+            Slot::Pic(url) => {
+                let pic = images::pic_pair(url, cell_w, strip_h, cx);
+                cell.when_some(pic, |d, p| d.child(fade_in(img(p.0).size_full().object_fit(ObjectFit::Cover), &p.1)))
+            }
+        });
+    }
+    let strip = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(strip_h))
+        .map(|d| if glass { d.rounded(px(R_L)).overflow_hidden() } else { d.rounded_t(px(R_PANEL)).overflow_hidden() })
+        .child(row)
+        // The foot and the left melt into the panel, where the name and Play stand; the rest of the pictures stays
+        // whole and sharp.
+        .when(!glass, |d| {
+            d.children(crate::pages::home::shade(0., PANEL, 0., 0.62, 1., (0., 0.)))
+                .children(crate::pages::home::shade(90., PANEL, 0., 0.45, 0.6, (0., 0.)))
+        });
+
+    // Back to where the game was opened from, at the pictures' top left.
+    let back = Button::new("gm-back", root.tr(match (root.games.back_to, root.games.home_library) {
+        (Some(View::Shop), _) => "nav.shop",
+        (Some(View::Profile), _) => "nav.profile",
+        (Some(View::Friends), _) => "nav.friends",
+        (Some(View::Communities), _) => "nav.communities",
+        (_, Some(HomeTab::Games)) => "ui.myGames",
+        (_, Some(HomeTab::Community)) => "ui.community",
+        _ => "news.title",
+    }))
+    .icon("chevronLeft")
+    .small()
+    .smoke()
+    .on_click(cx.listener(|r, _, _, cx| {
+        r.games.open = None;
+        if let Some(view) = r.games.back_to.take() {
+            r.games.view = view;
+        }
+        cx.notify();
+    }));
+
+    // At the top right: which page of the pictures (a dot each, the one shown long and yellow), and Favourite with
+    // how many have, pressed for the account.
+    let plate = || div().h(px(30.)).flex().items_center().rounded(px(R_M)).bg(gpui_kit::hsla(0., 0., 0., 0.5));
+    let dots = (pages > 1).then(|| {
+        plate().px(px(10.)).gap(px(6.)).children((0..pages).map(|i| {
+            let on = i == at;
+            div()
+                .id(("gm-dot", i))
+                .h(px(6.))
+                .w(px(if on { 18. } else { 6. }))
+                .rounded_full()
+                .bg(if on { c(FACE) } else { on_picture(0.45) })
+                .cursor_pointer()
+                .on_click(cx.listener(move |r, _, _, cx| {
+                    r.games.strip = (place, i);
+                    cx.notify();
+                }))
+        }))
+    });
+    let universe = details.map(|d| int(d, "universe")).unwrap_or(0);
+    let fav = details.and_then(|d| d.get("favorites").and_then(Value::as_i64).filter(|v| *v >= 0)).map(|n| {
+        let on = root.games.mine.get(&universe).is_some_and(|m| m.fav == Some(true));
+        let tip: SharedString = root.tr(if on { "gp.unfavorite" } else { "gp.favorite" }).into();
+        plate()
+            .id("gp-fav")
+            .px(px(10.))
+            .gap(px(6.))
+            .cursor_pointer()
+            .hover(|d| d.bg(gpui_kit::hsla(0., 0., 0., 0.65)))
+            .text_size(px(T_S))
+            .font_weight(FontWeight::SEMIBOLD)
+            .font_features(tnum())
+            .text_color(if on { c(FACE) } else { on_picture(1.) })
+            .child(icon(if on { "starFill" } else { "star" }, 15., if on { c(FACE) } else { on_picture(1.) }))
+            .child(big(root, n as f64))
+            .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+            .on_click(cx.listener(move |r, _, _, cx| set_mine(r, place, universe, None, cx)))
+    });
+
+    // Under the name, one line: who makes it, how many like it, how many play it, and yours in it.
+    let mut facts: Vec<AnyElement> = Vec::new();
     if let Some(d) = details {
         let creator = s(d, "creator");
-        let genre = s(d, "genre");
         if !creator.is_empty() {
             let group = int(d, "creatorGroupId");
-            let author = div().flex().items_center().gap(px(5.)).child(creator.to_string())
+            let author = div().flex().items_center().gap(px(5.)).text_color(c(FACE)).font_weight(FontWeight::SEMIBOLD).child(creator.to_string())
                 .when(d.get("creatorVerified").and_then(Value::as_bool) == Some(true), |row| {
                     let tip: SharedString = root.tr("gp.creatorVerified").into();
                     row.child(div().id("gm-creator-verified").flex_none().size(px(16.)).flex().items_center().justify_center()
@@ -5693,84 +5979,55 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
                         .child(icon("creatorVerified", 16., rgb(0x335fff).into()))
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
                 });
-            line = if group > 0 {
+            facts.push(if group > 0 {
                 let tip: SharedString = root.tr("gp.openCommunity").into();
-                line.child(hot("gm-creator-community").flex().items_center().gap(px(4.)).tab_index(0)
-                    .cursor_pointer().hover(|d| d.text_color(c(TEXT)))
+                hot("gm-creator-community").flex().items_center().gap(px(4.)).tab_index(0)
+                    .cursor_pointer().hover(|d| d.opacity(0.85))
                     .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
                     .on_click(cx.listener(move |r, _, _, cx| open_community(r, group, cx)))
-                    .child(author).child(icon("chevronRight", 12., c(MUTED))))
+                    .child(author).child(icon("chevronRight", 12., c(MUTED)))
+                    .into_any_element()
             } else {
-                line.child(author)
-            };
+                author.into_any_element()
+            });
         }
-        if !genre.is_empty() {
-            line = line.when(!creator.is_empty(), |d| d.child(sep())).child(genre.to_string());
+        let (up, down) = (d.get("upVotes").and_then(Value::as_i64), d.get("downVotes").and_then(Value::as_i64));
+        let liked = d.get("likes").and_then(Value::as_f64).or_else(|| {
+            let (up, down) = (up? as f64, down? as f64);
+            (up + down > 0.).then(|| 100. * up / (up + down))
+        });
+        if let Some(pct) = liked {
+            facts.push(div().flex().items_center().gap(px(5.)).text_color(c(OK)).font_weight(FontWeight::SEMIBOLD).child(icon("like", 15., c(OK))).child(format!("{pct:.0}%")).into_any_element());
+        }
+        if let Some(n) = d.get("playing").and_then(Value::as_i64).filter(|n| *n >= 0) {
+            facts.push(div().child(root.i18n.tv("gp.nPlaying", &[("n", &short_count(n))])).into_any_element());
         }
     }
-    // Yours in it, from the Overview's rows (7 days): how many play it now, your time in it, when last.
-    let rows: Vec<Value> = if place > 0 {
-        root.games.stays.get(&place).cloned().unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let in_now: Vec<String> = rows
-        .iter()
-        .filter(|a| s(a, "now") == "ingame")
-        .map(|a| s(a, "id").to_string())
-        .filter(|id| root.accounts().iter().any(|x| s(x, "id") == id))
-        .collect();
-    let minutes: i64 = rows.iter().map(|a| int(a, "minutes")).sum();
-    let last = rows.iter().filter_map(|a| a.get("lastMs").and_then(Value::as_i64)).max();
-    // One quiet line of numbers: yours in it now (a green dot), your week in it or when last, and how many PCs play
-    // it, in words only.
-    let mut mine: Vec<(bool, String)> = Vec::new();
+    let in_now = mine_in_now(root, place);
     if !in_now.is_empty() {
-        mine.push((true, root.i18n.tv("gp.mineNow", &[("n", &in_now.len().to_string())])));
-    }
-    if minutes > 0 {
-        let t = if minutes >= 60 {
-            root.i18n.tv("gp.hours", &[("n", &((minutes as f64 / 60.).round() as i64).to_string())])
-        } else {
-            root.i18n.tv("gp.minutes", &[("n", &minutes.to_string())])
-        };
-        mine.push((false, root.i18n.tv("gp.mineWeek", &[("t", &t)])));
-    }
-    if in_now.is_empty()
-        && let Some(ms) = last
-    {
+        facts.push(div().flex().items_center().gap(px(7.)).text_color(c(TEXT)).child(div().size(px(7.)).rounded_full().bg(c(OK))).child(root.i18n.tv("gp.mineNow", &[("n", &in_now.len().to_string())])).into_any_element());
+    } else if let Some(ms) = root.games.stays.get(&place).and_then(|rows| rows.iter().filter_map(|a| a.get("lastMs").and_then(Value::as_i64)).max()) {
         let ago = crate::time::ago(crate::time::now_secs() - ms / 1000, &root.i18n);
-        mine.push((false, root.i18n.tv("gp.mineLast", &[("t", &ago)])));
+        facts.push(div().child(root.i18n.tv("gp.mineLast", &[("t", &ago)])).into_any_element());
     }
-    // Friends in it now go in the same line, after yours in it (Roblox's page says it of the game; a row of its own
-    // was one row too many beside the buttons).
-    let friends_now = friends_pill(root, place, details.map(|d| int(d, "universe")).unwrap_or(0), cx);
-    let blurb = details.map(|d| s(d, "description").split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
-    let mine_line = (!mine.is_empty() || friends_now.is_some()).then(|| {
-        let mut l = div().flex().flex_wrap().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(MUTED)).font_features(tnum());
-        let at = usize::from(mine.first().is_some_and(|(live, _)| *live));
-        let mut items: Vec<AnyElement> = mine
-            .into_iter()
-            .map(|(live, text)| div().flex().items_center().gap(px(7.)).when(live, |d| d.text_color(c(TEXT)).child(div().size(px(7.)).rounded_full().bg(c(OK)))).child(text).into_any_element())
-            .collect();
-        if let Some(f) = friends_now {
-            items.insert(at, f);
+    if let Some(g) = game.filter(|g| g.playing > 0) {
+        facts.push(div().child(root.i18n.tv("gp.nPcs", &[("n", &thousands(g.playing))])).into_any_element());
+    }
+    let mut line = div().flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(T_M + 1.)).text_color(c(TEXT_2)).font_features(tnum());
+    for (i, f) in facts.into_iter().enumerate() {
+        if i > 0 {
+            line = line.child(sep());
         }
-        for (i, item) in items.into_iter().enumerate() {
-            if i > 0 {
-                l = l.child(sep());
-            }
-            l = l.child(item);
-        }
-        l
-    });
+        line = line.child(f);
+    }
 
+    // At the right of the head: where to play, then Play (or the price, for a game the account must buy first).
     let news = game.and_then(|g| g.news.clone());
     let follow_on = news.as_ref().and_then(|n| n.get("followed")).and_then(Value::as_bool).unwrap_or(false);
-    let game_id = open.id.clone();
-    let mut acts = div().flex().flex_wrap().items_center().gap(px(8.));
-    // A paid-access game the account Play takes first hasn't bought: its price in place of Play, as Roblox's page
-    // has it, buying it here for that account (Roblox's Buy window first).
+    let mut acts = div().flex().flex_none().items_center().gap(px(8.));
+    if place > 0 {
+        acts = acts.child(region_button(root, place, cx));
+    }
     let buy = (place > 0).then(|| must_buy(root, place)).flatten();
     if let Some((price, account)) = buy.clone() {
         let tip: SharedString = root.tr("gp.buyTip").into();
@@ -5780,7 +6037,6 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
                 .icon("robux")
                 .primary()
                 .big()
-                .wide()
                 .disabled(busy)
                 .tip(tip)
                 .on_click(cx.listener(move |r, _, window, cx| open_buy(r, place, price, account.clone(), window, cx))),
@@ -5788,7 +6044,7 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
     }
     if place > 0 && buy.is_none() {
         let (id, picking) = (open.id.clone(), root.games.picking.as_ref().is_some_and(|(g, _)| *g == open.id));
-        acts = acts.child(Button::new("gm-play", root.tr("gp.play")).icon("play").primary().big().wide().on_click(cx.listener(move |r, _, _, cx| {
+        acts = acts.child(div().w(px(150.)).flex().child(Button::new("gm-play", root.tr("gp.play")).icon("play").primary().big().wide().on_click(cx.listener(move |r, _, _, cx| {
             r.games.picking = if picking { None } else { Some((id.clone(), preselected_join_accounts(r))) };
             r.games.pick_job = None;
             r.games.pick_link = None;
@@ -5808,26 +6064,172 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
                 }
             }
             cx.notify();
-        })));
+        }))));
     }
+    // A game with no place to play keeps Follow in words: it is the page's one act.
+    if place <= 0 && news.is_some() {
+        let game_id = open.id.clone();
+        let b = Button::new("gm-follow", root.tr(if follow_on { "news.following" } else { "news.follow" })).icon(if follow_on { "check" } else { "bell" }).big();
+        acts = acts.child(if follow_on { b } else { b.primary() }.on_click(cx.listener(move |r, _, _, _| r.send("feedFollow", json!({ "game": game_id.clone(), "on": !follow_on })))));
+    }
+
+    let narrow = width < 760.;
+    // (Narrow, Play and the rest go under the head: beside the name they pushed it to a few letters.)
+    let (acts_head, acts_below) = if narrow { (None, Some(acts)) } else { (Some(acts), None) };
+    let icon_size = if narrow { 64. } else { 84. };
+    let head = div()
+        .when(!glass, |d| d.absolute().left(px(PAGE_X)).right(px(PAGE_X)).bottom_0())
+        .when(glass, |d| d.px(px(PAGE_X)))
+        .flex()
+        .map(|d| if glass { d.items_center() } else { d.items_end() })
+        .gap(px(if narrow { 14. } else { 22. }))
+        // (The icon in a ring of the panel's colour, standing out of the pictures' foot.)
+        .child(div().flex_none().when(!glass, |d| d.p(px(3.)).rounded(px(R_L + 3.)).bg(c(PANEL))).child(game_icon(badge, name, icon_size, cx)))
+        .child(div().flex_1().min_w_0().pb(px(2.)).flex().flex_col().gap(px(4.)).child(div().flex().min_w_0().child(switcher(root, all, open, name, width, cx))).child(line))
+        .when(!narrow, |d| d.child(acts_head.unwrap_or_else(div).when(!glass, |a| a.pb(px(4.)))));
+
+    let note = details.and_then(|d| fresh(root, d)).map(|n| {
+        div().flex().items_start().gap(px(8.))
+            .text_size(px(T_S)).line_height(px(18.)).text_color(c(TEXT_2))
+            .child(icon("refresh", 14., c(WARN)).mt(px(2.)))
+            .child(div().flex_1().min_w_0().child(n))
+    });
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(20.))
+        .map(|d| {
+            let (inset, top) = if glass { (PAGE_X + 12., 12.) } else { (14., 14.) };
+            let pictures = div()
+                .relative()
+                .when(glass, |d| d.mx(px(PAGE_X)).mt(px(14.)))
+                .w(px(strip_w))
+                .h(px(if glass { strip_h } else { strip_h + HEAD_DROP }))
+                .child(strip)
+                .child(div().absolute().top(px(top)).left(px(inset - if glass { PAGE_X } else { 0. })).child(back))
+                .child(div().absolute().top(px(top)).right(px(inset - if glass { PAGE_X } else { 0. })).flex().items_center().gap(px(8.)).children(dots).children(fav));
+            if glass { d.child(pictures).child(head) } else { d.child(pictures.child(head)) }
+        })
+        .child(
+            div()
+                .px(px(PAGE_X))
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .children(acts_below)
+                .children(note)
+                .children((place > 0).then(|| act_tiles(root, details, place, width - 2. * (PAGE_X), cx))),
+        )
+}
+
+/// Join friends, Last server and Copy link abreast under the game's head, each a block with its mark, its name and
+/// what it would do now under it.
+fn act_tiles(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &mut Context<Root>) -> Div {
+    let universe = details.map(|d| int(d, "universe")).unwrap_or(0);
+    let tile = |id: &'static str, lead: AnyElement, title: String, sub: String, end: &'static str, live: bool| {
+        div()
+            .id(id)
+            .flex_1()
+            .min_w(px(220.))
+            .h(px(64.))
+            .pl(px(12.))
+            .pr(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .rounded(px(R_L))
+            .bg(block_ground())
+            .shadow(block_edge())
+            .when(live, |d| d.cursor_pointer().hover(|d| d.bg(c(RAISED_2))))
+            .when(!live, |d| d.opacity(0.7))
+            .child(lead)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title))
+                    .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(sub)),
+            )
+            .when(live, |d| d.child(icon(end, 16., c(MUTED))))
+    };
+    let mark = |name: &'static str| div().size(px(40.)).flex_none().rounded(px(R_M)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon(name, 18., c(TEXT_2))).into_any_element();
+
+    // Friends in it now: their faces (three at most), how many; their list, each with Join.
+    let here = friends_here(root, place, universe);
+    let n = here.len();
+    let faces: Vec<AnyElement> = here
+        .iter()
+        .take(3)
+        .enumerate()
+        .map(|(i, f)| div().size(px(30.)).flex_none().rounded_full().p(px(2.)).bg(block_ground()).when(i > 0, |d| d.ml(px(-10.))).child(friend_face(f, 26., cx)).into_any_element())
+        .collect();
+    let lead = if faces.is_empty() { mark("users") } else { div().w(px(40.)).flex_none().flex().items_center().children(faces).into_any_element() };
+    let friends = tile(
+        "gm-join-friends",
+        lead,
+        root.tr("gp.joinFriends"),
+        if n > 0 { root.i18n.tv("gp.friendsHere", &[("n", &n.to_string())]) } else { root.tr("gp.noFriends") },
+        "chevronRight",
+        n > 0,
+    )
+    .when(n > 0, |d| d.on_click(cx.listener(move |r, _, window, cx| open_friends_here(r, place, universe, window, cx))));
+
+    // The server yours were in last here: when, and who; pressed, Play's picker opens for that server.
+    let last = root.games.recent_servers.get(&place).and_then(|l| l.first()).cloned();
+    let (sub, live) = match &last {
+        Some(v) => {
+            let here = v.get("now").and_then(Value::as_bool).unwrap_or(false);
+            let at = v.get("at").and_then(Value::as_i64).unwrap_or(0) / 1000;
+            let when = if here { root.tr("srv.inNow") } else { crate::time::ago_far(crate::time::now_secs() - at, &root.i18n) };
+            let who: Vec<String> = v.get("accounts").and_then(Value::as_array).into_iter().flatten().map(|w| s(w, "name").to_string()).collect();
+            let who = match who.len() {
+                0 => String::new(),
+                1 => who[0].clone(),
+                k => format!("{} +{}", who[0], k - 1),
+            };
+            (if who.is_empty() { when } else { format!("{when} · {who}") }, !s(v, "job").is_empty())
+        }
+        None => (root.tr("gp.noRecent"), false),
+    };
+    let server = tile("gm-last-server", mark("history"), root.tr("gp.lastServer"), sub, "chevronRight", live).when_some(last.filter(|_| live), |d, v| {
+        let job = s(&v, "job").to_string();
+        let at_place = v.get("place").and_then(Value::as_i64).filter(|p| *p > 0 && *p != place);
+        d.on_click(cx.listener(move |r, _, _, cx| {
+            pick_for_server(r, job.clone());
+            r.games.pick_place = at_place;
+            cx.notify();
+        }))
+    });
+
+    // The game's link on Roblox, copied.
+    let link = format!("https://www.roblox.com/games/{place}");
+    let copy = tile("gm-copy-link", mark("link"), root.tr("gp.copyLink"), format!("roblox.com/games/{place}"), "copy", true).on_click(cx.listener(move |r, _, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+        r.toast = Some((r.tr("gp.linkCopied"), "ok".into()));
+        cx.notify();
+    }));
+    div().w(px(width)).flex().flex_wrap().gap(px(GAP)).child(friends).child(server).child(copy)
+}
+
+/// The keys at the right of the tabs: privacy for this game, closing yours in it, following its news, taking it off
+/// the list, and its page on Roblox.
+fn page_keys(root: &Root, game: Option<&Game>, open: &Open, name: &str, place: i64, cx: &mut Context<Root>) -> Div {
+    let mut keys = div().flex().flex_none().items_center().gap(px(8.));
     if place > 0 {
-        acts = acts.child(region_button(root, place, cx));
-        // Privacy for this game, read from the first account Play would take.
-        let pre = preselected_join_accounts(root);
-        let first = root
-            .accounts()
-            .iter()
-            .map(|a| s(a, "id").to_string())
-            .find(|id| pre.contains(id))
-            .or_else(|| root.accounts().iter().find(|a| crate::pages::accounts::can_join_game(a)).map(|a| s(a, "id").to_string()));
-        acts = acts.child(crate::pages::game_privacy::button(root, place, first, cx));
+        let first = first_player(root);
+        keys = keys.child(crate::pages::game_privacy::button(root, place, first, cx));
     }
     // Your windows in it, closed from here (asked first for two or more, as a lane's Close is).
+    let in_now = mine_in_now(root, place);
     if !in_now.is_empty() {
         let n = in_now.len();
         let ids = in_now.clone();
         let game_name = name.to_string();
-        acts = acts.child(act_key("gm-stop", "power", Some(n.to_string()), false, root.tr("card.close").into()).on_click(cx.listener(move |r, _, window, cx| {
+        keys = keys.child(act_key("gm-stop", "power", Some(n.to_string()), false, root.tr("card.close").into()).on_click(cx.listener(move |r, _, window, cx| {
             let ids = ids.clone();
             let go = move |r: &mut Root, _: &mut Context<Root>| r.send("closeAccounts", json!({ "ids": ids, "force": false }));
             if n < 2 {
@@ -5838,125 +6240,30 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
             r.confirm(title, text, r.tr("card.close"), true, Some("closeAll"), window, cx, go);
         })));
     }
-    if news.is_some() {
+    let news = game.and_then(|g| g.news.clone());
+    if place > 0 && news.is_some() {
+        let follow_on = news.as_ref().and_then(|n| n.get("followed")).and_then(Value::as_bool).unwrap_or(false);
+        let game_id = open.id.clone();
         let words = root.tr(if follow_on { "news.following" } else { "news.follow" });
-        let go = move |r: &mut Root, _: &ClickEvent, _: &mut Window, _: &mut Context<Root>| r.send("feedFollow", json!({ "game": game_id.clone(), "on": !follow_on }));
-        // (A game with no place to play keeps Follow in words: it is the page's one act.)
-        acts = if place > 0 {
-            acts.child(act_key("gm-follow", "bell", None, follow_on, words.into()).on_click(cx.listener(go)))
-        } else {
-            let b = Button::new("gm-follow", words).icon(if follow_on { "check" } else { "bell" });
-            acts.child(if follow_on { b } else { b.primary() }.on_click(cx.listener(go)))
-        };
+        keys = keys.child(act_key("gm-follow", "bell", None, follow_on, words.into()).on_click(cx.listener(move |r, _, _, _| {
+            r.send("feedFollow", json!({ "game": game_id.clone(), "on": !follow_on }))
+        })));
     }
     // One added here (no news to follow): Remove, which drops it from the list (GamesView.tsx's Hero).
     if news.is_none() && let Some(g) = game.filter(|g| g.added) {
         let id = g.id.clone();
-        acts = acts.child(act_key("gm-remove", "x", None, false, root.tr("games.remove").into()).on_click(cx.listener(move |r, _, _, cx| {
+        keys = keys.child(act_key("gm-remove", "x", None, false, root.tr("games.remove").into()).on_click(cx.listener(move |r, _, _, cx| {
             r.send("wikiPick", json!({ "id": id, "site": "" }));
             r.games.open = None;
             cx.notify();
         })));
     }
     if place > 0 {
-        acts = acts.child(act_key("gm-roblox", "external", None, false, root.tr("gp.roblox").into()).on_click(cx.listener(move |r, _, _, _| {
+        keys = keys.child(act_key("gm-roblox", "external", None, false, root.tr("gp.roblox").into()).on_click(cx.listener(move |r, _, _, _| {
             r.send("openGamePage", json!({ "placeId": place }))
         })));
     }
-
-    // The game's wide picture whole, beside its name (the old band cut a 16:9 picture to a strip and darkened it): no
-    // crop, no fade, no words on it; the game's colour stands in until it loads. (Larger than the 136 it was: the
-    // picture and the name lead the page, as on Roblox's, a user's review.) (The picture leads now, near
-    // half the width, the name, Roblox's figures and the buttons fill the other half; on a narrow window the picture
-    // goes on top.)
-    let wide = width >= 755.;
-    // (At the tabs' and the parts' edge: 8 px in from them, the page's left edge was ragged.)
-    let room = width - 2. * (PAGE_X);
-    // (Narrow, it goes on top at no more than 500 wide: at the full width it was 540 high and pushed the rest down.)
-    let pic_w = if wide { (room * 0.45).clamp(315., 720.) } else { room.min(440.) }.round();
-    let pic_h = (pic_w * 9. / 16.).round();
-    let picture = crate::pages::home::look(root, place, "cover").map(str::to_string).and_then(|u| images::pic_at(&u, pic_w, pic_h, cx));
-    let frame = div()
-        .w(px(pic_w))
-        .h(px(pic_h))
-        .flex_none()
-        .rounded(px(16.))
-        .overflow_hidden()
-        .when_some(ground, |d, t| d.bg(ca(t, 0.55)))
-        .when(cover.is_none() && ground.is_none(), |d| d.bg(ca(WHITE, 0.04)))
-        .when_some(picture, |d, p| d.child(img(p).size_full().rounded(px(R_L)).object_fit(ObjectFit::Cover)));
-    let note = details.and_then(|d| fresh(root, d)).map(|n| {
-        div().flex().items_start().gap(px(8.))
-            .text_size(px(T_S)).line_height(px(18.)).text_color(c(TEXT_2))
-            .child(icon("refresh", 14., c(WARN)).mt(px(2.)))
-            .child(div().flex_1().min_w_0().child(n))
-    });
-    let engagement = details.and_then(|d| figures(root, d, place, cx));
-    let footer = note.map(|n| div().border_t_1().border_color(c(LINE)).pt(px(12.)).child(n));
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(px(18.))
-        .px(px(PAGE_X))
-        .pt(px(14.))
-        .pb(px(12.))
-        .child(
-            div().flex().child(Button::new("gm-back", root.tr(match (root.games.back_to, root.games.home_library) {
-                (Some(View::Shop), _) => "nav.shop",
-                (Some(View::Profile), _) => "nav.profile",
-                (Some(View::Friends), _) => "nav.friends",
-                (Some(View::Communities), _) => "nav.communities",
-                (_, Some(HomeTab::Games)) => "ui.myGames",
-                (_, Some(HomeTab::Community)) => "ui.community",
-                _ => "news.title",
-            })).icon("chevronLeft").small().on_click(cx.listener(|r, _, _, cx| {
-                r.games.open = None;
-                if let Some(view) = r.games.back_to.take() {
-                    r.games.view = view;
-                }
-                cx.notify();
-            }))),
-        )
-        .child(
-            div()
-                .flex()
-                .map(|d| if wide { d.items_center().gap(px(32.)) } else { d.flex_col().gap(px(16.)) })
-                .child(frame)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(20.))
-                        .when(wide, |d| d.min_h(px(pic_h)).justify_between())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(14.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(14.))
-                                        .child(game_icon(badge, name, 60., cx))
-                                        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
-                                            .child(switcher(root, all, open, name, width, cx))
-                                            .child(line)),
-                                )
-                                .children(mine_line)
-                                // What the game says of itself, a few lines: beside the picture the room above Play
-                                // stood empty when nobody of yours was in the game.
-                                .when_some(blurb.filter(|_| wide), |d, t| {
-                                    d.child(div().max_w(px(640.)).text_size(px(T_M)).line_height(px(21.)).line_clamp(3).text_color(c(TEXT_2)).child(t))
-                                }),
-                        )
-                        .child(div().flex().flex_col().gap(px(12.)).child(acts).children(engagement)),
-                ),
-        )
-        .children(footer)
+    keys
 }
 
 /// The friends of the account looked through (the Friends tab's list, read again each minute) who are in this game now.
@@ -5972,7 +6279,6 @@ fn friends_here(root: &Root, place: i64, universe: i64) -> Vec<&roblox::Friend> 
     here
 }
 
-const FRIENDS_FACE: f32 = 20.;
 
 /// A friend's round face for the pill and the list: the picture, else the first letter.
 fn friend_face(f: &roblox::Friend, size: f32, cx: &mut App) -> AnyElement {
@@ -5992,46 +6298,6 @@ fn friend_face(f: &roblox::Friend, size: f32, cx: &mut App) -> AnyElement {
             None => letter(shown, (size * 0.45).round()).into_any_element(),
         })
         .into_any_element()
-}
-
-/// Friends in this game now, as Roblox's game page shows its friends: up to three faces overlapping and how many,
-/// opening the list of them; in the line of numbers under the buttons. None while no friend is in it.
-fn friends_pill(root: &Root, place: i64, universe: i64, cx: &mut Context<Root>) -> Option<AnyElement> {
-    let here = friends_here(root, place, universe);
-    if here.is_empty() {
-        return None;
-    }
-    let n = here.len();
-    let shown: Vec<roblox::Friend> = here.into_iter().take(3).cloned().collect();
-    // (Each face sits in a ring of the page's own colour, so the one before shows cut round, as on Roblox's.)
-    let faces = shown
-        .iter()
-        .enumerate()
-        .map(|(i, f)| {
-            div()
-                .size(px(FRIENDS_FACE + 4.))
-                .flex_none()
-                .rounded_full()
-                .p(px(2.))
-                .bg(c(PANEL))
-                .when(i > 0, |d| d.ml(px(-8.)))
-                .child(friend_face(f, FRIENDS_FACE, cx))
-        })
-        .collect::<Vec<_>>();
-    Some(
-        hot("gm-friends")
-            .flex()
-            .items_center()
-            .gap(px(7.))
-            .text_color(c(TEXT))
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .hover(|d| d.underline())
-            .child(div().flex().items_center().children(faces))
-            .child(root.i18n.tv("gp.friendsHere", &[("n", &n.to_string())]))
-            .on_click(cx.listener(move |r, _, window, cx| open_friends_here(r, place, universe, window, cx)))
-            .into_any_element(),
-    )
 }
 
 /// The friends in this game now, listed as Roblox's "Friends played this experience" window lists them (face, name,
@@ -6147,88 +6413,114 @@ fn ago_iso(root: &Root, iso: &str) -> Option<String> {
     crate::time::iso_secs(iso).map(|t| crate::time::ago(crate::time::now_secs() - t, &root.i18n))
 }
 
-/// Favourite, the thumbs and the bar between under Play, as Roblox's page has them; each pressed for the account.
-fn figures(root: &Root, details: &Value, place: i64, cx: &mut Context<Root>) -> Option<Div> {
-    let count = |key: &str| details.get(key).and_then(Value::as_i64).filter(|v| *v >= 0);
-    let mut row: Vec<AnyElement> = Vec::new();
-    // Favourite, Like and Dislike are the account's own, pressed here (they looked like buttons and weren't):
-    // lit when it has, as Roblox's game page lights them.
-    let universe = int(details, "universe");
+/// The game's figures as four blocks abreast (two by two when narrow): its visits, who plays it now and the year it
+/// came out, each its mark over its value over its word; then the likes against the dislikes on a bar, each pressed
+/// for the account (lit when it has, as Roblox's page lights them).
+fn stat_tiles(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &mut Context<Root>) -> Option<Div> {
+    let d = details?;
+    // (Four abreast, or two by two: never three and one alone on a line.)
+    let cols = if width >= 860. { 4. } else { 2. };
+    let tile_w = ((width - (GAP + 2.) * (cols - 1.)) / cols).floor();
+    let count = |key: &str| d.get(key).and_then(Value::as_i64).filter(|v| *v >= 0);
+    let word = |t: String| div().max_w_full().truncate().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(t.to_uppercase());
+    let tile = || div().w(px(tile_w)).flex_none().h(px(128.)).rounded(px(R_L)).bg(block_ground()).shadow(block_edge());
+    let mut tiles: Vec<AnyElement> = Vec::new();
+    let mut figure = |mark: &'static str, value: String, label: String| {
+        tiles.push(
+            tile()
+                .px(px(12.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .child(icon(mark, 20., c(FACE)))
+                .child(div().mt(px(4.)).max_w_full().truncate().text_size(px(28.)).line_height(px(34.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value))
+                .child(word(label))
+                .into_any_element(),
+        )
+    };
+    if let Some(n) = count("visits") {
+        figure("globe", short_count(n), root.tr("gp.visits"));
+    }
+    if let Some(n) = count("playing") {
+        figure("users", short_count(n), root.tr("gp.playing"));
+    }
+    if let Some(year) = d.get("created").and_then(Value::as_str).and_then(|t| t.get(0..4)).filter(|y| y.parse::<i32>().is_ok_and(|y| y > 2000)) {
+        figure("calendar", year.to_string(), root.tr("gp.created"));
+    }
+
+    let universe = int(d, "universe");
     let mine = root.games.mine.get(&universe).copied().unwrap_or_default();
     let no_vote = mine.no_vote;
-    let press = |id: &'static str, chip: Div, tip: String, vote: Option<bool>, cx: &mut Context<Root>| {
-        let off = vote.is_some() && no_vote;
-        let tip: SharedString = if off { root.tr("gp.votePlayFirst") } else { tip }.into();
-        chip.id(id)
-            .when(off, |d| d.opacity(0.5))
-            .when(!off, |d| d.cursor_pointer().hover(|d| d.bg(ca(WHITE, 0.07))))
-            .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-            .on_click(cx.listener(move |r, _, _, cx| set_mine(r, place, universe, vote, cx)))
-    };
-    if let Some(n) = count("favorites") {
-        let on = mine.fav == Some(true);
-        let chip = vote_chip(if on { "starFill" } else { "star" }, big(root, n as f64), on);
-        row.push(press("gp-fav", chip, root.tr(if on { "gp.unfavorite" } else { "gp.favorite" }), None, cx).into_any_element());
-    }
-    let votes_up = count("upVotes");
-    let votes_down = count("downVotes");
-    let liked = details.get("likes").and_then(Value::as_f64).or_else(|| {
-        let (up, down) = (votes_up? as f64, votes_down? as f64);
+    let (up, down) = (count("upVotes"), count("downVotes"));
+    let liked = d.get("likes").and_then(Value::as_f64).or_else(|| {
+        let (up, down) = (up? as f64, down? as f64);
         (up + down > 0.).then(|| 100. * up / (up + down))
     });
-    if votes_up.is_some() || votes_down.is_some() || liked.is_some() {
-        let bar = liked.map(|pct| {
-            div().w(px(120.)).h(px(4.)).flex_none().rounded_full().bg(c(RAISED_2)).overflow_hidden()
-                .child(div().h_full().w(relative((pct as f32 / 100.).clamp(0., 1.))).rounded_full().bg(c(TEXT_2)))
-        });
-        let rating = div().flex().items_center().gap(px(8.))
-            .when_some(votes_up, |d, n| d.child(press("gp-like", vote_chip("like", big(root, n as f64), mine.vote == Some(true)), root.tr(if mine.vote == Some(true) { "gp.unlike" } else { "gp.like" }), Some(true), cx)))
-            .children(bar)
-            .when_some(votes_down, |d, n| d.child(press("gp-dislike", vote_chip("dislike", big(root, n as f64), mine.vote == Some(false)), root.tr(if mine.vote == Some(false) { "gp.undislike" } else { "gp.dislike" }), Some(false), cx)));
-        row.push(rating.into_any_element());
-        if let Some(pct) = liked {
-            row.push(div().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(format!("{pct:.0}% {}", root.tr("gp.likes"))).into_any_element());
-        }
+    if up.is_some() || down.is_some() || liked.is_some() {
+        // Like and Dislike are the account's own, pressed here; greyed until it has played (Roblox's own rule).
+        let press = |id: &'static str, mark: &'static str, n: Option<i64>, vote: bool, tone: u32, cx: &mut Context<Root>| {
+            let on = mine.vote == Some(vote);
+            let tip: SharedString = if no_vote {
+                root.tr("gp.votePlayFirst")
+            } else {
+                root.tr(match (vote, on) {
+                    (true, true) => "gp.unlike",
+                    (true, false) => "gp.like",
+                    (false, true) => "gp.undislike",
+                    (false, false) => "gp.dislike",
+                })
+            }
+            .into();
+            div()
+                .id(id)
+                .h(px(30.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .rounded(px(R_S))
+                .when(on, |d| d.bg(ca(tone, 0.14)))
+                .when(no_vote, |d| d.opacity(0.5))
+                .when(!no_vote, |d| d.cursor_pointer().hover(|d| d.bg(ca(WHITE, 0.07))))
+                .text_size(px(T_L))
+                .font_weight(FontWeight::BOLD)
+                .font_features(tnum())
+                .when(vote, |d| d.child(icon(mark, 17., c(tone))))
+                .children(n.map(|n| short_count(n)))
+                .when(!vote, |d| d.child(icon(mark, 17., c(tone))))
+                .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+                .on_click(cx.listener(move |r, _, _, cx| set_mine(r, place, universe, Some(vote), cx)))
+        };
+        let like = press("gp-like", "like", up, true, OK, cx);
+        let dislike = press("gp-dislike", "dislike", down, false, BAD, cx);
+        let pct = liked.unwrap_or(0.).clamp(0., 100.) as f32 / 100.;
+        tiles.push(
+            tile()
+                .px(px(14.))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(12.))
+                .child(div().flex().items_center().justify_between().child(like).child(dislike))
+                .child(
+                    div()
+                        .mx(px(8.))
+                        .h(px(8.))
+                        .flex()
+                        .gap(px(3.))
+                        .child(div().h_full().w(relative(pct)).rounded_full().bg(c(OK)))
+                        .child(div().h_full().flex_1().rounded_full().bg(c(BAD))),
+                )
+                .child(div().flex().justify_center().child(word(match liked {
+                    Some(p) => root.i18n.tv("gp.likedPct", &[("n", &format!("{p:.0}"))]),
+                    None => root.tr("gp.likes"),
+                })))
+                .into_any_element(),
+        );
     }
-    (!row.is_empty()).then(|| div().flex().flex_wrap().items_center().gap_x(px(16.)).gap_y(px(6.)).ml(px(-7.)).children(row))
-}
-
-/// A figure pressed under Play: its mark and its number, no box until the mouse is on it; in the warm colour when it
-/// is the account's own (favoured, liked).
-fn vote_chip(mark: &str, value: String, on: bool) -> Div {
-    let tone = if on { WARN } else { TEXT_2 };
-    div().h(px(28.)).px(px(7.)).flex_none().flex().items_center().gap(px(6.)).rounded(px(R_S))
-        .text_size(px(T_S)).whitespace_nowrap()
-        .child(icon(mark, 15., c(tone)))
-        .child(div().font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(if on { WARN } else { TEXT })).child(value))
-}
-
-/// The game's figures in one row under the tabs, each its word over its value (Roblox's page has them so under
-/// About): who plays it now, its visits, when it was updated, and how many PCs with Bloxkeep play it.
-fn stats_row(root: &Root, details: Option<&Value>, game: Option<&Game>) -> Option<Div> {
-    let d = details?;
-    let count = |key: &str| d.get(key).and_then(Value::as_i64).filter(|v| *v >= 0);
-    let mut cells: Vec<(String, String)> = Vec::new();
-    if let Some(n) = count("playing") {
-        cells.push((root.tr("gp.playing"), thousands(n)));
-    }
-    if let Some(n) = count("visits") {
-        cells.push((root.tr("gp.visits"), big(root, n as f64)));
-    }
-    if let Some(when) = d.get("updated").and_then(Value::as_str).and_then(|iso| ago_iso(root, iso)) {
-        cells.push((root.tr("gp.updated"), when));
-    }
-    if let Some(g) = game.filter(|g| g.playing > 0) {
-        cells.push((root.tr("gp.pcsNow"), thousands(g.playing)));
-    }
-    if cells.is_empty() {
-        return None;
-    }
-    Some(div().flex().border_t_1().border_b_1().border_color(c(LINE)).children(cells.into_iter().map(|(k, v)| {
-        div().flex_1().min_w_0().py(px(12.)).px(px(8.)).flex().flex_col().items_center().gap(px(4.))
-            .child(div().max_w_full().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(k))
-            .child(div().max_w_full().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(v))
-    })))
+    (!tiles.is_empty()).then(|| div().flex().flex_wrap().gap(px(GAP + 2.)).children(tiles))
 }
 
 /// The height of Play and the keys beside it.
@@ -6406,7 +6698,7 @@ fn about_block(root: &Root, d: &Value, place: i64, about: &str, cx: &mut Context
         chips = chips.child(code_chip(root, ("gp-code", i), code, true, cx));
     }
     for g in &genres {
-        chips = chips.child(div().h(px(32.)).px(px(14.)).flex().items_center().rounded_full().border_1().border_color(ca(WHITE, 0.16)).text_size(px(T_S + 0.5)).text_color(c(TEXT_2)).child(g.clone()));
+        chips = chips.child(div().h(px(32.)).px(px(14.)).flex().items_center().gap(px(7.)).rounded_full().bg(c(RAISED_2)).text_size(px(T_S + 0.5)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(icon("gamepad", 15., c(TEXT_2))).child(g.clone()));
     }
     let any_chip = !codes.is_empty() || !genres.is_empty();
     div()
@@ -6529,11 +6821,6 @@ fn about_codes(about: &str) -> Vec<String> {
     out
 }
 
-/// A block's head in the fuller look: its mark, its name, and what the name leaves unsaid as a quiet pill at the right.
-fn heading_rich(_mark: &'static str, _tone: u32, title: String, sub: Option<String>) -> Div {
-    heading(title, sub)
-}
-
 /// A part's head on the game page: its name, large, and its note in quiet words after it (under it when long). No
 /// icon square and no pill: every block had the same square, name and pill.
 fn heading(title: String, sub: Option<String>) -> Div {
@@ -6543,7 +6830,8 @@ fn heading(title: String, sub: Option<String>) -> Div {
     div()
         .flex()
         .map(|d| if under { d.flex_col().gap(px(3.)) } else { d.items_baseline().gap(px(12.)) })
-        .child(div().text_size(px(19.)).font_weight(FontWeight::BOLD).line_height(px(24.)).child(title))
+        // (Its name a quiet line of capitals over the block, as the figures' words are.)
+        .child(div().text_size(px(T_XS + 0.5)).font_weight(FontWeight::SEMIBOLD).line_height(px(18.)).text_color(c(MUTED)).child(title.to_uppercase()))
         .when_some(sub, |d, s| d.child(div().min_w_0().text_size(px(T_S)).text_color(c(MUTED)).child(s)))
 }
 
@@ -6584,32 +6872,28 @@ fn overview(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &m
     }
     let accounts = accounts.map(Vec::as_slice).unwrap_or_default();
     let d = details.unwrap_or(&Value::Null);
-    let narrow = width < 760.;
-    // Each account its own row in the block: a faint ground of its own, its face, its name with how it is now under
-    // it, then its week's figures each with its word under it. No column heads or lines between rows (it read as a
-    // spreadsheet), and not loose on the page either: without its block the rows floated.
-    let mut table = div().flex().flex_col().gap(px(8.));
-    let fig = |value: String, word: String| {
-        div()
-            .w(px(if narrow { 74. } else { 112. }))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(1.))
-            .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).font_features(tnum()).truncate().child(value))
-            .child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(word))
-    };
+    // Each account a row of the block, lines between: its face, its name with how it is now under it, and at the right
+    // its time in the game this week with its kicks and drops under it (the block stands in a narrow column beside
+    // About).
+    let mut table = div().flex().flex_col();
     let yours_open = root.games.yours_all == Some(place);
-    for a in accounts.iter().take(if yours_open { usize::MAX } else { YOURS_FIRST }) {
+    for (i, a) in accounts.iter().take(if yours_open { usize::MAX } else { YOURS_FIRST }).enumerate() {
         let minutes = int(a, "minutes");
         let played = if minutes >= 60 {
             root.i18n.tv("gp.hours", &[("n", &((minutes as f64 / 60.).round() as i64).to_string())])
         } else {
             root.i18n.tv("gp.minutes", &[("n", &minutes.to_string())])
         };
-        let kicks = int(a, "kicks");
-        let why = s(a, "kickWhy");
-        let kicks = if kicks > 0 && !why.is_empty() { format!("{kicks} · {why}") } else { kicks.to_string() };
+        let (kicks, drops) = (int(a, "kicks"), int(a, "drops"));
+        let mut under: Vec<String> = Vec::new();
+        if kicks > 0 {
+            under.push(format!("{} {kicks}", root.tr("gp.kicks")));
+        }
+        if drops > 0 {
+            under.push(format!("{} {drops}", root.tr("gp.drops")));
+        }
+        let under = if under.is_empty() { root.tr("gp.week") } else { under.join(" · ") };
+        let why: SharedString = s(a, "kickWhy").to_string().into();
         let now = match s(a, "now") {
             "ingame" => div().flex().child(tint_pill(root.tr("gp.inGame"), OK)),
             "banned" => div().flex().child(tint_pill(root.tr("gp.banned"), BAD)),
@@ -6623,22 +6907,30 @@ fn overview(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &m
             ),
         };
         // (Its face, when the account is still in the app.)
-        let face = root.accounts().iter().find(|x| s(x, "id") == s(a, "id")).map(|x| crate::pages::accounts::avatar(x, 40., RAISED, cx));
+        let face = root.accounts().iter().find(|x| s(x, "id") == s(a, "id")).map(|x| crate::pages::accounts::avatar(x, 38., RAISED, cx));
         table = table.child(
             div()
-                .h(px(66.))
-                .px(px(14.))
-                .rounded(px(R_M + 2.))
-                .bg(ca(WHITE, 0.035))
+                .id(("gp-yours-row", i))
+                .h(px(62.))
                 .flex()
                 .items_center()
-                .gap(px(14.))
+                .gap(px(12.))
+                .when(i > 0, |d| d.border_t_1().border_color(ca(WHITE, 0.06)))
                 .text_size(px(T_M))
                 .children(face)
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(s(a, "name").to_string())).child(now))
-                .child(fig(played, root.tr("gp.played")))
-                .child(fig(kicks, root.tr("gp.kicks")))
-                .child(fig(int(a, "drops").to_string(), root.tr("gp.drops"))),
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(150.))
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap(px(1.))
+                        .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(played))
+                        .child(div().max_w_full().truncate().text_size(px(T_XS)).text_color(c(MUTED)).font_features(tnum()).child(under)),
+                )
+                .when(!why.is_empty(), |d| d.tooltip(move |_, cx| cx.new(|_| Tip(why.clone())).into())),
         );
     }
 
@@ -6650,65 +6942,68 @@ fn overview(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &m
     let about = s(d, "description").trim().to_string();
     let words = (!about.is_empty()).then(|| about_block(root, d, place, &about, cx));
 
-    let yours_head = if rich() { heading_rich("users", ONLINE, root.tr("gp.yours"), Some(root.tr("gp.week"))).into_any_element() } else { heading(root.tr("gp.yours"), Some(root.tr("gp.week"))).into_any_element() };
-    // (In its block again.)
-    let yours_head = div().flex().items_center().justify_between().gap(px(12.)).child(yours_head).when(accounts.len() > YOURS_FIRST, |d| {
-        d.child(
-            Button::new("gp-yours-all", if yours_open { root.tr("gp.less") } else { format!("{} ({})", root.tr("games.keepAll"), accounts.len()) })
-                .icon_end(if yours_open { "chevronUp" } else { "chevronDown" })
-                .quiet()
-                .small()
-                .on_click(cx.listener(move |r, _, _, cx| {
-                    r.games.yours_all = if r.games.yours_all == Some(place) { None } else { Some(place) };
-                    cx.notify();
-                })),
-        )
+    // Its head: its name, and at the right how many of them are in it now (Show all, past the first few).
+    let in_game = accounts.iter().filter(|a| s(a, "now") == "ingame").count();
+    let yours_head = div().flex().items_center().justify_between().gap(px(12.)).child(heading(root.tr("gp.yours"), None)).map(|d| {
+        if accounts.len() > YOURS_FIRST {
+            d.child(
+                Button::new("gp-yours-all", if yours_open { root.tr("gp.less") } else { format!("{} ({})", root.tr("games.keepAll"), accounts.len()) })
+                    .icon_end(if yours_open { "chevronUp" } else { "chevronDown" })
+                    .quiet()
+                    .small()
+                    .on_click(cx.listener(move |r, _, _, cx| {
+                        r.games.yours_all = if r.games.yours_all == Some(place) { None } else { Some(place) };
+                        cx.notify();
+                    })),
+            )
+        } else if in_game > 0 {
+            d.child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(FACE)).child(root.i18n.tv("gp.nInGame", &[("n", &in_game.to_string())])))
+        } else {
+            d
+        }
     });
-    let yours = surface().p(px(20.)).flex().flex_col().gap(px(14.)).child(yours_head).child(if accounts.is_empty() {
+    let yours = surface().px(px(22.)).pt(px(20.)).pb(px(10.)).flex().flex_col().gap(px(8.)).child(yours_head).child(if accounts.is_empty() {
         div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gp.noneYet"))
     } else {
         table
     });
-    let hush_head = if rich() { heading_rich("moon", FACE, root.tr("gp.quiet"), Some(root.tr("gp.quietFrom"))).into_any_element() } else { heading(root.tr("gp.quiet"), Some(root.tr("gp.quietFrom"))).into_any_element() };
+    let hush_head = heading(root.tr("gp.quiet"), Some(root.tr("gp.quietFrom")));
     let hush = div().flex().flex_col().gap(px(16.)).child(hush_head).child(match hours {
         Some(h) => quiet(root, &h).into_any_element(),
         None => div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gp.quietNotYet")).into_any_element(),
     });
-    // (Its details and quiet hours one panel beside the open main column: the one block on the page.)
-    let side_panel = surface().p(px(20.)).flex().flex_col().gap(px(30.)).child(info(root, d, place)).child(hush);
-    // Wide: the pictures, the words and your accounts in the main column; its details and quiet hours beside it.
+    // (Its details and quiet hours one block under yours.)
+    let side_panel = surface().p(px(22.)).flex().flex_col().gap(px(30.)).child(info(root, d, place)).child(hush);
+    // Wide: what it is (About), its events and links in the main column; your accounts in it, its details and quiet
+    // hours in a column beside. (Its pictures are at the page's top.)
     let beside = width >= 1100.;
-    let side = 380.;
-    let main_w = if beside { width - side - GAP } else { width };
-    // Your accounts in it first, under the alert: what this page is mostly for (C#'s Game info), it was two scrolls
-    // down under the pictures (review 3b.1).
-    // (The parts apart by room, not boxes.)
+    let side = 400.;
+    let main_w = if beside { width - side - GAP - 2. } else { width };
+    let about = words.map(|w| surface().p(px(22.)).child(w));
     let main = div()
         .flex()
         .flex_col()
-        .gap(px(36.))
+        .gap(px(GAP + 2.))
         .children(radar_strip(root, place, s(d, "name")))
-        .child(yours)
+        .children(about)
         .children(events_block(root, place, main_w, cx))
-        .children(gallery(root, place, main_w, cx))
-        .children(words)
-        .children(social_media(root, int(d, "universe")));
+        .children(social_media(root, int(d, "universe")).map(|e| surface().p(px(22.)).child(e)));
+    let column = div().flex().flex_col().gap(px(GAP + 2.)).child(yours).child(side_panel);
     div()
         .flex()
         .flex_col()
-        .gap(px(GAP))
-        .pt(px(4.))
+        .gap(px(GAP + 2.))
         .child(if details.is_none() {
-            main.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("news.connecting")))
+            column.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("news.connecting")))
         } else if beside {
             div()
                 .flex()
                 .items_start()
-                .gap(px(GAP))
+                .gap(px(GAP + 2.))
                 .child(main.w(px(main_w)).flex_none())
-                .child(div().w(px(side)).flex_none().child(side_panel))
+                .child(column.w(px(side)).flex_none())
         } else {
-            main.child(side_panel)
+            div().flex().flex_col().gap(px(GAP + 2.)).child(column).child(main)
         })
         .children(more_games(root, place, width, cx))
 }

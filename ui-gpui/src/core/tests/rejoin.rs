@@ -104,6 +104,14 @@ pub(super) fn answer(http: i32, status: Option<i32>, message: Option<&str>) -> J
     JoinAnswer { http, status, message: message.map(str::to_string), ..Default::default() }
 }
 
+/// Roblox's answer for a game's ban: status 12, "Unable to join Game 211", and its ban record in statusData
+/// (creatorExperienceBan, as Roblox's client reads it for Join Error 600). `seconds`: -1 for a ban for good.
+pub(super) fn ban_answer(since: Stamp, seconds: i64, words: &str) -> JoinAnswer {
+    let record = serde_json::json!({ "creatorExperienceBan": {
+        "startTime": since.to_iso(), "durationSeconds": seconds, "displayReason": words, "displayReasonTextFilterStatus": 2, "isInherited": false } });
+    JoinAnswer { data: Some(record.to_string()), ..answer(200, Some(12), Some("Unable to join Game 211")) }
+}
+
 /// A join check whose answer came (Some) or is still asked (None).
 pub(super) fn check_with(answer: Option<Option<JoinAnswer>>, at: Stamp) -> JoinCheck {
     JoinCheck { answer: Rc::new(RefCell::new(answer)), at }
@@ -311,7 +319,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     seed(vec![account]);
     let (app, said) = quiet_app();
     unlock(&app).await;
-    // The places asked about are their games' start places: a bare 211 there is a ban (check_join).
+    // The places asked about are their games' start places: a bare 211 there is a refusal, not asked again (check_join).
     for place in [PLACE, GPO] {
         start_place_of_its_own(&app, place);
     }
@@ -489,13 +497,16 @@ async fn body(c: &mut Checks, r: &mut R) {
         asked311.as_ref().is_some_and(|a| a.server_gone && a.ended() && !a.refused()) && game311.as_ref().is_some_and(|a| !a.server_gone && a.refused()),
         (&asked311, &game311),
     );
-    *party_reply.lock().unwrap() = answer(200, Some(12), Some("Unable to join Game 211"));
+    *party_reply.lock().unwrap() = ban_answer(now().plus_secs(-60.0), -1, "");
     let ban211 = app.check_join(&account, &dead, "test", &Cancel::new()).await;
     c.check(
-        "…a ban by the game (211) on a named server stays a ban and a refusal",
+        "…a ban by the game (its record) on a named server stays a ban and a refusal",
         ban211.as_ref().is_some_and(|a| a.banned() && !a.server_gone && a.refused()),
         &ban211,
     );
+    *party_reply.lock().unwrap() = answer(200, Some(12), Some("Unable to join Game 211"));
+    let bare = app.check_join(&account, &dead, "test", &Cancel::new()).await;
+    c.check("…a bare 211 on a named server, no ban record: that server gone, no ban", bare.as_ref().is_some_and(|a| !a.banned() && a.server_gone), &bare);
     // A bare 211 at another place of the game (Blox Fruits' Third Sea, a full server) is asked again at the game's start
     // place: a ban holds for the whole game.
     {
@@ -527,12 +538,19 @@ async fn body(c: &mut Checks, r: &mut R) {
         c.check("…for a named server: that server is gone, another is tried", server.as_ref().is_some_and(|a| !a.banned() && a.server_gone && a.ended()), &server);
         *start_says.lock().unwrap() = answer(200, Some(12), Some("Unable to join Game 211"));
         let both = app.check_join(&account, &sea, "test", &Cancel::new()).await;
-        c.check("…the start place says 211 too: a ban", both.as_ref().is_some_and(|a| a.banned() && a.refused()), &both);
+        c.check("…the start place says a bare 211 too: refused, but no ban", both.as_ref().is_some_and(|a| !a.banned() && a.refused()), &both);
+        *start_says.lock().unwrap() = ban_answer(now().plus_secs(-60.0), -1, "Exploiting");
+        let ban_there = app.check_join(&account, &sea, "test", &Cancel::new()).await;
+        c.check(
+            "…the start place carries the ban record: a ban, with the game's words",
+            ban_there.as_ref().is_some_and(|a| a.banned() && a.refused() && a.reason().as_deref() == Some("Exploiting")),
+            &ban_there,
+        );
         *start_says.lock().unwrap() = answer(429, None, Some("Too many requests"));
         let unknown = app.check_join(&account, &sea, "test", &Cancel::new()).await;
         c.check("…the start place gives no answer: no answer, asked again later", unknown.is_none(), &unknown);
-        let with_words = JoinAnswer { data: Some(r#"{"moderationMessage":"Exploiting"}"#.into()), ..answer(200, Some(12), Some("Unable to join Game 211")) };
-        c.check("…a 211 with the game's words is a ban without asking", !with_words.bare_211() && with_words.banned(), ());
+        let with_record = ban_answer(now().plus_secs(-60.0), -1, "Exploiting");
+        c.check("…a 211 with Roblox's ban record is a ban without asking", !with_record.bare_211() && with_record.banned(), ());
         // The game's start place not known (Roblox can't be asked): no answer, so nothing is said yet.
         let unknown_place = app.check_join(&account, &GameTarget::new(987654321, None, None, None), "test", &Cancel::new()).await;
         c.check("…a bare 211 for a place whose game isn't known: no answer, asked again later", unknown_place.is_none(), &unknown_place);
@@ -1104,12 +1122,34 @@ async fn body(c: &mut Checks, r: &mut R) {
     let refused = answer(200, Some(12), Some("You were banned by this experience or its moderators. Moderation message: Exploiting"));
     c.check("Roblox's join answer for a game's ban: read as a ban, with the game's words", refused.banned() && refused.reason().as_deref() == Some("Exploiting"), refused.reason());
     c.check("…and one for a full server isn't", !answer(200, Some(6), Some("The game you requested is currently full. Please try again later.")).banned(), ());
-    let real = answer(200, Some(12), Some("Unable to join Game 211"));
+    let bare = answer(200, Some(12), Some("Unable to join Game 211"));
     c.check(
-        "Roblox's real answer for a game's ban (status 12, \"Unable to join Game 211\"): a ban, without the game's words",
-        real.banned() && real.code() == Some(211) && real.reason().is_none(),
-        (real.banned(), real.code(), real.reason()),
+        "\"Unable to join Game 211\" alone (a full server gave it too): no ban",
+        !bare.banned() && bare.bare_211() && bare.code() == Some(211),
+        (bare.banned(), bare.code()),
     );
+    let for_good = ban_answer(now().plus_secs(-600.0), -1, "Exploiting");
+    let for_good_ban = for_good.creator_ban();
+    c.check(
+        "Roblox's ban record (statusData › creatorExperienceBan): a ban for good, with the game's words",
+        for_good.banned() && for_good.reason().as_deref() == Some("Exploiting") && for_good_ban.as_ref().is_some_and(|b| b.until.is_none() && b.since.is_some()),
+        &for_good_ban,
+    );
+    let since = now().plus_secs(-600.0);
+    let timed = ban_answer(since, 3600, "");
+    let timed_ban = timed.creator_ban();
+    c.check(
+        "…a timed one: a ban until its start plus its duration, without words",
+        timed.banned() && timed.reason().is_none() && timed_ban.as_ref().and_then(|b| b.until).is_some_and(|u| (u.secs_since(since) - 3600.0).abs() < 1.0),
+        &timed_ban,
+    );
+    let over = ban_answer(now().plus_secs(-7200.0), 3600, "");
+    c.check("…one whose end has passed: no ban (Roblox's window shows none either)", !over.banned() && over.creator_ban().is_some(), ());
+    let as_text = JoinAnswer {
+        data: Some(serde_json::json!({ "creatorExperienceBan": serde_json::json!({ "startTime": now().to_iso(), "durationSeconds": -1, "displayReason": "x" }).to_string() }).to_string()),
+        ..answer(200, Some(12), Some("Unable to join Game 211"))
+    };
+    c.check("…the record sent as text instead of an object is read too", as_text.banned() && as_text.reason().as_deref() == Some("x"), ());
     c.check("…but not another refusal with status 12", !answer(200, Some(12), Some("Unable to join Game 524")).banned(), ());
     let with_data = JoinAnswer { data: Some(r#"{"moderationMessage":"Exploiting"}"#.into()), ..answer(200, Some(12), Some("Unable to join Game 211")) };
     c.check("…and the game's words when its statusData gives them", with_data.reason().as_deref() == Some("Exploiting"), with_data.reason());
@@ -1251,7 +1291,7 @@ async fn body(c: &mut Checks, r: &mut R) {
     r.edit(|a| a.cookie = "test".into());
     let real_ask = app.rejoin.ask_join.borrow().clone();
     let questions = Arc::new(AtomicI32::new(0));
-    let reply = Arc::new(Mutex::new(answer(200, Some(12), Some("Unable to join Game 211"))));
+    let reply = Arc::new(Mutex::new(ban_answer(now().plus_secs(-3600.0), -1, "")));
     {
         let (q, rep) = (questions.clone(), reply.clone());
         *app.rejoin.ask_join.borrow_mut() = Some(Arc::new(move |_, _, _| {
@@ -1761,7 +1801,7 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     r.edit(|a| a.game_bans = vec![GameBan { place_id: GPO, game_name: None, at: now().plus_secs(-3600.0), message: None, until: None }]);
     r.line(now().plus_secs(-20.0), LAUNCH);
     r.poll(|s| s.status == "joining" && s.job_id.is_none() && now().secs_since(s.at) > 15.0).await;
-    set_reply(answer(200, Some(12), Some("Unable to join Game 211")));
+    set_reply(ban_answer(now().plus_secs(-3600.0), -1, ""));
     questions.store(0, Ordering::SeqCst);
     r.set_check(Some(None), now().plus_secs(-10.0));
     r.tick().await;
@@ -1940,7 +1980,7 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     r.edit(|a| a.game_bans = vec![GameBan { place_id: GPO, game_name: None, at: now().plus_secs(-86400.0), message: None, until: None }]);
     let _ = app.recheck_game_bans(&[r.acc()], &gpo, &Cancel::new()).await;
     c.check("a ban noted before that Roblox no longer holds: forgotten before opening", r.acc().game_bans.is_empty(), r.acc().game_bans.len());
-    set_reply(answer(200, Some(12), Some("Unable to join Game 211")));
+    set_reply(ban_answer(now().plus_secs(-3600.0), -1, ""));
     r.edit(|a| a.game_bans = vec![GameBan { place_id: GPO, game_name: None, at: now().plus_secs(-86400.0), message: None, until: None }]);
     let _ = app.recheck_game_bans(&[r.acc()], &gpo, &Cancel::new()).await;
     c.check("…one Roblox still holds: kept", r.acc().game_bans.len() == 1, r.acc().game_bans.len());

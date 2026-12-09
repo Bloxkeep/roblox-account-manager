@@ -216,7 +216,7 @@ fn walk(root: &Root, text: &str, m: &Mark, key: &str, n: &mut usize, out: &mut R
 
 /// One line (or a few with their breaks) with Discord's inline marks; a server's emoji in front drawn as a picture.
 fn inline(root: &Root, id: String, text: &str, cx: &mut Context<Root>) -> AnyElement {
-    static LEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*<a?:\w{1,40}:(\d{5,25})>\s*").expect("lead"));
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?-u:\s)*<a?:(?-u:\w){1,40}:((?-u:\d){5,25})>(?-u:\s)*").expect("lead"));
     let (lead, rest) = match LEAD.captures(text) {
         Some(cap) => (images::pic(&emoji_url(&cap[1]), cx), &text[cap.get(0).map_or(0, |m| m.end())..]),
         None => (None, text),
@@ -309,10 +309,10 @@ enum Part {
 }
 
 fn parts(text: &str) -> Vec<Part> {
-    static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*```(\w{0,20})\s*(.*)$").expect("fence"));
+    static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?-u:\s)*```((?-u:\w){0,20})(?-u:\s)*(.*)$").expect("fence"));
     static HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(#{1,3}) +(.+)$").expect("head"));
     static SUB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^-# +(.+)$").expect("sub"));
-    static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*)(?:([-*])|(\d{1,9})\.) +(.*)$").expect("item"));
+    static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^((?-u:\s)*)(?:([-*])|((?-u:\d){1,9})\.) +(.*)$").expect("item"));
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = text.split('\n').collect();
     let mut out: Vec<Part> = Vec::new();
@@ -588,7 +588,7 @@ fn gallery(root: &Root, id: &str, items: &[Value], w: f32, cx: &mut Context<Root
 }
 
 fn fields(root: &Root, id: &str, items: &[Value], w: f32, cx: &mut Context<Root>) -> AnyElement {
-    static LEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*<a?:\w+:(\d+)>\s*").expect("lead"));
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?-u:\s)*<a?:(?-u:\w)+:((?-u:\d)+)>(?-u:\s)*").expect("lead"));
     let cols = if w > 560. { 3. } else { 2. };
     let field_w = ((w - 16. * (cols - 1.)) / cols).floor();
     div()

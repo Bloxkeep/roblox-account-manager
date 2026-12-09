@@ -381,10 +381,18 @@ impl App {
     /// `play_stats` for the page. Games in the period that no other view loaded have no icon yet: those
     /// are asked for first, one request per 100 games.
     pub async fn play_stats_async(self: &Rc<Self>, days: i32, game: Option<String>) -> Res<Value> {
-        let (sessions, presets) = self.vault(|d| (d.play_sessions.clone(), d.settings.presets.clone()))?;
         let now = Stamp::utc_now();
         // A day more than the period: today's figures start at local midnight, up to a day before now.
         let since = now.plus_secs(-((if days == 7 || days == 30 { days } else { 1 }) as f64 + 1.0) * 86400.0);
+        self.load_play_icons(since).await?;
+        self.play_stats(days, None, None, false, game.as_deref())
+    }
+
+    /// The names and icons of the games played since `since` (and of the presets' games) that aren't known yet, looked
+    /// up so the figures can show them: Statistics and the month's Recap.
+    pub(crate) async fn load_play_icons(self: &Rc<Self>, since: Stamp) -> Res<()> {
+        let (sessions, presets) = self.vault(|d| (d.play_sessions.clone(), d.settings.presets.clone()))?;
+        let now = Stamp::utc_now();
         let mut seen = HashSet::new();
         let places: Vec<(i64, i64)> = sessions
             .iter()
@@ -395,7 +403,7 @@ impl App {
             .filter(|p| seen.insert(p.0))
             .collect();
         if places.is_empty() {
-            return self.play_stats(days, None, None, false, game.as_deref());
+            return Ok(());
         }
         // Places whose game isn't known yet: looked up whole (name and icon).
         let unknown: Vec<(i64, i64)> = places.iter().filter(|p| p.1 == 0 && self.known_game(p.0).is_none()).take(40).copied().collect();
@@ -437,7 +445,7 @@ impl App {
                 Err(ex) => return Err(ex),
             }
         }
-        self.play_stats(days, None, None, false, game.as_deref())
+        Ok(())
     }
 
     /// Today's stays of every account, for the strip on its card: seconds from local midnight, and 1 where one

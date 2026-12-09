@@ -84,6 +84,9 @@ pub struct Playing {
     /// that was: while it plays, where it is now is counted on from then (`at`).
     pub position: Option<(u64, u64)>,
     pub read: std::time::Instant,
+    /// How many times the music app had said its playing state changed when this was read (`state_changes`): a
+    /// reading made before it said so after a key pressed here still has the state from before the key.
+    pub said: u64,
 }
 
 /// The same song in the same state (when it was read is not part of that).
@@ -126,14 +129,14 @@ pub fn shot_stand_in() -> Option<Playing> {
     let artist = parts.next().unwrap_or_default().to_string();
     let playing = parts.next() != Some("paused");
     let player = std::env::var("BLOXKEEP_SHOT_MUSIC_APP").ok().and_then(|a| Player::of(&a.to_lowercase())).unwrap_or(Player::Spotify);
-    Some(Playing { player, title, artist, playing, cover: std::env::var("BLOXKEEP_SHOT_MUSIC_COVER").ok(), volume: Some(0.7), position: Some((63_000, 145_000)), read: std::time::Instant::now() })
+    Some(Playing { player, title, artist, playing, cover: std::env::var("BLOXKEEP_SHOT_MUSIC_COVER").ok(), volume: Some(0.7), position: Some((63_000, 145_000)), read: std::time::Instant::now(), said: 0 })
 }
 
 #[cfg(all(windows, any(feature = "core", feature = "shot")))]
 mod win {
     use super::{Act, Player, Playing};
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use windows::Foundation::TypedEventHandler;
     use windows::core::RuntimeType;
     use windows::Media::Control::{
@@ -183,6 +186,17 @@ mod win {
         })
     }
 
+    /// Times the music app said its playing state changed (Windows' PlaybackInfoChanged), counted from the start.
+    pub(super) static STATE_SAID: AtomicU64 = AtomicU64::new(0);
+
+    fn on_state<S: RuntimeType + 'static, A: RuntimeType + 'static>() -> TypedEventHandler<S, A> {
+        TypedEventHandler::new(|_, _| {
+            STATE_SAID.fetch_add(1, Ordering::SeqCst);
+            CHANGED.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+    }
+
     /// Puts the handlers on the music apps' sessions now listed (taken off the ones before).
     fn watch(manager: &Manager) {
         let mut watched = WATCHED.lock().unwrap_or_else(|p| p.into_inner());
@@ -197,7 +211,7 @@ mod win {
             if s.SourceAppUserModelId().ok().and_then(|id| Player::of(&id.to_string().to_lowercase())).is_none() {
                 continue;
             }
-            let tokens = (s.MediaPropertiesChanged(&on_change()), s.PlaybackInfoChanged(&on_change()), s.TimelinePropertiesChanged(&on_change()));
+            let tokens = (s.MediaPropertiesChanged(&on_change()), s.PlaybackInfoChanged(&on_state()), s.TimelinePropertiesChanged(&on_change()));
             if let (Ok(song), Ok(state), Ok(place)) = tokens {
                 watched.push((s, song, state, place));
             }
@@ -355,6 +369,8 @@ mod win {
 
     fn read_now() -> Option<Playing> {
         let got = (|| -> windows::core::Result<Option<Playing>> {
+            // (Counted before the state is read: a change said while reading is taken as not said yet, and read again.)
+            let said = STATE_SAID.load(Ordering::SeqCst);
             let Some((s, player)) = music()? else { return Ok(None) };
             let props = s.TryGetMediaPropertiesAsync()?.get()?;
             let title = props.Title()?.to_string();
@@ -365,7 +381,7 @@ mod win {
             let playing = s.GetPlaybackInfo()?.PlaybackStatus()? == Status::Playing;
             let key = format!("{title}\u{1}{artist}");
             let cover = cover(&s, &key);
-            Ok(Some(Playing { player, title, artist, playing, cover, volume: volume_of(player), position: position(&s, playing), read: std::time::Instant::now() }))
+            Ok(Some(Playing { player, title, artist, playing, cover, volume: volume_of(player), position: position(&s, playing), read: std::time::Instant::now(), said }))
         })();
         got.unwrap_or_else(|e| {
             say("reading the song", &e);
@@ -552,6 +568,14 @@ pub fn pid_of(player: Player) -> Option<u32> {
         let _ = player;
         None
     }
+}
+
+/// How many times the music app has said its playing state changed (see `Playing::said`).
+pub fn state_changes() -> u64 {
+    #[cfg(all(windows, any(feature = "core", feature = "shot")))]
+    return win::STATE_SAID.load(std::sync::atomic::Ordering::SeqCst);
+    #[allow(unreachable_code)]
+    0
 }
 
 /// Play/pause, next or back in the music app. Blocks for a moment: call it off the window.

@@ -568,6 +568,9 @@ pub fn stats(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     Tab::Console => "con.note",
                 }))),
         )
+        .when(on_stats && !never, |d| {
+            d.child(Button::new("st-recap", root.tr("rc.open")).icon("history").on_click(cx.listener(|r, _, window, cx| crate::pages::recap::open(r, None, window, cx))))
+        })
         .child(switch)
         .when(on_stats && !never, |d| d.child(period));
 

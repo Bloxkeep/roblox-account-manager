@@ -97,6 +97,8 @@ pub(crate) struct Tail {
     out_of_memory: Option<Stamp>,
     closed_in_order: Option<Stamp>,
     pub(crate) join_challenged: Option<Stamp>,
+    /// Its sign-in ticket refused, with the status (see WEB_LOGIN_ERROR_MARK).
+    pub(crate) sign_in_refused: Option<i32>,
     /// Roblox's updater was told to install in the background: this client goes on (see UPDATE_THREAD_MARK).
     background_update: bool,
     update_hand_off: Option<Stamp>,
@@ -140,6 +142,7 @@ impl Tail {
             out_of_memory: None,
             closed_in_order: None,
             join_challenged: None,
+            sign_in_refused: None,
             background_update: false,
             update_hand_off: None,
             user_id: None,
@@ -225,11 +228,11 @@ pub fn clean_old_logs(now: std::time::SystemTime) -> usize {
 // stalls while loading never gets further, so it counts as joining from here.
 const LAUNCH_MARK: &str = "[FLog::SingleSurfaceApp] launchUGCGameInternal";
 // Lines seen in Roblox 0.742 logs.
-static JOINING_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[FLog::Output\] ! Joining game '([0-9a-fA-F-]+)' place (\d+)").expect("joining"));
-static REASON_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"setting replicator disconnect reason to (\d+)").expect("reason"));
+static JOINING_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[FLog::Output\] ! Joining game '([0-9a-fA-F-]+)' place ((?-u:\d)+)").expect("joining"));
+static REASON_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"setting replicator disconnect reason to ((?-u:\d)+)").expect("reason"));
 // Used only when the replicator line gave none (285: the player left). Not yet seen on a real kick, so it may
 // come before or after the disconnect line.
-static NOTIFICATION_REASON_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Disconnection Notification\. Reason: (\d+)").expect("notification"));
+static NOTIFICATION_REASON_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Disconnection Notification\. Reason: ((?-u:\d)+)").expect("notification"));
 // The server's own code, from the 0.744 client's strings; not seen in a log yet. Roblox couldn't reach the server it was
 // sent to: its "Connection Failed" box (279 "No response from server"). Logged after "Joining game", with no serverId and
 // no disconnect line after it (a test, 0.747, a rejoin into a server that had just run out of memory):
@@ -238,10 +241,10 @@ static NOTIFICATION_REASON_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r
 // RbxTransport's own failure before it ("[DFLog::RbxTransportDummyClient] Failed to establish connection") is not the end:
 // RakNet is tried after it.
 const CONNECT_FAILED_MARK: &str = "[DFLog::NetworkClient] Failed to connect to server";
-static CONNECT_FAILED_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Disconnect code: (\d+)").expect("connect failed"));
+static CONNECT_FAILED_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Disconnect code: ((?-u:\d)+)").expect("connect failed"));
 /// Roblox's ConnectionError for "No response from server" (ConnectErrors 279).
 const NO_RESPONSE: i32 = 279;
-static RECEIVED_REASON_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[FLog::Network\] Disconnect reason received: (\d+)").expect("received"));
+static RECEIVED_REASON_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[FLog::Network\] Disconnect reason received: ((?-u:\d)+)").expect("received"));
 /// DisconnectClientRequest: the notification line can repeat it after the server's reason, so it never overrides one.
 const CLIENT_REQUEST: i32 = 285;
 // The reason in words. Roblox 0.744 often logs only these, no code (2026-10-21: a game's kick and a sign-in on
@@ -324,6 +327,11 @@ const TRAY_RELAUNCH_MARK: &str = "Successfully launched new process in systray m
 // "https://gamejoin.roblox.com/v1/join-game" } … challengedByGcs". The window shows Roblox's "Security" page, blank
 // where the check can't load (Vietnam, 2026-10-23), and Join Error 529 once closed.
 const CHALLENGED_MARK: &str = "challengedByGcs";
+// Roblox's client refused the sign-in ticket it was started with: "[FLog::Warning] WebLogin HTTP error, statusCode: 403"
+// after auth.roblox.com/v1/authentication-ticket/redeem answered 403, then "WebLogin authentication is failed and App is
+// quitting". The window shows "Authentication failed, Error Code: 403" and quits ~25 s later, leaving a tray copy, so
+// it read as closed by the person (a user's uninstall log, 4 accounts in a row).
+const WEB_LOGIN_ERROR_MARK: &str = "WebLogin HTTP error, statusCode:";
 const GAME_JOIN_MARK: &str = "gamejoin.";
 const JOIN_REQUEST_MARK: &str = "/v1/join-";
 // An outdated client starts Roblox's updater with its own launch link: "[FLog::UpdateController] Update thread: start
@@ -344,8 +352,8 @@ const JOIN_REPORT_MARK: &str = "game_join_loadtime";
 // Counts 1 to 4 are a session starting (a join).
 const SESSION_MARK: &str = "[FLog::SessionL2ValidationHelper] onSession";
 static SESSION_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"onSession(Change|Heartbeat) sc_count (\d+) .*?cur_l2ts ([0-9.]+)").expect("session"));
-static JOIN_REPORT_USER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"userid:(\d{1,19})").expect("userid"));
+    LazyLock::new(|| Regex::new(r"onSession(Change|Heartbeat) sc_count ((?-u:\d)+) .*?cur_l2ts ([0-9.]+)").expect("session"));
+static JOIN_REPORT_USER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"userid:((?-u:\d){1,19})").expect("userid"));
 const MAX_READ: i64 = 4 * 1024 * 1024;
 
 /// Clients without a log yet. Each miss waits longer (3 s up to 30 s); after two minutes one is left alone: the
@@ -427,6 +435,11 @@ impl RobloxLogWatcher {
     /// Roblox held its join for a bot check (CHALLENGED_MARK); cleared once a game starts or a server is reached.
     pub fn join_challenged_at(&self, pid: i32) -> Option<Stamp> {
         self.tails.get(&pid).and_then(|t| t.join_challenged)
+    }
+
+    /// The HTTP status Roblox's client got when it redeemed its sign-in ticket, when it refused it (WEB_LOGIN_ERROR_MARK).
+    pub fn sign_in_refused_of(&self, pid: i32) -> Option<i32> {
+        self.tails.get(&pid).and_then(|t| t.sign_in_refused)
     }
 
     /// The client handed its launch to Roblox's updater and quits: the updated client comes from the updater
@@ -886,7 +899,7 @@ static ROBLOX_OUTPUT: LazyLock<Regex> = LazyLock::new(|| {
 /// Roblox's own account of a session: its network, joins, leaves, updater and crash lines, and words that say why.
 static SAYS_WHY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\[D?FLog::(?:Network|NetworkClient|SessionTransitionFSM|UpdateController|CrashReportLog|Teleport\w*|GameJoin\w*|PlaceLauncher\w*)\]|disconnect|kick|\bban(?:ned)?\b|authenticat|unauthori|forbidden|denied|lost connection|shut ?down|leaveUGCGame|not.?approved|moderat|WebLogin|authentication-ticket|NoReload|singleton|systray|\b40[13]\b|\b429\b|\[D?FLog::HttpTraceError\].*roblox\.com",
+        r"(?i)\[D?FLog::(?:Network|NetworkClient|SessionTransitionFSM|UpdateController|CrashReportLog|Teleport(?-u:\w)*|GameJoin(?-u:\w)*|PlaceLauncher(?-u:\w)*)\]|disconnect|kick|(?-u:\b)ban(?:ned)?(?-u:\b)|authenticat|unauthori|forbidden|denied|lost connection|shut ?down|leaveUGCGame|not.?approved|moderat|WebLogin|authentication-ticket|NoReload|singleton|systray|(?-u:\b)40[13](?-u:\b)|(?-u:\b)429(?-u:\b)|\[D?FLog::HttpTraceError\].*roblox\.com",
     )
     .expect("says-why pattern")
 });
@@ -902,8 +915,8 @@ static ROUTINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)Replicator (?:created|destroyed)|Time taken to initialize|Assigned peer id|Join snapshot timer|MegaReplicator|UDMUX Address|serverId:|NetworkClient:Remove").expect("routine pattern")
 });
 /// Numbers, pointers (0x22b8d281cf0) and ids turned to "#", so a retry loop's lines read as one.
-static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)0x[0-9a-f]+|\b[0-9a-f]{6,}\b|\d+").expect("numbers pattern"));
-static PLAYER_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Players\.[^\s.:]+").expect("player-path pattern"));
+static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)0x[0-9a-f]+|(?-u:\b)[0-9a-f]{6,}(?-u:\b)|(?-u:\d)+").expect("numbers pattern"));
+static PLAYER_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Players\.[^\t\n\x0B\x0C\r .:]+").expect("player-path pattern"));
 
 /// The line's own words, after "time,uptime,thread,level": the uptime column (403.97…) must not read as an HTTP 403.
 fn words_of(line: &str) -> &str {
@@ -1035,6 +1048,12 @@ fn drop_on_reason(tail: &mut Tail, code: Option<i32>, line: &str) {
 
 /// One line of the log: what it changes in the client's state.
 pub(crate) fn apply(tail: &mut Tail, line: &str) {
+    if let Some(at) = line.find(WEB_LOGIN_ERROR_MARK) {
+        let code: String = line[at + WEB_LOGIN_ERROR_MARK.len()..].trim_start().chars().take_while(|c| c.is_ascii_digit()).collect();
+        if tail.sign_in_refused.is_none() {
+            tail.sign_in_refused = Some(code.parse().unwrap_or(0));
+        }
+    }
     if line.contains(SESSION_MARK) {
         session_line(tail, line);
         return;

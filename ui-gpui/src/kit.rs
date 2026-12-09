@@ -1214,7 +1214,9 @@ pub fn mark_chip(name: &'static str, tone: u32, size: f32) -> Div {
 
 /// A state as a pill in its colour ("In game", "Banned").
 pub fn tint_pill(text: impl Into<SharedString>, tone: u32) -> Div {
-    div().h(px(22.)).px(px(9.)).flex().flex_none().items_center().gap(px(6.)).rounded_full().bg(ca(tone, 0.13)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(div().size(px(6.)).rounded_full().bg(c(tone))).child(text.into())
+    div().h(px(22.)).max_w_full().min_w_0().px(px(9.)).flex().flex_none().items_center().gap(px(6.))
+        .rounded_full().bg(ca(tone, 0.13)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD)
+        .child(div().min_w_0().truncate().child(text.into()))
 }
 
 /// A card you can press (a preset to run, a row that opens): the same card, its ground and hairline brightening

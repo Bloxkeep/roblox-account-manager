@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::core::app::App;
 use crate::core::app::controller::PendingLaunch;
 use crate::core::base::{Fail, Guid, Res, Stamp};
-use crate::core::models::{Account, ActivityEntry, ActivityName};
+use crate::core::models::{Account, ActivityEntry, ActivityName, VaultData};
 use crate::core::roblox_log_watcher::ClientState;
 use crate::core::{l, log, prefs};
 
@@ -85,7 +85,15 @@ fn replace_placeholders(text: &str, with: impl Fn(&str) -> String) -> String {
     out
 }
 
-pub fn add_activity(list: &mut Vec<ActivityEntry>, entry: ActivityEntry) {
+pub fn add_activity(d: &mut VaultData, entry: ActivityEntry) {
+    if entry.kind == "rejoined" {
+        let at = entry.at.local();
+        *d.rejoins.entry(format!("{:04}-{:02}", at.year, at.month)).or_insert(0) += 1;
+        while d.rejoins.len() > 24 {
+            d.rejoins.pop_first();
+        }
+    }
+    let list = &mut d.activity;
     list.push(entry);
     if list.len() > MAX_ACTIVITY {
         let extra = list.len() - MAX_ACTIVITY;
@@ -274,7 +282,7 @@ impl App {
             return;
         }
         self.add_locked_activity();
-        let _ = self.vault_mut(|d| add_activity(&mut d.activity, entry));
+        let _ = self.vault_mut(|d| add_activity(d, entry));
         self.persist_soon();
     }
 
@@ -345,7 +353,7 @@ impl App {
         }
         let _ = self.vault_mut(|d| {
             for entry in keep {
-                add_activity(&mut d.activity, entry);
+                add_activity(d, entry);
             }
         });
         self.persist_soon();

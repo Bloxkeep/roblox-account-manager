@@ -1379,6 +1379,41 @@
             [4, [[cap(7 * 3600), cap(8 * 3600 + 1200), 1]]]].map(([n, stays]) => [id(n), stays.map(([a, b, c]) => [cap(a), cap(b), c]).filter(([a, b]) => b > a)]));
           return { since: since.toISOString(), now: now.toISOString(), rows };
         }
+        // The month's Recap (core/app/recap.rs): last month, done, six accounts farming, with the month before, its new
+        // games and the badges won (the app asks Roblox for those; the mock sends them ready). ?recapempty=1: a month
+        // with no play. ?recapsolo=1: one account alone, mostly in Brookhaven, no month before known.
+        case 'recapMonths': return [{ key: '2026-11', year: 2026, month: 11, done: true }, { key: '2026-10', year: 2026, month: 10, done: true }, { key: '2026-12', year: 2026, month: 12, done: false }];
+        case 'recap': {
+          await wait(300);
+          const key = a.month || '2026-11', [y, m] = key.split('-').map(Number), dim = new Date(y, m, 0).getDate(), H = 3600;
+          const noise = i => ((i * 7919 + m * 104729) % 1000) / 1000;
+          const months = [{ key: '2026-12', year: 2026, month: 12, done: false }, { key: '2026-11', year: 2026, month: 11, done: true }, { key: '2026-10', year: 2026, month: 10, done: true }];
+          if (params.has('recapempty')) return { month: key, year: y, monthNumber: m, done: true, daysInMonth: dim, totalSeconds: 0, accountCount: 0, accounts: [], games: [], gameCount: 0, months };
+          const solo = params.has('recapsolo');
+          const share = solo ? [[4, 5.2]] : [[1, 23.6], [2, 22.1], [3, 19.4], [4, 14.8], [5, 9.2], [6, 4.1]];
+          const g = solo ? [4924922222, 920587237, 2753915549] : [2753915549, 920587237, 4924922222];
+          const accs = share.map(([n, perDay], k) => { const acc = accounts.find(x => x.id === id(n));
+            const daily = Array.from({ length: dim }, (_, d) => solo && noise(d * 3) < .22 ? 0 : Math.round(Math.min(24, perDay * (.82 + noise(d * 7 + n) * .3)) * H));
+            return { id: id(n), label: acc?.label || `Alt ${n}`, userId: [1, 156, 261, 16, 13645, 2][k], avatarUrl: acc?.avatarUrl || '', seconds: daily.reduce((s, x) => s + x, 0), longestSeconds: Math.round((60 - k * 8) * H),
+              topGame: { key: 'u' + g[k % 3], name: games[g[k % 3]].name }, drops: 3 + k, fullDays: solo ? 0 : Math.max(0, 19 - k * 5), daily }; });
+          accs.forEach((x, k) => { x.nightSeconds = Math.round(x.seconds * (solo ? .04 : .3 - k * .03)); if (solo) x.longestSeconds = Math.round(7.5 * H); });
+          const total = accs.reduce((s, x) => s + x.seconds, 0);
+          const dailySeconds = Array.from({ length: dim }, (_, d) => accs.reduce((s, x) => s + x.daily[d], 0));
+          const gs = (solo ? [[0, .81, 0], [1, .19, 0]] : [[0, .58, 0], [1, .27, 2], [2, .15, 3]]).map(([i, p, top]) => ({ key: 'u' + g[i], placeId: g[i], universeId: 0, name: games[g[i]].name, iconUrl: games[g[i]].iconUrl, seconds: Math.round(total * p),
+            topAccount: { id: accs[top].id, label: accs[top].label, seconds: Math.round(accs[top].seconds * .9) } }));
+          const firstDay = [5, 12, 19];
+          const newGames = gs.slice(1).map((x, i) => ({ key: x.key, placeId: x.placeId, universeId: 0, name: x.name, iconUrl: x.iconUrl, seconds: x.seconds, firstDay: firstDay[i], firstAccount: { id: accs[(i * 2) % accs.length].id, label: accs[(i * 2) % accs.length].label } }));
+          const badgeNames = solo ? ['Welcome to Brookhaven!', 'Bought a House', 'Met the Mayor', 'Night Owl'] : ['Welcome!', 'Reached the Second Sea', 'Defeated Darkbeard', 'Awakened Fruit', 'Reached the Third Sea', 'Master of Swords', 'Got a Legendary Pet', 'Mega Neon!', 'First Trade', 'Bounty 1M', 'Soul Reaper Down', 'Race v4', 'Visited the Tiki Outpost', 'Mirage Island Found', 'Leviathan Hunter', 'Dough King Down', 'Cursed Captain Down'];
+          const badges = badgeNames.map((name, i) => { const acc = accs[(i * 5 + 1) % accs.length], gi = solo ? 0 : i % 5 === 3 ? 1 : 0;
+            return { account: acc.id, name, pic: games[g[gi]].iconUrl, at: Math.round(new Date(y, m - 1, 28 - i).getTime() / 1000), game: games[g[gi]].name }; });
+          const before = solo ? null : { month: `${m === 1 ? y - 1 : y}-${String(m === 1 ? 12 : m - 1).padStart(2, '0')}`, monthNumber: m === 1 ? 12 : m - 1, totalSeconds: Math.round(total / 1.31), nightSeconds: Math.round(total * .19) };
+          return { month: key, year: y, monthNumber: m, done: true, from: new Date(y, m - 1, 1).toISOString(), to: new Date(y, m, 1).toISOString(), daysInMonth: dim, totalSeconds: total, accountCount: accs.length,
+            accounts: accs, gameCount: solo ? 2 : 7, games: gs, peak: { accounts: accs.length, at: new Date(y, m - 1, 14, 2, 30).toISOString() },
+            nightSeconds: accs.reduce((s, x) => s + x.nightSeconds, 0), drops: solo ? 2 : 31, dropKinds: solo ? [{ kind: 'kicked', times: 2 }] : [{ kind: 'idle', times: 14 }, { kind: 'kicked', times: 9 }, { kind: 'elsewhere', times: 5 }, { kind: 'other', times: 3 }], rejoins: solo ? 0 : 27,
+            daysPlayed: dailySeconds.filter(x => x > 0).length, playStreak: solo ? 9 : dim, fullDays: solo ? 0 : 19, fullDayList: Array.from({ length: dim }, (_, d) => !solo && d >= 4 && d < 23), dailySeconds,
+            fullStreak: solo ? { days: 0 } : { days: 19, account: accs[0].id, label: accs[0].label, lastDay: 23 }, busiestDay: { day: 14, seconds: Math.max(...dailySeconds) },
+            longest: { seconds: (solo ? 7.5 : 60) * H, account: accs[0].id, label: accs[0].label }, before, newGames, badges, months };
+        }
         case 'playStats': {
           await wait(200);
           if (params.has('statsms')) await new Promise(r => setTimeout(r, Number(params.get('statsms'))));

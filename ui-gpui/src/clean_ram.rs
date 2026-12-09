@@ -8,14 +8,16 @@
 //! registry's cache and identical pages combined. The modified list and the whole standby list are off unless picked,
 //! as in Mem Reduct: they can freeze a PC for a moment.
 //!
-//! Auto clean (above a RAM level, or every so many minutes; Mem Reduct does both, being an administrator all along):
-//! turned on, an administrator copy (`SETUP_ARG`, Windows asks once) copies Bloxkeep.exe to Program Files and adds a
-//! Task Scheduler task that runs that copy with the highest rights. A copy where only an administrator can change it:
-//! the task then can't be used to run something else as one (Bloxkeep.exe itself sits in the person's own AppData).
-//! From then on Bloxkeep starts the task (a person may start their own task) and Windows asks no more, for the button
-//! too. The task can't be given arguments, so what it is to do is left in a file (`mark("ask")`: the areas, or
-//! "remove"), and the copy only reads it; it says it is done through a named event, never writing a file. Both auto
-//! cleans turned off, the task removes itself and its copy.
+//! Windows asks once, at the first clean or when auto clean (above a RAM level, or every so many minutes; Mem Reduct
+//! does both, being an administrator all along) is first turned on: an administrator copy (`SETUP_ARG`) copies
+//! Bloxkeep.exe to Program Files and adds a Task Scheduler task that runs that copy with the highest rights. A copy
+//! where only an administrator can change it: the task then can't be used to run something else as one (Bloxkeep.exe
+//! itself sits in the person's own AppData). From then on Bloxkeep starts the task (a person may start their own task)
+//! and Windows asks no more, for the button and for auto clean; the task has no trigger of its own, so it stays when
+//! auto clean is turned off. The task can't be given arguments, so what it is to do is left in a file (`mark("ask")`:
+//! the areas, or "remove"), and the copy only reads it; it says it is done through a named event, never writing a
+//! file. Uninstalling Bloxkeep tells the task to remove itself and its copy (`remove_for_uninstall`): it runs as an
+//! administrator, so Windows asks nothing then either.
 use std::{
     ffi::c_void,
     os::windows::process::CommandExt,
@@ -314,7 +316,7 @@ pub fn set_up_task() -> i32 {
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Bloxkeep's Clean RAM. Started by Bloxkeep, so Windows asks for administrator rights only once. Turning auto clean off in Bloxkeep deletes it.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Bloxkeep's Clean RAM. Started by Bloxkeep, so Windows asks for administrator rights only once. It runs only when Bloxkeep starts it.</Description></RegistrationInfo>
   <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
@@ -456,43 +458,74 @@ fn task_there() -> bool {
     schtasks(&["/query", "/tn", TASK])
 }
 
-/// Starts the task with an order (the areas, or "remove") and waits for its copy (run off the UI thread): whether it
-/// said it was done in time.
-fn run_task(order: &str) -> Result<(), Cleaned> {
+/// Starts the task with an order (the areas, or "remove") and waits for its copy up to `wait` (run off the UI
+/// thread): whether it said it was done in time. `under_me`: the copy does it as a child of this Bloxkeep (a clean, in
+/// Task Manager with Bloxkeep's own); else it does it itself (this run may be gone before it starts: uninstalling).
+fn run_task(order: &str, wait: std::time::Duration, under_me: bool) -> Result<(), Cleaned> {
     if !task_there() {
         return Err(Cleaned::Gone);
     }
     if std::fs::write(mark("ask"), order).is_err() {
         return Err(Cleaned::Failed("the order couldn't be written".into()));
     }
-    // (Which Bloxkeep asked: the task's copy runs its clean under it, in Task Manager with Bloxkeep's own.)
-    let _ = std::fs::write(mark("by"), std::process::id().to_string());
+    if under_me {
+        let _ = std::fs::write(mark("by"), std::process::id().to_string());
+    } else {
+        let _ = std::fs::remove_file(mark("by"));
+    }
     let name = wide(DONE_EVENT);
     let done = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
     if done.is_null() {
         return Err(Cleaned::Failed("no event".into()));
     }
-    let answered = schtasks(&["/run", "/tn", TASK]) && unsafe { WaitForSingleObject(done, 60_000) } == WAIT_OBJECT_0;
+    let started = schtasks(&["/run", "/tn", TASK]);
+    let answered = started && unsafe { WaitForSingleObject(done, wait.as_millis().min(u32::MAX as u128) as u32) } == WAIT_OBJECT_0;
     unsafe { CloseHandle(done) };
-    let _ = std::fs::remove_file(mark("ask"));
+    // (Not answered yet but started: the order stays for the copy to read.)
+    if answered || !started {
+        let _ = std::fs::remove_file(mark("ask"));
+    }
     if answered { Ok(()) } else { Err(Cleaned::Failed("the task gave no answer".into())) }
+}
+
+/// Uninstalling: the task told to remove itself and its copy in Program Files, waited for up to `wait` (it goes on by
+/// itself after). None: there was no task; else whether it is gone.
+pub fn remove_for_uninstall(wait: std::time::Duration) -> Option<Result<(), String>> {
+    match run_task("remove", wait, false) {
+        Err(Cleaned::Gone) => None,
+        Ok(()) if !task_there() => Some(Ok(())),
+        Ok(()) => Some(Err("the task is still there".into())),
+        Err(Cleaned::Failed(why)) => Some(Err(why)),
+        Err(_) => Some(Err("no answer".into())),
+    }
 }
 
 /// A clean through the task (no question): `Gone` when auto clean is off.
 fn clean_by_task(areas: u32) -> Cleaned {
     let before = in_use();
-    match run_task(&areas.to_string()) {
+    match run_task(&areas.to_string(), std::time::Duration::from_secs(60), true) {
         Ok(()) => Cleaned::Freed(before.saturating_sub(in_use())),
         Err(e) => e,
     }
 }
 
-/// The button's clean (run off the UI thread): through the task when auto clean is on, else a copy started as an
-/// administrator (Windows' question first).
+/// The button's clean (run off the UI thread): through the task, added first when it isn't there yet (Windows' one
+/// question); a copy started as an administrator only when the task can't be added.
 fn clean(areas: u32) -> Cleaned {
-    if task_there() && copy_is_old() {
-        // (Refused or failed: the old copy still cleans.)
-        let _ = elevated(SETUP_ARG);
+    if task_there() {
+        if copy_is_old() {
+            // (Refused or failed: the old copy still cleans.)
+            let _ = elevated(SETUP_ARG);
+        }
+    } else {
+        match elevated(SETUP_ARG) {
+            Ok(0) => {}
+            Err(Cleaned::Refused) => return Cleaned::Refused,
+            // Said yes, but no task: this clean is done by a copy of its own (a second question), as before the task.
+            Ok(code) => eprintln!("Clean RAM: the task wasn't added (setup answered {code})"),
+            Err(Cleaned::Failed(why)) => eprintln!("Clean RAM: the task wasn't added ({why})"),
+            Err(_) => {}
+        }
     }
     match clean_by_task(areas) {
         Cleaned::Gone => {}
@@ -568,7 +601,7 @@ pub fn auto_clean(areas: u32) -> Cleaned {
     got
 }
 
-/// The Clean RAM button's press: Windows asks (unless auto clean is on), then a toast says how much RAM it freed.
+/// The Clean RAM button's press: Windows asks the first time (`clean`), then a toast says how much RAM it freed.
 pub fn press(r: &Root, cx: &mut Context<Root>) {
     if RUNNING.swap(true, Relaxed) {
         return;
@@ -603,19 +636,14 @@ pub fn press(r: &Root, cx: &mut Context<Root>) {
 }
 
 /// Auto clean picked in Settings: above `at` % or every `every` minutes (one of them; both 0: off). On: the task is
-/// added first (Windows asks) and the choice is kept only once it is there. Off: kept at once, and the task removes
-/// itself and its copy.
+/// added first when it isn't there (Windows asks) and the choice is kept only once it is. Off: kept at once; the task
+/// stays, for the button.
 pub fn choose_auto(r: &mut Root, cx: &mut Context<Root>, at: i64, every: i64) {
     let keep = move |r: &mut Root, cx: &mut Context<Root>| {
         r.ask("setSettings", serde_json::json!({ "autoCleanAt": at, "autoCleanEvery": every }), cx, |_, _| {});
     };
     if at <= 0 && every <= 0 {
         keep(r, cx);
-        crate::threads::run(|| {
-            if let Err(Cleaned::Failed(why)) = run_task("remove") {
-                eprintln!("Clean RAM: the task wasn't removed ({why})");
-            }
-        });
         return;
     }
     let got = crate::threads::call(|| if task_there() { Ok(0) } else { elevated(SETUP_ARG) });
@@ -877,7 +905,7 @@ fn body(r: &Root, this: &WeakEntity<Root>, each_mb: f64) -> Div {
 }
 
 /// Auto clean, as Mem Reduct has it: above a RAM level, every so many minutes, or both. Turning one on asks Windows
-/// once (choose_auto).
+/// once, unless a clean already did (choose_auto).
 fn auto_part(r: &Root, this: &WeakEntity<Root>, total_mb: f64, each_mb: f64) -> Div {
     let at = r.state.pointer("/settings/autoCleanAt").and_then(serde_json::Value::as_i64).unwrap_or(0);
     let every = r.state.pointer("/settings/autoCleanEvery").and_then(serde_json::Value::as_i64).unwrap_or(0);

@@ -46,12 +46,13 @@ thread_local! {
     /// The pill whose card stands over it, grown past it: that pill is not drawn. Its 14 px corner showed past the
     /// card's rounder 22 px one.
     static COVER: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// While a pill's card is open: where the card is. The see-through room around it (it closes the card on a click)
+    /// keeps the mouse from everything else, but covers nothing to the eye.
+    static AWAY: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
     /// Each open window's RAM over the last minute, for its sparkline (account id → when last taken, the samples).
     static RAM_HISTORY: RefCell<HashMap<String, (Instant, VecDeque<f32>)>> = RefCell::new(HashMap::new());
     static TICK_ASKED: Cell<bool> = const { Cell::new(false) };
     static ROLLS: RefCell<HashMap<&'static str, Roll>> = RefCell::new(HashMap::new());
-    /// A rolling figure's next frame is asked for (once for all of them).
-    static ROLL_ASKED: Cell<bool> = const { Cell::new(false) };
     #[cfg(feature = "shot")]
     static SHOT_OPENED: Cell<bool> = const { Cell::new(false) };
 }
@@ -110,12 +111,11 @@ struct Roll {
     new: String,
     at: Instant,
     up: bool,
+    /// The bar is asked to be drawn again once this roll is over (its figure drawn still).
+    end_asked: bool,
 }
 
 const ROLL_DUR: f32 = 0.42;
-/// A roll's frames: 60 a second on the shared clock (motion.rs), not one every display refresh (240 a second here,
-/// a roll's 0.67 s was 160 frames of the bar).
-const ROLL_STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// How strong a figure's leading zero is drawn ("06%"): there, but not read.
 const LEAD_ZERO: f32 = 0.28;
 
@@ -128,15 +128,17 @@ pub(super) fn roll(key: &'static str, text: String, h: f32, window: &mut Window,
     let now = Instant::now();
     let (old, t, up) = ROLLS.with(|m| {
         let mut m = m.borrow_mut();
-        let r = m.entry(key).or_insert_with(|| Roll { old: text.clone(), new: text.clone(), at: now - Duration::from_secs(5), up: true });
+        let r = m.entry(key).or_insert_with(|| Roll { old: text.clone(), new: text.clone(), at: now - Duration::from_secs(5), up: true, end_asked: true });
         if r.new != text {
             let num = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>().parse::<i64>().unwrap_or(0);
             r.up = num(&text) >= num(&r.new);
             r.old = std::mem::replace(&mut r.new, text.clone());
             r.at = now;
+            r.end_asked = false;
         }
         (r.old.clone(), now.duration_since(r.at).as_secs_f32(), r.up)
     });
+    let started = now - Duration::from_secs_f32(t);
     let moving = t < ROLL_DUR * 1.6 && old.chars().count() == text.chars().count() && old != text;
     // One box per character, rolling or still: one run of text is laid out a few pixels narrower (its kerning and
     // sub-pixel places), so going back to it when the roll ended moved everything after the number again (a clip,:
@@ -154,14 +156,19 @@ pub(super) fn roll(key: &'static str, text: String, h: f32, window: &mut Window,
         }
         return row;
     }
-    if !ROLL_ASKED.with(|a| a.replace(true)) {
+    // The roll's frames are drawn by the motion layer over the app (motion.rs), as the music's running words: each of
+    // them draws the window again, not the bar. Asking the bar for each frame made it over again 40 times for every
+    // change of a figure, about once a second each: the most frames asked of anything while a game played. The bar is drawn again once, when the roll is over, to stand still.
+    let end_asked = ROLLS.with(|m| m.borrow_mut().get_mut(key).is_some_and(|r| std::mem::replace(&mut r.end_asked, true)));
+    if !end_asked {
         let view = window.current_view();
-        on_frame_step(cx, ROLL_STEP, move |cx| {
-            ROLL_ASKED.with(|a| a.set(false));
-            cx.notify(view);
-        });
+        let left = Duration::from_secs_f32((ROLL_DUR * 1.6 - t).max(0.) + 0.02);
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(left).await;
+            let _ = cx.update(|cx| cx.notify(view));
+        })
+        .detach();
     }
-    let p = apple_spring(t, ROLL_DUR, 0.18);
     let dir = if up { 1. } else { -1. };
     for (i, (o, n)) in old.chars().zip(text.chars()).enumerate() {
         if o == n && (i < lead_new) == (i < lead_old) {
@@ -171,16 +178,41 @@ pub(super) fn roll(key: &'static str, text: String, h: f32, window: &mut Window,
         let (fn_, fo) = (if i < lead_new { LEAD_ZERO } else { 1. }, if i < lead_old { LEAD_ZERO } else { 1. });
         // The new character stays in place unseen, so the box keeps the still text's size and baseline (the figure row
         // lines the number up with its "%" by baseline: a box whose text moved gave another one, and the whole number
-        // sat 4–5 px low until the roll ended); the two that roll are drawn over it.
-        row = row.child(
-            div()
-                .relative()
-                .flex_none()
-                .overflow_hidden()
-                .child(div().opacity(0.).child(n.to_string()))
-                .child(div().absolute().left_0().top(px((1. - p) * h * dir)).opacity(p.clamp(0., 1.) * fn_).child(n.to_string()))
-                .child(div().absolute().left_0().top(px(-p * h * dir)).opacity((1. - p).clamp(0., 1.) * fo).child(o.to_string())),
-        );
+        // sat 4-5 px low until the roll ended); the two that roll are shaped here with the style around them and drawn
+        // over it by the layer, clipped to the box.
+        let shaped: std::rc::Rc<RefCell<Option<(ShapedLine, ShapedLine, Pixels)>>> = Default::default();
+        let into = shaped.clone();
+        let shape = canvas(
+            move |_, window, _| {
+                let style = window.text_style();
+                let rem = window.rem_size();
+                let size = style.font_size.to_pixels(rem);
+                let line = |ch: char| {
+                    let words = SharedString::from(ch.to_string());
+                    let run = style.to_run(words.len());
+                    window.text_system().shape_line(words, size, &[run], None)
+                };
+                *into.borrow_mut() = Some((line(o), line(n), style.line_height_in_pixels(rem)));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0();
+        let moving = crate::motion::place(move |b, clock, window, cx| {
+            let Some((old, new, height)) = &*shaped.borrow() else { return };
+            // (Its own time since the change; the window behind, or motion turned down: where it ends.)
+            let p = if clock.is_some() { apple_spring(started.elapsed().as_secs_f32(), ROLL_DUR, 0.18) } else { 1. };
+            let rows = f32::from(*height);
+            window.with_element_opacity(Some(p.clamp(0., 1.) * fn_), |window| {
+                let _ = new.paint(point(b.origin.x, b.origin.y + px((1. - p) * rows * dir)), *height, TextAlign::Left, None, window, cx);
+            });
+            window.with_element_opacity(Some((1. - p).clamp(0., 1.) * fo), |window| {
+                let _ = old.paint(point(b.origin.x, b.origin.y - px(p * rows * dir)), *height, TextAlign::Left, None, window, cx);
+            });
+        })
+        .absolute()
+        .inset_0();
+        row = row.child(div().relative().flex_none().overflow_hidden().child(div().opacity(0.).child(n.to_string())).child(shape).child(moving));
     }
     row
 }
@@ -204,6 +236,7 @@ impl Root {
             };
         }
         COVER.with(|c| c.set(None));
+        AWAY.with(|a| a.set(None));
         // (The song's pill gone with its song: its card closes.)
         if self.pill == Some(Pill::Music) && self.music.read(cx).0.is_none() {
             self.pill = None;
@@ -255,6 +288,9 @@ impl Root {
         let y = by + bh - h;
         let r = bh / 2. + (CARD_R - bh / 2.) * p.clamp(0., 1.);
         let shade = music_tone.map_or(hsla(0., 0., 0., 0.5), |t| ca(t, 0.32));
+        if opening {
+            AWAY.with(|a| a.set(Some(Bounds::new(point(px(x), px(y)), size(px(w.max(0.)), px(h.max(0.)))))));
+        }
         let card = div()
             .id("pill-card")
             .absolute()
@@ -718,4 +754,11 @@ fn spark(samples: Vec<f32>, w: f32, h: f32, tone: Hsla) -> impl IntoElement {
     .w(px(w))
     .h(px(h))
     .flex_none()
+}
+
+/// Whether `at` is kept from the mouse only by an open card's see-through room, not by the card: what moves there
+/// (a song title's words, the playing bars) goes on moving (motion.rs), as nothing covers it to the eye. Taken for
+/// covered, it stood still and moved on only when its part was drawn again: jerks of a word or two at a time.
+pub fn only_away_over(at: Point<Pixels>) -> bool {
+    AWAY.with(|a| a.get()).is_some_and(|card| !card.contains(&at))
 }

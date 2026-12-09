@@ -443,7 +443,7 @@ impl Parser {
 
 /// C#'s `(?<sign>-)?(?<n>\d[\d,\.]*\d|\d)\s*(?<k>[kKmMbBtT](?![\p{L}]))?`: the look-ahead (not in the regex crate) is
 /// checked by hand in `number_in`; when it fails the match is the same without `k`.
-static NUMBER_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?P<sign>-)?(?P<n>\d[\d,\.]*\d|\d)\s*(?P<k>[kKmMbBtT])?").unwrap());
+static NUMBER_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?P<sign>-)?(?P<n>(?-u:\d)[0-9,\.]*(?-u:\d)|(?-u:\d))(?-u:\s)*(?P<k>[kKmMbBtT])?").unwrap());
 static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{L}").unwrap());
 
 /// The first number in a text read off the screen, as games write them: "1,234", "1.234.567", "12.5", "3.2K",

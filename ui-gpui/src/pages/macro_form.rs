@@ -2669,7 +2669,7 @@ fn take_picture(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                             old.pic.image.remove_asset(cx);
                         }
                         if !has(&f.m, "recordedSize") {
-                            set(&mut f.m, "recordedSize", json!({ "w": w, "h": h }));
+                            set(&mut f.m, "recordedSize", json!({ "w": w.round() as i64, "h": h.round() as i64 }));
                         }
                         #[cfg(feature = "shot")]
                         shot_drag(r, window, cx);
@@ -2998,7 +2998,7 @@ pub fn on_event(r: &mut Root, name: &str, data: &Value, window: &mut Window, cx:
                 if let Some(l) = f.steps_mut() {
                     l.extend(steps.iter().cloned());
                 }
-                set(&mut f.m, "recordedSize", json!({ "w": num(data, "w"), "h": num(data, "h") }));
+                set(&mut f.m, "recordedSize", json!({ "w": num(data, "w").round() as i64, "h": num(data, "h").round() as i64 }));
                 f.adding = false;
             } else {
                 f.pending = Some(data.clone());
@@ -6348,7 +6348,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     if let Some(l) = form.steps_mut() {
                         *l = arr(&p, "steps").to_vec();
                     }
-                    set(&mut form.m, "recordedSize", json!({ "w": num(&p, "w"), "h": num(&p, "h") }));
+                    set(&mut form.m, "recordedSize", json!({ "w": num(&p, "w").round() as i64, "h": num(&p, "h").round() as i64 }));
                     form.open = None;
                     form.remap(|_| None);
                 }

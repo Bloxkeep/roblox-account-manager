@@ -113,7 +113,7 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     multi_instance::enable();
     if !multi_instance::armed() {
         // A Roblox client is open here: its own name is its event until it closes, so nothing can be held.
-        c.check("several names held (skipped: a Roblox client is open)", true, ());
+        c.skip("several names held", "a Roblox client is open");
         multi_instance::disable();
         return;
     }
@@ -140,7 +140,7 @@ async fn launch_warning(c: &mut Checks) {
     let (app, _said) = app();
     unlock(&app).await;
     let Some(installed) = app.installs().client.filter(|cl| !cl.folder.is_empty()) else {
-        c.check("launch warning (skipped: no Roblox installed here)", true, ());
+        c.skip("launch warning", "no Roblox installed here");
         return;
     };
     let warning = |verdict: &str| {

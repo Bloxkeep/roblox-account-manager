@@ -60,10 +60,12 @@ pub mod power;
 pub mod presence;
 pub mod presets;
 pub mod processes;
+pub mod recap;
 pub mod rejoin;
 pub mod rejoin_place;
 pub mod relaunch;
 pub mod remote;
+pub mod own_builds;
 pub mod remote_page;
 pub mod roblox_updates;
 pub mod roblox_words;
@@ -128,6 +130,7 @@ pub struct App {
     pub rejoin_place: rejoin_place::RejoinPlaceState,
     pub relaunch: relaunch::RelaunchState,
     pub remote: remote::RemoteState,
+    pub own_builds: own_builds::OwnBuildsState,
     pub roblox_updates: roblox_updates::RobloxUpdatesState,
     pub robux: robux::RobuxState,
     pub schedule: schedule::ScheduleState,

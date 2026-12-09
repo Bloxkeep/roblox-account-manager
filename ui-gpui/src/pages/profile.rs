@@ -415,7 +415,7 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
     r.profile.load_ask = ask;
     count_games(r, user, cookie.clone(), cx);
     ask_hours(r, user, cx);
-    let rx = roblox::run(move || roblox::profile(&cookie, user));
+    let rx = roblox::run(move || roblox::profile(&cookie, &cookie, user));
     reply(rx, cx, move |r, got, cx| {
         // Overtaken (another account, or asked again since): dropped.
         if r.profile.load_ask != ask || r.profile.of != user {
@@ -471,7 +471,8 @@ pub fn open_person(r: &mut Root, user: i64, cx: &mut Context<Root>) {
     ask_block(r, cx);
     r.games.view = crate::pages::games::View::Profile;
     count_games(r, user, String::new(), cx);
-    let rx = roblox::run(move || roblox::profile("", user));
+    let viewer = friends::signed(r).map(|s| s.2).unwrap_or_default();
+    let rx = roblox::run(move || roblox::profile("", &viewer, user));
     reply(rx, cx, move |r, got, cx| {
         if let Some(p) = r.profile.person.as_mut().filter(|p| p.0 == user) {
             p.1 = Some(got);
@@ -2182,6 +2183,28 @@ fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool, cx: &mut C
         // (Names hidden, Settings › Appearance: the account's own profile goes by its first letter too, and without
         // its @name: only the names in the app's own list were shortened.)
         .truncate().child(if own && root.hides_names() { crate::val::first_only(&p.display) } else { p.display.clone() });
+    // Roblox's marks after the name, in Roblox's order and size: verified (a blue plate, its tick white), Roblox Plus,
+    // Roblox's staff (the last two in the words' colour).
+    let title = div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(title)
+        .when(p.verified || p.plus || p.staff, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .when(p.verified, |d| {
+                        d.child(div().relative().size(px(24.)).flex_none().child(icon("verifiedPlate", 24., rgb(0x335fff).into())).child(div().absolute().inset_0().child(icon("verifiedCheck", 24., rgb(0xffffff).into()))))
+                    })
+                    .when(p.plus, |d| d.child(icon("robloxPlus", 24., c(TEXT))))
+                    .when(p.staff, |d| d.child(icon("robloxStaff", 24., c(TEXT)))),
+            )
+        });
     // Their "About", its first line, under their name (Roblox has no status any more; this is theirs).
     let about = p.about.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string);
     let words = div()

@@ -60,12 +60,13 @@ pub fn folder() -> PathBuf {
     documents().map(|d| d.join("Bloxkeep")).unwrap_or_else(|| PathBuf::from("Bloxkeep"))
 }
 
-/// A file's name as a step may give it: letters, digits, spaces, - and _, up to 40.
-pub static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{N} _\-]{1,40}$").expect("file name pattern"));
+/// A file's name as a step may give it: letters, digits, spaces, - and _ (up to 40, counted in `file_name_ok`: `{1,40}`
+/// of a class holding every letter in Unicode built a 2 MB matcher, `+` builds one of 50 KB).
+pub static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{N} _\-]+$").expect("file name pattern"));
 
 /// FILE_NAME as .NET matched it: a character past U+FFFF was two UTF-16 halves there, neither a letter nor a digit.
 pub fn file_name_ok(name: &str) -> bool {
-    FILE_NAME.is_match(name) && name.chars().all(|c| (c as u32) <= 0xFFFF)
+    FILE_NAME.is_match(name) && name.chars().count() <= 40 && name.chars().all(|c| (c as u32) <= 0xFFFF)
 }
 
 fn path_of(name: &str) -> Res<PathBuf> {

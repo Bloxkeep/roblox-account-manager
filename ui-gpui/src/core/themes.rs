@@ -220,8 +220,8 @@ pub fn hex(text: Option<&str>) -> Option<String> {
 }
 
 // .NET's `$` also matches before a final "\n": `\n?\z` here.
-static VAULT_PICTURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^vault-picture-[0-9a-f]{8}-\d{1,20}\.(png|jpe?g|webp|gif|bmp)\n?\z").unwrap());
-static THEME_MEDIA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^theme-background-\d{1,20}\.(png|jpe?g|webp|gif|bmp|mp4|webm)\n?\z").unwrap());
+static VAULT_PICTURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^vault-picture-[0-9a-f]{8}-(?-u:\d){1,20}\.(png|jpe?g|webp|gif|bmp)\n?\z").unwrap());
+static THEME_MEDIA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^theme-background-(?-u:\d){1,20}\.(png|jpe?g|webp|gif|bmp|mp4|webm)\n?\z").unwrap());
 
 /// The only files the page may load from the pictures folder: the custom theme's (theme-background-<time>.png…)
 /// and each vault's (vault-picture-<id>-<time>.png…).

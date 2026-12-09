@@ -425,7 +425,12 @@ impl App {
         match macro_rules::read(json) {
             Ok(m) => Ok(m),
             Err(Fail::User(text)) => Err(Fail::User(text)),
-            Err(_) => Err(user(l::t("That isn't a macro."))),
+            Err(e) => {
+                // The person sees the short line; what the reading tripped on goes to error.log, so a refusal can be
+                // traced from the log alone.
+                log::note(&format!("Macro refused as not a macro: {e}"));
+                Err(user(l::t("That isn't a macro.")))
+            }
         }
     }
 

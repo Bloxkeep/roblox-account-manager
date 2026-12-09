@@ -10,7 +10,7 @@ use super::App;
 use super::controller::{INSTALL_CACHE_LIFETIME, REGISTRY_CACHE_LIFETIME};
 use crate::core::base::{Cancel, Guid, Res, Stamp};
 use crate::core::roblox_installs::{self, ClientVersion};
-use crate::core::{l, multi_instance, roblox_api, roblox_launcher, rt, win_kit};
+use crate::core::{l, multi_instance, roblox_api, roblox_builds, roblox_launcher, rt, win_kit};
 
 /// The instance fields AppController.Installs.cs declares.
 #[derive(Default)]
@@ -70,6 +70,10 @@ pub struct RobloxVersionInfo {
     pub updating: bool,
     pub old_windows: i32,
     pub reopens: i32,
+    /// Windows open on Bloxkeep's own builds (roblox_builds): Bloxkeep updates them, nothing has to close.
+    pub own: bool,
+    /// The build on its way, and how far: ("0.751.0.…", 0-100).
+    pub downloading: Option<(String, u64)>,
 }
 
 /// .NET's Version.TryParse: two to four whole numbers; a part not given counts below 0 (1.2 < 1.2.0).
@@ -107,8 +111,11 @@ pub fn read_installs(via: &str, custom: &str) -> (InstallsInfo, Option<String>) 
         crate::core::roblox_setup::check_roblox_file(&exe);
     }
     let used = roblox_installs::usable_handler_path().or_else(|| roblox_launcher::fallback_launcher().map(|f| f.0));
+    // Bloxkeep's own builds (roblox_builds) when this option opens on them: nothing but Bloxkeep updates those, so no
+    // launcher is named to update them either. Until the first one is here, what Roblox has installed is shown.
+    let own = roblox_builds::applies_to(via);
     // PORT: the C# let ClientFor's exception go up from here; roblox_installs::client_for answers None instead.
-    let client = roblox_installs::client_for(via, custom);
+    let client = own.then(roblox_builds::current_client).flatten().or_else(|| roblox_installs::client_for(via, custom));
     // Each of these scans folders and the registry: once each per read.
     let vng = roblox_installs::find_vng_client().is_some();
     let direct = vng || roblox_installs::find_any_client().is_some();
@@ -124,7 +131,7 @@ pub fn read_installs(via: &str, custom: &str) -> (InstallsInfo, Option<String>) 
         vng,
         voidstrap: roblox_installs::find_bootstrapper("Voidstrap").is_some(),
     };
-    (installs, roblox_installs::updater_for(via, custom))
+    (installs, if own { None } else { roblox_installs::updater_for(via, custom) })
 }
 
 impl App {
@@ -204,9 +211,9 @@ impl App {
     pub fn roblox_version_dto(&self) -> RobloxVersionInfo {
         let installed = self.installs().client;
         let latest = self.updates.latest_roblox.borrow().clone();
-        // Roblox can ship a new build under the same version number: the build folder ("version-<hash>") tells them
-        // apart. A newer number than Roblox serves (another channel) still counts as up to date.
-        let same_build = matches!((&installed, &latest), (Some(i), Some(l)) if i.folder == l.folder);
+        // The same build: the same folder, or the same number in another folder (roblox_installs::is_behind). A newer
+        // number than Roblox serves (another channel) still counts as up to date.
+        let same_build = matches!((&installed, &latest), (Some(i), Some(l)) if roblox_installs::same_build(i, l));
         let newer = match (&installed, &latest) {
             (Some(i), Some(l)) => matches!((net_version(Some(&i.version)), net_version(Some(&l.version))), (Some(have), Some(latest)) if have > latest),
             _ => false,
@@ -232,6 +239,11 @@ impl App {
             up_to_date = Some(true);
         }
         let launch_via = self.controller.vault.borrow().as_ref().map(|v| v.data().settings.launch_via.clone());
+        let own = roblox_builds::applies_to(launch_via.as_deref().unwrap_or("auto"));
+        let downloading = own
+            .then(roblox_builds::wanted_build)
+            .flatten()
+            .and_then(|(folder, version)| roblox_builds::job(&folder).filter(|j| j.running).map(|j| (version, if j.total > 0 { j.done * 100 / j.total } else { 0 })));
         let updater = self.installs.updater_exe.borrow().clone().map(|u| {
             if roblox_installs::is_own_installer(Some(&u)) { "Roblox".to_string() } else { win_kit::file_stem(&u) }
         });
@@ -249,6 +261,8 @@ impl App {
             updating: self.controller.roblox_updating.get() || self.roblox_updates.update_reopen_since.get().is_some(),
             old_windows,
             reopens,
+            own,
+            downloading,
         }
     }
 

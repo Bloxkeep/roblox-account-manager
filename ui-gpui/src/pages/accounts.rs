@@ -1011,6 +1011,28 @@ fn cover_of(root: &Root, place: Option<i64>) -> Option<String> {
     place.and_then(|p| root.looks.get(&p)).and_then(|l| l.get("cover")).and_then(Value::as_str).filter(|u| !u.is_empty()).map(str::to_string)
 }
 
+/// The wide picture of the game an account is playing, behind its card, its line and its detail: none on Roblox's
+/// home screen, nor while dropped or held at a bot check (its state in red says that, a game's picture would not).
+pub(crate) fn playing_cover(root: &Root, a: &Value) -> Option<String> {
+    if in_menu(a) || is_kicked(a) || held(a) {
+        return None;
+    }
+    cover_of(root, game_place(a))
+}
+
+/// How a game's picture melts behind an account, from which sides (hundredths of its width or height). Fainter on a
+/// light theme: the dark words laid over its edge still read there, as the light ones do on a dark one.
+pub(crate) fn banner_fade(left: u8, right: u8, top: u8, foot: u8, most: u8) -> images::Fade {
+    let dark = !light();
+    images::Fade { left, right, top, foot, most: if dark { most } else { (most as f32 * 0.72) as u8 }, dark }
+}
+
+/// A game's picture melting into what is under it, filling a box of `w`×`h` (absolute: placed by the caller).
+pub(crate) fn banner_el(url: &str, w: f32, h: f32, fade: images::Fade, cx: &mut App) -> Option<Div> {
+    let p = images::banner_at(url, w, h, fade, cx)?;
+    Some(div().absolute().w(px(w)).h(px(h)).child(img(p).size_full().object_fit(ObjectFit::Cover)))
+}
+
 /// Picks or drops one account (a card or a tile is a tick box: the bar below acts on all those picked). With Shift,
 /// every one shown from the last clicked to this one is picked (app.js's onCardClick).
 fn toggle(r: &mut Root, id: &str, shift: bool, cx: &App) {
@@ -3361,8 +3383,19 @@ fn card(root: &Root, a: &Value, w: f32, lines: usize, cx: &mut Context<Root>) ->
     let playing = game_icon(a);
     let (ground, ground_hot, line_col, line_hot) = toned(if rich() { playing.as_deref().and_then(|u| crate::images::tone(u, cx)) } else { None });
     let game_pic = if rich() { playing.as_deref().and_then(|u| crate::images::pic_sq(u, 18., cx)) } else { None };
+    // Playing: the game's wide picture behind the card's right, melting leftward into the card and down before its
+    // foot (the buttons stand on the card's own ground). As tall as the part above the foot's hairline, its own 16:9
+    // where the card is wide enough, cut from its middle where it isn't.
+    let art_h = h - 57.;
+    let art_w = (w * 0.64).min(art_h * 16. / 9.).floor();
+    let art = playing_cover(root, a).and_then(|u| banner_el(&u, art_w, art_h, banner_fade(82, 0, 0, 34, 70), cx));
+    let behind = art.is_some();
+    let robux = robux.map(|r| if behind { r.px(px(7.)).h(px(20.)).rounded(px(6.)).bg(ca(RAISED, 0.86)) } else { r });
+    // (A tag laid on the picture keeps a ground of the card's own under its faint one, so its word reads.)
+    let tags: Vec<Div> = if behind { tags.into_iter().map(|t| div().flex_none().rounded(px(6.)).bg(ca(RAISED, 0.9)).child(t)).collect() } else { tags };
     let body = hot_block(SharedString::from(format!("card-{id}")), R_CARD)
         .lift(3.)
+        .children(art.map(|p| div().absolute().inset_0().rounded(px(R_CARD)).overflow_hidden().child(p.top_0().right_0())))
         .child(spot(root, &id, R_CARD))
         .w(px(w))
         .h(px(h))

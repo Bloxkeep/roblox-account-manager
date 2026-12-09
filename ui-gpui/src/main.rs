@@ -24,6 +24,7 @@ mod crisp;
 mod duo_icons;
 mod frame;
 mod frame_tally;
+mod game_stats;
 mod heap;
 mod mem_regions;
 mod mem_tally;
@@ -49,6 +50,7 @@ mod prefs;
 mod pages;
 mod roblox;
 mod roblox_codes;
+mod recap_shape;
 mod scene;
 mod live;
 mod near;
@@ -181,6 +183,17 @@ fn main() {
     if let (Some(path), Some(password)) = (arg("--core-vault-test"), arg("--password")) {
         std::process::exit(core::selftest::vault(&path, &password));
     }
+    // --recap-card SPEC OUT: the month's Recap card drawn from the page's words (a JSON file) into a PNG, to look at.
+    #[cfg(feature = "core")]
+    if let (Some(spec), Some(out)) = (arg("--recap-card"), arg("--out")) {
+        std::process::exit(match core::recap_card::check(&spec, &out) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        });
+    }
     // --core-log-replay FILE: a Roblox log read as the watcher reads it, one line a change of state.
     #[cfg(feature = "core")]
     if let Some(file) = arg("--core-log-replay") {
@@ -277,6 +290,11 @@ fn run_ui(link: Option<(link::Link, futures::channel::mpsc::UnboundedReceiver<li
         cx.set_reduce_motion(false);
         crate::theme::dress(cx);
         images::init(cx);
+        // (A screenshot's hidden window doesn't take numbers from games.)
+        if shot.is_none() {
+            game_stats::start();
+            game_stats::automatic::resume();
+        }
         frame_tally::start(cx);
         mem_tally::start(cx);
         // The keys: Ctrl+K to the search, Tab and Shift+Tab through the controls, Alt+arrows for Back and Forward.
@@ -304,6 +322,7 @@ fn run_ui(link: Option<(link::Link, futures::channel::mpsc::UnboundedReceiver<li
             KeyBinding::new("space", shell::CardPick, Some("Bloxkeep && !Input")),
         ]);
         pages::palette::bind(cx);
+        pages::recap::bind(cx);
         let fonts = ["Regular", "Medium", "SemiBold", "Bold"]
             .iter()
             .filter_map(|w| std::fs::read(assets.join(format!("fonts/BeVietnamPro-{w}.ttf"))).ok())

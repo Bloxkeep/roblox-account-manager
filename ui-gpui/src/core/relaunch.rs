@@ -95,7 +95,7 @@ fn random_bytes(n: usize) -> Res<Vec<u8>> {
 const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
 
 /// ProtectedData.Protect / Unprotect with DataProtectionScope.CurrentUser (CRYPTPROTECT_UI_FORBIDDEN, as .NET passes).
-fn dpapi(data: &[u8], entropy: &[u8], protect: bool) -> Res<Vec<u8>> {
+pub(crate) fn dpapi(data: &[u8], entropy: &[u8], protect: bool) -> Res<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
     let extra = CRYPT_INTEGER_BLOB { cbData: entropy.len() as u32, pbData: entropy.as_ptr() as *mut u8 };
     let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };

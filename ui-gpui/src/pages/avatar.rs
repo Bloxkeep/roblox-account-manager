@@ -154,6 +154,17 @@ pub(crate) fn ticket() -> u64 {
 }
 
 impl Data {
+    /// The model goes (forget_if_away); it is asked for again when the page shows, the flat picture standing meanwhile.
+    /// One being changed is left: the change waits for its new model.
+    pub(crate) fn forget_model(&mut self) {
+        if self.swapping || self.solid.is_none() {
+            return;
+        }
+        self.solid = None;
+        self.asked_solid = false;
+        self.solid_ask = 0;
+    }
+
     /// Put away with its tab (pages/tabs.rs): nothing is on its way any more, so what is missing is asked again.
     pub fn rest(&mut self) {
         self.loading = false;
@@ -708,6 +719,8 @@ thread_local! {
     /// The last models by what they are of (the user, and roblox::Avatar::key: body and look): R6 to R15 and back, or
     /// a look worn again, shows at once instead of waiting for Roblox to make the same model anew.
     static LOOK_MODELS: std::cell::RefCell<Vec<(i64, String, Kept)>> = Default::default();
+    /// When the 3D box was last laid out (shown), for `forget_if_away`.
+    static STAGE_SHOWN: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }
 
 /// A model and Roblox's address of it.
@@ -715,6 +728,23 @@ type Kept = (std::sync::Arc<crate::mesh::Model>, String);
 
 /// How many models LOOK_MODELS keeps (each holds its pictures whole, megabytes).
 const LOOK_MODELS_KEPT: usize = 4;
+
+/// How long the 3D box may be out of sight before the models go (as long as a picture no window shows, images.rs).
+const MODELS_AWAY: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// The 3D box hasn't shown for MODELS_AWAY: every model kept goes (each holds its pictures whole, megabytes, and every
+/// account looked at kept its own for the run). Back on the page, the flat picture shows and Roblox is asked again.
+/// Called every 10 s by the shell.
+pub fn forget_if_away(r: &mut Root) {
+    if !STAGE_SHOWN.get().is_some_and(|t| t.elapsed() >= MODELS_AWAY) {
+        return;
+    }
+    STAGE_SHOWN.set(None);
+    MODELS.with(|m| *m.borrow_mut() = Default::default());
+    LOOK_MODELS.with(|l| *l.borrow_mut() = Vec::new());
+    r.avatar.forget_model();
+    crate::pages::tabs::forget_models(r);
+}
 
 /// The model shown is the avatar's as read: kept under what it is of.
 fn remember(r: &Root) {
@@ -1776,7 +1806,17 @@ fn stage(root: &Root, a: &Avatar, side: f32, cx: &mut Context<Root>) -> Stateful
                 cx.notify();
             }),
         )
-        .child(canvas(|bounds: Bounds<Pixels>, _, _| STAGE_AT.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0())
+        .child(
+            canvas(
+                |bounds: Bounds<Pixels>, _, _| {
+                    STAGE_AT.set(Some(bounds));
+                    STAGE_SHOWN.set(Some(std::time::Instant::now()));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
         .on_hover(cx.listener(|r, over: &bool, _, cx| {
             r.avatar.over = *over;
             start_spin(r, cx);

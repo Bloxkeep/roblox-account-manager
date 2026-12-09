@@ -111,7 +111,9 @@ pub fn applies_to(launch_via: &str) -> bool {
 /// be made (said in error.log; the window opens without mods).
 pub fn mod_copy(client: Option<&str>) -> Option<String> {
     let client = client?;
-    if !installs::is_roblox_own(client) {
+    // Bloxkeep's own builds (roblox_builds) are always the one to play on: no live build to be behind.
+    let ours = crate::core::roblox_builds::is_ours(client);
+    if !installs::is_roblox_own(client) && !ours {
         return None;
     }
     sync(&builds_beside(client), &BTreeMap::new());
@@ -121,7 +123,7 @@ pub fn mod_copy(client: Option<&str>) -> Option<String> {
     }
     let source = Path::new(client).parent()?.to_string_lossy().into_owned();
     let folder = Path::new(&source).file_name()?.to_string_lossy().into_owned();
-    if let Some(live) = installs::live_build().filter(|l| !l.eq_ignore_ascii_case(&folder)) {
+    if let Some(live) = installs::live_build().filter(|l| !ours && !l.eq_ignore_ascii_case(&folder)) {
         log::note(&format!("Roblox mods: not on this window, its build {} is behind Roblox's live {live} (Roblox updates it first).", short(&source)));
         return None;
     }

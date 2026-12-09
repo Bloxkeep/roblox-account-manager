@@ -44,6 +44,12 @@ if errorlevel 1 (popd & goto :fail)
 popd
 mkdir artifacts\app
 copy /y ui-gpui\target\release\bloxkeep-ui.exe artifacts\app\Bloxkeep.exe >nul || goto :fail
+rem The optional absolute path points to the stats collector built from its own Rust workspace.
+if defined BLOXKEEP_STATS_COLLECTOR (
+    copy /y "%BLOXKEEP_STATS_COLLECTOR%" artifacts\app\BloxkeepStats.exe >nul || goto :fail
+) else (
+    echo BloxkeepStats.exe not bundled. Set BLOXKEEP_STATS_COLLECTOR to enable automatic Game stats.
+)
 rem robocopy's exit codes below 8 mean it copied.
 robocopy ui-gpui\assets artifacts\app\assets /e /xf photo-keep.jpg tray.ico /njh /njs /ndl /nfl /np >nul
 if errorlevel 8 goto :fail

@@ -93,7 +93,14 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let updating = flag(rv, "updating");
     let can_update = up_to_date == Some(false) && !updater.is_empty();
     let n_open = root.metrics(cx).get("robloxCount").and_then(Value::as_i64).unwrap_or(0);
-    let rv_text = if updating && !updater.is_empty() {
+    // Bloxkeep's own builds: it updates them itself and no window ever closes for it (core/roblox_builds.rs).
+    let own = flag(rv, "own");
+    let downloading = rv.get("downloading").and_then(Value::as_array).map(|d| (d.first().and_then(Value::as_str).unwrap_or_default().to_string(), d.get(1).and_then(Value::as_u64).unwrap_or(0)));
+    let rv_text = if let Some((v, p)) = &downloading {
+        root.i18n.tv("rbx.ownDownloading", &[("v", v), ("p", &p.to_string())])
+    } else if own && up_to_date != Some(false) {
+        root.tr("rbx.own")
+    } else if updating && !updater.is_empty() {
         root.i18n.tv("rbx.updateStarted", &[("l", updater)])
     } else if installed.is_empty() {
         root.tr("rbx.notInstalled")
@@ -195,7 +202,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 )
                 // (Up to date: the badge says it already, so the line under it says what that was checked against.)
                 .child(div().text_size(px(T_M)).line_height(px(18.)).text_color(c(MUTED)).child({
-                    let said = if up_to_date == Some(true) && !updating { root.tr("set.rbx.same") } else { rv_text };
+                    let said = if up_to_date == Some(true) && !updating && !own { root.tr("set.rbx.same") } else { rv_text };
                     if source.is_empty() { said } else { format!("{} · {} {source}", said.trim_end_matches('.'), root.tr("set.rbx.source")) }
                 })),
         )
@@ -224,7 +231,8 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         card.push(question(root, "rbx-update-q", root.tr("rbx.updateTitle"), q, root.tr("rbx.updateOk"), false, cx, |r, cx| update_roblox(r, cx)));
     }
     let old = rv.get("oldWindows").and_then(Value::as_i64).unwrap_or(0);
-    if old > 0 {
+    // (On Bloxkeep's builds a window on an older build just plays on: nothing to close and reopen.)
+    if old > 0 && !own {
         card.push(row(
             root.i18n.tn("rbx.oldWindows", old, &[]),
             Some(root.tr("rbx.oldWindowsDesc")),
@@ -248,18 +256,22 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         "keep" => "keep",
         _ => "idle",
     };
-    let mut upd = vec![row(
-        root.tr("rbx.auto"),
-        Some(root.tr(match when {
-            "now" => "rbx.autoDescNow",
-            "keep" => "rbx.autoDescKeep",
-            _ => "rbx.autoDesc",
-        })),
-        switch("s-rbx-auto", auto, cx, |r, on, cx| set(r, json!({ "autoUpdateRoblox": on }), cx)),
-    )];
-    if auto {
-        let items = ["idle", "keep", "now"].into_iter().map(|k| (k, root.tr(&format!("rbx.when.{k}")), false)).collect();
-        upd.push(row(root.tr("rbx.when"), None, chips(root, cx, "s-rbx-when", items, &when, |r, v, cx| set(r, json!({ "robloxUpdateWhen": v }), cx))));
+    let mut upd = Vec::new();
+    // (Bloxkeep updates its own builds itself: no switch, no "when".)
+    if !own {
+        upd.push(row(
+            root.tr("rbx.auto"),
+            Some(root.tr(match when {
+                "now" => "rbx.autoDescNow",
+                "keep" => "rbx.autoDescKeep",
+                _ => "rbx.autoDesc",
+            })),
+            switch("s-rbx-auto", auto, cx, |r, on, cx| set(r, json!({ "autoUpdateRoblox": on }), cx)),
+        ));
+        if auto {
+            let items = ["idle", "keep", "now"].into_iter().map(|k| (k, root.tr(&format!("rbx.when.{k}")), false)).collect();
+            upd.push(row(root.tr("rbx.when"), None, chips(root, cx, "s-rbx-when", items, &when, |r, v, cx| set(r, json!({ "robloxUpdateWhen": v }), cx))));
+        }
     }
     card.extend(upd);
 

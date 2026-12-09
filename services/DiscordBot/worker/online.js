@@ -55,6 +55,8 @@ export const GAMES_MAX = 20, DROPS_MAX = 20, ALTS_MAX = 500;
 /** A game shows with at least this many PCs on it, a radar line with this many PCs dropped there the same way (fewer
  * would point at someone); the radar looks this far back. */
 export const GAME_MIN = 3, RADAR_MIN = 3, RADAR_MINUTES = 15;
+/** A game shows as tracked with at least this many PCs tracking it. */
+export const TRACK_MIN = 2;
 export const GAMES_SHOWN = 12, BOARD_SHOWN = 10;
 /** The theme the app is in (app 1.0.21 on), for "Popular" in its theme picker: one of Bloxkeep's own by id; a custom
  * theme or "follow Windows" isn't sent. Shown with at least THEME_MIN PCs in it, the THEMES_SHOWN most used. */
@@ -108,6 +110,8 @@ export function readBeat(body) {
     held: body.update === 'waiting' && HELD.includes(body.held) ? body.held : null,
     // Watch remotely on (its private link is up): counted; the link itself is never sent.
     watching: body.watching === true,
+    // The games (Roblox places) whose numbers Game stats is taking in now (app 1.1.11 on): counted, for its Community.
+    tracking: ids(body.tracking, GAMES_MAX),
   };
 }
 
@@ -163,7 +167,12 @@ export function communityOf(here, drops, names, now, min = {}) {
   const board = [...here].filter(([, h]) => h.name && h.alts > 0).sort((a, b) => b[1].alts - a[1].alts || (a[1].since ?? 0) - (b[1].since ?? 0));
   const themes = [...inTheme].filter(([, n]) => n >= (min.theme ?? THEME_MIN)).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
     .slice(0, THEMES_SHOWN).map(([id, n]) => ({ id, pcs: n }));
-  return { pcs: here.size, alts, games, radar, themes, board: board.slice(0, BOARD_SHOWN).map(([, h]) => ({ name: h.name, alts: h.alts })), ranked: board.map(([id]) => id) };
+  const tracked = new Map();
+  for (const h of here.values())
+    for (const p of h.tracking ?? [])
+      tracked.set(p, (tracked.get(p) ?? 0) + 1);
+  const tracking = [...tracked].filter(([, n]) => n >= (min.track ?? TRACK_MIN));
+  return { pcs: here.size, alts, games, radar, themes, tracking, board: board.slice(0, BOARD_SHOWN).map(([, h]) => ({ name: h.name, alts: h.alts })), ranked: board.map(([id]) => id) };
 }
 
 /** The dashboard's key, made from the bot's token: only the link /online gives opens it, and a new token changes it. */

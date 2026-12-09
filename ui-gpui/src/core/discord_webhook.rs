@@ -174,11 +174,11 @@ static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| crate::net::builder().time
 // discord.com, discordapp.com and their canary./ptb. hosts, an optional API version, then the webhook's id and token.
 // (.NET's `$` also matches before a final "\n": `\n?\z` here.)
 static WEBHOOK_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^https://(?:(?:canary|ptb)\.)?discord(?:app)?\.com/api(?:/v\d{1,2})?/webhooks/(\d{17,20})/([A-Za-z0-9_\-]{50,100})/?\n?\z").unwrap());
-static ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{17,20}\n?\z").unwrap());
+    LazyLock::new(|| Regex::new(r"^https://(?:(?:canary|ptb)\.)?discord(?:app)?\.com/api(?:/v(?-u:\d){1,2})?/webhooks/((?-u:\d){17,20})/([A-Za-z0-9_\-]{50,100})/?\n?\z").unwrap());
+static ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?-u:\d){17,20}\n?\z").unwrap());
 static ESCAPE_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\\*_~`|>\[\]<@]").unwrap());
 // [text](https://…) → text: a link in plain text would make Discord add a preview of the page under the message.
-static LINK_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[((?:\\.|[^\]\\])*)\]\(https://[^)\s]+\)").unwrap());
+static LINK_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[((?:\\.|[^\]\\])*)\]\(https://[^)\t\n\x0B\x0C\r ]+\)").unwrap());
 
 /// A user or role id: 17–20 digits (what Discord's "Copy ID" gives).
 pub fn is_id(text: Option<&str>) -> bool {

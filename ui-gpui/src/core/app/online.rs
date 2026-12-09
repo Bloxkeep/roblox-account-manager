@@ -41,7 +41,9 @@ pub const BOARD_WORDS2: [&str; 16] = ["Fox", "Otter", "Panda", "Tiger", "Wolf", 
 
 static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 // .NET's `$` also matches before a final "\n": `\n?\z` here.
-static BOARD_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{N}][\p{L}\p{N} ._-]{1,19}\n?\z").unwrap());
+// (Its length, 2 to 20, is counted in board_name_of: `{1,19}` of a class holding every letter in Unicode built a 1 MB
+// matcher.)
+static BOARD_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{N}][\p{L}\p{N} ._-]+\n?\z").unwrap());
 
 /// An account dropped out since the last beat, for the bot's radar: its game (universe) and why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,6 +266,8 @@ impl App {
             "theme": if theme == themes::FOLLOW_WINDOWS || theme == themes::CUSTOM { None } else { Some(theme) },
             // Watch remotely on (its link up): counted by the bot; the link stays on this PC.
             "watching": matches!(crate::core::remote_watch::status(), crate::core::remote_watch::Status::Ready(_)),
+            // The games Game stats takes numbers from now (places): how many track each, in its Community.
+            "tracking": crate::game_stats::tracking_now(),
         });
         let outcome: Res<()> = async {
             let (status, text) = rt::blocking(move || post_online(&body)).await?;
@@ -483,7 +487,8 @@ impl App {
     pub fn board_name_of(name: Option<&str>) -> Option<String> {
         let normalized: String = name.unwrap_or("").nfc().collect();
         let tidy = SPACES.replace_all(&normalized, " ").trim().to_string();
-        if BOARD_NAME.is_match(&tidy) { Some(tidy) } else { None }
+        let length = tidy.strip_suffix('\n').unwrap_or(&tidy).chars().count();
+        if (2..=20).contains(&length) && BOARD_NAME.is_match(&tidy) { Some(tidy) } else { None }
     }
 
     /// {name}: on the alts board under this name; empty: off it. A name that isn't one is refused.

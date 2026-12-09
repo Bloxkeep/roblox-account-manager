@@ -181,6 +181,9 @@ pub fn main_core(args: &[String]) {
             // Velopack ends this step after 30 s, counted from before this process started: the question below is
             // answered by 22 s, which leaves time to delete the data (2026-10-30 review: 50 s were planned).
             let deadline = Instant::now() + Duration::from_secs(22);
+            // Clean RAM's task and its copy in Program Files: the task removes them itself, as an administrator (no
+            // question). Started first, beside the rest; its copy finishes alone if the step ends before it does.
+            let mut ram_task = crate::threads::call(|| crate::clean_ram::remove_for_uninstall(Duration::from_secs(20)));
             close_running_app();
             // The Roblox links back to the program Bloxkeep took them from.
             super::roblox_links::turn_off();
@@ -197,6 +200,13 @@ pub fn main_core(args: &[String]) {
             };
             // The caches go once, after the answer (delete_all_data clears them itself): before the question, held files
             // could take up to 24 s of the 30 that Velopack allows, and the question's own page makes the webview cache again.
+            // (Written before the data may go, so the log doesn't make the folder again.)
+            match ram_task.try_recv() {
+                Ok(Some(Ok(Some(Ok(()))))) => super::log::note("Uninstall: Clean RAM's task and its copy removed."),
+                Ok(Some(Ok(Some(Err(why))))) => super::log::note(&format!("Uninstall: Clean RAM's task wasn't removed ({why}).")),
+                Ok(Some(_)) => {}
+                _ => super::log::note("Uninstall: Clean RAM's task was told to remove itself; no answer yet."),
+            }
             if delete {
                 vault::delete_all_data();
             } else {
