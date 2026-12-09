@@ -1,6 +1,6 @@
 // RobloxCrashInfo.cs: what a Roblox window that ended on its own left behind, for error.log only: Roblox's crash reports
-// (logs\crashes\reports\*.dmp) written since it opened, and Windows' "Application Error" record for its process. Never
-// opens the process (Roblox's anti-cheat watches handles to it); read after it is gone.
+// (logs\crashes\reports\*.dmp) written since it opened, and Windows' "Application Error" record for its process. Read
+// after it is gone; its exit code comes from roblox_exit, the one place that holds a (query-only) handle to it.
 use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::Path;

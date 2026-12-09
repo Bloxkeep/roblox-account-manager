@@ -63,6 +63,7 @@ pub mod roblox_launcher;
 pub mod roblox_links;
 pub mod roblox_mods;
 pub mod roblox_crash_info;
+pub mod roblox_exit;
 pub mod roblox_log_watcher;
 pub mod roblox_processes;
 pub mod roblox_cookie_jar;
