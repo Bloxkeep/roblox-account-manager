@@ -521,6 +521,11 @@ fn take(v: &Value, now: i64) -> Result<(), String> {
             acc.name = clip(n, MOST_NAME);
         }
         acc.at = now;
+        // (A report holds every number tracked: one it no longer holds was turned off or isn't a stat.)
+        if !muted {
+            let sent: std::collections::HashSet<String> = stats.keys().map(|n| clip(n, MOST_NAME)).collect();
+            acc.stats.retain(|s| sent.contains(&s.name));
+        }
         for (name, raw) in stats.iter().filter(|_| !muted) {
             let name = clip(name, MOST_NAME);
             if name.is_empty() {
