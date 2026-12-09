@@ -391,6 +391,27 @@ impl App {
             && self.controller.presence.borrow().get(&account.user_id).is_some_and(|p| p.r#type == 0 || p.r#type == 1)
     }
 
+    /// Why this account's window would not go back, None when it may: the one rule for a window that ended
+    /// (should_rejoin) and one that dropped and is still open (the drop check), checked in this order, so the reason
+    /// logged is the one that decided. The person's choice first (auto-rejoin off; a reopen asked for goes ahead
+    /// whatever it says), then Roblox's (banned on Roblox, banned by the game: only the ban again), then where to:
+    /// none known. A window opened outside Bloxkeep that was in a game is said apart from one that never was in any.
+    pub(crate) fn held_back(&self, account: &Account, launch: &PendingLaunch, log: Option<&ClientState>, reopen: bool) -> Option<&'static str> {
+        if !reopen && !self.rejoin_on(account, launch.preset_id) {
+            Some("auto-rejoin off")
+        } else if account.banned == Some(true) {
+            Some("banned on Roblox")
+        } else if log.is_some_and(|l| l.banned_by_game) || self.game_ban_of(account, Some(rejoin_place(launch, log))).is_some() {
+            Some("banned by the game")
+        } else if rejoin_target(launch, log).is_some() {
+            None
+        } else if log.and_then(|l| l.chosen_place.or(l.place_id)).is_some_and(|p| p > 0) {
+            Some("opened outside Bloxkeep: its server may be a private one, not sent to a public one")
+        } else {
+            Some("opened without a game, in none since")
+        }
+    }
+
     /// The account when its window goes back; None (logged why) when it doesn't. `end`: what the close desk says
     /// follows; a reopen goes ahead whatever auto-rejoin says.
     pub(crate) fn should_rejoin(&self, account_id: Guid, launch: &Rc<PendingLaunch>, last_log: Option<&ClientState>, end: &End) -> Option<Account> {
@@ -410,24 +431,14 @@ impl App {
         if remove_launch(&mut self.rejoin.join_refused.borrow_mut(), launch) {
             return no("Roblox refused the join");
         }
-        let found = self.find_account(account_id);
-        let has_target = rejoin_target(launch, last_log).is_some();
-        let Some(found) = found.filter(|_| has_target) else {
-            return no(if !has_target { "opened without a game, in none since" } else { "account gone" });
+        let Some(found) = self.find_account(account_id) else {
+            return no("account gone");
         };
-        // Banned: a new window would only show the ban again, every few minutes for good.
-        if found.banned == Some(true) {
-            return no("banned on Roblox");
-        }
-        // Banned by the game: only Join Error 600 again.
-        if last_log.is_some_and(|l| l.banned_by_game) || self.game_ban_of(&found, Some(rejoin_place(launch, last_log))).is_some() {
-            return no("banned by the game");
+        if let Some(why) = self.held_back(&found, launch, last_log, restart) {
+            return no(why);
         }
         if restart {
             return Some(found);
-        }
-        if !self.rejoin_on(&found, launch.preset_id) {
-            return no("auto-rejoin off");
         }
         // A leave by choice, a sign-in from another device, or a code Roblox won't reconnect after: not a drop. (A
         // sign-in from another device is one again once that device has left: `free_again`.)
@@ -702,26 +713,17 @@ impl App {
                 log::note(&format!("Rejoin: window {} started a teleport {} s ago and never reached a server; taken as dropped.", info.0, secs(TELEPORT_DEAD) as i64));
             }
             let never_got_in = never_got_in || server_gone || teleport_dead;
+            // No rejoin follows (should_rejoin, the same rule): the window stays rather than closing for nothing.
             let account = self.find_account(id);
-            let go = (dropped || never_got_in)
-                && account.as_ref().is_some_and(|a| {
-                    self.rejoin_on(a, info.1.preset_id)
-                        && rejoin_target(&info.1, Some(&state)).is_some()
-                        // No rejoin follows (should_rejoin): the window stays rather than closing for nothing.
-                        && a.banned != Some(true)
-                        && self.game_ban_of(a, Some(rejoin_place(&info.1, Some(&state)))).is_none()
-                });
+            let held = match &account {
+                None => Some("account gone"),
+                Some(a) => self.held_back(a, &info.1, Some(&state), false),
+            };
+            let go = (dropped || never_got_in) && held.is_none();
             if !go {
                 // Once per window: why a drop doesn't lead to a rejoin.
-                if (dropped || never_got_in) && self.rejoin.rejoin_held_noted.borrow_mut().insert(info.0) {
+                if let Some(why) = held.filter(|_| (dropped || never_got_in) && self.rejoin.rejoin_held_noted.borrow_mut().insert(info.0)) {
                     self.note_drop_lines(id, info.0, "dropped, left open (not rejoined)");
-                    let why = match self.find_account(id) {
-                        None => "account gone",
-                        Some(held) if !self.rejoin_on(&held, info.1.preset_id) => "auto-rejoin off",
-                        Some(_) if rejoin_target(&info.1, Some(&state)).is_none() => "opened without a game, in none since",
-                        Some(held) if held.banned == Some(true) => "banned on Roblox",
-                        Some(_) => "banned by the game",
-                    };
                     log::note(&format!(
                         "Rejoin: window {} {}, left open ({why}).",
                         info.0,

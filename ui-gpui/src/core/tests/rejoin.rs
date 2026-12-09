@@ -1721,9 +1721,10 @@ async fn newer_drops(c: &mut Checks, r: &mut R) {
         r.clear_queue();
         app.on_session_ended(r.id, &home_launch, home_state.clone(), End::Rejoin);
         let home_target = r.queued_target();
+        // Settings' "Rejoin the same server" (on by default): the server it dropped from first.
         c.check(
-            "…into that game, any server",
-            home_target.as_ref().is_some_and(|t| t.place_id == PICKED && t.job_id.is_none()),
+            "…into that game, the server it dropped from first",
+            home_target.as_ref().is_some_and(|t| t.place_id == PICKED && t.job_id.as_deref() == Some("14a2746a-981f-4fed-92c9-d3a998eb8f4c")),
             format!("{home_target:?}"),
         );
         r.clear_queue();
@@ -1734,6 +1735,15 @@ async fn newer_drops(c: &mut Checks, r: &mut R) {
         r.tick().await;
         c.check("…but not one adopted from outside Bloxkeep: left open", !r.closing(), ());
         c.check("…nor rejoined once closed", !app.queue_rejoin(r.id, &adopted, home_state.as_ref(), End::Unasked) && r.queue_len() == 0, r.queue_len());
+        // error.log gives the reason that decided: it was in a game (a real log said "opened without a game" of windows
+        // in one), and auto-rejoin off comes first when it is off.
+        let why = last_rejoin_line();
+        c.check("…error.log says it was opened outside Bloxkeep, not that it had no game", why.contains("opened outside Bloxkeep") && !why.contains("without a game"), &why);
+        r.edit(|a| a.auto_rejoin = false);
+        let _ = app.queue_rejoin(r.id, &adopted, home_state.as_ref(), End::Unasked);
+        let why = last_rejoin_line();
+        c.check("…and with auto-rejoin off, that is the reason given", why.contains("(auto-rejoin off)"), &why);
+        r.edit(|a| a.auto_rejoin = true);
         // Left by choice there: not rejoined; and one that never was in a game has nowhere to go back to.
         r.new_window();
         let home_launch = home_run(r);
@@ -1747,10 +1757,18 @@ async fn newer_drops(c: &mut Checks, r: &mut R) {
         c.check("…one the person left there: not closed", !r.closing(), &left);
         c.check("…nor rejoined once closed (left there)", !app.queue_rejoin(r.id, &home_launch, left.as_ref(), End::Unasked) && r.queue_len() == 0, r.queue_len());
         c.check("…and a home-screen window never in a game isn't rejoined", !app.queue_rejoin(r.id, &home_launch, None, End::Unasked) && r.queue_len() == 0, r.queue_len());
+        let why = last_rejoin_line();
+        c.check("…said as without a game", why.contains("(opened without a game, in none since)"), &why);
         r.clear_queue();
         r.clear_closing();
     }
     let _ = me;
+}
+
+/// The last "Rejoin: account …" line in error.log.
+fn last_rejoin_line() -> String {
+    let text = std::fs::read_to_string(crate::core::vault::data_dir().join("error.log")).unwrap_or_default();
+    text.lines().rev().find(|l| l.contains("Rejoin: account")).unwrap_or("").to_string()
 }
 
 /// Roblox's join answers for windows that don't get in, playability, and rechecking a game's ban (lines 750-1018 of the C#).
