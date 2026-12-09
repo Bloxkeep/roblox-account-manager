@@ -956,36 +956,53 @@ impl Loan {
     }
 }
 
-/// Undoes a loan cut short by Bloxkeep closing (a nudge, a picture, a macro's turn): a window left all but invisible,
-/// told apart by HIDDEN_ALPHA, which nothing else uses, made visible again. A macro's turn leaves its unseen window
-/// layered but not click-through: undone the same way. A window lent now is unseen on purpose and left alone.
+/// Undoes what a loan left on a Roblox window it no longer has (a nudge, a picture or a macro's turn cut short by
+/// Bloxkeep closing, or a style change that landed after its give-back): a window left all but invisible, told apart by
+/// HIDDEN_ALPHA, which nothing else uses, made visible again; and a window left click-through, which Roblox never makes
+/// its own window, made clickable again: seen, it took no click and so no key either, and nothing else looked for it.
+/// A macro's turn leaves its unseen window layered but not click-through: undone the same way. A window lent now is
+/// unseen on purpose and left alone.
 pub fn recover(windows: &[isize]) {
     const OURS: i32 = WS_EX_LAYERED | WS_EX_TRANSPARENT;
     let mut recovered: Vec<u32> = Vec::new();
+    let mut clickable: Vec<u32> = Vec::new();
     for &win in windows {
-        if is_lent(win) || super::window_calls::busy(win) {
+        if is_lent(win) || super::window_calls::busy(win) || is_hung(win) {
             continue;
         }
         let ex = get_ex_style(win);
-        if (ex & WS_EX_LAYERED) == 0 {
+        if (ex & OURS) == 0 {
             continue;
         }
-        let Some((_, alpha, flags)) = layered_attributes(win) else {
-            continue;
-        };
-        if (flags & LWA_ALPHA) == 0 || alpha != HIDDEN_ALPHA || is_hung(win) {
-            continue;
+        let layered = if (ex & WS_EX_LAYERED) != 0 { layered_attributes(win) } else { None };
+        let hidden = layered.is_some_and(|(_, alpha, flags)| (flags & LWA_ALPHA) != 0 && alpha == HIDDEN_ALPHA);
+        if hidden {
+            set_ex_style(win, ex & !OURS);
+            animations(win, true);
+            redraw(win);
+            recovered.push(pid_of(win));
+        } else if (ex & WS_EX_TRANSPARENT) != 0 {
+            // Layered with no opacity given (a change of style that landed after its loan was over) shows nothing either.
+            let no_opacity = layered.is_none_or(|(_, _, flags)| flags == 0);
+            let mask = if (ex & WS_EX_LAYERED) != 0 && no_opacity { OURS } else { WS_EX_TRANSPARENT };
+            set_ex_style(win, ex & !mask);
+            redraw(win);
+            clickable.push(pid_of(win));
         }
-        set_ex_style(win, ex & !OURS);
-        animations(win, true);
-        redraw(win);
-        recovered.push(pid_of(win));
     }
+    let pids = |p: &[u32]| p.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ");
     if !recovered.is_empty() {
         log::note(&format!(
             "Unseen window: made {} unseen Roblox window(s) visible again after a cut-short nudge or turn (pids {}).",
             recovered.len(),
-            recovered.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ")
+            pids(&recovered)
+        ));
+    }
+    if !clickable.is_empty() {
+        log::note(&format!(
+            "Click-through: {} Roblox window(s) took no clicks, left click-through by a nudge or turn; made clickable again (pids {}).",
+            clickable.len(),
+            pids(&clickable)
         ));
     }
 }

@@ -600,6 +600,34 @@ fn windows(r: &mut Rec<'_>) {
         loan.forget_front();
         loan.give_back_with(Some(false), wait);
         r.check("…and seen again at its give-back", !unseen(x), ());
+
+        // Seen but left click-through (a change of style that landed after its give-back): it took no click and so no
+        // key, and only the all-but-invisible ones were looked for.
+        // SAFETY: plain query.
+        let ex_of = |w: isize| unsafe { GetWindowLongW(h(w), GWL_EXSTYLE) as u32 };
+        let (seen_through, plain_through, bare_layered) = (next(), next(), next());
+        // SAFETY: plain calls on the test's own windows.
+        unsafe {
+            let ex = GetWindowLongW(h(seen_through), GWL_EXSTYLE);
+            SetWindowLongW(h(seen_through), GWL_EXSTYLE, ex | WS_EX_LAYERED as i32 | WS_EX_TRANSPARENT as i32);
+            SetLayeredWindowAttributes(h(seen_through), 0, 255, LWA_ALPHA);
+            let ex = GetWindowLongW(h(plain_through), GWL_EXSTYLE);
+            SetWindowLongW(h(plain_through), GWL_EXSTYLE, ex | WS_EX_TRANSPARENT as i32);
+            let ex = GetWindowLongW(h(bare_layered), GWL_EXSTYLE);
+            SetWindowLongW(h(bare_layered), GWL_EXSTYLE, ex | WS_EX_LAYERED as i32 | WS_EX_TRANSPARENT as i32);
+        }
+        wl::recover(&[seen_through, plain_through, bare_layered]);
+        r.check(
+            "recover: a seen window left click-through takes clicks again, its opacity kept",
+            ex_of(seen_through) & WS_EX_TRANSPARENT == 0 && ex_of(seen_through) & WS_EX_LAYERED != 0,
+            format!("{:#x}", ex_of(seen_through)),
+        );
+        r.check("…one click-through and not layered: takes clicks again", ex_of(plain_through) & WS_EX_TRANSPARENT == 0, format!("{:#x}", ex_of(plain_through)));
+        r.check(
+            "…one layered with no opacity given and click-through: neither any more",
+            ex_of(bare_layered) & (WS_EX_LAYERED | WS_EX_TRANSPARENT) == 0,
+            format!("{:#x}", ex_of(bare_layered)),
+        );
     }
 
     // ── a call into it that didn't answer in time (a Roblox held to little CPU): given back once it answers ──
