@@ -23,6 +23,7 @@ use crate::core::{
     roblox_input::RobloxInput,
     roblox_log_watcher::ClientState,
     roblox_game_settings, roblox_flags,
+    roblox_exit,
     roblox_processes::{self, PlayerProcess},
     rt,
     system_memory::{self, MemoryStatus},
@@ -340,6 +341,8 @@ impl App {
             }
             self.controller.running.borrow_mut().shift_remove(&id);
             self.persist_soon(); // the open clients on disk (see persist)
+            // Its exit code, from the handle held while it ran; the handle goes whatever follows.
+            let exit = roblox_exit::take(info.0);
             // Read before the log watcher drops the pid below, with the log's last lines (a leave logged right before quitting).
             let mut log = self.ended_state(info.0);
             // Roblox's own words on why it ended (roblox_words.rs), unless Bloxkeep closed it: the person's Close, a
@@ -413,11 +416,14 @@ impl App {
                     let pid = info.0;
                     let ran_for = Duration::from_secs_f64(now.secs_since(info.1.started_at.get()).max(0.0));
                     let last = log.as_ref().map(|l| l.status.clone()).unwrap_or_else(|| "no log".into());
+                    let cpu = crate::core::capacity::pc_busy();
                     crate::threads::run(move || {
+                        let pc = crate::core::system_memory::read();
                         let found = crate::core::roblox_crash_info::describe(pid, ran_for);
                         log::note(&format!(
-                            "Window {pid} ended on its own (last log: {last}): {}.",
-                            found.as_deref().unwrap_or("no crash report, no Windows error record")
+                            "Window {pid} ended on its own (last log: {last}): {}. How: {}.",
+                            found.as_deref().unwrap_or("no crash report, no Windows error record"),
+                            roblox_exit::describe(exit.as_ref(), &pc, cpu)
                         ));
                     });
                 }
@@ -465,6 +471,11 @@ impl App {
             });
         }
         if scan {
+            // A handle on each client while it runs, so its exit code can be read when it ends (roblox_exit).
+            for p in &players {
+                roblox_exit::watch(p.pid, p.created);
+            }
+            roblox_exit::keep_only(&pids);
             self.processes.last_scan_found_none.set(pids.is_empty());
             *self.processes.last_players.borrow_mut() = Some((players.clone(), now)); // the monitor tab's tiles use it (monitor_clients)
             roblox_processes::note_client_files(&players);
