@@ -1010,8 +1010,8 @@ end
     )
 }
 
-/// Made-up numbers for the screenshots: two days of farming for the accounts given (user id, name).
-#[cfg(feature = "shot")]
+/// Made-up numbers for the screenshots and the checks: two days of farming for the accounts given (user id, name).
+#[cfg(any(feature = "shot", feature = "core"))]
 pub fn seed_demo(users: &[(i64, String)], place: i64) {
     let now = crate::time::now_secs();
     let mut st = STORE.hold();
