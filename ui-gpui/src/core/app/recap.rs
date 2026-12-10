@@ -443,6 +443,8 @@ impl App {
             // Each day of the month: some account played it through.
             "fullDayList": (0..days_in_month).map(|i| full_days.contains(&i)).collect::<Vec<bool>>(),
             "dailySeconds": heat.iter().map(|d| (d.iter().sum::<f64>() * 3600.0) as i64).collect::<Vec<i64>>(),
+            // Each hour of the day (0 = midnight to 1, local), every day and account together: the Recap's clock.
+            "hourSeconds": (0..24).map(|h| (heat.iter().map(|d| d[h]).sum::<f64>() * 3600.0) as i64).collect::<Vec<i64>>(),
             "fullStreak": {
                 "days": full_streak.0,
                 "account": full_streak.1,

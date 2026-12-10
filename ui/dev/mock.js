@@ -1406,11 +1406,14 @@
           const badgeNames = solo ? ['Welcome to Brookhaven!', 'Bought a House', 'Met the Mayor', 'Night Owl'] : ['Welcome!', 'Reached the Second Sea', 'Defeated Darkbeard', 'Awakened Fruit', 'Reached the Third Sea', 'Master of Swords', 'Got a Legendary Pet', 'Mega Neon!', 'First Trade', 'Bounty 1M', 'Soul Reaper Down', 'Race v4', 'Visited the Tiki Outpost', 'Mirage Island Found', 'Leviathan Hunter', 'Dough King Down', 'Cursed Captain Down'];
           const badges = badgeNames.map((name, i) => { const acc = accs[(i * 5 + 1) % accs.length], gi = solo ? 0 : i % 5 === 3 ? 1 : 0;
             return { account: acc.id, name, pic: games[g[gi]].iconUrl, at: Math.round(new Date(y, m - 1, 28 - i).getTime() / 1000), game: games[g[gi]].name }; });
+          // Each hour of the day: farming accounts left on through the night, the most at 23 h.
+          const hw = Array.from({ length: 24 }, (_, h) => solo ? (h >= 15 && h <= 22 ? 1 + (h - 15) * .2 : .08) : (h >= 20 || h < 3 ? 1.6 + (h === 23 ? .9 : 0) : h < 8 ? .9 : .55));
+          const hourSeconds = hw.map(x => Math.round(total * x / hw.reduce((s, y) => s + y, 0)));
           const before = solo ? null : { month: `${m === 1 ? y - 1 : y}-${String(m === 1 ? 12 : m - 1).padStart(2, '0')}`, monthNumber: m === 1 ? 12 : m - 1, totalSeconds: Math.round(total / 1.31), nightSeconds: Math.round(total * .19) };
           return { month: key, year: y, monthNumber: m, done: true, from: new Date(y, m - 1, 1).toISOString(), to: new Date(y, m, 1).toISOString(), daysInMonth: dim, totalSeconds: total, accountCount: accs.length,
             accounts: accs, gameCount: solo ? 2 : 7, games: gs, peak: { accounts: accs.length, at: new Date(y, m - 1, 14, 2, 30).toISOString() },
             nightSeconds: accs.reduce((s, x) => s + x.nightSeconds, 0), drops: solo ? 2 : 31, dropKinds: solo ? [{ kind: 'kicked', times: 2 }] : [{ kind: 'idle', times: 14 }, { kind: 'kicked', times: 9 }, { kind: 'elsewhere', times: 5 }, { kind: 'other', times: 3 }], rejoins: solo ? 0 : 27,
-            daysPlayed: dailySeconds.filter(x => x > 0).length, playStreak: solo ? 9 : dim, fullDays: solo ? 0 : 19, fullDayList: Array.from({ length: dim }, (_, d) => !solo && d >= 4 && d < 23), dailySeconds,
+            daysPlayed: dailySeconds.filter(x => x > 0).length, playStreak: solo ? 9 : dim, fullDays: solo ? 0 : 19, fullDayList: Array.from({ length: dim }, (_, d) => !solo && d >= 4 && d < 23), dailySeconds, hourSeconds,
             fullStreak: solo ? { days: 0 } : { days: 19, account: accs[0].id, label: accs[0].label, lastDay: 23 }, busiestDay: { day: 14, seconds: Math.max(...dailySeconds) },
             longest: { seconds: (solo ? 7.5 : 60) * H, account: accs[0].id, label: accs[0].label }, before, newGames, badges, months };
         }
