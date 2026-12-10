@@ -1754,7 +1754,9 @@ fn share(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32, window: &Window, c
     let switch = div().flex().flex_wrap().gap(px(8.)).children(months.iter().filter(|m| m["done"] == true || s(m, "key") == this).map(|m| {
         let key = s(m, "key").to_string();
         let on = key == this;
-        hot(SharedString::from(format!("rc-month-{key}")))
+        div()
+            .id(SharedString::from(format!("rc-month-{key}")))
+            .cursor_pointer()
             .px(px(12.))
             .py(px(5.))
             .rounded_full()
@@ -1978,12 +1980,13 @@ pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElemen
     let tile = 66.;
     let squad: Vec<Div> = faces
         .iter()
+        .take(if w >= 900. { 4 } else if w >= 760. { 2 } else { 0 })
         .enumerate()
         .map(|(i, u)| div().ml(px(if i == 0 { 0. } else { -12. })).relative().top(px([4., -6., 6., -2.][i % 4])).child(slab(pal::IVORY, pal::FACE_BASE, 16., 4., face_tile(u, tile, 16., pal::IVORY, cx))))
         .collect();
     let words = div()
         .flex_1()
-        .min_w_0()
+        .min_w(px(260.))
         .flex()
         .flex_col()
         .gap(px(4.))
@@ -1999,7 +2002,7 @@ pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElemen
                 .child(format!("{} · {}", r.i18n.tv("rc.intro.accounts", &[("n", &num(accounts))]), r.i18n.tv("rc.game.hours", &[("n", &num(hours_n))]))),
         );
     // Blocks as the video draws them, at the banner's edges.
-    let blocks = [(0.62, -14., 34., 14., pal::GREEN, 0x1f8a50), (0.9, 96., 26., -18., pal::BLUE, pal::BLUE_BASE), (0.46, 112., 22., 24., pal::RED, 0xa3322b)];
+    let blocks = [(0.38, -18., 30., 14., pal::GREEN, 0x1f8a50), (0.965, 104., 26., -18., pal::BLUE, pal::BLUE_BASE), (0.3, 126., 22., 24., pal::RED, 0xa3322b)];
     Some(
         div()
             .id("home-recap")
