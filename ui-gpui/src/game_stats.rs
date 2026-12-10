@@ -232,11 +232,55 @@ pub struct Store {
     /// Each place's universe, as Roblox told it: a game's places (a lobby and its matches) are kept as one game.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub universes: BTreeMap<i64, i64>,
+    /// How far the numbers older collectors kept have been cleaned up (`Store::tidy_old`).
+    #[serde(default)]
+    pub tidied: u32,
 }
+
+/// The clean-ups of numbers kept from older collectors that have been done (`Store::tidy_old`).
+const TIDIED: u32 = 1;
 
 #[derive(Deserialize, Default)]
 struct LegacyStore {
     accounts: BTreeMap<i64, Account>,
+}
+
+/// A number's name as the page shows it: a game's code name in words ("autosell_epic" Autosell Epic,
+/// "gemAmount" Gem Amount, "player_xp" Player XP). A name already in words ("Total Damage", "Money/s") stays as it is.
+pub fn label(name: &str) -> String {
+    let code = !name.contains(' ') && (name.contains('_') || name.chars().zip(name.chars().skip(1)).any(|(a, b)| a.is_lowercase() && b.is_uppercase()));
+    if !code {
+        return name.to_owned();
+    }
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut prev: Option<char> = None;
+    for ch in name.chars() {
+        let split = ch == '_' || ch == '-' || (ch.is_uppercase() && prev.is_some_and(|p| p.is_lowercase() || p.is_ascii_digit()));
+        if split && !word.is_empty() {
+            words.push(std::mem::take(&mut word));
+        }
+        if ch != '_' && ch != '-' {
+            word.push(ch);
+        }
+        prev = Some(ch);
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+        .iter()
+        .map(|w| {
+            // (Two letters that aren't a word of their own are a short form: XP, HP, ID.)
+            const WORDS: [&str; 22] = ["an", "as", "at", "be", "by", "do", "go", "he", "if", "in", "is", "it", "me", "my", "no", "of", "on", "or", "so", "to", "up", "we"];
+            if w.chars().count() == 2 && w.chars().all(char::is_alphabetic) && !WORDS.contains(&w.to_lowercase().as_str()) {
+                return w.to_uppercase();
+            }
+            let mut c = w.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn game_key(place: i64, name: &str) -> String {
@@ -288,6 +332,34 @@ impl Store {
             };
             into.insert(user, a);
         }
+    }
+
+    /// Numbers older collectors took for stats, gone once: a game's settings switches and its own bookkeeping (on/off,
+    /// a volume, "already in lobby"), which today's collector leaves out by where they sit in the game. Kept, they
+    /// read as a number that never moved and stayed between 0 and 1 on every account; a number played for moves.
+    /// Whether any went.
+    fn tidy_old(&mut self) -> bool {
+        if self.tidied >= TIDIED {
+            return false;
+        }
+        self.tidied = TIDIED;
+        let mut gone = false;
+        for accounts in self.games.values_mut() {
+            let still = |name: &str| {
+                accounts.values().filter_map(|a| a.stats.iter().find(|s| s.name == name)).all(|s| {
+                    s.kind != Kind::Text && s.points.iter().map(|p| p.1).chain([s.value]).all(|v| v == s.value && (0. ..=1.).contains(&v))
+                })
+            };
+            let names: BTreeSet<String> = accounts.values().flat_map(|a| a.stats.iter().map(|s| s.name.clone())).filter(|n| still(n)).collect();
+            if names.is_empty() {
+                continue;
+            }
+            gone = true;
+            for a in accounts.values_mut() {
+                a.stats.retain(|s| !names.contains(&s.name));
+            }
+        }
+        gone
     }
 
     fn account_for_report(&mut self, key: &str, user: i64, place: i64, game: &str) -> &mut Account {
@@ -346,11 +418,14 @@ static FILE: LazyLock<PathBuf> = LazyLock::new(|| {
 });
 
 static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| {
-    let store = if FILE.exists() {
+    let mut store: Store = if FILE.exists() {
         crate::net::saved("Game stats", &FILE).unwrap_or_default()
     } else {
         Store::from_legacy(crate::net::saved("Game stats", &FILE.with_file_name("game-stats.json")).unwrap_or_default())
     };
+    if store.tidy_old() {
+        DIRTY.store(true, Ordering::Release);
+    }
     Mutex::new(store)
 });
 /// Goes up each time something changes: the page redraws when it moved.
@@ -1244,5 +1319,24 @@ mod tests {
         assert_eq!(stat.live_change(90), Some((10_000_000., 20_000_000.)));
         stat.observe_recent(240, 20_000_000_000.);
         assert_eq!(stat.live_change(240), None);
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::label;
+
+    #[test]
+    fn names_read_as_words() {
+        assert_eq!(label("autosell_epic_shiny"), "Autosell Epic Shiny");
+        assert_eq!(label("player_xp"), "Player XP");
+        assert_eq!(label("gem_amount"), "Gem Amount");
+        assert_eq!(label("AlreadyInLobby"), "Already In Lobby");
+        assert_eq!(label("Total Damage"), "Total Damage");
+        assert_eq!(label("Money/s"), "Money/s");
+        assert_eq!(label("Money"), "Money");
+        assert_eq!(label("WaveNumber"), "Wave Number");
+        assert_eq!(label("time_to_go"), "Time To Go");
+        assert_eq!(label("hp_max"), "HP Max");
     }
 }

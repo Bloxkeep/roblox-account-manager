@@ -812,7 +812,7 @@ fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, per: g
         (None, Some(s)) => root.i18n.tv("gs.since", &[("n", &short(s))]),
         _ => String::new(),
     };
-    let label = if kind == Kind::Progress { root.i18n.tv("gs.highest", &[("name", name)]) } else { name.to_owned() };
+    let label = if kind == Kind::Progress { root.i18n.tv("gs.highest", &[("name", &game_stats::label(name))]) } else { game_stats::label(name) };
     let max = rows.iter().filter_map(|(_, a)| a.stat(name)).map(|s| s.max).fold(0., f64::max);
     // (A time left has no change or rate worth saying: it runs down and starts again.)
     if kind == Kind::Time {
@@ -888,7 +888,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
     }
     let mut block = surface().flex().flex_col().child(strip);
     if let Some((name, kind)) = picked.and_then(|p| numeric.iter().find(|(n, _)| n == p)) {
-        let label = if *kind == Kind::Progress { root.i18n.tv("gs.highest", &[("name", name)]) } else { name.clone() };
+        let label = if *kind == Kind::Progress { root.i18n.tv("gs.highest", &[("name", &game_stats::label(name))]) } else { game_stats::label(name) };
         let swatch = |tone: Hsla| div().w(px(10.)).h(px(3.)).rounded(px(2.)).bg(tone);
         let legend = |tone: Hsla, words: String| div().flex().flex_none().items_center().gap(px(6.)).child(swatch(tone)).child(words);
         block = block.child(
@@ -1091,7 +1091,7 @@ fn columns_menu(root: &Root, names: &[(String, Kind)], cx: &mut Context<Root>) -
             menu = menu.child(
                 menu_row(("gs-col-pick", i))
                     .text_color(if on { c(TEXT) } else { c(TEXT_2) })
-                    .child(div().min_w_0().flex_1().truncate().child(name.clone()))
+                    .child(div().min_w_0().flex_1().truncate().child(game_stats::label(name)))
                     .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         HIDDEN.with(|h| {
@@ -1176,7 +1176,7 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
                 .gap(px(4.))
                 .cursor_pointer()
                 .when(on, |d| d.child(div().flex_none().mb(px(2.)).child(icon("chevronDown", 12., c(FACE)))))
-                .child(head(name.clone()).text_right().when(on, |d| d.text_color(c(TEXT))))
+                .child(head(game_stats::label(name)).text_right().when(on, |d| d.text_color(c(TEXT))))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     PICK.with(|p| *p.borrow_mut() = Some(pick.clone()));
                     HOVER.with(|h| h.set(None));
@@ -1187,7 +1187,7 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
     if trend_w > 0. {
         let words = match (at_t, trend) {
             (Some(t), _) => root.i18n.tv("gs.at", &[("t", &moment(t, span))]),
-            (None, Some(name)) => root.i18n.tv("gs.trendOf", &[("name", name), ("span", &root.tr(SPANS.iter().find(|(s, _)| *s == span).map(|(_, k)| *k).unwrap_or("gs.d1")))]),
+            (None, Some(name)) => root.i18n.tv("gs.trendOf", &[("name", &game_stats::label(name)), ("span", &root.tr(SPANS.iter().find(|(s, _)| *s == span).map(|(_, k)| *k).unwrap_or("gs.d1")))]),
             _ => root.tr("gs.trend"),
         };
         header = header.child(cell(trend_w).child(head(words).when(at_t.is_some(), |d| d.text_color(c(FACE)))));

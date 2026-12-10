@@ -469,7 +469,7 @@ pub fn editor(root: &Root, place: i64, game: &str, w: f32, cx: &mut Context<Root
                 .gap(px(6.))
                 .min_w_0()
                 .cursor_pointer()
-                .child(div().truncate().text_color(c(if on { TEXT } else { TEXT_2 })).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(name.clone()))
+                .child(div().truncate().text_color(c(if on { TEXT } else { TEXT_2 })).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(crate::game_stats::label(&name)))
                 .when(x.from == "value", |d| d.child(div().flex_none().text_size(px(T_XS)).text_color(c(DIM)).child(root.tr("gs.fromValue"))))
                 .child(icon("edit", 13., c(DIM)))
                 .on_click(cx.listener(move |_, _, window, cx| start_rename(place, path.clone(), now.clone(), window, cx)))

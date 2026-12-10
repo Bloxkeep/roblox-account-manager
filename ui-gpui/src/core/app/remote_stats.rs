@@ -136,7 +136,7 @@ impl App {
         for (name, kind, icon) in names.iter().take(MOST_NUMBERS) {
             let Some(total) = total_now(&rows, name, *kind) else { continue };
             let max = rows.iter().filter_map(|(_, a)| a.stat(name)).map(|s| s.max).fold(0., f64::max);
-            let mut said = format!("{} **{}** {}", token(*icon, *kind, &urls, &mut icons), as_kind(total, *kind, max), webhook::escape(Some(name)));
+            let mut said = format!("{} **{}** {}", token(*icon, *kind, &urls, &mut icons), as_kind(total, *kind, max), webhook::escape(Some(&game_stats::label(name))));
             if matches!(kind, Kind::Currency | Kind::Number) {
                 let gain: f64 = rows.iter().filter_map(|(_, a)| a.stat(name)?.session_gain()).sum();
                 if gain.abs() > 1e-9 {
