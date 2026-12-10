@@ -1862,8 +1862,9 @@ thread_local! {
     static BANNER: RefCell<Option<Banner>> = const { RefCell::new(None) };
 }
 
-/// The month a Recap was last watched or put away ("2026-11"): its banner isn't offered again.
-const DONE_PREF: &str = "recapDone";
+/// The month a Recap was last watched or put away ("2026-11"): its banner isn't offered again. (Named anew with the
+/// Recap told as the video tells it: a month put away on the old pages is offered once more.)
+const DONE_PREF: &str = "recapSeen";
 
 /// The first week of a month, once a run: when last month had play and its Recap wasn't watched or put away, its banner
 /// on Home.
@@ -1878,7 +1879,9 @@ pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
         crate::time::civil(secs.div_euclid(86_400))
     };
     let shot = cfg!(feature = "shot") && std::env::var("BLOXKEEP_SHOT_BANNER").is_ok();
-    if d > 7 && !shot {
+    // (December 2026, the month this Recap came: November's banner stays the whole month, before the year is out.)
+    let launch = (y, m) == (2026, 12);
+    if d > 7 && !shot && !launch {
         return;
     }
     let (ly, lm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
