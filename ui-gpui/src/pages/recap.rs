@@ -5,7 +5,7 @@
 // as a picture). Each page has one of the video's flat colours for its ground (the same in the app's light and dark
 // themes) and its figures are drawn by the app from the month's own; the first and last pages move over short loops
 // made for them (assets/recap/intro.mp4, share.mp4: no words in them, drawn in Blender).
-// Each page moves on by itself after a few bars of the music (about eleven seconds); a click or the arrows move on or
+// Each page moves on by itself after a few bars of the music (five or eight seconds); a click or the arrows move on or
 // back, Esc closes. What moves is worked out from the time the page has shown, every frame, and its numbers land on the
 // music's beat. The song is Elevate (assets/recap/CREDITS.txt), quiet while another music app plays.
 use std::cell::{Cell, RefCell};
@@ -25,7 +25,7 @@ actions!(recap, [RecapClose, RecapBack, RecapNext, RecapMute]);
 
 const CONTEXT: &str = "Recap";
 /// The Recap's song: its title and maker, its beats a minute, where its first beat falls (seconds, measured on the
-/// file) and how many bars of four beats a page lasts (about eleven seconds).
+/// file) and how many bars of four beats a page lasts (about five and a half seconds; see `page_len`).
 struct Track {
     title: &'static str,
     by: &'static str,
@@ -34,7 +34,7 @@ struct Track {
     bars: f32,
 }
 
-const TRACK: Track = Track { title: "Elevate", by: "Fupi", bpm: 174., first: 0.32, bars: 8. };
+const TRACK: Track = Track { title: "Elevate", by: "Fupi", bpm: 174., first: 0.32, bars: 4. };
 const SONG: &[u8] = include_bytes!("../../assets/recap/elevate.mp3");
 /// The pages a month's Recap can have.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,8 +77,11 @@ fn beat() -> f32 {
     60. / playing().bpm
 }
 
-fn page_len() -> f32 {
-    playing().bars * 4. * beat()
+/// How long `kind` shows before it moves on: the song's bars, half again for a page of rows to read (the game's top
+/// five, the squad).
+fn page_len(kind: Page) -> f32 {
+    let more = if matches!(kind, Page::Game | Page::Squad) { 1.5 } else { 1. };
+    playing().bars * more * 4. * beat()
 }
 
 pub struct Recap {
@@ -584,8 +587,10 @@ fn asset(rel: &str) -> std::path::PathBuf {
     base.join(rel)
 }
 
-/// Behind a page: its ground, and the moving picture made for it (the first page's floating blocks, the last's rays).
-fn backdrop(x: &Recap, page: usize, t: f32) -> Div {
+/// Behind a page: its ground, and the moving picture made for it (the first page's floating blocks, the last's rays);
+/// the pages between have the video's blocks drawn by the app, floating at their edges, and the dark ones a glow of
+/// their colour from a corner.
+fn backdrop(x: &Recap, page: usize, t: f32, w: f32, h: f32) -> Div {
     let kind = kind(x, page);
     let (ground, _) = look(kind);
     let film = match kind {
@@ -598,7 +603,53 @@ fn backdrop(x: &Recap, page: usize, t: f32) -> Div {
         .inset_0()
         .overflow_hidden()
         .bg(c(ground))
+        .when(film.is_none(), |d| d.children(glow(kind, w, h)).children(floaters(kind, ground, t, w, h)))
         .children(film.map(|v| div().absolute().inset_0().opacity(ease_out(part(t, 0., 0.6))).child(v)))
+}
+
+/// A dark page's colour, as a glow from its top corner.
+fn glow(kind: Page, w: f32, h: f32) -> Option<Div> {
+    let (colour, angle) = match kind {
+        Page::Compare => (pal::BLUE, 135.),
+        Page::Game => (pal::FACE, 225.),
+        Page::Clock => (pal::GREEN, 135.),
+        Page::Days => (pal::RED, 225.),
+        _ => return None,
+    };
+    let _ = (w, h);
+    Some(div().absolute().inset_0().bg(linear_gradient(angle, linear_color_stop(ca(colour, 0.16), 0.), linear_color_stop(ca(colour, 0.), 0.55))))
+}
+
+/// The video's blocks at a page's edges: each drops in on the page's start (one after another) and then floats,
+/// slowly, up and down. Which edges, and their colours, change from page to page.
+fn floaters(kind: Page, ground: u32, t: f32, w: f32, h: f32) -> Vec<Div> {
+    let u = unit(w, h);
+    // Where blocks may stand (of the page's width and height), clear of the words in the middle.
+    const AT: [(f32, f32); 8] = [(0.035, 0.2), (0.95, 0.17), (0.015, 0.56), (0.975, 0.52), (0.06, 0.9), (0.93, 0.88), (0.44, 0.955), (0.64, 0.11)];
+    let colours: &[(u32, u32)] = match ground {
+        pal::GROUND => &[(pal::FACE, pal::FACE_BASE), (pal::BLUE, pal::BLUE_BASE), (pal::GREEN, 0x1f8a50), (pal::RED, 0xa3322b)],
+        pal::FACE => &[(pal::INK, 0x000000), (pal::IVORY, pal::IVORY_BASE), (pal::BLUE, pal::BLUE_BASE)],
+        pal::CREAM => &[(pal::FACE, pal::FACE_BASE), (pal::BLUE, pal::BLUE_BASE), (pal::RED, 0xa3322b)],
+        _ => &[(pal::FACE, pal::FACE_BASE), (pal::IVORY, pal::IVORY_BASE), (pal::INK, 0x000000)],
+    };
+    let seed = kind as usize;
+    (0..5)
+        .map(|i| {
+            let (fx, fy) = AT[(seed * 3 + i * 5) % AT.len()];
+            let (face, base) = colours[(seed + i) % colours.len()];
+            let size = (20. + ((seed * 7 + i * 11) % 4) as f32 * 6.) * u;
+            let phase = (seed * 13 + i * 29) as f32 * 0.37;
+            let drop = spring_soft(part(t, 0.15 + i as f32 * 0.08, 0.7));
+            let bob = (t * 1.1 + phase).sin() * 7. * u;
+            let sway = (t * 0.45 + phase).cos() * 5. * u;
+            div()
+                .absolute()
+                .left(px(fx * w - size / 2. + sway))
+                .top(px(fy * h - size / 2. + bob - (1. - drop) * 60. * u))
+                .opacity(ease_out(part(t, 0.15 + i as f32 * 0.08, 0.3)))
+                .child(slab(face, base, size * 0.24, size * 0.16, div().size(px(size))))
+        })
+        .collect()
 }
 
 /// Accounts since taken out of Bloxkeep stand on no page (they have no Roblox picture any more): set aside under
@@ -716,7 +767,7 @@ pub fn view(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyEle
     let t = now.duration_since(x.entered).as_secs_f32();
     // Its bars played, the page moves on by itself (the last page stays). The beats are read again from the song as
     // each page comes in (it plays round, and a loop's length is no whole number of beats).
-    if x.ready && x.page + 1 < x.pages.len() && t >= page_len() && shot_hold().is_none() {
+    if x.ready && x.page + 1 < x.pages.len() && t >= page_len(kind(x, x.page)) && shot_hold().is_none() {
         x.left = Some((x.page, x.entered, 1.));
         x.page += 1;
         x.entered = now;
@@ -742,7 +793,7 @@ pub fn view(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyEle
         Some(_) if !x.ready => loading(r, t),
         Some(d) => {
             let d = d.clone();
-            let page = div().size_full().relative().child(backdrop(x, x.page, t)).child(div().absolute().inset_0().child(page_of(r, &d, x.page, t, w, h, window, cx)));
+            let page = div().size_full().relative().child(backdrop(x, x.page, t, w, h)).child(div().absolute().inset_0().child(page_of(r, &d, x.page, t, w, h, window, cx)));
             let leaving = x.left.map(|(p, at, by)| {
                 let lt = now.duration_since(at).as_secs_f32();
                 let out = part(now.duration_since(x.entered).as_secs_f32(), 0., 0.3);
@@ -751,7 +802,7 @@ pub fn view(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyEle
                     .inset_0()
                     .opacity(1. - ease_out(out))
                     .left(px(-by * 40. * ease_out(out)))
-                    .child(backdrop(x, p, lt))
+                    .child(backdrop(x, p, lt, w, h))
                     .child(div().absolute().inset_0().child(page_of(r, &d, p, lt, w, h, window, cx)))
             });
             // (The page coming in wipes over the one leaving, from the side it comes from.)
@@ -808,7 +859,7 @@ fn top(r: &Root, now: Instant, ink: u32, cx: &mut Context<Root>) -> Div {
         } else if x.page + 1 == pages {
             1.
         } else {
-            (t / page_len()).clamp(0., 1.)
+            (t / page_len(kind(x, i))).clamp(0., 1.)
         }
     };
     let month = x.data.as_ref().map(|d| month_title(d)).unwrap_or_default();
@@ -1747,7 +1798,7 @@ fn share(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32, window: &Window, c
             .gap(px(10.))
             .child(icon(mark, 18., c(if main { pal::INK } else { pal::TEXT })))
             .child(div().text_size(px(T_H * u.min(1.2))).font_weight(FontWeight::BOLD).text_color(c(if main { pal::INK } else { pal::TEXT })).child(text));
-        hot(id).w_full().child(if main { slab(pal::FACE, pal::FACE_BASE, 16., 5., inside) } else { slab(pal::RAISED, pal::PANEL, 16., 5., inside) })
+        hot(id).w_full().rounded(px(16.)).child(if main { slab(pal::FACE, pal::FACE_BASE, 16., 5., inside) } else { slab(pal::RAISED, pal::PANEL, 16., 5., inside) })
     };
     let months = arr(d, "months").to_vec();
     let this = s(d, "month").to_string();
