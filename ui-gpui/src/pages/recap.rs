@@ -764,6 +764,14 @@ pub fn view(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyEle
             x.entered = now - Duration::from_secs_f32(secs);
         }
     }
+    // (Shots: BLOXKEEP_SHOT_FREEZE holds the page at that very moment, every frame, and while the wipe still runs the
+    // page before is shown leaving.)
+    if x.ready && cfg!(feature = "shot") && std::env::var_os("BLOXKEEP_SHOT_FREEZE").is_some() {
+        if let Some((_, secs)) = shot_hold() {
+            x.entered = now - Duration::from_secs_f32(secs);
+            x.left = (secs < 0.35 && x.page > 0).then(|| (x.page - 1, x.entered - Duration::from_secs_f32(page_len(kind(x, x.page - 1))), 1.));
+        }
+    }
     let t = now.duration_since(x.entered).as_secs_f32();
     // Its bars played, the page moves on by itself (the last page stays). The beats are read again from the song as
     // each page comes in (it plays round, and a loop's length is no whole number of beats).
