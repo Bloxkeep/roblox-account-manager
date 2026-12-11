@@ -62,10 +62,18 @@ pub struct Data {
     pub shifts: Vec<roblox::Shift>,
     loading: bool,
     at: Option<Instant>,
-    /// Where the friends are, asked alone between whole readings of the list (places): one on its way, and when the
-    /// next may go.
-    placing: bool,
-    place_next: Option<Instant>,
+    /// Roblox's live feed for the account looked through (friends_live): whose it is and the feed, which one (an
+    /// older one's events are dropped), and whether it is open now.
+    live: Option<(String, crate::friends_live::Feed)>,
+    live_seq: u64,
+    live_open: bool,
+    /// Pushes that came while the whole list was being read: put on top of its answer (they are newer).
+    held: Vec<crate::friends_live::Place>,
+    /// Roblox pushed that the friends or requests changed while the list was being read: read again after it.
+    stale: bool,
+    /// When a page showing the friends last wanted them: a look after a while away reads the list again while no
+    /// feed is open (nothing pushes the changes then).
+    looked: Option<Instant>,
     pub filter: Filter,
     pub menu: bool,
     /// Add friend: open, and the name asked with Roblox's answer (None while it runs).
@@ -366,13 +374,9 @@ fn tags_box(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
         )
 }
 
-/// Where friends are is asked again when the page is looked at this long after the last answer.
-const FRESH: Duration = Duration::from_secs(60);
-/// Where the friends are is asked alone this often (each 200 friends add as much: one ask is a hundred of them), as
-/// long as a page showing them is looked at. The whole list (ids, names, faces, requests) stays once a minute.
-const PLACES_EVERY: Duration = Duration::from_secs(5);
-/// After Roblox didn't answer where they are (a refusal for asking too often among them), the next ask waits this long.
-const PLACES_AFTER_FAIL: Duration = Duration::from_secs(30);
+/// A page showing the friends that wasn't asking for them this long is looked at anew when it asks again (pages ask
+/// each second while they are seen).
+const LOOK_GAP: Duration = Duration::from_secs(3);
 /// "No account is signed in" is asked again at most this often (at once when the app's accounts change).
 const NOBODY_AGAIN: Duration = Duration::from_secs(5);
 const CARD_W: f32 = 300.;
@@ -439,64 +443,156 @@ pub fn want(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     want_list(r, cx);
 }
 
-/// The friends' list, read when it isn't fresh (the Friends tab, Inbox's group picker).
+/// The friends' list (the Friends tab, Inbox's group picker, Games' faces). Nothing is asked on a timer: Roblox's live
+/// feed pushes where friends are and when the friends change (friends_live). The whole list is read when it was never
+/// read, when Roblox pushes a change of friends, when the feed (re)opens (what passed while it was shut isn't pushed
+/// again), and, while no feed is open, when a page showing the friends is looked at anew.
 pub fn want_list(r: &mut Root, cx: &mut Context<Root>) {
-    let old = r.friends.at.is_none_or(|t| t.elapsed() > FRESH);
-    if old && !r.friends.loading {
+    want_live(r, cx);
+    let anew = r.friends.looked.is_none_or(|t| t.elapsed() > LOOK_GAP);
+    r.friends.looked = Some(Instant::now());
+    if !r.friends.loading && (r.friends.at.is_none() || r.friends.stale || (anew && !r.friends.live_open)) {
+        r.friends.stale = false;
         load(r, cx);
-    } else if !r.friends.loading && !r.friends.placing && r.friends.place_next.is_none_or(|t| Instant::now() >= t) {
-        places(r, cx);
     }
 }
 
-/// Where the friends of the list shown are now, asked alone (presence, signed in as Roblox's own friends list asks):
-/// a friend who joins a game shows within seconds, not at the next whole reading a minute later.
-fn places(r: &mut Root, cx: &mut Context<Root>) {
-    let Some(Some((id, user, cookie))) = r.friends.sign.clone() else { return };
-    let Some(Ok(list)) = &r.friends.list else { return };
-    if list.is_empty() {
+/// The live feed of the account looked through, opened once for it (Roblox's hub is roblox.com's: none for VNG's).
+fn want_live(r: &mut Root, cx: &mut Context<Root>) {
+    let Some(Some((id, _, cookie))) = r.friends.sign.clone() else { return };
+    if r.friends.live.as_ref().is_some_and(|(a, _)| *a == id) || r.accounts().iter().any(|a| s(a, "id") == id && !s(a, "realm").is_empty()) {
         return;
     }
-    let mut list = list.clone();
-    let read_at = r.friends.at;
-    let every = PLACES_EVERY * (list.len() as u32).div_ceil(200).max(1);
-    r.friends.placing = true;
+    r.friends.live_seq = r.friends.live_seq.wrapping_add(1);
+    r.friends.live_open = false;
+    let seq = r.friends.live_seq;
+    let (feed, mut events) = crate::friends_live::start(cookie);
+    r.friends.live = Some((id.clone(), feed));
+    cx.spawn(async move |this, cx| {
+        use futures::StreamExt;
+        while let Some(ev) = events.next().await {
+            let kept = this.update(cx, |r, cx| {
+                if r.friends.live_seq != seq {
+                    return false;
+                }
+                on_live(r, &id, ev, cx);
+                true
+            });
+            if !matches!(kept, Ok(true)) {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+/// What the live feed said.
+fn on_live(r: &mut Root, id: &str, ev: crate::friends_live::Event, cx: &mut Context<Root>) {
+    use crate::friends_live::Event;
+    match ev {
+        Event::Open => {
+            r.friends.live_open = true;
+            crate::net::note_worked("Friends: Roblox's live feed is open.");
+            // What changed while it was shut: read once (not when the list is being read, or was just now).
+            if r.friends.at.is_some_and(|t| t.elapsed() > Duration::from_secs(10)) {
+                if r.friends.loading {
+                    r.friends.stale = true;
+                } else {
+                    load(r, cx);
+                }
+            }
+        }
+        Event::Lost(why) => {
+            r.friends.live_open = false;
+            crate::net::note_failed("Friends: Roblox's live feed", "", &why);
+        }
+        Event::Friendship => {
+            crate::net::note_worked("Friends: Roblox pushed a change of friends.");
+            if r.friends.loading {
+                r.friends.stale = true;
+            } else if r.friends.at.is_some() {
+                load(r, cx);
+            }
+        }
+        Event::Other(kind) => crate::net::note_worked(&format!("Roblox's live feed also sends {kind}.")),
+        Event::Moved(places) => {
+            crate::net::note_worked("Friends: Roblox pushed where a friend is.");
+            if r.friends.loading {
+                r.friends.held.extend(places);
+            } else {
+                moved(r, id, &places, cx);
+            }
+        }
+    }
+}
+
+/// Friends Roblox pushed somewhere else: shown at once; the pictures of a game not shown yet and what this PC keeps of
+/// them (since when in a game, last seen) follow.
+fn moved(r: &mut Root, id: &str, places: &[crate::friends_live::Place], cx: &mut Context<Root>) {
+    let Some(Ok(list)) = &r.friends.list else { return };
+    let mut new = list.clone();
+    let mut changed = false;
+    for p in places {
+        let Some(f) = new.iter_mut().find(|f| f.id == p.user) else { continue };
+        if (f.kind, f.game.as_str(), f.place, f.universe, f.job.as_str()) == (p.kind, p.game.as_str(), p.place, p.universe, p.job.as_str()) {
+            continue;
+        }
+        if f.universe != p.universe {
+            f.game_icon.clear();
+            f.game_cover.clear();
+        }
+        f.kind = p.kind;
+        f.game = p.game.clone();
+        f.place = p.place;
+        f.universe = p.universe;
+        f.job = p.job.clone();
+        if p.kind != 2 {
+            f.since = 0;
+        }
+        changed = true;
+    }
+    if !changed {
+        return;
+    }
+    arrivals(r, id, &new, cx);
+    r.friends.list = Some(Ok(new.clone()));
+    r.page_changed(cx);
+    let Some(Some((_, user, _))) = r.friends.sign.clone() else { return };
+    let id = id.to_string();
     let rx = roblox::run(move || {
-        let was: Vec<(i64, i64, i64)> = list.iter().map(|f| (f.kind, f.universe, f.place)).collect();
-        let got = roblox::friends_where(&cookie, &mut list);
-        // What this PC keeps of them (since when in a game, last seen) is written only when someone moved.
-        let moved = got.is_ok() && list.iter().zip(&was).any(|(f, w)| (f.kind, f.universe, f.place) != *w);
-        let shifts = if moved { Some(roblox::friend_shifts(user, &mut list)) } else { None };
-        (got.map(|_| list), moved, shifts)
+        let mut list = new;
+        let mut games: Vec<i64> = list.iter().filter(|f| f.universe > 0 && f.game_icon.is_empty()).map(|f| f.universe).collect();
+        games.sort_unstable();
+        games.dedup();
+        let (pics, wide) = if games.is_empty() { Default::default() } else { roblox::both(|| roblox::icons(&games), || roblox::covers(&games, "480x270")) };
+        let shifts = roblox::friend_shifts(user, &mut list);
+        (list, (pics, wide), shifts)
     });
     cx.spawn(async move |this, cx| {
-        let Ok((got, moved, shifts)) = rx.await else { return };
+        let Ok((dressed, (pics, wide), shifts)) = rx.await else { return };
         let _ = this.update(cx, |r, cx| {
-            if !r.friends.placing {
+            if !r.friends.sign.as_ref().and_then(|s| s.as_ref()).is_some_and(|s| s.0 == id) {
                 return;
             }
-            r.friends.placing = false;
-            // Dropped when the account looked through changed, or the whole list was read again since (it is newer).
-            if r.friends.loading || r.friends.at != read_at || !r.friends.sign.as_ref().and_then(|s| s.as_ref()).is_some_and(|s| s.0 == id) {
-                return;
-            }
-            match got {
-                Ok(new) => {
-                    r.friends.place_next = Some(Instant::now() + every);
-                    if moved {
-                        arrivals(r, &id, &new, cx);
-                        if let Some(s) = shifts {
-                            r.friends.shifts = s;
-                        }
-                        r.friends.list = Some(Ok(new));
-                        r.page_changed(cx);
-                    }
+            let Some(Ok(list)) = &mut r.friends.list else { return };
+            for f in list.iter_mut() {
+                let Some(d) = dressed.iter().find(|d| d.id == f.id) else { continue };
+                // (Only while they are still where the push put them: a later push has the say.)
+                if (d.kind, d.universe) != (f.kind, f.universe) {
+                    continue;
                 }
-                Err(e) => {
-                    r.friends.place_next = Some(Instant::now() + PLACES_AFTER_FAIL);
-                    crate::net::note_failed("Friends: where they are", "", &e);
+                if f.game_icon.is_empty() && let Some(u) = pics.get(&f.universe) {
+                    f.game_icon = u.clone();
                 }
+                if f.game_cover.is_empty() && let Some(u) = wide.get(&f.universe) {
+                    f.game_cover = u.clone();
+                }
+                f.since = d.since;
+                f.seen = d.seen;
+                f.usual = d.usual.clone();
             }
+            r.friends.shifts = shifts;
+            r.page_changed(cx);
         });
     })
     .detach();
@@ -619,7 +715,14 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
                 r.friends.requests = asks;
                 r.friends.loading = false;
                 r.friends.at = Some(Instant::now());
-                r.friends.place_next = Some(Instant::now() + PLACES_EVERY);
+                // Pushes that came meanwhile are newer than this answer; a change of friends pushed meanwhile reads it again.
+                let held = std::mem::take(&mut r.friends.held);
+                if !held.is_empty() {
+                    moved(r, &id, &held, cx);
+                }
+                if std::mem::take(&mut r.friends.stale) {
+                    load(r, cx);
+                }
                 // (Only pages show them, Friends, a game's and the inbox's: the page is drawn again, not the app.)
                 r.page_changed(cx);
             }
@@ -638,7 +741,7 @@ impl Data {
     /// is asked again when the tab is shown; its menus close.
     pub fn rest(&mut self) {
         self.loading = false;
-        self.placing = false;
+        self.held.clear();
         if self.sign.is_none() {
             self.asked_sign = false;
         }
@@ -666,6 +769,12 @@ impl Data {
         self.requests.clear();
         self.shifts.clear();
         self.at = None;
+        // (The feed was that sign-in's: it closes, and an event still on its way is dropped.)
+        self.live = None;
+        self.live_seq = self.live_seq.wrapping_add(1);
+        self.live_open = false;
+        self.stale = false;
+        self.looked = None;
         self.acts.clear();
         self.found = None;
         self.card_menu_was = None;

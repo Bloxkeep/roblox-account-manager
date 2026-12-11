@@ -23,6 +23,7 @@ mod countries;
 mod crisp;
 mod duo_icons;
 mod frame;
+mod friends_live;
 mod frame_tally;
 mod game_stats;
 mod heap;
