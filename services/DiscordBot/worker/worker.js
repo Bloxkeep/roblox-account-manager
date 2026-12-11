@@ -11,6 +11,8 @@
 // HTTP (/interactions, signed by Discord), so they work even while the object reconnects; so do the Verify button and
 // its form (/verify: a captcha drawn by captcha.js, solved in Discord, for a role). It also counts how many people have
 // Bloxkeep open right now (online.js): the app says so to /online/ping while it's open.
+import { wantPictures, workPictures, picturesStatus } from './itempics.js';
+export { ItemPics } from './itempics.js';
 import { DurableObject } from 'cloudflare:workers';
 import { onceMore } from './calls.js';
 import { CODE_LENGTH, captcha } from './captcha.js';
@@ -2825,7 +2827,9 @@ export default {
     const url = new URL(request.url);
     const gateway = bot(env);
     if (url.pathname === '/status')
-      return Response.json(await gateway.status(), { headers: { 'Cache-Control': 'no-store' } });
+      return Response.json({ ...await gateway.status(), itemPictures: await picturesStatus(env).catch(() => null) }, { headers: { 'Cache-Control': 'no-store' } });
+    if (url.pathname === '/itempics/want' && request.method === 'POST') // an app's inventory things with no picture (itempics.js)
+      return wantPictures(request, env);
     if (url.pathname === '/discord') // the app's Discord button
       return new Response(null, { status: 302, headers: { Location: await gateway.invite(), 'Cache-Control': 'no-store' } });
     if (url.pathname === '/badge/downloads') // the README's downloads badge
@@ -2906,5 +2910,6 @@ export default {
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(bot(env).ensure(env.CF_VERSION?.id).catch(() => {})); // an object starting over rejects this call
+    ctx.waitUntil(workPictures(env).catch(() => {})); // inventory pictures: one web look-up a minute at most (itempics.js)
   },
 };
