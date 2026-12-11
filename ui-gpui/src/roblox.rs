@@ -1333,6 +1333,38 @@ fn place_people(cookie: &str, list: &mut [Friend]) -> Result<(), String> {
     Ok(())
 }
 
+/// Where each friend of a list read already is now, alone (no ids, names or faces asked again): the Friends page's short
+/// round between whole readings. A friend in another game than before gets that game's pictures.
+pub fn friends_where(cookie: &str, list: &mut [Friend]) -> Result<(), String> {
+    #[cfg(feature = "shot")]
+    if friends_fixture().is_some() {
+        return Ok(());
+    }
+    let was: Vec<i64> = list.iter().map(|f| f.universe).collect();
+    place_people(cookie, list)?;
+    for (f, u) in list.iter_mut().zip(was) {
+        if f.universe != u {
+            f.game_icon.clear();
+            f.game_cover.clear();
+        }
+    }
+    let mut games: Vec<i64> = list.iter().filter(|f| f.universe > 0 && f.game_icon.is_empty()).map(|f| f.universe).collect();
+    games.sort_unstable();
+    games.dedup();
+    if !games.is_empty() {
+        let (pics, wide) = both(|| icons(&games), || covers(&games, "480x270"));
+        for f in list.iter_mut() {
+            if let Some(u) = pics.get(&f.universe) {
+                f.game_icon = u.clone();
+            }
+            if let Some(u) = wide.get(&f.universe) {
+                f.game_cover = u.clone();
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Where one person is now, for their profile's line: online, in a game (which, with its icon) or in Studio, as the
 /// signed-in account may see it. BLOXKEEP_SHOT_WHERE=kind|game|universeId|placeId: a hidden shot's answer.
 pub fn whereabouts(cookie: &str, user: i64) -> Result<Friend, String> {

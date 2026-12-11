@@ -62,6 +62,10 @@ pub struct Data {
     pub shifts: Vec<roblox::Shift>,
     loading: bool,
     at: Option<Instant>,
+    /// Where the friends are, asked alone between whole readings of the list (places): one on its way, and when the
+    /// next may go.
+    placing: bool,
+    place_next: Option<Instant>,
     pub filter: Filter,
     pub menu: bool,
     /// Add friend: open, and the name asked with Roblox's answer (None while it runs).
@@ -364,6 +368,11 @@ fn tags_box(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
 
 /// Where friends are is asked again when the page is looked at this long after the last answer.
 const FRESH: Duration = Duration::from_secs(60);
+/// Where the friends are is asked alone this often (each 200 friends add as much: one ask is a hundred of them), as
+/// long as a page showing them is looked at. The whole list (ids, names, faces, requests) stays once a minute.
+const PLACES_EVERY: Duration = Duration::from_secs(5);
+/// After Roblox didn't answer where they are (a refusal for asking too often among them), the next ask waits this long.
+const PLACES_AFTER_FAIL: Duration = Duration::from_secs(30);
 /// "No account is signed in" is asked again at most this often (at once when the app's accounts change).
 const NOBODY_AGAIN: Duration = Duration::from_secs(5);
 const CARD_W: f32 = 300.;
@@ -435,6 +444,83 @@ pub fn want_list(r: &mut Root, cx: &mut Context<Root>) {
     let old = r.friends.at.is_none_or(|t| t.elapsed() > FRESH);
     if old && !r.friends.loading {
         load(r, cx);
+    } else if !r.friends.loading && !r.friends.placing && r.friends.place_next.is_none_or(|t| Instant::now() >= t) {
+        places(r, cx);
+    }
+}
+
+/// Where the friends of the list shown are now, asked alone (presence, signed in as Roblox's own friends list asks):
+/// a friend who joins a game shows within seconds, not at the next whole reading a minute later.
+fn places(r: &mut Root, cx: &mut Context<Root>) {
+    let Some(Some((id, user, cookie))) = r.friends.sign.clone() else { return };
+    let Some(Ok(list)) = &r.friends.list else { return };
+    if list.is_empty() {
+        return;
+    }
+    let mut list = list.clone();
+    let read_at = r.friends.at;
+    let every = PLACES_EVERY * (list.len() as u32).div_ceil(200).max(1);
+    r.friends.placing = true;
+    let rx = roblox::run(move || {
+        let was: Vec<(i64, i64, i64)> = list.iter().map(|f| (f.kind, f.universe, f.place)).collect();
+        let got = roblox::friends_where(&cookie, &mut list);
+        // What this PC keeps of them (since when in a game, last seen) is written only when someone moved.
+        let moved = got.is_ok() && list.iter().zip(&was).any(|(f, w)| (f.kind, f.universe, f.place) != *w);
+        let shifts = if moved { Some(roblox::friend_shifts(user, &mut list)) } else { None };
+        (got.map(|_| list), moved, shifts)
+    });
+    cx.spawn(async move |this, cx| {
+        let Ok((got, moved, shifts)) = rx.await else { return };
+        let _ = this.update(cx, |r, cx| {
+            if !r.friends.placing {
+                return;
+            }
+            r.friends.placing = false;
+            // Dropped when the account looked through changed, or the whole list was read again since (it is newer).
+            if r.friends.loading || r.friends.at != read_at || !r.friends.sign.as_ref().and_then(|s| s.as_ref()).is_some_and(|s| s.0 == id) {
+                return;
+            }
+            match got {
+                Ok(new) => {
+                    r.friends.place_next = Some(Instant::now() + every);
+                    if moved {
+                        arrivals(r, &id, &new, cx);
+                        if let Some(s) = shifts {
+                            r.friends.shifts = s;
+                        }
+                        r.friends.list = Some(Ok(new));
+                        r.page_changed(cx);
+                    }
+                }
+                Err(e) => {
+                    r.friends.place_next = Some(Instant::now() + PLACES_AFTER_FAIL);
+                    crate::net::note_failed("Friends: where they are", "", &e);
+                }
+            }
+        });
+    })
+    .detach();
+}
+
+/// A friend in a game now who wasn't (or was in another) at the last reading: the capsule opens for them.
+fn arrivals(r: &mut Root, id: &str, new: &[Friend], cx: &mut Context<Root>) {
+    let Some(Ok(old)) = &r.friends.list else { return };
+    let went = new.iter().find(|f| f.kind == 2 && !f.game.is_empty() && old.iter().any(|o| o.id == f.id && (o.kind != 2 || o.place != f.place)));
+    if let Some(f) = went.cloned() {
+        let act = (f.place > 0 && !f.job.is_empty()).then(|| crate::pages::games::LiveAct::Join { acc: id.to_string(), place: f.place, job: f.job.clone(), user: f.id, name: f.name.clone() });
+        let l = crate::pages::games::Live {
+            key: format!("friend:{}:{}", f.id, f.place),
+            pic: f.face.clone(),
+            round: true,
+            icon: "users",
+            tone: OK,
+            title: if f.display.is_empty() { f.name.clone() } else { f.display.clone() },
+            sub: r.i18n.tv("live.inGame", &[("game", &f.game)]),
+            act,
+            busy: false,
+            at: Instant::now(),
+        };
+        crate::pages::games::live_show(r, l, cx);
     }
 }
 
@@ -526,30 +612,14 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
                 if got.is_ok() {
                     r.friends.shifts = shifts;
                 }
-                // A friend in a game now who wasn't (or was in another) at the last reading: the capsule opens for them.
-                if let (Some(Ok(old)), Ok(new)) = (&r.friends.list, &got) {
-                    let went = new.iter().find(|f| f.kind == 2 && !f.game.is_empty() && old.iter().any(|o| o.id == f.id && (o.kind != 2 || o.place != f.place)));
-                    if let Some(f) = went.cloned() {
-                        let act = (f.place > 0 && !f.job.is_empty()).then(|| crate::pages::games::LiveAct::Join { acc: id.clone(), place: f.place, job: f.job.clone(), user: f.id, name: f.name.clone() });
-                        let l = crate::pages::games::Live {
-                            key: format!("friend:{}:{}", f.id, f.place),
-                            pic: f.face.clone(),
-                            round: true,
-                            icon: "users",
-                            tone: OK,
-                            title: if f.display.is_empty() { f.name.clone() } else { f.display.clone() },
-                            sub: r.i18n.tv("live.inGame", &[("game", &f.game)]),
-                            act,
-                            busy: false,
-                            at: Instant::now(),
-                        };
-                        crate::pages::games::live_show(r, l, cx);
-                    }
+                if let Ok(new) = &got {
+                    arrivals(r, &id, new, cx);
                 }
                 r.friends.list = Some(got);
                 r.friends.requests = asks;
                 r.friends.loading = false;
                 r.friends.at = Some(Instant::now());
+                r.friends.place_next = Some(Instant::now() + PLACES_EVERY);
                 // (Only pages show them, Friends, a game's and the inbox's: the page is drawn again, not the app.)
                 r.page_changed(cx);
             }
@@ -568,6 +638,7 @@ impl Data {
     /// is asked again when the tab is shown; its menus close.
     pub fn rest(&mut self) {
         self.loading = false;
+        self.placing = false;
         if self.sign.is_none() {
             self.asked_sign = false;
         }
