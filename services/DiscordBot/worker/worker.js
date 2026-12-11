@@ -13,6 +13,8 @@
 // Bloxkeep open right now (online.js): the app says so to /online/ping while it's open.
 import { wantPictures, workPictures, picturesStatus } from './itempics.js';
 export { ItemPics } from './itempics.js';
+import { sayPicks, picksStatus } from './statpicks.js';
+export { StatPicks } from './statpicks.js';
 import { DurableObject } from 'cloudflare:workers';
 import { onceMore } from './calls.js';
 import { CODE_LENGTH, captcha } from './captcha.js';
@@ -2827,9 +2829,11 @@ export default {
     const url = new URL(request.url);
     const gateway = bot(env);
     if (url.pathname === '/status')
-      return Response.json({ ...await gateway.status(), itemPictures: await picturesStatus(env).catch(() => null) }, { headers: { 'Cache-Control': 'no-store' } });
+      return Response.json({ ...await gateway.status(), itemPictures: await picturesStatus(env).catch(() => null), statPicks: await picksStatus(env).catch(() => null) }, { headers: { 'Cache-Control': 'no-store' } });
     if (url.pathname === '/itempics/want' && request.method === 'POST') // an app's inventory things with no picture (itempics.js)
       return wantPictures(request, env);
+    if (url.pathname === '/statpicks' && request.method === 'POST') // what a PC tracks in a game, for everyone's shared choice (statpicks.js)
+      return sayPicks(request, env);
     if (url.pathname === '/discord') // the app's Discord button
       return new Response(null, { status: 302, headers: { Location: await gateway.invite(), 'Cache-Control': 'no-store' } });
     if (url.pathname === '/badge/downloads') // the README's downloads badge

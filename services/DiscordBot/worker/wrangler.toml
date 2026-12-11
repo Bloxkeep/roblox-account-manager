@@ -38,6 +38,10 @@ class_name = "Gateway"
 name = "ITEMPIC_STORE"
 class_name = "ItemPics"
 
+[[durable_objects.bindings]]
+name = "STATPICK_STORE"
+class_name = "StatPicks"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Gateway"]
@@ -45,6 +49,10 @@ new_sqlite_classes = ["Gateway"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["ItemPics"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["StatPicks"]
 
 # Inventory pictures (itempics.js), served to the apps at img.letanlex.id.vn.
 [[r2_buckets]]
