@@ -1595,12 +1595,25 @@ pub fn line_in<E: Styled + IntoElement + 'static>(scope: impl Into<SharedString>
     el.with_animation(ElementId::NamedInteger(scope.into(), i as u64), after(90. + i as f32 * 70., 600., sampled(&SPRING_SOFT)), |e, t| e.opacity(t.clamp(0., 1.)).relative().top(px((1. - t) * 12.)))
 }
 
-/// A part of the app (its top bar, the page, the status bar) as the app opens from the lock screen: after `delay` ms it
-/// fades in from `dy` px off its place, on the soft spring (the web page's intro-up). `intro` (Root::intro) counts the
-/// openings, so it plays at each and not on every draw. `fill`: the box fills its place (the page), else it keeps its
-/// own height (the bars).
-pub fn app_in(scope: &'static str, intro: u32, delay: f32, dy: f32, fill: bool, el: impl IntoElement) -> AnimationElement<Div> {
-    div().relative().map(|d| if fill { d.size_full() } else { d.flex_none() }).child(el).with_animation(ElementId::NamedInteger(scope.into(), intro as u64), after(delay, 620., sampled(&SPRING_SOFT)), move |d, t| d.opacity(t.clamp(0., 1.)).top(px((1. - t) * dy)))
+/// How long the app's entrance lasts (`app_in`), in ms: Windows' longest standard step (its motion guide: 167, 250 or
+/// 333 ms for what enters the scene).
+pub const ENTER_MS: f32 = 333.;
+
+/// A part of the app (the rail, the top bar, the page, the accounts' column, the status bar) as the app opens, at start
+/// or from the lock screen. All of them together, in one quick fade where they stand: the way Fluent 2 brings in a
+/// whole view ("a quick fade" rather than moving or sliding parts that large), on Windows' curve for what enters,
+/// cubic-bezier(0, 0, 0, 1), over ENTER_MS. (Before, each came on its own: the rail's buttons from the left one by one,
+/// the bars and the page rising on the springy curve, the accounts' column not at all, for most of a second.)
+/// `intro` (Root::intro) counts the openings, so it plays at each and not on every draw; None: not yet (the window's
+/// start logo still covers it), drawn unseen. `fill`: the box fills its place, else it keeps its own height (the bars).
+pub fn app_in(scope: &'static str, intro: Option<u32>, fill: bool, el: impl IntoElement) -> AnyElement {
+    let d = div().relative().map(|d| if fill { d.size_full() } else { d.flex_none() }).child(el);
+    match intro {
+        None => d.opacity(0.).into_any_element(),
+        Some(n) => d
+            .with_animation(ElementId::NamedInteger(scope.into(), n as u64), after(0., ENTER_MS, |t| bezier(0., 0., 0., 1., t)), |d, t| d.opacity(t.clamp(0., 1.)))
+            .into_any_element(),
+    }
 }
 
 /// A pill coming into a row of them (the status bar's Restart to update): it opens from nothing to its `width`,
@@ -1611,11 +1624,6 @@ pub fn pill_in(id: &'static str, width: f32, gap: f32, el: impl IntoElement) -> 
         let k = t.clamp(0., 1.);
         d.w(px(width * k)).mr(px(-gap * (1. - k))).opacity(k)
     })
-}
-
-/// One of the rail's buttons as the window first shows: in from the left, each after the one above it (intro-tab).
-pub fn tab_in(i: usize, el: impl IntoElement) -> impl IntoElement {
-    div().relative().child(el).with_animation(ElementId::NamedInteger("rail-in".into(), i as u64), after(60. + i as f32 * 45., 500., sampled(&SPRING_SOFT)), |d, t| d.opacity(t.clamp(0., 1.)).left(px((t - 1.) * 16.)))
 }
 
 /// Something that pops out as the screen comes up (the lock screen's logo): from small to its size, past it and back

@@ -16,6 +16,16 @@ pub fn schedule<V: 'static>(view: WeakEntity<V>, out: PathBuf, w: f32, h: f32, w
         });
         cx.background_executor().timer(Duration::from_millis(150)).await;
         let _ = view.update_in(cx, |_, window, _| window.resize(size(px(w), px(h))));
+        // BLOXKEEP_SHOT_FROM_START=1 (with BLOXKEEP_SHOT_FRAMES): the clip starts now, with no wait, to see the window's
+        // first moments as it opens (the app's state arriving, the parts coming in, a box opening by itself).
+        #[cfg(feature = "shot")]
+        if std::env::var_os("BLOXKEEP_SHOT_FROM_START").is_some() {
+            if let (Ok(&h), Some(n)) = (handle.as_ref(), std::env::var("BLOXKEEP_SHOT_FRAMES").ok().and_then(|v| v.parse::<usize>().ok())) {
+                frames(h, &out, n, false, cx).await;
+                let _ = cx.update(|cx| cx.quit());
+                return;
+            }
+        }
         // A hidden window is never asked to draw, and what a page reads (and each picture) is asked for as it is
         // drawn: drawn through the wait, so the wait is time for those to come, one read after another.
         #[cfg(feature = "shot")]

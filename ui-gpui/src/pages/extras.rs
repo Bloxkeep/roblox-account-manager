@@ -343,7 +343,7 @@ pub fn ask_whats_new(r: &mut Root, cx: &mut Context<Root>) {
     let rx = link.call("whatsNew", json!({}));
     answer(rx, cx, move |r, answer, cx| {
         match answer {
-            Ok(Ok(Value::Array(list))) if !list.is_empty() => r.show_whats_new(list),
+            Ok(Ok(Value::Array(list))) if !list.is_empty() => r.show_whats_new(list, cx),
             Ok(Ok(_)) => r.toast = Some((r.tr("wn.none"), "info".into())),
             Ok(Err(e)) => r.toast = Some((e.to_string(), "error".into())),
             Err(_) => {}

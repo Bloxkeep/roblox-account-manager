@@ -137,6 +137,14 @@ pub struct Root {
     /// anew each time (kit::app_in), as the web page's intro did. With none, the app was there at once, in one
     /// frame.
     pub intro: u32,
+    /// The window's start logo is off (the core answered pageShown once the window stood solid and the logo came off),
+    /// or there was none: the parts may come in. Until then they are drawn unseen under the logo (GPUI's picture lies
+    /// under the window's child windows, DirectComposition's target not topmost), so their entrance isn't spent there.
+    pub entered: bool,
+    /// When the parts' entrance last began (at start once entered, at each unlock).
+    entered_at: Option<std::time::Instant>,
+    /// What's new, held until the parts have come in (show_whats_new).
+    wn_waiting: Option<Vec<Value>>,
     /// Counts the page changes (go, Back, Forward): what was asked "for this page" (Ctrl+L's bar) is stale after one.
     pub nav: u64,
     /// Counts the app's states taken in (what is worked out from the accounts once per state is kept by it).
@@ -749,6 +757,9 @@ impl Root {
             shot_asked: false,
             step_from: 1.,
             intro: 0,
+            entered: false,
+            entered_at: None,
+            wn_waiting: None,
             nav: 0,
             state_gen: 0,
             hwnd: None,
@@ -1261,15 +1272,25 @@ impl Root {
                 cx.defer_in(window, move |r, window, cx| Self::shot_ask(r, which, window, cx));
             }
         }
-        // The cover over the window comes off once there's something to see (ShellForm.CoverOffAsync).
+        // The cover over the window comes off once there's something to see (ShellForm.CoverOffAsync), and its answer
+        // comes once the logo is off: the parts come in then, where they are seen. (Not answered in 2.5 s, or no app
+        // to answer: they come in anyway.)
         if !self.shown && !self.state.is_null() {
             self.shown = true;
-            let link = self.link.clone();
-            cx.on_next_frame(window, move |_, _, _| {
-                if let Some(l) = &link {
-                    l.send("pageShown", Value::Null);
+            match self.link.clone() {
+                Some(link) => {
+                    cx.on_next_frame(window, move |_, _, cx| {
+                        let rx = link.call("pageShown", Value::Null);
+                        answer(rx, cx, |r, _, cx| r.enter(cx));
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(std::time::Duration::from_millis(2500)).await;
+                            let _ = this.update(cx, |r, cx| r.enter(cx));
+                        })
+                        .detach();
+                    });
                 }
-            });
+                None => self.enter(cx),
+            }
         }
         self.want_home_data(cx);
         // The lock screen is up: its password box takes the keyboard, once.
@@ -1526,7 +1547,7 @@ impl Root {
         // After an update the app's state carries the notes once: shown by themselves, and the app told they were.
         if !self.wn_shown && !self.locked() {
             if let Some(list) = self.state.pointer("/whatsNew/releases").and_then(Value::as_array).filter(|l| !l.is_empty()).cloned() {
-                self.show_whats_new(list);
+                self.show_whats_new(list, cx);
                 self.send("seenWhatsNew", json!({}));
             }
         }
@@ -1687,6 +1708,7 @@ impl Root {
             if !self.locked() {
                 window.focus(&self.focus, cx);
                 self.intro += 1;
+                self.entered_at = Some(std::time::Instant::now());
             }
         }
         // BLOXKEEP_SHOT_PICK="Farm 1,Night Owl": a hidden shot starts with those accounts picked (by name).
@@ -2647,10 +2669,46 @@ impl Root {
         });
     }
 
-    /// What's new, for these releases (newest first): opened once there is a window to open it in.
-    pub fn show_whats_new(&mut self, releases: Vec<Value>) {
+    /// What's new, for these releases (newest first): opened once there is a window to open it in, and the app's parts
+    /// have come in (one after the other, as Windows' motion guide plays a view's out and in: the box popped open in the
+    /// very frame the page came, and under the start logo, so both showed at once in one cut).
+    pub fn show_whats_new(&mut self, releases: Vec<Value>, cx: &mut Context<Self>) {
         self.wn_shown = true;
-        self.pending.push(Pending::WhatsNew(releases));
+        let Some(at) = self.entered_at.filter(|_| self.entered) else {
+            self.wn_waiting = Some(releases);
+            return;
+        };
+        let left = (crate::kit::ENTER_MS - at.elapsed().as_secs_f32() * 1000.).max(0.);
+        if left <= 0. {
+            self.pending.push(Pending::WhatsNew(releases));
+            return cx.notify();
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(left as u64)).await;
+            let _ = this.update(cx, |r, cx| {
+                r.pending.push(Pending::WhatsNew(releases));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The window's start logo is off: the parts come in (kit::app_in), and a What's new held for them opens after.
+    fn enter(&mut self, cx: &mut Context<Self>) {
+        if self.entered {
+            return;
+        }
+        self.entered = true;
+        self.entered_at = Some(std::time::Instant::now());
+        cx.notify();
+        if let Some(list) = self.wn_waiting.take() {
+            self.show_whats_new(list, cx);
+        }
+    }
+
+    /// The openings count for kit::app_in, or None while the start logo still covers the window.
+    fn intro_seen(&self) -> Option<u32> {
+        self.entered.then_some(self.intro)
     }
 
     /// Add account: the sign-in screen (opened by render: Pending::Add).
@@ -3530,7 +3588,7 @@ impl Root {
                     let (notes, letters) = self.games.corner.unread;
                     let unread = news + notes.max(0) + letters.max(0);
                     let fresh = st.pointer("/feeds/fresh").and_then(Value::as_i64).unwrap_or(0) > 0; // (a count, not a flag)
-                    for (i, p) in Page::ALL.into_iter().filter(|p| *p != Page::Settings).enumerate() {
+                    for p in Page::ALL.into_iter().filter(|p| *p != Page::Settings) {
                         let mark = (p == Page::Games && (unread > 0 || fresh)).then(|| {
                             let base = div().absolute().top(px(3.)).right(px(3.)).rounded_full().bg(c(FACE));
                             if unread > 0 {
@@ -3539,19 +3597,18 @@ impl Root {
                                 base.size(px(8.))
                             }
                         });
-                        items.push(tab_in(i, div().relative().child(nav_button(p, page, &self.i18n, cx)).children(mark)).into_any_element());
+                        items.push(div().relative().child(nav_button(p, page, &self.i18n, cx)).children(mark).into_any_element());
                     }
                     items
                 },
             ))
             // Settings apart from the places you work in, below a line.
             .child(div().w(px(28.)).h(px(1.)).my(px(14.)).bg(c(LINE)))
-            .child(tab_in(Page::ALL.len() - 1, nav_button(Page::Settings, page, &self.i18n, cx)))
+            .child(nav_button(Page::Settings, page, &self.i18n, cx))
             .child(div().flex_1())
             // Switch vault (its face) whenever one is open, as Sidebar.tsx: with one vault it is the way to the lock screen's
             // picker and its Create a new vault. The open vault locks only when another is picked.
-            // (The rail's foot rises into place a moment after the buttons above it came in: the page's intro-up.)
-            .child(line_in("rail-foot", 3, div().flex().flex_col().items_center()
+            .child(div().flex().flex_col().items_center()
                 .when(st.pointer("/vaults/open").and_then(Value::as_str).is_some_and(|o| !o.is_empty()), |d| {
                 let v = st.get("vaults").cloned().unwrap_or(Value::Null);
                 let (id, name) = (v.get("current").and_then(Value::as_str).unwrap_or_default().to_string(), v.get("name").and_then(Value::as_str).unwrap_or_default().to_string());
@@ -3570,7 +3627,7 @@ impl Root {
                         .on_click(cx.listener(|r, _, _, _| r.send("pickVault", json!({})))),
                 )
             })
-                .child(IconButton::new("lock", "lock").size(42.).tip(self.tr("side.lockTip")).on_click(cx.listener(|r, _, window, cx| r.lock_app(window, cx))))))
+                .child(IconButton::new("lock", "lock").size(42.).tip(self.tr("side.lockTip")).on_click(cx.listener(|r, _, window, cx| r.lock_app(window, cx)))))
     }
 
     /// The top bar, which is the window's title bar too: pressing and moving on its empty part moves the window, a double
@@ -5312,14 +5369,15 @@ impl Root {
         // A theme whose web page frosted its panels: the picture behind each, frosted, under its see-through fill (scene.rs).
         // (Glass on the blocks only: nothing frosted behind the panels and the rail, each block is its own glass.)
         let frost = if crate::theme::glass_blocks() { None } else { crate::scene::frost(0., window, cx) };
-        parts::begin(me, &self.live).children(frost).child(self.rail(window, cx)).child(parts::end()).into_any_element()
+        let intro = self.intro_seen();
+        parts::begin(me, &self.live).children(frost).child(app_in("app-in-rail", intro, true, self.rail(window, cx))).child(parts::end()).into_any_element()
     }
 
     /// The top bar (parts::TopPart), with its glass when the frame made one.
     fn top_part(&mut self, me: EntityId, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let f = self.frame;
         let glass = self.top_glass.take();
-        parts::begin(me, &self.live).children(glass).child(app_in("app-in-top", self.intro, 60., -10., false, self.top(f.with_side, f.locked || f.lost, cx))).child(parts::end()).into_any_element()
+        parts::begin(me, &self.live).children(glass).child(app_in("app-in-top", self.intro_seen(), false, self.top(f.with_side, f.locked || f.lost, cx))).child(parts::end()).into_any_element()
     }
 
     /// The page (parts::PagePart): the lock screen, the line lost, or the page shown, with the dropped accounts' strip
@@ -5392,7 +5450,7 @@ impl Root {
                     // (Glass blocks know they are on the page, the picture behind them, by these two marks.)
                     .child(crate::scene::on_page(true))
                     .children(frost)
-                    .child(app_in("app-in-page", self.intro, 140., 26., true, step_in(self.shown_key(), self.step_from, body)))
+                    .child(app_in("app-in-page", self.intro_seen(), true, step_in(self.shown_key(), self.step_from, body)))
                     .children(slid)
                     .child(crate::scene::on_page(false)),
             )
@@ -5406,7 +5464,7 @@ impl Root {
         parts::begin(me, &self.live)
             .child(crate::scene::on_page(true))
             .children(frost)
-            .child(self.side(cx))
+            .child(app_in("app-in-side", self.intro_seen(), true, self.side(cx)))
             .child(crate::scene::on_page(false))
             .child(parts::end())
             .into_any_element()
@@ -5415,7 +5473,7 @@ impl Root {
     /// The status bar (parts::StatusPart).
     fn status_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let with_side = self.frame.with_side;
-        parts::begin(me, &self.live).child(app_in("app-in-status", self.intro, 260., 18., false, self.status(with_side, window, cx))).child(parts::end()).into_any_element()
+        parts::begin(me, &self.live).child(app_in("app-in-status", self.intro_seen(), false, self.status(with_side, window, cx))).child(parts::end()).into_any_element()
     }
 
     /// What floats over the rest (parts::OverPart): the status bar's open card, the notices.
