@@ -650,7 +650,17 @@ pub fn open_club(r: &mut Root, id: i64, name: String, listed: bool, cx: &mut Con
         if !matches!(shown, Ok(true)) {
             return;
         }
-        let mine = roblox::run(move || roblox::club_mine(id, &users)).await.unwrap_or_default();
+        // The head is shown and its members asked; the rest of the page and which of the app's accounts are in it
+        // come after it, asked at once.
+        let (rest, mine) = (roblox::run(move || roblox::club_rest(id)), roblox::run(move || roblox::club_mine(id, &users)));
+        let rest = rest.await.unwrap_or_default();
+        let _ = this.update(cx, |r, cx| {
+            if let Some(Ok(c)) = r.profile.club.as_mut().filter(|c| c.ask == ask).and_then(|c| c.got.as_mut()) {
+                (c.created, c.cover, c.games, c.hidden, c.rest) = (rest.created, rest.cover, rest.games, rest.hidden, true);
+                cx.notify();
+            }
+        });
+        let mine = mine.await.unwrap_or_default();
         let _ = this.update(cx, |r, cx| {
             if let Some(c) = r.profile.club.as_mut().filter(|c| c.ask == ask) {
                 c.mine = Some(mine);
@@ -1292,7 +1302,7 @@ pub fn shot_club(r: &mut Root, cx: &mut Context<Root>) {
                 id,
                 ask: crate::pages::avatar::ticket(),
                 name: name.clone(),
-                got: Some(Ok(Club { name, members: 84, ..Default::default() })),
+                got: Some(Ok(Club { name, members: 84, rest: true, ..Default::default() })),
                 mine: Some(vec![(member, "Member".into())]),
                 friends: None,
                 me: None,
@@ -1837,6 +1847,10 @@ fn club_store(root: &Root, more: &ClubMore, inner: f32, cx: &mut Context<Root>) 
 
 /// The Experiences tab: the community's games, then the ones that aren't public.
 fn club_games(root: &Root, club: &Club, inner: f32, cx: &mut Context<Root>) -> Vec<AnyElement> {
+    // (Its games come with the rest of its page, after its head: their tiles on their way till then.)
+    if !club.rest {
+        return vec![waiting_tiles(4, ((inner - 3. * GAP) / 4.).floor(), GAP)];
+    }
     let title = |key: &str| div().text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD).child(root.tr(key));
     let games = game_tiles(root, &club.games, inner, "club-game", cx);
     let hidden = game_board(root, &club.hidden, inner, "club-hidden", true, cx);

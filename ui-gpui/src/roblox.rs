@@ -3153,7 +3153,21 @@ pub struct Club {
     /// list gives anyone (accessFilter=1, "All"; checked 2026-11-24: one community 22 games of which 6 public, another
     /// 36 of which 2). Their names, pictures and visits come; who plays them and their game page don't.
     pub hidden: Vec<ClubGame>,
+    /// Whether the rest of its page (club_rest: its day of making, cover and games) has come; its head comes first.
+    pub rest: bool,
 }
+
+/// What a community's page shows past its head, asked once the head is in (club_rest): its day of making, its cover
+/// photo and its games.
+#[derive(Clone, Debug, Default)]
+pub struct ClubRest {
+    pub created: i64,
+    pub cover: String,
+    pub games: Vec<ClubGame>,
+    pub hidden: Vec<ClubGame>,
+}
+
+impl Answer for ClubRest {}
 
 /// Games as games.roblox.com lists them (a community's, a user's), each with its icon and wide picture.
 fn listed_games(all: &[Value]) -> Vec<ClubGame> {
@@ -3188,42 +3202,32 @@ fn games_pages(url: &str, pages: usize) -> (Vec<Value>, bool) {
     (out, !cursor.is_empty())
 }
 
+/// A community's head, shown as soon as it comes: what it is, its ranks (its members are asked a rank at a time) and its
+/// icon, the three asked at once. The rest of its page (club_rest) is asked after it: the whole page at once kept the
+/// head back for eight askings one after another, and the members for longer still.
 pub fn club(id: i64) -> Result<Club, String> {
-    let d = get(&format!("https://groups.roblox.com/v1/groups/{id}"), None)?;
-    let mut roles: Vec<ClubRole> = get(&format!("https://groups.roblox.com/v1/groups/{id}/roles"), None)
-        .ok()
-        .and_then(|d| d.get("roles").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
-        .iter()
-        // (Rank 0 is the guest; the "base" role doubles the members' own.)
-        .filter(|v| int(v, "rank") > 0 && v.get("isBase").and_then(Value::as_bool) != Some(true))
-        .map(|v| ClubRole { id: int(v, "id"), name: text(v, "name"), rank: int(v, "rank"), members: int(v, "memberCount") })
-        .collect();
-    roles.sort_by_key(|r| std::cmp::Reverse(r.rank));
-    // (Its day of making is only in the v2 list of communities.)
-    let made = get(&format!("https://groups.roblox.com/v2/groups?groupIds={id}"), None).ok().and_then(|d| d.pointer("/data/0").cloned()).unwrap_or_default();
-    // Its cover photo: the profile platform names it (an image asset), as Roblox's community page asks it.
-    let cover = post(
-        "https://apis.roblox.com/profile-platform-api/v1/profiles/get",
-        &serde_json::json!({ "profileType": "Community", "profileId": id.to_string(), "components": [{ "component": "CoverPhoto" }] }),
-        None,
-    )
-    .ok()
-    .and_then(|p| p.pointer("/components/CoverPhoto/coverPhotoId").and_then(Value::as_i64))
-    .filter(|a| *a > 0)
-    .and_then(|a| thumbs("assets?size=1440x456&assetIds=", &[a]).remove(&a))
-    .unwrap_or_default();
-    // The public ones and all of them, asked at once; the rest of "all" is what isn't public. (Two lists, not one:
-    // "all" in pages of 100 could leave a public one out past the pages read.)
-    let (public, every) = both(
-        || games_pages(&format!("https://games.roblox.com/v2/groups/{id}/gamesV2?accessFilter=2&limit=50&sortOrder=Desc"), 1).0,
-        || games_pages(&format!("https://games.roblox.com/v2/groups/{id}/gamesV2?accessFilter=1&limit=100&sortOrder=Desc"), 2).0,
+    let (d, (roles, pic)) = both(
+        || get(&format!("https://groups.roblox.com/v1/groups/{id}"), None),
+        || {
+            both(
+                || {
+                    let mut roles: Vec<ClubRole> = get(&format!("https://groups.roblox.com/v1/groups/{id}/roles"), None)
+                        .ok()
+                        .and_then(|d| d.get("roles").and_then(Value::as_array).cloned())
+                        .unwrap_or_default()
+                        .iter()
+                        // (Rank 0 is the guest; the "base" role doubles the members' own.)
+                        .filter(|v| int(v, "rank") > 0 && v.get("isBase").and_then(Value::as_bool) != Some(true))
+                        .map(|v| ClubRole { id: int(v, "id"), name: text(v, "name"), rank: int(v, "rank"), members: int(v, "memberCount") })
+                        .collect();
+                    roles.sort_by_key(|r| std::cmp::Reverse(r.rank));
+                    roles
+                },
+                || thumbs("groups/icons?size=150x150&groupIds=", &[id]).remove(&id).unwrap_or_default(),
+            )
+        },
     );
-    let shown: std::collections::HashSet<i64> = public.iter().map(|v| int(v, "id")).collect();
-    let others: Vec<Value> = every.into_iter().filter(|v| !shown.contains(&int(v, "id"))).collect();
-    let (mut games, mut hidden) = both(|| listed_games(&public), || listed_games(&others));
-    games.sort_by_key(|g| std::cmp::Reverse(g.visits));
-    hidden.sort_by_key(|g| std::cmp::Reverse(g.visits));
+    let d = d?;
     Ok(Club {
         name: text(&d, "name"),
         about: text(&d, "description").trim().to_string(),
@@ -3231,14 +3235,49 @@ pub fn club(id: i64) -> Result<Club, String> {
         owner_id: d.pointer("/owner/userId").and_then(Value::as_i64).unwrap_or(0),
         shout: d.pointer("/shout/body").and_then(Value::as_str).unwrap_or_default().trim().to_string(),
         members: int(&d, "memberCount"),
-        pic: thumbs("groups/icons?size=150x150&groupIds=", &[id]).remove(&id).unwrap_or_default(),
-        created: crate::time::iso_secs(&text(&made, "created")).unwrap_or(0),
+        pic,
         verified: d.get("hasVerifiedBadge").and_then(Value::as_bool) == Some(true),
-        cover,
         roles,
-        games,
-        hidden,
+        ..Default::default()
     })
+}
+
+/// The rest of a community's page, past its head: its day of making and cover photo, and its games, the two asked at
+/// once.
+pub fn club_rest(id: i64) -> ClubRest {
+    let ((created, cover), (games, hidden)) = both(
+        || {
+            // (Its day of making is only in the v2 list of communities.)
+            let made = get(&format!("https://groups.roblox.com/v2/groups?groupIds={id}"), None).ok().and_then(|d| d.pointer("/data/0").cloned()).unwrap_or_default();
+            // Its cover photo: the profile platform names it (an image asset), as Roblox's community page asks it.
+            let cover = post(
+                "https://apis.roblox.com/profile-platform-api/v1/profiles/get",
+                &serde_json::json!({ "profileType": "Community", "profileId": id.to_string(), "components": [{ "component": "CoverPhoto" }] }),
+                None,
+            )
+            .ok()
+            .and_then(|p| p.pointer("/components/CoverPhoto/coverPhotoId").and_then(Value::as_i64))
+            .filter(|a| *a > 0)
+            .and_then(|a| thumbs("assets?size=1440x456&assetIds=", &[a]).remove(&a))
+            .unwrap_or_default();
+            (crate::time::iso_secs(&text(&made, "created")).unwrap_or(0), cover)
+        },
+        || {
+            // The public ones and all of them, asked at once; the rest of "all" is what isn't public. (Two lists, not one:
+            // "all" in pages of 100 could leave a public one out past the pages read.)
+            let (public, every) = both(
+                || games_pages(&format!("https://games.roblox.com/v2/groups/{id}/gamesV2?accessFilter=2&limit=50&sortOrder=Desc"), 1).0,
+                || games_pages(&format!("https://games.roblox.com/v2/groups/{id}/gamesV2?accessFilter=1&limit=100&sortOrder=Desc"), 2).0,
+            );
+            let shown: std::collections::HashSet<i64> = public.iter().map(|v| int(v, "id")).collect();
+            let others: Vec<Value> = every.into_iter().filter(|v| !shown.contains(&int(v, "id"))).collect();
+            let (mut games, mut hidden) = both(|| listed_games(&public), || listed_games(&others));
+            games.sort_by_key(|g| std::cmp::Reverse(g.visits));
+            hidden.sort_by_key(|g| std::cmp::Reverse(g.visits));
+            (games, hidden)
+        },
+    );
+    ClubRest { created, cover, games, hidden }
 }
 
 /// A page of a community's members who hold `role` (10, newest first, as Roblox's community page shows them), with
