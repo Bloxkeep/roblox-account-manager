@@ -170,7 +170,8 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     let open = profile::club_shown(root, true);
     let got = root.communities.got.get(&user).and_then(|g| g.as_ref());
     let rows: AnyElement = match got {
-        None => div().h(px(120.)).flex().child(empty_note(root.tr("av.reading"))).into_any_element(),
+        // (The list on its way: its rows, breathing.)
+        None => waiting_rows(8, list_w - PAGE_X - 2. * 10. - 14., 40., 6.),
         Some(Err(why)) => div().px(px(4.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("club.listFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
         Some(Ok(list)) if list.is_empty() => div().px(px(4.)).text_size(px(T_M)).text_color(c(MUTED)).line_height(px(20.)).child(root.tr("club.none")).into_any_element(),
         Some(Ok(list)) => {

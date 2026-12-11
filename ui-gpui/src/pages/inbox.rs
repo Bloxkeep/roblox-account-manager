@@ -972,7 +972,18 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
         };
         match rows {
             Err(e) => e,
-            Ok(None) => empty_note(root.tr("in.loading")).into_any_element(),
+            // (On their way: Chat as its list of chats beside the one open, the rest as their rows, breathing.)
+            Ok(None) if tab == 0 => div()
+                .flex_1()
+                .min_h_0()
+                .px(px(PAGE_X))
+                .pb(px(18.))
+                .flex()
+                .gap(px(14.))
+                .child(div().w(px(340.)).flex_none().overflow_hidden().child(waiting_rows(9, 340., 46., 6.)))
+                .child(surface().flex_1().min_w_0().h_full().overflow_hidden().px(px(18.)).py(px(14.)).child(waiting_talk()))
+                .into_any_element(),
+            Ok(None) => div().px(px(PAGE_X)).pt(px(4.)).overflow_hidden().child(waiting_rows(8, width - 2. * PAGE_X, 56., 6.)).into_any_element(),
             Ok(Some(rows)) => {
                 let lists = surface().w_full().flex().flex_col().overflow_hidden().children(rows);
                 crate::scrolled::body("in-body", div().px(px(PAGE_X)).pt(px(4.)).pb(px(24.)).child(lists)).into_any_element()
