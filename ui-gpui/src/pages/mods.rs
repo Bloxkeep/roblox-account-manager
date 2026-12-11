@@ -314,7 +314,8 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     } else {
         row = row.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("mods.results", &[("q", &m.words)])));
     }
-    row = row.child(div().w(px(20.))).child(
+    // (A hairline before it: a bare gap there read as a chip gone missing.)
+    row = row.child(div().mx(px(8.)).w(px(1.)).h(px(18.)).bg(c(LINE))).child(
         chip("mods-mine", m.mine)
             .child(root.tr("mods.mine"))
             .when(n > 0, |d| d.child(div().text_color(if m.mine { crate::theme::on_text() } else { c(MUTED) }).font_features(tnum()).child(n.to_string())))
@@ -396,7 +397,12 @@ fn note(text: String) -> Div {
 fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement {
     let m = &root.mods;
     let list = match &m.list {
-        None => return div().child(note(root.tr("mods.reading"))),
+        // (The cards on their way, as many as two rows hold and as large as the cards will be.)
+        None => {
+            let cols = ((inner + 16.) / 300.).floor().clamp(1., 6.);
+            let w = ((inner - 16. * (cols - 1.)) / cols).floor();
+            return div().child(waiting_rows(cols as usize * 2, w, (w * 9. / 16.).round() + 112., 16.));
+        }
         Some(Err(why)) => {
             return div().flex().flex_col().items_center().gap(px(12.)).child(note(root.i18n.tv("mods.readFailed", &[("why", if why.is_empty() { "GameBanana" } else { why })]))).child(Button::new("mods-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| {
                 read(r, false, cx);

@@ -2172,6 +2172,36 @@ pub fn waiting_rows(n: usize, w: f32, h: f32, gap: f32) -> AnyElement {
     breathing(n, w, h, gap)
 }
 
+/// A page still on its way (a profile, a community), `inner` wide inside the page's margins: its head as one block
+/// `head` tall, a row of short bars (its tabs, its numbers) and two blocks under them, breathing as the tiles do. A
+/// lone "Loading…" in the middle of an empty page read as stuck for the seconds Roblox takes.
+pub fn waiting_page(inner: f32, head: f32) -> AnyElement {
+    let inner = inner.max(120.);
+    div()
+        .w_full()
+        .min_h_0()
+        .overflow_hidden()
+        .px(px(PAGE_X))
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(breathing(1, inner, head, 0.))
+        .child(breathing(4, ((inner - 3. * 10.) / 4.).min(120.).floor(), 34., 10.))
+        .child(breathing(2, ((inner - GRID_GAP) / 2.).floor(), 180., GRID_GAP))
+        .into_any_element()
+}
+
+/// A talk's lines still on their way: bubbles of a few widths, theirs at the left and the account's own at the right.
+pub fn waiting_talk() -> AnyElement {
+    const LINES: [(f32, bool); 6] = [(240., false), (180., false), (300., true), (150., false), (260., true), (200., true)];
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .children(LINES.iter().map(|&(w, mine)| div().flex().when(mine, |d| d.justify_end()).child(breathing(1, w, 39., 0.))))
+        .into_any_element()
+}
+
 /// How well a game's name answers what was typed, as a player types it: None when it doesn't, lower is better. The
 /// name and the words are folded and their marks (emoji, brackets, "+", "[UPD]") read as spaces, then, best first: the
 /// whole name, its start, a word's start, its initials ("gpo" Grand Piece Online, "ps99" Pet Simulator 99, "bf" Blox
@@ -2180,6 +2210,7 @@ pub fn waiting_rows(n: usize, w: f32, h: f32, gap: f32) -> AnyElement {
 /// found nothing for any of those.
 pub fn name_match(name: &str, typed: &str) -> Option<u32> {
     let norm = |t: &str| folded(t).chars().map(|ch| if ch.is_alphanumeric() { ch } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+
     let (n, q) = (norm(name), norm(typed));
     if q.is_empty() {
         return Some(0);

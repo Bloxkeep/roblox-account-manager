@@ -1036,7 +1036,7 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
         _ if making => composer(root, open, cx).into_any_element(),
         (None, _) if talks.is_empty() => empty_note(root.tr("in.noChats")).into_any_element(),
         (None, _) => empty_note(root.tr("in.pickChat")).into_any_element(),
-        (Some(_), None) => empty_note(root.tr("in.loading")).into_any_element(),
+        (Some(_), None) => div().size_full().px(px(18.)).py(px(14.)).overflow_hidden().child(waiting_talk()).into_any_element(),
         (Some(_), Some(Err(why))) => empty_note(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
         (Some(t), Some(Ok(lines))) => {
             let bubbles = lines.iter().map(|l| {

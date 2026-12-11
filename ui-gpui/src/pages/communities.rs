@@ -219,7 +219,8 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     );
     let main: AnyElement = match open {
         Some(_) => profile::listed_club(root, width - list_w, cx),
-        None => div().flex_1().flex().child(empty_note(root.tr(if count == Some(0) { "club.none" } else { "av.reading" }))).into_any_element(),
+        None if count == Some(0) => div().flex_1().flex().child(empty_note(root.tr("club.none"))).into_any_element(),
+        None => waiting_page(width - list_w - 2. * PAGE_X, ((width - list_w - 2. * PAGE_X) * 456. / 1440.).round().min(260.) + 104.),
     };
     shell.child(div().flex_1().min_h_0().flex().child(side).child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(main)))
 }

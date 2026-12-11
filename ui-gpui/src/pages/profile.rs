@@ -1315,7 +1315,7 @@ fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Context<Root>) -
     let id = view.id;
     let inner = width - 2. * (PAGE_X);
     let club = match &view.got {
-        None => return div().flex_1().flex().flex_col().child(empty_note(root.tr("av.reading"))).into_any_element(),
+        None => return waiting_page(inner, (inner * 456. / 1440.).round().min(260.) + 104.),
         Some(Err(why)) => return div().flex_1().flex().flex_col().child(empty_note(root.i18n.tv("club.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]))).into_any_element(),
         Some(Ok(c)) => c,
     };
@@ -1683,7 +1683,11 @@ fn club_members(root: &Root, more: &ClubMore, club: &Club, inner: f32, cx: &mut 
     // A row of ten faces as Roblox's page has them: small, their names under them.
     const FACE_W: f32 = 72.;
     let body: AnyElement = match got {
-        None => div().h(px(104.)).flex().child(empty_note(root.tr("av.reading"))).into_any_element(),
+        None => {
+            let fit = ((inner - 12. + 4.) / (FACE_W + 4.)).floor().clamp(1., 10.);
+            let gap = if fit >= 2. { ((inner - 12. - fit * FACE_W) / (fit - 1.)).floor().clamp(4., 40.) } else { 4. };
+            waiting_rows(fit as usize, FACE_W, 88., gap)
+        }
         Some(Err(why)) => div().h(px(104.)).flex().child(empty_note(root.i18n.tv("club.membersFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]))).into_any_element(),
         Some(Ok((list, _, _))) if list.is_empty() => div().h(px(80.)).flex().child(empty_note(root.tr("club.membersNone"))).into_any_element(),
         Some(Ok((list, _, _))) => {
@@ -1792,7 +1796,10 @@ fn club_role(root: &Root, more: &ClubMore, inner: f32) -> Option<AnyElement> {
 /// Roblox has another page.
 fn club_store(root: &Root, more: &ClubMore, inner: f32, cx: &mut Context<Root>) -> AnyElement {
     match more.store.as_ref().and_then(|s| s.as_ref()) {
-        None => div().h(px(160.)).flex().child(empty_note(root.tr("av.reading"))).into_any_element(),
+        None => {
+            let (cols, tile_w) = ware_fit(inner);
+            waiting_tiles(cols as usize, tile_w - 12., 14.)
+        }
         Some(Err(why)) => div().h(px(160.)).flex().child(empty_note(root.i18n.tv("club.storeFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]))).into_any_element(),
         Some(Ok((list, _))) if list.is_empty() => div().h(px(160.)).flex().child(empty_note(root.tr("club.storeNone"))).into_any_element(),
         Some(Ok((list, next))) => {
@@ -1866,7 +1873,7 @@ fn club_games(root: &Root, club: &Club, inner: f32, cx: &mut Context<Root>) -> V
 /// The Affiliates tab: the communities it calls its allies, as the search's community cards (a press opens one here).
 fn club_allies(root: &Root, more: &ClubMore, listed: bool, inner: f32, cx: &mut Context<Root>) -> AnyElement {
     match more.allies.as_ref().and_then(|s| s.as_ref()) {
-        None => div().h(px(160.)).flex().child(empty_note(root.tr("av.reading"))).into_any_element(),
+        None => waiting_rows(2, ((inner - GRID_GAP) / 2.).floor(), 84., GRID_GAP),
         Some(Err(why)) => div().h(px(160.)).flex().child(empty_note(root.i18n.tv("club.alliesFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]))).into_any_element(),
         Some(Ok((list, _))) if list.is_empty() => div().h(px(160.)).flex().child(empty_note(root.tr("club.alliesNone"))).into_any_element(),
         Some(Ok((list, _))) => club_cards(root, list, inner, listed, cx).into_any_element(),
@@ -1962,7 +1969,7 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
         folk_page(root, which, got, width, cx)
     } else if let Some((_, got)) = &pf.person {
         let content = match got {
-            None => empty_note(root.tr("pf.loading")).into_any_element(),
+            None => waiting_page(width - 2. * PAGE_X, ((width - 2. * PAGE_X) * 0.25).clamp(162., 290.) + 96.),
             Some(Err(why)) => empty_note(root.i18n.tv("pf.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
             Some(Ok(p)) => filled(root, p, user, width, false, cx).into_any_element(),
         };
@@ -1971,7 +1978,7 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
         friends::need_account(root, "pf-add-acc", "pf.noAccount", "user", cx)
     } else {
         match &pf.got {
-            None => empty_note(root.tr("pf.loading")).into_any_element(),
+            None => waiting_page(width - 2. * PAGE_X, ((width - 2. * PAGE_X) * 0.25).clamp(162., 290.) + 96.),
             Some(Err(why)) => div()
                 .flex_1()
                 .flex()
