@@ -101,7 +101,7 @@ pub fn picker(root: &Root, key: &'static str, value: &str, w: i64, h: i64, cols:
                     screen.child(lit(div().w(px(ow)).h(px(oh)).rounded(px(2.)).bg(ca(WHITE, 0.17)), count > 0))
                 }
             };
-            let tip: SharedString = if layout == "custom" { format!("{} · {}", root.tr("snap.customName"), root.i18n.tv("snap.custom", &[("w", &w.to_string()), ("h", &h.to_string())])) } else { name_of(root, layout) }.into();
+            let tip: SharedString = if layout == "custom" { format!("{}, {}", root.tr("snap.customName"), root.i18n.tv("snap.custom", &[("w", &w.to_string()), ("h", &h.to_string())])) } else { name_of(root, layout) }.into();
             let pick = pick.clone();
             hot((key, i))
                 .group(group.clone())
@@ -269,7 +269,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         for (i, (index, w, h, main)) in screens(root).into_iter().enumerate() {
             let mut text = root.i18n.tv("m.monitor", &[("n", &(index + 1).to_string()), ("w", &w.to_string()), ("h", &h.to_string())]);
             if main {
-                text = format!("{text} · {}", root.tr("m.primary"));
+                text = format!("{text}, {}", root.tr("m.primary"));
             }
             let layout = layout.clone();
             m = m.child(row(("snap-screen", i), "monitor", text).on_click(cx.listener(move |r, _, _, cx| {

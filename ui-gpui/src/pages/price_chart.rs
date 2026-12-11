@@ -13,11 +13,22 @@ use crate::{kit::*, roblox::Resale, shell::Root, theme::*};
 const SPANS: [(i64, &str); 5] = [(30, "pc.m1"), (90, "pc.m3"), (180, "pc.m6"), (365, "pc.y1"), (0, "pc.all")];
 
 thread_local! {
-    /// The span picked (an index of SPANS; a year by default), kept while the app runs.
-    static SPAN: Cell<usize> = const { Cell::new(3) };
-    /// Where the chart was drawn last (left, top, width, height) and the day under the mouse (an index of the days shown).
+    /// Where the chart was drawn last (left, top, width, height).
     static AREA: Cell<(f32, f32, f32, f32)> = const { Cell::new((0., 0., 0., 0.)) };
-    static HOVER: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// What the chart shows, kept in Root (`Root::price_chart`).
+pub struct Data {
+    /// The span picked (an index of SPANS; a year by default), kept while the app runs.
+    span: usize,
+    /// The day under the mouse (an index of the days shown).
+    hover: Option<usize>,
+}
+
+impl Default for Data {
+    fn default() -> Self {
+        Self { span: 3, hover: None }
+    }
 }
 
 const CHART_H: f32 = 240.;
@@ -36,7 +47,7 @@ fn long_day(secs: i64) -> String {
 }
 
 pub fn view(root: &Root, data: &Resale, width: f32, cx: &mut Context<Root>) -> AnyElement {
-    let span = SPAN.with(Cell::get).min(SPANS.len() - 1);
+    let span = root.price_chart.span.min(SPANS.len() - 1);
     let last = data.days.last().map(|d| d.0).unwrap_or(0);
     let from = match SPANS[span].0 {
         0 => i64::MIN,
@@ -53,9 +64,9 @@ pub fn view(root: &Root, data: &Resale, width: f32, cx: &mut Context<Root>) -> A
     // The span's choices at the head's right.
     let mut head = section_head(root.tr("pc.title"), None);
     for (i, (_, key)) in SPANS.iter().enumerate() {
-        head = head.child(chip(("pc-span", i), span == i).child(root.tr(key)).on_click(cx.listener(move |_, _, _, cx| {
-            SPAN.with(|s| s.set(i));
-            HOVER.with(|h| h.set(None));
+        head = head.child(chip(("pc-span", i), span == i).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
+            r.price_chart.span = i;
+            r.price_chart.hover = None;
             cx.notify();
         })));
     }
@@ -94,7 +105,7 @@ pub fn view(root: &Root, data: &Resale, width: f32, cx: &mut Context<Root>) -> A
         return div().flex().flex_col().gap(px(12.)).child(head).child(tiles).child(empty_note(root.tr("pc.few"))).into_any_element();
     }
 
-    let hover = HOVER.with(Cell::get).filter(|i| *i < days.len());
+    let hover = root.price_chart.hover.filter(|i| *i < days.len());
     let (lo, hi) = days.iter().fold((i64::MAX, 0), |(lo, hi), d| (lo.min(d.1), hi.max(d.1)));
     let most_sold = days.iter().map(|d| d.2).max().unwrap_or(0).max(1);
     let pts = days.clone();
@@ -203,21 +214,21 @@ pub fn view(root: &Root, data: &Resale, width: f32, cx: &mut Context<Root>) -> A
         // The highest and lowest price of the span, quietly in the corners.
         .child(div().absolute().top(px(0.)).right(px(0.)).text_size(px(T_XS)).text_color(c(MUTED)).font_features(tnum()).child(thousands(hi)))
         .child(div().absolute().top(px(CHART_H * (1. - BARS) - 26.)).right(px(0.)).text_size(px(T_XS)).text_color(c(MUTED)).font_features(tnum()).child(thousands(lo)))
-        .on_mouse_move(cx.listener(move |_, e: &MouseMoveEvent, _, cx| {
+        .on_mouse_move(cx.listener(move |r, e: &MouseMoveEvent, _, cx| {
             let (x0, _, w, _) = AREA.with(Cell::get);
             if w <= 0. {
                 return;
             }
             let t = ((f32::from(e.position.x) - x0) / w).clamp(0., 1.);
             let i = (t * (n_days - 1) as f32).round() as usize;
-            if HOVER.with(Cell::get) != Some(i) {
-                HOVER.with(|h| h.set(Some(i)));
+            if r.price_chart.hover != Some(i) {
+                r.price_chart.hover = Some(i);
                 cx.notify();
             }
         }))
-        .on_hover(cx.listener(|_, over: &bool, _, cx| {
+        .on_hover(cx.listener(|r, over: &bool, _, cx| {
             if !*over {
-                HOVER.with(|h| h.set(None));
+                r.price_chart.hover = None;
                 cx.notify();
             }
         }));

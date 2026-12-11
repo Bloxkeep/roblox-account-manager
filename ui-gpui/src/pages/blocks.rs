@@ -568,6 +568,7 @@ fn gallery(root: &Root, id: &str, items: &[Value], w: f32, cx: &mut Context<Root
                     .child(
                         hot(SharedString::from(format!("{id}-v{i}")))
                             .size_full()
+                            .rounded(px(R_M))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -638,9 +639,9 @@ fn poll(root: &Root, id: &str, p: &Value, cx: &mut Context<Root>) -> AnyElement 
     let done = p.get("done").and_then(Value::as_bool).unwrap_or(false);
     let mut foot = root.i18n.tv("news.votes", &[("n", &(total as i64).to_string())]);
     if done {
-        foot = format!("{foot} · {}", root.tr("news.pollDone"));
+        foot = format!("{foot}, {}", root.tr("news.pollDone"));
     } else if let Some(ends) = p.get("ends").and_then(Value::as_f64) {
-        foot = format!("{foot} · {}", root.i18n.tv("news.pollEnds", &[("t", &moment(root, (ends / 1000.) as i64, "R"))]));
+        foot = format!("{foot}, {}", root.i18n.tv("news.pollEnds", &[("t", &moment(root, (ends / 1000.) as i64, "R"))]));
     }
     div()
         .flex()

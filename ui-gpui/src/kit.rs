@@ -78,7 +78,14 @@ pub fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
     let (a, b): (Rgba, Rgba) = (a.into(), b.into());
     let t = t.clamp(0., 1.);
     let f = |x: f32, y: f32| x + (y - x) * t;
-    Rgba { r: f(a.r, b.r), g: f(a.g, b.g), b: f(a.b, b.b), a: f(a.a, b.a) }.into()
+    // Blended with the alpha carried in (as CSS blends colours): a clear end lends no colour of its own. Plain
+    // blending took a clear white's white along, so a ground easing from clear to a dark one flashed grey on the way.
+    let alpha = f(a.a, b.a);
+    if alpha <= 0. {
+        return Rgba { r: f(a.r, b.r), g: f(a.g, b.g), b: f(a.b, b.b), a: 0. }.into();
+    }
+    let g = |x: f32, y: f32| f(x * a.a, y * b.a) / alpha;
+    Rgba { r: g(a.r, b.r), g: g(a.g, b.g), b: g(a.b, b.b), a: alpha }.into()
 }
 
 /// A control's ground: its fill and edge, easing between how it rests and how it is under the mouse, and sinking a
@@ -352,6 +359,7 @@ pub struct Button {
     kind: Kind,
     icon: Option<&'static str>,
     icon_end: Option<&'static str>,
+    lead: Option<AnyElement>,
     small: bool,
     big: bool,
     pill: bool,
@@ -369,6 +377,7 @@ impl Button {
             kind: Kind::Ghost,
             icon: None,
             icon_end: None,
+            lead: None,
             small: false,
             big: false,
             pill: false,
@@ -415,6 +424,11 @@ impl Button {
     }
     pub fn icon(mut self, name: &'static str) -> Self {
         self.icon = Some(name);
+        self
+    }
+    /// A picture before the words, in place of an icon (a game's own stat mark: "Ranked by" with the coin).
+    pub fn lead(mut self, e: impl IntoElement) -> Self {
+        self.lead = Some(e.into_any_element());
         self
     }
     /// An icon after the words ("See all ›").
@@ -477,6 +491,7 @@ impl RenderOnce for Button {
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
             .child(ground(radius, self.pill, bg, edge, over && live, down && live, 1.6))
+            .when_some(self.lead, |d, e| d.child(e))
             .when_some(self.icon, |d, i| d.child(icon(i, size, fg)))
             .child(self.label)
             .when_some(self.icon_end, |d, i| d.child(icon(i, size - 2., fg)));
@@ -827,8 +842,8 @@ pub fn badge(text: impl Into<SharedString>, tone: Tone) -> Div {
         Tone::Bad => BAD,
         Tone::Muted => TEXT_2,
     };
-    // A dot and the word in its colour; only trouble gets a ground of its own (a tinted pill on every state read as a
-    // row of stickers, and nothing stood out).
+    // The word in its colour, no dot before it; only trouble gets a ground of its own (a tinted pill on every state
+    // read as a row of stickers, and nothing stood out).
     let bad = matches!(tone, Tone::Bad);
     div()
         .h(px(22.))
@@ -839,7 +854,6 @@ pub fn badge(text: impl Into<SharedString>, tone: Tone) -> Div {
         .text_size(px(T_S))
         .font_weight(FontWeight::SEMIBOLD)
         .when(bad, |d| d.px(px(9.)).rounded_full().bg(ca(col, 0.14)))
-        .when(!bad, |d| d.child(div().size(px(6.)).rounded_full().bg(c(col))))
         .child(text.into())
 }
 
@@ -1256,9 +1270,9 @@ pub fn panel() -> Div {
     div().rounded(px(R_PANEL)).bg(c(PANEL)).border_1().border_color(c(LINE))
 }
 
-/// A thin dot between facts on one line.
+/// Room between facts on one line: space only, no mark (a dot between every two facts read as filler).
 pub fn sep() -> Div {
-    div().size(px(3.)).flex_none().rounded_full().bg(c(DIM))
+    div().w(px(4.)).h(px(1.)).flex_none()
 }
 
 /// A short bar for how full something is: quiet until it matters, orange from 80 %, red from 90 %.
@@ -1354,10 +1368,11 @@ pub fn dotted(parts: Vec<AnyElement>) -> Div {
     dotted_with(parts.into_iter().map(|part| dot_room().child(part)))
 }
 
-/// The room at a dotted part's left, with its dot: what the part shows goes in it.
-const DOT_ROOM: f32 = 19.;
+/// The room at a dotted part's left, the space between it and the part before: what the part shows goes in it.
+/// (Space only: no dot in it.)
+const DOT_ROOM: f32 = 16.;
 fn dot_room() -> Div {
-    div().flex_none().relative().pl(px(DOT_ROOM)).flex().items_center().child(sep().absolute().left(px(8.)))
+    div().flex_none().relative().pl(px(DOT_ROOM)).flex().items_center()
 }
 
 /// `dotted`'s line, of parts each already in its `dot_room`.
@@ -1616,14 +1631,6 @@ pub fn app_in(scope: &'static str, intro: Option<u32>, fill: bool, el: impl Into
     }
 }
 
-/// A pill coming into a row of them (the status bar's Restart to update): it opens from nothing to its `width`,
-/// fading in as it does, and the `gap` after it closes with it, so the pills beside it slide over instead of jumping
-/// (it appeared in one frame, 2026-11-19). Plays each time it appears: its state goes when it isn't drawn.
-pub fn pill_in(id: &'static str, width: f32, gap: f32, el: impl IntoElement) -> AnimationElement<Div> {
-    div().flex_none().overflow_hidden().child(el).with_animation(id, after(0., 520., sampled(&SPRING_SOFT)), move |d, t| {
-        let k = t.clamp(0., 1.);
-        d.w(px(width * k)).mr(px(-gap * (1. - k))).opacity(k)
-    })
 /// A block that comes into a column after the rest is drawn (Home's Recap banner, once its month is worked out): it
 /// opens from nothing to its height, fading in as it does, and the `gap` after it opens with it, so what lies below
 /// slides down instead of jumping (it pushed Home's games down in one frame). `most`: the most it is high. Plays the
@@ -1635,6 +1642,14 @@ pub fn open_in(id: &'static str, most: f32, gap: f32, el: impl IntoElement) -> A
     })
 }
 
+/// A pill coming into a row of them (the status bar's Restart to update): it opens from nothing to its `width`,
+/// fading in as it does, and the `gap` after it closes with it, so the pills beside it slide over instead of jumping
+/// (it appeared in one frame, 2026-11-19). Plays each time it appears: its state goes when it isn't drawn.
+pub fn pill_in(id: &'static str, width: f32, gap: f32, el: impl IntoElement) -> AnimationElement<Div> {
+    div().flex_none().overflow_hidden().child(el).with_animation(id, after(0., 520., sampled(&SPRING_SOFT)), move |d, t| {
+        let k = t.clamp(0., 1.);
+        d.w(px(width * k)).mr(px(-gap * (1. - k))).opacity(k)
+    })
 }
 
 /// Something that pops out as the screen comes up (the lock screen's logo): from small to its size, past it and back
@@ -2229,7 +2244,6 @@ pub fn waiting_talk() -> AnyElement {
 /// found nothing for any of those.
 pub fn name_match(name: &str, typed: &str) -> Option<u32> {
     let norm = |t: &str| folded(t).chars().map(|ch| if ch.is_alphanumeric() { ch } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
-
     let (n, q) = (norm(name), norm(typed));
     if q.is_empty() {
         return Some(0);

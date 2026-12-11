@@ -1478,7 +1478,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
     let line = match f.kind {
         _ if matches!(kind, Kind::Request) => format!("@{}", f.name),
         2 if in_lane => format!("@{}", f.name),
-        2 if !f.game.is_empty() && f.since > 0 => format!("{} · {}", f.game, crate::time::span(crate::time::now_secs() - f.since)),
+        2 if !f.game.is_empty() && f.since > 0 => format!("{}, {}", f.game, crate::time::span(crate::time::now_secs() - f.since)),
         2 if !f.game.is_empty() => f.game.clone(),
         2 => root.tr("chip.ingame"),
         3 => root.tr("fr.studio"),
@@ -1486,7 +1486,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
         // Offline: when this PC last saw them online and the game it sees them in most (kept here; Roblox shows neither).
         _ if f.seen > 0 => {
             let on = root.i18n.tv("fr.lastOn", &[("ago", &crate::time::ago(crate::time::now_secs() - f.seen, &root.i18n))]);
-            if f.usual.is_empty() { on } else { format!("{on} · {}", root.i18n.tv("fr.usual", &[("game", &f.usual)])) }
+            if f.usual.is_empty() { on } else { format!("{on}, {}", root.i18n.tv("fr.usual", &[("game", &f.usual)])) }
         }
         _ => format!("@{}", f.name),
     };
@@ -1606,7 +1606,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
                         .child(div().min_w_0().truncate().child(line))
                         // A request: how long ago it was sent, after the @name and never cut.
                         .when(matches!(kind, Kind::Request) && f.sent > 0, |d| {
-                            d.child(div().flex_none().child(format!("· {}", crate::time::ago_far(crate::time::now_secs() - f.sent, &root.i18n))))
+                            d.child(div().flex_none().child(format!(", {}", crate::time::ago_far(crate::time::now_secs() - f.sent, &root.i18n))))
                         }),
                 )
                 .when(request_buttons, |d| {

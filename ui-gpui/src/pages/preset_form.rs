@@ -1037,7 +1037,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                         .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(if on { c(TEXT) } else { c(TEXT_2) }).child(label(a)))
                         .when(!user.is_empty() || !group.is_empty(), |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED))
                             .child(match (group.is_empty(), user.is_empty()) {
-                                (false, false) => format!("{group} · @{user}"),
+                                (false, false) => format!("{group}, @{user}"),
                                 (false, true) => group.to_string(),
                                 _ => format!("@{user}"),
                             }))),

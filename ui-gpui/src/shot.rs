@@ -135,6 +135,8 @@ enum Act {
     Scroll(f32),
     /// A mouse wheel turned that many notches (3 lines each, Windows' default; down is negative), as the wheel sends it.
     Wheel(f32),
+    /// The whole window drawn anew (as a picture arriving or a theme change has it).
+    Refresh,
 }
 
 /// "500:glide:640,300,600; 1200:click:640,300; 1500:type:blox; 2200:key:enter; 2600:scroll:-400; 2700:wheel:-1;
@@ -162,6 +164,7 @@ fn acts() -> Vec<(f32, Act)> {
                     "type" => Act::Type(arg.to_string()),
                     "scroll" if !n.is_empty() => Act::Scroll(n[0]),
                     "wheel" if !n.is_empty() => Act::Wheel(n[0]),
+                    "refresh" => Act::Refresh,
                     _ => return None,
                 },
             ))
@@ -188,6 +191,8 @@ async fn frames(h: AnyWindowHandle, out: &std::path::Path, n: usize, bench: bool
     let mut log = String::new();
     let mut times: Vec<(Duration, Duration, Duration)> = Vec::new();
     let mut asked: Vec<bool> = Vec::new();
+    // (Who asks for frames is counted from here: the lines that asked, in the report.)
+    let _ = gpui_kit::take_frame_asks();
     let mut phases: Vec<[Duration; 4]> = Vec::new(); // each frame's render, layout and paint
     // Each frame's draw in the UI thread's own cycles: what it cost the thread, whatever else the machine was running
     // (the time, with other work on the cores, also counts the waits for one).
@@ -266,6 +271,9 @@ async fn frames(h: AnyWindowHandle, out: &std::path::Path, n: usize, bench: bool
                 }
                 Act::Scroll(dy) => {
                     send(PlatformInput::Scroll(ScrollEvent { position: pos(mx, my), delta: ScrollDelta::Pixels(point(px(0.), px(*dy))), ..Default::default() }), cx);
+                }
+                Act::Refresh => {
+                    let _ = cx.update_window(h, |_, window, _| window.refresh());
                 }
                 Act::Wheel(notches) => {
                     send(PlatformInput::Scroll(ScrollEvent { position: pos(mx, my), delta: ScrollDelta::Lines(point(0., notches * 3.)), ..Default::default() }), cx);
@@ -360,7 +368,8 @@ parts made anew (frames): {}
                 }
             }
             n.iter().map(|(k, c)| format!("{} {c}", k.trim_end_matches("Part"))).collect::<Vec<_>>().join(", ")
-        });
+        }) + &format!("asked by: {}
+", gpui_kit::take_frame_asks().iter().take(10).map(|(at, n)| format!("{at} {n}")).collect::<Vec<_>>().join(", "));
         eprint!("{report}");
         let _ = std::fs::write(stem.with_extension("bench.txt"), report);
         let _ = std::fs::write(stem.with_extension("bench-frames.txt"), log);

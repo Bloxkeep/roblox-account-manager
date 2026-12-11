@@ -850,7 +850,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
                 .gap(px(10.))
                 .child(link("lock-restore", root.tr("lock.restore")).on_click(cx.listener(|r, _, _, cx| run(r, "restoreBackup", json!({}), cx))))
                 .when(!create, |d| {
-                    d.child(div().text_size(px(T_M)).text_color(c(DIM)).child("·"))
+                    d.child(crate::kit::sep())
                         .child(link("lock-new-vault", root.tr("vault.new")).on_click(cx.listener(|r, _, _, cx| run(r, "addVault", json!({}), cx))))
                 })
                 .into_any_element(),

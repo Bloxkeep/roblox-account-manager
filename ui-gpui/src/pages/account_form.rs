@@ -162,7 +162,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
             // Names hidden: no @username, and no user ID either (anyone can look an account up by it).
             let user = s(a, "username");
             let id = a.get("userId").and_then(Value::as_i64).unwrap_or(0);
-            let under = [if user.is_empty() { String::new() } else { format!("@{user}") }, if hide || id == 0 { String::new() } else { format!("ID {id}") }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+            let under = [if user.is_empty() { String::new() } else { format!("@{user}") }, if hide || id == 0 { String::new() } else { format!("ID {id}") }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
             body = body.child(
                 div().flex().items_center().gap(px(14.)).pb(px(14.)).mb(px(2.)).border_b_1().border_color(c(LINE)).children(face).child(
                     div()

@@ -478,6 +478,7 @@ fn things(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
             let id = t.id;
             hot(("inv-thing", i))
                 .w(px(w))
+                .rounded(px(R_L))
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -548,10 +549,10 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
             .child(figure(root.tr("own.f.servers"), {
                 let mut line = div().flex().items_center().gap(px(8.)).child(root.i18n.tn("own.nRunning", running.len() as i64, &[]));
                 if !renewing.is_empty() {
-                    line = line.child(div().text_color(c(MUTED)).child("·")).child(root.i18n.tn("own.nRenew", renewing.len() as i64, &[]));
+                    line = line.child(crate::kit::sep()).child(root.i18n.tn("own.nRenew", renewing.len() as i64, &[]));
                 }
                 if soon > 0 {
-                    line = line.child(div().text_color(c(MUTED)).child("·")).child(div().text_color(c(WARN)).child(root.i18n.tn("own.nSoon", soon as i64, &[])));
+                    line = line.child(crate::kit::sep()).child(div().text_color(c(WARN)).child(root.i18n.tn("own.nSoon", soon as i64, &[])));
                 }
                 line
             }))

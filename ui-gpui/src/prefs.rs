@@ -8,13 +8,7 @@ use std::sync::{LazyLock, Mutex};
 
 use serde_json::{Map, Value};
 
-static FILE: LazyLock<PathBuf> = LazyLock::new(|| {
-    std::env::var("BLOXKEEP_KEPT")
-        .or_else(|_| std::env::var("BLOXKEEP_DATA"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("Bloxkeep"))
-        .join("ui-prefs.json")
-});
+static FILE: LazyLock<PathBuf> = LazyLock::new(|| bk_base::data_folder::kept_or_data().join("ui-prefs.json"));
 
 static ALL: LazyLock<Mutex<Map<String, Value>>> =
     LazyLock::new(|| Mutex::new(crate::net::saved("Interface choices", &FILE).unwrap_or_default()));

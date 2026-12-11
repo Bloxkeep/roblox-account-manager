@@ -1,0 +1,341 @@
+{
+ "games": [
+  {
+   "universe": 3183403065,
+   "name": "Anime Adventures",
+   "places": [
+    8304191830,
+    14229762361
+   ],
+   "stats": [
+    {
+     "path": "Player/_stats/gem_amount",
+     "name": "Gems",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/_stats/gold_amount",
+     "name": "Gold",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/_stats/trophies",
+     "name": "Trophies"
+    },
+    {
+     "path": "Player/_stats/player_xp",
+     "name": "XP"
+    },
+    {
+     "path": "Player/_stats/resource",
+     "name": "Match money",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/PlayerGui/Waves/HealthBar/WaveNumber",
+     "name": "Wave",
+     "kind": "progress"
+    },
+    {
+     "path": "Player/leaderstats/Total Damage",
+     "name": "Total Damage"
+    },
+    {
+     "path": "Player/_stats/kills",
+     "name": "Kills"
+    }
+   ]
+  },
+  {
+   "universe": 7660436108,
+   "name": "Anime Crusaders X",
+   "places": [
+    107573139811370
+   ],
+   "stats": [
+    {
+     "path": "Player/_stats/gem_amount",
+     "name": "Gems",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/_stats/gold_amount",
+     "name": "Gold",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/leaderstats/Level",
+     "name": "Level",
+     "kind": "progress"
+    },
+    {
+     "path": "Player/_stats/trophies",
+     "name": "Trophies"
+    },
+    {
+     "path": "Player/_stats/player_xp",
+     "name": "XP"
+    },
+    {
+     "path": "Player/_stats/resource",
+     "name": "Match money",
+     "kind": "currency"
+    }
+   ]
+  },
+  {
+   "universe": 994732206,
+   "name": "Blox Fruits",
+   "places": [
+    2753915549,
+    4442272183
+   ],
+   "stats": [
+    {
+     "path": "Player/Data/Level",
+     "name": "Level",
+     "kind": "progress"
+    },
+    {
+     "path": "Player/Data/Beli",
+     "name": "Beli",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/Data/Fragments",
+     "name": "Fragments",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/leaderstats/Bounty~1Honor",
+     "name": "Bounty"
+    },
+    {
+     "path": "Player/Data/Exp",
+     "name": "Exp"
+    },
+    {
+     "path": "Player/Data/Valor",
+     "name": "Valor"
+    },
+    {
+     "path": "Player/Data/Race",
+     "name": "Race",
+     "kind": "text"
+    },
+    {
+     "path": "Player/Data/DevilFruit",
+     "name": "Fruit",
+     "kind": "text"
+    },
+    {
+     "path": "Player/Data/Points",
+     "name": "Stat points"
+    },
+    {
+     "path": "Player/Data/Stats/Melee/Level",
+     "name": "Melee"
+    },
+    {
+     "path": "Player/Data/Stats/Defense/Level",
+     "name": "Defense"
+    },
+    {
+     "path": "Player/Data/Stats/Sword/Level",
+     "name": "Sword"
+    },
+    {
+     "path": "Player/Data/Stats/Gun/Level",
+     "name": "Gun"
+    },
+    {
+     "path": "Player/Data/Stats/Demon Fruit/Level",
+     "name": "Blox Fruit"
+    }
+   ]
+  },
+  {
+   "universe": 3317771874,
+   "name": "Pet Simulator 99",
+   "places": [
+    8737899170
+   ],
+   "stats": [
+    {
+     "path": "Player/leaderstats/💎 Diamonds",
+     "name": "Diamonds",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/PlayerGui/MainLeft/Left/Currency/Coins/*/Amount",
+     "name": "Coins",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/leaderstats/⭐ Rank",
+     "name": "Rank",
+     "kind": "progress"
+    }
+   ]
+  },
+  {
+   "universe": 10629695169,
+   "name": "Tap Simulator REBORN",
+   "places": [
+    72858262610964
+   ],
+   "stats": [
+    {
+     "path": "Player/PlayerGui/Game/Left/Clicks/Main/ClicksWiggleSlot/ClicksWiggleRot/Amount",
+     "name": "Clicks",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/PlayerGui/Game/Left/Gems/Main/Amount",
+     "name": "Gems",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/leaderstats/Rebirths",
+     "name": "Rebirths"
+    },
+    {
+     "path": "Player/leaderstats/Eggs",
+     "name": "Eggs"
+    },
+    {
+     "path": "Player/PlayerGui/PetPowerLeaderboard/Main/Self/Amount",
+     "name": "Pet Power"
+    },
+    {
+     "path": "Player/PlayerGui/Game/Bottom/Tap/Main/Amount",
+     "name": "Per tap"
+    },
+    {
+     "path": "Player/leaderstats/Rarest Hatch",
+     "name": "Rarest Hatch"
+    }
+   ]
+  },
+  {
+   "universe": 10774764208,
+   "name": "Anime Pixel Legends",
+   "places": [
+    127888232241302
+   ],
+   "stats": [
+    {
+     "path": "Player/PlayerGui/RollBrawl/HUD/Gems/BlueGems/Label",
+     "name": "Gems",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/PlayerGui/RollBrawl/HUD/panel/TeamPower/Label",
+     "name": "Team Power"
+    },
+    {
+     "path": "Player/PlayerGui/RollBrawl/HUD/panel/Label=WAVE",
+     "name": "Wave",
+     "kind": "progress"
+    },
+    {
+     "path": "Player/PlayerGui/RollBrawl/HUD/PlayerLevel/LevelNum",
+     "name": "Level",
+     "kind": "progress"
+    },
+    {
+     "path": "Player/PlayerGui/RollBrawl/HUD/PlayerLevel/bar/Label",
+     "name": "XP",
+     "kind": "progress"
+    },
+    {
+     "path": "Player/PlayerGui/RollBrawl/HUD/panel/Label=BEST",
+     "name": "Best wave",
+     "kind": "progress"
+    },
+    {
+     "path": "Player/PlayerGui/RollBrawl/HUD/Gems/PaidGems/Label",
+     "name": "Paid Gems",
+     "kind": "currency"
+    }
+   ]
+  },
+  {
+   "universe": 383310974,
+   "name": "Adopt Me!",
+   "places": [
+    920587237
+   ],
+   "stats": [
+    {
+     "path": "Player/PlayerGui/BucksIndicatorApp/CurrencyIndicator/Container/Amount",
+     "name": "Bucks",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/PlayerGui/AltCurrencyIndicatorApp/CurrencyIndicator/Container/Amount",
+     "name": "Event currency",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/PlayerGui/PetRecyclerTicketsIndicatorApp/CurrencyIndicator/Container/Amount",
+     "name": "Recycler Tickets"
+    }
+   ]
+  },
+  {
+   "universe": 10769787444,
+   "name": "ABOVE",
+   "places": [
+    124357835578554
+   ],
+   "stats": [
+    {
+     "path": "Player/leaderstats/Coins",
+     "name": "Coins",
+     "kind": "currency"
+    }
+   ]
+  },
+  {
+   "universe": 601130232,
+   "name": "Bee Swarm Simulator",
+   "places": [
+    1537690962
+   ],
+   "stats": [
+    {
+     "path": "Player/CoreStats/Honey",
+     "name": "Honey",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/CoreStats/Pollen",
+     "name": "Pollen"
+    },
+    {
+     "path": "Player/CoreStats/Capacity",
+     "name": "Capacity"
+    }
+   ]
+  },
+  {
+   "universe": 10740316645,
+   "name": "My Anime Mine",
+   "places": [
+    79389059854988
+   ],
+   "stats": [
+    {
+     "path": "Player/leaderstats/Cash",
+     "name": "Cash",
+     "kind": "currency"
+    },
+    {
+     "path": "Player/PlayerGui/MineNameplate_{me}/PowerRow/Value",
+     "name": "Power"
+    }
+   ]
+  }
+ ]
+}

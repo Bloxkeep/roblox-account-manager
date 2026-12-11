@@ -593,7 +593,7 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                         for (n, (text, col)) in facts.into_iter().enumerate() {
                             if n > 0 {
                                 let at = line.len();
-                                line.push_str("  ·  ");
+                                line.push_str("    ");
                                 marks.push((at..line.len(), HighlightStyle { color: Some(c(DIM)), ..Default::default() }));
                             }
                             let at = line.len();

@@ -263,6 +263,13 @@ const WHERE_LOOK_GAP: std::time::Duration = std::time::Duration::from_secs(3);
 
 // ───────────────────────── profile ─────────────────────────
 
+/// The account's avatar or its pictures changed: its profile is read again the next time it shows.
+pub fn stale(r: &mut Root, user: i64) {
+    if r.profile.of == user && !r.profile.loading {
+        r.profile.got = None;
+    }
+}
+
 pub fn want(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     friends::want_sign(r, link, cx);
     let Some((_, user, _)) = friends::signed(r) else { return };
@@ -564,7 +571,7 @@ fn folk_page(root: &Root, which: &str, got: &Option<Result<Vec<Friend>, String>>
             cx.notify();
         })))
         .child(div().text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD).child(match got {
-            Some(Ok(l)) => format!("{title} · {}", l.len()),
+            Some(Ok(l)) => format!("{title} ({})", l.len()),
             _ => title,
         }));
     let body: AnyElement = match got {
@@ -995,7 +1002,7 @@ fn club_cards(root: &Root, hits: &[roblox::ClubHit], inner: f32, listed: bool, c
                     .child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(if about.is_empty() {
                         root.i18n.tv("pf.members", &[("n", &thousands(h.members))])
                     } else {
-                        format!("{} · {}", root.i18n.tv("pf.members", &[("n", &thousands(h.members))]), about)
+                        format!("{}, {}", root.i18n.tv("pf.members", &[("n", &thousands(h.members))]), about)
                     })),
             )
             .child(icon("chevronRight", 14., c(DIM)))
@@ -1393,7 +1400,7 @@ fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Context<Root>) -
                         .child(div().min_w_0().text_size(px(T_FIG)).font_weight(FontWeight::BOLD).truncate().child(club.name.clone()))
                         .when(club.verified, |d| d.child(icon("creatorVerified", 18., rgb(0x335fff).into()))),
                 )
-                .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(facts.join(" · "))),
+                .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(facts.join(", "))),
         )
         .child(count)
         .children(club_actions(root, view, cx))
@@ -2148,6 +2155,11 @@ fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool, cx: &mut C
     let banner_gif = local_banner.clone().filter(|p| gif(p));
     let own_face = own.then(|| profile_media::path(MediaKind::Face, user)).flatten().filter(|p| std::path::Path::new(p).is_file());
     let face_set = own_face.is_some();
+    // The frame they wear on Roblox (Roblox Plus), which Roblox draws into their picture: always on someone else's
+    // profile, as Roblox shows it; on their own when they pick it among the rings (or never picked any), and not
+    // over a picture of their own.
+    let roblox_frame = !p.framed.is_empty() && own_face.is_none() && (!own || deco_ring == "roblox" || (deco_ring == "none" && !deco::chosen(user)));
+    let deco_ring = if deco_ring == "roblox" { "none" } else { deco_ring };
     let banner = local_banner.as_deref().filter(|path| std::path::Path::new(path).is_file()).map(str::to_string)
         .or_else(|| p.favs.iter().chain(p.made.iter()).find(|g| !g.cover.is_empty()).map(|g| g.cover.clone()))
         .or_else(|| crate::pages::home::wash(root, cx).map(|(u, _)| u));
@@ -2161,17 +2173,22 @@ fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool, cx: &mut C
     // banner's height: one picture alone was still blown up across the whole page (a 768 one 1.6× over 1220 px), so
     // too few sit at the right at their size and the ground shows at the left. Each is swapped for the picture as
     // uploaded (1024×576) once that is fetched.
-    let tiles: Vec<(String, i64)> = if local_banner.as_deref().is_some_and(|path| std::path::Path::new(path).is_file()) {
+    let own_banner = local_banner.as_deref().is_some_and(|path| std::path::Path::new(path).is_file());
+    let tiles: Vec<(String, i64)> = if own_banner {
         Vec::new()
     } else {
         p.banner.iter().enumerate().map(|(i, u)| (u.clone(), p.banner_assets.get(i).copied().unwrap_or(0))).collect()
     };
+    // The avatar background they put on in Roblox, their whole avatar standing on it as their Roblox profile shows
+    // them: the first of the pictures, at its own size like the others (it is 768×432 at most).
+    let backdrop = (!own_banner && !p.backdrop.is_empty()).then(|| (p.backdrop.clone(), p.stand.clone()));
+    let lead = usize::from(backdrop.is_some());
     let slot = banner_h * 16. / 9.;
-    let k = tiles.len().min((inner / slot).ceil().max(1.) as usize);
+    let k = (tiles.len() + lead).min((inner / slot).ceil().max(1.) as usize);
     let tile_w = if k > 0 { ((inner - 2. * (k as f32 - 1.)) / k as f32).floor().min(slot.ceil()) } else { inner };
-    let tiles: Vec<AnyElement> = tiles
+    let mut tiles: Vec<AnyElement> = tiles
         .iter()
-        .take(k)
+        .take(k - lead)
         .map(|(u, asset)| {
             let sharp = uploaded(*asset, cx).and_then(|f| images::pic_pair(&f, tile_w, banner_h, cx));
             // (The smaller one stays under it while it fades in, then goes, so nothing blinks and it isn't kept twice.)
@@ -2191,6 +2208,25 @@ fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool, cx: &mut C
                 .into_any_element()
         })
         .collect();
+    if let Some((ground, stand)) = backdrop {
+        let side = tile_w.min(banner_h);
+        let standing = (!stand.is_empty()).then(|| images::pic_pair(&stand, side, side, cx)).flatten();
+        tiles.insert(
+            0,
+            div()
+                .relative()
+                .w(px(tile_w))
+                .flex_none()
+                .h_full()
+                .overflow_hidden()
+                .bg(c(RAISED_2))
+                .children(images::pic_pair(&ground, tile_w, banner_h, cx).map(|(src, key)| fade_in(img(src).size_full().object_fit(ObjectFit::Cover), &key).into_any_element()))
+                .children(standing.map(|(src, key)| {
+                    div().absolute().top_0().left(px((tile_w - side) / 2.)).size(px(side)).child(fade_in(img(src).size_full().object_fit(ObjectFit::Contain), &key)).into_any_element()
+                }))
+                .into_any_element(),
+        );
+    }
     // Their own picture is laid as they placed it (profile_media::placed_banner), at its own cover size.
     let placed = local_banner.as_deref().filter(|path| tiles.is_empty() && banner_gif.is_none() && std::path::Path::new(path).is_file())
         .and_then(|u| profile_media::placed_banner(root, u, user, inner, banner_h, cx));
@@ -2198,7 +2234,7 @@ fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool, cx: &mut C
     let can_move = placed.is_some();
     let (over, small) = placed.as_ref().map_or(((0., 0.), None), |p| (p.over, p.small));
     let banner = if tiles.is_empty() && banner_gif.is_none() && placed.is_none() { banner.as_deref().and_then(|u| images::pic_pair(u, inner, banner_h, cx)) } else { None };
-    let face = [&p.face, &p.body].into_iter().find(|u| !u.is_empty()).and_then(|u| images::pic_pair(u, avatar_size, avatar_size, cx));
+    let face = [if roblox_frame { &p.framed } else { &p.face }, &p.body].into_iter().find(|u| !u.is_empty()).and_then(|u| images::pic_pair(u, avatar_size, avatar_size, cx));
     let hour = ((crate::time::now_secs() + crate::time::utc_offset_secs()).rem_euclid(86_400)) / 3600;
     let hello = root.tr(match hour {
         5..=11 => "pf.hiMorning",
@@ -2250,7 +2286,7 @@ fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool, cx: &mut C
                 .gap(px(2.))
                 .when(own, |d| d.child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(FACE)).child(hello.trim_end_matches([',', ' ']).to_string())))
                 .child(title)
-                .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(if own && root.hides_names() { root.i18n.tv("pf.joined", &[("d", &day(&p.joined))]) } else { format!("@{} · {}", p.name, root.i18n.tv("pf.joined", &[("d", &day(&p.joined))])) }))
+                .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(if own && root.hides_names() { root.i18n.tv("pf.joined", &[("d", &day(&p.joined))]) } else { format!("@{}, {}", p.name, root.i18n.tv("pf.joined", &[("d", &day(&p.joined))])) }))
                 .when_some(crate::pages::medals::row(root, &p.joined, own.then(|| root.profile.hours.get(&user)).flatten(), root.profile.played.get(&user).copied().flatten(), cx), |d, m| d.child(m))
                 .when_some(here_line(root, user, own, cx), |d, l| d.child(l))
                 .when_some(about, |d, t| d.child(div().pt(px(4.)).text_size(px(T_M)).text_color(c(TEXT_2)).truncate().child(t))),
@@ -2331,7 +2367,7 @@ fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool, cx: &mut C
                     .on_click(cx.listener(move |_, _, _, cx| { profile_media::clear(MediaKind::Banner, user); cx.notify(); }))))
                 .child(IconButton::new("pf-bubble", "message").glass().tip(root.tr("pf.bubble.tip"))
                     .on_click(cx.listener(move |r, _, window, cx| edit_bubble(r, user, window, cx))))
-                .child(deco_button(root, user, deco_open, cx))
+                .child(deco_button(root, user, deco_open, (!p.framed.is_empty()).then(|| p.framed.clone()), cx))
                 .when(face_set, |d| d.child(IconButton::new("pf-face-reset", "x").glass().tip(root.tr("pf.media.faceReset"))
                     .on_click(cx.listener(move |_, _, _, cx| { profile_media::clear(MediaKind::Face, user); cx.notify(); }))))
                 .child(IconButton::new("pf-pick-face", "user").glass().tip(root.tr("pf.media.face"))
@@ -2362,8 +2398,8 @@ fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool, cx: &mut C
                 .top(px(banner_h - avatar_size * 0.60 - grow / 2. + sy))
                 .size(px(avatar_size + grow))
                 .rounded_full()
-                .border_4()
-                .border_color(c(RAISED))
+                // (Roblox's frame runs to the picture's edge: no edge of ours round it.)
+                .when(!roblox_frame, |d| d.border_4().border_color(c(RAISED)))
                 .bg(c(RAISED_2))
                 .overflow_hidden()
                 // (GPUI cuts children to the box, not to its round corners: the picture is rounded itself.)
@@ -2404,7 +2440,7 @@ fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool, cx: &mut C
                         .flex_col()
                         .gap(px(2.))
                         .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(g.name.clone()))
-                        .child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(format!("{} · {}", g.role, root.i18n.tv("pf.members", &[("n", &thousands(g.members))])))),
+                        .child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(format!("{}, {}", g.role, root.i18n.tv("pf.members", &[("n", &thousands(g.members))])))),
                 )
                 .child(icon("chevronRight", 14., c(DIM)))
                 .into_any_element()
@@ -2533,8 +2569,10 @@ fn ring_box(id: &'static str, banner_h: f32, avatar_size: f32, front: bool, at: 
 /// The decorations' button on the banner and its panel (a user's approved mock-up): the banner's theme (each one
 /// playing in its tile), the ring round the picture, and following the season. A theme picked brings its ring; a pick
 /// by hand stops following the season.
-fn deco_button(root: &Root, user: i64, open: bool, cx: &mut Context<Root>) -> AnyElement {
+fn deco_button(root: &Root, user: i64, open: bool, framed: Option<String>, cx: &mut Context<Root>) -> AnyElement {
     let picked = deco::pick(user);
+    // (Wearing a Roblox frame and never having picked: the Roblox one is what shows.)
+    let ring_now = if picked.ring == "none" && framed.is_some() && !deco::chosen(user) { "roblox" } else { picked.ring };
     let title = |key: &str| div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).mb(px(8.)).child(root.tr(key));
     let line = || div().h(px(1.)).bg(c(LINE)).my(px(12.));
     let themes: Vec<AnyElement> = deco::THEMES.iter().enumerate().map(|(i, &(id, ring))| {
@@ -2558,8 +2596,13 @@ fn deco_button(root: &Root, user: i64, open: bool, cx: &mut Context<Root>) -> An
             }))
             .into_any_element()
     }).collect();
-    let rings: Vec<AnyElement> = deco::RINGS.iter().enumerate().map(|(i, &id)| {
-        let on = picked.ring == id && !picked.season;
+    // (Roblox's frame is offered only to an account that wears one: its own picture with the frame in it.)
+    let rings: Vec<AnyElement> = deco::RINGS.iter().enumerate().filter(|(_, id)| **id != "roblox" || framed.is_some()).map(|(i, &id)| {
+        let on = ring_now == id && !picked.season;
+        let tile = match (&framed, id) {
+            (Some(u), "roblox") => div().relative().size(px(46.)).children(images::pic_pair(u, 46., 46., cx).map(|(src, _)| img(src).size_full().rounded_full().object_fit(ObjectFit::Cover))),
+            _ => div().relative().size(px(46.)).child(deco::ring_tile(id)),
+        };
         div()
             .id(("pf-deco-ring", i))
             .w(px(56.))
@@ -2574,7 +2617,7 @@ fn deco_button(root: &Root, user: i64, open: bool, cx: &mut Context<Root>) -> An
             .bg(if on { ca(FACE, 0.08) } else { ca(WHITE, 0.) })
             .hover(|d| d.bg(ca(WHITE, 0.06)))
             .cursor_pointer()
-            .child(div().relative().size(px(46.)).child(deco::ring_tile(id)))
+            .child(tile)
             .child(div().text_size(px(11.)).text_color(c(if on { TEXT } else { MUTED })).truncate().child(root.tr(&format!("pf.deco.r.{id}"))))
             .on_click(cx.listener(move |_, _, _, cx| {
                 deco::keep(user, deco::Pick { ring: id, season: false, ..deco::pick(user) });
@@ -3845,7 +3888,7 @@ fn watch_list(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
             None => div().text_color(c(MUTED)).child(root.tr("shop.off")),
         };
         let can = cost.filter(|p| *p > 0).map(|p| robux.iter().filter(|r| **r >= p).count());
-        let last = w.log.first().map(|ch| format!("{} · {}", change_words(root, ch), crate::time::ago(now - ch.at, &root.i18n)));
+        let last = w.log.first().map(|ch| format!("{}, {}", change_words(root, ch), crate::time::ago(now - ch.at, &root.i18n)));
         let ware = Ware { id: w.id, bundle: false, name: w.name.clone(), maker: w.maker.clone(), price: w.price, pic: w.pic.clone(), about: String::new(), collectible: w.collectible.clone() };
         let id = w.id;
         hot(("watch-row", i))

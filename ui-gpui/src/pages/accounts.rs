@@ -605,7 +605,7 @@ pub fn state_of(root: &Root, a: &Value) -> (String, u32, bool) {
             until(root, s(rj, "at"), "rj.rowMin", "rj.rowSoon")
         };
         if let Some(g) = rj.pointer("/game/name").and_then(Value::as_str).filter(|g| !g.is_empty()) {
-            text = format!("{text} · {}", crate::pages::home::clean(g));
+            text = format!("{text}, {}", crate::pages::home::clean(g));
         }
         return (text, WARN, false);
     }
@@ -622,7 +622,7 @@ pub fn state_of(root: &Root, a: &Value) -> (String, u32, bool) {
             let why = a.pointer("/session/reason").and_then(Value::as_i64).map(|code| kick_words(root, code)).unwrap_or_else(|| root.tr("row.kickedUnknown"));
             // …and what comes next: "Lost connection · rejoining in 8 s".
             return match next_words(root, a) {
-                Some(next) => (format!("{} · {next}", said(why)), WARN, false),
+                Some(next) => (format!("{}, {next}", said(why)), WARN, false),
                 None => (said(why), WARN, true),
             };
         }
@@ -635,14 +635,14 @@ pub fn state_of(root: &Root, a: &Value) -> (String, u32, bool) {
             ("joining", "full") => {
                 let line = a.pointer("/session/queuePosition").and_then(Value::as_i64).filter(|n| *n > 0);
                 let text = match line {
-                    Some(n) => format!("{} · {}", root.tr("row.full"), root.i18n.tv("act.inLine", &[("n", &n.to_string())])),
+                    Some(n) => format!("{}, {}", root.tr("row.full"), root.i18n.tv("act.inLine", &[("n", &n.to_string())])),
                     None => root.tr("act.serverFull"),
                 };
                 (text, WARN, true)
             }
             (_, "teleporting") => match next_words(root, a) {
                 // (Under way too long: Roblox is being asked whether the account is still in a game.)
-                Some(next) => (format!("{} · {next}", root.tr("act.teleporting")), WARN, false),
+                Some(next) => (format!("{}, {next}", root.tr("act.teleporting")), WARN, false),
                 None => (root.tr("act.teleporting"), OK, true),
             },
             ("joining", "waiting") => (root.tr("act.waitServer"), OK, true),
@@ -651,7 +651,7 @@ pub fn state_of(root: &Root, a: &Value) -> (String, u32, bool) {
         };
     }
     if let Some(game) = closing(root, a) {
-        let words = if game.is_empty() { root.tr("card.closing") } else { format!("{} · {}", root.tr("card.closing"), crate::pages::home::clean(game)) };
+        let words = if game.is_empty() { root.tr("card.closing") } else { format!("{}, {}", root.tr("card.closing"), crate::pages::home::clean(game)) };
         (words, MUTED, false)
     } else if presence(a) == "ingame" {
         (root.tr("row.elsewhere"), TEXT_2, true)
@@ -686,15 +686,15 @@ fn line_of(root: &Root, a: &Value) -> (String, u32) {
     let (state, tone, with_game) = state_of(root, a);
     // Where it is when no game says it (Accounts.tsx's Activity, its second line): a window still opening, the menu,
     // signed out in a window here, online on the site or app, a game hidden by privacy, Studio, a status not known yet.
-    let detail = |k: &str| format!("{state} · {}", root.tr(k));
+    let detail = |k: &str| format!("{state}, {}", root.tr(k));
     let text = match (with_game, game_name(a)) {
-        (true, Some(g)) => format!("{state} · {g}"),
+        (true, Some(g)) => format!("{state}, {g}"),
         // Dropped, banned by the game, held by the bot check, a join that failed: the window is still there.
         (true, None) if is_local(a) && (matches!(conn(a), "disconnected") || matches!(phase(a), "challenged" | "joinFailed") || a.pointer("/session/bannedByGame").and_then(Value::as_bool).unwrap_or(false)) => detail("act.stillOpen"),
         (true, None) if is_local(a) => detail("act.gameLoading"),
         (true, None) if presence(a) == "ingame" => detail("act.hidden"),
         _ if launching(a) => match game_name(a) {
-            Some(g) => format!("{state} · {g}"),
+            Some(g) => format!("{state}, {g}"),
             None => detail("act.waitWindow"),
         },
         _ if rejoin_wait(a).is_some() || closing(root, a).is_some() => state,
@@ -703,11 +703,11 @@ fn line_of(root: &Root, a: &Value) -> (String, u32) {
         _ if is_local(a) => state,
         _ if presence(a) == "online" => detail("act.onlineWhere"),
         _ if presence(a) == "studio" => match a.pointer("/presence/game").and_then(Value::as_str).filter(|g| !g.is_empty()) {
-            Some(g) => format!("{state} · {}", crate::pages::home::clean(g)),
+            Some(g) => format!("{state}, {}", crate::pages::home::clean(g)),
             None => detail("act.studioWhat"),
         },
         // Roblox hasn't said yet (the first look after opening the app): not "never opened".
-        _ if a.get("presence").is_none_or(Value::is_null) && !banned(a) && !signed_out(a) => format!("{} · {}", root.tr("act.unknown"), root.tr("act.updating")),
+        _ if a.get("presence").is_none_or(Value::is_null) && !banned(a) && !signed_out(a) => format!("{}, {}", root.tr("act.unknown"), root.tr("act.updating")),
         _ => state,
     };
     (text, tone)
@@ -801,7 +801,7 @@ fn pid_el(root: &Root, a: &Value, cx: &mut Context<Root>) -> Option<Stateful<Div
                 }
             })
             // Bloxkeep hid its window (Accounts.tsx's "Hidden" beside the PID).
-            .child(if hidden(a) { format!("{} · PID {pid}", root.tr("card.hidden")) } else { format!("PID {pid}") }),
+            .child(if hidden(a) { format!("{}, PID {pid}", root.tr("card.hidden")) } else { format!("PID {pid}") }),
     )
 }
 
@@ -900,6 +900,14 @@ pub fn stacked(a: &Value, size: f32, ring: u32, cx: &mut App) -> Div {
     face(a, size, crate::theme::over(c(ring), Hsla { a: 1., ..c(GROUND) }), cx)
 }
 
+/// What stands for an account with no picture, wherever its face shows: its first letter, on a hue of its own
+/// (FNV-1a over the id), as the web page's --h.
+pub(crate) fn letter_of(a: &Value) -> (String, Hsla) {
+    let first: String = label(a).trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
+    let h = s(a, "id").bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    (first, hsla((h % 360) as f32 / 360., 0.38, 0.40, 1.))
+}
+
 /// The face itself: the picture (or the first letter) inside the ring of its state, an edge of `ring` between them.
 pub(crate) fn face(a: &Value, size: f32, ring: Hsla, cx: &mut App) -> Div {
     let pad = if size >= 34. { 2. } else { 1.5 };
@@ -908,13 +916,7 @@ pub(crate) fn face(a: &Value, size: f32, ring: Hsla, cx: &mut App) -> Div {
     let url = s(a, "avatarUrl");
     let face = images::pic_sq(url, inner, cx);
     let r = (size * 0.3).round();
-    let letter = (url.is_empty()).then(|| {
-        let name = label(a);
-        let first: String = name.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
-        // A hue of its own (FNV-1a over the id), as the web page's --h.
-        let h = s(a, "id").bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
-        (first, hsla((h % 360) as f32 / 360., 0.38, 0.40, 1.))
-    });
+    let letter = (url.is_empty()).then(|| letter_of(a));
     div()
         .relative()
         .size(px(size))
@@ -2242,7 +2244,7 @@ fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, lines: usize, m
         IconButton::new(("lane-win", i), mark).size(30.).tip(label).on_click(act).into_any_element()
     });
     let close_btn = {
-        let label = format!("{} · {n}", root.tr("card.close"));
+        let label = format!("{} ({n})", root.tr("card.close"));
         // Two windows or more: asked first, as Close all is (its "Don't ask again" covers both), so one stray click
         // doesn't end a farm (critique 2026-11-13, P1).
         let game = crate::pages::home::clean(&l.name);
@@ -2705,7 +2707,7 @@ fn tile(root: &Root, a: &Value, w: f32, lines: usize, srv: Option<char>, compact
                                 .when_some(ram, |d, r| {
                                     // "RAM in use", with the FPS limit it was opened with when there is one (Accounts.tsx).
                                     let tip: SharedString = match fps {
-                                        Some(f) => format!("{} · {f} FPS. {}", root.tr("card.ramTip"), root.tr("card.fpsTip")),
+                                        Some(f) => format!("{}, {f} FPS. {}", root.tr("card.ramTip"), root.tr("card.fpsTip")),
                                         None => root.tr("card.ramTip"),
                                     }
                                     .into();
@@ -3164,7 +3166,7 @@ fn day_line(root: &Root, id: &str) -> Option<String> {
     let drops = stays.iter().filter(|s| s.1).count() as i64;
     let mut t = root.i18n.tv("acc.today", &[("t", &crate::pages::stats::played(root, played as i64))]);
     if drops > 0 {
-        t = format!("{t} · {}", root.i18n.tn("acc.todayDrops", drops, &[]));
+        t = format!("{t}, {}", root.i18n.tn("acc.todayDrops", drops, &[]));
     }
     Some(t)
 }
@@ -3238,7 +3240,7 @@ fn handle_of(a: &Value) -> Option<String> {
     if !display.is_empty() && display != shown && display != user {
         parts.push(display.to_string());
     }
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 /// The note a user wrote on an account (Edit), when there is one.
@@ -3792,7 +3794,7 @@ fn bar(root: &Root, picked: &[Value], width: f32, cx: &mut Context<Root>) -> imp
             .child(div().flex_none().child(if opening {
                 Button::new("bar-stop", root.tr("dock.stop")).icon("stop").danger().on_click(cx.listener(|r, _, _, _| r.send("cancelLaunch", json!({}))))
             } else {
-                Button::new("bar-play", if k > 1 { format!("{verb} · {k}") } else { verb })
+                Button::new("bar-play", if k > 1 { format!("{verb} ({k})") } else { verb })
                     .icon(if has_game { "play" } else { "screens" })
                     .primary()
                     .on_click(cx.listener(move |r, _, _, cx| play_picked(r, &playable, cx)))
@@ -3809,7 +3811,7 @@ fn bar(root: &Root, picked: &[Value], width: f32, cx: &mut Context<Root>) -> imp
             d.child(Button::new("bar-rejoin", label).icon("refresh").tint().on_click(cx.listener(move |r, _, _, cx| r.rejoin(&dropped, cx))))
         })
         .when(!open.is_empty(), |d| {
-            let label = format!("{} · {}", root.tr("card.close"), open.len());
+            let label = format!("{} ({})", root.tr("card.close"), open.len());
             d.child(Button::new("bar-close", label).icon("power").on_click(cx.listener(move |r, _, _, cx| close(r, open.clone(), false, cx))))
         })
         // Join a player: these accounts into the server someone is in.

@@ -90,7 +90,9 @@ impl Clips {
 }
 
 /// The mouse came onto (or left) the picture of the game at `place`.
-pub fn hover(r: &mut Root, place: i64, over: bool, cx: &mut Context<Root>) {
+/// `at`: the part or block the tile is drawn in (parts::here), drawn again alone as the mouse comes and goes.
+pub fn hover(r: &mut Root, place: i64, over: bool, at: Option<EntityId>, cx: &mut Context<Root>) {
+    use crate::shell::parts::changed;
     if place <= 0 {
         return;
     }
@@ -99,7 +101,7 @@ pub fn hover(r: &mut Root, place: i64, over: bool, cx: &mut Context<Root>) {
             r.games.clips.over = None;
             r.games.clips.since = None;
             r.games.clips.sure.set(false);
-            cx.notify();
+            changed(at, cx);
         }
         return;
     }
@@ -112,7 +114,7 @@ pub fn hover(r: &mut Root, place: i64, over: bool, cx: &mut Context<Root>) {
             cx.background_executor().timer(SETTLE).await;
             let _ = this.update(cx, |r, cx| {
                 if r.games.clips.over == Some(place) {
-                    cx.notify();
+                    changed(at, cx);
                 }
             });
         })
@@ -120,7 +122,7 @@ pub fn hover(r: &mut Root, place: i64, over: bool, cx: &mut Context<Root>) {
     }
     if r.games.clips.has(place) {
         r.games.clips.touch(place);
-        cx.notify();
+        changed(at, cx);
         return;
     }
     cx.spawn(async move |this, cx| {
@@ -187,6 +189,7 @@ pub fn playing(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<AnyEle
         _ => None,
     };
     let (hit, pending, sure, seen, this) = (clips.hit.clone(), clips.pending.clone(), clips.sure.clone(), clips.seen.clone(), cx.entity().downgrade());
+    let at = crate::shell::parts::here();
     let watch = canvas(
         move |bounds, window, cx| {
             // (A hidden shot rests on a tile with no mouse at all.)
@@ -216,9 +219,9 @@ pub fn playing(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<AnyEle
                             }
                             r.games.clips.over = None;
                             r.games.clips.since = None;
-                            cx.notify();
+                            crate::shell::parts::changed(at, cx);
                         } else if first {
-                            cx.notify();
+                            crate::shell::parts::changed(at, cx);
                         }
                     });
                 });
@@ -268,7 +271,8 @@ pub struct TileClip {
 }
 
 pub fn tile_clip(root: &Root, place: i64, cx: &mut Context<Root>) -> TileClip {
-    TileClip { layer: playing(root, place, cx), hover: Box::new(cx.listener(move |r, over: &bool, _, cx| hover(r, place, *over, cx))) }
+    let at = crate::shell::parts::here();
+    TileClip { layer: playing(root, place, cx), hover: Box::new(cx.listener(move |r, over: &bool, _, cx| hover(r, place, *over, at, cx))) }
 }
 
 /// A "mouse came onto the picture" with the mouse not on it as drawn: written to error.log (once a minute at most), so

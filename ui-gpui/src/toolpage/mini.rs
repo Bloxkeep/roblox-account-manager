@@ -178,7 +178,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
             };
             let ram_mb = cl.get("ramMb").and_then(Value::as_i64).unwrap_or(0);
             let (show_id, close_id) = (id.clone(), id.clone());
-            let tip: SharedString = format!("PID {} · {}", cl.get("pid").and_then(Value::as_i64).unwrap_or(0), t.t(words)).into();
+            let tip: SharedString = format!("PID {}, {}", cl.get("pid").and_then(Value::as_i64).unwrap_or(0), t.t(words)).into();
             list = list.child(
                 div()
                     .id(("mini-row", i))
@@ -207,7 +207,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
                                     .text_size(px(T_S))
                                     .text_color(c(TEXT_2))
                                     .child(div().min_w_0().truncate().child(s(cl, "game")))
-                                    .when(ram_mb > 0, |d| d.child(div().flex_none().px(px(4.)).text_color(c(MUTED)).child("·")).child(div().flex_none().child(mb(ram_mb)))),
+                                    .when(ram_mb > 0, |d| d.child(div().flex_none().w(px(10.))).child(div().flex_none().child(mb(ram_mb)))),
                             ),
                     )
                     .child(

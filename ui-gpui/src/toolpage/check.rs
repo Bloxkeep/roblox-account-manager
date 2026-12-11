@@ -279,7 +279,7 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
         let here_class = class("BloxkeepToolCheck", here_proc);
         // A hidden window of the interface's own kept open all along (the app's main window, here): GPUI ends its loop
         // when its last window goes, and each face's window goes after its case.
-        let keeper = cx.open_window(
+        let keeper = cx.open_window_sync(
             WindowOptions { kind: WindowKind::PopUp, titlebar: None, focus: false, show: false, ..Default::default() },
             |_, cx| cx.new(|_| gpui_kit::EmptyView),
         );

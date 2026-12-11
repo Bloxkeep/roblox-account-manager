@@ -1,20 +1,32 @@
-[package]
-name = "bloxkeep-ui"
+[workspace]
+members = ["crates/bk-base", "crates/bk-core"]
+
+[workspace.package]
 version = "1.1.0"
 edition = "2024"
 publish = false
+
+# Bloxkeep is three crates: bk-base (the plain parts both others use), bk-core (the core, the C# app moved to Rust) and
+# this one, bloxkeep-ui: the window drawn with GPUI, and the binary.
+[package]
+name = "bloxkeep-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 description = "Bloxkeep, a Roblox account manager for Windows: its window drawn with GPUI and its core."
 
-[dependencies]
-gpui-kit = "=0.9.0"
+[workspace.dependencies]
+bk-base = { path = "crates/bk-base" }
+bk-core = { path = "crates/bk-core", features = ["core"] }
+gpui-kit = "=0.13.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
 # (Where Rust's heap goes, heap.rs sites.)
-backtrace = { version = "0.3.77", optional = true }
+backtrace = "0.3.77"
 futures = "0.3"
 ureq = "2"
-# Windows' proxy and trusted certificates for every HTTP call (src/net.rs), as the C# app's HttpClient had them.
+# Windows' proxy and trusted certificates for every HTTP call (bk-base's net.rs), as the C# app's HttpClient had them.
 rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 rustls-native-certs = "0.8"
 webpki-roots = "0.26"
@@ -29,52 +41,85 @@ resvg = { version = "=0.46.0", default-features = false }
 # The master password's strength (Dropbox's estimator: common passwords, words, keyboard runs, dates, repeats).
 zxcvbn = { version = "=3.1.1", default-features = false }
 raw-window-handle = "0.6"
-# The core (src/core/): the C# app moved to Rust. Compiled only with the `core` feature until it is joined to the window.
-uuid = { version = "1", features = ["v4", "serde"], optional = true }
+uuid = { version = "1", features = ["v4", "serde"] }
 regex = "1"
 url = "2"
-indexmap = { version = "2", features = ["serde"], optional = true }
-rand = { version = "0.8", optional = true }
-num-bigint = { version = "0.4", optional = true }
-sha1_smol = { version = "1", optional = true }
-sha2 = { version = "0.10", optional = true }
+indexmap = { version = "2", features = ["serde"] }
+rand = "0.8"
+num-bigint = "0.4"
+sha1_smol = "1"
+sha2 = "0.10"
 # Roblox's builds, each package checked against the md5 its manifest gives (core/roblox_builds.rs).
-md-5 = { version = "0.10", optional = true }
-aes-gcm = { version = "0.10", optional = true }
-pbkdf2 = { version = "0.12", optional = true }
+md-5 = "0.10"
+aes-gcm = "0.10"
+pbkdf2 = "0.12"
 # Roblox Account Manager's password-locked AccountData.json (libsodium: Argon2i + XSalsa20-Poly1305; core/app/other_import.rs).
-argon2 = { version = "0.5", optional = true }
-crypto_secretbox = { version = "0.1", optional = true }
-zeroize = { version = "1", optional = true }
-getrandom = { version = "0.3", optional = true }
-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"], optional = true }
-velopack = { version = "0.0", optional = true }
-tiny-skia = { version = "0.11", optional = true }
-fontdue = { version = "0.9", optional = true }
+argon2 = "0.5"
+crypto_secretbox = "0.1"
+zeroize = "1"
+getrandom = "0.3"
+tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+velopack = "0.0"
+tiny-skia = "0.11"
+fontdue = "0.9"
 # (Which letters a font has, without reading it whole: core/summary_card.rs.)
-ttf-parser = { version = "0.25", optional = true }
-zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
-unicode-normalization = { version = "0.1", optional = true }
-unicode-segmentation = { version = "1", optional = true }
+ttf-parser = "0.25"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
 # Feedback's error log: account names found in one pass (aho-corasick) and the three log files sent gzipped (flate2).
-aho-corasick = { version = "1", optional = true }
-flate2 = { version = "1", optional = true }
+aho-corasick = "1"
+flate2 = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Time", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Graphics_GdiPlus", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_System_RemoteDesktop", "Win32_System_RestartManager", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_UI_Input", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_HiDpi", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_Accessibility", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Environment", "Win32_System_Performance", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_ProcessStatus", "Win32_System_Kernel", "Win32_System_Console", "Win32_System_Power", "Win32_System_WindowsProgramming", "Win32_Globalization"] }
+webview2-com = "0.38"
+windows = { version = "0.61", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Security_Cryptography", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Media_MediaFoundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Media", "Media_Control", "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture"] }
+# (Its own name for the COM objects Bloxkeep makes, windows::core::implement: beat.rs.)
+windows-core = "0.61"
+gpui-pre = { version = "=0.3.16", features = ["test-support"] }
+# (Always: video.rs's frames are drawn on its Direct3D device, gpui_windows::d3d11_device.)
+gpui-pre-windows = { version = "=0.3.16" }
+
+[dependencies]
+bk-base = { workspace = true }
+# The core (bk-core): the C# app moved to Rust. Compiled only with the `core` feature.
+bk-core = { workspace = true, optional = true }
+gpui-kit = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+backtrace = { workspace = true, optional = true }
+futures = { workspace = true }
+ureq = { workspace = true }
+# Roblox's live feed (friends_live.rs), a web socket.
+tungstenite = { workspace = true, optional = true }
+base64 = { workspace = true }
+percent-encoding = { workspace = true }
+html5ever = { workspace = true }
+markup5ever_rcdom = { workspace = true }
+image = { workspace = true }
+resvg = { workspace = true }
+zxcvbn = { workspace = true }
+raw-window-handle = { workspace = true }
+regex = { workspace = true }
+url = { workspace = true }
+gpui-pre = { workspace = true, optional = true }
+gpui-pre-windows = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Time", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Graphics_GdiPlus", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_System_RemoteDesktop", "Win32_System_RestartManager", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_UI_Input", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_HiDpi", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_Accessibility", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Environment", "Win32_System_Performance", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_ProcessStatus", "Win32_System_Kernel", "Win32_System_Console", "Win32_System_Power", "Win32_System_WindowsProgramming", "Win32_Globalization"] }
-webview2-com = { version = "0.38", optional = true }
-windows = { version = "0.61", optional = true, features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Security_Cryptography", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Media_MediaFoundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Media", "Media_Control", "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture"] }
-# (Its own name for the COM objects Bloxkeep makes, windows::core::implement: beat.rs.)
-windows-core = { version = "0.61", optional = true }
-gpui-pre = { version = "=0.3.11", optional = true, features = ["test-support"] }
-# (Always: video.rs's frames are drawn on its Direct3D device, gpui_windows::d3d11_device.)
-gpui-pre-windows = { version = "=0.3.11" }
+windows-sys = { workspace = true }
+windows = { workspace = true, optional = true }
+windows-core = { workspace = true, optional = true }
 
 [features]
-# The Rust core (src/core/), being joined in: `cargo check --features core`.
-core = ["dep:backtrace", "dep:uuid", "dep:indexmap", "dep:rand", "dep:num-bigint", "dep:sha1_smol", "dep:sha2", "dep:md-5", "dep:aes-gcm", "dep:pbkdf2", "dep:argon2", "dep:crypto_secretbox", "dep:zeroize", "dep:getrandom", "dep:tungstenite", "dep:velopack", "dep:tiny-skia", "dep:fontdue", "dep:ttf-parser", "dep:zip", "dep:unicode-normalization", "dep:unicode-segmentation", "dep:aho-corasick", "dep:flate2", "dep:webview2-com", "dep:windows", "dep:windows-core", "serde_json/preserve_order", "image/jpeg", "image/gif", "image/bmp", "image/webp"]
+# The Rust core (bk-core), joined in: `cargo check --features core`.
+core = ["dep:bk-core", "bk-base/core", "dep:tungstenite", "dep:backtrace", "dep:windows", "dep:windows-core", "serde_json/preserve_order", "image/jpeg", "image/gif", "image/bmp", "image/webp"]
 # GPUI draws the hidden window into a picture (its test support): --shot, for checking screens without showing a window.
-shot = ["dep:gpui-pre", "gpui-pre-windows/test-support", "dep:windows", "dep:windows-core", "dep:backtrace"]
+shot = ["bk-base/shot", "dep:gpui-pre", "gpui-pre-windows/test-support", "dep:windows", "dep:windows-core", "dep:backtrace"]
+
+[build-dependencies]
+embed-resource = "=3.0.12"
+# The theme pictures gzipped into the program (build.rs `pack_scenes`); usvg opens them as they are.
+flate2 = "1"
 
 [profile.release]
 opt-level = 3
@@ -82,8 +127,14 @@ lto = "thin"
 codegen-units = 4
 strip = true
 
-[build-dependencies]
-embed-resource = "=3.0.12"
+# Test builds (alpha): the same optimisation level without link-time optimisation and with more parallel units,
+# so a build after a small change takes minutes less. Published releases keep `release`.
+[profile.alpha]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
 
 # GPUI with one fix (vendor/gpui-pre/src/window.rs, snapped_content_mask): an empty clip stays empty instead of a
 # 1-pixel row at 150 %, which leaked a line of every picture outside a scroll area (palette, status bar; 2026-11-15).
@@ -99,3 +150,6 @@ gpui-pre = { path = "vendor/gpui-pre" }
 # And a pop-up window made WS_POPUP, without the caption frame style 0 gave it (vendor/gpui-pre-windows/src/window.rs;
 # the tray, 2026-11-19).
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+# GPUI's Direct3D renderer (its own crate since 0.3.15) with our surfaces, soft edges and rounded-clip shadows
+# (vendor/gpui-pre-d3d11/src/directx_renderer.rs, shaders.hlsl), and render_to_image outside test support.
+gpui-pre-d3d11 = { path = "vendor/gpui-pre-d3d11" }

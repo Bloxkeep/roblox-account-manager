@@ -764,7 +764,7 @@ fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id
     if p.get("discord").is_some_and(|d| d.as_str().is_some_and(|x| !x.is_empty())) {
         summary.push(root.tr("pv.optDiscord"));
     }
-    let summary = summary.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+    let summary = summary.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
 
     // Under the name, quieter: what is open, when it is set to run, when next, when last.
     let sc = p.get("schedule").filter(|v| v.is_object());
@@ -777,7 +777,13 @@ fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id
     }
     if let Some(sc) = sc.filter(|_| has_time) {
         let at = schedule_text(root, sc);
-        when.push(if sc_on { (at, Some(c(TEXT_2))) } else { (format!("{} · {at}", root.tr("pv.schOff")), None) });
+        // (Off: said as Home says it, the time it would run beside it.)
+        if sc_on {
+            when.push((at, Some(c(TEXT_2))));
+        } else {
+            when.push((root.tr("pv.schOff"), None));
+            when.push((at, None));
+        }
         if sc_on && s(sc, "date").is_empty() {
             if let Some(t) = next_text(root, p) {
                 when.push((t, None));
@@ -1010,7 +1016,7 @@ fn ruler(root: &Root, presets: &[Value], width: f32, cx: &mut Context<Root>) -> 
             next = Some((at, s(p, "name").to_string()));
         }
         let pic = Some(s(p, "iconUrl")).filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 32., cx));
-        let tip: SharedString = format!("{} · {}", s(p, "name"), hm(at / 60, at % 60)).into();
+        let tip: SharedString = format!("{}, {}", s(p, "name"), hm(at / 60, at % 60)).into();
         track = track.child(
             div()
                 .id(("pvr", k))
@@ -1107,8 +1113,13 @@ fn dur_text(root: &Root, secs: i64) -> String {
     v.join(" ")
 }
 
-/// When it runs and on whom: "Khi bạn bấm Chạy · Tài khoản đang chọn · Ctrl+Alt+2".
+/// When it runs and on whom, as one line of words: "Khi bạn bấm Chạy, Tài khoản đang chọn, Ctrl+Alt+2".
 pub(crate) fn when_text(root: &Root, m: &Value) -> String {
+    when_parts(root, m).join(", ")
+}
+
+/// When it runs and on whom, each a part of its own.
+fn when_parts(root: &Root, m: &Value) -> Vec<String> {
     let kind = m.pointer("/trigger/kind").and_then(Value::as_str).unwrap_or("manual");
     let when = if kind == "interval" {
         let every = m.pointer("/trigger/everySeconds").and_then(Value::as_i64).unwrap_or(60);
@@ -1127,7 +1138,7 @@ pub(crate) fn when_text(root: &Root, m: &Value) -> String {
     if let Some(k) = m.get("hotkey").and_then(Value::as_i64) {
         v.push(format!("Ctrl+Alt+{k}"));
     }
-    v.join(" · ")
+    v
 }
 
 /// Which section a macro is in: running now, running by itself (a join, a rejoin, a time), by hand.
@@ -1235,7 +1246,7 @@ fn macro_row(
 
     // One line: each account's run with a dot in its colour, or (none) when it runs and on whom.
     let line = if runs.is_empty() {
-        let mut parts: Vec<(String, Option<Hsla>)> = when_text(root, m).split(" · ").map(|x| (x.to_string(), None)).collect();
+        let mut parts: Vec<(String, Option<Hsla>)> = when_parts(root, m).into_iter().map(|x| (x, None)).collect();
         if auto && !enabled {
             parts.push((root.tr("macro.autoOff"), Some(c(WARN))));
         }

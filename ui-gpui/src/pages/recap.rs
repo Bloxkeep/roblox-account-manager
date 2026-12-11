@@ -8,7 +8,7 @@
 // Each page moves on by itself after a few bars of the music (five or eight seconds); a click or the arrows move on or
 // back, Esc closes. What moves is worked out from the time the page has shown, every frame, and its numbers land on the
 // music's beat. The song is Elevate (assets/recap/CREDITS.txt), quiet while another music app plays.
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -52,8 +52,6 @@ enum Page {
     Persona,
     Share,
 }
-/// How long the pages wait, from the figures' coming, for the game's picture.
-const WAIT_PICTURES: Duration = Duration::from_secs(6);
 /// How loud the music plays, of Windows' 0 to 1000.
 const LOUD: f32 = 620.;
 const MCI: &str = "BloxkeepRecap";
@@ -88,12 +86,10 @@ pub struct Recap {
     data: Option<Value>,
     failed: bool,
     month: Option<String>,
-    /// The month's pages, settled once the game's picture is in (or WAIT_PICTURES has gone by), and when the figures
-    /// came.
+    /// The month's pages, settled as soon as the figures are in (the game's wide picture comes in behind them; its
+    /// page shows the game's icon until then).
     pages: Vec<Page>,
     ready: bool,
-    came: Instant,
-    cover_done: bool,
     page: usize,
     entered: Instant,
     /// The page left last and when, for its way out.
@@ -209,8 +205,6 @@ pub fn open(r: &mut Root, month: Option<String>, window: &mut Window, cx: &mut C
         month: month.clone(),
         pages: Vec::new(),
         ready: false,
-        came: Instant::now(),
-        cover_done: false,
         page: 0,
         entered: Instant::now(),
         left: None,
@@ -227,14 +221,16 @@ pub fn open(r: &mut Root, month: Option<String>, window: &mut Window, cx: &mut C
         busy: false,
         seq,
     }));
+    let asked = Instant::now();
     let rx = link.call("recap", json!({ "month": month }));
     answer(rx, cx, move |r, got, cx| {
+        bk_base::hooks::note_file(&format!("Recap: the month's figures came in {} ms.", asked.elapsed().as_millis()));
         let Some(x) = r.recap.as_mut().filter(|x| x.seq == seq) else { return };
         match got {
             Ok(Ok(mut v)) if v.is_object() => {
                 set_gone_aside(&mut v);
                 if v["done"] == true {
-                    banner_done(s(&v, "month"));
+                    banner_done(&mut r.recap_home, s(&v, "month"));
                 }
                 x.month = Some(s(&v, "month").to_string());
                 if x.song.is_none() {
@@ -243,7 +239,6 @@ pub fn open(r: &mut Root, month: Option<String>, window: &mut Window, cx: &mut C
                     x.synced = false;
                 }
                 x.data = Some(v);
-                x.came = Instant::now();
                 x.entered = Instant::now();
                 x.page = 0;
                 want_pictures(r, seq, cx);
@@ -282,15 +277,11 @@ fn want_pictures(r: &mut Root, seq: u64, cx: &mut Context<Root>) {
     }
     let games = arr(&data, "games").to_vec();
     if games.is_empty() {
-        if let Some(x) = r.recap.as_mut() {
-            x.cover_done = true;
-        }
         return;
     }
     let rx = crate::roblox::run(move || top_cover(&games));
     answer(rx, cx, move |r, got, cx| {
         let Some(x) = r.recap.as_mut().filter(|x| x.seq == seq) else { return };
-        x.cover_done = true;
         x.cover = got.ok().flatten();
         cx.notify();
     });
@@ -753,8 +744,8 @@ pub fn view(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyEle
     if let Some(song) = &x.song {
         song.ease(if x.muted || other_playing { 0. } else { 1. }, dt);
     }
-    // The month's pages settle once the game's picture is in, or after WAIT_PICTURES without it.
-    if !x.ready && x.data.as_ref().is_some_and(|d| !empty(d)) && (x.cover_done || now.duration_since(x.came) > WAIT_PICTURES) {
+    // The month's pages settle as soon as its figures are in.
+    if !x.ready && x.data.as_ref().is_some_and(|d| !empty(d)) {
         x.pages = pages_of(x.data.as_ref().expect("came"));
         x.ready = true;
         x.page = 0;
@@ -860,7 +851,10 @@ fn top(r: &Root, now: Instant, ink: u32, cx: &mut Context<Root>) -> Div {
     let pages = if x.ready { x.pages.len() } else { 1 };
     let t = now.duration_since(x.entered).as_secs_f32();
     let fill = |i: usize| -> f32 {
-        if i < x.page {
+        // (Nothing shown yet: no page run through.)
+        if !x.ready {
+            0.
+        } else if i < x.page {
             1.
         } else if i > x.page {
             0.
@@ -926,7 +920,7 @@ fn top(r: &Root, now: Instant, ink: u32, cx: &mut Context<Root>) -> Div {
                             .text_size(px(T_M))
                             .text_color(ca(ink, 0.7))
                             .child(icon("music", 14., ca(ink, 0.7)))
-                            .child(div().truncate().child(format!("{} · {}", song.title, song.by)))
+                            .child(div().truncate().child(format!("{}, {}", song.title, song.by)))
                     })),
                 )
                 .child(
@@ -1679,7 +1673,7 @@ fn card_spec(r: &Root, x: &Recap, d: &Value) -> Value {
     }
     json!({
         "brand": "BLOXKEEP",
-        "title": format!("{} · {}", r.tr("rc.title"), month_title(d)),
+        "title": format!("{}: {}", r.tr("rc.title"), month_title(d)),
         "art": x.cover.clone().unwrap_or_else(|| games.first().map(|g| s(g, "iconUrl").to_string()).unwrap_or_default()),
         "face": top.map(|a| face_url(x, a)).unwrap_or_default(),
         "name": top.map(|a| s(a, "label").to_string()).unwrap_or_default(),
@@ -1915,10 +1909,12 @@ struct Banner {
     faces: Vec<String>,
 }
 
-thread_local! {
+/// The banner on Home, kept in Root (`Root::recap_home`).
+#[derive(Default)]
+pub struct Data {
     /// Asked once a run whether last month's Recap is to be offered.
-    static ASKED: Cell<bool> = const { Cell::new(false) };
-    static BANNER: RefCell<Option<Banner>> = const { RefCell::new(None) };
+    asked: bool,
+    banner: Option<Banner>,
 }
 
 /// The month a Recap was last watched or put away ("2026-11"): its banner isn't offered again. (Named anew with the
@@ -1928,11 +1924,11 @@ const DONE_PREF: &str = "recapSeen";
 /// The first week of a month, once a run: when last month had play and its Recap wasn't watched or put away, its banner
 /// on Home.
 pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
-    if ASKED.with(|a| a.get()) || r.locked() || r.state.is_null() {
+    if r.recap_home.asked || r.locked() || r.state.is_null() {
         return;
     }
     let Some(link) = r.link.clone() else { return };
-    ASKED.with(|a| a.set(true));
+    r.recap_home.asked = true;
     let (y, m, d) = {
         let secs = crate::time::now_secs() + crate::time::utc_offset_secs();
         crate::time::civil(secs.div_euclid(86_400))
@@ -1949,20 +1945,20 @@ pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
         return;
     }
     let rx = link.call("recap", json!({ "month": key }));
-    answer(rx, cx, move |_, got, cx| {
+    answer(rx, cx, move |r, got, cx| {
         let Ok(Ok(v)) = got else { return };
         if s(&v, "month") != key || v["done"] != true || empty(&v) {
             return;
         }
-        BANNER.with(|b| {
-            *b.borrow_mut() = Some(Banner {
+        {
+            r.recap_home.banner = Some(Banner {
                 month: key.clone(),
                 number: lm as i64,
                 accounts: int(&v, "accountCount"),
                 hours: hours(int(&v, "totalSeconds")),
                 faces: Vec::new(),
             })
-        });
+        };
         cx.notify();
         let users: Vec<i64> = arr(&v, "accounts").iter().map(|a| int(a, "userId")).filter(|u| *u > 0).take(4).collect();
         if users.is_empty() {
@@ -1972,33 +1968,33 @@ pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
             let got = crate::roblox::busts(&users);
             Some(users.iter().filter_map(|u| got.get(u).cloned()).collect::<Vec<String>>())
         });
-        answer(rx, cx, move |_, got, cx| {
+        answer(rx, cx, move |r, got, cx| {
             let Some(urls) = got.ok().flatten() else { return };
-            BANNER.with(|b| {
-                if let Some(banner) = b.borrow_mut().as_mut().filter(|x| x.month == key) {
+            {
+                if let Some(banner) = r.recap_home.banner.as_mut().filter(|x| x.month == key) {
                     banner.faces = urls;
                 }
-            });
+            };
             cx.notify();
         });
     });
 }
 
 /// Puts the banner away for good (its month's Recap watched, or closed).
-fn banner_done(month: &str) {
+fn banner_done(d: &mut Data, month: &str) {
     crate::prefs::set(DONE_PREF, json!(month));
-    BANNER.with(|b| {
-        let mut b = b.borrow_mut();
+    {
+        let b = &mut d.banner;
         if b.as_ref().is_some_and(|x| x.month == month) {
             *b = None;
         }
-    });
+    };
 }
 
 /// The banner on Home, `w` wide, while there is one.
 pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
     let (month, number, accounts, hours_n, faces) =
-        BANNER.with(|b| b.borrow().as_ref().map(|x| (x.month.clone(), x.number, x.accounts, x.hours, x.faces.clone())))?;
+        r.recap_home.banner.as_ref().map(|x| (x.month.clone(), x.number, x.accounts, x.hours, x.faces.clone()))?;
     if r.locked() {
         return None;
     }
@@ -2018,7 +2014,7 @@ pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElemen
         .child(icon("play", 16., c(pal::FACE)))
         .child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).child(r.tr("rc.readyOpen")))
         .on_click(cx.listener(move |r, _, window, cx| {
-            banner_done(&watch_month);
+            banner_done(&mut r.recap_home, &watch_month);
             open(r, Some(watch_month.clone()), window, cx);
         }));
     let close_month = month.clone();
@@ -2034,8 +2030,8 @@ pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElemen
             let tip = r.tr("common.close");
             move |_, cx| cx.new(|_| Tip(SharedString::from(tip.clone()))).into()
         })
-        .on_click(cx.listener(move |_, _, _, cx| {
-            banner_done(&close_month);
+        .on_click(cx.listener(move |r, _, _, cx| {
+            banner_done(&mut r.recap_home, &close_month);
             cx.notify();
         }));
     // The accounts that played, their faces on light tiles, a little turned.
@@ -2055,13 +2051,15 @@ pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElemen
         .child(div().text_size(px(T_M)).font_weight(FontWeight::BOLD).text_color(ca(pal::INK, 0.7)).child(r.tr("rc.title").to_uppercase()))
         .child(div().truncate().text_size(px(if narrow { 24. } else { 30. })).line_height(px(if narrow { 30. } else { 36. })).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(r.i18n.tv("rc.ready", &[("month", &name)])))
         .child(
+            // (Each figure with its own word after it, "7 accounts, 197 hours": "Accounts that played: 7, 197 hours"
+            // read as the one number 7,197.)
             div()
                 .truncate()
                 .text_size(px(T_L))
                 .font_weight(FontWeight::MEDIUM)
                 .font_features(tnum())
                 .text_color(ca(pal::INK, 0.72))
-                .child(format!("{} · {}", r.i18n.tv("rc.intro.accounts", &[("n", &num(accounts))]), r.i18n.tv("rc.game.hours", &[("n", &num(hours_n))]))),
+                .child(format!("{}, {}", r.i18n.tn("gs.accountsN", accounts as i64, &[]), r.i18n.tn("rc.game.hours", hours_n as i64, &[]))),
         );
     // Blocks as the video draws them, at the banner's edges.
     let blocks = [(0.38, -18., 30., 14., pal::GREEN, 0x1f8a50), (0.965, 104., 26., -18., pal::BLUE, pal::BLUE_BASE), (0.3, 126., 22., 24., pal::RED, 0xa3322b)];

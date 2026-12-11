@@ -228,6 +228,10 @@ impl Palette {
     pub fn get(&self, hex: u32) -> Hsla {
         slot(hex).map(|i| self.slots[i]).unwrap_or_else(|| rgb(hex).into())
     }
+    /// The colour of its hairlines and faint grounds (`ca(WHITE, a)` under a half), without its strength.
+    pub fn tint(&self) -> Hsla {
+        Hsla { a: 1., ..self.tint }
+    }
 }
 
 thread_local! {
@@ -357,15 +361,21 @@ fn build(dark: bool, w: &[(u32, f32); web::N], tint: u32, picture: Option<(Strin
     let backdrop = match picture {
         Some((file, under, veil, blur, frost)) => {
             let under = Hsla { a: 1., ..under };
-            let base = over(v(web::BG), over(veil.unwrap_or(Hsla::transparent_black()), under));
+            // Frosted glass lets the picture show (2026-12-11, owner: the picture was all but hidden): the wash over
+            // the whole window at 35 % of the web page's, the panels at 55 % of theirs and frosted less. Where the
+            // picture behind a panel is too busy for its words, scene::reading_veil still thickens it just enough.
+            let thin = |h: Hsla, by: f32| if frost.is_some() { Hsla { a: h.a * by, ..h } } else { h };
+            let wash = thin(v(web::BG), 0.35);
+            let frost = frost.map(|(r, sat)| (r * 0.6, sat));
+            let base = over(wash, over(veil.unwrap_or(Hsla::transparent_black()), under));
             let floor = if frost.is_some() { 0. } else { 0.72 };
             let thick = |h: Hsla| Hsla { a: h.a.max(floor), ..h };
             ground = base;
-            panel = thick(v(web::BG_2));
-            rail = thick(v(web::BG_2));
+            panel = thick(thin(v(web::BG_2), 0.55));
+            rail = thick(thin(v(web::BG_2), 0.55));
             raised = over(v(web::RAISED), base);
             raised_2 = over(v(web::SURFACE_3), raised);
-            Some(Backdrop { file, under, veil, blur, wash: v(web::BG), frost, video: None })
+            Some(Backdrop { file, under, veil, blur, wash, frost, video: None })
         }
         None => {
             ground = Hsla { a: 1., ..v(web::BG) };
@@ -460,15 +470,186 @@ const KEEP_RAIL: f32 = 0.84;
 /// How soft the keep's picture is drawn (logical px): a little, so it sits behind the page instead of beside it.
 const KEEP_BLUR: f32 = 1.;
 
-/// A picture's file, built into the program: Bloxkeep's own, else one of the web page's.
+/// Bloxkeep's other picture themes (assets/scenes/scene-<id>.svg), glass as the web page's sceneries are: the page
+/// frosted over the picture, no veil. Each one's colours start from the web theme nearest to it, the accent its own.
+/// (Their ids are not "sky" and "candy": those are two of the web page's colour themes already.)
+///
+/// Music, a listening room at night over the city (from Night city): a pink accent, the words a little warmer.
+pub const MUSIC: crate::theme_table::Look = crate::theme_table::Look {
+    id: "music",
+    dark: true,
+    scene: Some("scene-music.svg"),
+    under: (0x140a26, 1.),
+    veil: None,
+    frost: Some((18., 1.5)),
+    tint: 0xffe1ee,
+    web: [
+        (0x0c0716, 0.3),
+        (0x0c0716, 0.55),
+        (0x160c24, 0.68),
+        (0xffffff, 0.08),
+        (0xffffff, 0.15),
+        (0x180e26, 0.92),
+        (0x000000, 0.3),
+        (0x100a1e, 0.58),
+        (0xffe1ee, 0.16),
+        (0xf6f1f8, 1.),
+        (0xe2d6e6, 1.),
+        (0xc2b4c8, 1.),
+        (0x8a7a94, 1.),
+        (0xff5a8a, 1.),
+        (0xff7ba2, 1.),
+        (0x2a0614, 1.),
+        (0x34d399, 1.),
+        (0xfbbf24, 1.),
+        (0x9db4ff, 1.),
+        (0xfb7185, 1.),
+        (0xd8cde2, 1.),
+    ],
+};
+/// Garden, flowers under a spring sky (from Meadow): a leaf-green accent.
+pub const GARDEN: crate::theme_table::Look = crate::theme_table::Look {
+    id: "garden",
+    dark: false,
+    scene: Some("scene-garden.svg"),
+    under: (0xcfe8ee, 1.),
+    veil: None,
+    frost: Some((18., 1.5)),
+    tint: 0x1c3a1a,
+    web: [
+        (0xffffff, 0.42),
+        (0xffffff, 0.72),
+        (0xffffff, 0.74),
+        (0xffffff, 0.6),
+        (0x1c3a1a, 0.1),
+        (0xffffff, 0.94),
+        (0xffffff, 0.65),
+        (0xffffff, 0.72),
+        (0x1c3a1a, 0.16),
+        (0x13240f, 1.),
+        (0x344b2e, 1.),
+        (0x41563b, 1.),
+        (0x6b7f64, 1.),
+        (0x2e8540, 1.),
+        (0x276f36, 1.),
+        (0xffffff, 1.),
+        (0x059669, 1.),
+        (0xb45309, 1.),
+        (0x2563eb, 1.),
+        (0xe11d48, 1.),
+        (0xffffff, 1.),
+    ],
+};
+/// Sky, clouds on a clear day (from Sky islands): a sky-blue accent.
+pub const SKIES: crate::theme_table::Look = crate::theme_table::Look {
+    id: "skies",
+    dark: false,
+    scene: Some("scene-skies.svg"),
+    under: (0xb4ddf5, 1.),
+    veil: None,
+    frost: Some((18., 1.5)),
+    tint: 0x143e62,
+    web: [
+        (0xffffff, 0.42),
+        (0xffffff, 0.55),
+        (0xffffff, 0.74),
+        (0xffffff, 0.6),
+        (0x143e62, 0.1),
+        (0xffffff, 0.95),
+        (0xffffff, 0.65),
+        (0xffffff, 0.72),
+        (0x143e62, 0.16),
+        (0x0f2a3a, 1.),
+        (0x2e4d5e, 1.),
+        (0x38566a, 1.),
+        (0x64808f, 1.),
+        (0x1f74c4, 1.),
+        (0x1a64aa, 1.),
+        (0xffffff, 1.),
+        (0x059669, 1.),
+        (0xb45309, 1.),
+        (0x2563eb, 1.),
+        (0xe11d48, 1.),
+        (0xffffff, 1.),
+    ],
+};
+/// Candy, a land of sweets (from Mount Fuji's pink sky): a candy-pink accent, the words a little rosier.
+pub const CANDIES: crate::theme_table::Look = crate::theme_table::Look {
+    id: "candies",
+    dark: false,
+    scene: Some("scene-candies.svg"),
+    under: (0xfbdbe8, 1.),
+    veil: None,
+    frost: Some((18., 1.5)),
+    tint: 0x4a1e3a,
+    web: [
+        (0xffffff, 0.42),
+        (0xffffff, 0.72),
+        (0xffffff, 0.74),
+        (0xffffff, 0.6),
+        (0x4a1e3a, 0.1),
+        (0xffffff, 0.95),
+        (0xffffff, 0.65),
+        (0xffffff, 0.72),
+        (0x4a1e3a, 0.16),
+        (0x2c1a26, 1.),
+        (0x5c4052, 1.),
+        (0x654a5c, 1.),
+        (0x8c7082, 1.),
+        (0xc93578, 1.),
+        (0xb02c68, 1.),
+        (0xffffff, 1.),
+        (0x059669, 1.),
+        (0xb45309, 1.),
+        (0x2563eb, 1.),
+        (0xe11d48, 1.),
+        (0xffffff, 1.),
+    ],
+};
+
+/// Bloxkeep's own picture themes, not the web page's (so not in the generated table).
+pub const OWN: [crate::theme_table::Look; 5] = [KEEP, MUSIC, GARDEN, SKIES, CANDIES];
+
+/// The Settings › Appearance group one of Bloxkeep's own themes is in.
+fn own_group(id: &str) -> Option<&'static str> {
+    match id {
+        "keep" | "music" | "garden" | "skies" => Some("scenery"),
+        "candies" => Some("season"),
+        _ => None,
+    }
+}
+
+/// A Settings › Appearance group's themes in order: the web page's, Keep at dusk leading the sceneries and
+/// Bloxkeep's other own themes after the web page's in theirs.
+pub fn group_ids(group: &str) -> Vec<&'static str> {
+    let own = |lead: bool| OWN.iter().filter(move |l| own_group(l.id) == Some(group) && (l.id == KEEP.id) == lead).map(|l| l.id);
+    let web = crate::theme_table::GROUPS.iter().filter(|(g, _)| *g == group).flat_map(|(_, l)| l.iter().copied());
+    own(true).chain(web).chain(own(false)).collect()
+}
+
+/// Every theme Settings › Appearance offers, group by group (with "system" and "custom").
+pub fn all_ids() -> Vec<&'static str> {
+    crate::theme_table::GROUPS.iter().flat_map(|(g, _)| group_ids(g)).collect()
+}
+
+/// The Settings › Appearance group a theme is in.
+pub fn group_of(id: &str) -> Option<&'static str> {
+    own_group(id).or_else(|| crate::theme_table::GROUPS.iter().find(|(_, l)| l.contains(&id)).map(|(g, _)| *g))
+}
+
+/// A picture's file, built into the program: Bloxkeep's own, else one of the web page's (an SVG gzipped by build.rs).
 pub fn scene_bytes(name: &str) -> Option<&'static [u8]> {
     match name {
         "photo-keep.jpg" => Some(include_bytes!("../assets/photo-keep.jpg")),
+        "scene-music.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-music.svg"))),
+        "scene-garden.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-garden.svg"))),
+        "scene-skies.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-skies.svg"))),
+        "scene-candies.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-candies.svg"))),
         _ => crate::theme_table::scene_bytes(name),
     }
 }
 
-/// A web theme by its id; Dark (and anything unknown) is Bloxkeep's own.
+/// A theme by its id, Bloxkeep's own or the web page's; Dark (and anything unknown) is Bloxkeep's own palette.
 pub fn palette_of(id: &str) -> Palette {
     if id == KEEP.id {
         let picture = KEEP.scene.map(|f| (f.to_string(), hx(KEEP.under), None, KEEP_BLUR, None));
@@ -478,9 +659,15 @@ pub fn palette_of(id: &str) -> Palette {
                 p.slots[i] = Hsla { a, ..p.slots[i] };
             }
         }
+        // (The page thicker than `build` had it: its blocks stand apart from this page, as `build` puts them.)
+        if let (Some(r), Some(r2)) = (slot(RAISED), slot(RAISED_2)) {
+            let page = over(p.get(PANEL), p.get(GROUND));
+            p.slots[r] = apart(p.slots[r], page, 3., true);
+            p.slots[r2] = apart(p.slots[r2], p.slots[r], 2.5, true);
+        }
         return p;
     }
-    let Some(l) = crate::theme_table::LOOKS.iter().find(|l| l.id == id && id != "dark") else {
+    let Some(l) = OWN.iter().chain(crate::theme_table::LOOKS.iter()).find(|l| l.id == id && id != "dark") else {
         return Palette::own();
     };
     let picture = l.scene.map(|f| (f.to_string(), hx(l.under), l.veil.map(hx), 0., l.frost));

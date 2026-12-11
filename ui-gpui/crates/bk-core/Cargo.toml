@@ -1,0 +1,52 @@
+[package]
+name = "bk-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Bloxkeep's core: the C# app moved to Rust. No window; the interface drives it."
+
+[dependencies]
+bk-base = { workspace = true, features = ["core"] }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order"] }
+futures = { workspace = true }
+ureq = { workspace = true }
+base64 = { workspace = true }
+percent-encoding = { workspace = true }
+image = { workspace = true, features = ["jpeg", "gif", "bmp", "webp"] }
+resvg = { workspace = true }
+uuid = { workspace = true }
+regex = { workspace = true }
+url = { workspace = true }
+indexmap = { workspace = true }
+rand = { workspace = true }
+num-bigint = { workspace = true }
+sha1_smol = { workspace = true }
+sha2 = { workspace = true }
+md-5 = { workspace = true }
+aes-gcm = { workspace = true }
+pbkdf2 = { workspace = true }
+argon2 = { workspace = true }
+crypto_secretbox = { workspace = true }
+zeroize = { workspace = true }
+getrandom = { workspace = true }
+tungstenite = { workspace = true }
+velopack = { workspace = true }
+tiny-skia = { workspace = true }
+fontdue = { workspace = true }
+ttf-parser = { workspace = true }
+zip = { workspace = true }
+unicode-normalization = { workspace = true }
+unicode-segmentation = { workspace = true }
+aho-corasick = { workspace = true }
+flate2 = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+webview2-com = { workspace = true }
+windows = { workspace = true }
+windows-core = { workspace = true }
+
+[features]
+# A few of the core's parts are compiled only in the app (the browser and captcha forms' own entry points).
+core = []

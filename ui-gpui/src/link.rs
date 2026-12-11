@@ -32,8 +32,8 @@ pub type Reply = Result<Value, String>;
 pub struct Link {
     /// The app's core is in this process (src/core): no pipes, the window's handle goes straight to its shell.
     local: bool,
-    /// Our lines, in order, to the thread that writes them.
-    writer: Sender<String>,
+    /// Our messages, in order, to the thread that writes them (as lines on the pipe; handed over as they are in this process).
+    writer: Sender<Value>,
     next: Arc<AtomicU32>,
     waiting: Arc<Mutex<HashMap<u32, oneshot::Sender<Reply>>>>,
 }
@@ -49,7 +49,7 @@ fn open(name: &str, write: bool) -> std::io::Result<File> {
 pub fn connect(name: &str) -> anyhow::Result<(Link, mpsc::UnboundedReceiver<Event>)> {
     let down = open(name, false)?;
     let up = open(&format!("{name}-up"), true)?;
-    let (lines, written) = channel::<String>();
+    let (lines, written) = channel::<Value>();
     let mut up = up;
     crate::threads::own("link-write", move || {
         for line in written {
@@ -117,24 +117,43 @@ fn take(line: &str, waiting: &Mutex<HashMap<u32, oneshot::Sender<Reply>>>, tx: &
 /// over in memory (core::gpui_host) instead of through pipes.
 #[cfg(feature = "core")]
 pub fn local() -> (Link, mpsc::UnboundedReceiver<Event>) {
-    let (lines, written) = channel::<String>();
+    let (lines, written) = channel::<Value>();
     let _ = crate::threads::own("link-write", move || {
-        for line in written {
-            crate::core::gpui_host::on_message(line);
+        for message in written {
+            crate::core::gpui_host::on_message(message);
         }
     });
     let link = Link { local: true, writer: lines, next: Arc::new(AtomicU32::new(1)), waiting: Arc::default() };
     let (tx, rx) = mpsc::unbounded();
     let waiting = link.waiting.clone();
-    crate::core::gpui_host::set_receiver(move |line| {
-        take(&line, &waiting, &tx);
-    });
+    crate::core::gpui_host::set_receiver(move |message| take_local(message, &waiting, &tx));
     (link, rx)
 }
 
+/// One of the core's messages, handed over as it is: a reply goes to whoever waits for it, an event to the window.
+#[cfg(feature = "core")]
+fn take_local(message: crate::core::gpui_host::Message, waiting: &Mutex<HashMap<u32, oneshot::Sender<Reply>>>, tx: &mpsc::UnboundedSender<Event>) {
+    use crate::core::gpui_host::Message;
+    match message {
+        Message::Reply(id, reply) => {
+            let w = waiting.hold().remove(&(u64::try_from(id).unwrap_or(0) as u32));
+            if let Some(w) = w {
+                let _ = w.send(reply);
+            }
+        }
+        Message::Event(name, data) => {
+            let _ = tx.unbounded_send((name, data));
+        }
+        // (The core keeps its copy to tell whether the next state differs; the window takes this one apart.)
+        Message::State(data) => {
+            let _ = tx.unbounded_send(("state".to_string(), Arc::unwrap_or_clone(data)));
+        }
+    }
+}
+
 impl Link {
-    fn write(&self, msg: &Value) {
-        let _ = self.writer.send(msg.to_string());
+    fn write(&self, msg: Value) {
+        let _ = self.writer.send(msg);
     }
 
     /// A command to the app (one of bridge.ts's COMMANDS); the receiver gets its reply.
@@ -142,7 +161,7 @@ impl Link {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.waiting.hold().insert(id, tx);
-        self.write(&json!({ "id": id, "cmd": cmd, "args": args }));
+        self.write(json!({ "id": id, "cmd": cmd, "args": args }));
         rx
     }
 
@@ -150,7 +169,7 @@ impl Link {
     pub fn send(&self, cmd: &str, args: Value) {
         // (Not put among the waiting: a command the app never answered left its entry there for good.)
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.write(&json!({ "id": id, "cmd": cmd, "args": args }));
+        self.write(json!({ "id": id, "cmd": cmd, "args": args }));
     }
 
     /// Tells the app this window's handle, so it can lay the window inside its own.
@@ -160,6 +179,6 @@ impl Link {
             return crate::core::gpui_host::window_made(hwnd);
         }
         let _ = self.local;
-        self.write(&json!({ "type": "hello", "hwnd": hwnd }));
+        self.write(json!({ "type": "hello", "hwnd": hwnd }));
     }
 }

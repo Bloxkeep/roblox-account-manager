@@ -416,7 +416,7 @@ impl Root {
             let acc_id = a.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
             let game = a.pointer("/session/game/name").and_then(Value::as_str).filter(|g| !g.is_empty()).map(crate::pages::home::clean);
             let up = a.pointer("/session/since").and_then(Value::as_str).and_then(crate::time::iso_secs).map(|t| crate::time::clock(crate::time::now_secs() - t));
-            let sub = [game, up].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let sub = [game, up].into_iter().flatten().collect::<Vec<_>>().join(", ");
             let icon_url = a.pointer("/session/game/iconUrl").and_then(Value::as_str).filter(|u| !u.is_empty()).map(str::to_string);
             let thumb = icon_url.and_then(|u| images::pic(&u, cx));
             let samples = RAM_HISTORY.with(|h| h.borrow().get(&acc_id).map(|(_, s)| s.iter().copied().collect::<Vec<f32>>()).unwrap_or_default());
@@ -708,7 +708,7 @@ impl Root {
             // (Bloxkeep's own logo, tile and all, as logo.svg has it: the small upright blocks read as another face.)
             .child(div().flex_none().size(px(30.)).child(crate::crisp::mark(30.)))
             .child(big(if version.is_empty() { "Bloxkeep".into() } else { version }))
-            .child(sub(if ready { self.tr("bar.update") } else { format!("Bloxkeep · {}", self.tr("pill.news")) }, false, false).when(ready, |d| d.text_color(c(FACE))))
+            .child(sub(if ready { self.tr("bar.update") } else { format!("Bloxkeep: {}", self.tr("pill.news")) }, false, false).when(ready, |d| d.text_color(c(FACE))))
             .on_click(cx.listener(move |r, _, _, cx| {
                 r.pill = None;
                 if ready {

@@ -1,0 +1,30 @@
+[package]
+name = "bk-base"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Bloxkeep's plain parts (no window): threads, the web door, the Roblox calls, words and times."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+futures = { workspace = true }
+ureq = { workspace = true }
+rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
+webpki-roots = { workspace = true }
+percent-encoding = { workspace = true }
+image = { workspace = true }
+uuid = { workspace = true }
+url = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+[features]
+# What the plain modules do differently with the core joined in, and for a screenshot (set by bloxkeep-ui's features).
+core = []
+shot = []
+
+[build-dependencies]
+flate2 = "1"

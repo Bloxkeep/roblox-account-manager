@@ -203,7 +203,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 // (Up to date: the badge says it already, so the line under it says what that was checked against.)
                 .child(div().text_size(px(T_M)).line_height(px(18.)).text_color(c(MUTED)).child({
                     let said = if up_to_date == Some(true) && !updating && !own { root.tr("set.rbx.same") } else { rv_text };
-                    if source.is_empty() { said } else { format!("{} · {} {source}", said.trim_end_matches('.'), root.tr("set.rbx.source")) }
+                    if source.is_empty() { said } else { format!("{}, {} {source}", said.trim_end_matches('.'), root.tr("set.rbx.source")) }
                 })),
         )
         .when(can_update, |d| {
@@ -327,10 +327,10 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         let check = watch_word(root, s(h, "check"), flag(h, "worked"), "rw.h");
         let mut sub = when_text(root, s(h, "at"));
         if !s(h, "source").is_empty() {
-            sub = format!("{sub} · {}", s(h, "source"));
+            sub = format!("{sub}, {}", s(h, "source"));
         }
         if !note_word.is_empty() {
-            sub = format!("{sub} · {note_word}");
+            sub = format!("{sub}, {note_word}");
         }
         let version = s(h, "version").to_string();
         list.push(
@@ -356,7 +356,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                         .small()
                         .quiet()
                         // (Roblox writes them for game creators, RobloxPage.tsx says.)
-                        .tip(format!("{} · {}", root.tr("ru.notes"), root.tr("ru.notesHint")))
+                        .tip(format!("{}, {}", root.tr("ru.notes"), root.tr("ru.notesHint")))
                         .icon_end("external")
                         .on_click(cx.listener(move |r, _, _, _| r.send("openReleaseNotes", json!({ "version": version.clone() })))),
                 )
@@ -511,7 +511,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
     for (i, (id, ic)) in [("off", "roblox"), ("medium", "gamepad"), ("light", "moon"), ("own", "sliders")].into_iter().enumerate() {
         let on = id == shown;
         let name = root.tr(&format!("rc.level.{id}"));
-        words.push_str(&format!("{name} {} ", root.tr(&format!("rc.level.{id}.says"))));
+        words.push_str(&format!("{name} {} ", root.tr(&format!("rc.level.{id}.says")).replace(" · ", ", ")));
         bar = bar.child(
             focusable(div().id(("rc-level", i)))
                 .flex_1()

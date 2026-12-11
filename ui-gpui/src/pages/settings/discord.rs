@@ -23,8 +23,6 @@ thread_local! {
     static SHOWN_FOR: Cell<u64> = const { Cell::new(0) };
     /// The remote code's minutes are being counted down (the page drawn again every 15 s while it shows).
     static TICKING: Cell<bool> = const { Cell::new(false) };
-    /// The last ID said to be wrong.
-    static BAD_ID: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn busy(key: &str) -> bool {
@@ -263,17 +261,17 @@ fn commit_ping(r: &mut Root, left: bool, cx: &mut Context<Root>) {
     }
     if !(17..=20).contains(&v.len()) || !v.bytes().all(|b| b.is_ascii_digit()) {
         // (Enter and then leaving the box is the same mistake: said once.)
-        if BAD_ID.with(|b| b.replace(v.clone())) != v {
+        if std::mem::replace(&mut r.settings.dc_bad_id, v.clone()) != v {
             r.toast = Some((r.tr(if mode == "role" { "dc.badRole" } else { "dc.badUser" }), "warn".into()));
         }
         // Left the box: the next try is a new one, told again even with the same text.
         if left {
-            BAD_ID.with(|b| b.take());
+            r.settings.dc_bad_id.clear();
         }
         cx.notify();
         return;
     }
-    BAD_ID.with(|b| b.take());
+    r.settings.dc_bad_id.clear();
     r.settings.dc_ping = None;
     set_ping(r, &kind, format!("{mode}:{v}"), cx);
     cx.notify();

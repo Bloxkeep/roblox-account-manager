@@ -1399,7 +1399,7 @@ fn trade(root: &Root, i: usize, t: &Trade, list: usize, cx: &mut Context<Root>) 
         let said = root.tr(&key);
         if said == key { t.status.clone() } else { said }
     };
-    let dates = if t.until.is_empty() || list > 1 { day(&t.when) } else { format!("{} · {}", day(&t.when), root.i18n.tv("in.tr.until", &[("d", &day(&t.until))])) };
+    let dates = if t.until.is_empty() || list > 1 { day(&t.when) } else { format!("{}, {}", day(&t.when), root.i18n.tv("in.tr.until", &[("d", &day(&t.until))])) };
     let head = focusable(div().id(("in-trade", i)))
         .flex()
         .items_center()
@@ -1554,7 +1554,7 @@ fn letters(root: &Root, list: &[Letter], cx: &mut Context<Root>) -> impl IntoEle
                                 .flex_col()
                                 .gap(px(3.))
                                 .child(div().text_size(px(T_GROUP)).font_weight(FontWeight::BOLD).line_height(px(24.)).truncate().child(m.subject.clone()))
-                                .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(format!("{} · {}", m.from, day(&m.when)))),
+                                .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(format!("{}, {}", m.from, day(&m.when)))),
                         ),
                 )
                 .child(
@@ -1672,7 +1672,7 @@ fn deal(root: &Root, i: usize, d: &Deal, times: usize) -> impl IntoElement {
                 .flex_col()
                 .gap(px(2.))
                 .child(div().truncate().text_size(px(T_M)).text_color(c(TEXT)).child(d.what.clone()))
-                .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(if d.who.is_empty() { day(&d.when) } else { format!("{} · {}", d.who, day(&d.when)) })),
+                .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(if d.who.is_empty() { day(&d.when) } else { format!("{}, {}", d.who, day(&d.when)) })),
         )
         .when(times > 1, |x| x.child(times_pill(times)))
         .when(d.pending, |x| x.child(badge(root.tr("in.pending"), Tone::Muted)))

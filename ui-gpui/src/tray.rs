@@ -56,7 +56,7 @@ pub fn show(r: &mut Root, data: &Value, cx: &mut Context<Root>) {
     let mut i18n = r.i18n.clone();
     i18n.set_language(lang);
     let options = window_options();
-    match cx.open_window(options, move |window, cx| {
+    match cx.open_window_sync(options, move |window, cx| {
         let view = cx.new(|cx| Tray::new(i18n, mode, opened, state, window, cx));
         // The core places, shows and hides this window from now on.
         if let Some(h) = crate::hwnd_of(window) {
@@ -508,7 +508,7 @@ impl Tray {
                                             .flex_col()
                                             .gap(px(1.))
                                             .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
-                                            .child(div().truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(format!("{game} · {}", ram(mb)))),
+                                            .child(div().truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(format!("{game}, {}", ram(mb)))),
                                     ),
                             )
                             // (Show and Close come up with the mouse on the row, as the page's did.)
@@ -683,9 +683,9 @@ impl Tray {
             _ => "tray.mOff",
         });
         let line = if !open && !multi_only {
-            format!("{} · {short}", self.t("tray.locked"))
+            format!("{}, {short}", self.t("tray.locked"))
         } else if count > 0 {
-            format!("{short} · {}", self.tn("tray.windows", count))
+            format!("{short}, {}", self.tn("tray.windows", count))
         } else {
             short
         };
@@ -893,7 +893,7 @@ pub fn window_check(out: std::path::PathBuf, assets: std::path::PathBuf) {
             "presets": [{ "id": "p1", "name": "Farm squad" }], "macros": [], "accounts": [{ "id": "a1", "name": "player_one", "running": false }],
             "clients": [{ "id": "a1", "name": "player_one", "game": "A game", "pid": 1, "ramMb": 1070 }],
         });
-        let made = cx.open_window(window_options(), move |window, cx| cx.new(|cx| Tray::new(words, "menu".into(), 1, state, window, cx)));
+        let made = cx.open_window_sync(window_options(), move |window, cx| cx.new(|cx| Tray::new(words, "menu".into(), 1, state, window, cx)));
         let h = made.as_ref().ok().and_then(|w| w.update(cx, |_, window, _| crate::hwnd_of(window)).ok().flatten()).unwrap_or(0);
         let made_err = made.as_ref().err().map(|e| e.to_string());
         cx.spawn(async move |cx| {

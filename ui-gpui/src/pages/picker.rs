@@ -409,7 +409,7 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             .into_iter()
             .filter(|x| !x.is_empty())
             .collect::<Vec<_>>()
-            .join(" · ");
+            .join(", ");
             let pic = Some(s(sv, "iconUrl")).filter(|u| !u.is_empty()).and_then(|u| images::pic(u, cx));
             let (pick_id, pick_code, copy_id, del_id, del_name) = (id.clone(), code.clone(), id.clone(), id.clone(), name.clone());
             body = body.child(

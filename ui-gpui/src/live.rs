@@ -13,6 +13,14 @@ use gpui_kit::{prelude::*, *};
 
 use crate::pages::deco::{Pen, col};
 
+mod scenes;
+mod scenes_a;
+mod scenes_b;
+mod scenes_c;
+mod scenes_d;
+mod scenes_e;
+mod scenes_f;
+
 const W: f32 = 1600.;
 const H: f32 = 1000.;
 /// 60 frames a second, as the page's own motion asks for them (`with_max_fps(60.)`): the same step of the shared clock.
@@ -23,10 +31,13 @@ const MOVING: [&str; 11] = ["koipond", "fireflies", "rainglass", "blockworld", "
 
 pub fn of(file: &str) -> Option<&'static str> {
     let id = file.strip_prefix("scene-")?.strip_suffix(".svg")?;
-    MOVING.into_iter().find(|t| *t == id)
+    MOVING.into_iter().chain(scenes::all()).find(|t| *t == id)
 }
 
 fn start(id: &str) -> Box<dyn Effect> {
+    if let Some(m) = scenes::of(id) {
+        return Box::new(Drawn(m));
+    }
     match id {
         "koipond" => Box::new(Koi::new()),
         "rainglass" => Box::new(Rain::new()),
@@ -45,6 +56,19 @@ fn start(id: &str) -> Box<dyn Effect> {
 trait Effect {
     fn frame(&mut self, c: &mut Cv, t: f32, dt: f32, p: &Pointer);
     fn click(&mut self, _x: f32, _y: f32) {}
+}
+
+/// A redrawn picture's motion (scenes.rs): drawn from the time alone, with the pen's origin at the picture's corner
+/// and sizes scaled as the picture is.
+struct Drawn(scenes::Move);
+
+impl Effect for Drawn {
+    fn frame(&mut self, c: &mut Cv, t: f32, _: f32, _: &Pointer) {
+        let (o, f) = (c.p.o, c.f);
+        c.p.o = point(o.x + px(f.ox), o.y + px(f.oy));
+        (self.0)(c.p, t, W * f.s, H * f.s, f.s);
+        c.p.o = o;
+    }
 }
 
 /// The page's random numbers (a Park–Miller generator), so each theme starts as it did there.
@@ -95,7 +119,7 @@ impl Cv<'_, '_> {
         if a <= 0.01 || polys.iter().all(|p| p.len() < 3) {
             return;
         }
-        let mut b = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::non_zero()));
+        let mut b = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule: FillRule::NonZero }));
         for poly in polys.iter().filter(|p| p.len() >= 3) {
             let pts: Vec<_> = poly.iter().map(|&q| self.pt(q)).collect();
             b.add_polygon(&pts, true);
@@ -285,7 +309,7 @@ pub fn stop() {
 pub fn layer(id: &'static str) -> AnyElement {
     canvas(
         |_, _, _| {},
-        move |bounds: Bounds<Pixels>, _, window, cx| {
+        move |bounds: Bounds<Pixels>, _, window, _| {
             let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             let s = (bw / W).max(bh / H);
             let fit = Fit { s, ox: (bw - W * s) / 2., oy: (bh - H * s) / 2. };
@@ -319,7 +343,7 @@ pub fn layer(id: &'static str) -> AnyElement {
                     live.fx.click(x, y);
                 }
                 window.with_content_mask(Some(ContentMask { bounds }), |win| {
-                    let mut pen = Pen { w: win, cx, o: bounds.origin };
+                    let mut pen = Pen { w: win, o: bounds.origin };
                     let mut c = Cv { p: &mut pen, f: fit };
                     live.fx.frame(&mut c, live.t, dt, &pointer);
                 });

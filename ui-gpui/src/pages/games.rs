@@ -767,8 +767,16 @@ pub struct Mine {
     fav: Option<bool>,
     vote: Option<bool>,
     busy: bool,
-    /// Roblox takes no vote from this account (it hasn't played the game): the thumbs are dimmed and say why.
+    /// Roblox takes no vote from this account now (its "PlayGame": not played lately; a vote it gave earlier stays and
+    /// can't be changed until it plays again): the thumbs are dimmed and say why.
     no_vote: bool,
+}
+
+impl Mine {
+    /// Why Roblox takes no vote now: not played yet, or, with a vote given earlier, not played again since.
+    fn no_vote_words(&self) -> &'static str {
+        if self.vote.is_some() { "gp.votePlayAgain" } else { "gp.votePlayFirst" }
+    }
 }
 
 struct GameSocial {
@@ -919,7 +927,7 @@ fn set_mine(r: &mut Root, place: i64, universe: i64, vote: Option<bool>, cx: &mu
     // (Roblox refuses taking a vote back too while the account may not vote: "Play game required", as Roblox's own page
     // greys both thumbs then.)
     if vote.is_some() && before.no_vote {
-        r.toast = Some((r.tr("gp.votePlayFirst"), "bad".into()));
+        r.toast = Some((r.tr(before.no_vote_words()), "bad".into()));
         cx.notify();
         return;
     }
@@ -968,7 +976,7 @@ fn set_mine(r: &mut Root, place: i64, universe: i64, vote: Option<bool>, cx: &mu
                 counts(r, true);
             }
             r.toast = Some(if play_first {
-                (r.tr("gp.votePlayFirst"), "bad".into())
+                (r.tr(before.no_vote_words()), "bad".into())
             } else {
                 (r.i18n.tv("rs.failed", &[("why", if why.is_empty() { "Roblox" } else { &why })]), "bad".into())
             });
@@ -1350,6 +1358,9 @@ fn keep_details(place: i64, v: &Value, cx: &mut Context<Root>) {
     cx.background_spawn(async move {
         let r = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, kept.to_string()));
         crate::net::wrote("Game details", &path, r);
+        // (The game's kind, for Game stats' own finding.)
+        let genres: Vec<String> = kept["genres"].as_array().map(|a| a.iter().filter_map(|g| g.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+        crate::game_stats::setup::note_genres(kept["universe"].as_i64().unwrap_or(0), &genres);
     })
     .detach();
 }
@@ -2061,12 +2072,12 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
     for (i, src) in v.get("sources").and_then(Value::as_array).into_iter().flatten().enumerate() {
         let url = s(src, "page").to_string();
         if i > 0 {
-            foot = foot.child("·");
+            foot = foot.child(crate::kit::sep());
         }
         foot = foot.child(div().id(("gc-src", i)).cursor_pointer().text_color(c(TEXT_2)).hover(|d| d.text_color(c(TEXT))).child(s(src, "name").to_string()).on_click(move |_, _, cx| cx.open_url(&url)));
     }
     if v.get("caseSensitive").and_then(Value::as_bool).unwrap_or(false) {
-        foot = foot.child("·").child(root.tr("gc.case"));
+        foot = foot.child(crate::kit::sep()).child(root.tr("gc.case"));
     }
     let count = root.i18n.tv("gc.count", &[("n", &live.len().to_string())]);
     Some(
@@ -3149,7 +3160,7 @@ fn held_bar(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoElement> {
     } else {
         root.i18n.tv("rb.heldUntil", &[("t", &crate::time::day_time(h.ends.unwrap_or_default()))])
     };
-    let sub = [Some(h.kind.clone()), (!h.note.is_empty()).then(|| h.note.clone()), k.refused.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let sub = [Some(h.kind.clone()), (!h.note.is_empty()).then(|| h.note.clone()), k.refused.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let (id2, busy) = (id.clone(), k.waking);
     Some(
         div()
@@ -3477,7 +3488,10 @@ pub fn games(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
     set_game_tint(None);
     // The account tabs over it all (pages/tabs.rs): what is under them is the tab shown.
     // (Robux and the bell at the strip's right, as Roblox's top bar; over the page, Roblox holding the account.)
-    let top = div().flex_none().flex().items_center().gap(px(8.)).child(crate::pages::tabs::strip(root, width, cx)).child(div().flex_1()).children(corner(root, cx));
+    // (A block of its own: its hovers and motion draw it alone, not the page under it.)
+    let top = crate::shell::parts::block(root, "games-top", width.to_bits() as u64, StyleRefinement::default().w_full().flex_none(), cx, move |r, cx| {
+        div().w_full().flex().items_center().gap(px(8.)).child(crate::pages::tabs::strip(r, width, cx)).child(div().flex_1()).children(corner(r, cx)).into_any_element()
+    });
     div().size_full().flex().flex_col().gap(px(8.)).child(top)
         .when(crate::pages::tabs::is_vng(root) && (root.games.view == View::Games || root.games.open.is_some()), |d| d.child(div().flex_none().px(px(12.)).py(px(8.)).rounded(px(R_M)).bg(ca(ONLINE, 0.08)).text_size(px(T_S)).text_color(c(TEXT_2)).child(root.tr("tabs.vngBrowse"))))
         .children(held_bar(root, cx)).children(notice_bars(root, cx)).child(div().flex_1().min_h_0().child(content))
@@ -3495,26 +3509,31 @@ fn grid(root: &Root, all: &[Game], width: f32, cx: &mut Context<Root>) -> impl I
     crate::near::shot_many(&mut shown);
     let card_w = home_fit(inner).1 + 2. * CPAD;
 
-    let header = div()
-        .flex_none()
-        .px(px(PAGE_X))
-        .pt(px(18.))
-        .pb(px(16.))
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .child(crate::pages::games::brand(root))
-        .relative().child(island(root, cx))
-        // (The "Live from the games' own alerts" line was taken out: "no one needs to know".)
-        .child(div().flex_1())
-        .child(
-            div()
-                // (In a window that isn't small the capsule stands in the header's middle: the box ends before it.)
-                .w(px(if root.narrow.get() { 220. } else { beside_island(inner).clamp(150., 280.) }))
-                .min_w(px(150.))
-                .flex_shrink(1.)
-                .child(field(&root.game_search, Some("search"))),
-        );
+    // (A block of its own: the capsule's motion draws it alone, not the page under it.)
+    let narrow = root.narrow.get();
+    let header = crate::shell::parts::block(root, "games-header", (inner.to_bits() as u64) << 1 | narrow as u64, StyleRefinement::default().w_full().flex_none(), cx, move |r, cx| {
+        div()
+            .w_full()
+            .px(px(PAGE_X))
+            .pt(px(18.))
+            .pb(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(crate::pages::games::brand(r))
+            .relative().child(island(r, cx))
+            // (The "Live from the games' own alerts" line was taken out: "no one needs to know".)
+            .child(div().flex_1())
+            .child(
+                div()
+                    // (In a window that isn't small the capsule stands in the header's middle: the box ends before it.)
+                    .w(px(if narrow { 220. } else { beside_island(inner).clamp(150., 280.) }))
+                    .min_w(px(150.))
+                    .flex_shrink(1.)
+                    .child(field(&r.game_search, Some("search"))),
+            )
+            .into_any_element()
+    });
 
     let mut body = div().flex().flex_col().gap(px(28.)).px(px(PAGE_X)).pt(px(4.)).pb(px(24.));
     // A search sent to Roblox (Enter): its games first, the bot's that match after.
@@ -3547,13 +3566,42 @@ fn grid(root: &Root, all: &[Game], width: f32, cx: &mut Context<Root>) -> impl I
     // (yours: followed, read or played; then the others).
     let (yours, others): (Vec<&Game>, Vec<&Game>) = shown.iter().copied().partition(|g| mine(g));
     if query.is_empty() {
-        body = body.children(radar_all(root)).children(friends_strip(root, inner, cx)).children(keep_playing(root, inner, cx));
-        body = body.children(recommended(root, inner, cx)).child(charts(root, inner, cx));
-        if !yours.is_empty() {
-            body = body.child(section(root, root.tr("games.mine"), "games-mine", &yours, card_w, cx));
-        }
-        if !others.is_empty() {
-            body = body.child(section(root, root.tr("games.withWiki"), "games-wiki", &others, card_w, cx));
+        // (Each a block of its own, kept while the page is drawn again for another (parts::block): a friend's time
+        // ticking, a tile's hover, draws its own block. Each but the last brings the page's gap under it when shown.)
+        use crate::shell::parts::block;
+        let w = inner.to_bits() as u64;
+        let gapped = |e: Option<AnyElement>| e.map(|e| div().w_full().pb(px(28.)).child(e).into_any_element()).unwrap_or_else(|| div().into_any_element());
+        let s = || StyleRefinement::default().w_full();
+        body = body.children(radar_all(root)).child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(block(root, "games-friends", w, s(), cx, move |r, cx| gapped(friends_strip(r, inner, cx))))
+                .child(block(root, "games-keep", w, s(), cx, move |r, cx| gapped(keep_playing(r, inner, cx))))
+                .child(block(root, "games-recommended", w, s(), cx, move |r, cx| gapped(recommended(r, inner, cx))))
+                .child(block(root, "games-charts", w, s(), cx, move |r, cx| charts(r, inner, cx))),
+        );
+        // (The bot's games: worked out again in their block, from Root, as the page's frame worked them out.)
+        if !shown.is_empty() {
+            let (hy, ho) = (!yours.is_empty(), !others.is_empty());
+            let handed = (card_w.to_bits() as u64) << 2 | (hy as u64) << 1 | ho as u64;
+            body = body.child(block(root, "games-bot", handed, s(), cx, move |r, cx| {
+                let all = list(r);
+                #[allow(unused_mut)]
+                let mut shown: Vec<&Game> = all.iter().collect();
+                #[cfg(feature = "shot")]
+                crate::near::shot_many(&mut shown);
+                let (yours, others): (Vec<&Game>, Vec<&Game>) = shown.iter().copied().partition(|g| mine(g));
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(28.))
+                    .when(!yours.is_empty(), |d| d.child(section(r, r.tr("games.mine"), "games-mine", &yours, card_w, cx)))
+                    .when(!others.is_empty(), |d| d.child(section(r, r.tr("games.withWiki"), "games-wiki", &others, card_w, cx)))
+                    .into_any_element()
+            }));
         }
         return div().size_full().flex().flex_col().child(header).child(crate::scrolled::body("games-body", body));
     }
@@ -4006,6 +4054,7 @@ fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f32, cx: &mut
             hot(("gs-side", i))
                 .w(px(cell_w))
                 .h(px(row_h))
+                .rounded(px(R_L))
                 .flex()
                 .items_center()
                 .gap(px(14.))
@@ -5441,7 +5490,7 @@ fn region_button(root: &Root, place: i64, cx: &mut Context<Root>) -> AnyElement 
                 let name = country(root, &cc);
                 // (A city named as its country, Singapore or Hong Kong, is said once.)
                 let cities: Vec<String> = cities.into_iter().filter(|c| *c != name && *c != country_en(&cc)).collect();
-                let words = if cities.is_empty() { name } else { format!("{name} · {}", cities.join(", ")) };
+                let words = if cities.is_empty() { name } else { format!("{name} ({})", cities.join(", ")) };
                 let on = chosen.as_deref() == Some(cc.as_str());
                 let to = cc.clone();
                 rows = rows.child(
@@ -5544,7 +5593,7 @@ fn join(root: &Root, place: i64, ticked: HashSet<String>, width: f32, cx: &mut C
             let short: String = job.chars().take(8).collect();
             let line = div().flex().items_center().gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum());
             d.child(match server_at(root, place, &job) {
-                Some((cc, city)) => line.child(flag(&cc, 16., cx)).child(if city.is_empty() { short } else { format!("{city} · {short}") }),
+                Some((cc, city)) => line.child(flag(&cc, 16., cx)).child(if city.is_empty() { short } else { format!("{city}, {short}") }),
                 None => line.child(icon("server", 13., c(MUTED))).child(short),
             })
         })
@@ -5640,7 +5689,7 @@ fn join_account(i: usize, account: &Value, ticked: &HashSet<String>, root: WeakE
     let on = ticked.contains(&id);
     let name = label(account);
     let group = s(account, "group");
-    let tooltip: SharedString = format!("{name} · @{}", s(account, "username")).into();
+    let tooltip: SharedString = format!("{name}, @{}", s(account, "username")).into();
     hot(("gm-pick", i))
         .h(px(48.)).w_full().px(px(8.)).rounded(px(R_M)).flex().items_center().gap(px(8.))
         .cursor_pointer()
@@ -5982,7 +6031,7 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
                 });
             facts.push(if group > 0 {
                 let tip: SharedString = root.tr("gp.openCommunity").into();
-                hot("gm-creator-community").flex().items_center().gap(px(4.)).tab_index(0)
+                hot("gm-creator-community").flex().items_center().gap(px(4.)).rounded(px(R_S)).tab_index(0)
                     .cursor_pointer().hover(|d| d.opacity(0.85))
                     .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
                     .on_click(cx.listener(move |r, _, _, cx| open_community(r, group, cx)))
@@ -6192,7 +6241,7 @@ fn act_tiles(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &
                 1 => who[0].clone(),
                 k => format!("{} +{}", who[0], k - 1),
             };
-            (if who.is_empty() { when } else { format!("{when} · {who}") }, !s(v, "job").is_empty())
+            (if who.is_empty() { when } else { format!("{when}, {who}") }, !s(v, "job").is_empty())
         }
         None => (root.tr("gp.noRecent"), false),
     };
@@ -6464,7 +6513,7 @@ fn stat_tiles(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: 
         let press = |id: &'static str, mark: &'static str, n: Option<i64>, vote: bool, tone: u32, cx: &mut Context<Root>| {
             let on = mine.vote == Some(vote);
             let tip: SharedString = if no_vote {
-                root.tr("gp.votePlayFirst")
+                root.tr(mine.no_vote_words())
             } else {
                 root.tr(match (vote, on) {
                     (true, true) => "gp.unlike",
@@ -6893,7 +6942,7 @@ fn overview(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &m
         if drops > 0 {
             under.push(format!("{} {drops}", root.tr("gp.drops")));
         }
-        let under = if under.is_empty() { root.tr("gp.week") } else { under.join(" · ") };
+        let under = if under.is_empty() { root.tr("gp.week") } else { under.join(", ") };
         let why: SharedString = s(a, "kickWhy").to_string().into();
         let now = match s(a, "now") {
             "ingame" => div().flex().child(tint_pill(root.tr("gp.inGame"), OK)),
@@ -7459,7 +7508,7 @@ fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) -> impl Int
             // review 3b.5.)
             let (kind, rarity) = (s(it, "category"), s(it, "rarity"));
             let same = !rarity.is_empty() && kind.to_lowercase().starts_with(&rarity.to_lowercase());
-            let sub = if same { rarity.to_string() } else { [kind, rarity].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ") };
+            let sub = if same { rarity.to_string() } else { [kind, rarity].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ") };
             let trend = s(it, "trend");
             let trend_col = match trend {
                 "Stable" => Some(OK),

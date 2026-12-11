@@ -140,7 +140,7 @@ fn open(pages: &mut Pages, i18n: &I18n, id: u64, kind: String, parent: isize, cx
         window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(0.), px(0.)), size: size(px(120.), px(80.)) })),
         ..Default::default()
     };
-    let made = cx.open_window(options, move |window, cx| cx.new(|cx| ToolPage::new(id, kind, i18n, window, cx)));
+    let made = cx.open_window_sync(options, move |window, cx| cx.new(|cx| ToolPage::new(id, kind, i18n, window, cx)));
     let h = match made {
         Ok(h) => h,
         Err(e) => {

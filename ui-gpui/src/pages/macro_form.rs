@@ -1609,7 +1609,7 @@ impl Form {
         let mut out: Vec<String> = arr(&self.m, "steps").iter().enumerate().filter(|(_, st)| yes(st)).map(|(i, _)| (i + 1).to_string()).collect();
         for f in arr(&self.m, "features") {
             let label = arr(&self.m, "options").iter().find(|o| s(o, "name") == s(f, "option")).map(|o| s(o, "label")).unwrap_or("…");
-            out.extend(arr(f, "steps").iter().enumerate().filter(|(_, st)| yes(st)).map(|(i, _)| format!("{label} · {}", i + 1)));
+            out.extend(arr(f, "steps").iter().enumerate().filter(|(_, st)| yes(st)).map(|(i, _)| format!("{label} {}", i + 1)));
         }
         out
     }
@@ -5065,7 +5065,7 @@ fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
 
     // The status line as the panel shows it: Ready, then each counter by what the panel calls it.
     let counters = f.counters();
-    let status = std::iter::once(t("macro.panel.idle")).chain(counters.iter().map(|n| format!("{}: 0", counter_name(m, n)))).collect::<Vec<_>>().join(" · ");
+    let status = std::iter::once(t("macro.panel.idle")).chain(counters.iter().map(|n| format!("{}: 0", counter_name(m, n)))).collect::<Vec<_>>().join(", ");
     let status_line = div().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(status);
 
     // The tabs: the shown one's name typed in place and its ×, the others to pick, + for one more.
@@ -5762,7 +5762,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                         .text_size(px(T_M))
                         .text_color(if done { c(MUTED) } else { c(TEXT) })
                         .child(words)
-                        .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(format!("· {step_n}"))),
+                        .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(format!(", {step_n}"))),
                 );
             if !done {
                 row = row.child(if fld == "region" {
@@ -5875,7 +5875,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         Some(owner) => (n.to_string(), root.i18n.tv("macro.hk.taken", &[("k", &n.to_string()), ("name", owner)]), false),
         None => (n.to_string(), n.to_string(), true),
     }));
-    let hk_title = if hot_now.is_empty() { t("macro.hotkey") } else { format!("{} · Ctrl+Alt+{hot_now}", t("macro.hotkey")) };
+    let hk_title = if hot_now.is_empty() { t("macro.hotkey") } else { format!("{}: Ctrl+Alt+{hot_now}", t("macro.hotkey")) };
     let hotkey = pick(cx, "mf-hk", hk_items, &hot_now, |form, v| set(&mut form.m, "hotkey", v.parse::<i64>().map_or(Value::Null, |n| json!(n))));
     // A hotkey while the app's hotkeys are off (Settings): it won't work until they are on (MacroEditor.tsx).
     let hk_off = !hot_now.is_empty() && root.state.pointer("/hotkeys/on").and_then(Value::as_bool) == Some(false);
@@ -5911,7 +5911,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // When it runs, on whom, its hotkey: one line under the name (the web editor's), that opens to all of it.
     let mut run_words = crate::pages::auto::when_text(root, m);
     if m.get("hotkey").and_then(Value::as_i64).is_none() {
-        run_words = format!("{run_words} · {}", t("macro.hk.noneLine"));
+        run_words = format!("{run_words}, {}", t("macro.hk.noneLine"));
     }
     let run_open = f.run_open;
     let run_line = hot("mf-run-line")

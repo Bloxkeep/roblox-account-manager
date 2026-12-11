@@ -3,7 +3,6 @@
 // switch on each, its name and type beside it); and the Community, setups players share, listed as Modrinth lists
 // mods (picture, title "by" its maker, a line about it, its tags, and on the right how often it was taken and liked
 // and how recent it is).
-use std::cell::{Cell, RefCell};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{prelude::*, *};
@@ -19,7 +18,7 @@ pub enum View {
 }
 
 /// Rows of a game's setup list a page.
-const EDIT_ROWS: usize = 40;
+const EDIT_ROWS: usize = 20;
 
 type HubGames = Vec<(hub::HubGame, Option<String>)>;
 
@@ -37,68 +36,89 @@ struct HubState {
     busy: Option<i64>,
 }
 
-type Boxed = RefCell<Option<Entity<InputState>>>;
+type Boxed = Option<Entity<InputState>>;
 
-thread_local! {
-    static VIEW: Cell<View> = const { Cell::new(View::Stats) };
-    static SEARCH: Boxed = const { RefCell::new(None) };
-    static NAME: Boxed = const { RefCell::new(None) };
+/// What the page is showing, kept in Root (`Root::farm_hub`).
+pub struct Data {
+    view: View,
+    sharing: bool,
+    search: Boxed,
+    name: Boxed,
     /// The stat being renamed (its path) and the game it's in.
-    static RENAMING: RefCell<Option<(i64, String)>> = const { RefCell::new(None) };
-    static TITLE: Boxed = const { RefCell::new(None) };
-    static AUTHOR: Boxed = const { RefCell::new(None) };
-    static NOTE: Boxed = const { RefCell::new(None) };
-    static SHARING: Cell<bool> = const { Cell::new(false) };
-    static SHARE_BUSY: Cell<bool> = const { Cell::new(false) };
-    static EDIT_PAGE: Cell<usize> = const { Cell::new(0) };
-    static HUB: RefCell<HubState> = RefCell::new(HubState::default());
+    renaming: Option<(i64, String)>,
+    title: Boxed,
+    author: Boxed,
+    note: Boxed,
+    share_busy: bool,
+    edit_page: usize,
+    /// The tracked number whose kind menu is open (its path), and when one was last closed by a click outside.
+    kind_open: Option<String>,
+    kind_closed: Option<std::time::Instant>,
+    /// "Everything else" shows: 0 all, 1 what's saved with the account, 2 what's on the game's screens.
+    group: u8,
+    hub: HubState,
 }
 
-fn entity(cell: &'static std::thread::LocalKey<Boxed>) -> Option<Entity<InputState>> {
-    cell.with(|c| c.borrow().clone())
-}
-
-pub fn view() -> View {
-    // (A shot opens on the view it names, once.)
-    #[cfg(feature = "shot")]
-    {
-        thread_local!(static SHOT: Cell<bool> = const { Cell::new(false) });
-        if !SHOT.with(|s| s.replace(true)) {
-            match std::env::var("BLOXKEEP_SHOT_GS_VIEW").as_deref() {
-                Ok("edit") => VIEW.with(|x| x.set(View::Edit)),
-                Ok("hub") => VIEW.with(|x| x.set(View::Hub)),
-                Ok("share") => {
-                    VIEW.with(|x| x.set(View::Edit));
-                    SHARING.with(|x| x.set(true));
-                }
-                _ => {}
-            }
+impl Default for Data {
+    fn default() -> Self {
+        // (A shot opens on the view it names.)
+        #[cfg(feature = "shot")]
+        let (view, sharing) = match std::env::var("BLOXKEEP_SHOT_GS_VIEW").as_deref() {
+            Ok("edit") => (View::Edit, false),
+            Ok("hub") => (View::Hub, false),
+            Ok("share") => (View::Edit, true),
+            _ => (View::Stats, false),
+        };
+        #[cfg(not(feature = "shot"))]
+        let (view, sharing) = (View::Stats, false);
+        Self {
+            view,
+            sharing,
+            search: None,
+            name: None,
+            renaming: None,
+            title: None,
+            author: None,
+            note: None,
+            share_busy: false,
+            edit_page: 0,
+            kind_open: None,
+            kind_closed: None,
+            group: 0,
+            hub: HubState::default(),
         }
     }
-    VIEW.with(Cell::get)
 }
 
-pub fn go(v: View) {
-    VIEW.with(|x| x.set(v));
-    EDIT_PAGE.with(|p| p.set(0));
-    SHARING.with(|s| s.set(false));
-    RENAMING.with(|r| r.borrow_mut().take());
+fn entity(cell: &Boxed) -> Option<Entity<InputState>> {
+    cell.clone()
+}
+
+pub fn view(root: &Root) -> View {
+    root.farm_hub.view
+}
+
+pub fn go(r: &mut Root, v: View) {
+    r.farm_hub.view = v;
+    r.farm_hub.edit_page = 0;
+    r.farm_hub.sharing = false;
+    r.farm_hub.renaming.take();
 }
 
 /// The boxes the page types in, made the first time it is shown.
 pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
-    if r.page != crate::pages::Page::Farm || SEARCH.with(|s| s.borrow().is_some()) {
+    if r.page != crate::pages::Page::Farm || r.farm_hub.search.is_some() {
         return;
     }
     let search = cx.new(|cx| InputState::new(window, cx).placeholder(r.tr("gs.findNumber")));
-    cx.subscribe(&search, |_: &mut Root, _, ev: &InputEvent, cx| {
+    cx.subscribe(&search, |r: &mut Root, _, ev: &InputEvent, cx| {
         if matches!(ev, InputEvent::Change) {
-            EDIT_PAGE.with(|p| p.set(0));
+            r.farm_hub.edit_page = 0;
             cx.notify();
         }
     })
     .detach();
-    SEARCH.with(|s| *s.borrow_mut() = Some(search));
+    r.farm_hub.search = Some(search);
     let name = cx.new(|cx| InputState::new(window, cx));
     cx.subscribe(&name, |r: &mut Root, e, ev: &InputEvent, cx| {
         if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -107,9 +127,9 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         }
     })
     .detach();
-    NAME.with(|s| *s.borrow_mut() = Some(name));
+    r.farm_hub.name = Some(name);
     let title = cx.new(|cx| InputState::new(window, cx).placeholder(r.tr("gs.shareTitleHint")));
-    TITLE.with(|s| *s.borrow_mut() = Some(title));
+    r.farm_hub.title = Some(title);
     // (The name it's on the alts board under, to start with.)
     let board = r.state.get("boardName").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
     let author = cx.new(|cx| {
@@ -117,9 +137,9 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         st.set_value(board, window, cx);
         st
     });
-    AUTHOR.with(|s| *s.borrow_mut() = Some(author));
+    r.farm_hub.author = Some(author);
     let note = cx.new(|cx| InputState::new(window, cx).placeholder(r.tr("gs.shareNoteHint")));
-    NOTE.with(|s| *s.borrow_mut() = Some(note));
+    r.farm_hub.note = Some(note);
 }
 
 // ───────────────────────── the column on the left ─────────────────────────
@@ -149,7 +169,7 @@ fn rail_item(id: impl Into<ElementId>, on: bool) -> Hot {
         .items_center()
         .gap(px(11.))
         .cursor_pointer()
-        .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { c(RAISED) })
+        .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { ca(WHITE, 0.06) })
 }
 
 /// A line's words: its name (two lines at most) and what is under it.
@@ -166,8 +186,8 @@ fn rail_words(name: String, under: Div) -> Div {
 
 /// The games tracked, then the Community. `side`: the column beside the page (its title over it, the list scrolling,
 /// the Community at its foot); else a plain list over the page. `picked`: the game shown; `set_game` picks another.
-pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_game: impl Fn(&str) + Clone + 'static, cx: &mut Context<Root>) -> Div {
-    let v = view();
+pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_game: impl Fn(&mut Root, &str) + Clone + 'static, cx: &mut Context<Root>) -> Div {
+    let v = view(root);
     let mut list = div().id("gs-rail-list").flex().flex_col().gap(px(2.));
     if side {
         list = list.flex_1().min_h_0().overflow_y_scroll();
@@ -191,10 +211,10 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
                     None => mark_chip("trendUp", MUTED, 36.).into_any_element(),
                 })
                 .child(rail_words(g.name.clone(), under))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    set(&key);
-                    if view() != View::Stats {
-                        go(View::Stats);
+                .on_click(cx.listener(move |r, _, _, cx| {
+                    set(r, &key);
+                    if r.farm_hub.view != View::Stats {
+                        go(r, View::Stats);
                     }
                     cx.notify();
                 })),
@@ -208,7 +228,7 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
         .child(div().size(px(36.)).flex_none().rounded(px(9.)).bg(c(RAISED)).flex().items_center().justify_center().child(icon("globe", 18., if hub_on { c(FACE) } else { c(TEXT_2) })))
         .child(rail_words(root.tr("gs.community"), div().truncate().child(root.tr("gs.communityShort"))))
         .on_click(cx.listener(|r, _, _, cx| {
-            go(View::Hub);
+            go(r, View::Hub);
             load_hub(r, false, cx);
             cx.notify();
         }));
@@ -305,9 +325,9 @@ fn set_kind(place: i64, seen: setup::Seen, kind: String, r: &mut Root, cx: &mut 
     );
 }
 
-fn start_rename(place: i64, path: String, now: String, window: &mut Window, cx: &mut Context<Root>) {
-    let Some(e) = entity(&NAME) else { return };
-    RENAMING.with(|x| *x.borrow_mut() = Some((place, path)));
+fn start_rename(r: &mut Root, place: i64, path: String, now: String, window: &mut Window, cx: &mut Context<Root>) {
+    let Some(e) = entity(&r.farm_hub.name) else { return };
+    r.farm_hub.renaming = Some((place, path));
     e.update(cx, |st, cx| {
         st.set_value(now, window, cx);
         st.focus(window, cx);
@@ -316,7 +336,7 @@ fn start_rename(place: i64, path: String, now: String, window: &mut Window, cx: 
 }
 
 fn finish_rename(r: &mut Root, words: String, cx: &mut Context<Root>) {
-    let Some((place, path)) = RENAMING.with(|x| x.borrow_mut().take()) else { return };
+    let Some((place, path)) = r.farm_hub.renaming.take() else { return };
     let words: String = words.chars().take(setup::MOST_NAME).collect();
     if words.is_empty() {
         cx.notify();
@@ -339,24 +359,151 @@ const KIND_WORDS: [(&str, &str); 4] = [("number", "gs.kindNumber"), ("currency",
 
 /// The buttons on a game's page: its setup, and sharing it.
 pub fn game_buttons(root: &Root, cx: &mut Context<Root>) -> Div {
-    div().flex().items_center().gap(px(8.)).child(Button::new("gs-customize", root.tr("gs.customize")).icon("sliders").on_click(cx.listener(|_, _, _, cx| {
-        go(View::Edit);
+    div().flex().items_center().gap(px(8.)).child(Button::new("gs-customize", root.tr("gs.customize")).icon("sliders").on_click(cx.listener(|r, _, _, cx| {
+        go(r, View::Edit);
         cx.notify();
     })))
-    .child(Button::new("gs-share-open", root.tr("gs.share")).icon("link").on_click(cx.listener(|_, _, _, cx| {
-        go(View::Edit);
-        SHARING.with(|x| x.set(true));
+    .child(Button::new("gs-share-open", root.tr("gs.share")).icon("link").on_click(cx.listener(|r, _, _, cx| {
+        go(r, View::Edit);
+        r.farm_hub.sharing = true;
         cx.notify();
     })))
 }
 
-/// A game's setup: everything the collector sees in it, each with a switch, its name (the player's, or found) and kind.
-pub fn editor(root: &Root, place: i64, game: &str, w: f32, cx: &mut Context<Root>) -> Div {
+/// Where a number sits, in the player's words: the game's leaderboard, saved with the account, or on a screen (named
+/// by the screen's own name, "PetPowerLeaderboard" as "Pet Power Leaderboard"). The path itself was programmer's talk.
+fn place_words(root: &Root, x: &setup::Seen) -> String {
+    if x.path.starts_with("Player/leaderstats/") {
+        return root.tr("gs.whereBoard");
+    }
+    if let Some(rest) = x.path.strip_prefix("Player/PlayerGui/") {
+        let screen = rest.split('/').next().unwrap_or_default().replace("~1", "/").replace("~0", "~");
+        return root.i18n.tv("gs.whereScreen", &[("name", &spaced(&screen))]);
+    }
+    if x.from == "value" {
+        return root.tr("gs.whereSaved");
+    }
+    root.tr("gs.whereGame")
+}
+
+/// "PetPowerLeaderboard" "Pet Power Leaderboard", "pet_power" "pet power".
+fn spaced(name: &str) -> String {
+    let mut out = String::new();
+    let mut lower_before = false;
+    for ch in name.chars() {
+        if ch == '_' || ch == '-' {
+            out.push(' ');
+            lower_before = false;
+            continue;
+        }
+        if ch.is_uppercase() && lower_before {
+            out.push(' ');
+        }
+        lower_before = ch.is_lowercase() || ch.is_ascii_digit();
+        out.push(ch);
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// "Not this": a suggestion the player turned down stays down.
+fn dismiss(place: i64, path: String, r: &mut Root, cx: &mut Context<Root>) {
+    change(
+        place,
+        r,
+        |s| {
+            if !s.hide.contains(&path) {
+                s.hide.push(path);
+            }
+        },
+        cx,
+    );
+}
+
+/// A tracked number's kind, as a button that opens the four kinds.
+fn kind_menu(root: &Root, i: usize, place: i64, x: &setup::Seen, kind: &str, cx: &mut Context<Root>) -> Div {
+    let open = root.farm_hub.kind_open.as_deref() == Some(x.path.as_str());
+    let words = KIND_WORDS.iter().find(|(k, _)| *k == kind).map_or_else(|| root.tr("gs.kindNumber"), |(_, w)| root.tr(w));
+    let path = x.path.clone();
+    let mut wrap = div().relative().flex_none().child(
+        tool(("gs-kind", i), None, open).child(tool_words(None, words)).child(tool_chev()).on_click(cx.listener(move |r, _, _, cx| {
+            let just = r.farm_hub.kind_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
+            r.farm_hub.kind_closed = None;
+            {
+                let k = &mut r.farm_hub.kind_open;
+                *k = if just || k.as_deref() == Some(path.as_str()) { None } else { Some(path.clone()) };
+            }
+            cx.notify();
+        })),
+    );
+    let key = format!("gs-kind-{i}");
+    if crate::pages::accounts::pop_alive(&key, open) {
+        let mut menu = div()
+            .id(("gs-kind-menu", i))
+            .occlude()
+            .min_w(px(160.))
+            .p(px(4.))
+            .rounded(px(R_M))
+            .bg(c(RAISED))
+            .border_1()
+            .border_color(c(LINE))
+            .flex()
+            .flex_col()
+            .on_mouse_down_out(cx.listener(|r, _, _, cx| {
+                if r.farm_hub.kind_open.is_some() {
+                    r.farm_hub.kind_open = None;
+                    r.farm_hub.kind_closed = Some(std::time::Instant::now());
+                    cx.notify();
+                }
+            }));
+        for (j, (k, w)) in KIND_WORDS.iter().enumerate() {
+            let on = *k == kind;
+            let seen = x.clone();
+            menu = menu.child(
+                menu_row(("gs-kind-pick", i * 8 + j))
+                    .gap(px(8.))
+                    .text_color(if on { c(TEXT) } else { c(TEXT_2) })
+                    .child(div().flex_1().child(root.tr(w)))
+                    .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
+                    .on_click(cx.listener(move |r, _, _, cx| {
+                        r.farm_hub.kind_open = None;
+                        set_kind(place, seen.clone(), (*k).to_owned(), r, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        wrap = wrap.child(popup(PopAt::BelowRight(36.), key, open, menu));
+    }
+    wrap
+}
+
+/// A group's heading: its name, and a word on it beside.
+fn group_title(name: String, note: String) -> Div {
+    div()
+        .px(px(10.))
+        .pb(px(4.))
+        .flex()
+        .flex_wrap()
+        .items_baseline()
+        .gap_x(px(10.))
+        .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
+        .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(note))
+}
+
+/// A game's setup in three parts: the numbers its page shows (each with its name, kind and value as the page shows
+/// it), the ones Bloxkeep found and suggests, and everything else the collector sees, to search and add from.
+pub fn editor(root: &Root, place: i64, game: &str, accounts: &[(i64, &crate::game_stats::Account)], w: f32, cx: &mut Context<Root>) -> Div {
     let s = setup::load(place);
     let seen = setup::seen(place);
-    let back = Button::new("gs-edit-back", root.tr("gs.backToStats")).icon("chevronLeft").quiet().on_click(cx.listener(|_, _, _, cx| {
-        go(View::Stats);
+    let back = Button::new("gs-edit-back", root.tr("gs.backToStats")).icon("chevronLeft").quiet().on_click(cx.listener(|r, _, _, cx| {
+        go(r, View::Stats);
         cx.notify();
+    }));
+    let auto = div().flex().items_center().gap(px(8.)).text_size(px(T_S)).text_color(c(TEXT_2)).child(root.tr("gs.keepFound")).child(Switch::new("gs-auto", s.auto).on_toggle({
+        let this = cx.entity().downgrade();
+        move |on, _, cx| {
+            let on = *on;
+            let _ = this.update(cx, |r, cx| change(place, r, |s| s.auto = on, cx));
+        }
     }));
     let head = div()
         .flex()
@@ -375,37 +522,23 @@ pub fn editor(root: &Root, place: i64, game: &str, w: f32, cx: &mut Context<Root
                 .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("gs.editNote"))),
         )
         .when(s.from.is_some(), |d| d.child(tint_pill(root.tr("gs.fromCommunity"), OK)))
-        .child(Button::new("gs-edit-share", root.tr("gs.share")).icon("link").on_click(cx.listener(|_, _, _, cx| {
-            SHARING.with(|x| x.set(!x.get()));
-            cx.notify();
-        })));
-    let mut page = div().flex().flex_col().gap(px(14.)).child(head);
-    if SHARING.with(Cell::get) {
-        page = page.child(share_form(root, place, game, &s, cx));
-    }
-    let controls = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(12.))
-        .children(entity(&SEARCH).map(|e| div().w(px(300.)).child(field(&e, Some("search")))))
-        .child(div().flex_1())
-        .when(!s.is_plain(), |d| {
+        .child(auto)
+        .when(s != setup::fresh(place), |d| {
             d.child(Button::new("gs-edit-reset", root.tr("gs.resetSetup")).quiet().icon("history").on_click(cx.listener(move |r, _, _, cx| {
-                if let Err(e) = setup::save(&setup::Setup::new(place)) {
+                if let Err(e) = setup::save(&setup::fresh(place)) {
                     r.say(e, "bad");
                 }
                 cx.notify();
             })))
         })
-        .child(div().flex().items_center().gap(px(8.)).text_size(px(T_S)).text_color(c(TEXT_2)).child(root.tr("gs.keepFound")).child(Switch::new("gs-auto", s.auto).on_toggle({
-            let this = cx.entity().downgrade();
-            move |on, _, cx| {
-                let on = *on;
-                let _ = this.update(cx, |r, cx| change(place, r, |s| s.auto = on, cx));
-            }
+        .child(Button::new("gs-edit-share", root.tr("gs.share")).icon("link").on_click(cx.listener(|r, _, _, cx| {
+            r.farm_hub.sharing = !r.farm_hub.sharing;
+            cx.notify();
         })));
-    page = page.child(controls);
+    let mut page = div().flex().flex_col().gap(px(16.)).child(head);
+    if root.farm_hub.sharing {
+        page = page.child(share_form(root, place, game, &s, cx));
+    }
     let Some(seen) = seen else {
         return page.child(
             div()
@@ -419,47 +552,40 @@ pub fn editor(root: &Root, place: i64, game: &str, w: f32, cx: &mut Context<Root
                 .child(div().max_w(px(460.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gs.seenNoneText"))),
         );
     };
-    let q = entity(&SEARCH).map(|e| input_text(&e, cx).to_lowercase()).unwrap_or_default();
-    let mut rows: Vec<setup::Seen> = seen
-        .stats
-        .into_iter()
-        .filter(|x| x.visible != Some(false) || is_on(&s, x))
-        .filter(|x| q.is_empty() || x.path.to_lowercase().contains(&q) || x.text.to_lowercase().contains(&q) || s.pick(&x.path).is_some_and(|p| p.name.to_lowercase().contains(&q)))
-        .collect();
-    // Tracked first, then values under the player, then what's on the screens.
-    rows.sort_by_key(|x| (!is_on(&s, x), x.from != "value"));
-    let total = rows.len();
-    let at = EDIT_PAGE.with(Cell::get).min(total.saturating_sub(1) / EDIT_ROWS);
-    let on_n = rows.iter().filter(|x| is_on(&s, x)).count();
-    let (kind_w, now_w) = (if w > 900. { 330. } else { 0. }, 170.);
-    let mut list = div().flex().flex_col().rounded(px(R_L)).border_1().border_color(c(LINE)).overflow_hidden().child(
-        div()
-            .h(px(34.))
-            .px(px(14.))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .bg(ca(WHITE, 0.03))
-            .text_size(px(T_S))
-            .text_color(c(MUTED))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(div().w(px(44.)).child(root.i18n.tv("gs.onCount", &[("n", &on_n.to_string())])))
-            .child(div().flex_1().min_w_0().child(root.tr("gs.colName")))
-            .when(kind_w > 0., |d| d.child(div().w(px(kind_w)).child(root.tr("gs.colKind"))))
-            .child(div().w(px(now_w)).child(root.tr("gs.colNow"))),
-    );
-    if total == 0 {
-        list = list.child(div().py(px(24.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gs.noMatch")));
+    let all = seen.stats;
+
+    // The page's numbers: the player's picks in their order, then Bloxkeep's own finds it tracks by itself.
+    let mut on: Vec<setup::Seen> = Vec::new();
+    for p in &s.stats {
+        let x = all.iter().find(|x| x.path == p.path).cloned().unwrap_or_else(|| setup::Seen {
+            path: p.path.clone(),
+            name: p.name.clone(),
+            from: if p.path.starts_with("Player/PlayerGui/") { "screen".into() } else { "value".into() },
+            ..Default::default()
+        });
+        on.push(x);
     }
-    let renaming = RENAMING.with(|x| x.borrow().clone());
-    for (i, x) in rows.into_iter().skip(at * EDIT_ROWS).take(EDIT_ROWS).enumerate() {
-        let on = is_on(&s, &x);
+    on.extend(all.iter().filter(|x| s.pick(&x.path).is_none() && is_on(&s, x)).cloned());
+    // (Other players' rows of a leaderboard, a shop's items: never suggested, and listed only when searched for.)
+    let list_rows = setup::list_rows(&all);
+    let suggested: Vec<setup::Seen> = all.iter().filter(|x| x.auto && !is_on(&s, x) && !s.hide.contains(&x.path) && !list_rows.contains(&x.path)).cloned().collect();
+    let name_of = |x: &setup::Seen| s.pick(&x.path).map(|p| p.name.clone()).unwrap_or_else(|| setup::name_for(x));
+    let on_names: Vec<String> = on.iter().chain(suggested.iter()).map(name_of).collect();
+    let look = crate::pages::farm::edit_look(accounts, &on_names);
+    let renaming = root.farm_hub.renaming.clone();
+
+    let mut shown = div().flex().flex_col().gap(px(2.)).child(group_title(root.tr("gs.onPage"), root.i18n.tv("gs.onPageNote", &[("n", &on.len().to_string())])));
+    if on.is_empty() {
+        shown = shown.child(div().px(px(10.)).py(px(14.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gs.onPageNone")));
+    }
+    for (i, x) in on.iter().enumerate() {
         let pick = s.pick(&x.path).cloned();
-        let name = pick.as_ref().map(|p| p.name.clone()).unwrap_or_else(|| setup::name_for(&x));
-        let kind = pick.as_ref().and_then(|p| p.kind.clone()).or_else(|| x.found.clone()).unwrap_or_else(|| kind_guess(&x).to_owned());
+        let name = name_of(x);
+        let kind = pick.as_ref().and_then(|p| p.kind.clone()).or_else(|| x.found.clone()).unwrap_or_else(|| kind_guess(x).to_owned());
+        let value = look.value(&name).map(str::to_owned).unwrap_or_else(|| x.text.clone());
         let editing = renaming.as_ref().is_some_and(|(p, path)| *p == place && *path == x.path);
         let name_cell: AnyElement = if editing {
-            entity(&NAME).map(|e| field(&e, None).into_any_element()).unwrap_or_else(|| div().into_any_element())
+            entity(&root.farm_hub.name).map(|e| div().w(px(220.)).child(field(&e, None)).into_any_element()).unwrap_or_else(|| div().into_any_element())
         } else {
             let (path, now) = (x.path.clone(), name.clone());
             div()
@@ -469,49 +595,141 @@ pub fn editor(root: &Root, place: i64, game: &str, w: f32, cx: &mut Context<Root
                 .gap(px(6.))
                 .min_w_0()
                 .cursor_pointer()
-                .child(div().truncate().text_color(c(if on { TEXT } else { TEXT_2 })).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(crate::game_stats::label(&name)))
-                .when(x.from == "value", |d| d.child(div().flex_none().text_size(px(T_XS)).text_color(c(DIM)).child(root.tr("gs.fromValue"))))
+                .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(crate::game_stats::label(&name)))
                 .child(icon("edit", 13., c(DIM)))
-                .on_click(cx.listener(move |_, _, window, cx| start_rename(place, path.clone(), now.clone(), window, cx)))
+                .on_click(cx.listener(move |r, _, window, cx| start_rename(r, place, path.clone(), now.clone(), window, cx)))
                 .into_any_element()
         };
-        let kinds = KIND_WORDS
-            .iter()
-            .fold(Segmented::new(("gs-kind", i), kind.clone()), |seg, (k, w)| seg.item(*k, root.tr(w)))
-            .on_select({
-                let this = cx.entity().downgrade();
-                let seen = x.clone();
-                move |v, _, cx| {
-                    let (v, seen) = (v.to_string(), seen.clone());
-                    let _ = this.update(cx, |r, cx| set_kind(place, seen, v, r, cx));
-                }
-            });
-        let switch = Switch::new(("gs-on", i), on).on_toggle({
-            let this = cx.entity().downgrade();
+        let hide = {
             let seen = x.clone();
-            move |v, _, cx| {
-                let (v, seen) = (*v, seen.clone());
-                let _ = this.update(cx, |r, cx| toggle(place, seen, v, r, cx));
-            }
-        });
-        list = list.child(
+            tool(("gs-hide", i), Some("eye"), false).on_click(cx.listener(move |r, _, _, cx| toggle(place, seen.clone(), false, r, cx)))
+        };
+        shown = shown.child(
             div()
-                .min_h(px(46.))
-                .px(px(14.))
+                .min_h(px(52.))
+                .px(px(10.))
                 .py(px(6.))
+                .rounded(px(R_M))
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .border_t_1()
-                .border_color(c(LINE))
-                .text_size(px(T_M))
-                .child(div().w(px(44.)).child(switch))
-                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(name_cell).when(!editing, |d| d.child(div().truncate().text_size(px(T_XS)).text_color(c(MUTED)).child(setup::where_words(&x.path)))))
-                .when(kind_w > 0., |d| d.child(div().w(px(kind_w)).when(on, |d| d.child(kinds))))
-                .child(div().w(px(now_w)).truncate().font_family("Cascadia Mono").text_size(px(T_S)).text_color(c(TEXT_2)).child(x.text.clone())),
+                .child(look.mark(&name, 28., cx))
+                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(name_cell).when(!editing, |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(place_words(root, x)))))
+                .child(kind_menu(root, i, place, x, &kind, cx))
+                .child(div().w(px(110.)).flex_none().truncate().text_right().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(TEXT)).child(value))
+                .child(hide),
         );
     }
-    page = page.child(list);
+
+    let mut left = div().flex().flex_col().gap(px(22.)).min_w_0().child(shown);
+    if !suggested.is_empty() {
+        let mut box_ = div().flex().flex_col().gap(px(6.)).child(group_title(root.tr("gs.suggests"), root.tr("gs.suggestsNote")));
+        for (i, x) in suggested.iter().enumerate() {
+            let name = name_of(x);
+            let value = look.value(&name).map(str::to_owned).unwrap_or_else(|| x.text.clone());
+            let (add, no) = (x.clone(), x.path.clone());
+            box_ = box_.child(
+                div()
+                    .min_h(px(56.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(R_M))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(ca(FACE, 0.35))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(look.mark(&name, 28., cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(crate::game_stats::label(&name)))
+                            .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(place_words(root, x))),
+                    )
+                    .child(div().w(px(110.)).flex_none().truncate().text_right().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(TEXT)).child(value))
+                    .child(Button::new(("gs-add", i), root.tr("gs.addIt")).primary().small().on_click(cx.listener(move |r, _, _, cx| toggle(place, add.clone(), true, r, cx))))
+                    .child(Button::new(("gs-no", i), root.tr("gs.notThis")).quiet().small().on_click(cx.listener(move |r, _, _, cx| dismiss(place, no.clone(), r, cx)))),
+            );
+        }
+        left = left.child(box_);
+    }
+
+    // Everything else: search finds any (a shop's price, a menu's count, kept out of the list otherwise).
+    let q = entity(&root.farm_hub.search).map(|e| input_text(&e, cx).to_lowercase()).unwrap_or_default();
+    let group = root.farm_hub.group;
+    let rest: Vec<&setup::Seen> = all.iter().filter(|x| !is_on(&s, x) && !suggested.iter().any(|y| y.path == x.path)).collect();
+    let listed: Vec<&setup::Seen> = rest.iter().copied().filter(|x| !q.is_empty() || (x.visible != Some(false) && !list_rows.contains(&x.path))).collect();
+    let (saved_n, screen_n) = (listed.iter().filter(|x| x.from == "value").count(), listed.iter().filter(|x| x.from != "value").count());
+    let rows: Vec<&setup::Seen> = listed
+        .iter()
+        .copied()
+        .filter(|x| match group {
+            1 => x.from == "value",
+            2 => x.from != "value",
+            _ => true,
+        })
+        .filter(|x| q.is_empty() || x.path.to_lowercase().contains(&q) || x.text.to_lowercase().contains(&q) || setup::name_for(x).to_lowercase().contains(&q))
+        .collect();
+    let total = rows.len();
+    let at = root.farm_hub.edit_page.min(total.saturating_sub(1) / EDIT_ROWS);
+    let chips = [(0u8, root.i18n.tv("gs.allN", &[("n", &listed.len().to_string())]), listed.len()), (1, root.tr("gs.whereSaved"), saved_n), (2, root.tr("gs.groupScreen"), screen_n)];
+    let mut chip_row = div().flex().flex_wrap().gap(px(6.));
+    for (g, words, n) in chips {
+        let picked = g == group;
+        chip_row = chip_row.child(
+            chip(("gs-group", g as usize), picked)
+                .child(words)
+                .when(g != 0, |d| d.child(chip_count(n, picked)))
+                .on_click(cx.listener(move |r, _, _, cx| {
+                    r.farm_hub.group = g;
+                    r.farm_hub.edit_page = 0;
+                    cx.notify();
+                })),
+        );
+    }
+    let mut pool = div().flex().flex_col().gap(px(2.));
+    if total == 0 {
+        pool = pool.child(div().py(px(24.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gs.noMatch")));
+    }
+    for (i, x) in rows.into_iter().skip(at * EDIT_ROWS).take(EDIT_ROWS).enumerate() {
+        let add = x.clone();
+        pool = pool.child(
+            div()
+                .min_h(px(44.))
+                .px(px(8.))
+                .py(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .border_t_1()
+                .border_color(c(LINE))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(crate::game_stats::label(&setup::name_for(x))))
+                        .child(div().truncate().text_size(px(T_XS)).text_color(c(MUTED)).child(place_words(root, x))),
+                )
+                .child(div().max_w(px(140.)).flex_none().truncate().text_size(px(T_S)).font_features(tnum()).text_color(c(TEXT_2)).child(x.text.clone()))
+                .child(tool(("gs-track", i), Some("plus"), false).on_click(cx.listener(move |r, _, _, cx| toggle(place, add.clone(), true, r, cx)))),
+        );
+    }
+    let mut right = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .min_w_0()
+        .child(group_title(root.tr("gs.everythingElse"), root.i18n.tv("gs.valuesN", &[("n", &rest.len().to_string())])))
+        .children(entity(&root.farm_hub.search).map(|e| field(&e, Some("search"))))
+        .child(chip_row)
+        .child(pool);
     if let Some(p) = crate::pages::pager(
         root,
         "gs-edit-pager",
@@ -520,22 +738,36 @@ pub fn editor(root: &Root, place: i64, game: &str, w: f32, cx: &mut Context<Root
         total,
         false,
         false,
-        |_, n, cx| {
-            EDIT_PAGE.with(|p| p.set(n));
+        |r, n, cx| {
+            r.farm_hub.edit_page = n;
             cx.notify();
         },
         cx,
     ) {
-        page = page.child(p);
+        right = right.child(p);
     }
-    page
+    if q.is_empty() {
+        right = right.child(div().px(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("gs.hiddenOut")));
+    }
+    let two = w >= 980.;
+    let body = if two {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(20.))
+            .child(div().flex_grow(1.).flex_basis(relative(0.58)).min_w_0().child(left))
+            .child(div().flex_grow(1.).flex_basis(relative(0.42)).min_w_0().p(px(16.)).rounded(px(R_L)).bg(ca(WHITE, 0.03)).border_1().border_color(c(LINE)).child(right))
+    } else {
+        div().flex().flex_col().gap(px(22.)).child(left).child(div().p(px(16.)).rounded(px(R_L)).bg(ca(WHITE, 0.03)).border_1().border_color(c(LINE)).child(right))
+    };
+    page.child(body)
 }
 
 fn share_form(root: &Root, place: i64, game: &str, s: &setup::Setup, cx: &mut Context<Root>) -> Div {
-    let busy = SHARE_BUSY.with(Cell::get);
+    let busy = root.farm_hub.share_busy;
     let empty = s.stats.is_empty() && s.hide.is_empty();
     let game = game.to_owned();
-    let box_of = |cell: &'static std::thread::LocalKey<Boxed>, label: String| {
+    let box_of = |cell: &Boxed, label: String| {
         div()
             .flex()
             .flex_col()
@@ -551,23 +783,23 @@ fn share_form(root: &Root, place: i64, game: &str, s: &setup::Setup, cx: &mut Co
         .flex_col()
         .gap(px(12.))
         .child(div().text_size(px(T_M)).text_color(if empty { c(WARN) } else { c(TEXT_2) }).child(root.tr(if empty { "gs.shareNothing" } else { "gs.shareNote" })))
-        .child(div().flex().flex_wrap().gap(px(12.)).child(box_of(&TITLE, root.tr("gs.shareTitle"))).child(box_of(&AUTHOR, root.tr("gs.shareAuthor"))))
-        .child(box_of(&NOTE, root.tr("gs.shareNoteLabel")))
+        .child(div().flex().flex_wrap().gap(px(12.)).child(box_of(&root.farm_hub.title, root.tr("gs.shareTitle"))).child(box_of(&root.farm_hub.author, root.tr("gs.shareAuthor"))))
+        .child(box_of(&root.farm_hub.note, root.tr("gs.shareNoteLabel")))
         .child(
             div()
                 .flex()
                 .justify_end()
                 .gap(px(8.))
-                .child(Button::new("gs-share-cancel", root.tr("gs.cancel")).quiet().on_click(cx.listener(|_, _, _, cx| {
-                    SHARING.with(|x| x.set(false));
+                .child(Button::new("gs-share-cancel", root.tr("gs.cancel")).quiet().on_click(cx.listener(|r, _, _, cx| {
+                    r.farm_hub.sharing = false;
                     cx.notify();
                 })))
                 .child(Button::new("gs-share-go", root.tr(if busy { "gs.sharing" } else { "gs.shareGo" })).primary().icon("link").on_click(cx.listener(move |r, _, _, cx| {
-                    if SHARE_BUSY.with(Cell::get) {
+                    if r.farm_hub.share_busy {
                         return;
                     }
-                    let text = |cell: &'static std::thread::LocalKey<Boxed>| entity(cell).map(|e| input_text(&e, cx)).unwrap_or_default();
-                    let (title, author, note) = (text(&TITLE), text(&AUTHOR), text(&NOTE));
+                    let text = |cell: &Boxed| entity(cell).map(|e| input_text(&e, cx)).unwrap_or_default();
+                    let (title, author, note) = (text(&r.farm_hub.title), text(&r.farm_hub.author), text(&r.farm_hub.note));
                     let s = setup::load(place);
                     if s.stats.is_empty() && s.hide.is_empty() {
                         r.say(r.tr("gs.shareNothing"), "bad");
@@ -581,16 +813,16 @@ fn share_form(root: &Root, place: i64, game: &str, s: &setup::Setup, cx: &mut Co
                         r.say(r.tr("gs.shareBadAuthor"), "bad");
                         return;
                     }
-                    SHARE_BUSY.with(|x| x.set(true));
+                    r.farm_hub.share_busy = true;
                     let game = game.clone();
                     let rx = crate::roblox::run(move || hub::share(&s, &game, &title, &note, &author));
                     reply(rx, cx, |r, got, cx| {
-                        SHARE_BUSY.with(|x| x.set(false));
+                        r.farm_hub.share_busy = false;
                         match got {
                             Ok(_) => {
-                                SHARING.with(|x| x.set(false));
+                                r.farm_hub.sharing = false;
                                 r.ok(r.tr("gs.shared"));
-                                HUB.with(|h| h.borrow_mut().list = None);
+                                r.farm_hub.hub.list = None;
                             }
                             Err(e) => r.say(share_error(r, &e), "bad"),
                         }
@@ -621,8 +853,8 @@ fn share_error(r: &Root, e: &str) -> String {
 /// Asks for the Community's games and the list shown (again with `fresh`).
 pub fn load_hub(r: &mut Root, fresh: bool, cx: &mut Context<Root>) {
     let _ = r;
-    let (want_games, want_list, place, newest) = HUB.with(|h| {
-        let mut h = h.borrow_mut();
+    let (want_games, want_list, place, newest) = {
+        let h = &mut r.farm_hub.hub;
         if fresh {
             h.games = None;
             h.list = None;
@@ -632,7 +864,7 @@ pub fn load_hub(r: &mut Root, fresh: bool, cx: &mut Context<Root>) {
         h.games_busy |= want_games;
         h.list_busy |= want_list;
         (want_games, want_list, h.place, h.newest)
-    });
+    };
     if want_games {
         let rx = crate::roblox::run(move || {
             hub::games().map(|games| {
@@ -648,23 +880,23 @@ pub fn load_hub(r: &mut Root, fresh: bool, cx: &mut Context<Root>) {
                     .collect::<HubGames>()
             })
         });
-        reply(rx, cx, |_, got, cx| {
-            HUB.with(|h| {
-                let mut h = h.borrow_mut();
+        reply(rx, cx, |r, got, cx| {
+            {
+                let h = &mut r.farm_hub.hub;
                 h.games_busy = false;
                 h.games = Some(got);
-            });
+            }
             cx.notify();
         });
     }
     if want_list {
         let rx = crate::roblox::run(move || hub::list(place, newest));
         reply(rx, cx, move |r, got, cx| {
-            HUB.with(|h| {
-                let mut h = h.borrow_mut();
+            {
+                let h = &mut r.farm_hub.hub;
                 h.list_busy = false;
                 h.list = Some((place, newest, got));
-            });
+            }
             // (Another game was picked meanwhile: that one's list.)
             load_hub(r, false, cx);
             cx.notify();
@@ -672,14 +904,14 @@ pub fn load_hub(r: &mut Root, fresh: bool, cx: &mut Context<Root>) {
     }
 }
 
-fn act(id: i64, what: &'static str, cx: &mut Context<Root>) {
-    if HUB.with(|h| h.borrow().busy.is_some()) {
+fn act(r: &mut Root, id: i64, what: &'static str, cx: &mut Context<Root>) {
+    if r.farm_hub.hub.busy.is_some() {
         return;
     }
-    HUB.with(|h| h.borrow_mut().busy = Some(id));
+    r.farm_hub.hub.busy = Some(id);
     let rx = crate::roblox::run(move || if what == "take" { hub::take(id).and_then(|s| setup::save(&s)) } else { hub::mark(id, what) });
     reply(rx, cx, move |r, got, cx| {
-        HUB.with(|h| h.borrow_mut().busy = None);
+        r.farm_hub.hub.busy = None;
         match got {
             Ok(()) => {
                 match what {
@@ -688,7 +920,7 @@ fn act(id: i64, what: &'static str, cx: &mut Context<Root>) {
                     "remove" => r.ok(r.tr("gs.removed")),
                     _ => {}
                 }
-                HUB.with(|h| h.borrow_mut().list = None);
+                r.farm_hub.hub.list = None;
                 load_hub(r, false, cx);
             }
             Err(e) => r.say(share_error(r, &e), "bad"),
@@ -708,10 +940,10 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
     cx.defer(move |cx| {
         let _ = this.update(cx, |r, cx| load_hub(r, false, cx));
     });
-    let (games, place, newest, list, busy, loading) = HUB.with(|h| {
-        let h = h.borrow();
+    let (games, place, newest, list, busy, loading) = {
+        let h = &root.farm_hub.hub;
         (h.games.clone(), h.place, h.newest, h.list.clone(), h.busy, h.list_busy || h.games_busy)
-    });
+    };
     let head = div()
         .flex()
         .flex_wrap()
@@ -731,8 +963,8 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             let this = cx.entity().downgrade();
             move |v, _, cx| {
                 let newest = v.as_ref() == "new";
-                HUB.with(|h| h.borrow_mut().newest = newest);
                 let _ = this.update(cx, |r, cx| {
+                    r.farm_hub.hub.newest = newest;
                     load_hub(r, false, cx);
                     cx.notify();
                 });
@@ -743,9 +975,13 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             cx.notify();
         })));
     let mut page = div().flex().flex_col().gap(px(14.)).child(head);
+    // The Community out of reach: one line saying so, nothing to filter or list under it.
+    if let Some(Err(e)) = &games {
+        return page.child(div().py(px(30.)).text_center().text_color(c(WARN)).child(share_error(root, e)));
+    }
     // The games, as chips: all, then each (its picture, its name, PCs tracking it now, setups shared).
     let mut chips = div().flex().flex_wrap().gap(px(6.)).child(chip("gs-hub-all", place.is_none()).child(root.tr("gs.allGames")).on_click(cx.listener(|r, _, _, cx| {
-        HUB.with(|h| h.borrow_mut().place = None);
+        r.farm_hub.hub.place = None;
         load_hub(r, false, cx);
         cx.notify();
     })));
@@ -770,17 +1006,19 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                         })
                         .child(chip_count(g.setups as usize, on))
                         .on_click(cx.listener(move |r, _, _, cx| {
-                            HUB.with(|h| h.borrow_mut().place = Some(p));
+                            r.farm_hub.hub.place = Some(p);
                             load_hub(r, false, cx);
                             cx.notify();
                         })),
                 );
             }
         }
-        Some(Err(e)) => page = page.child(div().text_size(px(T_S)).text_color(c(WARN)).child(share_error(root, e))),
-        None => {}
+        _ => {}
     }
-    page = page.child(chips);
+    // Chips only when there are games to pick between.
+    if matches!(&games, Some(Ok(list)) if !list.is_empty()) {
+        page = page.child(chips);
+    }
     let rows = match list {
         Some((p, n, Ok(rows))) if p == place && n == newest => rows,
         Some((_, _, Err(e))) => return page.child(div().py(px(30.)).text_center().text_color(c(WARN)).child(share_error(root, &e))),
@@ -832,7 +1070,7 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                 .child(icon(mark, 14., if on { crate::theme::on_text() } else { c(MUTED) }))
                 .child(div().font_features(tnum()).child(thousands(n)))
                 .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-                .on_click(cx.listener(move |_, _, _, cx| act(id, if on { undo } else { what }, cx)))
+                .on_click(cx.listener(move |r, _, _, cx| act(r, id, if on { undo } else { what }, cx)))
         };
         let votes = div()
             .flex()
@@ -845,11 +1083,11 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             .items_center()
             .gap(px(6.))
             .child(votes)
-            .child(Button::new(("gs-use", i), root.tr(if doing { "gs.taking" } else { "gs.use" })).primary().small().icon("download").on_click(cx.listener(move |_, _, _, cx| act(id, "take", cx))))
+            .child(Button::new(("gs-use", i), root.tr(if doing { "gs.taking" } else { "gs.use" })).primary().small().icon("download").on_click(cx.listener(move |r, _, _, cx| act(r, id, "take", cx))))
             .child(if s.mine {
-                IconButton::new(("gs-remove", i), "trash").size(30.).tip(root.tr("gs.removeMine")).on_click(cx.listener(move |_, _, _, cx| act(id, "remove", cx)))
+                IconButton::new(("gs-remove", i), "trash").size(30.).tip(root.tr("gs.removeMine")).on_click(cx.listener(move |r, _, _, cx| act(r, id, "remove", cx)))
             } else {
-                IconButton::new(("gs-report", i), "alert").size(30.).tip(root.tr("gs.report")).on_click(cx.listener(move |_, _, _, cx| act(id, "report", cx)))
+                IconButton::new(("gs-report", i), "alert").size(30.).tip(root.tr("gs.report")).on_click(cx.listener(move |r, _, _, cx| act(r, id, "report", cx)))
             });
         let game = s.game.clone().unwrap_or_default();
         let body = div()

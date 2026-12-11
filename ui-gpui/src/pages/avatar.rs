@@ -392,9 +392,11 @@ fn background_of(av: &Data) -> Option<&Owned> {
 
 fn load_profile_background(r: &mut Root, cx: &mut Context<Root>) {
     let user = r.avatar.of;
+    // (Asked signed in, as Roblox's own profile asks it.)
+    let viewer = friends::signed(r).map(|s| s.2).unwrap_or_default();
     let ask = ticket();
     r.avatar.profile_background_ask = Some(ask);
-    let rx = roblox::run(move || roblox::profile_background(user));
+    let rx = roblox::run(move || roblox::profile_background(&viewer, user));
     found(rx, cx, move |r, background, cx| {
         let av = &mut r.avatar;
         if av.of != user || av.profile_background_ask != Some(ask) {
@@ -784,10 +786,13 @@ fn after_change(r: &mut Root, read: bool, cx: &mut Context<Root>) {
     }
 }
 
-/// The account's face changed (what it wears, or its headshot): the one kept on this PC is forgotten, and the list's
-/// is asked for again once Roblox has drawn it.
-fn face_changed(r: &Root, user: i64) {
+/// The account's pictures changed (what it wears, its body, or how Roblox draws its pictures): those kept on this PC
+/// are forgotten, the list's face is asked for again once Roblox has drawn it, and its profile (its banner stands the
+/// whole avatar on its background) is read again the next time it shows.
+fn face_changed(r: &mut Root, user: i64) {
     roblox::forget_face(user);
+    roblox::forget_body(user);
+    crate::pages::profile::stale(r, user);
     r.send("faceChanged", serde_json::json!({ "userId": user }));
 }
 
@@ -3690,9 +3695,7 @@ fn save_pic(r: &mut Root, cx: &mut Context<Root>) {
                 }
                 p.saved_at = Some(std::time::Instant::now());
                 p.redrawing[k] = true;
-                if look.kind == 1 {
-                    face_changed(r, user);
-                }
+                face_changed(r, user);
                 let rx = roblox::run(move || -> Result<String, String> {
                     let mut now = String::new();
                     for _ in 0..10 {
@@ -3716,6 +3719,8 @@ fn save_pic(r: &mut Root, cx: &mut Context<Root>) {
                             }
                         }
                     }
+                    // (Roblox has drawn the new one now: anything that read the old one meanwhile asks again.)
+                    face_changed(r, user);
                     cx.notify();
                 });
                 // ("Saved" goes after a moment.)
@@ -3921,7 +3926,9 @@ fn pic_panel(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             }
         }
     };
-    panel = panel.child(div().flex().flex_col().gap(px(10.)).when(!posable, |d| d.opacity(0.45)).child(emote_head).child(if posable { emote_body } else { div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av.pic.emoteNeedsOwn")).into_any_element() }));
+    // (An R6 body has no joints to pose: Roblox draws it standing whatever emote is set, so that is said.)
+    let r6 = matches!(&av.got, Some(Ok(a)) if a.rig != "R15");
+    panel = panel.child(div().flex().flex_col().gap(px(10.)).when(!posable, |d| d.opacity(0.45)).child(emote_head).when(r6 && posable, |d| d.child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.tr("av.pic.r6")))).child(if posable { emote_body } else { div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av.pic.emoteNeedsOwn")).into_any_element() }));
 
     // The camera: field of view, turn, and (the headshot's) distance; each slider's middle Roblox's own setting.
     let bounds = roblox::picture_bounds(look.kind);

@@ -6,6 +6,7 @@ fn main() {
     one_web_door();
     one_entity_reader();
     no_dead_locks();
+    pack_scenes();
     // The window's thread gets 8 MB of stack, not Windows' 1 MB: a deep page is laid out by recursion.
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/STACK:8388608");
@@ -55,7 +56,9 @@ fn lines_with(bad: &[&str], except: &str) -> Vec<String> {
         }
     }
     let mut found = Vec::new();
+    // (The program is three crates: this one, and bk-base and bk-core under crates/.)
     walk(std::path::Path::new("src"), bad, except, &mut found);
+    walk(std::path::Path::new("crates"), bad, except, &mut found);
     found
 }
 
@@ -127,9 +130,35 @@ fn one_thread_maker() {
         }
     }
     println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=crates");
     let mut found = Vec::new();
     walk(std::path::Path::new("src"), &mut found);
+    walk(std::path::Path::new("crates"), &mut found);
     if !found.is_empty() {
         panic!("a thread made outside src/threads.rs (use crate::threads: run, call, scope, after or own):\n{}", found.join("\n"));
+    }
+}
+
+/// The theme pictures (wwwroot's scene-*.svg and assets/scenes/*.svg) gzipped into OUT_DIR/scenes under their own
+/// names, for theme_table.rs and theme.rs to build in: about a ninth of their size, the same pictures (usvg reads a
+/// gzipped SVG as it is, by its first two bytes).
+fn pack_scenes() {
+    use std::io::Write;
+    let to = std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("scenes");
+    std::fs::create_dir_all(&to).expect("OUT_DIR/scenes");
+    for dir in ["../RobloxManager/wwwroot", "assets/scenes"] {
+        println!("cargo:rerun-if-changed={dir}");
+        let Ok(list) = std::fs::read_dir(dir) else { continue };
+        for entry in list.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !(name.starts_with("scene-") && name.ends_with(".svg")) {
+                continue;
+            }
+            println!("cargo:rerun-if-changed={dir}/{name}");
+            let svg = std::fs::read(entry.path()).unwrap_or_else(|e| panic!("{dir}/{name}: {e}"));
+            let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+            gz.write_all(&svg).expect("gzip");
+            std::fs::write(to.join(&name), gz.finish().expect("gzip")).unwrap_or_else(|e| panic!("OUT_DIR/scenes/{name}: {e}"));
+        }
     }
 }

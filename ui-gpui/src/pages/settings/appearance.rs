@@ -282,6 +282,7 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let cur = current(root);
     // Popular first (AppearancePage.tsx): the themes most PCs with Bloxkeep open are in now, as the online count's bot
     // sums them (2 PCs or more each, most first); only themes this app has. None said: no such group.
+    let known_ids = crate::theme::all_ids();
     let popular: Vec<(&'static str, i64)> = root
         .state
         .pointer("/community/data/themes")
@@ -290,7 +291,7 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         .flatten()
         .filter_map(|t| {
             let id = t.get("id").and_then(Value::as_str)?;
-            let known = GROUPS.iter().flat_map(|(_, l)| l.iter()).find(|k| **k == id)?;
+            let known = known_ids.iter().find(|k| **k == id)?;
             Some((*known, t.get("pcs").and_then(Value::as_i64).unwrap_or(0)))
         })
         .collect();
@@ -306,7 +307,7 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let asked = root.settings.look.group;
     let shown_group = asked
         .filter(|g| groups.contains(g))
-        .unwrap_or_else(|| if cur == crate::theme::KEEP.id { "scenery" } else { GROUPS.iter().find(|(_, l)| l.contains(&cur.as_str())).map(|(g, _)| *g).unwrap_or("basic") });
+        .unwrap_or_else(|| crate::theme::group_of(&cur).unwrap_or("basic"));
     let mut tabs = div().flex().flex_wrap().gap(px(4.));
     for (i, g) in groups.iter().copied().enumerate() {
         tabs = tabs.child(chip(("ap-group", i), g == shown_group).child(root.tr(&format!("theme.group.{g}"))).on_click(cx.listener(move |r, _, _, cx| {
@@ -317,9 +318,8 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let ids: Vec<(&'static str, Option<i64>)> = if shown_group == "popular" {
         popular.iter().map(|(id, n)| (*id, Some(*n))).collect()
     } else {
-        // (Bloxkeep's own picture theme leads the sceneries: it isn't one of the web page's.)
-        let own = (shown_group == "scenery").then_some((crate::theme::KEEP.id, None));
-        own.into_iter().chain(GROUPS.iter().find(|(g, _)| *g == shown_group).into_iter().flat_map(|(_, l)| l.iter().map(|id| (*id, None)))).collect()
+        // (Bloxkeep's own picture themes are among them: Keep at dusk leads the sceneries.)
+        crate::theme::group_ids(shown_group).into_iter().map(|id| (id, None)).collect()
     };
     let mut grid = div().flex().flex_wrap().gap(px(14.));
     for (i, (id, uses)) in ids.into_iter().enumerate() {
@@ -331,9 +331,8 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     if cur == "system" {
         // Which theme for Windows' light apps and which for its dark ones (VS Code keeps a preferred light and a
         // preferred dark theme the same way).
-        let all: Vec<(String, String, bool)> = GROUPS
+        let all: Vec<(String, String, bool)> = known_ids
             .iter()
-            .flat_map(|(_, l)| l.iter())
             .filter(|id| !matches!(**id, "system" | "custom"))
             .map(|id| (id.to_string(), root.tr(&format!("theme.{id}")), false))
             .collect();

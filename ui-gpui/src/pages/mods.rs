@@ -455,7 +455,7 @@ fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement 
                             .flex_col()
                             .gap(px(3.))
                             .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(x.name.clone()))
-                            .child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(format!("{} · {}", kind_words(root, &x.kind), x.by))),
+                            .child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(format!("{}, {}", kind_words(root, &x.kind), x.by))),
                     )
                     .child(
                         div()
@@ -474,7 +474,7 @@ fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement 
                             menu_row(("mod-pick", i * 100 + j))
                                 .gap(px(10.))
                                 .child(icon("download", 13., c(MUTED)))
-                                .child(div().flex_1().min_w_0().flex().flex_col().child(div().text_size(px(T_M)).text_color(c(TEXT)).truncate().child(about)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).truncate().child(format!("{} · {}", ch.file, size_words(ch.size)))))
+                                .child(div().flex_1().min_w_0().flex().flex_col().child(div().text_size(px(T_M)).text_color(c(TEXT)).truncate().child(about)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).truncate().child(format!("{}, {}", ch.file, size_words(ch.size)))))
                                 .on_click(cx.listener(move |r, _, _, cx| {
                                     put_in(r, item.clone(), ch2.clone(), cx);
                                     cx.notify();
@@ -543,7 +543,7 @@ fn detail(root: &Root, x: &Listed, inner: f32, cx: &mut Context<Root>) -> Div {
                 .flex_col()
                 .gap(px(2.))
                 .child(div().text_size(px(26.)).line_height(px(32.)).font_weight(FontWeight::BOLD).truncate().child(x.name.clone()))
-                .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(format!("{} · {}", kind_words(root, &x.kind), x.by))),
+                .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(format!("{}, {}", kind_words(root, &x.kind), x.by))),
         )
         .child(Button::new("modp-web", root.tr("mods.onBanana")).icon("external").on_click(cx.listener(move |r, _, _, _| r.send("openModPage", json!({ "id": id })))))
         .child(act);
@@ -723,7 +723,7 @@ fn mine(root: &Root, _inner: f32, cx: &mut Context<Root>) -> impl IntoElement {
             Vec::new()
         };
         let lost_n = if x.on { x.files.iter().filter(|f| owner.get(&f.to_ascii_lowercase()).is_some_and(|o| *o != id)).count() } else { 0 };
-        let sub = format!("{} · {}", kind_words(root, if x.kind.is_empty() { "all" } else { &x.kind }), root.i18n.tn("mods.files", x.files.len() as i64, &[]));
+        let sub = format!("{}, {}", kind_words(root, if x.kind.is_empty() { "all" } else { &x.kind }), root.i18n.tn("mods.files", x.files.len() as i64, &[]));
         let clash = (!lost.is_empty()).then(|| root.i18n.tv("mods.clash", &[("n", &lost_n.to_string()), ("name", &lost.iter().map(|o| name_of(*o)).collect::<Vec<_>>().join(", "))]));
         let pic = (!x.pic.is_empty()).then(|| images::pic_pair(&x.pic, 96., 54., cx)).flatten();
         let armed = m.armed == Some(id);

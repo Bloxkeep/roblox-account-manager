@@ -607,7 +607,7 @@ fn status_text(t: &ToolPage, now: &Value) -> String {
             "recovering" => t.i18n.tv("panel.unstuck", &[("name", &name)]),
             _ => t.i18n.tv("panel.runs", &[("name", &name)]),
         };
-        return if runs.len() > 1 { format!("{one} · {}", t.i18n.tv("panel.more", &[("n", &(runs.len() - 1).to_string())])) } else { one };
+        return if runs.len() > 1 { format!("{one}, {}", t.i18n.tv("panel.more", &[("n", &(runs.len() - 1).to_string())])) } else { one };
     }
     if state == "stopped" {
         let reason = now.pointer("/lastError/text").and_then(Value::as_str).unwrap_or_default();
@@ -860,7 +860,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             .hover(|d| d.text_color(c(FACE)))
             .child(words)
     };
-    let sep = || div().flex_none().px(px(5.)).text_color(c(MUTED)).child("·");
+    let sep = || div().flex_none().w(px(12.));
     match &p.status {
         Some((text, true, _)) => status = status.text_color(c(BAD)).child(div().min_w_0().truncate().child(text.clone())),
         Some((text, false, _)) => {

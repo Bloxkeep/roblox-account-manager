@@ -342,7 +342,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                                     .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr(&format!("es.goal.{id}"))))
                                     .when(p.best == id, |d| d.child(div().px(px(6.)).rounded(px(R_S)).border_1().border_color(c(LINE)).text_size(px(T_XS)).text_color(c(TEXT_2)).child(r.tr("es.best")))),
                             )
-                            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(r.tr(&format!("rc.level.{id}.says")))),
+                            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(r.tr(&format!("rc.level.{id}.says")).replace(" · ", ", "))),
                     )
                     .child(
                         div()

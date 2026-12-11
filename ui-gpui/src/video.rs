@@ -1105,7 +1105,7 @@ pub fn clip_window_check(file: String, seconds: u64) {
             window_bounds: Some(gpui_kit::WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
-        let window = cx.open_window(options, move |window, cx| {
+        let window = cx.open_window_sync(options, move |window, cx| {
             if let Some(h) = crate::hwnd_of(window) {
                 let on: i32 = 1;
                 // SAFETY: a window of ours, cloaked so nothing of the check is seen.

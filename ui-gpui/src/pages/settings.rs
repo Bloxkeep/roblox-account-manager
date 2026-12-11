@@ -137,6 +137,8 @@ pub struct Data {
     pub dc_link_err: Option<String>,
     pub dc_pick: Option<(&'static str, HashSet<String>)>,
     pub dc_ping: Option<(String, String)>,
+    /// The last ID said to be wrong.
+    pub dc_bad_id: String,
     pub dc_board_preview: bool,
     /// Anti-AFK's key list open under its row (Other key).
     pub afk_keys: bool,
@@ -1934,7 +1936,7 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             "downloading" => root.i18n.tv("upd.downloading", &[("v", v), ("p", &u.get("progress").map(|p| p.to_string()).unwrap_or_default())]),
             "ready" if flag(u, "quiet") => root.tr("upd.readyQuiet"),
             "ready" => root.i18n.tv(if flag(u, "auto") { "upd.readyAuto" } else { "upd.ready" }, &[("v", v)]),
-            "upToDate" => root.tr("upd.latest") + &when.map(|w| format!(" · {}", root.i18n.tv("upd.checkedAt", &[("t", &w)]))).unwrap_or_default(),
+            "upToDate" => root.tr("upd.latest") + &when.map(|w| format!(", {}", root.i18n.tv("upd.checkedAt", &[("t", &w)]))).unwrap_or_default(),
             "error" if !s(u, "error").is_empty() => format!("{}: {}", root.tr("upd.error"), s(u, "error")),
             "error" => root.tr("upd.error"),
             _ if flag(u, "auto") => root.tr("upd.idle"),

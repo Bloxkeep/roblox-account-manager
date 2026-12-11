@@ -41,7 +41,7 @@ async function downloadCount() {
 }
 const downloads = await downloadCount();
 // Themes: as many as the app's own list (core/themes.rs) has.
-const themes = (fs.readFileSync(path.join(ROOT, 'ui-gpui', 'src', 'core', 'themes.rs'), 'utf8').match(/^\s*theme\("/gm) ?? []).length || null;
+const themes = (fs.readFileSync(path.join(ROOT, 'ui-gpui', 'crates', 'bk-core', 'src', 'core', 'themes.rs'), 'utf8').match(/^\s*theme\("/gm) ?? []).length || null;
 
 // The stylesheet's address changes with it, so a browser never keeps last version's next to this version's pages.
 const CSS_VERSION = createHash('sha256').update(fs.readFileSync(path.join(HERE, 'style.css'))).digest('hex').slice(0, 10);

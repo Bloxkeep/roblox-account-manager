@@ -360,7 +360,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
         if let Some(t) = p.pointer("/schedule/enabled").and_then(Value::as_bool).filter(|on| *on).and_then(|_| pages::auto::next_text(r, p)) {
             hint.push(t);
         }
-        out.push(entry(Kind::Preset, Lead::Icon("layers"), s(p, "name").to_string(), hint.join(" · "), &[s(p, "gameName")], Run::Preset(s(p, "id").to_string())));
+        out.push(entry(Kind::Preset, Lead::Icon("layers"), s(p, "name").to_string(), hint.join(", "), &[s(p, "gameName")], Run::Preset(s(p, "id").to_string())));
     }
 
     // Each macro's panel: Show it (or Hide it, when it is up).
@@ -396,7 +396,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
         let real = |k: &str| acc.pointer(&format!("/real/{k}")).and_then(Value::as_str).unwrap_or_default();
         let uid = acc.get("userId").and_then(Value::as_i64).filter(|u| *u > 0).map(|u| u.to_string()).unwrap_or_default();
         let keys = [real("label"), real("username"), real("displayName"), user, s(acc, "displayName"), s(acc, "group"), uid.as_str()];
-        let mut e = entry(Kind::Account, Lead::Face(acc.clone()), name, hint.join(" · "), &keys, Run::Reveal(id.clone()));
+        let mut e = entry(Kind::Account, Lead::Face(acc.clone()), name, hint.join(", "), &keys, Run::Reveal(id.clone()));
         let first = if acc.pointer("/session/hidden").and_then(Value::as_bool) == Some(true) {
             (r.tr("m.showWindow"), Run::ShowWindow(id.clone()))
         } else if is_local(acc) || s(acc, "state") == "launching" {

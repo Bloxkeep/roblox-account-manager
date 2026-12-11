@@ -322,7 +322,7 @@ fn walk(node: &Handle, out: &mut String, cx: &mut Ctx) {
             for c in node.children.borrow().iter() {
                 if row && matches!(c.data, NodeData::Element { .. }) {
                     if !first {
-                        out.push_str(" · ");
+                        out.push_str(", ");
                     }
                     first = false;
                 }

@@ -460,7 +460,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
         // (Roblox's own status for it, as others see it: the Bloxkeep-only label it had, no one else saw.)
         let status = acc.as_ref().map(super::rsettings::roblox_presence);
         let tip: SharedString = match status {
-            Some((words, _)) => format!("{name} · {}", root.tr(words)).into(),
+            Some((words, _)) => format!("{name}, {}", root.tr(words)).into(),
             None => name.clone().into(),
         };
         // Held and moved over another tab, it takes that tab's place, as a browser's tabs do. The tabs are one width

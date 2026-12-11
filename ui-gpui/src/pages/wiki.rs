@@ -1138,7 +1138,7 @@ fn credit(root: &Root, about: &About, cx: &mut Context<Root>) -> Div {
         .child(root.i18n.tv("wiki.credit", &[("site", &about.name)]))
         .child(link_text("wk-credit-site", shown).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": site })))))
         .when_some(about.rights.clone(), |d, (name, url)| {
-            d.child("·").child(link_text("wk-credit-rights", name).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": url })))))
+            d.child(crate::kit::sep()).child(link_text("wk-credit-rights", name).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": url })))))
         })
 }
 
@@ -1168,12 +1168,12 @@ fn home_view(root: &Root, about: &About, kinds: Option<&[Kind]>, width: f32, cx:
         .text_size(px(T_M))
         .text_color(c(MUTED))
         .child(root.i18n.tv("wiki.articles", &[("n", &n_text(about.articles))]))
-        .child("·")
+        .child(crate::kit::sep())
         .child(link_text("wk-main", root.tr("wiki.mainPage")).on_click(cx.listener(move |r, _, _, cx| {
             go(r, View::Page { title: main.clone(), table: None });
             cx.notify();
         })))
-        .child("·")
+        .child(crate::kit::sep())
         .child(link_text("wk-open-site", root.tr("wiki.openPage")).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": open_site })))));
     let mut body = div().flex().flex_col().gap(px(14.)).child(div().flex().flex_col().gap(px(6.)).child(h1(about.name.clone())).child(tag));
 
@@ -1191,6 +1191,7 @@ fn home_view(root: &Root, about: &About, kinds: Option<&[Kind]>, width: f32, cx:
                 row = row.child(
                     hot(("wk-fresh", i))
                         .w(px(card_w))
+                        .rounded(px(8.))
                         .flex()
                         .flex_col()
                         .gap(px(4.))
@@ -1556,7 +1557,7 @@ fn table_view(root: &Root, template: &str, width: f32, cx: &mut Context<Root>) -
     let filtered = w.filters.iter().filter(|(_, v)| !v.is_empty()).count() + ranges.len();
     let mut tag = div().flex().flex_wrap().items_center().gap(px(10.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("wiki.pagesN", &[("n", &n_text(shown.len() as i64))]));
     if let Some(l) = loading {
-        tag = tag.child("·").child(l);
+        tag = tag.child(crate::kit::sep()).child(l);
     }
     let tools = div()
         .flex()
@@ -1884,7 +1885,7 @@ fn compare(root: &Root, items: &[&Item], cx: &mut Context<Root>) -> Div {
                     .gap(px(5.))
                     .text_color(if win { c(OK) } else if b.is_some() { c(TEXT_2) } else { c(TEXT) })
                     .when(win, |d| d.font_weight(FontWeight::SEMIBOLD).child(icon("check", 13., c(OK))))
-                    .child(div().text_center().child(v.map(|v| v.replace('\n', " · ")).unwrap_or_else(|| "–".into()))),
+                    .child(div().text_center().child(v.map(|v| v.replace('\n', ", ")).unwrap_or_else(|| "–".into()))),
             );
         }
         r
@@ -1894,7 +1895,7 @@ fn compare(root: &Root, items: &[&Item], cx: &mut Context<Root>) -> Div {
         panel = panel.child(row(f, false));
     }
     if !some.is_empty() {
-        panel = panel.child(div().pt(px(10.)).pb(px(4.)).text_size(px(T_S)).text_color(c(MUTED)).child(format!("{} · {}", root.tr("wiki.onlySome"), some.len())));
+        panel = panel.child(div().pt(px(10.)).pb(px(4.)).text_size(px(T_S)).text_color(c(MUTED)).child(format!("{} ({})", root.tr("wiki.onlySome"), some.len())));
         for f in &some {
             panel = panel.child(row(f, true));
         }
@@ -1938,7 +1939,7 @@ fn article_view(root: &Root, about: &About, title: &str, table: Option<&str>, wi
     let mut tag = div().flex().flex_wrap().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("wiki.from", &[("site", &about.name)]));
     if matches!(page, Some(Some(a)) if !a.missing) {
         let t = shown_title.clone();
-        tag = tag.child("·").child(
+        tag = tag.child(crate::kit::sep()).child(
             focusable(div().id("wk-save"))
                 .flex()
                 .items_center()
@@ -1954,7 +1955,7 @@ fn article_view(root: &Root, about: &About, title: &str, table: Option<&str>, wi
                 })),
         );
     }
-    tag = tag.child("·").child(link_text("wk-open-page", root.tr("wiki.openPage")).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": open_url })))));
+    tag = tag.child(crate::kit::sep()).child(link_text("wk-open-page", root.tr("wiki.openPage")).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": open_url })))));
     top = top.child(h1(heading)).child(tag);
     let mut body = div().flex().flex_col().gap(px(14.)).child(top);
 
@@ -2154,7 +2155,7 @@ fn infobox_card(root: &Root, b: &Infobox, cx: &mut Context<Root>) -> Div {
                 .items_stretch()
                 .when(i > 0, |d| d.border_t_1().border_color(k.line))
                 .child(div().w(relative(0.4)).flex_none().px(px(10.)).py(px(5.)).bg(k.head).font_weight(FontWeight::BOLD).child(word(root, name)))
-                .child(div().flex_1().min_w_0().px(px(10.)).py(px(5.)).text_color(k.text).child(v.replace('\n', " · "))),
+                .child(div().flex_1().min_w_0().px(px(10.)).py(px(5.)).text_color(k.text).child(v.replace('\n', ", "))),
         );
     }
     card.child(rows)

@@ -179,7 +179,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
             let members = |n: i64| root.i18n.tv("pf.members", &[("n", &thousands(n))]);
             let mut col = div().flex().flex_col().gap(px(2.));
             for g in &shown {
-                let facts = if g.role.is_empty() { members(g.members) } else { format!("{} · {}", g.role, members(g.members)) };
+                let facts = if g.role.is_empty() { members(g.members) } else { format!("{}, {}", g.role, members(g.members)) };
                 col = col.child(row(root, "cm-row", (g.id, &g.name, &g.pic, g.verified), facts, cx));
             }
             // Searching: the rest of Roblox under them (the account's own not again).

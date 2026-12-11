@@ -405,7 +405,7 @@ fn log_out(r: &mut Root, tokens: Vec<String>, title: String, text: String, windo
 /// A place's device in words, as Roblox's page names it (getDeviceDetails): the Roblox app or Studio on a system, a
 /// browser on a system, or an unknown device.
 fn device(root: &Root, s: &roblox::Session) -> String {
-    let on = |what: String| if s.os.is_empty() { what } else { format!("{what} · {}", s.os) };
+    let on = |what: String| if s.os.is_empty() { what } else { format!("{what}, {}", s.os) };
     match s.kind.as_str() {
         "App" => on(root.tr("rs.robloxApp")),
         "Studio" => on("Roblox Studio".into()),
@@ -961,7 +961,7 @@ fn place_row(i: usize, mark: &'static str, what: String, sub: (String, Option<St
                         .text_color(c(MUTED))
                         .font_features(tnum())
                         .child(div().min_w_0().truncate().child(at))
-                        .when_some(when, |d, w| d.child(div().flex_none().whitespace_nowrap().child(format!(" · {w}")))),
+                        .when_some(when, |d, w| d.child(div().flex_none().whitespace_nowrap().child(format!(", {w}")))),
                 ),
         )
         .children(end.map(|e| div().flex_none().flex().items_center().gap(px(10.)).child(e)))
@@ -1025,7 +1025,7 @@ fn violations_card(root: &Root, cx: &mut Context<Root>) -> Div {
                 }
                 Some(d.into_any_element())
             });
-            place_row(i, mark, root.tr(&format!("rs.vk.{}", v.kind)), (sub.join(" · "), None), end)
+            place_row(i, mark, root.tr(&format!("rs.vk.{}", v.kind)), (sub.join(", "), None), end)
         })
         .collect();
     if list.len() > 5 {

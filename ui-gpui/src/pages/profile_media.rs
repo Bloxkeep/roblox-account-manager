@@ -678,7 +678,7 @@ fn loud_bar(root: &Root, ids: (&'static str, &'static str), v: i64, back: &'stat
 
 /// The music app's song under its name: who it is by, and which app plays it (Spotify, Apple Music, YouTube Music).
 fn spotify_sub(m: &crate::media::Playing) -> String {
-    if m.artist.trim().is_empty() { m.player.name().to_string() } else { format!("{} · {}", m.artist, m.player.name()) }
+    if m.artist.trim().is_empty() { m.player.name().to_string() } else { format!("{}, {}", m.artist, m.player.name()) }
 }
 
 /// The music app's mark in the corner of its song's picture, on a dark round.

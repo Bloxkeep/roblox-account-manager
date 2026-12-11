@@ -190,6 +190,12 @@ pub struct Root {
     pub auto: pages::auto::Data,
     /// Statistics: the tab, period and game picked, the figures and events the app sent last.
     pub stats: pages::stats::Data,
+    /// A resold thing's price chart: the span picked and the day under the mouse.
+    pub price_chart: pages::price_chart::Data,
+    /// Game stats: the game shown, the stat ranked by, the page, the bag's filters and the menus open.
+    pub farm: pages::farm::Data,
+    /// Game stats' hub: a game's setup (its boxes, the menus open) and the Community.
+    pub farm_hub: pages::farm_hub::Data,
     /// Friends (inside Games): the account looked through, its friends as Roblox gave them last, the filter.
     pub friends: pages::friends::Data,
     /// Avatar (inside Games): the avatar of the account Friends looks through, as Roblox gave it last.
@@ -357,6 +363,8 @@ pub struct Root {
     /// Accounts' Group box: a new group's name, given to the selected accounts on Enter.
     pub group_box: Entity<InputState>,
     pub home_tab: HomeTab,
+    /// Home's first question: the settings its answers tick.
+    pub home: pages::home::Data,
     /// Where the left button went down on the top bar; moving a few pixels from there moves the window.
     drag_from: Option<Point<Pixels>>,
     lost: bool,
@@ -374,8 +382,12 @@ pub struct Root {
     toast_core: Option<String>,
     /// The app's parts over the theme, each a view kept between frames (shell/parts.rs); made at the first frame.
     parts: Option<parts::Parts>,
+    /// The parts' blocks, by name: each a view kept for the app's life (parts::block).
+    blocks: std::cell::RefCell<std::collections::HashMap<&'static str, Entity<parts::Block>>>,
     /// The month's Recap, over the whole window while it shows (pages/recap.rs).
     pub recap: Option<Box<pages::recap::Recap>>,
+    /// The Recap's banner on Home (pages/recap.rs).
+    pub recap_home: pages::recap::Data,
     /// What the frame worked out this frame, for the parts.
     frame: parts::Frame,
     /// The top bar's glass, made by the frame (which needs to know whether there is one) for the top bar to hold.
@@ -862,6 +874,9 @@ impl Root {
             pick_q,
             tabs: Default::default(),
             stats: Default::default(),
+            price_chart: Default::default(),
+            farm: Default::default(),
+            farm_hub: Default::default(),
             settings: Default::default(),
             game_search,
             price_search,
@@ -892,6 +907,8 @@ impl Root {
             acc_filter: pages::accounts::Filter::All,
             place,
             game: None,
+            home: Default::default(),
+            recap_home: Default::default(),
             home_tab: HomeTab::Games,
             drag_from: None,
             back: Vec::new(),
@@ -905,6 +922,7 @@ impl Root {
             toast_timed: None,
             toast_core: None,
             parts: None,
+            blocks: Default::default(),
             recap: None,
             frame: Default::default(),
             top_glass: None,
@@ -1153,12 +1171,39 @@ impl Root {
                         || (matches!(r.page, Page::Home | Page::Accounts) && r.accounts().iter().any(pages::accounts::counting))
                     {
                         let Some(p) = r.parts.clone() else { return cx.notify() };
-                        App::notify(cx, p.page.entity_id());
+                        // (Home's times are on its stage, a block of its own: it alone is drawn again.)
+                        match parts::placed(r, "home-stage").filter(|_| r.page == Page::Home) {
+                            Some(stage) => App::notify(cx, stage),
+                            None => App::notify(cx, p.page.entity_id()),
+                        }
                         if r.frame.with_side {
                             App::notify(cx, p.side.entity_id());
                         }
                         if r.pill == Some(capsule::Pill::Left) {
                             App::notify(cx, p.over.entity_id());
+                        }
+                    }
+                    // (…and every 15 s, Home's lines that say when ("4 min ago", a preset's next run), right within 15 s:
+                    // blocks of their own, drawn only when something they read changes.)
+                    if r.page == Page::Home && crate::time::now_secs() % 15 == 0 {
+                        for id in ["home-recent", "home-presets"] {
+                            if let Some(b) = parts::placed(r, id) {
+                                App::notify(cx, b);
+                            }
+                        }
+                    }
+                    // (…and the Roblox tab's friends, how long each has been in their game ("13s", "4m"): drawn again
+                    // only in a second their count turns over, under a minute each second, then as each minute turns:
+                    // their row of faces alone where the page shows it as a block of its own, else the page.)
+                    let now = crate::time::now_secs();
+                    if r.page == Page::Games
+                        && let Some(Ok(list)) = &r.friends.list
+                        && list.iter().any(|f| f.kind == 2 && f.since > 0 && (now - f.since < 60 || (now - f.since) % 60 == 0))
+                    {
+                        match (parts::placed(r, "games-friends"), r.parts.clone()) {
+                            (Some(b), _) => App::notify(cx, b),
+                            (None, Some(p)) => App::notify(cx, p.page.entity_id()),
+                            (None, None) => cx.notify(),
                         }
                     }
                     // (…and the line under the song's pill, only when it has moved on by a whole pixel: a long song on a
@@ -2039,7 +2084,7 @@ impl Root {
         #[cfg(feature = "shot")]
         if let Ok(place) = std::env::var("BLOXKEEP_SHOT_CLIP").map(|p| p.parse::<i64>().unwrap_or(0)) {
             if pages::clips::resting(self) != Some(place) {
-                pages::clips::hover(self, place, true, cx);
+                pages::clips::hover(self, place, true, None, cx);
             }
         }
         // BLOXKEEP_SHOT_TOAST="words": a notice set the way a page sets one (straight into `toast`, no timer of its
@@ -2525,7 +2570,12 @@ impl Root {
         {
             pages::games::want_details(self, &link, place, cx);
         }
-        let home_games = if self.page == Page::Games && self.games.home_library == Some(HomeTab::Games) {
+        // Each Game stats game's details once a run: its kind (Roblox's genre) weighs what the collector finds on its own.
+        let tracked: Vec<i64> = crate::game_stats::with(|st| st.games.values().flat_map(|a| a.values().map(|x| x.place)).filter(|p| *p > 0).collect());
+        for place in tracked {
+            pages::games::want_details(self, &link, place, cx);
+        }
+        let home_games =if self.page == Page::Games && self.games.home_library == Some(HomeTab::Games) {
             crate::pages::home::game_library(self, true)
         } else {
             crate::pages::home::game_library(self, false)
@@ -3931,7 +3981,7 @@ impl Root {
         let (title_w, artist_w, cover) = match &song {
             Some((s, _)) => (
                 value_w(&s.title),
-                if s.artist.trim().is_empty() { 0. } else { tw(&format!("· {}", s.artist), 12., FontWeight::NORMAL).min(BAR_ARTIST_MAX) },
+                if s.artist.trim().is_empty() { 0. } else { tw(&format!(", {}", s.artist), 12., FontWeight::NORMAL).min(BAR_ARTIST_MAX) },
                 s.cover.as_deref().and_then(|p| crate::images::pic_sq(p, 18., cx)),
             ),
             None => (0., 0., None),
@@ -4115,7 +4165,7 @@ impl Root {
             BAR_LINE.with(|l| l.set(None));
         }
         let music = song.map(|(s, _)| {
-            let tip: SharedString = format!("{}: {}{}", s.player.name(), s.title, if s.artist.trim().is_empty() { String::new() } else { format!(" · {}", s.artist) }).into();
+            let tip: SharedString = format!("{}: {}{}", s.player.name(), s.title, if s.artist.trim().is_empty() { String::new() } else { format!(", {}", s.artist) }).into();
             let (title_room, artist_on, back_on) = (if level >= 4 { 110f32 } else { 190. }.min(title_w), level < 5 && artist_w > 0., level < 3);
             let press = |id: &'static str, name: &'static str, tip: String, act: crate::media::Act, cx: &mut Context<Self>| music_press(id, name, tip, act, cx).size(BAR_KEY);
             div()
@@ -4151,7 +4201,7 @@ impl Root {
                             .when(cover.is_some(), |d| d.child(icon(s.player.icon(), 12., c(s.player.colour()))))
                             // (Longer than its room: the title runs, as a player's does, kit::marquee.)
                             .child(div().w(px(title_room)).flex_none().text_size(px(BAR_VALUE)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(marquee("music-status", s.title.clone())))
-                            .when(artist_on, |d| d.child(div().max_w(px(BAR_ARTIST_MAX)).flex_none().truncate().text_size(px(12.)).text_color(c(MUTED)).child(format!("· {}", s.artist))))
+                            .when(artist_on, |d| d.child(div().max_w(px(BAR_ARTIST_MAX)).flex_none().truncate().text_size(px(12.)).text_color(c(MUTED)).child(format!(", {}", s.artist))))
                             .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
                     )
                 })
@@ -4326,9 +4376,9 @@ impl Root {
         let words = if old && !latest.is_empty() && short(latest) != short(&installed) { format!("{} → {}", short(&installed), short(latest)) } else { short(&installed) };
         let tip = if old {
             let more = if short(latest) == short(&installed) { self.tr("rbx.newBuild") } else { self.i18n.tv("rbx.available", &[("v", &short(latest))]) };
-            format!("Roblox {installed} · {more}")
+            format!("Roblox {installed}, {more}")
         } else if rv.get("upToDate").and_then(Value::as_bool) == Some(true) {
-            format!("Roblox {installed} · {}", self.tr("rbx.latestShort"))
+            format!("Roblox {installed}, {}", self.tr("rbx.latestShort"))
         } else {
             format!("Roblox {installed}")
         };
@@ -5289,6 +5339,7 @@ impl Root {
         // The month's Recap: nothing of the app under it is drawn (its live pictures of the Roblox windows go too).
         if self.recap.is_some() && !locked && !lost {
             let shown = vec![p.recap.entity_id()];
+            let shown = parts::with_blocks(&shown);
             crate::motion::keep(&shown);
             self.live.keep(&shown);
             return div()
@@ -5328,6 +5379,7 @@ impl Root {
         if with_side {
             shown.push(p.side.entity_id());
         }
+        let shown = parts::with_blocks(&shown);
         crate::motion::keep(&shown);
         self.live.keep(&shown);
         let style = StyleRefinement::default;

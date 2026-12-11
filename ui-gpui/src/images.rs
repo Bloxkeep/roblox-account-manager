@@ -17,6 +17,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+// The folders pictures are kept in (the core reads them too): bk-base's images.rs.
+pub use bk_base::images::{DISK, keep_user, kept_dir, user};
+
 use base64::Engine;
 use futures::channel::oneshot;
 use gpui_kit::{App, Global, Image, ImageCacheError, ImageFormat, ImageSource, RenderImage, Window};
@@ -467,21 +470,6 @@ fn none_on_screen(cx: &mut App) -> bool {
 fn may_be_away(images: &Images, asked: Instant) -> bool {
     images.slots.values().any(|s| matches!(s, Slot::Ready(_, _, used, _) if *used + AWAY < asked))
         || images.copies.values().flatten().any(|c| matches!(c.state, CopyState::Ready(_)) && c.used + AWAY < asked)
-}
-
-/// Where pictures from the web are kept on this PC: Bloxkeep's cache folder (BLOXKEEP_KEPT or BLOXKEEP_DATA: a hidden
-/// shot's or a check's own).
-static DISK: LazyLock<PathBuf> = LazyLock::new(|| {
-    let base = std::env::var("BLOXKEEP_KEPT")
-        .or_else(|_| std::env::var("BLOXKEEP_DATA"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("Bloxkeep"));
-    base.join("cache").join("pictures")
-});
-
-/// Another folder of that cache (`videos`: the games' clips).
-pub fn kept_dir(sub: &str) -> PathBuf {
-    DISK.parent().map(|p| p.join(sub)).unwrap_or_else(|| DISK.join(sub))
 }
 
 /// The most kept, and how long a picture whose address isn't its content is trusted (Roblox's are: a new picture gets
@@ -1333,22 +1321,4 @@ pub fn pic(url: &str, cx: &mut App) -> Option<Arc<Image>> {
     })
     .detach();
     None
-}
-
-static USER: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
-
-/// The app's folder of pictures the user chose (--pictures).
-pub fn keep_user(dir: Option<std::path::PathBuf>) {
-    let _ = USER.set(dir);
-}
-
-/// One of those pictures as the app names it in its state ("user/<file>"), when the file is there.
-pub fn user(name: &str) -> Option<std::path::PathBuf> {
-    let dir = USER.get()?.as_ref()?;
-    let file = name.strip_prefix("user/").unwrap_or(name);
-    if file.is_empty() || file.contains(['/', '\\']) || file.contains("..") {
-        return None;
-    }
-    let path = dir.join(file);
-    path.is_file().then_some(path)
 }

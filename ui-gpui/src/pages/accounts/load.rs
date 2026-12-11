@@ -136,7 +136,7 @@ fn panel(root: &Root, load: &Load, cx: &mut Context<Root>) -> Stateful<Div> {
     let fit = root.metrics(cx).get("fit").filter(|f| f.is_object()).map(|f| {
         let max = f.get("max").and_then(Value::as_i64).unwrap_or(0).to_string();
         let by = f.get("by").and_then(Value::as_str).unwrap_or("ram");
-        format!("{} · {}", root.i18n.tv("cap.fits", &[("n", &max)]), root.i18n.tv("mon.load.first", &[("by", &root.tr(&format!("cap.by.{by}")))]))
+        format!("{}, {}", root.i18n.tv("cap.fits", &[("n", &max)]), root.i18n.tv("mon.load.first", &[("by", &root.tr(&format!("cap.by.{by}")))]))
     });
     div()
         .id("mon-load-panel")

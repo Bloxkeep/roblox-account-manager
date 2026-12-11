@@ -134,10 +134,21 @@ pub fn hero_place(root: &Root) -> Option<i64> {
 
 /// One surface, like the accounts column beside it: the stage's picture bleeds into it at the top and everything
 /// else sits on it in tone (no boxes in boxes).
+/// Home's games (the library), as the stage and the shelf show them.
+fn home_games(root: &Root) -> std::rc::Rc<Vec<Game>> {
+    if cfg!(feature = "shot") && std::env::var("BLOXKEEP_SHOT_NOGAME").is_ok() { std::rc::Rc::new(Vec::new()) } else { game_library(root, false) }
+}
+
+/// The game picked among them (the first when none is).
+fn focus_of(root: &Root, all: &[Game]) -> usize {
+    root.picked.and_then(|p| all.iter().position(|g| g.place == p)).unwrap_or(0)
+}
+
 pub fn home(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
-    let all = if cfg!(feature = "shot") && std::env::var("BLOXKEEP_SHOT_NOGAME").is_ok() { std::rc::Rc::new(Vec::new()) } else { game_library(root, false) };
-    let focus = root.picked.and_then(|p| all.iter().position(|g| g.place == p)).unwrap_or(0);
+    use crate::shell::parts::block;
     let inner = width - 2. * SIDE;
+    let w = inner.to_bits() as u64;
+    let s = || StyleRefinement::default().w_full();
     // No accounts column beside the page (a narrow window): a button at the top right slides it in over the page
     // (a user's mock-up).
     let accounts_button = root.no_side.get().then(|| {
@@ -166,21 +177,34 @@ pub fn home(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                 .gap(px(if small(root) { 14. } else { 24. }))
                 .pb(px(SECTION_GAP))
                 .children(accounts_button)
-                .child(stage(root, &all, focus, width, cx))
+                // (Each a block of its own, kept while the page is drawn again for another (parts::block): the
+                // playing times ticking draw the stage alone, a tile's hover the shelf alone.)
+                .child(block(root, "home-stage", width.to_bits() as u64, s(), cx, move |r, cx| {
+                    let all = home_games(r);
+                    let focus = focus_of(r, &all);
+                    stage(r, &all, focus, width, cx).into_any_element()
+                }))
                 // The rows under the stage, on the page's rhythm: the figures rise over the picture's faded foot,
-                // the games and the presets a section apart.
+                // the games and the presets a section apart. (Each brings its gap when shown.)
                 .child(
                     div()
                         .px(px(SIDE))
                         .flex()
                         .flex_col()
-                        .gap(px(SECTION_GAP))
                         // (A month's first week: last month's Recap, till it's watched or put away.)
-                        .children(crate::pages::recap::home_banner(root, inner, cx).map(banner_in))
+                        .child(block(root, "home-recap", w, s(), cx, move |r, cx| {
+                            crate::pages::recap::home_banner(r, inner, cx).map(|b| div().w_full().pb(px(SECTION_GAP)).child(banner_in(b)).into_any_element()).unwrap_or_else(|| div().into_any_element())
+                        }))
                         // (No strip of the accounts here: the column beside the page lists them already.)
-                        .child(shelf(root, &all, focus, inner, None, cx))
-                        .child(presets(root, inner, cx))
-                        .when(!root.accounts().is_empty(), |d| d.children(crate::pages::stats::recent(root, cx))),
+                        .child(block(root, "home-shelf", w, s(), cx, move |r, cx| {
+                            let all = home_games(r);
+                            let focus = focus_of(r, &all);
+                            shelf(r, &all, focus, inner, None, cx).into_any_element()
+                        }))
+                        .child(block(root, "home-presets", w, s().pt(px(SECTION_GAP)), cx, move |r, cx| presets(r, inner, cx).into_any_element()))
+                        .child(block(root, "home-recent", w, s(), cx, move |r, cx| {
+                            crate::pages::stats::recent(r, cx).filter(|_| !r.accounts().is_empty()).map(|e| div().w_full().pt(px(SECTION_GAP)).child(e).into_any_element()).unwrap_or_else(|| div().into_any_element())
+                        })),
                 ),
         ))
 }
@@ -543,10 +567,24 @@ pub(crate) fn empty_stage(root: &Root, pic: usize, kicker: Option<String>, title
 
 // ───────────────────────── The first question ─────────────────────────
 
-thread_local! {
+/// What the first question shows, kept in Root (`Root::home`).
+pub struct Data {
     /// The settings the first question will turn on, one bit each; an answer ticks its group, each switch at the
     /// right one of them. Several accounts at once is ticked to start with.
-    static SETS: std::cell::Cell<u8> = const { std::cell::Cell::new(MULTI) };
+    sets: u8,
+    /// How many accounts at once the PC step plans for (0: not set yet, then the PC's number or 3).
+    target: i64,
+}
+
+impl Default for Data {
+    fn default() -> Self {
+        // (BLOXKEEP_SHOT_TARGET=n: a shot asks for n at once, as if the arrow was pressed that far.)
+        #[cfg(feature = "shot")]
+        let target = std::env::var("BLOXKEEP_SHOT_TARGET").ok().and_then(|n| n.parse::<i64>().ok()).unwrap_or(0);
+        #[cfg(not(feature = "shot"))]
+        let target = 0;
+        Self { sets: MULTI, target }
+    }
 }
 const S_MULTI: u8 = 1;
 const S_TILE: u8 = 2;
@@ -609,7 +647,7 @@ pub fn setup_follow(r: &mut Root, cx: &mut Context<Root>) {
 /// at the right as they will be; Skip leaves everything as it is. Then this PC (after "several accounts"), the look,
 /// and the welcome (Add account).
 fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
-    let picks = SETS.with(|p| p.get());
+    let picks = root.home.sets;
     let option = |bit: u8, id: &'static str, mark: &'static str, title: &str, sub: &str| {
         // (Ticked while any of its settings is: one switched off at the right leaves the rest.)
         let on = picks & bit != 0;
@@ -638,8 +676,8 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     .child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(sub.to_string())),
             )
             .child(div().mt(px(8.)).child(if on { tick_mark(16.) } else { div().size(px(16.)).flex_none().rounded(px(5.)).border_1().border_color(c(LINE)) }))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                SETS.with(|p| p.set(if p.get() & bit != 0 { p.get() & !bit } else { p.get() | bit }));
+            .on_click(cx.listener(move |r, _, _, cx| {
+                r.home.sets = if r.home.sets & bit != 0 { r.home.sets & !bit } else { r.home.sets | bit };
                 cx.notify();
             }))
     };
@@ -650,7 +688,7 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             cx.notify();
             return;
         }
-        let sets = SETS.with(|p| p.get());
+        let sets = r.home.sets;
         let mut used = Vec::new();
         let mut patch = serde_json::Map::new();
         for (bit, key, name) in [(S_MULTI, "multiInstance", "multi"), (S_TILE, "multiTile", "tile"), (S_AFK, "antiAfk", "antiAfk")] {
@@ -719,8 +757,10 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .when(was, |d| d.child(div().flex_none().text_size(px(T_S)).text_color(c(DIM)).child(root.tr("setup.already"))))
             .child(Switch::new(SharedString::from(format!("setup-sw-{key}")), on).disabled(was).on_toggle(move |v, _, cx| {
                 let v = *v;
-                SETS.with(|p| p.set(if v { p.get() | bit } else { p.get() & !bit }));
-                let _ = weak.update(cx, |_, cx| cx.notify());
+                let _ = weak.update(cx, |r, cx| {
+                    r.home.sets = if v { r.home.sets | bit } else { r.home.sets & !bit };
+                    cx.notify();
+                });
             }))
     };
     let multi = picks & S_MULTI != 0;
@@ -766,10 +806,10 @@ fn go_stage(to: &'static str) {
 }
 
 /// The PC step is there when "several accounts" was ticked (as answered, or ticked now on the question).
-fn has_pc() -> bool {
+fn has_pc(root: &Root) -> bool {
     match crate::prefs::get("setupUse").and_then(|v| v.as_array().cloned()) {
         Some(used) if setup_stage() != "use" => used.iter().any(|u| u.as_str() == Some("multi")),
-        _ => SETS.with(|p| p.get()) & S_MULTI != 0,
+        _ => root.home.sets & S_MULTI != 0,
     }
 }
 
@@ -855,27 +895,17 @@ fn step_card(root: &Root, width: f32, left: Div, right: Option<Div>) -> AnyEleme
         .into_any_element()
 }
 
-thread_local! {
-    /// How many accounts at once the PC step plans for (0: not set yet, then the PC's number or 3).
-    static TARGET: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
-}
-
 /// Step 2 (after "several accounts"): how many at once, this PC as Easy setup measures it, and what Bloxkeep will
 /// change for that number (Easy setup's own plan, its suggested mode).
 fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let fit_now = crate::pages::easy_setup::facts(root, 1, cx).fit.map(|f| f.0);
     let most = crate::pages::easy_setup::most(root, cx);
-    // (BLOXKEEP_SHOT_TARGET=n: a shot asks for n at once, as if the arrow was pressed that far.)
-    #[cfg(feature = "shot")]
-    if let Some(n) = std::env::var("BLOXKEEP_SHOT_TARGET").ok().and_then(|n| n.parse::<i64>().ok()) {
-        TARGET.with(|t| if t.get() == 0 { t.set(n) });
-    }
-    let target = TARGET.with(|t| if t.get() > 0 { t.get() } else { fit_now.map_or(3, |n| n.clamp(2, 6)) }).clamp(1, most);
+    let target = (if root.home.target > 0 { root.home.target } else { fit_now.map_or(3, |n| n.clamp(2, 6)) }).clamp(1, most);
     let f = crate::pages::easy_setup::facts(root, target, cx);
-    let total = if has_pc() { 3 } else { 2 };
+    let total = if has_pc(root) { 3 } else { 2 };
     let step = |id: &'static str, ic: &'static str, by: i64, off: bool| {
-        IconButton::new(id, ic).size(36.).disabled(off).on_click(cx.listener(move |_, _, _, cx| {
-            TARGET.with(|t| t.set((target + by).clamp(1, most)));
+        IconButton::new(id, ic).size(36.).disabled(off).on_click(cx.listener(move |r, _, _, cx| {
+            r.home.target = (target + by).clamp(1, most);
             cx.notify();
         }))
     };
@@ -972,16 +1002,16 @@ fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 /// The look: a few themes as Settings › Appearance draws them (a click shows it at once), the ones most Bloxkeep PCs
 /// use among them.
 fn setup_theme(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
-    let total = if has_pc() { 3 } else { 2 };
+    let total = if has_pc(root) { 3 } else { 2 };
     let cur = crate::pages::settings::appearance::current(root);
     let mut ids: Vec<&'static str> = vec!["space", "sunset", "aurora", "dark", "light", "system"];
     // (Then the ones most PCs are in now, as Appearance's Popular has them, up to eight in all.)
     for t in root.state.pointer("/community/data/themes").and_then(Value::as_array).into_iter().flatten() {
         let Some(id) = t.get("id").and_then(Value::as_str) else { continue };
         // (Keep at dusk is left out here, Deep space in its place.)
-        if let Some(known) = crate::theme_table::GROUPS.iter().flat_map(|(_, l)| l.iter()).find(|k| **k == id)
-            && *known != crate::theme::KEEP.id
-            && !ids.contains(known)
+        if let Some(known) = crate::theme::all_ids().into_iter().find(|k| *k == id)
+            && known != crate::theme::KEEP.id
+            && !ids.contains(&known)
             && ids.len() < 8
         {
             ids.push(known);
@@ -999,7 +1029,7 @@ fn setup_theme(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .child(step_head(root, total, total, root.tr("setup.themeTitle"), root.tr("setup.themeSub")))
         .child(grid)
         .child(div().flex_1().min_h(px(24.)))
-        .child(step_foot(root, Some(if has_pc() { "pc" } else { "use" }), go, cx));
+        .child(step_foot(root, Some(if has_pc(root) { "pc" } else { "use" }), go, cx));
     step_card(root, width, left, None)
 }
 
@@ -1828,11 +1858,14 @@ fn presets(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
         let pic = p.get("iconUrl").and_then(Value::as_str).and_then(|u| images::pic_sq(u, 44., cx));
         let id = s("id");
         // When it is set to run, and next (the Presets tab's line): the one thing worth knowing about a preset here.
-        let when = p.get("schedule").filter(|sc| sc.get("enabled").and_then(Value::as_bool).unwrap_or(false) && !sc.get("time").and_then(Value::as_str).unwrap_or_default().is_empty()).map(|sc| {
+        // (A time set but switched off: "Schedule off", as the Presets tab says it; no time, "No schedule".)
+        let timed = p.get("schedule").filter(|sc| !sc.get("time").and_then(Value::as_str).unwrap_or_default().is_empty());
+        let off = timed.is_some_and(|sc| !sc.get("enabled").and_then(Value::as_bool).unwrap_or(false));
+        let when = timed.filter(|_| !off).map(|sc| {
             let at = crate::pages::auto::schedule_text(root, sc);
             let next = sc.get("date").and_then(Value::as_str).unwrap_or_default().is_empty().then(|| crate::pages::auto::next_text(root, p)).flatten();
             match next {
-                Some(n) => format!("{at} · {n}"),
+                Some(n) => format!("{at}, {n}"),
                 None => at,
             }
         });
@@ -1897,7 +1930,7 @@ fn presets(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
                         // (Every card has this line, "No schedule" when none: the cards are one height, review 1.1.)
                         .child({
                             let set = when.is_some();
-                            let w = when.unwrap_or_else(|| root.tr("au.noSchedule"));
+                            let w = when.unwrap_or_else(|| root.tr(if off { "pv.schOff" } else { "au.noSchedule" }));
                             div()
                                 .min_w_0()
                                 .flex()

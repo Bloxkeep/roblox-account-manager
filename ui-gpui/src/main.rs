@@ -18,40 +18,28 @@ mod beat;
 mod calendar;
 // The C# app moved to Rust (src/core/), compiled only with `--features core` until it is joined to the window.
 #[cfg(feature = "core")]
-mod core;
-mod countries;
+mod core_checks;
 mod crisp;
 mod duo_icons;
 mod frame;
 mod friends_live;
 mod frame_tally;
-mod game_stats;
 mod heap;
 mod mem_regions;
 mod mem_tally;
-mod history;
 #[cfg(all(test, feature = "shot"))]
 mod hover_test;
-mod i18n;
-mod lang;
 mod images;
 mod kit;
 mod link;
 mod media;
 mod wallpaper_engine;
 mod window_capture;
-mod mesh;
-mod rbxm;
 mod motion;
 mod itemwatch;
-mod modstore;
 mod launcher_icons;
-mod net;
 mod prefs;
 mod pages;
-mod roblox;
-mod roblox_codes;
-mod recap_shape;
 mod scene;
 mod live;
 mod near;
@@ -61,17 +49,18 @@ mod shot;
 mod clean_ram;
 #[cfg(feature = "shot")]
 mod prof;
-mod target;
 mod theme;
-mod theme_table;
-mod threads;
-mod time;
 mod toolpage;
 mod tray;
-mod val;
 mod video;
 mod wikihtml;
 mod wikitext;
+
+// The core (bk-core: the C# app moved to Rust) and the plain modules both share (bk-base), named at this crate's root as
+// the single crate had them, so `crate::core::…`, `crate::net::…` and the rest read as they always did.
+#[cfg(feature = "core")]
+use bk_core::core;
+use bk_base::{countries, game_stats, history, i18n, lang, mesh, modstore, net, recap_shape, roblox, roblox_codes, target, theme_table, threads, time, val};
 
 use std::{borrow::Cow, path::PathBuf, time::Duration};
 
@@ -82,6 +71,7 @@ use gpui_kit::*;
 static ALLOC: heap::Counted = heap::Counted;
 
 fn main() {
+    register_hooks();
     // The copies Clean RAM starts as an administrator (clean_ram.rs): one cleans, one adds auto clean's task; each
     // leaves before anything else.
     if std::env::args().nth(1).as_deref() == Some(clean_ram::ARG) {
@@ -280,6 +270,23 @@ fn main() {
     run_ui(link, !embedded, shot.is_none() && !embedded, shot, w, h, wait, assets);
 }
 
+/// What the plain crate (bk-base) and the core (bk-core) call back into the interface for: set before anything runs.
+fn register_hooks() {
+    bk_base::hooks::set_from_interface(images::is_picture);
+    #[cfg(feature = "core")]
+    core::ui_hooks::set(core::ui_hooks::Hooks {
+        stop_wallpaper_live: wallpaper_engine::stop_live,
+        as_kind: pages::farm::as_kind,
+        signed: pages::farm::signed,
+        total_now: pages::farm::total_now,
+        can_open_account: pages::tabs::can_open_account,
+        rule_of: pages::games::rule_of,
+        theme_page_checks: core_checks::theme_page_checks,
+        theme_solid_checks: core_checks::theme_solid_checks,
+        theme_code_checks: core_checks::theme_code_checks,
+    });
+}
+
 /// The window, to its end. `frame`: it has a title bar of its own; `shown`: it shows and takes the keyboard by itself.
 #[allow(clippy::too_many_arguments)]
 fn run_ui(link: Option<(link::Link, futures::channel::mpsc::UnboundedReceiver<link::Event>)>, frame: bool, shown: bool, shot: Option<PathBuf>, w: f32, h: f32, wait: Duration, assets: PathBuf) {
@@ -345,7 +352,7 @@ fn run_ui(link: Option<(link::Link, futures::channel::mpsc::UnboundedReceiver<li
             ..Default::default()
         };
         let shot2 = shot.clone();
-        let main = gpui_kit::open_window(options, cx, move |window, cx| {
+        let main = open_window_now(options, cx, move |window, cx| {
             let hwnd = hwnd_of(window);
             if let (Some((l, _)), Some(h)) = (&link, hwnd) {
                 l.hello(h);
@@ -388,4 +395,20 @@ pub fn hwnd_of(window: &Window) -> Option<isize> {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
         _ => None,
     }
+}
+
+/// gpui_kit::open_window, which now gives a task, done at once: the window wrapped in the kit's root (for its pop-ups
+/// and dialogs), its handle and view handed back as soon as it is made.
+fn open_window_now<V: gpui_kit::Render>(
+    options: gpui_kit::WindowOptions,
+    cx: &mut gpui_kit::App,
+    build: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::Entity<V>,
+) -> anyhow::Result<(gpui_kit::AnyWindowHandle, gpui_kit::Entity<V>)> {
+    let mut built = None;
+    let window = cx.open_window_sync(options, |window, cx| {
+        let view = build(window, cx);
+        built = Some(view.clone());
+        cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
+    })?;
+    Ok((window.into(), built.expect("open_window_now ran its build closure")))
 }

@@ -576,7 +576,7 @@ pub fn whats_new(r: &mut Root, releases: Vec<Value>, window: &mut Window, cx: &m
         }
         let star = this.clone();
         // The head: what this is, its version and day, the × at its end.
-        let version = if when.is_empty() { r.i18n.tv("wn.version", &[("v", s(latest, "version"))]) } else { format!("{} · {when}", r.i18n.tv("wn.version", &[("v", s(latest, "version"))])) };
+        let version = if when.is_empty() { r.i18n.tv("wn.version", &[("v", s(latest, "version"))]) } else { format!("{}, {when}", r.i18n.tv("wn.version", &[("v", s(latest, "version"))])) };
         let head = div().w_full().px(px(22.)).pt(px(20.)).pb(px(14.)).flex().items_center().gap(px(12.))
             .child(div().size(px(40.)).flex_none().rounded(px(R_M)).bg(ca(FACE, 0.14)).flex().items_center().justify_center().child(icon("news", 20., c(FACE))))
             .child(div().min_w_0().flex_1().flex().flex_col().gap(px(2.))

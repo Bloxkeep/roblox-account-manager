@@ -266,7 +266,7 @@ pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
     for (i, e) in entries.iter().take(HOME_ROWS as usize).enumerate() {
         let at = secs(e, "at");
         let tone = entry_tone(e);
-        let when = if local_day(at) == today { crate::time::ago(now - at, &root.i18n) } else { format!("{} · {}", day_heading(root, local_day(at), today), clock_at(root, at)) };
+        let when = if local_day(at) == today { crate::time::ago(now - at, &root.i18n) } else { format!("{}, {}", day_heading(root, local_day(at), today), clock_at(root, at)) };
         list = list.child(
             div()
                 .flex()
@@ -275,9 +275,8 @@ pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                 .px(px(8.))
                 .min_h(px(38.))
                 .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
-                .child(div().size(px(7.)).flex_none().rounded_full().bg(tone))
                 .child(who(root, e, 150., cx))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(c(TEXT_2)).child(s(e, "text").to_string()))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(tone).child(s(e, "text").to_string()))
                 .child(div().flex_none().text_size(px(T_S)).font_features(tnum()).text_color(c(MUTED)).child(when)),
         );
     }
@@ -553,7 +552,7 @@ pub fn stats(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(12.))
-        // The title with what is counted under it (StatsView.tsx's page head), then the switch and the period.
+        // The title with what is counted under it (StatsView.tsx's page head), then the period and the switch.
         .child(
             div()
                 .min_w_0()
@@ -571,8 +570,9 @@ pub fn stats(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .when(on_stats && !never, |d| {
             d.child(Button::new("st-recap", root.tr("rc.open")).icon("history").on_click(cx.listener(|r, _, window, cx| crate::pages::recap::open(r, None, window, cx))))
         })
-        .child(switch)
-        .when(on_stats && !never, |d| d.child(period));
+        // (The tabs last, at the right edge: they stay put when a tab without the period shows.)
+        .when(on_stats && !never, |d| d.child(period))
+        .child(switch);
 
     let inner = width - 2. * SIDE;
     let body = match st.tab {
@@ -654,7 +654,10 @@ fn who(root: &Root, e: &Value, w: f32, cx: &mut App) -> Div {
 /// An account's picture; a deleted account's is a plain figure (its old picture may be someone else's by now).
 fn face(a: &Value, size: f32, cx: &mut App) -> Div {
     let deleted = a.get("deleted").and_then(Value::as_bool).unwrap_or(false);
-    let pic = if deleted { None } else { images::pic_sq(s(a, "avatarUrl"), size, cx) };
+    let url = s(a, "avatarUrl");
+    let pic = if deleted { None } else { images::pic_sq(url, size, cx) };
+    // (No picture: its first letter on its own hue, as on Home and Accounts; a deleted account, a plain face.)
+    let letter = (!deleted && url.is_empty()).then(|| crate::pages::accounts::letter_of(a));
     div()
         .size(px(size))
         .flex_none()
@@ -664,9 +667,11 @@ fn face(a: &Value, size: f32, cx: &mut App) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .map(|d| match pic {
-            Some(p) => d.child(img(p).size_full().object_fit(ObjectFit::Cover)),
-            None => d.child(icon("user", size * 0.5, c(MUTED))),
+        .map(|d| match (pic, letter) {
+            (Some(p), _) => d.child(img(p).size_full().object_fit(ObjectFit::Cover)),
+            (None, Some((first, bg))) => d.bg(bg).text_color(c(WHITE)).text_size(px((size * 0.45).round())).font_weight(FontWeight::BOLD).child(first),
+            (None, None) if deleted => d.child(icon("user", size * 0.5, c(MUTED))),
+            (None, None) => d,
         })
 }
 
@@ -829,7 +834,7 @@ fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                 .gap(px(2.))
                 .child(div().text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD).child(root.tr("cm.board")))
                 .when(cm.is_some(), |d| {
-                    d.child(div().flex().items_center().gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(div().size(px(7.)).rounded_full().bg(c(OK))).child(format!("{} · {}", root.tr("cm.live"), root.tr("cm.liveSub"))))
+                    d.child(div().flex().items_center().gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("cm.liveSub")))
                 }),
         );
     if let Some(data) = cm {
@@ -1064,7 +1069,7 @@ fn tiles(root: &Root, d: &Value, w: f32) -> Div {
         let name = if hide { who.map(|a| s(a, "label").to_string()) } else { Some(s(l, "label").to_string()) }
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| root.tr("stats.deleted"));
-        let text = [name, s(l, "game").to_string()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+        let text = [name, s(l, "game").to_string()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
         div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(text)
     });
     div()
@@ -1125,6 +1130,9 @@ fn timeline(root: &Root, d: &Value, only: Option<&str>, w: f32, cx: &mut Context
         }
         let Some(a) = accounts.iter().find(|x| s(x, "id") == id) else { continue };
         let mut track = div().relative().h(px(24.)).w(px(track_w)).rounded(px(6.)).bg(ca(WHITE, 0.04));
+        // Where stays dropped: drawn over every stay once they are all down, as the stay after a drop (a rejoin a
+        // minute later) starts where it ended and would cover a mark drawn inside the one that dropped.
+        let mut drop_at: Vec<f32> = Vec::new();
         for (i, seg) in arr(row, "segments").iter().enumerate() {
             let (from, to) = (secs(seg, "from"), secs(seg, "to"));
             let (x0, x1) = (at(from), at(to));
@@ -1138,7 +1146,7 @@ fn timeline(root: &Root, d: &Value, only: Option<&str>, w: f32, cx: &mut Context
             if dropped {
                 tip.push(root.tr(&format!("stats.why.{}", s(seg, "reason"))));
             }
-            let tip: SharedString = tip.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ").into();
+            let tip: SharedString = tip.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ").into();
             track = track.child(
                 div()
                     .id(SharedString::from(format!("tl-{k}-{i}")))
@@ -1156,9 +1164,14 @@ fn timeline(root: &Root, d: &Value, only: Option<&str>, w: f32, cx: &mut Context
                     .px(px(3.))
                     .when_some(pic, |d, p| d.child(img(p).size(px(18.)).flex_none().rounded(px(4.))))
                     .when(seg_w >= 110., |d| d.child(div().min_w_0().truncate().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name)))
-                    .when(dropped, |d| d.child(div().absolute().right_0().top_0().bottom_0().w(px(3.)).bg(c(BAD))))
                     .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
             );
+            if dropped {
+                drop_at.push(x0 * track_w + seg_w);
+            }
+        }
+        for x in drop_at {
+            track = track.child(div().absolute().top(px(-2.)).bottom(px(-2.)).left(px((x - 1.5).clamp(0., track_w - 3.))).w(px(3.)).rounded(px(1.5)).bg(c(BAD)));
         }
         let label = name_of(root, a);
         rows = rows.child(
@@ -1588,7 +1601,7 @@ fn drops(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
             "other" if arr(l, "accounts").iter().filter_map(Value::as_str).any(|id| root.accounts().iter().any(|a| s(a, "id") == id && a.get("autoRejoin").and_then(Value::as_bool) == Some(false))) => Some("stats.do.rejoin"),
             _ => None,
         };
-        let detail = [root.i18n.tn("stats.timesN", times, &[("n", &thousands(times))]), names.join(", ")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+        let detail = [root.i18n.tn("stats.timesN", times, &[("n", &thousands(times))]), names.join(", ")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
         list = list.child(
             div()
                 .flex()
@@ -1596,7 +1609,6 @@ fn drops(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
                 .gap(px(12.))
                 .py(px(12.))
                 .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
-                .child(div().size(px(8.)).flex_none().rounded_full().bg(c(if s(l, "kind") == "idle" { WARN } else { BAD })))
                 .child(
                     div()
                         .flex_1()
@@ -1685,7 +1697,7 @@ fn game_list(root: &Root, d: &Value, cols: u16, cx: &mut Context<Root>) -> Div {
                                 .items_baseline()
                                 .gap(px(10.))
                                 .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(s(g, "name").to_string()))
-                                .child(div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(format!("{} · {} %", played(root, int(g, "seconds")), thousands(share)))),
+                                .child(div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(format!("{}, {} %", played(root, int(g, "seconds")), thousands(share)))),
                         )
                         .child(div().h(px(4.)).rounded_full().bg(c(RAISED_2)).child(grow_bar(i, part, game_color(&key)))),
                 )
@@ -1833,7 +1845,7 @@ fn by_preset(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
         .into_iter()
         .filter(|x| !x.is_empty())
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join(", ");
         let tip: Option<SharedString> = (!own).then(|| root.tr("stats.noPresetTip").into());
         list = list.child(
             div()
@@ -2040,7 +2052,7 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
             );
         }
         let tone = entry_tone(e);
-        let tip: SharedString = if day == today { format!("{} · {}", crate::time::ago(now - at, &root.i18n), clock_at(root, at)) } else { clock_at(root, at) }.into();
+        let tip: SharedString = if day == today { format!("{}, {}", crate::time::ago(now - at, &root.i18n), clock_at(root, at)) } else { clock_at(root, at) }.into();
         list = list.child(
             div()
                 .flex()
@@ -2050,7 +2062,6 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
                 .min_h(px(36.))
                 .when(!day_first, |d| d.border_t_1().border_color(c(LINE)))
                 .hover(|d| d.bg(ca(WHITE, 0.045)))
-                .child(div().size(px(7.)).flex_none().rounded_full().bg(tone))
                 .child(
                     div()
                         .id(("al-t", i))
@@ -2063,7 +2074,7 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
                 )
                 .child(who(root, e, 140., cx))
-                .child(div().flex_1().min_w_0().py(px(6.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(s(e, "text").to_string())),
+                .child(div().flex_1().min_w_0().py(px(6.)).text_size(px(T_M)).text_color(tone).child(s(e, "text").to_string())),
         );
         list.into_any_element()
     };
@@ -2143,20 +2154,13 @@ impl Masks {
 fn is_error(l: &Value) -> bool {
     s(l, "kind") == "error"
 }
-/// An activity line's dot: joined green, dropped or signed out amber, failed red; the rest by what it is about: play
-/// (a window closed, restarted) blue, Bloxkeep's and Roblox's updates violet, sign-ins teal, schedules gold.
+/// An activity line's words in trouble's colour (dropped or signed out amber, failed red); the rest plain. (No dot
+/// before each line: a coloured dot on every row read as filler.)
 fn entry_tone(e: &Value) -> Hsla {
     match s(e, "tone") {
-        "ok" => c(OK),
         "warn" => c(WARN),
         "bad" => c(BAD),
-        _ => c(match s(e, "group") {
-            "play" => 0x4db8ff,
-            "updates" => 0xb388ff,
-            "signin" => 0x2ec4b6,
-            "schedule" => 0xffb547,
-            _ => DIM,
-        }),
+        _ => c(TEXT_2),
     }
 }
 
