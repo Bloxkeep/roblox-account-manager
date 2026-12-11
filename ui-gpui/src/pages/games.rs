@@ -1292,8 +1292,9 @@ pub fn logo_img(root: &Root, place: i64, name: &str, h: f32, max_w: f32, cx: &mu
         tall *= max_w / w;
         w = max_w;
     }
-    let pic = images::pic_at(&url, w, tall, cx)?;
-    Some(img(pic).w(px(w.round())).h(px(tall.round())).object_fit(ObjectFit::Contain).flex_none().into_any_element())
+    let (pic, original) = images::pic_pair(&url, w, tall, cx)?;
+    // (It fades in where the name stood in words: it came in one frame, the hero's title jumping from words to logo.)
+    Some(div().flex_none().w(px(w.round())).h(px(tall.round())).child(crate::kit::fade_in(img(pic).size_full().object_fit(ObjectFit::Contain), &original)).into_any_element())
 }
 
 /// The start place of the game whose page is shown, when it has one.

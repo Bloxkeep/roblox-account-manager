@@ -1624,6 +1624,17 @@ pub fn pill_in(id: &'static str, width: f32, gap: f32, el: impl IntoElement) -> 
         let k = t.clamp(0., 1.);
         d.w(px(width * k)).mr(px(-gap * (1. - k))).opacity(k)
     })
+/// A block that comes into a column after the rest is drawn (Home's Recap banner, once its month is worked out): it
+/// opens from nothing to its height, fading in as it does, and the `gap` after it opens with it, so what lies below
+/// slides down instead of jumping (it pushed Home's games down in one frame). `most`: the most it is high. Plays the
+/// first time it is drawn, on ENTER_MS and the entrance's curve.
+pub fn open_in(id: &'static str, most: f32, gap: f32, el: impl IntoElement) -> AnimationElement<Div> {
+    div().flex_none().overflow_hidden().child(el).with_animation(id, after(0., ENTER_MS, |t| bezier(0., 0., 0., 1., t)), move |d, t| {
+        let k = t.clamp(0., 1.);
+        d.max_h(px(most * k)).mb(px(-gap * (1. - k))).opacity(k)
+    })
+}
+
 }
 
 /// Something that pops out as the screen comes up (the lock screen's logo): from small to its size, past it and back
