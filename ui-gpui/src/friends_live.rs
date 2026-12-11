@@ -2,9 +2,12 @@
 //! over a web socket, signed in with the account's cookie; one without it is refused, 401 "Authentication token is
 //! missing"). Roblox pushes its notifications there as they happen:
 //! - "PresenceBulkNotifications": a friend went online, joined a game or left one, with where they are now;
-//! - "FriendshipNotifications": someone became a friend, stopped being one, or sent a request.
+//! - "FriendshipNotifications": someone became a friend, stopped being one, or sent a request;
+//! - "AvatarAssetOwnershipNotifications": the account got or lost an avatar item (Roblox's app reads the account's
+//!   things again on it).
 //!
-//! The Friends page takes both from here and asks Roblox nothing on a timer. Every other kind the hub sends is named
+//! The Friends page, a game's Servers tab (friends in that game) and the inventory take these from here and ask Roblox
+//! nothing on a timer. Every other kind the hub sends is named
 //! once a run in error.log, so what else Roblox pushes can be seen from a real log before anything is built on it.
 //!
 //! One feed per account looked through, on its own thread; dropping the `Feed` closes it. A feed that can't connect
@@ -23,6 +26,8 @@ pub struct Place {
     pub kind: i64,
     pub game: String,
     pub place: i64,
+    /// The game's start place (a friend in one of its other places still plays that game).
+    pub root: i64,
     pub universe: i64,
     pub job: String,
 }
@@ -35,6 +40,8 @@ pub enum Event {
     Moved(Vec<Place>),
     /// The friends or the requests changed (a friend added or removed, a request sent, taken or refused).
     Friendship,
+    /// The account's avatar items changed (one bought, got free, or taken away).
+    Owned,
     /// A notification of another kind (its name), not used here.
     Other(String),
     /// The feed closed (why); it connects again by itself.
@@ -81,6 +88,7 @@ pub fn read_message(text: &str) -> Option<Event> {
     match kind {
         "PresenceBulkNotifications" => {}
         "FriendshipNotifications" => return Some(Event::Friendship),
+        "AvatarAssetOwnershipNotifications" => return Some(Event::Owned),
         other => return Some(Event::Other(other.to_string())),
     }
     // (The notification's body is JSON in a string: a list of changes.)
@@ -104,6 +112,7 @@ pub fn read_message(text: &str) -> Option<Event> {
             kind,
             game: if kind == 2 { text(p, "lastLocation") } else { String::new() },
             place: if int(p, "placeId") > 0 { int(p, "placeId") } else { int(p, "rootPlaceId") },
+            root: int(p, "rootPlaceId"),
             universe: int(p, "universeId"),
             job: text(p, "gameId"),
         });
@@ -215,11 +224,12 @@ mod tests {
     fn reads_the_hubs_notifications() {
         let inner = r#"[{"UserId":617909727,"Type":"PresenceChanged","PresenceReport":{"userPresenceType":2,"lastLocation":"Some Game","placeId":123,"rootPlaceId":120,"gameId":"0b1c-2d","universeId":456,"userId":617909727},"SequenceNumber":15004}]"#;
         let Some(Event::Moved(got)) = read_message(&note("PresenceBulkNotifications", inner)) else { panic!("no places") };
-        assert_eq!(got, vec![Place { user: 617909727, kind: 2, game: "Some Game".into(), place: 123, universe: 456, job: "0b1c-2d".into() }]);
+        assert_eq!(got, vec![Place { user: 617909727, kind: 2, game: "Some Game".into(), place: 123, root: 120, universe: 456, job: "0b1c-2d".into() }]);
         // Offline: no game kept.
         let off = r#"[{"UserId":5,"PresenceReport":{"userPresenceType":0,"lastLocation":"Website","userId":5}}]"#;
         assert_eq!(read_message(&note("PresenceBulkNotifications", off)), Some(Event::Moved(vec![Place { user: 5, ..Default::default() }])));
         assert_eq!(read_message(&note("FriendshipNotifications", r#"{"Type":"FriendshipCreated"}"#)), Some(Event::Friendship));
+        assert_eq!(read_message(&note("AvatarAssetOwnershipNotifications", "{}")), Some(Event::Owned));
         assert_eq!(read_message(&note("ChatNotifications", "{}")), Some(Event::Other("ChatNotifications".into())));
         // Pings and the handshake's answer are not notifications.
         assert_eq!(read_message(r#"{"type":6}"#), None);

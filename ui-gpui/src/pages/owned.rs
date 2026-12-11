@@ -27,8 +27,11 @@ use crate::{
     theme::*,
 };
 
-/// How old the list may get while it is shown.
-const FRESH: Duration = Duration::from_secs(60);
+/// The page that wasn't asking for its list this long is looked at anew when it asks again (pages ask each second while
+/// they are seen): the private servers are read again then, never on a timer (Roblox pushes nothing of them; one bought
+/// or changed here is read at once, `refresh`). The account's items are read again when Roblox's live feed pushes that
+/// they changed (items_changed).
+const LOOK_GAP: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub struct Data {
@@ -50,6 +53,8 @@ pub struct Data {
     refresh: bool,
     /// The private server whose settings are open under its line (Roblox's Configure page).
     edit: Option<Edit>,
+    /// When the page last asked for its list (a look after a while away reads it again).
+    looked: Option<Instant>,
 }
 
 /// A private server's settings: the server, the account that owns it and its sign-in (None while asked), what Roblox
@@ -239,8 +244,10 @@ fn page_kind(shelf: usize) -> &'static str {
 
 pub fn want(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     // BLOXKEEP_SHOT_OWNED's second word picks the shelf of a hidden shot ("file.json,2").
+    let anew = r.owned.looked.is_none_or(|t| t.elapsed() > LOOK_GAP);
+    r.owned.looked = Some(Instant::now());
     if r.owned.shelf == 0 {
-        if r.owned.loading || r.owned.at.is_some_and(|t| t.elapsed() < FRESH) {
+        if r.owned.loading || (r.owned.at.is_some() && !anew && !r.owned.refresh) {
             return;
         }
         let fresh = std::mem::take(&mut r.owned.refresh);
@@ -252,6 +259,18 @@ pub fn want(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     let key = (user, r.owned.shelf);
     if !r.owned.things.get(&key).is_some_and(|s| s.asked) {
         shelf_page(r, cx);
+    }
+}
+
+/// Roblox pushed that the account looked through got or lost avatar items: its shelves of them are read again (the one
+/// shown at once, the others when they are shown). Badges and passes aren't avatar items.
+pub fn items_changed(r: &mut Root, cx: &mut Context<Root>) {
+    let Some((_, user, _)) = crate::pages::friends::signed(r) else { return };
+    let list = shelves();
+    let before = r.owned.things.len();
+    r.owned.things.retain(|(u, shelf), _| *u != user || matches!(list.get(shelf.wrapping_sub(1)).map(|s| s.1), Some(From::Badges | From::Passes) | None));
+    if r.owned.things.len() != before {
+        cx.notify();
     }
 }
 

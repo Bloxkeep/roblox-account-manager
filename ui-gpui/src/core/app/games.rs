@@ -411,7 +411,9 @@ impl App {
 
     /// Friends of your accounts playing this game, with their server. Each account asks with its own cookie: Roblox gives
     /// the server only when that friend's privacy lets them join. At most 3 accounts (selected first) to keep requests few.
-    pub async fn friend_servers(self: &Rc<Self>, place_id: i64, preferred: &[Guid]) -> Res<Value> {
+    /// `fresh`: Roblox pushed that a friend came into or left the game (nothing kept is answered); `friends_changed`:
+    /// that the accounts' friends changed (their lists are read again too).
+    pub async fn friend_servers(self: &Rc<Self>, place_id: i64, preferred: &[Guid], fresh: bool, friends_changed: bool) -> Res<Value> {
         let vault = self.held_vault().ok_or_else(|| Fail::user(l::t("Bloxkeep is locked.")))?;
         if place_id <= 0 {
             return Err(Fail::user(l::t("Invalid Place ID.")));
@@ -425,7 +427,13 @@ impl App {
         viewers.sort_by_key(|a| if preferred.contains(&a.id) { 0 } else { 1 });
         viewers.truncate(3);
         let key = (place_id, viewers.iter().map(|v| v.id.to_string()).collect::<Vec<_>>().join(","));
-        if let Some((friends, asked, at)) = self.games.friend_servers.borrow().get(&key) {
+        if friends_changed {
+            let mut ids = self.games.friend_ids.borrow_mut();
+            for v in &viewers {
+                ids.remove(&v.user_id);
+            }
+        }
+        if !fresh && let Some((friends, asked, at)) = self.games.friend_servers.borrow().get(&key) {
             if at.age_secs() < secs(FRIEND_SERVER_LIFETIME) {
                 return Ok(self.friend_servers_dto(friends, *asked));
             }

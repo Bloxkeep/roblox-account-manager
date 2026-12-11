@@ -74,6 +74,12 @@ pub struct Data {
     /// When a page showing the friends last wanted them: a look after a while away reads the list again while no
     /// feed is open (nothing pushes the changes then).
     looked: Option<Instant>,
+    /// The other accounts' live feeds (a game's Servers tab shows the friends of up to three accounts), by account,
+    /// the ones whose sign-in is being asked (or gave none), and which round they are of (a sign-in let go drops them
+    /// all).
+    side: HashMap<String, crate::friends_live::Feed>,
+    side_asking: Vec<String>,
+    side_seq: u64,
     pub filter: Filter,
     pub menu: bool,
     /// Add friend: open, and the name asked with Roblox's answer (None while it runs).
@@ -458,13 +464,15 @@ pub fn want_list(r: &mut Root, cx: &mut Context<Root>) {
 }
 
 /// The live feed of the account looked through, opened once for it (Roblox's hub is roblox.com's: none for VNG's).
-fn want_live(r: &mut Root, cx: &mut Context<Root>) {
+pub fn want_live(r: &mut Root, cx: &mut Context<Root>) {
     let Some(Some((id, _, cookie))) = r.friends.sign.clone() else { return };
     if r.friends.live.as_ref().is_some_and(|(a, _)| *a == id) || r.accounts().iter().any(|a| s(a, "id") == id && !s(a, "realm").is_empty()) {
         return;
     }
     r.friends.live_seq = r.friends.live_seq.wrapping_add(1);
     r.friends.live_open = false;
+    // (One feed an account: one opened for the Servers tab gives way.)
+    r.friends.side.remove(&id);
     let seq = r.friends.live_seq;
     let (feed, mut events) = crate::friends_live::start(cookie);
     r.friends.live = Some((id.clone(), feed));
@@ -493,6 +501,7 @@ fn on_live(r: &mut Root, id: &str, ev: crate::friends_live::Event, cx: &mut Cont
         Event::Open => {
             r.friends.live_open = true;
             crate::net::note_worked("Friends: Roblox's live feed is open.");
+            crate::pages::servers::feed_opened(r);
             // What changed while it was shut: read once (not when the list is being read, or was just now).
             if r.friends.at.is_some_and(|t| t.elapsed() > Duration::from_secs(10)) {
                 if r.friends.loading {
@@ -508,21 +517,86 @@ fn on_live(r: &mut Root, id: &str, ev: crate::friends_live::Event, cx: &mut Cont
         }
         Event::Friendship => {
             crate::net::note_worked("Friends: Roblox pushed a change of friends.");
+            crate::pages::servers::friends_changed(r);
             if r.friends.loading {
                 r.friends.stale = true;
             } else if r.friends.at.is_some() {
                 load(r, cx);
             }
         }
+        Event::Owned => {
+            crate::net::note_worked("Inventory: Roblox pushed a change of the account's items.");
+            crate::pages::owned::items_changed(r, cx);
+        }
         Event::Other(kind) => crate::net::note_worked(&format!("Roblox's live feed also sends {kind}.")),
         Event::Moved(places) => {
             crate::net::note_worked("Friends: Roblox pushed where a friend is.");
+            crate::pages::servers::friends_moved(r, &places);
             if r.friends.loading {
                 r.friends.held.extend(places);
             } else {
                 moved(r, id, &places, cx);
             }
         }
+    }
+}
+
+/// The live feeds of these accounts (besides the one looked through, whose feed is `live`): each account's sign-in is
+/// asked of the app once, then its feed stays open while the app's sign-ins hold. What they push reaches the pages that
+/// show those accounts' friends (a game's Servers tab); a VNG account has no feed (Roblox's hub is roblox.com's).
+pub fn want_feeds(r: &mut Root, ids: &[String], cx: &mut Context<Root>) {
+    let Some(link) = r.link.clone() else { return };
+    let viewed = r.friends.live.as_ref().map(|(a, _)| a.clone());
+    for id in ids {
+        if viewed.as_deref() == Some(id.as_str()) || r.friends.side.contains_key(id) || r.friends.side_asking.contains(id) {
+            continue;
+        }
+        if r.accounts().iter().any(|a| s(a, "id") == id && !s(a, "realm").is_empty()) {
+            continue;
+        }
+        r.friends.side_asking.push(id.clone());
+        let seq = r.friends.side_seq;
+        let id = id.clone();
+        let rx = link.call("robloxSignIn", json!({ "id": id }));
+        cx.spawn(async move |this, cx| {
+            let cookie = rx.await.ok().and_then(Result::ok).filter(|v| s(v, "id") == id).map(|v| s(&v, "cookie").to_string()).filter(|c| !c.is_empty());
+            let events = this.update(cx, |r, _| {
+                // (No sign-in: it stays asked, not asked again each second, until the app's sign-ins change.)
+                let cookie = cookie.filter(|_| r.friends.side_seq == seq)?;
+                r.friends.side_asking.retain(|a| *a != id);
+                let (feed, events) = crate::friends_live::start(cookie);
+                r.friends.side.insert(id.clone(), feed);
+                Some(events)
+            });
+            let Ok(Some(mut events)) = events else { return };
+            use futures::StreamExt;
+            while let Some(ev) = events.next().await {
+                let kept = this.update(cx, |r, cx| {
+                    if r.friends.side_seq != seq || !r.friends.side.contains_key(&id) {
+                        return false;
+                    }
+                    on_side(r, ev, cx);
+                    true
+                });
+                if !matches!(kept, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+/// What another account's live feed said (only where its friends are matters to the pages).
+fn on_side(r: &mut Root, ev: crate::friends_live::Event, _cx: &mut Context<Root>) {
+    use crate::friends_live::Event;
+    match ev {
+        // (Opened again: what passed while it was shut is read once.)
+        Event::Open => crate::pages::servers::feed_opened(r),
+        Event::Friendship => crate::pages::servers::friends_changed(r),
+        Event::Moved(places) => crate::pages::servers::friends_moved(r, &places),
+        Event::Lost(why) => crate::net::note_failed("Servers: another account's live feed", "", &why),
+        Event::Owned | Event::Other(_) => {}
     }
 }
 
@@ -682,6 +756,8 @@ pub fn want_sign(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>)
                     return;
                 }
                 r.friends.sign = Some(sign);
+                // (Every page of the account's tab hears Roblox's pushes: the inventory too, not only the friends.)
+                want_live(r, cx);
                 cx.notify();
             });
         })
@@ -773,6 +849,9 @@ impl Data {
         self.live = None;
         self.live_seq = self.live_seq.wrapping_add(1);
         self.live_open = false;
+        self.side.clear();
+        self.side_asking.clear();
+        self.side_seq = self.side_seq.wrapping_add(1);
         self.stale = false;
         self.looked = None;
         self.acts.clear();

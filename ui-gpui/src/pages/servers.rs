@@ -25,8 +25,11 @@ use crate::{
     theme::*,
 };
 
-/// How old the list may get while its tab is shown.
-const FRESH: Duration = Duration::from_secs(60);
+/// The tab that wasn't asking for its lists this long is looked at anew when it asks again (pages ask each second while
+/// they are seen): the private servers and the friends are read again then, never on a timer. The friends also when
+/// Roblox's live feed pushes that one came into this game or left it (friends::want_feeds); private servers have no
+/// such push, and are read again when one is bought or changed here.
+const LOOK_GAP: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub struct Data {
@@ -51,6 +54,12 @@ pub struct Data {
     friends: Option<Result<Value, ()>>,
     friends_at: Option<Instant>,
     friends_asking: bool,
+    /// Roblox pushed that a friend came into this game or left it (read again, nothing the app kept answered), and
+    /// that the accounts' friends changed (their lists read again too).
+    friends_stale: bool,
+    friends_changed: bool,
+    /// When the tab last asked for its lists (a look after a while away reads them again).
+    looked: Option<Instant>,
     /// The accounts the private servers and the friends were last asked with: other accounts picked ask again at once,
     /// not a minute later.
     private_ids: Vec<String>,
@@ -460,6 +469,8 @@ pub fn want(r: &mut Root, place: i64, cx: &mut Context<Root>) {
     if r.servers.place != place {
         r.servers = Data { place, ..Default::default() };
     }
+    let anew = r.servers.looked.is_none_or(|t| t.elapsed() > LOOK_GAP);
+    r.servers.looked = Some(Instant::now());
     // The public servers' first page; and once Roblox's wait is over, the page that was refused.
     if !r.servers.asked {
         load_public(r, false, cx);
@@ -471,7 +482,7 @@ pub fn want(r: &mut Root, place: i64, cx: &mut Context<Root>) {
             load_public(r, false, cx);
         }
     }
-    want_friends(r, place, cx);
+    want_friends(r, place, anew, cx);
     // BLOXKEEP_SHOT_PS=1 with BLOXKEEP_SHOT_SERVERS: a hidden shot opens Create Private Server for the first account
     // (=armed: after Buy's first click; nothing is bought).
     #[cfg(feature = "shot")]
@@ -495,7 +506,7 @@ pub fn want(r: &mut Root, place: i64, cx: &mut Context<Root>) {
         ids.insert(0, owner.clone());
         ids.truncate(6);
     }
-    if !r.servers.private_fresh && r.servers.private_ids == ids && r.servers.at.is_some_and(|t| t.elapsed() < FRESH) {
+    if !r.servers.private_fresh && r.servers.private_ids == ids && r.servers.at.is_some() && !anew {
         return;
     }
     let Some(link) = r.link.clone() else { return };
@@ -540,19 +551,28 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 }
 
 /// Where the accounts' friends are in this game (the app asks with three accounts' own sign-ins, the picked ones
-/// first): their servers, to join.
-fn want_friends(r: &mut Root, place: i64, cx: &mut Context<Root>) {
+/// first): their servers, to join. Read when the tab is looked at, when other accounts are picked, and when Roblox's
+/// live feed of one of those accounts pushes that a friend came into this game or left it.
+fn want_friends(r: &mut Root, place: i64, anew: bool, cx: &mut Context<Root>) {
+    let ids: Vec<String> = r.accounts().iter().filter_map(|a| a.get("id").and_then(Value::as_str)).filter(|id| r.selected.contains(*id)).map(str::to_string).collect();
+    // The accounts the app asks with (games.rs friend_servers: roblox.com's signed in, the picked first, three): their
+    // live feeds say when to ask again.
+    let mut viewers: Vec<String> = friends::able_ref(r).iter().map(|a| s(a, "id").to_string()).collect();
+    viewers.sort_by_key(|id| !ids.contains(id));
+    viewers.truncate(3);
+    friends::want_feeds(r, &viewers, cx);
     if r.servers.friends_asking {
         return;
     }
-    let ids: Vec<String> = r.accounts().iter().filter_map(|a| a.get("id").and_then(Value::as_str)).filter(|id| r.selected.contains(*id)).map(str::to_string).collect();
-    if r.servers.friend_ids == ids && r.servers.friends_at.is_some_and(|t| t.elapsed() < FRESH) {
+    if r.servers.friend_ids == ids && r.servers.friends_at.is_some() && !anew && !r.servers.friends_stale {
         return;
     }
     let Some(link) = r.link.clone() else { return };
     r.servers.friends_asking = true;
     r.servers.friend_ids = ids.clone();
-    let rx = link.call("friendServers", json!({ "placeId": place, "ids": ids }));
+    let fresh = std::mem::take(&mut r.servers.friends_stale) || anew;
+    let changed = std::mem::take(&mut r.servers.friends_changed);
+    let rx = link.call("friendServers", json!({ "placeId": place, "ids": ids, "fresh": fresh, "friendsChanged": changed }));
     cx.spawn(async move |this, cx| {
         let got = match rx.await {
             Ok(Ok(v)) => Ok(v),
@@ -571,6 +591,38 @@ fn want_friends(r: &mut Root, place: i64, cx: &mut Context<Root>) {
         });
     })
     .detach();
+}
+
+/// Roblox pushed where some friends of the accounts are now: a friend now in this game, or one shown here who moved,
+/// has the friends read again (at once while the tab is shown, else when it is next looked at).
+pub fn friends_moved(r: &mut Root, places: &[crate::friends_live::Place]) {
+    let place = r.servers.place;
+    if place <= 0 {
+        return;
+    }
+    let shown: Vec<i64> = match &r.servers.friends {
+        Some(Ok(v)) => v.get("friends").and_then(Value::as_array).map(|l| l.iter().filter_map(|f| f.get("userId").and_then(Value::as_i64)).collect()).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    if places.iter().any(|p| (p.kind == 2 && (p.place == place || p.root == place)) || shown.contains(&p.user)) {
+        r.servers.friends_stale = true;
+    }
+}
+
+/// Roblox pushed that the accounts' friends changed: their lists and where they are are read again.
+pub fn friends_changed(r: &mut Root) {
+    if r.servers.place > 0 {
+        r.servers.friends_stale = true;
+        r.servers.friends_changed = true;
+    }
+}
+
+/// A live feed (re)opened: what passed while it was shut isn't pushed, so the friends are read again (not when they
+/// were just now).
+pub fn feed_opened(r: &mut Root) {
+    if r.servers.place > 0 && r.servers.friends_at.is_some_and(|t| t.elapsed() > Duration::from_secs(10)) {
+        r.servers.friends_stale = true;
+    }
 }
 
 /// How many of the friends found are in this server.

@@ -962,7 +962,7 @@ impl App {
                 let (name, universe, place) = (str_of(a, "name"), long_of(a, "universe"), long_of(a, "placeId"));
                 done(crate::core::rt::blocking(move || crate::core::game_codes::codes(&name, universe, place, &crate::core::base::Cancel::new())).await)
             }
-            "friendServers" => done(self.friend_servers(long_of(a, "placeId"), &ids_of(a)).await),
+            "friendServers" => done(self.friend_servers(long_of(a, "placeId"), &ids_of(a), bool_of(a, "fresh"), bool_of(a, "friendsChanged")).await),
             "privateServers" => done(self.private_servers(long_of(a, "placeId"), &ids_of(a), bool_of(a, "fresh")).await),
             "openGameServers" => done(self.open_game_servers(id_of(a), long_of(a, "placeId"))),
             "gameCommunity" => done(self.game_community(long_of(a, "groupId"), id_of(a), &str_of(a, "action")).await),
