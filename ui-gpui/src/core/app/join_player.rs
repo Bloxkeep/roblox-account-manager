@@ -4,7 +4,7 @@
 //! (AppController.JoinPlayer.cs)
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
     time::Duration,
@@ -28,13 +28,20 @@ use crate::core::{
 };
 
 pub const MAX_RECENT_PLAYERS: usize = 8;
-/// A rejoin waiting for its followed player (offline, a hidden or full server) looks for them again after this.
+/// A rejoin waiting for its followed player (offline, a hidden or full server) looks for them again after this, unless
+/// Roblox pushes where they go (FOLLOW_PUSHED).
 pub const FOLLOW_RECHECK: Duration = Duration::from_secs(60);
+/// A rejoin waiting for a friend of its account while that account's live feed is open (the app's friends_live): no
+/// look on a timer. Roblox pushes where the friend goes (friend_moved), and the feed closing (live_feed) wakes the wait
+/// at once; this is only how far its turn is put off meanwhile.
+pub const FOLLOW_PUSHED: Duration = Duration::from_secs(24 * 60 * 60);
 /// How many of your signed-in accounts a following rejoin asks where the player is (its own first).
 pub const FOLLOW_VIEWERS: usize = 3;
 /// A followed player last seen outside a server you can join is taken as still there this long, for every account
 /// following them.
 pub const FOLLOW_SEEN_FOR: Duration = Duration::from_secs(30);
+/// An account's friends read for a following rejoin are taken as they are this long.
+pub const FOLLOW_FRIENDS_FOR: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default)]
 pub struct JoinPlayerState {
@@ -45,6 +52,10 @@ pub struct JoinPlayerState {
     pub follow_wait_told: RefCell<HashMap<Guid, String>>,
     /// Weak: what was seen must not keep a locked vault's cookies in memory.
     pub follow_seen: RefCell<HashMap<i64, (std::sync::Weak<Vault>, Stamp, Option<Presence>)>>,
+    /// The accounts whose live feed (Roblox's realtime hub, opened by the app) is open now.
+    pub live_feeds: RefCell<HashSet<Guid>>,
+    /// The friends of each account, read for a following rejoin (whose pushes its feed gets): when, by Roblox id.
+    pub friends_of: RefCell<HashMap<i64, (Vec<i64>, Stamp)>>,
 }
 
 /// ^[A-Za-z0-9_]{3,20}$
@@ -305,6 +316,64 @@ impl App {
 
     // ───────── following a player on rejoin ─────────
 
+    /// The app's live feed of an account opened or closed. Either way a following rejoin of that account looks now:
+    /// opened, what passed while it was shut isn't pushed; closed, only the clock wakes its wait from now on.
+    pub fn live_feed(self: &Rc<Self>, account: Guid, open: bool) -> Res<Value> {
+        if open {
+            self.join_player.live_feeds.borrow_mut().insert(account);
+        } else {
+            self.join_player.live_feeds.borrow_mut().remove(&account);
+        }
+        self.wake_follow(|r| r.account_id == account);
+        Ok(Value::Null)
+    }
+
+    /// Roblox pushed where a friend of an account is now: a rejoin following them looks at once (what was seen of them
+    /// is forgotten).
+    pub fn friend_moved(self: &Rc<Self>, user_id: i64) -> Res<Value> {
+        self.join_player.follow_seen.borrow_mut().remove(&user_id);
+        self.wake_follow(|r| r.target.follow.as_ref().is_some_and(|f| f.user_id == user_id));
+        Ok(Value::Null)
+    }
+
+    fn wake_follow(self: &Rc<Self>, pick: impl Fn(&RejoinRequest) -> bool) {
+        let now = Stamp::utc_now();
+        let mut woke = false;
+        for r in self.controller.rejoin_queue.borrow_mut().iter_mut().filter(|r| r.target.follow.is_some() && pick(r)) {
+            if r.due > now {
+                r.due = now;
+                woke = true;
+            }
+        }
+        if woke {
+            self.push_state();
+        }
+    }
+
+    /// Whether Roblox pushes where this player goes to the account: its live feed is open and they are its friend.
+    async fn follow_pushed(self: &Rc<Self>, account: &Account, player: i64, ct: &Cancel) -> bool {
+        if !self.join_player.live_feeds.borrow().contains(&account.id) || account.user_id <= 0 {
+            return false;
+        }
+        let kept = self.join_player.friends_of.borrow().get(&account.user_id).filter(|(_, at)| Stamp::utc_now().secs_since(*at) < secs(FOLLOW_FRIENDS_FOR)).map(|(ids, _)| ids.clone());
+        let ids = match kept {
+            Some(ids) => ids,
+            None => {
+                let user = account.user_id;
+                let ct = ct.clone();
+                match rt::blocking(move || roblox_api::get_friend_ids(user, &ct)).await {
+                    Ok(ids) => {
+                        self.join_player.friends_of.borrow_mut().insert(user, (ids.clone(), Stamp::utc_now()));
+                        ids
+                    }
+                    // (Not known: the clock wakes it.)
+                    Err(_) => return false,
+                }
+            }
+        };
+        ids.contains(&player)
+    }
+
     /// Where a following rejoin goes: the player's server now, as Roblox shows it to this account (first) or another
     /// signed-in one, checked with Roblox's join answer. When they can't be followed yet (offline, website, Studio, hidden,
     /// full or ended server, a game that bans or refuses this account), the rejoin waits FOLLOW_RECHECK, said once per
@@ -324,28 +393,36 @@ impl App {
             std::iter::once(account.clone()).chain(others).filter(App::can_ask_presence).take(FOLLOW_VIEWERS).collect();
 
         // Called off meanwhile (Close, a scheduled stop): it doesn't wait to look again.
-        let wait = |app: &App, reason: &str, text: String| -> Option<GameTarget> {
+        // `pushed`: Roblox pushes where the player goes (follow_pushed): no look on a timer, the push wakes it.
+        let wait_for = |app: &App, reason: &str, text: String, pushed: bool| -> Option<GameTarget> {
             if ct.is_cancelled() {
                 return None;
             }
+            let after = if pushed { FOLLOW_PUSHED } else { FOLLOW_RECHECK };
             {
                 let mut queue = app.controller.rejoin_queue.borrow_mut();
                 queue.retain(|r| r.account_id != account.id);
-                queue.push(RejoinRequest { due: Stamp::utc_now().plus_secs(secs(FOLLOW_RECHECK)), ..request.clone() });
+                queue.push(RejoinRequest { due: Stamp::utc_now().plus_secs(secs(after)), ..request.clone() });
             }
+            let reason = if pushed { format!("{reason}, pushed") } else { reason.to_string() };
             let told = app.join_player.follow_wait_told.borrow().get(&account.id).cloned();
-            if told.as_deref() != Some(reason) {
-                app.join_player.follow_wait_told.borrow_mut().insert(account.id, reason.to_string());
-                log::note(&format!(
-                    "Rejoin: account {} waits for its followed player ({reason}); looks again in {} s.",
-                    short(account.id),
-                    FOLLOW_RECHECK.as_secs()
-                ));
+            if told.as_deref() != Some(reason.as_str()) {
+                app.join_player.follow_wait_told.borrow_mut().insert(account.id, reason.clone());
+                if pushed {
+                    log::note(&format!("Rejoin: account {} waits for its followed player ({reason}); looks again when Roblox pushes where they are.", short(account.id)));
+                } else {
+                    log::note(&format!(
+                        "Rejoin: account {} waits for its followed player ({reason}); looks again in {} s.",
+                        short(account.id),
+                        FOLLOW_RECHECK.as_secs()
+                    ));
+                }
                 app.notify(&text, "warn", "rejoinFail", account.id, true, None);
             }
             app.push_state();
             None
         };
+        let wait = |app: &App, reason: &str, text: String| wait_for(app, reason, text, false);
 
         if viewers.is_empty() {
             return Ok(wait(
@@ -380,6 +457,16 @@ impl App {
         };
         let status = seen.as_ref().map_or("offline", App::player_status);
         if status != "found" {
+            // Where the player is is what changes here: pushed by Roblox when they are the account's friend.
+            if self.follow_pushed(account, follow.user_id, ct).await {
+                let text = match status {
+                    "hidden" => l::f("{0} waits to join {1}: {1} is in a game, but Roblox doesn't show which server to your accounts (their privacy settings). Bloxkeep looks again as soon as Roblox says {1} moved.", &[&n, &player]),
+                    "studio" => l::f("{0} waits to join {1}: {1} is in Roblox Studio, not in a game. Bloxkeep looks again as soon as Roblox says {1} moved.", &[&n, &player]),
+                    "website" => l::f("{0} waits to join {1}: {1} is on the Roblox website, not in a game. Bloxkeep looks again as soon as Roblox says {1} moved.", &[&n, &player]),
+                    _ => l::f("{0} waits to join {1}: {1} is offline, or hides being online. Bloxkeep looks again as soon as Roblox says {1} moved.", &[&n, &player]),
+                };
+                return Ok(wait_for(self, status, text, true));
+            }
             let text = match status {
                 "hidden" => l::f(
                     "{0} waits to join {1}: {1} is in a game, but Roblox doesn't show which server to your accounts (their privacy settings). Bloxkeep looks again every minute.",

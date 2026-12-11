@@ -80,6 +80,11 @@ pub struct Data {
     side: HashMap<String, crate::friends_live::Feed>,
     side_asking: Vec<String>,
     side_seq: u64,
+    /// The other accounts whose feed is open now, and the accounts the app's core was last told have one open (a
+    /// rejoin following a friend of theirs waits for Roblox's push then, not the clock: report_feeds). The second
+    /// outlives a sign-in let go, so the core hears that those feeds closed.
+    side_open: Vec<String>,
+    reported: Vec<String>,
     pub filter: Filter,
     pub menu: bool,
     /// Add friend: open, and the name asked with Roblox's answer (None while it runs).
@@ -502,6 +507,7 @@ fn on_live(r: &mut Root, id: &str, ev: crate::friends_live::Event, cx: &mut Cont
             r.friends.live_open = true;
             crate::net::note_worked("Friends: Roblox's live feed is open.");
             crate::pages::servers::feed_opened(r);
+            report_feeds(r);
             // What changed while it was shut: read once (not when the list is being read, or was just now).
             if r.friends.at.is_some_and(|t| t.elapsed() > Duration::from_secs(10)) {
                 if r.friends.loading {
@@ -514,6 +520,7 @@ fn on_live(r: &mut Root, id: &str, ev: crate::friends_live::Event, cx: &mut Cont
         Event::Lost(why) => {
             r.friends.live_open = false;
             crate::net::note_failed("Friends: Roblox's live feed", "", &why);
+            report_feeds(r);
         }
         Event::Friendship => {
             crate::net::note_worked("Friends: Roblox pushed a change of friends.");
@@ -532,6 +539,8 @@ fn on_live(r: &mut Root, id: &str, ev: crate::friends_live::Event, cx: &mut Cont
         Event::Moved(places) => {
             crate::net::note_worked("Friends: Roblox pushed where a friend is.");
             crate::pages::servers::friends_moved(r, &places);
+            followed_moved(r, &places);
+            crate::pages::profile::moved(r, &places, cx);
             if r.friends.loading {
                 r.friends.held.extend(places);
             } else {
@@ -575,7 +584,7 @@ pub fn want_feeds(r: &mut Root, ids: &[String], cx: &mut Context<Root>) {
                     if r.friends.side_seq != seq || !r.friends.side.contains_key(&id) {
                         return false;
                     }
-                    on_side(r, ev, cx);
+                    on_side(r, &id, ev, cx);
                     true
                 });
                 if !matches!(kept, Ok(true)) {
@@ -587,16 +596,83 @@ pub fn want_feeds(r: &mut Root, ids: &[String], cx: &mut Context<Root>) {
     }
 }
 
-/// What another account's live feed said (only where its friends are matters to the pages).
-fn on_side(r: &mut Root, ev: crate::friends_live::Event, _cx: &mut Context<Root>) {
+/// What another account's live feed said (only where its friends are matters: a game's Servers tab, a rejoin
+/// following one of them).
+fn on_side(r: &mut Root, id: &str, ev: crate::friends_live::Event, _cx: &mut Context<Root>) {
     use crate::friends_live::Event;
     match ev {
         // (Opened again: what passed while it was shut is read once.)
-        Event::Open => crate::pages::servers::feed_opened(r),
+        Event::Open => {
+            if !r.friends.side_open.iter().any(|a| a == id) {
+                r.friends.side_open.push(id.to_string());
+            }
+            crate::pages::servers::feed_opened(r);
+            report_feeds(r);
+        }
         Event::Friendship => crate::pages::servers::friends_changed(r),
-        Event::Moved(places) => crate::pages::servers::friends_moved(r, &places),
-        Event::Lost(why) => crate::net::note_failed("Servers: another account's live feed", "", &why),
+        Event::Moved(places) => {
+            crate::pages::servers::friends_moved(r, &places);
+            followed_moved(r, &places);
+        }
+        Event::Lost(why) => {
+            r.friends.side_open.retain(|a| a != id);
+            crate::net::note_failed("Friends: another account's live feed", "", &why);
+            report_feeds(r);
+        }
         Event::Owned | Event::Other(_) => {}
+    }
+}
+
+/// The app's state came: the accounts whose rejoin follows a player get their live feed (Roblox pushes where their
+/// friends go), and the core hears which feeds are open (a sign-in let go closes them all).
+pub fn follow_feeds(r: &mut Root, cx: &mut Context<Root>) {
+    let ids: Vec<String> = followers(r).into_iter().map(|(id, _)| id).collect();
+    if !ids.is_empty() && !r.locked() {
+        want_feeds(r, &ids, cx);
+    }
+    report_feeds(r);
+}
+
+/// The accounts whose rejoin follows a player, and the player (the app's state: rejoin.follow).
+fn followers(r: &Root) -> Vec<(String, i64)> {
+    r.accounts()
+        .iter()
+        .filter_map(|a| {
+            let follow = a.get("rejoin").and_then(|j| j.get("follow")).and_then(Value::as_i64).unwrap_or(0);
+            (follow > 0).then(|| (s(a, "id").to_string(), follow))
+        })
+        .collect()
+}
+
+/// Tells the app's core which accounts' feeds opened or closed since it was last told (core: live_feed).
+fn report_feeds(r: &mut Root) {
+    let Some(link) = r.link.clone() else { return };
+    let mut open: Vec<String> = r.friends.side_open.iter().filter(|id| r.friends.side.contains_key(*id)).cloned().collect();
+    if r.friends.live_open && let Some((id, _)) = &r.friends.live {
+        open.push(id.clone());
+    }
+    for id in open.iter().filter(|id| !r.friends.reported.contains(id)) {
+        drop(link.call("liveFeed", json!({ "id": id, "open": true })));
+    }
+    for id in r.friends.reported.iter().filter(|id| !open.contains(id)) {
+        drop(link.call("liveFeed", json!({ "id": id, "open": false })));
+    }
+    r.friends.reported = open;
+}
+
+/// Roblox pushed where friends are: a rejoin following one of them looks at once (core: friend_moved).
+fn followed_moved(r: &mut Root, places: &[crate::friends_live::Place]) {
+    let followed = followers(r);
+    if followed.is_empty() {
+        return;
+    }
+    let Some(link) = r.link.clone() else { return };
+    let mut told: Vec<i64> = Vec::new();
+    for p in places.iter().filter(|p| followed.iter().any(|(_, f)| *f == p.user)) {
+        if !told.contains(&p.user) {
+            told.push(p.user);
+            drop(link.call("friendMoved", json!({ "userId": p.user })));
+        }
     }
 }
 
@@ -851,6 +927,7 @@ impl Data {
         self.live_open = false;
         self.side.clear();
         self.side_asking.clear();
+        self.side_open.clear();
         self.side_seq = self.side_seq.wrapping_add(1);
         self.stale = false;
         self.looked = None;

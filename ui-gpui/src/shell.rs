@@ -1532,6 +1532,8 @@ impl Root {
         pages::recap::announce(self, cx);
         // Try it's log follows every state the app sends, not only the ones a frame draws.
         pages::macro_form::on_state(self);
+        // (A rejoin following a player: its account's live feed tells when the player moves.)
+        pages::friends::follow_feeds(self, cx);
         // (The first question's auto-rejoin, put on the first accounts once they are here.)
         pages::home::setup_follow(self, cx);
         // The theme it says is in use (Settings › Appearance): its colours, and the picture behind the window.

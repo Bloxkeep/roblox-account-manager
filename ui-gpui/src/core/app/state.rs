@@ -330,7 +330,7 @@ impl App {
             self.rejoin.rejoin_in_flight.borrow().as_ref().filter(|r| r.account_id == a.id).map(|r| (**r).clone())
         });
         let rejoin = match queued {
-            Some(q) => json!({ "at": q.due, "restart": q.restart, "game": self.game_dto(Some(q.target.place_id)) }),
+            Some(q) => json!({ "at": q.due, "restart": q.restart, "game": self.game_dto(Some(q.target.place_id)), "follow": q.target.follow.as_ref().map_or(0, |f| f.user_id) }),
             None => Value::Null,
         };
         json!({

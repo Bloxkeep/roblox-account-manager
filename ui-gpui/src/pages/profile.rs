@@ -106,10 +106,12 @@ pub struct Data {
     folk: Option<(&'static str, Option<Result<Vec<Friend>, String>>)>,
     folk_of: i64,
     /// Where the person whose profile is open is now (the line under their name): Roblox's answer, by whom it is of;
-    /// when it was asked last, of whom, and whether an ask is under way. Asked again every WHERE_FRESH while shown.
+    /// when it was asked last, of whom, and whether an ask is under way; when the profile last asked (a look after a
+    /// while away asks again). Never asked on a timer: Roblox's live feed pushes where a friend goes (moved).
     whereabouts: Option<(i64, Friend)>,
     where_at: Option<(i64, std::time::Instant)>,
     where_busy: bool,
+    where_looked: Option<std::time::Instant>,
     /// Someone else's profile (a friend's, from their card): their Roblox id and the profile (None while it loads).
     /// Shown in the profile's place until Back; read without a sign-in, so it has no Robux and no badges.
     person: Option<(i64, Option<Result<Profile, String>>)>,
@@ -255,8 +257,9 @@ const FREE_FRESH: std::time::Duration = std::time::Duration::from_secs(10);
 const DEALS_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 /// A Limited shows in Limited deals from this much below its RAP or Value, Rolimons' Deals page's own first step.
 const DEAL_LEAST: i64 = 10;
-/// How old where the person whose profile is open is may get while it is shown.
-const WHERE_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
+/// A profile that wasn't asking where its person is this long asks again when it is looked at anew (pages ask each
+/// second while they are seen).
+const WHERE_LOOK_GAP: std::time::Duration = std::time::Duration::from_secs(3);
 
 // ───────────────────────── profile ─────────────────────────
 
@@ -283,10 +286,12 @@ pub fn want(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     }
 }
 
-/// Where the person whose profile is open is now, unless it was asked of them lately or an ask is under way. The
-/// answer wakes the page again once it is old, so it is asked anew while the page is shown (and only then).
+/// Where the person whose profile is open is now: asked when their profile is opened or looked at anew, and when
+/// Roblox pushes that they moved (moved); never on a timer.
 fn ask_where(r: &mut Root, user: i64, cx: &mut Context<Root>) {
-    if r.profile.where_busy || r.profile.where_at.is_some_and(|(u, at)| u == user && at.elapsed() < WHERE_FRESH) {
+    let anew = r.profile.where_looked.is_none_or(|t| t.elapsed() > WHERE_LOOK_GAP);
+    r.profile.where_looked = Some(std::time::Instant::now());
+    if r.profile.where_busy || (r.profile.where_at.is_some_and(|(u, _)| u == user) && !anew) {
         return;
     }
     let Some((_, _, cookie)) = friends::signed(r).filter(|s| !s.2.is_empty() || cfg!(feature = "shot")) else { return };
@@ -300,16 +305,20 @@ fn ask_where(r: &mut Root, user: i64, cx: &mut Context<Root>) {
             r.profile.whereabouts = Some((user, f));
         }
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(WHERE_FRESH + std::time::Duration::from_millis(200)).await;
-            let _ = this.update(cx, |r, cx| {
-                if r.page == crate::pages::Page::Games && r.games.view == crate::pages::games::View::Profile && r.profile.person.as_ref().is_some_and(|p| p.0 == user) {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     });
+}
+
+/// Roblox pushed where some friends of the account are now: the person whose profile is open, among them, is asked
+/// again (the push has no game picture or name of a place to show; the ask does).
+pub fn moved(r: &mut Root, places: &[crate::friends_live::Place], cx: &mut Context<Root>) {
+    let Some(user) = r.profile.person.as_ref().map(|p| p.0) else { return };
+    if places.iter().any(|p| p.user == user) {
+        r.profile.where_at = None;
+        r.profile.where_looked = None;
+        if r.page == crate::pages::Page::Games && r.games.view == crate::pages::games::View::Profile {
+            ask_where(r, user, cx);
+        }
+    }
 }
 
 /// Asks Roblox, once, whether the account looked through follows the person whose profile is open (never itself).
