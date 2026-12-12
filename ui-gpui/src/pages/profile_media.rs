@@ -214,6 +214,7 @@ fn remove_song(user: i64) {
 }
 
 pub(super) struct Player {
+    song: crate::song::Song,
     file: String,
     user: i64,
     id: u64,
@@ -224,18 +225,15 @@ pub(super) struct Player {
 
 impl Player {
     fn open(file: &str, user: i64) -> Option<Self> {
-        if file.contains(['"', '\0']) || !Path::new(file).is_file() {
+        if !Path::new(file).is_file() {
             return None;
         }
-        // (As "mpegvideo": the one Windows player that plays MP3 and WAV alike and takes a volume.)
-        command(&format!("open \"{file}\" type mpegvideo alias BloxkeepProfileSong"))?;
-        let _ = command(&format!("setaudio BloxkeepProfileSong volume to {}", volume() * 10));
-        let mut player = Self { file: file.into(), user, id: super::avatar::ticket(), length: 0, position: 0, playing: false };
-        command("set BloxkeepProfileSong time format milliseconds")?;
-        // Windows' own length of an MP3 can be far off (18 s read as 36 s, 2026-11-17): counted from its frames.
-        let mci = command("status BloxkeepProfileSong length").and_then(|v| v.trim().parse().ok());
-        player.length = length_of(file).or(mci)?;
-        (player.length > 0).then_some(player)
+        // The length is counted from the file's own frames (Windows' player read an MP3 of 18 s as 36 s, 2026-11-17),
+        // and is there before the song has loaded.
+        let length = length_of(file).filter(|&l| l > 0)?;
+        let song = crate::song::Song::open(file)?;
+        song.set_volume(volume() as f32 / 100.);
+        Some(Self { song, file: file.into(), user, id: super::avatar::ticket(), length, position: 0, playing: false })
     }
 }
 
@@ -246,8 +244,8 @@ fn volume() -> i64 {
 
 fn set_volume(r: &mut Root, v: i64, cx: &mut Context<Root>) {
     crate::prefs::set("profileSongVolume", serde_json::json!(v));
-    if r.profile.song.is_some() {
-        let _ = command(&format!("setaudio BloxkeepProfileSong volume to {}", v * 10));
+    if let Some(p) = &r.profile.song {
+        p.song.set_volume(v as f32 / 100.);
     }
     cx.notify();
 }
@@ -329,34 +327,6 @@ fn mp3_length(file: &Path) -> Option<u64> {
     (frames > 0).then_some(ms as u64)
 }
 
-impl Drop for Player {
-    fn drop(&mut self) {
-        let _ = command("close BloxkeepProfileSong");
-    }
-}
-
-#[cfg(windows)]
-fn command(words: &str) -> Option<String> {
-    #[link(name = "winmm")]
-    unsafe extern "system" {
-        fn mciSendStringW(command: *const u16, result: *mut u16, result_len: u32, callback: *mut std::ffi::c_void) -> u32;
-    }
-    let input: Vec<u16> = words.encode_utf16().chain(Some(0)).collect();
-    let mut result = [0u16; 96];
-    // MCI reads a nul-terminated command and writes at most result_len UTF-16 units.
-    let error = unsafe { mciSendStringW(input.as_ptr(), result.as_mut_ptr(), result.len() as u32, std::ptr::null_mut()) };
-    let end = result.iter().position(|&c| c == 0).unwrap_or(result.len());
-    (error == 0).then(|| String::from_utf16_lossy(&result[..end]))
-}
-
-#[cfg(not(windows))]
-fn command(_: &str) -> Option<String> { None }
-
-/// A word to Windows' own player (the month's Recap plays its music on it too: pages/recap.rs).
-pub(crate) fn mci(words: &str) -> Option<String> {
-    command(words)
-}
-
 fn visible(root: &Root, user: i64) -> bool {
     !root.locked() && root.page == crate::pages::Page::Games && root.games.view == super::games::View::Profile
         && root.games.open.is_none() && root.profile.showing_own(user)
@@ -370,13 +340,14 @@ fn toggle(r: &mut Root, user: i64, file: &str, cx: &mut Context<Root>) {
     let result = r.profile.song.as_mut().and_then(|p| {
         let was_playing = p.playing;
         if was_playing {
-            command("pause BloxkeepProfileSong")?;
-            p.position = command("status BloxkeepProfileSong position").and_then(|v| v.trim().parse().ok()).unwrap_or(p.position);
+            p.song.pause().then_some(())?;
+            p.position = p.song.position().max(p.position);
         } else {
             if p.position >= p.length {
                 p.position = 0;
             }
-            command(&format!("play BloxkeepProfileSong from {}", p.position))?;
+            p.song.seek(p.position);
+            p.song.play().then_some(())?;
         }
         p.playing = !was_playing;
         p.id = super::avatar::ticket();
@@ -401,9 +372,15 @@ fn toggle(r: &mut Root, user: i64, file: &str, cx: &mut Context<Root>) {
                 r.profile.song = None;
                 return false;
             }
+            if r.profile.song.as_ref().is_some_and(|p| p.song.failed()) {
+                r.profile.song = None;
+                r.toast = Some((r.tr("pf.media.playError"), "bad".into()));
+                cx.notify();
+                return false;
+            }
             let Some(p) = r.profile.song.as_mut() else { return false };
-            p.position = command("status BloxkeepProfileSong position").and_then(|v| v.trim().parse().ok()).unwrap_or(p.position);
-            p.playing = command("status BloxkeepProfileSong mode").is_some_and(|mode| mode.eq_ignore_ascii_case("playing"));
+            p.position = p.song.position().max(p.position).min(p.length);
+            p.playing = !p.song.ended();
             if !p.playing {
                 p.position = p.length;
                 ended = true;
@@ -434,9 +411,7 @@ fn seek(r: &mut Root, user: i64, file: &str, part: f32, cx: &mut Context<Root>) 
     }
     if let Some(p) = r.profile.song.as_mut() {
         p.position = (p.length as f32 * part.clamp(0., 1.)) as u64;
-        if p.playing {
-            let _ = command(&format!("play BloxkeepProfileSong from {}", p.position));
-        }
+        p.song.seek(p.position);
     }
     cx.notify();
 }

@@ -46,6 +46,7 @@ mod near;
 mod scrolled;
 mod shell;
 mod shot;
+mod song;
 mod clean_ram;
 #[cfg(feature = "shot")]
 mod prof;

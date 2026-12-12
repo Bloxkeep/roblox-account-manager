@@ -716,7 +716,7 @@ fn check_device() -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> 
 /// Media Foundation, started once for the app and never stopped: stopping it with each clip ended its work threads, and
 /// the next clip made them again (NVIDIA's driver keeps ~184 bytes for every thread ever made, threads.rs).
 #[cfg(all(windows, any(feature = "core", feature = "shot")))]
-fn mf_started() -> bool {
+pub(crate) fn mf_started() -> bool {
     use windows::Win32::Media::MediaFoundation::{MF_VERSION, MFSTARTUP_LITE, MFStartup};
     static STARTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // SAFETY: a plain call into Windows, once.

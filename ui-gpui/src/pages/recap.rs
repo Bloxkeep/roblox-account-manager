@@ -52,9 +52,8 @@ enum Page {
     Persona,
     Share,
 }
-/// How loud the music plays, of Windows' 0 to 1000.
-const LOUD: f32 = 620.;
-const MCI: &str = "BloxkeepRecap";
+/// How loud the music plays, of 0 to 1.
+const LOUD: f32 = 0.62;
 
 /// The page's keys, while the Recap shows (they come before the app's own).
 pub fn bind(cx: &mut App) {
@@ -115,13 +114,14 @@ pub struct Recap {
 
 // ───────────────────────────── the music ─────────────────────────────
 
-/// The Recap's song, played on Windows' own player (as a profile's song: profile_media.rs), on a loop.
+/// The Recap's song, played on Media Foundation (song.rs, as a profile's song), on a loop.
 struct Song {
+    player: crate::song::Song,
     level: Cell<f32>,
 }
 
 impl Song {
-    /// The song, from its file in the cache (written there from the app; Windows' player plays files). Songs other
+    /// The song, from its file in the cache (written there from the app; the player plays files). Songs other
     /// builds fetched into that folder go.
     fn open() -> Option<Song> {
         let dir = images::kept_dir("recap");
@@ -139,24 +139,16 @@ impl Song {
             std::fs::write(&file, SONG).ok()?;
         }
         let file = file.to_string_lossy().to_string();
-        if file.contains(['"', '\0']) {
-            return None;
-        }
-        // (A Recap opened again: the one before is let go first.)
-        let _ = mci("close BloxkeepRecap");
-        mci(&format!("open \"{file}\" type mpegvideo alias {MCI}"))?;
-        let _ = mci(&format!("set {MCI} time format milliseconds"));
-        let _ = mci(&format!("setaudio {MCI} volume to 0"));
-        if mci(&format!("play {MCI} repeat")).is_none() {
-            let _ = mci(&format!("close {MCI}"));
-            return None;
-        }
-        Some(Song { level: Cell::new(0.) })
+        let player = crate::song::Song::open(&file)?;
+        player.set_volume(0.);
+        player.set_loop(true);
+        player.play().then(|| Song { player, level: Cell::new(0.) })
     }
 
-    /// Where the song is now, in seconds.
+    /// Where the song is now, in seconds (None till it has started).
     fn position(&self) -> Option<f32> {
-        mci(&format!("status {MCI} position")).and_then(|v| v.trim().parse::<f32>().ok()).map(|ms| ms / 1000.)
+        let ms = self.player.position();
+        (ms > 0).then(|| ms as f32 / 1000.)
     }
 
     /// Eases its loudness toward `to` (0 to 1) over the frame's `dt` seconds: in over a second, out faster.
@@ -164,21 +156,11 @@ impl Song {
         let now = self.level.get();
         let rate = if to < now { 3.5 } else { 1.2 };
         let next = if (to - now).abs() < 0.01 { to } else { now + (to - now) * (dt * rate).min(1.) };
-        if ((next * LOUD) as i32) != ((now * LOUD) as i32) {
-            let _ = mci(&format!("setaudio {MCI} volume to {}", (next * LOUD) as i32));
+        if next != now {
+            self.player.set_volume(next * LOUD);
         }
         self.level.set(next);
     }
-}
-
-impl Drop for Song {
-    fn drop(&mut self) {
-        let _ = mci(&format!("close {MCI}"));
-    }
-}
-
-fn mci(words: &str) -> Option<String> {
-    crate::pages::profile_media::mci(words)
 }
 
 // ───────────────────────────── opening and closing ─────────────────────────────
@@ -687,7 +669,7 @@ fn on_beat(x: &Recap, after: f32) -> f32 {
     (((since + after) / b).ceil() * b) - since
 }
 
-/// The song's first beat from where the song really is now (read back from Windows' player).
+/// The song's first beat from where the song really is now (read back from its player).
 fn sync(x: &mut Recap, now: Instant) {
     if let Some(at) = x.song.as_ref().and_then(Song::position) {
         let off = at - playing().first;
