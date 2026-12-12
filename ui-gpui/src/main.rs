@@ -285,6 +285,7 @@ fn register_hooks() {
         theme_page_checks: core_checks::theme_page_checks,
         theme_solid_checks: core_checks::theme_solid_checks,
         theme_code_checks: core_checks::theme_code_checks,
+        check_pending: link::check_pending,
     });
 }
 

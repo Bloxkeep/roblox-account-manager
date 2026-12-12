@@ -472,7 +472,8 @@ impl App {
             // From the window's start, not its last server: a game that teleports every few minutes would never
             // settle, and three drops in a day would read as "keeps getting disconnected".
             let long_enough = now.secs_since(info.1.started_at.get()) >= secs(STAY_RESETS_REJOINS);
-            let settled = match log_of(self, info.0) {
+            let state = log_of(self, info.0);
+            let settled = match &state {
                 Some(log) => log.status == "ingame" && long_enough,
                 None => {
                     long_enough
@@ -481,8 +482,11 @@ impl App {
                             .is_some_and(|account| self.controller.presence.borrow().get(&account.user_id).is_some_and(|p| p.r#type == 2))
                 }
             };
-            if settled {
-                self.controller.rejoins_in_a_row.borrow_mut().remove(&id);
+            if settled && let Some(drops) = self.controller.rejoins_in_a_row.borrow_mut().remove(&id) {
+                log::note(&format!(
+                    "Rejoin: account {} pid={} settled source={} drops-reset={drops} window-age={}s",
+                    short(id), info.0, if state.is_some() { "log" } else { "presence" }, now.secs_since(info.1.started_at.get()) as i64
+                ));
             }
         }
     }
@@ -497,8 +501,10 @@ impl App {
             before - q.len()
         };
         if removed > 0 || under_way {
-            log::note(&format!("Rejoin: account {}'s rejoin cancelled by hand.", short(id)));
+            log::note(&format!("Rejoin: account {} cancelled by hand, queued-removed={removed} interrupted={under_way}", short(id)));
             self.forget_scheduled_open(id); // closed for good now
+        } else {
+            log::note_file(&format!("Rejoin: account {} nothing left to cancel.", short(id)));
         }
         self.push_state();
         serde_json::Value::Null
@@ -760,7 +766,8 @@ impl App {
             };
             self.ask_close_with(Some(account.id), info.0, Cause::Drop(why), Then::Rejoin, false, || {
                 log::note(&format!(
-                    "Rejoin: closing window {} to rejoin, {}.",
+                    "Rejoin: account {} closing window {} to rejoin, {}.",
+                    short(account.id),
                     info.0,
                     if dropped {
                         format!(
@@ -917,8 +924,7 @@ impl App {
         slot
     }
 
-    /// Asked as a Roblox window asks when joining: a game's ban comes back as its message. The answer is logged after
-    /// `why` (no account, no ticket) as proof of what Roblox answers.
+    /// Log typed join results only. Messages and statusData can contain arbitrary game or player text.
     pub async fn check_join(self: &Rc<Self>, account: &Account, target: &GameTarget, why: &str, ct: &Cancel) -> Option<JoinAnswer> {
         match self.ask_join_once(account, target, ct).await {
             Ok(mut answer) => {
@@ -958,12 +964,29 @@ impl App {
                 if target.job_id.as_deref().is_some_and(|j| !j.is_empty()) && answer.status == Some(12) && !answer.banned() {
                     answer.server_gone = true;
                 }
-                log::note(&format!(
-                    "{why}: Roblox answered {}, status {}: {}{}{}{}",
+                // How it went, at the weight it has: a ban or a refusal is an error, an ended server a warning.
+                // (`result=` and `join-code=` are fixed words a reader of many logs can search for.)
+                let result = if answer.banned() {
+                    "game-ban"
+                } else if answer.challenge.is_some() {
+                    "challenge"
+                } else if answer.ended() {
+                    "server-ended"
+                } else if answer.full() {
+                    "full"
+                } else if answer.refused() {
+                    "refused"
+                } else if answer.status.is_none() {
+                    "no-status"
+                } else {
+                    "answered"
+                };
+                let message = format!(
+                    "{why}: Roblox answered {}, status {}: {}{}{}{}{} result={result}",
                     answer.http,
                     answer.status.map(|s| s.to_string()).unwrap_or_default(),
                     answer.message.as_deref().unwrap_or("(no message)"),
-                    answer.data.as_ref().map(|d| format!(" · statusData {d}")).unwrap_or_default(),
+                    answer.data.as_ref().map(|d| format!(", statusData {d}")).unwrap_or_default(),
                     match answer.creator_ban().filter(|_| answer.banned()) {
                         Some(b) => format!(
                             " (a ban by the game, Roblox's ban record{})",
@@ -972,13 +995,19 @@ impl App {
                         None if answer.banned() => " (a ban by the game, Roblox's words)".into(),
                         None => String::new(),
                     },
-                    if answer.server_gone { " (that server is gone)" } else { "" }
-                ));
+                    if answer.server_gone { " (that server is gone)" } else { "" },
+                    answer.code().map(|c| format!(" join-code={c}")).unwrap_or_default()
+                );
+                match result {
+                    "game-ban" | "refused" | "challenge" => log::write(&message),
+                    "no-status" | "server-ended" => log::warn(&message),
+                    _ => log::note(&message),
+                }
                 // No status: the request itself was refused (rate limit, server error, sign-in), so it is asked again.
                 if answer.status.is_none() && !answer.banned() { None } else { Some(answer) }
             }
             Err(ex) => {
-                log::note(&format!("{why}: no answer ({}).", roblox_api::fail_type_name(&ex)));
+                log::warn(&format!("Roblox join: account {} place={} no answer ({why}, {}).", short(account.id), target.place_id, roblox_api::fail_type_name(&ex)));
                 None
             }
         }
@@ -1443,7 +1472,7 @@ impl App {
             }
             // Without Multi-Roblox the new client closes the open one, which would then rejoin and close this one.
             if !multi_instance::armed() && roblox_processes::visible_windows(&players.iter().copied().collect::<Vec<_>>()).values().any(|w| !w.is_empty()) {
-                log::note(&format!("Rejoin: account {} not rejoined, Multi-Roblox not ready with {} Roblox open.", short(account.id), players.len()));
+                log::warn(&format!("Rejoin: account {} not rejoined, Multi-Roblox not ready with {} Roblox open.", short(account.id), players.len()));
                 let n = self.name(&account);
                 self.notify(
                     &l::f("Didn't rejoin {0}: Multi-Roblox isn't ready, so a new Roblox window would close the one that's open.", &[&n]),
@@ -1477,6 +1506,7 @@ impl App {
             } else if super::launching::is_update_hold(&ex) {
                 // Opening it would update Roblox and close every window open (hold_for_roblox_update): it waits, said once.
                 if self.rejoin.update_held_told.borrow_mut().insert(account.id) {
+                    log::warn(&format!("Rejoin: account {} waiting for Roblox update, recheck in {} s.", short(account.id), UPDATE_HOLD_RECHECK.as_secs()));
                     let n = self.name(&account);
                     self.notify(
                         &l::f("{0} waits to rejoin: opening it now would make Roblox update and close every Roblox window open. It rejoins once the other windows are closed or Roblox is updated.", &[&n]),
@@ -1496,7 +1526,7 @@ impl App {
                 // No connection (often right after sleep) or Roblox busy: try again, each time later; not counted as a
                 // rejoin. A refusal is reported below instead: silent retries wouldn't change it.
                 let delay = retry_delay(request.network_retries);
-                log::note(&format!(
+                log::warn(&format!(
                     "Rejoin: account {} got no answer ({}); try {} in {} s.",
                     short(account.id),
                     launch_fail_kind(&ex),
@@ -1508,11 +1538,14 @@ impl App {
                 // Roblox wouldn't start: most likely its updater swapping the build folder under the launch. Tried again later,
                 // as a client that quits before its window is (retry_open); before, the account was left out for good while a
                 // drop in game is rejoined (review, 2026-10-30).
-                log::note(&format!("A rejoin's Roblox didn't start, tried again later: {}", super::controller::start_error_log(&ex)));
                 let delay = retry_delay(request.open_retries);
+                log::warn(&format!(
+                    "Rejoin: account {} Roblox didn't start ({}), try {} in {} s.",
+                    short(account.id), launch_fail_kind(&ex), request.open_retries + 2, delay.as_secs()
+                ));
                 again(&self, RejoinRequest { due: Stamp::utc_now().plus_secs(secs(delay)), open_retries: request.open_retries + 1, ..(*request).clone() });
             } else if roblox_api::is_expected_error(&ex) || is_start_error(&ex) || matches!(ex, Fail::User(_)) {
-                log::note(&format!("Rejoin: account {} failed ({}).", short(account.id), launch_fail_kind(&ex)));
+                log::warn(&format!("Rejoin: account {} attempt failed ({}).", short(account.id), launch_fail_kind(&ex)));
                 let mut why: Option<String> = None;
                 let mut said = true;
                 if ex.cookie_invalid() {
@@ -1550,12 +1583,13 @@ impl App {
                     }
                 }
                 if said {
+                    log::write(&format!("Rejoin: account {} stopped ({}).", short(account.id), launch_fail_kind(&ex)));
                     let n = self.name(&account);
                     let text = why.unwrap_or_else(|| if is_start_error(&ex) { super::controller::start_error_text(&ex) } else { App::error_text(&ex) });
                     self.notify(&l::f("Couldn't rejoin {0}: {1}", &[&n, &text]), "error", "rejoinFail", account.id, true, None);
                 }
             } else {
-                // Said and logged rather than the account quietly not coming back.
+                log::write(&format!("Rejoin: account {} stopped ({}).", short(account.id), launch_fail_kind(&ex)));
                 let n = self.name(&account);
                 let text = App::error_text(&ex);
                 self.notify(&l::f("Couldn't rejoin {0}: {1}", &[&n, &text]), "error", "rejoinFail", account.id, true, None);

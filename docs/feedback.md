@@ -7,19 +7,23 @@ developer, on Discord.
 
 - What it is (a bug or an idea), the message, and a way to reach the sender if they give one.
 - Bloxkeep's version, the Windows version and the app's language.
-- When ticked (on for a bug), the last 200 KB of Bloxkeep's `error.log` (about all of it), with these taken out first: every account's
-  name, display name, alias, user id, password and cookie; any Roblox cookie; Discord links; e-mail addresses; long
-  tokens; the Windows user and PC names. The vault has to be unlocked for this, since the account names come from it.
+- With the log selected (the default for bugs), the app collects `error.log.2`, `error.log.1` and `error.log` in time order,
+  including pending repeat counts. Each file rotates at about 1 MB. Entries include local time, severity, a run identifier,
+  the thread and the logging location. The app removes known account names, display names, aliases, user IDs, passwords,
+  cookies, Discord webhook URLs, email addresses, long tokens and the Windows user and PC names. This requires an unlocked vault.
 
-Nothing else: no accounts, settings or files. **See exactly what will be sent** shows all of it before it goes.
+**See exactly what will be sent** previews the message and the last 400 lines of the filtered log. For longer logs it also shows the size.
 The app sends at most one a minute (`ui-gpui/src/core/app/feedback.rs`).
 
 ## The way there
 
 The app posts it as JSON to a Cloudflare Worker (`services/Feedback/worker`), which posts it to a Discord channel through a
 webhook it keeps to itself: the app holds no webhook, so nobody can write to the channel directly. The Worker takes one
-JSON body of at most 40 KB, at most 3 sends a minute from one address and 30 from everyone, and posts with mentions
+JSON body of up to 2,000,000 bytes, at most 3 sends a minute from one address and 30 from everyone, and posts with mentions
 turned off, so `@everyone` in a message pings nobody. The log arrives as a file, `error-log.txt`, in a message of its own right under the report (in the same message Discord would put the file above it); the report's **Error log** field links to that message.
+
+The app sends the filtered log compressed in `logGz` and the last 200,000 UTF-16 units as plain text in `log` for compatibility.
+If the service rejects the report with HTTP 413, the app can retry with just the last 12,000 units on whole lines.
 
 ## Setting it up
 

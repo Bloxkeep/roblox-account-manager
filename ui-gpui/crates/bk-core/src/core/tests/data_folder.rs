@@ -121,6 +121,7 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         damaged.len() == 1 && std::fs::read_to_string(&damaged[0]).unwrap_or_default() == "x",
         damaged.len(),
     );
+    c.check("invalid preferences report where parsing failed", read(&data, "error.log").contains("invalid prefs.json (Syntax, line 1, column 1)"), ());
     // Held by another program as Bloxkeep starts: not damaged, so this run's defaults aren't saved over it either.
     let prefs_file = data.join("prefs.json");
     // (Still held as it saves: once the file can be read again, a save puts its settings back and writes, prefs::read_again.)
@@ -399,6 +400,7 @@ fn prefs_save_failure(c: &mut Checks, data: &Path) {
         ok && !prefs::lock().save_failed() && std::fs::read_to_string(&file).unwrap_or_default().contains("\"trayHintShown\":true"),
         (),
     );
+    c.check("the log records when saving starts working again", read(data, "error.log").contains("Settings: prefs.json saved again."), ());
     // Let go within a moment: the retries get through, and nothing is reported.
     let before = lines();
     prefs::lock().tray_hint_shown = false;

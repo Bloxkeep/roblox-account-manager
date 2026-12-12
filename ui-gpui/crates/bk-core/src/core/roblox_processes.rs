@@ -690,16 +690,18 @@ fn start_sweeper(s: &mut ClosingState) {
 /// Asks its windows to close like their X, and terminates it 2 s later if still there; `force`
 /// terminates at once. The tray copy Roblox starts as a child of the closing client is ended too. All closes share
 /// one sweep, so closing ten takes no more snapshots than one.
+#[track_caller]
 pub fn close(pid: i32, force: bool) {
     // Every window Bloxkeep closes is said here, the one place they all pass (five callers wrote no line of their
     // own, audit 2026-11-15): with the caller's line before it, error.log shows who closed a window and why.
-    log::note_file(&format!("Roblox window {pid}: closed by Bloxkeep{}.", if force { ", at once" } else { "" }));
+    log::note_file(&format!("Roblox pid={pid} close requested by Bloxkeep force={force}"));
     // Held open until the sweep ends, so Windows can't give this pid to a new process meanwhile. None when
     // Roblox's anti-tamper refuses it.
     let keep = ProcHandle::open(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, pid);
     // It ended since the last process check and its id went to another process: nothing is closed.
     let (same, created, expected) = still_the_client(pid, keep.as_ref());
     if !same {
+        log::note_file(&format!("Roblox pid={pid} skipped close, original client no longer present"));
         drop(keep);
         // The tray copy it may have started as it ended is still swept.
         let mut s = closing();
@@ -712,8 +714,8 @@ pub fn close(pid: i32, force: bool) {
     let windows = if force { Vec::new() } else { top_level_windows(pid) };
     for &h in &windows {
         // SAFETY: plain posted message.
-        unsafe {
-            PostMessageW(w(h), WM_CLOSE, 0, 0);
+        if unsafe { PostMessageW(w(h), WM_CLOSE, 0, 0) } == 0 {
+            close_error(pid, "WM_CLOSE");
         }
     }
     if windows.is_empty() {
@@ -756,7 +758,7 @@ fn sweep_closing() {
         std::thread::sleep(SWEEP_TICK);
         // One bad tick must not end the loop for good.
         if crate::core::program::catch_unwind(sweep_once).is_err() {
-            log::note("Closing Roblox: a sweep failed.");
+            log::problem("Closing Roblox: a sweep failed.");
         }
         let mut s = closing();
         if s.map.is_empty() {
@@ -786,6 +788,7 @@ fn sweep_once() {
         if let Some(at) = kill_at {
             if now >= at {
                 if alive.contains(&pid) && same(pid, item.created) {
+                    log::warn_file(&format!("Roblox pid={pid} still running after close grace period, requesting force close"));
                     kill(pid);
                 }
                 if let Some(c) = closing().map.get_mut(&pid) {
@@ -814,6 +817,9 @@ fn sweep_once() {
             s.map.remove(&pid)
         };
         if let Some(c) = removed {
+            if alive.contains(&pid) && same(pid, c.created) {
+                log::write(&format!("Roblox pid={pid} still running at end of close sweep"));
+            }
             if c.handle != 0 {
                 // SAFETY: the handle `close` kept for this entry, closed once as the entry goes.
                 unsafe {
@@ -1839,13 +1845,24 @@ pub fn has_tray_icon(pid: i32) -> bool {
     find.found
 }
 
-/// Process.Kill: TerminateProcess with exit code -1; nothing when it is gone or refused.
+fn close_error(pid: i32, step: &str) {
+    let code = std::io::Error::last_os_error().raw_os_error().unwrap_or_default();
+    // A client disappearing between the snapshot and OpenProcess is expected.
+    if step == "OpenProcess" && code == 87 {
+        return;
+    }
+    log::warning(&format!("Roblox pid={pid} close failed at {step} (os error {code})"));
+}
+
+/// Process.Kill: TerminateProcess with exit code -1.
 pub fn kill(pid: i32) {
     const PROCESS_TERMINATE: u32 = 0x0001;
     if let Some(h) = ProcHandle::open(PROCESS_TERMINATE, pid) {
         // SAFETY: plain call on a handle with the right to end it.
-        unsafe {
-            TerminateProcess(h.0, u32::MAX);
+        if unsafe { TerminateProcess(h.0, u32::MAX) } == 0 {
+            close_error(pid, "TerminateProcess");
         }
+    } else {
+        close_error(pid, "OpenProcess");
     }
 }

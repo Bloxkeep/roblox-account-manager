@@ -385,7 +385,7 @@ impl App {
         {
             let (app, loaded, ids) = (self.clone(), loaded.clone(), data.accounts.iter().map(|a| a.user_id).collect::<Vec<_>>());
             rt::spawn(async move {
-                let _ = app.load_avatars(ids).await;
+                crate::core::log::background("load avatars", app.load_avatars(ids).await);
                 loaded.set(true);
             });
         }

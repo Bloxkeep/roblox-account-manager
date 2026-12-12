@@ -4,6 +4,59 @@
 use std::sync::OnceLock;
 
 static NOTE: OnceLock<fn(&str)> = OnceLock::new();
+static LOG: OnceLock<fn(LogKind, &str, &'static std::panic::Location<'static>)> = OnceLock::new();
+
+/// How a line from here goes into error.log (core/log.rs `from_base`).
+#[derive(Clone, Copy)]
+pub enum LogKind {
+    Note,
+    NoteFile,
+    /// An error, into the file only.
+    ErrorFile,
+    /// An error said at most once a minute from one place (a poller failing over and over).
+    Problem,
+    /// A warning said at most once a minute from one place.
+    Warning,
+    /// The same, into the file only.
+    WarningFile,
+}
+
+/// What the core sets: error.log for the lines written here, each with the place in the code that wrote it.
+pub fn set_log(log: fn(LogKind, &str, &'static std::panic::Location<'static>)) {
+    let _ = LOG.set(log);
+}
+
+#[track_caller]
+fn log(kind: LogKind, text: &str) {
+    let at = std::panic::Location::caller();
+    if let Some(f) = LOG.get() {
+        f(kind, text, at);
+    }
+}
+
+/// core::log::error_file.
+#[track_caller]
+pub fn error_file(text: &str) {
+    log(LogKind::ErrorFile, text);
+}
+
+/// core::log::problem.
+#[track_caller]
+pub fn problem(text: &str) {
+    log(LogKind::Problem, text);
+}
+
+/// core::log::warning.
+#[track_caller]
+pub fn warning(text: &str) {
+    log(LogKind::Warning, text);
+}
+
+/// A warning into error.log only (not the Console), at most once a minute from one place.
+#[track_caller]
+pub fn warning_file(text: &str) {
+    log(LogKind::WarningFile, text);
+}
 static NOTE_FILE: OnceLock<fn(&str)> = OnceLock::new();
 static ONLINE_ID: OnceLock<fn() -> Option<String>> = OnceLock::new();
 static IS_PICTURE: OnceLock<fn(&[u8]) -> bool> = OnceLock::new();
@@ -45,16 +98,22 @@ pub fn set_from_interface(is_picture: fn(&[u8]) -> bool) {
     let _ = IS_PICTURE.set(is_picture);
 }
 
-/// core::log::note.
+/// core::log::note, with the place that wrote it.
+#[track_caller]
 pub fn note(text: &str) {
-    if let Some(f) = NOTE.get() {
+    if LOG.get().is_some() {
+        log(LogKind::Note, text);
+    } else if let Some(f) = NOTE.get() {
         f(text);
     }
 }
 
-/// core::log::note_file.
+/// core::log::note_file, with the place that wrote it.
+#[track_caller]
 pub fn note_file(text: &str) {
-    if let Some(f) = NOTE_FILE.get() {
+    if LOG.get().is_some() {
+        log(LogKind::NoteFile, text);
+    } else if let Some(f) = NOTE_FILE.get() {
         f(text);
     }
 }

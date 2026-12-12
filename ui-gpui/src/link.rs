@@ -28,6 +28,53 @@ use serde_json::{Value, json};
 /// What a command came back with: its result, or the app's sentence for why it failed.
 pub type Reply = Result<Value, String>;
 
+struct Pending {
+    reply: oneshot::Sender<Reply>,
+    #[cfg(feature = "core")]
+    command: String,
+    #[cfg(feature = "core")]
+    started: std::time::Instant,
+    #[cfg(feature = "core")]
+    reported: bool,
+}
+
+type Waiting = Mutex<HashMap<u32, Pending>>;
+
+#[cfg(feature = "core")]
+static LOCAL: std::sync::OnceLock<std::sync::Weak<Waiting>> = std::sync::OnceLock::new();
+
+/// The independent window watcher can still see stalled calls when either event loop is blocked.
+/// A dialogue may legitimately take this long. Never time it out or retain any arguments.
+#[cfg(feature = "core")]
+pub fn check_pending() {
+    if let Some(waiting) = LOCAL.get().and_then(std::sync::Weak::upgrade) {
+        for command in overdue(&waiting) {
+            crate::core::log::warning(&format!("Interface: {command} still waiting for a reply after 30 s"));
+        }
+    }
+}
+
+#[cfg(feature = "core")]
+fn overdue(waiting: &Waiting) -> Vec<String> {
+    let mut waiting = waiting.hold();
+    waiting.retain(|_, task| !task.reply.is_canceled());
+    waiting.values_mut()
+        .filter(|task| !task.reported && task.started.elapsed().as_secs() >= 30)
+        .map(|task| {
+            task.reported = true;
+            task.command.clone()
+        })
+        .collect()
+}
+
+#[track_caller]
+fn link_error(reason: &'static str) {
+    #[cfg(feature = "core")]
+    crate::core::log::problem(&format!("Interface: {reason}"));
+    #[cfg(not(feature = "core"))]
+    eprintln!("Interface: {reason}");
+}
+
 #[derive(Clone)]
 pub struct Link {
     /// The app's core is in this process (src/core): no pipes, the window's handle goes straight to its shell.
@@ -35,7 +82,7 @@ pub struct Link {
     /// Our messages, in order, to the thread that writes them (as lines on the pipe; handed over as they are in this process).
     writer: Sender<Value>,
     next: Arc<AtomicU32>,
-    waiting: Arc<Mutex<HashMap<u32, oneshot::Sender<Reply>>>>,
+    waiting: Arc<Waiting>,
 }
 
 /// An event from the app: its name and data.
@@ -72,7 +119,7 @@ pub fn connect(name: &str) -> anyhow::Result<(Link, mpsc::UnboundedReceiver<Even
         {
             let mut m = waiting.hold();
             for (_, w) in m.drain() {
-                let _ = w.send(Err("Can't reach the app.".into()));
+                let _ = w.reply.send(Err("Can't reach the app.".into()));
             }
         }
         let _ = tx.unbounded_send(("linkClosed".into(), Value::Null));
@@ -81,22 +128,28 @@ pub fn connect(name: &str) -> anyhow::Result<(Link, mpsc::UnboundedReceiver<Even
 }
 
 /// One of the app's lines: a reply goes to whoever waits for it, an event to the window. False once nobody listens.
-fn take(line: &str, waiting: &Mutex<HashMap<u32, oneshot::Sender<Reply>>>, tx: &mpsc::UnboundedSender<Event>) -> bool {
+fn take(line: &str, waiting: &Waiting, tx: &mpsc::UnboundedSender<Event>) -> bool {
     // The parsed line is taken apart, not copied: a state event is the whole state, and a copy of it doubled what one
     // message held while it was handed over.
-    let Ok(Value::Object(mut msg)) = serde_json::from_str::<Value>(line) else { return true };
+    let Ok(Value::Object(mut msg)) = serde_json::from_str::<Value>(line) else {
+        link_error("invalid JSON received from the core");
+        return true;
+    };
     match msg.get("type").and_then(Value::as_str) {
         Some("reply") => {
-            let id = msg.get("id").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let Some(id) = msg.get("id").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()) else {
+                link_error("reply has no valid command id");
+                return true;
+            };
+            if !msg.get("ok").is_some_and(Value::is_boolean) {
+                link_error("reply missing its success flag");
+            }
             let reply = if msg.get("ok").and_then(Value::as_bool) == Some(true) {
                 Ok(msg.remove("result").unwrap_or(Value::Null))
             } else {
                 Err(msg.get("error").and_then(Value::as_str).unwrap_or("Unknown error").to_string())
             };
-            let w = waiting.hold().remove(&id);
-            if let Some(w) = w {
-                let _ = w.send(reply);
-            }
+            deliver(waiting, id, reply);
         }
         Some("event") => {
             let data = msg.remove("data").unwrap_or(Value::Null);
@@ -108,9 +161,22 @@ fn take(line: &str, waiting: &Mutex<HashMap<u32, oneshot::Sender<Reply>>>, tx: &
                 return false;
             }
         }
-        _ => {}
+        _ => link_error("unknown message type from the core"),
     }
     true
+}
+
+/// A reply to whoever waits for it; one said as late (check_pending) says when it came.
+fn deliver(waiting: &Waiting, id: u32, reply: Reply) {
+    let w = waiting.hold().remove(&id);
+    if let Some(w) = w {
+        #[cfg(feature = "core")]
+        if w.reported {
+            let outcome = if reply.is_ok() { "finished" } else { "failed" };
+            crate::core::log::note(&format!("Interface: {} {outcome} after {} s", w.command, w.started.elapsed().as_secs()));
+        }
+        let _ = w.reply.send(reply);
+    }
 }
 
 /// The line to the core in this process (src/core, the C# app moved to Rust): the same messages both ways, handed
@@ -126,21 +192,20 @@ pub fn local() -> (Link, mpsc::UnboundedReceiver<Event>) {
     let link = Link { local: true, writer: lines, next: Arc::new(AtomicU32::new(1)), waiting: Arc::default() };
     let (tx, rx) = mpsc::unbounded();
     let waiting = link.waiting.clone();
+    let _ = LOCAL.set(Arc::downgrade(&waiting));
     crate::core::gpui_host::set_receiver(move |message| take_local(message, &waiting, &tx));
     (link, rx)
 }
 
 /// One of the core's messages, handed over as it is: a reply goes to whoever waits for it, an event to the window.
 #[cfg(feature = "core")]
-fn take_local(message: crate::core::gpui_host::Message, waiting: &Mutex<HashMap<u32, oneshot::Sender<Reply>>>, tx: &mpsc::UnboundedSender<Event>) {
+fn take_local(message: crate::core::gpui_host::Message, waiting: &Waiting, tx: &mpsc::UnboundedSender<Event>) {
     use crate::core::gpui_host::Message;
     match message {
-        Message::Reply(id, reply) => {
-            let w = waiting.hold().remove(&(u64::try_from(id).unwrap_or(0) as u32));
-            if let Some(w) = w {
-                let _ = w.send(reply);
-            }
-        }
+        Message::Reply(id, reply) => match u32::try_from(id) {
+            Ok(id) => deliver(waiting, id, reply),
+            Err(_) => link_error("reply has no valid command id"),
+        },
         Message::Event(name, data) => {
             let _ = tx.unbounded_send((name, data));
         }
@@ -152,33 +217,53 @@ fn take_local(message: crate::core::gpui_host::Message, waiting: &Mutex<HashMap<
 }
 
 impl Link {
-    fn write(&self, msg: Value) {
-        let _ = self.writer.send(msg);
+    #[track_caller]
+    fn write(&self, msg: Value) -> bool {
+        if self.writer.send(msg).is_err() {
+            link_error("command channel closed before dispatch");
+            return false;
+        }
+        true
     }
 
     /// A command to the app (one of bridge.ts's COMMANDS); the receiver gets its reply.
+    #[track_caller]
     pub fn call(&self, cmd: &str, args: Value) -> oneshot::Receiver<Reply> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.waiting.hold().insert(id, tx);
-        self.write(json!({ "id": id, "cmd": cmd, "args": args }));
+        self.waiting.hold().insert(id, Pending {
+            reply: tx,
+            #[cfg(feature = "core")]
+            command: cmd.into(),
+            #[cfg(feature = "core")]
+            started: std::time::Instant::now(),
+            #[cfg(feature = "core")]
+            reported: false,
+        });
+        if !self.write(json!({ "id": id, "cmd": cmd, "args": args }))
+            && let Some(task) = self.waiting.hold().remove(&id)
+        {
+            let _ = task.reply.send(Err("Can't reach the app.".into()));
+        }
         rx
     }
 
     /// A command whose answer nobody waits for.
+    #[track_caller]
     pub fn send(&self, cmd: &str, args: Value) {
         // (Not put among the waiting: a command the app never answered left its entry there for good.)
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.write(json!({ "id": id, "cmd": cmd, "args": args }));
+        let _ = self.write(json!({ "id": id, "cmd": cmd, "args": args }));
     }
 
     /// Tells the app this window's handle, so it can lay the window inside its own.
+    #[track_caller]
     pub fn hello(&self, hwnd: isize) {
         #[cfg(feature = "core")]
         if self.local {
             return crate::core::gpui_host::window_made(hwnd);
         }
         let _ = self.local;
-        self.write(json!({ "type": "hello", "hwnd": hwnd }));
+        let _ = self.write(json!({ "type": "hello", "hwnd": hwnd }));
     }
 }

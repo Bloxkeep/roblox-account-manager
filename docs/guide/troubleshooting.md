@@ -87,6 +87,22 @@ Banned from one game only ("You created or used an account to avoid an enforceme
 
 ## Feedback
 
+### Where can I see a recent error?
+
+Open **Statistics › Console › Errors**. Click a source in brackets to narrow the list. **Copy** includes only the matching lines and hides account names. For a repeated error, `×3` means three occurrences. The time after the arrow is the most recent one.
+
+If the app closed or the Console doesn't show the error, open `error.log` in the data folder (normally `%LOCALAPPDATA%\Bloxkeep`). Find `[ERROR]` or `[CRASH]` near the time of the problem and read the preceding lines with the same `run=` value. The `thread=` field identifies the worker. A location such as `core/app/games.rs:329` points to the code that logged the event. Earlier entries are in `error.log.1`, then `error.log.2`. Avoid posting raw files publicly.
+
+If you see `still waiting for a reply`, the command has waited at least 30 seconds. Check for an open dialog, then look for the command name with `finished` or `failed` to see the outcome. When Bloxkeep cannot write the file, the Console still reports the write failure and when writing resumes.
+
+### Why did Roblox close or fail to rejoin?
+
+In `error.log`, find `Roblox UI action=` and the nearby `Roblox account` line. Follow `pid=` for one window. `window=opened` records the window appearing. Look for `state=ingame` to confirm a server connection.
+
+For `state=disconnected`, check `code=` and `reason=`. Follow `Rejoin: account` with the same short account ID for a skip reason, delay or retry. After a relaunch, follow the new PID. `source=history` marks states read from an existing log.
+
+`Close requested` records the request. `exit=` records a tracked process disappearing. An `exit=unrequested` line alone cannot confirm a crash. Some errors shown only inside the game leave no readable code.
+
 ### **Q:** How do I send feedback, with the error log?
 
 **A:** Go to **Settings › Bloxkeep › Send feedback › Write** (or Ctrl+K › "feedback"):
@@ -94,7 +110,7 @@ Banned from one game only ("You created or used an account to avoid an enforceme
 1. **What is it?**: **Something doesn't work** or **An idea**.
 2. **Message**, and **How to reach you** (optional) if you'd like an answer.
 3. **Add Bloxkeep's error log** is ticked for a bug. Account names, cookies and passwords are taken out first. Bloxkeep must be unlocked for this.
-4. **See exactly what will be sent** shows everything before it goes.
+4. **See exactly what will be sent** shows the message and up to the last 400 log lines. The report can include all three log files after privacy filtering.
 5. **Send**. You can send one message a minute.
 
 It goes to Bloxkeep's developer through Discord, with nothing else from your PC ([details](../feedback.md)).

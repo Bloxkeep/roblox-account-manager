@@ -31,6 +31,58 @@ use crate::core::{
     window_size_keeper::WindowSizeKeeper,
 };
 
+// Observation only. An orderly shutdown alone cannot tell who clicked X, and a missing
+// process without a shutdown marker isn't proof of a crash.
+#[derive(Default)]
+struct ClientExit {
+    hand_over: bool,
+    /// Who closed it, as close_plan has it (`end_label`); None when nobody did.
+    asked: Option<String>,
+    closed_by_roblox: bool,
+    memory_error: bool,
+    in_order: bool,
+}
+
+impl ClientExit {
+    fn label(&self) -> String {
+        match () {
+            _ if self.hand_over => "handover-pending".into(),
+            _ if self.asked.is_some() => self.asked.clone().unwrap_or_default(),
+            _ if self.closed_by_roblox => "replaced-by-roblox".into(),
+            _ if self.memory_error => "memory-error".into(),
+            _ if self.in_order => "orderly".into(),
+            _ => "unrequested".into(),
+        }
+    }
+}
+
+/// close_plan's end in one word for error.log's exit line: `closed:User`, `closed:Restart(Hung)`, `rejoin`, `reopen`.
+fn end_label(end: &End) -> Option<String> {
+    match end {
+        End::Closed { cause, .. } => Some(format!("closed:{cause:?}")),
+        End::Rejoin => Some("rejoin".into()),
+        End::Reopen(_) => Some("reopen".into()),
+        End::Unasked => None,
+    }
+}
+
+#[test]
+fn exit_evidence_distinguishes_automation_from_a_close_request() {
+    let mut e = ClientExit::default();
+    assert_eq!(e.label(), "unrequested");
+    e.in_order = true;
+    assert_eq!(e.label(), "orderly");
+    e.memory_error = true;
+    assert_eq!(e.label(), "memory-error");
+    e.closed_by_roblox = true;
+    assert_eq!(e.label(), "replaced-by-roblox");
+    e.asked = end_label(&End::Closed { cause: crate::core::close_plan::Cause::User, why: "" });
+    assert_eq!(e.label(), "closed:User");
+    e.asked = end_label(&End::Rejoin);
+    assert_eq!(e.label(), "rejoin");
+    assert_eq!(ClientExit { hand_over: true, ..Default::default() }.label(), "handover-pending");
+}
+
 /// How often Windows' process list is read while nothing of Roblox's runs and the window is in the tray.
 pub const IDLE_SCAN_INTERVAL: Duration = Duration::from_secs(15);
 /// The check runs on the core's thread, so Bloxkeep answers nothing meanwhile. When all is well it takes a few ms.
@@ -354,7 +406,8 @@ impl App {
                 });
                 self.note_roblox_lines(info.0, &format!("ended, last state {}", last.as_deref().unwrap_or("none")));
             }
-            if self.controller.logs.borrow().out_of_memory_at(info.0).is_some() {
+            let memory_error = self.controller.logs.borrow().out_of_memory_at(info.0).is_some();
+            if memory_error {
                 self.rejoin.ran_out_of_memory.borrow_mut().insert(id);
             }
             // Closed by Roblox because another client opened: no hand-over, no auto-rejoin. Only a window that closed in
@@ -401,6 +454,30 @@ impl App {
                 && (pids.iter().any(|p| {
                     !info.1.before.contains(p) && !claimed_now.contains(p) && !tray_copies.contains(p) && may_be_launch_of(tracker_of(*p).as_deref(), &info.1)
                 }) || (self.may_have_handed_to_updater(info.0) && roblox_processes::updater_running_since(info.1.started_at.get())));
+            let cause = ClientExit {
+                hand_over,
+                asked: end_label(&end),
+                closed_by_roblox,
+                memory_error,
+                in_order,
+            }.label();
+            let last = log.as_ref().map_or("unknown", |s| s.status.as_str());
+            let unexpected = cause == "unrequested" && !matches!(last, "left" | "disconnected" | "signedout");
+            let exit_line = format!(
+                "Roblox account {} pid={} exit={cause} last={last}{}{} elapsed_ms={}{}",
+                super::launching::short(id), info.0,
+                log.as_ref().and_then(|s| s.reason).map(|c| format!(" code={c}")).unwrap_or_default(),
+                ended_place.map(|p| format!(" place={p}")).unwrap_or_default(),
+                now.unix_ms().saturating_sub(info.1.started_at.get().unix_ms()).max(0),
+                if memory_error { " memory-error=true" } else { "" }
+            );
+            if memory_error {
+                log::write(&exit_line);
+            } else if unexpected {
+                log::warn(&exit_line);
+            } else {
+                log::note(&exit_line);
+            }
             if hand_over {
                 self.controller.pending.borrow_mut().push(info.1.clone());
                 set_seen_alive(self, &info.1, now);
@@ -420,7 +497,7 @@ impl App {
                     crate::threads::run(move || {
                         let pc = crate::core::system_memory::read();
                         let found = crate::core::roblox_crash_info::describe(pid, ran_for);
-                        log::note(&format!(
+                        log::warn(&format!(
                             "Window {pid} ended on its own (last log: {last}): {}. How: {}.",
                             found.as_deref().unwrap_or("no crash report, no Windows error record"),
                             roblox_exit::describe(exit.as_ref(), &pc, cpu)
@@ -665,7 +742,7 @@ impl App {
             rt::spawn({
                 let app = self.clone();
                 async move {
-                    let _ = app.refresh_latest_roblox().await;
+                    crate::core::log::background("check client version", app.refresh_latest_roblox().await);
                 }
             });
             rt::spawn({
@@ -813,7 +890,7 @@ impl App {
         if !self.controller.presence_busy.get() && now >= self.controller.next_presence.get() {
             let app = self.clone();
             rt::spawn(async move {
-                let _ = app.refresh_presence().await;
+                crate::core::log::background("refresh presence", app.refresh_presence().await);
             });
         }
     }
@@ -1084,6 +1161,7 @@ impl App {
                 tray_copies: Vec::new(),
                 handed_to_tray: Cell::new(false),
             });
+            super::launching::note_window(p.pid, &launch, "external", Stamp::utc_now());
             self.controller.running.borrow_mut().insert(account_id, (p.pid, launch));
             // Not one Bloxkeep opened: Settings' Maximise leaves it as the person has it.
             self.presets.maximised.borrow_mut().insert(p.pid, "ingame".to_string());

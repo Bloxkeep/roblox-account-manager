@@ -107,7 +107,7 @@ pub fn change_group(group: i64, user: i64, cookie: &str, join: bool, answered: O
     if !response.is_success() {
         return Err(refused("Roblox community", response.status, &response.text(), response.status == 401));
     }
-    let answer = parse_json(&response.text()).unwrap_or(Value::Null);
+    let answer = if response.body.is_empty() { Value::Null } else { parse_json(&response.text()).unwrap_or(Value::Null) };
     details["state"] = json!(if !join {
         "join"
     } else if answer["isPendingJoin"].as_bool().unwrap_or(details["approval"].as_bool().unwrap_or(false)) {

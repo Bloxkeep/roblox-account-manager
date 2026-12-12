@@ -327,7 +327,30 @@ pub fn renewed_cookies_waiting() -> bool {
 
 /// Every answer from Roblox passes here (C#'s CookieWatch): one to a request that carried a sign-in cookie may set a
 /// new one.
+#[track_caller]
 pub fn send(req: &HttpRequest, ct: &Cancel) -> Res<HttpResponse> {
+    let result = send_once(req, ct);
+    if !ct.is_cancelled() {
+        observed(req, &result);
+    }
+    result
+}
+
+/// A call Roblox rate-limited, failed on its side, or never answered, in error.log at most once a minute per address and
+/// place: the method, the address (net::loggable_address) and the status or kind of failure. Never the answer's body or
+/// the failure's text, which may carry a sign-in. Other refusals are said by the caller, which knows what they mean.
+#[track_caller]
+fn observed(req: &HttpRequest, result: &Res<HttpResponse>) {
+    let what = match result {
+        Ok(r) if r.status == 429 || r.status >= 500 => format!("returned {}", r.status),
+        Err(e) if is_fail_kind(e, TASK_CANCELED_EXCEPTION) => "timed out".into(),
+        Err(e @ Fail::Other(m)) if is_fail_kind(e, HTTP_REQUEST_EXCEPTION) => format!("got no answer ({})", crate::net::network_reason(m)),
+        _ => return,
+    };
+    crate::hooks::warning_file(&format!("HTTP: {} {} {what}", req.method, crate::net::loggable_address(&req.url)));
+}
+
+fn send_once(req: &HttpRequest, ct: &Cancel) -> Res<HttpResponse> {
     if ct.is_cancelled() {
         return Err(fail_of(TASK_CANCELED_EXCEPTION, "The request was canceled."));
     }

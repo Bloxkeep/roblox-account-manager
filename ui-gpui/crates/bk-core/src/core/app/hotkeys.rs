@@ -124,7 +124,7 @@ impl App {
             }
             let app = self.clone();
             rt::spawn(async move {
-                let _ = app.stop_recording().await;
+                crate::core::log::background("stop recording", app.stop_recording().await);
             });
             self.push_state();
         } else if (HOTKEY_MACRO_FIRST..HOTKEY_MACRO_FIRST + 9).contains(&id) && self.controller.vault.borrow().is_some() {

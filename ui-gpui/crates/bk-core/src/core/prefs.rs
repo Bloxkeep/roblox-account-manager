@@ -541,20 +541,22 @@ pub fn load() {
                 // What this run starts from, so a later save that can read the file again knows what changed since.
                 *UNREAD_START.lock().unwrap_or_else(|e| e.into_inner()) = Some(snapshot(&s, &language()));
                 drop(s);
-                log::note(&format!("prefs.json couldn't be opened ({:?}); this run's settings won't be saved over it until it can be read.", e.kind()));
+                log::warning(&format!("prefs.json couldn't be opened ({:?}); this run's settings won't be saved over it until it can be read.", e.kind()));
             }
             return;
         }
     };
     let root: Value = match serde_json::from_str(raw.trim_start_matches('\u{feff}')) {
         Ok(root) => root,
-        Err(_) => {
+        Err(e) => {
+            log::problem(&format!("Settings: invalid prefs.json ({:?}, line {}, column {})", e.classify(), e.line(), e.column()));
             // One that isn't JSON any more is kept aside first.
             keep_damaged();
             return;
         }
     };
     let Some(obj) = root.as_object() else {
+        log::problem("Settings: expected a JSON object in prefs.json");
         keep_damaged();
         return;
     };
@@ -967,8 +969,9 @@ fn keep_damaged() {
     if target.exists() {
         return;
     }
-    if std::fs::copy(prefs_path(), &target).is_ok() {
-        log::note("prefs.json couldn't be read; a copy was kept beside it and the settings start from their defaults.");
+    match std::fs::copy(prefs_path(), &target) {
+        Ok(_) => log::note("prefs.json couldn't be read; a copy was kept beside it and the settings start from their defaults."),
+        Err(e) => log::problem(&format!("Settings: could not preserve damaged prefs.json ({e})")),
     }
 }
 
@@ -1011,7 +1014,10 @@ fn read_again() -> bool {
     let file = match std::fs::read(prefs_path()) {
         Ok(bytes) => serde_json::from_str::<Value>(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}')).ok(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return false,
+        Err(e) => {
+            log::problem(&format!("Settings: cannot re-read prefs.json before saving ({e})"));
+            return false;
+        }
     };
     let Some(Value::Object(mut merged)) = file else {
         // Gone, or not JSON (kept aside first, as at start): nothing of the person's to keep, this run's settings saved.
@@ -1038,8 +1044,13 @@ fn read_again() -> bool {
         }
         merged.insert(key, value);
     }
-    let Ok(text) = serde_json::to_string(&Value::Object(merged)) else { return false };
-    if crate::core::durable_file::write_text(prefs_path(), &text).is_err() {
+    let Ok(text) = serde_json::to_string(&Value::Object(merged)) else {
+        log::problem("Settings: could not serialize merged preferences");
+        *UNREAD_START.lock().unwrap_or_else(|e| e.into_inner()) = Some(start);
+        return false;
+    };
+    if let Err(e) = crate::core::durable_file::write_text(prefs_path(), &text) {
+        log::problem(&format!("Settings: could not save merged preferences ({e})"));
         *UNREAD_START.lock().unwrap_or_else(|e| e.into_inner()) = Some(start);
         return false;
     }
@@ -1090,7 +1101,11 @@ pub fn save() -> bool {
     // Still under WRITTEN, so a later save's outcome can't be overtaken by this one's.
     match result {
         Ok(()) => {
-            lock().save_failed = false;
+            let mut state = lock();
+            state.save_failed = false;
+            if std::mem::take(&mut state.save_failure_logged) {
+                log::note("Settings: prefs.json saved again.");
+            }
             true
         }
         // The choice still applies for this session, and the next Save that works writes it all.
@@ -1213,7 +1228,7 @@ fn failed(s: &mut State, note: &str) -> bool {
     s.save_failed = true;
     if !s.save_failure_logged {
         s.save_failure_logged = true;
-        log::note(note);
+        log::write(&note);
     }
     false
 }

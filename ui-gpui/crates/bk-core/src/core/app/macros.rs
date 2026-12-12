@@ -612,7 +612,7 @@ impl App {
         if all {
             let app = self.clone();
             rt::spawn(async move {
-                let _ = app.stop_recording().await;
+                crate::core::log::background("stop recording", app.stop_recording().await);
             });
         }
         self.push_state();
@@ -794,7 +794,7 @@ impl App {
                 App::with(|app| {
                     let app = app.clone();
                     rt::spawn(async move {
-                        let _ = app.stop_recording().await;
+                        crate::core::log::background("stop recording", app.stop_recording().await);
                     });
                 })
             })
@@ -1102,14 +1102,14 @@ impl App {
             log::note("Macro recording: reached its 10 minutes.");
             let app = self.clone();
             rt::spawn(async move {
-                let _ = app.stop_recording().await;
+                crate::core::log::background("stop recording", app.stop_recording().await);
             });
         } else if let Some((true, account)) = full {
             log::note(&format!("Macro recording: reached a macro's {max} steps."));
             self.notify(&l::f("Recording stopped: a macro holds up to {0} steps.", &[&max]), "warn", "macro", account, true, None);
             let app = self.clone();
             rt::spawn(async move {
-                let _ = app.stop_recording().await;
+                crate::core::log::background("stop recording", app.stop_recording().await);
             });
         }
         if self.controller.vault.borrow().is_none() || self.macros.recorder.borrow().is_some() {
@@ -1256,7 +1256,7 @@ impl App {
     pub fn stop_macros_for_sleep(self: &Rc<Self>) {
         let app = self.clone();
         rt::spawn(async move {
-            let _ = app.stop_recording().await;
+            crate::core::log::background("stop recording", app.stop_recording().await);
         });
         if let Some(player) = self.macro_player() {
             player.stop(None, "locked", None, false);

@@ -509,20 +509,31 @@ pub fn guid_list(a: &Value, name: &str) -> Vec<Guid> {
 
 /// What the person is told: Bloxkeep's and Roblox's own sentences as they are, else a short fixed sentence. Windows'
 /// texts are in Windows' language and name internals, so they go to the log.
+#[track_caller]
 pub fn error_text(fail: &Fail) -> String {
+    if let Fail::Other(m) = fail && !vault::is_invalid_password(fail) {
+        if is_fail_kind(fail, HTTP_REQUEST_EXCEPTION) || is_fail_kind(fail, TASK_CANCELED_EXCEPTION) {
+            log::note(&format!("{}: {m}", fail_type_name(fail)));
+        } else {
+            log::write(fail);
+        }
+    }
+    user_message(fail)
+}
+
+// Command handling logs the operation and the failure together, then uses the same UI translation.
+fn user_message(fail: &Fail) -> String {
     match fail {
         Fail::User(m) => m.clone(),
         Fail::Roblox { message, .. } => message.clone(),
         Fail::Other(m) if vault::is_invalid_password(fail) => m.clone(),
         // HttpRequestException or TaskCanceledException (a call off: "cancelled", base::Cancel::check).
-        Fail::Other(m) if is_fail_kind(fail, HTTP_REQUEST_EXCEPTION) || is_fail_kind(fail, TASK_CANCELED_EXCEPTION) => {
-            log::note(&format!("{}: {m}", fail_type_name(fail))); // offline, most likely: the reason without a stack
+        Fail::Other(_) if is_fail_kind(fail, HTTP_REQUEST_EXCEPTION) || is_fail_kind(fail, TASK_CANCELED_EXCEPTION) => {
             l::t("Couldn't reach Roblox. Check your internet connection and try again.")
         }
         // The C#'s sentence by the exception's type: access denied, a file in use, unexpected JSON (an io::Error's text
         // ends with "(os error N)"; 5 is access denied).
         Fail::Other(m) => {
-            log::write(fail);
             match os_error_code(m) {
                 Some(5) => l::t("Windows denied access to the file."),
                 // Only the file errors (not found, path not found, in use, locked): out of memory (8), a small page file
@@ -538,7 +549,7 @@ pub fn error_text(fail: &Fail) -> String {
 }
 
 /// Windows' error number in an io::Error's text ("… (os error 2)"), as Win32Exception.NativeErrorCode.
-fn os_error_code(text: &str) -> Option<i32> {
+pub(crate) fn os_error_code(text: &str) -> Option<i32> {
     let at = text.rfind("(os error ")?;
     text[at + 10..].trim_end_matches(')').trim().parse().ok()
 }
@@ -599,6 +610,7 @@ impl App {
         str_of(a, name)
     }
 
+    #[track_caller]
     pub fn error_text(fail: &Fail) -> String {
         error_text(fail)
     }
@@ -736,10 +748,11 @@ impl App {
         }
     }
 
+    #[track_caller]
     pub fn toast(&self, text: &str, kind: &str) {
         // A warning or error the person saw is in error.log too (names and ids scrubbed): reports carry it.
         if kind == "warn" || kind == "error" {
-            log::note_file(&format!("Shown ({kind}): {}", self.scrub(text)));
+            log::shown(kind, &self.scrub(text));
         }
         self.emit("toast", json!({ "text": text, "kind": kind }));
     }
@@ -812,16 +825,17 @@ impl App {
         let reply = match outcome {
             Ok(result) => Message::Reply(id, Ok(result)),
             Err(fail) => {
-                // An unexpected failure is logged by error_text; which command it came from goes just before it.
+                // One record, even when several commands fail concurrently. Never include the arguments.
+                let message = user_message(&fail);
                 if matches!(fail, Fail::Other(_)) && !vault::is_invalid_password(&fail) {
-                    log::note(&format!("Command \"{asked}\" failed:"));
+                    log::write(&format!("Command \"{asked}\" failed: {}", self.scrub(fail.message())));
                 } else if !self.withheld(&asked) {
                     // What the person was told goes in error.log too, so a report never needs a screenshot to say why
                     // (error.log must cover every case). Names and ids scrubbed.
-                    let why = if vault::is_invalid_password(&fail) { "wrong password".to_string() } else { self.scrub(&error_text(&fail)) };
-                    log::note_file(&format!("Command \"{asked}\" refused: {why}"));
+                    let why = if vault::is_invalid_password(&fail) { "wrong password".to_string() } else { self.scrub(&message) };
+                    log::warn_file(&format!("Command \"{asked}\" refused: {why}"));
                 }
-                Message::Reply(id, Err(error_text(&fail)))
+                Message::Reply(id, Err(message))
             }
         };
         self.post(reply);
@@ -841,6 +855,12 @@ impl App {
         }
         if self.withheld(cmd) {
             return Err(Fail::user(l::t("Bloxkeep is locked.")));
+        }
+        // Command names only. Arguments may contain private links, player names or sign-in material.
+        if matches!(cmd, "launch" | "cancelLaunch" | "joinServer" | "switchServer" | "runPreset" | "closePreset"
+            | "closeAccounts" | "closeAll" | "setAutoRejoin" | "cancelRejoin")
+        {
+            log::note_file(&format!("Roblox UI action={cmd}"));
         }
         let result = self.dispatch_command(cmd, a).await?;
         // The lock screen came up while it ran: what it did stands, but its answer doesn't reach the lock screen.

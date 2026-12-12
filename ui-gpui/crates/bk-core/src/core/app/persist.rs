@@ -61,8 +61,7 @@ impl App {
                 if !self.is_vault(&vault) {
                     return; // locked meanwhile: closing finished the write
                 }
-                self.persist.save_failed.set(false);
-                self.persist.save_failures.set(0);
+                self.save_recovered();
                 self.on_vault_saved();
             }
             Err(ex) if self.is_vault(&vault) => {
@@ -88,8 +87,7 @@ impl App {
         self.note_open_sessions();
         match vault.save() {
             Ok(()) => {
-                self.persist.save_failed.set(false);
-                self.persist.save_failures.set(0);
+                self.save_recovered();
                 self.on_vault_saved();
                 true
             }
@@ -105,6 +103,13 @@ impl App {
         }
     }
 
+    fn save_recovered(&self) {
+        if self.persist.save_failed.replace(false) {
+            log::note(&format!("Vault: saved again after {} failed attempts.", self.persist.save_failures.get()));
+        }
+        self.persist.save_failures.set(0);
+    }
+
     /// Retried shortly, then less and less often up to every 5 minutes (an antivirus usually lets go within seconds; a
     /// sync client or read-only folder may not). Said once.
     pub fn save_failed(&self, ex: &Fail) {
@@ -112,6 +117,10 @@ impl App {
         let wait = (SAVE_DELAY.as_secs_f64() * f64::from(1u32 << shift)).min(MAX_SAVE_RETRY.as_secs_f64());
         self.persist.save_due.set(Some(Stamp::utc_now().plus_secs(wait)));
         self.persist.save_failures.set(self.persist.save_failures.get() + 1);
+        let failures = self.persist.save_failures.get();
+        if (failures as u32).is_power_of_two() {
+            log::warn_file(&format!("Vault: save attempt {failures} failed, retry scheduled in {wait:.0} s."));
+        }
         if !self.persist.save_failed.get() {
             self.toast(&l::f("Couldn't save data: {0}", &[&error_text(ex)]), "error");
         }

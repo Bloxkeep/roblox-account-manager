@@ -50,6 +50,16 @@ pub(super) fn short(id: Guid) -> String {
     id.to_string()[..8].to_string()
 }
 
+/// Bind the account to the PID. A window isn't proof of a join.
+#[track_caller]
+pub(super) fn note_window(pid: i32, launch: &PendingLaunch, source: &str, now: Stamp) {
+    log::note(&format!(
+        "Roblox account {} pid={pid} window={source} rejoin={} elapsed_ms={}{}",
+        short(launch.account_id), launch.rejoin, now.unix_ms().saturating_sub(launch.started_at.get().unix_ms()).max(0),
+        launch.target.as_ref().map(|t| format!(" target={}", t.place_id)).unwrap_or_default()
+    ));
+}
+
 /// DateTime.MinValue (0001-01-01), what a DateTime field never set holds.
 pub(super) fn min_stamp() -> Stamp {
     Stamp::from_unix_secs(-62_135_596_800)
@@ -329,8 +339,9 @@ impl App {
     pub async fn launch(self: &Rc<Self>, a: &Value) -> Res<Value> {
         let vault = require_vault(self)?;
         let accounts = self.in_launch_order(&Self::ids_of(a)); // several selected: the launch order from the ⋯ menu
-        self.check_can_launch(&accounts)?;
         let app_only = Self::bool_of(a, "appOnly");
+        log::note_file(&format!("Launch requested: accounts={} home={app_only} confirmed={}", accounts.len(), Self::bool_of(a, "force")));
+        self.check_can_launch(&accounts)?;
 
         let place_input = Self::str_of(a, "placeInput").trim().to_string();
         let job_id = Self::str_of(a, "jobId").trim().to_string();
@@ -801,7 +812,7 @@ impl App {
                         }
                     }
                     Err(ex) if !ct.is_cancelled() && (roblox_api::is_expected_error(&ex) || is_start_error(&ex) || matches!(ex, Fail::User(_))) => {
-                        log::note(&format!("Launch: account {} didn't open ({}).", short(account.id), launch_fail_kind(&ex)));
+                        log::write(&format!("Launch: account {} didn't open ({}).", short(account.id), launch_fail_kind(&ex)));
                         // Signed out only when the sign-in check agrees: an outage answers 401 for everyone.
                         let refused = ex.cookie_invalid() && !self.confirm_signed_out(account.id, &ct, false).await;
                         ct.check()?; // the check's own call off ends the launch, as its exception did
@@ -886,7 +897,7 @@ impl App {
                             waited += 300;
                         }
                         if is_running(self, account.id) {
-                            log::note(&format!("Launch: account {}'s window {} wouldn't close to move servers; it stays.", short(account.id), stuck.0));
+                            log::warn(&format!("Launch: account {}'s window {} wouldn't close to move servers; it stays.", short(account.id), stuck.0));
                             self.close_desk.withdraw(stuck.0, Cause::Switch); // it wouldn't close: it stays, and auto-rejoin still looks after it
                             i += 1;
                             continue;
@@ -935,7 +946,7 @@ impl App {
                 rt::spawn({
                     let app = self.clone();
                     async move {
-                        let _ = app.load_recent_games().await;
+                        crate::core::log::background("load recent games", app.load_recent_games().await);
                     }
                 });
             }
@@ -1363,6 +1374,7 @@ impl App {
                 remove_launch(&mut self.controller.pending.borrow_mut(), &launch);
                 remove_by(&mut self.launching.handed_over.borrow_mut(), &launch);
                 let close_it = closing_remove(&self, &launch);
+                note_window(pid, &launch, if handed.is_some() { "handover" } else { "opened" }, now);
                 if close_it {
                     log::note(&format!("Roblox window {pid} came up and was closed, as asked while it opened."));
                     self.ask_close(Some(launch.account_id), pid, Cause::User, Then::StayClosed, false);
@@ -1376,8 +1388,12 @@ impl App {
                     self.persist_soon(); // the open clients on disk (see persist)
                     let main = roblox_processes::main_window(pid);
                     // A box in place of a game window (an error at start): what it says.
-                    let words = window_report::small_window_words(main).map(|w| format!("; it shows {}", self.scrub(&w))).unwrap_or_default();
-                    log::note(&format!("Roblox window {pid} came up: {}{words}.", window_report::describe(main)));
+                    let window = window_report::describe(main);
+                    if let Some(words) = window_report::small_window_words(main) {
+                        log::warn(&format!("Roblox account {} pid={pid} possible startup dialog ({window}): {}", short(launch.account_id), self.scrub(&words)));
+                    } else {
+                        log::note_file(&format!("Roblox pid={pid} window details: {window}"));
+                    }
                     self.window_came_up();
                 }
                 changed = true;
@@ -1406,7 +1422,7 @@ impl App {
                         set_seen_alive(&self, &launch, now);
                         continue;
                     }
-                    log::note(&format!("Launch: account {}'s Roblox quit before its window came.", short(launch.account_id)));
+                    log::warn(&format!("Launch: account {}'s Roblox quit before its window came.", short(launch.account_id)));
                     let (in_a_row, handoff) = self.note_quit(&launch);
                     // What it left behind, off this thread: Roblox's crash report, Windows' error record with the fault. With
                     // neither, it ended itself (handing its launch on, or giving up as it started).
@@ -1455,7 +1471,7 @@ impl App {
                 closing_remove(&self, &launch);
                 let waiting = self.controller.pending.borrow().iter().any(|p| p.account_id == launch.account_id);
                 if !is_running(self, launch.account_id) && !waiting {
-                    log::note(&format!("Launch: gave up on account {}'s late window, none came.", short(launch.account_id)));
+                    log::write(&format!("Launch: gave up on account {}'s late window, none came.", short(launch.account_id)));
                     self.forget_scheduled_open(launch.account_id); // no client came of it
                 }
                 continue;
@@ -1489,11 +1505,7 @@ impl App {
             }
             remove_launch(&mut self.launching.late.borrow_mut(), &launch);
             let close_it = closing_remove(&self, &launch);
-            log::note(&format!(
-                "Roblox window {pid} came up late, {} s after its start{}.",
-                now.secs_since(launch.started_at.get()) as i64,
-                if close_it { "; closed, as asked meanwhile" } else { "" }
-            ));
+            note_window(pid, &launch, if close_it { "late-close-requested" } else { "late" }, now);
             if close_it {
                 self.ask_close(Some(launch.account_id), pid, Cause::User, Then::StayClosed, false);
                 let t = launch.target.as_ref();
@@ -1636,6 +1648,10 @@ impl App {
         restart: bool,
         open_retries: i32,
     ) -> Res<()> {
+        log::note_file(&format!(
+            "Roblox launch: account {} rejoin={rejoin} restart={restart} open-try={}{}",
+            short(account.id), open_retries + 1, target.as_ref().map(|t| format!(" target={}", t.place_id)).unwrap_or_default()
+        ));
         // A launcher installing the new build: a window opened now would be closed by it, or start the old one.
         if self.controller.roblox_updating.get() {
             log::note(&format!("Roblox start: account {} waits for Roblox's update to finish.", short(account.id)));
@@ -1668,7 +1684,7 @@ impl App {
         if own_client.is_none()
             && super::roblox_updates::ask_live_again(known, self.roblox_updates.latest_roblox_at.get(), Stamp::utc_now(), roblox_processes::get_player_pids().len())
         {
-            let _ = self.refresh_latest_roblox().await;
+            crate::core::log::background("check client version", self.refresh_latest_roblox().await);
         }
         // The settings as they are after the waits above (the C# reads its live settings object at each use).
         let custom_launcher = self.vault(|d| d.settings.custom_launcher.clone())?;
@@ -1974,6 +1990,7 @@ impl App {
     }
 
     /// `force`: end the process at once (a frozen client) instead of asking its windows to close first.
+    #[track_caller]
     pub fn close_accounts(&self, ids: &[Guid], force: bool) -> Value {
         self.close_accounts_for(ids, force, Cause::User)
     }
@@ -1988,10 +2005,13 @@ impl App {
             if matches!(cause, Cause::User | Cause::Stop) {
                 self.close_desk.hold_closed(id);
             }
+            let queued = self.controller.rejoin_queue.borrow().len();
             self.controller.rejoin_queue.borrow_mut().retain(|r| r.account_id != id);
+            let removed = queued.saturating_sub(self.controller.rejoin_queue.borrow().len());
             self.controller.rejoins_in_a_row.borrow_mut().remove(&id); // closed by the person: a client opened later counts its drops from one
             // A rejoin under way (looking for its player, getting its ticket, waiting for Roblox's update): called off.
-            if self.cancel_rejoin_under_way(id) {
+            let interrupted = self.cancel_rejoin_under_way(id);
+            if interrupted {
                 closed += 1;
                 self.push_state();
             }
@@ -1999,6 +2019,11 @@ impl App {
             // staying open untracked or, late, becoming the account's again.
             let mut theirs: Vec<Rc<PendingLaunch>> = pending(self).into_iter().filter(|p| p.account_id == id).collect();
             theirs.extend(self.launching.late.borrow().iter().filter(|p| p.account_id == id).cloned());
+            let running = run_of(self, id);
+            log::note_file(&format!(
+                "Close requested: account {} pid={} force={force} pending={} queued-removed={removed} rejoin-interrupted={interrupted}",
+                short(id), running.as_ref().map(|r| r.0.to_string()).unwrap_or_else(|| "none".into()), theirs.len()
+            ));
             for launch in theirs {
                 let added = self.close_when_it_shows(&launch);
                 if added {
@@ -2006,7 +2031,7 @@ impl App {
                     self.push_state();
                 }
             }
-            let Some(info) = run_of(self, id) else {
+            let Some(info) = running else {
                 continue;
             };
             // Counted as closed only when asked now; one already closing (a second Close) is said apart.
@@ -2026,7 +2051,12 @@ impl App {
         json!(closed + already)
     }
 
+    #[track_caller]
     pub fn close_all(&self, force: bool) -> Value {
+        log::note_file(&format!(
+            "Close all requested: force={force} queued={} launching={} rejoining={}",
+            self.controller.rejoin_queue.borrow().len(), self.controller.launch_cts.borrow().is_some(), self.controller.rejoin_cts.borrow().is_some()
+        ));
         // Also what is still opening: the launch in progress and a rejoin getting its ticket.
         let (launch, rejoin) = (self.controller.launch_cts.borrow().clone(), self.controller.rejoin_cts.borrow().clone());
         if let Some(c) = launch {
@@ -2254,7 +2284,7 @@ impl App {
             if self.still_joining(since) { ", some still joining" } else { "" }
         ));
         if tiles >= 2 {
-            let _ = self.arrange_windows(-1, true, false).await;
+            crate::core::log::background("arrange windows", self.arrange_windows(-1, true, false).await);
         }
     }
 
@@ -2318,13 +2348,14 @@ impl App {
     pub fn drop_pending(&self, launch: &Rc<PendingLaunch>, late: bool) {
         remove_launch(&mut self.controller.pending.borrow_mut(), launch);
         let closed = closing_remove(&self, launch);
-        log::note(&format!(
+        let report = format!(
             "Launch: stopped waiting for account {}'s window{}{}{}.",
             short(launch.account_id),
             if launch.rejoin { " (a rejoin)" } else { "" },
             if late { ", still taken if it comes late" } else { "" },
-            if closed { ", closed meanwhile" } else { "" }
-        ));
+            if closed { ", close requested meanwhile" } else { "" }
+        );
+        if closed { log::note(&report) } else { log::warn(&report) }
         let handed = remove_by(&mut self.launching.handed_over.borrow_mut(), launch);
         if let Some(handed) = handed
             && !closed
@@ -2342,7 +2373,7 @@ impl App {
             if !late && self.retry_open(&account, launch) {
                 return;
             }
-            log::note(&format!("Rejoin: account {} gave up, no Roblox window appeared (try {}).", short(account.id), launch.open_retries + 1));
+            log::write(&format!("Rejoin: account {} gave up, no Roblox window appeared (try {}).", short(account.id), launch.open_retries + 1));
             let n = self.name(&account);
             self.notify(&l::f("{0} didn't rejoin: no Roblox window appeared.", &[&n]), "warn", "rejoinFail", account.id, true, None);
         }

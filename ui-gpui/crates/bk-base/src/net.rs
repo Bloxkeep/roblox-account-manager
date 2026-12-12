@@ -73,29 +73,99 @@ pub fn calm(url: &str) {
     }
 }
 
+/// Why a request got no answer, in a few fixed words for error.log (never the message itself: it starts with the
+/// address, which can hold an account's id). ureq writes "<url>: <kind>[: message][: source]", so only what follows its
+/// kind is looked at; an io error from reading the answer has no address.
+pub fn network_reason(message: &str) -> &'static str {
+    const KINDS: [&str; 13] = [
+        "Dns Failed",
+        "Connection Failed",
+        "Network Error",
+        "Too Many Redirects",
+        "Bad Status",
+        "Bad Header",
+        "Bad URL",
+        "Unknown Scheme",
+        "Proxy failed to connect",
+        "Malformed proxy",
+        "Provided proxy credentials are incorrect",
+        "HTTP status error",
+        "Insecure request",
+    ];
+    let tail = KINDS.iter().filter_map(|k| message.find(k)).min().map_or(message, |at| &message[at..]);
+    let low = tail.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
+    if has(&["dns failed", "os error 11001", "os error 11004", "no such host", "host not known", "name or service not known"]) {
+        "name lookup failed"
+    } else if has(&["proxy"]) {
+        "proxy failed"
+    } else if has(&["certificate", "tls", "ssl"]) || (low.contains("handshake") && !low.contains("closing handshake")) {
+        "secure connection failed"
+    } else if has(&["os error 10054", "connection reset", "forcibly closed"]) {
+        "connection reset by the other side"
+    } else if has(&["os error 10053", "connection aborted", "aborted by the software"]) {
+        "connection aborted on this PC"
+    } else if has(&["os error 10061", "connection refused", "actively refused"]) {
+        "connection refused"
+    } else if has(&["os error 10060", "timed out", "timeout"]) {
+        "no answer in time"
+    } else if has(&["os error 10051", "os error 10065", "unreachable"]) {
+        "network unreachable"
+    } else if has(&["unexpected eof", "end of file", "connection closed", "broken pipe"]) {
+        "connection closed early"
+    } else if has(&["connection failed"]) {
+        "could not connect"
+    } else if has(&["too many redirects"]) {
+        "too many redirects"
+    } else if has(&["bad status", "bad header", "http status error"]) {
+        "bad answer"
+    } else if has(&["bad url", "unknown scheme", "insecure request"]) {
+        "bad address"
+    } else {
+        "cause not given"
+    }
+}
+
+/// `s` with every run of five or more digits (a user, place or game id) as "#".
+pub fn hide_ids(s: &str) -> String {
+    let mut out = String::new();
+    let mut run = String::new();
+    for ch in s.chars().chain(std::iter::once(' ')) {
+        if ch.is_ascii_digit() {
+            run.push(ch);
+            continue;
+        }
+        if run.len() >= 5 { out.push('#') } else { out.push_str(&run) }
+        run.clear();
+        out.push(ch);
+    }
+    out.pop();
+    out
+}
+
+/// An address as error.log may hold it: host and path, no scheme, query or fragment, ids as "#", and a path part
+/// that isn't written as an API's names are (lower-case letters, digits, "-", "_", ".") as "…": a name or a code
+/// there stays out.
+pub fn loggable_address(url: &str) -> String {
+    let bare = url.split(['?', '#']).next().unwrap_or_default();
+    let bare = bare.split_once("://").map_or(bare, |(_, rest)| rest);
+    let api_like = |part: &str| part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'));
+    let mut parts = bare.split('/');
+    let host = parts.next().unwrap_or_default().to_string();
+    let path: Vec<&str> = parts.map(|p| if api_like(p) { p } else { "…" }).collect();
+    hide_ids(&if path.is_empty() { host } else { format!("{host}/{}", path.join("/")) })
+}
+
 /// A call the interface made that failed, in error.log (every failure a person can meet must be there): what
 /// asked, the address without its query and with ids as "#", and why. The same failure of the same address is
 /// written once every five minutes, so a page polling while offline can't flood the log.
+#[track_caller]
 pub fn note_failed(what: &str, url: &str, why: &str) {
     use std::collections::HashMap;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     static SEEN: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
-    let ids = |s: &str| -> String {
-        let mut out = String::new();
-        let mut run = String::new();
-        for ch in s.chars().chain(std::iter::once(' ')) {
-            if ch.is_ascii_digit() {
-                run.push(ch);
-                continue;
-            }
-            if run.len() >= 5 { out.push('#') } else { out.push_str(&run) }
-            run.clear();
-            out.push(ch);
-        }
-        out.pop();
-        out
-    };
+    let ids = hide_ids;
     // A file's path names the Windows user (C:\Users\name\…), a PC's name may be the person's.
     let private = |s: String| -> String {
         ["USERNAME", "COMPUTERNAME"].iter().filter_map(|v| std::env::var(v).ok()).filter(|w| w.chars().count() >= 3).fold(s, |s, w| s.replace(&w, "[user]"))
@@ -116,13 +186,14 @@ pub fn note_failed(what: &str, url: &str, why: &str) {
         seen.insert(line.clone(), now);
     }
     #[cfg(feature = "core")]
-    crate::hooks::note_file(&line);
+    crate::hooks::error_file(&line);
     #[cfg(not(feature = "core"))]
     eprintln!("{line}");
 }
 
 /// One of Bloxkeep's own saved files read back. Missing is normal (nothing saved yet); one that can't be read, or isn't
 /// what was written (cut short, edited by hand), is in error.log, as the list then starts empty and the person sees it.
+#[track_caller]
 pub fn saved<T: serde::de::DeserializeOwned>(what: &str, path: &std::path::Path) -> Option<T> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
@@ -143,6 +214,7 @@ pub fn saved<T: serde::de::DeserializeOwned>(what: &str, path: &std::path::Path)
 }
 
 /// A file of Bloxkeep's written (or removed): a failure is in error.log, as what it keeps is lost at the next start.
+#[track_caller]
 pub fn wrote<E: std::fmt::Display>(what: &str, path: &std::path::Path, r: Result<(), E>) {
     if let Err(e) = r {
         note_failed(what, &path.to_string_lossy(), &format!("couldn't be written: {e}"));
@@ -168,6 +240,7 @@ pub fn note_worked(what: &str) {
 }
 
 /// A result the interface shows: its failure written as `note_failed` does (ids as "#", once every five minutes).
+#[track_caller]
 pub fn noted<T>(what: &str, r: Result<T, String>) -> Result<T, String> {
     if let Err(why) = &r {
         note_failed(what, "", why);
@@ -310,6 +383,7 @@ pub const CHAT_OFF: &str = "Roblox chat off";
 static ROBLOX_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A call to Roblox got no answer: written to error.log with its real error, and the connection looked at again soon.
+#[track_caller]
 pub fn unreachable(what: &str, url: &str, why: &str) -> String {
     note_failed(what, url, why);
     ROBLOX_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -341,4 +415,11 @@ pub fn why_words(i18n: &crate::i18n::I18n, why: &str) -> String {
     } else {
         why.to_string()
     }
+}
+
+#[test]
+fn loggable_address_keeps_the_api_and_drops_what_names_someone() {
+    assert_eq!(loggable_address("https://games.roblox.com/v1/games/1234567/servers/Public?cursor=abc"), "games.roblox.com/v1/games/#/servers/…");
+    assert_eq!(loggable_address("https://example.invalid/PRIVATE?name=PRIVATE"), "example.invalid/…");
+    assert_eq!(loggable_address("https://users.roblox.com/v1/users/authenticated"), "users.roblox.com/v1/users/authenticated");
 }

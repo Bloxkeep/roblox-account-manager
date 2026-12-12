@@ -87,6 +87,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     };
     let pending_len = || app.controller.pending.borrow().len();
 
+    let diagnostic_log = || std::fs::read_to_string(std::path::Path::new(dir).join("error.log")).unwrap_or_default();
     // Two accounts opening, each window naming its launch: each gets its own, whichever started first.
     app.controller.pending.borrow_mut().push(launch(a, 30.0, FIRST, None));
     app.controller.pending.borrow_mut().push(launch(b, 10.0, SECOND, None));
@@ -95,6 +96,14 @@ pub async fn run(c: &mut Checks, dir: &str) {
         "two launches, each window naming its own: each account gets its window",
         window(&app, a) == 1001 && window(&app, b) == 1002,
         format!("{} {}", window(&app, a), window(&app, b)),
+    );
+    let report = diagnostic_log();
+    c.check(
+        "window diagnostics bind each PID to its account, without the launch trackers",
+        report.contains(&format!("account {} pid=1001 window=opened rejoin=false", &a.to_string()[..8]))
+            && report.contains(&format!("account {} pid=1002 window=opened rejoin=false", &b.to_string()[..8]))
+            && !report.contains(FIRST) && !report.contains(SECOND),
+        (),
     );
     // A launch past its wait and the next account's still opening: the window that comes, naming the first, is the first's.
     reset(&app);
@@ -330,8 +339,15 @@ pub async fn run(c: &mut Checks, dir: &str) {
     }
     let closed_now = || closed_pids.lock().unwrap().clone();
     app.launching.late.borrow_mut().push(launch(a, 150.0, FIRST, None));
-    app.close_accounts(&[a], false);
+    app.handle("closeAccounts", &serde_json::json!({"ids":[a],"unused":"PRIVATE-ARGUMENT"})).await.unwrap();
     claim(&[(1010, Some(FIRST))]);
+    let report = diagnostic_log();
+    c.check(
+        "closing a pending launch records the UI command, pending count and late arrival without claiming an exit",
+        report.contains("Roblox UI action=closeAccounts") && report.contains("pid=none force=false pending=1")
+            && report.contains("pid=1010 window=late-close-requested") && !report.contains("pid=1010 exit=") && !report.contains("PRIVATE-ARGUMENT"),
+        (),
+    );
     c.check(
         "Close on an account whose window is late: that window is closed once it comes, not kept",
         window(&app, a) == 0 && closed_now().contains(&1010),
@@ -378,7 +394,14 @@ pub async fn run(c: &mut Checks, dir: &str) {
         len == 1 && tries == Some(1) && due.is_some_and(|d| d > Stamp::utc_now().plus_secs(5.0) && d < Stamp::utc_now().plus_secs(15.0)),
         len,
     );
-    app.controller.rejoin_queue.borrow_mut().clear();
+    app.handle("cancelRejoin", &serde_json::json!({"id":a})).await.unwrap();
+    let report = diagnostic_log();
+    c.check(
+        "the failed start, retry delay and cancellation of that queued attempt are traceable",
+        report.contains("opened no window; try 2 in 30 s") && report.contains("Roblox UI action=cancelRejoin")
+            && report.contains("cancelled by hand, queued-removed=1 interrupted=false") && app.controller.rejoin_queue.borrow().is_empty(),
+        (),
+    );
     rejoin(3);
     claim(&[]);
     let (len, tries, due) = {

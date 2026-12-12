@@ -199,14 +199,14 @@ impl App {
         } else {
             let app = self.clone();
             rt::spawn(async move {
-                let _ = app.refresh_presence().await;
+                crate::core::log::background("refresh presence", app.refresh_presence().await);
             });
         }
         self.spawn_load_avatars(user_ids);
         {
             let app = self.clone();
             rt::spawn(async move {
-                let _ = app.load_recent_games().await;
+                crate::core::log::background("load recent games", app.load_recent_games().await);
             });
         }
         self.refresh_robux_if_due(Stamp::utc_now()); // alongside those, not after them
@@ -326,6 +326,7 @@ impl App {
                 let mut launch = PendingLaunch::new(session.account_id, Default::default(), session.started_at, session.target.clone(), false, session.preset_id);
                 launch.fps_limit = session.fps_limit;
                 launch.home_screen = session.home_screen;
+                super::launching::note_window(session.pid, &launch, "restored", Stamp::utc_now());
                 self.controller.running.borrow_mut().insert(session.account_id, (session.pid, Rc::new(launch)));
                 // A light-AFK window was minimised once already, before Bloxkeep closed: one the person brought back up stays up.
                 self.presets.afk_minimised.borrow_mut().insert(session.pid);

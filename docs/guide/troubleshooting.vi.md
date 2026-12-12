@@ -87,6 +87,22 @@ Chỉ bị ban trong một game ("You created or used an account to avoid an enf
 
 ## Góp ý
 
+### Xem lỗi vừa xảy ra ở đâu?
+
+Mở **Thống kê › Console › Lỗi**. Bấm vào nguồn trong ngoặc vuông để lọc tiếp. **Sao chép** chỉ lấy các dòng khớp bộ lọc và ẩn tên tài khoản. Với lỗi lặp, `×3` nghĩa là đã xảy ra ba lần. Giờ sau mũi tên là lần gần nhất.
+
+Nếu ứng dụng đã đóng hoặc Console không có lỗi cần tìm, mở `error.log` trong thư mục dữ liệu (mặc định là `%LOCALAPPDATA%\Bloxkeep`). Tìm `[ERROR]` hoặc `[CRASH]` gần thời điểm xảy ra lỗi, rồi xem các dòng trước đó có cùng `run=`. Trường `thread=` cho biết luồng xử lý. Vị trí như `core/app/games.rs:329` là nơi mã nguồn ghi nhận sự kiện. Hai tệp cũ hơn lần lượt là `error.log.1` và `error.log.2`. Tránh đăng công khai tệp gốc.
+
+Nếu bạn thấy `still waiting for a reply`, lệnh đã chờ ít nhất 30 giây. Kiểm tra xem có hộp thoại đang chờ thao tác rồi tìm tên lệnh kèm `finished` hoặc `failed` để biết kết quả. Khi Bloxkeep không ghi được tệp, Console vẫn hiển thị lỗi ghi và thông báo khi ghi lại được.
+
+### Làm sao biết vì sao Roblox đóng hoặc không rejoin?
+
+Trong `error.log`, tìm `Roblox UI action=`, rồi tìm dòng `Roblox account` gần đó. Dùng `pid=` để xem diễn biến của một cửa sổ. `window=opened` cho biết cửa sổ đã xuất hiện. Tìm `state=ingame` để xác nhận Roblox đã kết nối đến server.
+
+Khi thấy `state=disconnected`, xem `code=` và `reason=`. Tìm `Rejoin: account` cùng mã tài khoản rút gọn để xem lý do bỏ qua, thời gian chờ hoặc lần thử tiếp theo. Sau khi mở lại, kiểm tra PID mới. `source=history` đánh dấu trạng thái đọc lại từ log có sẵn.
+
+`Close requested` ghi lúc Bloxkeep nhận lệnh đóng. `exit=` ghi lúc Bloxkeep không còn thấy tiến trình đã theo dõi. `exit=unrequested` chưa đủ để kết luận Roblox bị crash. Lỗi chỉ hiện trong game có thể thiếu mã nếu Roblox không ghi ra log.
+
 ### **H:** Gửi góp ý kèm nhật ký lỗi thế nào?
 
 **Đ:** Vào **Cài đặt › Bloxkeep › Gửi góp ý › Viết góp ý** (hoặc Ctrl+K rồi gõ "góp ý"):
@@ -94,7 +110,7 @@ Chỉ bị ban trong một game ("You created or used an account to avoid an enf
 1. **Bạn muốn gửi gì?**: **Báo lỗi** hoặc **Góp ý, ý tưởng**.
 2. **Nội dung**, và **Cách liên hệ với bạn** (không bắt buộc) nếu bạn muốn được trả lời.
 3. Ô **Gửi kèm nhật ký lỗi của Bloxkeep** được tích sẵn khi báo lỗi. Tên tài khoản, cookie và mật khẩu được xóa trước khi gửi. Bloxkeep phải đang mở khóa mới gửi kèm được.
-4. **Xem đúng những gì sẽ gửi đi** cho xem toàn bộ nội dung trước khi gửi.
+4. **Xem đúng những gì sẽ gửi đi** hiển thị lời nhắn và tối đa 400 dòng cuối của nhật ký. Báo cáo có thể kèm cả ba tệp nhật ký đã lọc thông tin riêng tư.
 5. Bấm **Gửi**. Mỗi phút chỉ gửi được một lần.
 
 Lời nhắn đi thẳng tới người làm Bloxkeep qua Discord, không kèm gì khác từ máy bạn ([chi tiết](../feedback.md), tiếng Anh).

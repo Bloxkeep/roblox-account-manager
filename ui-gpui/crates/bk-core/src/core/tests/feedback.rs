@@ -202,7 +202,15 @@ pub async fn run(c: &mut Checks, dir: &str) {
     c.check("locked: the log is refused", user_error(&locked).is_some(), &locked);
     unlock(&app).await;
 
+    for _ in 0..4 {
+        crate::core::log::write(&"Check: repeated before preview");
+    }
     let preview = text_of(&call(&app, "feedbackPreview", args("The mini window forgets its size.", true, "bug")).await, "preview");
+    c.check(
+        "preview includes the last pending repeats with their source",
+        preview.contains("core/tests/feedback.rs:") && preview.matches("3 more times").count() == 1,
+        (),
+    );
     let secrets: Vec<String> = ["NoobMaster99", "noobmaster99", "Noobie", "4815162342", "hunter2pass", "ABC123", "_|WARNING", "abcDEF", "someone@example.com"]
         .iter()
         .map(|s| s.to_string())

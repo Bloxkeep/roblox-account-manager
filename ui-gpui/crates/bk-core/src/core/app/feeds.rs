@@ -158,7 +158,7 @@ impl App {
         let app = self.clone();
         rt::spawn(async move {
             // C#: `_ = LoadFeedGamesAsync()`: its failure goes unobserved.
-            let _ = app.load_feed_games().await;
+            crate::core::log::background("load feed games", app.load_feed_games().await);
         });
         self.feeds_changed();
     }

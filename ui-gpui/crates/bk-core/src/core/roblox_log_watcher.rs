@@ -68,6 +68,68 @@ impl ClientState {
     }
 }
 
+// Keep only typed data from the parser. A single read can contain the whole join, drop and recovery.
+// Never include a job id, kick text, account, URL, or the original line here.
+#[derive(Clone, Copy, PartialEq)]
+struct ClientEvent {
+    stage: &'static str,
+    place: Option<i64>,
+    reason: Option<i32>,
+    ban: bool,
+    at: Stamp,
+}
+
+impl ClientEvent {
+    fn current(tail: &Tail) -> Option<Self> {
+        let s = tail.state.as_ref()?;
+        let stage = match s.status.as_str() {
+            "joining" if tail.join_challenged.is_some() => "challenge",
+            "joining" if s.person_started && s.job_id.is_none() => "roblox-play",
+            "joining" => "joining",
+            "ingame" if tail.leaving => "leaving",
+            "ingame" if s.teleport_started.is_some() => "teleport",
+            "ingame" => "ingame",
+            "left" if s.never_joined => "left-before-join",
+            "left" => "left",
+            "signedout" => "signedout",
+            "disconnected" => "disconnected",
+            _ => return None,
+        };
+        let at = match stage {
+            "teleport" => s.teleport_started.unwrap_or(s.at),
+            "challenge" => tail.join_challenged.unwrap_or(s.at),
+            _ => s.at,
+        };
+        let drop = stage == "disconnected";
+        Some(Self { stage, place: s.place_id, reason: if drop { s.reason } else { None }, ban: drop && s.banned_by_game, at })
+    }
+
+    fn report(self, pid: i32, initial: bool) {
+        let mut line = format!("Roblox pid={pid} state={}", self.stage);
+        if let Some(place) = self.place {
+            line.push_str(&format!(" place={place}"));
+        }
+        if let Some(code) = self.reason {
+            let name = crate::roblox_codes::why(code).map_or("unknown", |c| c.name);
+            line.push_str(&format!(" code={code} reason={name}"));
+        }
+        if self.ban {
+            line.push_str(" game-ban=true");
+        }
+        if initial {
+            line.push_str(" source=history");
+        }
+        if self.stage != "leaving" {
+            line.push_str(&format!(" at={}", self.at.to_iso()));
+        }
+        match self.stage {
+            "disconnected" | "challenge" => log::write(&line),
+            "signedout" | "left-before-join" => log::warn(&line),
+            _ => log::note(&line),
+        }
+    }
+}
+
 static SERIAL: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone)]
@@ -117,6 +179,8 @@ pub(crate) struct Tail {
     other: VecDeque<Kept>,
     last_lines: VecDeque<Kept>,
     lines_read: u64,
+    live: bool,
+    events: VecDeque<ClientEvent>,
 }
 
 impl Tail {
@@ -154,7 +218,38 @@ impl Tail {
             other: VecDeque::new(),
             last_lines: VecDeque::new(),
             lines_read: 0,
+            live: false,
+            events: VecDeque::new(),
         }
+    }
+
+    fn observe(&mut self, before: Option<ClientEvent>) {
+        let Some(event) = ClientEvent::current(self) else { return };
+        if before == Some(event) {
+            return;
+        }
+        // A numeric code or game ban can refine the reason a few lines later in the same read.
+        if event.stage == "disconnected" && self.events.back().is_some_and(|e| e.stage == event.stage && e.at == event.at) {
+            self.events.pop_back();
+        }
+        if self.events.len() == 12 {
+            self.events.pop_front();
+        }
+        self.events.push_back(event);
+    }
+
+    fn report_events(&mut self) {
+        // The search can read hours of an existing session. Report just its current state and recent transitions.
+        let now = Stamp::utc_now();
+        if !self.live && let Some(at) = self.out_of_memory {
+            log::write(&format!("Roblox pid={} memory allocation failed source=history at={}", self.pid, at.to_iso()));
+        }
+        while let Some(event) = self.events.pop_front() {
+            if self.live || self.events.is_empty() || now.secs_since(event.at).abs() < 30.0 {
+                event.report(self.pid, !self.live);
+            }
+        }
+        self.live = true;
     }
 
     /// The log came back shorter than what was read (cut short, or replaced under the same name): read again from the
@@ -162,7 +257,10 @@ impl Tail {
     /// open server count, a state, a kick waiting for its disconnect).
     fn restart(&mut self) {
         let fresh = Tail::new(std::mem::take(&mut self.path), self.pid);
-        *self = Tail { serial: self.serial, ..fresh };
+        if self.live {
+            log::warn_file(&format!("Roblox pid={} log truncated, reading from start", self.pid));
+        }
+        *self = Tail { serial: self.serial, live: self.live, ..fresh };
     }
 }
 
@@ -382,7 +480,7 @@ pub struct RobloxLogWatcher {
     /// Logs not asked about again, compared without regard to case (kept lower case).
     foreign: HashSet<String>,
     /// (FirstSeen, NextTry, Wait in seconds).
-    unmatched: HashMap<i32, (Stamp, Stamp, f64)>,
+    unmatched: HashMap<i32, (Stamp, Stamp, f64, bool)>,
     /// On a worker: asking Windows who holds a file open takes 15-50 ms a file (up to 40 logs right after a start).
     search: Option<std::sync::mpsc::Receiver<std::thread::Result<LogSearch>>>,
     /// Each log with the offset read from, the new one and the text (None: nothing new).
@@ -565,14 +663,18 @@ impl RobloxLogWatcher {
         }
         for &pid in pids {
             if !self.tails.contains_key(&pid) {
-                self.unmatched.entry(pid).or_insert((now, now, FIRST_WAIT_SECS));
+                let (since, _, _, warned) = self.unmatched.entry(pid).or_insert((now, now, FIRST_WAIT_SECS, false));
+                if !*warned && now.secs_since(*since) >= GIVE_UP_SECS && self.search.is_none() {
+                    *warned = true;
+                    log::warn(&format!("Roblox pid={pid} no matching log after {GIVE_UP_SECS}s, game state unavailable"));
+                }
             }
         }
         if self.search.is_none() && self.unmatched.values().any(|u| now >= u.1 && now.secs_since(u.0) < GIVE_UP_SECS) {
             // Only a due client starts the search, but every client without a log takes part.
             self.start_search(pids);
             for u in self.unmatched.values_mut() {
-                *u = (u.0, now.plus_secs(u.2), (u.2 * 2.0).min(MAX_WAIT_SECS));
+                *u = (u.0, now.plus_secs(u.2), (u.2 * 2.0).min(MAX_WAIT_SECS), u.3);
             }
         }
         // Read on a worker: reading a log Roblox is writing can take a second or more (a real PC: 0.2-1.8 s on the
@@ -584,7 +686,7 @@ impl RobloxLogWatcher {
             // On the shared pool: a thread made per poll leaked a little of the NVIDIA driver's memory each time.
             let (tx, rx) = std::sync::mpsc::channel();
             crate::threads::run(move || {
-                let _ = tx.send(wanted.into_iter().map(|(pid, serial, path, offset)| (pid, serial, offset, read_chunk(&path, offset))).collect());
+                let _ = tx.send(wanted.into_iter().map(|(pid, serial, path, offset)| (pid, serial, offset, read_chunk(pid, &path, offset))).collect());
             });
             self.reading = Some(rx);
         }
@@ -602,7 +704,7 @@ impl RobloxLogWatcher {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 // The read panicked: its sender was dropped unanswered.
                 self.reading = None;
-                log::note("Roblox logs: a log read failed.");
+                log::problem("Roblox logs: a log read failed.");
                 return false;
             }
         };
@@ -650,7 +752,7 @@ impl RobloxLogWatcher {
         let result = match answer {
             Ok(result) => result,
             Err(_) => {
-                log::note("Roblox logs: the search for logs failed.");
+                log::problem("Roblox logs: the search for logs failed.");
                 return;
             }
         };
@@ -660,8 +762,9 @@ impl RobloxLogWatcher {
             self.foreign.retain(|p| listed.contains(p));
         }
         self.foreign.extend(result.foreign.iter().map(|p| p.to_lowercase()));
-        for tail in result.found {
+        for mut tail in result.found {
             if pids.contains(&tail.pid) && !self.tails.contains_key(&tail.pid) && !self.tails.values().any(|t| t.path.eq_ignore_ascii_case(&tail.path)) {
+                tail.report_events();
                 self.tails.insert(tail.pid, tail);
             }
         }
@@ -753,7 +856,7 @@ fn read_more(tail: &mut Tail) -> bool {
 }
 
 fn read(tail: &mut Tail) -> bool {
-    let (offset, text) = read_chunk(&tail.path, tail.offset);
+    let (offset, text) = read_chunk(tail.pid, &tail.path, tail.offset);
     if offset < tail.offset {
         tail.restart(); // see take_reads
     }
@@ -764,7 +867,7 @@ fn read(tail: &mut Tail) -> bool {
     }
 }
 
-fn read_chunk(path: &str, offset: i64) -> (i64, Option<String>) {
+fn read_chunk(pid: i32, path: &str, offset: i64) -> (i64, Option<String>) {
     let attempt = || -> std::io::Result<(i64, Option<String>)> {
         // Its size first, which opens no handle (so no antivirus scan of the file): a log that didn't grow, as most
         // don't between two ticks, isn't opened at all (reads of 0.2–1.8 s were seen on a real PC).
@@ -809,7 +912,12 @@ fn read_chunk(path: &str, offset: i64) -> (i64, Option<String>) {
         }
         Ok((offset + read as i64, Some(String::from_utf8_lossy(&buffer[..read]).into_owned())))
     };
-    attempt().unwrap_or((offset, None))
+    attempt().unwrap_or_else(|err| {
+        if pid > 0 && err.kind() != std::io::ErrorKind::NotFound {
+            log::warning(&format!("Roblox pid={pid} log read failed ({:?}, os error {})", err.kind(), err.raw_os_error().unwrap_or_default()));
+        }
+        (offset, None)
+    })
 }
 
 /// MemoryExtensions.EnumerateLines: split at CR, LF, CRLF, NEL, LS, PS and FF.
@@ -849,7 +957,18 @@ pub(crate) fn apply_text(tail: &mut Tail, read: &str) -> bool {
     let before = tail.state.clone();
     for line in enumerate_lines(&text[..end]) {
         keep_line(tail, line);
+        let prior = if tail.pid > 0 { ClientEvent::current(tail) } else { None };
+        let oom = tail.out_of_memory;
         apply(tail, line);
+        if tail.pid > 0 {
+            tail.observe(prior);
+            if tail.live && oom != tail.out_of_memory {
+                log::write(&format!("Roblox pid={} memory allocation failed", tail.pid));
+            }
+        }
+    }
+    if tail.live {
+        tail.report_events();
     }
     tail.state != before
 }
@@ -956,7 +1075,7 @@ fn push_kept(ring: &mut VecDeque<Kept>, kept: Kept, most: usize) {
 }
 
 fn keep_line(tail: &mut Tail, line: &str) {
-    if line.trim().is_empty() || (NEVER_KEPT.is_match(line) && !(ROBLOX_OUTPUT.is_match(line) && !NEVER_KEPT_WORDS.is_match(line))) {
+    if line.contains(KICK_MARK) || line.trim().is_empty() || (NEVER_KEPT.is_match(line) && !(ROBLOX_OUTPUT.is_match(line) && !NEVER_KEPT_WORDS.is_match(line))) {
         return;
     }
     tail.lines_read += 1;
@@ -1293,6 +1412,38 @@ fn remember_reason(tail: &mut Tail, code: i32, rank: i32) {
         tail.pending_reason = Some(code);
         tail.pending_reason_rank = rank;
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_diagnostics() {
+    let mut tail = Tail::new(String::new(), 4101);
+    let joining = "[FLog::Output] ! Joining game 'ad0123-beef-4444' place 1234";
+    let connected = "[FLog::Network] serverId: PRIVATE";
+    let dropped = "[FLog::Network] Disconnect reason received: 277";
+    apply_text(&mut tail, &format!("{joining}\n{connected}\n"));
+    tail.report_events();
+    for _ in 0..20 {
+        apply_text(&mut tail, "PRIVATE\n");
+    }
+    // One read contains both the drop and a new game. The disconnect's last line is split across reads.
+    apply_text(&mut tail, &format!("{dropped}\n{dropped}\n[FLog::Network] Time to disconnect "));
+    apply_text(&mut tail, &format!("replication data\n{LAUNCH_MARK}\n{joining}\n{connected}\n{TELEPORT_MARK}\n{TELEPORT_MARK}\n"));
+    apply_text(&mut tail, &format!("{joining}\n{connected}\n{LEAVING_MARK}\n{DISCONNECTED_MARK}\n"));
+    apply_text(&mut tail, &format!("{LAUNCH_MARK}\n{LEAVING_MARK}\n{SIGNED_OUT_MARK}\n"));
+    apply_text(&mut tail, &format!("{LAUNCH_MARK}\ngamejoin.PRIVATE/v1/join-game challengedByGcs\n"));
+    apply_text(&mut tail, &format!("{joining}\n{CONNECT_FAILED_MARK} Disconnect code: 9876\n"));
+    apply_text(&mut tail, &format!(
+        "{joining}\n{connected}\nServer Kick Message: PRIVATE; Metadata: {{\"moderatorType\":\"PRIVATE\"}}\n[FLog::Network] Disconnect reason received: 267\n"
+    ));
+    apply_text(&mut tail, "RBXCRASH: OutOfMemory\nRBXCRASH: OutOfMemory\n");
+    // An unmatched client shouldn't produce warnings every tick.
+    let mut watcher = RobloxLogWatcher::new();
+    let old = Stamp::utc_now().plus_secs(-180.0);
+    watcher.unmatched.insert(4103, (old, old, FIRST_WAIT_SECS, false));
+    watcher.poll(&[4103]);
+    watcher.poll(&[4103]);
+    watcher.poll(&[]);
+    assert!(watcher.unmatched.is_empty());
 }
 
 /// Roblox's ban API fills moderatorType and beginTimestamp; a plain kick leaves the metadata empty.
