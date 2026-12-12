@@ -140,13 +140,30 @@ def christmas(s):
     return s[:at] + "<defs>" + "".join(_fades) + "</defs>" + s[at:]
 
 
-SCENES = {"christmas": christmas}
+def summer(s):
+    """The umbrella's shadow lay towards the sun (1184,170); it goes to the side away from it, with the pole's."""
+    old = re.search(r'<path d="(M1126,878 L1120\.5,884\.2[^"]+)" fill="#b8925e" fill-opacity="0\.6"/>', s)
+    foot, h = (896, 884), 190
+    dx, dy = -0.45 * h, 0.12 * h              # where the canopy's shadow lands: away from the sun, towards us
+    moved = f'<path transform="translate({dx - 70:.1f},{dy + 6:.1f})" d="{old.group(1)}"/>'
+    pole = (f'<path d="M{foot[0] - 3},{foot[1]} L{foot[0] - 0.45 * 234 - 2:.1f},{foot[1] + 0.12 * 234:.1f} '
+            f'L{foot[0] - 0.45 * 234 + 2:.1f},{foot[1] + 0.12 * 234 + 1:.1f} L{foot[0] + 3},{foot[1]} Z"/>')
+    return s[:old.start()] + f'<g id="cast" fill="#b8925e" opacity="0.6">{moved}{pole}</g>' + s[old.end():]
+
+
+def flametree(s):
+    """The bike stands in the sun (256,160) beside the tree's shade: its shadow lies to its right, not under it."""
+    old = re.search(r'<path d="M1216,922 [^"]+" fill="#8a7050" fill-opacity="0\.3"/>', s)
+    return s[:old.start()] + '<g id="cast" transform="translate(40,6)">' + old.group(0) + '</g>' + s[old.end():]
+
+
+SCENES = {"christmas": christmas, "summer": summer, "flametree": flametree}
 
 
 if __name__ == "__main__":
     name, path = sys.argv[1], sys.argv[2]
     s = open(path, encoding="utf-8").read()
-    if "c_front" in s:
+    if "c_front" in s or 'id="cast"' in s:
         sys.exit(f"{path}: already done")
     open(path, "w", encoding="utf-8", newline="").write(SCENES[name](s))
     print(name, "shadows cast")
