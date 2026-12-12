@@ -13,7 +13,7 @@ import random
 import re
 import sys
 
-from forest import PINE_GROUP, edge_fn, mix, pick
+from forest import PINE_GROUP, PINE_TRUNK, edge_fn, mix, pick
 from trees import tree
 
 # Half the width of a kind's crown, as a part of its height (for its shadow).
@@ -230,7 +230,7 @@ SEATS = {
     # snap: feet put this far under the top of the ground they stand on (trees on a rock grow on its top, not
     # out of its wall). light: where the light comes from; shade: the colour shadows take on that ground; length: a shadow's length
     # for the tree's height (a high or soft light gives short, faint ones); water: fills that are water.
-    "aurora": dict(light=(800, 150), shade="#02060c", alpha=0.22, length=0.25, water=["url(#l14)", "url(#l13)"],
+    "aurora": dict(light=(800, 150), shade="#02060c", alpha=0.22, length=0.25, water=["url(#l14)", "url(#l13)"], mirror=800,
                    kinds={"spruce": 3, "gappy": 1.5, "fir": 1, "birch": 1.5, "oval": 1}, keep=0.6),
     "christmas": dict(light=(288, 180), shade="#3c4c78", alpha=0.3, length=0.3, snow=True,
                       kinds={"spruce": 3, "fir": 2, "gappy": 1, "birch": 1.5, "bare": 1.5}, keep=0.6),
@@ -292,6 +292,14 @@ def seat(name, src, dst, seed=11):
     rng = random.Random(seed)
     lx, ly = cfg["light"]
     edits = []            # (start, end, text), applied from the end
+    # The old stamps' reflections (each stamp flipped about the waterline, see-through): taken out, and given back
+    # as the reflection of the tree that now stands there.
+    flips = []
+    if cfg.get("mirror"):
+        fpat = re.compile(r'<g transform="translate\(([-\d.]+),([-\d.]+)\) scale\([-\d.]+,-[\d.]+\)" opacity="([\d.]+)">(?:(?!</g>).)*?' + re.escape(PINE_TRUNK) + r'.*?</g>', re.S)
+        for f in fpat.finditer(s):
+            flips.append((float(f.group(1)), f.start(), f.end(), f.group(3)))
+            edits.append((f.start(), f.end(), ""))
     grounds = {}          # file index of a ground shape holding trees -> its element
     dropped = 0
     for m, (x, y, k) in zip(groups, trees):
@@ -340,6 +348,12 @@ def seat(name, src, dst, seed=11):
                                   alpha=cfg["alpha"], shade=cfg["shade"], grass=not cfg.get("snow"))
             under_t, over_t = "".join(under), "".join(ovr)
         edits.append((m.start(), m.end(), '<g class="tree">' + under_t + body + over_t + '</g>'))
+        for fx, fa, fb, fo in flips:
+            if abs(fx - x) < 2:                 # its reflection, where the old one was drawn
+                w = cfg["mirror"]
+                flipped = re.sub(r'(tc\d+)', r'\1r', body)
+                edits = [e for e in edits if e[0] != fa]
+                edits.append((fa, fb, f'<g transform="translate(0,{2 * w}) scale(1,-1)" opacity="{fo}">{flipped}</g>'))
     # Each ground holding trees: its outline for the clips, and its body (light towards the light, shade away).
     defs = []
     for i, gel in grounds.items():
