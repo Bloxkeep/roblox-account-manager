@@ -65,14 +65,14 @@ def shore(rng, h, water_top, light_x):
     return out
 
 
-def standing(rng, h, x, base, H, kind, sun):
+def standing(rng, h, x, base, H, kind, sun, fill=None, length=0.5, alpha=0.3, shade="#0c0616", grass=True):
     """What sits under and in front of a tree: its cast shadow on the slope and its contact shade (before the tree),
     and the lip of ground with grass over its foot (after)."""
     cw = CROWN[kind] * H
     dx, dy = _unit(x - sun[0], max(40.0, base - sun[1]))      # away from the light, along the ground towards us
     tw = max(1.5, H * 0.025)
     clip = f'clip-path="url(#c_{h["name"]})"'
-    L = H * 0.5
+    L = H * length
     # One long shadow from the foot, narrow at the trunk, as wide as the crown further out, round at its end; its
     # width across the ground foreshortened.
     px, py = -dy, dx * 0.5
@@ -82,9 +82,9 @@ def standing(rng, h, x, base, H, kind, sun):
         return f"{x + dx * L * a + px * b:.1f},{base + dy * L * a + py * b:.1f}"
     shadow = (f"M{at(0, tw)} Q{at(0.2, w * 0.7)} {at(0.5, w)} Q{at(0.95, w * 0.95)} {at(1, 0)} "
               f"Q{at(0.95, -w * 0.95)} {at(0.5, -w)} Q{at(0.2, -w * 0.7)} {at(0, -tw)} Z")
-    under = [f'<g {clip}>', f'<path d="{shadow}" fill="#0c0616" fill-opacity="0.3"/>',
-             f'<ellipse cx="{x:.1f}" cy="{base + 1:.1f}" rx="{tw * 5 + cw * 0.3:.1f}" ry="{max(2, H * 0.02):.1f}" fill="#0c0616" fill-opacity="0.25"/>',
-             f'<ellipse cx="{x:.1f}" cy="{base + 1:.1f}" rx="{tw * 2.6 + cw * 0.12:.1f}" ry="{max(1.4, H * 0.012):.1f}" fill="#0c0616" fill-opacity="0.35"/>',
+    under = [f'<g {clip}>', f'<path d="{shadow}" fill="{shade}" fill-opacity="{alpha:.2f}"/>',
+             f'<ellipse cx="{x:.1f}" cy="{base + 1:.1f}" rx="{tw * 5 + cw * 0.3:.1f}" ry="{max(2, H * 0.02):.1f}" fill="{shade}" fill-opacity="{alpha * 0.8:.2f}"/>',
+             f'<ellipse cx="{x:.1f}" cy="{base + 1:.1f}" rx="{tw * 2.6 + cw * 0.12:.1f}" ry="{max(1.4, H * 0.012):.1f}" fill="{shade}" fill-opacity="{alpha * 1.15:.2f}"/>',
              '</g>']
     # The ground's lip over the foot: a low bumpy mound in the hill's own colour, its top caught by the light,
     # and grass blades standing out of it.
@@ -98,8 +98,8 @@ def standing(rng, h, x, base, H, kind, sun):
         bump = math.sin(math.pi * i / n)
         d += f" Q{px - mw / n:.1f},{base - mh * bump * rng.uniform(0.7, 1.3):.1f} {px:.1f},{base - mh * bump * rng.uniform(0.5, 1.0):.1f}"
     d += f" L{x + mw:.1f},{base + 3:.1f} Z"
-    over = [f'<g {clip}>', f'<path d="{d}" fill="url(#g_{h["name"]})"/>']
-    for _ in range(rng.randint(5, 9)):
+    over = [f'<g {clip}>', f'<path d="{d}" fill="{fill or "url(#g_" + h["name"] + ")"}"/>']
+    for _ in range(rng.randint(5, 9) if grass else 0):
         gx = x + rng.uniform(-mw * 0.85, mw * 0.85)
         gy = base - mh * math.sin(math.pi * (gx - x + mw) / (2 * mw)) * 0.7 + 1
         gh = rng.uniform(0.6, 1.4) * max(4, H * 0.06)
@@ -223,5 +223,163 @@ def build(name, src, dst):
           "front trees", sum(1 for t in front_trees if t.startswith('<g clip')) // 2)
 
 
+# ---- The other pictures: their stamped trees replaced where they stand (each stays in its layer), set into the
+# ground found under each foot.
+
+SEATS = {
+    # snap: feet put this far under the top of the ground they stand on (trees on a rock grow on its top, not
+    # out of its wall). light: where the light comes from; shade: the colour shadows take on that ground; length: a shadow's length
+    # for the tree's height (a high or soft light gives short, faint ones); water: fills that are water.
+    "aurora": dict(light=(800, 150), shade="#02060c", alpha=0.22, length=0.25, water=["url(#l14)", "url(#l13)"],
+                   kinds={"spruce": 3, "gappy": 1.5, "fir": 1, "birch": 1.5, "oval": 1}, keep=0.6),
+    "christmas": dict(light=(288, 180), shade="#3c4c78", alpha=0.3, length=0.3, snow=True,
+                      kinds={"spruce": 3, "fir": 2, "gappy": 1, "birch": 1.5, "bare": 1.5}, keep=0.6),
+    "halong": dict(light=(1120, 400), shade="#06141a", alpha=0.3, length=0.5, snap=(3, 12),
+                   kinds={"canopy": 3, "umbrella": 1, "oval": 1}, keep=0.85),
+    "mist": dict(light=(448, 240), shade="#1c3a34", alpha=0.14, length=0.35, keep_size=True,
+                 kinds={"spruce": 2, "fir": 1.5, "gappy": 1, "oval": 2, "oak": 1.5, "poplar": 1, "birch": 0.6},
+                 near_kinds={"spruce": 2, "fir": 2, "gappy": 1}, keep=0.55),
+    "winter": dict(light=(992, 340), shade="#7a88b0", alpha=0.35, length=0.35, snow=True,
+                   kinds={"spruce": 2, "fir": 1.5, "birch": 2, "bare": 1.5}, keep=0.8),
+    "school": dict(light=(272, 200), shade="#2f5a2a", alpha=0.3, length=0.22, leafy=True,
+                   kinds={"oak": 3, "oval": 2, "poplar": 1}, dark="#5aa457", lit="#e4f0b0"),
+    "skyislands": dict(light=(320, 180), shade="#2a4a24", alpha=0.3, length=0.22, leafy=True,
+                       kinds={"oak": 2, "oval": 2, "umbrella": 1}, dark="#467d42", lit="#d8ec9c"),
+}
+
+
+def _geometry(el):
+    """A shape's outline alone (for a clip): its tag with only the attributes that place it."""
+    tag = re.match(r"<(\w+)", el).group(1)
+    keep = re.findall(r'\s(d|x|y|width|height|rx|ry|cx|cy|r|points|transform)="([^"]*)"', el)
+    return f"<{tag} " + " ".join(f'{k}="{v}"' for k, v in keep) + "/>"
+
+
+def _element_at(svg, i):
+    return svg[i:svg.find(">", i) + 1]
+
+
+def _cover(sh):
+    """The shapes that can be ground: not the whole-picture overlays (grain, tints)."""
+    return [t for t in sh if not (t[1] == "rect" and _whole(t[3]))]
+
+
+def _whole(rings):
+    xs = [p[0] for r in rings for p in r]
+    ys = [p[1] for r in rings for p in r]
+    return xs and min(xs) <= 0 and max(xs) >= 1600 and min(ys) <= 0 and max(ys) >= 1000
+
+
+def seat(name, src, dst, seed=11):
+    from ground import shapes, inside
+    from forest import LEAFY_TRUNK
+    cfg = SEATS[name]
+    s = open(src, encoding="utf-8").read()
+    sh = _cover(shapes(s))
+    if cfg.get("leafy"):
+        pat = re.compile(r'<g transform="translate\(([-\d.]+),([-\d.]+)\) scale\(([-\d.]+),([-\d.]+)\)">(?:(?!</g>).)*?' + re.escape(LEAFY_TRUNK) + r'.*?</g>', re.S)
+    else:
+        pat = PINE_GROUP
+    groups = list(pat.finditer(s))
+    if not groups:
+        sys.exit(f"{src}: no stamped trees (give the original picture)")
+    trees = [(float(m.group(1)), float(m.group(2)), abs(float(m.group(3)))) for m in groups]
+    ys = sorted(t[1] for t in trees)
+    ks = sorted(t[2] for t in trees)
+    lo, hi = ys[0], ys[-1]
+    s_far, s_near = ks[len(ks) // 10], ks[-1]
+    big = ks[int(len(ks) * 0.8)]
+    rng = random.Random(seed)
+    lx, ly = cfg["light"]
+    edits = []            # (start, end, text), applied from the end
+    grounds = {}          # file index of a ground shape holding trees -> its element
+    dropped = 0
+    for m, (x, y, k) in zip(groups, trees):
+        if not cfg.get("leafy") and not (k >= big and k > ks[len(ks) // 2]) and rng.random() > cfg.get("keep", 1.0):
+            edits.append((m.start(), m.end(), ""))
+            continue
+        below = [t for t in sh if t[0] < m.start() and inside((x, y + 3), t[3])]
+        top = below[-1] if below else None
+        solid = [t for t in below if _solid(s, t)]
+        ground = solid[-1] if solid else None
+        over = [t for t in sh if t[0] > m.end() and _solid(s, t) and inside((x, y - 3), t[3])]
+        if top and top[2] in cfg.get("water", []) and not over:
+            edits.append((m.start(), m.end(), ""))       # standing on the water: not a place for a tree
+            dropped += 1
+            continue
+        if ground and cfg.get("snap"):
+            from ground import top_edge
+            tops = top_edge(ground[3], x - 1, x + 1, 2)
+            if tops:
+                y = tops[0][1] + rng.uniform(*cfg["snap"])
+        near = (y - lo) / max(1, hi - lo)
+        if cfg.get("leafy"):
+            size = k * rng.uniform(0.9, 1.1)
+            d, l = cfg["dark"], cfg["lit"]
+            kind = pick(rng, cfg["kinds"])
+        else:
+            size = (k if cfg.get("keep_size") else s_far + (s_near - s_far) * near) * rng.uniform(0.85, 1.15)
+            own = re.findall(r'fill:(#[0-9a-f]{6})', m.group(0))
+            d, l = own[1], own[-1]
+            kind = pick(rng, cfg.get("near_kinds") if cfg.get("near_kinds") and k >= big else cfg["kinds"])
+            if kind not in ("spruce", "fir", "gappy", "bare"):
+                size *= 0.8
+            if size < 0.3 and kind in ("bare", "birch"):
+                kind = "spruce"                 # far off, a bare or birch stem reads as a stick, not a tree
+        r, g, b = (int(l[i:i + 2], 16) for i in (1, 3, 5))
+        snow = l if 0.2126 * r + 0.7152 * g + 0.0722 * b > 200 else None
+        side = 1 if lx > x else -1
+        H = 300 * size * HEIGHT[kind]
+        body = "".join(tree(kind, rng, x, y, size, side, d, l, 0.45 + 0.35 * near, 0, snow))
+        under_t = over_t = ""
+        if ground and not over and y < 1000:
+            gel = _element_at(s, ground[0])
+            grounds[ground[0]] = gel
+            h = dict(name=f"s{ground[0]}", deep=cfg["shade"])
+            under, ovr = standing(rng, h, x, y, H, kind, (lx, ly), fill=ground[2], length=cfg["length"],
+                                  alpha=cfg["alpha"], shade=cfg["shade"], grass=not cfg.get("snow"))
+            under_t, over_t = "".join(under), "".join(ovr)
+        edits.append((m.start(), m.end(), '<g class="tree">' + under_t + body + over_t + '</g>'))
+    # Each ground holding trees: its outline for the clips, and its body (light towards the light, shade away).
+    defs = []
+    for i, gel in grounds.items():
+        defs.append(f'<clipPath id="c_s{i}">{_geometry(gel)}</clipPath>')
+        cx, cy = _centre(sh, i)
+        ux, uy = _unit(cx - lx, cy - ly)
+        defs.append(f'<linearGradient id="v_s{i}" x1="{0.5 - 0.5 * ux:.2f}" y1="{0.5 - 0.5 * uy:.2f}" x2="{0.5 + 0.5 * ux:.2f}" y2="{0.5 + 0.5 * uy:.2f}">'
+                    f'<stop offset="0" stop-color="#ffffff" stop-opacity="0.1"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0"/>'
+                    f'<stop offset="1" stop-color="{cfg["shade"]}" stop-opacity="0.3"/></linearGradient>')
+        if not gel.startswith("<rect"):
+            geo = _geometry(gel)
+            edits.append((i + len(gel), i + len(gel), geo[:-2] + f' fill="url(#v_s{i})"/>'))
+    edits.sort(key=lambda e: e[0], reverse=True)
+    for a, b, t in edits:
+        s = s[:a] + t + s[b:]
+    at = s.find(">", s.find("<svg")) + 1
+    s = s[:at] + "<defs>" + "".join(defs) + "</defs>" + s[at:]
+    open(dst, "w", encoding="utf-8", newline="").write(s)
+    print(name, "trees", len(groups), "on water dropped", dropped, "grounds", len(grounds))
+
+
+def _solid(svg, t):
+    """A shape that hides what is behind it: not see-through (an opacity under 0.9), not a band of mist or tint (a
+    rectangle painted with a gradient)."""
+    el = _element_at(svg, t[0])
+    if t[1] == "rect" and "url(" in t[2]:
+        return False
+    for v in re.findall(r'(?:fill-opacity|opacity)[=:]"?\s*([\d.]+)', el):
+        if float(v) < 0.9:
+            return False
+    return True
+
+
+def _centre(sh, i):
+    for t in sh:
+        if t[0] == i:
+            pts = [p for r in t[3] for p in r]
+            return sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+    return 800, 800
+
+
 if __name__ == "__main__":
-    build(sys.argv[1], sys.argv[2], sys.argv[3])
+    (seat if sys.argv[1] in SEATS else build)(sys.argv[1], sys.argv[2], sys.argv[3])
