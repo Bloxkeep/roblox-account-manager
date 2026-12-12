@@ -220,6 +220,12 @@ impl DurableObject for StatPicks {
         // What was written for each game last, so a say that changes nothing writes nothing.
         let _ = sql.exec("CREATE TABLE IF NOT EXISTS lists (universe INTEGER PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL)", &[]);
         let _ = sql.exec("CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, writes INTEGER NOT NULL)", &[]);
+        // What each PC's collector saw in a game (shapes, below): one row a PC a game, the newest.
+        let _ = sql.exec(
+            "CREATE TABLE IF NOT EXISTS shapes (universe INTEGER NOT NULL, pc TEXT NOT NULL, place INTEGER NOT NULL, body TEXT NOT NULL,
+        at INTEGER NOT NULL, PRIMARY KEY (universe, pc))",
+            &[],
+        );
         StatPicks { state, env }
     }
 
@@ -229,6 +235,8 @@ impl DurableObject for StatPicks {
         js::object_reply(match path.as_str() {
             "/say" => self.say(js::get(&args, "v"), js::now()).await,
             "/status" => self.status(),
+            "/shape" => self.shape(js::get(&args, "v"), js::now()),
+            "/dump" => self.dump(),
             _ => Err(js::err(format!("no method {path}"))),
         })
     }
@@ -294,7 +302,157 @@ impl StatPicks {
             ("games", n("SELECT COUNT(DISTINCT universe) AS n FROM says")?),
             ("pcs", n("SELECT COUNT(DISTINCT pc) AS n FROM says")?),
             ("shared", n("SELECT COUNT(*) AS n FROM lists WHERE body != ''")?),
+            ("shapeGames", n("SELECT COUNT(DISTINCT universe) AS n FROM shapes")?),
+            ("shapes", n("SELECT COUNT(*) AS n FROM shapes")?),
         ]))
+    }
+
+    /** Keeps a PC's newest shapes for a game; past MOST_SHAPE_ROWS the oldest go. */
+    fn shape(&self, v: &Value, now: f64) -> R<Value> {
+        let sql = Sql::of(&self.state);
+        sql.exec(
+            "INSERT INTO shapes (universe, pc, place, body, at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (universe, pc) DO UPDATE SET place = excluded.place, body = excluded.body, at = excluded.at",
+            &[js::get(v, "universe").clone(), js::get(v, "pc").clone(), js::get(v, "place").clone(), Value::String(js::stringify(js::get(v, "shapes"))), js::n(now)],
+        )?;
+        sql.exec(
+            "DELETE FROM shapes WHERE rowid IN (SELECT rowid FROM shapes ORDER BY at DESC LIMIT -1 OFFSET ?)",
+            &[js::n(MOST_SHAPE_ROWS)],
+        )?;
+        Ok(obj(vec![("kept", Value::Bool(true))]))
+    }
+
+    /**
+     * Everything kept, for measuring how Bloxkeep picks numbers: each game's shapes and the PCs' says, a PC as a number
+     * of this dump only (its id never leaves).
+     */
+    fn dump(&self) -> R<Value> {
+        let sql = Sql::of(&self.state);
+        let mut pcs: Vec<String> = Vec::new();
+        let mut index = |pc: &Value| {
+            let pc = js::string(pc);
+            match pcs.iter().position(|p| *p == pc) {
+                Some(i) => i,
+                None => {
+                    pcs.push(pc);
+                    pcs.len() - 1
+                }
+            }
+        };
+        let shapes: Vec<Value> = sql
+            .exec("SELECT universe, pc, place, body, at FROM shapes ORDER BY universe, at", &[])?
+            .iter()
+            .map(|r| {
+                obj(vec![
+                    ("universe", js::get(r, "universe").clone()),
+                    ("pc", Value::from(index(js::get(r, "pc")))),
+                    ("place", js::get(r, "place").clone()),
+                    ("at", js::get(r, "at").clone()),
+                    ("shapes", js::parse(&js::string(js::get(r, "body"))).unwrap_or(Value::Null)),
+                ])
+            })
+            .collect();
+        let says: Vec<Value> = sql
+            .exec("SELECT universe, pc, path, name, kind, pick FROM says ORDER BY universe", &[])?
+            .iter()
+            .map(|r| {
+                obj(vec![
+                    ("universe", js::get(r, "universe").clone()),
+                    ("pc", Value::from(index(js::get(r, "pc")))),
+                    ("path", js::get(r, "path").clone()),
+                    ("name", js::get(r, "name").clone()),
+                    ("kind", js::get(r, "kind").clone()),
+                    ("pick", js::get(r, "pick").clone()),
+                ])
+            })
+            .collect();
+        Ok(obj(vec![("shapes", Value::Array(shapes)), ("says", Value::Array(says))]))
+    }
+}
+
+/** Rows of shapes kept at most (a PC a game each). */
+const MOST_SHAPE_ROWS: f64 = 20_000.0;
+/** Lines of one game's shapes at most (the collector lists 200). */
+pub const MOST_SHAPES: usize = 240;
+
+/**
+ * A PC's shapes for a game, checked: { pc, universe, place, shapes: [{ p, n, f, k, x, v, m, a, d, o }] }, or None. Each
+ * line is a number the collector saw: where (p, a path under the player), its name (n), from a value or a screen
+ * (f "v"/"s"), what it holds (k "n" number, "t" words, "b" on/off), the number rounded to three digits (x), whether
+ * its screen was open (v), whether it moved while read (m), whether Bloxkeep tracked it on its own (a), the kind it
+ * gave it (d). A line whose path or name fails is left out, not the whole say.
+ */
+pub fn read_shapes(b: &Value) -> Option<Value> {
+    let pc = pc_of(js::get(b, "pc"))?;
+    let whole = |v: &Value| v.as_f64().filter(|n| n.fract() == 0.0 && *n > 0.0 && *n <= 9007199254740991.0);
+    let universe = whole(js::get(b, "universe"))?;
+    let place = whole(js::get(b, "place"))?;
+    let lines = js::get(b, "shapes").as_array()?;
+    if lines.len() > MOST_SHAPES {
+        return None;
+    }
+    let flag = |v: &Value| Value::Bool(v.as_bool() == Some(true));
+    let mut out = Vec::new();
+    for l in lines {
+        let name = text(js::get(l, "n"));
+        let f = js::get(l, "f").as_str().filter(|f| matches!(*f, "v" | "s"));
+        let k = js::get(l, "k").as_str().filter(|k| matches!(*k, "n" | "t" | "b"));
+        let d = js::get(l, "d");
+        if !path_ok(js::get(l, "p")) || name.chars().count() > 48 || !clean(&name) || f.is_none() || k.is_none() || !(d.is_null() || d.as_str().is_some_and(|k| KINDS.contains(&k) || k == "time")) {
+            continue;
+        }
+        let x = js::get(l, "x").as_f64().filter(|x| x.is_finite()).map(js::n).unwrap_or(Value::Null);
+        let v = js::get(l, "v");
+        out.push(obj(vec![
+            ("p", js::get(l, "p").clone()),
+            ("n", Value::String(name)),
+            ("f", Value::String(f.unwrap().into())),
+            ("k", Value::String(k.unwrap().into())),
+            ("x", x),
+            ("v", if v.is_boolean() { v.clone() } else { Value::Null }),
+            ("m", flag(js::get(l, "m"))),
+            ("a", flag(js::get(l, "a"))),
+            ("d", d.clone()),
+        ]));
+    }
+    Some(obj(vec![("pc", Value::String(pc)), ("universe", js::n(universe)), ("place", js::n(place)), ("shapes", Value::Array(out))]))
+}
+
+/** POST /statshapes from an app: what its collector saw in a game, for measuring Bloxkeep's own picking. */
+pub async fn say_shapes(mut request: Request, env: &Env) -> R<Response> {
+    if !has(env, "STATPICK_STORE") {
+        return js::json_response(&obj(vec![("error", Value::String("off".into()))]), 503);
+    }
+    if has(env, "PING_LIMITER") {
+        let ip = request.headers().get("CF-Connecting-IP")?.filter(|i| !i.is_empty()).unwrap_or_else(|| "unknown".into());
+        let got = js::call(&js::binding(env, "PING_LIMITER"), "limit", &[js::to_js(&obj(vec![("key", Value::String(format!("shapes:{ip}")))]))]).await?;
+        if !js::truthy(js::get(&js::from_js(&got), "success")) {
+            return js::json_response(&obj(vec![("error", Value::String("rate".into()))]), 429);
+        }
+    }
+    let raw = request.text().await?;
+    if js::len16(&raw) > 80_000 {
+        return js::json_response(&obj(vec![("error", Value::String("too large".into()))]), 413);
+    }
+    let Some(say) = js::parse(&raw).and_then(|b| read_shapes(&b)) else {
+        return js::json_response(&obj(vec![("error", Value::String("bad request".into()))]), 400);
+    };
+    match store(env, "shape", obj(vec![("v", say)])).await {
+        Ok(v) => js::json_response(&v, 200),
+        Err(e) => js::json_response(&obj(vec![("error", Value::String(js::message(&e)))]), 500),
+    }
+}
+
+/** GET /statshapes/dump, with the STATSHAPES_KEY secret in X-Dump-Key: everything kept. Without the secret set, none. */
+pub async fn dump_shapes(request: Request, env: &Env) -> R<Response> {
+    let key = js::var(env, "STATSHAPES_KEY").filter(|k| k.len() >= 24);
+    let given = request.headers().get("X-Dump-Key")?;
+    if key.is_none() || given != key || !has(env, "STATPICK_STORE") {
+        return js::json_response(&obj(vec![("error", Value::String("not found".into()))]), 404);
+    }
+    match store(env, "dump", obj(vec![])).await {
+        Ok(v) => js::json_response(&v, 200),
+        Err(e) => js::json_response(&obj(vec![("error", Value::String(js::message(&e)))]), 500),
     }
 }
 

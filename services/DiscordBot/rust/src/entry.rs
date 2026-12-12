@@ -9,7 +9,7 @@ use crate::itempics::{pictures_status, want_pictures, work_pictures};
 use crate::js::{self, obj, R};
 use crate::online::{dashboard_key, dashboard_page, read_beat};
 use crate::prices::PRICE_SOURCES;
-use crate::statpicks::{picks_status, say_picks};
+use crate::statpicks::{dump_shapes, picks_status, say_picks, say_shapes};
 use crate::texts::lang;
 use crate::wiki::{popular_games, wiki_sources};
 use serde_json::{json, Value};
@@ -324,6 +324,13 @@ async fn fetch(mut request: Request, env: Env, ctx: Context) -> R<Response> {
     if path == "/itempics/want" && post {
         // an app's inventory things with no picture (itempics.rs)
         return want_pictures(request, &env).await;
+    }
+    if path == "/statshapes" && post {
+        // what a PC's collector saw in a game, for measuring Bloxkeep's own picking (statpicks.rs)
+        return say_shapes(request, &env).await;
+    }
+    if path == "/statshapes/dump" {
+        return dump_shapes(request, &env).await;
     }
     if path == "/statpicks" && post {
         // what a PC tracks in a game, for everyone's shared choice (statpicks.rs)
