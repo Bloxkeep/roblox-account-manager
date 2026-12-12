@@ -1610,6 +1610,7 @@ fn drops(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
                 .gap(px(12.))
                 .py(px(12.))
                 .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
+                .child(div().size(px(8.)).flex_none().rounded_full().bg(c(if s(l, "kind") == "idle" { WARN } else { BAD })))
                 .child(
                     div()
                         .flex_1()
