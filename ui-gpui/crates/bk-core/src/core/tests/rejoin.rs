@@ -499,6 +499,14 @@ async fn body(c: &mut Checks, r: &mut R) {
     );
     *party_reply.lock().unwrap() = ban_answer(now().plus_secs(-60.0), -1, "");
     let ban211 = app.check_join(&account, &dead, "test", &Cancel::new()).await;
+    let diagnostics = std::fs::read_to_string(crate::core::vault::data_dir().join("error.log")).unwrap_or_default();
+    c.check(
+        "join diagnostics distinguish 311 for a dead server, 311 for the place and a 211 ban without game text",
+        diagnostics.contains("join-code=311 result=server-ended") && diagnostics.contains("join-code=311 result=refused")
+            && diagnostics.contains("join-code=211 result=game-ban") && !diagnostics.contains("PRIVATE-MODERATION-TEXT"),
+        (),
+    );
+    party_reply.lock().unwrap().data = None;
     c.check(
         "…a ban by the game (its record) on a named server stays a ban and a refusal",
         ban211.as_ref().is_some_and(|a| a.banned() && !a.server_gone && a.refused()),
@@ -756,6 +764,9 @@ async fn body(c: &mut Checks, r: &mut R) {
     let state = r.poll(|s| s.status == "ingame" && now().secs_since(s.at) < 30.0).await;
     app.controller.rejoins_in_a_row.borrow_mut().insert(id, 2);
     app.forget_settled_rejoins(now());
+    app.forget_settled_rejoins(now());
+    let report = std::fs::read_to_string(crate::core::vault::data_dir().join("error.log")).unwrap_or_default();
+    c.check("the reset of the drop counter is recorded once", report.matches("settled source=log drops-reset=2").count() == 1, ());
     c.check(
         "in its game 11 min after it opened, its last server joined just now: settled",
         !app.controller.rejoins_in_a_row.borrow().contains_key(&id),

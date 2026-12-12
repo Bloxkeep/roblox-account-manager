@@ -96,6 +96,7 @@ fn tracker() -> String {
     format!("RBXEventTrackerV2=&browserid={id}")
 }
 
+#[track_caller]
 fn get(url: &str, cookie: Option<&str>) -> Result<Value, String> {
     reading("Roblox tab", url, || get_once(url, cookie))
 }
@@ -1125,13 +1126,21 @@ pub fn pulse(cookie: &str, session: &str) -> Result<(), String> {
 }
 
 /// A POST whose answer is only its status: an empty or non-JSON 2xx is done (some of Roblox's answer with nothing).
+#[track_caller]
 fn post_ok(url: &str, body: &Value, cookie: Option<&str>) -> Result<(), String> {
     send_text("POST", url, body, cookie).map(|_| ())
 }
 
 /// A write to Roblox (POST, DELETE…), with the token it asks for.
+#[track_caller]
 fn send(method: &'static str, url: &str, body: &Value, cookie: Option<&str>) -> Result<Value, String> {
-    serde_json::from_str(&send_text(method, url, body, cookie)?).map_err(|e| e.to_string())
+    match serde_json::from_str(&send_text(method, url, body, cookie)?) {
+        Ok(answer) => Ok(answer),
+        Err(e) => {
+            crate::net::note_failed("Roblox tab", url, &format!("invalid JSON, line {}, column {}", e.line(), e.column()));
+            Err(e.to_string())
+        }
+    }
 }
 
 /// The same write, its answer as it came (some of Roblox's answer with nothing).

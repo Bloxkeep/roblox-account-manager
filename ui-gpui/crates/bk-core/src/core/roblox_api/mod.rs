@@ -570,6 +570,7 @@ fn server_address_as(cookie: &str, place_id: i64, job_id: &str, ct: &Cancel, as_
 }
 
 /// A plain GET of an address that isn't Roblox's, with no sign-in (server_regions.rs asks ipinfo.io this way).
+#[track_caller]
 pub fn get_plain(url: &str, ct: &Cancel) -> Res<HttpResponse> {
     send(&request("GET", url, None, false, realm::GLOBAL), ct)
 }
@@ -670,6 +671,7 @@ pub fn get_captcha_key(realm: &str, action_type: &str, ct: &Cancel) -> Res<Optio
 /// POST with Roblox's CSRF handshake: a 403 with a fresh x-csrf-token is replayed once. Only that refusal:
 /// any other 403 (wrong password, locked account, a check) is Roblox's answer, and repeating it could send a
 /// password twice.
+#[track_caller]
 fn post_with_csrf(url: &str, cookie: &str, json_body: &str, configure: Option<&dyn Fn(&mut HttpRequest)>, ct: &Cancel, realm: &str) -> Res<HttpResponse> {
     send_with_csrf("POST", url, cookie, Some(json_body), configure, ct, realm)
 }
@@ -689,7 +691,9 @@ fn kind_name(v: &Value) -> &'static str {
     }
 }
 
+#[track_caller]
 fn wrong_kind(wanted: &str, v: &Value) -> Fail {
+    log::problem(&format!("API: expected {wanted}, received {}", kind_name(v)));
     fail_of(
         INVALID_OPERATION_EXCEPTION,
         format!("The requested operation requires an element of type '{wanted}', but the target element has type '{}'.", kind_name(v)),
@@ -697,11 +701,19 @@ fn wrong_kind(wanted: &str, v: &Value) -> Fail {
 }
 
 /// JsonDocument.Parse.
+#[track_caller]
 pub(crate) fn parse_json(text: &str) -> Res<Value> {
-    serde_json::from_str(text).map_err(|e| fail_of(JSON_EXCEPTION, e))
+    match serde_json::from_str(text) {
+        Ok(value) => Ok(value),
+        Err(e) => {
+            log::problem(&format!("API: invalid JSON ({:?}, line {}, column {})", e.classify(), e.line(), e.column()));
+            Err(fail_of(JSON_EXCEPTION, e))
+        }
+    }
 }
 
 /// TryGetProperty: fails on an element that isn't an object.
+#[track_caller]
 pub(crate) fn try_prop<'a>(v: &'a Value, name: &str) -> Res<Option<&'a Value>> {
     match v {
         Value::Object(o) => Ok(o.get(name)),
@@ -710,11 +722,18 @@ pub(crate) fn try_prop<'a>(v: &'a Value, name: &str) -> Res<Option<&'a Value>> {
 }
 
 /// GetProperty: fails on an element that isn't an object, or without that property.
-pub(crate) fn get_prop<'a>(v: &'a Value, name: &str) -> Res<&'a Value> {
-    try_prop(v, name)?.ok_or_else(|| fail_of(KEY_NOT_FOUND_EXCEPTION, format!("The given key '{name}' was not present in the dictionary.")))
+#[track_caller]
+pub(crate) fn get_prop<'a>(v: &'a Value, name: &'static str) -> Res<&'a Value> {
+    let Some(value) = try_prop(v, name)? else {
+        // Only literal field names, never response data or optional fields.
+        log::problem(&format!("API: required field '{name}' is missing"));
+        return Err(fail_of(KEY_NOT_FOUND_EXCEPTION, format!("The given key '{name}' was not present in the dictionary.")));
+    };
+    Ok(value)
 }
 
 /// GetString: None for null, fails for anything but a string.
+#[track_caller]
 pub(crate) fn get_str(v: &Value) -> Res<Option<String>> {
     match v {
         Value::Null => Ok(None),
@@ -724,11 +743,13 @@ pub(crate) fn get_str(v: &Value) -> Res<Option<String>> {
 }
 
 /// GetInt64.
+#[track_caller]
 pub(crate) fn get_i64(v: &Value) -> Res<i64> {
     try_i64(v)?.ok_or_else(|| fail_of(FORMAT_EXCEPTION, "The JSON value is not in a supported format."))
 }
 
 /// TryGetInt64: fails for anything but a number.
+#[track_caller]
 pub(crate) fn try_i64(v: &Value) -> Res<Option<i64>> {
     match v {
         Value::Number(n) => Ok(n.as_i64()),
@@ -737,16 +758,19 @@ pub(crate) fn try_i64(v: &Value) -> Res<Option<i64>> {
 }
 
 /// TryGetInt32: fails for anything but a number.
+#[track_caller]
 pub(crate) fn try_i32(v: &Value) -> Res<Option<i32>> {
     Ok(try_i64(v)?.and_then(|n| i32::try_from(n).ok()))
 }
 
 /// GetInt32.
+#[track_caller]
 pub(crate) fn get_i32(v: &Value) -> Res<i32> {
     try_i32(v)?.ok_or_else(|| fail_of(FORMAT_EXCEPTION, "The JSON value is not in a supported format."))
 }
 
 /// GetDouble.
+#[track_caller]
 pub(crate) fn get_f64(v: &Value) -> Res<f64> {
     match v {
         Value::Number(n) => Ok(n.as_f64().unwrap_or(0.0)),
@@ -755,6 +779,7 @@ pub(crate) fn get_f64(v: &Value) -> Res<f64> {
 }
 
 /// EnumerateArray: fails on an element that isn't an array.
+#[track_caller]
 pub(crate) fn as_array(v: &Value) -> Res<&Vec<Value>> {
     match v {
         Value::Array(a) => Ok(a),
@@ -763,6 +788,7 @@ pub(crate) fn as_array(v: &Value) -> Res<&Vec<Value>> {
 }
 
 /// EnumerateObject: fails on an element that isn't an object.
+#[track_caller]
 pub(crate) fn as_object(v: &Value) -> Res<&serde_json::Map<String, Value>> {
     match v {
         Value::Object(o) => Ok(o),
@@ -838,4 +864,39 @@ pub fn unescape_data_string(s: &str) -> String {
 pub(crate) fn parse_assume_utc(text: &str) -> Option<Stamp> {
     let stamp = Stamp::parse(text)?;
     if stamp.kind() == crate::core::base::Kind::Unspecified { Stamp::parse(&format!("{}Z", text.trim())).map(Stamp::to_utc) } else { Some(stamp.to_utc()) }
+}
+
+// Called in an isolated child process so the fake responses cannot affect another test.
+#[cfg(test)]
+pub(crate) fn test_diagnostics() {
+    let ct = Cancel::new();
+    let req = HttpRequest::new("GET", "https://example.invalid/PRIVATE?name=PRIVATE");
+    let reply = |status| {
+        *STAND_IN.write().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move |_| {
+            Ok(HttpResponse { status, body: b"PRIVATE".to_vec(), ..Default::default() })
+        }));
+    };
+    for status in [503, 429, 503, 403] {
+        reply(status);
+        assert!(get_latest_client_version(&ct).unwrap().is_none());
+    }
+    reply(200);
+    assert!(get_latest_client_version(&ct).is_err());
+    let doc = json!({"name":"PRIVATE"});
+    assert!(try_prop(&doc, "optional").unwrap().is_none());
+    assert!(get_prop(&doc, "userId").is_err());
+    assert!(get_i64(&doc["name"]).is_err());
+    *STAND_IN.write().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(|_| Err(fail_of(HTTP_REQUEST_EXCEPTION, "Dns Failed PRIVATE"))));
+    assert!(send(&req, &ct).is_err());
+    let cancelled = Cancel::new();
+    cancelled.cancel();
+    assert!(send(&req, &cancelled).is_err());
+    *STAND_IN.write().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(|r| {
+        if r.headers_named("x-csrf-token").next().is_none() {
+            Ok(HttpResponse { status: 403, headers: vec![("x-csrf-token".into(), "PRIVATE".into())], ..Default::default() })
+        } else {
+            Ok(HttpResponse { status: 200, ..Default::default() })
+        }
+    }));
+    assert_eq!(post_with_csrf(&req.url, "", "PRIVATE", None, &ct, realm::GLOBAL).unwrap().status, 200);
 }

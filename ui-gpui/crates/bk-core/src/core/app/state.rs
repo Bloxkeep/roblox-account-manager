@@ -686,7 +686,7 @@ impl App {
     }
 
     pub async fn name_logged_places(self: &Rc<Self>, place_ids: Vec<i64>) {
-        let _ = self.load_games(place_ids.iter().map(|id| (*id, 0i64)).collect(), false).await;
+        crate::core::log::background("load game details", self.load_games(place_ids.iter().map(|id| (*id, 0i64)).collect(), false).await);
         // Nothing came back (offline, rate-limited): the page would show the same thing.
         let any = place_ids.iter().any(|id| self.controller.games.borrow().get(id).is_some_and(Option::is_some));
         if any {

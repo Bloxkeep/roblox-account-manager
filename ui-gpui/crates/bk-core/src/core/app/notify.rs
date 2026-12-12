@@ -61,16 +61,25 @@ impl App {
     /// event type every five minutes, kinds left on in Settings only (the toast shows either way).
     /// `toast`: false when the page shows its own message for this (a launch result).
     /// `repeat_key`: what counts as the same notification (by default its type and account).
+    #[track_caller]
     pub fn notify(&self, text: &str, kind: &str, r#type: &str, account: Guid, toast: bool, repeat_key: Option<&str>) {
         // Statistics › Activity keeps the text in both languages: like Discord's copy, before any other L.F.
         self.note_notified(text, kind, r#type, account);
         // First, while the L.F that made the text is still the last (Discord may want another language or its own name switch).
         self.notify_discord(text, r#type, account);
         self.notify_phone(text, kind, r#type);
-        if toast {
+        if matches!(r#type, "gameBan" | "drop") {
+            // A toast may quote a player's kick or moderation message verbatim. Keep that in the UI.
+            if matches!(kind, "warn" | "error") {
+                crate::core::log::shown(kind, &format!("Roblox {} for account {}", r#type, super::launching::short(account)));
+            }
+            if toast {
+                self.emit("toast", serde_json::json!({ "text": text, "kind": kind }));
+            }
+        } else if toast {
             self.toast(text, kind); // logs a warning or error itself
         } else if kind == "warn" || kind == "error" {
-            crate::core::log::note_file(&format!("Shown ({kind}): {}", self.scrub(text)));
+            crate::core::log::shown(kind, &self.scrub(text));
         }
         // None behind the lock screen: it would show the text (an account's name) on the desktop, which the page withholds too.
         let show = self.notify.show_notification.borrow().clone();

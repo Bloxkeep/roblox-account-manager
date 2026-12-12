@@ -1097,6 +1097,7 @@ impl App {
         let accounts: Vec<Account> = self.vault(|d| d.accounts.iter().filter(|a| ids.contains(&a.id)).cloned().collect())?;
         let mut changed = 0;
         for mut account in accounts {
+            let queued = self.controller.rejoin_queue.borrow().len();
             account.auto_rejoin = enabled;
             account.rejoin_off_by_sign_out = false; // the person's own choice from now on
             let _ = self.update_account(account.id, |a| {
@@ -1117,6 +1118,10 @@ impl App {
                     k
                 });
             }
+            log::note(&format!(
+                "Rejoin: account {} auto-rejoin={enabled} removed-from-queue={}",
+                super::launching::short(account.id), queued.saturating_sub(self.controller.rejoin_queue.borrow().len())
+            ));
             changed += 1;
         }
         self.persist();
@@ -1411,7 +1416,7 @@ impl App {
     pub fn spawn_load_avatars(self: &Rc<Self>, user_ids: Vec<i64>) {
         let app = self.clone();
         rt::spawn(async move {
-            let _ = app.load_avatars(user_ids).await;
+            crate::core::log::background("load avatars", app.load_avatars(user_ids).await);
         });
     }
 

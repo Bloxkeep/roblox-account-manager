@@ -407,7 +407,7 @@ impl App {
         }
         // Places whose game isn't known yet: looked up whole (name and icon).
         let unknown: Vec<(i64, i64)> = places.iter().filter(|p| p.1 == 0 && self.known_game(p.0).is_none()).take(40).copied().collect();
-        let _ = self.load_games(unknown, false).await;
+        crate::core::log::background("load game details", self.load_games(unknown, false).await);
         if self.stats.play_icon_asked.borrow().len() > crate::core::app::games::MAX_CACHED_GAMES as usize {
             self.stats.play_icon_asked.borrow_mut().clear();
         }

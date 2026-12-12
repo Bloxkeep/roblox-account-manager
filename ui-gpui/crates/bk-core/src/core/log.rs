@@ -7,10 +7,13 @@
 use std::{
     collections::VecDeque,
     io::Write,
-    sync::{LazyLock, Mutex},
+    panic::Location,
+    sync::{LazyLock, Mutex, atomic::{AtomicBool, Ordering}},
     time::{Duration, Instant},
 };
 
+use super::base::Stamp;
+use crate::threads::Hold;
 use regex::Regex;
 use serde::Serialize;
 
@@ -18,63 +21,232 @@ use serde::Serialize;
 /// a half, 2026-11-17). Only appended to and its size looked at while the app runs; a bug report sends the end
 /// (FEEDBACK_LOG_MAX), so a bigger file costs nothing there.
 pub const MAX_SIZE: u64 = 1024 * 1024;
-static SYNC: Mutex<()> = Mutex::new(());
+// A short per-process tag survives rotation even when the start line is in a different file.
+static RUN: LazyLock<String> = LazyLock::new(|| format!("{:x}-{}", Stamp::utc_now().unix_ms(), std::process::id()));
 
-/// Log.Write(Exception): the error's words (the C# wrote the exception's type and stack too; a Fail has its sentence).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Info,
+    Warn,
+    Error,
+    Crash,
+}
+
+impl Level {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Info => "INFO",
+            Self::Warn => "WARN",
+            Self::Error => "ERROR",
+            Self::Crash => "CRASH",
+        }
+    }
+}
+
+#[track_caller]
 pub fn write(ex: &dyn std::fmt::Display) {
-    let text = ex.to_string();
-    console("error", "", &text);
-    append(&text);
+    record(Level::Error, &ex.to_string(), true);
 }
 
-/// A short diagnostic line (e.g. which kind of check Roblox asked for). Callers pass no account data.
+/// Pollers on different threads can alternate failures faster than consecutive-line folding can catch.
+/// Keep a bounded, one-minute window per reporting site and failure. Only pass stable, non-private descriptions.
+#[track_caller]
+fn intermittent(level: Level, text: &str) {
+    intermittent_at(level, text, true, Location::caller());
+}
+
+fn intermittent_at(level: Level, text: &str, show: bool, caller: &'static Location<'static>) {
+    struct Seen {
+        at: Instant,
+        caller: &'static Location<'static>,
+        level: Level,
+        text: String,
+    }
+    static RECENT: Mutex<VecDeque<Seen>> = Mutex::new(VecDeque::new());
+    {
+        let mut recent = RECENT.hold();
+        while recent.front().is_some_and(|r| r.at.elapsed() >= Duration::from_secs(60)) {
+            recent.pop_front();
+        }
+        if recent.iter().any(|r| r.caller == caller && r.level == level && r.text == text) {
+            return;
+        }
+        if recent.len() >= 256 {
+            recent.pop_front();
+        }
+        recent.push_back(Seen { at: Instant::now(), caller, level, text: text.into() });
+    }
+    record_at(level, text, show, caller);
+}
+
+/// What the plain modules (bk-base, through its hooks) write: their own caller's place kept, as the core's own lines.
+pub fn from_base(kind: bk_base::hooks::LogKind, text: &str, at: &'static Location<'static>) {
+    use bk_base::hooks::LogKind;
+    match kind {
+        LogKind::Note => record_at(Level::Info, text, true, at),
+        LogKind::NoteFile => record_at(Level::Info, text, false, at),
+        LogKind::ErrorFile => record_at(Level::Error, text, false, at),
+        LogKind::Problem => intermittent_at(Level::Error, text, true, at),
+        LogKind::Warning => intermittent_at(Level::Warn, text, true, at),
+        LogKind::WarningFile => intermittent_at(Level::Warn, text, false, at),
+    }
+}
+
+#[track_caller]
+pub fn problem(text: &str) {
+    intermittent(Level::Error, text);
+}
+
+#[track_caller]
+pub fn warning(text: &str) {
+    intermittent(Level::Warn, text);
+}
+
+/// Background refreshes have no command reply to report an error. Do not log their raw messages.
+#[track_caller]
+pub fn background<T>(operation: &'static str, result: super::base::Res<T>) {
+    if let Err(error) = result
+        && !matches!(error.message(), "cancelled" | "TaskCanceledException: The request was canceled.")
+    {
+        let kind = super::app::controller::os_error_code(error.message())
+            .map(|code| format!("os error {code}"))
+            .unwrap_or_else(|| super::app::App::log_kind_of(&error));
+        problem(&format!("Background: {operation} failed ({kind})"));
+    }
+}
+
+/// A short diagnostic line. Callers pass no account data.
+#[track_caller]
 pub fn note(text: &str) {
-    console("note", "", text);
-    append(text);
+    record(Level::Info, text, true);
 }
 
-/// Into error.log only, not the Console: a block of Roblox's own log lines (App::note_roblox_lines).
+/// A distinct incident, already de-duplicated by its state change.
+#[track_caller]
+pub fn warn(text: &str) {
+    record(Level::Warn, text, true);
+}
+
+/// File only, e.g. a block of Roblox's own log lines.
+#[track_caller]
 pub fn note_file(text: &str) {
-    append(text);
+    record(Level::Info, text, false);
 }
 
-/// A last guard on what is written: a session cookie or a Discord webhook link that reached a message (an exception's
-/// text can hold a request's address or a header) never lands in a file that is sent with a bug report and shown on request.
+#[track_caller]
+pub fn warn_file(text: &str) {
+    record(Level::Warn, text, false);
+}
+
+#[track_caller]
+pub fn error_file(text: &str) {
+    record(Level::Error, text, false);
+}
+
+#[track_caller]
+pub fn shown(kind: &str, text: &str) {
+    let level = if kind == "error" { Level::Error } else { Level::Warn };
+    record(level, &format!("Shown ({kind}): {text}"), false);
+}
+
+/// A last guard for both the Console and the file. Never log a request or its arguments deliberately.
 static SECRETS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)_\|WARNING:-DO-NOT-SHARE-THIS[^\t\n\x0B\x0C\r "']*|https?://(?:[a-z]+\.)?discord(?:app)?\.com/api/webhooks/\S+"#).expect("secrets pattern")
+    Regex::new(concat!(
+        r#"(?i)_\|WARNING:-DO-NOT-SHARE-THIS[^\t\n\x0B\x0C\r "']*|https?://(?:[a-z]+\.)?discord(?:app)?\.com/api/(?:v[0-9]+/)?webhooks/[^\t\n\x0B\x0C\r ]+"#,
+        r#"|(?-u:\b)(?:authorization|cookie|set-cookie)(?-u:\b)["']?[ \t]*:[^\r\n]*"#,
+        r#"|(?-u:\b)(?:ROBLOSECURITY|x-csrf-token|access_token|refresh_token|password|authenticationticket|ticket|token)(?-u:\b)["']?[ \t]*[:=][ \t]*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\t\n\x0B\x0C\r &,;]+)"#,
+    )).expect("secrets pattern")
 });
 
-/// The line written last, and how many times it came again since (not written): a check failing every few seconds
-/// filled the 256 KB with one sentence and pushed out what came before it. Written as one line, "(… N more times)",
-/// when another line comes, or after REPEAT_SPAN.
+// Strip any build machine directory. Relative paths disambiguate e.g. core/app/games.rs and pages/games.rs.
+pub(super) fn site(loc: &Location<'_>) -> String {
+    let file = loc.file().replace('\\', "/");
+    let relative = file.rsplit_once("/src/").map(|(_, s)| s)
+        .or_else(|| file.strip_prefix("src/")).unwrap_or_else(|| file.rsplit('/').next().unwrap_or(""));
+    format!("{relative}:{}", loc.line())
+}
+
 struct Repeat {
+    level: Level,
+    site: String,
     text: String,
     times: u32,
     since: Instant,
+    last: Stamp,
+    elapsed: Duration,
+    thread: String,
 }
+
+// One lock covers folding, rotation and writing, so a summary follows the record it describes.
 static LAST: Mutex<Option<Repeat>> = Mutex::new(None);
 const REPEAT_SPAN: Duration = Duration::from_secs(600);
 
-fn append(text: &str) {
+#[track_caller]
+fn record(level: Level, text: &str, show: bool) {
+    record_at(level, text, show, Location::caller());
+}
+
+fn record_at(level: Level, text: &str, show: bool, at: &'static Location<'static>) {
     let text = SECRETS.replace_all(text, "[secret]").into_owned();
-    let _held = SYNC.lock().unwrap_or_else(|e| e.into_inner());
-    {
-        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(r) = last.as_mut()
-            && r.text == text
-            && r.since.elapsed() < REPEAT_SPAN
-        {
-            r.times += 1;
-            return;
-        }
-        if let Some(r) = last.take()
-            && r.times > 0
-        {
-            put(&format!("(the line above came {} more times in {})", r.times, span(r.since.elapsed())));
-        }
-        *last = Some(Repeat { text: text.clone(), times: 0, since: Instant::now() });
+    let site = site(at);
+    let now = Stamp::utc_now();
+    if show {
+        let (kind, tone, words) = match level {
+            Level::Error | Level::Crash => ("error", "bad", text.trim().to_string()),
+            Level::Warn => ("warn", "warn", text.trim().to_string()),
+            Level::Info => ("note", "note", text.trim().to_string()),
+        };
+        push_line(kind, None, tone, "", words, now.unix_secs());
     }
-    put(&text);
+    let current = std::thread::current();
+    let thread = current.name().unwrap_or("unnamed");
+    let mut last = LAST.hold();
+    if let Some(r) = last.as_mut()
+        && r.level == level && r.site == site && r.text == text
+        && r.since.elapsed() < REPEAT_SPAN
+    {
+        r.times = r.times.saturating_add(1);
+        r.last = now;
+        r.elapsed = r.since.elapsed();
+        thread.clone_into(&mut r.thread);
+        return;
+    }
+    if let Some(r) = last.take() {
+        r.summary();
+    }
+    // Retry the next occurrence if the disk was temporarily unavailable.
+    static DISK_FAILED: AtomicBool = AtomicBool::new(false);
+    match put(now, level, thread, &site, &text) {
+        Ok(()) => {
+            *last = Some(Repeat { level, site, text, times: 0, since: Instant::now(), last: now, elapsed: Duration::ZERO, thread: thread.into() });
+            if DISK_FAILED.swap(false, Ordering::Relaxed) {
+                push_line("note", None, "note", "", "Logger: writing to error.log resumed.".into(), now.unix_secs());
+            }
+        }
+        Err(e) => {
+            // Do not recurse into the failing writer. The Console is still available.
+            if !DISK_FAILED.swap(true, Ordering::Relaxed) {
+                push_line("error", None, "bad", "", format!("Logger: could not write error.log ({e})"), now.unix_secs());
+            }
+        }
+    }
+}
+
+impl Repeat {
+    fn summary(&self) {
+        if self.times > 0 {
+            let text = format!("(the line above came {} more times in {})", self.times, span(self.elapsed));
+            let _ = put(self.last, self.level, &self.thread, &self.site, &text);
+        }
+    }
+}
+
+/// Include pending counts in a report even if no new event has arrived yet.
+pub fn flush_repeats() {
+    let mut last = LAST.hold();
+    if let Some(r) = last.take() {
+        r.summary();
+    }
 }
 
 fn span(d: Duration) -> String {
@@ -84,33 +256,33 @@ fn span(d: Duration) -> String {
     }
 }
 
-/// One line into error.log, with the time.
-fn put(text: &str) {
-    // An IOException or UnauthorizedAccessException here: nowhere left to report it.
-    let _ = (|| -> std::io::Result<()> {
-        let dir = crate::core::vault::data_dir();
-        std::fs::create_dir_all(&dir)?;
-        let path = dir.join("error.log");
-        // At the limit the log moves down one: error.log.1 becomes error.log.2 (the one before that goes) and the log
-        // becomes error.log.1, so a report sent days after the trouble still has its lines.
-        if let Ok(meta) = std::fs::metadata(&path) {
-            // Not a reason to stop logging: a file held open (read, scanned) makes a rename fail, and the line is still
-            // written; if the log can't be moved aside it starts over, so it can't grow without end either.
-            if meta.len() > MAX_SIZE {
-                let (older, oldest) = (dir.join("error.log.1"), dir.join("error.log.2"));
-                if older.is_file() {
-                    let _ = std::fs::rename(&older, &oldest);
-                }
-                if std::fs::rename(&path, &older).is_err() {
-                    let _ = std::fs::File::create(&path);
-                }
+fn put(at: Stamp, level: Level, thread: &str, site: &str, text: &str) -> std::io::Result<()> {
+    let dir = crate::core::vault::data_dir();
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("error.log");
+    // At the limit the log moves down one: error.log.1 becomes error.log.2 (the one before that goes) and the log
+    // becomes error.log.1, so a report sent days after the trouble still has its lines.
+    if let Ok(meta) = std::fs::metadata(&path) {
+        // Not a reason to stop logging: a file held open (read, scanned) makes a rename fail, and the line is still
+        // written; if the log can't be moved aside it starts over, so it can't grow without end either.
+        if meta.len() > MAX_SIZE {
+            let (older, oldest) = (dir.join("error.log.1"), dir.join("error.log.2"));
+            if older.is_file() {
+                let _ = std::fs::rename(&older, &oldest);
+            }
+            if std::fs::rename(&path, &older).is_err() {
+                let _ = std::fs::File::create(&path);
             }
         }
-        let c = super::base::Stamp::now().local();
-        let line = format!("[{:04}-{:02}-{:02} {:02}:{:02}:{:02}] {}\r\n\r\n", c.year, c.month, c.day, c.hour, c.minute, c.second, text);
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
-        file.write_all(line.as_bytes())
-    })();
+    }
+    let c = at.local();
+    let ms = at.unix_ms().rem_euclid(1000);
+    let line = format!(
+        "[{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{ms:03}] [{}] [run={} thread={thread} {site}] {text}\r\n\r\n",
+        c.year, c.month, c.day, c.hour, c.minute, c.second, level.label(), *RUN
+    );
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    file.write_all(line.as_bytes())
 }
 
 // ── Each run ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -128,10 +300,10 @@ pub fn run_started(version: &str, windows_build: u32, language: &str, after_upda
     if let Ok(before) = std::fs::read_to_string(&mark)
         && !after_update
     {
-        note(&format!(
+        record(Level::Warn, &format!(
             "The last run ({}) ended without closing: a crash, End task in Task Manager, or the PC turned off or restarted.",
             before.trim()
-        ));
+        ), true);
     }
     if let Some(d) = mark.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -142,12 +314,7 @@ pub fn run_started(version: &str, windows_build: u32, language: &str, after_upda
 
 /// The run closed as it should: the mark goes, and a line said again is written out.
 pub fn run_ended() {
-    let _held = SYNC.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(r) = LAST.lock().unwrap_or_else(|e| e.into_inner()).take()
-        && r.times > 0
-    {
-        put(&format!("(the line above came {} more times in {})", r.times, span(r.since.elapsed())));
-    }
+    flush_repeats();
     let _ = std::fs::remove_file(running_mark());
 }
 
@@ -181,7 +348,8 @@ pub fn catch_crashes() {
         };
         let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
         let base = module_base();
-        put(&format!(
+        // Bypass LAST: the faulting thread may already hold it.
+        let _ = put(Stamp::utc_now(), Level::Crash, &thread, "native", &format!(
             "Bloxkeep crashed: {what} (0x{code:08X}) on thread \"{thread}\" at 0x{at:X} (Bloxkeep.exe +0x{:X}).",
             at.wrapping_sub(base)
         ));
@@ -368,6 +536,7 @@ pub fn watch_window() {
             std::thread::sleep(Duration::from_secs(1));
             let late = woke.elapsed() > Duration::from_secs(3);
             woke = Instant::now();
+            super::ui_hooks::check_pending();
             let Some(beat) = *BEAT.lock().unwrap_or_else(|e| e.into_inner()) else { continue };
             if late {
                 stuck_since = None;
@@ -378,12 +547,12 @@ pub fn watch_window() {
                 None if quiet >= Duration::from_secs(5) => {
                     stuck_since = Some(beat);
                     sampled_late = false;
-                    note(&format!("The window stopped answering (5 s so far).{}", window_stack()));
+                    record(Level::Warn, &format!("The window stopped answering (5 s so far).{}", window_stack()), true);
                 }
                 // Still at it later: where it is then (the same place: one long wait; elsewhere: a long run of work).
                 Some(_) if quiet >= Duration::from_secs(20) && !sampled_late => {
                     sampled_late = true;
-                    note(&format!("The window still isn't answering (20 s).{}", window_stack()));
+                    record(Level::Warn, &format!("The window still isn't answering (20 s).{}", window_stack()), true);
                 }
                 Some(since) if quiet < Duration::from_secs(2) => {
                     note(&format!("The window answered again after {}.", span(since.elapsed().saturating_sub(quiet))));
@@ -408,7 +577,7 @@ pub struct Line {
     /// Unix seconds: the first time, and the last time when said again.
     pub at: i64,
     pub last: i64,
-    /// "error", "note", or an activity's kind ("launched", "disconnected", "rejoined"…).
+    /// "error", "warn", "note", or an activity's kind ("launched", "disconnected", "rejoined"…).
     pub kind: String,
     /// Who said it: the part before the first ": " of a short note ("Rejoin", "Bot check"), else "Bloxkeep".
     pub source: String,
@@ -429,15 +598,13 @@ struct Console {
 
 static CONSOLE: Mutex<Console> = Mutex::new(Console { lines: VecDeque::new(), next: 1, version: 0 });
 
-/// A line for the Console (in memory only): Bloxkeep's own, its source taken from the words ("Rejoin: …").
-pub fn console(kind: &str, account: &str, text: &str) {
-    let tone = if kind == "error" { "bad" } else { "note" };
-    console_line(kind, None, tone, account, text);
-}
-
 /// A line for the Console with its source and tone given (an account's activity: its group, "Games", "Disconnects").
 pub fn console_line(kind: &str, source: Option<&str>, tone: &str, account: &str, text: &str) {
     let text = SECRETS.replace_all(text.trim(), "[secret]").into_owned();
+    push_line(kind, source, tone, account, text, Stamp::utc_now().unix_secs());
+}
+
+fn push_line(kind: &str, source: Option<&str>, tone: &str, account: &str, text: String, at: i64) {
     if text.is_empty() {
         return;
     }
@@ -445,7 +612,6 @@ pub fn console_line(kind: &str, source: Option<&str>, tone: &str, account: &str,
         Some(s) => (s.to_string(), text),
         None => split_source(&text),
     };
-    let at = super::base::Stamp::utc_now().unix_secs();
     let mut c = CONSOLE.lock().unwrap_or_else(|e| e.into_inner());
     c.version += 1;
     let len = c.lines.len();
@@ -502,11 +668,11 @@ mod tests {
     #[test]
     fn console_folds_and_splits() {
         console_clear();
-        console("note", "", "Rejoin: account 3's window ended, not rejoined (closed).");
-        console("note", "", "Rejoin: account 3's window ended, not rejoined (closed).");
-        console("disconnected", "Alt 2", "Lost connection (277)");
-        console("note", "", "Rejoin: account 3's window ended, not rejoined (closed).");
-        console("error", "", "something odd: (os error 5)");
+        console_line("note", None, "note", "", "Rejoin: account 3's window ended, not rejoined (closed).");
+        console_line("note", None, "note", "", "Rejoin: account 3's window ended, not rejoined (closed).");
+        console_line("disconnected", None, "warn", "Alt 2", "Lost connection (277)");
+        console_line("note", None, "note", "", "Rejoin: account 3's window ended, not rejoined (closed).");
+        console_line("error", None, "bad", "", "something odd: (os error 5)");
         let (_, lines) = console_lines(u64::MAX).unwrap();
         assert_eq!(lines.len(), 3);
         let rejoin = lines.iter().find(|l| l.source == "Rejoin").unwrap();
@@ -538,6 +704,109 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn file_and_console_keep_distinct_callers_and_hide_secrets() {
+        let dir = temp("context");
+        let (ok, log) = child("core::log::tests::child_context", &dir, &[]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ok, "{log}");
+        assert!(!log.contains("PRIVATE"), "{log}");
+        let lines: Vec<_> = log.lines().filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines.len(), 5, "{log}");
+        let header = Regex::new(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}\] \[ERROR\] \[run=(\S+) thread=\S+ core/log.rs:(\d+)\]").unwrap();
+        let first = header.captures(lines[0]).unwrap();
+        let second = header.captures(lines[2]).unwrap();
+        assert_eq!(first[1], second[1]);
+        assert_ne!(first[2], second[2]);
+        assert!(lines[1].contains("2 more times"));
+        assert!(lines[3].contains("[WARN]"));
+        assert!(lines[4].contains("[INFO]"));
+    }
+
+    #[test]
+    #[ignore]
+    fn child_context() {
+        if std::env::var("BLOXKEEP_LOG_CHILD").is_err() {
+            return;
+        }
+        let message = "Read: failed ?token=PRIVATE1&n=2 Authorization: Bearer PRIVATE2";
+        for _ in 0..3 {
+            write(&message);
+        }
+        write(&message);
+        warn_file(r#"{"password":"PRIVATE 3","x-csrf-token":"PRIVATE4"}"#);
+        note("Cookie: .ROBLOSECURITY=PRIVATE5; session=PRIVATE6");
+        let (_, lines) = console_lines(u64::MAX).unwrap();
+        // The Console shows the words only (the place in the code is in the file): the same words fold into one line.
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].times, 4);
+        assert!(!lines[0].text.contains("core/log.rs:"));
+        assert!(lines[0].text.contains("&n=2"));
+        assert!(lines.iter().all(|l| !l.text.contains("PRIVATE")));
+    }
+
+    #[test]
+    fn silent_failures_reach_the_log() {
+        let dir = temp("failures");
+        let (ok, log) = child("core::log::tests::child_failures", &dir, &[]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ok, "{log}");
+        for text in ["returned 503", "returned 429", "name lookup failed", "invalid JSON", "os error 5",
+                     "required field 'userId' is missing", "expected Number, received String", "background task started at",
+                     "executor unavailable", "queue unavailable"] {
+            assert!(log.contains(text), "missing {text}: {log}");
+        }
+        for marker in [
+            "state=disconnected place=1234 code=277 reason=DisconnectConnectionLost", "state=teleport", "state=leaving",
+            "state=left place=", "state=left-before-join", "state=signedout", "state=challenge", "code=9876 reason=unknown",
+            "game-ban=true", "pid=4101 memory allocation failed", "pid=4103 no matching log",
+        ] {
+            assert_eq!(log.matches(marker).count(), 1, "missing or repeated {marker}: {log}");
+        }
+        assert!(log.contains("state=roblox-play") && log.contains("state=ingame") && log.contains("source=history"));
+        assert!(!log.contains("ad0123-beef"));
+        assert_eq!(log.matches("returned 503").count(), 1, "{log}");
+        // A refusal is said by the caller, which knows what it means.
+        assert_eq!(log.matches("returned 403").count(), 0, "{log}");
+        assert!(!log.contains("PRIVATE") && !log.contains("cancelled") && !log.contains("timeout") && !log.contains("optional"), "{log}");
+    }
+
+    #[test]
+    #[ignore]
+    fn child_failures() {
+        if std::env::var("BLOXKEEP_LOG_CHILD").is_err() {
+            return;
+        }
+        // The plain crate's lines (its Roblox calls) come here as in the app (ui_hooks::set).
+        bk_base::hooks::set_log(from_base);
+        // A directory where the log file should be: fail twice, recover, and see both transitions in memory.
+        let path = crate::core::vault::data_dir().join("error.log");
+        std::fs::create_dir(&path).unwrap();
+        for _ in 0..2 {
+            note_file("disk test");
+        }
+        std::fs::remove_dir(&path).unwrap();
+        note_file("disk test");
+        let (_, lines) = console_lines(0).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].text.contains("could not write") && lines[1].text.contains("resumed"));
+        crate::core::roblox_api::test_diagnostics();
+        crate::core::roblox_log_watcher::test_diagnostics();
+        use crate::core::rt;
+        rt::spawn(async {});
+        rt::post(|| {});
+        rt::run(|| async {
+            let (tx, rx) = futures::channel::oneshot::channel::<()>();
+            rt::spawn(async move {
+                let _sender = tx;
+                panic!("simulated task failure");
+            });
+            assert!(rx.await.is_err());
+        });
+        background::<()>("refresh", Err(crate::core::base::Fail::other("PRIVATE (os error 5)")));
+        background::<()>("cancelled", Err(crate::core::base::Fail::other("cancelled")));
     }
 
     #[test]
@@ -587,6 +856,7 @@ mod tests {
         let dir = temp("crash");
         let (ok, log) = child("core::log::tests::child_crashes", &dir, &[]);
         assert!(!ok);
+        assert!(log.contains("[CRASH]"), "{log}");
         assert!(log.contains("Bloxkeep crashed: an access violation (0xC0000005)"), "{log}");
         let _ = std::fs::remove_dir_all(&dir);
     }

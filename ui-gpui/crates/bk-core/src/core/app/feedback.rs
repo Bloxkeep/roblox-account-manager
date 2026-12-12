@@ -176,6 +176,7 @@ impl App {
     /// error.log.2, error.log.1 and error.log, oldest first (whole lines, FEEDBACK_LOG_MAX at most) with what could tell
     /// who someone is taken out; None when there's none.
     pub fn scrubbed_log(&self) -> Option<String> {
+        crate::core::log::flush_repeats();
         let dir = vault::data_dir();
         let mut text = String::new();
         for name in ["error.log.2", "error.log.1", "error.log"] {

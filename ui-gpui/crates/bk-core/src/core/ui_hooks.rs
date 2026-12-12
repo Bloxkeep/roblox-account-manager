@@ -23,6 +23,8 @@ pub struct Hooks {
     pub theme_page_checks: fn(&mut Checks),
     pub theme_solid_checks: fn(&mut Checks),
     pub theme_code_checks: fn(&mut Checks),
+    /// link::check_pending: the interface's calls still waiting for the core, said by the window watcher.
+    pub check_pending: fn(),
 }
 
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
@@ -31,12 +33,20 @@ static HOOKS: OnceLock<Hooks> = OnceLock::new();
 pub fn set(hooks: Hooks) {
     let _ = HOOKS.set(hooks);
     bk_base::hooks::set_from_core(super::log::note, super::log::note_file, super::app::online::online_id_for_this_pc);
+    bk_base::hooks::set_log(super::log::from_base);
     bk_base::hooks::set_translate(super::l::t);
     bk_base::hooks::set_count_online(|| super::prefs::lock().count_online);
 }
 
 fn hooks() -> &'static Hooks {
     HOOKS.get().expect("the interface sets core::ui_hooks as Bloxkeep starts")
+}
+
+/// Nothing until the interface has set its hooks (the core's own checks run without it).
+pub fn check_pending() {
+    if let Some(h) = HOOKS.get() {
+        (h.check_pending)()
+    }
 }
 
 pub fn stop_wallpaper_live() {

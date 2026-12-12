@@ -262,14 +262,31 @@ pub fn tick(players: &[PlayerProcess], memory: &MemoryStatus, cpu: Option<i32>, 
     };
     match estimate(&each, &now) {
         Some(fit) => {
-            // Said when the number changes (at most once a minute: it can wobble by one) and every ten minutes, so a
-            // report shows what it came from. Not when only "what runs out first" changes: with the PC full, RAM, CPU
-            // and GPU are all past their top and the first of them swaps from tick to tick, which wrote this line every
-            // two seconds for hours (a person's error.log, 2026-11-21: 2,694 of its 9,741 lines).
+            // Said when the number changes and holds for two minutes (it wobbles by one as windows load), and every
+            // hour, so a report shows what it came from. Not when only "what runs out first" changes: with the PC
+            // full, RAM, CPU and GPU are all past their top and the first of them swaps from tick to tick, which wrote
+            // this line every two seconds for hours. (Said a minute after each change and every ten minutes, it was
+            // still 595 lines a day.)
             static SAID: Mutex<Option<(i64, std::time::Instant)>> = Mutex::new(None);
+            static NEW: Mutex<Option<(i64, std::time::Instant)>> = Mutex::new(None);
             let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-            if said.is_none_or(|(max, at)| (max != fit.max && at.elapsed().as_secs() >= 60) || at.elapsed().as_secs() >= 600) {
+            let mut new = NEW.lock().unwrap_or_else(|e| e.into_inner());
+            let held = match *said {
+                Some((max, _)) if max == fit.max => {
+                    *new = None;
+                    false
+                }
+                _ => match *new {
+                    Some((max, since)) if max == fit.max => since.elapsed().as_secs() >= 120,
+                    _ => {
+                        *new = Some((fit.max, std::time::Instant::now()));
+                        false
+                    }
+                },
+            };
+            if said.is_none() || held || said.is_some_and(|(_, at)| at.elapsed().as_secs() >= 3600) {
                 *said = Some((fit.max, std::time::Instant::now()));
+                *new = None;
                 log::note_file(&format!(
                     "Capacity: about {} window(s) fit ({} first): each takes {:.0} MB RAM ({} while loading), {:.0} MB promised, {:.1} % CPU, {:.1} % GPU; the PC has {:.0} of {:.0} MB RAM free, {:.0} MB left to promise, CPU {} % busy.",
                     fit.max,

@@ -2242,7 +2242,10 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
             let Some(all) = r.stats.con.as_ref() else { return };
             // Always without names: a copy goes into bug reports and Discord.
             let masks = Masks::new(all, true, &r.tr("con.account"));
-            let text: Vec<String> = all.iter().map(|l| plain_line(l, &masks)).collect();
+            let text: Vec<String> = visible_lines(&r.stats, all).map(|l| plain_line(l, &masks)).collect();
+            if text.is_empty() {
+                return;
+            }
             cx.write_to_clipboard(ClipboardItem::new_string(text.join("\n")));
             let n = text.len() as i64;
             r.toast = Some((r.i18n.tn("con.copied", n, &[("n", &thousands(n))]), "ok".into()));
@@ -2348,6 +2351,19 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
         .child(div().flex_1().min_h_0().flex().flex_col().rounded(px(R_M)).bg(c(GROUND)).border_1().border_color(c(LINE)).overflow_hidden().child(log))
 }
 
+/// Copy uses the same selection as the list. Masks are built from all lines so account numbers stay stable.
+fn visible_lines<'a>(st: &'a Data, all: &'a [Value]) -> impl Iterator<Item = &'a Value> {
+    all
+        .iter()
+        .filter(|l| match st.con_kind {
+            1 => is_error(l),
+            2 => is_account(l),
+            _ => true,
+        })
+        .filter(|l| st.con_source.as_deref().is_none_or(|v| s(l, "source") == v))
+        .filter(|l| st.con_account.as_deref().is_none_or(|v| s(l, "account") == v))
+}
+
 /// The lines to show, made again only when the lines, the filters or Hide names changed. The list is told: following
 /// the newest line it goes on following; read further up it stays on the line it was showing.
 fn con_rows(st: &Data, all: &[Value], masks: &Masks, hide: bool, q: &str) -> std::rc::Rc<Vec<ConRow>> {
@@ -2357,15 +2373,7 @@ fn con_rows(st: &Data, all: &[Value], masks: &Masks, hide: bool, q: &str) -> std
         return cache.1.clone();
     }
     let off = crate::time::utc_offset_secs();
-    let rows: Vec<ConRow> = all
-        .iter()
-        .filter(|l| match st.con_kind {
-            1 => is_error(l),
-            2 => is_account(l),
-            _ => true,
-        })
-        .filter(|l| st.con_source.as_deref().is_none_or(|v| s(l, "source") == v))
-        .filter(|l| st.con_account.as_deref().is_none_or(|v| s(l, "account") == v))
+    let rows: Vec<ConRow> = visible_lines(st, all)
         // (Searched as the line reads: its [source], the account's name as shown and its words.)
         .filter(|l| q.is_empty() || folded(&format!("[{}] {} {}", s(l, "source"), masks.name(s(l, "account")), masks.words(s(l, "text")))).contains(q))
         .map(|l| {
@@ -2424,18 +2432,48 @@ fn found(text: &str, q: &str) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-/// One line as copied: `13:44:22 [Rejoin] Account 1: the words (×31)`.
+/// One line as copied, including the severity and the last time a folded line came.
 fn plain_line(l: &Value, masks: &Masks) -> String {
-    let t = int(l, "at") + crate::time::utc_offset_secs();
+    let off = crate::time::utc_offset_secs();
+    let t = int(l, "at") + off;
+    let last = int(l, "last") + off;
     let times = int(l, "times");
     let acc = s(l, "account");
     format!(
-        "{}:{:02} [{}] {}{}{}",
+        "{}:{:02} {}[{}] {}{}{}",
         hh_mm(t),
         t.rem_euclid(60),
-        s(l, "source"),
+        match s(l, "kind") { "error" => "[ERROR] ", "warn" => "[WARN] ", _ => "" },
+        masks.words(s(l, "source")),
         if acc.is_empty() { String::new() } else { format!("{}: ", masks.name(acc)) },
         masks.words(s(l, "text")),
-        if times > 1 { format!(" (×{times})") } else { String::new() }
+        if times > 1 { format!(" (×{times} → {}:{:02})", hh_mm(last), last.rem_euclid(60)) } else { String::new() }
     )
+}
+
+#[cfg(test)]
+mod console_tests {
+    use super::{Data, Masks, plain_line, visible_lines};
+    use serde_json::json;
+
+    #[test]
+    fn copy_respects_filters_and_masks_names_outside_the_selection() {
+        let lines = vec![
+            json!({"kind":"launched", "source":"Games", "account":"HiddenName", "text":"opened"}),
+            json!({"kind":"note", "source":"Rejoin", "text":"unrelated"}),
+            json!({"kind":"error", "source":"Rejoin", "text":"HiddenName failed  [core/app/rejoin.rs:18]", "times":3, "at":1, "last":23}),
+            json!({"kind":"error", "source":"Other", "text":"unrelated"}),
+        ];
+        let mut st = Data { con_kind: 1, con_source: Some("Rejoin".into()), ..Default::default() };
+        let masks = Masks::new(&lines, true, "Account");
+        let copied: Vec<_> = visible_lines(&st, &lines).map(|l| plain_line(l, &masks)).collect();
+        assert_eq!(copied.len(), 1);
+        assert!(copied[0].contains("[ERROR] [Rejoin] Account 1 failed  [core/app/rejoin.rs:18] (×3 → "));
+        assert!(copied[0].ends_with(":23)"));
+        st.con_account = Some("HiddenName".into());
+        assert_eq!(visible_lines(&st, &lines).count(), 0);
+        st.con_kind = 2;
+        st.con_source = None;
+        assert_eq!(visible_lines(&st, &lines).count(), 1);
+    }
 }

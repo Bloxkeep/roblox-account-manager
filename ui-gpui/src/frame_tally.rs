@@ -54,8 +54,10 @@ pub fn start(cx: &mut App) {
     })
     .detach();
     // Which lines asked for frames, most first, each minute they asked for more than 20 a second: a page that keeps
-    // drawing while nothing moves names itself here.
+    // drawing while nothing moves names itself here. Said again only when the three that ask most change, or after
+    // half an hour of the same: the same names every minute filled an eighth of a day's error.log.
     cx.spawn(async move |cx| {
+        let mut said: Option<(Vec<String>, Instant)> = None;
         loop {
             cx.background_executor().timer(ASKS_EVERY).await;
             let asks = gpui_kit::take_frame_asks();
@@ -63,6 +65,11 @@ pub fn start(cx: &mut App) {
             if all < 20 * ASKS_EVERY.as_secs() {
                 continue;
             }
+            let leaders: Vec<String> = asks.iter().take(3).map(|(at, _)| short_path(at)).collect();
+            if said.as_ref().is_some_and(|(names, at)| *names == leaders && at.elapsed() < ASKS_SAME) {
+                continue;
+            }
+            said = Some((leaders, Instant::now()));
             let top: Vec<String> = asks.iter().take(8).map(|(at, n)| format!("{} ×{n}", short_path(at))).collect();
             write(&format!("UI frames asked, last minute: {all}; most by {}.", top.join(", ")));
         }
@@ -71,6 +78,8 @@ pub fn start(cx: &mut App) {
 }
 
 const ASKS_EVERY: Duration = Duration::from_secs(60);
+/// How long the same askers go unsaid.
+const ASKS_SAME: Duration = Duration::from_secs(1800);
 
 /// How long a window on screen may wait for an asked frame before error.log says its picture stands still.
 const STILL: Duration = Duration::from_secs(5);

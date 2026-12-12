@@ -221,6 +221,7 @@ impl App {
     /// junction, keeping its mods; shared sign-in files stay locked until clients using these aliases close.
     /// (C#'s `async void`: the tray spawns it.)
     pub async fn tray_new_roblox(self: &Rc<Self>) {
+        log::note_file("Roblox tray action=newWindow");
         let disposed = self.controller.disposed.get();
         if disposed || self.tray.opening_home.get() || self.tray.asking_home.get() || self.updates.applying_update.get() || self.relaunch.relaunching.get() {
             let why = if disposed {
@@ -369,6 +370,7 @@ impl App {
             }
         }
         *started = true;
+        log::note_file("Roblox tray: separate sign-in window launch submitted");
         self.processes.last_scan_found_none.set(false);
         self.processes.last_scan.set(stamp_min());
         if *acquired {
@@ -432,6 +434,7 @@ impl App {
     /// (C#'s `async void`: the tray spawns it.)
     pub async fn tray_open_account(self: &Rc<Self>, id: Guid) {
         let short = id.to_string()[..8].to_string();
+        log::note_file(&format!("Roblox tray action=launch account {short}"));
         match self.tray_open_account_run(id, &short).await {
             Ok(()) => {}
             Err(Fail::User(m)) => {
@@ -476,6 +479,7 @@ impl App {
     /// (C#'s `async void`: the tray spawns it.)
     pub async fn tray_run_preset(self: &Rc<Self>, id: Guid) {
         let short = id.to_string()[..8].to_string();
+        log::note_file(&format!("Roblox tray action=runPreset preset {short}"));
         if self.controller.vault.borrow().is_none() || self.auto_lock.screen_locked.get() {
             log::note(&format!("Tray: preset {short} not run (locked)."));
             return;

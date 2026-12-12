@@ -186,6 +186,9 @@ pub async fn run(c: &mut Checks, dir: &str) {
     c.check("Roblox's NoReload line in the output channel is kept, before its crash", kept.iter().any(|l| l.contains("WebPlay NoReload with Tray only")) && kept.iter().any(|l| l.contains("SingleInstanceGuard")), &kept);
     c.check("…but not one of them naming a player", kept.iter().all(|l| !l.contains("SomeoneElse")), &kept);
 
+    let kept = kept_from("[FLog::Network] Server Kick Message: PRIVATE; Metadata: PRIVATE\n");
+    c.check("kick and moderation text are omitted from diagnostic excerpts", kept.is_empty(), ());
+
     // Uptime 403.97 s must not read as HTTP 403.
     let uptime = line("10:06:43", "403.979248", "[FLog::Graphics] quality level 5");
     let kept = kept_from(&(uptime + &filler(8)));

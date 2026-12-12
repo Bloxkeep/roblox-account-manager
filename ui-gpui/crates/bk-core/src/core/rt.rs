@@ -25,7 +25,7 @@ use futures::{
     task::LocalSpawnExt,
 };
 
-use crate::core::base::Cancel;
+use crate::core::{base::Cancel, log};
 
 thread_local! {
     static SPAWNER: RefCell<Option<LocalSpawner>> = const { RefCell::new(None) };
@@ -52,20 +52,25 @@ pub fn run<F: Future<Output = ()> + 'static>(main: impl FnOnce() -> F) {
 
 /// A task of the core's own, not waited for. Only from the core's thread. One that panics ends there (shown as an
 /// unexpected error, its values dropped); the core's thread and its other tasks go on.
+#[track_caller]
 pub fn spawn(f: impl Future<Output = ()> + 'static) {
     use futures::FutureExt;
-    let f = std::panic::AssertUnwindSafe(f).catch_unwind().map(|_| ());
-    SPAWNER.with(|s| {
-        if let Some(sp) = s.borrow().as_ref() {
-            let _ = sp.spawn_local(f);
+    let caller = std::panic::Location::caller();
+    let f = std::panic::AssertUnwindSafe(f).catch_unwind().map(move |result| {
+        if result.is_err() {
+            log::problem(&format!("Core: background task started at {} panicked", log::site(caller)));
         }
     });
+    if !SPAWNER.with(|s| s.borrow().as_ref().is_some_and(|sp| sp.spawn_local(f).is_ok())) {
+        log::problem("Core: could not schedule task (executor unavailable)");
+    }
 }
 
 /// From any thread: runs `f` on the core's thread, in its turn (a watcher's event, a window's click).
+#[track_caller]
 pub fn post(f: impl FnOnce() + Send + 'static) {
-    if let Some(tx) = POSTS.get().map(|m| m.hold()) {
-        let _ = tx.unbounded_send(Box::new(f));
+    if !POSTS.get().is_some_and(|tx| tx.hold().unbounded_send(Box::new(f)).is_ok()) {
+        log::problem("Core: could not deliver task (queue unavailable)");
     }
 }
 
@@ -77,7 +82,10 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
         Ok(Ok(v)) => v,
         Ok(Err(panic)) => std::panic::resume_unwind(panic),
         // No pool thread could ever be made: nothing will answer.
-        Err(_) => std::future::pending().await,
+        Err(_) => {
+            log::problem("Core: worker ended without returning a result");
+            std::future::pending().await
+        }
     }
 }
 

@@ -14,6 +14,7 @@ use crate::core::base::{Cancel, Fail, Res, Stamp, new_guid};
 use crate::core::l;
 use crate::core::roblox_installs::ClientVersion;
 
+#[track_caller]
 pub(super) fn get_json(url: &str, ct: &Cancel, cookie: Option<&str>) -> Res<Option<Value>> {
     let req = request("GET", url, cookie, false, realm::GLOBAL);
     let res = send(&req, ct)?;

@@ -2,14 +2,15 @@
 // count itself (Rust's heap, the pixels pictures hold, the graphics card's picture atlas, the pictures kept). The
 // owner: Task Manager showed 167 MB, then over 250, a peak of 596 MB, and nothing said of what; measured from
 // outside, a dozen private blocks of 11-27 MB grew while the Roblox tab was used, too big and too few to name. A line
-// a minute after the start, every 10 minutes, and whenever Task Manager's number grew 64 MB past the last line (at
-// most one a minute), so a peak is caught with what made it.
+// a minute after the start, every hour, and whenever Task Manager's number grew 64 MB past the last line (at most one
+// a minute), so a peak is caught with what made it. (Every 10 minutes these three lines were 6 of every 10 bytes of a
+// day's error.log, and the log, kept to about 1 MB, held a day: a report sent later had lost its trouble.)
 use std::time::{Duration, Instant};
 
 use gpui_kit::App;
 
 const FIRST: Duration = Duration::from_secs(60);
-const EVERY: Duration = Duration::from_secs(600);
+const EVERY: Duration = Duration::from_secs(3600);
 const LOOK: Duration = Duration::from_secs(10);
 const JUMP: usize = 64 << 20;
 const QUIET: Duration = Duration::from_secs(60);
@@ -39,7 +40,7 @@ pub fn start(cx: &mut App) {
             }
             let ram = process().1;
             let why = if at.elapsed() >= EVERY {
-                "every 10 min".to_string()
+                "every hour".to_string()
             } else if ram >= last + JUMP && at.elapsed() >= QUIET {
                 format!("up {} MB since the last line", mb(ram - last))
             } else {
