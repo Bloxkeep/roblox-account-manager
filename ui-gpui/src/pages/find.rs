@@ -33,11 +33,36 @@ pub struct Data {
     picked: Option<(String, String)>,
     page: usize,
     scroll: ScrollHandle,
+    view: View,
+    /// The graph's centres, the first where it started; the last is shown.
+    trail: Vec<Node>,
+    /// The node picked in the graph (None: its centre).
+    sel: Option<Node>,
+    /// The graph's size (None: fit to the room).
+    zoom: Option<f32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum View {
+    List,
+    Grid,
+    Graph,
+}
+
+/// A node of the graph.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Node {
+    /// A game's key and a kind of thing in it.
+    Item(String, String),
+    Account(i64),
+    Game(String),
+    /// The ones past the most a branch shows (a game's key, when they are its things).
+    More(String, usize),
 }
 
 impl Default for Data {
     fn default() -> Self {
-        Self { q: None, game: None, game_open: false, game_closed: None, fresh: false, picked: None, page: 0, scroll: ScrollHandle::new() }
+        Self { q: None, game: None, game_open: false, game_closed: None, fresh: false, picked: None, page: 0, scroll: ScrollHandle::new(), view: View::List, trail: Vec::new(), sel: None, zoom: None }
     }
 }
 
@@ -218,12 +243,34 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
     let sub = root.i18n.tv("find.sub", &[("n", &bag_users.len().to_string()), ("g", &bag_games.len().to_string())]);
     let inner_w = w - 2. * PAGE_X;
 
-    let head = div()
+    let words = div()
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(px(2.))
         .child(div().text_size(px(20.)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(root.tr("find.title")))
         .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(sub));
+    let this = cx.entity().downgrade();
+    let current = match root.find.view {
+        View::List => "l",
+        View::Grid => "g",
+        View::Graph => "s",
+    };
+    let switch = Segmented::new("find-view", current).item("l", root.tr("find.viewList")).item("g", root.tr("find.viewGrid")).item("s", root.tr("find.viewGraph")).on_select(move |v, _, cx| {
+        let view = match v.as_ref() {
+            "g" => View::Grid,
+            "s" => View::Graph,
+            _ => View::List,
+        };
+        let _ = this.update(cx, |r, cx| {
+            r.find.view = view;
+            r.find.page = 0;
+            r.find.scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        });
+    });
+    let head = div().flex().items_center().gap(px(12.)).child(words).when(!all.is_empty(), |d| d.child(switch));
 
     let body: AnyElement = if all.is_empty() {
         div()
@@ -240,9 +287,11 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         let q = root.find.q.as_ref().map(|e| input_text(e, cx).trim().to_lowercase()).unwrap_or_default();
         let picked = root.find.picked.clone().and_then(|(g, kind)| filtered(root, all.clone(), "", now).into_iter().find(|h| h.game == g && h.kind == kind));
         let filters = filter_row(root, &k, cx);
+        let view = root.find.view;
         let main = match picked {
-            Some(h) => item_view(root, &k, &h, inner_w, now, cx).into_any_element(),
-            None => results(root, &k, filtered(root, all, &q, now), &q, &bag_users, cx).into_any_element(),
+            _ if view == View::Graph && q.is_empty() => graph_view(root, &k, &filtered(root, all, "", now), inner_w, now, cx).into_any_element(),
+            Some(h) if view != View::Graph => item_view(root, &k, &h, inner_w, now, cx).into_any_element(),
+            _ => results(root, &k, filtered(root, all, &q, now), &q, &bag_users, view == View::Grid, inner_w, cx).into_any_element(),
         };
         div().flex().flex_col().gap(px(14.)).child(filters).child(main).into_any_element()
     };
@@ -347,15 +396,63 @@ fn result_row(id: impl Into<ElementId>) -> Hot {
 }
 
 /// The items the filters leave, a page at a time; with words typed, the accounts and games they name too.
-fn results(root: &Root, k: &Known, items: Vec<Held>, q: &str, bag_users: &HashSet<i64>, cx: &mut Context<Root>) -> Div {
+/// Opens an item: its owners in the list and the grid, the centre of the graph (the words typed then emptied).
+fn open_item(r: &mut Root, key: (String, String), window: &mut Window, cx: &mut Context<Root>) {
+    r.find.scroll.set_offset(point(px(0.), px(0.)));
+    if r.find.view == View::Graph {
+        r.find.trail.push(Node::Item(key.0, key.1));
+        r.find.sel = None;
+        if let Some(e) = r.find.q.clone() {
+            e.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+    } else {
+        r.find.picked = Some(key);
+    }
+    cx.notify();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn results(root: &Root, k: &Known, items: Vec<Held>, q: &str, bag_users: &HashSet<i64>, grid: bool, w: f32, cx: &mut Context<Root>) -> Div {
     let mut list = block_of(R_L, c(RAISED)).p(px(6.)).flex().flex_col();
+    let mut tiles: Option<Div> = None;
+    let mut in_list = false;
     let pages = items.len().div_ceil(ROWS).max(1);
     let page = root.find.page.min(pages - 1);
     let shown: Vec<&Held> = items.iter().skip(page * ROWS).take(ROWS).collect();
     let (urls, shared) = pictures(&shown, k, cx);
     let mut any = false;
-    if !shown.is_empty() {
+    if grid && !shown.is_empty() {
+        // As the game's own Inventory: a tile each, its picture over its name.
+        const GAP: f32 = 12.;
+        let cols = ((w + GAP) / (150. + GAP)).floor().max(2.);
+        let tile_w = ((w - GAP * (cols - 1.)) / cols).floor();
+        let mut wrap = div().flex().flex_wrap().gap(px(GAP));
+        for (i, h) in shown.iter().enumerate() {
+            let pic = pic_of(h, &urls, &shared, 72., cx);
+            let g = k.game(&h.game);
+            let key = (h.game.clone(), h.kind.clone());
+            wrap = wrap.child(
+                card(("find-tile", i))
+                    .w(px(tile_w))
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .child(thing_pic(pic, 72., false))
+                    .child(div().w_full().text_center().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(h.kind.clone()))
+                    .child(div().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(root.i18n.tv("find.countLine", &[("k", &thousands(h.count as i64)), ("n", &h.owners.len().to_string())])))
+                    .child(div().max_w_full().flex().items_center().gap(px(5.)).text_size(px(T_XS)).text_color(c(MUTED)).child(game_pic(g, 14., cx)).child(div().min_w_0().truncate().child(k.game_name(&h.game))))
+                    .children(h.grade.as_ref().map(|(g, _)| tint_pill(g.clone(), FACE)))
+                    .on_click(cx.listener(move |r, _, window, cx| open_item(r, key.clone(), window, cx))),
+            );
+        }
+        tiles = Some(wrap);
         any = true;
+    } else if !shown.is_empty() {
+        any = true;
+        in_list = true;
         list = list.child(group_label(root.tr("find.items")));
         // (The same name in two games: the game under each tells them apart.)
         for (i, h) in shown.iter().enumerate() {
@@ -369,11 +466,7 @@ fn results(root: &Root, k: &Known, items: Vec<Held>, q: &str, bag_users: &HashSe
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(h.kind.clone())).child(game_line))
                     .children(h.grade.as_ref().map(|(g, _)| tint_pill(g.clone(), FACE)))
                     .child(div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(root.i18n.tv("find.countLine", &[("k", &thousands(h.count as i64)), ("n", &h.owners.len().to_string())])))
-                    .on_click(cx.listener(move |r, _, _, cx| {
-                        r.find.picked = Some(key.clone());
-                        r.find.scroll.set_offset(point(px(0.), px(0.)));
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(move |r, _, window, cx| open_item(r, key.clone(), window, cx))),
             );
         }
     }
@@ -384,7 +477,9 @@ fn results(root: &Root, k: &Known, items: Vec<Held>, q: &str, bag_users: &HashSe
         users.truncate(8);
         if !users.is_empty() {
             any = true;
-            list = list.child(group_label(root.tr("find.accounts")).mt(px(4.)).border_t_1().border_color(c(LINE)));
+            let first = !in_list;
+            in_list = true;
+            list = list.child(group_label(root.tr("find.accounts")).when(!first, |d| d.mt(px(4.)).border_t_1().border_color(c(LINE))));
             for (i, (u, name)) in users.into_iter().enumerate() {
                 let games: Vec<String> = k.players.iter().filter(|(_, us)| us.contains(&u)).map(|(g, _)| g.clone()).collect();
                 let with_bag = games.iter().filter(|g| game_stats::items::bags(g).contains_key(&u)).count();
@@ -409,7 +504,9 @@ fn results(root: &Root, k: &Known, items: Vec<Held>, q: &str, bag_users: &HashSe
         let games: Vec<&farm::Game> = k.games.iter().filter(|g| g.name.to_lowercase().contains(q)).take(8).collect();
         if !games.is_empty() {
             any = true;
-            list = list.child(group_label(root.tr("find.games")).mt(px(4.)).border_t_1().border_color(c(LINE)));
+            let first = !in_list;
+            in_list = true;
+            list = list.child(group_label(root.tr("find.games")).when(!first, |d| d.mt(px(4.)).border_t_1().border_color(c(LINE))));
             for (i, g) in games.into_iter().enumerate() {
                 let bagged = game_stats::items::bags(&g.key).len();
                 let line = if bagged > 0 { root.i18n.tv("find.countLine", &[("k", &thousands(all_count(&g.key) as i64)), ("n", &bagged.to_string())]) } else { root.i18n.tv("find.noBagGame", &[("n", &g.accounts.to_string())]) };
@@ -431,6 +528,7 @@ fn results(root: &Root, k: &Known, items: Vec<Held>, q: &str, bag_users: &HashSe
         }
     }
     if !any {
+        in_list = true;
         list = list.child(div().px(px(10.)).py(px(14.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("find.noMatch")));
     }
     let pager = crate::pages::pager(root, "find-pager", page, ROWS, items.len(), false, false, |r: &mut Root, p, cx| {
@@ -438,7 +536,11 @@ fn results(root: &Root, k: &Known, items: Vec<Held>, q: &str, bag_users: &HashSe
         r.find.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }, cx);
-    div().flex().flex_col().gap(px(8.)).child(list).children(pager)
+    if grid {
+        div().flex().flex_col().gap(px(8.)).children(tiles).children(pager).when(in_list, |d| d.child(list))
+    } else {
+        div().flex().flex_col().gap(px(8.)).when(in_list, |d| d.child(list)).children(pager)
+    }
 }
 
 /// How many things a game's kept bags hold.
@@ -451,9 +553,7 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
     let side = w >= SIDE_FROM;
     let (urls, shared) = pictures(&[h], k, cx);
     let game_name = k.game_name(&h.game);
-    let g = k.game(&h.game);
     let small = pic_of(h, &urls, &shared, 18., cx);
-    let big = pic_of(h, &urls, &shared, 64., cx);
     let old = h.owners.iter().filter(|o| now - o.at > OLD).count();
     let live = h.owners.iter().filter(|o| k.playing.contains(&(h.game.clone(), o.user))).count();
 
@@ -571,7 +671,22 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
 
     let left = div().flex_1().min_w_0().flex().flex_col().gap(px(12.)).child(crumbs).child(totals).child(table).children(note);
 
-    // The detail: its picture, grade, figures, variants, and the oldest bag counted.
+    let detail = item_detail(root, k, h, now, cx);
+
+    if side {
+        div().flex().gap(px(20.)).items_start().child(left).child(block_of(R_L, c(RAISED)).w(px(SIDE_W)).flex_none().p(px(18.)).child(detail))
+    } else {
+        div().flex().flex_col().gap(px(16.)).child(block_of(R_L, c(RAISED)).p(px(16.)).child(detail)).child(left)
+    }
+}
+
+/// An item's detail: its picture, grade, figures, variants, and the oldest bag counted.
+fn item_detail(root: &Root, k: &Known, h: &Held, now: i64, cx: &mut Context<Root>) -> Div {
+    let (urls, shared) = pictures(&[h], k, cx);
+    let big = pic_of(h, &urls, &shared, 64., cx);
+    let game_name = k.game_name(&h.game);
+    let g = k.game(&h.game);
+    let total_var = all_variants(h);
     let tile = |label: String, value: String| div().flex_1().px(px(12.)).py(px(10.)).rounded(px(R_M)).bg(ca(WHITE, 0.05)).flex().flex_col().gap(px(2.)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(label)).child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value));
     let oldest = h.owners.iter().filter(|o| now - o.at > OLD).min_by_key(|o| o.at);
     let mut detail = div()
@@ -608,10 +723,389 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
             div().px(px(12.)).py(px(10.)).rounded(px(R_M)).bg(ca(WARN, 0.12)).text_size(px(T_S)).line_height(px(17.)).text_color(c(WARN)).child(root.i18n.tv("find.oldNote", &[("name", &k.name(o.user)), ("t", &crate::time::ago(now - o.at, &root.i18n))])),
         );
     }
+    detail
+}
 
-    if side {
-        div().flex().gap(px(20.)).items_start().child(left).child(block_of(R_L, c(RAISED)).w(px(SIDE_W)).flex_none().p(px(18.)).child(detail))
-    } else {
-        div().flex().flex_col().gap(px(16.)).child(block_of(R_L, c(RAISED)).p(px(16.)).child(detail)).child(left)
+// ───────────────────────── the graph ─────────────────────────
+// A centre and one ring round it, laid out in columns (no moving simulation): an item between its game and the
+// accounts carrying it; an account before the games it played; a game before its things. A branch past `MOST` nodes
+// ends in one "+N more"; any node can be made the centre, the way back kept as a trail.
+
+/// The most nodes one branch shows.
+const MOST: usize = 12;
+const NODE_H: f32 = 52.;
+const ROW: f32 = 80.;
+const COL_GAP: f32 = 120.;
+const PAD: f32 = 24.;
+
+/// A line from the centre to a node, with its words.
+struct Link {
+    node: Node,
+    label: String,
+}
+
+fn node_w(n: &Node) -> f32 {
+    match n {
+        Node::Account(_) => 210.,
+        Node::More(..) => 150.,
+        _ => 170.,
     }
+}
+
+/// Where the graph starts: the item open, else the game the list is narrowed to, else the first game with bags.
+fn start(root: &Root, all: &[Held]) -> Option<Node> {
+    if let Some((g, kind)) = root.find.picked.clone() {
+        return Some(Node::Item(g, kind));
+    }
+    if let Some(g) = root.find.game.clone() {
+        return Some(Node::Game(g));
+    }
+    all.first().map(|h| Node::Game(h.game.clone()))
+}
+
+fn centre(root: &Root, all: &[Held]) -> Option<Node> {
+    root.find.trail.last().cloned().or_else(|| start(root, all))
+}
+
+/// The centre's ring: the node before it and those after it.
+fn ring(root: &Root, k: &Known, all: &[Held], centre: &Node) -> (Option<Link>, Vec<Link>) {
+    let items = |n: u32| root.i18n.tv("find.nItems", &[("n", &thousands(n as i64))]);
+    let (left, mut right): (Option<Link>, Vec<Link>) = match centre {
+        Node::Item(g, kind) => {
+            let owners = all.iter().find(|h| h.game == *g && h.kind == *kind).map(|h| h.owners.iter().map(|o| Link { node: Node::Account(o.user), label: items(o.count) }).collect()).unwrap_or_default();
+            (Some(Link { node: Node::Game(g.clone()), label: root.tr("find.edgeHas") }), owners)
+        }
+        Node::Account(u) => {
+            let mut games: Vec<(String, Option<usize>)> = k.players.iter().filter(|(_, us)| us.contains(u)).map(|(g, _)| (g.clone(), game_stats::items::bags(g).get(u).map(|b| b.things.len()))).collect();
+            games.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            (None, games.into_iter().map(|(g, n)| Link { node: Node::Game(g), label: n.map_or_else(|| root.tr("find.edgePlayed"), |n| items(n as u32)) }).collect())
+        }
+        Node::Game(g) => (None, all.iter().filter(|h| h.game == *g).map(|h| Link { node: Node::Item(h.game.clone(), h.kind.clone()), label: items(h.count) }).collect()),
+        Node::More(..) => (None, Vec::new()),
+    };
+    if right.len() > MOST {
+        let more = right.len() - MOST;
+        right.truncate(MOST);
+        let key = if let Node::Game(g) = centre { g.clone() } else { String::new() };
+        right.push(Link { node: Node::More(key, more), label: String::new() });
+    }
+    (left, right)
+}
+
+/// A node's words, the line under them and its colour.
+fn node_words(root: &Root, k: &Known, all: &[Held], n: &Node, is_centre: bool, picked: bool, now: i64, centre: &Node) -> (String, String, u32) {
+    let role = if is_centre { Some(root.tr("find.center")) } else if picked { Some(root.tr("find.picked")) } else { None };
+    match n {
+        Node::Item(_, kind) => (kind.clone(), role.unwrap_or_else(|| root.tr("find.itemWord")), MUTED),
+        Node::Game(g) => (k.game_name(g), role.unwrap_or_else(|| root.tr("find.gameWord")), MUTED),
+        Node::More(_, m) => (root.i18n.tv("find.moreN", &[("n", &m.to_string())]), String::new(), MUTED),
+        Node::Account(u) => {
+            // (Beside an item: how fresh that bag is; else whether it plays now.)
+            let game = match centre {
+                Node::Item(g, _) | Node::Game(g) => Some(g.clone()),
+                _ => None,
+            };
+            let at = game.as_ref().and_then(|g| all.iter().filter(|h| h.game == *g).flat_map(|h| h.owners.iter()).find(|o| o.user == *u).map(|o| o.at));
+            let playing = game.as_ref().is_some_and(|g| k.playing.contains(&(g.clone(), *u))) || (game.is_none() && k.playing.iter().any(|(_, x)| x == u));
+            if let Some(r) = role {
+                (k.name(*u), r, MUTED)
+            } else if playing {
+                (k.name(*u), root.tr("find.playing"), OK)
+            } else if let Some(at) = at {
+                let old = now - at > OLD;
+                let words = crate::time::ago(now - at, &root.i18n);
+                (k.name(*u), if old { format!("{words}, {}", root.tr("find.old").to_lowercase()) } else { words }, if old { WARN } else { MUTED })
+            } else {
+                (k.name(*u), root.tr("find.accountWord"), MUTED)
+            }
+        }
+    }
+}
+
+fn line(x: f32, y: f32, w: f32, h: f32) -> Div {
+    div().absolute().left(px(x)).top(px(y)).w(px(w.max(2.))).h(px(h.max(2.))).bg(ca(TEXT_2, 0.38))
+}
+
+fn edge_label(text: String, x: f32, y: f32, w: f32, z: f32) -> Div {
+    div().absolute().left(px(x)).top(px(y)).w(px(w)).text_center().text_size(px(T_S * z)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).truncate().child(text)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut Context<Root>) -> Div {
+    let Some(centre) = centre(root, all) else {
+        return div().pt(px(40.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("find.noMatch"));
+    };
+    let side = w >= SIDE_FROM;
+    let room = if side { w - SIDE_W - 20. } else { w };
+    let (left, right) = ring(root, k, all, &centre);
+    let sel = root.find.sel.clone().filter(|s| *s == centre || left.as_ref().is_some_and(|l| l.node == *s) || right.iter().any(|l| l.node == *s)).unwrap_or_else(|| centre.clone());
+
+    // Where everything stands at size 1.
+    let lw = left.as_ref().map(|l| node_w(&l.node)).unwrap_or(0.);
+    let cw = node_w(&centre);
+    let rw = right.iter().map(|l| node_w(&l.node)).fold(0., f32::max);
+    let cx0 = PAD + if left.is_some() { lw + COL_GAP } else { 0. };
+    let rx0 = cx0 + cw + COL_GAP;
+    let rows = right.len().max(1);
+    let full_w = if right.is_empty() { cx0 + cw + PAD } else { rx0 + rw + PAD };
+    let full_h = 2. * PAD + (rows - 1) as f32 * ROW + NODE_H;
+    let fit = (room / full_w).clamp(0.6, 1.0);
+    let z = root.find.zoom.unwrap_or(fit);
+    let cy0 = (full_h - NODE_H) / 2.;
+    let ry = |i: usize| if right.len() <= 1 { cy0 } else { PAD + i as f32 * ROW };
+
+    // The pictures of the items shown.
+    let shown_items: Vec<&Held> = all.iter().filter(|h| {
+        let n = Node::Item(h.game.clone(), h.kind.clone());
+        n == centre || left.as_ref().is_some_and(|l| l.node == n) || right.iter().any(|l| l.node == n)
+    }).collect();
+    let (urls, shared) = pictures(&shown_items, k, cx);
+
+    let mut canvas = div().relative().w(px(full_w * z)).h(px(full_h * z)).flex_none();
+    // Lines first, the nodes over them.
+    let mid = cy0 + NODE_H / 2.;
+    if let Some(l) = &left {
+        let (x1, x2) = (PAD + lw, cx0);
+        canvas = canvas.child(line(x1 * z, mid * z - 1., (x2 - x1) * z, 2.)).child(edge_label(l.label.clone(), x1 * z, (mid - 22.) * z, (x2 - x1) * z, z));
+    }
+    if !right.is_empty() {
+        let x1 = cx0 + cw;
+        let bus = x1 + COL_GAP * 0.35;
+        if right.len() == 1 {
+            canvas = canvas.child(line(x1 * z, mid * z - 1., (rx0 - x1) * z, 2.));
+        } else {
+            let (top, bottom) = (ry(0) + NODE_H / 2., ry(right.len() - 1) + NODE_H / 2.);
+            canvas = canvas.child(line(x1 * z, mid * z - 1., (bus - x1) * z, 2.)).child(line(bus * z - 1., top * z, 2., (bottom - top) * z));
+        }
+        for (i, l) in right.iter().enumerate() {
+            let y = ry(i) + NODE_H / 2.;
+            let from = if right.len() == 1 { x1 } else { bus };
+            if right.len() > 1 {
+                canvas = canvas.child(line(from * z, y * z - 1., (rx0 - from) * z, 2.));
+            }
+            if !l.label.is_empty() {
+                canvas = canvas.child(edge_label(l.label.clone(), (from + 4.) * z, (y - 22.) * z, (rx0 - from - 8.) * z, z));
+            }
+        }
+    }
+    let mut nodes: Vec<(Node, f32, f32)> = Vec::new();
+    if let Some(l) = &left {
+        nodes.push((l.node.clone(), PAD, cy0));
+    }
+    nodes.push((centre.clone(), cx0, cy0));
+    for (i, l) in right.iter().enumerate() {
+        nodes.push((l.node.clone(), rx0, ry(i)));
+    }
+    for (i, (n, x, y)) in nodes.into_iter().enumerate() {
+        let is_centre = n == centre;
+        let picked = n == sel && !is_centre;
+        let (title, under, tone) = node_words(root, k, all, &n, is_centre, picked, now, &centre);
+        let pic: AnyElement = match &n {
+            Node::Item(g, kind) => {
+                let h = all.iter().find(|h| h.game == *g && h.kind == *kind);
+                let p = h.and_then(|h| pic_of(h, &urls, &shared, 32. * z, cx));
+                div().size(px(32. * z)).flex_none().flex().items_center().justify_center().child(match p {
+                    Some(p) => img(p).size_full().object_fit(ObjectFit::Contain).into_any_element(),
+                    None => icon("tag", 16. * z, c(MUTED)).into_any_element(),
+                }).into_any_element()
+            }
+            Node::Game(g) => game_pic(k.game(g), 30. * z, cx),
+            Node::Account(u) => root.accounts().iter().find(|v| farm::user_of(v) == *u).map(|v| acc::stacked(v, 28. * z, RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 28. * z).into_any_element()),
+            Node::More(..) => mark_chip("more", MUTED, 28. * z).into_any_element(),
+        };
+        let click = n.clone();
+        let mut el = hot(("find-node", i))
+            .absolute()
+            .left(px(x * z))
+            .top(px(y * z))
+            .w(px(node_w(&n) * z))
+            .h(px(NODE_H * z))
+            .px(px(12. * z))
+            .flex()
+            .items_center()
+            .gap(px(10. * z))
+            .rounded(px(R_L))
+            .cursor_pointer();
+        el = if is_centre {
+            el.tones(ca(FACE, 0.16), ca(FACE, 0.22)).border_2().border_color(c(FACE))
+        } else if picked {
+            el.tones(c(RAISED_2), c(RAISED_2)).border_2().border_color(c(TEXT))
+        } else {
+            el.tones(c(RAISED), c(RAISED_2)).border_1().border_color(c(LINE))
+        };
+        canvas = canvas.child(
+            el.child(pic)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_size(px(T_M * z)).line_height(px(16. * z)).font_weight(FontWeight::BOLD).truncate().child(title))
+                        .when(!under.is_empty(), |d| d.child(div().text_size(px(T_XS * z)).line_height(px(15. * z)).text_color(c(tone)).truncate().child(under))),
+                )
+                .on_click(cx.listener(move |r, _, _, cx| {
+                    match &click {
+                        // (The rest of a game's things are in the list, narrowed to it.)
+                        Node::More(g, _) => {
+                            if !g.is_empty() {
+                                r.find.game = Some(g.clone());
+                            }
+                            r.find.view = View::List;
+                            r.find.page = 0;
+                        }
+                        n => r.find.sel = Some(n.clone()),
+                    }
+                    cx.notify();
+                })),
+        );
+    }
+
+    // The way here: each centre, a click goes back to it.
+    let mut path: Vec<Node> = root.find.trail.clone();
+    if path.is_empty() {
+        path.push(centre.clone());
+    }
+    let mut crumbs = div().flex().flex_wrap().items_center().gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED));
+    let last = path.len() - 1;
+    for (i, n) in path.iter().enumerate() {
+        let (title, ..) = node_words(root, k, all, n, false, false, now, n);
+        if i > 0 {
+            crumbs = crumbs.child(icon("chevronRight", 12., c(MUTED)));
+        }
+        crumbs = crumbs.child(if i == last {
+            div().id(("find-path", i)).text_color(c(TEXT)).font_weight(FontWeight::SEMIBOLD).child(title)
+        } else {
+            div().id(("find-path", i)).cursor_pointer().hover(|d| d.text_color(c(TEXT))).child(title).on_click(cx.listener(move |r, _, _, cx| {
+                r.find.trail.truncate(i + 1);
+                r.find.sel = None;
+                cx.notify();
+            }))
+        });
+    }
+
+    let count = 1 + usize::from(left.is_some()) + right.len();
+    let controls = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.))
+        .child(Button::new("find-zoom-out", "−").small().on_click(cx.listener(move |r, _, _, cx| {
+            r.find.zoom = Some((r.find.zoom.unwrap_or(fit) - 0.1).max(0.5));
+            cx.notify();
+        })))
+        .child(Button::new("find-zoom-in", "+").small().on_click(cx.listener(move |r, _, _, cx| {
+            r.find.zoom = Some((r.find.zoom.unwrap_or(fit) + 0.1).min(1.6));
+            cx.notify();
+        })))
+        .child(Button::new("find-fit", root.tr("find.fit")).small().on_click(cx.listener(|r, _, _, cx| {
+            r.find.zoom = None;
+            cx.notify();
+        })))
+        .child(Button::new("find-home", root.tr("find.home")).small().on_click(cx.listener(|r, _, _, cx| {
+            r.find.trail.clear();
+            r.find.sel = None;
+            cx.notify();
+        })))
+        .when(root.find.trail.len() > 1, |d| {
+            d.child(Button::new("find-back", root.tr("find.back")).small().on_click(cx.listener(|r, _, _, cx| {
+                r.find.trail.pop();
+                r.find.sel = None;
+                cx.notify();
+            })))
+        })
+        .child(div().ml(px(8.)).text_size(px(T_XS)).text_color(c(MUTED)).child(root.i18n.tv("find.nodesN", &[("n", &count.to_string()), ("m", &MOST.to_string())])));
+
+    let board = div().id("find-board").w_full().overflow_x_scroll().child(canvas);
+    let left_col = div().flex_1().min_w_0().flex().flex_col().gap(px(12.)).child(crumbs).child(block_of(R_L, ca(WHITE, 0.02)).py(px(8.)).child(board)).child(controls);
+    let detail = node_detail(root, k, all, &sel, &centre, now, cx);
+    if side {
+        div().flex().gap(px(20.)).items_start().child(left_col).child(block_of(R_L, c(RAISED)).w(px(SIDE_W)).flex_none().p(px(18.)).child(detail))
+    } else {
+        div().flex().flex_col().gap(px(16.)).child(left_col).child(block_of(R_L, c(RAISED)).p(px(16.)).child(detail))
+    }
+}
+
+/// The picked node's detail, with what can be done from it.
+fn node_detail(root: &Root, k: &Known, all: &[Held], n: &Node, centre: &Node, now: i64, cx: &mut Context<Root>) -> Div {
+    let make_centre = (n != centre).then(|| {
+        let to = n.clone();
+        Button::new("find-make-centre", root.tr("find.makeCenter")).on_click(cx.listener(move |r, _, _, cx| {
+            if r.find.trail.is_empty() {
+                // (The start becomes the first step, so Back returns to it.)
+                if let Some(s) = start(r, &game_stats::items::held()) {
+                    r.find.trail.push(s);
+                }
+            }
+            r.find.trail.push(to.clone());
+            r.find.sel = None;
+            cx.notify();
+        }))
+    });
+    let tile = |label: String, value: String| div().flex_1().px(px(12.)).py(px(10.)).rounded(px(R_M)).bg(ca(WHITE, 0.05)).flex().flex_col().gap(px(2.)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(label)).child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value));
+    let mut out = div().flex().flex_col().gap(px(16.));
+    let mut buttons = div().flex().flex_col().gap(px(8.));
+    match n {
+        Node::Item(g, kind) => {
+            let Some(h) = all.iter().find(|h| h.game == *g && h.kind == *kind) else { return out };
+            out = out.child(item_detail(root, k, h, now, cx));
+            let mut owners = div().flex().flex_col().gap(px(8.)).child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("find.inBagsOf")));
+            for o in h.owners.iter().take(8) {
+                let face = root.accounts().iter().find(|v| farm::user_of(v) == o.user).map(|v| acc::stacked(v, 26., RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 26.).into_any_element());
+                owners = owners.child(div().flex().items_center().gap(px(10.)).text_size(px(T_M)).child(face).child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(k.name(o.user))).child(div().flex_none().font_features(tnum()).child(root.i18n.tv("find.nItems", &[("n", &thousands(o.count as i64))]))));
+            }
+            out = out.child(owners);
+            if let Some(o) = h.owners.first() {
+                let (key, u) = (h.game.clone(), o.user);
+                buttons = buttons.child(Button::new("find-node-open", root.i18n.tv("find.openBagOf", &[("game", &k.game_name(&h.game)), ("name", &k.name(o.user))])).primary().on_click(cx.listener(move |r, _, _, cx| {
+                    farm::open_bag(r, &key, u);
+                    cx.notify();
+                })));
+            }
+            let key = (h.game.clone(), h.kind.clone());
+            buttons = buttons.child(Button::new("find-node-list", root.tr("find.seeHolders")).on_click(cx.listener(move |r, _, _, cx| {
+                r.find.picked = Some(key.clone());
+                r.find.view = View::List;
+                cx.notify();
+            })));
+        }
+        Node::Account(u) => {
+            let face = root.accounts().iter().find(|v| farm::user_of(v) == *u).map(|v| acc::stacked(v, 56., RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 56.).into_any_element());
+            let games: Vec<(String, Option<usize>)> = k.players.iter().filter(|(_, us)| us.contains(u)).map(|(g, _)| (g.clone(), game_stats::items::bags(g).get(u).map(|b| b.things.len()))).collect();
+            let bagged = games.iter().filter(|(_, n)| n.is_some()).count();
+            out = out.child(div().flex().items_center().gap(px(12.)).child(face).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(k.name(*u)))
+                .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(if bagged > 0 { root.i18n.tv("find.bagsIn", &[("n", &bagged.to_string())]) } else { root.tr("find.noBagYet") }))));
+            let mut list = div().flex().flex_col().gap(px(8.)).child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("find.playedGames")));
+            for (g, n) in games.iter().take(10) {
+                list = list.child(div().flex().items_center().gap(px(10.)).text_size(px(T_M)).child(game_pic(k.game(g), 24., cx)).child(div().flex_1().min_w_0().truncate().child(k.game_name(g))).child(div().flex_none().font_features(tnum()).text_color(c(if n.is_some() { TEXT } else { MUTED })).child(n.map_or_else(|| root.tr("find.edgePlayed"), |n| root.i18n.tv("find.nItems", &[("n", &thousands(n as i64))])))));
+            }
+            out = out.child(list);
+            let target = match centre {
+                Node::Item(g, _) | Node::Game(g) if games.iter().any(|(x, n)| x == g && n.is_some()) => Some(g.clone()),
+                _ => games.iter().find(|(_, n)| n.is_some()).map(|(g, _)| g.clone()),
+            };
+            if let Some(g) = target {
+                let u = *u;
+                buttons = buttons.child(Button::new("find-node-open", root.i18n.tv("find.openBagOf", &[("game", &k.game_name(&g)), ("name", &k.name(u))])).primary().on_click(cx.listener(move |r, _, _, cx| {
+                    farm::open_bag(r, &g, u);
+                    cx.notify();
+                })));
+            }
+        }
+        Node::Game(g) => {
+            let bags = game_stats::items::bags(g);
+            out = out
+                .child(div().flex().items_center().gap(px(12.)).child(game_pic(k.game(g), 56., cx)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(k.game_name(g))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("find.gameWord")))))
+                .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(all_count(g) as i64))).child(tile(root.tr("find.tileAccounts"), bags.len().to_string())));
+            let key = g.clone();
+            buttons = buttons.child(Button::new("find-node-filter", root.tr("find.filterGame")).on_click(cx.listener(move |r, _, _, cx| {
+                r.find.game = Some(key.clone());
+                r.find.view = View::List;
+                r.find.page = 0;
+                cx.notify();
+            })));
+        }
+        Node::More(..) => {}
+    }
+    out.child(buttons.children(make_centre))
 }
