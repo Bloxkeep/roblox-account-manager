@@ -993,24 +993,102 @@ struct Pics {
 const VIOLET: u32 = 0xa98bff;
 const TEAL: u32 = 0x45cfd6;
 
-/// The icon and colour a stat's name calls for, checked in this order: "Money/s" is a rate before it is money.
-const CALLS: [(&[&str], &str, u32); 15] = [
-    (&["/s", "/sec", "persec", "persecond", "/min", "permin", "/h", "perhour", "income", "rate", "cps"], "trendUp", OK),
-    (&["money", "cash", "coin", "gold", "dollar", "buck", "credit", "robux", "$", "token"], "coins", FACE),
-    (&["gem", "diamond", "crystal", "pearl", "jewel", "shard", "ruby", "emerald", "sapphire"], "gem", TEAL),
-    (&["speed", "fast", "walk", "agility"], "zap", WARN),
-    (&["wave", "stage", "round", "floor", "zone", "world", "area", "map", "island", "chapter"], "flag", ONLINE),
-    (&["level", "lvl", "xp", "exp", "rank", "prestige", "star"], "star", FACE),
-    (&["win", "trophy", "victor", "champion"], "trophy", FACE),
-    (&["kill", "damage", "dmg", "attack", "slay", "sword", "defeat"], "sword", BAD),
-    (&["health", "hp", "heart", "lives", "life"], "heart", BAD),
+/// The icon and colour a stat's name calls for, checked in this order ("Money/s" is a rate before it is money). Each
+/// is a whole word of the name, or the word without its plural ("Trophies", "Boxes", "KOs"): "Vote start" isn't a star
+/// and "Crates" isn't a rate.
+const CALLS: [(&[&str], &str, u32); 19] = [
+    (&["income", "rate", "cps", "dps", "persec", "persecond", "permin", "perminute", "perhour"], "trendUp", OK),
+    (&["money", "cash", "coin", "gold", "dollar", "buck", "credit", "robux", "token", "beli", "yen", "currency", "bux"], "coins", FACE),
+    (&["gem", "diamond", "crystal", "pearl", "jewel", "shard", "ruby", "emerald", "sapphire", "fragment"], "gem", TEAL),
+    (&["speed", "fast", "walk", "walkspeed", "agility", "energy", "stamina", "mana"], "zap", WARN),
+    (&["click", "tap", "clicks", "taps"], "mouse", ONLINE),
+    (&["wave", "stage", "round", "floor", "zone", "world", "area", "map", "island", "chapter", "progress", "checkpoint"], "flag", ONLINE),
+    (&["level", "lvl", "xp", "exp", "experience", "rank", "prestige", "star", "mastery", "tier"], "star", FACE),
+    (&["win", "trophy", "victory", "champion", "score", "point", "medal"], "trophy", FACE),
+    (&["kill", "damage", "dmg", "attack", "slay", "sword", "defeat", "ko", "headshot", "bounty", "melee", "gun", "assist"], "sword", BAD),
+    (&["defense", "defence", "armor", "armour", "shield", "block"], "shield", TEAL),
+    (&["health", "hp", "heart", "live", "life"], "heart", BAD),
     (&["egg", "hatch", "pet"], "egg", VIOLET),
     (&["strength", "power", "muscle", "str"], "dumbbell", WARN),
-    (&["rebirth", "reroll", "reset", "respawn", "reborn", "ascend"], "repeat", VIOLET),
-    (&["time", "playtime", "minute", "hour", "day"], "clock", ONLINE),
-    (&["gift", "reward", "crate", "chest", "box", "spin", "loot"], "gift", VIOLET),
+    (&["rebirth", "reroll", "reset", "respawn", "reborn", "ascend", "ascension"], "repeat", VIOLET),
+    (&["time", "playtime", "minute", "hour", "day", "timer", "until", "cooldown"], "clock", ONLINE),
+    (&["gift", "reward", "crate", "chest", "box", "spin", "loot", "pity"], "gift", VIOLET),
     (&["key"], "key", WARN),
+    (&["ping", "fps"], "activity", OK),
+    (&["unit", "card", "collection", "inventory", "item"], "layers", VIOLET),
 ];
+
+/// A name's words, lowercase: split at spaces, marks and a small letter followed by a capital ("SessionKills",
+/// "gem_amount", "Coins/s" → "coins", "s"), with "per sec" said as one ("persec").
+fn name_words(name: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut now = String::new();
+    let mut prev_lower = false;
+    for ch in name.chars() {
+        if !ch.is_alphanumeric() {
+            if !now.is_empty() {
+                words.push(std::mem::take(&mut now));
+            }
+            if ch == '/' {
+                words.push("per".into());
+            }
+            prev_lower = false;
+            continue;
+        }
+        if ch.is_uppercase() && prev_lower && !now.is_empty() {
+            words.push(std::mem::take(&mut now));
+        }
+        prev_lower = ch.is_lowercase() || ch.is_ascii_digit();
+        now.extend(ch.to_lowercase());
+    }
+    if !now.is_empty() {
+        words.push(now);
+    }
+    // ("per" with a span after it is one word: "Coins/s", "Gems per Second".)
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        if words[i] == "per" && let Some(next) = words.get(i + 1) {
+            let span = match next.as_str() {
+                "s" | "sec" | "second" | "seconds" => Some("persec"),
+                "m" | "min" | "minute" | "minutes" => Some("permin"),
+                "h" | "hr" | "hour" | "hours" => Some("perhour"),
+                _ => None,
+            };
+            if let Some(span) = span {
+                out.push(span.to_string());
+                i += 2;
+                continue;
+            }
+        }
+        out.push(words[i].clone());
+        i += 1;
+    }
+    out
+}
+
+/// The icon and colour a stat's name calls for (CALLS), if any of its words does.
+fn called_mark(name: &str) -> Option<(&'static str, u32)> {
+    let words = name_words(name);
+    let forms = |w: &str| -> Vec<String> {
+        let mut f = vec![w.to_string()];
+        if let Some(b) = w.strip_suffix("ies") {
+            f.push(format!("{b}y"));
+        }
+        if let Some(b) = w.strip_suffix("es") {
+            f.push(b.to_string());
+        }
+        if let Some(b) = w.strip_suffix('s') {
+            f.push(b.to_string());
+        }
+        f
+    };
+    let all: Vec<String> = words.iter().flat_map(|w| forms(w)).collect();
+    // (Joined too, for a name written as one word of two: "WalkSpeed" is split, "walkspeed" isn't.)
+    let joined: String = words.concat();
+    CALLS.iter().find(|(keys, _, _)| keys.iter().any(|k| all.iter().any(|w| w == k) || joined == *k)).map(|(_, i, t)| (*i, *t))
+}
+
 /// For a name that calls for none, or whose icon another stat on the page took: the next not taken.
 const SPARE: [(&str, u32); 8] = [("gauge", ONLINE), ("activity", OK), ("layers", VIOLET), ("tag", TEAL), ("chip", WARN), ("bookmark", BAD), ("star", FACE), ("gift", VIOLET)];
 
@@ -1019,8 +1097,7 @@ fn own_marks(names: &[(String, Kind)]) -> std::collections::HashMap<String, (&'s
     let mut taken: Vec<&'static str> = Vec::new();
     let mut out = std::collections::HashMap::new();
     for (name, kind) in names {
-        let plain: String = name.to_lowercase().chars().filter(|c| !c.is_whitespace() && *c != '_' && *c != '-').collect();
-        let called = CALLS.iter().find(|(words, _, _)| words.iter().any(|w| plain.contains(w))).map(|(_, i, t)| (*i, *t)).filter(|(i, _)| !taken.contains(i));
+        let called = called_mark(name).filter(|(i, _)| !taken.contains(i));
         // Unknown languages and made-up names still have a useful type.
         let by_kind = match kind {
             Kind::Currency => Some(("coins", FACE)),
@@ -2138,5 +2215,30 @@ mod tests {
     fn a_moving_line_keeps_round_steps() {
         let steps = ticks(2.238e22, 2.264e22);
         assert!(steps.len() >= 3 && steps[0] <= 2.238e22 && *steps.last().unwrap() >= 2.264e22, "{steps:?}");
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::called_mark;
+
+    #[test]
+    fn a_stats_icon_comes_from_its_whole_words() {
+        let icon = |n: &str| called_mark(n).map(|m| m.0);
+        assert_eq!(icon("trophies"), Some("trophy"));
+        assert_eq!(icon("Vote start"), None);
+        assert_eq!(icon("Crates"), Some("gift"));
+        assert_eq!(icon("Coins/s"), Some("trendUp"));
+        assert_eq!(icon("Gems per Second"), Some("trendUp"));
+        assert_eq!(icon("SessionKills"), Some("sword"));
+        assert_eq!(icon("gem_amount"), Some("gem"));
+        assert_eq!(icon("KOs"), Some("sword"));
+        assert_eq!(icon("Boxes"), Some("gift"));
+        assert_eq!(icon("Window"), None);
+        assert_eq!(icon("Available until"), Some("clock"));
+        assert_eq!(icon("Waves Completed"), Some("flag"));
+        assert_eq!(icon("WalkSpeed"), Some("zap"));
+        assert_eq!(icon("Monkey"), None);
+        assert_eq!(icon("Pirates"), None);
     }
 }

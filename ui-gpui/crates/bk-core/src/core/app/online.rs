@@ -142,6 +142,32 @@ pub fn install_age() -> &'static str {
     }
 }
 
+/// Where this Windows user keeps when Bloxkeep was first set up here: a key of its own (roblox_links removes
+/// Software\Bloxkeep whole), left by the uninstaller, so a copy set up again later knows it came back.
+const HISTORY_KEY: &str = r"Software\BloxkeepHistory";
+const FIRST_SET_UP: &str = "FirstSetUp";
+
+/// Notes when Bloxkeep was first set up for this Windows user, once; and says whether this copy is one set up again
+/// after an earlier one was removed: the note older than this copy's data by more than a day. Only the answer leaves
+/// the PC (a new install's first beat says `back`), never the date.
+fn came_back() -> bool {
+    use crate::core::win_kit::{Hive, RegKey};
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let noted = RegKey::open(Hive::CurrentUser, HISTORY_KEY, false).ok().flatten().and_then(|k| k.get_string(FIRST_SET_UP)).and_then(|v| v.parse::<u64>().ok());
+    let Some(first) = noted else {
+        if let Ok(k) = RegKey::create(Hive::CurrentUser, HISTORY_KEY) {
+            let _ = k.set_string(FIRST_SET_UP, &now.to_string());
+        }
+        return false;
+    };
+    let data_since = std::fs::metadata(vault::data_dir())
+        .and_then(|m| m.created())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(now, |d| d.as_secs());
+    data_since.saturating_sub(first) > 86_400
+}
+
 /// HKLM\SOFTWARE\Microsoft\Cryptography's MachineGuid, from the 64-bit view.
 fn machine_guid() -> Option<String> {
     use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY, RegGetValueW};
@@ -226,6 +252,9 @@ impl App {
         // Roughly how long this PC has had Bloxkeep, and whether this is a new install's first open (not an old copy just updated).
         let age = install_age();
         let first = !first_open_told && age == "new";
+        // (Every beat makes sure the note is there, so a PC that had Bloxkeep before this version is known when it
+        // comes back too.)
+        let back = rt::blocking(came_back).await && first;
         // finally: cleared however this ends.
         let _sending = crate::core::base::Busy::set(&self.online.online_sending);
         let needs_name = {
@@ -259,6 +288,8 @@ impl App {
             "language": l::language(),
             "age": age,
             "first": first,
+            // A new install on a PC that had Bloxkeep before and removed it: counted per day by the bot, nothing kept.
+            "back": back,
             "games": self.playing_universes(),
             "alts": self.controller.running.borrow().len(),
             "drops": drops.iter().map(|d| json!({ "game": d.universe, "why": d.why })).collect::<Vec<_>>(),

@@ -1492,7 +1492,7 @@ fn club_about(root: &Root, view: &ClubView, club: &Club, inner: f32, cx: &mut Co
     if !club.roles.is_empty() {
         out.push(club_members(root, &view.more, club, inner, cx));
     }
-    out.extend(club_role(root, &view.more, inner));
+    out.extend(club_role(root, &view.more, inner).map(|e| crate::kit::arrive("pf-club-role", e).into_any_element()));
 
     let mine: AnyElement = match &view.mine {
         None => div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("av.reading")).into_any_element(),
@@ -2288,7 +2288,7 @@ fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool, cx: &mut C
                 .child(title)
                 .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(if own && root.hides_names() { root.i18n.tv("pf.joined", &[("d", &day(&p.joined))]) } else { format!("@{}, {}", p.name, root.i18n.tv("pf.joined", &[("d", &day(&p.joined))])) }))
                 .when_some(crate::pages::medals::row(root, &p.joined, own.then(|| root.profile.hours.get(&user)).flatten(), root.profile.played.get(&user).copied().flatten(), cx), |d, m| d.child(m))
-                .when_some(here_line(root, user, own, cx), |d, l| d.child(l))
+                .when_some(here_line(root, user, own, cx), |d, l| d.child(crate::kit::arrive("pf-here", l)))
                 .when_some(about, |d, t| d.child(div().pt(px(4.)).text_size(px(T_M)).text_color(c(TEXT_2)).truncate().child(t))),
         )
         .child(

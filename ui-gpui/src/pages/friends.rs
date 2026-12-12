@@ -841,9 +841,30 @@ pub fn want_sign(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>)
     }
 }
 
+/// The account's friends are on their way (signed in, or its sign-in asked) and none shown yet: the page keeps their
+/// place.
+pub fn coming(r: &Root) -> bool {
+    r.friends.list.is_none() && !matches!(r.friends.sign, Some(None))
+}
+
 fn load(r: &mut Root, cx: &mut Context<Root>) {
     let Some(Some((id, user, cookie))) = r.friends.sign.clone() else { return };
     r.friends.loading = true;
+    // Nothing shown yet: the list as last read stands in until Roblox answers.
+    if r.friends.list.is_none() {
+        let kept = roblox::run(move || roblox::kept_friends(user));
+        let for_id = id.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(list)) = kept.await else { return };
+            let _ = this.update(cx, |r, cx| {
+                if r.friends.list.is_none() && r.friends.sign.as_ref().and_then(|s| s.as_ref()).is_some_and(|s| s.0 == for_id) {
+                    r.friends.list = Some(Ok(list));
+                    r.page_changed(cx);
+                }
+            });
+        })
+        .detach();
+    }
     let rx = roblox::run(move || {
         // (The requests are asked while the friends are.)
         let (mut got, asks) = roblox::both(|| roblox::friends(&cookie, user), || roblox::requests(&cookie).unwrap_or_default());
@@ -863,7 +884,10 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
                 if let Ok(new) = &got {
                     arrivals(r, &id, new, cx);
                 }
-                r.friends.list = Some(got);
+                // (A read that failed leaves the list shown as it was, the kept one too.)
+                if got.is_ok() || !matches!(r.friends.list, Some(Ok(_))) {
+                    r.friends.list = Some(got);
+                }
                 r.friends.requests = asks;
                 r.friends.loading = false;
                 r.friends.at = Some(Instant::now());

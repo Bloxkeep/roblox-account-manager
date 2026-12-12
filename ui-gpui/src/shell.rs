@@ -5433,6 +5433,8 @@ impl Root {
     fn page_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.reads_state(cx);
         pages::games::slot_reset();
+        // (What comes on the page after this is a late arrival: kit::arrive.)
+        crate::kit::page_is(self.nav.wrapping_mul(64) + pages::games::view_key(self));
         let f = self.frame;
         let main_w = f.main_w;
         let page = self.page;

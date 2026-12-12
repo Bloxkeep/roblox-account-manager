@@ -3658,8 +3658,10 @@ fn grid(root: &Root, all: &[Game], width: f32, cx: &mut Context<Root>) -> impl I
     // (yours: followed, read or played; then the others).
     let (yours, others): (Vec<&Game>, Vec<&Game>) = shown.iter().copied().partition(|g| mine(g));
     if query.is_empty() {
-        body = body.children(radar_all(root)).children(friends_strip(root, inner, cx)).children(keep_playing(root, inner, cx));
-        body = body.children(recommended(root, inner, cx)).child(charts(root, inner, cx));
+        // (Each comes when Roblox answers for it: kit::arrive brings in one that comes after the page.)
+        use crate::kit::arrive;
+        body = body.children(radar_all(root).map(|e| arrive("g-radar", e))).children(friends_strip(root, inner, cx)).children(keep_playing(root, inner, cx).map(|e| arrive("g-keep", e)));
+        body = body.children(recommended(root, inner, cx).map(|e| arrive("g-recommended", e))).child(charts(root, inner, cx));
         if !yours.is_empty() {
             body = body.child(section(root, root.tr("games.mine"), "games-mine", &yours, card_w, cx));
         }
@@ -3729,7 +3731,43 @@ fn more_heading(id: &'static str, title: String) -> Hot {
 /// The friends of the account whose tab is shown, faces in a row (those in a game first, then online, then the
 /// rest), as many as fit: a face opens their profile here, the heading opens Friends, and the first circle adds one.
 /// Only once the friends are in (they need the account's sign-in).
+/// The Roblox tab's view as a number (kit::page_is), each its own page to what comes late.
+pub fn view_key(root: &Root) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::mem::discriminant(&root.games.view).hash(&mut h);
+    h.finish() % 64
+}
+
 fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
+    const FACE: f32 = 72.;
+    const CELL: f32 = 92.;
+    const GAP_F: f32 = 10.;
+    let fit = (((width + GAP_F) / (CELL + GAP_F)).floor() as usize).max(2);
+    // On their way: the row stands with empty faces where they will be, so nothing below it moves when they come.
+    if crate::pages::friends::coming(root) {
+        let blank = |i: usize| {
+            div()
+                .id(("gf-wait", i))
+                .w(px(CELL))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(8.))
+                .child(div().size(px(FACE)).rounded_full().bg(c(RAISED_2)))
+                .child(div().w(px(52.)).h(px(10.)).my(px(4.)).rounded(px(5.)).bg(c(RAISED_2)))
+        };
+        return Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(div().flex().child(more_heading("gf-all", root.tr("nav.friends"))))
+                .child(div().flex().gap(px(GAP_F)).children((0..fit).map(blank)))
+                .into_any_element(),
+        );
+    }
     let Some(Ok(list)) = &root.friends.list else { return None };
     if list.is_empty() {
         return None;
@@ -3741,13 +3779,9 @@ fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> Option<AnyE
     };
     let mut people: Vec<&roblox::Friend> = list.iter().collect();
     people.sort_by_key(|f| rank(f.kind));
-    const FACE: f32 = 72.;
-    const CELL: f32 = 92.;
-    const GAP_F: f32 = 10.;
     // Join as the account whose friends these are, for one in a game whose server Roblox shows (the Friends page's Join;
     // Roblox's own row of faces joins from a face).
     let join_as = crate::pages::friends::looking(root).1.and_then(|a| a.get("id").and_then(Value::as_str).map(str::to_string));
-    let fit = (((width + GAP_F) / (CELL + GAP_F)).floor() as usize).max(2);
     let face_circle = |inner: AnyElement| div().relative().size(px(FACE)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().child(inner);
     let add = hot("gf-add")
         .w(px(CELL))
@@ -3845,7 +3879,7 @@ fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> Option<AnyE
                 r.games.view = View::Friends;
                 cx.notify();
             }))))
-            .child(div().flex().gap(px(GAP_F)).child(add).children(faces))
+            .child(crate::kit::arrive("gf-faces", div().flex().gap(px(GAP_F)).child(add).children(faces)))
             .children(crate::pages::friends::face_menu(root, cx))
             .into_any_element(),
     )
@@ -4215,7 +4249,12 @@ fn charts(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let got = root.games.rows.get(&picked.id).cloned();
         return roblox_section(root, root.tr("games.charts"), Some(pills), Some(label(picked)), got.as_ref(), width, cx);
     }
-    let rows: Vec<AnyElement> = sorts.iter().take(CHART_ROWS).enumerate().filter_map(|(k, s)| chart_row(root, k == 0, s, label(s), width, cx)).collect();
+    let rows: Vec<AnyElement> = sorts
+        .iter()
+        .take(CHART_ROWS)
+        .enumerate()
+        .filter_map(|(k, s)| chart_row(root, k == 0, s, label(s), width, cx).map(|row| crate::kit::arrive(("g-chart", k), row).into_any_element()))
+        .collect();
     if rows.is_empty() {
         // (Every row empty with no account to ask with: Roblox's rule, the line with Add account.)
         if matches!(root.games.cookie, Some(None)) && let Some(first) = root.games.rows.get(&sorts[0].id).cloned() {
@@ -7099,7 +7138,7 @@ fn overview(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &m
         .gap(px(GAP + 2.))
         .children(radar_strip(root, place, s(d, "name")))
         .children(about)
-        .children(events_block(root, place, main_w, cx))
+        .children(events_block(root, place, main_w, cx).map(|e| crate::kit::arrive("gp-events", e)))
         .children(social_media(root, int(d, "universe")).map(|e| surface().p(px(22.)).child(e)));
     let column = div().flex().flex_col().gap(px(GAP + 2.)).child(yours).child(side_panel);
     div()
@@ -7118,7 +7157,7 @@ fn overview(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &m
         } else {
             div().flex().flex_col().gap(px(GAP + 2.)).child(column).child(main)
         })
-        .children(more_games(root, place, width, cx))
+        .children(more_games(root, place, width, cx).map(|e| crate::kit::arrive("gp-more", e)))
 }
 
 /// The three hours in a row with the fewest players (past midnight too): from, to.

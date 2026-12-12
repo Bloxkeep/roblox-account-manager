@@ -1184,7 +1184,8 @@ fn rate_reset(r: &HttpResponse) -> Option<std::time::Duration> {
 
 /// A friend as the Friends page shows them: who, and where Roblox says they are (`kind`: 0 offline, 1 online, 2 in a
 /// game, 3 in Studio). The game and its server are empty when the friend's privacy hides them from the asking account.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Friend {
     pub id: i64,
     pub name: String,
@@ -2367,6 +2368,13 @@ pub fn friend_shifts(user: i64, now: &mut [Friend]) -> Vec<Shift> {
     if std::fs::write(&tmp, serde_json::json!({ "known": known, "missing": missing, "shifts": fresh, "seen": seen }).to_string()).is_ok() && std::fs::rename(&tmp, &path).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
+    // The whole list as read, shown at once the next time the account's friends are looked at (kept_friends) while
+    // Roblox is asked again: the faces stand where they were instead of coming seconds after the page.
+    let list_path = dir.join(format!("{user}-list.json"));
+    let list_tmp = dir.join(format!("{user}-list.json.tmp"));
+    if serde_json::to_string(&*now).is_ok_and(|t| std::fs::write(&list_tmp, t).is_ok()) && std::fs::rename(&list_tmp, &list_path).is_err() {
+        let _ = std::fs::remove_file(&list_tmp);
+    }
     drop(held);
     let ids: Vec<i64> = fresh.iter().map(|v| int(v, "id")).filter(|i| *i > 0).collect();
     let got = faces(&ids);
@@ -2374,6 +2382,12 @@ pub fn friend_shifts(user: i64, now: &mut [Friend]) -> Vec<Shift> {
         .iter()
         .map(|v| Shift { at: int(v, "at"), kind: text(v, "kind"), id: int(v, "id"), name: text(v, "name"), display: text(v, "display"), was: text(v, "was"), face: got.get(&int(v, "id")).cloned().unwrap_or_default() })
         .collect()
+}
+
+/// The account's friends as last read (friend_shifts wrote them), None before the first read.
+pub fn kept_friends(user: i64) -> Option<Vec<Friend>> {
+    let path = kept("friends-history").join(format!("{user}-list.json"));
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
 /// The lock an account's friends file is changed under (friend_shifts), one an account.

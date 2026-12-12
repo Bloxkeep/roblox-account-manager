@@ -933,7 +933,7 @@ pub fn view(root: &Root, root_place: i64, width: f32, cx: &mut Context<Root>) ->
         .flex_col()
         .gap(px(SECTION_GAP))
         .child(div().flex().flex_col().gap(px(12.)).child(section_head(root.tr("srv.friendsTitle"), n_friends.filter(|n| *n > 0))).child(friends_body))
-        .children(recent(root, root_place, width, cx))
+        .children(recent(root, root_place, width, cx).map(|e| crate::kit::arrive("sv-recent", e)))
         // Private before public: the public list runs long with more pages on demand, and the private servers
         // under it were out of sight.
         .child(div().flex().flex_col().gap(px(12.)).child(private_head)

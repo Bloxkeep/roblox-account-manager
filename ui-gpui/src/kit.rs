@@ -1994,6 +1994,52 @@ fn faded_in(key: usize, of: &std::sync::Weak<Image>) {
     });
 }
 
+thread_local! {
+    /// The page shown (its place and view, as the shell counts them) and since when: what comes after it is a late
+    /// arrival (`arrive`).
+    static PAGE_SINCE: std::cell::Cell<(u64, std::time::Instant)> = std::cell::Cell::new((u64::MAX, std::time::Instant::now()));
+}
+
+/// The shell says which page is drawn (any number that changes when the page or its view does).
+pub fn page_is(key: u64) {
+    PAGE_SINCE.with(|p| {
+        if p.get().0 != key {
+            p.set((key, std::time::Instant::now()));
+        }
+    });
+}
+
+/// A part of a page that comes later than the page (its data came from Roblox or the bot a moment or seconds after):
+/// it fades in and settles 8 px up into place over 240 ms, as a section does on a web page that shows its parts as
+/// they come (Radix's and shadcn's "fade-in slide-in-from-bottom-2"), instead of standing there all at once. One that
+/// is there when the page opens (within 150 ms) just shows: the page doesn't come in slower for it. `key` names it on
+/// the page: the same key shown again later (another account's list) stays put.
+#[derive(IntoElement)]
+pub struct Arrive {
+    key: ElementId,
+    el: AnyElement,
+}
+
+pub fn arrive(key: impl Into<ElementId>, el: impl IntoElement) -> Arrive {
+    Arrive { key: key.into(), el: el.into_any_element() }
+}
+
+impl RenderOnce for Arrive {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const MS: f32 = 240.;
+        let late = PAGE_SINCE.with(|p| p.get().1.elapsed() > std::time::Duration::from_millis(150));
+        let since = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.key.clone()), "arrive".into()), cx, move |_, _| late.then(std::time::Instant::now));
+        let t = since.read(cx).map_or(1., |at| (at.elapsed().as_secs_f32() * 1000. / MS).min(1.));
+        if t >= 1. {
+            return div().child(self.el);
+        }
+        window.request_animation_frame();
+        // (Quint out, as pictures fade: most of the way early, settling gently.)
+        let e = 1. - (1. - t).powi(5);
+        div().relative().top(px((1. - e) * 8.)).opacity(e).child(self.el)
+    }
+}
+
 /// How far in something that comes and goes is: None once it has gone, 0..1 on its way in or out, 1 while it stays.
 /// GPUI Base's Presence keeps the time, so what leaves is still drawn for its last beat (the web page's ".out").
 pub fn present(id: impl Into<ElementId>, here: bool, ms: u64, window: &mut Window, cx: &mut App) -> Option<f32> {

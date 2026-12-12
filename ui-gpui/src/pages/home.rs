@@ -190,7 +190,7 @@ pub fn home(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                         // (No strip of the accounts here: the column beside the page lists them already.)
                         .child(shelf(root, &all, focus, inner, None, cx))
                         .child(presets(root, inner, cx))
-                        .children(crate::pages::stats::recent(root, cx)),
+                        .children(crate::pages::stats::recent(root, cx).map(|e| crate::kit::arrive("home-recent", e))),
                 ),
         ))
 }
