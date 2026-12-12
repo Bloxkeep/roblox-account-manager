@@ -11,7 +11,7 @@ use crate::pages::deco::{
 use super::scenes::{birds, cloud_soft};
 
 /// The redrawn pictures of batch F that move.
-pub(super) const IDS: [&str; 5] = ["music", "garden", "skies", "candies", "pixelocean"];
+pub(super) const IDS: [&str; 4] = ["music", "garden", "skies", "candies"];
 
 pub(super) fn of(id: &str) -> Option<super::scenes::Move> {
     Some(match id {
@@ -19,7 +19,6 @@ pub(super) fn of(id: &str) -> Option<super::scenes::Move> {
         "garden" => garden,
         "skies" => skies,
         "candies" => candies,
-        "pixelocean" => pixelocean,
         _ => return None,
     })
 }
@@ -453,54 +452,5 @@ fn candies(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
         let (x, y) = fall(i + 200, t, w, hgt, 36. * k, 0.1, 30.);
         let rot = t * (1.5 + h(i + 5)) + i as f32;
         p.line(&[(x - rot.cos() * 4.5 * k, y - rot.sin() * 4.5 * k), (x + rot.cos() * 4.5 * k, y + rot.sin() * 4.5 * k)], 3. * k, COLS[i as usize % 5], 0.85);
-    }
-}
-
-// ───────────────────────── Pixel sea (ansimuz's Ocean View, night) ─────────────────────────
-
-/// Sky cells of the picture's 384 × 240 where a star blinks: clear sky two cells round each (read off the picture).
-const PX_STARS: [(u16, u16); 28] = [
-    (4, 22), (8, 13), (77, 4), (79, 7), (91, 4), (98, 5), (106, 18), (113, 4), (135, 3), (186, 5), (218, 42), (224, 5), (241, 4), (254, 11),
-    (262, 4), (265, 3), (267, 6), (274, 25), (279, 3), (279, 29), (290, 3), (290, 28), (301, 25), (304, 30), (312, 11), (320, 7), (327, 15), (334, 11),
-];
-
-/// What moves over the pixel sea, in the picture's own cells (each `w / 384` across) so it stays pixel art: stars
-/// blinking, glints on the far water, the surf's foam running along, bubbles rising from the sand.
-fn pixelocean(p: &mut Pen, t: f32, w: f32, _hgt: f32, _k: f32) {
-    let c = w / 384.;
-    let mut cell = |x: f32, y: f32, n: f32, hex: u32, a: f32| p.rect(x.floor() * c, y.floor() * c, n.max(1.) * c, c, hex, a);
-    for (i, &(x, y)) in PX_STARS.iter().enumerate() {
-        let a = ((t * (0.5 + 0.9 * h(i as u32 + 300)) + i as f32 * 2.1).sin() * 0.5 + 0.5).powi(2);
-        let (x, y) = (x as f32, y as f32);
-        cell(x, y, 1., 0xe6f6ff, 0.2 + 0.8 * a);
-        if i % 3 == 0 && a > 0.75 {
-            for (dx, dy) in [(-1., 0.), (1., 0.), (0., -1.), (0., 1.)] {
-                cell(x + dx, y + dy, 1., 0x9fdcf0, (a - 0.75) * 4.);
-            }
-        }
-    }
-    // Each of these comes back somewhere new each round: `round` picks where.
-    let round = |i: u32, period: f32, lag: f32| {
-        let u = (t + lag) / period;
-        (u.rem_euclid(1.), i.wrapping_mul(97).wrapping_add(u.floor() as u32 * 131))
-    };
-    for i in 0..26u32 {
-        let (life, seed) = round(i, 2.5 + 3. * h(i + 400), i as f32 * 0.77);
-        let y = 76. + (h(seed + 1) * 28.).floor();
-        let len = 1. + ((y - 76.) / 28. * 4. * h(seed + 2)).round();
-        cell(h(seed) * 380., y, len, 0x41bde1, (life * PI).sin() * 0.85);
-    }
-    for i in 0..16u32 {
-        let x = (h(i + 500) * 400. + t * (3. + 3. * h(i + 510))).rem_euclid(400.) - 10.;
-        let y = 125. + (h(i + 520) * 5.).floor();
-        let a = 0.55 + 0.45 * (t * 1.7 + i as f32 * 1.3).sin();
-        cell(x, y, 2. + (h(i + 530) * 5.).floor(), 0xf2fcfc, a);
-    }
-    for i in 0..12u32 {
-        let (life, seed) = round(i + 40, 8. + 6. * h(i + 600), i as f32 * 1.9);
-        let x = 8. + h(seed) * 368. + (t * 1.4 + i as f32).sin().round();
-        let y = 204. - life * 74.;
-        let a = (life * 8.).min(1.) * ((1. - life) * 5.).min(1.) * 0.75;
-        cell(x, y, 1., if h(seed + 3) > 0.6 { 0x9fe4f4 } else { 0x41bde1 }, a);
     }
 }

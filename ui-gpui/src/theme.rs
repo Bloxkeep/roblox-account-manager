@@ -562,53 +562,13 @@ pub const CANDIES: crate::theme_table::Look = crate::theme_table::Look {
     ],
 };
 
-/// Night sea in pixels: Luis Zuno's (ansimuz) Ocean View, night (CC0, assets/scenes/CREDITS.md), its three layers laid
-/// into one 384 × 240 picture, made bigger in square blocks (is_pixel_art). A sea-cyan accent.
-pub const PIXELOCEAN: crate::theme_table::Look = crate::theme_table::Look {
-    id: "pixelocean",
-    dark: true,
-    scene: Some("scene-pixelocean.png"),
-    under: (0x031927, 1.),
-    veil: None,
-    frost: Some((18., 1.5)),
-    tint: 0xd9f4ff,
-    web: [
-        (0x04121e, 0.3),
-        (0x04121e, 0.55),
-        (0x071a2a, 0.7),
-        (0xffffff, 0.08),
-        (0xffffff, 0.15),
-        (0x0a1e30, 0.92),
-        (0x000000, 0.3),
-        (0x06182a, 0.6),
-        (0xd9f4ff, 0.16),
-        (0xf0f8fc, 1.),
-        (0xd2e4ee, 1.),
-        (0xb0c6d4, 1.),
-        (0x7890a2, 1.),
-        (0x3cc6e8, 1.),
-        (0x66d4ee, 1.),
-        (0x03202c, 1.),
-        (0x34d399, 1.),
-        (0xfbbf24, 1.),
-        (0x8fc4ff, 1.),
-        (0xfb7185, 1.),
-        (0xcfe0ea, 1.),
-    ],
-};
-
 /// Bloxkeep's own picture themes, not the web page's (so not in the generated table).
-pub const OWN: [crate::theme_table::Look; 5] = [MUSIC, GARDEN, SKIES, CANDIES, PIXELOCEAN];
-
-/// A theme picture drawn as pixel art: made bigger in square blocks, not smoothed.
-pub fn is_pixel_art(file: &str) -> bool {
-    file.starts_with("scene-pixel") && file.ends_with(".png")
-}
+pub const OWN: [crate::theme_table::Look; 4] = [MUSIC, GARDEN, SKIES, CANDIES];
 
 /// The Settings › Appearance group one of Bloxkeep's own themes is in.
 fn own_group(id: &str) -> Option<&'static str> {
     match id {
-        "music" | "garden" | "skies" | "pixelocean" => Some("scenery"),
+        "music" | "garden" | "skies" => Some("scenery"),
         "candies" => Some("season"),
         _ => None,
     }
@@ -638,7 +598,6 @@ pub fn scene_bytes(name: &str) -> Option<&'static [u8]> {
         "scene-garden.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-garden.svg"))),
         "scene-skies.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-skies.svg"))),
         "scene-candies.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-candies.svg"))),
-        "scene-pixelocean.png" => Some(include_bytes!("../assets/scenes/scene-pixelocean.png")),
         _ => crate::theme_table::scene_bytes(name),
     }
 }

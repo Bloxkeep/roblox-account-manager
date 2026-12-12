@@ -741,8 +741,6 @@ fn catmull_rom(src: &image::RgbaImage, w: u32, h: u32) -> image::RgbaImage {
 pub(crate) enum Kernel {
     CatmullRom,
     Triangle,
-    /// Each pixel from the one under its centre: pixel art kept in square blocks, not smoothed.
-    Nearest,
 }
 
 /// The part `(x, y, width, height)` of `src` made `w`×`h`, a row at a time as `catmull_rom` (no cut copy of the part,
@@ -753,19 +751,16 @@ pub(crate) fn resize_part(src: &image::RgbaImage, part: (u32, u32, u32, u32), w:
     // Per output pixel along one side: the first input pixel and the weights from it on, summing to 1.
     let weights = |from: u32, to: u32| -> Vec<(usize, Vec<f32>)> {
         let ratio = from as f32 / to as f32;
-        if let Kernel::Nearest = kernel {
-            return (0..to).map(|o| ((((o as f32 + 0.5) * ratio) as usize).min(from as usize - 1), vec![1.])).collect();
-        }
         let scale = ratio.max(1.);
         let support = match kernel {
             Kernel::CatmullRom => 2.,
-            Kernel::Triangle | Kernel::Nearest => 1.,
+            Kernel::Triangle => 1.,
         } * scale;
         let kernel = |x: f32| {
             let a = x.abs();
             match kernel {
                 Kernel::CatmullRom => (if a < 1. { 9. * a * a * a - 15. * a * a + 6. } else if a < 2. { -3. * a * a * a + 15. * a * a - 24. * a + 12. } else { 0. }) / 6.,
-                Kernel::Triangle | Kernel::Nearest => (1. - a).max(0.),
+                Kernel::Triangle => (1. - a).max(0.),
             }
         };
         (0..to)
