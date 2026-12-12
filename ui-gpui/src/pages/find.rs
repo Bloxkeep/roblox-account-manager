@@ -914,12 +914,10 @@ fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut C
             Node::More(..) => mark_chip("more", MUTED, 28. * z).into_any_element(),
         };
         let click = n.clone();
+        // (Placed by a frame round it: a Hot sets its own top as it rises under the mouse.)
+        let spot = div().absolute().left(px(x * z)).top(px(y * z)).w(px(node_w(&n) * z)).h(px(NODE_H * z));
         let mut el = hot(("find-node", i))
-            .absolute()
-            .left(px(x * z))
-            .top(px(y * z))
-            .w(px(node_w(&n) * z))
-            .h(px(NODE_H * z))
+            .size_full()
             .px(px(12. * z))
             .flex()
             .items_center()
@@ -933,7 +931,7 @@ fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut C
         } else {
             el.tones(c(RAISED), c(RAISED_2)).border_1().border_color(c(LINE))
         };
-        canvas = canvas.child(
+        canvas = canvas.child(spot.child(
             el.child(pic)
                 .child(
                     div()
@@ -958,7 +956,7 @@ fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut C
                     }
                     cx.notify();
                 })),
-        );
+        ));
     }
 
     // The way here: each centre, a click goes back to it.
@@ -1016,8 +1014,9 @@ fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut C
         })
         .child(div().ml(px(8.)).text_size(px(T_XS)).text_color(c(MUTED)).child(root.i18n.tv("find.nodesN", &[("n", &count.to_string()), ("m", &MOST.to_string())])));
 
-    let board = div().id("find-board").w_full().overflow_x_scroll().child(canvas);
-    let left_col = div().flex_1().min_w_0().flex().flex_col().gap(px(12.)).child(crumbs).child(block_of(R_L, ca(WHITE, 0.02)).py(px(8.)).child(board)).child(controls);
+    // (Its own width, the room beside the detail: a wide graph scrolls sideways in it instead of widening the page.)
+    let board = div().id("find-board").w(px(room - 2.)).overflow_x_scroll().child(canvas);
+    let left_col = div().w(px(room)).flex_none().min_w_0().flex().flex_col().gap(px(12.)).child(crumbs).child(block_of(R_L, ca(WHITE, 0.02)).py(px(8.)).child(board)).child(controls);
     let detail = node_detail(root, k, all, &sel, &centre, now, cx);
     if side {
         div().flex().gap(px(20.)).items_start().child(left_col).child(block_of(R_L, c(RAISED)).w(px(SIDE_W)).flex_none().p(px(18.)).child(detail))
