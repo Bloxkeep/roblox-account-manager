@@ -157,7 +157,42 @@ def flametree(s):
     return s[:old.start()] + '<g id="cast" transform="translate(40,6)">' + old.group(0) + '</g>' + s[old.end():]
 
 
-SCENES = {"christmas": christmas, "summer": summer, "flametree": flametree}
+def laid(svg, foot, x, sun, reach, shade, alpha):
+    """The shadow of whatever `svg` draws, standing at `foot` (y) near `x`: each point laid on the ground away from
+    the sun, as far again as `reach` times its height, the depth part foreshortened; drawn in one shade."""
+    dx, dy = _unit(x - sun[0], foot - sun[1])
+    kx, ky = dx * reach, dy * reach * 0.35
+    flat = re.sub(r'(fill|stroke)="#[0-9a-f]{6}"', rf'\1="{shade}"', svg)
+    flat = re.sub(r'(fill|stroke):#[0-9a-f]{6}', rf'\1:{shade}', flat)
+    return (f'<g opacity="{alpha}"><g transform="matrix(1,0,{-kx:.3f},{-ky:.3f},{kx * foot:.1f},{foot * (1 + ky):.1f})">'
+            f'{flat}</g></g>')
+
+
+def savanna(s):
+    """A low sun (960,550) behind the herd: the giraffes and the small acacia cast long shadows away from it, like
+    the big acacia's; the elephants stand in the waterhole and show in it."""
+    sun, shade, alpha = (960, 550), "#5a2a2a", 0.3
+    reach = 1.6                                  # a low sun: shadows longer than what casts them
+    edits = []
+    for start, end_at, foot, x in ((24073, 25632, 725.7, 417), (25632, 27199, 727.6, 492)):
+        a = s.find('<path d="M404.6,680.7') if x == 417 else s.find('<path d="M505.1,691.6')
+        b = s.find('<path d="M505.1,691.6') if x == 417 else s.find('<rect x="840.1"')
+        edits.append((a, a, laid(s[a:b], foot, x, sun, reach, shade, alpha)))
+    a = s.find('<g transform="translate(704.0,723.2) scale(-0.3,0.3)">')
+    b = s.find('</g>', a) + 4
+    edits.append((a, a, laid(s[a:b], 723.2, 704, sun, reach, shade, alpha)))
+    # The elephants, mirrored about their feet, seen only on the water.
+    a = s.find('<rect x="840.1"')
+    b = s.find('/>', s.find('<path d="M896.2,755 L897.5,760"')) + 2
+    water = re.search(r'<path d="(M1182,764 [^"]+)" fill="#f6c88e"', s).group(1)
+    edits.append((b, b, f'<clipPath id="c_hole"><path d="{water}"/></clipPath><g id="cast" clip-path="url(#c_hole)">'
+                        f'<g transform="matrix(1,0,0,-1,0,{2 * 767})" opacity="0.35">{s[a:b]}</g></g>'))
+    for p, q, text in sorted(edits, reverse=True):
+        s = s[:p] + text + s[q:]
+    return s
+
+
+SCENES = {"christmas": christmas, "summer": summer, "flametree": flametree, "savanna": savanna}
 
 
 if __name__ == "__main__":
