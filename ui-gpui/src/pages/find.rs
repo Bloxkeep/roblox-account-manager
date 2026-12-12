@@ -67,6 +67,8 @@ enum Node {
     Item(String, String),
     Account(i64),
     Game(String),
+    /// A game's key and a group its things are sorted in (Pets, Gear…).
+    Group(String, String),
     /// The ones past the most a branch shows (a game's key, when they are its things).
     More(String, usize),
     /// Every game with bags: the start when the list isn't narrowed to one.
@@ -853,15 +855,38 @@ fn ring(root: &Root, k: &Known, all: &Items, centre: &Node) -> (Option<Link>, Ve
     let items = |n: u32| root.i18n.tv("find.nItems", &[("n", &thousands(n as i64))]);
     let (left, mut right): (Option<Link>, Vec<Link>) = match centre {
         Node::Item(g, kind) => {
-            let owners = all.iter().find(|h| h.game == *g && h.kind == *kind).map(|h| h.owners.iter().map(|o| Link { node: Node::Account(o.user), label: items(o.count) }).collect()).unwrap_or_default();
-            (Some(Link { node: Node::Game(g.clone()), label: root.tr("find.edgeHas") }), owners)
+            let h = all.iter().find(|h| h.game == *g && h.kind == *kind);
+            let owners = h.map(|h| h.owners.iter().map(|o| Link { node: Node::Account(o.user), label: items(o.count) }).collect()).unwrap_or_default();
+            let up = match h.and_then(|h| h.group.clone()) {
+                Some(grp) => Node::Group(g.clone(), grp),
+                None => Node::Game(g.clone()),
+            };
+            (Some(Link { node: up, label: root.tr("find.edgeHas") }), owners)
         }
         Node::Account(u) => {
             let mut games: Vec<(String, Option<usize>)> = k.players.iter().filter(|(_, us)| us.contains(u)).map(|(g, _)| (g.clone(), k.size(g, *u))).collect();
             games.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
             (None, games.into_iter().map(|(g, n)| Link { node: Node::Game(g), label: n.map_or_else(|| root.tr("find.edgePlayed"), |n| items(n as u32)) }).collect())
         }
-        Node::Game(g) => (None, all.iter().filter(|h| h.game == *g).map(|h| Link { node: Node::Item(h.game.clone(), h.kind.clone()), label: items(h.count) }).collect()),
+        Node::Game(g) => {
+            // (A game's groups first, the most carried first; then its things in no group.)
+            let mut groups: Vec<(String, u32)> = Vec::new();
+            for h in all.iter().filter(|h| h.game == *g) {
+                if let Some(grp) = &h.group {
+                    match groups.iter_mut().find(|(x, _)| x == grp) {
+                        Some((_, n)) => *n += h.count,
+                        None => groups.push((grp.clone(), h.count)),
+                    }
+                }
+            }
+            groups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let loose = all.iter().filter(|h| h.game == *g && h.group.is_none()).map(|h| Link { node: Node::Item(h.game.clone(), h.kind.clone()), label: items(h.count) });
+            (None, groups.into_iter().map(|(grp, n)| Link { node: Node::Group(g.clone(), grp), label: items(n) }).chain(loose).collect())
+        }
+        Node::Group(g, grp) => (
+            Some(Link { node: Node::Game(g.clone()), label: root.tr("find.edgeHas") }),
+            all.iter().filter(|h| h.game == *g && h.group.as_ref() == Some(grp)).map(|h| Link { node: Node::Item(h.game.clone(), h.kind.clone()), label: items(h.count) }).collect(),
+        ),
         Node::All => {
             // (Each game with what its bags hold, the most first.)
             let mut games: Vec<(String, u32)> = Vec::new();
@@ -892,12 +917,13 @@ fn node_words(root: &Root, k: &Known, all: &Items, n: &Node, is_centre: bool, pi
     match n {
         Node::Item(_, kind) => (kind.clone(), role.unwrap_or_else(|| root.tr("find.itemWord")), MUTED),
         Node::Game(g) => (k.game_name(g), role.unwrap_or_else(|| root.tr("find.gameWord")), MUTED),
+        Node::Group(_, grp) => (grp.clone(), role.unwrap_or_else(|| root.tr("find.groupWord")), MUTED),
         Node::More(_, m) => (root.i18n.tv("find.moreN", &[("n", &m.to_string())]), String::new(), MUTED),
         Node::All => (root.tr("find.allGames"), role.unwrap_or_else(|| root.i18n.tv("find.nGames", &[("n", &k.games.len().to_string())])), MUTED),
         Node::Account(u) => {
             // (Beside an item: how fresh that bag is; else whether it plays now.)
             let game = match centre {
-                Node::Item(g, _) | Node::Game(g) => Some(g.clone()),
+                Node::Item(g, _) | Node::Game(g) | Node::Group(g, _) => Some(g.clone()),
                 _ => None,
             };
             let at = game.as_ref().and_then(|g| all.iter().filter(|h| h.game == *g).flat_map(|h| h.owners.iter()).find(|o| o.user == *u).map(|o| o.at));
@@ -1023,6 +1049,7 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
             Node::Account(u) => root.accounts().iter().find(|v| farm::user_of(v) == *u).map(|v| acc::stacked(v, 28. * z, RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 28. * z).into_any_element()),
             Node::More(..) => mark_chip("more", MUTED, 28. * z).into_any_element(),
             Node::All => mark_chip("grid", MUTED, 28. * z).into_any_element(),
+            Node::Group(..) => mark_chip("layers", MUTED, 28. * z).into_any_element(),
         };
         let click = n.clone();
         let from = centre.clone();
@@ -1266,7 +1293,7 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
             }
             out = out.child(list);
             let target = match centre {
-                Node::Item(g, _) | Node::Game(g) if games.iter().any(|(x, n)| x == g && n.is_some()) => Some(g.clone()),
+                Node::Item(g, _) | Node::Game(g) | Node::Group(g, _) if games.iter().any(|(x, n)| x == g && n.is_some()) => Some(g.clone()),
                 _ => games.iter().find(|(_, n)| n.is_some()).map(|(g, _)| g.clone()),
             };
             if let Some(g) = target {
@@ -1288,6 +1315,13 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
                 r.find.page = 0;
                 cx.notify();
             })));
+        }
+        Node::Group(g, grp) => {
+            let mine: Vec<&Held> = all.iter().filter(|h| h.game == *g && h.group.as_ref() == Some(grp)).map(|h| &**h).collect();
+            let count: u32 = mine.iter().map(|h| h.count).sum();
+            out = out
+                .child(div().flex().items_center().gap(px(12.)).child(mark_chip("layers", MUTED, 56.)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(grp.clone())).child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(k.game_name(g)))))
+                .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(count as i64))).child(tile(root.tr("find.tileKinds"), thousands(mine.len() as i64))));
         }
         Node::All => {
             let total: usize = k.games.iter().map(|g| k.things(&g.key)).sum();

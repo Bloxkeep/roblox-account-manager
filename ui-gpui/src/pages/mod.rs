@@ -103,7 +103,7 @@ impl Page {
             Page::Auto => "repeat",
             Page::Stats => "clock",
             Page::Farm => "trendUp",
-            Page::Find => "search",
+            Page::Find => "gem",
             Page::Settings => "sliders",
         }
     }

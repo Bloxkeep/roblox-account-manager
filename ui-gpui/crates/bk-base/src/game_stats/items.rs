@@ -8,7 +8,7 @@
 //! game: the collector finds most pictures in the game's own screens, which show a few things at a time.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -421,6 +421,8 @@ pub struct Held {
     pub count: u32,
     /// Most first.
     pub owners: Vec<Owner>,
+    /// The group the game puts it in, in its own words (Pets, Gear, Sword…): see `group_attribute`.
+    pub group: Option<String>,
 }
 
 /// Changes to the kept bags (each written down after it): what `held` was worked out from.
@@ -469,9 +471,42 @@ fn variant_of(name: &str, kind: &str) -> Option<String> {
     Some(if less.is_empty() { name.to_owned() } else { less })
 }
 
+/// The attribute a game sorts its things into groups by: one whose name says so (ItemType, WeaponType, item_group,
+/// Category, Bag: the save's bag it was read from) that most of its things carry, with a few values each shared by
+/// several kinds (Steal An Egg's Category names each creature: not a group). The one most things carry wins, then the
+/// one with more groups; None when no attribute does.
+fn group_attribute<'a>(things: impl Iterator<Item = &'a Thing>) -> Option<String> {
+    const WORDS: [&str; 6] = ["type", "category", "group", "kind", "class", "bag"];
+    let mut total = 0usize;
+    // (Attribute: things carrying it, its values with the kinds under each.)
+    let mut seen: BTreeMap<String, (usize, BTreeMap<String, BTreeSet<String>>)> = BTreeMap::new();
+    for t in things {
+        total += 1;
+        for (k, v) in &t.attributes {
+            let low = k.to_ascii_lowercase();
+            if !WORDS.iter().any(|w| low.contains(w)) {
+                continue;
+            }
+            let Some(word) = grade_word(v).filter(|w| w.chars().count() <= 32) else { continue };
+            let e = seen.entry(k.clone()).or_default();
+            e.0 += 1;
+            e.1.entry(word).or_default().insert(t.kind().trim().to_owned());
+        }
+    }
+    seen.into_iter()
+        .filter(|(_, (n, values))| {
+            let kinds: usize = values.values().map(BTreeSet::len).sum();
+            // (A few kinds may each have a group of their own: Sword, Gun, Fruit. Among many kinds a group holds several.)
+            *n * 2 >= total && values.len() <= 12 && (values.len() * 2 <= kinds || kinds <= 12)
+        })
+        .max_by_key(|(_, (n, values))| (*n, values.len()))
+        .map(|(k, _)| k)
+}
+
 fn held_in(bags: &BTreeMap<String, BTreeMap<i64, Bag>>, pictures: &BTreeMap<String, BTreeMap<String, i64>>) -> Vec<Held> {
     let mut out = Vec::new();
     for (game, users) in bags {
+        let by = group_attribute(users.values().flat_map(|b| b.things.iter()));
         let mut kinds: BTreeMap<String, Held> = BTreeMap::new();
         for (user, bag) in users {
             for t in &bag.things {
@@ -479,7 +514,10 @@ fn held_in(bags: &BTreeMap<String, BTreeMap<i64, Bag>>, pictures: &BTreeMap<Stri
                 if kind.is_empty() {
                     continue;
                 }
-                let h = kinds.entry(kind.to_owned()).or_insert_with(|| Held { game: game.clone(), kind: kind.to_owned(), icon: 0, grade: None, count: 0, owners: Vec::new() });
+                let h = kinds.entry(kind.to_owned()).or_insert_with(|| Held { game: game.clone(), kind: kind.to_owned(), icon: 0, grade: None, count: 0, owners: Vec::new(), group: None });
+                if h.group.is_none() {
+                    h.group = by.as_ref().and_then(|a| t.attributes.get(a)).and_then(grade_word).map(|g| screen_words(&g));
+                }
                 if h.icon == 0 && t.icon > 0 {
                     h.icon = t.icon;
                 }
@@ -556,6 +594,26 @@ pub fn seed_demo(key: &str, users: &[i64]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn things_are_grouped_by_the_games_own_type_not_by_each_creature() {
+        use super::*;
+        let thing = |name: &str, attrs: &[(&str, &str)]| Thing { name: name.into(), attributes: attrs.iter().map(|(k, v)| (k.to_string(), Value::from(*v))).collect(), ..Default::default() };
+        // (Each creature its own Category, all of them one ItemType: the ItemType groups them.)
+        let mut eggs: Vec<Thing> = (0..20).map(|i| thing(&format!("Beast {i}"), &[("ItemType", "Asset"), ("Category", &format!("Beast {i}"))])).collect();
+        eggs.push(thing("Trap", &[("ItemType", "Gear")]));
+        assert_eq!(group_attribute(eggs.iter()).as_deref(), Some("ItemType"));
+        // (A few kinds, each its own group.)
+        let fruits = [thing("Katana", &[("WeaponType", "Sword")]), thing("Flintlock", &[("WeaponType", "Gun")]), thing("Flame", &[("WeaponType", "Demon Fruit")])];
+        assert_eq!(group_attribute(fruits.iter()).as_deref(), Some("WeaponType"));
+        // (No attribute says a group.)
+        assert_eq!(group_attribute([thing("Meteor", &[("SourceEgg", "Volcanic")])].iter()), None);
+        let mut bags = BTreeMap::new();
+        bags.insert("g".to_string(), BTreeMap::from([(1, Bag { things: eggs, ..Default::default() })]));
+        let held = held_in(&bags, &BTreeMap::new());
+        assert_eq!(held.iter().find(|h| h.kind == "Trap").and_then(|h| h.group.clone()).as_deref(), Some("Gear"));
+        assert_eq!(held.iter().find(|h| h.kind == "Beast 3").and_then(|h| h.group.clone()).as_deref(), Some("Asset"));
+    }
+
     #[test]
     fn held_counts_each_kind_by_account_and_variant() {
         use super::*;

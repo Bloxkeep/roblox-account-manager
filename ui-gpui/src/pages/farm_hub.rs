@@ -359,11 +359,13 @@ fn warn_ban(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         cx.defer_in(window, move |_, window, cx| {
             window.open_dialog(cx, move |dialog, _, _| {
                 let (this, tick, ticked) = (this.clone(), tick.clone(), tick.clone());
+                // (The words wrap in the dialog's width: a flex child is as wide as its words unless it may shrink.)
                 let body = div()
+                    .w_full()
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .child(div().flex().gap(px(12.)).child(div().flex_none().pt(px(1.)).child(icon("alert", 20., c(WARN)))).child(div().flex_1().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(text.clone())))
+                    .child(div().w_full().flex().gap(px(12.)).child(div().flex_none().pt(px(1.)).child(icon("alert", 20., c(WARN)))).child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(text.clone())))
                     .child(div().w_full().flex().child(Check::new("gs-ban-again", ticked.get()).label(again.clone()).on_toggle(move |on, w, _| {
                         ticked.set(*on);
                         w.refresh();
