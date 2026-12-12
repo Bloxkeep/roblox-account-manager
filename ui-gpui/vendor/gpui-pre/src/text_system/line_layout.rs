@@ -653,18 +653,47 @@ impl WrappedLineLayout {
     }
 }
 
-/// Moves the layouts in `unused` that are held outside the cache into `cache`, and drops
-/// the rest. The two never share a key, so only the smaller map's entries are moved.
+/// Moves the layouts in `unused` that are held outside the cache into `cache`, and the rest
+/// into `kept`, stamped with `frame`. The maps never share a key.
 fn keep_held_layouts<V>(
     cache: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
     unused: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
+    kept: &mut FxHashMap<Arc<CacheKey>, (Arc<V>, u64)>,
+    frame: u64,
+    most: usize,
 ) {
-    unused.retain(|_, layout| Arc::strong_count(layout) > 1);
-    if unused.len() > cache.len() {
-        std::mem::swap(cache, unused);
+    for (key, layout) in unused.drain() {
+        if Arc::strong_count(&layout) > 1 {
+            cache.insert(key, layout);
+        } else {
+            kept.insert(key, (layout, frame));
+        }
     }
-    cache.extend(unused.drain());
+    // Past `most`, the ones last used longest ago go, down to three quarters of it (so this
+    // runs once in many frames, not on every one).
+    if kept.len() > most {
+        let mut stamps: Vec<u64> = kept.values().map(|(_, at)| *at).collect();
+        let cut = stamps.len() - most * 3 / 4;
+        let (_, oldest_kept, _) = stamps.select_nth_unstable(cut);
+        let oldest_kept = *oldest_kept;
+        kept.retain(|_, (_, at)| *at >= oldest_kept);
+    }
 }
+
+/// Takes a layout out of `kept` (no longer used) into `frame` (used in this frame).
+fn take_kept<V>(
+    kept: &mut FxHashMap<Arc<CacheKey>, (Arc<V>, u64)>,
+    key: &dyn AsCacheKeyRef,
+) -> Option<(Arc<CacheKey>, Arc<V>)> {
+    kept.remove_entry(key).map(|(key, (layout, _))| (key, layout))
+}
+
+/// (Bloxkeep) How many lines and wrapped lines no frame uses any more are kept, last used
+/// first. Text is shaped again only when it has not been drawn for a while: a page opened
+/// again (a tab, a view, a dialog) found every one of its lines shaped anew, some 15 µs
+/// each in DirectWrite, 300 of them 5 ms of the frame it opened in.
+const KEPT_LINES: usize = 8192;
+const KEPT_WRAPPED: usize = 4096;
 
 pub(crate) struct LineLayoutCache {
     state: RefCell<LineLayoutCacheState>,
@@ -686,6 +715,11 @@ struct WrapScratch {
 struct LineLayoutCacheState {
     previous_frame: FrameCache,
     current_frame: FrameCache,
+    /// Layouts no frame used since the frame they are stamped with (`KEPT_LINES`).
+    kept_lines: FxHashMap<Arc<CacheKey>, (Arc<LineLayout>, u64)>,
+    kept_wrapped_lines: FxHashMap<Arc<CacheKey>, (Arc<WrappedLineLayout>, u64)>,
+    /// Frames finished.
+    frame: u64,
 }
 
 #[derive(Default)]
@@ -740,6 +774,7 @@ impl LineLayoutCache {
         let LineLayoutCacheState {
             previous_frame,
             current_frame,
+            ..
         } = &mut *state;
 
         for key in &previous_frame.used_lines[range.start.lines_index..range.end.lines_index] {
@@ -777,15 +812,28 @@ impl LineLayoutCache {
         let LineLayoutCacheState {
             previous_frame,
             current_frame,
+            kept_lines,
+            kept_wrapped_lines,
+            frame,
         } = &mut *self.state.borrow_mut();
         std::mem::swap(previous_frame, current_frame);
+        *frame += 1;
         // Text that kept its measurement isn't shaped again, so the layouts it holds must
         // stay cached. Wrapped lines go first, since they hold their unwrapped lines.
         keep_held_layouts(
             &mut previous_frame.wrapped_lines,
             &mut current_frame.wrapped_lines,
+            kept_wrapped_lines,
+            *frame,
+            KEPT_WRAPPED,
         );
-        keep_held_layouts(&mut previous_frame.lines, &mut current_frame.lines);
+        keep_held_layouts(
+            &mut previous_frame.lines,
+            &mut current_frame.lines,
+            kept_lines,
+            *frame,
+            KEPT_LINES,
+        );
         current_frame.used_lines.clear();
         current_frame.used_wrapped_lines.clear();
     }
@@ -823,8 +871,13 @@ impl LineLayoutCache {
         }
         drop(state);
 
-        let mut state = self.state.borrow_mut();
-        let previous_frame_entry = state.previous_frame.wrapped_lines.remove_entry(key);
+        let mut guard = self.state.borrow_mut();
+        let state = &mut *guard;
+        let previous_frame_entry = state
+            .previous_frame
+            .wrapped_lines
+            .remove_entry(key)
+            .or_else(|| take_kept(&mut state.kept_wrapped_lines, key));
         if let Some((key, layout)) = previous_frame_entry {
             state
                 .current_frame
@@ -833,7 +886,7 @@ impl LineLayoutCache {
             state.current_frame.used_wrapped_lines.push(key);
             layout
         } else {
-            drop(state);
+            drop(guard);
             let text = SharedString::from(text);
             let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
             let wrap_boundaries = if let Some(wrap_width) = wrap_width {
@@ -902,8 +955,14 @@ impl LineLayoutCache {
         let LineLayoutCacheState {
             previous_frame,
             current_frame,
+            kept_lines,
+            ..
         } = &mut *state;
-        if let Some((key, layout)) = previous_frame.lines.remove_entry(key) {
+        if let Some((key, layout)) = previous_frame
+            .lines
+            .remove_entry(key)
+            .or_else(|| take_kept(kept_lines, key))
+        {
             current_frame.lines.insert(key.clone(), layout.clone());
             current_frame.used_lines.push(key);
             layout
@@ -1104,13 +1163,52 @@ mod tests {
         };
 
         let held = shape("held");
-        let dropped = Arc::downgrade(&shape("dropped").unwrapped_layout);
+        let unused = Arc::downgrade(&shape("unused").unwrapped_layout);
         for _ in 0..3 {
             text_system.finish_frame();
         }
 
         assert!(Arc::ptr_eq(&shape("held"), &held));
-        assert!(dropped.upgrade().is_none());
+        // (Bloxkeep) Held by nothing, it is kept a while too: shaped again, it is the same layout.
+        let again = shape("unused");
+        assert!(unused.upgrade().is_some_and(|l| Arc::ptr_eq(&l, &again.unwrapped_layout)));
+    }
+
+    #[test]
+    fn layouts_no_frame_uses_are_kept_up_to_a_number() {
+        let text_system =
+            WindowTextSystem::new(Arc::new(TextSystem::new(Arc::new(NoopTextSystem::new()))));
+        let first = Arc::downgrade(&{
+            let text: SharedString = "first".into();
+            let runs = [TextRun {
+                len: text.len(),
+                font: font(".ZedMono"),
+                ..Default::default()
+            }];
+            text_system
+                .shape_text(text, px(14.), &runs, Some(px(100.)), None)
+                .unwrap()
+                .remove(0)
+                .layout
+        });
+        for i in 0..KEPT_WRAPPED + 500 {
+            let text: SharedString = format!("line {i}").into();
+            let runs = [TextRun {
+                len: text.len(),
+                font: font(".ZedMono"),
+                ..Default::default()
+            }];
+            text_system
+                .shape_text(text, px(14.), &runs, Some(px(100.)), None)
+                .unwrap();
+            text_system.finish_frame();
+        }
+
+        let state = text_system.line_layout_cache.state.borrow();
+        assert!(state.kept_wrapped_lines.len() <= KEPT_WRAPPED);
+        assert!(state.kept_lines.len() <= KEPT_LINES);
+        // The one used longest ago went first.
+        assert!(first.upgrade().is_none());
     }
 
     fn glyph_at(x: f32, index: usize) -> ShapedGlyph {
