@@ -47,6 +47,10 @@ pub struct Data {
     /// a drag (the click that ends it picks nothing).
     drag: Option<(Point<Pixels>, (f32, f32))>,
     dragged: bool,
+    /// Where the graph's frame stood in the window at the last paint: the wheel zooms round the mouse in it.
+    board_at: std::rc::Rc<std::cell::Cell<Option<Point<Pixels>>>>,
+    /// How many of a centre's nodes are shown, after "+N more" was pressed for it (None: the first `MOST`).
+    wide: Option<(Node, usize)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,7 +61,7 @@ enum View {
 }
 
 /// A node of the graph.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum Node {
     /// A game's key and a kind of thing in it.
     Item(String, String),
@@ -65,11 +69,13 @@ enum Node {
     Game(String),
     /// The ones past the most a branch shows (a game's key, when they are its things).
     More(String, usize),
+    /// Every game with bags: the start when the list isn't narrowed to one.
+    All,
 }
 
 impl Default for Data {
     fn default() -> Self {
-        Self { q: None, game: None, game_open: false, game_closed: None, fresh: false, picked: None, page: 0, scroll: ScrollHandle::new(), view: View::List, trail: Vec::new(), sel: None, zoom: None, pan: None, drag: None, dragged: false }
+        Self { q: None, game: None, game_open: false, game_closed: None, fresh: false, picked: None, page: 0, scroll: ScrollHandle::new(), view: View::List, trail: Vec::new(), sel: None, zoom: None, pan: None, drag: None, dragged: false, board_at: Default::default(), wide: None }
     }
 }
 
@@ -392,6 +398,7 @@ fn filter_row(root: &Root, k: &Known, cx: &mut Context<Root>) -> Div {
                         r.find.game_open = false;
                         r.find.page = 0;
                         r.find.picked = None;
+                        restart_graph(r);
                         cx.notify();
                     })),
             );
@@ -416,6 +423,7 @@ fn filter_row(root: &Root, k: &Known, cx: &mut Context<Root>) -> Div {
             r.find.fresh = false;
             r.find.picked = None;
             r.find.page = 0;
+            restart_graph(r);
             if let Some(e) = r.find.q.clone() {
                 e.update(cx, |s, cx| s.set_value("", window, cx));
             }
@@ -785,15 +793,38 @@ struct Link {
     label: String,
 }
 
-fn node_w(n: &Node) -> f32 {
-    match n {
+/// A node's width: its picture and its words as wide as they are drawn (none cut), between the usual and the most.
+fn node_w(n: &Node, words: &HashMap<Node, (String, String, u32)>, cx: &App) -> f32 {
+    let least = match n {
         Node::Account(_) => 210.,
         Node::More(..) => 150.,
         _ => 170.,
-    }
+    };
+    let Some((title, under, _)) = words.get(n) else { return least };
+    let text = text_w(cx, title, T_M, true).max(text_w(cx, under, T_XS, false));
+    // (Side padding 12 each, the picture 32, the gap 10, and a little room.)
+    (24. + 32. + 10. + text + 6.).clamp(least, NODE_MOST_W)
 }
 
-/// Where the graph starts: the item open, else the game the list is narrowed to, else the first game with bags.
+/// The widest a node gets: longer words than this are cut.
+const NODE_MOST_W: f32 = 340.;
+
+/// How wide `s` is drawn in the page's font at `size`.
+fn text_w(cx: &App, s: &str, size: f32, bold: bool) -> f32 {
+    if s.is_empty() {
+        return 0.;
+    }
+    let mut f = gpui_kit::font(FONT);
+    if bold {
+        f.weight = FontWeight::BOLD;
+    }
+    let ts = cx.text_system();
+    let id = ts.resolve_font(&f);
+    s.chars().map(|ch| f32::from(ts.layout_width(id, px(size), ch))).sum::<f32>().ceil()
+}
+
+/// Where the graph starts: the item open, else the game the list is narrowed to, else every game (the one game when
+/// there is only one).
 fn start(root: &Root, all: &Items) -> Option<Node> {
     if let Some((g, kind)) = root.find.picked.clone() {
         return Some(Node::Item(g, kind));
@@ -801,11 +832,20 @@ fn start(root: &Root, all: &Items) -> Option<Node> {
     if let Some(g) = root.find.game.clone() {
         return Some(Node::Game(g));
     }
-    all.first().map(|h| Node::Game(h.game.clone()))
+    let first = all.first()?;
+    Some(if all.iter().any(|h| h.game != first.game) { Node::All } else { Node::Game(first.game.clone()) })
 }
 
 fn centre(root: &Root, all: &Items) -> Option<Node> {
     root.find.trail.last().cloned().or_else(|| start(root, all))
+}
+
+/// The graph from its start again (the game picked or cleared): no centres walked, nothing picked or moved.
+fn restart_graph(r: &mut Root) {
+    r.find.trail.clear();
+    r.find.sel = None;
+    r.find.pan = None;
+    r.find.wide = None;
 }
 
 /// The centre's ring: the node before it and those after it.
@@ -822,11 +862,24 @@ fn ring(root: &Root, k: &Known, all: &Items, centre: &Node) -> (Option<Link>, Ve
             (None, games.into_iter().map(|(g, n)| Link { node: Node::Game(g), label: n.map_or_else(|| root.tr("find.edgePlayed"), |n| items(n as u32)) }).collect())
         }
         Node::Game(g) => (None, all.iter().filter(|h| h.game == *g).map(|h| Link { node: Node::Item(h.game.clone(), h.kind.clone()), label: items(h.count) }).collect()),
+        Node::All => {
+            // (Each game with what its bags hold, the most first.)
+            let mut games: Vec<(String, u32)> = Vec::new();
+            for h in all.iter() {
+                match games.iter_mut().find(|(g, _)| *g == h.game) {
+                    Some((_, n)) => *n += h.count,
+                    None => games.push((h.game.clone(), h.count)),
+                }
+            }
+            games.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            (None, games.into_iter().map(|(g, n)| Link { node: Node::Game(g), label: items(n) }).collect())
+        }
         Node::More(..) => (None, Vec::new()),
     };
-    if right.len() > MOST {
-        let more = right.len() - MOST;
-        right.truncate(MOST);
+    let most = root.find.wide.as_ref().filter(|(n, _)| n == centre).map_or(MOST, |(_, n)| *n);
+    if right.len() > most {
+        let more = right.len() - most;
+        right.truncate(most);
         let key = if let Node::Game(g) = centre { g.clone() } else { String::new() };
         right.push(Link { node: Node::More(key, more), label: String::new() });
     }
@@ -840,6 +893,7 @@ fn node_words(root: &Root, k: &Known, all: &Items, n: &Node, is_centre: bool, pi
         Node::Item(_, kind) => (kind.clone(), role.unwrap_or_else(|| root.tr("find.itemWord")), MUTED),
         Node::Game(g) => (k.game_name(g), role.unwrap_or_else(|| root.tr("find.gameWord")), MUTED),
         Node::More(_, m) => (root.i18n.tv("find.moreN", &[("n", &m.to_string())]), String::new(), MUTED),
+        Node::All => (root.tr("find.allGames"), role.unwrap_or_else(|| root.i18n.tv("find.nGames", &[("n", &k.games.len().to_string())])), MUTED),
         Node::Account(u) => {
             // (Beside an item: how fresh that bag is; else whether it plays now.)
             let game = match centre {
@@ -881,10 +935,18 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
     let (left, right) = ring(root, k, all, &centre);
     let sel = root.find.sel.clone().filter(|s| *s == centre || left.as_ref().is_some_and(|l| l.node == *s) || right.iter().any(|l| l.node == *s)).unwrap_or_else(|| centre.clone());
 
+    // Each node's words, which also say how wide it is.
+    let words: HashMap<Node, (String, String, u32)> = left
+        .iter()
+        .map(|l| &l.node)
+        .chain(std::iter::once(&centre))
+        .chain(right.iter().map(|l| &l.node))
+        .map(|n| (n.clone(), node_words(root, k, all, n, *n == centre, *n == sel && *n != centre, now, &centre)))
+        .collect();
     // Where everything stands at size 1.
-    let lw = left.as_ref().map(|l| node_w(&l.node)).unwrap_or(0.);
-    let cw = node_w(&centre);
-    let rw = right.iter().map(|l| node_w(&l.node)).fold(0., f32::max);
+    let lw = left.as_ref().map(|l| node_w(&l.node, &words, cx)).unwrap_or(0.);
+    let cw = node_w(&centre, &words, cx);
+    let rw = right.iter().map(|l| node_w(&l.node, &words, cx)).fold(0., f32::max);
     let cx0 = PAD + if left.is_some() { lw + COL_GAP } else { 0. };
     let rx0 = cx0 + cw + COL_GAP;
     let rows = right.len().max(1);
@@ -947,7 +1009,7 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
     for (i, (n, x, y)) in nodes.into_iter().enumerate() {
         let is_centre = n == centre;
         let picked = n == sel && !is_centre;
-        let (title, under, tone) = node_words(root, k, all, &n, is_centre, picked, now, &centre);
+        let (title, under, tone) = words.get(&n).cloned().unwrap_or_default();
         let pic: AnyElement = match &n {
             Node::Item(g, kind) => {
                 let h = all.iter().find(|h| h.game == *g && h.kind == *kind);
@@ -960,10 +1022,12 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
             Node::Game(g) => game_pic(k.game(g), 30. * z, cx),
             Node::Account(u) => root.accounts().iter().find(|v| farm::user_of(v) == *u).map(|v| acc::stacked(v, 28. * z, RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 28. * z).into_any_element()),
             Node::More(..) => mark_chip("more", MUTED, 28. * z).into_any_element(),
+            Node::All => mark_chip("grid", MUTED, 28. * z).into_any_element(),
         };
         let click = n.clone();
+        let from = centre.clone();
         // (Placed by a frame round it: a Hot sets its own top as it rises under the mouse.)
-        let spot = div().absolute().left(px(x * z)).top(px(y * z)).w(px(node_w(&n) * z)).h(px(NODE_H * z));
+        let spot = div().absolute().left(px(x * z)).top(px(y * z)).w(px(node_w(&n, &words, cx) * z)).h(px(NODE_H * z));
         let mut el = hot(("find-node", i))
             .size_full()
             .px(px(12. * z))
@@ -995,13 +1059,10 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
                         return;
                     }
                     match &click {
-                        // (The rest of a game's things are in the list, narrowed to it.)
-                        Node::More(g, _) => {
-                            if !g.is_empty() {
-                                r.find.game = Some(g.clone());
-                            }
-                            r.find.view = View::List;
-                            r.find.page = 0;
+                        // (The next nodes of the branch, here on the graph.)
+                        Node::More(..) => {
+                            let shown = r.find.wide.as_ref().filter(|(n, _)| *n == from).map_or(MOST, |(_, n)| *n);
+                            r.find.wide = Some((from.clone(), shown + MOST));
                         }
                         n => r.find.sel = Some(n.clone()),
                     }
@@ -1042,14 +1103,14 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
         .child(Button::new("find-zoom-out", "−").small().on_click(cx.listener({
             let centre = centre.clone();
             move |r, _, _, cx| {
-                zoom_to(r, &centre, z, z / 1.2, pan, (vw, vh));
+                zoom_to(r, &centre, z, z / 1.2, pan, (vw / 2., vh / 2.));
                 cx.notify();
             }
         })))
         .child(Button::new("find-zoom-in", "+").small().on_click(cx.listener({
             let centre = centre.clone();
             move |r, _, _, cx| {
-                zoom_to(r, &centre, z, z * 1.2, pan, (vw, vh));
+                zoom_to(r, &centre, z, z * 1.2, pan, (vw / 2., vh / 2.));
                 cx.notify();
             }
         })))
@@ -1074,6 +1135,7 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
 
     // (Its own width, the room beside the detail: a wide graph scrolls sideways in it instead of widening the page.)
     let (wheel_at, down_at) = (centre.clone(), centre.clone());
+    let at = root.find.board_at.clone();
     let board = div()
         .id("find-board")
         .relative()
@@ -1082,13 +1144,16 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
         .overflow_hidden()
         .cursor(if root.find.drag.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
         .child(canvas)
+        .child(gpui::canvas(move |b, _, _| at.set(Some(b.origin)), |_, _, _, _| {}).absolute().inset_0())
         .on_scroll(cx.listener(move |r, ev: &ScrollEvent, _, cx| {
             let dy = f32::from(ev.delta.pixel_delta(px(16.)).y);
             if dy.abs() < 0.01 {
                 return;
             }
             cx.stop_propagation();
-            zoom_to(r, &wheel_at, z, z * (1. + dy * 0.0025).clamp(0.5, 2.), pan, (vw, vh));
+            // (Round the spot under the mouse, as a map does; the frame's middle when its place isn't known yet.)
+            let spot = r.find.board_at.get().map_or((vw / 2., vh / 2.), |o| (f32::from(ev.position.x - o.x), f32::from(ev.position.y - o.y)));
+            zoom_to(r, &wheel_at, z, z * (1. + dy * 0.0025).clamp(0.5, 2.), pan, spot);
             cx.notify();
         }))
         .on_mouse_down(MouseButton::Left, cx.listener(move |r, ev: &MouseDownEvent, _, _| {
@@ -1136,11 +1201,10 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
     }
 }
 
-/// The graph made `to` big (from `z`), the frame's middle staying on the same spot of it.
-fn zoom_to(r: &mut Root, centre: &Node, z: f32, to: f32, pan: (f32, f32), (vw, vh): (f32, f32)) {
+/// The graph made `to` big (from `z`), the point `(mx, my)` of the frame staying on the same spot of it.
+fn zoom_to(r: &mut Root, centre: &Node, z: f32, to: f32, pan: (f32, f32), (mx, my): (f32, f32)) {
     let to = to.clamp(ZOOM_MIN, ZOOM_MAX);
     let k = to / z;
-    let (mx, my) = (vw / 2., vh / 2.);
     r.find.zoom = Some(to);
     r.find.pan = Some((centre.clone(), (mx - (mx - pan.0) * k, my - (my - pan.1) * k)));
 }
@@ -1224,6 +1288,12 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
                 r.find.page = 0;
                 cx.notify();
             })));
+        }
+        Node::All => {
+            let total: usize = k.games.iter().map(|g| k.things(&g.key)).sum();
+            out = out
+                .child(div().flex().items_center().gap(px(12.)).child(mark_chip("grid", MUTED, 56.)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(root.tr("find.allGames"))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("find.nGames", &[("n", &k.games.len().to_string())])))))
+                .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(total as i64))));
         }
         Node::More(..) => {}
     }

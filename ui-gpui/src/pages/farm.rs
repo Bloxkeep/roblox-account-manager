@@ -179,9 +179,11 @@ pub(crate) fn games(root: &Root, store: &game_stats::Store) -> Vec<Game> {
         // (The account heard from last names the game.)
         let Some(a) = accounts.values().max_by_key(|a| a.at) else { continue };
         let ours = (a.place > 0).then(|| root.accounts().iter().find(|x| acc::game_place(x) == Some(a.place))).flatten();
+        // (An account that joined later may have come without the game's name: the newest one heard with it.)
+        let named = accounts.values().filter(|x| !x.game.is_empty()).max_by_key(|x| x.at).map(|x| x.game.clone());
         let name = ours
             .and_then(acc::game_name)
-            .or_else(|| (!a.game.is_empty()).then(|| a.game.clone()))
+            .or(named)
             .unwrap_or_else(|| if a.place > 0 { root.i18n.tv("gs.place", &[("id", &a.place.to_string())]) } else { root.tr("gs.someGame") });
         // (Playing: an account of the vault in this game's place now.)
         let playing = accounts
@@ -546,16 +548,18 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
     let picked = root.farm.bag_split.clone().filter(|(a, v)| splits.iter().any(|s| s.attribute == *a && s.values.iter().any(|x| x.0 == *v)));
     let mut piles: Vec<Pile> = Vec::new();
     for t in bag.things.iter().filter(|t| picked.as_ref().is_none_or(|(a, v)| game_stats::items::is_in(t, a, v))) {
+        // (A thing a game keeps as a name with how many, "Royal Jelly" = 3, counts as that many.)
+        let many = game_stats::items::amount(t);
         match piles.iter_mut().find(|p| p.first.name == t.name) {
             Some(p) => {
-                p.count += 1;
+                p.count += many;
                 p.held |= t.equipped;
                 if let Some(s) = t.screens.first() {
                     p.listed += 1;
                     p.screen.get_or_insert(s);
                 }
             }
-            None => piles.push(Pile { first: t, count: 1, held: t.equipped, listed: usize::from(!t.screens.is_empty()), screen: t.screens.first().map(String::as_str) }),
+            None => piles.push(Pile { first: t, count: many, held: t.equipped, listed: usize::from(!t.screens.is_empty()), screen: t.screens.first().map(String::as_str) }),
         }
     }
     piles.sort_by(|a, b| b.held.cmp(&a.held).then((b.listed > 0).cmp(&(a.listed > 0))).then(b.count.cmp(&a.count)).then_with(|| a.first.name.cmp(&b.first.name)));

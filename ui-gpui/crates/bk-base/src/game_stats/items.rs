@@ -114,6 +114,16 @@ fn filled(mut t: Thing) -> Thing {
     t
 }
 
+/// How many of a thing one entry stands for: the amount a game keeps with a name ("Royal Jelly" = 3, PS99's "_am"),
+/// else one.
+pub fn amount(t: &Thing) -> usize {
+    ["Amount", "amount", "_am", "Count", "count", "Quantity", "quantity"]
+        .iter()
+        .find_map(|k| t.attributes.get(*k).and_then(Value::as_f64))
+        .filter(|n| n.is_finite() && *n >= 1.)
+        .map_or(1, |n| n.min(1e9) as usize)
+}
+
 impl Thing {
     /// What kind of thing it is: the game's DisplayName ("Golden Gargoyle" is a Gargoyle), else its name.
     pub fn kind(&self) -> &str {
@@ -145,7 +155,7 @@ const SESSION_GAP: i64 = 600;
 fn counts(things: &[Thing]) -> BTreeMap<String, u32> {
     let mut out = BTreeMap::new();
     for t in things {
-        *out.entry(t.name.clone()).or_insert(0) += 1;
+        *out.entry(t.name.clone()).or_insert(0) += amount(t) as u32;
     }
     out
 }
