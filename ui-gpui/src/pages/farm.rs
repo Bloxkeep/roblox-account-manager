@@ -84,7 +84,7 @@ impl Default for Data {
     }
 }
 
-fn user_of(a: &Value) -> i64 {
+pub(crate) fn user_of(a: &Value) -> i64 {
     match a.get("userId") {
         Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
         Some(Value::String(t)) => t.parse().unwrap_or(0),
@@ -150,18 +150,29 @@ fn moment(t: i64, span: i64) -> String {
 
 /// A game's key, its words and its picture: the place the script sent (named from an account of the vault playing
 /// it), else the game's name it sent.
-struct Game {
-    key: String,
-    name: String,
-    icon: Option<String>,
-    accounts: usize,
+pub(crate) struct Game {
+    pub(crate) key: String,
+    pub(crate) name: String,
+    pub(crate) icon: Option<String>,
+    pub(crate) accounts: usize,
     /// Accounts in it now.
-    playing: usize,
+    pub(crate) playing: usize,
     /// Not tracked (game_stats::set_tracked).
-    muted: bool,
+    pub(crate) muted: bool,
 }
 
-fn games(root: &Root, store: &game_stats::Store) -> Vec<Game> {
+/// Opens a game's page on an account's bag (Find items' "Open bag").
+pub(crate) fn open_bag(r: &mut Root, key: &str, user: i64) {
+    r.farm.game = Some(key.to_owned());
+    r.farm.tab = 1;
+    r.farm.bag_user = user;
+    r.farm.bag_page = 0;
+    r.farm.bag_split = None;
+    crate::pages::farm_hub::go(r, crate::pages::farm_hub::View::Stats);
+    r.go(crate::pages::Page::Farm);
+}
+
+pub(crate) fn games(root: &Root, store: &game_stats::Store) -> Vec<Game> {
     let mut out: Vec<Game> = Vec::new();
     for (key, accounts) in &store.games {
         // (The account heard from last names the game.)
@@ -257,8 +268,9 @@ impl Shapes {
     }
 }
 
-/// Redraws the page while it is shown: when numbers come in, and every 15 s for the "updated … ago" words.
-fn watch(cx: &mut Context<Root>) {
+/// Redraws the page while it is shown (this one or Find items): when numbers or bags come in, and every 15 s for the
+/// "updated … ago" words.
+pub(crate) fn watch(cx: &mut Context<Root>) {
     if WATCHING.with(Cell::get) {
         return;
     }
@@ -268,7 +280,7 @@ fn watch(cx: &mut Context<Root>) {
         let mut collector = (automatic::status(), automatic::seen());
         let mut ticks = 0u32;
         loop {
-            let shown = this.update(cx, |r, _| r.page == crate::pages::Page::Farm && !r.locked());
+            let shown = this.update(cx, |r, _| matches!(r.page, crate::pages::Page::Farm | crate::pages::Page::Find) && !r.locked());
             if !matches!(shown, Ok(true)) {
                 WATCHING.with(|w| w.set(false));
                 return;

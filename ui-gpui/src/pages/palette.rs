@@ -335,6 +335,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
         t("keyboard", "nav.macros", &[], Run::Auto(pages::auto::Tab::Macros)),
         t("clock", "nav.stats", &[], Run::Go(Page::Stats)),
         t("trendUp", "nav.farm", &["gems", "farm", "stats"], Run::Go(Page::Farm)),
+        t("search", "nav.find", &["items", "find", "bag", "inventory", "pets"], Run::Go(Page::Find)),
         t("sliders", "nav.settings", &[], Run::Go(Page::Settings)),
         t("history", "alog.title", &["log", "history", "events"], Run::Activity),
     ]);

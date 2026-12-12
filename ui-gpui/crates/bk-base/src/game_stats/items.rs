@@ -330,6 +330,103 @@ pub fn bags(key: &str) -> BTreeMap<i64, Bag> {
     KEPT.hold().bags.get(key).cloned().unwrap_or_default()
 }
 
+/// One account's share of a kind of thing in a game.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Owner {
+    pub user: i64,
+    pub count: u32,
+    /// The kind's other names it carries ("Golden" for a Golden Gargoyle among Gargoyles) and how many of each, most
+    /// first; the plain one isn't listed.
+    pub variants: Vec<(String, u32)>,
+    /// When its bag was read, seconds since 1970.
+    pub at: i64,
+}
+
+/// A kind of thing across the kept bags of one game: who carries it and how many.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held {
+    /// The game's key.
+    pub game: String,
+    pub kind: String,
+    pub icon: i64,
+    /// Its grade's word (Mythic…) and rank, from the first one that has one.
+    pub grade: Option<(String, Option<f64>)>,
+    pub count: u32,
+    /// Most first.
+    pub owners: Vec<Owner>,
+}
+
+/// Every kind of thing kept, in every game, most carried first.
+pub fn held() -> Vec<Held> {
+    let kept = KEPT.hold();
+    held_in(&kept.bags, &kept.pictures)
+}
+
+fn grade_word(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// A thing's name less its kind: "Golden Gargoyle" under Gargoyle is "Golden"; None for the plain one.
+fn variant_of(name: &str, kind: &str) -> Option<String> {
+    let name = name.trim();
+    if name.eq_ignore_ascii_case(kind) {
+        return None;
+    }
+    let less = name.replace(kind, " ");
+    let less = less.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(if less.is_empty() { name.to_owned() } else { less })
+}
+
+fn held_in(bags: &BTreeMap<String, BTreeMap<i64, Bag>>, pictures: &BTreeMap<String, BTreeMap<String, i64>>) -> Vec<Held> {
+    let mut out = Vec::new();
+    for (game, users) in bags {
+        let mut kinds: BTreeMap<String, Held> = BTreeMap::new();
+        for (user, bag) in users {
+            for t in &bag.things {
+                let kind = t.kind().trim();
+                if kind.is_empty() {
+                    continue;
+                }
+                let h = kinds.entry(kind.to_owned()).or_insert_with(|| Held { game: game.clone(), kind: kind.to_owned(), icon: 0, grade: None, count: 0, owners: Vec::new() });
+                if h.icon == 0 && t.icon > 0 {
+                    h.icon = t.icon;
+                }
+                if h.grade.is_none() {
+                    h.grade = t.grade.as_ref().and_then(|g| Some((grade_word(t.attributes.get(&g.attribute)?)?, g.rank)));
+                }
+                h.count += 1;
+                if h.owners.last().map(|o| o.user) != Some(*user) {
+                    h.owners.push(Owner { user: *user, count: 0, variants: Vec::new(), at: bag.at });
+                }
+                let o = h.owners.last_mut().expect("just pushed");
+                o.count += 1;
+                if let Some(v) = variant_of(&t.name, kind) {
+                    match o.variants.iter_mut().find(|(w, _)| *w == v) {
+                        Some((_, n)) => *n += 1,
+                        None => o.variants.push((v, 1)),
+                    }
+                }
+            }
+        }
+        for (kind, mut h) in kinds {
+            if h.icon == 0 {
+                h.icon = pictures.get(game).and_then(|p| p.get(&kind)).copied().unwrap_or(0);
+            }
+            h.owners.sort_by(|a, b| b.count.cmp(&a.count).then(b.at.cmp(&a.at)));
+            for o in &mut h.owners {
+                o.variants.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            }
+            out.push(h);
+        }
+    }
+    out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.kind.to_lowercase().cmp(&b.kind.to_lowercase())));
+    out
+}
+
 /// A shot's own bags (never this PC's).
 #[cfg(feature = "shot")]
 pub fn seed_demo(key: &str, users: &[i64]) {
@@ -370,6 +467,34 @@ pub fn seed_demo(key: &str, users: &[i64]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn held_counts_each_kind_by_account_and_variant() {
+        use super::*;
+        let thing = |name: &str, kind: Option<&str>| {
+            let mut attributes = Map::new();
+            if let Some(k) = kind {
+                attributes.insert("DisplayName".into(), Value::from(k));
+                attributes.insert("Rarity".into(), Value::from("Mythic"));
+            }
+            Thing { name: name.into(), attributes, grade: kind.map(|_| Grade { attribute: "Rarity".into(), rank: Some(6.) }), ..Default::default() }
+        };
+        let mut users = BTreeMap::new();
+        users.insert(1, Bag { at: 100, things: vec![thing("Golden Gargoyle", Some("Gargoyle")), thing("Gargoyle", Some("Gargoyle")), thing("Net", None)], ..Default::default() });
+        users.insert(2, Bag { at: 200, things: vec![thing("Golden Gargoyle", Some("Gargoyle")), thing("Golden Gargoyle", Some("Gargoyle")), thing("Rainbow Gargoyle", Some("Gargoyle"))], ..Default::default() });
+        let mut bags = BTreeMap::new();
+        bags.insert("u9".to_owned(), users);
+        let mut pics = BTreeMap::new();
+        pics.insert("u9".to_owned(), BTreeMap::from([("Net".to_owned(), 77)]));
+        let held = held_in(&bags, &pics);
+        assert_eq!(held.len(), 2);
+        let g = &held[0];
+        assert_eq!((g.kind.as_str(), g.count, g.grade.clone()), ("Gargoyle", 5, Some(("Mythic".to_owned(), Some(6.)))));
+        assert_eq!(g.owners.iter().map(|o| (o.user, o.count)).collect::<Vec<_>>(), [(2, 3), (1, 2)]);
+        assert_eq!(g.owners[0].variants, [("Golden".to_owned(), 2), ("Rainbow".to_owned(), 1)]);
+        assert_eq!(g.owners[1].variants, [("Golden".to_owned(), 1)]);
+        assert_eq!((held[1].kind.as_str(), held[1].icon), ("Net", 77));
+    }
+
     use super::*;
 
     fn thing(name: &str, attrs: &[(&str, Value)]) -> Thing {

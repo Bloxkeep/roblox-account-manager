@@ -10,6 +10,7 @@ pub mod auto;
 pub mod extras;
 pub mod farm;
 pub mod farm_hub;
+pub mod find;
 pub mod avatar;
 pub mod friends;
 pub mod preset_form;
@@ -63,11 +64,13 @@ pub enum Page {
     Stats,
     /// The numbers each account's own script sends from its game (farm.rs).
     Farm,
+    /// Who carries what, across every account's kept bag (find.rs).
+    Find,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [Page::Home, Page::Accounts, Page::Games, Page::Auto, Page::Stats, Page::Farm, Page::Settings];
+    pub const ALL: [Page; 8] = [Page::Home, Page::Accounts, Page::Games, Page::Auto, Page::Stats, Page::Farm, Page::Find, Page::Settings];
 
     /// The place for a saved view's name, the old places' names included (they moved into the new ones).
     pub fn from_key(key: &str) -> Option<Page> {
@@ -87,6 +90,7 @@ impl Page {
             Page::Auto => "presets",
             Page::Stats => "stats",
             Page::Farm => "farm",
+            Page::Find => "find",
             Page::Settings => "settings",
         }
     }
@@ -99,6 +103,7 @@ impl Page {
             Page::Auto => "repeat",
             Page::Stats => "clock",
             Page::Farm => "trendUp",
+            Page::Find => "search",
             Page::Settings => "sliders",
         }
     }
@@ -111,6 +116,7 @@ impl Page {
             Page::Auto => "nav.auto",
             Page::Stats => "nav.stats",
             Page::Farm => "nav.farm",
+            Page::Find => "nav.find",
             Page::Settings => "nav.settings",
         }
     }

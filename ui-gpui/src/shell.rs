@@ -196,6 +196,7 @@ pub struct Root {
     pub farm: pages::farm::Data,
     /// Game stats' hub: a game's setup (its boxes, the menus open) and the Community.
     pub farm_hub: pages::farm_hub::Data,
+    pub find: pages::find::Data,
     /// Friends (inside Games): the account looked through, its friends as Roblox gave them last, the filter.
     pub friends: pages::friends::Data,
     /// Avatar (inside Games): the avatar of the account Friends looks through, as Roblox gave it last.
@@ -875,6 +876,7 @@ impl Root {
             price_chart: Default::default(),
             farm: Default::default(),
             farm_hub: Default::default(),
+            find: Default::default(),
             settings: Default::default(),
             game_search,
             price_search,
@@ -1270,6 +1272,7 @@ impl Root {
         pages::wiki::settle(self, window, cx);
         pages::communities::settle(self, window, cx);
         pages::farm_hub::settle(self, window, cx);
+        pages::find::settle(self, window, cx);
         pages::avatar::settle(self, window, cx);
         pages::servers::settle(self, window, cx);
         pages::accounts::settle_job(window, cx);
@@ -5061,6 +5064,7 @@ impl Render for Root {
                 let field = match r.page {
                     Page::Settings => r.set_q.clone(),
                     Page::Auto if pages::auto::preset_search_shown(r) => r.preset_search.clone(),
+                    Page::Find if r.find_box().is_some() => r.find_box().expect("checked"),
                     _ => {
                         r.go(Page::Accounts);
                         r.acc_search.clone()
@@ -5469,6 +5473,8 @@ impl Root {
                 div().size_full().child(pages::stats::stats(self, main_w, cx))
             } else if page == Page::Farm {
                 div().size_full().child(pages::farm::page(self, main_w, cx))
+            } else if page == Page::Find {
+                div().size_full().child(pages::find::page(self, main_w, cx))
             } else if page == Page::Settings {
                 div().size_full().child(pages::settings::settings(self, main_w, cx))
             } else {
