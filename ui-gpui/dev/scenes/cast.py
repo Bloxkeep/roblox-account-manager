@@ -192,7 +192,32 @@ def savanna(s):
     return s
 
 
-SCENES = {"christmas": christmas, "summer": summer, "flametree": flametree, "savanna": savanna}
+def terraces(s):
+    """Sun at (1216,200), high: the small trees and the stilt house cast short shadows away from it on the terraces
+    (the house's floor on its stilts lets light under it)."""
+    sun, shade, alpha, reach = (1216, 200), "#4a5a22", 0.3, 0.7
+    edits = []
+    for m in re.finditer(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="#(?:7a6440|5a4630)"[^>]*/>'
+                         r'(?:<circle [^>]*/>){6}', s):
+        x = float(m.group(1)) + float(m.group(3)) / 2
+        foot = float(m.group(2)) + float(m.group(4))
+        trunk_and_crown = re.sub(r'<circle [^>]*fill-opacity="0\.[58]"[^>]*/>', "", m.group(0))
+        edits.append((m.start(), laid(trunk_and_crown, foot, x, sun, reach, shade, alpha)))
+    a = s.find('<rect x="1081.6" y="680.6"')
+    b = s.find('<rect x="989.9" y="716.6"')
+    house = s[a:b].replace('fill="none"', 'fill="none" stroke-opacity="0"')
+    edits.append((a, laid(house, 708.2, 1125, sun, reach, shade, alpha)))
+    for p, text in sorted(edits, reverse=True):
+        s = s[:p] + text + s[p:]
+    return _mark(s)
+
+
+def _mark(s):
+    at = s.find(">", s.find("<svg")) + 1
+    return s[:at] + '<g id="cast"/>' + s[at:]
+
+
+SCENES = {"christmas": christmas, "summer": summer, "flametree": flametree, "savanna": savanna, "terraces": terraces}
 
 
 if __name__ == "__main__":
