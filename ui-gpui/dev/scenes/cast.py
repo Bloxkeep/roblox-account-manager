@@ -205,7 +205,7 @@ def terraces(s):
         edits.append((m.start(), laid(trunk_and_crown, foot, x, sun, reach, shade, alpha)))
     a = s.find('<rect x="1081.6" y="680.6"')
     b = s.find('<rect x="989.9" y="716.6"')
-    house = s[a:b].replace('fill="none"', 'fill="none" stroke-opacity="0"')
+    house = re.sub(r'<path [^>]*fill="none"[^>]*/>', "", s[a:b])     # the ridge line casts nothing
     edits.append((a, laid(house, 708.2, 1125, sun, reach, shade, alpha)))
     for p, text in sorted(edits, reverse=True):
         s = s[:p] + text + s[p:]
@@ -217,7 +217,27 @@ def _mark(s):
     return s[:at] + '<g id="cast"/>' + s[at:]
 
 
-SCENES = {"christmas": christmas, "summer": summer, "flametree": flametree, "savanna": savanna, "terraces": terraces}
+def halloween(s):
+    """The full moon (1056,300) is the one light: the pumpkins and the gravestones cast shadows away from it."""
+    moon, shade, alpha, reach = (1056, 300), "#07020c", 0.45, 0.6
+    edits = []
+    stem = [m.start() for m in re.finditer(r'<path d="[^"]+" fill="#4a5a2a"', s)]
+    tips = [m.end() for m in re.finditer(r'<path d="[^"]+" fill="#e8964a"[^>]*/>', s)]
+    for a, b in zip(stem, tips):
+        part = s[a:b]
+        ys = [float(y) for y in re.findall(r'[ML]([-\d.]+),([-\d.]+)', part) for y in [y[1]]]
+        xs = [float(x) for x, _ in re.findall(r'[ML]([-\d.]+),([-\d.]+)', part)]
+        edits.append((a, laid(part, max(ys), (min(xs) + max(xs)) / 2, moon, reach, shade, alpha)))
+    stones = list(re.finditer(r'<path d="M([\d.]+),([\d.]+) L[^"]+" fill="#342040"[^>]*/><path d="[^"]+" fill="#6a4a6a"[^>]*/>', s))
+    for m in stones:
+        x = float(m.group(1)) + 14
+        edits.append((m.start(), laid(m.group(0), float(m.group(2)), x, moon, reach, shade, alpha)))
+    for p, text in sorted(edits, reverse=True):
+        s = s[:p] + text + s[p:]
+    return _mark(s)
+
+
+SCENES = {"christmas": christmas, "summer": summer, "flametree": flametree, "savanna": savanna, "terraces": terraces, "halloween": halloween}
 
 
 if __name__ == "__main__":
