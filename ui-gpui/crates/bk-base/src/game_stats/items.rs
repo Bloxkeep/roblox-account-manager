@@ -10,7 +10,10 @@
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    sync::{atomic::Ordering, LazyLock, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, LazyLock, Mutex,
+    },
 };
 
 use serde::{Deserialize, Serialize};
@@ -267,6 +270,7 @@ pub fn take(v: &Value, now: i64) -> Result<(), String> {
 /// The kept bags written down, off the caller's thread (a big list must not hold the next report).
 fn write(text: String) {
     super::VERSION.fetch_add(1, Ordering::AcqRel);
+    EDITS.fetch_add(1, Ordering::AcqRel);
     crate::threads::run(move || {
         if let Some(dir) = FILE.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -356,10 +360,31 @@ pub struct Held {
     pub owners: Vec<Owner>,
 }
 
-/// Every kind of thing kept, in every game, most carried first.
-pub fn held() -> Vec<Held> {
-    let kept = KEPT.hold();
-    held_in(&kept.bags, &kept.pictures)
+/// Changes to the kept bags (each written down after it): what `held` was worked out from.
+static EDITS: AtomicU64 = AtomicU64::new(0);
+static HELD: LazyLock<Mutex<Option<(u64, Arc<Vec<Held>>)>>> = LazyLock::new(|| Mutex::new(None));
+
+/// Every kind of thing kept, in every game, most carried first. Worked out again only after the bags changed: a page
+/// drawn many times a second reads the same list.
+pub fn held() -> Arc<Vec<Held>> {
+    let edits = EDITS.load(Ordering::Acquire);
+    let mut cache = HELD.hold();
+    if let Some((at, list)) = cache.as_ref()
+        && *at == edits
+    {
+        return list.clone();
+    }
+    let list = {
+        let kept = KEPT.hold();
+        Arc::new(held_in(&kept.bags, &kept.pictures))
+    };
+    *cache = Some((edits, list.clone()));
+    list
+}
+
+/// How many things each account's kept bag in a game holds, by user id (the bags themselves not copied).
+pub fn bag_sizes(key: &str) -> BTreeMap<i64, usize> {
+    KEPT.hold().bags.get(key).map(|m| m.iter().map(|(u, b)| (*u, b.things.len())).collect()).unwrap_or_default()
 }
 
 fn grade_word(v: &Value) -> Option<String> {
@@ -463,6 +488,7 @@ pub fn seed_demo(key: &str, users: &[i64]) {
         let newest = things.last().map(|t| t.name.clone()).unwrap_or_default();
         kept.bags.entry(key.to_owned()).or_default().insert(*user, Bag { at: now, things, since: now - 5400, start, newest, newest_at: now - 190 - k as i64 * 60 });
     }
+    EDITS.fetch_add(1, Ordering::AcqRel);
 }
 
 #[cfg(test)]

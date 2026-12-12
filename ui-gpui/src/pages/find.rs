@@ -1,7 +1,8 @@
 // Find items: the things every account's kept bag holds (game_stats::items), searched across the accounts and the
 // games. Typing lists the items, accounts and games it matches; an item opens on who carries it, how many each, their
 // variants, how fresh each bag is, and who played the game with no bag kept (so nobody reads "has none" from it).
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -101,9 +102,14 @@ struct Known {
     playing: HashSet<(String, i64)>,
     /// By game key: its universe, for the pictures shared through the bot.
     universes: HashMap<String, i64>,
+    /// By game key: how many things each account's kept bag holds (read once a frame, the bags not copied).
+    sizes: HashMap<String, BTreeMap<i64, usize>>,
 }
 
-fn known(root: &Root) -> Known {
+/// The items one view shows: borrowed from the kept list, copied only where "new data only" trims their owners.
+type Items<'a> = [Cow<'a, Held>];
+
+fn known(root: &Root, all: &[Held]) -> Known {
     game_stats::with(|store| {
         let games = farm::games(root, store);
         let mut names = HashMap::new();
@@ -135,7 +141,13 @@ fn known(root: &Root) -> Known {
                 names.insert(u, acc::label(v));
             }
         }
-        Known { games, names, players, playing, universes }
+        let mut sizes = HashMap::new();
+        for key in store.games.keys().map(String::as_str).chain(all.iter().map(|h| h.game.as_str())) {
+            if !sizes.contains_key(key) {
+                sizes.insert(key.to_owned(), game_stats::items::bag_sizes(key));
+            }
+        }
+        Known { games, names, players, playing, universes, sizes }
     })
 }
 
@@ -151,19 +163,39 @@ impl Known {
     fn game_name(&self, key: &str) -> String {
         self.game(key).map(|g| g.name.clone()).unwrap_or_else(|| key.to_owned())
     }
+
+    /// How many things an account's kept bag in a game holds; None: no bag kept.
+    fn size(&self, game: &str, user: i64) -> Option<usize> {
+        self.sizes.get(game).and_then(|m| m.get(&user)).copied()
+    }
+
+    /// Accounts with a bag kept in a game.
+    fn bagged(&self, game: &str) -> usize {
+        self.sizes.get(game).map_or(0, BTreeMap::len)
+    }
+
+    /// Things in a game's kept bags.
+    fn things(&self, game: &str) -> usize {
+        self.sizes.get(game).map_or(0, |m| m.values().sum())
+    }
 }
 
 /// The items as the filters leave them: the game picked, the words typed, fresh bags only.
-fn filtered(root: &Root, all: Vec<Held>, q: &str, now: i64) -> Vec<Held> {
-    all.into_iter()
+fn filtered<'a>(root: &Root, all: &'a [Held], q: &str, now: i64) -> Vec<Cow<'a, Held>> {
+    all.iter()
         .filter(|h| root.find.game.as_ref().is_none_or(|g| *g == h.game))
         .filter(|h| q.is_empty() || h.kind.to_lowercase().contains(q))
-        .filter_map(|mut h| {
-            if root.find.fresh {
-                h.owners.retain(|o| now - o.at <= FRESH);
-                h.count = h.owners.iter().map(|o| o.count).sum();
+        .filter_map(|h| {
+            if !root.find.fresh {
+                return Some(Cow::Borrowed(h));
             }
-            (!h.owners.is_empty()).then_some(h)
+            if h.owners.iter().all(|o| now - o.at <= FRESH) {
+                return Some(Cow::Borrowed(h));
+            }
+            let mut h = h.clone();
+            h.owners.retain(|o| now - o.at <= FRESH);
+            h.count = h.owners.iter().map(|o| o.count).sum();
+            (!h.owners.is_empty()).then_some(Cow::Owned(h))
         })
         .collect()
 }
@@ -236,8 +268,8 @@ fn all_variants(h: &Held) -> Vec<(String, u32)> {
 pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
     farm::watch(cx);
     let now = crate::time::now_secs();
-    let k = known(root);
     let all = game_stats::items::held();
+    let k = known(root, &all);
     let bag_users: HashSet<i64> = all.iter().flat_map(|h| h.owners.iter().map(|o| o.user)).collect();
     let bag_games: HashSet<&str> = all.iter().map(|h| h.game.as_str()).collect();
     let sub = root.i18n.tv("find.sub", &[("n", &bag_users.len().to_string()), ("g", &bag_games.len().to_string())]);
@@ -285,13 +317,13 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             .into_any_element()
     } else {
         let q = root.find.q.as_ref().map(|e| input_text(e, cx).trim().to_lowercase()).unwrap_or_default();
-        let picked = root.find.picked.clone().and_then(|(g, kind)| filtered(root, all.clone(), "", now).into_iter().find(|h| h.game == g && h.kind == kind));
+        let picked = root.find.picked.clone().and_then(|(g, kind)| filtered(root, &all, "", now).into_iter().find(|h| h.game == g && h.kind == kind));
         let filters = filter_row(root, &k, cx);
         let view = root.find.view;
         let main = match picked {
-            _ if view == View::Graph && q.is_empty() => graph_view(root, &k, &filtered(root, all, "", now), inner_w, now, cx).into_any_element(),
+            _ if view == View::Graph && q.is_empty() => graph_view(root, &k, &filtered(root, &all, "", now), inner_w, now, cx).into_any_element(),
             Some(h) if view != View::Graph => item_view(root, &k, &h, inner_w, now, cx).into_any_element(),
-            _ => results(root, &k, filtered(root, all, &q, now), &q, &bag_users, view == View::Grid, inner_w, cx).into_any_element(),
+            _ => results(root, &k, filtered(root, &all, &q, now), &q, &bag_users, view == View::Grid, inner_w, cx).into_any_element(),
         };
         div().flex().flex_col().gap(px(14.)).child(filters).child(main).into_any_element()
     };
@@ -412,13 +444,13 @@ fn open_item(r: &mut Root, key: (String, String), window: &mut Window, cx: &mut 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn results(root: &Root, k: &Known, items: Vec<Held>, q: &str, bag_users: &HashSet<i64>, grid: bool, w: f32, cx: &mut Context<Root>) -> Div {
+fn results(root: &Root, k: &Known, items: Vec<Cow<Held>>, q: &str, bag_users: &HashSet<i64>, grid: bool, w: f32, cx: &mut Context<Root>) -> Div {
     let mut list = block_of(R_L, c(RAISED)).p(px(6.)).flex().flex_col();
     let mut tiles: Option<Div> = None;
     let mut in_list = false;
     let pages = items.len().div_ceil(ROWS).max(1);
     let page = root.find.page.min(pages - 1);
-    let shown: Vec<&Held> = items.iter().skip(page * ROWS).take(ROWS).collect();
+    let shown: Vec<&Held> = items.iter().skip(page * ROWS).take(ROWS).map(|h| &**h).collect();
     let (urls, shared) = pictures(&shown, k, cx);
     let mut any = false;
     if grid && !shown.is_empty() {
@@ -482,9 +514,9 @@ fn results(root: &Root, k: &Known, items: Vec<Held>, q: &str, bag_users: &HashSe
             list = list.child(group_label(root.tr("find.accounts")).when(!first, |d| d.mt(px(4.)).border_t_1().border_color(c(LINE))));
             for (i, (u, name)) in users.into_iter().enumerate() {
                 let games: Vec<String> = k.players.iter().filter(|(_, us)| us.contains(&u)).map(|(g, _)| g.clone()).collect();
-                let with_bag = games.iter().filter(|g| game_stats::items::bags(g).contains_key(&u)).count();
+                let with_bag = games.iter().filter(|g| k.size(g, u).is_some()).count();
                 let face = root.accounts().iter().find(|v| farm::user_of(v) == u).map(|v| acc::stacked(v, 36., RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 36.).into_any_element());
-                let first = games.iter().find(|g| game_stats::items::bags(g).contains_key(&u)).cloned();
+                let first = games.iter().find(|g| k.size(g, u).is_some()).cloned();
                 list = list.child(
                     result_row(("find-user", i))
                         .child(face)
@@ -508,8 +540,8 @@ fn results(root: &Root, k: &Known, items: Vec<Held>, q: &str, bag_users: &HashSe
             in_list = true;
             list = list.child(group_label(root.tr("find.games")).when(!first, |d| d.mt(px(4.)).border_t_1().border_color(c(LINE))));
             for (i, g) in games.into_iter().enumerate() {
-                let bagged = game_stats::items::bags(&g.key).len();
-                let line = if bagged > 0 { root.i18n.tv("find.countLine", &[("k", &thousands(all_count(&g.key) as i64)), ("n", &bagged.to_string())]) } else { root.i18n.tv("find.noBagGame", &[("n", &g.accounts.to_string())]) };
+                let bagged = k.bagged(&g.key);
+                let line = if bagged > 0 { root.i18n.tv("find.countLine", &[("k", &thousands(k.things(&g.key) as i64)), ("n", &bagged.to_string())]) } else { root.i18n.tv("find.noBagGame", &[("n", &g.accounts.to_string())]) };
                 let key = g.key.clone();
                 list = list.child(
                     result_row(("find-gm", i))
@@ -543,10 +575,6 @@ fn results(root: &Root, k: &Known, items: Vec<Held>, q: &str, bag_users: &HashSe
     }
 }
 
-/// How many things a game's kept bags hold.
-fn all_count(key: &str) -> usize {
-    game_stats::items::bags(key).values().map(|b| b.things.len()).sum()
-}
 
 /// One item: who carries it and how many, beside its detail.
 fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Context<Root>) -> Div {
@@ -652,7 +680,7 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
     );
 
     // Who played the game with no bag kept: nothing is known of their things.
-    let bagged: HashSet<i64> = game_stats::items::bags(&h.game).keys().copied().collect();
+    let bagged: HashSet<i64> = k.sizes.get(&h.game).map(|m| m.keys().copied().collect()).unwrap_or_default();
     let unknown = k.players.get(&h.game).map(|us| us.iter().filter(|u| !bagged.contains(u)).count()).unwrap_or(0);
     let note = (unknown > 0).then(|| {
         div()
@@ -669,7 +697,8 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
             .child(div().flex_1().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(root.i18n.tv("find.noBag", &[("n", &unknown.to_string()), ("game", &game_name), ("item", &h.kind)])))
     });
 
-    let left = div().flex_1().min_w_0().flex().flex_col().gap(px(12.)).child(crumbs).child(totals).child(table).children(note);
+    // (On a block of its own like every page's: words laid straight on a theme's picture are lost in it.)
+    let left = surface().flex_1().min_w_0().p(px(18.)).flex().flex_col().gap(px(12.)).child(crumbs).child(totals).child(table).children(note);
 
     let detail = item_detail(root, k, h, now, cx);
 
@@ -740,6 +769,8 @@ const PAD: f32 = 24.;
 /// The window's height the graph doesn't get: the title bar, the page's head, its filters, the path and the buttons.
 const GRAPH_CHROME: f32 = 330.;
 const ZOOM_MIN: f32 = 0.4;
+/// The graph's block's padding.
+const GRAPH_PAD: f32 = 16.;
 
 /// A line from the centre to a node, with its words.
 struct Link {
@@ -756,7 +787,7 @@ fn node_w(n: &Node) -> f32 {
 }
 
 /// Where the graph starts: the item open, else the game the list is narrowed to, else the first game with bags.
-fn start(root: &Root, all: &[Held]) -> Option<Node> {
+fn start(root: &Root, all: &Items) -> Option<Node> {
     if let Some((g, kind)) = root.find.picked.clone() {
         return Some(Node::Item(g, kind));
     }
@@ -766,12 +797,12 @@ fn start(root: &Root, all: &[Held]) -> Option<Node> {
     all.first().map(|h| Node::Game(h.game.clone()))
 }
 
-fn centre(root: &Root, all: &[Held]) -> Option<Node> {
+fn centre(root: &Root, all: &Items) -> Option<Node> {
     root.find.trail.last().cloned().or_else(|| start(root, all))
 }
 
 /// The centre's ring: the node before it and those after it.
-fn ring(root: &Root, k: &Known, all: &[Held], centre: &Node) -> (Option<Link>, Vec<Link>) {
+fn ring(root: &Root, k: &Known, all: &Items, centre: &Node) -> (Option<Link>, Vec<Link>) {
     let items = |n: u32| root.i18n.tv("find.nItems", &[("n", &thousands(n as i64))]);
     let (left, mut right): (Option<Link>, Vec<Link>) = match centre {
         Node::Item(g, kind) => {
@@ -779,7 +810,7 @@ fn ring(root: &Root, k: &Known, all: &[Held], centre: &Node) -> (Option<Link>, V
             (Some(Link { node: Node::Game(g.clone()), label: root.tr("find.edgeHas") }), owners)
         }
         Node::Account(u) => {
-            let mut games: Vec<(String, Option<usize>)> = k.players.iter().filter(|(_, us)| us.contains(u)).map(|(g, _)| (g.clone(), game_stats::items::bags(g).get(u).map(|b| b.things.len()))).collect();
+            let mut games: Vec<(String, Option<usize>)> = k.players.iter().filter(|(_, us)| us.contains(u)).map(|(g, _)| (g.clone(), k.size(g, *u))).collect();
             games.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
             (None, games.into_iter().map(|(g, n)| Link { node: Node::Game(g), label: n.map_or_else(|| root.tr("find.edgePlayed"), |n| items(n as u32)) }).collect())
         }
@@ -796,7 +827,7 @@ fn ring(root: &Root, k: &Known, all: &[Held], centre: &Node) -> (Option<Link>, V
 }
 
 /// A node's words, the line under them and its colour.
-fn node_words(root: &Root, k: &Known, all: &[Held], n: &Node, is_centre: bool, picked: bool, now: i64, centre: &Node) -> (String, String, u32) {
+fn node_words(root: &Root, k: &Known, all: &Items, n: &Node, is_centre: bool, picked: bool, now: i64, centre: &Node) -> (String, String, u32) {
     let role = if is_centre { Some(root.tr("find.center")) } else if picked { Some(root.tr("find.picked")) } else { None };
     match n {
         Node::Item(_, kind) => (kind.clone(), role.unwrap_or_else(|| root.tr("find.itemWord")), MUTED),
@@ -834,7 +865,7 @@ fn edge_label(text: String, x: f32, y: f32, w: f32, z: f32) -> Div {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut Context<Root>) -> Div {
+fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Context<Root>) -> Div {
     let Some(centre) = centre(root, all) else {
         return div().pt(px(40.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("find.noMatch"));
     };
@@ -854,7 +885,7 @@ fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut C
     let full_h = 2. * PAD + (rows - 1) as f32 * ROW + NODE_H;
     // Fit: the whole graph in the room, wide and tall (the window less the page's head, filters, path and buttons).
     let tall = (root.window_h.get() - GRAPH_CHROME).max(320.);
-    let fit = (room / full_w).min(tall / full_h).clamp(ZOOM_MIN, 1.0);
+    let fit = ((room - 2. * GRAPH_PAD - 2.) / full_w).min(tall / full_h).clamp(ZOOM_MIN, 1.0);
     let z = root.find.zoom.unwrap_or(fit);
     let cy0 = (full_h - NODE_H) / 2.;
     let ry = |i: usize| if right.len() <= 1 { cy0 } else { PAD + i as f32 * ROW };
@@ -863,7 +894,7 @@ fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut C
     let shown_items: Vec<&Held> = all.iter().filter(|h| {
         let n = Node::Item(h.game.clone(), h.kind.clone());
         n == centre || left.as_ref().is_some_and(|l| l.node == n) || right.iter().any(|l| l.node == n)
-    }).collect();
+    }).map(|h| &**h).collect();
     let (urls, shared) = pictures(&shown_items, k, cx);
 
     let mut canvas = div().relative().w(px(full_w * z)).h(px(full_h * z)).flex_none();
@@ -1020,8 +1051,10 @@ fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut C
         .child(div().ml(px(8.)).text_size(px(T_XS)).text_color(c(MUTED)).child(root.i18n.tv("find.nodesN", &[("n", &count.to_string()), ("m", &MOST.to_string())])));
 
     // (Its own width, the room beside the detail: a wide graph scrolls sideways in it instead of widening the page.)
-    let board = div().id("find-board").w(px(room - 2.)).overflow_x_scroll().child(canvas);
-    let left_col = div().w(px(room)).flex_none().min_w_0().flex().flex_col().gap(px(12.)).child(crumbs).child(block_of(R_L, ca(WHITE, 0.02)).py(px(8.)).child(board)).child(controls);
+    let board = div().id("find-board").w(px(room - 2. * GRAPH_PAD - 2.)).overflow_x_scroll().child(canvas);
+    // (The path, the graph, its buttons and note on one block like every page's: laid straight on a theme's picture
+    // the lines and words were lost in it.)
+    let left_col = surface().w(px(room)).flex_none().min_w_0().p(px(GRAPH_PAD)).flex().flex_col().gap(px(12.)).child(crumbs).child(board).child(controls);
     let detail = node_detail(root, k, all, &sel, &centre, now, cx);
     if side {
         div().flex().gap(px(20.)).items_start().child(left_col).child(block_of(R_L, c(RAISED)).w(px(SIDE_W)).flex_none().p(px(18.)).child(detail))
@@ -1031,13 +1064,15 @@ fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut C
 }
 
 /// The picked node's detail, with what can be done from it.
-fn node_detail(root: &Root, k: &Known, all: &[Held], n: &Node, centre: &Node, now: i64, cx: &mut Context<Root>) -> Div {
+fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now: i64, cx: &mut Context<Root>) -> Div {
+    let first = start(root, all);
     let make_centre = (n != centre).then(|| {
         let to = n.clone();
+        let first = first.clone();
         Button::new("find-make-centre", root.tr("find.makeCenter")).on_click(cx.listener(move |r, _, _, cx| {
             if r.find.trail.is_empty() {
                 // (The start becomes the first step, so Back returns to it.)
-                if let Some(s) = start(r, &game_stats::items::held()) {
+                if let Some(s) = first.clone() {
                     r.find.trail.push(s);
                 }
             }
@@ -1075,7 +1110,7 @@ fn node_detail(root: &Root, k: &Known, all: &[Held], n: &Node, centre: &Node, no
         }
         Node::Account(u) => {
             let face = root.accounts().iter().find(|v| farm::user_of(v) == *u).map(|v| acc::stacked(v, 56., RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 56.).into_any_element());
-            let games: Vec<(String, Option<usize>)> = k.players.iter().filter(|(_, us)| us.contains(u)).map(|(g, _)| (g.clone(), game_stats::items::bags(g).get(u).map(|b| b.things.len()))).collect();
+            let games: Vec<(String, Option<usize>)> = k.players.iter().filter(|(_, us)| us.contains(u)).map(|(g, _)| (g.clone(), k.size(g, *u))).collect();
             let bagged = games.iter().filter(|(_, n)| n.is_some()).count();
             out = out.child(div().flex().items_center().gap(px(12.)).child(face).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(k.name(*u)))
                 .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(if bagged > 0 { root.i18n.tv("find.bagsIn", &[("n", &bagged.to_string())]) } else { root.tr("find.noBagYet") }))));
@@ -1097,10 +1132,9 @@ fn node_detail(root: &Root, k: &Known, all: &[Held], n: &Node, centre: &Node, no
             }
         }
         Node::Game(g) => {
-            let bags = game_stats::items::bags(g);
             out = out
                 .child(div().flex().items_center().gap(px(12.)).child(game_pic(k.game(g), 56., cx)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(k.game_name(g))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("find.gameWord")))))
-                .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(all_count(g) as i64))).child(tile(root.tr("find.tileAccounts"), bags.len().to_string())));
+                .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(k.things(g) as i64))).child(tile(root.tr("find.tileAccounts"), k.bagged(g).to_string())));
             let key = g.clone();
             buttons = buttons.child(Button::new("find-node-filter", root.tr("find.filterGame")).on_click(cx.listener(move |r, _, _, cx| {
                 r.find.game = Some(key.clone());
