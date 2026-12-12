@@ -57,8 +57,6 @@ static ALL: &[Theme] = &[
     theme("terminal", true, 0x030603, 0x081008, 0xb9f7c3, 0x86d996, 0x1f4a27),
     // Text2 must differ from Text: it is what a disabled menu item is drawn in.
     theme("contrast", true, 0x000000, 0x000000, 0xffffff, 0xc4c4c4, 0x8a8a8a),
-    // Bloxkeep's own picture theme (the keep at dusk; theme.rs's KEEP).
-    theme("keep", true, 0x070a14, 0x0c1230, 0xf1f4fa, 0xd0d6ea, 0x2a3358),
     // Its other picture themes (theme.rs's OWN), glass ones: Background the top of each picture under the page's wash.
     theme("music", true, 0x0a0a1e, 0x1c1230, 0xf6f1f8, 0xe2d6e6, 0x3e3358),
     theme("garden", false, 0x90c8ec, 0xeef7ef, 0x13240f, 0x344b2e, 0xbcd8c4),

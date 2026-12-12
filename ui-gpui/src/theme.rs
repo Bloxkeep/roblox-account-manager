@@ -425,52 +425,7 @@ fn build(dark: bool, w: &[(u32, f32); web::N], tint: u32, picture: Option<(Strin
     Palette { slots: s, tint: rgb(tint).into(), dark, backdrop }
 }
 
-/// Bloxkeep's own picture theme, not one of the web page's (so not in the generated table): the keep at dusk. A
-/// rendered scene (three.js, assets/photo-keep.jpg): you stand on the walk between the keep's two walls, built of
-/// rounded blocks, lanterns along them; the walk runs to the gatehouse on the horizon; the logo's keeper rises behind
-/// it; sky lanterns drift up under the stars. The page lies thin over it, as launchers lay theirs over their own
-/// banner: the cards are the plates.
-pub const KEEP: crate::theme_table::Look = crate::theme_table::Look {
-    id: "keep",
-    dark: true,
-    scene: Some("photo-keep.jpg"),
-    under: (0x0b1030, 1.),
-    veil: None,
-    frost: None,
-    tint: 0xdfe4ff,
-    web: [
-        (0x070a14, 0.),
-        (0x070a14, 0.5),
-        (0x0c1230, 0.9),
-        (0xffffff, 0.08),
-        (0xffffff, 0.15),
-        (0x0b1024, 0.95),
-        (0x000000, 0.3),
-        (0x0a0f22, 0.9),
-        (0xdfe4ff, 0.16),
-        (0xf1f4fa, 1.),
-        (0xd0d6ea, 1.),
-        (0xb4bccf, 1.),
-        (0x7c86a3, 1.),
-        (0xe2c06a, 1.),
-        (0xecd089, 1.),
-        (0x17140c, 1.),
-        (0x34d399, 1.),
-        (0xfbbf24, 1.),
-        (0x8fb4ff, 1.),
-        (0xfb7185, 1.),
-        (0xcbd2e1, 1.),
-    ],
-};
-/// How thick the page and the rail lie over the keep's picture (thinner than the 72 % of the web's sharp pictures:
-/// its sky is dark where the words are, and the cards carry the rest; thick enough that Settings' rows, which stand
-/// on the page itself, read over the lanterns low in the picture).
-const KEEP_PAGE: f32 = 0.64;
-const KEEP_RAIL: f32 = 0.84;
-/// How soft the keep's picture is drawn (logical px): a little, so it sits behind the page instead of beside it.
-const KEEP_BLUR: f32 = 1.;
-
-/// Bloxkeep's other picture themes (assets/scenes/scene-<id>.svg), glass as the web page's sceneries are: the page
+/// Bloxkeep's own picture themes (assets/scenes/scene-<id>.svg), glass as the web page's sceneries are: the page
 /// frosted over the picture, no veil. Each one's colours start from the web theme nearest to it, the accent its own.
 /// (Their ids are not "sky" and "candy": those are two of the web page's colour themes already.)
 ///
@@ -608,23 +563,22 @@ pub const CANDIES: crate::theme_table::Look = crate::theme_table::Look {
 };
 
 /// Bloxkeep's own picture themes, not the web page's (so not in the generated table).
-pub const OWN: [crate::theme_table::Look; 5] = [KEEP, MUSIC, GARDEN, SKIES, CANDIES];
+pub const OWN: [crate::theme_table::Look; 4] = [MUSIC, GARDEN, SKIES, CANDIES];
 
 /// The Settings › Appearance group one of Bloxkeep's own themes is in.
 fn own_group(id: &str) -> Option<&'static str> {
     match id {
-        "keep" | "music" | "garden" | "skies" => Some("scenery"),
+        "music" | "garden" | "skies" => Some("scenery"),
         "candies" => Some("season"),
         _ => None,
     }
 }
 
-/// A Settings › Appearance group's themes in order: the web page's, Keep at dusk leading the sceneries and
-/// Bloxkeep's other own themes after the web page's in theirs.
+/// A Settings › Appearance group's themes in order: the web page's, then Bloxkeep's own in theirs.
 pub fn group_ids(group: &str) -> Vec<&'static str> {
-    let own = |lead: bool| OWN.iter().filter(move |l| own_group(l.id) == Some(group) && (l.id == KEEP.id) == lead).map(|l| l.id);
+    let own = OWN.iter().filter(move |l| own_group(l.id) == Some(group)).map(|l| l.id);
     let web = crate::theme_table::GROUPS.iter().filter(|(g, _)| *g == group).flat_map(|(_, l)| l.iter().copied());
-    own(true).chain(web).chain(own(false)).collect()
+    web.chain(own).collect()
 }
 
 /// Every theme Settings › Appearance offers, group by group (with "system" and "custom").
@@ -640,7 +594,6 @@ pub fn group_of(id: &str) -> Option<&'static str> {
 /// A picture's file, built into the program: Bloxkeep's own, else one of the web page's (an SVG gzipped by build.rs).
 pub fn scene_bytes(name: &str) -> Option<&'static [u8]> {
     match name {
-        "photo-keep.jpg" => Some(include_bytes!("../assets/photo-keep.jpg")),
         "scene-music.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-music.svg"))),
         "scene-garden.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-garden.svg"))),
         "scene-skies.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-skies.svg"))),
@@ -651,22 +604,6 @@ pub fn scene_bytes(name: &str) -> Option<&'static [u8]> {
 
 /// A theme by its id, Bloxkeep's own or the web page's; Dark (and anything unknown) is Bloxkeep's own palette.
 pub fn palette_of(id: &str) -> Palette {
-    if id == KEEP.id {
-        let picture = KEEP.scene.map(|f| (f.to_string(), hx(KEEP.under), None, KEEP_BLUR, None));
-        let mut p = build(true, &KEEP.web, KEEP.tint, picture);
-        for (hex, a) in [(PANEL, KEEP_PAGE), (RAIL_BG, KEEP_RAIL)] {
-            if let Some(i) = slot(hex) {
-                p.slots[i] = Hsla { a, ..p.slots[i] };
-            }
-        }
-        // (The page thicker than `build` had it: its blocks stand apart from this page, as `build` puts them.)
-        if let (Some(r), Some(r2)) = (slot(RAISED), slot(RAISED_2)) {
-            let page = over(p.get(PANEL), p.get(GROUND));
-            p.slots[r] = apart(p.slots[r], page, 3., true);
-            p.slots[r2] = apart(p.slots[r2], p.slots[r], 2.5, true);
-        }
-        return p;
-    }
     let Some(l) = OWN.iter().chain(crate::theme_table::LOOKS.iter()).find(|l| l.id == id && id != "dark") else {
         return Palette::own();
     };

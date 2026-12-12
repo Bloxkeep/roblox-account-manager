@@ -318,7 +318,7 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let ids: Vec<(&'static str, Option<i64>)> = if shown_group == "popular" {
         popular.iter().map(|(id, n)| (*id, Some(*n))).collect()
     } else {
-        // (Bloxkeep's own picture themes are among them: Keep at dusk leads the sceneries.)
+        // (Bloxkeep's own picture themes are among them, after the web page's.)
         crate::theme::group_ids(shown_group).into_iter().map(|id| (id, None)).collect()
     };
     let mut grid = div().flex().flex_wrap().gap(px(14.));

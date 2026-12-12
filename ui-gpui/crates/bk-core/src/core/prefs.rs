@@ -577,6 +577,10 @@ pub fn load() {
     LANGUAGE_CHOSEN.store(chosen, Ordering::Relaxed);
     if let Some(theme) = text(&root, "theme") {
         s.theme = themes::normalize(Some(theme));
+        // (A theme taken out, as Keep at dusk was: normalize gives the default, said here once.)
+        if s.theme != theme && theme != themes::DEFAULT {
+            crate::core::log::note(&format!("Settings: the theme \"{theme}\" isn't in Bloxkeep any more; it is Sunset now."));
+        }
     }
     // A file from before Sunset became the default: its Dark, the default it was written under, becomes Sunset, this
     // once (the mark goes into the file at its next save, and is in the state from here on).
