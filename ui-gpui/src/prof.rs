@@ -16,9 +16,12 @@ use windows_sys::Win32::{
     },
 };
 
+/// The bench's frame being drawn when a stack is taken (shot.rs sets it), so a slow frame's stacks can be kept alone.
+pub static FRAME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
 pub struct Sampler {
     stop: Arc<AtomicBool>,
-    join: Option<std::thread::JoinHandle<Vec<Vec<u64>>>>,
+    join: Option<std::thread::JoinHandle<Vec<(usize, Vec<u64>)>>>,
 }
 
 /// Starts sampling the calling thread.
@@ -28,16 +31,17 @@ pub fn start() -> Sampler {
     let flag = stop.clone();
     let join = crate::threads::own("prof", move || {
         let h: HANDLE = unsafe { OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, 0, id) };
-        let mut out: Vec<Vec<u64>> = Vec::with_capacity(20_000);
+        let mut out: Vec<(usize, Vec<u64>)> = Vec::with_capacity(20_000);
         if h.is_null() {
             return out;
         }
         let mut frames = [0u64; 96];
         while !flag.load(Relaxed) {
             std::thread::sleep(std::time::Duration::from_micros(900));
+            let at = FRAME.load(Relaxed);
             let n = unsafe { sample(h, &mut frames) };
             if n > 0 {
-                out.push(frames[..n].to_vec());
+                out.push((at, frames[..n].to_vec()));
             }
         }
         unsafe { CloseHandle(h) };
@@ -91,14 +95,18 @@ unsafe fn sample(h: HANDLE, frames: &mut [u64; 96]) -> usize {
 }
 
 impl Sampler {
-    /// Stops and writes the stacks to `path` as offsets into the exe (frames outside it are left out).
-    pub fn finish(mut self, path: &std::path::Path) {
+    /// Stops and writes the stacks to `path` as offsets into the exe (frames outside it are left out); with `only`, just
+    /// the stacks taken while one of those frames was drawn.
+    pub fn finish(mut self, path: &std::path::Path, only: Option<&[usize]>) {
         self.stop.store(true, Relaxed);
         let Some(all) = self.join.take().and_then(|j| j.join().ok()) else { return };
         let base = unsafe { GetModuleHandleW(std::ptr::null()) } as u64;
         let size = 512 << 20;
         let mut text = String::new();
-        for s in &all {
+        for (at, s) in &all {
+            if only.is_some_and(|o| !o.contains(at)) {
+                continue;
+            }
             let rvas: Vec<String> = s.iter().filter(|a| **a >= base && **a < base + size).map(|a| format!("{:x}", a - base)).collect();
             if !rvas.is_empty() {
                 text.push_str("1\t1\t");
