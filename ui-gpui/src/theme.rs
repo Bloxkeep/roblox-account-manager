@@ -562,14 +562,142 @@ pub const CANDIES: crate::theme_table::Look = crate::theme_table::Look {
     ],
 };
 
-/// Bloxkeep's own picture themes, not the web page's (so not in the generated table).
-pub const OWN: [crate::theme_table::Look; 4] = [MUSIC, GARDEN, SKIES, CANDIES];
+/// A painted theme on a dark picture: the panels the picture's own night colour (`panel`, `panel2` for the raised
+/// ones), its words, an accent from a light in the painting and the words on that accent.
+const fn painted_dark(id: &'static str, scene: &'static str, under: u32, panel: u32, panel2: u32, tint: u32, words: [u32; 4], accent: u32, accent_hi: u32, on_accent: u32) -> crate::theme_table::Look {
+    crate::theme_table::Look {
+        id,
+        dark: true,
+        scene: Some(scene),
+        under: (under, 1.),
+        veil: None,
+        frost: Some((18., 1.4)),
+        tint,
+        web: [
+            (panel, 0.34),
+            (panel, 0.72),
+            (panel2, 0.7),
+            (0xffffff, 0.08),
+            (0xffffff, 0.15),
+            (panel2, 0.93),
+            (0x000000, 0.3),
+            (panel, 0.58),
+            (tint, 0.16),
+            (words[0], 1.),
+            (words[1], 1.),
+            (words[2], 1.),
+            (words[3], 1.),
+            (accent, 1.),
+            (accent_hi, 1.),
+            (on_accent, 1.),
+            (0x34d399, 1.),
+            (0xfbbf24, 1.),
+            (0x60a5fa, 1.),
+            (0xfb7185, 1.),
+            (0xcbd2e1, 1.),
+        ],
+    }
+}
+
+/// A painted theme on a light picture: white panels, the words in the picture's own dark, an accent from the painting.
+const fn painted_light(id: &'static str, scene: &'static str, under: u32, tint: u32, words: [u32; 4], accent: u32, accent_hi: u32) -> crate::theme_table::Look {
+    crate::theme_table::Look {
+        id,
+        dark: false,
+        scene: Some(scene),
+        under: (under, 1.),
+        veil: None,
+        frost: Some((18., 1.5)),
+        tint,
+        web: [
+            (0xffffff, 0.42),
+            (0xffffff, 0.55),
+            (0xffffff, 0.74),
+            (0xffffff, 0.6),
+            (tint, 0.1),
+            (0xffffff, 0.95),
+            (0xffffff, 0.65),
+            (0xffffff, 0.72),
+            (tint, 0.16),
+            (words[0], 1.),
+            (words[1], 1.),
+            (words[2], 1.),
+            (words[3], 1.),
+            (accent, 1.),
+            (accent_hi, 1.),
+            (0xffffff, 1.),
+            (0x059669, 1.),
+            (0xb45309, 1.),
+            (0x2563eb, 1.),
+            (0xe11d48, 1.),
+            (0xffffff, 1.),
+        ],
+    }
+}
+
+/// Episode 24's cottage in the snow under three moons; its lamp's gold accent.
+pub const SNOWCOTTAGE: crate::theme_table::Look =
+    painted_dark("snowcottage", "scene-snowcottage.jpg", 0x3f4d6e, 0x0c1024, 0x14182e, 0xe2ecff, [0xf1f5fc, 0xcdd6e8, 0xadb8ce, 0x8290aa], 0xf2c94c, 0xf6d672, 0x2a2004);
+
+/// Komona at dusk, the flying city in a red sky; a coral accent.
+pub const DUSKISLAND: crate::theme_table::Look =
+    painted_dark("duskisland", "scene-duskisland.jpg", 0x5a2420, 0x1e0a0c, 0x261012, 0xffe2d6, [0xfff1ea, 0xf0cfc4, 0xd6aea6, 0xb08c86], 0xff9a6a, 0xffb48c, 0x3a1405);
+
+/// Episode 30's village at night; its lit window's amber accent.
+pub const NIGHTVILLAGE: crate::theme_table::Look =
+    painted_dark("nightvillage", "scene-nightvillage.jpg", 0x22365a, 0x080e22, 0x0e1630, 0xd6e0ff, [0xeef2fc, 0xc6cfe6, 0xa8b2cc, 0x7c87a4], 0xf5b25e, 0xf8c47e, 0x2e1a04);
+
+/// The spooky cute house in a blue-violet night; a lilac accent.
+pub const WITCHHOUSE: crate::theme_table::Look =
+    painted_dark("witchhouse", "scene-witchhouse.jpg", 0x353d55, 0x0a0c16, 0x12141f, 0xe4e2fa, [0xf1f0fb, 0xd0cde6, 0xb2aecc, 0x8a86a6], 0xb9a4f0, 0xcbbaf5, 0x1e1236);
+
+/// Episode 36's temple of Ah on its cliff under crescent moons; a moon-blue accent.
+pub const MOONTEMPLE: crate::theme_table::Look =
+    painted_dark("moontemple", "scene-moontemple.jpg", 0x1a2d3b, 0x061018, 0x0a1620, 0xd8ecf6, [0xeef5fa, 0xc4d4e0, 0xa6b8c6, 0x7a8e9e], 0x8fd3ea, 0xaee0f0, 0x05242e);
+
+/// Episode 38's town of spires and bridges in the mountains; its lanterns' orange accent.
+pub const SPIRECITY: crate::theme_table::Look =
+    painted_dark("spirecity", "scene-spirecity.jpg", 0x3a5266, 0x060c16, 0x0b1420, 0xdde8f2, [0xeef4f9, 0xc6d4e0, 0xa8b8c6, 0x7c8e9e], 0xffb066, 0xffc488, 0x341804);
+
+/// Only Komona: the flying city over a sea of clouds; a grass-green accent.
+pub const SKYISLAND: crate::theme_table::Look = painted_light("skyisland", "scene-skyisland.jpg", 0x9fdbe8, 0x123e52, [0x0c2a38, 0x2a4a58, 0x365664, 0x5e7e8c], 0x0d7a5f, 0x0a684f);
+
+/// Komona at sunset, the flying city in an orange sky; a burnt-orange accent.
+pub const SUNSETISLE: crate::theme_table::Look = painted_light("sunsetisle", "scene-sunsetisle.jpg", 0xf0b07a, 0x4a1e10, [0x2e140b, 0x4e2e20, 0x5c3a2c, 0x856050], 0xb4400e, 0x98350b);
+
+/// Episode 27's castle city on its rock in a mint sky; its roofs' red accent.
+pub const FLOATCASTLE: crate::theme_table::Look = painted_light("floatcastle", "scene-floatcastle.jpg", 0xbfe3d2, 0x1f4a44, [0x11302b, 0x2c4a44, 0x3a5650, 0x637d76], 0xb93a22, 0x9e301b);
+
+/// Episode 37's port under the volcano; a sea-teal accent.
+pub const VOLCANOPORT: crate::theme_table::Look = painted_light("volcanoport", "scene-volcanoport.jpg", 0x8fc3c9, 0x123a44, [0x0c2830, 0x284650, 0x34525c, 0x5c7a84], 0x0e6f8a, 0x0b5d74);
+
+/// Raghukamath's sunset over the sea, a lighthouse on the point; a violet accent.
+pub const LIGHTHOUSE: crate::theme_table::Look = painted_light("lighthouse", "scene-lighthouse.jpg", 0xc9b4d4, 0x3a2a4c, [0x221a30, 0x40344e, 0x4e425c, 0x766a84], 0x6a42b8, 0x58359e);
+
+/// Bloxkeep's own picture themes, not the web page's (so not in the generated table); the paintings are other
+/// artists' (assets/scenes/CREDITS.md).
+pub const OWN: [crate::theme_table::Look; 15] = [
+    MUSIC, GARDEN, SKIES, CANDIES, SKYISLAND, SUNSETISLE, FLOATCASTLE, VOLCANOPORT, LIGHTHOUSE, SNOWCOTTAGE, DUSKISLAND, NIGHTVILLAGE, WITCHHOUSE, MOONTEMPLE, SPIRECITY,
+];
+
+/// Who painted a theme's picture and its licence, for the themes whose picture is another artist's painting
+/// (assets/scenes/CREDITS.md): shown beside the theme's name, as the licence asks.
+pub fn painted_by(id: &str) -> Option<&'static str> {
+    match id {
+        "skyisland" | "sunsetisle" | "duskisland" | "floatcastle" | "volcanoport" | "snowcottage" | "nightvillage" | "witchhouse" | "moontemple" | "spirecity" => {
+            Some("David Revoy, CC BY 4.0")
+        }
+        "lighthouse" => Some("Raghukamath, CC BY-SA 4.0"),
+        _ => None,
+    }
+}
 
 /// The Settings › Appearance group one of Bloxkeep's own themes is in.
 fn own_group(id: &str) -> Option<&'static str> {
     match id {
         "music" | "garden" | "skies" => Some("scenery"),
         "candies" => Some("season"),
+        "skyisland" | "sunsetisle" | "floatcastle" | "volcanoport" | "lighthouse" | "snowcottage" | "duskisland" | "nightvillage" | "witchhouse" | "moontemple" | "spirecity" => Some("art"),
         _ => None,
     }
 }
@@ -598,6 +726,17 @@ pub fn scene_bytes(name: &str) -> Option<&'static [u8]> {
         "scene-garden.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-garden.svg"))),
         "scene-skies.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-skies.svg"))),
         "scene-candies.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-candies.svg"))),
+        "scene-snowcottage.jpg" => Some(include_bytes!("../assets/scenes/scene-snowcottage.jpg")),
+        "scene-duskisland.jpg" => Some(include_bytes!("../assets/scenes/scene-duskisland.jpg")),
+        "scene-nightvillage.jpg" => Some(include_bytes!("../assets/scenes/scene-nightvillage.jpg")),
+        "scene-witchhouse.jpg" => Some(include_bytes!("../assets/scenes/scene-witchhouse.jpg")),
+        "scene-moontemple.jpg" => Some(include_bytes!("../assets/scenes/scene-moontemple.jpg")),
+        "scene-spirecity.jpg" => Some(include_bytes!("../assets/scenes/scene-spirecity.jpg")),
+        "scene-skyisland.jpg" => Some(include_bytes!("../assets/scenes/scene-skyisland.jpg")),
+        "scene-sunsetisle.jpg" => Some(include_bytes!("../assets/scenes/scene-sunsetisle.jpg")),
+        "scene-floatcastle.jpg" => Some(include_bytes!("../assets/scenes/scene-floatcastle.jpg")),
+        "scene-volcanoport.jpg" => Some(include_bytes!("../assets/scenes/scene-volcanoport.jpg")),
+        "scene-lighthouse.jpg" => Some(include_bytes!("../assets/scenes/scene-lighthouse.jpg")),
         _ => crate::theme_table::scene_bytes(name),
     }
 }
