@@ -737,6 +737,9 @@ const NODE_H: f32 = 52.;
 const ROW: f32 = 80.;
 const COL_GAP: f32 = 120.;
 const PAD: f32 = 24.;
+/// The window's height the graph doesn't get: the title bar, the page's head, its filters, the path and the buttons.
+const GRAPH_CHROME: f32 = 330.;
+const ZOOM_MIN: f32 = 0.4;
 
 /// A line from the centre to a node, with its words.
 struct Link {
@@ -849,7 +852,9 @@ fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut C
     let rows = right.len().max(1);
     let full_w = if right.is_empty() { cx0 + cw + PAD } else { rx0 + rw + PAD };
     let full_h = 2. * PAD + (rows - 1) as f32 * ROW + NODE_H;
-    let fit = (room / full_w).clamp(0.6, 1.0);
+    // Fit: the whole graph in the room, wide and tall (the window less the page's head, filters, path and buttons).
+    let tall = (root.window_h.get() - GRAPH_CHROME).max(320.);
+    let fit = (room / full_w).min(tall / full_h).clamp(ZOOM_MIN, 1.0);
     let z = root.find.zoom.unwrap_or(fit);
     let cy0 = (full_h - NODE_H) / 2.;
     let ry = |i: usize| if right.len() <= 1 { cy0 } else { PAD + i as f32 * ROW };
@@ -989,7 +994,7 @@ fn graph_view(root: &Root, k: &Known, all: &[Held], w: f32, now: i64, cx: &mut C
         .items_center()
         .gap(px(6.))
         .child(Button::new("find-zoom-out", "−").small().on_click(cx.listener(move |r, _, _, cx| {
-            r.find.zoom = Some((r.find.zoom.unwrap_or(fit) - 0.1).max(0.5));
+            r.find.zoom = Some((r.find.zoom.unwrap_or(fit) - 0.1).max(ZOOM_MIN));
             cx.notify();
         })))
         .child(Button::new("find-zoom-in", "+").small().on_click(cx.listener(move |r, _, _, cx| {
