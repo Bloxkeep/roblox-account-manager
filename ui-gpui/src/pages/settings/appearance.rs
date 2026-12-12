@@ -318,7 +318,7 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let ids: Vec<(&'static str, Option<i64>)> = if shown_group == "popular" {
         popular.iter().map(|(id, n)| (*id, Some(*n))).collect()
     } else {
-        // (Bloxkeep's own picture themes are among them: Keep at dusk leads the sceneries.)
+        // (Bloxkeep's own picture themes are among them, after the web page's.)
         crate::theme::group_ids(shown_group).into_iter().map(|id| (id, None)).collect()
     };
     let mut grid = div().flex().flex_wrap().gap(px(14.));
@@ -372,7 +372,11 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         }
         rows.extend(saved_rows(root, cx));
     }
-    let theme_head = section_head(root.tr("set.theme"), None).child(div().text_size(px(T_SEC)).text_color(c(MUTED)).child(root.tr(&format!("theme.{cur}"))));
+    let theme_name = match crate::theme::painted_by(&cur) {
+        Some(who) => root.tr("set.paintedBy").replace("{theme}", &root.tr(&format!("theme.{cur}"))).replace("{who}", who),
+        None => root.tr(&format!("theme.{cur}")),
+    };
+    let theme_head = section_head(root.tr("set.theme"), None).child(div().text_size(px(T_SEC)).text_color(c(MUTED)).child(theme_name));
     let theme_head = if super::finding() { div() } else { theme_head };
     let langs = super::chips(root, cx, "s-lang", crate::lang::picker_items(), &root.i18n.lang, |r, v, _| r.send("setLanguage", json!({ "language": v })));
     let hide = flag(&root.state, "hideNames");

@@ -19,13 +19,13 @@ pub(super) fn of(id: &str) -> Option<Move> {
         "halong" => halong,
         "nightbeach" => nightbeach,
         "autumn" => autumn,
-        _ => return super::scenes_a::of(id).or_else(|| super::scenes_b::of(id)).or_else(|| super::scenes_c::of(id)).or_else(|| super::scenes_d::of(id)).or_else(|| super::scenes_e::of(id)).or_else(|| super::scenes_f::of(id)),
+        _ => return super::scenes_a::of(id).or_else(|| super::scenes_b::of(id)).or_else(|| super::scenes_c::of(id)).or_else(|| super::scenes_d::of(id)).or_else(|| super::scenes_e::of(id)).or_else(|| super::scenes_f::of(id)).or_else(|| super::scenes_g::of(id)),
     })
 }
 
 /// Every redrawn picture that moves.
 pub(super) fn all() -> impl Iterator<Item = &'static str> {
-    IDS.into_iter().chain(super::scenes_a::IDS).chain(super::scenes_b::IDS).chain(super::scenes_c::IDS).chain(super::scenes_d::IDS).chain(super::scenes_e::IDS).chain(super::scenes_f::IDS)
+    IDS.into_iter().chain(super::scenes_a::IDS).chain(super::scenes_b::IDS).chain(super::scenes_c::IDS).chain(super::scenes_d::IDS).chain(super::scenes_e::IDS).chain(super::scenes_f::IDS).chain(super::scenes_g::IDS)
 }
 
 /// A soft flat cloud, no outline.

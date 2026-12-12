@@ -994,9 +994,7 @@ fn setup_theme(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // (Then the ones most PCs are in now, as Appearance's Popular has them, up to eight in all.)
     for t in root.state.pointer("/community/data/themes").and_then(Value::as_array).into_iter().flatten() {
         let Some(id) = t.get("id").and_then(Value::as_str) else { continue };
-        // (Keep at dusk is left out here, Deep space in its place.)
         if let Some(known) = crate::theme::all_ids().into_iter().find(|k| *k == id)
-            && known != crate::theme::KEEP.id
             && !ids.contains(&known)
             && ids.len() < 8
         {
