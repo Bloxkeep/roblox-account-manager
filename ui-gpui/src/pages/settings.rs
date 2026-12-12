@@ -1356,7 +1356,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     // Bloxkeep itself, by name and first among the launchers: it starts Roblox's client with no other program between
     // (the same choice that read "Roblox directly (no launcher)").
     options.push(("direct".into(), root.tr("launch.direct"), has("direct")));
-    for (k, n) in [("bloxstrap", "Bloxstrap"), ("fishstrap", "Fishstrap"), ("voidstrap", "Voidstrap")] {
+    for (k, n) in [("bloxstrap", "Bloxstrap"), ("corestrap", "Corestrap"), ("fishstrap", "Fishstrap"), ("voidstrap", "Voidstrap")] {
         options.push((k.into(), n.into(), has(k)));
     }
     let via_saved = Some(s(st, "launchVia")).filter(|x| !x.is_empty()).unwrap_or("auto").to_string();

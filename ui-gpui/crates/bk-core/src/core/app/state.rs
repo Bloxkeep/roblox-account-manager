@@ -479,7 +479,7 @@ impl App {
             },
             // Not only the roblox-player: links: another Roblox's uninstaller takes them with it (Roblox VNG's, 2026-10-28)
             // while a client, a launcher or the Store edition is still here, and Default opens that one (FallbackLauncher).
-            roblox_installed: registry.0 || installs.direct || installs.store || installs.bloxstrap || installs.fishstrap || installs.voidstrap || !installs.others.is_empty(),
+            roblox_installed: registry.0 || installs.direct || installs.store || installs.bloxstrap || installs.corestrap || installs.fishstrap || installs.voidstrap || !installs.others.is_empty(),
             launching: { self.controller.launch_cts.borrow().is_some() },
             checking: self.controller.checking.get(),
             boot: if open.is_none() { None } else { self.controller.boot.borrow().as_ref().map(|b| BootDto { stage: b.stage.clone(), percent: b.percent }) },

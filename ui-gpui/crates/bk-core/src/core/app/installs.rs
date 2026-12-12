@@ -26,6 +26,7 @@ pub struct InstallsState {
 pub struct InstallsInfo {
     pub handler: Option<String>,
     pub bloxstrap: bool,
+    pub corestrap: bool,
     pub fishstrap: bool,
     pub others: Vec<String>,
     pub roblox: bool,
@@ -42,6 +43,7 @@ impl InstallsInfo {
         json!({
             "handler": self.handler,
             "bloxstrap": self.bloxstrap,
+            "corestrap": self.corestrap,
             "fishstrap": self.fishstrap,
             "others": self.others,
             "roblox": self.roblox,
@@ -122,6 +124,7 @@ pub fn read_installs(via: &str, custom: &str) -> (InstallsInfo, Option<String>) 
     let installs = InstallsInfo {
         handler: used.map(|u| win_kit::file_stem(&u)),
         bloxstrap: roblox_installs::find_bootstrapper("Bloxstrap").is_some(),
+        corestrap: roblox_installs::find_bootstrapper("Corestrap").is_some(),
         fishstrap: roblox_installs::find_bootstrapper("Fishstrap").is_some(),
         others: roblox_installs::find_other_bootstrappers(),
         roblox: roblox_installs::find_official_client().is_some(),

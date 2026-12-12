@@ -43,9 +43,14 @@ fn make(value: &str, handler: &str, custom: &str) -> Option<RenderImage> {
         // Default: the icon of what it opens Roblox with now.
         "auto" => {
             let h = handler.to_ascii_lowercase();
+            if h.contains("corestrap") {
+                return corestrap_icon().or_else(|| known("roblox"));
+            }
             ["bloxstrap", "fishstrap", "voidstrap"].iter().find(|n| h.contains(*n)).and_then(|n| known(n)).or_else(|| known("roblox"))
         }
         "custom" => from_exe(custom),
+        // (Corestrap: its own program's icon when it is here, as no picture of it is bundled.)
+        "corestrap" => corestrap_icon().or_else(|| known("roblox")),
         v => {
             let name = v.strip_prefix("other:")?;
             #[cfg(feature = "core")]
@@ -120,4 +125,15 @@ fn from_exe(path: &str) -> Option<RenderImage> {
 #[cfg(not(windows))]
 fn from_exe(_: &str) -> Option<RenderImage> {
     None
+}
+
+fn corestrap_icon() -> Option<RenderImage> {
+    #[cfg(feature = "core")]
+    {
+        crate::core::roblox_installs::find_bootstrapper("Corestrap").and_then(|exe| from_exe(&exe))
+    }
+    #[cfg(not(feature = "core"))]
+    {
+        None
+    }
 }

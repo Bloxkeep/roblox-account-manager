@@ -102,7 +102,7 @@ fn builds_beside(client: &str) -> Vec<String> {
 
 /// Whether mods go to windows opened this way (Roblox's own builds only; see the top).
 pub fn applies_to(launch_via: &str) -> bool {
-    !matches!(launch_via, "bloxstrap" | "fishstrap" | "voidstrap" | "custom" | "store" | "vng") && crate::core::roblox_launcher::other_name(launch_via).is_none()
+    !matches!(launch_via, "bloxstrap" | "corestrap" | "fishstrap" | "voidstrap" | "custom" | "store" | "vng") && crate::core::roblox_launcher::other_name(launch_via).is_none()
 }
 
 /// Before a window opens: the client to start it from when mods are on, Bloxkeep's own copy of Roblox's build with the

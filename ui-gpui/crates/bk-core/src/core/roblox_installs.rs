@@ -276,21 +276,28 @@ pub fn usable_handler_path() -> Option<String> {
 /// A bootstrapper by name, from its uninstall entry, its default folder, or the protocol handler.
 pub fn find_bootstrapper(name: &str) -> Option<String> {
     let exe_name = format!("{name}.exe");
-    if let Some(key) = registry::current_user(&format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{name}"))
-        && let Some(dir) = key.string(Some("InstallLocation"))
-        && file_exists(&combine(&dir, &exe_name))
-    {
-        return Some(combine(&dir, &exe_name));
+    // (Corestrap is Bloxstrap renamed: an updated Bloxstrap keeps its uninstall entry and folder named Bloxstrap with
+    // Corestrap.exe in it; a new install has its own Corestrap folder.)
+    let homes: &[&str] = if name.eq_ignore_ascii_case("Corestrap") { &["Corestrap", "Bloxstrap"] } else { &[name] };
+    for home in homes {
+        if let Some(key) = registry::current_user(&format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{home}"))
+            && let Some(dir) = key.string(Some("InstallLocation"))
+            && file_exists(&combine(&dir, &exe_name))
+        {
+            return Some(combine(&dir, &exe_name));
+        }
     }
-    let default_path = combine(&combine(&local(), name), &exe_name);
-    if file_exists(&default_path) {
-        return Some(default_path);
+    for home in homes {
+        let default_path = combine(&combine(&local(), home), &exe_name);
+        if file_exists(&default_path) {
+            return Some(default_path);
+        }
     }
     protocol_handler_path().filter(|h| file_exists(h) && eq_ci(&file_name(h), &exe_name))
 }
 
 /// Launchers with their own option in Settings; others of the same family are found by `find_other_bootstrappers`.
-const KNOWN_BOOTSTRAPPERS: [&str; 3] = ["Bloxstrap", "Fishstrap", "Voidstrap"];
+const KNOWN_BOOTSTRAPPERS: [&str; 4] = ["Bloxstrap", "Corestrap", "Fishstrap", "Voidstrap"];
 
 /// Where a launcher keeps its copies of Roblox, one "version-…" folder each: Bloxstrap and Fishstrap "Versions",
 /// Voidstrap "RblxVersions" (its Paths.cs, KloBraticc/Voidstrap 1.1.3.7, 2026-11-07).
@@ -451,6 +458,8 @@ pub fn updating_option(launch_via: &str, up_to_date: Option<bool>) -> String {
     let name = file_name_without_extension(&updater);
     if name.eq_ignore_ascii_case("Bloxstrap") {
         "bloxstrap".into()
+    } else if name.eq_ignore_ascii_case("Corestrap") {
+        "corestrap".into()
     } else if name.eq_ignore_ascii_case("Fishstrap") {
         "fishstrap".into()
     } else if name.eq_ignore_ascii_case("Voidstrap") {
@@ -739,6 +748,7 @@ pub fn client_for(launch_via: &str, custom_launcher: &str) -> Option<String> {
     let bootstrapped = |name: &str| find_bootstrapper(name).and_then(|exe| newest(clients_in(dir_name(&exe).as_deref())));
     match launch_via {
         "bloxstrap" => bootstrapped("Bloxstrap"),
+        "corestrap" => bootstrapped("Corestrap"),
         "fishstrap" => bootstrapped("Fishstrap"),
         "voidstrap" => bootstrapped("Voidstrap"),
         _ if roblox_launcher::other_name(launch_via).is_some() => bootstrapped(&roblox_launcher::other_name(launch_via).unwrap_or_default()),

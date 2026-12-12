@@ -14,7 +14,7 @@ use crate::core::{l, log};
 
 /// Values of AppSettings.LaunchVia, plus "other:<Name>" for another Bloxstrap-style launcher found here ("custom" is
 /// AppSettings.CustomLauncher).
-pub const LAUNCH_OPTIONS: [&str; 9] = ["auto", "bloxstrap", "fishstrap", "voidstrap", "roblox", "direct", "store", "custom", "vng"];
+pub const LAUNCH_OPTIONS: [&str; 10] = ["auto", "bloxstrap", "corestrap", "fishstrap", "voidstrap", "roblox", "direct", "store", "custom", "vng"];
 
 pub(crate) const OTHER_PREFIX: &str = "other:";
 
@@ -137,7 +137,7 @@ pub fn nothing_to_open(launch_via: &str) -> bool {
 /// RobloxPlayerBeta.exe, a client seen running here before (roblox_installs::note_running), and VNG's client only
 /// when nothing else is there.
 pub(crate) fn fallback_launcher() -> Option<(String, Vec<String>)> {
-    for name in ["Bloxstrap", "Fishstrap", "Voidstrap"] {
+    for name in ["Bloxstrap", "Corestrap", "Fishstrap", "Voidstrap"] {
         if let Some(exe) = installs::find_bootstrapper(name) {
             return Some((exe, vec!["-player".into()]));
         }
@@ -279,10 +279,11 @@ pub fn launch(ticket: &str, target: Option<&GameTarget>, launch_via: &str, custo
                 start(custom_launcher, &[&uri])?;
             }
         }
-        "bloxstrap" | "fishstrap" | "voidstrap" => {
+        "bloxstrap" | "corestrap" | "fishstrap" | "voidstrap" => {
             // Voidstrap: "-player" and the link as Bloxstrap takes them (its LaunchSettings.cs, 1.1.3.7).
             let name = match launch_via.as_str() {
                 "bloxstrap" => "Bloxstrap",
+                "corestrap" => "Corestrap",
                 "fishstrap" => "Fishstrap",
                 _ => "Voidstrap",
             };
