@@ -2263,7 +2263,15 @@
     "find.filterGame": "Narrow the list to this game",
     "find.inBagsOf": "In the bags of",
     "find.openBagOf": "Open {name}'s {game} bag",
-    "find.playedGames": "Games played"
+    "find.playedGames": "Games played",
+    "gs.hideGame": "Hide from this list",
+    "gs.showGame": "Show in this list again",
+    "gs.hiddenN": "{n} hidden games: type a name to find them",
+    "gs.hiddenN1": "1 hidden game: type its name to find it",
+    "gs.banTitle": "Game stats can get an account banned",
+    "gs.banText": "To show a game's numbers, Bloxkeep reads Roblox while it runs. Roblox's rules don't allow programs that read its client, and its anti-cheat can take this as cheating. An account can be banned for it, from a game or from Roblox. Use it only on accounts you can afford to lose.",
+    "gs.banOk": "I understand",
+    "gs.banAgain": "Don't show this again"
   },
   "vi": {
     "gs.onScreen": "Trong {screen}",
@@ -4491,6 +4499,13 @@
     "find.filterGame": "Lọc danh sách theo game này",
     "find.inBagsOf": "Có trong túi của",
     "find.openBagOf": "Mở túi {game} của {name}",
-    "find.playedGames": "Game đã chơi"
+    "find.playedGames": "Game đã chơi",
+    "gs.hideGame": "Ẩn khỏi danh sách",
+    "gs.showGame": "Hiện lại trong danh sách",
+    "gs.hiddenN": "{n} game đã ẩn: gõ tên để tìm",
+    "gs.banTitle": "Chỉ số game có thể khiến tài khoản bị ban",
+    "gs.banText": "Để hiện chỉ số trong game, Bloxkeep đọc Roblox khi nó đang chạy. Luật của Roblox không cho phép chương trình đọc client của nó, và hệ thống chống gian lận có thể coi việc này là gian lận. Tài khoản có thể bị ban vì vậy, trong một game hoặc trên cả Roblox. Chỉ dùng với tài khoản bạn chấp nhận mất.",
+    "gs.banOk": "Tôi hiểu",
+    "gs.banAgain": "Không hiện lại"
   }
 }

@@ -4,7 +4,9 @@
 // mods (picture, title "by" its maker, a line about it, its tags, and on the right how often it was taken and liked
 // and how recent it is).
 
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::{prelude::*, *};
 
 use crate::game_stats::{hub, setup};
@@ -71,6 +73,8 @@ pub struct Data {
     source_open: bool,
     drag: Option<Drag>,
     hub: HubState,
+    /// The ban warning was shown this run (it shows on the first visit of each run, till "Don't show again").
+    warned: bool,
 }
 
 impl Default for Data {
@@ -110,6 +114,7 @@ impl Default for Data {
             source_open: false,
             drag: None,
             hub: HubState::default(),
+            warned: false,
         }
     }
 }
@@ -136,6 +141,7 @@ pub fn go(r: &mut Root, v: View) {
 
 /// The boxes the page types in, made the first time it is shown.
 pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    warn_ban(r, window, cx);
     if r.page != crate::pages::Page::Farm || r.farm_hub.search.is_some() {
         return;
     }
@@ -189,6 +195,8 @@ pub struct Item {
     pub accounts: usize,
     pub playing: usize,
     pub muted: bool,
+    /// Left off the list: shown only to a name typed (or while it is the game open).
+    pub hidden: bool,
 }
 
 /// The column's width, beside the page (its padding inside).
@@ -237,8 +245,13 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
         }
     }
     let mut shown = 0;
+    let mut tucked = 0;
     for (i, g) in items.iter().enumerate() {
         if !q.is_empty() && !g.name.to_lowercase().contains(&q) && picked != Some(g.key.as_str()) {
+            continue;
+        }
+        if g.hidden && q.is_empty() && picked != Some(g.key.as_str()) {
+            tucked += 1;
             continue;
         }
         shown += 1;
@@ -246,6 +259,16 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
         let key = g.key.clone();
         let set = set_game.clone();
         let pic = g.icon.as_deref().and_then(|u| images::pic_sq(u, 36., cx));
+        // (Under the mouse: leave it off the list, or put a hidden one back.)
+        let group = SharedString::from(format!("gs-rail-g{i}"));
+        let (hide_key, hide) = (g.key.clone(), !g.hidden);
+        let toggle = div().absolute().top(px(0.)).bottom(px(0.)).right(px(6.)).flex().items_center().opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).child(
+            IconButton::new(("gs-rail-hide", i), if hide { "eyeOff" } else { "eye" }).size(26.).round().tip(root.tr(if hide { "gs.hideGame" } else { "gs.showGame" })).on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                crate::game_stats::set_hidden(&hide_key, hide);
+                cx.notify();
+            })),
+        );
         let under = div()
             .flex()
             .gap(px(8.))
@@ -254,12 +277,15 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
             .when(g.playing > 0, |d| d.child(div().flex_none().text_color(c(OK)).child(root.i18n.tv("gs.playingN", &[("n", &g.playing.to_string())]))));
         list = list.child(
             rail_item(("gs-rail", i), on)
-                .when(g.muted, |d| d.opacity(0.55))
+                .group(group)
+                .relative()
+                .when(g.muted || g.hidden, |d| d.opacity(0.55))
                 .child(match pic {
                     Some(p) => img(p).size(px(36.)).flex_none().rounded(px(9.)).object_fit(ObjectFit::Cover).into_any_element(),
                     None => mark_chip("trendUp", MUTED, 36.).into_any_element(),
                 })
                 .child(rail_words(g.name.clone(), under))
+                .child(toggle)
                 .on_click(cx.listener(move |r, _, _, cx| {
                     set(r, &key);
                     if r.farm_hub.view != View::Stats {
@@ -271,8 +297,11 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
     }
     if items.is_empty() {
         list = list.child(div().px(px(10.)).py(px(6.)).text_size(px(T_S)).text_color(c(DIM)).child(root.tr("gs.noGamesYet")));
-    } else if shown == 0 {
+    } else if shown == 0 && tucked == 0 {
         list = list.child(div().px(px(10.)).py(px(6.)).text_size(px(T_S)).text_color(c(DIM)).child(root.tr("gs.noMatch")));
+    }
+    if tucked > 0 {
+        list = list.child(div().px(px(10.)).py(px(6.)).text_size(px(T_XS)).line_height(px(15.)).text_color(c(DIM)).child(root.i18n.tv("gs.hiddenN", &[("n", &tucked.to_string())])));
     }
     let hub_on = v == View::Hub;
     let community = rail_item("gs-rail-hub", hub_on)
@@ -305,6 +334,59 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
     }
     column.border_r_1().border_color(c(LINE)).child(label).child(list).child(div().mt(px(8.)).pt(px(8.)).border_t_1().border_color(c(LINE)).child(community))
 }
+
+/// Reading a game's numbers means reading Roblox while it runs, which Roblox's rules don't allow: said once each run
+/// as Game stats opens, till its "Don't show again" is ticked.
+fn warn_ban(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    #[cfg(feature = "shot")]
+    {
+        let _ = (r, window, cx);
+        return;
+    }
+    #[cfg(not(feature = "shot"))]
+    {
+        if r.page != crate::pages::Page::Farm || r.farm_hub.warned || r.locked() {
+            return;
+        }
+        r.farm_hub.warned = true;
+        let skipped = r.state.get("skipConfirm").and_then(serde_json::Value::as_array).is_some_and(|l| l.iter().any(|v| v.as_str() == Some(BAN_KEY)));
+        if skipped {
+            return;
+        }
+        let (title, text, ok, again, close) = (r.tr("gs.banTitle"), r.tr("gs.banText"), r.tr("gs.banOk"), r.tr("gs.banAgain"), r.tr("common.close"));
+        let this = cx.weak_entity();
+        let tick = std::rc::Rc::new(std::cell::Cell::new(false));
+        cx.defer_in(window, move |_, window, cx| {
+            window.open_dialog(cx, move |dialog, _, _| {
+                let (this, tick, ticked) = (this.clone(), tick.clone(), tick.clone());
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(div().flex().gap(px(12.)).child(div().flex_none().pt(px(1.)).child(icon("alert", 20., c(WARN)))).child(div().flex_1().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(text.clone())))
+                    .child(div().w_full().flex().child(Check::new("gs-ban-again", ticked.get()).label(again.clone()).on_toggle(move |on, w, _| {
+                        ticked.set(*on);
+                        w.refresh();
+                    })));
+                crate::kit::framed(dialog, title.clone(), close.clone(), |_, w, cx| w.close_dialog(cx))
+                    .w(px(460.))
+                    .centered()
+                    .entrance(DialogEntrance::FadeSlide)
+                    .child(crate::kit::dialog_body(body))
+                    .footer(crate::kit::dialog_foot().child(Button::new("gs-ban-ok", ok.clone()).primary().on_click(move |_, w, cx| {
+                        w.close_dialog(cx);
+                        if tick.get() {
+                            let _ = this.update(cx, |r, _| r.send("skipConfirm", serde_json::json!({ "key": BAN_KEY })));
+                        }
+                    })))
+            });
+        });
+    }
+}
+
+/// The ban warning's key in the answers kept ("Don't show again").
+#[cfg(not(feature = "shot"))]
+const BAN_KEY: &str = "gsBan";
 
 // ───────────────────────── a game's own setup ─────────────────────────
 

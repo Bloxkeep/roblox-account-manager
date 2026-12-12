@@ -258,6 +258,9 @@ pub struct Store {
     /// The games not tracked (their keys): a report from one keeps only that the account is there.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub muted: BTreeSet<String>,
+    /// The games left off the games' list (still tracked, still found by a name typed).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden: BTreeSet<String>,
     /// Each place's universe, as Roblox told it: a game's places (a lobby and its matches) are kept as one game.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub universes: BTreeMap<i64, i64>,
@@ -358,6 +361,9 @@ impl Store {
         if self.muted.remove(&from) {
             self.muted.insert(to.clone());
         }
+        if self.hidden.remove(&from) {
+            self.hidden.insert(to.clone());
+        }
         let Some(old) = self.games.remove(&from) else { return };
         let into = self.games.entry(to).or_default();
         for (user, a) in old {
@@ -395,6 +401,35 @@ impl Store {
             }
         }
         gone
+    }
+
+    /// Numbers kept as words ("20.72B") that their game's setup now gives a number's kind: made that number, so its
+    /// tile shows at once rather than after the game sends it again. Whether any changed.
+    fn numbers_from_setups(&mut self) -> bool {
+        let mut setups: HashMap<i64, setup::Setup> = HashMap::new();
+        let mut changed = false;
+        for accounts in self.games.values_mut() {
+            for a in accounts.values_mut() {
+                let home = a.place;
+                for s in a.stats.iter_mut().filter(|s| s.kind == Kind::Text) {
+                    let Some(n) = number_in(&s.text) else { continue };
+                    let place = if s.place > 0 { s.place } else { home };
+                    if place <= 0 {
+                        continue;
+                    }
+                    let setup = setups.entry(place).or_insert_with(|| setup::load(place));
+                    let kind = setup.stats.iter().find(|p| p.name.trim().eq_ignore_ascii_case(s.name.trim())).and_then(|p| p.kind.as_deref()).and_then(kind_of);
+                    let Some(kind) = kind.filter(|k| !matches!(k, Kind::Text | Kind::Time)) else { continue };
+                    s.kind = kind;
+                    s.value = n;
+                    s.text.clear();
+                    s.best = s.best.max(n);
+                    s.start.get_or_insert(n);
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 
     fn account_for_report(&mut self, key: &str, user: i64, place: i64, game: &str) -> &mut Account {
@@ -455,6 +490,9 @@ static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| {
     if store.tidy_old() {
         DIRTY.store(true, Ordering::Release);
     }
+    if store.numbers_from_setups() {
+        DIRTY.store(true, Ordering::Release);
+    }
     for (place, universe) in &store.universes {
         setup::learn(*place, *universe);
     }
@@ -478,6 +516,20 @@ pub fn set_tracked(key: &str, on: bool) {
             st.muted.remove(key);
         } else {
             st.muted.insert(key.to_owned());
+        }
+    }
+    VERSION.fetch_add(1, Ordering::AcqRel);
+    save_now();
+}
+
+/// Leaves a game off the games' list, or puts it back: its numbers and tracking stay as they are.
+pub fn set_hidden(key: &str, hide: bool) {
+    {
+        let mut st = STORE.hold();
+        if hide {
+            st.hidden.insert(key.to_owned());
+        } else {
+            st.hidden.remove(key);
         }
     }
     VERSION.fetch_add(1, Ordering::AcqRel);

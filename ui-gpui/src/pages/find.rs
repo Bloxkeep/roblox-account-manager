@@ -41,6 +41,12 @@ pub struct Data {
     sel: Option<Node>,
     /// The graph's size (None: fit to the room).
     zoom: Option<f32>,
+    /// Where the graph is moved to in its frame, for the centre it was moved round (another centre starts centred).
+    pan: Option<(Node, (f32, f32))>,
+    /// A drag over the graph: where the mouse went down and the graph stood then; and whether it moved enough to be
+    /// a drag (the click that ends it picks nothing).
+    drag: Option<(Point<Pixels>, (f32, f32))>,
+    dragged: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,7 +69,7 @@ enum Node {
 
 impl Default for Data {
     fn default() -> Self {
-        Self { q: None, game: None, game_open: false, game_closed: None, fresh: false, picked: None, page: 0, scroll: ScrollHandle::new(), view: View::List, trail: Vec::new(), sel: None, zoom: None }
+        Self { q: None, game: None, game_open: false, game_closed: None, fresh: false, picked: None, page: 0, scroll: ScrollHandle::new(), view: View::List, trail: Vec::new(), sel: None, zoom: None, pan: None, drag: None, dragged: false }
     }
 }
 
@@ -768,7 +774,8 @@ const COL_GAP: f32 = 120.;
 const PAD: f32 = 24.;
 /// The window's height the graph doesn't get: the title bar, the page's head, its filters, the path and the buttons.
 const GRAPH_CHROME: f32 = 330.;
-const ZOOM_MIN: f32 = 0.4;
+const ZOOM_MIN: f32 = 0.25;
+const ZOOM_MAX: f32 = 2.5;
 /// The graph's block's padding.
 const GRAPH_PAD: f32 = 16.;
 
@@ -887,6 +894,11 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
     let tall = (root.window_h.get() - GRAPH_CHROME).max(320.);
     let fit = ((room - 2. * GRAPH_PAD - 2.) / full_w).min(tall / full_h).clamp(ZOOM_MIN, 1.0);
     let z = root.find.zoom.unwrap_or(fit);
+    // The frame: the room's width, as tall as the graph fitted (a short graph, a short frame), the window's room at
+    // most. The graph inside is moved by a drag, made bigger or smaller by the wheel round the frame's middle.
+    let (vw, vh) = (room - 2. * GRAPH_PAD - 2., (full_h * fit).clamp(240., tall));
+    let centred = (((vw - full_w * z) / 2.).max(0.), ((vh - full_h * z) / 2.).max(0.));
+    let pan = root.find.pan.as_ref().filter(|(n, _)| *n == centre).map(|(_, p)| *p).unwrap_or(centred);
     let cy0 = (full_h - NODE_H) / 2.;
     let ry = |i: usize| if right.len() <= 1 { cy0 } else { PAD + i as f32 * ROW };
 
@@ -897,7 +909,7 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
     }).map(|h| &**h).collect();
     let (urls, shared) = pictures(&shown_items, k, cx);
 
-    let mut canvas = div().relative().w(px(full_w * z)).h(px(full_h * z)).flex_none();
+    let mut canvas = div().absolute().left(px(pan.0)).top(px(pan.1)).w(px(full_w * z)).h(px(full_h * z));
     // Lines first, the nodes over them.
     let mid = cy0 + NODE_H / 2.;
     if let Some(l) = &left {
@@ -979,6 +991,9 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
                         .when(!under.is_empty(), |d| d.child(div().text_size(px(T_XS * z)).line_height(px(15. * z)).text_color(c(tone)).truncate().child(under))),
                 )
                 .on_click(cx.listener(move |r, _, _, cx| {
+                    if r.find.dragged {
+                        return;
+                    }
                     match &click {
                         // (The rest of a game's things are in the list, narrowed to it.)
                         Node::More(g, _) => {
@@ -1024,16 +1039,23 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
         .flex_wrap()
         .items_center()
         .gap(px(6.))
-        .child(Button::new("find-zoom-out", "−").small().on_click(cx.listener(move |r, _, _, cx| {
-            r.find.zoom = Some((r.find.zoom.unwrap_or(fit) - 0.1).max(ZOOM_MIN));
-            cx.notify();
+        .child(Button::new("find-zoom-out", "−").small().on_click(cx.listener({
+            let centre = centre.clone();
+            move |r, _, _, cx| {
+                zoom_to(r, &centre, z, z / 1.2, pan, (vw, vh));
+                cx.notify();
+            }
         })))
-        .child(Button::new("find-zoom-in", "+").small().on_click(cx.listener(move |r, _, _, cx| {
-            r.find.zoom = Some((r.find.zoom.unwrap_or(fit) + 0.1).min(1.6));
-            cx.notify();
+        .child(Button::new("find-zoom-in", "+").small().on_click(cx.listener({
+            let centre = centre.clone();
+            move |r, _, _, cx| {
+                zoom_to(r, &centre, z, z * 1.2, pan, (vw, vh));
+                cx.notify();
+            }
         })))
         .child(Button::new("find-fit", root.tr("find.fit")).small().on_click(cx.listener(|r, _, _, cx| {
             r.find.zoom = None;
+            r.find.pan = None;
             cx.notify();
         })))
         .child(Button::new("find-home", root.tr("find.home")).small().on_click(cx.listener(|r, _, _, cx| {
@@ -1051,7 +1073,58 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
         .child(div().ml(px(8.)).text_size(px(T_XS)).text_color(c(MUTED)).child(root.i18n.tv("find.nodesN", &[("n", &count.to_string()), ("m", &MOST.to_string())])));
 
     // (Its own width, the room beside the detail: a wide graph scrolls sideways in it instead of widening the page.)
-    let board = div().id("find-board").w(px(room - 2. * GRAPH_PAD - 2.)).overflow_x_scroll().child(canvas);
+    let (wheel_at, down_at) = (centre.clone(), centre.clone());
+    let board = div()
+        .id("find-board")
+        .relative()
+        .w(px(vw))
+        .h(px(vh))
+        .overflow_hidden()
+        .cursor(if root.find.drag.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
+        .child(canvas)
+        .on_scroll(cx.listener(move |r, ev: &ScrollEvent, _, cx| {
+            let dy = f32::from(ev.delta.pixel_delta(px(16.)).y);
+            if dy.abs() < 0.01 {
+                return;
+            }
+            cx.stop_propagation();
+            zoom_to(r, &wheel_at, z, z * (1. + dy * 0.0025).clamp(0.5, 2.), pan, (vw, vh));
+            cx.notify();
+        }))
+        .on_mouse_down(MouseButton::Left, cx.listener(move |r, ev: &MouseDownEvent, _, _| {
+            r.find.drag = Some((ev.position, pan));
+            r.find.dragged = false;
+            if r.find.pan.as_ref().is_none_or(|(n, _)| *n != down_at) {
+                r.find.pan = Some((down_at.clone(), pan));
+            }
+        }))
+        .on_mouse_move(cx.listener(|r, ev: &MouseMoveEvent, _, cx| {
+            let Some((from, at)) = r.find.drag else { return };
+            if ev.pressed_button != Some(MouseButton::Left) {
+                r.find.drag = None;
+                cx.notify();
+                return;
+            }
+            let (dx, dy) = (f32::from(ev.position.x - from.x), f32::from(ev.position.y - from.y));
+            if dx.abs() + dy.abs() > 4. {
+                r.find.dragged = true;
+            }
+            if r.find.dragged
+                && let Some((_, p)) = r.find.pan.as_mut()
+            {
+                *p = (at.0 + dx, at.1 + dy);
+                cx.notify();
+            }
+        }))
+        .on_mouse_up(MouseButton::Left, cx.listener(|r, _, _, cx| {
+            r.find.drag = None;
+            cx.notify();
+        }))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(|r, _, _, cx| {
+            r.find.drag = None;
+            r.find.dragged = false;
+            cx.notify();
+        }));
     // (The path, the graph, its buttons and note on one block like every page's: laid straight on a theme's picture
     // the lines and words were lost in it.)
     let left_col = surface().w(px(room)).flex_none().min_w_0().p(px(GRAPH_PAD)).flex().flex_col().gap(px(12.)).child(crumbs).child(board).child(controls);
@@ -1061,6 +1134,15 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
     } else {
         div().flex().flex_col().gap(px(16.)).child(left_col).child(block_of(R_L, c(RAISED)).p(px(16.)).child(detail))
     }
+}
+
+/// The graph made `to` big (from `z`), the frame's middle staying on the same spot of it.
+fn zoom_to(r: &mut Root, centre: &Node, z: f32, to: f32, pan: (f32, f32), (vw, vh): (f32, f32)) {
+    let to = to.clamp(ZOOM_MIN, ZOOM_MAX);
+    let k = to / z;
+    let (mx, my) = (vw / 2., vh / 2.);
+    r.find.zoom = Some(to);
+    r.find.pan = Some((centre.clone(), (mx - (mx - pan.0) * k, my - (my - pan.1) * k)));
 }
 
 /// The picked node's detail, with what can be done from it.

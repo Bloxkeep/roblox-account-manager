@@ -159,6 +159,7 @@ pub(crate) struct Game {
     pub(crate) playing: usize,
     /// Not tracked (game_stats::set_tracked).
     pub(crate) muted: bool,
+    pub(crate) hidden: bool,
 }
 
 /// Opens a game's page on an account's bag (Find items' "Open bag").
@@ -187,7 +188,7 @@ pub(crate) fn games(root: &Root, store: &game_stats::Store) -> Vec<Game> {
             .iter()
             .filter(|(user, x)| x.place > 0 && root.accounts().iter().any(|v| user_of(v) == **user && acc::in_game(v) && store.same_game(acc::game_place(v), x.place)))
             .count();
-        out.push(Game { key: key.clone(), name, icon: ours.and_then(acc::game_icon).or_else(|| (!a.icon.is_empty()).then(|| a.icon.clone())), accounts: accounts.len(), playing, muted: store.muted.contains(key) });
+        out.push(Game { key: key.clone(), name, icon: ours.and_then(acc::game_icon).or_else(|| (!a.icon.is_empty()).then(|| a.icon.clone())), accounts: accounts.len(), playing, muted: store.muted.contains(key), hidden: store.hidden.contains(key) });
     }
     out
 }
@@ -419,7 +420,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         use crate::pages::farm_hub::{self as hub, View};
         let games = games(root, store);
         let picked = root.farm.game.clone().filter(|k| games.iter().any(|g| g.key == *k)).or_else(|| games.first().map(|g| g.key.clone()));
-        let items: Vec<hub::Item> = games.iter().map(|g| hub::Item { key: g.key.clone(), name: g.name.clone(), icon: g.icon.clone(), accounts: g.accounts, playing: g.playing, muted: g.muted }).collect();
+        let items: Vec<hub::Item> = games.iter().map(|g| hub::Item { key: g.key.clone(), name: g.name.clone(), icon: g.icon.clone(), accounts: g.accounts, playing: g.playing, muted: g.muted, hidden: g.hidden }).collect();
         let rail = hub::rail(root, &items, picked.as_deref(), side, |r: &mut Root, key: &str| {
             r.farm.game = Some(key.to_owned());
             r.farm.page = 0;
