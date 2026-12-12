@@ -17,6 +17,9 @@ SCENES = {
     # shadow: the old shadow's fill; kinds in the order the trees are met (left to right as written).
     "snow": dict(sun=(384, 220), shadow="#9fb3d6", snow="#f4f7fc", ground="#eef2f9", length=0.45, shade="#7f95c2",
                  alpha=0.55, kinds=["spruce", "bare", "fir", "spruce", "bare", "fir", "spruce", "fir", "fir", "spruce"]),
+    # Dalat: no old shadow; each tree starts at its trunk rect (one of these fills), all lit from the left.
+    "dalat": dict(sun=(480, 260), trunks=("#163832", "#1f4a40"), snow=None, ground="#173a34", length=0.35,
+                  shade="#08201c", alpha=0.4, kinds=["fir", "spruce", "gappy", "oval", "poplar", "spruce", "poplar", "fir"]),
 }
 
 ELEMENT = re.compile(r'<(path|rect)\b[^>]*?fill="(#[0-9a-f]{6})"[^>]*/>')
@@ -28,9 +31,14 @@ def run(name, path):
     rng = random.Random(name)
     sx, sy = cfg["sun"]
     edits = []
-    starts = [m for m in re.finditer(r'<path d="[^"]+" fill="' + cfg["shadow"] + r'" fill-opacity="[\d.]+"/>', s)]
+    RECT = re.compile(r'<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="(#[0-9a-f]{6})"[^>]*/>')
+    if "trunks" in cfg:
+        starts = [m for m in RECT.finditer(s) if m.group(5) in cfg["trunks"]
+                  and re.match(r'<path d="M[-\d.]+,[-\d.]+ L', s[m.end():])]
+    else:
+        starts = [m for m in re.finditer(r'<path d="[^"]+" fill="' + cfg["shadow"] + r'" fill-opacity="[\d.]+"/>', s)]
     for i, sh in enumerate(starts):
-        rect = re.compile(r'<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="(#[0-9a-f]{6})"[^>]*/>').match(s, sh.end())
+        rect = sh if "trunks" in cfg else RECT.match(s, sh.end())
         if not rect:
             continue
         x0, y0, w, h = (float(rect.group(k)) for k in (1, 2, 3, 4))
@@ -39,9 +47,9 @@ def run(name, path):
         end = rect.end()
         lit = None
         top = y0
-        for el in ELEMENT.finditer(s, end):
-            if el.start() != end:
-                break
+        for n, el in enumerate(ELEMENT.finditer(s, end)):
+            if el.start() != end or ("trunks" in cfg and n == 2):
+                break                              # a trunk-led tree is its rect, its body and its lit half
             f = el.group(2)
             if f not in (dark, cfg["snow"]) and lit is not None:
                 break
