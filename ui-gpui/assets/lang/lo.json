@@ -1,5 +1,6 @@
 {
  "words": {
+  "gs.bagScope": "ສະແດງສະເພາະສິ່ງຂອງທີ່ພົບໃນກະເປົາ ຫຼື ໃນມື. ອາດຍັງມີສິ່ງຂອງອື່ນໃນສາງ.",
   "gs.onScreen": "ຢູ່ໃນ {screen}",
   "gs.onScreenN": "{n} ຢູ່ໃນ {screen}",
   "gs.newSession": "+{n} ໃນຮອບນີ້",

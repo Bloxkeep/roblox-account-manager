@@ -955,6 +955,15 @@ pub fn dress(cx: &mut gpui_kit::App) {
     gpui_kit::set_scroll_fade(Some(px(crate::scrolled::EDGE)));
     Theme::change(if light() { ThemeMode::Light } else { ThemeMode::Dark }, None, cx);
     Theme::update(cx, |t| {
+        // Dialogs open as Radix/shadcn's Dialog does: fading in over 200 ms on CSS's `ease` while coming 16 px into
+        // place (theirs grows from 95 %, which GPUI can't draw for a box; the travel stands in for it). The library's
+        // own (4 px on an ease-out that is nine tenths done in its first 55 ms of 180) read as no movement at all.
+        // Nothing else in the window takes these (its progress bars, setting reveals and grids aren't used).
+        t.motion.duration_normal = std::time::Duration::from_millis(200);
+        t.motion.distance_short = gpui_kit::rems(1.);
+        if let Ok(ease) = gpui_kit::base::Easing::cubic_bezier(0.25, 0.1, 0.25, 1.) {
+            t.motion.easing_enter = ease;
+        }
         t.font_family = FONT.into();
         t.radius = px(R_M);
         t.radius_lg = px(R_PANEL);

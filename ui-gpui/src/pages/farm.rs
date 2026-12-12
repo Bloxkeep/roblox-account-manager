@@ -205,7 +205,12 @@ fn stat_names(rows: &[(i64, &Account)]) -> Vec<(String, Kind)> {
     let mut out: Vec<(String, Kind)> = Vec::new();
     for (_, a) in rows {
         for s in &a.stats {
-            if !out.iter().any(|(n, _)| *n == s.name) {
+            if let Some((_, kind)) = out.iter_mut().find(|(n, _)| *n == s.name) {
+                // One stale text report must not hide the chart for other accounts.
+                if *kind == Kind::Text && s.numeric() {
+                    *kind = s.kind;
+                }
+            } else {
                 out.push((s.name.clone(), s.kind));
             }
         }
@@ -466,6 +471,65 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     })
 }
 
+/// A label can have several different values across accounts. Keep each value with
+/// its own count, and only borrow pictures from a matching item of that account.
+#[derive(Debug, PartialEq)]
+struct ProfileValue<'a> {
+    name: &'a str,
+    value: &'a str,
+    accounts: usize,
+    icon: Option<i64>,
+}
+
+type Bags = std::collections::BTreeMap<i64, game_stats::items::Bag>;
+
+fn profile_values<'a>(rows: &[(i64, &'a Account)], names: &'a [(String, Kind)], shapes: &Shapes, bags: &Bags) -> Vec<ProfileValue<'a>> {
+    let mut out = Vec::new();
+    for (name, _) in names {
+        if !shapes.card(name) {
+            continue;
+        }
+        let mut groups = std::collections::BTreeMap::new();
+        for (user, account) in rows {
+            let Some(stat) = account.stat(name).filter(|s| s.kind == Kind::Text && !s.text.trim().is_empty()) else { continue };
+            let value = stat.text.trim();
+            let (count, icons) = groups.entry(value).or_insert_with(|| (0, std::collections::BTreeSet::new()));
+            *count += 1;
+            if stat.icon > 0 {
+                icons.insert(stat.icon);
+            } else if let Some(bag) = bags.get(user) {
+                icons.extend(bag.things.iter().filter(|t| t.icon > 0 && t.name.trim() == value).map(|t| t.icon));
+            }
+        }
+        let start = out.len();
+        for (value, (accounts, icons)) in groups {
+            let icon = icons.first().copied().filter(|_| icons.len() == 1);
+            out.push(ProfileValue { name, value, accounts, icon });
+        }
+        out[start..].sort_by_key(|v| std::cmp::Reverse(v.accounts));
+    }
+    out
+}
+
+fn profile_strip(values: &[ProfileValue<'_>], pics: &Pics, multi: bool, cx: &mut Context<Root>) -> Div {
+    let urls = game_stats::icons(&values.iter().filter_map(|v| v.icon).collect::<Vec<_>>());
+    let mut strip = div().flex().flex_wrap().gap(px(8.));
+    for v in values {
+        let mark = v.icon.and_then(|id| urls.get(&id)).and_then(|url| images::pic_sq(url, 26., cx))
+            .map(|p| img(p).size(px(26.)).flex_none().object_fit(ObjectFit::Contain).into_any_element())
+            .unwrap_or_else(|| local_mark(pics, v.name, 26., true));
+        strip = strip.child(
+            surface().max_w_full().flex().items_center().gap(px(10.)).px(px(14.)).py(px(10.))
+                .child(mark)
+                .child(div().min_w_0().flex().flex_col()
+                    .child(div().truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(v.name.to_owned()))
+                    .child(div().line_clamp(2).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(v.value.to_owned())))
+                .when(multi, |d| d.child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(format!("×{}", v.accounts)))),
+        );
+    }
+    strip
+}
+
 /// A game's page: its picture and name with its setup's buttons, then its numbers.
 fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w: f32, cx: &mut Context<Root>) -> Div {
     let picked = game.key.clone();
@@ -480,8 +544,7 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     let pics = Pics { urls: ids.into_iter().filter_map(|(n, i)| Some((n, urls.get(&i)?.clone()))).collect(), own: own_marks(&names) };
     let numeric: Vec<&(String, Kind)> = names.iter().filter(|(_, k)| *k != Kind::Text).collect();
     let shapes = Shapes::of(place);
-    // (Words have a tile too, a race or a fruit: no change or line, the value said.)
-    let cards: Vec<&(String, Kind)> = names.iter().filter(|(n, _)| shapes.card(n)).collect();
+    let cards: Vec<&(String, Kind)> = numeric.iter().copied().filter(|(n, _)| shapes.card(n)).collect();
     let trend = root.farm.pick.clone()
         .filter(|p| numeric.iter().any(|(n, _)| n == p))
         .or_else(|| numeric.iter().find(|(_, k)| *k == Kind::Currency).or(numeric.first()).map(|(n, _)| n.clone()));
@@ -499,10 +562,10 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     let per = game_stats::per_of(words, fastest);
 
     let muted = store.muted.contains(&picked);
-    let bags = game_stats::items::bags(&picked);
+    let has_text = rows.iter().any(|(_, a)| a.stats.iter().any(|s| s.kind == Kind::Text));
     let updated = rows.iter().map(|(_, a)| a.at).max();
     let mut page = div().flex().flex_col().gap(px(GRID_GAP)).child(game_head(root, game, place, updated, now, cx));
-    if !bags.is_empty() {
+    {
         let tab = root.farm.tab.min(1);
         let this = cx.entity().downgrade();
         page = page.child(div().flex().child(Segmented::new("gs-tab", tab.to_string()).item("0", root.tr("gs.tabStats")).item("1", root.tr("gs.tabBag")).on_select(move |v, _, cx| {
@@ -513,6 +576,10 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
             });
         })));
         if tab == 1 {
+            let bags = game_stats::items::bags(&picked);
+            if bags.is_empty() {
+                return page.child(surface().p(px(18.)).text_color(c(MUTED)).child(root.tr("find.noBagYet")));
+            }
             // (The game's universe, for the pictures shared through the bot.)
             let universe = picked.strip_prefix('u').and_then(|u| u.parse::<i64>().ok())
                 .or_else(|| picked.strip_prefix('p').and_then(|p| p.parse::<i64>().ok()).and_then(|p| store.universes.get(&p).copied()))
@@ -523,6 +590,12 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     page = page.child(toolbar(root, &picked, span_i, muted, cx));
     if muted {
         page = page.child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.tr("gs.notTrackedNote")));
+    }
+    if has_text {
+        let profile = game_stats::items::with_bags(&picked, |bags| profile_values(&rows, &names, &shapes, bags));
+        if !profile.is_empty() {
+            page = page.child(profile_strip(&profile, &pics, rows.len() > 1, cx));
+        }
     }
     if let Some(top) = overview(root, &rows, &cards, &shapes, &pics, trend.as_deref(), per, span, now, w, cx) {
         page = page.child(top);
@@ -586,6 +659,7 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
         })));
     }
     let now = crate::time::now_secs();
+    out = out.child(div().text_size(px(T_S)).text_color(c(TEXT_2)).child(root.tr("gs.bagScope")));
     let kinds = bag.things.iter().map(|t| t.name.as_str()).collect::<std::collections::BTreeSet<_>>().len();
     let gained = bag.gained_all();
     out = out.child(
@@ -944,10 +1018,18 @@ const SPARE: [(&str, u32); 8] = [("gauge", ONLINE), ("activity", OK), ("layers",
 fn own_marks(names: &[(String, Kind)]) -> std::collections::HashMap<String, (&'static str, u32)> {
     let mut taken: Vec<&'static str> = Vec::new();
     let mut out = std::collections::HashMap::new();
-    for (name, _) in names {
+    for (name, kind) in names {
         let plain: String = name.to_lowercase().chars().filter(|c| !c.is_whitespace() && *c != '_' && *c != '-').collect();
         let called = CALLS.iter().find(|(words, _, _)| words.iter().any(|w| plain.contains(w))).map(|(_, i, t)| (*i, *t)).filter(|(i, _)| !taken.contains(i));
-        let mark = called.or_else(|| SPARE.iter().copied().find(|(i, _)| !taken.contains(i))).unwrap_or(("gauge", MUTED));
+        // Unknown languages and made-up names still have a useful type.
+        let by_kind = match kind {
+            Kind::Currency => Some(("coins", FACE)),
+            Kind::Progress => Some(("star", FACE)),
+            Kind::Time => Some(("clock", ONLINE)),
+            Kind::Text => Some(("tag", TEAL)),
+            Kind::Number => None,
+        };
+        let mark = called.or(by_kind.filter(|(i, _)| !taken.contains(i))).or_else(|| SPARE.iter().copied().find(|(i, _)| !taken.contains(i))).unwrap_or(("gauge", MUTED));
         taken.push(mark.0);
         out.insert(name.clone(), mark);
     }
@@ -1003,6 +1085,10 @@ fn stat_mark(pics: &Pics, name: &str, size: f32, chip: bool, cx: &mut Context<Ro
     if let Some(p) = pics.urls.get(name).and_then(|u| images::pic_sq(u, size, cx)) {
         return img(p).size(px(size)).flex_none().object_fit(ObjectFit::Contain).into_any_element();
     }
+    local_mark(pics, name, size, chip)
+}
+
+fn local_mark(pics: &Pics, name: &str, size: f32, chip: bool) -> AnyElement {
     let (name, tone) = pics.own.get(name).copied().unwrap_or(("gauge", MUTED));
     if chip { mark_chip(name, tone, size).into_any_element() } else { icon2(name, size, c(TEXT_2), c(tone)).into_any_element() }
 }
@@ -1055,24 +1141,6 @@ fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: A
         _ => String::new(),
     };
     let label = total_label(root, name, kind, agg);
-    if kind == Kind::Text {
-        // The words the accounts have, most often first (the newest among equals): the first said, the rest counted.
-        let mut said: Vec<(&str, usize, i64)> = Vec::new();
-        for (_, a) in rows {
-            let Some(s) = a.stat(name).filter(|s| !s.text.trim().is_empty()) else { continue };
-            match said.iter_mut().find(|x| x.0 == s.text) {
-                Some(x) => {
-                    x.1 += 1;
-                    x.2 = x.2.max(a.at);
-                }
-                None => said.push((s.text.as_str(), 1, a.at)),
-            }
-        }
-        said.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
-        let text = said.first().map(|x| x.0.to_owned()).unwrap_or_else(|| "—".into());
-        let sub = if said.len() > 1 { root.i18n.tv("gs.textOthers", &[("n", &(said.len() - 1).to_string())]) } else { String::new() };
-        return Tile { label, text, change: None, sub, sub_bad: false };
-    }
     let max = rows.iter().filter_map(|(_, a)| a.stat(name)).map(|s| s.max).fold(0., f64::max);
     // (A time left has no change or rate worth saying: it runs down and starts again.)
     if kind == Kind::Time {
@@ -1114,7 +1182,6 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
         let after_on = col > 0 && Some(shown[i - 1].0.as_str()) == picked;
         let tile = tile_of(root, rows, name, *kind, shapes.agg(name), per, span, now);
         let pick = name.clone();
-        let text_tile = *kind == Kind::Text;
         strip = strip.child(
             hot(("gs-tile", i))
                 .flex_1()
@@ -1127,7 +1194,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                 .flex()
                 .flex_col()
                 .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { c(RAISED) })
-                .when(!on && !text_tile, |d| d.cursor_pointer())
+                .when(!on, |d| d.cursor_pointer())
                 // (The hairline between two tiles, not beside the raised one.)
                 .when(col > 0 && !on && !after_on, |d| d.child(div().absolute().left_0().top(px(14.)).bottom(px(14.)).w(px(1.)).bg(c(LINE))))
                 .child(
@@ -1135,7 +1202,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                         .flex()
                         .items_center()
                         .gap(px(7.))
-                        .child(stat_mark(pics, name, 18., true, cx))
+                        .child(stat_mark(pics, name, 24., true, cx))
                         .child(div().min_w_0().line_clamp(2).text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(tile.label)),
                 )
                 .child(
@@ -1147,15 +1214,11 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                         .gap_x(px(8.))
                         .gap_y(px(4.))
                         // (The number whole: its change goes under it when the tile is narrow.)
-                        .child(div().when(text_tile, |d| d.min_w_0().max_w_full().truncate()).when(!text_tile, |d| d.flex_none()).text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(tile.text.clone()))
+                        .child(div().flex_none().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(tile.text.clone()))
                         .when_some(tile.change, |d, (words, tone)| d.child(change_badge(words, tone))),
                 )
                 .child(div().mt(px(5.)).truncate().text_size(px(T_S)).font_features(tnum()).text_color(c(if tile.sub_bad { BAD } else { MUTED })).child(tile.sub))
                 .on_click(cx.listener(move |r, _, _, cx| {
-                    // (Words have no line to draw.)
-                    if text_tile {
-                        return;
-                    }
                     r.farm.pick = Some(pick.clone());
                     r.farm.hover = None;
                     r.farm.page = 0;
@@ -1915,7 +1978,151 @@ fn spark(ri: usize, line: Vec<Option<f64>>, hover: Option<f32>, cx: &mut Context
 
 #[cfg(test)]
 mod tests {
-    use super::ticks;
+    use super::{Account, Bags, CALLS, Kind, SPARE, Shapes, game_stats, own_marks, profile_values, stat_names, ticks, total_now};
+
+    fn words(name: &str, value: &str) -> Account {
+        Account { stats: vec![game_stats::Stat { name: name.into(), kind: Kind::Text, text: value.into(), ..Default::default() }], ..Default::default() }
+    }
+
+    #[test]
+    fn profile_keeps_every_distinct_value_with_its_count_and_respects_customize() {
+        let a = words("所属", "雲");
+        let b = words("所属", "海");
+        let c = words("所属", "   ");
+        let rows = [(1, &a), (2, &b), (3, &b), (4, &c)];
+        let names = stat_names(&rows);
+        let mut shapes = Shapes::default();
+        let profile = profile_values(&rows, &names, &shapes, &Bags::new());
+        assert_eq!(profile.iter().map(|v| (v.value, v.accounts)).collect::<Vec<_>>(), [("海", 2), ("雲", 1)]);
+        shapes.0.entry("所属".into()).or_default().no_card = true;
+        assert!(profile_values(&rows, &names, &shapes, &Bags::new()).is_empty());
+        assert!(total_now(&rows, "所属", Kind::Text).is_none());
+    }
+
+    #[test]
+    fn profile_never_uses_another_accounts_item_or_an_ambiguous_match() {
+        let a = words("Equipped", "Moon");
+        let rows = [(1, &a)];
+        let names = stat_names(&rows);
+        let mut bags = Bags::new();
+        let item = |icon| game_stats::items::Thing { name: "Moon".into(), icon, ..Default::default() };
+        let icon = |bags: &Bags| profile_values(&rows, &names, &Shapes::default(), bags)[0].icon;
+        bags.entry(2).or_default().things.push(item(9));
+        assert_eq!(icon(&bags), None);
+        bags.entry(1).or_default().things.push(item(42));
+        assert_eq!(icon(&bags), Some(42));
+        bags.entry(1).or_default().things.push(item(99));
+        assert_eq!(icon(&bags), None);
+    }
+
+    #[test]
+    fn mixed_accounts_keep_both_number_and_text_in_either_order() {
+        let a = words("Charge", "low");
+        let b = Account { stats: vec![game_stats::Stat { name: "Charge".into(), value: 44., ..Default::default() }], ..Default::default() };
+        for rows in [[(1, &a), (2, &b)], [(2, &b), (1, &a)]] {
+            let names = stat_names(&rows);
+            assert_eq!(names, [("Charge".to_string(), Kind::Number)]);
+            assert_eq!(total_now(&rows, "Charge", Kind::Number), Some(44.));
+            let profile = profile_values(&rows, &names, &Shapes::default(), &Bags::new());
+            assert_eq!(profile[0].value, "low");
+        }
+    }
+
+    /// Explicitly opt in to local fixtures. Never initialise the live store or
+    /// print paths, account identities, stat names, values or item names.
+    #[test]
+    #[ignore = "set BLOXKEEP_REPLAY_DIR to a local snapshot directory"]
+    fn replay_saved_overviews() {
+        use std::{collections::BTreeMap, fs, path::PathBuf};
+        let dir = PathBuf::from(std::env::var_os("BLOXKEEP_REPLAY_DIR").expect("missing replay directory"));
+        let read = |file| fs::read(dir.join(file)).unwrap();
+        let store: game_stats::Store = serde_json::from_slice(&read("game-stats-v2.json")).unwrap();
+        #[derive(serde::Deserialize)]
+        struct Inventory { bags: BTreeMap<String, Bags> }
+        let mut inv: Inventory = serde_json::from_slice(&read("game-items.json")).unwrap();
+        let (mut items, mut raw, mut resolved) = (0, 0, 0);
+        for bag in inv.bags.values_mut().flat_map(|users| users.values_mut()) {
+            raw += bag.things.len();
+            bag.restore_items();
+            items += bag.things.len();
+            resolved += bag.things.iter().filter(|t| t.icon > 0).count();
+        }
+        let (mut snapshots, mut candidates, mut other_auto, mut unpaired) = (0, 0, 0, 0);
+        for entry in fs::read_dir(dir.join("game-stats-setups")).unwrap() {
+            let path = entry.unwrap().path();
+            if !path.file_name().unwrap().to_string_lossy().starts_with("seen-") || !path.extension().is_some_and(|e| e == "json") {
+                continue;
+            }
+            let seen: game_stats::setup::SeenNow = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            snapshots += 1;
+            candidates += seen.stats.len();
+            other_auto += seen.stats.iter().filter(|s| s.others && s.auto).count();
+            if !store.games.values().any(|accounts| accounts.values().any(|a| a.place == seen.place_id)) {
+                unpaired += 1;
+            }
+        }
+        let (mut numbers, mut words, mut matches, mut no_bag) = (0, 0, 0, 0);
+        for (game, accounts) in &store.games {
+            let rows: Vec<_> = accounts.iter().map(|(&id, a)| (id, a)).collect();
+            let names = stat_names(&rows);
+            let marks = own_marks(&names);
+            let empty = Bags::new();
+            let bags = inv.bags.get(game).unwrap_or(&empty);
+            no_bag += usize::from(bags.is_empty());
+            // Default presentation, before user overrides. Raw saved data can
+            // predate startup migrations and belongs to a different time than seen-*.
+            let profile = profile_values(&rows, &names, &Shapes::default(), bags);
+            for (_, account) in &rows {
+                for s in &account.stats {
+                    assert!(marks.contains_key(&s.name));
+                    if s.numeric() {
+                        numbers += 1;
+                        assert!(names.iter().any(|(n, k)| n == &s.name && *k != Kind::Text));
+                    } else if !s.text.trim().is_empty() {
+                        words += 1;
+                        assert!(profile.iter().any(|v| v.name == s.name && v.value == s.text.trim()));
+                    }
+                }
+            }
+            matches += profile.iter().filter(|v| v.icon.is_some()).count();
+        }
+        println!("snapshots={snapshots} candidates={candidates} no_current_place_match={unpaired} flagged_peer_auto={other_auto}");
+        println!("games={} raw_numbers={numbers} raw_words={words} profile_image_ids={matches} games_without_bag={no_bag}", store.games.len());
+        println!("raw_items={raw} named_items={items} image_ids={resolved} missing_ids={}", items - resolved);
+        assert!(snapshots > 0 && !store.games.is_empty());
+        assert_eq!(other_auto, 0, "automatic picks include known peers");
+    }
+
+    #[test]
+    fn an_unknown_games_saved_items_can_supply_its_profile_image() {
+        let mut bag: game_stats::items::Bag = serde_json::from_value(serde_json::json!({
+            "at": 123, "things": [
+                {"name":"Tool"},
+                {"name":"月","attributes":{"OriginalImage":"http://www.roblox.com/asset/?id=98"}},
+                {"name":"星","attributes":{"OwnerId":42}}
+            ]
+        })).unwrap();
+        bag.restore_items();
+        assert_eq!(bag.things.len(), 2);
+        assert_eq!(bag.things[1].icon, 0);
+        let a = words("◆", "月");
+        let rows = [(1, &a)];
+        let names = stat_names(&rows);
+        let profiles = profile_values(&rows, &names, &Shapes::default(), &Bags::from([(1, bag)]));
+        assert_eq!(profiles[0].icon, Some(98));
+    }
+
+    #[test]
+    fn all_default_marks_have_both_svg_layers() {
+        for &(_, icon, _) in &CALLS {
+            assert!(crate::duo_icons::DUO.contains(&icon));
+        }
+        for icon in SPARE.iter().map(|p| p.0).chain(CALLS.iter().map(|p| p.1)) {
+            for suffix in [".svg", ".a.svg"] {
+                assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/icons/duo/{icon}{suffix}")).exists(), "{icon}{suffix}");
+            }
+        }
+    }
 
     #[test]
     fn a_flat_line_of_any_size_gets_steps_around_it() {

@@ -1147,6 +1147,7 @@ fn start_appeal(r: &mut Root, v: roblox::Violation, review: bool, window: &mut W
             w.close_dialog(cx);
         })
         .w(px(DIALOG_W))
+        .entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide)
         .centered()
         // (Only Cancel, Send and the × close it: a click beside it would throw away what was written.)
         .overlay_closable(false)

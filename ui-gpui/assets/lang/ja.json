@@ -1,5 +1,6 @@
 {
  "words": {
+  "gs.bagScope": "バッグの中と手に持っているアイテムのうち、確認できたものだけを表示しています。倉庫にほかのアイテムがある可能性があります。",
   "gs.onScreen": "{screen}に表示",
   "gs.onScreenN": "{screen}に{n}件",
   "gs.newSession": "このセッションで +{n}",

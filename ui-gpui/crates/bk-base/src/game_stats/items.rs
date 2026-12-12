@@ -72,33 +72,55 @@ pub fn screen_words(name: &str) -> String {
 /// A Roblox picture's asset id in words a game keeps ("rbxassetid://123", "…/asset/?id=123", "rbxthumb://…id=123"),
 /// or a bare number when `named` (the attribute is called an image or icon).
 fn asset_in(v: &Value, named: bool) -> Option<i64> {
-    if let Some(n) = v.as_f64() {
-        return (named && n >= 1. && n.fract() == 0.).then_some(n as i64);
+    let Some(raw) = v.as_str() else {
+        if !named {
+            return None;
+        }
+        return v.as_i64().filter(|n| *n > 0).or_else(|| {
+            let n = v.as_f64()?;
+            (n >= 1. && n < (1u64 << 53) as f64 && n.fract() == 0.).then_some(n as i64)
+        });
+    };
+    let lower = raw.trim().to_ascii_lowercase();
+    let digits = |s: &str| -> Option<i64> {
+        if !s.bytes().all(|b| b.is_ascii_digit()) { return None }
+        s.parse::<i64>().ok().filter(|n| *n > 0)
+    };
+    if let Some(id) = lower.strip_prefix("rbxassetid://") {
+        return digits(id);
     }
-    let t = v.as_str()?.trim();
-    let lower = t.to_ascii_lowercase();
-    let digits = |s: &str| -> Option<i64> { s.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<i64>().ok().filter(|n| *n > 0) };
-    if let Some(rest) = lower.strip_prefix("rbxassetid://") {
-        return digits(rest);
+    let query = lower.strip_prefix("rbxthumb://type=asset&").or_else(|| {
+        let url = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
+        let (path, query) = url.split_once('?')?;
+        matches!(path.trim_end_matches('/'), "www.roblox.com/asset" | "roblox.com/asset").then_some(query)
+    });
+    if let Some(query) = query {
+        let mut ids = query.split('&').filter_map(|pair| pair.strip_prefix("id="));
+        let id = digits(ids.next()?)?;
+        return ids.next().is_none().then_some(id);
     }
-    if lower.contains("roblox.com/asset") || lower.starts_with("rbxthumb://") {
-        let at = lower.find("id=")?;
-        return digits(&lower[at + 3..]);
-    }
-    if named && !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) {
-        return digits(t);
-    }
-    None
+    if named { digits(&lower) } else { None }
 }
 
-/// A picture the game keeps on the thing itself, when Roblox's own (its TextureId) is empty: an attribute holding an
-/// image's address, one named for an image or icon first.
+/// A single unambiguous image reference. A sound, animation or other arbitrary
+/// asset reference is not evidence for a picture of the item.
 fn picture_in(attributes: &Map<String, Value>) -> i64 {
-    let named = |k: &str| {
-        let k = k.to_ascii_lowercase();
-        ["image", "icon", "texture", "decal", "thumbnail", "picture"].iter().any(|w| k.contains(w))
-    };
-    attributes.iter().filter(|(k, _)| named(k)).find_map(|(_, v)| asset_in(v, true)).or_else(|| attributes.values().find_map(|v| asset_in(v, false))).unwrap_or(0)
+    let mut found = None;
+    for (key, value) in attributes {
+        let key = key.to_ascii_lowercase().replace(['_', '-'], "");
+        let stem = key.strip_suffix("id").unwrap_or(&key);
+        let named = ["image", "icon", "texture", "decal", "thumbnail", "picture"].iter().any(|w| stem.ends_with(w));
+        if !named && !value.as_str().is_some_and(|s| s.trim().to_ascii_lowercase().starts_with("rbxthumb://type=asset&")) {
+            continue;
+        }
+        if let Some(id) = asset_in(value, named) {
+            if found.is_some_and(|n| n != id) {
+                return 0;
+            }
+            found = Some(id);
+        }
+    }
+    found.unwrap_or_default()
 }
 
 /// A thing left with its class's own name ("Tool"): the game never named it, so there is nothing to tell of it.
@@ -108,9 +130,7 @@ fn unnamed(t: &Thing) -> bool {
 
 /// A thing as kept: its picture from its own attributes when Roblox's is empty.
 fn filled(mut t: Thing) -> Thing {
-    if t.icon <= 0 {
-        t.icon = picture_in(&t.attributes);
-    }
+    t.resolve_icon();
     t
 }
 
@@ -125,6 +145,12 @@ pub fn amount(t: &Thing) -> usize {
 }
 
 impl Thing {
+    fn resolve_icon(&mut self) {
+        if self.icon <= 0 {
+            self.icon = picture_in(&self.attributes);
+        }
+    }
+
     /// What kind of thing it is: the game's DisplayName ("Golden Gargoyle" is a Gargoyle), else its name.
     pub fn kind(&self) -> &str {
         self.attributes.get("DisplayName").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or(&self.name)
@@ -161,6 +187,14 @@ fn counts(things: &[Thing]) -> BTreeMap<String, u32> {
 }
 
 impl Bag {
+    /// Same migration for the on-disk store and for offline replay.
+    pub fn restore_items(&mut self) {
+        self.things.retain(|t| !unnamed(t));
+        for t in &mut self.things {
+            t.resolve_icon();
+        }
+    }
+
     /// A new list, carrying the session over from the last one: when it started, what it started with, the last
     /// thing that came in.
     pub fn carry(prev: Option<&Bag>, things: Vec<Thing>, now: i64) -> Bag {
@@ -296,7 +330,7 @@ static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(|| {
     // (Bags kept before things were given their own pictures and unnamed ones left out, made so as they're read.)
     for bags in kept.bags.values_mut() {
         for bag in bags.values_mut() {
-            bag.things = std::mem::take(&mut bag.things).into_iter().filter(|t| !unnamed(t)).map(filled).collect();
+            bag.restore_items();
         }
     }
     Mutex::new(kept)
@@ -391,6 +425,16 @@ fn join_in(kept: &mut Kept, place: i64, universe: i64) -> bool {
         }
     }
     moved
+}
+
+/// Read a game's items without copying the whole inventory on each frame.
+/// Keep the callback to local, in-memory work only.
+pub fn with_bags<R>(key: &str, read: impl FnOnce(&BTreeMap<i64, Bag>) -> R) -> R {
+    let kept = KEPT.hold();
+    match kept.bags.get(key) {
+        Some(bags) => read(bags),
+        None => read(&BTreeMap::new()),
+    }
 }
 
 /// The bags kept for a game, by user id.
@@ -654,6 +698,31 @@ mod tests {
         let held = held_in(&bags, &BTreeMap::new());
         assert_eq!(held.iter().find(|h| h.kind == "Beast 9").and_then(|h| h.group.clone()).as_deref(), Some("Pets"));
         assert_eq!(held.iter().find(|h| h.kind == "Trap").and_then(|h| h.group.clone()).as_deref(), Some("Gear"));
+    }
+
+    #[test]
+    fn item_images_reject_unrelated_or_ambiguous_ids() {
+        use serde_json::json;
+        let cases = [
+            (json!({"OriginalImage": "http://www.roblox.com/asset/?id=765"}), 765),
+            (json!({"Icon": "rbxassetid://456", "ImageId": 456}), 456),
+            (json!({"TextureID": "123"}), 123),
+            (json!({"Texture": "rbxthumb://type=Asset&id=321&w=150&h=150"}), 321),
+            (json!({"Audio": "rbxassetid://123", "IconScale": 3}), 0),
+            (json!({"Icon": "https://notroblox.com/asset/?id=777"}), 0),
+            (json!({"Icon": "https://www.roblox.com/asset/?id=12&id=34"}), 0),
+            (json!({"OwnerId": 123, "ItemId": 88, "OriginalImage": ""}), 0),
+            (json!({"Image": "https://other.example/?id=777", "IconId": -2}), 0),
+            (json!({"Image": "rbxassetid://456", "Icon": 789}), 0),
+        ];
+        for (attrs, expected) in cases {
+            let mut item: super::Thing = serde_json::from_value(json!({"name": "sample", "attributes": attrs})).unwrap();
+            item.resolve_icon();
+            assert_eq!(item.icon, expected);
+            item.icon = 42;
+            item.resolve_icon();
+            assert_eq!(item.icon, 42);
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 {
  "words": {
+  "gs.bagScope": "แสดงเฉพาะไอเทมที่พบในกระเป๋าหรือในมือ อาจมีไอเทมอื่นอยู่ในคลัง",
   "gs.onScreen": "อยู่ใน {screen}",
   "gs.onScreenN": "{n} อยู่ใน {screen}",
   "gs.newSession": "+{n} ในรอบนี้",

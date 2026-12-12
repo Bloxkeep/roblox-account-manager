@@ -1,5 +1,6 @@
 {
  "words": {
+  "gs.bagScope": "Só aparecem os itens detectados na mochila ou na mão. Pode haver outros no depósito.",
   "gs.onScreen": "Em {screen}",
   "gs.onScreenN": "{n} em {screen}",
   "gs.newSession": "+{n} nesta sessão",

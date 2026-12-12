@@ -1,5 +1,6 @@
 {
  "words": {
+  "gs.bagScope": "Показаны только предметы, замеченные в рюкзаке или в руках. В хранилище могут быть и другие.",
   "gs.onScreen": "В {screen}",
   "gs.onScreenN": "{n} в {screen}",
   "gs.newSession": "+{n} за сессию",

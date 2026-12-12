@@ -1,5 +1,6 @@
 {
  "words": {
+  "gs.bagScope": "Hanya barang yang terlihat di tas atau di tangan yang ditampilkan. Mungkin masih ada barang lain di penyimpanan.",
   "gs.onScreen": "Di {screen}",
   "gs.onScreenN": "{n} di {screen}",
   "gs.newSession": "+{n} sesi ini",

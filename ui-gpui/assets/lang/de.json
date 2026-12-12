@@ -1,5 +1,6 @@
 {
  "words": {
+  "gs.bagScope": "Hier siehst du nur Gegenstände aus dem Rucksack oder der Hand. Im Lager können weitere liegen.",
   "gs.onScreen": "In {screen}",
   "gs.onScreenN": "{n} in {screen}",
   "gs.newSession": "+{n} in dieser Sitzung",

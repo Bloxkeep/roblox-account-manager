@@ -1,5 +1,6 @@
 {
  "words": {
+  "gs.bagScope": "Mga gamit lang na nakita sa bag o hawak ng karakter ang nakalista. Maaaring may iba pa sa imbakan.",
   "gs.onScreen": "Nasa {screen}",
   "gs.onScreenN": "{n} nasa {screen}",
   "gs.newSession": "+{n} ngayong session",

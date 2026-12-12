@@ -1,5 +1,6 @@
 {
  "words": {
+  "gs.bagScope": "Yalnızca çantada veya elde görülen eşyalar gösterilir. Depoda başka eşyalar olabilir.",
   "gs.onScreen": "{screen} içinde",
   "gs.onScreenN": "{screen} içinde {n}",
   "gs.newSession": "Bu oturumda +{n}",

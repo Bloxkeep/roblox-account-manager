@@ -1327,7 +1327,7 @@ fn props(root: &Root, k: &Ctx, x: &setup::Seen, w: f32, cx: &mut Context<Root>) 
     }, cx);
     let agg_body = div().flex().flex_col().gap(px(8.)).child(agg_row).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(if text { "gs.cust.aggText" } else { "gs.cust.aggNote" })));
 
-    let no_total = text || p.agg == setup::Agg::Each;
+    let no_total = p.agg == setup::Agg::Each;
     let this = cx.entity().downgrade();
     let switch_row = |id: &'static str, words: String, note: Option<String>, on: bool, off: bool, set: fn(&mut setup::Pick, bool)| {
         let this = this.clone();
@@ -1554,8 +1554,15 @@ fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collect
         pool = pool.child(div().py(px(24.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr(none)));
     }
     let mut last_group: Option<&str> = None;
-    for (i, x) in listed.iter().skip(at * EDIT_ROWS).take(EDIT_ROWS).enumerate() {
-        let grouped = in_group(x) >= 2;
+    // A group heads only rows that stand together on this page: one whose kin sit elsewhere in the list (or on
+    // another page) stays a plain row that says where it is, not a heading over rows of other places.
+    let shown: Vec<_> = listed.iter().skip(at * EDIT_ROWS).take(EDIT_ROWS).collect();
+    let kin = |j: usize| -> bool {
+        let p = parent_of(&shown[j].path);
+        (j > 0 && parent_of(&shown[j - 1].path) == p) || shown.get(j + 1).is_some_and(|n| parent_of(&n.path) == p)
+    };
+    for (i, x) in shown.iter().copied().enumerate() {
+        let grouped = in_group(x) >= 2 && kin(i);
         if grouped && last_group != Some(parent_of(&x.path)) {
             pool = pool.child(
                 div()
@@ -1574,7 +1581,11 @@ fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collect
         let tracked_now = k.list.iter().any(|y| y.path == x.path);
         let was_hidden = !tracked_now && is_hidden(k.s, &x.path);
         let name = if x.name.is_empty() || tab != 2 { setup::name_for(x) } else { x.name.clone() };
-        let sample = if x.text.is_empty() { String::new() } else { x.text.clone() };
+        // (A whole number read as one with a decimal point, "999.0", says "999".)
+        let sample = match x.text.strip_suffix(".0") {
+            Some(whole) if !whole.is_empty() && whole.trim_start_matches('-').bytes().all(|b| b.is_ascii_digit()) => whole.to_string(),
+            _ => x.text.clone(),
+        };
         let mut end = div().flex().flex_none().items_center().gap(px(6.));
         if tracked_now {
             end = end.child(tint_pill(root.tr("gs.cust.tracking"), OK));

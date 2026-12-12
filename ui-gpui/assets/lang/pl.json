@@ -1,5 +1,6 @@
 {
  "words": {
+  "gs.bagScope": "Widać tylko przedmioty wykryte w plecaku lub w ręce. W magazynie mogą być też inne.",
   "gs.onScreen": "W {screen}",
   "gs.onScreenN": "{n} w {screen}",
   "gs.newSession": "+{n} w tej sesji",

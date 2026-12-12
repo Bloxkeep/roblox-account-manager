@@ -123,9 +123,32 @@ pub fn take(id: i64) -> Result<Setup, String> {
     let one = get(&format!("/setups/{id}?pc={}", pc()))?;
     let data = one.get("setup").and_then(|s| s.get("data")).cloned().ok_or("gone")?;
     let mut setup: Setup = serde_json::from_value(data).map_err(|e| e.to_string())?;
+    if !fits(&setup) {
+        return Err("bad".into());
+    }
     setup.from = Some(id);
     let _ = mark(id, "take");
     Ok(setup)
+}
+
+/// A setup taken from the Community holds only what the bot lets in (its setups.rs read_data): a real place, at most
+/// 24 numbers and 64 hidden ones, each read under the player ("Player/…", one line, 300 characters at most) with a
+/// name of 32 characters at most and one of the four kinds. Checked again here, so whatever the bot hands over, a
+/// setup can only point the stats reader at the player's own numbers.
+fn fits(setup: &Setup) -> bool {
+    let path_ok = |p: &str| p.starts_with("Player/") && p.encode_utf16().count() <= 300 && !p.contains(['\n', '\r']);
+    setup.place_id > 0
+        && setup.stats.len() <= 24
+        && setup.hide.len() <= 64
+        && setup.hide.iter().all(|h| path_ok(h))
+        && setup.stats.iter().all(|s| {
+            path_ok(&s.path)
+                && !s.name.trim().is_empty()
+                && s.name.encode_utf16().count() <= 32
+                && s.kind.as_deref().is_none_or(|k| ["number", "currency", "progress", "text"].contains(&k))
+        })
+        && setup.parked.is_empty()
+        && !setup.whole
 }
 
 /// Shares this PC's setup for its game (replacing the one shared before): its id.
@@ -141,4 +164,23 @@ pub fn share(setup: &Setup, game: &str, title: &str, note: &str, author: &str) -
 /// like | unlike | dislike | undislike | report | works | remove | take.
 pub fn mark(id: i64, what: &str) -> Result<(), String> {
     post(&format!("/setups/{id}/{what}"), json!({ "pc": pc() })).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_taken_setup_reads_only_the_players_own_numbers() {
+        let ok: Setup = serde_json::from_value(json!({"placeId": 5, "stats": [{"path": "Player/leaderstats/Coins", "name": "Coins", "kind": "currency"}]})).unwrap();
+        assert!(fits(&ok));
+        let outside: Setup = serde_json::from_value(json!({"placeId": 5, "stats": [{"path": "Workspace/Other/Coins", "name": "Coins"}]})).unwrap();
+        assert!(!fits(&outside));
+        let long: Setup = serde_json::from_value(json!({"placeId": 5, "stats": [{"path": "Player/a", "name": "x".repeat(40)}]})).unwrap();
+        assert!(!fits(&long));
+        let many: Setup = serde_json::from_value(json!({"placeId": 5, "stats": (0..25).map(|i| json!({"path": format!("Player/s{i}"), "name": "n"})).collect::<Vec<_>>()})).unwrap();
+        assert!(!fits(&many));
+        let odd_kind: Setup = serde_json::from_value(json!({"placeId": 5, "stats": [{"path": "Player/a", "name": "A", "kind": "script"}]})).unwrap();
+        assert!(!fits(&odd_kind));
+    }
 }
