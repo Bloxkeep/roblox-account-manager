@@ -228,16 +228,6 @@ fn spring(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     for i in 0..2 {
         butterfly(p, t, i, w, hgt, k);
     }
-    for i in 0..30u32 {
-        let fi = i as f32;
-        let sp = 30. * k * (0.7 + 0.6 * h(i + 211));
-        let span = hgt * 0.75;
-        let v = (h(i + 231) * span + t * sp).rem_euclid(span);
-        let x = w * (0.08 + 0.25 * h(i + 271)) + v * 1.2 + (t * 1.0 + fi * 1.7).sin() * 26. * k;
-        let y = hgt * 0.52 + v * 0.6;
-        let a = 0.9 * 1f32.min((span - v) / (span * 0.2)).min(v / (span * 0.08));
-        p.shape(&petal_shape(x, y, 6. * k, t * (1.2 + h(i + 9)) + fi), [0xf6b4c6, 0xfde0e6][i as usize % 2], a);
-    }
 }
 
 // ───────────────────────── Flame tree ─────────────────────────

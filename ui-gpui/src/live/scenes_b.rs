@@ -116,43 +116,98 @@ fn desert(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
 
 // ───────────────────────── Meadow ─────────────────────────
 
-/// The meadow's hills: foot (fraction of h), amplitude, waves, phase, colour.
-const MD_HILLS: [(f32, f32, f32, f32, u32); 4] =
-    [(0.62, 18., 1.3, 0.6, 0xb4d98b), (0.69, 22., 1.0, 2.0, 0x96c96a), (0.78, 26., 0.8, 3.6, 0x78b553), (0.90, 20., 1.2, 5.0, 0x5a9c3f)];
+/// The stream's course in the still (dev/scenes/meadow.py), drawn through these points as a Catmull-Rom curve.
+const MD_STREAM: [(f32, f32); 10] = [(560., 470.), (520., 520.), (600., 560.), (560., 610.), (430., 650.), (380., 700.), (460., 760.), (360., 810.), (160., 850.), (-30., 900.)];
+
+/// A point `u` (0–1) along the stream, in the picture's space.
+fn md_stream_at(u: f32) -> (f32, f32) {
+    let n = MD_STREAM.len() - 1;
+    let f = (u.clamp(0., 1.) * n as f32).min(n as f32 - 0.0001);
+    let i = f as usize;
+    let s = f - i as f32;
+    let q = |j: isize| MD_STREAM[j.clamp(0, n as isize) as usize];
+    let (p0, p1, p2, p3) = (q(i as isize - 1), q(i as isize), q(i as isize + 1), q(i as isize + 2));
+    let c = |a: f32, b: f32, c: f32, d: f32| 0.5 * (2. * b + (c - a) * s + (2. * a - 5. * b + 4. * c - d) * s * s + (3. * b - a - 3. * c + d) * s * s * s);
+    (c(p0.0, p1.0, p2.0, p3.0), c(p0.1, p1.1, p2.1, p3.1))
+}
 
 fn meadow(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
-    for i in 0..3u32 {
+    let s = w / 1600.;
+    // High wind: thin streaks crossing the sky left to right, each fading in and out on its way.
+    for i in 0..5u32 {
         let fi = i as f32;
-        let x = (fi / 3. * (w + 700. * k) + h(i + 3) * 200. * k + t * 7. * k).rem_euclid(w + 700. * k) - 350. * k;
-        cloud_soft(p, x, hgt * (0.12 + 0.09 * ((i * 2) % 3) as f32), (46. + 14. * h(i + 8)) * k, 0xffffff, 0.9 - 0.1 * fi);
+        let span = w + 900. * k;
+        let x0 = (h(i + 501) * span + t * (26. + 14. * h(i + 502)) * k).rem_euclid(span) - 600. * k;
+        let y0 = (40. + 150. * h(i + 503)) * s;
+        let len = (260. + 260. * h(i + 504)) * k;
+        let life = ((x0 + 600. * k) / span * PI).sin();
+        let pts: Vec<(f32, f32)> = (0..=12).map(|j| {
+            let v = j as f32 / 12.;
+            (x0 + v * len, y0 - (v * PI).sin() * 14. * k + v * 18. * k)
+        }).collect();
+        p.line(&pts, (1.6 + fi * 0.3) * k, 0xffffff, 0.55 * life);
     }
-    birds(p, t * 0.5, w * 0.55, hgt * 0.25, 4, 8. * k, 0x4f6f7a, 0.6, 31);
-    let (yb, amp, wv, ph, _) = MD_HILLS[3];
-    // Grass blades on the near meadow, bending as a gust passes left to right.
-    const BLADE: [u32; 3] = [0x3f8633, 0x4f9a3c, 0x67ad4a];
-    for i in 0..70u32 {
-        let fi = i as f32;
-        let x = h(i + 900) * w;
-        let y0 = hill_y(x, w, hgt * yb, amp * k, wv, ph);
-        let y = y0 + 6. * k + h(i + 910) * (hgt - y0);
-        let ln = (14. + 18. * h(i + 920)) * k * (0.6 + 0.6 * (y - y0) / (hgt - y0 + 1.));
-        let g = 0.5 + 0.5 * (t * 0.9 - x / w * 5.).sin();
-        let sw = (0.15 + 0.35 * g) * ln + (t * 2.1 + fi).sin() * 0.06 * ln;
-        p.line(&[(x, y), (x + sw * 0.35, y - ln * 0.55), (x + sw, y - ln)], 2. * k, BLADE[i as usize % 3], 0.9);
+    birds(p, t * 0.45, w * 0.58, hgt * 0.22, 4, 8. * k, 0x2f5f74, 0.5, 31);
+    // Glints running down the stream.
+    for i in 0..9u32 {
+        let u = (h(i + 520) + t * 0.035).rem_euclid(1.);
+        let (x, y) = md_stream_at(u);
+        let (x2, y2) = md_stream_at((u + 0.012).min(1.));
+        let a = (u * PI).sin() * (0.5 + 0.5 * (t * 3. + i as f32 * 1.7).sin());
+        p.line(&[(x * s, y * s - 1.5 * k), (x2 * s, y2 * s - 1.5 * k)], 2.2 * k, 0xe8fbff, 0.8 * a);
     }
-    // Flowers on stems, nodding in the same gust.
-    const BLOOM: [u32; 3] = [0xffffff, 0xf6d65e, 0xf2a7b8];
-    for i in 0..26u32 {
+    // The wild grass in the corner, leaning as gusts pass right to left, and its flowers nodding.
+    const LIGHT: [u32; 5] = [0xf2a531, 0xf7cf4b, 0xb9c94a, 0xe8842c, 0x5f9e3a];
+    const DEEP: [u32; 5] = [0xd9761f, 0xe0a52a, 0x7ea63a, 0xc45a1c, 0x2f6c2a];
+    for i in 0..46u32 {
         let fi = i as f32;
-        let x = h(i + 950) * w;
-        let y0 = hill_y(x, w, hgt * yb, amp * k, wv, ph);
-        let y = y0 + 20. * k + h(i + 960) * (hgt - y0 - 30. * k);
-        let ln = (22. + 16. * h(i + 970)) * k;
-        let g = 0.5 + 0.5 * (t * 0.9 - x / w * 5.).sin();
-        let sw = (0.1 + 0.3 * g) * ln + (t * 1.7 + fi * 1.3).sin() * 0.05 * ln;
-        let top = (x + sw, y - ln);
-        p.line(&[(x, y), (x + sw * 0.3, y - ln * 0.5), top], 1.8 * k, 0x3f7d30, 0.9);
-        p.dot(top.0, top.1, (3.5 + 2. * h(i + 980)) * k, BLOOM[i as usize % 3], 1.);
+        let bx = 940. + h(i + 540) * 660.;
+        let tt = (bx - 900.) / 720.;
+        let ln = (130. + 230. * h(i + 541)) * (0.45 + 0.75 * tt) * k;
+        let gust = 0.5 + 0.5 * (t * 1.1 + bx / 1600. * 6.).sin();
+        let lean = (-30. - 50. * gust + (t * 2.3 + fi).sin() * 6.) * k * (ln / (300. * k));
+        let (x, y) = (bx * s, hgt + 4. * k);
+        let wd = (4. + 6. * h(i + 542)) * k;
+        let c = (x + lean * 0.2, y - ln * 0.5);
+        let tip = (x + lean, y - ln);
+        let side = |d: f32| -> Vec<(f32, f32)> { (0..=8).map(|j| { let v = j as f32 / 8.; let a = (1. - v) * (1. - v); let b = 2. * (1. - v) * v; let e = v * v; (a * (x + d) + b * (c.0 + d * 0.5) + e * tip.0, a * y + b * c.1 + e * tip.1) }).collect() };
+        let mut blade = side(-wd);
+        let mut back = side(wd);
+        back.reverse();
+        blade.extend(back);
+        let n = i as usize % 5;
+        p.shape(&blade, if i % 2 == 0 { LIGHT[n] } else { DEEP[n] }, 0.95);
+    }
+    for i in 0..9u32 {
+        let fi = i as f32;
+        let x = (1010. + h(i + 560) * 580.) * s;
+        let ln = (220. + 200. * h(i + 561)) * k;
+        let gust = 0.5 + 0.5 * (t * 1.1 + x / w * 6.).sin();
+        let sway = (-18. - 26. * gust + (t * 1.7 + fi * 1.3).sin() * 5.) * k;
+        let top = (x + sway, hgt - ln);
+        p.line(&[(x, hgt), (x + sway * 0.3, hgt - ln * 0.5), top], 2.4 * k, 0x4f8f34, 0.95);
+        match i % 3 {
+            0 => {
+                for j in 0..8 {
+                    let a = j as f32 / 8. * 2. * PI + t * 0.2;
+                    p.shape(&[top, (top.0 + (a - 0.28).cos() * 14. * k, top.1 + (a - 0.28).sin() * 10. * k), (top.0 + (a + 0.28).cos() * 14. * k, top.1 + (a + 0.28).sin() * 10. * k)], 0x3f6fd6, 1.);
+                }
+                p.dot(top.0, top.1, 3.6 * k, 0x24357a, 1.);
+            }
+            1 => {
+                p.dot(top.0 - 4.5 * k, top.1, 8. * k, 0xe2401f, 1.);
+                p.dot(top.0 + 4.5 * k, top.1, 8. * k, 0xf05a2a, 1.);
+                p.dot(top.0, top.1 - 3.5 * k, 7. * k, 0xf46a33, 1.);
+                p.dot(top.0, top.1, 2.8 * k, 0x3a1a10, 1.);
+            }
+            _ => {
+                for j in 0..10 {
+                    let a = j as f32 / 10. * 2. * PI;
+                    p.dot(top.0 + a.cos() * 7. * k, top.1 + a.sin() * 5. * k, 3. * k, 0xffffff, 1.);
+                }
+                p.dot(top.0, top.1, 3.6 * k, 0xf5c22c, 1.);
+            }
+        }
     }
 }
 
