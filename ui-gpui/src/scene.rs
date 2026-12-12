@@ -654,7 +654,7 @@ fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) 
             Some(b) => b.into(),
             None => std::fs::read(user?).ok()?.into(),
         };
-        let pic = draw(&bytes, key.file.to_ascii_lowercase().ends_with(".svg"), key.whole, key.w, key.h, key.blur, under, veil)?;
+        let pic = draw(&bytes, key.file.to_ascii_lowercase().ends_with(".svg"), crate::theme::is_pixel_art(&key.file), key.whole, key.w, key.h, key.blur, under, veil)?;
         let frosted = (key.frost > 0).then(|| frosted(&pic, key.frost, key.sat as f32 / 100.));
         let extremes = frosted.as_ref().map(extremes);
         // (A slow one is said: the fade waits for it, and a pick that waits long is felt.)
@@ -678,7 +678,9 @@ fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) 
 /// shows it (each side at most 1.6 times the window's: a very wide or tall picture is cut that far, in its middle).
 /// Cut to the window's exact size, every size had a picture framed its own way, and a window changing size showed
 /// the old one stretched and then jumped to the new one.
-fn draw(bytes: &[u8], svg: bool, whole: bool, w: u32, h: u32, blur: u32, under: Rgba, veil: Option<Rgba>) -> Option<image::RgbaImage> {
+///
+/// `pixels`: pixel art, made bigger in square blocks (crate::theme::is_pixel_art).
+fn draw(bytes: &[u8], svg: bool, pixels: bool, whole: bool, w: u32, h: u32, blur: u32, under: Rgba, veil: Option<Rgba>) -> Option<image::RgbaImage> {
     // The size drawn: `w`×`h`, or the whole picture's at the scale `s` that covers them.
     let drawn = |sw: f32, sh: f32, s: f32| -> (u32, u32) {
         if !whole {
@@ -716,7 +718,7 @@ fn draw(bytes: &[u8], svg: bool, whole: bool, w: u32, h: u32, blur: u32, under: 
         let (w, h) = drawn(sw as f32, sh as f32, s);
         let (cw, ch) = (((w as f32 / s).round() as u32).clamp(1, sw), ((h as f32 / s).round() as u32).clamp(1, sh));
         // (Its middle read straight into the size drawn, a row at a time: images::resize_part.)
-        crate::images::resize_part(&src, ((sw - cw) / 2, (sh - ch) / 2, cw, ch), w, h, crate::images::Kernel::Triangle)
+        crate::images::resize_part(&src, ((sw - cw) / 2, (sh - ch) / 2, cw, ch), w, h, if pixels { crate::images::Kernel::Nearest } else { crate::images::Kernel::Triangle })
     };
     let (w, h) = pic.dimensions();
     if blur > 0 {

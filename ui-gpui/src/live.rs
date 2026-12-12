@@ -30,7 +30,8 @@ const STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
 const MOVING: [&str; 11] = ["koipond", "fireflies", "rainglass", "blockworld", "peachfall", "starrynight", "greatwave", "waterlilies", "cubism", "blocksart", "goldleaf"];
 
 pub fn of(file: &str) -> Option<&'static str> {
-    let id = file.strip_prefix("scene-")?.strip_suffix(".svg")?;
+    let id = file.strip_prefix("scene-")?;
+    let id = id.strip_suffix(".svg").or_else(|| id.strip_suffix(".png"))?;
     MOVING.into_iter().chain(scenes::all()).find(|t| *t == id)
 }
 
