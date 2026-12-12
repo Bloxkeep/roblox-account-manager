@@ -55,6 +55,28 @@ pub const SESSION_GAP: i64 = 600;
 /// How often the file is written while numbers come in.
 const SAVE_EVERY: i64 = 60;
 
+/// The accounts' numbers of one stat put together as the page shows it (`agg`), from the accounts that have one: an
+/// account without a number is left out, never counted as 0. None when none has one, or for Each (no total).
+pub fn combine(vals: &[f64], agg: setup::Agg, kind: Kind) -> Option<f64> {
+    use setup::Agg;
+    if vals.is_empty() {
+        return None;
+    }
+    let agg = match (agg, kind) {
+        (Agg::Auto, Kind::Progress) => Agg::Max,
+        (Agg::Auto, Kind::Time) => Agg::Min,
+        (Agg::Auto, _) => Agg::Sum,
+        (a, _) => a,
+    };
+    match agg {
+        Agg::Max => Some(vals.iter().copied().fold(f64::MIN, f64::max)),
+        Agg::Min => Some(vals.iter().copied().fold(f64::MAX, f64::min)),
+        Agg::Avg => Some(vals.iter().sum::<f64>() / vals.len() as f64),
+        Agg::Each => None,
+        _ => Some(vals.iter().sum()),
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -70,6 +92,10 @@ pub enum Kind {
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Stat {
     pub name: String,
+    /// Where the collector reads it in the game, when it says: the number's history goes by it, so a name the player
+    /// changes keeps the same line (empty for numbers kept before collectors said it, matched by name).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
     pub kind: Kind,
     /// The latest number (0 for a word).
     pub value: f64,
@@ -732,6 +758,11 @@ fn kind_of(word: &str) -> Option<Kind> {
     }
 }
 
+/// Where a report's number is read in the game, when the collector says it.
+fn path_of(raw: &Value) -> Option<&str> {
+    raw.get("path").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty() && p.len() <= 512)
+}
+
 fn clip(s: &str, n: usize) -> String {
     s.trim().chars().take(n).collect()
 }
@@ -792,17 +823,23 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
         }
     }
     acc.at = now;
-    // (A report holds every number tracked: one it no longer holds was turned off or isn't a stat.)
+    // (A report holds every number tracked: one it no longer holds was turned off or isn't a stat. A number kept with
+    // its place in the game is looked for by it, so one sent under a new name is still there.)
     if !muted {
         let sent: std::collections::HashSet<String> = stats.keys().map(|n| clip(n, MOST_NAME)).collect();
+        let paths: std::collections::HashSet<&str> = stats.values().filter_map(path_of).collect();
         // (A number another place of the game sent stays: the lobby doesn't send a match's wave.)
-        acc.stats.retain(|s| sent.contains(&s.name) || (s.place > 0 && s.place != place));
+        acc.stats.retain(|s| {
+            let still = if !s.path.is_empty() && !paths.is_empty() { paths.contains(s.path.as_str()) } else { sent.contains(&s.name) };
+            still || (s.place > 0 && s.place != place)
+        });
     }
     for (name, raw) in stats.iter().filter(|_| !muted) {
         let name = clip(name, MOST_NAME);
         if name.is_empty() {
             continue;
         }
+        let path = path_of(raw).unwrap_or_default();
         let max = raw.as_object().and_then(|o| o.get("max")).and_then(Value::as_f64).filter(|m| m.is_finite() && *m > 0.).unwrap_or(0.);
         let (raw, said, icon) = match raw {
             Value::Object(o) => (o.get("value").cloned().unwrap_or(Value::Null), o.get("kind").and_then(Value::as_str).and_then(kind_of), o.get("icon").and_then(asset_id)),
@@ -819,7 +856,13 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
             (Some(k), Some(_)) => k,
             (None, Some(_)) => acc.stat(&name).map(|s| s.kind).filter(|k| *k != Kind::Text).unwrap_or(Kind::Number),
         };
-        let i = match acc.stats.iter().position(|s| s.name == name) {
+        // (By where it's read first; by name only one kept without a place in the game, or before collectors said it.)
+        let found = acc
+            .stats
+            .iter()
+            .position(|s| !path.is_empty() && s.path == path)
+            .or_else(|| acc.stats.iter().position(|s| s.name == name && (s.path.is_empty() || path.is_empty() || s.path == path)));
+        let i = match found {
             Some(i) => i,
             None => {
                 if acc.stats.len() >= MOST_STATS {
@@ -830,6 +873,10 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
             }
         };
         let s = &mut acc.stats[i];
+        s.name = name.clone();
+        if !path.is_empty() {
+            s.path = path.to_owned();
+        }
         s.kind = kind;
         s.place = place;
         s.max = max;
@@ -837,10 +884,9 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
             s.icon = icon;
         }
         if kind == Kind::Text {
+            // (The numbers it had stay: a player trying "text" on a number and back keeps its line.)
             s.text = text;
             s.value = 0.;
-            s.points.clear();
-            s.recent.clear();
             continue;
         }
         let value = number.unwrap_or(0.);
@@ -1123,6 +1169,46 @@ mod tests {
     }
 
     #[test]
+    fn a_renamed_number_keeps_its_history() {
+        let mut st = Store::default();
+        let send = |st: &mut Store, stats: Value, at: i64| {
+            let v = serde_json::json!({"userId": 7, "placeId": 1, "game": "G", "stats": stats});
+            record(st, 7, v["stats"].as_object().unwrap(), &v, at);
+        };
+        // Kept before collectors said where a number is read (no path), then a collector that says it.
+        send(&mut st, serde_json::json!({"Beli": 100}), 1000);
+        send(&mut st, serde_json::json!({"Beli": {"value": 150, "path": "Player/Data/Beli"}}), 1060);
+        assert_eq!(st.games["p1"][&7].stat("Beli").unwrap().path, "Player/Data/Beli");
+        // The player names it Money: the same number, its line and session go on.
+        send(&mut st, serde_json::json!({"Money": {"value": 210, "path": "Player/Data/Beli"}}), 1120);
+        let a = &st.games["p1"][&7];
+        assert!(a.stat("Beli").is_none());
+        let money = a.stat("Money").unwrap();
+        assert_eq!(money.points.iter().map(|p| p.1).collect::<Vec<_>>(), [100., 150., 210.]);
+        assert_eq!(money.session_gain(), Some(110.));
+        // A name taken over by another number doesn't take the old one's history.
+        send(&mut st, serde_json::json!({"Money": {"value": 5, "path": "Player/Data/Gems"}}), 1180);
+        let a = &st.games["p1"][&7];
+        assert_eq!(a.stats.len(), 1);
+        assert_eq!(a.stat("Money").unwrap().points, vec![(1180, 5.)]);
+    }
+
+    #[test]
+    fn turning_a_number_to_text_and_back_keeps_its_line() {
+        let mut st = Store::default();
+        let send = |st: &mut Store, value: Value, at: i64| {
+            let v = serde_json::json!({"userId": 7, "placeId": 1, "game": "G", "stats": {"Level": value}});
+            record(st, 7, v["stats"].as_object().unwrap(), &v, at);
+        };
+        send(&mut st, serde_json::json!({"value": 10, "path": "Player/Level"}), 1000);
+        send(&mut st, serde_json::json!({"value": "10", "kind": "text", "path": "Player/Level"}), 1060);
+        assert_eq!(st.games["p1"][&7].stat("Level").unwrap().kind, Kind::Text);
+        send(&mut st, serde_json::json!({"value": 12, "path": "Player/Level"}), 1120);
+        let level = st.games["p1"][&7].stat("Level").unwrap().clone();
+        assert_eq!(level.points.iter().map(|p| p.1).collect::<Vec<_>>(), [10., 12.]);
+    }
+
+    #[test]
     fn a_bar_keeps_its_goal_and_a_timer_is_a_time() {
         let mut st = Store::default();
         let v = serde_json::json!({"userId": 7, "placeId": 1, "game": "Eggs", "stats": {
@@ -1213,7 +1299,7 @@ mod tests {
 
     #[test]
     fn spending_is_not_a_loss() {
-        let stat = Stat { name: "Money".into(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, place: 0, start: None, max: 0., points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new() };
+        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, place: 0, start: None, max: 0., points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new() };
         let (up, down) = stat.flows(0, 3600).unwrap();
         assert!((up - 1.3).abs() < 1e-9 && (down - 4.3).abs() < 1e-9, "{up} {down}");
         assert_eq!(stat.flows(4000, 5000), None);
@@ -1234,7 +1320,7 @@ mod tests {
         let shown = |t: i64| ((1e9 + 111. * t as f64) / 1e5).floor() * 1e5;
         let mut points: Vec<(i64, f64)> = (0..=3000).step_by(60).map(|t| (t, shown(t))).collect();
         points.extend((7200..=10_800).step_by(60).map(|t| (t, shown(t))));
-        let stat = Stat { name: "Money".into(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, place: 0, start: None, max: 0., points, recent: VecDeque::new() };
+        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, place: 0, start: None, max: 0., points, recent: VecDeque::new() };
         let per_sec = stat.per_hour(10_800).unwrap() / 3600.;
         assert!((per_sec - 111.).abs() < 10., "{per_sec}");
     }
@@ -1279,5 +1365,26 @@ mod label_tests {
         assert_eq!(label("WaveNumber"), "Wave Number");
         assert_eq!(label("time_to_go"), "Time To Go");
         assert_eq!(label("hp_max"), "HP Max");
+    }
+}
+
+#[cfg(test)]
+mod combine_tests {
+    use super::*;
+    use setup::Agg;
+
+    #[test]
+    fn totals_leave_out_accounts_without_a_number() {
+        let two = [8.45e6, 4.05e6];
+        assert_eq!(combine(&two, Agg::Sum, Kind::Currency), Some(12.5e6));
+        assert_eq!(combine(&two, Agg::Avg, Kind::Currency), Some(6.25e6));
+        assert_eq!(combine(&two, Agg::Max, Kind::Currency), Some(8.45e6));
+        assert_eq!(combine(&two, Agg::Min, Kind::Currency), Some(4.05e6));
+        assert_eq!(combine(&two, Agg::Each, Kind::Currency), None);
+        assert_eq!(combine(&[], Agg::Sum, Kind::Currency), None);
+        // Auto: the highest of a progress, the soonest of a time left, else the sum.
+        assert_eq!(combine(&[3., 7.], Agg::Auto, Kind::Progress), Some(7.));
+        assert_eq!(combine(&[30., 12.], Agg::Auto, Kind::Time), Some(12.));
+        assert_eq!(combine(&[3., 7.], Agg::Auto, Kind::Number), Some(10.));
     }
 }

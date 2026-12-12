@@ -15,6 +15,64 @@ pub struct Pick {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// How the page puts the accounts' numbers together (the app's own: the collector doesn't read it).
+    #[serde(default, skip_serializing_if = "Agg::is_auto")]
+    pub agg: Agg,
+    /// Left off the page's tiles, or off the accounts' table, while still tracked.
+    #[serde(default, rename = "noCard", skip_serializing_if = "is_false")]
+    pub no_card: bool,
+    #[serde(default, rename = "noColumn", skip_serializing_if = "is_false")]
+    pub no_column: bool,
+    /// Where it stood in the list when it was turned off (a parked pick's), to come back there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<usize>,
+}
+
+impl Pick {
+    pub fn new(path: impl Into<String>, name: impl Into<String>, kind: Option<String>) -> Self {
+        Self { path: path.into(), name: name.into(), kind, ..Self::default() }
+    }
+    /// What the collector reads and players share: where it sits, its name and kind (how one PC shows it stays there).
+    pub fn core(&self) -> Self {
+        Self::new(self.path.clone(), self.name.clone(), self.kind.clone())
+    }
+}
+
+/// How a number of several accounts is put together on the game's page. Auto: summed, the highest for progress, the
+/// soonest for a time left. Each: no total at all, every account's own number in the table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Agg {
+    Sum,
+    Avg,
+    Max,
+    Min,
+    Each,
+    /// (Last: a word this build doesn't know reads as this one.)
+    #[default]
+    #[serde(other)]
+    Auto,
+}
+
+impl Agg {
+    pub const ALL: [Agg; 6] = [Agg::Auto, Agg::Sum, Agg::Avg, Agg::Max, Agg::Min, Agg::Each];
+    pub fn is_auto(&self) -> bool {
+        *self == Agg::Auto
+    }
+    pub fn key(self) -> &'static str {
+        match self {
+            Agg::Auto => "auto",
+            Agg::Sum => "sum",
+            Agg::Avg => "avg",
+            Agg::Max => "max",
+            Agg::Min => "min",
+            Agg::Each => "each",
+        }
+    }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -30,6 +88,13 @@ pub struct Setup {
     /// The shared setup this was taken from (Community), while it's unchanged: its "works" count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<i64>,
+    /// Picks turned off, kept with their name and kind for when they're turned on again (the collector reads only
+    /// `stats`; never shared).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parked: Vec<Pick>,
+    /// Kept the same in every place of the game (each place's file a copy), not for this place alone.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub whole: bool,
 }
 
 fn yes() -> bool {
@@ -38,10 +103,38 @@ fn yes() -> bool {
 
 impl Setup {
     pub fn new(place: i64) -> Self {
-        Self { place_id: place, stats: Vec::new(), hide: Vec::new(), auto: true, from: None }
+        Self { place_id: place, stats: Vec::new(), hide: Vec::new(), auto: true, from: None, parked: Vec::new(), whole: false }
     }
     pub fn pick(&self, path: &str) -> Option<&Pick> {
         self.stats.iter().find(|p| p.path == path)
+    }
+    /// Turns a pick off, keeping it aside with its name and kind.
+    pub fn park(&mut self, path: &str) {
+        if let Some(i) = self.stats.iter().position(|p| p.path == path) {
+            let mut pick = self.stats.remove(i);
+            pick.at = Some(i);
+            self.parked.retain(|p| p.path != path);
+            self.parked.push(pick);
+        }
+    }
+    /// A pick turned off before, taken back out (None if there's none).
+    pub fn unpark(&mut self, path: &str) -> Option<Pick> {
+        let i = self.parked.iter().position(|p| p.path == path)?;
+        Some(self.parked.remove(i))
+    }
+    /// Turns a pick on where it stood when it was turned off (the end, for a new one or one whose place is gone).
+    pub fn put_back(&mut self, mut pick: Pick) {
+        let at = pick.at.take().unwrap_or(usize::MAX).min(self.stats.len());
+        self.stats.retain(|p| p.path != pick.path);
+        self.stats.insert(at.min(self.stats.len()), pick);
+    }
+    /// Whether `name` is taken by another number than the one at `path` (case and outer spaces don't count): a picked
+    /// one, or one Bloxkeep shows by itself among `shown` (paths with their names).
+    pub fn name_taken<'a>(&self, path: &str, name: &str, shown: impl IntoIterator<Item = (&'a str, String)>) -> bool {
+        let same = |other: &str| other.trim().to_lowercase() == name.trim().to_lowercase();
+        let picked = self.stats.iter().any(|p| p.path != path && same(&p.name));
+        let found = shown.into_iter().any(|(p, n)| p != path && self.pick(p).is_none() && !self.hide.iter().any(|h| h == p) && same(&n));
+        picked || found
     }
 }
 
@@ -108,13 +201,35 @@ static UNIVERSES: Mutex<Option<HashMap<i64, i64>>> = Mutex::new(None);
 /// A place is of this universe: a game with no ready-made setup has its players' shared choice read, so the collector
 /// has it when the game is played.
 pub fn learn(place: i64, universe: i64) {
-    UNIVERSES.hold().get_or_insert_with(HashMap::new).insert(place, universe);
+    let new = UNIVERSES.hold().get_or_insert_with(HashMap::new).insert(place, universe) != Some(universe);
     if universe > 0 && !READY_MADE.iter().any(|g| g.universe == universe) {
         let _ = super::shared_picks::choice(universe);
     }
+    // (A place of a game whose setup is kept the same in every place gets its copy, for the collector to read.)
+    if new && universe > 0 && !file(place).exists()
+        && let Some(whole) = whole_of(place)
+    {
+        let _ = write(&whole);
+    }
 }
 
-fn universe_of(place: i64) -> Option<i64> {
+/// The other places known of a place's game.
+fn siblings(place: i64) -> Vec<i64> {
+    let Some(universe) = universe_of(place) else { return Vec::new() };
+    let mut out: Vec<i64> = UNIVERSES.hold().as_ref().map(|m| m.iter().filter(|(p, u)| **u == universe && **p != place).map(|(p, _)| *p).collect()).unwrap_or_default();
+    out.sort_unstable();
+    out
+}
+
+/// A setup another place of the game keeps for the whole game, as this place's.
+fn whole_of(place: i64) -> Option<Setup> {
+    siblings(place).into_iter().find_map(|other| {
+        let s: Setup = serde_json::from_slice(&std::fs::read(file(other)).ok()?).ok()?;
+        (s.whole && s.place_id == other).then(|| Setup { place_id: place, ..s })
+    })
+}
+
+pub fn universe_of(place: i64) -> Option<i64> {
     UNIVERSES.hold().as_ref().and_then(|m| m.get(&place).copied()).filter(|u| *u > 0)
 }
 
@@ -132,10 +247,10 @@ pub fn has_ready_made(place: i64) -> bool {
 /// together (shared_picks.rs) beside Bloxkeep's own finding, else Bloxkeep's own finding.
 pub fn fresh(place: i64) -> Setup {
     if let Some(g) = ready_made(place) {
-        return Setup { place_id: place, stats: g.stats.clone(), hide: g.hide.clone(), auto: false, from: None };
+        return Setup { place_id: place, stats: g.stats.clone(), hide: g.hide.clone(), auto: false, from: None, parked: Vec::new(), whole: false };
     }
     match universe_of(place).and_then(super::shared_picks::choice) {
-        Some(c) => Setup { place_id: place, stats: c.stats, hide: c.hide, auto: true, from: None },
+        Some(c) => Setup { place_id: place, stats: c.stats, hide: c.hide, auto: true, from: None, parked: Vec::new(), whole: false },
         None => Setup::new(place),
     }
 }
@@ -241,7 +356,7 @@ static LOADED: Mutex<Option<HashMap<i64, (SystemTime, Setup)>>> = Mutex::new(Non
 pub fn load(place: i64) -> Setup {
     let path = file(place);
     let Ok(stamp) = std::fs::metadata(&path).and_then(|m| m.modified()) else {
-        return fresh(place);
+        return whole_of(place).unwrap_or_else(|| fresh(place));
     };
     let mut kept = LOADED.hold();
     let map = kept.get_or_insert_with(HashMap::new);
@@ -262,10 +377,19 @@ pub fn load(place: i64) -> Setup {
 /// What the player changed from what the place was given is told to the bot for the game's shared choice (only while
 /// the online count is on: shared_picks::tell).
 pub fn save(setup: &Setup) -> Result<(), String> {
+    let was_whole = load(setup.place_id).whole;
     let done = write(setup);
+    // The game's other places: the same setup while it's for the whole game; each keeps the copy it has as its own
+    // when it stops being.
+    if done.is_ok() && (setup.whole || was_whole) {
+        for other in siblings(setup.place_id) {
+            let copy = if setup.whole { Setup { place_id: other, ..setup.clone() } } else { Setup { whole: false, ..load(other) } };
+            let _ = write(&copy);
+        }
+    }
     // (After writing: a load meanwhile may have kept the old one under the new file's time.)
     if let Some(map) = LOADED.hold().as_mut() {
-        map.remove(&setup.place_id);
+        map.clear();
     }
     if done.is_ok()
         && let Some(universe) = universe_of(setup.place_id)
@@ -412,8 +536,92 @@ mod tests {
     #[test]
     fn keeps_what_collector_reads() {
         let mut s = Setup::new(7);
-        s.stats.push(Pick { path: "Player/PlayerGui/A/B".into(), name: "Gems".into(), kind: Some("currency".into()) });
+        s.stats.push(Pick::new("Player/PlayerGui/A/B", "Gems", Some("currency".into())));
         let text = serde_json::to_string(&s).unwrap();
         assert!(text.contains("\"placeId\":7") && text.contains("\"auto\":true") && !text.contains("from"));
+    }
+}
+
+#[cfg(test)]
+mod park_tests {
+    use super::*;
+
+    fn pick(path: &str, name: &str, kind: &str) -> Pick {
+        Pick::new(path, name, Some(kind.into()))
+    }
+
+    #[test]
+    fn a_pick_turned_off_and_on_comes_back_as_it_was() {
+        let mut s = Setup::new(1);
+        s.stats.push(pick("Player/Data/Beli", "Money", "currency"));
+        s.park("Player/Data/Beli");
+        assert!(s.stats.is_empty());
+        // (Turned off twice: still one kept aside.)
+        s.park("Player/Data/Beli");
+        assert_eq!(s.parked.len(), 1);
+        let back = s.unpark("Player/Data/Beli").unwrap();
+        assert_eq!(back, Pick { at: Some(0), ..pick("Player/Data/Beli", "Money", "currency") });
+        assert!(s.parked.is_empty() && s.unpark("Player/Data/Beli").is_none());
+    }
+
+    #[test]
+    fn a_setup_from_before_parking_still_reads() {
+        let s: Setup = serde_json::from_str(r#"{"placeId":1,"stats":[{"path":"a","name":"A"}],"hide":[],"auto":true}"#).unwrap();
+        assert!(s.parked.is_empty());
+        assert!(!serde_json::to_string(&s).unwrap().contains("parked"));
+    }
+
+    #[test]
+    fn a_name_is_taken_whatever_its_case() {
+        let mut s = Setup::new(1);
+        s.stats.push(pick("a", "Beli", "currency"));
+        s.stats.push(pick("b", "Gems", "number"));
+        assert!(s.name_taken("b", "  beli ", []));
+        assert!(!s.name_taken("a", "Beli", []));
+        // One Bloxkeep shows by itself counts, unless it's hidden or picked.
+        assert!(s.name_taken("a", "Level", [("c", "Level".to_owned())]));
+        s.hide.push("c".into());
+        assert!(!s.name_taken("a", "Level", [("c", "Level".to_owned())]));
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn a_number_turned_back_on_goes_where_it_was() {
+        let mut s = Setup::new(1);
+        for (p, n) in [("a", "A"), ("b", "B"), ("c", "C")] {
+            s.stats.push(Pick::new(p, n, None));
+        }
+        s.stats[1].agg = Agg::Avg;
+        s.park("b");
+        let back = s.unpark("b").unwrap();
+        s.put_back(back);
+        assert_eq!(s.stats.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+        assert_eq!(s.stats[1].agg, Agg::Avg);
+        assert_eq!(s.stats[1].at, None);
+        // (One whose place is past the end now goes last.)
+        s.park("b");
+        s.park("c");
+        let back = s.unpark("b").unwrap();
+        s.put_back(back);
+        assert_eq!(s.stats.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+    }
+
+    #[test]
+    fn how_a_number_shows_is_kept_and_an_old_file_still_reads() {
+        let mut p = Pick::new("a", "A", Some("currency".into()));
+        p.agg = Agg::Max;
+        p.no_card = true;
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(text.contains("\"agg\":\"max\"") && text.contains("\"noCard\":true") && !text.contains("noColumn"));
+        assert_eq!(serde_json::from_str::<Pick>(&text).unwrap(), p);
+        // (A way of putting numbers together this build doesn't know reads as Auto, not as a broken file.)
+        let odd: Pick = serde_json::from_str(r#"{"path":"a","name":"A","agg":"median"}"#).unwrap();
+        assert_eq!(odd.agg, Agg::Auto);
+        assert!(!serde_json::to_string(&Pick::new("a", "A", None)).unwrap().contains("agg"));
+        assert_eq!(p.core(), Pick::new("a", "A", Some("currency".into())));
     }
 }

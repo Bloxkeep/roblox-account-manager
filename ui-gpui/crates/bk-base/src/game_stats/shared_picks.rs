@@ -111,7 +111,8 @@ pub fn changes(setup: &Setup, given: &Setup) -> (Vec<Pick>, Vec<String>) {
     if setup.from.is_some() {
         return (Vec::new(), Vec::new());
     }
-    let stats: Vec<Pick> = setup.stats.iter().filter(|p| path_ok(&p.path) && given.pick(&p.path) != Some(p)).cloned().collect();
+    // (How this PC shows a number, its total and where, is its own: only where it sits, its name and kind go.)
+    let stats: Vec<Pick> = setup.stats.iter().map(Pick::core).filter(|p| path_ok(&p.path) && given.pick(&p.path).map(Pick::core).as_ref() != Some(p)).collect();
     let mut hide: Vec<String> = setup.hide.iter().filter(|p| path_ok(p) && !given.hide.contains(p)).cloned().collect();
     for p in &given.stats {
         if setup.pick(&p.path).is_none() && path_ok(&p.path) && !hide.contains(&p.path) {
@@ -155,7 +156,7 @@ mod tests {
 
     #[test]
     fn only_what_the_player_changed_is_told() {
-        let pick = |path: &str, name: &str| Pick { path: path.into(), name: name.into(), kind: None };
+        let pick = |path: &str, name: &str| Pick::new(path, name, None);
         let mut given = Setup::new(1);
         given.stats = vec![pick("Player/a/Gems", "Gems"), pick("Player/a/Level", "Level")];
         let mut mine = given.clone();

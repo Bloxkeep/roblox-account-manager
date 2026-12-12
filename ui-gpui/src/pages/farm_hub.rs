@@ -51,11 +51,23 @@ pub struct Data {
     note: Boxed,
     share_busy: bool,
     edit_page: usize,
-    /// The tracked number whose kind menu is open (its path), and when one was last closed by a click outside.
-    kind_open: Option<String>,
-    kind_closed: Option<std::time::Instant>,
-    /// "Everything else" shows: 0 all, 1 what's saved with the account, 2 what's on the game's screens.
-    group: u8,
+    /// The tracked number open on the right (its path), or the Add list there.
+    chosen: Option<String>,
+    side: Side,
+    /// The Add list's tab (0 suggested, 1 all, 2 hidden) and where its numbers come from (0 any, see `SOURCES`).
+    add_tab: u8,
+    add_src: u8,
+    /// On a narrow window: the right side shown in the list's stead, and where the list was scrolled.
+    alone: bool,
+    list_at: Option<Point<Pixels>>,
+    /// The menus of the setup's head, and when one was last closed by a click outside.
+    more_open: bool,
+    more_closed: Option<std::time::Instant>,
+    scope_open: bool,
+    scope_closed: Option<std::time::Instant>,
+    /// Where the collector reads the open number, shown.
+    source_open: bool,
+    drag: Option<Drag>,
     hub: HubState,
 }
 
@@ -82,9 +94,18 @@ impl Default for Data {
             note: None,
             share_busy: false,
             edit_page: 0,
-            kind_open: None,
-            kind_closed: None,
-            group: 0,
+            chosen: None,
+            side: Side::Props,
+            add_tab: 0,
+            add_src: 0,
+            alone: false,
+            list_at: None,
+            more_open: false,
+            more_closed: None,
+            scope_open: false,
+            scope_closed: None,
+            source_open: false,
+            drag: None,
             hub: HubState::default(),
         }
     }
@@ -103,6 +124,9 @@ pub fn go(r: &mut Root, v: View) {
     r.farm_hub.edit_page = 0;
     r.farm_hub.sharing = false;
     r.farm_hub.renaming.take();
+    r.farm_hub.alone = false;
+    r.farm_hub.list_at = None;
+    r.farm_hub.drag = None;
 }
 
 /// The boxes the page types in, made the first time it is shown.
@@ -255,6 +279,23 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
 
 // ───────────────────────── a game's own setup ─────────────────────────
 
+/// What the right side of a game's setup shows: the number picked, or the list to add one from.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Side {
+    #[default]
+    Props,
+    Add,
+}
+
+/// A row being dragged to a new place: its path, and the list's order as it moves.
+struct Drag {
+    path: String,
+    order: Vec<String>,
+}
+
+/// One column at most this wide; under it the list and the number open one at a time.
+const TWO_AT: f32 = 900.;
+
 fn kind_guess(seen: &setup::Seen) -> &'static str {
     let lower = setup::name_for(seen).to_lowercase();
     if seen.value.is_none() {
@@ -271,6 +312,49 @@ fn kind_guess(seen: &setup::Seen) -> &'static str {
 /// On: tracked (Bloxkeep's own find not hidden, or the player's pick).
 fn is_on(s: &setup::Setup, seen: &setup::Seen) -> bool {
     s.pick(&seen.path).is_some() || (seen.auto && s.auto && !s.hide.contains(&seen.path))
+}
+
+/// Turned off by the player: kept aside with how it was shown, or one of Bloxkeep's finds said no to.
+fn is_hidden(s: &setup::Setup, path: &str) -> bool {
+    s.pick(path).is_none() && (s.parked.iter().any(|p| p.path == path) || s.hide.iter().any(|p| p == path))
+}
+
+/// The page's numbers in their order: the player's picks, then Bloxkeep's own finds it tracks by itself. A pick the
+/// collector hasn't seen this time is still listed (its value then unknown).
+fn tracked(s: &setup::Setup, all: &[setup::Seen]) -> Vec<setup::Seen> {
+    let mut on: Vec<setup::Seen> = s
+        .stats
+        .iter()
+        .map(|p| {
+            all.iter().find(|x| x.path == p.path).cloned().unwrap_or_else(|| setup::Seen {
+                path: p.path.clone(),
+                name: p.name.clone(),
+                from: if p.path.starts_with("Player/PlayerGui/") { "screen".into() } else { "value".into() },
+                ..Default::default()
+            })
+        })
+        .collect();
+    on.extend(all.iter().filter(|x| s.pick(&x.path).is_none() && is_on(s, x)).cloned());
+    on
+}
+
+/// A number's pick, made from what the collector saw when it has none yet (one Bloxkeep tracks by itself), with the
+/// ones over it in the list made picks too, so the list keeps its order.
+fn pick_of<'a>(s: &'a mut setup::Setup, path: &str, list: &[setup::Seen]) -> &'a mut setup::Pick {
+    if s.pick(path).is_none() {
+        let upto = list.iter().position(|x| x.path == path).map_or(0, |i| i + 1);
+        for x in &list[..upto] {
+            if s.pick(&x.path).is_none() {
+                let kind = x.found.clone().unwrap_or_else(|| kind_guess(x).to_owned());
+                let pick = s.unpark(&x.path).unwrap_or_else(|| setup::Pick::new(x.path.clone(), setup::name_for(x), Some(kind)));
+                s.stats.push(pick);
+            }
+        }
+        if s.pick(path).is_none() {
+            s.stats.push(setup::Pick::new(path, String::new(), None));
+        }
+    }
+    s.stats.iter_mut().find(|p| p.path == path).expect("made above")
 }
 
 fn change(place: i64, r: &mut Root, f: impl FnOnce(&mut setup::Setup), cx: &mut Context<Root>) {
@@ -292,6 +376,20 @@ fn change(place: i64, r: &mut Root, f: impl FnOnce(&mut setup::Setup), cx: &mut 
     cx.notify();
 }
 
+/// Changes how one tracked number is shown (its pick made first when it is one of Bloxkeep's own finds).
+fn edit(place: i64, path: &str, r: &mut Root, f: impl FnOnce(&mut setup::Pick), cx: &mut Context<Root>) {
+    let all = setup::seen(place).map(|x| x.stats).unwrap_or_default();
+    change(
+        place,
+        r,
+        |s| {
+            let list = tracked(s, &all);
+            f(pick_of(s, path, &list));
+        },
+        cx,
+    );
+}
+
 fn toggle(place: i64, seen: setup::Seen, on: bool, r: &mut Root, cx: &mut Context<Root>) {
     change(
         place,
@@ -299,11 +397,16 @@ fn toggle(place: i64, seen: setup::Seen, on: bool, r: &mut Root, cx: &mut Contex
         |s| {
             if on {
                 s.hide.retain(|p| *p != seen.path);
-                if !(seen.auto && s.auto) && s.pick(&seen.path).is_none() {
-                    s.stats.push(setup::Pick { path: seen.path.clone(), name: setup::name_for(&seen), kind: Some(kind_guess(&seen).into()) });
+                // (One turned off before comes back as it was: its name, kind, total and place in the list.)
+                if s.pick(&seen.path).is_none() {
+                    if let Some(pick) = s.unpark(&seen.path) {
+                        s.put_back(pick);
+                    } else if !(seen.auto && s.auto) {
+                        s.stats.push(setup::Pick::new(seen.path.clone(), setup::name_for(&seen), Some(kind_guess(&seen).into())));
+                    }
                 }
             } else {
-                s.stats.retain(|p| p.path != seen.path);
+                s.park(&seen.path);
                 if seen.auto && !s.hide.contains(&seen.path) {
                     s.hide.push(seen.path.clone());
                 }
@@ -313,49 +416,105 @@ fn toggle(place: i64, seen: setup::Seen, on: bool, r: &mut Root, cx: &mut Contex
     );
 }
 
-fn set_kind(place: i64, seen: setup::Seen, kind: String, r: &mut Root, cx: &mut Context<Root>) {
+/// "Not this": a suggestion the player turned down stays down.
+fn dismiss(place: i64, path: String, r: &mut Root, cx: &mut Context<Root>) {
     change(
         place,
         r,
-        |s| match s.stats.iter_mut().find(|p| p.path == seen.path) {
-            Some(p) => p.kind = Some(kind),
-            None => s.stats.push(setup::Pick { path: seen.path.clone(), name: setup::name_for(&seen), kind: Some(kind) }),
+        |s| {
+            if !s.hide.contains(&path) {
+                s.hide.push(path);
+            }
         },
         cx,
     );
 }
 
-fn start_rename(r: &mut Root, place: i64, path: String, now: String, window: &mut Window, cx: &mut Context<Root>) {
+/// The list in a new order (a row dragged): the rows down to the last one that moved become picks in that order.
+fn reorder(place: i64, order: Vec<String>, r: &mut Root, cx: &mut Context<Root>) {
+    let all = setup::seen(place).map(|x| x.stats).unwrap_or_default();
+    change(
+        place,
+        r,
+        |s| {
+            let list = tracked(s, &all);
+            let old: Vec<&str> = list.iter().map(|x| x.path.as_str()).collect();
+            let Some(last) = (0..order.len()).rev().find(|&i| old.get(i).copied() != Some(order[i].as_str())) else { return };
+            for p in &order[..=last] {
+                pick_of(s, p, &list);
+            }
+            let mut front: Vec<setup::Pick> = Vec::new();
+            for p in &order[..=last] {
+                if let Some(i) = s.stats.iter().position(|x| x.path == *p) {
+                    front.push(s.stats.remove(i));
+                }
+            }
+            front.append(&mut s.stats);
+            s.stats = front;
+        },
+        cx,
+    );
+}
+
+/// The name box holds the name of the number shown: put there when another is picked (the one typed before kept
+/// first, so a box that loses its focus later can't give the old words to the new number).
+fn show_name(r: &mut Root, place: i64, path: &str, name: &str, window: &mut Window, cx: &mut Context<Root>) {
+    let Some(e) = entity(&r.farm_hub.name) else { return };
+    if r.farm_hub.renaming.as_ref().is_some_and(|(p, x)| *p == place && x == path) {
+        return;
+    }
+    let typed = e.read(cx).value().trim().to_string();
+    finish_rename(r, typed, cx);
+    r.farm_hub.renaming = Some((place, path.to_owned()));
+    let name = name.to_owned();
+    e.update(cx, |st, cx| st.set_value(name, window, cx));
+}
+
+/// The same, from where no window is at hand (the first number shown, picked by the page itself).
+fn fill_name(r: &mut Root, place: i64, path: String, name: String, cx: &mut Context<Root>) {
     let Some(e) = entity(&r.farm_hub.name) else { return };
     r.farm_hub.renaming = Some((place, path));
-    e.update(cx, |st, cx| {
-        st.set_value(now, window, cx);
-        st.focus(window, cx);
-    });
-    cx.notify();
+    let Some(h) = cx.windows().first().copied() else { return };
+    cx.spawn(async move |_, cx| {
+        let _ = cx.update_window(h, |_, window, cx| e.update(cx, |st, cx| st.set_value(name, window, cx)));
+    })
+    .detach();
 }
 
 fn finish_rename(r: &mut Root, words: String, cx: &mut Context<Root>) {
-    let Some((place, path)) = r.farm_hub.renaming.take() else { return };
-    let words: String = words.chars().take(setup::MOST_NAME).collect();
+    let Some((place, path)) = r.farm_hub.renaming.clone() else { return };
+    let words: String = words.trim().chars().take(setup::MOST_NAME).collect::<String>().trim().to_owned();
     if words.is_empty() {
+        return;
+    }
+    let all = setup::seen(place).map(|s| s.stats).unwrap_or_default();
+    let now = setup::load(place);
+    let Some(x) = tracked(&now, &all).into_iter().find(|x| x.path == path) else { return };
+    if now.pick(&path).map_or_else(|| setup::name_for(&x), |p| p.name.clone()) == words {
+        return;
+    }
+    // (Two numbers of one name would reach the page as one and a stray: said here, and the old name stays.)
+    let shown = all.iter().filter(|x| x.auto && now.auto).map(|x| (x.path.as_str(), setup::name_for(x)));
+    if now.name_taken(&path, &words, shown) {
+        r.say(r.i18n.tv("gs.nameTaken", &[("name", &words)]), "bad");
         cx.notify();
         return;
     }
-    let seen = setup::seen(place).and_then(|s| s.stats.into_iter().find(|x| x.path == path));
-    change(
-        place,
-        r,
-        |s| match s.stats.iter_mut().find(|p| p.path == path) {
-            Some(p) => p.name = words,
-            None => s.stats.push(setup::Pick { path: path.clone(), name: words, kind: seen.as_ref().map(|x| kind_guess(x).to_owned()) }),
-        },
-        cx,
-    );
-    cx.notify();
+    edit(place, &path, r, |p| p.name = words, cx);
 }
 
 const KIND_WORDS: [(&str, &str); 4] = [("number", "gs.kindNumber"), ("currency", "gs.kindMoney"), ("progress", "gs.kindProgress"), ("text", "gs.kindText")];
+
+fn agg_words(a: setup::Agg) -> &'static str {
+    match a {
+        setup::Agg::Auto => "gs.agg.auto",
+        setup::Agg::Sum => "gs.agg.sum",
+        setup::Agg::Avg => "gs.agg.avg",
+        setup::Agg::Max => "gs.agg.max",
+        setup::Agg::Min => "gs.agg.min",
+        setup::Agg::Each => "gs.agg.each",
+    }
+}
 
 /// The buttons on a game's page: its setup, and sharing it.
 pub fn game_buttons(root: &Root, cx: &mut Context<Root>) -> Div {
@@ -405,141 +564,107 @@ fn spaced(name: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// "Not this": a suggestion the player turned down stays down.
-fn dismiss(place: i64, path: String, r: &mut Root, cx: &mut Context<Root>) {
-    change(
-        place,
-        r,
-        |s| {
-            if !s.hide.contains(&path) {
-                s.hide.push(path);
-            }
-        },
-        cx,
-    );
-}
-
-/// A tracked number's kind, as a button that opens the four kinds.
-fn kind_menu(root: &Root, i: usize, place: i64, x: &setup::Seen, kind: &str, cx: &mut Context<Root>) -> Div {
-    let open = root.farm_hub.kind_open.as_deref() == Some(x.path.as_str());
-    let words = KIND_WORDS.iter().find(|(k, _)| *k == kind).map_or_else(|| root.tr("gs.kindNumber"), |(_, w)| root.tr(w));
-    let path = x.path.clone();
-    let mut wrap = div().relative().flex_none().child(
-        tool(("gs-kind", i), None, open).child(tool_words(None, words)).child(tool_chev()).on_click(cx.listener(move |r, _, _, cx| {
-            let just = r.farm_hub.kind_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
-            r.farm_hub.kind_closed = None;
-            {
-                let k = &mut r.farm_hub.kind_open;
-                *k = if just || k.as_deref() == Some(path.as_str()) { None } else { Some(path.clone()) };
-            }
-            cx.notify();
-        })),
-    );
-    let key = format!("gs-kind-{i}");
-    if crate::pages::accounts::pop_alive(&key, open) {
-        let mut menu = div()
-            .id(("gs-kind-menu", i))
-            .occlude()
-            .min_w(px(160.))
-            .p(px(4.))
-            .rounded(px(R_M))
-            .bg(c(RAISED))
-            .border_1()
-            .border_color(c(LINE))
-            .flex()
-            .flex_col()
-            .on_mouse_down_out(cx.listener(|r, _, _, cx| {
-                if r.farm_hub.kind_open.is_some() {
-                    r.farm_hub.kind_open = None;
-                    r.farm_hub.kind_closed = Some(std::time::Instant::now());
-                    cx.notify();
-                }
-            }));
-        for (j, (k, w)) in KIND_WORDS.iter().enumerate() {
-            let on = *k == kind;
-            let seen = x.clone();
-            menu = menu.child(
-                menu_row(("gs-kind-pick", i * 8 + j))
-                    .gap(px(8.))
-                    .text_color(if on { c(TEXT) } else { c(TEXT_2) })
-                    .child(div().flex_1().child(root.tr(w)))
-                    .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
-                    .on_click(cx.listener(move |r, _, _, cx| {
-                        r.farm_hub.kind_open = None;
-                        set_kind(place, seen.clone(), (*k).to_owned(), r, cx);
-                        cx.notify();
-                    })),
-            );
-        }
-        wrap = wrap.child(popup(PopAt::BelowRight(36.), key, open, menu));
+/// Where a number comes from, as the Add list's filter sorts them: 1 saved with the account, 2 the leaderboard, 3 on
+/// a screen, 4 a shop's or a menu's (other players' rows, a shop's items, numbers in a closed menu).
+fn source_of(x: &setup::Seen, rows: &std::collections::HashSet<String>) -> u8 {
+    if rows.contains(&x.path) || x.visible == Some(false) {
+        4
+    } else if x.path.starts_with("Player/leaderstats/") {
+        2
+    } else if x.from == "value" {
+        1
+    } else {
+        3
     }
-    wrap
 }
 
-/// A group's heading: its name, and a word on it beside.
-fn group_title(name: String, note: String) -> Div {
-    div()
-        .px(px(10.))
-        .pb(px(4.))
-        .flex()
-        .flex_wrap()
-        .items_baseline()
-        .gap_x(px(10.))
-        .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
-        .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(note))
+const SOURCES: [(u8, &str); 5] = [(0, "gs.cust.srcAny"), (1, "gs.whereSaved"), (2, "gs.cust.srcBoard"), (3, "gs.groupScreen"), (4, "gs.cust.srcShop")];
+
+/// A popup's frame (the page's menus): raised, with a hairline, closing when a click lands outside it.
+fn menu_frame(id: &'static str, close: impl Fn(&mut Root, &mut Context<Root>) + 'static, cx: &mut Context<Root>) -> Stateful<Div> {
+    div().id(id).occlude().min_w(px(220.)).p(px(4.)).rounded(px(R_M)).bg(c(RAISED)).border_1().border_color(c(LINE)).flex().flex_col().on_mouse_down_out(cx.listener(move |r, _, _, cx| close(r, cx)))
 }
 
-/// A game's setup in three parts: the numbers its page shows (each with its name, kind and value as the page shows
-/// it), the ones Bloxkeep found and suggests, and everything else the collector sees, to search and add from.
-pub fn editor(root: &Root, place: i64, game: &str, accounts: &[(i64, &crate::game_stats::Account)], w: f32, cx: &mut Context<Root>) -> Div {
-    let s = setup::load(place);
-    let seen = setup::seen(place);
-    let back = Button::new("gs-edit-back", root.tr("gs.backToStats")).icon("chevronLeft").quiet().on_click(cx.listener(|r, _, _, cx| {
-        go(r, View::Stats);
-        cx.notify();
-    }));
-    let auto = div().flex().items_center().gap(px(8.)).text_size(px(T_S)).text_color(c(TEXT_2)).child(root.tr("gs.keepFound")).child(Switch::new("gs-auto", s.auto).on_toggle({
-        let this = cx.entity().downgrade();
-        move |on, _, cx| {
-            let on = *on;
-            let _ = this.update(cx, |r, cx| change(place, r, |s| s.auto = on, cx));
-        }
-    }));
-    let head = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(12.))
-        .child(back)
+/// A choice in a menu, with a line under it and a tick when it's the one.
+fn menu_choice(id: impl Into<ElementId>, words: String, note: Option<String>, on: bool) -> Hot {
+    menu_row(id)
+        .gap(px(10.))
+        .text_color(if on { c(TEXT) } else { c(TEXT_2) })
         .child(
             div()
                 .flex_1()
-                .min_w(px(200.))
+                .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .child(div().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(root.i18n.tv("gs.editTitle", &[("game", game)])))
-                .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("gs.editNote"))),
+                .child(div().child(words))
+                .when_some(note, |d, n| d.child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(n))),
         )
-        .when(s.from.is_some(), |d| d.child(tint_pill(root.tr("gs.fromCommunity"), OK)))
-        .child(auto)
-        .when(s != setup::fresh(place), |d| {
-            d.child(Button::new("gs-edit-reset", root.tr("gs.resetSetup")).quiet().icon("history").on_click(cx.listener(move |r, _, _, cx| {
-                if let Err(e) = setup::save(&setup::fresh(place)) {
-                    r.say(e, "bad");
-                }
+        .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
+}
+
+/// A row of choices that wraps when it has no room (a Segmented's look).
+fn choices(id: &'static str, items: Vec<(String, String)>, picked: &str, off: bool, pick: impl Fn(&mut Root, &str, &mut Context<Root>) + Clone + 'static, cx: &mut Context<Root>) -> Div {
+    let mut row = div().flex().flex_wrap().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).when(off, |d| d.opacity(0.45));
+    for (i, (value, words)) in items.into_iter().enumerate() {
+        let on = value == picked;
+        let pick = pick.clone();
+        row = row.child(segment((id, i), on).h(px(30.)).px(px(11.)).text_size(px(T_S)).child(words).when(!off && !on, |d| {
+            d.on_click(cx.listener(move |r, _, _, cx| {
+                pick(r, &value, cx);
                 cx.notify();
-            })))
-        })
-        .child(Button::new("gs-edit-share", root.tr("gs.share")).icon("link").on_click(cx.listener(|r, _, _, cx| {
-            r.farm_hub.sharing = !r.farm_hub.sharing;
-            cx.notify();
-        })));
-    let mut page = div().flex().flex_col().gap(px(16.)).child(head);
+            }))
+        }));
+    }
+    row
+}
+
+/// A property's line: its label on the left (over it on a narrow pane), what sets it beside.
+fn prop(label: String, narrow: bool, body: impl IntoElement) -> Div {
+    let head = div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2));
+    if narrow {
+        div().flex().flex_col().gap(px(8.)).child(head.child(label)).child(body)
+    } else {
+        div().flex().items_start().gap(px(16.)).child(head.w(px(132.)).flex_none().pt(px(7.)).child(label)).child(div().flex_1().min_w_0().child(body))
+    }
+}
+
+/// What the page knows of the setup while it is drawn.
+struct Ctx<'a> {
+    place: i64,
+    s: &'a setup::Setup,
+    all: &'a [setup::Seen],
+    list: &'a [setup::Seen],
+    accounts: &'a [(i64, &'a crate::game_stats::Account)],
+    look: &'a crate::pages::farm::EditLook,
+}
+
+impl Ctx<'_> {
+    fn name(&self, x: &setup::Seen) -> String {
+        self.s.pick(&x.path).map(|p| p.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| setup::name_for(x))
+    }
+    fn kind(&self, x: &setup::Seen) -> String {
+        self.s.pick(&x.path).and_then(|p| p.kind.clone()).or_else(|| x.found.clone()).unwrap_or_else(|| kind_guess(x).to_owned())
+    }
+    fn pick(&self, x: &setup::Seen) -> setup::Pick {
+        self.s.pick(&x.path).cloned().unwrap_or_default()
+    }
+    /// Seen by the collector this time (else its value isn't known).
+    fn seen_now(&self, x: &setup::Seen) -> bool {
+        self.all.iter().any(|y| y.path == x.path)
+    }
+}
+
+/// A game's setup (Metabase's table settings: the fields listed on the left, the one picked open on the right): the
+/// numbers it tracks in their order, each with how it's shown, and on the right the one picked, or the list to add
+/// one from (suggestions, everything the collector sees, what was hidden).
+pub fn editor(root: &Root, place: i64, game: &str, game_icon: Option<&str>, accounts: &[(i64, &crate::game_stats::Account)], w: f32, cx: &mut Context<Root>) -> Div {
+    let s = setup::load(place);
+    let two = w >= TWO_AT;
+    let mut page = div().flex().flex_col().gap(px(18.)).child(top_bar(root, place, game, game_icon, &s, w, two, cx));
     if root.farm_hub.sharing {
         page = page.child(share_form(root, place, game, &s, cx));
     }
-    let Some(seen) = seen else {
+    let Some(seen) = setup::seen(place) else {
         return page.child(
             div()
                 .py(px(40.))
@@ -553,182 +678,737 @@ pub fn editor(root: &Root, place: i64, game: &str, accounts: &[(i64, &crate::gam
         );
     };
     let all = seen.stats;
+    let mut list = tracked(&s, &all);
+    // (While a row is dragged the list shows the order it is being moved to.)
+    if let Some(d) = &root.farm_hub.drag {
+        list.sort_by_key(|x| d.order.iter().position(|p| *p == x.path).unwrap_or(usize::MAX));
+    }
+    let rows = setup::list_rows(&all);
+    let suggested: Vec<setup::Seen> = all.iter().filter(|x| x.auto && !is_on(&s, x) && !s.hide.contains(&x.path) && !rows.contains(&x.path)).cloned().collect();
+    let names: Vec<String> = list.iter().chain(suggested.iter()).map(|x| s.pick(&x.path).map(|p| p.name.clone()).unwrap_or_else(|| setup::name_for(x))).collect();
+    let shapes = crate::pages::farm::Shapes::of(place);
+    let look = crate::pages::farm::edit_look(accounts, &names, &shapes);
+    let k = Ctx { place, s: &s, all: &all, list: &list, accounts, look: &look };
 
-    // The page's numbers: the player's picks in their order, then Bloxkeep's own finds it tracks by itself.
-    let mut on: Vec<setup::Seen> = Vec::new();
-    for p in &s.stats {
-        let x = all.iter().find(|x| x.path == p.path).cloned().unwrap_or_else(|| setup::Seen {
-            path: p.path.clone(),
-            name: p.name.clone(),
-            from: if p.path.starts_with("Player/PlayerGui/") { "screen".into() } else { "value".into() },
-            ..Default::default()
+    // The number shown on the right: the one picked, else the first; none tracked opens the Add list.
+    let chosen = root.farm_hub.chosen.as_ref().and_then(|p| list.iter().find(|x| x.path == *p)).or(list.first()).cloned();
+    let side = if chosen.is_none() { Side::Add } else { root.farm_hub.side };
+    if let Some(x) = chosen.as_ref().filter(|_| side == Side::Props)
+        && !root.farm_hub.renaming.as_ref().is_some_and(|(p, path)| *p == place && *path == x.path)
+    {
+        let (path, name) = (x.path.clone(), k.name(x));
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |r, cx| fill_name(r, place, path, name, cx));
         });
-        on.push(x);
     }
-    on.extend(all.iter().filter(|x| s.pick(&x.path).is_none() && is_on(&s, x)).cloned());
-    // (Other players' rows of a leaderboard, a shop's items: never suggested, and listed only when searched for.)
-    let list_rows = setup::list_rows(&all);
-    let suggested: Vec<setup::Seen> = all.iter().filter(|x| x.auto && !is_on(&s, x) && !s.hide.contains(&x.path) && !list_rows.contains(&x.path)).cloned().collect();
-    let name_of = |x: &setup::Seen| s.pick(&x.path).map(|p| p.name.clone()).unwrap_or_else(|| setup::name_for(x));
-    let on_names: Vec<String> = on.iter().chain(suggested.iter()).map(name_of).collect();
-    let look = crate::pages::farm::edit_look(accounts, &on_names);
-    let renaming = root.farm_hub.renaming.clone();
-
-    let mut shown = div().flex().flex_col().gap(px(2.)).child(group_title(root.tr("gs.onPage"), root.i18n.tv("gs.onPageNote", &[("n", &on.len().to_string())])));
-    if on.is_empty() {
-        shown = shown.child(div().px(px(10.)).py(px(14.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gs.onPageNone")));
-    }
-    for (i, x) in on.iter().enumerate() {
-        let pick = s.pick(&x.path).cloned();
-        let name = name_of(x);
-        let kind = pick.as_ref().and_then(|p| p.kind.clone()).or_else(|| x.found.clone()).unwrap_or_else(|| kind_guess(x).to_owned());
-        let value = look.value(&name).map(str::to_owned).unwrap_or_else(|| x.text.clone());
-        let editing = renaming.as_ref().is_some_and(|(p, path)| *p == place && *path == x.path);
-        let name_cell: AnyElement = if editing {
-            entity(&root.farm_hub.name).map(|e| div().w(px(220.)).child(field(&e, None)).into_any_element()).unwrap_or_else(|| div().into_any_element())
-        } else {
-            let (path, now) = (x.path.clone(), name.clone());
+    let right_w = if two { (w - left_width(w) - 20.).max(300.) } else { w };
+    let right: AnyElement = match (side, chosen.as_ref()) {
+        (Side::Props, Some(x)) => props(root, &k, x, right_w, cx).into_any_element(),
+        _ => add_pane(root, &k, &suggested, &rows, cx).into_any_element(),
+    };
+    let left = list_pane(root, &k, chosen.as_ref().map(|x| x.path.as_str()), &suggested, two, cx);
+    if two {
+        return page.child(
             div()
-                .id(("gs-name", i))
                 .flex()
-                .items_center()
-                .gap(px(6.))
-                .min_w_0()
-                .cursor_pointer()
-                .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(crate::game_stats::label(&name)))
-                .child(icon("edit", 13., c(DIM)))
-                .on_click(cx.listener(move |r, _, window, cx| start_rename(r, place, path.clone(), now.clone(), window, cx)))
-                .into_any_element()
-        };
-        let hide = {
-            let seen = x.clone();
-            tool(("gs-hide", i), Some("eye"), false).on_click(cx.listener(move |r, _, _, cx| toggle(place, seen.clone(), false, r, cx)))
-        };
-        shown = shown.child(
-            div()
-                .min_h(px(52.))
-                .px(px(10.))
-                .py(px(6.))
-                .rounded(px(R_M))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(look.mark(&name, 28., cx))
-                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(name_cell).when(!editing, |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(place_words(root, x)))))
-                .child(kind_menu(root, i, place, x, &kind, cx))
-                .child(div().w(px(110.)).flex_none().truncate().text_right().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(TEXT)).child(value))
-                .child(hide),
+                .items_start()
+                .gap(px(20.))
+                .child(div().w(px(left_width(w))).flex_none().min_w_0().child(left))
+                .child(div().flex_1().min_w_0().p(px(20.)).rounded(px(R_L)).bg(ca(WHITE, 0.03)).border_1().border_color(c(LINE)).child(right)),
         );
     }
-
-    let mut left = div().flex().flex_col().gap(px(22.)).min_w_0().child(shown);
-    if !suggested.is_empty() {
-        let mut box_ = div().flex().flex_col().gap(px(6.)).child(group_title(root.tr("gs.suggests"), root.tr("gs.suggestsNote")));
-        for (i, x) in suggested.iter().enumerate() {
-            let name = name_of(x);
-            let value = look.value(&name).map(str::to_owned).unwrap_or_else(|| x.text.clone());
-            let (add, no) = (x.clone(), x.path.clone());
-            box_ = box_.child(
-                div()
-                    .min_h(px(56.))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .rounded(px(R_M))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(ca(FACE, 0.35))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(look.mark(&name, 28., cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(crate::game_stats::label(&name)))
-                            .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(place_words(root, x))),
-                    )
-                    .child(div().w(px(110.)).flex_none().truncate().text_right().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(TEXT)).child(value))
-                    .child(Button::new(("gs-add", i), root.tr("gs.addIt")).primary().small().on_click(cx.listener(move |r, _, _, cx| toggle(place, add.clone(), true, r, cx))))
-                    .child(Button::new(("gs-no", i), root.tr("gs.notThis")).quiet().small().on_click(cx.listener(move |r, _, _, cx| dismiss(place, no.clone(), r, cx)))),
-            );
-        }
-        left = left.child(box_);
+    // One column: the list, or the number (or the Add list) in its stead with a way back.
+    if root.farm_hub.alone {
+        let back = Button::new("gs-cust-list", root.tr("gs.cust.backList")).icon("chevronLeft").quiet().on_click(cx.listener(|r, _, _, cx| {
+            r.farm_hub.alone = false;
+            if let Some(at) = r.farm_hub.list_at.take() {
+                crate::pages::farm::body_scroll().set_offset(at);
+            }
+            cx.notify();
+        }));
+        return page.child(div().flex().flex_col().gap(px(12.)).child(div().flex().child(back)).child(div().p(px(16.)).rounded(px(R_L)).bg(ca(WHITE, 0.03)).border_1().border_color(c(LINE)).child(right)));
     }
+    page.child(left)
+}
 
-    // Everything else: search finds any (a shop's price, a menu's count, kept out of the list otherwise).
-    let q = entity(&root.farm_hub.search).map(|e| input_text(&e, cx).to_lowercase()).unwrap_or_default();
-    let group = root.farm_hub.group;
-    let rest: Vec<&setup::Seen> = all.iter().filter(|x| !is_on(&s, x) && !suggested.iter().any(|y| y.path == x.path)).collect();
-    let listed: Vec<&setup::Seen> = rest.iter().copied().filter(|x| !q.is_empty() || (x.visible != Some(false) && !list_rows.contains(&x.path))).collect();
-    let (saved_n, screen_n) = (listed.iter().filter(|x| x.from == "value").count(), listed.iter().filter(|x| x.from != "value").count());
-    let rows: Vec<&setup::Seen> = listed
-        .iter()
-        .copied()
-        .filter(|x| match group {
-            1 => x.from == "value",
-            2 => x.from != "value",
-            _ => true,
+fn left_width(w: f32) -> f32 {
+    (w * 0.5).clamp(360., 560.)
+}
+
+/// On a narrow window (not `two` columns), opens the right side in the list's stead (where the list was scrolled kept
+/// for the way back).
+fn open_alone(r: &mut Root, two: bool) {
+    if two || r.farm_hub.alone {
+        return;
+    }
+    let scroll = crate::pages::farm::body_scroll();
+    r.farm_hub.list_at = Some(scroll.offset());
+    r.farm_hub.alone = true;
+    scroll.set_offset(point(px(0.), px(0.)));
+}
+
+/// The setup's head: back to the numbers, the game and what this is, whether it's for the whole game, that it's
+/// saved, Add, and the rest (share, Bloxkeep adding its finds by itself, reset) behind one button.
+#[allow(clippy::too_many_arguments)]
+fn top_bar(root: &Root, place: i64, game: &str, game_icon: Option<&str>, s: &setup::Setup, w: f32, two: bool, cx: &mut Context<Root>) -> Div {
+    let back = Button::new("gs-edit-back", root.tr("gs.backToStats")).icon("chevronLeft").quiet().on_click(cx.listener(|r, _, _, cx| {
+        go(r, View::Stats);
+        cx.notify();
+    }));
+    let pic = game_icon.and_then(|u| images::pic_sq(u, 36., cx));
+    let title = div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .min_w_0()
+        .child(match pic {
+            Some(p) => img(p).size(px(36.)).flex_none().rounded(px(9.)).object_fit(ObjectFit::Cover).into_any_element(),
+            None => mark_chip("sliders", MUTED, 36.).into_any_element(),
         })
-        .filter(|x| q.is_empty() || x.path.to_lowercase().contains(&q) || x.text.to_lowercase().contains(&q) || setup::name_for(x).to_lowercase().contains(&q))
-        .collect();
-    let total = rows.len();
-    let at = root.farm_hub.edit_page.min(total.saturating_sub(1) / EDIT_ROWS);
-    let chips = [(0u8, root.i18n.tv("gs.allN", &[("n", &listed.len().to_string())]), listed.len()), (1, root.tr("gs.whereSaved"), saved_n), (2, root.tr("gs.groupScreen"), screen_n)];
-    let mut chip_row = div().flex().flex_wrap().gap(px(6.));
-    for (g, words, n) in chips {
-        let picked = g == group;
-        chip_row = chip_row.child(
-            chip(("gs-group", g as usize), picked)
-                .child(words)
-                .when(g != 0, |d| d.child(chip_count(n, picked)))
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(root.tr("gs.cust.title")))
+                .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(game.to_owned())),
+        );
+    let saved = div().flex().flex_none().items_center().gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(icon("check", 13., c(OK))).child(root.tr("gs.cust.saved"));
+    let add = Button::new("gs-cust-add", root.tr("gs.cust.add")).icon("plus").primary().on_click(cx.listener(move |r, _, _, cx| {
+        r.farm_hub.side = Side::Add;
+        r.farm_hub.edit_page = 0;
+        open_alone(r, two);
+        cx.notify();
+    }));
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(12.))
+        .gap_y(px(10.))
+        .child(back)
+        .child(div().flex_1().min_w(px(if w >= 700. { 220. } else { 160. })).child(title))
+        .when(s.from.is_some(), |d| d.child(tint_pill(root.tr("gs.fromCommunity"), OK)))
+        .children(setup::universe_of(place).map(|_| scope_menu(root, place, s, cx)))
+        .child(saved)
+        .child(add)
+        .child(more_menu(root, place, s, cx))
+}
+
+/// For the whole game or this place alone, as a button that opens the two.
+fn scope_menu(root: &Root, place: i64, s: &setup::Setup, cx: &mut Context<Root>) -> Div {
+    let open = root.farm_hub.scope_open;
+    let words = root.tr(if s.whole { "gs.cust.scopeGame" } else { "gs.cust.scopePlace" });
+    let mut wrap = div().relative().flex_none().child(tool("gs-scope", Some("globe"), open).child(tool_words(None, words)).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
+        let just = r.farm_hub.scope_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
+        r.farm_hub.scope_closed = None;
+        r.farm_hub.scope_open = !just && !r.farm_hub.scope_open;
+        cx.notify();
+    })));
+    if crate::pages::accounts::pop_alive("gs-scope", open) {
+        let mut menu = menu_frame(
+            "gs-scope-menu",
+            |r, cx| {
+                if r.farm_hub.scope_open {
+                    r.farm_hub.scope_open = false;
+                    r.farm_hub.scope_closed = Some(std::time::Instant::now());
+                    cx.notify();
+                }
+            },
+            cx,
+        )
+        .min_w(px(280.));
+        for (i, whole) in [true, false].into_iter().enumerate() {
+            let (w, n) = if whole { ("gs.cust.scopeGame", "gs.cust.scopeGameNote") } else { ("gs.cust.scopePlace", "gs.cust.scopePlaceNote") };
+            menu = menu.child(menu_choice(("gs-scope-pick", i), root.tr(w), Some(root.tr(n)), s.whole == whole).on_click(cx.listener(move |r, _, _, cx| {
+                r.farm_hub.scope_open = false;
+                // (Where it applies isn't a change of what it tracks: a setup taken from the Community stays so.)
+                let mut s = setup::load(place);
+                if s.whole != whole {
+                    s.whole = whole;
+                    if let Err(e) = setup::save(&s) {
+                        r.say(e, "bad");
+                    }
+                }
+                cx.notify();
+            })));
+        }
+        wrap = wrap.child(popup(PopAt::BelowRight(40.), "gs-scope-pop", open, menu));
+    }
+    wrap
+}
+
+/// The rest of the setup's buttons in one menu: share, Bloxkeep adding its finds by itself, reset.
+fn more_menu(root: &Root, place: i64, s: &setup::Setup, cx: &mut Context<Root>) -> Div {
+    let open = root.farm_hub.more_open;
+    let mut wrap = div().relative().flex_none().child(IconButton::new("gs-cust-more", "more").tip(root.tr("gs.cust.more")).on(open).on_click(cx.listener(|r, _, _, cx| {
+        let just = r.farm_hub.more_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
+        r.farm_hub.more_closed = None;
+        r.farm_hub.more_open = !just && !r.farm_hub.more_open;
+        cx.notify();
+    })));
+    if crate::pages::accounts::pop_alive("gs-cust-more", open) {
+        let close = |r: &mut Root| {
+            r.farm_hub.more_open = false;
+            r.farm_hub.more_closed = Some(std::time::Instant::now());
+        };
+        let auto = s.auto;
+        let changed = *s != setup::fresh(place);
+        let menu = menu_frame(
+            "gs-cust-more-menu",
+            move |r, cx| {
+                if r.farm_hub.more_open {
+                    close(r);
+                    cx.notify();
+                }
+            },
+            cx,
+        )
+        .min_w(px(260.))
+        .child(menu_row("gs-more-share").gap(px(10.)).child(icon("link", 14., c(TEXT_2))).child(div().flex_1().child(root.tr("gs.share"))).on_click(cx.listener(move |r, _, _, cx| {
+            close(r);
+            r.farm_hub.sharing = !r.farm_hub.sharing;
+            cx.notify();
+        })))
+        .child(menu_row("gs-more-auto").gap(px(10.)).child(icon("star", 14., c(TEXT_2))).child(div().flex_1().child(root.tr("gs.keepFound"))).child(div().w(px(14.)).flex_none().when(auto, |d| d.child(icon("check", 14., c(TEXT))))).on_click(cx.listener(move |r, _, _, cx| {
+            close(r);
+            change(place, r, |s| s.auto = !auto, cx);
+            cx.notify();
+        })))
+        .when(changed, |m| {
+            m.child(menu_row("gs-more-reset").gap(px(10.)).child(icon("history", 14., c(TEXT_2))).child(div().flex_1().child(root.tr("gs.resetSetup"))).on_click(cx.listener(move |r, _, _, cx| {
+                close(r);
+                let fresh = setup::Setup { whole: setup::load(place).whole, ..setup::fresh(place) };
+                if let Err(e) = setup::save(&fresh) {
+                    r.say(e, "bad");
+                }
+                r.farm_hub.renaming = None;
+                cx.notify();
+            })))
+        });
+        wrap = wrap.child(popup(PopAt::BelowRight(40.), "gs-cust-more-pop", open, menu));
+    }
+    wrap
+}
+
+/// What a tracked number's row says under its name: how it's put together, where it shows, or that the collector
+/// didn't see it this time.
+fn row_note(root: &Root, k: &Ctx, x: &setup::Seen) -> String {
+    if !k.seen_now(x) {
+        return root.tr("gs.cust.notSeen");
+    }
+    let p = k.pick(x);
+    match (p.no_card || p.agg == setup::Agg::Each, p.no_column) {
+        (true, true) => return root.tr("gs.cust.nowhere"),
+        (true, false) if p.no_card => return root.tr("gs.cust.onlyTable"),
+        (false, true) => return root.tr("gs.cust.onlyCard"),
+        _ => {}
+    }
+    let kind = k.kind(x);
+    let kind_w = KIND_WORDS.iter().find(|(w, _)| *w == kind).map_or_else(|| root.tr("gs.kindNumber"), |(_, w)| root.tr(w));
+    if kind == "text" || p.agg == setup::Agg::Auto {
+        return kind_w;
+    }
+    root.i18n.tv("gs.cust.kindAgg", &[("kind", &kind_w), ("agg", &root.tr(&format!("gs.aggLine.{}", p.agg.key())))])
+}
+
+/// The tracked numbers in their order (a grip on each to drag it), the picked one on a raised ground; under them what
+/// Bloxkeep suggests and what was hidden, each opening the Add list there.
+fn list_pane(root: &Root, k: &Ctx, chosen: Option<&str>, suggested: &[setup::Seen], two: bool, cx: &mut Context<Root>) -> Div {
+    let place = k.place;
+    let side = root.farm_hub.side;
+    let head = div()
+        .px(px(10.))
+        .pb(px(6.))
+        .flex()
+        .items_baseline()
+        .gap(px(10.))
+        .child(div().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(DIM)).child(format!("{} {} / {}", root.tr("gs.cust.tracking").to_uppercase(), k.list.len(), setup::MOST_STATS)))
+        .child(div().flex_1())
+        .when(k.list.len() > 1, |d| d.child(div().text_size(px(T_XS)).text_color(c(DIM)).child(root.tr("gs.cust.dragHint"))));
+    // (A drag ends where the button is let go, on the list or off it.)
+    let end_drag = move |r: &mut Root, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Root>| {
+        if let Some(d) = r.farm_hub.drag.take() {
+            reorder(place, d.order, r, cx);
+            cx.notify();
+        }
+    };
+    let mut rows = div().flex().flex_col().gap(px(2.)).on_mouse_up(MouseButton::Left, cx.listener(end_drag)).on_mouse_up_out(MouseButton::Left, cx.listener(end_drag));
+    if k.list.is_empty() {
+        rows = rows.child(div().px(px(10.)).py(px(14.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gs.onPageNone")));
+    }
+    let dragging = root.farm_hub.drag.as_ref().map(|d| d.path.clone());
+    for (i, x) in k.list.iter().enumerate() {
+        let name = k.name(x);
+        let on = side == Side::Props && chosen == Some(x.path.as_str());
+        let held = dragging.as_deref() == Some(x.path.as_str());
+        let seen_now = k.seen_now(x);
+        let value = if seen_now { k.look.value(&name).map(str::to_owned).unwrap_or_else(|| x.text.clone()) } else { "—".into() };
+        let grip = {
+            let path = x.path.clone();
+            let order: Vec<String> = k.list.iter().map(|y| y.path.clone()).collect();
+            div()
+                .id(("gs-grip", i))
+                .w(px(18.))
+                .h(px(36.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_grab()
+                .child(icon("grip", 14., if held { c(TEXT) } else { c(DIM) }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |r, _, _, cx| {
+                        r.farm_hub.drag = Some(Drag { path: path.clone(), order: order.clone() });
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+        };
+        let path = x.path.clone();
+        let (pick_path, pick_name) = (x.path.clone(), name.clone());
+        let row = hot(("gs-row", i))
+            .h(px(52.))
+            .px(px(8.))
+            .rounded(px(R_M))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .cursor_pointer()
+            .tones(if on || held { c(RAISED_2) } else { ca(WHITE, 0.) }, if on || held { c(RAISED_2) } else { ca(WHITE, 0.05) })
+            .when(k.list.len() > 1, |d| d.child(grip))
+            .child(div().when(!seen_now, |d| d.opacity(0.5)).child(k.look.mark(&name, 28., cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(crate::game_stats::label(&name)))
+                    .child(div().truncate().text_size(px(T_S)).text_color(if seen_now { c(MUTED) } else { c(WARN) }).child(row_note(root, k, x))),
+            )
+            .child(div().max_w(px(130.)).flex_none().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(if seen_now { c(TEXT) } else { c(DIM) }).child(value))
+            .child(icon("chevronRight", 14., c(DIM)))
+            .on_mouse_move(cx.listener(move |r, ev: &MouseMoveEvent, _, cx| {
+                let Some(d) = r.farm_hub.drag.as_mut() else { return };
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    let d = r.farm_hub.drag.take().expect("dragging");
+                    reorder(place, d.order, r, cx);
+                    return;
+                }
+                let (Some(from), Some(to)) = (d.order.iter().position(|p| *p == d.path), d.order.iter().position(|p| *p == path)) else { return };
+                if from != to {
+                    let moved = d.order.remove(from);
+                    d.order.insert(to, moved);
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |r, _, window, cx| {
+                r.farm_hub.chosen = Some(pick_path.clone());
+                r.farm_hub.side = Side::Props;
+                r.farm_hub.source_open = false;
+                show_name(r, place, &pick_path, &pick_name, window, cx);
+                open_alone(r, two);
+                cx.notify();
+            }));
+        rows = rows.child(row);
+    }
+    let hidden = hidden_list(k).len();
+    let mut foot = div().pt(px(10.)).flex().flex_wrap().gap(px(8.));
+    if !suggested.is_empty() {
+        let names = suggested.iter().map(|x| crate::game_stats::label(&setup::name_for(x))).collect::<Vec<_>>().join(", ");
+        foot = foot.child(
+            hot("gs-foot-suggest")
+                .flex_1()
+                .min_w(px(220.))
+                .h(px(40.))
+                .px(px(12.))
+                .rounded(px(R_M))
+                .border_1()
+                .border_dashed()
+                .border_color(ca(FACE, 0.4))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .cursor_pointer()
+                .tones(ca(WHITE, 0.), ca(WHITE, 0.04))
+                .child(icon("plus", 14., c(FACE)))
+                .child(div().flex_none().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(root.i18n.tv("gs.cust.suggestN", &[("n", &suggested.len().to_string())])))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(names))
                 .on_click(cx.listener(move |r, _, _, cx| {
-                    r.farm_hub.group = g;
+                    r.farm_hub.side = Side::Add;
+                    r.farm_hub.add_tab = 0;
                     r.farm_hub.edit_page = 0;
+                    open_alone(r, two);
                     cx.notify();
                 })),
         );
     }
-    let mut pool = div().flex().flex_col().gap(px(2.));
-    if total == 0 {
-        pool = pool.child(div().py(px(24.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gs.noMatch")));
+    if hidden > 0 {
+        foot = foot.child(Button::new("gs-foot-hidden", root.i18n.tv("gs.cust.hiddenN", &[("n", &hidden.to_string())])).icon("eyeOff").quiet().on_click(cx.listener(move |r, _, _, cx| {
+            r.farm_hub.side = Side::Add;
+            r.farm_hub.add_tab = 2;
+            r.farm_hub.edit_page = 0;
+            open_alone(r, two);
+            cx.notify();
+        })));
     }
-    for (i, x) in rows.into_iter().skip(at * EDIT_ROWS).take(EDIT_ROWS).enumerate() {
-        let add = x.clone();
-        pool = pool.child(
+    div().flex().flex_col().min_w_0().child(head).child(rows).child(foot)
+}
+
+/// The picked number's properties: its name, kind, how the accounts' numbers make one, where the page shows it, a
+/// preview of that, and where the collector reads it.
+fn props(root: &Root, k: &Ctx, x: &setup::Seen, w: f32, cx: &mut Context<Root>) -> Div {
+    use crate::game_stats::Kind;
+    let place = k.place;
+    let narrow = w < 560.;
+    let name = k.name(x);
+    let kind = k.kind(x);
+    let p = k.pick(x);
+    let text = kind == "text";
+    let path = x.path.clone();
+
+    let stop = {
+        let seen = x.clone();
+        Button::new("gs-prop-stop", root.tr("gs.cust.stop")).icon("eyeOff").quiet().small().on_click(cx.listener(move |r, _, _, cx| {
+            r.farm_hub.renaming = None;
+            toggle(place, seen.clone(), false, r, cx);
+            cx.notify();
+        }))
+    };
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .pb(px(16.))
+        .border_b_1()
+        .border_color(c(LINE))
+        .child(k.look.mark(&name, 36., cx))
+        .child(
             div()
-                .min_h(px(44.))
-                .px(px(8.))
-                .py(px(4.))
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(crate::game_stats::label(&name)))
+                .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(place_words(root, x))),
+        )
+        .child(stop);
+
+    // The name: typed in its box, kept on Enter or when the box is left; its length and a name another has, said.
+    let name_box = entity(&root.farm_hub.name).map(|e| {
+        let typed = input_text(&e, cx);
+        let n = typed.trim().chars().count();
+        let shown = k.all.iter().filter(|y| y.auto && k.s.auto).map(|y| (y.path.as_str(), setup::name_for(y)));
+        let taken = n > 0 && typed.trim() != name && k.s.name_taken(&x.path, typed.trim(), shown);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(field(&e, None).child(div().flex_none().text_size(px(T_XS)).font_features(tnum()).text_color(if n > setup::MOST_NAME { c(BAD) } else { c(DIM) }).child(format!("{n} / {}", setup::MOST_NAME))))
+            .when(taken, |d| d.child(div().text_size(px(T_S)).text_color(c(BAD)).child(root.i18n.tv("gs.nameTaken", &[("name", typed.trim())]))))
+    });
+
+    let kinds = KIND_WORDS.iter().map(|(v, w)| ((*v).to_owned(), root.tr(w))).collect();
+    let kind_row = choices("gs-prop-kind", kinds, &kind, false, {
+        let path = path.clone();
+        move |r, v, cx| {
+            let v = v.to_owned();
+            edit(place, &path, r, |p| p.kind = Some(v), cx);
+        }
+    }, cx);
+
+    let aggs = setup::Agg::ALL.iter().map(|a| (a.key().to_owned(), root.tr(agg_words(*a)))).collect();
+    let agg_row = choices("gs-prop-agg", aggs, p.agg.key(), text, {
+        let path = path.clone();
+        move |r, v, cx| {
+            let a = setup::Agg::ALL.into_iter().find(|a| a.key() == v).unwrap_or_default();
+            edit(place, &path, r, |p| p.agg = a, cx);
+        }
+    }, cx);
+    let agg_body = div().flex().flex_col().gap(px(8.)).child(agg_row).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(if text { "gs.cust.aggText" } else { "gs.cust.aggNote" })));
+
+    let no_total = text || p.agg == setup::Agg::Each;
+    let this = cx.entity().downgrade();
+    let switch_row = |id: &'static str, words: String, note: Option<String>, on: bool, off: bool, set: fn(&mut setup::Pick, bool)| {
+        let this = this.clone();
+        let path = path.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .min_h(px(34.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(px(T_M)).text_color(if off { c(DIM) } else { c(TEXT) }).child(words))
+                    .when_some(note, |d, n| d.child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(n))),
+            )
+            .child(Switch::new(id, on).disabled(off).on_toggle(move |v, _, cx| {
+                let v = *v;
+                let path = path.clone();
+                let _ = this.update(cx, |r, cx| edit(place, &path, r, |p| set(p, v), cx));
+            }))
+    };
+    let where_body = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(switch_row("gs-prop-card", root.tr("gs.cust.card"), no_total.then(|| root.tr("gs.cust.cardEach")), !p.no_card && !no_total, no_total, |p, v| p.no_card = !v))
+        .child(switch_row("gs-prop-col", root.tr("gs.cust.column"), None, !p.no_column, false, |p, v| p.no_column = !v));
+
+    // The preview: the tile as the page would show it, then each account's own number.
+    let k_kind = match kind.as_str() {
+        "currency" => Kind::Currency,
+        "progress" => Kind::Progress,
+        "text" => Kind::Text,
+        _ => k.accounts.iter().find_map(|(_, a)| a.stat(&name).map(|s| s.kind)).unwrap_or(Kind::Number),
+    };
+    let pv = crate::pages::farm::preview(root, k.accounts, &name, k_kind, p.agg);
+    let agg_for = if text { setup::Agg::Each } else { p.agg };
+    let of_n = match (agg_for, k_kind) {
+        (setup::Agg::Each, _) => root.tr("gs.cust.ofN.each"),
+        (setup::Agg::Auto, Kind::Progress) | (setup::Agg::Max, _) => root.i18n.tv("gs.cust.ofN.max", &[("n", &pv.from.to_string())]),
+        (setup::Agg::Auto, Kind::Time) | (setup::Agg::Min, _) => root.i18n.tv("gs.cust.ofN.min", &[("n", &pv.from.to_string())]),
+        (setup::Agg::Avg, _) => root.i18n.tv("gs.cust.ofN.avg", &[("n", &pv.from.to_string())]),
+        _ => root.i18n.tv("gs.cust.ofN.sum", &[("n", &pv.from.to_string())]),
+    };
+    let tile = div()
+        .p(px(14.))
+        .rounded(px(R_M))
+        .bg(c(RAISED))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().flex().items_center().gap(px(8.)).child(k.look.mark(&name, 18., cx)).child(div().min_w_0().truncate().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(crate::game_stats::label(&name))))
+        .child(div().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(if pv.total.is_some() { c(TEXT) } else { c(DIM) }).child(pv.total.clone().unwrap_or_else(|| "—".into())))
+        .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(of_n));
+    const EACH_N: usize = 6;
+    let mut each = div().flex().flex_col();
+    if pv.each.is_empty() {
+        each = each.child(div().py(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("gs.cust.noAccounts")));
+    }
+    for (who, v) in pv.each.iter().take(EACH_N) {
+        each = each.child(
+            div()
+                .h(px(30.))
                 .flex()
                 .items_center()
                 .gap(px(10.))
+                .border_b_1()
+                .border_color(c(LINE))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(who.clone()))
+                .child(match v {
+                    Some(v) => div().flex_none().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(TEXT)).child(v.clone()),
+                    None => div().flex_none().text_size(px(T_S)).text_color(c(DIM)).child(root.tr("gs.cust.noNumber")),
+                }),
+        );
+    }
+    if pv.each.len() > EACH_N {
+        each = each.child(div().pt(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("gs.cust.moreAccounts", &[("n", &(pv.each.len() - EACH_N).to_string())])));
+    }
+    let preview = if narrow {
+        div().flex().flex_col().gap(px(10.)).child(tile).child(each)
+    } else {
+        div().flex().items_start().gap(px(16.)).child(div().w(px(200.)).flex_none().child(tile)).child(div().flex_1().min_w_0().child(each))
+    };
+
+    let src_open = root.farm_hub.source_open;
+    let source = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .pt(px(12.))
+        .border_t_1()
+        .border_color(c(LINE))
+        .child(
+            hot("gs-prop-source")
+                .h(px(32.))
+                .px(px(6.))
+                .rounded(px(R_M))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .cursor_pointer()
+                .tones(ca(WHITE, 0.), ca(WHITE, 0.05))
+                .child(icon(if src_open { "chevronDown" } else { "chevronRight" }, 13., c(MUTED)))
+                .child(div().flex_none().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(root.tr("gs.cust.source")))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(place_words(root, x)))
+                .on_click(cx.listener(|r, _, _, cx| {
+                    r.farm_hub.source_open = !r.farm_hub.source_open;
+                    cx.notify();
+                })),
+        )
+        .when(src_open, |d| d.child(div().px(px(10.)).py(px(8.)).rounded(px(R_M)).bg(c(INSET)).text_size(px(T_S)).font_family("Consolas").text_color(c(TEXT_2)).child(x.path.clone())));
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(18.))
+        .child(head)
+        .children(name_box.map(|b| prop(root.tr("gs.cust.name"), narrow, b)))
+        .child(prop(root.tr("gs.cust.kind"), narrow, kind_row))
+        .child(prop(root.tr("gs.cust.agg"), narrow, agg_body))
+        .child(prop(root.tr("gs.cust.where"), narrow, where_body))
+        .child(prop(root.tr("gs.cust.preview"), narrow, preview))
+        .child(source)
+}
+
+/// What was hidden, to bring back: numbers turned off (kept with how they were shown), then Bloxkeep's finds said no
+/// to that the collector still sees.
+fn hidden_list(k: &Ctx) -> Vec<setup::Seen> {
+    let mut out: Vec<setup::Seen> = k
+        .s
+        .parked
+        .iter()
+        .filter(|p| k.s.pick(&p.path).is_none())
+        .map(|p| {
+            let mut x = k.all.iter().find(|x| x.path == p.path).cloned().unwrap_or_else(|| setup::Seen { path: p.path.clone(), from: "value".into(), ..Default::default() });
+            x.name = p.name.clone();
+            x
+        })
+        .collect();
+    for path in &k.s.hide {
+        if !out.iter().any(|x| x.path == *path)
+            && let Some(x) = k.all.iter().find(|x| x.path == *path)
+        {
+            out.push(x.clone());
+        }
+    }
+    out
+}
+
+/// The list to add a number from (Shopify's "Add column"): searched, in three tabs (what Bloxkeep suggests, all the
+/// collector sees, what was hidden) and by where it comes from. Same names are told apart by where they sit and their
+/// value; one tracked already says so, one hidden comes back as it was.
+fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collections::HashSet<String>, cx: &mut Context<Root>) -> Div {
+    let place = k.place;
+    let q = entity(&root.farm_hub.search).map(|e| input_text(&e, cx).to_lowercase()).unwrap_or_default();
+    let matches = |x: &setup::Seen| q.is_empty() || x.path.to_lowercase().contains(&q) || x.text.to_lowercase().contains(&q) || setup::name_for(x).to_lowercase().contains(&q) || x.name.to_lowercase().contains(&q);
+    let src = root.farm_hub.add_src;
+    let by_src = |x: &setup::Seen| src == 0 || source_of(x, rows) == src;
+    let hidden = hidden_list(k);
+    // (Everything: what a shop or a closed menu shows only when it's searched for or asked for by its source.)
+    let everything: Vec<&setup::Seen> = k.all.iter().filter(|x| !q.is_empty() || src == 4 || source_of(x, rows) != 4).collect();
+    let tab = if root.farm_hub.add_tab == 0 && suggested.is_empty() { 1 } else { root.farm_hub.add_tab.min(2) };
+    let listed: Vec<setup::Seen> = match tab {
+        0 => suggested.iter().filter(|x| matches(x) && by_src(x)).cloned().collect(),
+        2 => hidden.iter().filter(|x| matches(x) && by_src(x)).cloned().collect(),
+        _ => everything.iter().copied().filter(|x| matches(x) && by_src(x)).cloned().collect(),
+    };
+
+    let close = k.list.first().map(|_| {
+        IconButton::new("gs-add-close", "chevronLeft").size(30.).tip(root.tr("gs.cust.backList")).on_click(cx.listener(|r, _, _, cx| {
+            r.farm_hub.side = Side::Props;
+            cx.notify();
+        }))
+    });
+    let head = div().flex().items_center().gap(px(10.)).children(close).child(div().flex_1().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(root.tr("gs.cust.add")));
+    let mut tabs = div().flex().flex_wrap().gap(px(6.));
+    for (t, words, n) in [(0u8, "gs.cust.tabSuggest", suggested.len()), (1, "gs.cust.tabAll", everything.len()), (2, "gs.cust.tabHidden", hidden.len())] {
+        let on = t == tab;
+        tabs = tabs.child(chip(("gs-add-tab", t as usize), on).child(root.tr(words)).child(chip_count(n, on)).on_click(cx.listener(move |r, _, _, cx| {
+            r.farm_hub.add_tab = t;
+            r.farm_hub.edit_page = 0;
+            cx.notify();
+        })));
+    }
+    let mut srcs = div().flex().flex_wrap().gap(px(6.));
+    for (v, words) in SOURCES {
+        let on = v == src;
+        srcs = srcs.child(pill(("gs-add-src", v as usize), on, true).text_size(px(T_S)).child(root.tr(words)).on_click(cx.listener(move |r, _, _, cx| {
+            r.farm_hub.add_src = v;
+            r.farm_hub.edit_page = 0;
+            cx.notify();
+        })));
+    }
+
+    let total = listed.len();
+    let at = root.farm_hub.edit_page.min(total.saturating_sub(1) / EDIT_ROWS);
+    let mut pool = div().flex().flex_col();
+    if total == 0 {
+        let none = match tab {
+            0 => "gs.cust.noneSuggested",
+            2 => "gs.cust.noneHidden",
+            _ => "gs.noMatch",
+        };
+        pool = pool.child(div().py(px(24.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr(none)));
+    }
+    for (i, x) in listed.iter().skip(at * EDIT_ROWS).take(EDIT_ROWS).enumerate() {
+        let tracked_now = k.list.iter().any(|y| y.path == x.path);
+        let was_hidden = !tracked_now && is_hidden(k.s, &x.path);
+        let name = if x.name.is_empty() || tab != 2 { setup::name_for(x) } else { x.name.clone() };
+        let sample = if x.text.is_empty() { String::new() } else { x.text.clone() };
+        let mut end = div().flex().flex_none().items_center().gap(px(6.));
+        if tracked_now {
+            end = end.child(tint_pill(root.tr("gs.cust.tracking"), OK));
+        } else {
+            let seen = x.clone();
+            let label = if was_hidden { root.tr("gs.cust.restore") } else { root.tr("gs.addIt") };
+            let path = x.path.clone();
+            let shown_name = name.clone();
+            if was_hidden && tab != 2 {
+                end = end.child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(root.tr("gs.cust.inHidden")));
+            }
+            end = end.child(Button::new(("gs-add-go", i), label).icon(if was_hidden { "history" } else { "plus" }).small().when(!was_hidden, Button::primary).on_click(cx.listener(move |r, _, window, cx| {
+                toggle(place, seen.clone(), true, r, cx);
+                // (Added: it's picked and open, so its name and the rest can be set at once.)
+                let now = setup::load(place);
+                let name = now.pick(&path).map(|p| p.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| shown_name.clone());
+                r.farm_hub.chosen = Some(path.clone());
+                r.farm_hub.side = Side::Props;
+                show_name(r, place, &path, &name, window, cx);
+                cx.notify();
+            })));
+            if tab == 0 {
+                let no = x.path.clone();
+                end = end.child(Button::new(("gs-add-no", i), root.tr("gs.notThis")).quiet().small().on_click(cx.listener(move |r, _, _, cx| dismiss(place, no.clone(), r, cx))));
+            }
+        }
+        pool = pool.child(
+            div()
+                .min_h(px(50.))
+                .py(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
                 .border_t_1()
                 .border_color(c(LINE))
+                .child(k.look.mark(&name, 24., cx))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(crate::game_stats::label(&setup::name_for(x))))
-                        .child(div().truncate().text_size(px(T_XS)).text_color(c(MUTED)).child(place_words(root, x))),
+                        .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(crate::game_stats::label(&name)))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .overflow_hidden()
+                                .text_size(px(T_XS))
+                                .child(div().min_w_0().truncate().text_color(c(MUTED)).child(place_words(root, x)))
+                                .when(!sample.is_empty(), |d| d.child(div().flex_none().max_w(px(140.)).truncate().font_features(tnum()).text_color(c(TEXT_2)).child(sample.clone()))),
+                        ),
                 )
-                .child(div().max_w(px(140.)).flex_none().truncate().text_size(px(T_S)).font_features(tnum()).text_color(c(TEXT_2)).child(x.text.clone()))
-                .child(tool(("gs-track", i), Some("plus"), false).on_click(cx.listener(move |r, _, _, cx| toggle(place, add.clone(), true, r, cx)))),
+                .child(end),
         );
     }
-    let mut right = div()
+    let mut pane = div()
         .flex()
         .flex_col()
         .gap(px(12.))
-        .min_w_0()
-        .child(group_title(root.tr("gs.everythingElse"), root.i18n.tv("gs.valuesN", &[("n", &rest.len().to_string())])))
+        .child(head)
         .children(entity(&root.farm_hub.search).map(|e| field(&e, Some("search"))))
-        .child(chip_row)
+        .child(tabs)
+        .child(srcs)
         .child(pool);
     if let Some(p) = crate::pages::pager(
         root,
@@ -744,23 +1424,12 @@ pub fn editor(root: &Root, place: i64, game: &str, accounts: &[(i64, &crate::gam
         },
         cx,
     ) {
-        right = right.child(p);
+        pane = pane.child(p);
     }
-    if q.is_empty() {
-        right = right.child(div().px(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("gs.hiddenOut")));
+    if tab == 1 && q.is_empty() && src != 4 {
+        pane = pane.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("gs.hiddenOut")));
     }
-    let two = w >= 980.;
-    let body = if two {
-        div()
-            .flex()
-            .items_start()
-            .gap(px(20.))
-            .child(div().flex_grow(1.).flex_basis(relative(0.58)).min_w_0().child(left))
-            .child(div().flex_grow(1.).flex_basis(relative(0.42)).min_w_0().p(px(16.)).rounded(px(R_L)).bg(ca(WHITE, 0.03)).border_1().border_color(c(LINE)).child(right))
-    } else {
-        div().flex().flex_col().gap(px(22.)).child(left).child(div().p(px(16.)).rounded(px(R_L)).bg(ca(WHITE, 0.03)).border_1().border_color(c(LINE)).child(right))
-    };
-    page.child(body)
+    pane
 }
 
 fn share_form(root: &Root, place: i64, game: &str, s: &setup::Setup, cx: &mut Context<Root>) -> Div {

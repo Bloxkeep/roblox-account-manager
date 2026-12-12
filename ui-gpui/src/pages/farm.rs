@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui_kit::{prelude::*, *};
 use serde_json::Value;
 
-use crate::game_stats::{self, Account, Kind, automatic};
+use crate::game_stats::{self, Account, Kind, automatic, setup::Agg};
 use crate::pages::accounts as acc;
 use crate::{images, kit::*, shell::Root, theme::*};
 
@@ -194,11 +194,11 @@ fn stat_names(rows: &[(i64, &Account)]) -> Vec<(String, Kind)> {
     out
 }
 
-/// A stat over the accounts, at `n` moments from `from` to `to`: summed (the most for progress); None where no
-/// account had a number yet.
-fn total_line(rows: &[(i64, &Account)], name: &str, kind: Kind, from: i64, to: i64, n: usize) -> Vec<Option<f64>> {
-    let line = sum_line(rows, name, kind, from, to, n);
-    if kind != Kind::Progress {
+/// A stat over the accounts, at `n` moments from `from` to `to`, put together as its setup says (summed, the most for
+/// progress, by Auto); None where no account had a number yet.
+fn total_line(rows: &[(i64, &Account)], name: &str, kind: Kind, agg: Agg, from: i64, to: i64, n: usize) -> Vec<Option<f64>> {
+    let line = sum_line(rows, name, kind, agg, from, to, n);
+    if kind != Kind::Progress || agg != Agg::Auto {
         return line;
     }
     // Progress starts again each match (a wave, a round): its card draws the best reached so far.
@@ -213,35 +213,47 @@ fn total_line(rows: &[(i64, &Account)], name: &str, kind: Kind, from: i64, to: i
         .collect()
 }
 
-fn sum_line(rows: &[(i64, &Account)], name: &str, kind: Kind, from: i64, to: i64, n: usize) -> Vec<Option<f64>> {
+fn sum_line(rows: &[(i64, &Account)], name: &str, kind: Kind, agg: Agg, from: i64, to: i64, n: usize) -> Vec<Option<f64>> {
     (0..n)
         .map(|i| {
             let t = from + (to - from) * i as i64 / (n as i64 - 1).max(1);
             let vals: Vec<f64> = rows.iter().filter_map(|(_, a)| a.stat(name)?.at(t)).collect();
-            if vals.is_empty() {
-                None
-            } else if kind == Kind::Progress {
-                Some(vals.iter().cloned().fold(f64::MIN, f64::max))
-            } else if kind == Kind::Time {
-                Some(vals.iter().cloned().fold(f64::MAX, f64::min))
-            } else {
-                Some(vals.iter().sum())
-            }
+            game_stats::combine(&vals, agg, kind)
         })
         .collect()
 }
 
+/// A stat over the accounts now, as Auto puts it together (the highest progress, the soonest time left, else summed).
 pub(crate) fn total_now(rows: &[(i64, &Account)], name: &str, kind: Kind) -> Option<f64> {
+    total_with(rows, name, kind, Agg::Auto)
+}
+
+/// A stat over the accounts now, put together as `agg` says, from the accounts that have it.
+pub(crate) fn total_with(rows: &[(i64, &Account)], name: &str, kind: Kind, agg: Agg) -> Option<f64> {
     let vals: Vec<f64> = rows.iter().filter_map(|(_, a)| a.stat(name).filter(|s| s.numeric()).map(|s| s.value)).collect();
-    if vals.is_empty() {
-        None
-    } else if kind == Kind::Progress {
-        Some(vals.iter().cloned().fold(f64::MIN, f64::max))
-    } else if kind == Kind::Time {
-        // (A time left over the accounts: the soonest.)
-        Some(vals.iter().cloned().fold(f64::MAX, f64::min))
-    } else {
-        Some(vals.iter().sum())
+    game_stats::combine(&vals, agg, kind)
+}
+
+/// How the player's setup has each stat shown, by its name: put together how, and left off the tiles or the table.
+#[derive(Default)]
+pub(crate) struct Shapes(std::collections::HashMap<String, game_stats::setup::Pick>);
+
+impl Shapes {
+    pub(crate) fn of(place: i64) -> Self {
+        if place <= 0 {
+            return Self::default();
+        }
+        Self(game_stats::setup::load(place).stats.into_iter().map(|p| (p.name.clone(), p)).collect())
+    }
+    pub(crate) fn agg(&self, name: &str) -> Agg {
+        self.0.get(name).map_or(Agg::Auto, |p| p.agg)
+    }
+    /// On the tiles: not left off them, and with a total to show.
+    fn card(&self, name: &str) -> bool {
+        self.0.get(name).is_none_or(|p| !p.no_card && p.agg != Agg::Each)
+    }
+    fn column(&self, name: &str) -> bool {
+        self.0.get(name).is_none_or(|p| !p.no_column)
     }
 }
 
@@ -331,6 +343,42 @@ thread_local! {
     static SCROLL: ScrollHandle = ScrollHandle::new();
 }
 
+/// The page's own scroll (a game's setup keeps the list's place while one number is open in its stead).
+pub(crate) fn body_scroll() -> ScrollHandle {
+    SCROLL.with(Clone::clone)
+}
+
+/// One stat as the game's page would show it under a way of putting it together: its total (None when it has none:
+/// no account has it, or Each), how many accounts made it, and each account's own number (None: has none, left out).
+pub(crate) struct Preview {
+    pub total: Option<String>,
+    pub from: usize,
+    pub each: Vec<(String, Option<String>)>,
+}
+
+pub(crate) fn preview(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: Agg) -> Preview {
+    let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let max = rows.iter().filter_map(|(_, a)| a.stat(name)).map(|s| s.max).fold(0., f64::max);
+    let mut each: Vec<(f64, String, Option<String>)> = rows
+        .iter()
+        .map(|(user, a)| {
+            let who = match root.accounts().iter().find(|v| user_of(v) == *user) {
+                Some(v) => acc::label(v),
+                None if hide || a.name.is_empty() => root.tr("gs.other"),
+                None => a.name.clone(),
+            };
+            let st = a.stat(name);
+            let said = st.map(|s| if s.kind == Kind::Text || kind == Kind::Text { s.text.clone() } else { as_kind(s.value, kind, s.max) });
+            (st.filter(|s| s.numeric()).map_or(f64::MIN, |s| s.value), who, said)
+        })
+        .collect();
+    // (Highest first, the ones without a number last.)
+    each.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let from = rows.iter().filter(|(_, a)| a.stat(name).is_some_and(|s| s.numeric())).count();
+    let total = if kind == Kind::Text { None } else { total_with(rows, name, kind, agg).map(|v| as_kind(v, kind, max)) };
+    Preview { total, from, each: each.into_iter().map(|(_, w, v)| (w, v)).collect() }
+}
+
 /// The place on the rail: the games' column at the left (its title over it) and the game's page beside it, which
 /// scrolls; on a narrow window the column is a list over the page.
 pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
@@ -378,7 +426,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 let place = store.games[picked].values().max_by_key(|a| a.at).map(|a| a.place).unwrap_or(0);
                 if v == View::Edit && place > 0 {
                     let rows: Vec<(i64, &Account)> = store.games[picked].iter().map(|(u, a)| (*u, a)).collect();
-                    hub::editor(root, place, &game.name, &rows, main_w, cx).into_any_element()
+                    hub::editor(root, place, &game.name, game.icon.as_deref(), &rows, main_w, cx).into_any_element()
                 } else {
                     stats_page(root, store, game, place, main_w, cx).into_any_element()
                 }
@@ -408,6 +456,8 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     let urls = game_stats::icons(&ids.iter().map(|(_, i)| *i).collect::<Vec<_>>());
     let pics = Pics { urls: ids.into_iter().filter_map(|(n, i)| Some((n, urls.get(&i)?.clone()))).collect(), own: own_marks(&names) };
     let numeric: Vec<&(String, Kind)> = names.iter().filter(|(_, k)| *k != Kind::Text).collect();
+    let shapes = Shapes::of(place);
+    let cards: Vec<&(String, Kind)> = numeric.iter().copied().filter(|(n, _)| shapes.card(n)).collect();
     let trend = root.farm.pick.clone()
         .filter(|p| numeric.iter().any(|(n, _)| n == p))
         .or_else(|| numeric.iter().find(|(_, k)| *k == Kind::Currency).or(numeric.first()).map(|(n, _)| n.clone()));
@@ -450,10 +500,11 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     if muted {
         page = page.child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.tr("gs.notTrackedNote")));
     }
-    if let Some(top) = overview(root, &rows, &numeric, &pics, trend.as_deref(), per, span, now, w, cx) {
+    if let Some(top) = overview(root, &rows, &cards, &shapes, &pics, trend.as_deref(), per, span, now, w, cx) {
         page = page.child(top);
     }
-    page.child(table(root, store, &rows, &names, &pics, trend.as_deref(), span, now, w, cx))
+    let in_table: Vec<(String, Kind)> = names.iter().filter(|(n, _)| shapes.column(n) || Some(n.as_str()) == trend.as_deref()).cloned().collect();
+    page.child(table(root, store, &rows, &in_table, &pics, trend.as_deref(), span, now, w, cx))
 }
 
 /// One kind of thing in a bag: how many, whether one is in the hands, its picture.
@@ -813,7 +864,7 @@ impl EditLook {
 }
 
 /// `more`: the setup's names the page has no numbers for yet (each still gets a mark of its own).
-pub(crate) fn edit_look(rows: &[(i64, &Account)], more: &[String]) -> EditLook {
+pub(crate) fn edit_look(rows: &[(i64, &Account)], more: &[String], shapes: &Shapes) -> EditLook {
     let page = stat_names(rows);
     let mut names = page.clone();
     for n in more {
@@ -830,7 +881,7 @@ pub(crate) fn edit_look(rows: &[(i64, &Account)], more: &[String]) -> EditLook {
             rows.iter().filter_map(|(_, a)| a.stat(n)).max_by_key(|s| s.points.last().map_or(0, |p| p.0)).map(|s| s.text.clone())
         } else {
             let max = rows.iter().filter_map(|(_, a)| a.stat(n)).map(|s| s.max).fold(0., f64::max);
-            total_now(rows, n, *k).map(|v| as_kind(v, *k, max))
+            total_with(rows, n, *k, shapes.agg(n)).map(|v| as_kind(v, *k, max))
         };
         if let Some(s) = said {
             values.insert(n.clone(), s);
@@ -863,10 +914,11 @@ struct Tile {
     sub_bad: bool,
 }
 
-fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, per: game_stats::Per, span: i64, now: i64) -> Tile {
-    let line = total_line(rows, name, kind, now - span, now, CARD_N);
+#[allow(clippy::too_many_arguments)]
+fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: Agg, per: game_stats::Per, span: i64, now: i64) -> Tile {
+    let line = total_line(rows, name, kind, agg, now - span, now, CARD_N);
     // (Progress: the best reached in the span, as its line draws it.)
-    let value = if kind == Kind::Progress { line.iter().rev().flatten().next().copied().unwrap_or(0.) } else { total_now(rows, name, kind).unwrap_or(0.) };
+    let value = if kind == Kind::Progress && agg == Agg::Auto { line.iter().rev().flatten().next().copied().unwrap_or(0.) } else { total_with(rows, name, kind, agg).unwrap_or(0.) };
     let start = line.iter().flatten().next().copied();
     // One sample so far (no change to show yet): said, rather than a change from nothing.
     let one = rows.iter().filter_map(|(_, a)| a.stat(name)).all(|s| s.points.len() <= 1);
@@ -884,15 +936,17 @@ fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, per: g
         (words, tone)
     });
     // (No account with a rate, as when nobody has played for a day: no rate said, not a made-up 0/h.)
-    let rates: Vec<f64> = if money { rows.iter().filter_map(|(_, a)| a.stat(name)?.per_hour(now)).collect() } else { Vec::new() };
-    let rate: Option<f64> = (!rates.is_empty()).then(|| rates.iter().sum());
+    // (A rate goes with a sum or an average; the highest or lowest account's has no rate of the whole.)
+    let rated = money && matches!(agg, Agg::Auto | Agg::Sum | Agg::Avg);
+    let rates: Vec<f64> = if rated { rows.iter().filter_map(|(_, a)| a.stat(name)?.per_hour(now)).collect() } else { Vec::new() };
+    let rate: Option<f64> = (!rates.is_empty()).then(|| rates.iter().sum::<f64>() / if agg == Agg::Avg { rates.len() as f64 } else { 1. });
     let sub = match (rate, start) {
         _ if one => root.tr("gs.oneSample"),
         (Some(r), _) => rate_words(root, per, r),
         (None, Some(s)) => root.i18n.tv("gs.since", &[("n", &short(s))]),
         _ => String::new(),
     };
-    let label = if kind == Kind::Progress { root.i18n.tv("gs.highest", &[("name", &game_stats::label(name))]) } else { game_stats::label(name) };
+    let label = total_label(root, name, kind, agg);
     let max = rows.iter().filter_map(|(_, a)| a.stat(name)).map(|s| s.max).fold(0., f64::max);
     // (A time left has no change or rate worth saying: it runs down and starts again.)
     if kind == Kind::Time {
@@ -901,10 +955,21 @@ fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, per: g
     Tile { label, text: as_kind(value, kind, max), change, sub, sub_bad: rate.is_some_and(|r| r < 0.) }
 }
 
+/// A tile's words for its stat: its name, and how the accounts' numbers make it when that isn't a plain sum.
+pub(crate) fn total_label(root: &Root, name: &str, kind: Kind, agg: Agg) -> String {
+    let n = game_stats::label(name);
+    match (agg, kind) {
+        (Agg::Auto, Kind::Progress) | (Agg::Max, _) => root.i18n.tv("gs.highest", &[("name", &n)]),
+        (Agg::Avg, _) => root.i18n.tv("gs.averageOf", &[("name", &n)]),
+        (Agg::Min, _) => root.i18n.tv("gs.lowestOf", &[("name", &n)]),
+        _ => n,
+    }
+}
+
 /// The game's stats in one block (Plausible's top block): a strip of tiles, one a stat summed over the accounts with
 /// its change, the picked one raised; under it the picked stat over the span as a big line, the span before dashed.
 #[allow(clippy::too_many_arguments)]
-fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], pics: &Pics, picked: Option<&str>, per: game_stats::Per, span: i64, now: i64, w: f32, cx: &mut Context<Root>) -> Option<Div> {
+fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], shapes: &Shapes, pics: &Pics, picked: Option<&str>, per: game_stats::Per, span: i64, now: i64, w: f32, cx: &mut Context<Root>) -> Option<Div> {
     // In the order they come (the collector sends the player's picks, then the numbers most like what is played
     // for), as many as the width holds; the picked one always among them.
     let per_row = if w >= 1100. { 5 } else if w >= 860. { 4 } else if w >= 620. { 3 } else { 2 };
@@ -920,7 +985,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
     for (i, (name, kind)) in shown.iter().enumerate() {
         let on = Some(name.as_str()) == picked;
         let after_on = i > 0 && Some(shown[i - 1].0.as_str()) == picked;
-        let tile = tile_of(root, rows, name, *kind, per, span, now);
+        let tile = tile_of(root, rows, name, *kind, shapes.agg(name), per, span, now);
         let pick = name.clone();
         strip = strip.child(
             hot(("gs-tile", i))
@@ -968,7 +1033,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
     }
     let mut block = surface().flex().flex_col().child(strip);
     if let Some((name, kind)) = picked.and_then(|p| numeric.iter().find(|(n, _)| n == p)) {
-        let label = if *kind == Kind::Progress { root.i18n.tv("gs.highest", &[("name", &game_stats::label(name))]) } else { game_stats::label(name) };
+        let label = total_label(root, name, *kind, shapes.agg(name));
         let swatch = |tone: Hsla| div().w(px(10.)).h(px(3.)).rounded(px(2.)).bg(tone);
         let legend = |tone: Hsla, words: String| div().flex().flex_none().items_center().gap(px(6.)).child(swatch(tone)).child(words);
         block = block.child(
@@ -990,7 +1055,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                         .child(legend(c(FACE), root.tr("gs.colNow")))
                         .child(legend(c(DIM), root.tr("gs.before"))),
                 )
-                .child(big_chart(root, rows, name, *kind, span, now)),
+                .child(big_chart(root, rows, name, *kind, shapes.agg(name), span, now)),
         );
     }
     Some(block)
@@ -1025,13 +1090,14 @@ fn ticks(lo: f64, hi: f64) -> Vec<f64> {
 
 /// The picked stat over the span (Plausible's chart): its line over a soft fill, the span before as a dashed line,
 /// the values' steps at the left and the times under it.
-fn big_chart(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, span: i64, now: i64) -> Div {
+#[allow(clippy::too_many_arguments)]
+fn big_chart(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: Agg, span: i64, now: i64) -> Div {
     const H: f32 = 190.;
     const LEFT: f32 = 48.;
     const TOP: f32 = 8.;
     const FOOT: f32 = 22.;
-    let now_line = total_line(rows, name, kind, now - span, now, BIG_N);
-    let before = total_line(rows, name, kind, now - 2 * span, now - span, BIG_N);
+    let now_line = total_line(rows, name, kind, agg, now - span, now, BIG_N);
+    let before = total_line(rows, name, kind, agg, now - 2 * span, now - span, BIG_N);
     let all: Vec<f64> = now_line.iter().chain(before.iter()).flatten().copied().collect();
     let (lo, hi) = all.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
     let steps = if all.is_empty() { Vec::new() } else { ticks(lo, hi) };
