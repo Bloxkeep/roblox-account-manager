@@ -1258,7 +1258,7 @@ fn stepper(t: &ToolPage, p: &Panel, o: &Value, cx: &mut Context<ToolPage>) -> An
     let typing = p.typing.as_ref().filter(|x| x.0 == name).map(|x| x.2.clone());
     let nm = name.clone();
     let value: AnyElement = match typing {
-        Some(input) => div().w(px(74.)).h_full().px(px(4.)).flex().items_center().bg(c(RAISED)).border_x_1().border_color(c(LINE)).child(Input::new(&input).appearance(false).text_size(px(T_M))).into_any_element(),
+        Some(input) => div().w(px(74.)).h_full().px(px(8.)).flex().items_center().bg(c(RAISED)).border_x_1().border_color(c(LINE)).child(Input::new(&input).appearance(false).px_0().text_size(px(T_M))).into_any_element(),
         None => {
             let sh = shown.clone();
             div()

@@ -689,7 +689,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
             .when(!bad, |d| d.hover(|s| s.border_color(ca(TEXT, 0.5))))
             .text_size(px(T_L))
             .text_color(c(TEXT))
-            .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false)))
+            .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false).px_0()))
     };
     // The eye, in the first box: both boxes show what is typed, or hide it again.
     let eye = IconButton::new("lock-eye", if root.lock.shown { "eyeOff" } else { "eye" })

@@ -503,6 +503,35 @@ fn group_attribute<'a>(things: impl Iterator<Item = &'a Thing>) -> Option<String
         .map(|(k, _)| k)
 }
 
+/// A group's name as the player sees it: when one of the game's screens lists things of that group only (Steal An
+/// Egg's "ActivePets" lists its Asset things), the screen's last word ("Pets") names the group. By the group's word as
+/// `held_in` keeps it.
+fn group_names<'a>(things: impl Iterator<Item = &'a Thing>, by: Option<&str>) -> BTreeMap<String, String> {
+    let Some(by) = by else { return BTreeMap::new() };
+    // (Screen: the groups of the things it lists, and how many it lists.)
+    let mut screens: BTreeMap<&str, (BTreeSet<String>, usize)> = BTreeMap::new();
+    for t in things {
+        let group = t.attributes.get(by).and_then(grade_word).map(|g| screen_words(&g)).unwrap_or_default();
+        for s in &t.screens {
+            let e = screens.entry(s.as_str()).or_default();
+            e.0.insert(group.clone());
+            e.1 += 1;
+        }
+    }
+    let mut out: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    for (screen, (groups, n)) in screens {
+        let (Some(group), 1, true) = (groups.first(), groups.len(), n >= 2) else { continue };
+        let Some(last) = screen_words(screen).split_whitespace().last().map(str::to_owned) else { continue };
+        if group.is_empty() || last.chars().count() < 3 {
+            continue;
+        }
+        if out.get(group).is_none_or(|(m, _)| n > *m) {
+            out.insert(group.clone(), (n, last));
+        }
+    }
+    out.into_iter().map(|(g, (_, name))| (g, name)).collect()
+}
+
 fn held_in(bags: &BTreeMap<String, BTreeMap<i64, Bag>>, pictures: &BTreeMap<String, BTreeMap<String, i64>>) -> Vec<Held> {
     let mut out = Vec::new();
     for (game, users) in bags {
@@ -538,7 +567,11 @@ fn held_in(bags: &BTreeMap<String, BTreeMap<i64, Bag>>, pictures: &BTreeMap<Stri
                 }
             }
         }
+        let names = group_names(users.values().flat_map(|b| b.things.iter()), by.as_deref());
         for (kind, mut h) in kinds {
+            if let Some(name) = h.group.as_ref().and_then(|g| names.get(g)) {
+                h.group = Some(name.clone());
+            }
             if h.icon == 0 {
                 h.icon = pictures.get(game).and_then(|p| p.get(&kind)).copied().unwrap_or(0);
             }
@@ -612,6 +645,14 @@ mod tests {
         let held = held_in(&bags, &BTreeMap::new());
         assert_eq!(held.iter().find(|h| h.kind == "Trap").and_then(|h| h.group.clone()).as_deref(), Some("Gear"));
         assert_eq!(held.iter().find(|h| h.kind == "Beast 3").and_then(|h| h.group.clone()).as_deref(), Some("Asset"));
+        // (A screen of the game listing its Asset things only names that group as the player sees it.)
+        let bag = bags.get_mut("g").and_then(|m| m.get_mut(&1)).expect("bag");
+        for t in bag.things.iter_mut().filter(|t| t.name.starts_with("Beast")).take(3) {
+            t.screens = vec!["ActivePets".into()];
+        }
+        let held = held_in(&bags, &BTreeMap::new());
+        assert_eq!(held.iter().find(|h| h.kind == "Beast 9").and_then(|h| h.group.clone()).as_deref(), Some("Pets"));
+        assert_eq!(held.iter().find(|h| h.kind == "Trap").and_then(|h| h.group.clone()).as_deref(), Some("Gear"));
     }
 
     #[test]

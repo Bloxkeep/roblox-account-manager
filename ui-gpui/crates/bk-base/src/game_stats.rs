@@ -889,6 +889,9 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
             still || (s.place > 0 && s.place != place)
         });
     }
+    // (In a session's first minute a game's screens still show what they held before its numbers came: a money label
+    // reads 2.6T for a second, then 0. The session counts from where the numbers stand after it.)
+    let (since, settling) = (acc.since, now - acc.since < STEP);
     for (name, raw) in stats.iter().filter(|_| !muted) {
         let name = clip(name, MOST_NAME);
         if name.is_empty() {
@@ -947,9 +950,16 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
         let value = number.unwrap_or(0.);
         s.text.clear();
         s.value = value;
-        s.start.get_or_insert(value);
+        if settling {
+            s.start = Some(value);
+        } else {
+            s.start.get_or_insert(value);
+        }
         s.observe_recent(now, value);
-        s.best = if s.points.is_empty() { value } else { s.best.max(value) };
+        // (A number new this session takes its best from where it stands while settling; one kept from before keeps its
+        // best till the minute is over.)
+        let new = s.points.iter().all(|p| p.0 >= since);
+        s.best = if s.points.is_empty() || (settling && new) { value } else if settling { s.best } else { s.best.max(value) };
         match s.points.last_mut() {
             // Within the minute: the minute's point becomes the latest.
             Some(last) if now - last.0 < STEP && now >= last.0 => last.1 = value,

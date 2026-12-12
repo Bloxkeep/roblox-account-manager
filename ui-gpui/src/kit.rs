@@ -1031,7 +1031,8 @@ impl RenderOnce for Field {
                 })
             })
             .when_some(lead, |d, i| d.child(icon(i, 15., if typing { c(TEXT_2) } else { c(MUTED) })))
-            .child(div().flex_1().min_w_0().child(Input::new(&state).appearance(false)))
+            // (The box's own 12 px are the words' room: the input's own side room would double it.)
+            .child(div().flex_1().min_w_0().child(Input::new(&state).appearance(false).px_0()))
             .when(!self.end.is_empty(), |d| d.pr(px(4.)).children(self.end))
             .with_spring(id, SpringAnimation::new(EASE).to(if typing { 2f32 } else if over { 1. } else { 0. }), move |d, v| d.border_color(field_edge(rest, v)))
     }

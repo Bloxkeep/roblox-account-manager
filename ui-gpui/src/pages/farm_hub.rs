@@ -464,13 +464,17 @@ pub(crate) fn page_order(place: i64) -> Vec<String> {
 
 /// A number's pick, made from what the collector saw when it has none yet (one Bloxkeep tracks by itself), with the
 /// ones over it in the list made picks too, so the list keeps its order.
-/// `want`, or with a number after it when another tracked number already has that name (the page keeps numbers by
-/// name: two of one name would show as one).
+/// `want`, or with what it belongs to before it when another tracked number already has that name ("Sword Level" beside
+/// Level), else a number after it (the page keeps numbers by name: two of one name would show as one).
 fn free_name(s: &setup::Setup, want: String, path: &str) -> String {
     let all = setup::seen(s.place_id).map(|x| x.stats).unwrap_or_default();
     let taken: Vec<String> = tracked(s, &all).iter().filter(|x| x.path != path).map(|x| s.pick(&x.path).map(|p| p.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| setup::name_for(x))).collect();
     if !taken.contains(&want) {
         return want;
+    }
+    let owned = format!("{} {want}", spaced(&belongs_to(path))).trim().to_owned();
+    if owned != want && !taken.contains(&owned) {
+        return owned;
     }
     (2..).map(|n| format!("{want} {n}")).find(|n| !taken.contains(n)).expect("a free name")
 }
@@ -679,6 +683,30 @@ fn place_words(root: &Root, x: &setup::Seen) -> String {
         return root.tr("gs.whereSaved");
     }
     root.tr("gs.whereGame")
+}
+
+/// A number's path less its own name: what it belongs to.
+fn parent_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(up, _)| up)
+}
+
+/// What a group of numbers belongs to, as its name: the nearest part of their path that says something
+/// ("Stats/Demon Fruit" is "Demon Fruit"; a screen's Main/Frame/Holder are skipped); the leaderboard as such.
+fn group_title(root: &Root, x: &setup::Seen) -> String {
+    if x.path.starts_with("Player/leaderstats/") {
+        return root.tr("gs.whereBoard");
+    }
+    spaced(&belongs_to(&x.path))
+}
+
+/// The nearest part of a number's path above it that says something: "Stats/Demon Fruit/Level" "Demon Fruit".
+fn belongs_to(path: &str) -> String {
+    const PLAIN: [&str; 12] = ["main", "frame", "bg", "v", "value", "holder", "inner", "container", "content", "contents", "background", "values"];
+    parent_of(path)
+        .rsplit('/')
+        .map(|p| p.replace("~1", "/").replace("~0", "~"))
+        .find(|p| p.chars().count() > 1 && !PLAIN.contains(&p.to_ascii_lowercase().as_str()))
+        .unwrap_or_default()
 }
 
 /// "PetPowerLeaderboard" "Pet Power Leaderboard", "pet_power" "pet power".
@@ -1451,11 +1479,22 @@ fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collect
     // (Everything: what a shop or a closed menu shows only when it's searched for or asked for by its source.)
     let everything: Vec<&setup::Seen> = k.all.iter().filter(|x| !q.is_empty() || src == 4 || source_of(x, rows) != 4).collect();
     let tab = if root.farm_hub.add_tab == 0 && suggested.is_empty() { 1 } else { root.farm_hub.add_tab.min(2) };
-    let listed: Vec<setup::Seen> = match tab {
+    let mut listed: Vec<setup::Seen> = match tab {
         0 => suggested.iter().filter(|x| matches(x) && by_src(x)).cloned().collect(),
         2 => hidden.iter().filter(|x| matches(x) && by_src(x)).cloned().collect(),
         _ => everything.iter().copied().filter(|x| matches(x) && by_src(x)).cloned().collect(),
     };
+    // (Numbers of one thing together under its name: Stats/Sword's Level and Exp under "Sword", in the order the
+    // first of each came.)
+    let mut firsts: Vec<String> = Vec::new();
+    for x in &listed {
+        let key = parent_of(&x.path).to_owned();
+        if !firsts.contains(&key) {
+            firsts.push(key);
+        }
+    }
+    listed.sort_by_key(|x| firsts.iter().position(|k| k == parent_of(&x.path)));
+    let in_group = |x: &setup::Seen| listed.iter().filter(|y| parent_of(&y.path) == parent_of(&x.path)).count();
 
     let close = k.list.first().map(|_| {
         IconButton::new("gs-add-close", "chevronLeft").size(30.).tip(root.tr("gs.cust.backList")).on_click(cx.listener(|r, _, _, cx| {
@@ -1494,7 +1533,24 @@ fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collect
         };
         pool = pool.child(div().py(px(24.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr(none)));
     }
+    let mut last_group: Option<&str> = None;
     for (i, x) in listed.iter().skip(at * EDIT_ROWS).take(EDIT_ROWS).enumerate() {
+        let grouped = in_group(x) >= 2;
+        if grouped && last_group != Some(parent_of(&x.path)) {
+            pool = pool.child(
+                div()
+                    .pt(px(14.))
+                    .pb(px(4.))
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .border_t_1()
+                    .border_color(c(LINE))
+                    .child(div().flex_none().max_w(px(260.)).truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(group_title(root, x)))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(T_XS)).text_color(c(MUTED)).child(place_words(root, x))),
+            );
+        }
+        last_group = Some(parent_of(&x.path));
         let tracked_now = k.list.iter().any(|y| y.path == x.path);
         let was_hidden = !tracked_now && is_hidden(k.s, &x.path);
         let name = if x.name.is_empty() || tab != 2 { setup::name_for(x) } else { x.name.clone() };
@@ -1532,8 +1588,9 @@ fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collect
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .border_t_1()
-                .border_color(c(LINE))
+                // (Inside a group: set in under its name, no line between its own numbers.)
+                .when(grouped, |d| d.pl(px(16.)))
+                .when(!grouped, |d| d.border_t_1().border_color(c(LINE)))
                 .child(k.look.mark(&name, 24., cx))
                 .child(
                     div()
@@ -1548,7 +1605,7 @@ fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collect
                                 .gap(px(8.))
                                 .overflow_hidden()
                                 .text_size(px(T_XS))
-                                .child(div().min_w_0().truncate().text_color(c(MUTED)).child(place_words(root, x)))
+                                .when(!grouped, |d| d.child(div().min_w_0().truncate().text_color(c(MUTED)).child(place_words(root, x))))
                                 .when(!sample.is_empty(), |d| d.child(div().flex_none().max_w(px(140.)).truncate().font_features(tnum()).text_color(c(TEXT_2)).child(sample.clone()))),
                         ),
                 )
