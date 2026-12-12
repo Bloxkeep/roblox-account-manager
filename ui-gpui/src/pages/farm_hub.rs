@@ -42,6 +42,8 @@ type Boxed = Option<Entity<InputState>>;
 pub struct Data {
     view: View,
     sharing: bool,
+    /// The games' column's search.
+    game_q: Boxed,
     search: Boxed,
     name: Boxed,
     /// The stat being renamed (its path) and the game it's in.
@@ -86,6 +88,7 @@ impl Default for Data {
         Self {
             view,
             sharing,
+            game_q: None,
             search: None,
             name: None,
             renaming: None,
@@ -127,6 +130,8 @@ pub fn go(r: &mut Root, v: View) {
     r.farm_hub.alone = false;
     r.farm_hub.list_at = None;
     r.farm_hub.drag = None;
+    // (The editor opens on a number's properties; the Add list is asked for with its button.)
+    r.farm_hub.side = Side::Props;
 }
 
 /// The boxes the page types in, made the first time it is shown.
@@ -143,6 +148,14 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     })
     .detach();
     r.farm_hub.search = Some(search);
+    let game_q = cx.new(|cx| InputState::new(window, cx).placeholder(r.tr("gs.findGame")));
+    cx.subscribe(&game_q, |_: &mut Root, _, ev: &InputEvent, cx| {
+        if matches!(ev, InputEvent::Change) {
+            cx.notify();
+        }
+    })
+    .detach();
+    r.farm_hub.game_q = Some(game_q);
     let name = cx.new(|cx| InputState::new(window, cx));
     cx.subscribe(&name, |r: &mut Root, e, ev: &InputEvent, cx| {
         if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -212,11 +225,23 @@ fn rail_words(name: String, under: Div) -> Div {
 /// the Community at its foot); else a plain list over the page. `picked`: the game shown; `set_game` picks another.
 pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_game: impl Fn(&mut Root, &str) + Clone + 'static, cx: &mut Context<Root>) -> Div {
     let v = view(root);
+    // (Many games: a name typed narrows the column to the ones it's in.)
+    let q = entity(&root.farm_hub.game_q).map(|e| input_text(&e, cx).trim().to_lowercase()).unwrap_or_default();
+    let search = (items.len() > 6 || !q.is_empty()).then(|| entity(&root.farm_hub.game_q).map(|e| div().pb(px(8.)).child(field(&e, Some("search"))))).flatten();
+    let glass = side && crate::theme::glass_blocks();
     let mut list = div().id("gs-rail-list").flex().flex_col().gap(px(2.));
     if side {
-        list = list.flex_1().min_h_0().overflow_y_scroll();
+        list = list.min_h_0().overflow_y_scroll();
+        if !glass {
+            list = list.flex_1();
+        }
     }
+    let mut shown = 0;
     for (i, g) in items.iter().enumerate() {
+        if !q.is_empty() && !g.name.to_lowercase().contains(&q) && picked != Some(g.key.as_str()) {
+            continue;
+        }
+        shown += 1;
         let on = v != View::Hub && picked == Some(g.key.as_str());
         let key = g.key.clone();
         let set = set_game.clone();
@@ -246,6 +271,8 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
     }
     if items.is_empty() {
         list = list.child(div().px(px(10.)).py(px(6.)).text_size(px(T_S)).text_color(c(DIM)).child(root.tr("gs.noGamesYet")));
+    } else if shown == 0 {
+        list = list.child(div().px(px(10.)).py(px(6.)).text_size(px(T_S)).text_color(c(DIM)).child(root.tr("gs.noMatch")));
     }
     let hub_on = v == View::Hub;
     let community = rail_item("gs-rail-hub", hub_on)
@@ -258,23 +285,25 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
         }));
     let label = div().px(px(10.)).pt(px(4.)).pb(px(6.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(DIM)).child(root.tr("gs.games").to_uppercase());
     if !side {
-        return div().w_full().flex().flex_col().gap(px(2.)).child(label).child(list).child(div().mt(px(6.)).child(community));
+        return div().w_full().flex().flex_col().gap(px(2.)).children(search).child(label).child(list).child(div().mt(px(6.)).child(community));
     }
-    div()
-        .w(px(RAIL_W))
-        .flex_none()
-        .h_full()
-        .px(px(14.))
-        .pt(px(22.))
-        .pb(px(14.))
-        .border_r_1()
-        .border_color(c(LINE))
-        .flex()
-        .flex_col()
-        .child(div().px(px(10.)).pb(px(14.)).text_size(px(20.)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(root.tr("gs.title")))
-        .child(label)
-        .child(list)
-        .child(div().mt(px(8.)).pt(px(8.)).border_t_1().border_color(c(LINE)).child(community))
+    let title = div().px(px(10.)).pb(px(14.)).text_size(px(20.)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(root.tr("gs.title"));
+    let column = div().w(px(RAIL_W)).flex_none().h_full().px(px(14.)).pt(px(22.)).pb(px(14.)).flex().flex_col().child(title).children(search);
+    // With glass on the blocks only the column's words would sit on the bare picture: the games are a block of glass
+    // of their own, as tall as the list and no more (Settings' list of parts does the same).
+    if glass {
+        let block = crate::kit::block_of(R_L, ca(GROUND, 0.34))
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .p(px(6.))
+            .child(div().pt(px(4.)).child(label))
+            .child(list)
+            .child(div().mt(px(6.)).pt(px(6.)).border_t_1().border_color(c(LINE)).child(community));
+        return column.child(block);
+    }
+    column.border_r_1().border_color(c(LINE)).child(label).child(list).child(div().mt(px(8.)).pt(px(8.)).border_t_1().border_color(c(LINE)).child(community))
 }
 
 // ───────────────────────── a game's own setup ─────────────────────────
@@ -338,8 +367,29 @@ fn tracked(s: &setup::Setup, all: &[setup::Seen]) -> Vec<setup::Seen> {
     on
 }
 
+/// The names of a place's tracked numbers in the order its setup lists them (the order the game's page shows them in).
+pub(crate) fn page_order(place: i64) -> Vec<String> {
+    if place <= 0 {
+        return Vec::new();
+    }
+    let s = setup::load(place);
+    let all = setup::seen(place).map(|x| x.stats).unwrap_or_default();
+    tracked(&s, &all).iter().map(|x| s.pick(&x.path).map(|p| p.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| setup::name_for(x))).collect()
+}
+
 /// A number's pick, made from what the collector saw when it has none yet (one Bloxkeep tracks by itself), with the
 /// ones over it in the list made picks too, so the list keeps its order.
+/// `want`, or with a number after it when another tracked number already has that name (the page keeps numbers by
+/// name: two of one name would show as one).
+fn free_name(s: &setup::Setup, want: String, path: &str) -> String {
+    let all = setup::seen(s.place_id).map(|x| x.stats).unwrap_or_default();
+    let taken: Vec<String> = tracked(s, &all).iter().filter(|x| x.path != path).map(|x| s.pick(&x.path).map(|p| p.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| setup::name_for(x))).collect();
+    if !taken.contains(&want) {
+        return want;
+    }
+    (2..).map(|n| format!("{want} {n}")).find(|n| !taken.contains(n)).expect("a free name")
+}
+
 fn pick_of<'a>(s: &'a mut setup::Setup, path: &str, list: &[setup::Seen]) -> &'a mut setup::Pick {
     if s.pick(path).is_none() {
         let upto = list.iter().position(|x| x.path == path).map_or(0, |i| i + 1);
@@ -402,7 +452,8 @@ fn toggle(place: i64, seen: setup::Seen, on: bool, r: &mut Root, cx: &mut Contex
                     if let Some(pick) = s.unpark(&seen.path) {
                         s.put_back(pick);
                     } else if !(seen.auto && s.auto) {
-                        s.stats.push(setup::Pick::new(seen.path.clone(), setup::name_for(&seen), Some(kind_guess(&seen).into())));
+                        let name = free_name(s, setup::name_for(&seen), &seen.path);
+                        s.stats.push(setup::Pick::new(seen.path.clone(), name, Some(kind_guess(&seen).into())));
                     }
                 }
             } else {
@@ -587,7 +638,10 @@ fn menu_frame(id: &'static str, close: impl Fn(&mut Root, &mut Context<Root>) + 
 
 /// A choice in a menu, with a line under it and a tick when it's the one.
 fn menu_choice(id: impl Into<ElementId>, words: String, note: Option<String>, on: bool) -> Hot {
+    // (A choice with a note under it is two lines: the row grows to hold them, not the menu row's one-line height.)
+    let two = note.is_some();
     menu_row(id)
+        .when(two, |d| d.h_auto().py(px(7.)))
         .gap(px(10.))
         .text_color(if on { c(TEXT) } else { c(TEXT_2) })
         .child(
@@ -596,8 +650,9 @@ fn menu_choice(id: impl Into<ElementId>, words: String, note: Option<String>, on
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().child(words))
-                .when_some(note, |d, n| d.child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(n))),
+                .gap(px(2.))
+                .child(div().line_height(px(18.)).child(words))
+                .when_some(note, |d, n| d.child(div().text_size(px(T_XS)).line_height(px(15.)).text_color(c(MUTED)).child(n))),
         )
         .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
 }
@@ -647,6 +702,11 @@ impl Ctx<'_> {
     }
     fn pick(&self, x: &setup::Seen) -> setup::Pick {
         self.s.pick(&x.path).cloned().unwrap_or_default()
+    }
+    /// Another tracked number has its name: the page keeps numbers by name, so only one of them shows.
+    fn same_name(&self, x: &setup::Seen) -> bool {
+        let name = self.name(x);
+        self.list.iter().any(|y| y.path != x.path && self.name(y) == name)
     }
     /// Seen by the collector this time (else its value isn't known).
     fn seen_now(&self, x: &setup::Seen) -> bool {
@@ -715,7 +775,7 @@ pub fn editor(root: &Root, place: i64, game: &str, game_icon: Option<&str>, acco
                 .items_start()
                 .gap(px(20.))
                 .child(div().w(px(left_width(w))).flex_none().min_w_0().child(left))
-                .child(div().flex_1().min_w_0().p(px(20.)).rounded(px(R_L)).bg(ca(WHITE, 0.03)).border_1().border_color(c(LINE)).child(right)),
+                .child(crate::kit::block_of(R_L, ca(WHITE, 0.03)).flex_1().min_w_0().p(px(20.)).child(right)),
         );
     }
     // One column: the list, or the number (or the Add list) in its stead with a way back.
@@ -727,7 +787,7 @@ pub fn editor(root: &Root, place: i64, game: &str, game_icon: Option<&str>, acco
             }
             cx.notify();
         }));
-        return page.child(div().flex().flex_col().gap(px(12.)).child(div().flex().child(back)).child(div().p(px(16.)).rounded(px(R_L)).bg(ca(WHITE, 0.03)).border_1().border_color(c(LINE)).child(right)));
+        return page.child(div().flex().flex_col().gap(px(12.)).child(div().flex().child(back)).child(crate::kit::block_of(R_L, ca(WHITE, 0.03)).p(px(16.)).child(right)));
     }
     page.child(left)
 }
@@ -775,10 +835,14 @@ fn top_bar(root: &Root, place: i64, game: &str, game_icon: Option<&str>, s: &set
                 .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(game.to_owned())),
         );
     let saved = div().flex().flex_none().items_center().gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(icon("check", 13., c(OK))).child(root.tr("gs.cust.saved"));
-    let add = Button::new("gs-cust-add", root.tr("gs.cust.add")).icon("plus").primary().on_click(cx.listener(move |r, _, _, cx| {
+    let add = Button::new("gs-cust-add", root.tr("gs.cust.add")).icon("plus").primary().on_click(cx.listener(move |r, _, window, cx| {
         r.farm_hub.side = Side::Add;
         r.farm_hub.edit_page = 0;
         open_alone(r, two);
+        // (Asked for with the Add list open already: the press goes to its search, so it never looks dead.)
+        if let Some(e) = entity(&r.farm_hub.search) {
+            e.update(cx, |st, cx| st.focus(window, cx));
+        }
         cx.notify();
     }));
     div()
@@ -895,6 +959,9 @@ fn more_menu(root: &Root, place: i64, s: &setup::Setup, cx: &mut Context<Root>) 
 /// What a tracked number's row says under its name: how it's put together, where it shows, or that the collector
 /// didn't see it this time.
 fn row_note(root: &Root, k: &Ctx, x: &setup::Seen) -> String {
+    if k.same_name(x) {
+        return root.tr("gs.cust.sameName");
+    }
     if !k.seen_now(x) {
         return root.tr("gs.cust.notSeen");
     }
@@ -988,7 +1055,7 @@ fn list_pane(root: &Root, k: &Ctx, chosen: Option<&str>, suggested: &[setup::See
                     .flex_col()
                     .gap(px(1.))
                     .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(crate::game_stats::label(&name)))
-                    .child(div().truncate().text_size(px(T_S)).text_color(if seen_now { c(MUTED) } else { c(WARN) }).child(row_note(root, k, x))),
+                    .child(div().truncate().text_size(px(T_S)).text_color(if seen_now && !k.same_name(x) { c(MUTED) } else { c(WARN) }).child(row_note(root, k, x))),
             )
             .child(div().max_w(px(130.)).flex_none().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(if seen_now { c(TEXT) } else { c(DIM) }).child(value))
             .child(icon("chevronRight", 14., c(DIM)))
@@ -1056,7 +1123,9 @@ fn list_pane(root: &Root, k: &Ctx, chosen: Option<&str>, suggested: &[setup::See
             cx.notify();
         })));
     }
-    div().flex().flex_col().min_w_0().child(head).child(rows).child(foot)
+    let pane = div().flex().flex_col().min_w_0().child(head).child(rows).child(foot);
+    // (With glass on the blocks only, the list is a block of its own, not words on the bare picture.)
+    if crate::theme::glass_blocks() { crate::kit::block_of(R_L, ca(WHITE, 0.03)).p(px(10.)).child(pane) } else { pane }
 }
 
 /// The picked number's properties: its name, kind, how the accounts' numbers make one, where the page shows it, a

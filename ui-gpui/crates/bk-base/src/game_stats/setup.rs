@@ -159,6 +159,12 @@ pub struct Seen {
     /// Tracked by Bloxkeep's own finding (unless the player hid it).
     #[serde(default)]
     pub auto: bool,
+    /// Seen to change while read.
+    #[serde(default)]
+    pub moved: bool,
+    /// Another player's row (a folder keeping one for each player in the server).
+    #[serde(default)]
+    pub others: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -451,10 +457,12 @@ pub fn list_rows(stats: &[Seen]) -> std::collections::HashSet<String> {
 
 /// A name for a thing seen, from where it sits: its last part that isn't "Value", "Text", "Amount"…
 pub fn name_for(seen: &Seen) -> String {
-    if seen.from == "value" && !seen.name.is_empty() {
+    const PLAIN: [&str; 12] = ["value", "text", "amount", "label", "number", "count", "frame", "holder", "display", "title", "quantitylabel", "main"];
+    // (The collector names a number on a screen as the player reads it, "Fish Caught" for FishingMastery/…/MasteryLabel:
+    // that name, unless it only says what kind of text it is.)
+    if !seen.name.is_empty() && (seen.from == "value" || !PLAIN.contains(&seen.name.to_lowercase().as_str())) {
         return seen.name.chars().take(MOST_NAME).collect();
     }
-    const PLAIN: [&str; 12] = ["value", "text", "amount", "label", "number", "count", "frame", "holder", "display", "title", "quantitylabel", "main"];
     seen.path
         .rsplit('/')
         .find(|p| !PLAIN.contains(&p.to_lowercase().as_str()) && p.chars().any(char::is_alphabetic))

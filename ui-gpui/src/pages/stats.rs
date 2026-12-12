@@ -457,7 +457,7 @@ const BRONZE: u32 = 0xc98a55;
 const EYE: u32 = 0x1d1a14;
 
 /// A game's own hue in degrees, the same everywhere it shows (clock, boxes, cards), kept off red, which says "dropped".
-fn hue_of(key: &str) -> f32 {
+pub(crate) fn hue_of(key: &str) -> f32 {
     let mut h: u32 = 0;
     for u in key.encode_utf16() {
         h = h.wrapping_mul(31).wrapping_add(u as u32);
@@ -466,7 +466,7 @@ fn hue_of(key: &str) -> f32 {
 }
 
 /// oklch(l c h / alpha) as sRGB (Björn Ottosson's OKLab), clamped into the screen's colours.
-fn oklch(l: f32, chroma: f32, deg: f32, alpha: f32) -> Hsla {
+pub(crate) fn oklch(l: f32, chroma: f32, deg: f32, alpha: f32) -> Hsla {
     let (a, b) = (chroma * deg.to_radians().cos(), chroma * deg.to_radians().sin());
     let l_ = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
     let m_ = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);

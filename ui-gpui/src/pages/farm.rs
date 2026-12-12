@@ -450,7 +450,10 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w: f32, cx: &mut Context<Root>) -> Div {
     let picked = game.key.clone();
     let rows: Vec<(i64, &Account)> = store.games[&picked].iter().map(|(u, a)| (*u, a)).collect();
-    let names = stat_names(&rows);
+    // In the order the game's setup lists them (Customize), the ones it doesn't list after, as they came.
+    let mut names = stat_names(&rows);
+    let order = crate::pages::farm_hub::page_order(place);
+    names.sort_by_key(|(n, _)| order.iter().position(|o| o == n).unwrap_or(usize::MAX));
     // Each stat's picture from the game (the script found it in the game's screens), by the stat's name.
     let ids: Vec<(String, i64)> = names.iter().filter_map(|(n, _)| Some((n.clone(), rows.iter().find_map(|(_, a)| a.stat(n).map(|s| s.icon).filter(|i| *i > 0))?))).collect();
     let urls = game_stats::icons(&ids.iter().map(|(_, i)| *i).collect::<Vec<_>>());
@@ -544,7 +547,8 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
     piles.sort_by(|a, b| b.held.cmp(&a.held).then((b.listed > 0).cmp(&(a.listed > 0))).then(b.count.cmp(&a.count)).then_with(|| a.first.name.cmp(&b.first.name)));
     let urls = game_stats::icons(&piles.iter().map(|p| p.first.icon).filter(|i| *i > 0).collect::<Vec<_>>());
     // Things the game gave no picture Roblox shows (none, or a private one): the picture everyone shares, by name.
-    let bare: Vec<&str> = piles.iter().filter(|p| p.first.icon <= 0 || !urls.contains_key(&p.first.icon)).map(|p| p.first.name.as_str()).collect();
+    // (A picture of the game's that failed to load counts as none.)
+    let bare: Vec<&str> = piles.iter().filter(|p| urls.get(&p.first.icon).is_none_or(|u| images::failed(u, cx))).map(|p| p.first.name.as_str()).collect();
     let shared = game_stats::shared_pics::pictures(universe, game_name, &bare);
 
     let mut out = div().flex().flex_col().gap(px(16.));
@@ -624,7 +628,8 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
         .take(per)
         .enumerate()
         .map(|(i, p)| {
-            let pic = urls.get(&p.first.icon).or_else(|| shared.get(&p.first.name)).and_then(|u| images::pic_pair(u, side, side, cx));
+            // (The game's picture, else the shared one, skipping one that failed to load; till one is in, a stand-in.)
+            let pic = [urls.get(&p.first.icon), shared.get(&p.first.name)].into_iter().flatten().find(|u| !images::failed(u, cx)).and_then(|u| images::pic_pair(u, side, side, cx));
             let mut sub: Vec<AnyElement> = Vec::new();
             if p.count > 1 {
                 sub.push(div().flex_none().font_features(tnum()).child(format!("×{}", crate::kit::thousands(p.count as i64))).into_any_element());
@@ -651,7 +656,7 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
                 .gap(px(6.))
                 .child(div().w(px(tile_w)).h(px(tile_w)).rounded(px(R_L)).bg(c(RAISED)).border_1().border_color(c(LINE)).flex().items_center().justify_center().map(|d| match pic {
                     Some((src, key)) => d.child(fade_in(img(src).size(px(side)).object_fit(ObjectFit::Contain), &key)),
-                    None => d.child(icon("image", 20., c(DIM))),
+                    None => d.child(stand_in(&p.first.name, side)),
                 }))
                 // (Every tile as tall as the next: two lines for the name, one for what it is up to, so a row's names and
                 // lines sit level whatever the name's length.)
@@ -666,6 +671,31 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
         cx.notify();
     }, cx);
     out.children(pages)
+}
+
+/// A thing's stand-in till its picture is in (or when it has none): the first letters of its name's first two words
+/// on a ground of a colour the name always gets, drawn here, so a bag shows at once with no network.
+fn stand_in(name: &str, side: f32) -> AnyElement {
+    let shown = game_stats::shared_pics::bare(name);
+    let letters: String = shown.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect();
+    if letters.is_empty() {
+        return icon("image", 20., c(DIM)).into_any_element();
+    }
+    let hue = crate::pages::stats::hue_of(&game_stats::shared_pics::key(name));
+    let size = side * 0.72;
+    div()
+        .size(px(size))
+        .flex_none()
+        .rounded(px(R_L))
+        .bg(crate::pages::stats::oklch(0.34, 0.06, hue, 1.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px((size * 0.36).clamp(14., 30.)))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(crate::pages::stats::oklch(0.88, 0.07, hue, 1.))
+        .child(letters)
+        .into_any_element()
 }
 
 /// The game's picture and name, its accounts, and its setup's buttons (a game the collector reads, by its place).
@@ -970,21 +1000,22 @@ pub(crate) fn total_label(root: &Root, name: &str, kind: Kind, agg: Agg) -> Stri
 /// its change, the picked one raised; under it the picked stat over the span as a big line, the span before dashed.
 #[allow(clippy::too_many_arguments)]
 fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], shapes: &Shapes, pics: &Pics, picked: Option<&str>, per: game_stats::Per, span: i64, now: i64, w: f32, cx: &mut Context<Root>) -> Option<Div> {
-    // In the order they come (the collector sends the player's picks, then the numbers most like what is played
-    // for), as many as the width holds; the picked one always among them.
+    // Every stat that has a tile, in the setup's order, as many to a row as the width holds (Customize turns a tile
+    // off).
     let per_row = if w >= 1100. { 5 } else if w >= 860. { 4 } else if w >= 620. { 3 } else { 2 };
-    let mut shown: Vec<&(String, Kind)> = numeric.iter().take(per_row).copied().collect();
-    if let Some(p) = picked.and_then(|p| numeric.iter().find(|(n, _)| n == p)).filter(|p| !shown.iter().any(|s| s.0 == p.0)) {
-        shown.pop();
-        shown.push(p);
-    }
+    let shown: Vec<&(String, Kind)> = numeric.to_vec();
     if shown.is_empty() {
         return None;
     }
+    let mut rows_of: Vec<Div> = Vec::new();
     let mut strip = div().flex().p(px(8.));
     for (i, (name, kind)) in shown.iter().enumerate() {
+        let col = i % per_row;
+        if i > 0 && col == 0 {
+            rows_of.push(std::mem::replace(&mut strip, div().flex().px(px(8.)).pb(px(8.))));
+        }
         let on = Some(name.as_str()) == picked;
-        let after_on = i > 0 && Some(shown[i - 1].0.as_str()) == picked;
+        let after_on = col > 0 && Some(shown[i - 1].0.as_str()) == picked;
         let tile = tile_of(root, rows, name, *kind, shapes.agg(name), per, span, now);
         let pick = name.clone();
         strip = strip.child(
@@ -1001,7 +1032,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                 .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { c(RAISED) })
                 .when(!on, |d| d.cursor_pointer())
                 // (The hairline between two tiles, not beside the raised one.)
-                .when(i > 0 && !on && !after_on, |d| d.child(div().absolute().left_0().top(px(14.)).bottom(px(14.)).w(px(1.)).bg(c(LINE))))
+                .when(col > 0 && !on && !after_on, |d| d.child(div().absolute().left_0().top(px(14.)).bottom(px(14.)).w(px(1.)).bg(c(LINE))))
                 .child(
                     div()
                         .flex()
@@ -1031,7 +1062,12 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                 })),
         );
     }
-    let mut block = surface().flex().flex_col().child(strip);
+    // (A last row short of tiles keeps each tile the width of the rows above.)
+    for _ in 0..(per_row - shown.len() % per_row) % per_row {
+        strip = strip.child(div().flex_1().min_w_0());
+    }
+    rows_of.push(strip);
+    let mut block = surface().flex().flex_col().children(rows_of);
     if let Some((name, kind)) = picked.and_then(|p| numeric.iter().find(|(n, _)| n == p)) {
         let label = total_label(root, name, *kind, shapes.agg(name));
         let swatch = |tone: Hsla| div().w(px(10.)).h(px(3.)).rounded(px(2.)).bg(tone);

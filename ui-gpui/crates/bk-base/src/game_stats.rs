@@ -32,6 +32,7 @@ pub mod number;
 pub mod setup;
 pub mod shared_pics;
 pub mod shared_picks;
+pub mod shapes;
 
 /// The port the script sends to (the sample script names it).
 pub const PORT: u16 = 8796;
@@ -633,6 +634,7 @@ pub fn start() {
     for (place, name) in asked {
         learn_game(place, name);
     }
+    shapes::start();
     let known: Vec<(i64, i64)> = STORE.hold().universes.iter().map(|(p, u)| (*p, *u)).collect();
     items::join_known(&known);
     let mut listener: Option<TcpListener> = None;
