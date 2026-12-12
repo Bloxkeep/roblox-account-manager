@@ -3,7 +3,7 @@
 // about the account); the bot looks each one up on the web (Exa, the worker's EXA_API_KEY) a few a day, keeps a
 // picture only when the page found is about that thing in that game, and stores it once for everyone: the file in R2
 // (bucket bloxkeep-itempics, named by the hash of its bytes, so one picture is never kept twice), and the game's list of
-// names → files as u/<universe>.json in the same bucket. The apps read both from img.letanlex.id.vn (the bucket's own
+// names → files as u/<universe>.json in the same bucket, written once a tick for the games that got pictures in it. The apps read both from img.letanlex.id.vn (the bucket's own
 // address, behind Cloudflare's cache), so showing a picture never calls the worker.
 //
 // Nothing here names a game: the same rules hold for every one. A thing whose name isn't found stays without a picture.
@@ -361,6 +361,8 @@ impl DurableObject for ItemPics {
         );
         let _ = sql.exec("CREATE TABLE IF NOT EXISTS files (file TEXT PRIMARY KEY, bytes INTEGER NOT NULL)", &[]);
         let _ = sql.exec("CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, searches INTEGER NOT NULL, writes INTEGER NOT NULL)", &[]);
+        // Games whose list in R2 is behind the pictures found: written once at the end of a tick, kept here until it is.
+        let _ = sql.exec("CREATE TABLE IF NOT EXISTS stale (universe INTEGER PRIMARY KEY)", &[]);
         ItemPics { state, env }
     }
 
@@ -381,27 +383,38 @@ impl ItemPics {
         Sql::of(&self.state)
     }
 
-    /** Puts the names not found or waiting yet in the line; says how many went in. */
+    /**
+     * Puts the names not found or waiting yet in the line. Answers with how many went in (queued, what older apps read),
+     * the pictures already found for the names asked (pics: name as compared → file and page, as in the game's list, so
+     * an app needn't wait for that list's cache), and how many of them are still being looked for (waiting; a name
+     * looked for TRIES_MAX times and not found is neither).
+     */
     fn want(&self, w: &Value) -> R<Value> {
         let sql = self.sql();
         let now = js::n(js::now());
         let universe = js::get(w, "universe").clone();
         let game = js::get(w, "game").clone();
-        let mut queued = 0;
+        let (mut queued, mut waiting) = (0, 0);
+        let mut pics = Map::new();
         for shown in js::get(w, "names").as_array().cloned().unwrap_or_default() {
             let name = Value::String(norm(&str_of(&shown)));
-            if !sql.exec("SELECT 1 FROM pics WHERE universe = ? AND name = ?", &[universe.clone(), name.clone()])?.is_empty() {
+            if let Some(p) = sql.exec("SELECT file, page FROM pics WHERE universe = ? AND name = ?", &[universe.clone(), name.clone()])?.into_iter().next() {
+                pics.insert(str_of(&name), obj(vec![("file", js::get(&p, "file").clone()), ("page", js::get(&p, "page").clone())]));
                 continue;
             }
             let before = sql.exec("SELECT tries FROM wants WHERE universe = ? AND name = ?", &[universe.clone(), name.clone()])?;
-            if !before.is_empty() {
+            if let Some(b) = before.first() {
                 sql.exec("UPDATE wants SET game = ? WHERE universe = ? AND name = ?", &[game.clone(), universe.clone(), name.clone()])?;
+                if js::number(js::get(b, "tries")) < TRIES_MAX {
+                    waiting += 1;
+                }
                 continue;
             }
             sql.exec("INSERT INTO wants (universe, name, shown, game, asked) VALUES (?, ?, ?, ?, ?)", &[universe.clone(), name, shown, game.clone(), now.clone()])?;
             queued += 1;
+            waiting += 1;
         }
-        Ok(obj(vec![("queued", Value::from(queued))]))
+        Ok(obj(vec![("queued", Value::from(queued)), ("waiting", Value::from(waiting)), ("pics", Value::Object(pics))]))
     }
 
     fn day(&self, now: f64) -> R<Day> {
@@ -422,11 +435,21 @@ impl ItemPics {
         Ok(())
     }
 
-    /** One tick: looks up the oldest waiting names, within the day's searches and writes. */
+    /**
+     * One tick: looks up the oldest waiting names, within the day's searches and writes, then writes once the list of
+     * each game that got a picture (and of any game whose list failed to go out before), with or without searches left.
+     */
     async fn work(&self) -> R<Value> {
-        if js::var(&self.env, "EXA_API_KEY").filter(|k| !k.is_empty()).is_none() || !js::binding(&self.env, "ITEMPICS").is_truthy() {
+        if !js::binding(&self.env, "ITEMPICS").is_truthy() {
             return Ok(obj(vec![("searched", Value::from(0))]));
         }
+        let (searched, found) = if js::var(&self.env, "EXA_API_KEY").filter(|k| !k.is_empty()).is_some() { self.search().await? } else { (0, 0) };
+        let written = self.write_stale().await?;
+        Ok(obj(vec![("searched", Value::from(searched)), ("found", Value::from(found)), ("lists", Value::from(written))]))
+    }
+
+    /** The tick's web searches: (searched, found). */
+    async fn search(&self) -> R<(u32, u32)> {
         let sql = self.sql();
         let now = js::now();
         let (mut searched, mut found) = (0, 0);
@@ -469,7 +492,28 @@ impl ItemPics {
                 sql.exec("UPDATE wants SET tries = tries + 1, last = ? WHERE universe = ? AND name = ?", &key)?;
             }
         }
-        Ok(obj(vec![("searched", Value::from(searched)), ("found", Value::from(found))]))
+        Ok((searched, found))
+    }
+
+    /** Writes the lists marked stale, each once; one that fails stays marked for the next tick. How many went out. */
+    async fn write_stale(&self) -> R<u32> {
+        let sql = self.sql();
+        let now = js::now();
+        let mut written = 0;
+        for r in sql.exec("SELECT universe FROM stale ORDER BY universe", &[])? {
+            let day = self.day(now)?;
+            if day.writes + 1.0 > WRITES_PER_DAY {
+                break;
+            }
+            let universe = js::get(&r, "universe").clone();
+            if self.write_list(&universe).await.is_err() {
+                continue;
+            }
+            sql.exec("DELETE FROM stale WHERE universe = ?", &[universe])?;
+            self.count(&day.d, "writes")?;
+            written += 1;
+        }
+        Ok(written)
     }
 
     /** Keeps the first candidate picture that is a thing's picture; true when one was kept. */
@@ -515,8 +559,7 @@ impl ItemPics {
                 &[universe.clone(), js::get(want, "name").clone(), js::get(want, "shown").clone(), Value::String(file), Value::String(c.image.clone()), c.page.clone(), js::n(js::now())],
             )?;
             sql.exec("DELETE FROM wants WHERE universe = ? AND name = ?", &[universe.clone(), js::get(want, "name").clone()])?;
-            self.write_list(&universe).await?;
-            self.count(d, "writes")?;
+            sql.exec("INSERT OR IGNORE INTO stale (universe) VALUES (?)", &[universe.clone()])?;
             return Ok(true);
         }
         Ok(false)
@@ -551,6 +594,7 @@ impl ItemPics {
             ("files", n("SELECT COUNT(*) AS n FROM files")?),
             ("bytes", n("SELECT COALESCE(SUM(bytes), 0) AS n FROM files")?),
             ("searchesToday", js::n(day.searches)),
+            ("listsBehind", n("SELECT COUNT(*) AS n FROM stale")?),
         ]))
     }
 }
