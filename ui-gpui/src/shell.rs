@@ -1316,12 +1316,13 @@ impl Root {
                     cx.on_next_frame(window, move |_, _, cx| {
                         let rx = link.call("pageShown", Value::Null);
                         answer(rx, cx, |r, _, cx| r.enter(cx));
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(std::time::Duration::from_millis(2500)).await;
-                            let _ = this.update(cx, |r, cx| r.enter(cx));
-                        })
-                        .detach();
                     });
+                    // (Started here, not on the next frame: a window never shown, as a hidden shot's, gets no frames.)
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(2500)).await;
+                        let _ = this.update(cx, |r, cx| r.enter(cx));
+                    })
+                    .detach();
                 }
                 None => self.enter(cx),
             }
