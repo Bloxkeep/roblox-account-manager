@@ -1,0 +1,152 @@
+# Shadows of built things and of a lone tree under one light: a house's shadow is its footprint dragged away from
+# the light, the eaves' line at the walls' share of its height and the ridge's point at the whole of it; a tree's
+# is the long tapered one standing.py gives trees. The shade side of each house is the side away from the light.
+#
+#   python dev/scenes/cast.py christmas SCENE.svg
+import math
+import re
+import sys
+
+from forest import hexrgb
+
+
+def _unit(x, y):
+    n = math.hypot(x, y) or 1.0
+    return x / n, y / n
+
+
+def _mix(a, b, t):
+    a, b = hexrgb(a), hexrgb(b)
+    return "#" + "".join(f"{round(a[i] + (b[i] - a[i]) * t):02x}" for i in range(3))
+
+
+_fades = []
+
+
+def fading(d, start, end, shade, alpha):
+    """A shadow, darkest at the foot of what casts it, half as dark at its far end."""
+    gid = f"sf{len(_fades)}"
+    _fades.append(f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" x1="{start[0]:.1f}" y1="{start[1]:.1f}" '
+                  f'x2="{end[0]:.1f}" y2="{end[1]:.1f}"><stop offset="0" stop-color="{shade}" stop-opacity="{alpha:.2f}"/>'
+                  f'<stop offset="1" stop-color="{shade}" stop-opacity="{alpha * 0.45:.2f}"/></linearGradient>')
+    return f'<path d="{d}" fill="url(#{gid})"/>'
+
+
+def reach(light, x, base, H, length):
+    dx, dy = _unit(x - light[0], max(40.0, base - light[1]))
+    return (x + dx * H * length, base + dy * H * length)
+
+
+def house_shadow(light, x0, x1, base, wall, roof, length, eave=None, ridge=None):
+    """The ground shadow of a gabled house: wall height `wall`, ridge `roof` above the eaves."""
+    lx, ly = light
+    cx = (x0 + x1) / 2
+    dx, dy = _unit(cx - lx, max(40.0, base - ly))
+    L = (wall + roof) * length
+    e = wall / (wall + roof)
+    ex0, ex1 = eave or (x0, x1)
+    rx = ridge if ridge is not None else cx
+
+    def p(x, t):
+        return f"{x + dx * L * t:.1f},{base + dy * L * t:.1f}"
+    return f"M{x0:.1f},{base:.1f} L{x1:.1f},{base:.1f} L{p(ex1, e)} L{p(rx, 1)} L{p(ex0, e)} Z"
+
+
+def tree_shadow(light, x, base, H, crown, length, trunk):
+    lx, ly = light
+    dx, dy = _unit(x - lx, max(40.0, base - ly))
+    L = H * length
+    px, py = -dy, dx * 0.5
+    w = crown * 0.5
+
+    def at(a, b):
+        return f"{x + dx * L * a + px * b:.1f},{base + dy * L * a + py * b:.1f}"
+    return (f"M{at(0, trunk)} Q{at(0.2, w * 0.7)} {at(0.5, w)} Q{at(0.95, w * 0.95)} {at(1, 0)} "
+            f"Q{at(0.95, -w * 0.95)} {at(0.5, -w)} Q{at(0.2, -w * 0.7)} {at(0, -trunk)} Z")
+
+
+def drift(x0, x1, base, h, fill, n=7):
+    """A low bank of snow along a wall's foot, in the ground's own colour, its top uneven."""
+    o = h * 0.4
+    d = f"M{x0 - o:.1f},{base + 2:.1f}"
+    for i in range(1, n + 1):
+        x = x0 - o + (x1 - x0 + 2 * o) * i / n
+        top = base - h * (0.55 + 0.45 * math.sin(i * 2.3) ** 2)
+        d += f" Q{x - (x1 - x0 + 2 * o) / n / 2:.1f},{top:.1f} {x:.1f},{base - h * (0.4 if i < n else 0):.1f}"
+    d += f" L{x1 + o:.1f},{base + 2:.1f} Z"
+    return f'<path d="{d}" fill="{fill}"/>'
+
+
+def christmas(s):
+    light = (288, 180)
+    shade, alpha = "#3c4c78", 0.3
+    hill, hill_clip = "#7389b2", "c_s23548"
+    near, near_clip = "#9cb0cf", "c_s117638"
+    length = 0.3
+    edits = []
+
+    # The village: each house a wall rect, a darker strip on one side, a roof and its snow. The strip goes to the
+    # side away from the moon (the right), each house gets its shadow on the hill and snow banked at its foot.
+    for m in re.finditer(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="#3a3048" fill-opacity="1"/>'
+                         r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="#2c2436" fill-opacity="0.5"/>'
+                         r'<path d="M([\d.]+),([\d.]+) L([\d.]+),[\d.]+ L([\d.]+),([\d.]+) Z"', s):
+        x, y, w, h = (float(m.group(i)) for i in (1, 2, 3, 4))
+        sw = float(m.group(7))
+        ex0, eave_y, ex1, rx, ry = (float(m.group(i)) for i in (9, 10, 11, 12, 13))
+        base = y + h
+        strip_at = m.start(5) - len('<rect x="')
+        strip_end = m.end(8) + len('" fill="#2c2436" fill-opacity="0.5"/>')
+        edits.append((strip_at, strip_end, f'<rect x="{x + w - sw:.1f}" y="{y}" width="{sw}" height="{h}" fill="#2c2436" fill-opacity="0.5"/>'))
+        sh = house_shadow(light, x, x + w, base, base - eave_y, eave_y - ry, length, (ex0, ex1), rx)
+        edits.append((m.start(), m.start(), f'<g clip-path="url(#{hill_clip})">' +
+                      fading(sh, ((ex0 + ex1) / 2, base), reach(light, (ex0 + ex1) / 2, base, base - ry, length), shade, alpha) + '</g>'))
+        banks = drift(x, x + w, base, max(2.5, h * 0.12), _mix(hill, shade, alpha * 0.6))
+        edits.append((strip_end, strip_end, f'<g clip-path="url(#{hill_clip})">{banks}</g>'))
+
+    # The church tower: lit on the moon's side, shaded on the other; its long shadow on the hill.
+    t = re.search(r'<rect x="802" y="567.1" width="28" height="120" fill="#3a3048" fill-opacity="1"/>', s)
+    sh = house_shadow(light, 802, 830, 687.1, 120, 57, length, ridge=816)
+    edits.append((t.start(), t.start(), f'<g clip-path="url(#{hill_clip})">' +
+                  fading(sh, (816, 687.1), reach(light, 816, 687.1, 177, length), shade, alpha) + '</g>'))
+    edits.append((t.end(), t.end(), f'<rect x="816" y="567.1" width="14" height="120" fill="#2c2436" fill-opacity="0.5"/>'))
+
+    # The cabin: the moon is behind it, so its shadow comes towards us over the snow, the windows' light falling
+    # into it; snow banked along its foot, in shade.
+    glow = s.find('<circle cx="327" cy="839.1"')
+    cab = house_shadow(light, 274, 494, 825.1, 825.1 - 733.1, 733.1 - 635.1, length, (249, 519), 384)
+    edits.append((glow, glow, drift(274, 494, 825.1, 8, _mix(near, shade, alpha * 0.6)) +
+                  f'<g clip-path="url(#{near_clip})">' + fading(cab, (384, 825.1), reach(light, 384, 825.1, 190, length), shade, alpha) + '</g>'))
+
+    # The big tree and its presents stand on the front snow's edge: their shadows lie on that snow, drawn over it
+    # (the tree's foot is behind it already).
+    front = re.search(r'<path d="(M0,1000 L0,933.5[^"]+)" fill="#b8c8de"[^>]*/>', s)
+    tree = tree_shadow(light, 1120, 936, 366, 372, length, 6)
+    gifts = "".join(
+        f'<path d="{house_shadow(light, gx, gx + gw, 936, gh, 0.01, 0.5)}" fill="{shade}" fill-opacity="{alpha}"/>'
+        for gx, gw, gh in ((1030, 40, 30), (1083, 34, 26), (1137, 46, 34), (1195, 30, 22)))
+    edits.append((front.end(), front.end(),
+                  f'<clipPath id="c_front"><path d="{front.group(1)}"/></clipPath><g clip-path="url(#c_front)">' +
+                  fading(tree, (1120, 936), reach(light, 1120, 936, 366, length), shade, alpha) + f'{gifts}'
+                  f'<ellipse cx="1120" cy="938" rx="170" ry="6" fill="{shade}" fill-opacity="{alpha * 0.8:.2f}"/></g>'))
+
+    # Holly at the bottom corners: a soft shade where it meets the snow.
+    for hx, hy in ((240, 985), (1376, 990)):
+        at = s.find(f'<path d="M{hx},{hy} L')
+        edits.append((at, at, f'<ellipse cx="{hx + 14}" cy="{hy + 2}" rx="70" ry="7" fill="{shade}" fill-opacity="{alpha * 0.8:.2f}"/>'))
+
+    for a, b, text in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
+        s = s[:a] + text + s[b:]
+    at = s.find(">", s.find("<svg")) + 1
+    return s[:at] + "<defs>" + "".join(_fades) + "</defs>" + s[at:]
+
+
+SCENES = {"christmas": christmas}
+
+
+if __name__ == "__main__":
+    name, path = sys.argv[1], sys.argv[2]
+    s = open(path, encoding="utf-8").read()
+    if "c_front" in s:
+        sys.exit(f"{path}: already done")
+    open(path, "w", encoding="utf-8", newline="").write(SCENES[name](s))
+    print(name, "shadows cast")
