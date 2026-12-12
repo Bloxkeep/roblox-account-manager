@@ -578,14 +578,15 @@ impl GithubSource {
     }
 
     /// The newest release's feed read from its download address, which GitHub's API limit doesn't cover; each file is
-    /// then fetched from its own version's release (tagged v and the version). Velopack takes the full package when a
-    /// delta can't be had. The API's refusal stands when this fails too.
+    /// then fetched from that same release, as the API route does: a quiet fix's package sits in the newest public
+    /// release, not under a tag of its own version (1.1.11-alpha.20 in v1.1.10 answered 404 from v1.1.11-alpha.20).
+    /// Velopack takes the full package when a delta can't be had. The API's refusal stands when this fails too.
     fn feed_without_api(&self, channel: &str, refused: velopack::Error) -> Result<velopack::VelopackAssetFeed, velopack::Error> {
         let Ok(text) = velopack::download::download_url_as_string(&format!("{}/releases/latest/download/releases.{channel}.json", self.repo)) else {
             return Err(refused);
         };
         let feed: velopack::VelopackAssetFeed = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
-        let listed = feed.Assets.iter().map(|a| ((a.FileName.clone(), a.Version.clone()), format!("{}/releases/download/v{}/{}", self.repo, a.Version, a.FileName))).collect();
+        let listed = feed.Assets.iter().map(|a| ((a.FileName.clone(), a.Version.clone()), format!("{}/releases/latest/download/{}", self.repo, a.FileName))).collect();
         *guard(&self.listed) = listed;
         static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !SAID.swap(true, std::sync::atomic::Ordering::SeqCst) {
