@@ -69,6 +69,51 @@ pub fn screen_words(name: &str) -> String {
     out.trim().to_owned()
 }
 
+/// A Roblox picture's asset id in words a game keeps ("rbxassetid://123", "…/asset/?id=123", "rbxthumb://…id=123"),
+/// or a bare number when `named` (the attribute is called an image or icon).
+fn asset_in(v: &Value, named: bool) -> Option<i64> {
+    if let Some(n) = v.as_f64() {
+        return (named && n >= 1. && n.fract() == 0.).then_some(n as i64);
+    }
+    let t = v.as_str()?.trim();
+    let lower = t.to_ascii_lowercase();
+    let digits = |s: &str| -> Option<i64> { s.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<i64>().ok().filter(|n| *n > 0) };
+    if let Some(rest) = lower.strip_prefix("rbxassetid://") {
+        return digits(rest);
+    }
+    if lower.contains("roblox.com/asset") || lower.starts_with("rbxthumb://") {
+        let at = lower.find("id=")?;
+        return digits(&lower[at + 3..]);
+    }
+    if named && !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) {
+        return digits(t);
+    }
+    None
+}
+
+/// A picture the game keeps on the thing itself, when Roblox's own (its TextureId) is empty: an attribute holding an
+/// image's address, one named for an image or icon first.
+fn picture_in(attributes: &Map<String, Value>) -> i64 {
+    let named = |k: &str| {
+        let k = k.to_ascii_lowercase();
+        ["image", "icon", "texture", "decal", "thumbnail", "picture"].iter().any(|w| k.contains(w))
+    };
+    attributes.iter().filter(|(k, _)| named(k)).find_map(|(_, v)| asset_in(v, true)).or_else(|| attributes.values().find_map(|v| asset_in(v, false))).unwrap_or(0)
+}
+
+/// A thing left with its class's own name ("Tool"): the game never named it, so there is nothing to tell of it.
+fn unnamed(t: &Thing) -> bool {
+    matches!(t.name.as_str(), "Tool" | "HopperBin")
+}
+
+/// A thing as kept: its picture from its own attributes when Roblox's is empty.
+fn filled(mut t: Thing) -> Thing {
+    if t.icon <= 0 {
+        t.icon = picture_in(&t.attributes);
+    }
+    t
+}
+
 impl Thing {
     /// What kind of thing it is: the game's DisplayName ("Golden Gargoyle" is a Gargoyle), else its name.
     pub fn kind(&self) -> &str {
@@ -235,15 +280,23 @@ struct Kept {
 }
 
 static FILE: LazyLock<PathBuf> = LazyLock::new(|| super::data_dir().join("game-items.json"));
-static KEPT: LazyLock<Mutex<Kept>> =
-    LazyLock::new(|| Mutex::new(if FILE.exists() { crate::net::saved("Game items", &FILE).unwrap_or_default() } else { Kept::default() }));
+static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(|| {
+    let mut kept: Kept = if FILE.exists() { crate::net::saved("Game items", &FILE).unwrap_or_default() } else { Kept::default() };
+    // (Bags kept before things were given their own pictures and unnamed ones left out, made so as they're read.)
+    for bags in kept.bags.values_mut() {
+        for bag in bags.values_mut() {
+            bag.things = std::mem::take(&mut bag.things).into_iter().filter(|t| !unnamed(t)).map(filled).collect();
+        }
+    }
+    Mutex::new(kept)
+});
 
 /// Takes one report. The list replaces the account's last one; pictures are added to what the game is known to show.
 pub fn take(v: &Value, now: i64) -> Result<(), String> {
     let user = v.get("userId").and_then(Value::as_i64).filter(|u| *u > 0).ok_or("userId missing")?;
     let place = v.get("placeId").and_then(Value::as_i64).unwrap_or(0);
     let list = v.get("items").and_then(Value::as_array).ok_or("items missing")?;
-    let mut things: Vec<Thing> = list.iter().take(MOST_THINGS).filter_map(|t| serde_json::from_value(t.clone()).ok()).filter(|t: &Thing| !t.name.is_empty()).collect();
+    let mut things: Vec<Thing> = list.iter().take(MOST_THINGS).filter_map(|t| serde_json::from_value(t.clone()).ok()).filter(|t: &Thing| !t.name.is_empty() && !unnamed(t)).map(filled).collect();
     let key = super::with(|st| st.key(place, ""));
     let text = {
         let mut kept = KEPT.hold();
@@ -522,6 +575,18 @@ mod tests {
     }
 
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_things_own_picture_is_read_from_its_attributes() {
+        let attrs = |l: &[(&str, Value)]| l.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect::<Map<String, Value>>();
+        assert_eq!(picture_in(&attrs(&[("OriginalImage", json!("http://www.roblox.com/asset/?id=4831781711"))])), 4831781711);
+        assert_eq!(picture_in(&attrs(&[("Icon", json!("rbxassetid://123"))])), 123);
+        assert_eq!(picture_in(&attrs(&[("ImageId", json!(456))])), 456);
+        assert_eq!(picture_in(&attrs(&[("Level", json!(516)), ("OriginalImage", json!(""))])), 0);
+        assert_eq!(picture_in(&attrs(&[("Level", json!(516))])), 0);
+        assert!(unnamed(&Thing { name: "Tool".into(), ..Default::default() }));
+    }
 
     fn thing(name: &str, attrs: &[(&str, Value)]) -> Thing {
         Thing { name: name.into(), attributes: attrs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect(), ..Default::default() }

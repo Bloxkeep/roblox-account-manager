@@ -473,7 +473,8 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     let pics = Pics { urls: ids.into_iter().filter_map(|(n, i)| Some((n, urls.get(&i)?.clone()))).collect(), own: own_marks(&names) };
     let numeric: Vec<&(String, Kind)> = names.iter().filter(|(_, k)| *k != Kind::Text).collect();
     let shapes = Shapes::of(place);
-    let cards: Vec<&(String, Kind)> = numeric.iter().copied().filter(|(n, _)| shapes.card(n)).collect();
+    // (Words have a tile too, a race or a fruit: no change or line, the value said.)
+    let cards: Vec<&(String, Kind)> = names.iter().filter(|(n, _)| shapes.card(n)).collect();
     let trend = root.farm.pick.clone()
         .filter(|p| numeric.iter().any(|(n, _)| n == p))
         .or_else(|| numeric.iter().find(|(_, k)| *k == Kind::Currency).or(numeric.first()).map(|(n, _)| n.clone()));
@@ -990,6 +991,24 @@ fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: A
         _ => String::new(),
     };
     let label = total_label(root, name, kind, agg);
+    if kind == Kind::Text {
+        // The words the accounts have, most often first (the newest among equals): the first said, the rest counted.
+        let mut said: Vec<(&str, usize, i64)> = Vec::new();
+        for (_, a) in rows {
+            let Some(s) = a.stat(name).filter(|s| !s.text.trim().is_empty()) else { continue };
+            match said.iter_mut().find(|x| x.0 == s.text) {
+                Some(x) => {
+                    x.1 += 1;
+                    x.2 = x.2.max(a.at);
+                }
+                None => said.push((s.text.as_str(), 1, a.at)),
+            }
+        }
+        said.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
+        let text = said.first().map(|x| x.0.to_owned()).unwrap_or_else(|| "—".into());
+        let sub = if said.len() > 1 { root.i18n.tv("gs.textOthers", &[("n", &(said.len() - 1).to_string())]) } else { String::new() };
+        return Tile { label, text, change: None, sub, sub_bad: false };
+    }
     let max = rows.iter().filter_map(|(_, a)| a.stat(name)).map(|s| s.max).fold(0., f64::max);
     // (A time left has no change or rate worth saying: it runs down and starts again.)
     if kind == Kind::Time {
@@ -1031,6 +1050,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
         let after_on = col > 0 && Some(shown[i - 1].0.as_str()) == picked;
         let tile = tile_of(root, rows, name, *kind, shapes.agg(name), per, span, now);
         let pick = name.clone();
+        let text_tile = *kind == Kind::Text;
         strip = strip.child(
             hot(("gs-tile", i))
                 .flex_1()
@@ -1043,7 +1063,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                 .flex()
                 .flex_col()
                 .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { c(RAISED) })
-                .when(!on, |d| d.cursor_pointer())
+                .when(!on && !text_tile, |d| d.cursor_pointer())
                 // (The hairline between two tiles, not beside the raised one.)
                 .when(col > 0 && !on && !after_on, |d| d.child(div().absolute().left_0().top(px(14.)).bottom(px(14.)).w(px(1.)).bg(c(LINE))))
                 .child(
@@ -1063,11 +1083,15 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                         .gap_x(px(8.))
                         .gap_y(px(4.))
                         // (The number whole: its change goes under it when the tile is narrow.)
-                        .child(div().flex_none().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(tile.text.clone()))
+                        .child(div().when(text_tile, |d| d.min_w_0().max_w_full().truncate()).when(!text_tile, |d| d.flex_none()).text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(tile.text.clone()))
                         .when_some(tile.change, |d, (words, tone)| d.child(change_badge(words, tone))),
                 )
                 .child(div().mt(px(5.)).truncate().text_size(px(T_S)).font_features(tnum()).text_color(c(if tile.sub_bad { BAD } else { MUTED })).child(tile.sub))
                 .on_click(cx.listener(move |r, _, _, cx| {
+                    // (Words have no line to draw.)
+                    if text_tile {
+                        return;
+                    }
                     r.farm.pick = Some(pick.clone());
                     r.farm.hover = None;
                     r.farm.page = 0;
