@@ -695,6 +695,20 @@ fn game_pic(url: &str, size: f32, fallback: &'static str, cx: &mut App) -> Div {
 
 // ───────────────────────── Statistics ─────────────────────────
 
+/// The figures still on their way, in the shapes they will have: the lead tile and the three beside it, the day's
+/// timeline, two blocks under it, breathing (a lone "…" on the empty page read as broken while the first figures came).
+fn waiting_figures(w: f32) -> Div {
+    let w = w.max(200.);
+    let row = if w >= 700. {
+        let lead = ((w - GRID_GAP) * 0.4).floor();
+        div().flex().gap(px(GRID_GAP)).child(waiting_rows(1, lead, 120., 0.)).child(waiting_rows(1, w - GRID_GAP - lead, 120., 0.))
+    } else {
+        div().child(waiting_rows(2, w, 120., GRID_GAP))
+    };
+    let half = if w >= 700. { ((w - GRID_GAP) / 2.).floor() } else { w };
+    div().flex().flex_col().gap(px(GRID_GAP)).child(row).child(waiting_rows(1, w, 300., 0.)).child(waiting_rows(2, half, 200., GRID_GAP))
+}
+
 fn figures(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
     let st = &root.stats;
     let Some(d) = st.data.as_ref() else {
@@ -707,7 +721,7 @@ fn figures(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                 }))),
             );
         }
-        return div().pt(px(80.)).flex().justify_center().text_color(c(MUTED)).text_size(px(T_M)).child("…");
+        return waiting_figures(w);
     };
     if int(d, "sessions") == 0 {
         let recorded = d.get("recorded").and_then(Value::as_bool).unwrap_or(false);
