@@ -327,7 +327,8 @@ const TWO_AT: f32 = 900.;
 
 fn kind_guess(seen: &setup::Seen) -> &'static str {
     let lower = setup::name_for(seen).to_lowercase();
-    if seen.value.is_none() {
+    // (A value kept as words that read as a number, "20.72B", is that number.)
+    if seen.value.is_none() && crate::game_stats::number_in(&seen.text).is_none() {
         "text"
     } else if ["level", "wave", "stage", "rank", "rebirth"].iter().any(|w| lower.contains(w)) {
         "progress"

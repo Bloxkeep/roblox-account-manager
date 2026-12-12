@@ -737,7 +737,8 @@ fn reply(stream: &mut TcpStream, code: u16, body: &str) -> std::io::Result<()> {
 }
 
 /// "12500", "1,234", "1.2K", "3.5M": its number.
-fn number_in(text: &str) -> Option<f64> {
+/// The number words show whole ("20.72B", "1,250"), if they are one.
+pub fn number_in(text: &str) -> Option<f64> {
     let t: String = text.trim().chars().filter(|c| !matches!(c, ',' | '_' | ' ' | '$')).collect();
     let (digits, times) = match t.chars().last()?.to_ascii_uppercase() {
         'K' => (&t[..t.len() - 1], 1e3),

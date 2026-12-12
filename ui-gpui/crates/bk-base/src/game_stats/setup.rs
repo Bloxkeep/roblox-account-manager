@@ -374,7 +374,41 @@ pub fn load(place: i64) -> Setup {
         .and_then(|b| serde_json::from_slice::<Setup>(&b).ok())
         .filter(|s| s.place_id == place)
         .unwrap_or_else(|| fresh(place));
+    let one = one_per_name(setup.clone());
+    let setup = if one.stats.len() == setup.stats.len() {
+        setup
+    } else {
+        // (Written so, for the collector reads the file: the next look finds the new file's time.)
+        let _ = write(&one);
+        one
+    };
     map.insert(place, (stamp, setup.clone()));
+    setup
+}
+
+/// Two picks under one name show as one number only (accounts and pages know a number by its name), so a setup keeps
+/// one: the one read from the player's values rather than a screen (it is there with the screen closed), with a kind
+/// that holds a number ("text" given to words that read as one, "20.72B", is dropped).
+fn one_per_name(mut setup: Setup) -> Setup {
+    let mut kept: Vec<Pick> = Vec::with_capacity(setup.stats.len());
+    for p in std::mem::take(&mut setup.stats) {
+        match kept.iter_mut().find(|k| k.name.trim().eq_ignore_ascii_case(p.name.trim())) {
+            Some(k) => {
+                let screen = |x: &Pick| x.path.starts_with("Player/PlayerGui/");
+                let other_kind = if screen(k) && !screen(&p) {
+                    let was = std::mem::replace(k, p);
+                    was.kind
+                } else {
+                    p.kind
+                };
+                if k.kind.as_deref().is_none_or(|t| t == "text") {
+                    k.kind = other_kind.filter(|t| t != "text");
+                }
+            }
+            None => kept.push(p),
+        }
+    }
+    setup.stats = kept;
     setup
 }
 
@@ -499,6 +533,17 @@ pub fn seed_demo(place: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_picks_with_one_name_become_the_values_one() {
+        let pick = |path: &str, kind: Option<&str>| Pick { path: path.into(), name: "Speed".into(), kind: kind.map(str::to_owned), ..Default::default() };
+        let mut setup = fresh(1);
+        setup.stats = vec![pick("Player/PlayerGui/HUD/Speed/Value", Some("number")), pick("Player/leaderstats/Speed", Some("text"))];
+        let one = one_per_name(setup);
+        assert_eq!(one.stats.len(), 1);
+        assert_eq!(one.stats[0].path, "Player/leaderstats/Speed");
+        assert_eq!(one.stats[0].kind.as_deref(), Some("number"));
+    }
 
     #[test]
     fn names_from_where() {
