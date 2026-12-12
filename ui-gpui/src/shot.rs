@@ -199,6 +199,7 @@ async fn frames(h: AnyWindowHandle, out: &std::path::Path, n: usize, bench: bool
     let mut cycles: Vec<u64> = Vec::new();
     // The app's parts each frame made anew rather than put down as they were (shell/parts.rs), from the first frame.
     let mut drawn: Vec<Vec<&'static str>> = Vec::new();
+    let mut asks_each: Vec<String> = Vec::new();
     let _ = crate::shell::parts::take_drawn();
     // BLOXKEEP_SHOT_PROF=<file>: the UI thread's stacks sampled over the bench (prof.rs).
     let prof = std::env::var_os("BLOXKEEP_SHOT_PROF").filter(|_| bench).map(|p| (std::path::PathBuf::from(p), crate::prof::start()));
@@ -299,6 +300,12 @@ async fn frames(h: AnyWindowHandle, out: &std::path::Path, n: usize, bench: bool
                 // (Whether anything since the last frame asked for this one: the app's window draws only then.)
                 // (What waits for the next frame, a wheel's glide, steps here as at each of the app's frames; counted in
                 // the frame's draw time, as it is part of it.)
+                crate::prof::FRAME.store(i, std::sync::atomic::Ordering::Relaxed);
+                // (BLOXKEEP_SHOT_ASKS_EACH=1: each frame's line ends with what asked for it; the report's "asked by"
+                // is then left empty.)
+                if std::env::var_os("BLOXKEEP_SHOT_ASKS_EACH").is_some() {
+                    asks_each.push(gpui_kit::take_frame_asks().iter().take(4).map(|(at, n)| format!("{}x{n}", at.rsplit(['\\', '/']).next().unwrap_or(at))).collect::<Vec<_>>().join(","));
+                }
                 let t0 = std::time::Instant::now();
                 let c0 = thread_cycles();
                 window.simulate_next_frame(cx);
@@ -308,6 +315,7 @@ async fn frames(h: AnyWindowHandle, out: &std::path::Path, n: usize, bench: bool
                 cycles.push(thread_cycles().saturating_sub(c0));
                 phases.push(Window::phases_for_bench());
                 drawn.push(crate::shell::parts::take_drawn());
+                crate::prof::FRAME.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
                 window.present_for_bench();
                 let t2 = std::time::Instant::now();
                 clear.clear(cx);
@@ -336,7 +344,7 @@ async fn frames(h: AnyWindowHandle, out: &std::path::Path, n: usize, bench: bool
                 let _ = tx.send((PathBuf::from(format!("{}-{i:04}.png", stem.display())), pic));
             }
         }
-        log.push_str(&format!("{t:.0} {mx:.1} {my:.1} {}{}\n", down as u8, if bench { format!(" {} {:.2} {} {}{}", asked.last().copied().unwrap_or(false) as u8, times.last().map_or(0., |t| t.0.as_secs_f64() * 1000.), phases.last().map_or(String::new(), |p| format!("{:.2} {:.2} {:.2} {:.2}", p[0].as_secs_f64() * 1000., p[1].as_secs_f64() * 1000., p[2].as_secs_f64() * 1000., p[3].as_secs_f64() * 1000.)), drawn.last().filter(|d| !d.is_empty()).map_or("-".to_string(), |d| d.iter().map(|n| n.trim_end_matches("Part")).collect::<Vec<_>>().join(",")), cycles.last().map_or(String::new(), |c| format!(" {:.3}", *c as f64 / 1e6))) } else { String::new() }));
+        log.push_str(&format!("{t:.0} {mx:.1} {my:.1} {}{}\n", down as u8, if bench { format!(" {} {:.2} {} {}{}", asked.last().copied().unwrap_or(false) as u8, times.last().map_or(0., |t| t.0.as_secs_f64() * 1000.), phases.last().map_or(String::new(), |p| format!("{:.2} {:.2} {:.2} {:.2}", p[0].as_secs_f64() * 1000., p[1].as_secs_f64() * 1000., p[2].as_secs_f64() * 1000., p[3].as_secs_f64() * 1000.)), drawn.last().filter(|d| !d.is_empty()).map_or("-".to_string(), |d| d.iter().map(|n| n.trim_end_matches("Part")).collect::<Vec<_>>().join(",")), cycles.last().map_or(String::new(), |c| format!(" {:.3}", *c as f64 / 1e6)) + &asks_each.last().map_or(String::new(), |a| format!(" {a}"))) } else { String::new() }));
         down = false;
     }
     drop(tx);
@@ -374,7 +382,12 @@ parts made anew (frames): {}
         let _ = std::fs::write(stem.with_extension("bench.txt"), report);
         let _ = std::fs::write(stem.with_extension("bench-frames.txt"), log);
         if let Some((path, p)) = prof {
-            p.finish(&path);
+            // BLOXKEEP_SHOT_PROF_SLOW=<ms>: only the frames whose draw took longer.
+            let slow = std::env::var("BLOXKEEP_SHOT_PROF_SLOW").ok().and_then(|v| v.parse::<f64>().ok());
+            // BLOXKEEP_SHOT_PROF_FROM=<frame>: and none before that frame.
+            let from = std::env::var("BLOXKEEP_SHOT_PROF_FROM").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+            let only: Option<Vec<usize>> = slow.map(|ms| times.iter().enumerate().filter(|(i, t)| *i >= from && t.0.as_secs_f64() * 1000. > ms).map(|(i, _)| i).collect());
+            p.finish(&path, only.as_deref());
         }
         return;
     }

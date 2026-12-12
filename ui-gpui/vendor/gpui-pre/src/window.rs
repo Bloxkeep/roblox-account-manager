@@ -3315,6 +3315,13 @@ impl Window {
         self.handle
     }
 
+    /// Bloxkeep: has a kept view (`AnyView::cached`) made again in the frame being drawn, when it comes after the
+    /// element asking (a view beside the one being drawn, showing what this one placed: pages/games.rs's capsule over
+    /// its page's header). Asked outside a frame, or once that view was put down, it does nothing for this frame.
+    pub fn redraw_view_in_frame(&mut self, view: EntityId) {
+        self.dirty_views.insert(view);
+    }
+
     /// Bloxkeep: the window drawn again on the next frame with its cached views kept (`refresh` draws every one anew):
     /// what is drawn outside them (an animated theme's layer) moves while the page under it is reused.
     #[track_caller]

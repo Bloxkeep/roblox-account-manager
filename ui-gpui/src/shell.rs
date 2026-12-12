@@ -5365,7 +5365,7 @@ impl Root {
         self.frame = parts::Frame { locked, lost, with_side, slide, main_w, top_glass };
         // (Locked: only the lock screen and the window's own buttons; nothing of the app to click.)
         let bars = !locked && !lost;
-        let mut shown = vec![p.top.entity_id(), p.page.entity_id(), p.over.entity_id()];
+        let mut shown = vec![p.top.entity_id(), p.page.entity_id(), p.island.entity_id(), p.over.entity_id()];
         if bars {
             shown.extend([p.rail.entity_id(), p.status.entity_id()]);
         }
@@ -5379,6 +5379,7 @@ impl Root {
             .size_full()
             .relative()
             .flex()
+            .child(pages::games::frame_mark())
             .when(bars, |d| d.child(p.rail.cached(style().w(px(RAIL)).h_full().flex_none())))
             .child(
                 div()
@@ -5404,6 +5405,7 @@ impl Root {
                     // (Glass: the gutter the panels keep between them, above it too.)
                     .when(bars, |d| d.child(p.status.cached(style().w_full().h(px(STATUS_H)).flex_none()))),
             )
+            .child(p.island.cached(style().absolute().inset_0()))
             .child(p.over.cached(style().absolute().inset_0()))
             .child(crate::kit::mouse_watch())
             .child(self.live.reporter(self.link.clone()))
@@ -5430,6 +5432,7 @@ impl Root {
     /// over it (never beside the accounts' column) and the column slid in over it on a narrow window.
     fn page_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.reads_state(cx);
+        pages::games::slot_reset();
         let f = self.frame;
         let main_w = f.main_w;
         let page = self.page;
@@ -5502,8 +5505,15 @@ impl Root {
                     .children(slid)
                     .child(crate::scene::on_page(false)),
             )
+            .children(self.parts.as_ref().map(|p| pages::games::slot_check(p.island.entity_id())))
             .child(parts::end())
             .into_any_element()
+    }
+
+    /// The Roblox tab's view capsule over its page's header (parts::IslandPart, pages/games.rs `island`).
+    fn island_part(&mut self, me: EntityId, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let capsule = pages::games::island_over(self, cx);
+        parts::begin(me, &self.live).children(capsule).child(parts::end()).into_any_element()
     }
 
     /// The accounts' column beside Home (parts::SidePart). With glass on the blocks only it is one of the blocks.

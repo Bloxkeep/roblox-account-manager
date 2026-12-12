@@ -55,6 +55,7 @@ part!(PagePart, page_part, "The page shown (or the lock screen, or the line lost
 part!(SidePart, side_part, "The accounts' column beside Home.");
 part!(StatusPart, status_part, "The status bar's pills.");
 part!(RecapPart, recap_part, "The month's Recap over the whole window, while it shows (pages/recap.rs).");
+part!(IslandPart, island_part, "The Roblox tab's view capsule, over its page's header (pages/games.rs `island`).");
 part!(OverPart, over_part, "What floats over the rest: the status bar's cards, the notices (and a shot's tray menu).");
 
 thread_local! {
@@ -64,6 +65,8 @@ thread_local! {
     static MAKING: Cell<Option<EntityId>> = const { Cell::new(None) };
     /// Every part's view, to tell a part from another view (OverPart last).
     static IDS: RefCell<Vec<EntityId>> = const { RefCell::new(Vec::new()) };
+    /// The page's part.
+    static PAGE: Cell<Option<EntityId>> = const { Cell::new(None) };
     /// The parts made anew since `take_drawn` was last called (a shot's bench says them for each frame).
     #[cfg(feature = "shot")]
     static DRAWN: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
@@ -84,6 +87,7 @@ pub struct Parts {
     pub side: Entity<SidePart>,
     pub status: Entity<StatusPart>,
     pub recap: Entity<RecapPart>,
+    pub island: Entity<IslandPart>,
     pub over: Entity<OverPart>,
 }
 
@@ -96,8 +100,10 @@ impl Parts {
             side: cx.new(|_| SidePart { root: root.clone() }),
             status: cx.new(|_| StatusPart { root: root.clone() }),
             recap: cx.new(|_| RecapPart { root: root.clone() }),
+            island: cx.new(|_| IslandPart { root: root.clone() }),
             over: cx.new(|_| OverPart { root }),
         };
+        PAGE.with(|p| p.set(Some(parts.page.entity_id())));
         IDS.with(|i| {
             *i.borrow_mut() = vec![
                 parts.rail.entity_id(),
@@ -106,6 +112,7 @@ impl Parts {
                 parts.side.entity_id(),
                 parts.status.entity_id(),
                 parts.recap.entity_id(),
+                parts.island.entity_id(),
                 parts.over.entity_id(),
             ]
         });
@@ -165,6 +172,13 @@ pub fn changed(at: Option<EntityId>, cx: &mut Context<Root>) {
     }
 }
 
+
+/// Draws the page again on the next frame (what it was laid out by changed in another part: the Roblox tab's capsule).
+pub fn page_next_frame(window: &Window) {
+    if let Some(page) = PAGE.with(Cell::get) {
+        window.on_next_frame(move |_, cx| cx.notify(page));
+    }
+}
 
 /// Draws what floats over the rest again on the next frame (what stands over a pill follows where the pill was
 /// measured as it was drawn: a frame being drawn can't be refreshed).

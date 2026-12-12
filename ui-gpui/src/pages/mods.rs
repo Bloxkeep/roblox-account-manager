@@ -416,7 +416,11 @@ fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement 
     let w = ((inner - 16. * (cols - 1.)) / cols).floor();
     let pic_h = (w * 9. / 16.).round();
     let have: HashSet<i64> = m.have.iter().map(|x| x.id).collect();
-    let cards = list.iter().enumerate().map(|(i, x)| {
+    // Only the lines of cards near the view are made (near.rs): "Load more" adds a page of up to 60 at a time, and every
+    // card was made and laid out at each drawing of the page, its opening frame 10 to 13 ms in a shot.
+    let key = crate::near::sig((list.len(), list.first().map(|x| x.id), w as i64));
+    let card = |i: usize, cx: &mut Context<Root>| {
+        let x = &list[i];
         let pic = (!x.pic.is_empty()).then(|| images::pic_pair(&x.pic, w, pic_h, cx)).flatten();
         let (adding, got) = (m.adding.contains(&x.id), have.contains(&x.id));
         let why = m.refused.get(&x.id).cloned();
@@ -496,12 +500,14 @@ fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement 
                             .children(rows)
                     })),
             )
-    });
+            .into_any_element()
+    };
+    let cards = crate::near::tiles_in(Some(&crate::scrolled::handle("mods-body")), "mods-cards", list.len(), w, 16., key, false, pic_h + 112., |i| card(i, cx));
     div()
         .flex()
         .flex_col()
         .gap(px(18.))
-        .child(div().flex().flex_wrap().gap(px(16.)).children(cards))
+        .child(cards)
         .when(m.more, |d| {
             d.child(div().flex().justify_center().child(Button::new("mods-more", root.tr(if m.reading { "mods.reading" } else { "mods.more" })).disabled(m.reading).on_click(cx.listener(|r, _, _, cx| {
                 read(r, true, cx);
