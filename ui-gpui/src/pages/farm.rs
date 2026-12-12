@@ -59,6 +59,9 @@ pub struct Data {
     rank_open: bool,
     /// When the Ranked by menu was closed by a press outside it (that press on its button doesn't open it again).
     rank_closed: Option<std::time::Instant>,
+    /// The inventory's open sorting menu (by its place in the bar), and when a press outside closed one.
+    split_open: Option<usize>,
+    split_closed: Option<std::time::Instant>,
 }
 
 impl Default for Data {
@@ -80,6 +83,8 @@ impl Default for Data {
             cols_closed: None,
             rank_open: false,
             rank_closed: None,
+            split_open: None,
+            split_closed: None,
         }
     }
 }
@@ -598,43 +603,98 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
                 d.child(div().flex_none().child(root.i18n.tv("gs.newestThing", &[("name", &bag.newest), ("t", &crate::time::ago(now - bag.newest_at, &root.i18n))])))
             }),
     );
-    // The game's own sorting, as chips: a row per way it sorts, its values with how many; a pick shows only those.
+    // The game's own sorting, in one bar: a menu button per way it sorts ("Rarity", "Bag"), naming the value picked;
+    // a switch ("Favorite") is a button of its own. One pick at a time; Clear drops it.
     if !splits.is_empty() {
-        let mut n = 0usize;
-        let mut rows = div().flex().flex_col().gap(px(8.));
+        let mut bar = div().flex().flex_wrap().items_center().gap(px(8.));
         for (r, split) in splits.iter().enumerate() {
-            let mut row = div().flex().flex_wrap().items_center().gap(px(6.));
-            if r == 0 {
-                row = row.child(chip("gs-split-all", picked.is_none()).child(root.i18n.tv("gs.allN", &[("n", &crate::kit::thousands(bag.things.len() as i64))])).on_click(cx.listener(|r, _, _, cx| {
-                    r.farm.bag_split = None;
-                    r.farm.bag_page = 0;
-                    cx.notify();
-                })));
-            }
             let words = game_stats::items::screen_words(&split.attribute);
-            for (value, count) in &split.values {
-                let on = picked.as_ref().is_some_and(|(a, v)| *a == split.attribute && v == value);
-                let label = if value.is_empty() { words.clone() } else { value.clone() };
-                let pick = (split.attribute.clone(), value.clone());
-                n += 1;
-                row = row.child(
-                    chip(("gs-split", n), on)
-                        .child(div().flex().gap(px(6.)).child(label).child(div().font_features(tnum()).text_color(c(if on { TEXT_2 } else { DIM })).child(crate::kit::thousands(*count as i64))))
+            let mine = picked.as_ref().filter(|(a, _)| *a == split.attribute);
+            if split.values.iter().all(|v| v.0.is_empty()) {
+                let on = mine.is_some();
+                let pick = (split.attribute.clone(), String::new());
+                let n = split.values.first().map_or(0, |v| v.1);
+                bar = bar.child(
+                    chip(("gs-split-on", r), on)
+                        .child(div().flex().gap(px(6.)).child(words).child(div().font_features(tnum()).text_color(c(if on { TEXT_2 } else { DIM })).child(crate::kit::thousands(n as i64))))
                         .on_click(cx.listener(move |r, _, _, cx| {
-                            {
-                                let s = &mut r.farm.bag_split;
-                                *s = if s.as_ref() == Some(&pick) { None } else { Some(pick.clone()) };
-                            }
+                            let s = &mut r.farm.bag_split;
+                            *s = if s.as_ref() == Some(&pick) { None } else { Some(pick.clone()) };
                             r.farm.bag_page = 0;
+                            r.farm.split_open = None;
                             cx.notify();
                         })),
                 );
+                continue;
             }
-            // (Which attribute the values are of, when they are values: "Item Type", "Mutations".)
-            let row = if split.values.iter().any(|v| !v.0.is_empty()) { div().flex().items_start().gap(px(10.)).child(div().w(px(96.)).flex_none().pt(px(6.)).truncate().text_size(px(T_S)).text_color(c(DIM)).child(words)).child(row.flex_1().min_w_0()) } else { row };
-            rows = rows.child(row);
+            let open = root.farm.split_open == Some(r);
+            let shown = match mine {
+                Some((_, v)) => format!("{words}: {v}"),
+                None => words.clone(),
+            };
+            let mut button = Button::new(("gs-split-btn", r), shown).icon_end("chevronDown").on_click(cx.listener(move |rt, _, _, cx| {
+                let just = rt.farm.split_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
+                rt.farm.split_closed = None;
+                rt.farm.split_open = if just || rt.farm.split_open == Some(r) { None } else { Some(r) };
+                cx.notify();
+            }));
+            if mine.is_some() {
+                button = button.primary();
+            }
+            let mut wrap = div().relative().flex_none().child(button);
+            let key = format!("gs-split-{r}");
+            if acc::pop_alive(&key, open) {
+                let mut menu = div()
+                    .id(("gs-split-menu", r))
+                    .occlude()
+                    .min_w(px(220.))
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .p(px(4.))
+                    .rounded(px(R_M))
+                    .bg(c(RAISED))
+                    .border_1()
+                    .border_color(c(LINE))
+                    .flex()
+                    .flex_col()
+                    .on_mouse_down_out(cx.listener(move |rt, _, _, cx| {
+                        if rt.farm.split_open == Some(r) {
+                            rt.farm.split_open = None;
+                            rt.farm.split_closed = Some(std::time::Instant::now());
+                            cx.notify();
+                        }
+                    }));
+                for (i, (value, count)) in split.values.iter().enumerate() {
+                    let on = mine.is_some_and(|(_, v)| v == value);
+                    let pick = (split.attribute.clone(), value.clone());
+                    menu = menu.child(
+                        menu_row(("gs-split-pick", r * 1000 + i))
+                            .gap(px(8.))
+                            .text_color(if on { c(TEXT) } else { c(TEXT_2) })
+                            .child(div().min_w_0().flex_1().truncate().child(value.clone()))
+                            .child(div().flex_none().font_features(tnum()).text_color(c(DIM)).child(crate::kit::thousands(*count as i64)))
+                            .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
+                            .on_click(cx.listener(move |rt, _, _, cx| {
+                                let s = &mut rt.farm.bag_split;
+                                *s = if s.as_ref() == Some(&pick) { None } else { Some(pick.clone()) };
+                                rt.farm.bag_page = 0;
+                                rt.farm.split_open = None;
+                                cx.notify();
+                            })),
+                    );
+                }
+                wrap = wrap.child(popup(PopAt::BelowLeft(40.), key, open, menu));
+            }
+            bar = bar.child(wrap);
         }
-        out = out.child(rows);
+        if picked.is_some() {
+            bar = bar.child(Button::new("gs-split-clear", root.tr("gs.clearPick")).quiet().on_click(cx.listener(|r, _, _, cx| {
+                r.farm.bag_split = None;
+                r.farm.bag_page = 0;
+                cx.notify();
+            })));
+        }
+        out = out.child(bar);
     }
     let per = 48;
     let page = root.farm.bag_page.min(piles.len().saturating_sub(1) / per);

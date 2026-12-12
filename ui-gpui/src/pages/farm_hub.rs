@@ -1085,12 +1085,22 @@ fn row_note(root: &Root, k: &Ctx, x: &setup::Seen) -> String {
         (false, true) => return root.tr("gs.cust.onlyCard"),
         _ => {}
     }
-    let kind = k.kind(x);
-    let kind_w = KIND_WORDS.iter().find(|(w, _)| *w == kind).map_or_else(|| root.tr("gs.kindNumber"), |(_, w)| root.tr(w));
-    if kind == "text" || p.agg == setup::Agg::Auto {
-        return kind_w;
+    // (What the number is and where it comes from, not its kind: "Sword Level, saved with the account"; just where,
+    // when the shown name already says what.)
+    let place = place_words(root, x);
+    if x.from != "value" {
+        return place;
     }
-    root.i18n.tv("gs.cust.kindAgg", &[("kind", &kind_w), ("agg", &root.tr(&format!("gs.aggLine.{}", p.agg.key())))])
+    const HOLDERS: [&str; 7] = ["data", "stats", "player", "profile", "save", "saves", "leaderstats"];
+    let own = spaced(&x.path.rsplit('/').next().unwrap_or_default().replace("~1", "/").replace("~0", "~"));
+    let up = belongs_to(&x.path);
+    let what = if up.is_empty() || HOLDERS.contains(&up.to_ascii_lowercase().as_str()) { own } else { format!("{} {own}", spaced(&up)) };
+    if what.is_empty() || crate::game_stats::label(&k.name(x)).eq_ignore_ascii_case(&what) {
+        return place;
+    }
+    let mut chars = place.chars();
+    let place = chars.next().map(|ch| ch.to_lowercase().collect::<String>() + chars.as_str()).unwrap_or_default();
+    root.i18n.tv("gs.cust.fromWhere", &[("what", &what), ("where", &place)])
 }
 
 /// The tracked numbers in their order (a grip on each to drag it), the picked one on a raised ground; under them what
@@ -1303,6 +1313,10 @@ fn props(root: &Root, k: &Ctx, x: &setup::Seen, w: f32, cx: &mut Context<Root>) 
         }
     }, cx);
 
+    // (What the kind picked changes, in a line: the four words alone say nothing to a player.)
+    let kind_note = root.tr(&format!("gs.cust.kindNote.{kind}"));
+    let kind_body = div().flex().flex_col().gap(px(8.)).child(kind_row).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(kind_note));
+
     let aggs = setup::Agg::ALL.iter().map(|a| (a.key().to_owned(), root.tr(agg_words(*a)))).collect();
     let agg_row = choices("gs-prop-agg", aggs, p.agg.key(), text, {
         let path = path.clone();
@@ -1435,7 +1449,7 @@ fn props(root: &Root, k: &Ctx, x: &setup::Seen, w: f32, cx: &mut Context<Root>) 
         .gap(px(18.))
         .child(head)
         .children(name_box.map(|b| prop(root.tr("gs.cust.name"), narrow, b)))
-        .child(prop(root.tr("gs.cust.kind"), narrow, kind_row))
+        .child(prop(root.tr("gs.cust.kind"), narrow, kind_body))
         .child(prop(root.tr("gs.cust.agg"), narrow, agg_body))
         .child(prop(root.tr("gs.cust.where"), narrow, where_body))
         .child(prop(root.tr("gs.cust.preview"), narrow, preview))
@@ -1477,7 +1491,13 @@ fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collect
     let by_src = |x: &setup::Seen| src == 0 || source_of(x, rows) == src;
     let hidden = hidden_list(k);
     // (Everything: what a shop or a closed menu shows only when it's searched for or asked for by its source.)
-    let everything: Vec<&setup::Seen> = k.all.iter().filter(|x| !q.is_empty() || src == 4 || source_of(x, rows) != 4).collect();
+    // (Unless searched for: what has nothing to track is left out, a folder with no value ("leaderstats"), an empty
+    // text, a yes/no switch ("Data Loaded false").)
+    let trackable = |x: &setup::Seen| {
+        let t = x.text.trim();
+        x.value.is_some() || !(t.is_empty() || t.eq_ignore_ascii_case("true") || t.eq_ignore_ascii_case("false"))
+    };
+    let everything: Vec<&setup::Seen> = k.all.iter().filter(|x| !q.is_empty() || ((src == 4 || source_of(x, rows) != 4) && trackable(x))).collect();
     let tab = if root.farm_hub.add_tab == 0 && suggested.is_empty() { 1 } else { root.farm_hub.add_tab.min(2) };
     let mut listed: Vec<setup::Seen> = match tab {
         0 => suggested.iter().filter(|x| matches(x) && by_src(x)).cloned().collect(),

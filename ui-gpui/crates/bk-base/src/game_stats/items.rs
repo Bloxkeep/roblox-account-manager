@@ -240,7 +240,8 @@ pub fn splits(things: &[Thing]) -> Vec<Split> {
             // (The game's grade: every value, rarest first, however many.)
             if named.len() >= 2 {
                 let rank = |v: &str| ranks.get(v).copied().unwrap_or(f64::MIN);
-                named.sort_by(|a, b| rank(&b.0).total_cmp(&rank(&a.0)).then(b.1.cmp(&a.1)).then_with(|| a.0.cmp(&b.0)));
+                // (Of one rank, the fewer first: the rarer.)
+                named.sort_by(|a, b| rank(&b.0).total_cmp(&rank(&a.0)).then(a.1.cmp(&b.1)).then_with(|| a.0.cmp(&b.0)));
                 grades.push(Split { attribute: attribute.to_owned(), values: named });
             }
             continue;
