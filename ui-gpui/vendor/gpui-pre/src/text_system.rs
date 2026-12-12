@@ -663,10 +663,6 @@ impl WindowTextSystem {
         self.line_layout_cache.layout_index()
     }
 
-    pub(crate) fn same_used(&self, old: Range<LineLayoutIndex>, new: Range<LineLayoutIndex>) -> bool {
-        self.line_layout_cache.same_used(old, new)
-    }
-
     pub(crate) fn reuse_layouts(&self, index: Range<LineLayoutIndex>) {
         self.line_layout_cache.reuse_layouts(index)
     }

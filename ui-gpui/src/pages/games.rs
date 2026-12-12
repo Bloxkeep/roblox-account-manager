@@ -3488,10 +3488,7 @@ pub fn games(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
     set_game_tint(None);
     // The account tabs over it all (pages/tabs.rs): what is under them is the tab shown.
     // (Robux and the bell at the strip's right, as Roblox's top bar; over the page, Roblox holding the account.)
-    // (A block of its own: its hovers and motion draw it alone, not the page under it.)
-    let top = crate::shell::parts::block(root, "games-top", width.to_bits() as u64, StyleRefinement::default().w_full().flex_none(), cx, move |r, cx| {
-        div().w_full().flex().items_center().gap(px(8.)).child(crate::pages::tabs::strip(r, width, cx)).child(div().flex_1()).children(corner(r, cx)).into_any_element()
-    });
+    let top = div().w_full().flex_none().flex().items_center().gap(px(8.)).child(crate::pages::tabs::strip(root, width, cx)).child(div().flex_1()).children(corner(root, cx));
     div().size_full().flex().flex_col().gap(px(8.)).child(top)
         .when(crate::pages::tabs::is_vng(root) && (root.games.view == View::Games || root.games.open.is_some()), |d| d.child(div().flex_none().px(px(12.)).py(px(8.)).rounded(px(R_M)).bg(ca(ONLINE, 0.08)).text_size(px(T_S)).text_color(c(TEXT_2)).child(root.tr("tabs.vngBrowse"))))
         .children(held_bar(root, cx)).children(notice_bars(root, cx)).child(div().flex_1().min_h_0().child(content))
@@ -3509,31 +3506,28 @@ fn grid(root: &Root, all: &[Game], width: f32, cx: &mut Context<Root>) -> impl I
     crate::near::shot_many(&mut shown);
     let card_w = home_fit(inner).1 + 2. * CPAD;
 
-    // (A block of its own: the capsule's motion draws it alone, not the page under it.)
     let narrow = root.narrow.get();
-    let header = crate::shell::parts::block(root, "games-header", (inner.to_bits() as u64) << 1 | narrow as u64, StyleRefinement::default().w_full().flex_none(), cx, move |r, cx| {
-        div()
-            .w_full()
-            .px(px(PAGE_X))
-            .pt(px(18.))
-            .pb(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(crate::pages::games::brand(r))
-            .relative().child(island(r, cx))
-            // (The "Live from the games' own alerts" line was taken out: "no one needs to know".)
-            .child(div().flex_1())
-            .child(
-                div()
-                    // (In a window that isn't small the capsule stands in the header's middle: the box ends before it.)
-                    .w(px(if narrow { 220. } else { beside_island(inner).clamp(150., 280.) }))
-                    .min_w(px(150.))
-                    .flex_shrink(1.)
-                    .child(field(&r.game_search, Some("search"))),
-            )
-            .into_any_element()
-    });
+    let header = div()
+        .w_full()
+        .flex_none()
+        .px(px(PAGE_X))
+        .pt(px(18.))
+        .pb(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(crate::pages::games::brand(root))
+        .relative().child(island(root, cx))
+        // (The "Live from the games' own alerts" line was taken out: "no one needs to know".)
+        .child(div().flex_1())
+        .child(
+            div()
+                // (In a window that isn't small the capsule stands in the header's middle: the box ends before it.)
+                .w(px(if narrow { 220. } else { beside_island(inner).clamp(150., 280.) }))
+                .min_w(px(150.))
+                .flex_shrink(1.)
+                .child(field(&root.game_search, Some("search"))),
+        );
 
     let mut body = div().flex().flex_col().gap(px(28.)).px(px(PAGE_X)).pt(px(4.)).pb(px(24.));
     // A search sent to Roblox (Enter): its games first, the bot's that match after.
@@ -3566,42 +3560,13 @@ fn grid(root: &Root, all: &[Game], width: f32, cx: &mut Context<Root>) -> impl I
     // (yours: followed, read or played; then the others).
     let (yours, others): (Vec<&Game>, Vec<&Game>) = shown.iter().copied().partition(|g| mine(g));
     if query.is_empty() {
-        // (Each a block of its own, kept while the page is drawn again for another (parts::block): a friend's time
-        // ticking, a tile's hover, draws its own block. Each but the last brings the page's gap under it when shown.)
-        use crate::shell::parts::block;
-        let w = inner.to_bits() as u64;
-        let gapped = |e: Option<AnyElement>| e.map(|e| div().w_full().pb(px(28.)).child(e).into_any_element()).unwrap_or_else(|| div().into_any_element());
-        let s = || StyleRefinement::default().w_full();
-        body = body.children(radar_all(root)).child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .child(block(root, "games-friends", w, s(), cx, move |r, cx| gapped(friends_strip(r, inner, cx))))
-                .child(block(root, "games-keep", w, s(), cx, move |r, cx| gapped(keep_playing(r, inner, cx))))
-                .child(block(root, "games-recommended", w, s(), cx, move |r, cx| gapped(recommended(r, inner, cx))))
-                .child(block(root, "games-charts", w, s(), cx, move |r, cx| charts(r, inner, cx))),
-        );
-        // (The bot's games: worked out again in their block, from Root, as the page's frame worked them out.)
-        if !shown.is_empty() {
-            let (hy, ho) = (!yours.is_empty(), !others.is_empty());
-            let handed = (card_w.to_bits() as u64) << 2 | (hy as u64) << 1 | ho as u64;
-            body = body.child(block(root, "games-bot", handed, s(), cx, move |r, cx| {
-                let all = list(r);
-                #[allow(unused_mut)]
-                let mut shown: Vec<&Game> = all.iter().collect();
-                #[cfg(feature = "shot")]
-                crate::near::shot_many(&mut shown);
-                let (yours, others): (Vec<&Game>, Vec<&Game>) = shown.iter().copied().partition(|g| mine(g));
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(28.))
-                    .when(!yours.is_empty(), |d| d.child(section(r, r.tr("games.mine"), "games-mine", &yours, card_w, cx)))
-                    .when(!others.is_empty(), |d| d.child(section(r, r.tr("games.withWiki"), "games-wiki", &others, card_w, cx)))
-                    .into_any_element()
-            }));
+        body = body.children(radar_all(root)).children(friends_strip(root, inner, cx)).children(keep_playing(root, inner, cx));
+        body = body.children(recommended(root, inner, cx)).child(charts(root, inner, cx));
+        if !yours.is_empty() {
+            body = body.child(section(root, root.tr("games.mine"), "games-mine", &yours, card_w, cx));
+        }
+        if !others.is_empty() {
+            body = body.child(section(root, root.tr("games.withWiki"), "games-wiki", &others, card_w, cx));
         }
         return div().size_full().flex().flex_col().child(header).child(crate::scrolled::body("games-body", body));
     }

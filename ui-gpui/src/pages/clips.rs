@@ -90,7 +90,7 @@ impl Clips {
 }
 
 /// The mouse came onto (or left) the picture of the game at `place`.
-/// `at`: the part or block the tile is drawn in (parts::here), drawn again alone as the mouse comes and goes.
+/// `at`: the part the tile is drawn in (parts::here), drawn again alone as the mouse comes and goes.
 pub fn hover(r: &mut Root, place: i64, over: bool, at: Option<EntityId>, cx: &mut Context<Root>) {
     use crate::shell::parts::changed;
     if place <= 0 {

@@ -1557,18 +1557,6 @@ pub struct Window {
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
-    /// (Bloxkeep) The whole window is drawn anew ([`Window::refresh`]): even views kept while the view around them
-    /// is drawn again ([`crate::Entity::cached_alone`]) are drawn.
-    pub(crate) full_refresh: bool,
-    /// (Bloxkeep) Which draw this is, counted up at each: a cached view's kept ranges index the frame drawn by the
-    /// draw they were taken in, so they are reused only in the very next one (`rendered_frame` is that frame). A view
-    /// kept whole inside a view reused around it isn't visited, so its ranges stay those of an older frame.
-    pub(crate) draw_serial: u64,
-    /// (Bloxkeep) Each view kept apart from the view it sits in ([`crate::Entity::cached_alone`]): the size it had when
-    /// last drawn and what it read then; and, between its layout and prepaint, what it read while laid out.
-    pub(crate) alone_memo: FxHashMap<EntityId, AloneMemo>,
-    pub(crate) alone_pending: FxHashMap<EntityId, FxHashSet<EntityId>>,
-    pub(crate) alone_states: FxHashMap<EntityId, Vec<(GlobalElementId, TypeId)>>,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -3033,11 +3021,6 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
-            full_refresh: false,
-            draw_serial: 0,
-            alone_memo: FxHashMap::default(),
-            alone_pending: FxHashMap::default(),
-            alone_states: FxHashMap::default(),
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -3155,101 +3138,6 @@ impl ContentMask<Pixels> {
 }
 
 impl Window {
-    /// (Bloxkeep) A view kept apart is gone from the window: what it noted goes.
-    pub fn forget_kept_view(&mut self, view_id: EntityId) {
-        self.alone_memo.remove(&view_id);
-        self.alone_pending.remove(&view_id);
-        self.alone_states.remove(&view_id);
-    }
-
-    /// (Bloxkeep) A view's drawing from the frame just drawn is carried into this one (`range`, now from `new_start`):
-    /// the kept views inside it are carried with it, their places moved to where they now lie. Without it a kept view
-    /// inside an outer view that was reused whole kept places in a frame gone, and replaying them later read past
-    /// the end of that frame's text layouts (a crash), or other views' hitboxes and paint.
-    fn carry_alone_prepaint(&mut self, range: &Range<PrepaintStateIndex>, new_start: &PrepaintStateIndex) {
-        let draws = self.draw_serial;
-        let check = check_kept();
-        let mut notes = Vec::new();
-        for memo in self.alone_memo.values_mut() {
-            let before = memo.prepaint.clone();
-            if let Some((r, at)) = &mut memo.prepaint
-                && at.wrapping_add(1) == draws
-                && r.start.within(range)
-                && r.end.within(range)
-            {
-                match (r.start.shifted(&range.start, new_start), r.end.shifted(&range.start, new_start)) {
-                    (Some(s), Some(e)) => {
-                        *r = s..e;
-                        *at = draws;
-                    }
-                    _ => memo.prepaint = None,
-                }
-                if check.is_some()
-                    && let (Some((old, _)), Some((new, _))) = (before, memo.prepaint.clone())
-                {
-                    let ids = |f: &Frame, r: &Range<PrepaintStateIndex>| f.hitboxes.get(r.start.hitboxes_index..r.end.hitboxes_index).map(|h| h.iter().map(|h| h.id).collect::<Vec<_>>());
-                    let ok = ids(&self.rendered_frame, &old).is_some()
-                        && ids(&self.rendered_frame, &old) == ids(&self.next_frame, &new)
-                        && self.text_system.same_used(old.start.line_layout_index.clone()..old.end.line_layout_index.clone(), new.start.line_layout_index.clone()..new.end.line_layout_index.clone());
-                    notes.push(if ok { "prepaint ok" } else { "PREPAINT WRONG" });
-                }
-            }
-        }
-        write_check(check, &notes);
-    }
-
-    /// (Bloxkeep) As `carry_alone_prepaint`, for the paint.
-    fn carry_alone_paint(&mut self, range: &Range<PaintIndex>, new_start: &PaintIndex, scene: &dyn Fn(usize) -> Option<usize>) {
-        let draws = self.draw_serial;
-        let check = check_kept();
-        let mut notes = Vec::new();
-        for memo in self.alone_memo.values_mut() {
-            let before = memo.paint.clone();
-            if let Some((r, at)) = &mut memo.paint
-                && at.wrapping_add(1) == draws
-                && r.start.within(range)
-                && r.end.within(range)
-            {
-                match (r.start.shifted(&range.start, new_start, scene), r.end.shifted(&range.start, new_start, scene)) {
-                    (Some(s), Some(e)) => {
-                        *r = s..e;
-                        *at = draws;
-                    }
-                    _ => memo.paint = None,
-                }
-                if check.is_some()
-                    && let (Some((old, _)), Some((new, _))) = (before, memo.paint.clone())
-                {
-                    let ops = |f: &Frame, r: &Range<PaintIndex>| f.scene.paint_operations.get(r.start.scene_index..r.end.scene_index).map(|o| o.iter().map(std::mem::discriminant).collect::<Vec<_>>());
-                    let (a, b) = (ops(&self.rendered_frame, &old), ops(&self.next_frame, &new));
-                    let live = a.as_ref().is_some_and(|a| self.rendered_frame.scene.paint_operations[old.start.scene_index..old.end.scene_index].iter().any(|o| matches!(o, crate::scene::PaintOperation::StartLive(_))));
-                    let ok = a.is_some() && b.is_some() && (live || a == b)
-                        && new.end.painted_images_index - new.start.painted_images_index == old.end.painted_images_index - old.start.painted_images_index
-                        && new.end.mouse_listeners_index - new.start.mouse_listeners_index == old.end.mouse_listeners_index - old.start.mouse_listeners_index
-                        && new.end.painted_images_index <= self.next_frame.painted_images.len()
-                        && self.text_system.same_used(old.start.line_layout_index.clone()..old.end.line_layout_index.clone(), new.start.line_layout_index.clone()..new.end.line_layout_index.clone());
-                    notes.push(if ok { if live { "paint ok (live)" } else { "paint ok" } } else { "PAINT WRONG" });
-                }
-            }
-        }
-        write_check(check, &notes);
-    }
-
-    /// (Bloxkeep) How many element states this frame has taken so far.
-    pub(crate) fn element_states_taken(&self) -> usize {
-        self.next_frame.accessed_element_states.len()
-    }
-
-    /// (Bloxkeep) The element states this frame took since `from`.
-    pub(crate) fn element_states_since(&self, from: usize) -> Vec<(GlobalElementId, TypeId)> {
-        self.next_frame.accessed_element_states[from..].to_vec()
-    }
-
-    /// (Bloxkeep) These element states go on to the next frame, as a reused view's do.
-    pub(crate) fn keep_element_states(&mut self, states: &[(GlobalElementId, TypeId)]) {
-        self.next_frame.accessed_element_states.extend_from_slice(states);
-    }
-
     fn mark_view_dirty(&mut self, view_id: EntityId) {
         // Mark ancestor views as dirty. If already in the `dirty_views` set, then all its ancestors
         // should already be dirty.
@@ -3447,7 +3335,6 @@ impl Window {
         if self.invalidator.not_drawing() {
             note_frame_ask(std::panic::Location::caller());
             self.refreshing = true;
-            self.full_refresh = true;
             self.invalidator.set_dirty(true);
         } else {
             #[cfg(debug_assertions)]
@@ -4627,7 +4514,6 @@ impl Window {
     /// the contents of the new [`Scene`], use [`Self::present`].
     #[profiling::function]
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
-        self.draw_serial = self.draw_serial.wrapping_add(1);
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]
@@ -4780,7 +4666,6 @@ impl Window {
         self.record_entities_accessed(cx);
         self.reset_cursor_style(cx);
         self.refreshing = false;
-        self.full_refresh = false;
         self.invalidator.set_phase(DrawPhase::None);
         // Focus listeners may move focus (e.g. a dock forwarding focus to its active
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
@@ -5290,8 +5175,6 @@ impl Window {
     }
 
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
-        let new_start = self.prepaint_index();
-        let carry = range.clone();
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
@@ -5341,7 +5224,6 @@ impl Window {
                     accessed_entities: deferred_draw.accessed_entities.clone(),
                 }),
         );
-        self.carry_alone_prepaint(&carry, &new_start);
     }
 
     pub(crate) fn paint_index(&self) -> PaintIndex {
@@ -5360,11 +5242,6 @@ impl Window {
     }
 
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>, cx: &mut App) {
-        let mut new_start = self.paint_index();
-        // (Where each run of the old scene went: live paints are painted anew between them, and may paint more or
-        // less than before. Old start, new start, length; a live one as (old start, new start, old end, new end).)
-        let mut runs: Vec<(usize, usize, usize)> = Vec::new();
-        let mut lives: Vec<(usize, usize, usize, usize)> = Vec::new();
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
         for (selector, bounds) in &self.rendered_frame.debug_bounds_records
@@ -5403,31 +5280,19 @@ impl Window {
         );
 
         self.text_system
-            .reuse_layouts(range.start.line_layout_index.clone()..range.end.line_layout_index.clone());
+            .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
         // (Bloxkeep) What live paints painted (paint_live) is painted anew where it was, the rest replayed round it.
         let (mut at, end) = (range.start.scene_index, range.end.scene_index);
         while let Some((start, live, after)) = self.rendered_frame.scene.next_live(at..end) {
-            runs.push((at, self.next_frame.scene.len(), start - at));
             self.next_frame.scene.replay(at..start, &self.rendered_frame.scene);
-            let live_at = self.next_frame.scene.len();
             self.paint_live_again(live, cx);
-            lives.push((start, live_at, after, self.next_frame.scene.len()));
             at = after;
         }
-        runs.push((at, self.next_frame.scene.len(), end - at));
         self.next_frame.scene.replay(at..end, &self.rendered_frame.scene);
-        // (Live paints may have painted pictures meanwhile: the old ones follow them.)
-        new_start.painted_images_index = self.next_frame.painted_images.len();
-        let scene_map = move |i: usize| {
-            runs.iter().find(|(a, _, n)| (*a..=a + n).contains(&i)).map(|(a, b, _)| b + (i - a)).or_else(|| {
-                lives.iter().find_map(|(a, b, c, d)| if i == *a { Some(*b) } else if i == *c { Some(*d) } else { None })
-            })
-        };
         self.next_frame.painted_images.extend_from_slice(
             &self.rendered_frame.painted_images
                 [range.start.painted_images_index..range.end.painted_images_index],
         );
-        self.carry_alone_paint(&range, &new_start, &scene_map);
     }
 
     /// (Bloxkeep) Paints what `paint` paints here, and again at every frame after where it lies in the order of what
@@ -13034,95 +12899,5 @@ fn refresh_while_drawing(at: &'static std::panic::Location<'static>) {
     }
     if SAID.with(|said| said.borrow_mut().insert((at.file(), at.line(), at.column()))) {
         eprintln!("Window::refresh() at {at} was called while the window was being drawn, where it does nothing");
-    }
-}
-
-/// (Bloxkeep) What a view kept apart from the view it sits in had when last drawn: its size, and the entities it read.
-pub(crate) struct AloneMemo {
-    pub size: Size<Pixels>,
-    pub accessed: FxHashSet<EntityId>,
-    /// The element states its contents took while they were laid out in the flow, before its prepaint: a kept view
-    /// carries them on (reuse_prepaint carries only those of the prepaint), or they were lost the frame after, and an
-    /// animation in it played again from the start when it was next drawn.
-    pub states: Vec<(GlobalElementId, TypeId)>,
-    /// Where its prepaint and its paint lie in the frame they were last made or carried in, and that frame's number
-    /// (`Window::draw_serial`). A kept view replays them only from the frame just drawn: one it wasn't in (its outer view
-    /// reused whole) left them pointing into a frame gone, unless that reuse carried them on (`carry_alone_*`).
-    pub prepaint: Option<(Range<PrepaintStateIndex>, u64)>,
-    pub paint: Option<(Range<PaintIndex>, u64)>,
-}
-
-impl AloneMemo {
-    /// Whether what it last drew lies in the frame just drawn, so a kept view can replay it.
-    pub fn current(&self, serial: u64) -> bool {
-        matches!((&self.prepaint, &self.paint), (Some((_, a)), Some((_, b))) if a.wrapping_add(1) == serial && b.wrapping_add(1) == serial)
-    }
-}
-
-impl PrepaintStateIndex {
-    fn within(&self, r: &Range<Self>) -> bool {
-        (r.start.hitboxes_index..=r.end.hitboxes_index).contains(&self.hitboxes_index)
-            && (r.start.dispatch_tree_index..=r.end.dispatch_tree_index).contains(&self.dispatch_tree_index)
-            && (r.start.accessed_element_states_index..=r.end.accessed_element_states_index).contains(&self.accessed_element_states_index)
-            && (r.start.deferred_draws_index..=r.end.deferred_draws_index).contains(&self.deferred_draws_index)
-            && (r.start.tooltips_index..=r.end.tooltips_index).contains(&self.tooltips_index)
-            && self.line_layout_index.within(&(r.start.line_layout_index.clone()..r.end.line_layout_index.clone()))
-    }
-
-    fn shifted(&self, old: &Self, new: &Self) -> Option<Self> {
-        Some(Self {
-            hitboxes_index: self.hitboxes_index - old.hitboxes_index + new.hitboxes_index,
-            tooltips_index: self.tooltips_index - old.tooltips_index + new.tooltips_index,
-            deferred_draws_index: self.deferred_draws_index - old.deferred_draws_index + new.deferred_draws_index,
-            dispatch_tree_index: self.dispatch_tree_index - old.dispatch_tree_index + new.dispatch_tree_index,
-            accessed_element_states_index: self.accessed_element_states_index - old.accessed_element_states_index + new.accessed_element_states_index,
-            line_layout_index: self.line_layout_index.shifted(&old.line_layout_index, &new.line_layout_index)?,
-        })
-    }
-}
-
-impl PaintIndex {
-    fn within(&self, r: &Range<Self>) -> bool {
-        (r.start.scene_index..=r.end.scene_index).contains(&self.scene_index)
-            && (r.start.mouse_listeners_index..=r.end.mouse_listeners_index).contains(&self.mouse_listeners_index)
-            && (r.start.input_handlers_index..=r.end.input_handlers_index).contains(&self.input_handlers_index)
-            && (r.start.cursor_styles_index..=r.end.cursor_styles_index).contains(&self.cursor_styles_index)
-            && (r.start.accessed_element_states_index..=r.end.accessed_element_states_index).contains(&self.accessed_element_states_index)
-            && (r.start.tab_handle_index..=r.end.tab_handle_index).contains(&self.tab_handle_index)
-            && (r.start.painted_images_index..=r.end.painted_images_index).contains(&self.painted_images_index)
-            && self.line_layout_index.within(&(r.start.line_layout_index.clone()..r.end.line_layout_index.clone()))
-    }
-
-    fn shifted(&self, old: &Self, new: &Self, scene: &dyn Fn(usize) -> Option<usize>) -> Option<Self> {
-        Some(Self {
-            scene_index: scene(self.scene_index)?,
-            #[cfg(any(test, feature = "test-support"))]
-            debug_bounds_index: self.debug_bounds_index - old.debug_bounds_index + new.debug_bounds_index,
-            mouse_listeners_index: self.mouse_listeners_index - old.mouse_listeners_index + new.mouse_listeners_index,
-            input_handlers_index: self.input_handlers_index - old.input_handlers_index + new.input_handlers_index,
-            cursor_styles_index: self.cursor_styles_index - old.cursor_styles_index + new.cursor_styles_index,
-            accessed_element_states_index: self.accessed_element_states_index - old.accessed_element_states_index + new.accessed_element_states_index,
-            tab_handle_index: self.tab_handle_index - old.tab_handle_index + new.tab_handle_index,
-            line_layout_index: self.line_layout_index.shifted(&old.line_layout_index, &new.line_layout_index)?,
-            painted_images_index: self.painted_images_index - old.painted_images_index + new.painted_images_index,
-        })
-    }
-}
-
-/// (Bloxkeep, a check: BLOXKEEP_CHECK_KEPT names a file) Whether carried kept views still point at what they drew.
-fn check_kept() -> Option<std::ffi::OsString> {
-    static TO: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
-    TO.get_or_init(|| std::env::var_os("BLOXKEEP_CHECK_KEPT")).clone()
-}
-
-fn write_check(to: Option<std::ffi::OsString>, notes: &[&str]) {
-    if let Some(to) = to
-        && !notes.is_empty()
-        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to)
-    {
-        use std::io::Write;
-        for n in notes {
-            let _ = writeln!(f, "{n}");
-        }
     }
 }

@@ -382,8 +382,6 @@ pub struct Root {
     toast_core: Option<String>,
     /// The app's parts over the theme, each a view kept between frames (shell/parts.rs); made at the first frame.
     parts: Option<parts::Parts>,
-    /// The parts' blocks, by name: each a view kept for the app's life (parts::block).
-    blocks: std::cell::RefCell<std::collections::HashMap<&'static str, Entity<parts::Block>>>,
     /// The month's Recap, over the whole window while it shows (pages/recap.rs).
     pub recap: Option<Box<pages::recap::Recap>>,
     /// The Recap's banner on Home (pages/recap.rs).
@@ -922,7 +920,6 @@ impl Root {
             toast_timed: None,
             toast_core: None,
             parts: None,
-            blocks: Default::default(),
             recap: None,
             frame: Default::default(),
             top_glass: None,
@@ -1171,11 +1168,7 @@ impl Root {
                         || (matches!(r.page, Page::Home | Page::Accounts) && r.accounts().iter().any(pages::accounts::counting))
                     {
                         let Some(p) = r.parts.clone() else { return cx.notify() };
-                        // (Home's times are on its stage, a block of its own: it alone is drawn again.)
-                        match parts::placed(r, "home-stage").filter(|_| r.page == Page::Home) {
-                            Some(stage) => App::notify(cx, stage),
-                            None => App::notify(cx, p.page.entity_id()),
-                        }
+                        App::notify(cx, p.page.entity_id());
                         if r.frame.with_side {
                             App::notify(cx, p.side.entity_id());
                         }
@@ -1183,27 +1176,23 @@ impl Root {
                             App::notify(cx, p.over.entity_id());
                         }
                     }
-                    // (…and every 15 s, Home's lines that say when ("4 min ago", a preset's next run), right within 15 s:
-                    // blocks of their own, drawn only when something they read changes.)
-                    if r.page == Page::Home && crate::time::now_secs() % 15 == 0 {
-                        for id in ["home-recent", "home-presets"] {
-                            if let Some(b) = parts::placed(r, id) {
-                                App::notify(cx, b);
-                            }
-                        }
+                    // (…and every 15 s, Home's lines that say when ("4 min ago", a preset's next run), right within 15 s.)
+                    if r.page == Page::Home
+                        && crate::time::now_secs() % 15 == 0
+                        && let Some(p) = r.parts.clone()
+                    {
+                        App::notify(cx, p.page.entity_id());
                     }
                     // (…and the Roblox tab's friends, how long each has been in their game ("13s", "4m"): drawn again
-                    // only in a second their count turns over, under a minute each second, then as each minute turns:
-                    // their row of faces alone where the page shows it as a block of its own, else the page.)
+                    // only in a second their count turns over, under a minute each second, then as each minute turns.)
                     let now = crate::time::now_secs();
                     if r.page == Page::Games
                         && let Some(Ok(list)) = &r.friends.list
                         && list.iter().any(|f| f.kind == 2 && f.since > 0 && (now - f.since < 60 || (now - f.since) % 60 == 0))
                     {
-                        match (parts::placed(r, "games-friends"), r.parts.clone()) {
-                            (Some(b), _) => App::notify(cx, b),
-                            (None, Some(p)) => App::notify(cx, p.page.entity_id()),
-                            (None, None) => cx.notify(),
+                        match r.parts.clone() {
+                            Some(p) => App::notify(cx, p.page.entity_id()),
+                            None => cx.notify(),
                         }
                     }
                     // (…and the line under the song's pill, only when it has moved on by a whole pixel: a long song on a
@@ -5339,7 +5328,6 @@ impl Root {
         // The month's Recap: nothing of the app under it is drawn (its live pictures of the Roblox windows go too).
         if self.recap.is_some() && !locked && !lost {
             let shown = vec![p.recap.entity_id()];
-            let shown = parts::with_blocks(&shown);
             crate::motion::keep(&shown);
             self.live.keep(&shown);
             return div()
@@ -5379,7 +5367,6 @@ impl Root {
         if with_side {
             shown.push(p.side.entity_id());
         }
-        let shown = parts::with_blocks(&shown);
         crate::motion::keep(&shown);
         self.live.keep(&shown);
         let style = StyleRefinement::default;

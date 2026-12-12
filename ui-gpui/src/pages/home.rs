@@ -145,10 +145,9 @@ fn focus_of(root: &Root, all: &[Game]) -> usize {
 }
 
 pub fn home(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
-    use crate::shell::parts::block;
     let inner = width - 2. * SIDE;
-    let w = inner.to_bits() as u64;
-    let s = || StyleRefinement::default().w_full();
+    let all = home_games(root);
+    let focus = focus_of(root, &all);
     // No accounts column beside the page (a narrow window): a button at the top right slides it in over the page
     // (a user's mock-up).
     let accounts_button = root.no_side.get().then(|| {
@@ -177,34 +176,21 @@ pub fn home(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                 .gap(px(if small(root) { 14. } else { 24. }))
                 .pb(px(SECTION_GAP))
                 .children(accounts_button)
-                // (Each a block of its own, kept while the page is drawn again for another (parts::block): the
-                // playing times ticking draw the stage alone, a tile's hover the shelf alone.)
-                .child(block(root, "home-stage", width.to_bits() as u64, s(), cx, move |r, cx| {
-                    let all = home_games(r);
-                    let focus = focus_of(r, &all);
-                    stage(r, &all, focus, width, cx).into_any_element()
-                }))
+                .child(stage(root, &all, focus, width, cx))
                 // The rows under the stage, on the page's rhythm: the figures rise over the picture's faded foot,
-                // the games and the presets a section apart. (Each brings its gap when shown.)
+                // the games and the presets a section apart.
                 .child(
                     div()
                         .px(px(SIDE))
                         .flex()
                         .flex_col()
+                        .gap(px(SECTION_GAP))
                         // (A month's first week: last month's Recap, till it's watched or put away.)
-                        .child(block(root, "home-recap", w, s(), cx, move |r, cx| {
-                            crate::pages::recap::home_banner(r, inner, cx).map(|b| div().w_full().pb(px(SECTION_GAP)).child(banner_in(b)).into_any_element()).unwrap_or_else(|| div().into_any_element())
-                        }))
+                        .children(crate::pages::recap::home_banner(root, inner, cx).map(banner_in))
                         // (No strip of the accounts here: the column beside the page lists them already.)
-                        .child(block(root, "home-shelf", w, s(), cx, move |r, cx| {
-                            let all = home_games(r);
-                            let focus = focus_of(r, &all);
-                            shelf(r, &all, focus, inner, None, cx).into_any_element()
-                        }))
-                        .child(block(root, "home-presets", w, s().pt(px(SECTION_GAP)), cx, move |r, cx| presets(r, inner, cx).into_any_element()))
-                        .child(block(root, "home-recent", w, s(), cx, move |r, cx| {
-                            crate::pages::stats::recent(r, cx).filter(|_| !r.accounts().is_empty()).map(|e| div().w_full().pt(px(SECTION_GAP)).child(e).into_any_element()).unwrap_or_else(|| div().into_any_element())
-                        })),
+                        .child(shelf(root, &all, focus, inner, None, cx))
+                        .child(presets(root, inner, cx))
+                        .children(crate::pages::stats::recent(root, cx)),
                 ),
         ))
 }

@@ -275,8 +275,9 @@ pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                 .px(px(8.))
                 .min_h(px(38.))
                 .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
+                .child(div().size(px(7.)).flex_none().rounded_full().bg(tone))
                 .child(who(root, e, 150., cx))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(tone).child(s(e, "text").to_string()))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(c(TEXT_2)).child(s(e, "text").to_string()))
                 .child(div().flex_none().text_size(px(T_S)).font_features(tnum()).text_color(c(MUTED)).child(when)),
         );
     }
@@ -2062,6 +2063,7 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
                 .min_h(px(36.))
                 .when(!day_first, |d| d.border_t_1().border_color(c(LINE)))
                 .hover(|d| d.bg(ca(WHITE, 0.045)))
+                .child(div().size(px(7.)).flex_none().rounded_full().bg(tone))
                 .child(
                     div()
                         .id(("al-t", i))
@@ -2074,7 +2076,7 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
                 )
                 .child(who(root, e, 140., cx))
-                .child(div().flex_1().min_w_0().py(px(6.)).text_size(px(T_M)).text_color(tone).child(s(e, "text").to_string())),
+                .child(div().flex_1().min_w_0().py(px(6.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(s(e, "text").to_string())),
         );
         list.into_any_element()
     };
@@ -2154,13 +2156,20 @@ impl Masks {
 fn is_error(l: &Value) -> bool {
     s(l, "kind") == "error"
 }
-/// An activity line's words in trouble's colour (dropped or signed out amber, failed red); the rest plain. (No dot
-/// before each line: a coloured dot on every row read as filler.)
+/// An activity line's dot: joined green, dropped or signed out amber, failed red; the rest by what it is about: play
+/// (a window closed, restarted) blue, Bloxkeep's and Roblox's updates violet, sign-ins teal, schedules gold.
 fn entry_tone(e: &Value) -> Hsla {
     match s(e, "tone") {
+        "ok" => c(OK),
         "warn" => c(WARN),
         "bad" => c(BAD),
-        _ => c(TEXT_2),
+        _ => c(match s(e, "group") {
+            "play" => 0x4db8ff,
+            "updates" => 0xb388ff,
+            "signin" => 0x2ec4b6,
+            "schedule" => 0xffb547,
+            _ => DIM,
+        }),
     }
 }
 

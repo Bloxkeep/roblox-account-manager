@@ -703,37 +703,7 @@ pub(crate) struct LineLayoutIndex {
     wrapped_lines_index: usize,
 }
 
-impl LineLayoutIndex {
-    /// (Bloxkeep) This index, inside a range that started at `old` and was carried to start at `new` (a reused view's
-    /// layouts appended in order); None when the fonts changed between them (nothing was carried then).
-    pub(crate) fn shifted(&self, old: &Self, new: &Self) -> Option<Self> {
-        (self.font_generation == old.font_generation && old.font_generation == new.font_generation).then(|| Self {
-            font_generation: self.font_generation,
-            lines_index: self.lines_index - old.lines_index + new.lines_index,
-            wrapped_lines_index: self.wrapped_lines_index - old.wrapped_lines_index + new.wrapped_lines_index,
-        })
-    }
-
-    /// (Bloxkeep) Whether this index lies in `range` (as a reused view's own does in its outer view's).
-    pub(crate) fn within(&self, range: &std::ops::Range<Self>) -> bool {
-        (range.start.lines_index..=range.end.lines_index).contains(&self.lines_index)
-            && (range.start.wrapped_lines_index..=range.end.wrapped_lines_index).contains(&self.wrapped_lines_index)
-    }
-}
-
 impl LineLayoutCache {
-    /// (Bloxkeep, a check) Whether the layouts at `new` in this frame are the ones at `old` in the last.
-    pub(crate) fn same_used(&self, old: std::ops::Range<LineLayoutIndex>, new: std::ops::Range<LineLayoutIndex>) -> bool {
-        let state = self.state.borrow();
-        let (p, c) = (&state.previous_frame, &state.current_frame);
-        let lines = |f: &FrameCache, r: &std::ops::Range<LineLayoutIndex>| f.used_lines.get(r.start.lines_index..r.end.lines_index).map(|s| s.to_vec());
-        let wrapped = |f: &FrameCache, r: &std::ops::Range<LineLayoutIndex>| f.used_wrapped_lines.get(r.start.wrapped_lines_index..r.end.wrapped_lines_index).map(|s| s.to_vec());
-        match (lines(p, &old), lines(c, &new), wrapped(p, &old), wrapped(c, &new)) {
-            (Some(a), Some(b), Some(x), Some(y)) => a.len() == b.len() && x.len() == y.len() && a.iter().zip(&b).all(|(a, b)| Arc::ptr_eq(a, b)) && x.iter().zip(&y).all(|(a, b)| Arc::ptr_eq(a, b)),
-            _ => false,
-        }
-    }
-
     pub fn new(
         platform_text_system: Arc<dyn PlatformTextSystem>,
         font_generation: Arc<AtomicUsize>,

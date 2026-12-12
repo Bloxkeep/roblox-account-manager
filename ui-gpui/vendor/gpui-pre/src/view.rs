@@ -258,22 +258,6 @@ impl<T: Render> Entity<T> {
     pub fn cached(self, style: StyleRefinement) -> ViewElement<Entity<T>> {
         ViewElement::with_type_name(self, type_name::<T>()).cached(style)
     }
-
-    /// (Bloxkeep) As [`Entity::cached`], for a view that draws from entities alone: its subtree is kept even while
-    /// the view it sits in is drawn again, until the entity is notified, or an entity it read while drawn, or the view
-    /// it sits in itself (not through another of its views), or the whole window is refreshed (as when a picture
-    /// arrives), or `changed` says what it was handed is not what it was. A plain cached view inside one being drawn
-    /// again is always drawn again, since what it was given may have changed.
-    ///
-    /// Its height is its contents' own: `style` sets the rest (its width, how it sits). Drawn anew it is laid out
-    /// where it stands, its contents in it; kept, it takes the size it had then.
-    #[track_caller]
-    pub fn cached_alone(self, style: StyleRefinement, changed: bool) -> ViewElement<Entity<T>> {
-        let mut element = ViewElement::with_type_name(self, type_name::<T>()).cached(style);
-        element.alone = true;
-        element.changed = changed;
-        element
-    }
 }
 
 /// The element type for [`View`] implementations. Wraps a `View` and hooks it
@@ -283,10 +267,6 @@ pub struct ViewElement<V: View> {
     view: Option<V>,
     entity_id: Option<EntityId>,
     cached_style: Option<StyleRefinement>,
-    /// (Bloxkeep) Kept while the view around it is drawn again: [`Entity::cached_alone`].
-    alone: bool,
-    /// (Bloxkeep) What it was handed changed: drawn anew ([`Entity::cached_alone`]).
-    changed: bool,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -309,8 +289,6 @@ impl<V: View> ViewElement<V> {
         ViewElement {
             entity_id,
             cached_style: None,
-            alone: false,
-            changed: false,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -341,8 +319,6 @@ struct ViewElementState {
     /// The entities the view accessed while it was last drawn, in any phase,
     /// restored when its prepaint is reused so the window stays subscribed.
     accessed_entities: FxHashSet<EntityId>,
-    /// (Bloxkeep) The draw its ranges were taken in (`Window::draw_serial`): reused only in the next one.
-    drawn_in: u64,
 }
 
 struct ViewElementCacheKey {
@@ -403,8 +379,6 @@ impl<V: View> Element for ViewElement<V> {
             let layout = request_layout_view(
                 entity_id,
                 self.cached_style.as_ref(),
-                self.alone,
-                self.changed,
                 window,
                 cx,
                 &mut |window, cx| render_view(view.take().unwrap(), window, cx),
@@ -433,21 +407,12 @@ impl<V: View> Element for ViewElement<V> {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        if let Some(entity_id) = self.entity_id
-            && self.alone
-            && self.cached_style.is_some()
-            && !window.is_inspector_picking(cx)
-        {
-            prepaint_alone(entity_id, global_id, bounds, element, window, cx, &mut |window, cx| {
-                render_view(self.view.take().unwrap(), window, cx)
-            })
-        } else if let Some(entity_id) = self.entity_id {
+        if let Some(entity_id) = self.entity_id {
             // Stateful path.
             #[cfg(feature = "profiler")]
             let start = window.window_profiler.begin_view();
             let prepainted = prepaint_view(
                 entity_id,
-                self.alone,
                 global_id,
                 bounds,
                 element,
@@ -485,7 +450,6 @@ impl<V: View> Element for ViewElement<V> {
             paint_view(
                 entity_id,
                 self.cached_style.is_some(),
-                self.alone,
                 global_id,
                 element,
                 window,
@@ -517,8 +481,6 @@ impl Render for EmptyView {
 fn request_layout_view(
     entity_id: EntityId,
     cached_style: Option<&StyleRefinement>,
-    alone: bool,
-    changed: bool,
     window: &mut Window,
     cx: &mut App,
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
@@ -526,36 +488,6 @@ fn request_layout_view(
     window.with_rendered_view(entity_id, |window| {
         let caching_disabled = window.is_inspector_picking(cx);
         match cached_style {
-            Some(style) if !caching_disabled && alone => {
-                let mut root_style = Style::default();
-                root_style.refine(style);
-                // (Bloxkeep) Kept: a box the size it had. Drawn anew: laid out here, its contents in it, measured.
-                let kept = (!changed && !window.full_refresh && !window.dirty_views.contains(&entity_id))
-                    .then(|| window.alone_memo.get(&entity_id))
-                    .flatten()
-                    .filter(|m| m.accessed.is_disjoint(&window.notified) && m.current(window.draw_serial))
-                    .map(|m| m.size);
-                if let Some(size) = kept {
-                    root_style.size.height = size.height.into();
-                    if root_style.size.width == crate::Length::Auto {
-                        root_style.size.width = size.width.into();
-                    }
-                    let layout_id = window.request_layout(root_style, None, cx);
-                    (layout_id, None)
-                } else {
-                    let from = window.element_states_taken();
-                    let ((element, child), accessed) = cx.detect_accessed_entities(|cx| {
-                        let mut element = render(window, cx);
-                        let child = element.request_layout(window, cx);
-                        (element, child)
-                    });
-                    window.alone_pending.insert(entity_id, accessed);
-                    let states = window.element_states_since(from);
-                    window.alone_states.insert(entity_id, states);
-                    let layout_id = window.request_layout(root_style, [child], cx);
-                    (layout_id, Some(element))
-                }
-            }
             Some(style) if !caching_disabled => {
                 let mut root_style = Style::default();
                 root_style.refine(style);
@@ -585,100 +517,9 @@ fn request_layout_component(
     })
 }
 
-/// (Bloxkeep) A view kept while the view around it is drawn again ([`Entity::cached_alone`]): drawn anew where it was
-/// laid out, kept as it was, or drawn anew in the box it had (moved, or its mask or text changed), measured, and laid
-/// out again at its new height next frame if that changed.
-#[inline(never)]
-fn prepaint_alone(
-    entity_id: EntityId,
-    global_id: Option<&GlobalElementId>,
-    bounds: Bounds<Pixels>,
-    element: &mut Option<AnyElement>,
-    window: &mut Window,
-    cx: &mut App,
-    render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
-) -> Option<AnyElement> {
-    // (The view it sits in, notified itself, draws it again: what it was handed may have changed.)
-    let parent = window.rendered_entity_stack.last().copied();
-    window.set_view_id(entity_id);
-    window.with_rendered_view(entity_id, |window| {
-        window.with_element_state::<ViewElementState, _>(global_id.unwrap(), |element_state, window| {
-            let content_mask = window.content_mask();
-            let fade = window.mask_fade();
-            let text_style = window.text_style();
-            let opacity = window.element_opacity();
-            let key = |bounds| ViewElementCacheKey { bounds, content_mask: content_mask.clone(), fade, text_style: text_style.clone(), opacity };
-            if let Some(mut element) = element.take() {
-                let refreshing = mem::replace(&mut window.refreshing, true);
-                let prepaint_start = window.prepaint_index();
-                let (_, mut accessed) = cx.detect_accessed_entities(|cx| element.prepaint(window, cx));
-                let prepaint_end = window.prepaint_index();
-                window.refreshing = refreshing;
-                accessed.extend(window.alone_pending.remove(&entity_id).unwrap_or_default());
-                accessed.extend(parent);
-                let states = window.alone_states.remove(&entity_id).unwrap_or_default();
-                let prepaint = Some((prepaint_start.clone()..prepaint_end.clone(), window.draw_serial));
-                window.alone_memo.insert(entity_id, crate::window::AloneMemo { size: bounds.size, accessed: accessed.clone(), states, prepaint, paint: None });
-                return (
-                    Some(element),
-                    ViewElementState { prepaint_range: prepaint_start..prepaint_end, paint_range: PaintIndex::default()..PaintIndex::default(), cache_key: key(bounds), accessed_entities: accessed, drawn_in: window.draw_serial },
-                );
-            }
-            // (Its places are taken from its memo: they lie in the frame just drawn, made there or carried there with
-            // the outer view that was reused whole (Window::carry_alone_prepaint). Else it is drawn anew.)
-            let kept = window.alone_memo.get(&entity_id).filter(|m| m.current(window.draw_serial)).and_then(|m| Some((m.prepaint.clone()?.0, m.states.clone())));
-            if let Some(mut element_state) = element_state
-                && let Some((kept_range, kept_states)) = kept
-                && element_state.cache_key.bounds == bounds
-                && element_state.cache_key.content_mask == content_mask
-                && element_state.cache_key.fade == fade
-                && element_state.cache_key.text_style == text_style
-                && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
-                && !window.dirty_views.contains(&entity_id)
-                && !window.full_refresh
-                && element_state.accessed_entities.is_disjoint(&window.notified)
-            {
-                let prepaint_start = window.prepaint_index();
-                window.reuse_prepaint(kept_range);
-                window.keep_element_states(&kept_states);
-                cx.entities.extend_accessed(element_state.accessed_entities.iter().copied());
-                let prepaint_end = window.prepaint_index();
-                let serial = window.draw_serial;
-                if let Some(m) = window.alone_memo.get_mut(&entity_id) {
-                    m.prepaint = Some((prepaint_start.clone()..prepaint_end.clone(), serial));
-                }
-                element_state.prepaint_range = prepaint_start..prepaint_end;
-                element_state.drawn_in = serial;
-                return (None, element_state);
-            }
-            let refreshing = mem::replace(&mut window.refreshing, true);
-            let prepaint_start = window.prepaint_index();
-            let ((element, size), mut accessed) = cx.detect_accessed_entities(|cx| {
-                let mut element = render(window, cx);
-                let size = element.layout_as_root(Size { width: AvailableSpace::Definite(bounds.size.width), height: AvailableSpace::MinContent }, window, cx);
-                element.prepaint_at(bounds.origin, window, cx);
-                (element, size)
-            });
-            let prepaint_end = window.prepaint_index();
-            window.refreshing = refreshing;
-            accessed.extend(parent);
-            if (size.height - bounds.size.height).abs() > Pixels(0.5) {
-                window.request_animation_frame();
-            }
-            let prepaint = Some((prepaint_start.clone()..prepaint_end.clone(), window.draw_serial));
-            window.alone_memo.insert(entity_id, crate::window::AloneMemo { size: Size { width: bounds.size.width, height: size.height }, accessed: accessed.clone(), states: Vec::new(), prepaint, paint: None });
-            (
-                Some(element),
-                ViewElementState { prepaint_range: prepaint_start..prepaint_end, paint_range: PaintIndex::default()..PaintIndex::default(), cache_key: key(bounds), accessed_entities: accessed, drawn_in: window.draw_serial },
-            )
-        })
-    })
-}
-
 #[inline(never)]
 fn prepaint_view(
     entity_id: EntityId,
-    alone: bool,
     global_id: Option<&GlobalElementId>,
     bounds: Bounds<Pixels>,
     element: &mut Option<AnyElement>,
@@ -710,9 +551,8 @@ fn prepaint_view(
                     && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && !window.dirty_views.contains(&entity_id)
-                    && (!window.refreshing || (alone && !window.full_refresh))
+                    && !window.refreshing
                     && element_state.accessed_entities.is_disjoint(&window.notified)
-                    && element_state.drawn_in.wrapping_add(1) == window.draw_serial
                 {
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone());
@@ -720,7 +560,6 @@ fn prepaint_view(
                         .extend_accessed(element_state.accessed_entities.iter().copied());
                     let prepaint_end = window.prepaint_index();
                     element_state.prepaint_range = prepaint_start..prepaint_end;
-                    element_state.drawn_in = window.draw_serial;
 
                     return (None, element_state);
                 }
@@ -750,7 +589,6 @@ fn prepaint_view(
                             text_style,
                             opacity,
                         },
-                        drawn_in: window.draw_serial,
                     },
                 )
             },
@@ -775,7 +613,6 @@ fn prepaint_component(
 fn paint_view(
     entity_id: EntityId,
     cached: bool,
-    alone: bool,
     global_id: Option<&GlobalElementId>,
     element: &mut Option<AnyElement>,
     window: &mut Window,
@@ -805,24 +642,14 @@ fn paint_view(
                         window.refreshing = refreshing;
                         element_state.cache_key.opacity = opacity;
                     } else {
-                        // (A view kept apart replays its paint from its memo, where it lies in the frame just drawn:
-                        // its prepaint was replayed only when that is so.)
-                        let range = if alone { window.alone_memo.get(&entity_id).and_then(|m| m.paint.clone()).map(|p| p.0) } else { None };
-                        window.reuse_paint(range.unwrap_or_else(|| element_state.paint_range.clone()), cx);
+                        window.reuse_paint(element_state.paint_range.clone(), cx);
                         if element_state.cache_key.opacity.to_bits() != opacity.to_bits() {
                             window.request_animation_frame();
                         }
                     }
 
                     let paint_end = window.paint_index();
-                    if alone {
-                        let serial = window.draw_serial;
-                        if let Some(m) = window.alone_memo.get_mut(&entity_id) {
-                            m.paint = Some((paint_start.clone()..paint_end.clone(), serial));
-                        }
-                    }
                     element_state.paint_range = paint_start..paint_end;
-                    element_state.drawn_in = window.draw_serial;
 
                     ((), element_state)
                 },
