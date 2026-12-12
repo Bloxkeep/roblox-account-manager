@@ -85,6 +85,7 @@ def place(rng, hill, front, n, light_x, haze, cfg):
 
 
 SCENES = {
+    # (Sunset is now built by standing.py: trees set into its hills, the front hill hiding the back ones' feet.)
     # Sunset: sun at (912, 600) low behind the lake; two hills each side, the back one (#2a1840) and the front one
     # (#22132f). Lower in the picture is nearer the viewer.
     "scene-sunset.svg": dict(

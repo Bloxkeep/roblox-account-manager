@@ -17,6 +17,8 @@ def mix(a, b, t):
 
 
 def _shadow(x, base, w, s, light, a):
+    if a <= 0:                                 # its shadow drawn by the scene (standing.py), on the ground it falls on
+        return ""
     return f'<ellipse cx="{x - light * 0.35 * w:.1f}" cy="{base + 2 * s:.1f}" rx="{w * 1.2:.1f}" ry="{max(2.5, 9 * s):.1f}" fill="#0c0616" fill-opacity="{a:.2f}"/>'
 
 
