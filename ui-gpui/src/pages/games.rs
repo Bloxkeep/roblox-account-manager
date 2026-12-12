@@ -269,6 +269,15 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
             if moved {
                 window.request_animation_frame();
             }
+            // A page laid out by the capsule's width (`beside_island`) is drawn again once it stands still at another
+            // width: the capsule moves in a part of its own, not the page's.
+            if !moving
+                && !moved
+                && let Some(w) = island_width()
+                && (w - PAGE_ISLAND_W.get()).abs() > 0.5
+            {
+                crate::shell::parts::page_next_frame(window);
+            }
         })
         .id("rbx-view").flex().flex_none().items_center().gap(px(2.)).h(px(40.)).p(px(4.)).rounded_full().bg(c(ISLAND))
         .children(slider)
@@ -582,18 +591,107 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
 /// before that): what stands there is given no more, or the capsule lay over it (the search box in a window about
 /// 1100 px wide, the shots of 2026-11-18).
 pub fn beside_island(width: f32) -> f32 {
-    let island = VIEW_SPOTS.with(|s| s.borrow().last().map(|l| l.0 + l.1 + 8.)).unwrap_or(410.);
+    let island = island_width().unwrap_or(410.);
+    PAGE_ISLAND_W.set(island);
     ((width - island) / 2. - 12.).max(0.)
 }
 
-/// The capsule laid over a header row, in its middle: the row must be `.relative()`.
+/// The capsule's width as it was last drawn.
+fn island_width() -> Option<f32> {
+    VIEW_SPOTS.with(|s| s.borrow().last().map(|l| l.0 + l.1 + 8.))
+}
+
+/// Where the capsule stands over a wide page, in the window: its header's row, what of the window the page shows
+/// there, and how faded the page is drawn there (it steps in on a fade, `step_in`, and the app comes in on one).
+#[derive(Clone, Copy, PartialEq)]
+pub struct Slot {
+    row: Bounds<Pixels>,
+    mask: Bounds<Pixels>,
+    opacity: f32,
+}
+
+thread_local! {
+    /// Where the page last drawn put the capsule (None: it has none, or holds it in line in a small window).
+    static SLOT: std::cell::Cell<Option<Slot>> = const { std::cell::Cell::new(None) };
+    /// Where the capsule's part last drew it.
+    static SLOT_DRAWN: std::cell::Cell<Option<Slot>> = const { std::cell::Cell::new(None) };
+    /// The parts' frame's top left in the window (the capsule's part fills the frame).
+    static FRAME_AT: std::cell::Cell<Point<Pixels>> = const { std::cell::Cell::new(Point { x: Pixels::ZERO, y: Pixels::ZERO }) };
+    /// The capsule's width the page last drawn was laid out by (`beside_island`), NaN when it used none.
+    static PAGE_ISLAND_W: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::NAN) };
+}
+
+/// The capsule over a header row, in its middle: the row must be `.relative()`.
+///
+/// Over a wide page the row only keeps its place (`Slot`): the capsule is drawn by a part of the app's own
+/// (shell/parts.rs IslandPart, `island_over`) laid over it. Its yellow slides and its pills open over some 40 frames
+/// after each click, each one asking for the part it is in to be drawn again: inside the page, that was the whole page
+/// every frame (2.5 to 6 ms each in a shot of Avatar and Profile, past a 240 Hz screen's 4.2), now the capsule alone.
 pub fn island(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     // In a small window it stands in line (the wordmark steps aside, `brand`): centred over the header it lay over
-    // the search box and the buttons at the right (860 px wide, 2026-11-15).
+    // the search box and the buttons at the right (860 px wide, 2026-11-15). It takes its room in the row there, so it
+    // is the page's own.
     if root.narrow.get() {
         return div().flex_none().child(views(root, cx));
     }
-    div().absolute().inset_0().flex().items_center().justify_center().child(views(root, cx))
+    div().absolute().inset_0().child(canvas(|row, window, _| SLOT.set(Some(Slot { row, mask: window.content_mask().bounds, opacity: window.element_opacity() })), |_, _, _, _| {}).size_full())
+}
+
+/// The page is being made again: it notes where it puts the capsule as it is laid out (`island`), or nothing.
+pub fn slot_reset() {
+    SLOT.set(None);
+    PAGE_ISLAND_W.set(f32::NAN);
+}
+
+/// Last in the page: the capsule's part is drawn again in this frame (it comes after the page) when the page put the
+/// capsule elsewhere than the part last drew it, or left it out.
+pub fn slot_check(island: EntityId) -> impl IntoElement {
+    canvas(
+        move |_, window, _| {
+            if SLOT.get() != SLOT_DRAWN.get() {
+                window.redraw_view_in_frame(island);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+}
+
+/// First in the parts' frame: notes its top left.
+pub fn frame_mark() -> impl IntoElement {
+    canvas(|b, _, _| FRAME_AT.set(b.origin), |_, _, _, _| {}).absolute().top_0().left_0().size_0()
+}
+
+/// The capsule where the page last drawn put it (IslandPart), cut to what of the window the page shows there.
+pub fn island_over(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
+    let slot = SLOT.get();
+    SLOT_DRAWN.set(slot);
+    let Slot { row, mask, opacity } = slot?;
+    let at = FRAME_AT.get();
+    Some(
+        div()
+            .absolute()
+            .left(mask.left() - at.x)
+            .top(mask.top() - at.y)
+            .w(mask.size.width)
+            .h(mask.size.height)
+            .overflow_hidden()
+            .opacity(opacity)
+            .child(
+                div()
+                    .absolute()
+                    .left(row.left() - mask.left())
+                    .top(row.top() - mask.top())
+                    .w(row.size.width)
+                    .h(row.size.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(views(root, cx)),
+            )
+            .into_any_element(),
+    )
 }
 
 /// Roblox's wordmark at the head of its pages; not in a small window, where the view capsule needs its room.
