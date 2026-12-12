@@ -332,6 +332,10 @@ async fn fetch(mut request: Request, env: Env, ctx: Context) -> R<Response> {
     if path == "/statshapes/dump" {
         return dump_shapes(request, &env).await;
     }
+    if path == "/setups" || path.starts_with("/setups/") {
+        // setups players share in Game stats › Community (setups.rs)
+        return crate::setups::route(request, &url, &env).await;
+    }
     if path == "/statpicks" && post {
         // what a PC tracks in a game, for everyone's shared choice (statpicks.rs)
         return say_picks(request, &env).await;

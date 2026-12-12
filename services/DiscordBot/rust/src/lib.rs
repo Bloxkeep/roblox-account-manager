@@ -19,6 +19,7 @@ mod remote;
 mod setup;
 mod sources;
 mod statpicks;
+mod setups;
 mod wiki;
 mod texts;
 #[cfg(test)]

@@ -226,6 +226,8 @@ impl DurableObject for StatPicks {
         at INTEGER NOT NULL, PRIMARY KEY (universe, pc))",
             &[],
         );
+        // Setups players share in Game stats › Community (setups.rs).
+        crate::setups::make_tables(&sql);
         StatPicks { state, env }
     }
 
@@ -237,6 +239,14 @@ impl DurableObject for StatPicks {
             "/status" => self.status(),
             "/shape" => self.shape(js::get(&args, "v"), js::now()),
             "/dump" => self.dump(),
+            "/setupList" => {
+                let place = js::get(&args, "place").as_f64();
+                crate::setups::list(&Sql::of(&self.state), place, &js::string(js::get(&args, "pc")), js::get(&args, "newest") == &Value::Bool(true), js::now())
+            }
+            "/setupOne" => crate::setups::one(&Sql::of(&self.state), js::number(js::get(&args, "id")), &js::string(js::get(&args, "pc")), js::now()),
+            "/setupGames" => crate::setups::games(&Sql::of(&self.state), &js::string(js::get(&args, "q"))),
+            "/setupShare" => crate::setups::share(&Sql::of(&self.state), js::get(&args, "s"), js::now()),
+            "/setupMark" => crate::setups::mark(&Sql::of(&self.state), js::number(js::get(&args, "id")), &js::string(js::get(&args, "pc")), &js::string(js::get(&args, "what")), js::now()),
             _ => Err(js::err(format!("no method {path}"))),
         })
     }
@@ -457,7 +467,7 @@ pub async fn dump_shapes(request: Request, env: &Env) -> R<Response> {
 }
 
 /** A call on the one StatPicks object (store(env).method(args) in the JavaScript bot). */
-async fn store(env: &Env, method: &str, args: Value) -> R<Value> {
+pub(crate) async fn store(env: &Env, method: &str, args: Value) -> R<Value> {
     js::call_object(env, "STATPICK_STORE", "statpicks", method, &args).await
 }
 
