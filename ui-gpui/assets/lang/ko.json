@@ -2988,6 +2988,7 @@
   "pw.note": "비밀번호는 로그인하려고 Roblox에만 보내요. Bloxkeep은 저장하거나 다른 곳에 보내지 않아요.",
   "pw.orPw": "또는 사용자 이름과 비밀번호로",
   "pw.pass": "비밀번호",
+  "pw.forgot": "비밀번호를 잊으셨나요?",
   "pw.passHint": "Roblox 비밀번호",
   "pw.resend": "코드 다시 보내기",
   "pw.resendIn": "{s}초 후 다시 보내기",

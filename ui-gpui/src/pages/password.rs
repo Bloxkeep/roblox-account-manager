@@ -613,7 +613,24 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 body = body
                     .child(div().flex().flex_col().gap(px(6.)).child(label("pw.user")).child(field(&r.pl_user, Some("user"))))
                     .child(
-                        div().flex().flex_col().gap(px(6.)).child(label("pw.pass")).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            // (Roblox's own page for a lost password, beside its box; Roblox VNG's isn't roblox.com's.)
+                            .child(div().flex().items_center().justify_between().gap(px(8.)).child(label("pw.pass")).when(!p.vng, |d| {
+                                d.child(
+                                    div()
+                                        .id("pw-forgot")
+                                        .text_size(px(T_S))
+                                        .text_color(c(MUTED))
+                                        .cursor_pointer()
+                                        .hover(|s| s.text_color(c(TEXT)))
+                                        .child(r.tr("pw.forgot"))
+                                        .on_click(|_, _, cx| cx.open_url("https://www.roblox.com/login/forgot-password-or-username")),
+                                )
+                            }))
+                            .child(
                             field(&r.pl_pass, Some("lock")).w_full().when(p.err.is_some(), |d| d.border_color(ca(BAD, 0.55))).child(
                                 IconButton::new("pw-eye", if p.shown { "eyeOff" } else { "eye" }).size(30.).tip(r.tr(if p.shown { "lock.hidePw" } else { "lock.showPw" })).on_click(move |_, w, cx| {
                                     let _ = eye.update(cx, |r, cx| {

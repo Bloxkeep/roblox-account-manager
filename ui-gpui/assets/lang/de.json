@@ -3185,6 +3185,7 @@
   "pw.note": "Das Passwort geht nur zur Anmeldung an Roblox. Bloxkeep speichert es nie und schickt es nirgendwo anders hin.",
   "pw.orPw": "oder mit Benutzername und Passwort",
   "pw.pass": "Passwort",
+  "pw.forgot": "Passwort vergessen?",
   "pw.passHint": "Roblox-Passwort",
   "pw.resend": "Code erneut senden",
   "pw.resendIn": "Erneut senden in {s} s",

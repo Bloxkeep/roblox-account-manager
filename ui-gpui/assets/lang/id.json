@@ -3182,6 +3182,7 @@
   "pw.note": "Kata sandi hanya dikirim ke Roblox untuk masuk. Bloxkeep tidak pernah menyimpan atau mengirimnya ke tempat lain.",
   "pw.orPw": "atau dengan username dan kata sandi",
   "pw.pass": "Kata sandi",
+  "pw.forgot": "Lupa kata sandi?",
   "pw.passHint": "Kata sandi Roblox",
   "pw.resend": "Kirim ulang kode",
   "pw.resendIn": "Kirim ulang dalam {s} dtk",

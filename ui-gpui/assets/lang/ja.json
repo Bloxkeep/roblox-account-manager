@@ -3119,6 +3119,7 @@
   "pw.note": "パスワードはログインのためにRobloxにだけ送られます。Bloxkeepが保存したり、ほかへ送ったりすることはありません。",
   "pw.orPw": "またはユーザー名とパスワードで",
   "pw.pass": "パスワード",
+  "pw.forgot": "パスワードをお忘れですか？",
   "pw.passHint": "Robloxのパスワード",
   "pw.resend": "コードを再送",
   "pw.resendIn": "{s}秒後に再送",

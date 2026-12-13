@@ -3125,6 +3125,7 @@
   "pw.note": "Parola yalnızca giriş için Roblox'a gider. Bloxkeep onu asla saklamaz ve başka yere göndermez.",
   "pw.orPw": "ya da kullanıcı adı ve parolayla",
   "pw.pass": "Parola",
+  "pw.forgot": "Şifreni mi unuttun?",
   "pw.passHint": "Roblox parolası",
   "pw.resend": "Kodu yeniden gönder",
   "pw.resendIn": "{s} sn sonra yeniden gönder",

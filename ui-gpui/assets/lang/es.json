@@ -3184,6 +3184,7 @@
   "pw.note": "La contraseña solo va a Roblox para iniciar sesión. Bloxkeep nunca la guarda ni la envía a otro sitio.",
   "pw.orPw": "o con usuario y contraseña",
   "pw.pass": "Contraseña",
+  "pw.forgot": "¿Olvidaste tu contraseña?",
   "pw.passHint": "Contraseña de Roblox",
   "pw.resend": "Reenviar código",
   "pw.resendIn": "Reenviar en {s} s",

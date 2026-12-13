@@ -3235,6 +3235,7 @@
   "pw.note": "A senha só vai para o Roblox para fazer login. O Bloxkeep nunca a guarda nem a envia para outro lugar.",
   "pw.orPw": "ou com usuário e senha",
   "pw.pass": "Senha",
+  "pw.forgot": "Esqueceu a senha?",
   "pw.passHint": "Senha do Roblox",
   "pw.resend": "Reenviar código",
   "pw.resendIn": "Reenviar em {s} s",

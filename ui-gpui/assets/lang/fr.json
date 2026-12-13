@@ -3234,6 +3234,7 @@
   "pw.note": "Le mot de passe va seulement à Roblox pour la connexion. Bloxkeep ne le garde jamais et ne l’envoie nulle part ailleurs.",
   "pw.orPw": "ou avec nom d’utilisateur et mot de passe",
   "pw.pass": "Mot de passe",
+  "pw.forgot": "Mot de passe oublié ?",
   "pw.passHint": "Mot de passe Roblox",
   "pw.resend": "Renvoyer le code",
   "pw.resendIn": "Renvoyer dans {s} s",

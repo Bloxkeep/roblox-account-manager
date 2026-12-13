@@ -490,6 +490,7 @@
   "pw.title": "Mag-sign in sa Roblox",
   "pw.user": "Username",
   "pw.pass": "Password",
+  "pw.forgot": "Nakalimutan ang password?",
   "pw.go": "Mag-sign in",
   "pw.need": "Ilagay ang username at password.",
   "pw.note": "Sa Roblox lang napupunta ang password para mag-sign in. Hindi ito kailanman sine-save o ipinapadala ng Bloxkeep kahit saan.",

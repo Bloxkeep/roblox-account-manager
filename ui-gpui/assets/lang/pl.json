@@ -3338,6 +3338,7 @@
   "pw.note": "Hasło trafia tylko do Roblox w celu zalogowania. Bloxkeep nigdy go nie przechowuje ani nigdzie indziej nie wysyła.",
   "pw.orPw": "lub nazwą użytkownika i hasłem",
   "pw.pass": "Hasło",
+  "pw.forgot": "Nie pamiętasz hasła?",
   "pw.passHint": "Hasło Roblox",
   "pw.resend": "Wyślij kod ponownie",
   "pw.resendIn": "Ponowne wysłanie za {s} s",
