@@ -1160,10 +1160,17 @@ fn private_icons(ids: &[i64]) {
     }
     let Some(cookie) = PICTURE_KEY.hold().clone() else { return };
     let mut by_place: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
+    // (A stat's picture where the stat was read; a kept thing's where its bag was.)
+    let in_bags = items::games_with_pictures(ids);
     with(|st| {
         for a in st.games.values().flat_map(BTreeMap::values).filter(|a| a.place > 0) {
             for s in a.stats.iter().filter(|s| ids.contains(&s.icon)) {
                 by_place.entry(a.place).or_default().insert(s.icon);
+            }
+        }
+        for (key, got) in &in_bags {
+            if let Some(place) = st.games.get(key).and_then(|accs| accs.values().map(|a| a.place).find(|p| *p > 0)) {
+                by_place.entry(place).or_default().extend(got);
             }
         }
     });

@@ -438,6 +438,20 @@ pub fn with_bags<R>(key: &str, read: impl FnOnce(&BTreeMap<i64, Bag>) -> R) -> R
 }
 
 /// The bags kept for a game, by user id.
+/// The games (their keys) whose kept bags hold a thing with one of these pictures.
+pub fn games_with_pictures(ids: &[i64]) -> Vec<(String, Vec<i64>)> {
+    let kept = KEPT.hold();
+    kept.bags
+        .iter()
+        .filter_map(|(key, bags)| {
+            let mut got: Vec<i64> = bags.values().flat_map(|b| &b.things).map(|t| t.icon).filter(|i| ids.contains(i)).collect();
+            got.sort_unstable();
+            got.dedup();
+            (!got.is_empty()).then(|| (key.clone(), got))
+        })
+        .collect()
+}
+
 pub fn bags(key: &str) -> BTreeMap<i64, Bag> {
     KEPT.hold().bags.get(key).cloned().unwrap_or_default()
 }
