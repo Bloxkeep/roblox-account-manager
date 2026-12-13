@@ -453,7 +453,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             (_, None) => empty(root, cx).into_any_element(),
             (v, Some(picked)) => {
                 let game = games.iter().find(|g| g.key == *picked).expect("picked is one of them");
-                let place = store.games[picked].values().max_by_key(|a| a.at).map(|a| a.place).unwrap_or(0);
+                let place = page_place(&store.games[picked]);
                 if v == View::Edit && place > 0 {
                     let rows: Vec<(i64, &Account)> = store.games[picked].iter().map(|(u, a)| (*u, a)).collect();
                     hub::editor(root, place, &game.name, game.icon.as_deref(), &rows, main_w, cx).into_any_element()
@@ -533,6 +533,23 @@ fn profile_strip(values: &[ProfileValue<'_>], pics: &Pics, multi: bool, cx: &mut
         );
     }
     strip
+}
+
+/// The place whose setup a game's page goes by (its order of numbers, their shapes, Customize): one for the game while
+/// its accounts are in several of its places (a lobby, a match), the one set up by the player, else the one most of its
+/// accounts are in, else the lowest. Taken from the account that reported last, it changed with every report of
+/// accounts in two places, and the page's numbers jumped round each time.
+fn page_place<'a>(accounts: impl IntoIterator<Item = (&'a i64, &'a Account)>) -> i64 {
+    let mut places: std::collections::BTreeMap<i64, usize> = Default::default();
+    for (_, a) in accounts {
+        if a.place > 0 {
+            *places.entry(a.place).or_default() += 1;
+        }
+    }
+    places
+        .into_iter()
+        .max_by_key(|(p, n)| (!game_stats::setup::load(*p).stats.is_empty(), *n, std::cmp::Reverse(*p)))
+        .map_or(0, |(p, _)| p)
 }
 
 /// A game's page: its picture and name with its setup's buttons, then its numbers.
