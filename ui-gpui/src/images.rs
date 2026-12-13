@@ -593,6 +593,11 @@ fn prune() {
 
 /// The picture's bytes, or whether the server said it isn't there (true) rather than failing a moment (false).
 fn fetch(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, bool> {
+    // A part of a sheet of many pictures ("…#crop=x,y,w,h", in the sheet's own pixels): the sheet (kept as any
+    // picture is), cut.
+    if let Some((sheet, part)) = url.split_once("#crop=") {
+        return cut(&fetch(agent, sheet)?, part).ok_or(true);
+    }
     let started = Instant::now();
     let web = url.starts_with("http://") || url.starts_with("https://");
     if web && let Some(b) = from_disk(url) {
@@ -605,6 +610,20 @@ fn fetch(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, bool> {
         log(url, started, "web");
     }
     got
+}
+
+/// The part `x,y,w,h` of a picture, as a PNG; None when it isn't a picture this app reads or the part lies outside it.
+fn cut(bytes: &[u8], part: &str) -> Option<Vec<u8>> {
+    let n: Vec<u32> = part.split(',').map(|v| v.trim().parse().ok()).collect::<Option<_>>()?;
+    let [x, y, w, h] = n[..] else { return None };
+    let sheet = image::load_from_memory(bytes).ok()?;
+    if x >= sheet.width() || y >= sheet.height() || w == 0 || h == 0 {
+        return None;
+    }
+    let piece = sheet.crop_imm(x, y, w.min(sheet.width() - x), h.min(sheet.height() - y));
+    let mut out = std::io::Cursor::new(Vec::new());
+    piece.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
 }
 
 /// BLOXKEEP_PIC_LOG=1: each picture's time printed (where it came from, how long it took).

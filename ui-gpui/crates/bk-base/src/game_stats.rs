@@ -113,6 +113,10 @@ pub struct Stat {
     /// The game's own picture for it (a Roblox image asset the script found in the game's screens), 0 for none.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub icon: i64,
+    /// The part of that picture the game shows (x, y, width, height in its pixels), when it shows one part of a sheet
+    /// of many: the whole sheet would show every picture on it.
+    #[serde(default, rename = "iconRect", skip_serializing_if = "Option::is_none")]
+    pub icon_rect: Option<[u32; 4]>,
     /// The place that last sent it, 0 when not known: a game's other places (a lobby, its matches) don't send it, and
     /// it stays while the account is there.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -469,6 +473,7 @@ fn merged(a: Account, b: Account) -> Account {
                 x.best = x.best.max(s.best);
                 if x.icon == 0 {
                     x.icon = s.icon;
+                    x.icon_rect = s.icon_rect;
                 }
             }
             None if room => new.stats.push(s),
@@ -911,7 +916,7 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
         let path = path_of(raw).unwrap_or_default();
         let max = raw.as_object().and_then(|o| o.get("max")).and_then(Value::as_f64).filter(|m| m.is_finite() && *m > 0.).unwrap_or(0.);
         let (raw, said, icon) = match raw {
-            Value::Object(o) => (o.get("value").cloned().unwrap_or(Value::Null), o.get("kind").and_then(Value::as_str).and_then(kind_of), o.get("icon").and_then(asset_id)),
+            Value::Object(o) => (o.get("value").cloned().unwrap_or(Value::Null), o.get("kind").and_then(Value::as_str).and_then(kind_of), o.get("icon").and_then(asset_id).map(|id| (id, o.get("iconRect").and_then(rect_of)))),
             other => (other.clone(), None, None),
         };
         let (number, text) = match &raw {
@@ -950,8 +955,9 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
         s.kind = kind;
         s.place = place;
         s.max = max;
-        if let Some(icon) = icon {
+        if let Some((icon, rect)) = icon {
             s.icon = icon;
+            s.icon_rect = rect;
         }
         if kind == Kind::Text {
             // (The numbers it had stay: a player trying "text" on a number and back keeps its line.)
@@ -1105,6 +1111,17 @@ pub(crate) fn is_zero(n: &i64) -> bool {
 }
 
 /// A Roblox image as a script names it: 123, "123", "rbxassetid://123", "http://www.roblox.com/asset/?id=123".
+/// The part of a picture shown ([x, y, width, height] in its pixels), as the collector sends it.
+fn rect_of(v: &Value) -> Option<[u32; 4]> {
+    let a = v.as_array().filter(|a| a.len() == 4)?;
+    let mut out = [0u32; 4];
+    for (o, v) in out.iter_mut().zip(a) {
+        let f = v.as_f64().filter(|f| f.is_finite() && (0. ..=16384.).contains(f))?;
+        *o = f.round() as u32;
+    }
+    (out[2] > 0 && out[3] > 0).then_some(out)
+}
+
 fn asset_id(v: &Value) -> Option<i64> {
     let id = match v {
         Value::Number(n) => n.as_i64(),
@@ -1145,6 +1162,80 @@ pub fn icons(ids: &[i64]) -> HashMap<i64, String> {
         });
     }
     out
+}
+
+/// The pictures' own files (Roblox's original, not a thumbnail), by asset: what a part of a sheet is cut from.
+static FULL: LazyLock<Mutex<HashMap<i64, Option<String>>>> = LazyLock::new(Default::default);
+
+/// Each (picture, part shown) to an address to draw. A whole picture as `icons` gives it. A part of a sheet of many
+/// (`rect`: x, y, width, height in the picture's own pixels) from the picture's own file, cut by the picture loader
+/// ("#crop=x,y,w,h"): a thumbnail is the sheet made smaller, and its pixels aren't the game's. Asks for the files not
+/// known yet (signed in, as the game's private pictures are asked for); nothing for those until they come.
+pub fn icon_urls(wanted: &[(i64, Option<[u32; 4]>)]) -> HashMap<(i64, Option<[u32; 4]>), String> {
+    let whole: Vec<i64> = wanted.iter().filter(|(_, r)| r.is_none()).map(|(i, _)| *i).collect();
+    let mut out: HashMap<(i64, Option<[u32; 4]>), String> = icons(&whole).into_iter().map(|(i, u)| ((i, None), u)).collect();
+    let mut ask = Vec::new();
+    {
+        let mut full = FULL.hold();
+        for (id, rect) in wanted.iter().filter(|(i, r)| *i > 0 && r.is_some()) {
+            let [x, y, w, h] = rect.unwrap();
+            match full.get(id) {
+                Some(Some(url)) => {
+                    out.insert((*id, *rect), format!("{url}#crop={x},{y},{w},{h}"));
+                }
+                Some(None) => {}
+                None => {
+                    full.insert(*id, None);
+                    ask.push(*id);
+                }
+            }
+        }
+    }
+    if !ask.is_empty() {
+        crate::threads::run(move || full_pictures(&ask));
+    }
+    out
+}
+
+/// Asks Roblox for these pictures' own files, as the account the game's private pictures are asked as, from a place
+/// where they were seen. Without that account signed in, asked again a minute on (at a draw then); one Roblox didn't
+/// give isn't asked again this run.
+fn full_pictures(ids: &[i64]) {
+    let later = |ids: &[i64]| {
+        std::thread::sleep(Duration::from_secs(60));
+        FULL.hold().retain(|k, v| v.is_some() || !ids.contains(k));
+    };
+    let Some(cookie) = PICTURE_KEY.hold().clone() else { return later(ids) };
+    if !matches!(crate::roblox::still_signed_in(&cookie), Ok(true)) {
+        return later(ids);
+    }
+    let mut by_place: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
+    with(|st| {
+        for a in st.games.values().flat_map(BTreeMap::values).filter(|a| a.place > 0) {
+            for s in a.stats.iter().filter(|s| ids.contains(&s.icon)) {
+                by_place.entry(a.place).or_default().insert(s.icon);
+            }
+        }
+    });
+    let mut found = 0;
+    for (place, wanted) in by_place {
+        let wanted: Vec<i64> = wanted.into_iter().filter(|i| !FULL.hold().get(i).is_some_and(Option::is_some)).collect();
+        if wanted.is_empty() {
+            continue;
+        }
+        match crate::roblox::private_pictures(&cookie, place, &wanted) {
+            Ok(got) => {
+                found += got.len();
+                FULL.hold().extend(got.into_iter().map(|(k, v)| (k, Some(v))));
+            }
+            Err(why) => crate::hooks::note(&format!("Game stats pictures: place {place}'s picture files not given ({why})."))
+        }
+    }
+    crate::hooks::note(&format!("Game stats pictures: {found} of {} picture files given (for parts of sheets).", ids.len()));
+    if found > 0 {
+        VERSION.fetch_add(1, Ordering::AcqRel);
+    }
+    sign_in_after_asks(cookie);
 }
 
 /// The icons of these assets looked up at Roblox now when not known yet (waits: off the core's thread), kept for `icons`.
@@ -1520,6 +1611,23 @@ mod tests {
         assert_eq!((a.place, a.stat("Wave").map(|s| s.value)), (1, Some(12.)));
     }
 
+    /// A stat whose picture is one part of a sheet (Tap Simulator's Rebirths icon among the HUD's pictures) keeps the
+    /// part; a broken part is no part.
+    #[test]
+    fn a_stats_picture_cut_from_a_sheet_keeps_its_part() {
+        let mut st = Store::default();
+        let v = serde_json::json!({"userId": 7, "placeId": 5, "game": "Taps", "stats": {
+            "Rebirths": {"value": 68.4e9, "icon": 123637606615997i64, "iconRect": [166.0, 230.0, 140.0, 140.0]},
+            "Gems": {"value": 5, "icon": 55},
+            "Wins": {"value": 3, "icon": 66, "iconRect": [1.0, 2.0, 0.0, 9.0]}
+        }});
+        record(&mut st, 7, v["stats"].as_object().unwrap(), &v, 1000);
+        let a = &st.games["p5"][&7];
+        assert_eq!(a.stat("Rebirths").map(|s| (s.icon, s.icon_rect)), Some((123637606615997, Some([166, 230, 140, 140]))));
+        assert_eq!(a.stat("Gems").and_then(|s| s.icon_rect), None);
+        assert_eq!(a.stat("Wins").and_then(|s| s.icon_rect), None);
+    }
+
     #[test]
     fn a_report_missing_a_number_for_a_moment_keeps_it_in_its_place() {
         let mut st = Store::default();
@@ -1584,7 +1692,7 @@ mod tests {
 
     #[test]
     fn spending_is_not_a_loss() {
-        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, place: 0, start: None, max: 0., points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new(), seen: 0 };
+        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, icon_rect: None, place: 0, start: None, max: 0., points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new(), seen: 0 };
         let (up, down) = stat.flows(0, 3600).unwrap();
         assert!((up - 1.3).abs() < 1e-9 && (down - 4.3).abs() < 1e-9, "{up} {down}");
         assert_eq!(stat.flows(4000, 5000), None);
@@ -1605,7 +1713,7 @@ mod tests {
         let shown = |t: i64| ((1e9 + 111. * t as f64) / 1e5).floor() * 1e5;
         let mut points: Vec<(i64, f64)> = (0..=3000).step_by(60).map(|t| (t, shown(t))).collect();
         points.extend((7200..=10_800).step_by(60).map(|t| (t, shown(t))));
-        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, place: 0, start: None, max: 0., points, recent: VecDeque::new(), seen: 0 };
+        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, icon_rect: None, place: 0, start: None, max: 0., points, recent: VecDeque::new(), seen: 0 };
         let per_sec = stat.per_hour(10_800).unwrap() / 3600.;
         assert!((per_sec - 111.).abs() < 10., "{per_sec}");
     }

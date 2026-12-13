@@ -574,9 +574,7 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     let order = crate::pages::farm_hub::page_order(place);
     names.sort_by_key(|(n, _)| order.iter().position(|o| o == n).unwrap_or(usize::MAX));
     // Each stat's picture from the game (the script found it in the game's screens), by the stat's name.
-    let ids: Vec<(String, i64)> = names.iter().filter_map(|(n, _)| Some((n.clone(), rows.iter().find_map(|(_, a)| a.stat(n).map(|s| s.icon).filter(|i| *i > 0))?))).collect();
-    let urls = game_stats::icons(&ids.iter().map(|(_, i)| *i).collect::<Vec<_>>());
-    let pics = Pics { urls: ids.into_iter().filter_map(|(n, i)| Some((n, urls.get(&i)?.clone()))).collect(), own: own_marks(&names) };
+    let pics = Pics { urls: stat_icon_urls(&rows, &names), own: own_marks(&names) };
     let numeric: Vec<&(String, Kind)> = names.iter().filter(|(_, k)| *k != Kind::Text).collect();
     let shapes = Shapes::of(place);
     let cards: Vec<&(String, Kind)> = numeric.iter().copied().filter(|(n, _)| shapes.card(n)).collect();
@@ -1165,6 +1163,17 @@ impl EditLook {
     }
 }
 
+/// Each stat's picture from the game (the collector found it in the game's screens), by the stat's name: the part of
+/// it the game shows when that is one part of a sheet of many.
+fn stat_icon_urls(rows: &[(i64, &Account)], names: &[(String, Kind)]) -> std::collections::HashMap<String, String> {
+    let ids: Vec<(String, (i64, Option<[u32; 4]>))> = names
+        .iter()
+        .filter_map(|(n, _)| Some((n.clone(), rows.iter().find_map(|(_, a)| a.stat(n).filter(|s| s.icon > 0).map(|s| (s.icon, s.icon_rect)))?)))
+        .collect();
+    let urls = game_stats::icon_urls(&ids.iter().map(|(_, i)| *i).collect::<Vec<_>>());
+    ids.into_iter().filter_map(|(n, i)| Some((n, urls.get(&i)?.clone()))).collect()
+}
+
 /// `more`: the setup's names the page has no numbers for yet (each still gets a mark of its own).
 pub(crate) fn edit_look(rows: &[(i64, &Account)], more: &[String], shapes: &Shapes) -> EditLook {
     let page = stat_names(rows);
@@ -1174,9 +1183,7 @@ pub(crate) fn edit_look(rows: &[(i64, &Account)], more: &[String], shapes: &Shap
             names.push((n.clone(), Kind::Number));
         }
     }
-    let ids: Vec<(String, i64)> = page.iter().filter_map(|(n, _)| Some((n.clone(), rows.iter().find_map(|(_, a)| a.stat(n).map(|s| s.icon).filter(|i| *i > 0))?))).collect();
-    let urls = game_stats::icons(&ids.iter().map(|(_, i)| *i).collect::<Vec<_>>());
-    let pics = Pics { urls: ids.into_iter().filter_map(|(n, i)| Some((n, urls.get(&i)?.clone()))).collect(), own: own_marks(&names) };
+    let pics = Pics { urls: stat_icon_urls(rows, &page), own: own_marks(&names) };
     let mut values = std::collections::HashMap::new();
     for (n, k) in &page {
         let said = if *k == Kind::Text {
