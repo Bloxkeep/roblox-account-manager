@@ -488,7 +488,7 @@ pub fn want(r: &mut Root, place: i64, cx: &mut Context<Root>) {
     // (=armed: after Buy's first click; nothing is bought).
     #[cfg(feature = "shot")]
     if let (Ok(how), None, true) = (std::env::var("BLOXKEEP_SHOT_PS"), &r.servers.buy, std::env::var("BLOXKEEP_SHOT_SERVERS").is_ok()) {
-        if let Some(first) = r.accounts().first().map(|a| s(a, "id").to_string()) {
+        if let Some(first) = r.accounts().first().map(|a| a.id.clone()) {
             begin_buy(r, place, first, cx);
             if let Some(b) = r.servers.buy.as_mut() {
                 b.armed = how == "armed";

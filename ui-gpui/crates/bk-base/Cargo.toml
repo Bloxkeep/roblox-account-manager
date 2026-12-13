@@ -17,6 +17,8 @@ percent-encoding = { workspace = true }
 image = { workspace = true }
 uuid = { workspace = true }
 url = { workspace = true }
+# Roblox's newest mesh files are compressed with Draco (a 3D view's model drawn as a picture: model_picture.rs).
+draco-core = { version = "2.5.1", default-features = false, features = ["decoder", "legacy_bitstream_decode", "edgebreaker_valence_decode", "point_cloud_decode"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }

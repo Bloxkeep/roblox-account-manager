@@ -848,6 +848,7 @@ fn take(v: &Value, now: i64) -> Result<(), String> {
     if let Some(place) = v.get("placeId").and_then(Value::as_i64).filter(|p| *p > 0) {
         learn_game(place, !named);
     }
+    keep_models(v, v.get("placeId").and_then(Value::as_i64).unwrap_or(0));
     record(&mut STORE.hold(), user, stats, v, now);
     VERSION.fetch_add(1, Ordering::AcqRel);
     DIRTY.store(true, Ordering::Release);
@@ -1132,7 +1133,21 @@ fn asset_id(v: &Value) -> Option<i64> {
         }
         _ => None,
     };
-    id.filter(|i| *i > 0)
+    // (Below 0: a 3D view's model, drawn here, model_picture.rs.)
+    id.filter(|i| *i != 0)
+}
+
+/// Keeps the 3D views' models a report names under "models" (by their number), for drawing when shown.
+pub(crate) fn keep_models(v: &Value, place: i64) {
+    for (key, model) in v.get("models").and_then(Value::as_object).into_iter().flatten() {
+        if let Ok(key) = key.parse::<i64>() {
+            crate::model_picture::keep(key, place, model);
+        }
+    }
+}
+
+fn redraw() {
+    VERSION.fetch_add(1, Ordering::AcqRel);
 }
 
 /// Each stat picture's address (thumbnails' 150x150), asked once a run; None while it is asked or when Roblox has none.
@@ -1141,6 +1156,16 @@ static ICONS: LazyLock<Mutex<HashMap<i64, Option<String>>>> = LazyLock::new(Defa
 /// The stats' pictures the page shows: the addresses known; the ones never asked are asked in one request (the page
 /// redraws when they come). Called under `with`: it doesn't take the store.
 pub fn icons(ids: &[i64]) -> HashMap<i64, String> {
+    // A 3D view's model (below 0): its picture drawn here once its meshes come, signed in as the private pictures are.
+    let models: Vec<i64> = ids.iter().copied().filter(|i| *i < 0 && !ICONS.hold().get(i).is_some_and(Option::is_some)).collect();
+    if !models.is_empty() {
+        let cookie = PICTURE_KEY.hold().clone();
+        for id in models {
+            if let Some(url) = crate::model_picture::url(id, cookie.as_deref(), redraw) {
+                ICONS.hold().insert(id, Some(url));
+            }
+        }
+    }
     let mut known = ICONS.hold();
     let mut ask: Vec<i64> = ids.iter().copied().filter(|i| *i > 0 && !known.contains_key(i)).collect();
     ask.sort_unstable();
@@ -1298,6 +1323,8 @@ pub fn picture_key(cookie: &str) {
         }
         *key = Some(cookie.to_string());
     }
+    // (The 3D views' models waiting for it are drawn at the page's next look.)
+    redraw();
     let waiting: Vec<i64> = std::mem::take(&mut *PRIVATE_WAITING.hold()).into_iter().collect();
     if !waiting.is_empty() {
         crate::threads::run(move || private_icons(&waiting));

@@ -95,7 +95,7 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     #[cfg(feature = "shot")]
     {
         static PRESSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if r.state.get("theme").is_some()
+        if r.has_state()
             && let Ok(what) = std::env::var("BLOXKEEP_SHOT_AP")
             && !PRESSED.swap(true, std::sync::atomic::Ordering::SeqCst)
         {

@@ -496,10 +496,10 @@ fn profile_values<'a>(rows: &[(i64, &'a Account)], names: &'a [(String, Kind)], 
             let value = stat.text.trim();
             let (count, icons) = groups.entry(value).or_insert_with(|| (0, std::collections::BTreeSet::new()));
             *count += 1;
-            if stat.icon > 0 {
+            if stat.icon != 0 {
                 icons.insert(stat.icon);
             } else if let Some(bag) = bags.get(user) {
-                icons.extend(bag.things.iter().filter(|t| t.icon > 0 && t.name.trim() == value).map(|t| t.icon));
+                icons.extend(bag.things.iter().filter(|t| t.icon != 0 && t.name.trim() == value).map(|t| t.icon));
             }
         }
         let start = out.len();
@@ -670,7 +670,7 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
         }
     }
     piles.sort_by(|a, b| b.held.cmp(&a.held).then((b.listed > 0).cmp(&(a.listed > 0))).then(b.count.cmp(&a.count)).then_with(|| a.first.name.cmp(&b.first.name)));
-    let urls = game_stats::icons(&piles.iter().map(|p| p.first.icon).filter(|i| *i > 0).collect::<Vec<_>>());
+    let urls = game_stats::icons(&piles.iter().map(|p| p.first.icon).filter(|i| *i != 0).collect::<Vec<_>>());
     // Things the game gave no picture Roblox shows (none, or a private one): the picture everyone shares, by name.
     // (A picture of the game's that failed to load counts as none.)
     let bare: Vec<&str> = piles.iter().filter(|p| urls.get(&p.first.icon).is_none_or(|u| images::failed(u, cx))).map(|p| p.first.name.as_str()).collect();
@@ -1164,7 +1164,7 @@ impl EditLook {
 fn stat_icon_urls(rows: &[(i64, &Account)], names: &[(String, Kind)]) -> std::collections::HashMap<String, String> {
     let ids: Vec<(String, (i64, Option<[u32; 4]>))> = names
         .iter()
-        .filter_map(|(n, _)| Some((n.clone(), rows.iter().find_map(|(_, a)| a.stat(n).filter(|s| s.icon > 0).map(|s| (s.icon, s.icon_rect)))?)))
+        .filter_map(|(n, _)| Some((n.clone(), rows.iter().find_map(|(_, a)| a.stat(n).filter(|s| s.icon != 0).map(|s| (s.icon, s.icon_rect)))?)))
         .collect();
     let urls = game_stats::icon_urls(&ids.iter().map(|(_, i)| *i).collect::<Vec<_>>());
     ids.into_iter().filter_map(|(n, i)| Some((n, urls.get(&i)?.clone()))).collect()
@@ -2164,7 +2164,7 @@ mod tests {
             raw += bag.things.len();
             bag.restore_items();
             items += bag.things.len();
-            resolved += bag.things.iter().filter(|t| t.icon > 0).count();
+            resolved += bag.things.iter().filter(|t| t.icon != 0).count();
         }
         let (mut snapshots, mut candidates, mut other_auto, mut unpaired) = (0, 0, 0, 0);
         for entry in fs::read_dir(dir.join("game-stats-setups")).unwrap() {
