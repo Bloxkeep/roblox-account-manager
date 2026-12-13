@@ -19,7 +19,7 @@ pub const MAX_SERVER_NAME: usize = 60;
 pub const MAX_SERVER_CODE: usize = 100;
 
 impl App {
-    pub fn saved_server_dto(&self, s: &SavedServer) -> Value {
+    pub fn saved_server_dto(&self, s: &SavedServer) -> bk_base::state::SavedServerDto {
         let icon = self
             .controller
             .games
@@ -29,16 +29,16 @@ impl App {
             .flatten()
             .and_then(|g| g.icon_url)
             .or_else(|| self.game_picker.icon_by_universe.borrow().get(&s.universe_id).cloned());
-        json!({
-            "id": s.id,
-            "name": s.name,
-            "placeId": s.place_id,
-            "universeId": s.universe_id,
-            "gameName": s.game_name,
-            "link": s.link,
-            "code": s.code,
-            "iconUrl": icon,
-        })
+        bk_base::state::SavedServerDto {
+            id: s.id.to_string(),
+            name: s.name.clone(),
+            place_id: s.place_id,
+            universe_id: s.universe_id,
+            game_name: s.game_name.clone(),
+            link: s.link.clone(),
+            code: s.code.clone(),
+            icon_url: icon,
+        }
     }
 
     /// Saves a private server's link, a game's code, or both; the same link saved again updates the existing one.
@@ -101,7 +101,7 @@ impl App {
         let server = saved?;
         self.persist();
         self.push_state();
-        Ok(self.saved_server_dto(&server))
+        Ok(serde_json::to_value(self.saved_server_dto(&server)).unwrap_or_default())
     }
 
     pub fn delete_server(&self, id: Guid) -> Res<Value> {

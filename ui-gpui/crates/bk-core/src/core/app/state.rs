@@ -379,7 +379,7 @@ impl App {
     /// "waitDevice" (another device took the account: rejoined when it leaves), "checking" (a teleport taking too
     /// long: Roblox's status is being asked). None when nothing is planned (rejoin off, a code Roblox won't reconnect
     /// after, a ban).
-    fn next_step(&self, a: &Account, launch: &PendingLaunch, log: Option<&crate::core::roblox_log_watcher::ClientState>) -> Option<Value> {
+    fn next_step(&self, a: &Account, launch: &PendingLaunch, log: Option<&crate::core::roblox_log_watcher::ClientState>) -> Option<NextDto> {
         use super::rejoin::{roblox_wont_reconnect, signed_in_elsewhere};
         let log = log?;
         if !self.rejoin_on(a, launch.preset_id) || a.banned == Some(true) {
@@ -387,16 +387,16 @@ impl App {
         }
         let moving_long = (log.status == "ingame" || log.status == "joining") && log.teleport_started.is_some_and(|t| Stamp::utc_now().secs_since(t) >= super::presets::secs(super::controller::TELEPORT_GIVE_UP));
         if moving_long {
-            return Some(json!({ "kind": "checking" }));
+            return Some(NextDto::Checking);
         }
         if log.status != "disconnected" || log.banned_by_game || roblox_wont_reconnect(log.reason) {
             return None;
         }
         if signed_in_elsewhere(log.reason) {
-            return Some(json!({ "kind": "waitDevice" }));
+            return Some(NextDto::WaitDevice);
         }
         let wait = self.vault(|d| d.settings.rejoin_wait_seconds).unwrap_or(0).max(3) as f64;
-        Some(json!({ "kind": "rejoin", "at": log.at.plus_secs(wait).to_iso() }))
+        Some(NextDto::Rejoin { at: log.at.plus_secs(wait) })
     }
 
     /// What a client here is doing: "ingame", "joining" (just started or not known), "menu" (no game, or left it),
@@ -473,28 +473,24 @@ impl App {
 
     /// The game a client here is in: the place its log reports once that place is named, else the game it was opened
     /// with (games often move players to another of their places right after they join).
-    pub fn session_game_dto(&self, pid: i32, launch: &PendingLaunch) -> Value {
+    pub fn session_game_dto(&self, pid: i32, launch: &PendingLaunch) -> Option<GameDto> {
         let logged = self.controller.logs.borrow().state_of(pid).and_then(|s| s.place_id);
         let opened = launch.target.as_ref().map(|t| t.place_id);
         let logged_named = logged.is_some_and(|l| self.controller.games.borrow().get(&l).and_then(|g| g.as_ref()).is_some_and(|g| !g.name.is_empty()));
         self.game_dto(if logged_named || opened.is_none() { logged.or(opened) } else { opened })
     }
 
-    pub fn game_dto(&self, place_id: Option<i64>) -> Value {
-        match place_id {
-            Some(id) => {
-                let info = self.controller.games.borrow().get(&id).cloned().flatten();
-                json!({
-                    "placeId": id,
-                    // The game's start place: where a join with no server goes in (a game's other places may take
-                    // only its own teleports, and Roblox refuses a plain join to them with status 12, Error Code 524).
-                    "startPlaceId": info.as_ref().map(|g| g.place_id).filter(|p| *p > 0).unwrap_or(id),
-                    "name": info.as_ref().map(|g| g.name.clone()).unwrap_or_default(),
-                    "iconUrl": info.and_then(|g| g.icon_url),
-                })
-            }
-            None => Value::Null,
-        }
+    pub fn game_dto(&self, place_id: Option<i64>) -> Option<GameDto> {
+        let id = place_id?;
+        let info = self.controller.games.borrow().get(&id).cloned().flatten();
+        Some(GameDto {
+            place_id: id,
+            // The game's start place: where a join with no server goes in (a game's other places may take only its
+            // own teleports, and Roblox refuses a plain join to them with status 12, Error Code 524).
+            start_place_id: info.as_ref().map(|g| g.place_id).filter(|p| *p > 0).unwrap_or(id),
+            name: info.as_ref().map(|g| g.name.clone()).unwrap_or_default(),
+            icon_url: info.and_then(|g| g.icon_url),
+        })
     }
 
     /// A client of the account ended here (its server and game, when known).
@@ -519,25 +515,23 @@ impl App {
         ends.iter().filter(|e| now.secs_since(e.2) < secs(STALE_PRESENCE)).any(|(job, place, _)| stale_match(p, job.as_deref(), *place))
     }
 
-    pub fn presence_dto(&self, a: &Account) -> Value {
-        let Some(p) = self.controller.presence.borrow().get(&a.user_id).cloned() else {
-            return Value::Null;
-        };
+    pub fn presence_dto(&self, a: &Account) -> Option<PresenceDto> {
+        let p = self.controller.presence.borrow().get(&a.user_id).cloned()?;
         if self.is_stale_in_game(a, &p) {
             let at = self.state.ended_here.borrow().get(&a.id).map(|e| e.2);
-            return json!({ "type": "offline", "game": null, "placeId": null, "jobId": null, "joinPlaceId": null, "iconUrl": null, "lastOnline": at });
+            return Some(PresenceDto { r#type: "offline".into(), last_online: at, ..Default::default() });
         }
         let place_id = p.root_place_id.or(p.place_id);
         let info = place_id.and_then(|id| self.controller.games.borrow().get(&id).cloned().flatten());
-        json!({
-            "type": match p.r#type { 0 => "offline", 1 => "online", 2 => "ingame", 3 => "studio", 4 => "invisible", _ => "unknown" },
-            "game": match info.as_ref().map(|g| g.name.clone()) { Some(name) if !name.is_empty() => Some(name), _ => p.location.clone() },
-            "placeId": place_id,
-            "jobId": p.job_id,
-            // The place that server belongs to (placeId above is the game's start place, for its name and icon).
-            "joinPlaceId": p.place_id,
-            "iconUrl": info.and_then(|g| g.icon_url),
-            "lastOnline": p.last_online,
+        Some(PresenceDto {
+            r#type: match p.r#type { 0 => "offline", 1 => "online", 2 => "ingame", 3 => "studio", 4 => "invisible", _ => "unknown" }.into(),
+            game: match info.as_ref().map(|g| g.name.clone()) { Some(name) if !name.is_empty() => Some(name), _ => p.location.clone() },
+            place_id,
+            job_id: p.job_id,
+            // The place that server belongs to (place_id above is the game's start place, for its name and icon).
+            join_place_id: p.place_id,
+            icon_url: info.and_then(|g| g.icon_url),
+            last_online: p.last_online,
         })
     }
 
@@ -605,7 +599,7 @@ impl App {
         }
     }
 
-    pub fn saved_game_dto(&self, g: &RecentGame) -> Value {
+    pub fn saved_game_dto(&self, g: &RecentGame) -> SavedGameDto {
         let icon = self
             .controller
             .games
@@ -615,12 +609,12 @@ impl App {
             .flatten()
             .and_then(|i| i.icon_url)
             .or_else(|| self.game_picker.icon_by_universe.borrow().get(&g.universe_id).cloned());
-        json!({
-            "placeId": g.place_id,
-            "universeId": g.universe_id,
-            "name": if g.name.is_empty() { format!("Place {}", g.place_id) } else { g.name.clone() },
-            "iconUrl": icon,
-        })
+        SavedGameDto {
+            place_id: g.place_id,
+            universe_id: g.universe_id,
+            name: if g.name.is_empty() { format!("Place {}", g.place_id) } else { g.name.clone() },
+            icon_url: icon,
+        }
     }
 
     // RequireVault (throws UserError "Bloxkeep is locked.") and RequireAccount (that, or UserError "Account not found.")

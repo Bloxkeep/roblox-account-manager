@@ -201,12 +201,8 @@ fn parse_date(v: &str) -> Result<Option<String>, ()> {
     if (1000..=9999).contains(&y) && (1..=last).contains(&d) { Ok(Some(format!("{y:04}-{m:02}-{d:02}"))) } else { Err(()) }
 }
 
-fn tri_of(v: &Value, k: &str) -> Option<bool> {
-    v.get(k).and_then(Value::as_bool)
-}
-
 /// Opens the form: a preset to edit, or a new one (the accounts picked on the Accounts page, the game in its box).
-pub fn open(r: &mut Root, p: Option<Value>, window: &mut Window, cx: &mut Context<Root>) {
+pub fn open(r: &mut Root, p: Option<bk_base::state::PresetDto>, window: &mut Window, cx: &mut Context<Root>) {
     let accounts: Vec<crate::shell::AccountDto> = r.accounts().to_vec();
     if accounts.is_empty() {
         r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
@@ -221,10 +217,10 @@ pub fn open(r: &mut Root, p: Option<Value>, window: &mut Window, cx: &mut Contex
         ids.sort_by_key(|id| pos(id));
         let place = r.place.read(cx).value().trim().to_string();
         let name = r.game.as_ref().filter(|g| g.get("ok").and_then(Value::as_bool) == Some(true)).map(|g| s(g, "name").to_string()).unwrap_or_default();
-        json!({ "name": name, "accountIds": ids, "placeInput": place, "server": "any", "jobId": "", "followPlayer": "", "delaySeconds": null, "schedule": null })
+        bk_base::state::PresetDto { name, account_ids: ids, place_input: place, server: "any".into(), ..Default::default() }
     });
     let all_ids: HashSet<&str> = accounts.iter().map(|a| a.id.as_str()).collect();
-    let saved: Vec<String> = base.get("accountIds").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let saved: Vec<String> = base.account_ids.clone();
     let chosen: Vec<String> = saved.iter().filter(|id| all_ids.contains(id.as_str())).cloned().collect();
     let gone = saved.len() - chosen.len();
     let mut rest: Vec<String> = accounts.iter().map(|a| a.id.clone()).filter(|id| !chosen.contains(id)).collect();
@@ -232,7 +228,7 @@ pub fn open(r: &mut Root, p: Option<Value>, window: &mut Window, cx: &mut Contex
     let ticked: HashSet<String> = chosen.iter().cloned().collect();
     let order: Vec<String> = chosen.into_iter().chain(rest).collect();
 
-    let sc = base.get("schedule").filter(|v| v.is_object()).cloned().unwrap_or(json!({}));
+    let sc = base.schedule.clone().unwrap_or_default();
     let mk = |hint: String, value: &str, window: &mut Window, cx: &mut Context<Root>| {
         let e = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         if !value.is_empty() {
@@ -256,7 +252,7 @@ pub fn open(r: &mut Root, p: Option<Value>, window: &mut Window, cx: &mut Contex
         let (y, m, d) = civil(days);
         format!("{y:04}-{m:02}-{d:02}")
     };
-    let name = mk(r.tr("ps.namePh"), s(&base, "name"), window, cx);
+    let name = mk(r.tr("ps.namePh"), &base.name, window, cx);
     let account_query = cx.new(|cx| InputState::new(window, cx).placeholder(r.tr("ps.acc.search")));
     cx.subscribe(&account_query, |r, _, event: &InputEvent, cx| {
         if matches!(event, InputEvent::Change) && let Some(form) = r.auto.form.as_mut() {
@@ -264,15 +260,15 @@ pub fn open(r: &mut Root, p: Option<Value>, window: &mut Window, cx: &mut Contex
             cx.notify();
         }
     }).detach();
-    let place = mk(r.tr("ps.gamePh"), s(&base, "placeInput"), window, cx);
-    let job = mk("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx".into(), s(&base, "jobId"), window, cx);
-    let follow = mk(r.tr("jp.placeholder"), s(&base, "followPlayer"), window, cx);
-    let time = mk("20:00".into(), s(&sc, "time"), window, cx);
-    let date = mk(today.clone(), if s(&sc, "date").is_empty() { &today } else { s(&sc, "date") }, window, cx);
-    let stop_time = mk("23:00".into(), s(&sc, "stopTime"), window, cx);
-    let hours_v = sc.get("stopHours").and_then(Value::as_f64).filter(|h| *h > 0.).map_or("2".to_string(), |h| if h.fract() == 0. { format!("{h:.0}") } else { h.to_string() });
+    let place = mk(r.tr("ps.gamePh"), &base.place_input, window, cx);
+    let job = mk("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx".into(), &base.job_id, window, cx);
+    let follow = mk(r.tr("jp.placeholder"), &base.follow_player, window, cx);
+    let time = mk("20:00".into(), &sc.time, window, cx);
+    let date = mk(today.clone(), if sc.date.is_empty() { &today } else { &sc.date }, window, cx);
+    let stop_time = mk("23:00".into(), &sc.stop_time, window, cx);
+    let hours_v = Some(sc.stop_hours).filter(|h| *h > 0.).map_or("2".to_string(), |h| if h.fract() == 0. { format!("{h:.0}") } else { h.to_string() });
     let hours = mk("2".into(), &hours_v, window, cx);
-    let saved_discord = Some(s(&base, "discord").to_string()).filter(|d| !d.is_empty());
+    let saved_discord = base.discord.clone().filter(|d| !d.is_empty());
     let dc_link = mk(saved_discord.clone().unwrap_or_else(|| "https://discord.com/api/webhooks/…".into()), "", window, cx);
     // The game box: a link looked up as it is pasted, a name searched on Enter.
     cx.subscribe(&place, |r, e, ev: &InputEvent, cx| {
@@ -305,33 +301,33 @@ pub fn open(r: &mut Root, p: Option<Value>, window: &mut Window, cx: &mut Contex
     })
     .detach();
 
-    let rejoin_with = s(&base, "rejoinWith").to_string();
+    let rejoin_with = base.rejoin_with.clone();
     let form = Form {
-        id: s(&base, "id").to_string(),
+        id: base.id.clone(),
         is_new,
         saved_discord: saved_discord.clone(),
-        auto_name: if is_new { s(&base, "name").to_string() } else { String::new() },
-        server: Some(s(&base, "server")).filter(|x| !x.is_empty()).unwrap_or("any").to_string(),
-        delay: base.get("delaySeconds").and_then(Value::as_i64),
+        auto_name: if is_new { base.name.clone() } else { String::new() },
+        server: Some(base.server.as_str()).filter(|x| !x.is_empty()).unwrap_or("any").to_string(),
+        delay: base.delay_seconds.map(i64::from),
         order,
         ticked,
         account_query,
         account_scope: "all",
         account_limit: ACCOUNT_PAGE,
         gone,
-        afk: tri_of(&base, "antiAfk"),
-        rejoin: tri_of(&base, "autoRejoin"),
+        afk: base.anti_afk,
+        rejoin: base.auto_rejoin,
         rejoin_with: rejoin_with.clone(),
-        profile: s(&base, "profile").to_string(),
-        restart: base.get("restartHours").and_then(Value::as_i64).unwrap_or(0),
-        arrange: tri_of(&base, "arrange"),
-        on_join: s(&base, "onJoin").to_string(),
-        macro_id: s(&base, "macroId").to_string(),
+        profile: base.profile.clone(),
+        restart: base.restart_hours as i64,
+        arrange: base.arrange,
+        on_join: base.on_join.clone(),
+        macro_id: base.macro_id.clone().unwrap_or_default(),
         dc_own: saved_discord.is_some(),
-        sch_on: sc.get("enabled").and_then(Value::as_bool).unwrap_or(false),
-        once: !s(&sc, "date").is_empty(),
-        days: sc.get("days").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_i64).collect()).unwrap_or_default(),
-        stop: Some(s(&sc, "stop")).filter(|x| !x.is_empty()).unwrap_or("never").to_string(),
+        sch_on: sc.enabled,
+        once: !sc.date.is_empty(),
+        days: sc.days.iter().map(|d| *d as i64).collect(),
+        stop: Some(sc.stop.as_str()).filter(|x| !x.is_empty()).unwrap_or("never").to_string(),
         game: None,
         found: None,
         seq: 0,
@@ -864,7 +860,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         // to the form's foot.
         scroll_list("ps-found-list", &crate::scrolled::handle("ps-found-list"), 216., rows)
     };
-    let recent: Vec<Value> = root.state.settings.as_ref().map(|x| &x.recent_games).map(|l| l.iter().take(6).cloned().collect()).unwrap_or_default();
+    // (As a game the search found: what the box takes, either way.)
+    let recent: Vec<Value> = root.state.set().recent_games.iter().take(6).filter_map(|g| serde_json::to_value(g).ok()).collect();
     let pick_row = |list: Vec<Value>, key: &'static str, cx: &mut Context<Root>| {
         let mut row = div().flex().flex_wrap().gap(px(6.));
         for (i, g) in list.into_iter().enumerate() {
@@ -1363,7 +1360,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         let days: Vec<i64> = WEEK.iter().copied().filter(|d| f.days.contains(d)).collect();
         let time = parse_time(&input_text(&f.time, cx)).ok().flatten().unwrap_or_default();
         let date = if f.once { parse_date(&input_text(&f.date, cx)).ok().flatten().unwrap_or_default() } else { String::new() };
-        summary.push((crate::pages::auto::schedule_text(root, &json!({ "time": time, "days": days, "date": date })), Some(c(TEXT_2))));
+        summary.push((crate::pages::auto::schedule_text(root, &bk_base::state::ScheduleDto { time, days: days.iter().map(|d| *d as i32).collect(), date, ..Default::default() }), Some(c(TEXT_2))));
     } else {
         summary.push((root.tr("au.noSchedule"), None));
     }

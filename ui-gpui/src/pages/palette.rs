@@ -340,27 +340,26 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     ]);
 
     // The presets that have accounts to open.
-    let presets: Vec<Value> = st.presets.clone();
-    for p in &presets {
+    for p in &st.presets {
         let n = pages::preset_menu::accounts_of(r, p);
         if n == 0 {
             continue;
         }
-        let server = s(p, "server");
-        let place = s(p, "placeInput");
+        let server = p.server.as_str();
+        let place = p.place_input.as_str();
         let what = if server == "follow" {
-            r.i18n.tv("ps.following", &[("name", s(p, "followPlayer"))])
+            r.i18n.tv("ps.following", &[("name", &p.follow_player)])
         } else {
-            Some(s(p, "gameName")).filter(|g| !g.is_empty()).or(Some(place).filter(|g| !g.is_empty())).map_or_else(|| r.tr("ps.noGame"), str::to_string)
+            Some(p.game_name.as_str()).filter(|g| !g.is_empty()).or(Some(place).filter(|g| !g.is_empty())).map_or_else(|| r.tr("ps.noGame"), str::to_string)
         };
         let mut hint = vec![what, pages::preset_menu::acc_count(r, n)];
         if !matches!(server, "any" | "follow" | "") && !place.is_empty() {
             hint.push(r.tr(&format!("ps.srv.{server}")));
         }
-        if let Some(t) = p.pointer("/schedule/enabled").and_then(Value::as_bool).filter(|on| *on).and_then(|_| pages::auto::next_text(r, p)) {
+        if let Some(t) = pages::auto::scheduled(p).then(|| pages::auto::next_text(r, p)).flatten() {
             hint.push(t);
         }
-        out.push(entry(Kind::Preset, Lead::Icon("layers"), s(p, "name").to_string(), hint.join(", "), &[s(p, "gameName")], Run::Preset(s(p, "id").to_string())));
+        out.push(entry(Kind::Preset, Lead::Icon("layers"), p.name.clone(), hint.join(", "), &[&p.game_name], Run::Preset(p.id.clone())));
     }
 
     // Each macro's panel: Show it (or Hide it, when it is up).
@@ -376,13 +375,13 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     let mut seen = std::collections::HashSet::new();
     for (list, hint) in [(&st.pinned_games, "pal.pinned"), (&st.recent_games, "pal.recent")] {
         for g in list {
-            let place = g.get("placeId").and_then(Value::as_i64).unwrap_or(0);
+            let place = g.place_id;
             if place <= 0 || !seen.insert(place) {
                 continue;
             }
-            let pic = s(g, "iconUrl").to_string();
+            let pic = g.icon_url.clone().unwrap_or_default();
             let lead = if pic.is_empty() { Lead::Icon("gamepad") } else { Lead::Pic(pic) };
-            out.push(entry(Kind::Game, lead, crate::pages::home::clean(s(g, "name")), r.tr(hint), &[&place.to_string()], Run::Game(place)));
+            out.push(entry(Kind::Game, lead, crate::pages::home::clean(&g.name), r.tr(hint), &[&place.to_string()], Run::Game(place)));
         }
     }
 

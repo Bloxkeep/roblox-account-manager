@@ -71,7 +71,7 @@ pub async fn run(c: &mut Checks, _dir: &str) {
 
     let p = save(&app, &ids, &a2.to_string(), "4242").await;
     c.check("a ticked account is saved as the one to rejoin with", p.rejoin_with == a2.to_string(), &p.rejoin_with);
-    let dto = app.preset_dto(&p);
+    let dto = serde_json::to_value(app.preset_dto(&p)).unwrap();
     c.check("…and comes back with the preset", dto["rejoinWith"].as_str() == Some(a2.to_string().as_str()), &dto["rejoinWith"]);
     let p = save(&app, &ids, &other.to_string(), "4242").await;
     c.check("an account the preset doesn't open: any server", p.rejoin_with.is_empty(), &p.rejoin_with);

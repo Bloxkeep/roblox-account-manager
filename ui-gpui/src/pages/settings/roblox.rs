@@ -769,9 +769,9 @@ fn memory_rows(root: &Root, st: &bk_base::state::SettingsDto, cx: &mut Context<R
     let cpus: Vec<(i64, String, bool)> = [0, 1, 2, 3, 5, 10, 15, 20, 30, 50].into_iter().map(|n| (n, if n == 0 { root.tr("set.ramLimitOff") } else { format!("{n} %") }, false)).collect();
     let total = st.cpu_total as i64;
     let totals: Vec<(i64, String, bool)> = [0, 10, 20, 30, 40, 50, 60, 75].into_iter().map(|n| (n, if n == 0 { root.tr("set.ramLimitOff") } else { format!("{n} %") }, false)).collect();
-    let cores = Some(&st.cores).unwrap_or(&Value::Null);
-    let cores_desc = if flag(cores, "hybrid") {
-        root.i18n.tv("set.coresDesc", &[("e", &cores.get("efficient").and_then(Value::as_i64).unwrap_or(0).to_string())])
+    let cores = &st.cores;
+    let cores_desc = if cores.hybrid {
+        root.i18n.tv("set.coresDesc", &[("e", &cores.efficient.to_string())])
     } else {
         root.tr("set.coresDescOne")
     };

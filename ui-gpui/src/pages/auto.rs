@@ -14,6 +14,7 @@ use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
 use crate::val::s;
 use crate::shell::AccountDto;
+use bk_base::state::{PresetDto, ScheduleDto};
 use crate::val::int;
 use crate::time::{civil, day_short, dm, hm, hm_text, weekday};
 use crate::pages::macro_form::{live, step_icon};
@@ -69,19 +70,19 @@ const AVATARS: usize = 4;
 const SIDE: f32 = PAGE_X;
 const SHAPE_MAX: usize = 14;
 
-/// The app's presets or macros, as its state holds them (borrowed: the page is drawn every frame).
-fn list<'a>(root: &'a Root, k: &str) -> &'a [Value] {
-    let st = root.state.set();
-    match k {
-        "presets" => &st.presets,
-        "macros" => &st.macros,
-        _ => &[],
-    }
+/// The app's presets, as its state holds them (borrowed: the page is drawn every frame).
+fn presets_of(root: &Root) -> &[PresetDto] {
+    &root.state.set().presets
+}
+
+/// The app's macros, as its state holds them.
+fn macros_of(root: &Root) -> &[Value] {
+    &root.state.set().macros
 }
 
 /// The Presets tab's search box is on the page (Ctrl+F goes to it; else to the accounts' search, as app.js).
 pub fn preset_search_shown(r: &Root) -> bool {
-    r.auto.form.is_none() && r.auto.macro_form.is_none() && r.auto.tab == Tab::Presets && !list(r, "presets").is_empty()
+    r.auto.form.is_none() && r.auto.macro_form.is_none() && r.auto.tab == Tab::Presets && !presets_of(r).is_empty()
 }
 
 // ───────────────────────── times ─────────────────────────
@@ -93,16 +94,16 @@ fn local_now() -> (i64, i64) {
 }
 
 /// "T2–T6 20:00", "Mỗi ngày 20:00", "T4, 24/12 07:30" (a one-off), as app.js's scheduleText.
-pub(crate) fn schedule_text(root: &Root, sc: &Value) -> String {
-    let time = hm_text(s(sc, "time"));
-    let date = s(sc, "date");
+pub(crate) fn schedule_text(root: &Root, sc: &ScheduleDto) -> String {
+    let time = hm_text(&sc.time);
+    let date = sc.date.as_str();
     if date.len() == 10 {
         let n = |a: usize, b: usize| date.get(a..b).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
         let (y, m, d) = (n(0, 4), n(5, 7), n(8, 10));
         let days = crate::time::iso_secs(&format!("{y:04}-{m:02}-{d:02}T00:00:00Z")).unwrap_or(0) / 86400;
         return format!("{}, {} {time}", day_short(weekday(days)), dm(d, m));
     }
-    let picked: Vec<i64> = sc.get("days").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    let picked: Vec<i64> = sc.days.iter().map(|d| *d as i64).collect();
     let order = [1, 2, 3, 4, 5, 6, 0];
     let days: Vec<i64> = order.iter().copied().filter(|d| picked.contains(d)).collect();
     let pos = |d: i64| order.iter().position(|x| *x == d).unwrap_or(0);
@@ -118,8 +119,8 @@ pub(crate) fn schedule_text(root: &Root, sc: &Value) -> String {
 }
 
 /// "Lần tới: Hôm nay 20:00", as app.js's nextRunText.
-pub(crate) fn next_text(root: &Root, p: &Value) -> Option<String> {
-    let at = crate::time::iso_secs(s(p, "nextRun"))? + crate::time::utc_offset_secs();
+pub(crate) fn next_text(root: &Root, p: &PresetDto) -> Option<String> {
+    let at = p.next_run?.unix_secs() + crate::time::utc_offset_secs();
     let (today, _) = local_now();
     let day = at.div_euclid(86400);
     let time = hm(at.rem_euclid(86400) / 3600, at.rem_euclid(3600) / 60);
@@ -135,19 +136,19 @@ pub(crate) fn next_text(root: &Root, p: &Value) -> Option<String> {
 }
 
 /// The minute after midnight a preset runs today, if it does (its days, or a one-off's date).
-fn run_today(p: &Value, today: i64) -> Option<i64> {
-    let sc = p.get("schedule").filter(|v| v.is_object())?;
-    if !sc.get("enabled").and_then(Value::as_bool).unwrap_or(false) {
+fn run_today(p: &PresetDto, today: i64) -> Option<i64> {
+    let sc = p.schedule.as_ref()?;
+    if !sc.enabled {
         return None;
     }
-    let (h, m) = s(sc, "time").split_once(':')?;
+    let (h, m) = sc.time.split_once(':')?;
     let (h, m) = (h.trim().parse::<i64>().ok()?, m.trim().parse::<i64>().ok()?);
-    let date = s(sc, "date");
+    let date = sc.date.as_str();
     let runs = if date.len() == 10 {
         let (y, mo, d) = civil(today);
         date == format!("{y:04}-{mo:02}-{d:02}")
     } else {
-        sc.get("days").and_then(Value::as_array).is_some_and(|l| l.iter().any(|d| d.as_i64() == Some(weekday(today))))
+        sc.days.iter().any(|d| *d as i64 == weekday(today))
     };
     runs.then_some(h * 60 + m)
 }
@@ -161,8 +162,8 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     if root.auto.form.is_some() {
         return crate::pages::preset_form::form(root, width, cx).into_any_element();
     }
-    let presets = list(root, "presets");
-    let macros = list(root, "macros");
+    let presets = presets_of(root);
+    let macros = macros_of(root);
     let tab = root.auto.tab;
     let narrow = width < 900.;
     let wide = width >= 1300.;
@@ -179,14 +180,14 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let summary: Vec<(String, Option<Hsla>)> = match tab {
         Tab::Presets => {
             let n = presets.len() as i64;
-            let scheduled = presets.iter().filter(|p| p.pointer("/schedule/enabled").and_then(Value::as_bool).unwrap_or(false)).count();
-            let open: i64 = presets.iter().map(|p| int(p, "running")).sum();
+            let on_schedule = presets.iter().filter(|p| scheduled(p)).count();
+            let open: i64 = presets.iter().map(|p| p.running as i64).sum();
             let mut v = vec![(if n == 1 { root.tr("pv.count1") } else { root.i18n.tn("pv.countN", n, &[]) }, None)];
             if n >= 50 {
                 v.push((root.tr("pv.atMax"), Some(c(WARN))));
             }
-            if scheduled > 0 {
-                v.push((root.i18n.tv("pv.scheduled", &[("n", &scheduled.to_string())]), None));
+            if on_schedule > 0 {
+                v.push((root.i18n.tv("pv.scheduled", &[("n", &on_schedule.to_string())]), None));
             }
             if open > 0 {
                 v.push((root.i18n.tn("pv.running", open, &[]), Some(c(OK))));
@@ -194,8 +195,8 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             // The soonest next run of a repeating schedule.
             let next = presets
                 .iter()
-                .filter(|p| p.pointer("/schedule/enabled").and_then(Value::as_bool).unwrap_or(false))
-                .filter_map(|p| crate::time::iso_secs(s(p, "nextRun")).map(|t| (t, p)))
+                .filter(|p| scheduled(p))
+                .filter_map(|p| p.next_run.map(|t| (t.unix_secs(), p)))
                 .min_by_key(|(t, _)| *t)
                 .and_then(|(_, p)| next_text(root, p));
             if let Some(t) = next {
@@ -357,7 +358,7 @@ pub fn want(r: &mut Root) {
     if r.auto.asked_icons.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(300)) {
         return;
     }
-    if list(r, "presets").iter().any(|p| !s(p, "placeInput").is_empty() && s(p, "iconUrl").is_empty()) {
+    if presets_of(r).iter().any(|p| !p.place_input.is_empty() && p.icon_url.as_deref().unwrap_or_default().is_empty()) {
         r.auto.asked_icons = Some(std::time::Instant::now());
         r.send("presetIcons", json!({}));
     }
@@ -575,8 +576,7 @@ fn drag_over(r: &mut Root, over: &str) -> bool {
 /// The grip let go: the new order is saved (presets as a whole order, a macro as its new place).
 fn drag_end(r: &mut Root, cx: &mut Context<Root>) {
     let Some(d) = r.auto.drag.take() else { return };
-    let key = if d.macros { "macros" } else { "presets" };
-    let before: Vec<String> = list(r, key).iter().map(|v| s(v, "id").to_string()).collect();
+    let before: Vec<String> = if d.macros { macros_of(r).iter().map(|v| s(v, "id").to_string()).collect() } else { presets_of(r).iter().map(|p| p.id.clone()).collect() };
     if before != d.order {
         if d.macros {
             if let Some(to) = d.order.iter().position(|x| *x == d.id) {
@@ -631,18 +631,23 @@ fn delete_button(
 
 // ───────────────────────── presets ─────────────────────────
 
+/// Its schedule is on.
+pub(crate) fn scheduled(p: &PresetDto) -> bool {
+    p.schedule.as_ref().is_some_and(|sc| sc.enabled)
+}
+
 /// Which section a preset is in: open now, scheduled, the rest.
-fn preset_group(p: &Value) -> u8 {
-    if int(p, "running") > 0 {
+fn preset_group(p: &PresetDto) -> u8 {
+    if p.running > 0 {
         0
-    } else if p.pointer("/schedule/enabled").and_then(Value::as_bool).unwrap_or(false) {
+    } else if scheduled(p) {
         1
     } else {
         2
     }
 }
 
-fn preset_list(root: &Root, presets: &[Value], narrow: bool, wide: bool, width: f32, cx: &mut Context<Root>) -> Div {
+fn preset_list(root: &Root, presets: &[PresetDto], narrow: bool, wide: bool, width: f32, cx: &mut Context<Root>) -> Div {
     let mut body = div().flex().flex_col().gap(px(SECTION_GAP)).px(px(SIDE)).pt(px(8.)).pb(px(32.));
     if presets.is_empty() {
         // In Home's welcome look: what a preset keeps, a block each.
@@ -671,11 +676,11 @@ fn preset_list(root: &Root, presets: &[Value], narrow: bool, wide: bool, width: 
     let typed = root.preset_search.read(cx).value().trim().to_string();
     let q = folded(&typed);
     let no_game = root.tr("ps.noGame");
-    let shown: Vec<&Value> = presets
+    let shown: Vec<&PresetDto> = presets
         .iter()
         .filter(|p| {
-            let game = if s(p, "placeInput").is_empty() { no_game.as_str() } else if s(p, "gameName").is_empty() { s(p, "placeInput") } else { s(p, "gameName") };
-            q.is_empty() || folded(&format!("{}\n{game}", s(p, "name"))).contains(&q)
+            let game = if p.place_input.is_empty() { no_game.as_str() } else if p.game_name.is_empty() { p.place_input.as_str() } else { p.game_name.as_str() };
+            q.is_empty() || folded(&format!("{}\n{game}", p.name)).contains(&q)
         })
         .collect();
     if shown.is_empty() {
@@ -700,15 +705,15 @@ fn preset_list(root: &Root, presets: &[Value], narrow: bool, wide: bool, width: 
         }
     }
     let by_id: HashMap<&str, &AccountDto> = root.accounts().iter().map(|a| (a.id.as_str(), a)).collect();
-    let ids: Vec<String> = if q.is_empty() { presets.iter().map(|p| s(p, "id").to_string()).collect() } else { Vec::new() };
+    let ids: Vec<String> = if q.is_empty() { presets.iter().map(|p| p.id.clone()).collect() } else { Vec::new() };
     // A row being dragged: the list in the order it has now.
     let mut shown = shown;
     if let Some(d) = root.auto.drag.as_ref().filter(|d| !d.macros && q.is_empty()) {
-        shown.sort_by_key(|p| d.order.iter().position(|x| x == s(p, "id")).unwrap_or(usize::MAX));
+        shown.sort_by_key(|p| d.order.iter().position(|x| *x == p.id).unwrap_or(usize::MAX));
     }
     // In sections (open now, scheduled, the rest) once there is more than one kind; a row moves within its own.
     let titles = ["au.grp.running", "au.grp.scheduled", "au.grp.rest"];
-    let groups: Vec<(u8, Vec<&Value>)> = (0..3u8).map(|g| (g, shown.iter().copied().filter(|p| preset_group(p) == g).collect::<Vec<_>>())).filter(|(_, l)| !l.is_empty()).collect();
+    let groups: Vec<(u8, Vec<&PresetDto>)> = (0..3u8).map(|g| (g, shown.iter().copied().filter(|p| preset_group(p) == g).collect::<Vec<_>>())).filter(|(_, l)| !l.is_empty()).collect();
     let single = groups.len() == 1;
     let mut k = 0;
     for (g, items) in groups {
@@ -724,22 +729,22 @@ fn preset_list(root: &Root, presets: &[Value], narrow: bool, wide: bool, width: 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id: &HashMap<&str, &AccountDto>, narrow: bool, _wide: bool, cx: &mut Context<Root>) -> impl IntoElement {
-    let id = s(p, "id").to_string();
-    let name = s(p, "name").to_string();
-    let place_input = s(p, "placeInput");
-    let server = s(p, "server");
+fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], by_id: &HashMap<&str, &AccountDto>, narrow: bool, _wide: bool, cx: &mut Context<Root>) -> impl IntoElement {
+    let id = p.id.clone();
+    let name = p.name.clone();
+    let place_input = p.place_input.as_str();
+    let server = p.server.as_str();
     let game = if server == "follow" {
-        root.i18n.tv("ps.following", &[("name", s(p, "followPlayer"))])
+        root.i18n.tv("ps.following", &[("name", &p.follow_player)])
     } else if !place_input.is_empty() {
-        crate::pages::home::clean(Some(s(p, "gameName")).filter(|g| !g.is_empty()).unwrap_or(place_input))
+        crate::pages::home::clean(Some(p.game_name.as_str()).filter(|g| !g.is_empty()).unwrap_or(place_input))
     } else {
         root.tr("ps.noGame")
     };
-    let accounts: Vec<&AccountDto> = p.get("accountIds").and_then(Value::as_array).into_iter().flatten().filter_map(|x| x.as_str()).filter_map(|x| by_id.get(x).copied()).collect();
+    let accounts: Vec<&AccountDto> = p.account_ids.iter().filter_map(|x| by_id.get(x.as_str()).copied()).collect();
 
     // What it sets: the server, the wait between accounts, the options it sets differently (app.js's presetOptionsText).
-    let delay = p.get("delaySeconds").and_then(Value::as_i64);
+    let delay = p.delay_seconds.map(i64::from);
     let default_delay = root.state.settings.as_ref().map(|x| &x.launch_delay_seconds).map(|v| *v as i64).unwrap_or(8).to_string();
     let mut summary: Vec<String> = Vec::new();
     if !place_input.is_empty() && server != "follow" && !server.is_empty() {
@@ -750,33 +755,33 @@ fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id
         Some(0) => root.tr("pv.delay0"),
         Some(n) => root.i18n.tv("pv.delayN", &[("n", &n.to_string())]),
     });
-    let tri = |k: &str, on: &str, off: &str| match p.get(k).and_then(Value::as_bool) {
+    let tri = |k: Option<bool>, on: &str, off: &str| match k {
         Some(true) => root.tr(on),
         Some(false) => root.tr(off),
         None => String::new(),
     };
-    summary.push(tri("antiAfk", "pv.optAfkOn", "pv.optAfkOff"));
-    summary.push(tri("autoRejoin", "pv.optRejoinOn", "pv.optRejoinOff"));
-    let with = s(p, "rejoinWith");
+    summary.push(tri(p.anti_afk, "pv.optAfkOn", "pv.optAfkOff"));
+    summary.push(tri(p.auto_rejoin, "pv.optRejoinOn", "pv.optRejoinOff"));
+    let with = p.rejoin_with.as_str();
     if with == "any" {
         summary.push(root.tr("pv.optWithAny"));
     } else if let Some(a) = by_id.get(with) {
         summary.push(root.i18n.tv("pv.optWith", &[("name", &crate::pages::accounts::label(a))]));
     }
-    if int(p, "restartHours") > 0 && !place_input.is_empty() {
-        summary.push(root.i18n.tv("pv.optRestart", &[("n", &int(p, "restartHours").to_string())]));
+    if p.restart_hours > 0 && !place_input.is_empty() {
+        summary.push(root.i18n.tv("pv.optRestart", &[("n", &p.restart_hours.to_string())]));
     }
-    summary.push(tri("arrange", "pv.optArrangeOn", "pv.optArrangeOff"));
-    if p.get("discord").is_some_and(|d| d.as_str().is_some_and(|x| !x.is_empty())) {
+    summary.push(tri(p.arrange, "pv.optArrangeOn", "pv.optArrangeOff"));
+    if p.discord.as_deref().is_some_and(|x| !x.is_empty()) {
         summary.push(root.tr("pv.optDiscord"));
     }
     let summary = summary.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
 
     // Under the name, quieter: what is open, when it is set to run, when next, when last.
-    let sc = p.get("schedule").filter(|v| v.is_object());
-    let sc_on = sc.and_then(|v| v.get("enabled")).and_then(Value::as_bool).unwrap_or(false);
-    let has_time = sc.is_some_and(|v| !s(v, "time").is_empty());
-    let running = int(p, "running");
+    let sc = p.schedule.as_ref();
+    let sc_on = sc.is_some_and(|v| v.enabled);
+    let has_time = sc.is_some_and(|v| !v.time.is_empty());
+    let running = p.running as i64;
     let mut when: Vec<(String, Option<Hsla>)> = Vec::new();
     if running > 0 {
         when.push((root.i18n.tn("pv.running", running, &[]), Some(c(OK))));
@@ -790,7 +795,7 @@ fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id
             when.push((root.tr("pv.schOff"), None));
             when.push((at, None));
         }
-        if sc_on && s(sc, "date").is_empty() {
+        if sc_on && sc.date.is_empty() {
             if let Some(t) = next_text(root, p) {
                 when.push((t, None));
             }
@@ -800,7 +805,7 @@ fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id
     if !has_time {
         when.push((root.tr("au.noSchedule"), None));
     }
-    if let Some(t) = crate::time::iso_secs(s(p, "lastRun")) {
+    if let Some(t) = p.last_run.map(|t| t.unix_secs()) {
         let ago = crate::time::ago(crate::time::now_secs() - t, &root.i18n);
         when.push((root.i18n.tv("pv.lastRun", &[("t", &ago)]), None));
     }
@@ -808,7 +813,7 @@ fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id
     let said_summary = when.is_empty();
     let line = if said_summary { div().text_size(px(T_M)).line_height(px(18.)).text_color(c(MUTED)).child(summary.clone()) } else { facts(when) };
 
-    let tile = game_block(s(p, "iconUrl"), 44., if place_input.is_empty() { "monitor" } else { "gamepad" }, cx);
+    let tile = game_block(p.icon_url.as_deref().unwrap_or_default(), 44., if place_input.is_empty() { "monitor" } else { "gamepad" }, cx);
 
     let faces = if accounts.is_empty() {
         let tip: SharedString = root.tr("pv.noAccountsTip").into();
@@ -899,11 +904,11 @@ fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id
     };
     let del = {
         let pid = id.clone();
-        delete_button(root, "pv-del", i, cx, root.tr("ps.deleteTitle"), root.i18n.tv("ps.deleteQ", &[("name", s(p, "name"))]), Some("deletePreset"), move |r, cx| r.ask_once("deletePreset", "deletePreset", json!({ "id": pid }), cx, |r, _| r.ok(r.tr("ps.deleted"))))
+        delete_button(root, "pv-del", i, cx, root.tr("ps.deleteTitle"), root.i18n.tv("ps.deleteQ", &[("name", &p.name)]), Some("deletePreset"), move |r, cx| r.ask_once("deletePreset", "deletePreset", json!({ "id": pid }), cx, |r, _| r.ok(r.tr("ps.deleted"))))
     };
     // Up and Down, beside the grip (PresetsView.tsx's move): a place within its section, without dragging.
     // (Only among the rows of its own section: the sections are by state, a move across them would show nothing.)
-    let mates: Vec<String> = list(root, "presets").iter().filter(|q| preset_group(q) == group).map(|q| s(q, "id").to_string()).filter(|x| ids.contains(x)).collect();
+    let mates: Vec<String> = presets_of(root).iter().filter(|q| preset_group(q) == group).map(|q| q.id.clone()).filter(|x| ids.contains(x)).collect();
     let moves = (mates.len() > 1).then(|| {
         let at = mates.iter().position(|x| *x == id).unwrap_or(0);
         let step = |key: &'static str, glyph: &'static str, to: Option<usize>, cx: &mut Context<Root>| {
@@ -971,7 +976,7 @@ fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id
 
 /// Two presets change places in the whole order.
 fn swap_presets(r: &mut Root, a: &str, b: &str, cx: &mut Context<Root>) {
-    let mut order: Vec<String> = list(r, "presets").iter().map(|v| s(v, "id").to_string()).collect();
+    let mut order: Vec<String> = presets_of(r).iter().map(|v| v.id.clone()).collect();
     let (Some(i), Some(j)) = (order.iter().position(|x| x == a), order.iter().position(|x| x == b)) else { return };
     order.swap(i, j);
     r.ask_once("setPresetOrder", "setPresetOrder", json!({ "ids": order }), cx, |_, _| {});
@@ -979,9 +984,9 @@ fn swap_presets(r: &mut Root, a: &str, b: &str, cx: &mut Context<Root>) {
 
 /// Today on one ruler, midnight to midnight: each preset that runs today as its game's icon at its time (those gone by
 /// faded), and now. None on a day nothing is scheduled.
-fn ruler(root: &Root, presets: &[Value], width: f32, cx: &mut Context<Root>) -> Option<Div> {
+fn ruler(root: &Root, presets: &[PresetDto], width: f32, cx: &mut Context<Root>) -> Option<Div> {
     let (today, now) = local_now();
-    let mut runs: Vec<(i64, &Value)> = presets.iter().filter_map(|p| run_today(p, today).map(|at| (at, p))).collect();
+    let mut runs: Vec<(i64, &PresetDto)> = presets.iter().filter_map(|p| run_today(p, today).map(|at| (at, p))).collect();
     if runs.is_empty() {
         return None;
     }
@@ -1019,10 +1024,10 @@ fn ruler(root: &Root, presets: &[Value], width: f32, cx: &mut Context<Root>) -> 
         lift = if at - last < 58 { !lift } else { false };
         last = at;
         if at >= now && next.is_none() {
-            next = Some((at, s(p, "name").to_string()));
+            next = Some((at, p.name.clone()));
         }
-        let pic = Some(s(p, "iconUrl")).filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 32., cx));
-        let tip: SharedString = format!("{}, {}", s(p, "name"), hm(at / 60, at % 60)).into();
+        let pic = p.icon_url.as_deref().filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 32., cx));
+        let tip: SharedString = format!("{}, {}", p.name, hm(at / 60, at % 60)).into();
         track = track.child(
             div()
                 .id(("pvr", k))

@@ -8,7 +8,6 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Value, json};
 use windows_sys::Win32::{
     Foundation::HWND,
     System::Threading::GetCurrentThreadId,
@@ -229,7 +228,7 @@ impl App {
         self.cores.core_roles.borrow_mut().clear();
     }
 
-    pub fn cores_dto() -> Value {
-        json!({ "hybrid": cpu_cores::hybrid(), "efficient": cpu_cores::efficient_count(), "logical": cpu_cores::logical_count() })
+    pub fn cores_dto() -> bk_base::state::CoresDto {
+        bk_base::state::CoresDto { hybrid: cpu_cores::hybrid(), efficient: cpu_cores::efficient_count(), logical: cpu_cores::logical_count() }
     }
 }

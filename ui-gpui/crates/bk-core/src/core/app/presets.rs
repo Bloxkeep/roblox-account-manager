@@ -152,36 +152,36 @@ impl App {
         self.controller.vault.borrow().clone()
     }
 
-    pub(crate) fn preset_dto(&self, p: &LaunchPreset) -> Value {
+    pub(crate) fn preset_dto(&self, p: &LaunchPreset) -> bk_base::state::PresetDto {
         let icon_url = App::preset_place_id(p).and_then(|place| self.controller.games.borrow().get(&place).cloned().flatten().and_then(|g| g.icon_url));
-        json!({
-            "id": p.id,
-            "name": p.name,
-            "accountIds": p.account_ids,
-            "placeInput": p.place_input,
-            "gameName": p.game_name,
-            "server": p.server,
-            "jobId": p.job_id,
-            "followPlayer": p.follow_player,
-            "delaySeconds": p.delay_seconds,
-            "schedule": schedule_dto(p.schedule.as_ref()),
-            "nextRun": next_run(p.schedule.as_ref()).map(|w| w.to_stamp()),
+        bk_base::state::PresetDto {
+            id: p.id.to_string(),
+            name: p.name.clone(),
+            account_ids: p.account_ids.iter().map(Guid::to_string).collect(),
+            place_input: p.place_input.clone(),
+            game_name: p.game_name.clone(),
+            server: p.server.clone(),
+            job_id: p.job_id.clone(),
+            follow_player: p.follow_player.clone(),
+            delay_seconds: p.delay_seconds,
+            schedule: schedule_dto(p.schedule.as_ref()),
+            next_run: next_run(p.schedule.as_ref()).map(|w| w.to_stamp()),
             // Only from what is already known: the Presets tab asks for the missing ones (presetIcons).
-            "iconUrl": icon_url,
-            "lastRun": p.last_run_at,
-            "antiAfk": p.anti_afk,
-            "autoRejoin": p.auto_rejoin,
-            "rejoinWith": p.rejoin_with,
-            "profile": "",
-            "restartHours": p.restart_hours,
-            "arrange": p.arrange,
-            "onJoin": p.on_join,
-            "macroId": p.macro_id,
+            icon_url,
+            last_run: p.last_run_at,
+            anti_afk: p.anti_afk,
+            auto_rejoin: p.auto_rejoin,
+            rejoin_with: p.rejoin_with.clone(),
+            profile: String::new(),
+            restart_hours: p.restart_hours,
+            arrange: p.arrange,
+            on_join: p.on_join.clone(),
+            macro_id: p.macro_id.map(|m| m.to_string()),
             // The link stays in the app, like Settings' one: the page only gets its masked form.
-            "discord": if !p.discord_webhook.is_empty() { Some(discord_webhook::mask(&p.discord_webhook)) } else { None },
+            discord: if !p.discord_webhook.is_empty() { Some(discord_webhook::mask(&p.discord_webhook)) } else { None },
             // Its windows open now (or being opened again by auto-rejoin), for the Presets tab's Close.
-            "running": self.preset_windows(p.id).len(),
-        })
+            running: self.preset_windows(p.id).len(),
+        }
     }
 
     /// Also a window still to come after its wait (`late`) and a rejoin under way: Close stops them too.

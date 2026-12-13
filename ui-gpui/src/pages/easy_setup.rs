@@ -85,7 +85,7 @@ fn st(r: &Root) -> &bk_base::state::SettingsDto {
 
 /// The PC's threads (the settings' cores, as the core measured them); 0 while unknown.
 fn threads(r: &Root) -> i64 {
-    st(r).cores.get("logical").and_then(Value::as_i64).unwrap_or(0)
+    st(r).cores.logical as i64
 }
 
 /// What Easy setup will change for `target` accounts at once: the mode, the leanest drawing, the gap between windows

@@ -272,7 +272,7 @@ pub fn is_kicked(a: &AccountDto) -> bool {
     is_local(a) && (conn(a) == "disconnected" || a.session.as_ref().is_some_and(|s| s.banned_by_game))
 }
 pub(crate) fn presence(a: &AccountDto) -> &str {
-    a.presence_of("type").and_then(Value::as_str).unwrap_or_default()
+    a.presence_type()
 }
 pub(crate) fn in_game(a: &AccountDto) -> bool {
     (is_local(a) && !matches!(conn(a), "disconnected" | "menu" | "signedout")) || presence(a) == "ingame"
@@ -330,7 +330,7 @@ pub fn found(a: &AccountDto, query: &str) -> bool {
     let [_, username, display_name, alias] = real(a);
     [alias, username, display_name, a.label.as_str(), a.group.as_str(), a.note.as_str()]
         .into_iter()
-        .chain([a.presence_of("game").and_then(Value::as_str).unwrap_or_default(), a.game("name").and_then(Value::as_str).unwrap_or_default()])
+        .chain([a.presence.as_ref().and_then(|p| p.game.as_deref()).unwrap_or_default(), a.game().map_or("", |g| g.name.as_str())])
         .any(|v| folded(v).contains(&q))
 }
 
@@ -519,24 +519,24 @@ fn dot_of(a: &AccountDto) -> u32 {
 }
 
 pub(crate) fn game_name(a: &AccountDto) -> Option<String> {
-    a.game("name")
-        .and_then(Value::as_str)
+    a.game()
+        .map(|g| g.name.as_str())
         .filter(|g| !g.is_empty())
-        .or_else(|| (presence(a) == "ingame").then(|| a.presence_of("game").and_then(Value::as_str)).flatten())
+        .or_else(|| (presence(a) == "ingame").then(|| a.presence.as_ref().and_then(|p| p.game.as_deref())).flatten())
         .map(crate::pages::home::clean)
 }
 /// The start place of the game the account is in: where a join with no server goes (a game's other places may take only
 /// its own teleports; Roblox refuses a plain join to them, Error Code 524).
 pub(crate) fn game_start(a: &AccountDto) -> Option<i64> {
-    a.game("startPlaceId").and_then(Value::as_i64).filter(|p| *p > 0).or_else(|| game_place(a))
+    a.game().map(|g| g.start_place_id).filter(|p| *p > 0).or_else(|| game_place(a))
 }
 pub(crate) fn game_place(a: &AccountDto) -> Option<i64> {
-    a.game("placeId").and_then(Value::as_i64).or_else(|| a.presence_of("placeId").and_then(Value::as_i64)).filter(|p| *p > 0)
+    a.game().map(|g| g.place_id).or_else(|| a.presence.as_ref().and_then(|p| p.place_id)).filter(|p| *p > 0)
 }
 pub(crate) fn game_icon(a: &AccountDto) -> Option<String> {
-    a.game("iconUrl")
-        .and_then(Value::as_str)
-        .or_else(|| a.presence_of("iconUrl").and_then(Value::as_str))
+    a.game()
+        .and_then(|g| g.icon_url.as_deref())
+        .or_else(|| a.presence.as_ref().and_then(|p| p.icon_url.as_deref()))
         .filter(|u| !u.is_empty())
         .map(str::to_string)
 }
@@ -577,21 +577,21 @@ fn until(root: &Root, at: i64, tpl: &str, soon: &str) -> String {
 /// What Bloxkeep does next with a window here (the app's session.next), in a few words: "rejoining in 8 s", "waits
 /// for the other device to leave", "asking Roblox".
 fn next_words(root: &Root, a: &AccountDto) -> Option<String> {
-    let next = a.session.as_ref().and_then(|s| s.next.as_ref()).filter(|n| n.is_object())?;
-    Some(match s(next, "kind") {
-        "rejoin" => {
-            let left = crate::time::iso_secs(s(next, "at")).map(|t| t - crate::time::now_secs()).unwrap_or(0);
+    use bk_base::state::NextDto;
+    let next = a.session.as_ref().and_then(|s| s.next.as_ref())?;
+    Some(match next {
+        NextDto::Rejoin { at } => {
+            let left = at.unix_secs() - crate::time::now_secs();
             if left > 0 { root.i18n.tv("next.rejoinIn", &[("t", &root.i18n.tv("next.sec", &[("n", &left.to_string())]))]) } else { root.tr("next.rejoinNow") }
         }
-        "waitDevice" => root.tr("next.waitDevice"),
-        "checking" => root.tr("next.checking"),
-        _ => return None,
+        NextDto::WaitDevice => root.tr("next.waitDevice"),
+        NextDto::Checking => root.tr("next.checking"),
     })
 }
 
 /// Whether a card counts something down now (the page is then drawn again each second).
 pub fn counting(a: &AccountDto) -> bool {
-    a.rejoin.is_some() || a.session.as_ref().and_then(|s| s.next.as_ref()).is_some_and(Value::is_object)
+    a.rejoin.is_some() || a.session.as_ref().is_some_and(|s| s.next.is_some())
 }
 
 /// What it does now, in a few words, its colour, and whether the game's name goes after it. A window here says how its
@@ -612,7 +612,7 @@ pub fn state_of(root: &Root, a: &AccountDto) -> (String, u32, bool) {
         } else {
             until(root, rj.at.unix_secs(), "rj.rowMin", "rj.rowSoon")
         };
-        if let Some(g) = rj.game.get("name").and_then(Value::as_str).filter(|g| !g.is_empty()) {
+        if let Some(g) = rj.game.as_ref().map(|g| g.name.as_str()).filter(|g| !g.is_empty()) {
             text = format!("{text}, {}", crate::pages::home::clean(g));
         }
         return (text, WARN, false);
@@ -673,7 +673,7 @@ pub fn state_of(root: &Root, a: &AccountDto) -> (String, u32, bool) {
         (root.tr("card.banned"), MUTED, false)
     } else if signed_out(a) {
         (root.tr("card.expired"), BAD, false)
-    } else if let Some(t) = a.presence_of("lastOnline").and_then(Value::as_str).and_then(crate::time::iso_secs) {
+    } else if let Some(t) = a.presence.as_ref().and_then(|p| p.last_online).map(|t| t.unix_secs()) {
         // Roblox's own "last online" when it says (Accounts.tsx's card), else when it was last opened here.
         (root.i18n.tv("act.lastOnline", &[("t", &crate::time::ago(now - t, &root.i18n))]), MUTED, false)
     } else {
@@ -711,12 +711,12 @@ fn line_of(root: &Root, a: &AccountDto) -> (String, u32) {
         _ if is_local(a) && conn(a) == "signedout" => detail("act.signedOutWhere"),
         _ if is_local(a) => state,
         _ if presence(a) == "online" => detail("act.onlineWhere"),
-        _ if presence(a) == "studio" => match a.presence_of("game").and_then(Value::as_str).filter(|g| !g.is_empty()) {
+        _ if presence(a) == "studio" => match a.presence.as_ref().and_then(|p| p.game.as_deref()).filter(|g| !g.is_empty()) {
             Some(g) => format!("{state}, {}", crate::pages::home::clean(g)),
             None => detail("act.studioWhat"),
         },
         // Roblox hasn't said yet (the first look after opening the app): not "never opened".
-        _ if a.presence.is_null() && !banned(a) && !signed_out(a) => format!("{}, {}", root.tr("act.unknown"), root.tr("act.updating")),
+        _ if a.presence.is_none() && !banned(a) && !signed_out(a) => format!("{}, {}", root.tr("act.unknown"), root.tr("act.updating")),
         _ => state,
     };
     (text, tone)
@@ -1006,7 +1006,7 @@ fn others(root: &Root, cx: &App) -> Vec<AccountDto> {
                 session: Some(bk_base::state::SessionDto {
                     pid: w.get("pid").and_then(Value::as_i64).unwrap_or(0) as i32,
                     connection: status.to_string(),
-                    game: json!({ "name": game, "iconUrl": w.get("iconUrl") }),
+                    game: Some(bk_base::state::GameDto { name: game.to_string(), icon_url: w.get("iconUrl").and_then(Value::as_str).map(str::to_string), ..Default::default() }),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -3730,12 +3730,7 @@ fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Context<Root>) -
     // ones not open.
     let playable: Vec<String> = picked.iter().filter(|a| can_play(a) || (has_game && is_local(a) && can_join_game(a))).map(id_of).collect();
     let current = game.and_then(|g| g.get("placeId").and_then(Value::as_i64));
-    let recents: Vec<Value> = root
-        .state
-        .settings
-        .as_ref()
-        .map(|st| st.recent_games.iter().filter(|r| r.get("placeId").and_then(Value::as_i64) != current).take(3).cloned().collect())
-        .unwrap_or_default();
+    let recents: Vec<bk_base::state::SavedGameDto> = root.state.set().recent_games.iter().filter(|r| Some(r.place_id) != current).take(3).cloned().collect();
     let verb = root.tr(if has_game { "dock.play" } else { "dock.openHome" });
     let k = playable.len();
 
@@ -3791,9 +3786,9 @@ fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Context<Root>) -
             .child(job_box(root, compact, cx))
             .children(browse_servers(root, compact, cx))
             .children(recents.into_iter().enumerate().map(|(i, r)| {
-                let place = r.get("placeId").and_then(Value::as_i64).unwrap_or(0);
-                let pic = r.get("iconUrl").and_then(Value::as_str).filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 34., cx));
-                let name: SharedString = crate::pages::home::clean(s(&r, "name")).into();
+                let place = r.place_id;
+                let pic = r.icon_url.as_deref().filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 34., cx));
+                let name: SharedString = crate::pages::home::clean(&r.name).into();
                 focusable(div().id(("recent", i)))
                     .size(px(34.))
                     .flex_none()

@@ -414,10 +414,10 @@ impl Root {
         for (i, a) in shown.iter().enumerate() {
             let id = pages::accounts::label(a);
             let acc_id = a.id.clone();
-            let game = a.game("name").and_then(Value::as_str).filter(|g| !g.is_empty()).map(crate::pages::home::clean);
+            let game = a.game().map(|g| g.name.as_str()).filter(|g| !g.is_empty()).map(crate::pages::home::clean);
             let up = a.since().map(|t| crate::time::clock(crate::time::now_secs() - t));
             let sub = [game, up].into_iter().flatten().collect::<Vec<_>>().join(", ");
-            let icon_url = a.game("iconUrl").and_then(Value::as_str).filter(|u| !u.is_empty()).map(str::to_string);
+            let icon_url = a.game().and_then(|g| g.icon_url.clone()).filter(|u| !u.is_empty());
             let thumb = icon_url.and_then(|u| images::pic(&u, cx));
             let samples = RAM_HISTORY.with(|h| h.borrow().get(&acc_id).map(|(_, s)| s.iter().copied().collect::<Vec<f32>>()).unwrap_or_default());
             let tone = c(tones[i % tones.len()]);

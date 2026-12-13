@@ -73,7 +73,7 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         &p.discord_webhook,
     );
     c.check("arrange saved", p.arrange == Some(true), ());
-    let dto = app.preset_dto(&p);
+    let dto = serde_json::to_value(app.preset_dto(&p)).unwrap();
     c.check("dto: masked link only", dto["discord"] == "discord.com/api/webhooks/…5678/••••••", &dto["discord"]);
     c.check("dto: no raw link anywhere", !dto.to_string().contains(&"A".repeat(20)), ());
     c.check("dto: arrange", dto["arrange"] == true, ());

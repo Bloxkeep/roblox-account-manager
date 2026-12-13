@@ -147,7 +147,7 @@ pub struct AccountDto {
     pub robux: Option<i64>,
     pub robux_wait: bool,
     pub state: String,
-    pub presence: Value,
+    pub presence: Option<PresenceDto>,
     pub session: Option<SessionDto>,
     pub rejoin: Option<RejoinDto>,
     /// What it is really called while the window hides names (Settings › Appearance): the window masks the fields
@@ -165,13 +165,13 @@ impl AccountDto {
     pub fn conn(&self) -> &str {
         self.session.as_ref().map_or("", |s| s.connection.as_str())
     }
-    /// A field of the game its window is in (`SessionDto::game`), as the core wrote it.
-    pub fn game(&self, k: &str) -> Option<&Value> {
-        self.session.as_ref().and_then(|s| s.game.get(k))
+    /// The game its window is in (`SessionDto::game`), while one is open in a known game.
+    pub fn game(&self) -> Option<&GameDto> {
+        self.session.as_ref().and_then(|s| s.game.as_ref())
     }
-    /// A field of what Roblox says it is doing (`presence`).
-    pub fn presence_of(&self, k: &str) -> Option<&Value> {
-        self.presence.get(k)
+    /// What Roblox says it is doing ("ingame", "online", "offline"…), "" before Roblox was asked.
+    pub fn presence_type(&self) -> &str {
+        self.presence.as_ref().map_or("", |p| p.r#type.as_str())
     }
     /// When its window opened (unix seconds), while one is open; None for a window nobody dated (one Bloxkeep didn't
     /// open, made by the window, or a state read from JSON without it), as the field missing read before.
@@ -182,6 +182,43 @@ impl AccountDto {
     pub fn pid(&self) -> Option<i64> {
         self.session.as_ref().map(|s| s.pid as i64).filter(|p| *p > 0)
     }
+}
+
+/// A game a window is in or a rejoin goes to. `start_place_id`: the game's start place, where a join with no server goes
+/// in (a game's other places may take only its own teleports); `name` "" until Roblox named it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct GameDto {
+    pub place_id: i64,
+    pub start_place_id: i64,
+    pub name: String,
+    pub icon_url: Option<String>,
+}
+
+/// What Roblox says an account is doing. `type`: "offline", "online", "ingame", "studio", "invisible" or "unknown";
+/// `place_id`: the game's start place (its name and icon), `join_place_id`: the place its server belongs to.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceDto {
+    pub r#type: String,
+    pub game: Option<String>,
+    pub place_id: Option<i64>,
+    pub job_id: Option<String>,
+    pub join_place_id: Option<i64>,
+    pub icon_url: Option<String>,
+    pub last_online: Option<Stamp>,
+}
+
+/// What Bloxkeep does next with a window, for its card: rejoin at a time (dropped), wait for the other device to leave,
+/// or ask Roblox's status (a teleport taking too long).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum NextDto {
+    Rejoin { at: Stamp },
+    WaitDevice,
+    Checking,
 }
 
 /// An account's own names, kept aside while the window shows it by its first letter.
@@ -200,7 +237,7 @@ pub struct RealNames {
 pub struct SessionDto {
     pub pid: i32,
     pub since: Stamp,
-    pub game: Value,
+    pub game: Option<GameDto>,
     pub connection: String,
     pub phase: Option<String>,
     pub queue_position: Option<i32>,
@@ -214,7 +251,7 @@ pub struct SessionDto {
     pub roblox_version: Option<String>,
     pub old_build: bool,
     pub auto_rejoin: bool,
-    pub next: Option<Value>,
+    pub next: Option<NextDto>,
 }
 
 /// A rejoin waiting its turn or under way.
@@ -223,7 +260,7 @@ pub struct SessionDto {
 pub struct RejoinDto {
     pub at: Stamp,
     pub restart: bool,
-    pub game: Value,
+    pub game: Option<GameDto>,
     /// The Roblox id of the player the rejoin follows (0: none): the app opens that account's live feed for it.
     pub follow: i64,
 }
@@ -269,19 +306,101 @@ pub struct SettingsDto {
     pub cpu_total: i32,
     pub restart_above_mb: i32,
     pub split_cores: bool,
-    pub cores: Value,
+    pub cores: CoresDto,
     pub anti_afk: bool,
     pub anti_afk_minutes: i32,
     pub anti_afk_key: String,
     pub roblox_config: RobloxConfigDto,
-    pub recent_games: Vec<Value>,
-    pub pinned_games: Vec<Value>,
-    pub saved_servers: Vec<Value>,
+    pub recent_games: Vec<SavedGameDto>,
+    pub pinned_games: Vec<SavedGameDto>,
+    pub saved_servers: Vec<SavedServerDto>,
     pub recent_players: Vec<String>,
     pub follow_joined_player: bool,
-    pub presets: Vec<Value>,
+    pub presets: Vec<PresetDto>,
     pub macros: Vec<Value>,
     pub launch_order: Vec<Guid>,
+}
+
+/// This PC's processor: whether it mixes fast and efficient cores, how many efficient ones, how many threads.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CoresDto {
+    pub hybrid: bool,
+    pub efficient: i32,
+    pub logical: i32,
+}
+
+/// A game played lately or pinned. `name` is "Place <id>" until Roblox named it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedGameDto {
+    pub place_id: i64,
+    pub universe_id: i64,
+    pub name: String,
+    pub icon_url: Option<String>,
+}
+
+/// A private server kept by its link or its code.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedServerDto {
+    pub id: String,
+    pub name: String,
+    pub place_id: i64,
+    pub universe_id: i64,
+    pub game_name: String,
+    pub link: String,
+    pub code: String,
+    pub icon_url: Option<String>,
+}
+
+/// A preset as the window draws it. `discord`: its webhook masked (the link stays in the app); `running`: its windows
+/// open now; `next_run`: when its schedule starts it next. Ids as text, as the window keeps them (and a shot's made-up
+/// ones are not Guids).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetDto {
+    pub id: String,
+    pub name: String,
+    pub account_ids: Vec<String>,
+    pub place_input: String,
+    pub game_name: String,
+    pub server: String,
+    pub job_id: String,
+    pub follow_player: String,
+    pub delay_seconds: Option<i32>,
+    pub schedule: Option<ScheduleDto>,
+    pub next_run: Option<Stamp>,
+    pub icon_url: Option<String>,
+    pub last_run: Option<Stamp>,
+    pub anti_afk: Option<bool>,
+    pub auto_rejoin: Option<bool>,
+    pub rejoin_with: String,
+    pub profile: String,
+    pub restart_hours: i32,
+    pub arrange: Option<bool>,
+    pub on_join: String,
+    pub macro_id: Option<String>,
+    pub discord: Option<String>,
+    pub running: usize,
+}
+
+/// A preset's schedule. `days`: weekdays it repeats on (0 = Sunday), empty for a one-off on `date` ("yyyy-MM-dd");
+/// `stop`: "never", "after" (`stop_hours`) or "at" (`stop_time`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleDto {
+    pub enabled: bool,
+    pub time: String,
+    pub days: Vec<i32>,
+    pub date: String,
+    pub stop: String,
+    pub stop_hours: f64,
+    pub stop_time: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -333,15 +452,15 @@ mod tests {
             last_sign_in_check: Some(Stamp::from_unix_secs(1_700_000_000)),
             multi: MultiDto { enabled: true, windowed: true, ..Default::default() },
             roblox_version: RobloxVersionInfo { installed: Some("0.700.0".into()), up_to_date: Some(false), downloading: Some(("0.701.0".into(), 40)), ..Default::default() },
-            settings: Some(SettingsDto { sort: "status".into(), window_width: 800, launch_order: vec![Guid::nil()], presets: vec![json!({ "id": "p" })], ..Default::default() }),
+            settings: Some(SettingsDto { sort: "status".into(), window_width: 800, launch_order: vec![Guid::nil()], presets: vec![PresetDto { name: "p".into(), ..Default::default() }], ..Default::default() }),
             accounts: vec![AccountDto {
                 id: "a1".into(),
                 user_id: 42,
                 label: "One".into(),
                 cookie_valid: Some(true),
                 state: "running".into(),
-                presence: json!({ "type": "ingame", "placeId": 7 }),
-                session: Some(SessionDto { pid: 1234, since: Stamp::from_unix_secs(1_700_000_100), game: json!({ "name": "G" }), connection: "ingame".into(), job_id: Some("j".into()), ..Default::default() }),
+                presence: Some(PresenceDto { r#type: "ingame".into(), place_id: Some(7), ..Default::default() }),
+                session: Some(SessionDto { pid: 1234, since: Stamp::from_unix_secs(1_700_000_100), game: Some(GameDto { name: "G".into(), ..Default::default() }), connection: "ingame".into(), job_id: Some("j".into()), next: Some(NextDto::Rejoin { at: Stamp::from_unix_secs(1_700_000_300) }), ..Default::default() }),
                 rejoin: Some(RejoinDto { at: Stamp::from_unix_secs(1_700_000_200), follow: 9, ..Default::default() }),
                 ..Default::default()
             }],
@@ -355,6 +474,8 @@ mod tests {
         assert_eq!(v.pointer("/accounts/0/session/pid"), Some(&json!(1234)));
         assert_eq!(v.pointer("/settings/windowWidth"), Some(&json!(800)));
         assert_eq!(v.pointer("/robloxVersion/upToDate"), Some(&json!(false)));
+        assert_eq!(v.pointer("/accounts/0/session/next/kind"), Some(&json!("rejoin")));
+        assert_eq!(v.pointer("/accounts/0/presence/type"), Some(&json!("ingame")));
     }
 
     /// Fields a shot's JSON leaves out read as their zero, and the window's own fields are never written.

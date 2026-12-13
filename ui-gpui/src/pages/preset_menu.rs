@@ -4,8 +4,8 @@
 use std::time::Instant;
 
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
-use crate::val::s;
+use serde_json::json;
+use bk_base::state::PresetDto;
 
 use crate::{
     images,
@@ -50,14 +50,13 @@ fn shut(r: &mut Root, cx: &mut Context<Root>) {
     .detach();
 }
 
-fn presets(root: &Root) -> &[Value] {
+fn presets(root: &Root) -> &[PresetDto] {
     root.state.settings.as_ref().map(|x| &x.presets).map(Vec::as_slice).unwrap_or(&[])
 }
 
 /// How many of a preset's accounts are still there (one deleted since is left out).
-pub fn accounts_of(root: &Root, p: &Value) -> usize {
-    let ids: Vec<&str> = p.get("accountIds").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    root.accounts().iter().filter(|a| ids.contains(&a.id.as_str())).count()
+pub fn accounts_of(root: &Root, p: &PresetDto) -> usize {
+    root.accounts().iter().filter(|a| p.account_ids.contains(&a.id)).count()
 }
 
 pub fn acc_count(root: &Root, n: usize) -> String {
@@ -117,11 +116,11 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     }
     for (i, p) in list.iter().enumerate() {
         let n = accounts_of(root, p);
-        let id = s(p, "id").to_string();
-        let scheduled = p.pointer("/schedule/enabled").and_then(Value::as_bool).unwrap_or(false);
+        let id = p.id.clone();
+        let scheduled = crate::pages::auto::scheduled(p);
         let off = n == 0 || launching;
         // Its game's picture leads (a plain block without one); a clock says it has a schedule.
-        let pic = Some(s(p, "iconUrl")).filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 26., cx));
+        let pic = p.icon_url.as_deref().filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 26., cx));
         let lead = div()
             .size(px(26.))
             .flex_none()
@@ -138,7 +137,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         let mut row = menu_row(("bp-run", i))
             .h(px(40.))
             .child(lead)
-            .child(div().flex_1().min_w_0().truncate().text_color(c(TEXT)).child(s(p, "name").to_string()))
+            .child(div().flex_1().min_w_0().truncate().text_color(c(TEXT)).child(p.name.clone()))
             .when(scheduled, |d| d.child(icon("clock", 13., c(MUTED))))
             .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(acc_count(root, n)));
         row = if off {

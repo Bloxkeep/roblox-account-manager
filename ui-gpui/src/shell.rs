@@ -1624,8 +1624,8 @@ impl Root {
             .map(|a| {
                 let id = a.id.as_str().to_string();
                 let game = pages::accounts::is_local(a).then(|| {
-                    if a.presence.get("type").and_then(Value::as_str) == Some("ingame") { a.presence.get("game").and_then(Value::as_str) } else { None }
-                        .or_else(|| a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("name")).and_then(Value::as_str))
+                    a.presence.as_ref().filter(|p| p.r#type == "ingame").and_then(|p| p.game.as_deref())
+                        .or_else(|| a.game().map(|g| g.name.as_str()))
                         .unwrap_or_default()
                         .to_string()
                 });
@@ -2693,14 +2693,14 @@ impl Root {
             .iter()
             .filter_map(|a| {
                 let id = a.id.as_str();
-                let presence = (a.presence_of("type").and_then(Value::as_str) == Some("ingame")).then(|| a.presence_of("placeId").and_then(Value::as_i64)).flatten();
+                let presence = a.presence.as_ref().filter(|p| p.r#type == "ingame").and_then(|p| p.place_id);
                 // (Its game's start place first: with no server to join, a game's other places may refuse it.)
                 let place = a
-                    .game("startPlaceId")
-                    .and_then(Value::as_i64)
+                    .game()
+                    .map(|g| g.start_place_id)
                     .filter(|p| *p > 0)
                     .or_else(|| a.session.as_ref().and_then(|x| x.job_place_id).filter(|p| *p > 0))
-                    .or_else(|| a.game("placeId").and_then(Value::as_i64).filter(|p| *p > 0))
+                    .or_else(|| a.game().map(|g| g.place_id).filter(|p| *p > 0))
                     .or(presence.filter(|p| *p > 0))
                     .or(dock);
                 Some(match place {
@@ -2909,7 +2909,7 @@ impl Root {
             .state
             .settings
             .as_ref()
-            .map_or(0, |st| st.presets.iter().filter(|p| p.pointer("/schedule/enabled").and_then(Value::as_bool) == Some(true)).count());
+            .map_or(0, |st| st.presets.iter().filter(|p| pages::auto::scheduled(p)).count());
         if scheduled > 0 {
             paused.push(self.i18n.tn("lockq.schedule", scheduled as i64, &[("n", &scheduled.to_string())]));
         }
@@ -3894,7 +3894,7 @@ impl Root {
         // On Home the stage says it itself (with its Rejoin) when they all dropped from the game on it.
         if self.page == Page::Home {
             let hero = pages::home::hero_place(self);
-            if hero.is_some() && dropped.iter().all(|a| a.game("placeId").is_some() && pages::accounts::game_start(a) == hero) {
+            if hero.is_some() && dropped.iter().all(|a| a.game().is_some_and(|g| g.place_id > 0) && pages::accounts::game_start(a) == hero) {
                 return None;
             }
         }
@@ -4893,7 +4893,7 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
     let running = a.state == "running";
     // (On Roblox's menu: "Not in a game", not the last game it left.)
     let menu = pages::accounts::in_menu(a);
-    let game = if menu { Some(root.tr("act.menuWhere")) } else { a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("name")).and_then(Value::as_str).filter(|g| !g.is_empty()).map(str::to_string) };
+    let game = if menu { Some(root.tr("act.menuWhere")) } else { a.game().map(|g| g.name.as_str()).filter(|g| !g.is_empty()).map(str::to_string) };
     let face = images::pic_sq(a.avatar_url.as_deref().unwrap_or_default(), FACE, cx);
     let id = a.id.clone();
     let can_open = pages::tabs::can_open_account(a);
@@ -4901,7 +4901,7 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
     let trouble = side_trouble(a);
     // (Banned: grey, not red, critique 2026-11-13: nothing to do now, Play skips it; red is for a sign-in to do.)
     // What Roblox says of it when it isn't open here (as the Accounts page's dot): in a game elsewhere green, online blue.
-    let presence = a.presence.get("type").and_then(Value::as_str).unwrap_or_default();
+    let presence = a.presence_type();
     let dot = match trouble {
         Some("chip.banned") => MUTED,
         Some(_) => BAD,
@@ -4921,18 +4921,18 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
         None
     } else {
         // When Roblox last saw it online, as the Accounts page says; else when Bloxkeep last opened it.
-        a.presence.get("lastOnline")
-            .and_then(Value::as_str)
-            .and_then(crate::time::iso_secs)
+        a.presence.as_ref()
+            .and_then(|p| p.last_online)
+            .map(|t| t.unix_secs())
             .or_else(|| a.last_used.map(|t| t.unix_secs()))
             .map(|t| crate::time::ago(now - t, &root.i18n))
     };
     // Every row has its second line (a row without one stood shorter, review 1.2): the game here, else the game Roblox
     // says it plays elsewhere, else online, offline or never opened.
     let game = game.or_else(|| {
-        let p = Some(&a.presence)?;
-        match p.get("type").and_then(Value::as_str) {
-            Some("ingame") => Some(p.get("game").and_then(Value::as_str).filter(|g| !g.is_empty()).map(crate::pages::home::clean).unwrap_or_else(|| root.tr("chip.ingame"))),
+        let p = a.presence.as_ref()?;
+        match Some(p.r#type.as_str()) {
+            Some("ingame") => Some(p.game.as_deref().filter(|g| !g.is_empty()).map(crate::pages::home::clean).unwrap_or_else(|| root.tr("chip.ingame"))),
             Some("online") => Some(root.tr("chip.online")),
             _ => None,
         }

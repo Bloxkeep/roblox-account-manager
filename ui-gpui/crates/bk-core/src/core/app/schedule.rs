@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use super::controller::{bool_of, str_of};
@@ -290,11 +290,16 @@ pub fn parse_schedule(a: &Value, old: Option<&PresetSchedule>) -> Res<Option<Pre
     Ok(Some(s))
 }
 
-pub fn schedule_dto(s: Option<&PresetSchedule>) -> Value {
-    match s {
-        None => Value::Null,
-        Some(s) => json!({ "enabled": s.enabled, "time": s.time, "days": s.days, "date": s.date, "stop": s.stop, "stopHours": s.stop_hours, "stopTime": s.stop_time }),
-    }
+pub fn schedule_dto(s: Option<&PresetSchedule>) -> Option<bk_base::state::ScheduleDto> {
+    s.map(|s| bk_base::state::ScheduleDto {
+        enabled: s.enabled,
+        time: s.time.clone(),
+        days: s.days.clone(),
+        date: s.date.clone(),
+        stop: s.stop.clone(),
+        stop_hours: s.stop_hours,
+        stop_time: s.stop_time.clone(),
+    })
 }
 
 /// The next minute this schedule starts at (local time), or None when it never will.

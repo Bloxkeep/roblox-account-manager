@@ -352,7 +352,7 @@ pub fn button(root: &Root, cx: &mut Context<Root>) -> Div {
 fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     let p = &root.picker;
     let rows_of = |key: &str| p.lists.as_ref().and_then(|l| l.get(key)).and_then(Value::as_array).cloned().unwrap_or_default();
-    let saved: Vec<Value> = root.state.settings.as_ref().map(|x| &x.saved_servers).cloned().unwrap_or_default();
+    let saved: &[bk_base::state::SavedServerDto] = &root.state.set().saved_servers;
     // (Popular is left out when Roblox gave none.)
     let tabs: Vec<usize> = (0..TABS.len()).filter(|i| TABS[*i] != "popular" || !rows_of("popular").is_empty()).collect();
     let tab = if tabs.contains(&p.tab) { p.tab } else { 0 };
@@ -399,10 +399,10 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             body = body.child(div().p(px(14.)).text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).child(root.tr("picker.empty.saved")));
         }
         for (i, sv) in saved.iter().enumerate() {
-            let (id, name, link, code) = (s(sv, "id").to_string(), s(sv, "name").to_string(), s(sv, "link").to_string(), s(sv, "code").to_string());
-            let place = int(sv, "placeId");
+            let (id, name, link, code) = (sv.id.clone(), sv.name.clone(), sv.link.clone(), sv.code.clone());
+            let place = sv.place_id;
             let under = [
-                if !s(sv, "gameName").is_empty() { s(sv, "gameName").to_string() } else if place > 0 { root.i18n.tv("dock.placeN", &[("id", &place.to_string())]) } else { String::new() },
+                if !sv.game_name.is_empty() { sv.game_name.clone() } else if place > 0 { root.i18n.tv("dock.placeN", &[("id", &place.to_string())]) } else { String::new() },
                 if link.is_empty() { String::new() } else { root.tr("sv.kindLink") },
                 if code.is_empty() { String::new() } else { root.i18n.tv("sv.kindCode", &[("code", &code)]) },
             ]
@@ -410,7 +410,7 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             .filter(|x| !x.is_empty())
             .collect::<Vec<_>>()
             .join(", ");
-            let pic = Some(s(sv, "iconUrl")).filter(|u| !u.is_empty()).and_then(|u| images::pic(u, cx));
+            let pic = sv.icon_url.as_deref().filter(|u| !u.is_empty()).and_then(|u| images::pic(u, cx));
             let (pick_id, pick_code, copy_id, del_id, del_name) = (id.clone(), code.clone(), id.clone(), id.clone(), name.clone());
             body = body.child(
                 div()

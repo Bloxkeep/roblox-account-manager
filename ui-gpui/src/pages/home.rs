@@ -75,7 +75,7 @@ fn work_out(root: &Root, full: bool) -> Vec<Game> {
     for a in root.accounts() {
         let st = a.state.as_str();
         // (By its start place, where Play goes in, and as the play history names the game.)
-        let Some(place) = a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("placeId")).and_then(Value::as_i64).map(|_| crate::pages::accounts::game_start(a).unwrap_or_default()) else { continue };
+        let Some(place) = a.game().filter(|g| g.place_id > 0).map(|_| crate::pages::accounts::game_start(a).unwrap_or_default()) else { continue };
         // (A window back on Roblox's menu still names its last game: it isn't playing it.)
         if (st != "running" && st != "launching") || crate::pages::accounts::in_menu(a) {
             continue;
@@ -84,8 +84,8 @@ fn work_out(root: &Root, full: bool) -> Vec<Game> {
             Some(g) => g.accounts.push(std::rc::Rc::new(a.clone())),
             None => now.push(Game {
                 place,
-                name: clean(a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("name")).and_then(Value::as_str).unwrap_or_default()),
-                icon: a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("iconUrl")).and_then(Value::as_str).map(str::to_string),
+                name: clean(a.game().map_or("", |g| g.name.as_str())),
+                icon: a.game().and_then(|g| g.icon_url.clone()),
                 accounts: vec![std::rc::Rc::new(a.clone())],
                 hours: 0.,
                 last: 0.,
@@ -112,10 +112,10 @@ fn work_out(root: &Root, full: bool) -> Vec<Game> {
     // No play history (yet): the games put in the Play box lately instead (Home.tsx's recentGames).
     if recent.is_empty() {
         for g in root.state.settings.as_ref().map(|x| &x.recent_games).into_iter().flatten().take(if full { usize::MAX } else { 8 }) {
-            let place = g.get("placeId").and_then(Value::as_i64).unwrap_or(0);
-            let name = clean(g.get("name").and_then(Value::as_str).unwrap_or_default());
+            let place = g.place_id;
+            let name = clean(&g.name);
             if place > 0 && !name.is_empty() && !now.iter().any(|x| x.place == place || bare(&x.name) == bare(&name)) {
-                let icon = g.get("iconUrl").and_then(Value::as_str).map(str::to_string);
+                let icon = g.icon_url.clone();
                 recent.push((0., Game { place, name, icon, accounts: Vec::new(), hours: 0., last: 0. }));
             }
         }
@@ -1822,7 +1822,7 @@ fn account_ids(root: &Root) -> std::rc::Rc<std::collections::HashSet<String>> {
 /// The presets, each with its game's icon, which game and how many accounts, and Run: as many as two rows of the
 /// page's grid hold.
 fn presets(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
-    let presets: Vec<Value> = root.state.settings.as_ref().map(|x| &x.presets).cloned().unwrap_or_default();
+    let presets: &[bk_base::state::PresetDto] = &root.state.set().presets;
     let (cols, card_w) = grid_fit(width, 300., GRID_GAP);
     // Fewer presets than the row holds: they share it (two to a row at least), with room for their schedule line.
     let card_w = if !presets.is_empty() && presets.len() < cols {
@@ -1834,29 +1834,24 @@ fn presets(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
     let alive = account_ids(root);
     let mut cards = grid(GRID_GAP).pb(px(4.));
     for (i, p) in presets.iter().take(cols * 2).enumerate() {
-        let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-        let n = p
-            .get("accountIds")
-            .and_then(Value::as_array)
-            .map(|ids| ids.iter().filter(|id| id.as_str().is_some_and(|x| alive.contains(x))).count())
-            .unwrap_or(0) as i64;
-        let game = if s("gameName").is_empty() { root.tr("ps.noGame") } else { clean(&s("gameName")) };
-        let pic = p.get("iconUrl").and_then(Value::as_str).and_then(|u| images::pic_sq(u, 44., cx));
-        let id = s("id");
+        let n = p.account_ids.iter().filter(|x| alive.contains(x.as_str())).count() as i64;
+        let game = if p.game_name.is_empty() { root.tr("ps.noGame") } else { clean(&p.game_name) };
+        let pic = p.icon_url.as_deref().and_then(|u| images::pic_sq(u, 44., cx));
+        let id = p.id.clone();
         // When it is set to run, and next (the Presets tab's line): the one thing worth knowing about a preset here.
         // (A time set but switched off: "Schedule off", as the Presets tab says it; no time, "No schedule".)
-        let timed = p.get("schedule").filter(|sc| !sc.get("time").and_then(Value::as_str).unwrap_or_default().is_empty());
-        let off = timed.is_some_and(|sc| !sc.get("enabled").and_then(Value::as_bool).unwrap_or(false));
+        let timed = p.schedule.as_ref().filter(|sc| !sc.time.is_empty());
+        let off = timed.is_some_and(|sc| !sc.enabled);
         let when = timed.filter(|_| !off).map(|sc| {
             let at = crate::pages::auto::schedule_text(root, sc);
-            let next = sc.get("date").and_then(Value::as_str).unwrap_or_default().is_empty().then(|| crate::pages::auto::next_text(root, p)).flatten();
+            let next = sc.date.is_empty().then(|| crate::pages::auto::next_text(root, p)).flatten();
             match next {
                 Some(n) => format!("{at}, {n}"),
                 None => at,
             }
         });
         // (Of its game's colour, as an account's card is of the game it plays.)
-        let (ground, ground_hot, edge, edge_hot) = toned(if rich() { p.get("iconUrl").and_then(Value::as_str).and_then(|u| images::tone(u, cx)) } else { None });
+        let (ground, ground_hot, edge, edge_hot) = toned(if rich() { p.icon_url.as_deref().and_then(|u| images::tone(u, cx)) } else { None });
         // The card opens the preset to change it; its Play button runs it.
         let open = p.clone();
         cards = cards.child(crate::kit::block_card(("preset", i))
@@ -1897,7 +1892,7 @@ fn presets(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
                         .flex()
                         .flex_col()
                         .gap(px(3.))
-                        .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(s("name")))
+                        .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(p.name.clone()))
                         // (One line whatever the game is called: its name is cut, the count stays. As facts that wrap,
                         // a long name sent the count to a line of its own and that card stood taller than the others in
                         // its row, the name cut with no "…": the shot with long names, 2026-11-18.)

@@ -167,16 +167,13 @@ pub(crate) fn server_of(a: &AccountDto) -> Option<(i64, String)> {
     if is_local(a) && conn(a) == "ingame" {
         if let Some(found) = pick(
             a.session.as_ref().and_then(|x| x.job_id.as_ref()).map(|v| v.as_str()),
-            [a.session.as_ref().and_then(|x| x.job_place_id.as_ref()).copied(), a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("placeId")).and_then(Value::as_i64)],
+            [a.session.as_ref().and_then(|x| x.job_place_id.as_ref()).copied(), a.game().map(|g| g.place_id)],
         ) {
             return Some(found);
         }
     }
-    if a.presence.get("type").and_then(Value::as_str) == Some("ingame") {
-        return pick(
-            a.presence.get("jobId").and_then(Value::as_str),
-            [a.presence.get("joinPlaceId").and_then(Value::as_i64), a.presence.get("placeId").and_then(Value::as_i64)],
-        );
+    if let Some(p) = a.presence.as_ref().filter(|p| p.r#type == "ingame") {
+        return pick(p.job_id.as_deref(), [p.join_place_id, p.place_id]);
     }
     None
 }
