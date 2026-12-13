@@ -709,6 +709,9 @@ impl App {
                 let info = self.controller.games.borrow().get(&id).cloned().flatten();
                 json!({
                     "placeId": id,
+                    // The game's start place: where a join with no server goes in (a game's other places may take
+                    // only its own teleports, and Roblox refuses a plain join to them with status 12, Error Code 524).
+                    "startPlaceId": info.as_ref().map(|g| g.place_id).filter(|p| *p > 0).unwrap_or(id),
                     "name": info.as_ref().map(|g| g.name.clone()).unwrap_or_default(),
                     "iconUrl": info.and_then(|g| g.icon_url),
                 })

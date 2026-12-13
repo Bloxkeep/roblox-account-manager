@@ -2678,7 +2678,7 @@ impl Root {
     }
 
     /// Puts dropped accounts back in their game, as app.js's rejoinOne does for each (the server they were on is gone):
-    /// the game it was in (its server's place, its session's game, else the game Roblox says it is in), else the game in
+    /// the game it was in (its start place, else its server's place, its session's game, else the game Roblox says it is in), else the game in
     /// the Accounts bar's box, else Roblox's home. One at a time: the core takes one launch at once and refuses the
     /// others ("Already launching").
     pub fn rejoin(&mut self, accounts: &[Value], cx: &mut Context<Self>) {
@@ -2688,10 +2688,12 @@ impl Root {
             .filter_map(|a| {
                 let id = a.get("id").and_then(Value::as_str)?;
                 let presence = (a.pointer("/presence/type").and_then(Value::as_str) == Some("ingame")).then(|| a.pointer("/presence/placeId").and_then(Value::as_i64)).flatten();
+                // (Its game's start place first: with no server to join, a game's other places may refuse it.)
                 let place = a
-                    .pointer("/session/jobPlaceId")
+                    .pointer("/session/game/startPlaceId")
                     .and_then(Value::as_i64)
                     .filter(|p| *p > 0)
+                    .or_else(|| a.pointer("/session/jobPlaceId").and_then(Value::as_i64).filter(|p| *p > 0))
                     .or_else(|| a.pointer("/session/game/placeId").and_then(Value::as_i64).filter(|p| *p > 0))
                     .or(presence.filter(|p| *p > 0))
                     .or(dock);
@@ -3871,7 +3873,7 @@ impl Root {
         // On Home the stage says it itself (with its Rejoin) when they all dropped from the game on it.
         if self.page == Page::Home {
             let hero = pages::home::hero_place(self);
-            if hero.is_some() && dropped.iter().all(|a| a.pointer("/session/game/placeId").and_then(Value::as_i64) == hero) {
+            if hero.is_some() && dropped.iter().all(|a| a.pointer("/session/game/placeId").is_some() && pages::accounts::game_start(a) == hero) {
                 return None;
             }
         }

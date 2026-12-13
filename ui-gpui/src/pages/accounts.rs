@@ -522,6 +522,11 @@ pub(crate) fn game_name(a: &Value) -> Option<String> {
         .or_else(|| (presence(a) == "ingame").then(|| a.pointer("/presence/game").and_then(Value::as_str)).flatten())
         .map(crate::pages::home::clean)
 }
+/// The start place of the game the account is in: where a join with no server goes (a game's other places may take only
+/// its own teleports; Roblox refuses a plain join to them, Error Code 524).
+pub(crate) fn game_start(a: &Value) -> Option<i64> {
+    a.pointer("/session/game/startPlaceId").and_then(Value::as_i64).filter(|p| *p > 0).or_else(|| game_place(a))
+}
 pub(crate) fn game_place(a: &Value) -> Option<i64> {
     a.pointer("/session/game/placeId").and_then(Value::as_i64).or_else(|| a.pointer("/presence/placeId").and_then(Value::as_i64)).filter(|p| *p > 0)
 }

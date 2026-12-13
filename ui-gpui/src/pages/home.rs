@@ -73,7 +73,8 @@ fn work_out(root: &Root, full: bool) -> Vec<Game> {
     let mut now: Vec<Game> = Vec::new();
     for a in root.accounts() {
         let st = a.get("state").and_then(Value::as_str).unwrap_or_default();
-        let Some(place) = a.pointer("/session/game/placeId").and_then(Value::as_i64) else { continue };
+        // (By its start place, where Play goes in, and as the play history names the game.)
+        let Some(place) = a.pointer("/session/game/placeId").and_then(Value::as_i64).map(|_| crate::pages::accounts::game_start(a).unwrap_or_default()) else { continue };
         // (A window back on Roblox's menu still names its last game: it isn't playing it.)
         if (st != "running" && st != "launching") || crate::pages::accounts::in_menu(a) {
             continue;
