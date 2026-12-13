@@ -1387,8 +1387,8 @@ impl Root {
                 }
                 _ => {}
             }
-            if let Some(cmd) = which.strip_prefix("send:") {
-                return r.send(cmd, json!({}));
+            if let Some(cmd) = which.strip_prefix("send:").and_then(|name| Cmd::from_json(name, &Value::Null)) {
+                return r.send(cmd);
             }
             // BLOXKEEP_SHOT_PW=2fa (a username the mock answers by): the sign-in sent with it, for its next step.
             if let (true, Ok(user)) = (which == "add", std::env::var("BLOXKEEP_SHOT_PW")) {
@@ -2064,7 +2064,7 @@ impl Root {
         // BLOXKEEP_SHOT_PRESET=p1 (a preset's id) or "new": the preset form open.
         #[cfg(feature = "shot")]
         if let (Ok(id), true) = (std::env::var("BLOXKEEP_SHOT_PRESET"), self.auto.form.is_none() && !self.accounts().is_empty()) {
-            let p = self.state.set().presets.iter().find(|p| p.get("id").and_then(Value::as_str) == Some(id.as_str())).cloned();
+            let p = self.state.set().presets.iter().find(|p| p.id == id).cloned();
             pages::preset_form::open(self, p, window, cx);
             // BLOXKEEP_SHOT_PRESET_FIND="blox": the form's game box searched for those words.
             if let Ok(q) = std::env::var("BLOXKEEP_SHOT_PRESET_FIND") {
