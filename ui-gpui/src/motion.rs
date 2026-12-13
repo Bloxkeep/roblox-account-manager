@@ -146,7 +146,25 @@ fn placed(paint: Paint) -> impl IntoElement {
                     paint(bounds, now(cx), window, cx);
                     return;
                 }
-                let place = Place { bounds, mask: window.content_mask(), opacity: window.element_opacity(), rounded: window.rounded_clips(), hitbox: hitbox.id, paint: paint.clone(), owner: crate::shell::parts::owner(window) };
+                let owner = crate::shell::parts::owner(window);
+                // (Outside the page's parts, a dialog or a menu: painted here, where it lies among what is painted
+                // round it. The layer lies under the dialogs: a waiting spinner in one was drawn behind it, and only
+                // the room it took showed, pushing its words aside.)
+                if owner.is_none() {
+                    let paint = paint.clone();
+                    window.paint_live(
+                        Rc::new(move |window, cx| {
+                            let t = now(cx);
+                            paint(bounds, t, window, cx);
+                            if t.is_some() {
+                                ask_step(window, cx);
+                            }
+                        }),
+                        cx,
+                    );
+                    return;
+                }
+                let place = Place { bounds, mask: window.content_mask(), opacity: window.element_opacity(), rounded: window.rounded_clips(), hitbox: hitbox.id, paint: paint.clone(), owner };
                 PLACES.with(|p| p.borrow_mut().push(place));
             },
         )
