@@ -1,6 +1,7 @@
 // The month's Recap as a picture to keep or share: the last page's player card (recap_shape lays it out for both) on
 // the dark ground with its rays and blocks. Drawn off-screen with tiny-skia, the app's own font (Be Vietnam Pro;
 // Windows' fonts for any letter it lacks), written out as PNG. The page gives the words, already in the language shown.
+use bk_base::cmd::{RecapCard, RecapStat};
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -28,10 +29,6 @@ fn mark_svg(name: &str) -> Option<&'static [u8]> {
 
 fn rgb(v: u32) -> Rgb {
     Rgb { r: (v >> 16 & 255) as u8, g: (v >> 8 & 255) as u8, b: (v & 255) as u8 }
-}
-
-fn text(v: &Value, key: &str) -> String {
-    v.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
 /// An SVG drawn at `size` at (x, y); `ink` takes the place of its black strokes (none: its own colours, the logo).
@@ -81,9 +78,9 @@ fn block(pixmap: &mut Pixmap, x: f32, y: f32, side: f32, turn: f32, face: u32, b
 }
 
 /// The picture of `spec` (see pages/recap.rs `card_spec`) as PNG bytes.
-pub fn render(spec: &Value, ct: &Cancel) -> Res<Vec<u8>> {
+pub fn render(spec: &RecapCard, ct: &Cancel) -> Res<Vec<u8>> {
     let mut pictures: HashMap<String, Pixmap> = HashMap::new();
-    for url in [text(spec, "art"), text(spec, "face")].into_iter().filter(|u| !u.is_empty()) {
+    for url in [spec.art.clone(), spec.face.clone()].into_iter().filter(|u| !u.is_empty()) {
         if let Some(picture) = load_avatar(&url, ct).and_then(|bytes| decode(&bytes)) {
             pictures.insert(url, picture);
         }
@@ -126,15 +123,15 @@ pub fn render(spec: &Value, ct: &Cancel) -> Res<Vec<u8>> {
     // The head.
     draw_svg(&mut pixmap, LOGO_SVG, None, cx + LOGO_X, cy + LOGO_Y, LOGO);
     let brand_f = semibold(BRAND);
-    let brand = text(spec, "brand");
+    let brand = spec.brand.clone();
     let bw = width(&fonts, brand_f, &brand);
     put(&mut pixmap, &fonts, brand_f, &brand, rgb(YELLOW), cx + CARD_W - PAD - 8. - bw, cy + TITLE_Y + (TITLE - BRAND) * LINE / 2.);
-    let (tf, title) = fitted(&fonts, &text(spec, "title"), TITLE, 24., CARD_W - PAD - 8. - bw - 24. - TITLE_X, true);
+    let (tf, title) = fitted(&fonts, &spec.title.clone(), TITLE, 24., CARD_W - PAD - 8. - bw - 24. - TITLE_X, true);
     put(&mut pixmap, &fonts, tf, &title, rgb(TEXT), cx + TITLE_X, cy + TITLE_Y);
 
     // The game's picture, the face on its tile over the picture's foot.
     let art = rounded(cx + PAD, cy + ART_Y, inner(), ART_H, ART_R);
-    match pictures.get(&text(spec, "art")) {
+    match pictures.get(&spec.art.clone()) {
         Some(p) => {
             let mask = clip_of(&pixmap, &art);
             draw_cover(&mut pixmap, p, cx + PAD, cy + ART_Y, inner(), ART_H, mask.as_ref());
@@ -145,19 +142,19 @@ pub fn render(spec: &Value, ct: &Cancel) -> Res<Vec<u8>> {
     fill_path(&mut pixmap, &rounded(fx, fy + FACE_DEPTH, FACE, FACE, FACE_R), rgb(YELLOW_BASE), None);
     let tile = rounded(fx, fy, FACE, FACE, FACE_R);
     fill_path(&mut pixmap, &tile, rgb(IVORY), None);
-    if let Some(p) = pictures.get(&text(spec, "face")) {
+    if let Some(p) = pictures.get(&spec.face.clone()) {
         let mask = clip_of(&pixmap, &tile);
         draw_cover(&mut pixmap, p, fx, fy, FACE, FACE, mask.as_ref());
     }
     let room = CARD_W - PAD - NAME_X;
-    let (nf, name) = fitted(&fonts, &text(spec, "name"), NAME, 28., room, true);
+    let (nf, name) = fitted(&fonts, &spec.name.clone(), NAME, 28., room, true);
     put(&mut pixmap, &fonts, nf, &name, rgb(TEXT), cx + NAME_X, cy + NAME_Y);
-    let (sf, sub) = fitted(&fonts, &text(spec, "sub"), SUB, 20., room, false);
+    let (sf, sub) = fitted(&fonts, &spec.sub.clone(), SUB, 20., room, false);
     put(&mut pixmap, &fonts, sf, &sub, rgb(MUTED), cx + NAME_X, cy + SUB_Y);
 
     // The player type, its mark before it.
     let (mx, my) = (cx + PAD + 8., cy + TYPE_Y + (TYPE * LINE - MARK) / 2.);
-    let mark = text(spec, "mark");
+    let mark = spec.mark.clone();
     match mark_svg(&mark) {
         Some(svg) => draw_svg(&mut pixmap, svg, Some(rgb(YELLOW)), mx, my, MARK),
         None => {
@@ -167,22 +164,22 @@ pub fn render(spec: &Value, ct: &Cancel) -> Res<Vec<u8>> {
         }
     }
     let tx = mx + MARK + 20.;
-    let (pf, persona) = fitted(&fonts, &text(spec, "persona"), TYPE, 32., cx + CARD_W - PAD - tx, true);
+    let (pf, persona) = fitted(&fonts, &spec.persona.clone(), TYPE, 32., cx + CARD_W - PAD - tx, true);
     put(&mut pixmap, &fonts, pf, &persona, rgb(YELLOW), tx, cy + TYPE_Y + (TYPE - pf.size) * LINE / 2.);
 
     // The month's hours.
-    let (gf, big) = fitted(&fonts, &text(spec, "big"), BIG, 80., inner(), true);
+    let (gf, big) = fitted(&fonts, &spec.big.clone(), BIG, 80., inner(), true);
     put(&mut pixmap, &fonts, gf, &big, rgb(TEXT), cx + PAD - 6., cy + BIG_Y + (BIG - gf.size) * LINE / 2.);
 
     // Three figures along the foot.
-    let stats: Vec<&Value> = spec.get("stats").and_then(Value::as_array).map(|a| a.iter().take(3).collect()).unwrap_or_default();
+    let stats: Vec<&RecapStat> = spec.stats.iter().take(3).collect();
     for (i, s) in stats.iter().enumerate() {
         let (x, w) = stat_box(i);
         let (x, y) = (cx + x, cy + STAT_Y);
         fill_path(&mut pixmap, &rounded(x, y, w, STAT_H, STAT_R), rgb(RAISED), None);
-        let (vf, value) = fitted(&fonts, &text(s, "value"), STAT_VALUE, 30., w - 48., true);
+        let (vf, value) = fitted(&fonts, &s.value, STAT_VALUE, 30., w - 48., true);
         put(&mut pixmap, &fonts, vf, &value, rgb(TEXT), x + 26., y + 22. + (STAT_VALUE - vf.size) * LINE / 2.);
-        let (lf, label) = fitted(&fonts, &text(s, "label"), STAT_LABEL, 18., w - 50., false);
+        let (lf, label) = fitted(&fonts, &s.label, STAT_LABEL, 18., w - 50., false);
         put(&mut pixmap, &fonts, lf, &label, rgb(MUTED), x + 28., y + 96.);
     }
     pixmap.encode_png().map_err(|e| Fail::other(format!("Recap card: {e}")))
@@ -193,6 +190,6 @@ pub fn render(spec: &Value, ct: &Cancel) -> Res<Vec<u8>> {
 pub fn check(spec_file: &str, out: &str) -> Res<()> {
     let spec: Value = serde_json::from_str(&std::fs::read_to_string(spec_file).map_err(|e| Fail::other(e.to_string()))?)
         .map_err(|e| Fail::other(e.to_string()))?;
-    let png = render(&spec, &Cancel::new())?;
+    let png = render(&RecapCard::from_json(&spec), &Cancel::new())?;
     std::fs::write(out, png).map_err(|e| Fail::other(e.to_string()))
 }

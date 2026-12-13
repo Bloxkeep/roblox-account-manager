@@ -7,11 +7,11 @@
 // What's new (ui/src/WhatsNew.tsx; app.js's showWhatsNew): the newest release first, its headline features (each may
 // lead to a place), then what is new, improved, fixed and removed; the releases skipped since fold below. Shown by
 // itself after an update (the app's state carries whatsNew once), and from Settings.
-use bk_base::cmd::Cmd;
+use bk_base::cmd::{Cmd, FeedbackAsk};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::json;
 use crate::val::s;
 use bk_base::state::ReleaseDto;
 use crate::ask::answer;
@@ -45,13 +45,13 @@ pub fn edited(r: &mut Root) {
     r.extras.error = None;
 }
 
-fn values(r: &Root, cx: &App) -> Value {
-    json!({
-        "kind": if r.extras.idea { "idea" } else { "bug" },
-        "text": r.fb_text.read(cx).value().to_string(),
-        "contact": r.fb_contact.read(cx).value().to_string(),
-        "log": r.extras.log,
-    })
+fn values(r: &Root, cx: &App) -> FeedbackAsk {
+    FeedbackAsk {
+        kind: if r.extras.idea { "idea" } else { "bug" }.into(),
+        text: r.fb_text.read(cx).value().to_string(),
+        contact: r.fb_contact.read(cx).value().to_string(),
+        log: r.extras.log,
+    }
 }
 
 fn send(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
@@ -59,7 +59,7 @@ fn send(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return;
     }
     let v = values(r, cx);
-    if s(&v, "text").trim().chars().count() < 3 {
+    if v.text.trim().chars().count() < 3 {
         r.extras.error = Some(r.tr("fb.needText"));
         window.refresh();
         return;

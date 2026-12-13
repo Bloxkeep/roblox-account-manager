@@ -1,7 +1,7 @@
 // The window's frame, "Tiết chế": the icon rail on the left, the search and the main action on top, the place in a
 // panel, the accounts in a column beside it, and the line of Roblox's figures at the bottom. It holds what the app
 // sent (state, metrics) and the line to it; the places draw from that.
-use bk_base::cmd::{Cmd, RobloxConfigPatch, SettingsPatch};
+use bk_base::cmd::{Cmd, MonitorAreaMsg, MonitorBox, MonitorShown, RobloxConfigPatch, SettingsPatch};
 use std::time::Duration;
 
 use futures::{StreamExt, channel::mpsc};
@@ -5268,16 +5268,16 @@ impl Live {
                 let msg = match area {
                     Some(a) => {
                         let covers = me.covers.borrow();
-                        let pictures: Vec<Value> = me
+                        let pictures: Vec<MonitorBox> = me
                             .boxes
                             .borrow()
                             .iter()
                             .filter(|(_, _, b)| !covers.iter().any(|(_, c)| c.intersects(b)))
-                            .map(|(_, id, b)| json!({ "id": id, "x": n(b.origin.x), "y": n(b.origin.y), "w": n(b.size.width), "h": n(b.size.height) }))
+                            .map(|(_, id, b)| MonitorBox { id: id.clone(), x: n(b.origin.x), y: n(b.origin.y), w: n(b.size.width), h: n(b.size.height) })
                             .collect();
-                        json!({ "x": n(a.origin.x), "y": n(a.origin.y), "w": n(a.size.width), "h": n(a.size.height), "scale": window.scale_factor(), "pictures": pictures })
+                        MonitorAreaMsg::Shown(MonitorShown { x: n(a.origin.x), y: n(a.origin.y), w: n(a.size.width), h: n(a.size.height), scale: f64::from(window.scale_factor()), pictures })
                     }
-                    None => json!({ "hidden": true }),
+                    None => MonitorAreaMsg::Hidden { hidden: true },
                 };
                 // (Those noted outside the parts are noted again before the next frame's report.)
                 if me.area.borrow().as_ref().is_some_and(|(o, _)| o.is_none()) {
@@ -5285,7 +5285,7 @@ impl Live {
                 }
                 me.boxes.borrow_mut().retain(|(o, ..)| o.is_some());
                 me.covers.borrow_mut().retain(|(o, _)| o.is_some());
-                let text = msg.to_string();
+                let text = serde_json::to_string(&msg).unwrap_or_default();
                 if *me.sent.borrow() != text {
                     *me.sent.borrow_mut() = text;
                     if let Some(l) = &link {

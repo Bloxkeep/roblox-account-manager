@@ -159,7 +159,7 @@ pub enum Cmd {
     OpenWebsiteBlank,
     OpenDataFolder,
     ShowPath { which: String },
-    MonitorArea(Value),
+    MonitorArea(MonitorAreaMsg),
     MonitorAct { id: String, what: String },
     MonitorLane { ids: Vec<String>, what: String },
     SetNotifications { enabled: bool, kind: Option<String> },
@@ -186,7 +186,7 @@ pub enum Cmd {
     SetAskVault { enabled: bool },
     PickLauncher,
     RecapMonths,
-    RecapPicture(Value),
+    RecapPicture(RecapPictureAsk),
     Recap { month: Option<String> },
     PlayStats { game: Option<String>, days: i64 },
     TodayStrips,
@@ -236,8 +236,8 @@ pub enum Cmd {
     OpenGitHub,
     OpenDiscord,
     OpenDiscordApp,
-    FeedbackPreview(Value),
-    SendFeedback(Value),
+    FeedbackPreview(FeedbackAsk),
+    SendFeedback(FeedbackAsk),
     RobloxSignIn { id: Option<String> },
     /// A shot's own: the page mock (ui/dev/mock.js) plays a theme video; the core knows no such command.
     DebugCustomTheme { picture: String, video: bool },
@@ -641,7 +641,7 @@ impl Cmd {
             "openWebsiteBlank" => Cmd::OpenWebsiteBlank,
             "openDataFolder" => Cmd::OpenDataFolder,
             "showPath" => Cmd::ShowPath { which: text(a, "which") },
-            "monitorArea" => Cmd::MonitorArea(a.clone()),
+            "monitorArea" => Cmd::MonitorArea(MonitorAreaMsg::from_json(a)),
             "monitorAct" => Cmd::MonitorAct { id: text(a, "id"), what: text(a, "what") },
             "monitorLane" => Cmd::MonitorLane { ids: texts(a, "ids"), what: text(a, "what") },
             "setNotifications" => Cmd::SetNotifications { enabled: yes(a, "enabled"), kind: opt_text(a, "kind") },
@@ -668,7 +668,7 @@ impl Cmd {
             "setAskVault" => Cmd::SetAskVault { enabled: yes(a, "enabled") },
             "pickLauncher" => Cmd::PickLauncher,
             "recapMonths" => Cmd::RecapMonths,
-            "recapPicture" => Cmd::RecapPicture(a.clone()),
+            "recapPicture" => Cmd::RecapPicture(RecapPictureAsk::from_json(a)),
             "recap" => Cmd::Recap { month: opt_text(a, "month") },
             "playStats" => Cmd::PlayStats { game: opt_text(a, "game"), days: whole(a, "days") },
             "todayStrips" => Cmd::TodayStrips,
@@ -724,8 +724,8 @@ impl Cmd {
             "openGitHub" => Cmd::OpenGitHub,
             "openDiscord" => Cmd::OpenDiscord,
             "openDiscordApp" => Cmd::OpenDiscordApp,
-            "feedbackPreview" => Cmd::FeedbackPreview(a.clone()),
-            "sendFeedback" => Cmd::SendFeedback(a.clone()),
+            "feedbackPreview" => Cmd::FeedbackPreview(FeedbackAsk::from_json(a)),
+            "sendFeedback" => Cmd::SendFeedback(FeedbackAsk::from_json(a)),
             "robloxSignIn" => Cmd::RobloxSignIn { id: opt_text(a, "id") },
             "debugCustomTheme" => Cmd::DebugCustomTheme { picture: text(a, "picture"), video: yes(a, "video") },
             _ => return None,
@@ -1301,6 +1301,126 @@ fn opt_event(a: &Value, k: &str) -> Option<DiscordEventSwitch> {
 }
 fn opt_ping(a: &Value, k: &str) -> Option<DiscordPingPick> {
     field(a, k).filter(|v| v.is_object()).map(|p| DiscordPingPick { kind: text(p, "kind"), value: text(p, "value") })
+}
+
+/// Where the Roblox tab's live pictures go in the window (CSS pixels), or that it isn't showing.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MonitorAreaMsg {
+    Shown(MonitorShown),
+    Hidden { hidden: bool },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct MonitorShown {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub scale: f64,
+    pub pictures: Vec<MonitorBox>,
+}
+
+/// One window's picture: its window handle as text, and its box.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct MonitorBox {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl MonitorAreaMsg {
+    /// Read leniently from the wire: a number missing or of the wrong kind is NaN (refused by the core's checks); a
+    /// picture that isn't an object is left out.
+    pub fn from_json(a: &Value) -> MonitorAreaMsg {
+        if yes(a, "hidden") {
+            return MonitorAreaMsg::Hidden { hidden: true };
+        }
+        let pictures = field(a, "pictures")
+            .and_then(Value::as_array)
+            .map(|l| l.iter().filter(|p| p.is_object()).map(|p| MonitorBox { id: text(p, "id"), x: real(p, "x"), y: real(p, "y"), w: real(p, "w"), h: real(p, "h") }).collect())
+            .unwrap_or_default();
+        MonitorAreaMsg::Shown(MonitorShown { x: real(a, "x"), y: real(a, "y"), w: real(a, "w"), h: real(a, "h"), scale: real(a, "scale"), pictures })
+    }
+}
+
+fn real(a: &Value, k: &str) -> f64 {
+    field(a, k).and_then(Value::as_f64).unwrap_or(f64::NAN)
+}
+
+/// The month's player card, in the words of the language shown (the window draws it, the core makes its picture).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct RecapCard {
+    pub brand: String,
+    pub title: String,
+    pub art: String,
+    pub face: String,
+    pub name: String,
+    pub sub: String,
+    pub persona: String,
+    pub mark: String,
+    pub big: String,
+    /// Up to three figures along the foot.
+    pub stats: Vec<RecapStat>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct RecapStat {
+    pub value: String,
+    pub label: String,
+}
+
+/// recapPicture: the card put on the clipboard (`copy`), or saved where the person picks (the save box's words).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecapPictureAsk {
+    #[serde(flatten)]
+    pub card: RecapCard,
+    pub file: String,
+    pub copy: bool,
+    pub save_title: String,
+    pub filter: String,
+}
+
+impl RecapCard {
+    /// Read leniently (a word missing or not text is ""; a figure that isn't an object is left out).
+    pub fn from_json(a: &Value) -> RecapCard {
+        RecapCard {
+            brand: text(a, "brand"),
+            title: text(a, "title"),
+            art: text(a, "art"),
+            face: text(a, "face"),
+            name: text(a, "name"),
+            sub: text(a, "sub"),
+            persona: text(a, "persona"),
+            mark: text(a, "mark"),
+            big: text(a, "big"),
+            stats: field(a, "stats").and_then(Value::as_array).map(|l| l.iter().filter(|s| s.is_object()).map(|s| RecapStat { value: text(s, "value"), label: text(s, "label") }).collect()).unwrap_or_default(),
+        }
+    }
+}
+
+impl RecapPictureAsk {
+    pub fn from_json(a: &Value) -> RecapPictureAsk {
+        RecapPictureAsk { card: RecapCard::from_json(a), file: text(a, "file"), copy: yes(a, "copy"), save_title: text(a, "saveTitle"), filter: text(a, "filter") }
+    }
+}
+
+/// Feedback as written in its box: "bug" or "idea", the words, how to reach the person, and whether error.log goes too.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct FeedbackAsk {
+    pub kind: String,
+    pub text: String,
+    pub contact: String,
+    pub log: bool,
+}
+
+impl FeedbackAsk {
+    pub fn from_json(a: &Value) -> FeedbackAsk {
+        FeedbackAsk { kind: text(a, "kind"), text: text(a, "text"), contact: text(a, "contact"), log: yes(a, "log") }
+    }
 }
 
 #[cfg(test)]

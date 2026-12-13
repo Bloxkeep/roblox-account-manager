@@ -1,6 +1,7 @@
 //! The month's Recap: the story of every account's play over one local calendar month, from the stays the vault keeps
 //! (90 days of them, so the last three months can be looked back on) and the month's tally of rejoins.
 
+use bk_base::cmd::RecapPictureAsk;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -124,16 +125,15 @@ impl App {
 
     /// The month's card as a picture (core/recap_card.rs, from the page's words): put on the clipboard, or saved where
     /// the user picks. The path saved to; true once copied; null when the save was called off.
-    pub async fn recap_picture(&self, a: &Value) -> Res<Value> {
-        let spec = a.clone();
+    pub async fn recap_picture(&self, a: &RecapPictureAsk) -> Res<Value> {
+        let spec = a.card.clone();
         let png = rt::blocking(move || crate::core::recap_card::render(&spec, &Cancel::new())).await?;
-        if a.get("copy").and_then(Value::as_bool).unwrap_or(false) {
+        if a.copy {
             let copied = rt::blocking(move || crate::core::ui::copy_picture(&png)).await;
             return if copied { Ok(json!(true)) } else { Err(Fail::other("Recap: the clipboard was busy")) };
         }
-        let word = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-        let file: String = word("file").chars().filter(|c| !r#"\/:*?"<>|"#.contains(*c)).collect();
-        let (title, filter) = (word("saveTitle"), format!("{} (*.png)|*.png", word("filter")));
+        let file: String = a.file.chars().filter(|c| !r#"\/:*?"<>|"#.contains(*c)).collect();
+        let (title, filter) = (a.save_title.clone(), format!("{} (*.png)|*.png", a.filter));
         let dir = crate::core::ui::pictures_folder().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
         let owner = self.controller.owner.get();
         let picked = rt::blocking(move || crate::core::ui::modal(|| crate::core::app::settings::save_file_dialog(owner, &title, &filter, &file, &dir))).await;

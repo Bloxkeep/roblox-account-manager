@@ -1,4 +1,5 @@
 // AppController.Monitor.cs: the game monitor tab (monitor_tab.rs): every Roblox window on this PC with its account.
+use bk_base::cmd::{MonitorAreaMsg, MonitorShown};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -9,7 +10,6 @@ use std::{
 use serde_json::{Value, json};
 
 use super::App;
-use super::controller::{JsonKind, bool_of, has, str_of};
 use super::state::log_connection;
 use crate::core::{
     base::{Guid, Res, Stamp},
@@ -80,31 +80,22 @@ fn sane(x: f64, y: f64, w: f64, h: f64) -> bool {
     w >= 1.0 && h >= 1.0 && w < MONITOR_MAX && h < MONITOR_MAX && x.abs() < MONITOR_MAX && y.abs() < MONITOR_MAX
 }
 
-fn num(a: &Value, name: &str) -> f64 {
-    if has(a, name, JsonKind::Number) { a[name].as_f64().unwrap_or(f64::NAN) } else { f64::NAN }
-}
-
 /// Nothing absurd or missing from the page reaches the window's layout; a picture that is, is left out.
-pub fn parse_monitor_area(a: &Value) -> Option<MonitorArea> {
-    let (x, y, w, h, scale) = (num(a, "x"), num(a, "y"), num(a, "w"), num(a, "h"), num(a, "scale"));
+pub fn parse_monitor_area(a: &MonitorShown) -> Option<MonitorArea> {
+    let (x, y, w, h, scale) = (a.x, a.y, a.w, a.h, a.scale);
     if !sane(x, y, w, h) || !(scale >= 0.25 && scale <= 8.0) {
         return None;
     }
     let mut pictures = Vec::new();
-    if has(a, "pictures", JsonKind::Array) {
-        for p in a["pictures"].as_array().into_iter().flatten().take(200) {
-            if !p.is_object() {
-                continue;
-            }
-            // long.TryParse(Integer, Invariant): optional sign and surrounding white space.
-            let Ok(hwnd) = str_of(p, "id").trim().parse::<i64>() else { continue };
-            if hwnd == 0 {
-                continue;
-            }
-            let (px, py, pw, ph) = (num(p, "x"), num(p, "y"), num(p, "w"), num(p, "h"));
-            if sane(px, py, pw, ph) {
-                pictures.push(MonitorPicture { hwnd: hwnd as isize, x: px, y: py, width: pw, height: ph });
-            }
+    for p in a.pictures.iter().take(200) {
+        // long.TryParse(Integer, Invariant): optional sign and surrounding white space.
+        let Ok(hwnd) = p.id.trim().parse::<i64>() else { continue };
+        if hwnd == 0 {
+            continue;
+        }
+        let (px, py, pw, ph) = (p.x, p.y, p.w, p.h);
+        if sane(px, py, pw, ph) {
+            pictures.push(MonitorPicture { hwnd: hwnd as isize, x: px, y: py, width: pw, height: ph });
         }
     }
     Some(MonitorArea { x, y, width: w, height: h, scale, pictures })
@@ -341,10 +332,17 @@ impl App {
 
     /// The monitor tab moved, or must not be covered ({ hidden: true }: another tab, a dialog, the window hidden).
     /// Locked: no tiles, the page shows the lock screen.
-    pub fn monitor_area_command(&self, a: &Value) -> Res<Value> {
+    pub fn monitor_area_command(&self, a: &MonitorAreaMsg) -> Res<Value> {
         let open = self.open().is_some();
-        let hidden = bool_of(a, "hidden");
-        let area = if !open || hidden { None } else { parse_monitor_area(a) };
+        let shown = match a {
+            MonitorAreaMsg::Shown(s) => Some(s),
+            MonitorAreaMsg::Hidden { .. } => None,
+        };
+        let hidden = shown.is_none();
+        let area = match shown {
+            Some(s) if open => parse_monitor_area(s),
+            _ => None,
+        };
         // Pictures taken away for a bad area from the page: logged once until a good one comes.
         let bad = area.is_none() && open && !hidden;
         if bad && !self.monitor.monitor_area_bad_logged.get() {

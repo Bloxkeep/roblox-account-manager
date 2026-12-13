@@ -236,7 +236,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     c.check("no log asked: none in the preview", !no_log.contains("error-log") && !no_log.contains("NoobMaster99"), &no_log);
     // An emoji across the length limits (2026-10-30 review): left out whole, never cut in half (that can't go as JSON).
     let cut = app
-        .read_feedback(&json!({ "kind": "idea", "text": format!("{}\u{1F600}", "a".repeat(1999)), "contact": format!("{}\u{1F600}", "b".repeat(99)), "log": false }))
+        .read_feedback(&bk_base::cmd::FeedbackAsk { kind: "idea".into(), text: format!("{}\u{1F600}", "a".repeat(1999)), contact: format!("{}\u{1F600}", "b".repeat(99)), log: false })
         .expect("read");
     let (cut_text, cut_contact) = (cut.text.encode_utf16().count(), cut.contact.encode_utf16().count());
     c.check("an emoji at the text's and the contact's limit is left out whole", cut_text == 1999 && cut_contact == 99, format!("{cut_text} {cut_contact}"));

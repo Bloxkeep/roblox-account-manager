@@ -1,6 +1,7 @@
 // AppController.Feedback.cs: Settings › Bloxkeep › Send feedback: an idea or bug report with Bloxkeep's version, Windows' and
 // the language, and on request the end of error.log, scrubbed first (`scrub`); Preview shows exactly what goes. A Cloudflare
 // Worker (services/Feedback/worker) posts it to the developer's Discord channel and keeps that webhook to itself.
+use bk_base::cmd::FeedbackAsk;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -10,7 +11,6 @@ use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
 
 use super::App;
-use super::controller::{bool_of, str_of};
 use crate::core::base::{Fail, Res, Stamp};
 use crate::core::models::stamp_min;
 use crate::core::{l, rt, vault};
@@ -148,12 +148,12 @@ fn replace_word(text: &str, word: &str, mark: &str) -> String {
 }
 
 impl App {
-    pub fn read_feedback(&self, a: &Value) -> Res<Feedback> {
-        let kind = if str_of(a, "kind") == "bug" { "bug" } else { "idea" };
-        let text = str_of(a, "text").trim().to_string();
-        let contact = str_of(a, "contact").trim().to_string();
+    pub fn read_feedback(&self, a: &FeedbackAsk) -> Res<Feedback> {
+        let kind = if a.kind == "bug" { "bug" } else { "idea" };
+        let text = a.text.trim().to_string();
+        let contact = a.contact.trim().to_string();
         let mut log = None;
-        if bool_of(a, "log") {
+        if a.log {
             // Account names are only known once the vault is open: without them the log can't go.
             if self.controller.vault.borrow().is_none() {
                 return Err(Fail::user(l::t("Unlock Bloxkeep to add the error log: account names are taken out of it first.")));
@@ -226,7 +226,7 @@ impl App {
     }
 
     /// Exactly what Send would send, as the person reads it.
-    pub fn feedback_preview(&self, a: &Value) -> Res<Value> {
+    pub fn feedback_preview(&self, a: &FeedbackAsk) -> Res<Value> {
         let f = self.read_feedback(a)?;
         let nl = "\r\n"; // Environment.NewLine
         let mut lines = String::new();
@@ -262,7 +262,7 @@ impl App {
         Ok(json!({ "preview": lines.trim_end() }))
     }
 
-    pub async fn send_feedback(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub async fn send_feedback(self: &Rc<Self>, a: &FeedbackAsk) -> Res<Value> {
         let f = self.read_feedback(a)?;
         if units(&f.text) < 3 {
             return Err(Fail::user(l::t("Write a few words first.")));

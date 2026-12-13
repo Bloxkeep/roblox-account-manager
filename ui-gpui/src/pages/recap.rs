@@ -8,7 +8,7 @@
 // Each page moves on by itself after a few bars of the music (five or eight seconds); a click or the arrows move on or
 // back, Esc closes. What moves is worked out from the time the page has shown, every frame, and its numbers land on the
 // music's beat. The song is Elevate (assets/recap/CREDITS.txt), quiet while another music app plays.
-use bk_base::cmd::Cmd;
+use bk_base::cmd::{Cmd, RecapCard, RecapPictureAsk, RecapStat};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -1637,7 +1637,7 @@ fn persona_page(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
 
 /// The player card's words and pictures, in the language shown: the same for the page and for the picture
 /// (core/recap_card.rs).
-fn card_spec(r: &Root, x: &Recap, d: &Value) -> Value {
+fn card_spec(r: &Root, x: &Recap, d: &Value) -> RecapCard {
     let accounts = arr(d, "accounts");
     let top = accounts.first();
     let solo = accounts.len() == 1;
@@ -1646,30 +1646,30 @@ fn card_spec(r: &Root, x: &Recap, d: &Value) -> Value {
     let games = arr(d, "games");
     let mut stats = Vec::new();
     if let Some(g) = games.first() {
-        stats.push(json!({ "value": r.i18n.tv("rc.hoursShort", &[("n", &num(hours(int(g, "seconds"))))]), "label": s(g, "name") }));
+        stats.push(RecapStat { value: r.i18n.tv("rc.hoursShort", &[("n", &num(hours(int(g, "seconds"))))]), label: s(g, "name").to_string() });
     }
-    stats.push(json!({ "value": num(int(d, "daysPlayed")), "label": r.tr("rc.s.stat.days") }));
+    stats.push(RecapStat { value: num(int(d, "daysPlayed")), label: r.tr("rc.s.stat.days") });
     if int(d, "rejoins") > 0 {
-        stats.push(json!({ "value": num(int(d, "rejoins")), "label": r.tr("rc.s.stat.rejoins") }));
+        stats.push(RecapStat { value: num(int(d, "rejoins")), label: r.tr("rc.s.stat.rejoins") });
     } else {
-        stats.push(json!({ "value": num(int(d, "gameCount")), "label": r.tr("rc.s.stat.games") }));
+        stats.push(RecapStat { value: num(int(d, "gameCount")), label: r.tr("rc.s.stat.games") });
     }
-    json!({
-        "brand": "BLOXKEEP",
-        "title": format!("{}: {}", r.tr("rc.title"), month_title(d)),
-        "art": x.cover.clone().unwrap_or_else(|| games.first().map(|g| s(g, "iconUrl").to_string()).unwrap_or_default()),
-        "face": top.map(|a| face_url(x, a)).unwrap_or_default(),
-        "name": top.map(|a| s(a, "label").to_string()).unwrap_or_default(),
-        "sub": if solo {
+    RecapCard {
+        brand: "BLOXKEEP".into(),
+        title: format!("{}: {}", r.tr("rc.title"), month_title(d)),
+        art: x.cover.clone().unwrap_or_else(|| games.first().map(|g| s(g, "iconUrl").to_string()).unwrap_or_default()),
+        face: top.map(|a| face_url(x, a)).unwrap_or_default(),
+        name: top.map(|a| s(a, "label").to_string()).unwrap_or_default(),
+        sub: if solo {
             r.i18n.tv("rc.intro.solo", &[("n", &num(int(d, "daysPlayed"))), ("of", &num(int(d, "daysInMonth")))])
         } else {
             r.i18n.tv("rc.s.squad.sub", &[("n", &num(accounts.len() as i64)), ("of", &num(all as i64))])
         },
-        "persona": r.tr(key),
-        "mark": mark_name,
-        "big": r.i18n.tv("rc.game.hours", &[("n", &num(hours(int(d, "totalSeconds"))))]),
-        "stats": stats,
-    })
+        persona: r.tr(key),
+        mark: mark_name.to_string(),
+        big: r.i18n.tv("rc.game.hours", &[("n", &num(hours(int(d, "totalSeconds"))))]),
+        stats,
+    }
 }
 
 /// About the size `text` (bold) takes to fit `room` at `size`, not under `least`: the app's font is about 0.6 of its size
@@ -1680,18 +1680,28 @@ fn shrink(text: &str, size: f32, room: f32, least: f32) -> f32 {
 
 /// The card drawn on the page at `k` of its picture's size (recap_shape): it flips up into place, the hours land, the
 /// figures rise.
-fn card_view(spec: &Value, k: f32, t: f32, window: &Window, cx: &mut App) -> Div {
+fn card_view(spec: &RecapCard, k: f32, t: f32, window: &Window, cx: &mut App) -> Div {
     use shape::*;
     let z = |v: f32| px(v * k);
     let at = |left: f32, top: f32| div().absolute().left(z(left)).top(z(top));
-    let tx = |key: &str| s(spec, key).to_string();
+    let tx = |key: &str| match key {
+        "brand" => spec.brand.clone(),
+        "title" => spec.title.clone(),
+        "art" => spec.art.clone(),
+        "face" => spec.face.clone(),
+        "name" => spec.name.clone(),
+        "sub" => spec.sub.clone(),
+        "persona" => spec.persona.clone(),
+        "mark" => spec.mark.clone(),
+        _ => spec.big.clone(),
+    };
     let line = |size: f32| div().text_size(z(size)).line_height(z(size * LINE)).whitespace_nowrap();
     let art_url = tx("art");
     let art = images::pic_at(&art_url, inner() * k, ART_H * k, cx);
     let face = Some(tx("face")).filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(&u, FACE * k, cx));
     let land = 0.9;
     let (shown, pop) = shuffled(&tx("big"), t, land, 77);
-    let stats: Vec<Value> = spec.get("stats").and_then(Value::as_array).cloned().unwrap_or_default();
+    let stats: Vec<RecapStat> = spec.stats.clone();
     let body = div()
         .absolute()
         .left(z(RIM))
@@ -1752,11 +1762,11 @@ fn card_view(spec: &Value, k: f32, t: f32, window: &Window, cx: &mut App) -> Div
                     .flex_col()
                     .gap(z(14.))
                     .child({
-                        let value = s(st, "value").to_string();
+                        let value = st.value.clone();
                         let size = shrink(&value, STAT_VALUE, wd - 52., 30.);
                         div().h(z(STAT_VALUE * LINE)).flex().items_end().child(line(size).truncate().font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(value))
                     })
-                    .child(line(STAT_LABEL).truncate().text_color(c(MUTED)).child(s(st, "label").to_string())),
+                    .child(line(STAT_LABEL).truncate().text_color(c(MUTED)).child(st.label.clone())),
                 t,
                 land + 0.4 + i as f32 * 0.12,
             ))
@@ -1849,11 +1859,13 @@ fn picture(r: &mut Root, copy: bool, cx: &mut Context<Root>) {
         return;
     }
     let seq = x.seq;
-    let mut words = card_spec(r, x, &d);
-    words["file"] = json!(format!("Bloxkeep-Recap-{}.png", s(&d, "month")));
-    words["copy"] = json!(copy);
-    words["saveTitle"] = json!(r.tr("rc.save"));
-    words["filter"] = json!(r.tr("rc.pngFile"));
+    let words = RecapPictureAsk {
+        card: card_spec(r, x, &d),
+        file: format!("Bloxkeep-Recap-{}.png", s(&d, "month")),
+        copy,
+        save_title: r.tr("rc.save"),
+        filter: r.tr("rc.pngFile"),
+    };
     if let Some(x) = r.recap.as_mut() {
         x.busy = true;
     }
