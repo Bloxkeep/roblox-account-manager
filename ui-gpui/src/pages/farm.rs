@@ -62,6 +62,10 @@ pub struct Data {
     /// The inventory's open sorting menu (by its place in the bar), and when a press outside closed one.
     split_open: Option<usize>,
     split_closed: Option<std::time::Instant>,
+    /// Each game's stats in the places their tiles took (by the game's key), kept while the app runs: a stat an account
+    /// stops sending for a moment, or sends as words, keeps its tile where it was, and a new one comes after the rest.
+    /// Without them the tiles moved round as the stats came and went, and the whole block jumped.
+    slots: std::cell::RefCell<std::collections::HashMap<String, Vec<(String, Kind)>>>,
 }
 
 impl Default for Data {
@@ -85,6 +89,7 @@ impl Default for Data {
             rank_closed: None,
             split_open: None,
             split_closed: None,
+            slots: Default::default(),
         }
     }
 }
@@ -535,7 +540,20 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     let picked = game.key.clone();
     let rows: Vec<(i64, &Account)> = store.games[&picked].iter().map(|(u, a)| (*u, a)).collect();
     // In the order the game's setup lists them (Customize), the ones it doesn't list after, as they came.
-    let mut names = stat_names(&rows);
+    let names = {
+        let mut slots = root.farm.slots.borrow_mut();
+        let kept = slots.entry(picked.clone()).or_default();
+        for (n, k) in stat_names(&rows) {
+            match kept.iter_mut().find(|(x, _)| *x == n) {
+                // (Once a number, its tile stays one: words now and then don't take it away.)
+                Some(slot) if k != Kind::Text => slot.1 = k,
+                Some(_) => {}
+                None => kept.push((n, k)),
+            }
+        }
+        kept.clone()
+    };
+    let mut names = names;
     let order = crate::pages::farm_hub::page_order(place);
     names.sort_by_key(|(n, _)| order.iter().position(|o| o == n).unwrap_or(usize::MAX));
     // Each stat's picture from the game (the script found it in the game's screens), by the stat's name.
@@ -1187,6 +1205,10 @@ struct Tile {
 
 #[allow(clippy::too_many_arguments)]
 fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: Agg, per: game_stats::Per, span: i64, now: i64) -> Tile {
+    // (A stat no account sends as a number this moment keeps its place, with no number rather than a made-up 0.)
+    if !rows.iter().any(|(_, a)| a.stat(name).is_some_and(|s| s.numeric())) {
+        return Tile { label: total_label(root, name, kind, agg), text: "\u{2014}".into(), change: None, sub: String::new(), sub_bad: false };
+    }
     let line = total_line(rows, name, kind, agg, now - span, now, CARD_N);
     // (Progress: the best reached in the span, as its line draws it.)
     let value = if kind == Kind::Progress && agg == Agg::Auto { line.iter().rev().flatten().next().copied().unwrap_or(0.) } else { total_with(rows, name, kind, agg).unwrap_or(0.) };
