@@ -1,4 +1,4 @@
-// The interface's words: assets/i18n.json, made from wwwroot/i18n.js (tools/i18n.mjs), the same words the web page has.
+// The interface's words: assets/words.json (English and Vietnamese) and assets/lang/<code>.json (the others).
 // English is the default and the fallback; {name} placeholders are filled from the vars. Some words carry the page's
 // little markup (<b>, <span class="sep">): `t` drops it, `rich` (rich.rs) draws it.
 use std::{
@@ -63,11 +63,10 @@ impl I18n {
         me
     }
 
-    /// The words from the app's assets folder: the page's (i18n.json) and 1.1's (words.json), English and Vietnamese;
-    /// a language added later (lang/<code>.json's "words") is read when it is shown.
+    /// The words from the app's assets folder: English and Vietnamese (words.json); a language added later
+    /// (lang/<code>.json's "words") is read when it is shown.
     pub fn from_assets(assets: &Path) -> Self {
-        let mut me = Self::load(&std::fs::read_to_string(assets.join("i18n.json")).unwrap_or_default());
-        me.add(&std::fs::read_to_string(assets.join("words.json")).unwrap_or_default());
+        let me = Self::load(&std::fs::read_to_string(assets.join("words.json")).unwrap_or_default());
         // (The languages added later are read when shown: `later`.)
         let _ = LATER_DIR.set(assets.to_path_buf());
         me
@@ -84,8 +83,7 @@ impl I18n {
         self.en.get(key).map(|e| plain(e)).unwrap_or_default()
     }
 
-    /// More words ({"en": {…}, "vi": {…}, …}), on top of those here: 1.1's (assets/words.json) go into i18n.js when the
-    /// old page goes.
+    /// More words ({"en": {…}, "vi": {…}, …}), on top of those here.
     pub fn add(&mut self, json: &str) {
         let Ok(all) = serde_json::from_str::<HashMap<String, Words>>(json) else { return };
         for (code, words) in all {

@@ -5,8 +5,8 @@
 // pages/<page>.tsx) that draws its part with startPage: the app's event of the page's name drawn, and clicks ("act"), its
 // size ("size") and the like sent back in the same messages as the app's own page.
 import type { ReactNode } from 'react';
-// The icons, the logo and the custom theme's colours: the same file the app's page loads (window.BloxkeepShared).
-import '../../../RobloxManager/wwwroot/shared.js';
+// The icons, the logo and the custom theme's colours (window.BloxkeepShared).
+import '../shared.js';
 import type { Host } from '../host';
 import { mount } from './mount';
 
@@ -56,17 +56,11 @@ export interface PageOptions<D> {
 export function startPage<D extends { language?: string; theme?: string; customTheme?: unknown }>(o: PageOptions<D>) {
   const w = window as unknown as PageWindow;
   const { ICONS, LOGO, customVars } = w.BloxkeepShared;
-  // The page's bundle carries only the words its code asks for (ui/build.mjs puts them in window.I18N). A key it lacks
-  // (made some way the build can't see) brings in all of i18n.js, and the page is drawn again with them.
-  let DICT = window.I18N as Dict, whole = false, last: D | null = null;
+  // The page's bundle carries the words its code asks for (ui/build.mjs puts them in window.I18N, from the app's
+  // assets/words.json). A key it lacks shows as the key, and says so.
+  const DICT = (window as unknown as { I18N: Dict }).I18N;
   function missing(key: string) {
-    if (whole) return;
-    whole = true;
-    console.error(`Bloxkeep: "${key}" is not among this page's words (ui/build.mjs); loading i18n.js`);
-    const all = document.createElement('script');
-    all.src = 'i18n.js';
-    all.onload = () => { DICT = window.I18N as Dict; if (last) show({ ...last }); };
-    document.head.append(all);
+    console.error(`Bloxkeep: "${key}" is not among this page's words (ui/build.mjs)`);
   }
   let lang = 'en';
   // A "1" key the language lacks (Vietnamese has no plural) is its plural key in that language, never English.
@@ -113,7 +107,6 @@ export function startPage<D extends { language?: string; theme?: string; customT
   let shownTheme: string | null = null;
   function show(d: D) {
     if (!d) return;
-    last = d;
     if (d.language && DICT[d.language]) lang = d.language;
     document.documentElement.lang = lang;
     const look = JSON.stringify([d.theme, d.customTheme]);

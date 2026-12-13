@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="RobloxManager/wwwroot/logo.svg" width="88" alt="Bloxkeep logo">
+  <img src="ui-gpui/assets/logo.svg" width="88" alt="Bloxkeep logo">
 </p>
 <h1 align="center">Bloxkeep</h1>
 <p align="center">Manage and launch several Roblox accounts on Windows. Accounts are encrypted and stay on your PC.</p>

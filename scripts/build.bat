@@ -53,9 +53,9 @@ if defined BLOXKEEP_STATS_COLLECTOR (
 rem robocopy's exit codes below 8 mean it copied.
 robocopy ui-gpui\assets artifacts\app\assets /e /xf photo-keep.jpg tray.ico /njh /njs /ndl /nfl /np >nul
 if errorlevel 8 goto :fail
-rem Only what the app loads at run time: the sign-in browser's top bar (browser.html with its bundle; i18n.js is the
-rem words its page loads if a key is missing), the What's new pictures (whatsnew) and, below, the remote viewer.
-robocopy RobloxManager\wwwroot artifacts\app\wwwroot browser.html ui-browser.js ui-browser.css i18n.js /njh /njs /ndl /nfl /np >nul
+rem Only what the app loads at run time: the sign-in browser's top bar (browser.html with its bundle and stylesheet),
+rem the What's new pictures (whatsnew) and, below, the remote viewer.
+robocopy RobloxManager\wwwroot artifacts\app\wwwroot browser.html ui-browser.js ui-browser.css /njh /njs /ndl /nfl /np >nul
 if errorlevel 8 goto :fail
 robocopy RobloxManager\wwwroot\whatsnew artifacts\app\wwwroot\whatsnew /e /njh /njs /ndl /nfl /np >nul
 if errorlevel 8 goto :fail

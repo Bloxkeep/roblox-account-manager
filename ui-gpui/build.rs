@@ -1,5 +1,3 @@
-// assets/i18n.json from RobloxManager/wwwroot/i18n.js (tools/i18n.mjs, with Node). Without Node the last one made stays.
-use std::process::Command;
 
 fn main() {
     one_thread_maker();
@@ -16,17 +14,6 @@ fn main() {
     println!("cargo:rerun-if-changed=../RobloxManager/app.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_resource::compile("app.rc", embed_resource::NONE).manifest_optional().expect("app.rc (the exe's icon) didn't compile");
-    }
-    println!("cargo:rerun-if-changed=../RobloxManager/wwwroot/i18n.js");
-    println!("cargo:rerun-if-changed=tools/i18n.mjs");
-    match Command::new("node").arg("tools/i18n.mjs").status() {
-        Ok(s) if s.success() => {}
-        other => {
-            if !std::path::Path::new("assets/i18n.json").exists() {
-                panic!("assets/i18n.json is missing and tools/i18n.mjs didn't run ({other:?}); install Node");
-            }
-            println!("cargo:warning=tools/i18n.mjs didn't run ({other:?}); using the last assets/i18n.json");
-        }
     }
 }
 
@@ -139,14 +126,14 @@ fn one_thread_maker() {
     }
 }
 
-/// The theme pictures (wwwroot's scene-*.svg and assets/scenes/*.svg) gzipped into OUT_DIR/scenes under their own
+/// The theme pictures (scenes/*.svg and assets/scenes/*.svg) gzipped into OUT_DIR/scenes under their own
 /// names, for theme_table.rs and theme.rs to build in: about a ninth of their size, the same pictures (usvg reads a
 /// gzipped SVG as it is, by its first two bytes).
 fn pack_scenes() {
     use std::io::Write;
     let to = std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("scenes");
     std::fs::create_dir_all(&to).expect("OUT_DIR/scenes");
-    for dir in ["../RobloxManager/wwwroot", "assets/scenes"] {
+    for dir in ["scenes", "assets/scenes"] {
         println!("cargo:rerun-if-changed={dir}");
         let Ok(list) = std::fs::read_dir(dir) else { continue };
         for entry in list.flatten() {

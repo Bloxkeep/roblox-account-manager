@@ -24,11 +24,9 @@ AccountData.json
 # Cloudflare wrangler's local state
 .wrangler/
 
-# Test runs (the interface checks write what the page showed, screenshots and this PC's layout copies to Tests/ui/out)
+# Test runs
 TestResults/
 *.trx
-Tests/ui/out/
-Tests/perf/out/
 
 # Discord message samples the discord test suite writes for ui/dev/discord-preview.html
 ui/dev/discord-samples*.json

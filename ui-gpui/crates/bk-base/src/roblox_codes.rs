@@ -8,7 +8,7 @@ pub struct Code {
     pub code: i32,
     /// Enum.ConnectionError's name for it.
     pub name: &'static str,
-    /// The page's words are "kick.<key>" (assets/i18n.json, assets/words.json).
+    /// The page's words are "kick.<key>" (assets/words.json).
     pub key: &'static str,
     /// The core's English words (their Vietnamese is in core/l.rs).
     pub words: &'static str,

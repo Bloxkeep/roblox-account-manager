@@ -1,7 +1,9 @@
 // What the React parts use of the page around them (app.js uiHost()): words, icons, commands to the app, link targets.
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
-import type { Command } from './bridge';
-import type { MenuItem } from './Overlays';
+/** A command to the app, by name. */
+type Command = string;
+/** A row of a menu. */
+type MenuItem = { label: string; icon?: string; danger?: boolean; disabled?: boolean; act?: () => void } | 'sep';
 
 /** What the app last pushed (its state event: accounts, settings…), as app.js keeps it in S.app. */
 export type AppState = Record<string, any>;
@@ -35,7 +37,7 @@ export interface PageState {
 }
 
 export interface Host {
-  /** The interface's words for an i18n key (wwwroot/i18n.js), {placeholders} filled from vars. */
+  /** The interface's words for an i18n key (ui-gpui/assets/words.json), {placeholders} filled from vars. */
   t(key: string, vars?: Record<string, string | number>): string;
   /** The same, the "1" form when n is 1 (key1); a language without it (Vietnamese) uses its plural key, never English. */
   tn(key: string, n: number, vars?: Record<string, string | number>): string;

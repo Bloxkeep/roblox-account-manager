@@ -10,7 +10,7 @@ written to this guide.
 
 | What | File | Notes |
 |---|---|---|
-| English and Vietnamese interface words | `ui-gpui/assets/words.json`, `ui-gpui/assets/i18n.json` | `{"en": {key: text}, "vi": {key: text}}`; i18n.json is one minified line |
+| English and Vietnamese interface words | `ui-gpui/assets/words.json` | `{"en": {key: text}, "vi": {key: text}}` |
 | Other languages' interface words | `ui-gpui/assets/lang/<code>.json` → `"words"` | same keys as English, plus `country.XX` |
 | Sentences the core says (errors, notices, toasts) | `ui-gpui/assets/lang/<code>.json` → `"core"`; Vietnamese in `ui-gpui/src/core/l.rs` (`PAIRS`) | keyed by the exact English sentence: changing an English sentence drops all its translations |
 | Language list, number and date rules, plural rules | `ui-gpui/src/lang.rs` | CLDR plural categories per language |
@@ -102,7 +102,7 @@ Treat that list as open work: a native speaker's correction wins over this guide
 - Sentence case everywhere ("Profile song", "Social media"); only brand/proper names capitalised.
 - US spelling: color, favorites, customize, gray, harbor, behavior, anymore. (Was mixed with UK in about 12 strings.)
 - Contractions are used ("Couldn't", "isn't"); no "Could not".
-- Apostrophes: words.json uses straight `'`, i18n.json uses curly `’`. Keep each file's own.
+- Apostrophes: keep the one the string around it uses (older strings use curly `’`, newer straight `'`).
 - Buttons are verbs, tabs/nav are short nouns, errors say what happened ("Couldn't load X (why)") and what to do when there is something to do.
 - One term per idea: sign in / sign out (not log in / log out), account, preset, vault, master password, auto-rejoin, anti-AFK, Multi-Roblox, drop (account leaves a game), "needs a look" (warning chip).
 - Counts: "{n} <plural noun>" always has a `key1`; if the number can be 1 and a form is awkward, word it count-neutral ("Passes: {k}").
@@ -497,7 +497,6 @@ account 계정 | preset 프리셋 | vault 보관함 | master password 마스터 
 - rs.onlineSub "아무도 안 봄: 모두에게 오프라인으로 보여요" (stiff?)
 - home.community "지금 Bloxkeep 플레이 중" (heading wording)
 - mf.later, wn.star ("스타를 눌러 주면") tone
-- ps.none key exists in both words.json and i18n.json with different English; ko follows words.json (private servers). Source issue.
 - Many added keys (es.*, ui.*, win.*, wiki.*, bw.*) may be unused by the GPUI code (old web UI), so context was by meaning only.
 
 #### Layout risks

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="RobloxManager/wwwroot/logo.svg" width="88" alt="Logo Bloxkeep">
+  <img src="ui-gpui/assets/logo.svg" width="88" alt="Logo Bloxkeep">
 </p>
 <h1 align="center">Bloxkeep</h1>
 <p align="center">Quản lý và mở nhiều tài khoản Roblox trên Windows. Tài khoản được mã hóa và chỉ lưu trên máy của bạn.</p>

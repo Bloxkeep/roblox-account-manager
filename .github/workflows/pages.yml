@@ -11,7 +11,7 @@ on:
       - 'docs/**'
       - 'site/**'
       - 'RobloxManager/whatsnew.json'
-      - 'RobloxManager/wwwroot/logo.svg'
+      - 'ui-gpui/assets/logo.svg'
       - '.github/workflows/pages.yml'
       - 'ui-gpui/crates/bk-core/src/core/themes.rs'
   # Once a day as well, so the landing page's download count stays current.

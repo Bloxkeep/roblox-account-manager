@@ -1,10 +1,10 @@
-// The theme pictures (wwwroot's scene-*.svg) gzipped into OUT_DIR/scenes under their own names, for theme_table.rs to
+// The theme pictures (ui-gpui/scenes/*.svg and assets/scenes/*.svg) gzipped into OUT_DIR/scenes under their own names, for theme_table.rs to
 // build in: about a ninth of their size, the same pictures (usvg reads a gzipped SVG as it is, by its first two bytes).
 fn main() {
     use std::io::Write;
     let to = std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("scenes");
     std::fs::create_dir_all(&to).expect("OUT_DIR/scenes");
-    for dir in ["../../../RobloxManager/wwwroot", "../../assets/scenes"] {
+    for dir in ["../../scenes", "../../assets/scenes"] {
         println!("cargo:rerun-if-changed={dir}");
         let Ok(list) = std::fs::read_dir(dir) else { continue };
         for entry in list.flatten() {
