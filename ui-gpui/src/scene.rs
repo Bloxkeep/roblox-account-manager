@@ -424,17 +424,14 @@ pub fn top_glass(window: &Window, cx: &App) -> Option<AnyElement> {
     frost_under(Corners { top_left: px(0.), top_right: px(0.), bottom_left: foot, bottom_right: foot }, Hsla::transparent_black(), window, cx)
 }
 
-/// Whether the theme's words read standing on the picture itself, under the theme's wash alone: the words at 4.5:1
-/// and the quiet ones at 3:1 against the picture's worst part (its lightest under light words, its darkest under dark
-/// ones), as `reading_veil` holds a block to. A page's words lie anywhere on it: held to the picture's mean, a page's
-/// names standing over Sunset's sun were lost. Where they don't read, the page keeps its glass. True until the
+/// Whether the theme's words read standing on the picture itself, under the theme's wash alone (4.5:1 against the
+/// picture's mean): a page's title and headings and the rail's icons do, with glass on the blocks only. True until the
 /// picture is drawn, and on a theme without one.
 pub fn carries_words(cx: &App) -> bool {
-    use crate::theme::{MUTED, TEXT, c, contrast, over};
+    use crate::theme::{TEXT, c, contrast, over};
     let Some(b) = crate::theme::backdrop() else { return true };
     let Some(e) = cx.try_global::<Scene>().and_then(|s| s.extremes) else { return true };
-    let under = over(b.wash, grey_of(if crate::theme::light() { e[0] } else { e[1] }));
-    contrast(c(TEXT), under) >= 4.5 && contrast(Hsla { a: 1., ..c(MUTED) }, under) >= 3.
+    contrast(c(TEXT), over(b.wash, grey_of(e[2]))) >= 4.5
 }
 
 /// What glass lays over the frosted picture besides the theme's wash and its own `pane`, so the theme's words read on

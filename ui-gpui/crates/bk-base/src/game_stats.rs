@@ -1194,6 +1194,20 @@ fn private_icons(ids: &[i64]) {
     if ids.is_empty() {
         return;
     }
+    // (First the ones the bot keeps for everyone: no sign-in needed, and no ask of Roblox.)
+    let unknown: Vec<i64> = ids.iter().copied().filter(|i| !ICONS.hold().get(i).is_some_and(Option::is_some)).collect();
+    let shared = shared_pics::kept_assets(&unknown);
+    if !shared.is_empty() {
+        let n = shared.len();
+        ICONS.hold().extend(shared.into_iter().map(|(k, v)| (k, Some(v))));
+        VERSION.fetch_add(1, Ordering::AcqRel);
+        crate::hooks::note(&format!("Game stats pictures: {n} private pictures from the shared store."));
+    }
+    let ids: Vec<i64> = ids.iter().copied().filter(|i| !ICONS.hold().get(i).is_some_and(Option::is_some)).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let ids = &ids[..];
     let Some(cookie) = PICTURE_KEY.hold().clone() else {
         PRIVATE_WAITING.hold().extend(ids);
         return;
@@ -1223,6 +1237,8 @@ fn private_icons(ids: &[i64]) {
         match crate::roblox::private_pictures(&cookie, place, &wanted) {
             Ok(got) => {
                 found += got.len();
+                let given: Vec<(i64, String)> = got.iter().map(|(k, v)| (*k, v.clone())).collect();
+                crate::threads::run(move || shared_pics::give_assets(&given));
                 if got.len() < wanted.len() {
                     crate::hooks::note(&format!("Game stats pictures: place {place} gave {} of {} private pictures.", got.len(), wanted.len()));
                 }

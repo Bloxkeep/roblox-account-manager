@@ -959,6 +959,7 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
     let side = w >= SIDE_FROM;
     let room = if side { w - SIDE_W - 20. } else { w };
     let (left, right) = ring(root, k, all, &centre);
+    let first = start(root, all);
     let sel = root.find.sel.clone().filter(|s| *s == centre || left.as_ref().is_some_and(|l| l.node == *s) || right.iter().any(|l| l.node == *s)).unwrap_or_else(|| centre.clone());
 
     // Each node's words, which also say how wide it is.
@@ -1053,6 +1054,7 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
         };
         let click = n.clone();
         let from = centre.clone();
+        let walk_first = first.clone();
         // (Placed by a frame round it: a Hot sets its own top as it rises under the mouse.)
         let spot = div().absolute().left(px(x * z)).top(px(y * z)).w(px(node_w(&n, &words, cx) * z)).h(px(NODE_H * z));
         let mut el = hot(("find-node", i))
@@ -1091,7 +1093,11 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
                             let shown = r.find.wide.as_ref().filter(|(n, _)| *n == from).map_or(MOST, |(_, n)| *n);
                             r.find.wide = Some((from.clone(), shown + MOST));
                         }
-                        n => r.find.sel = Some(n.clone()),
+                        // (The centre: nothing more to open.)
+                        n if *n == from => {}
+                        // (Any other: opened, as a graph's note opens on a click: it becomes the centre, its
+                        // branches round it, and Back returns.)
+                        n => walk_to(r, n.clone(), walk_first.clone()),
                     }
                     cx.notify();
                 })),
@@ -1236,6 +1242,17 @@ fn zoom_to(r: &mut Root, centre: &Node, z: f32, to: f32, pan: (f32, f32), (mx, m
     r.find.pan = Some((centre.clone(), (mx - (mx - pan.0) * k, my - (my - pan.1) * k)));
 }
 
+/// The graph centred on `to`: a step on the way (the start becomes the first one, so Back returns to it).
+fn walk_to(r: &mut Root, to: Node, first: Option<Node>) {
+    if r.find.trail.is_empty()
+        && let Some(s) = first
+    {
+        r.find.trail.push(s);
+    }
+    r.find.trail.push(to);
+    r.find.sel = None;
+}
+
 /// The picked node's detail, with what can be done from it.
 fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now: i64, cx: &mut Context<Root>) -> Div {
     let first = start(root, all);
@@ -1243,14 +1260,7 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
         let to = n.clone();
         let first = first.clone();
         Button::new("find-make-centre", root.tr("find.makeCenter")).on_click(cx.listener(move |r, _, _, cx| {
-            if r.find.trail.is_empty() {
-                // (The start becomes the first step, so Back returns to it.)
-                if let Some(s) = first.clone() {
-                    r.find.trail.push(s);
-                }
-            }
-            r.find.trail.push(to.clone());
-            r.find.sel = None;
+            walk_to(r, to.clone(), first.clone());
             cx.notify();
         }))
     });

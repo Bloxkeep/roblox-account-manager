@@ -478,6 +478,9 @@ const DISK_MAX: u64 = 400 << 20;
 const DISK_LIFE: Duration = Duration::from_secs(7 * 24 * 3600);
 
 fn disk_name(url: &str) -> PathBuf {
+    // A signed address on Roblox's servers (a private picture's) names its file by its path: the token after it is
+    // new at each ask, and kept whole it made a new copy at every run.
+    let url = if lasting(url) && url.contains("__token__=") { url.split('?').next().unwrap_or(url) } else { url };
     // FNV-1a over the address, twice with different seeds: a name that stays the same from build to build.
     let mut a: u64 = 0xcbf29ce484222325;
     let mut b: u64 = 0x84222325cbf29ce4;

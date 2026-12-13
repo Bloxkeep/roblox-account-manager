@@ -190,6 +190,33 @@ fn call_bot(universe: i64, game: &str, names: &[String]) -> Option<Value> {
     r.into_string().ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
 }
 
+/// A game's private pictures kept by the bot for everyone: of `ids`, the ones it has, each with its address (asked in
+/// one call; none when the bot can't be reached).
+pub fn kept_assets(ids: &[i64]) -> HashMap<i64, String> {
+    let mut out = HashMap::new();
+    for part in ids.chunks(100) {
+        let body = json!({ "ask": part });
+        let Ok(r) = HTTP.post(&format!("{}/itempics/assets", bot_base())).set("Content-Type", "application/json").send_string(&body.to_string()) else { break };
+        let Some(answer) = r.into_string().ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { break };
+        for id in answer.get("have").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_i64) {
+            out.insert(id, format!("{}/a/{id}", pics_base()));
+        }
+    }
+    out
+}
+
+/// Tells the bot where Roblox keeps private pictures this app was given (asset id → the address on Roblox's own
+/// servers): it fetches each from there itself and keeps it for everyone. Nothing about the account goes.
+pub fn give_assets(got: &[(i64, String)]) {
+    for part in got.chunks(100) {
+        let give: Vec<Value> = part.iter().map(|(id, url)| json!({ "id": id, "url": url })).collect();
+        let body = json!({ "give": give });
+        if HTTP.post(&format!("{}/itempics/assets", bot_base())).set("Content-Type", "application/json").send_string(&body.to_string()).is_err() {
+            break;
+        }
+    }
+}
+
 /// Sends `names` (in calls of NAMES_MAX), takes what the bot answers, and starts the checks while it still looks.
 fn ask(universe: i64, game: String, names: Vec<String>) {
     let mut changed = false;
