@@ -690,6 +690,8 @@ static PAIRS: &[(&str, &str)] = &[
     ("Couldn't install WebView2: {0}", "Không cài được WebView2: {0}"),
     ("{0} account didn't open.", "{0} tài khoản không mở được."),
     ("{0} accounts didn't open.", "{0} tài khoản không mở được."),
+    ("{0} account didn't open. {1}", "{0} tài khoản không mở được. {1}"),
+    ("{0} accounts didn't open. {1}", "{0} tài khoản không mở được. {1}"),
     ("Couldn't open the backup folder: {0}", "Không mở được thư mục sao lưu: {0}"),
     ("Roblox updated to {0}.", "Roblox đã cập nhật lên {0}."),
     ("Roblox closed {0} window(s) when another one opened — Roblox may have blocked running several windows. Multi-Roblox may need an update.", "Roblox tự đóng {0} cửa sổ khi có cửa sổ khác mở. Có thể Roblox đã chặn mở nhiều cửa sổ, cần cập nhật Multi-Roblox."),

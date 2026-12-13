@@ -828,8 +828,8 @@ fn action(root: &Root, a: &Value, at: &str, cx: &mut Context<Root>) -> Option<Bu
         Button::new(key, root.tr("card.appeal")).icon("external").tip(root.tr("card.appealTip")).on_click(cx.listener(move |r, _, _, _| r.send("openAppeal", json!({ "id": id }))))
     } else if signed_out(a) {
         let vng = s(a, "realm") == "vng";
-        let name = label(a);
-        Button::new(key, root.tr("card.relogin")).icon("logIn").tint().tip(root.tr("card.reloginTip")).on_click(cx.listener(move |r, _, window, cx| crate::pages::quick::open_for(r, vng, name.clone(), window, cx)))
+        let (name, user) = (label(a), s(a, "username").to_string());
+        Button::new(key, root.tr("card.relogin")).icon("logIn").tint().tip(root.tr("card.reloginTip")).on_click(cx.listener(move |r, _, window, cx| crate::pages::quick::open_for(r, vng, name.clone(), user.clone(), window, cx)))
     } else {
         Button::new(key, root.tr("card.play")).icon("play").on_click(cx.listener(move |r, _, _, cx| r.play(std::slice::from_ref(&id), cx)))
     };

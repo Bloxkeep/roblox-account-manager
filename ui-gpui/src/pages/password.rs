@@ -383,6 +383,18 @@ fn main_button(id: &'static str, label: String, off: bool, busy: bool) -> Statef
         .child(label)
 }
 
+/// Signing an account in again: its realm, and its username already in the first box (the password box takes the
+/// cursor).
+pub fn open_as(r: &mut Root, vng: bool, user: &str, window: &mut Window, cx: &mut Context<Root>) {
+    open(r, window, cx);
+    r.pwl.vng = vng;
+    if !user.is_empty() {
+        r.pl_user.update(cx, |st, cx| st.set_value(user.to_string(), window, cx));
+        let h = r.pl_pass.read(cx).focus_handle(cx);
+        window.focus(&h, cx);
+    }
+}
+
 pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let seq = r.pwl.seq.wrapping_add(1);
     r.pwl = Data { open: true, seq, methods: vec!["authenticator".into(), "email".into()], method: "authenticator".into(), ..Default::default() };

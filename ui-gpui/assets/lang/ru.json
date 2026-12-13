@@ -5550,6 +5550,7 @@
   "The downloaded WebView2 installer is not signed by Microsoft, so it was not run.": "Загруженный установщик WebView2 не подписан Microsoft, поэтому не запущен.",
   "Couldn't install WebView2: {0}": "Не удалось установить WebView2: {0}",
   "{0} account didn't open.": "{0} аккаунт не открылся.",
+  "{0} account didn't open. {1}": "{0} аккаунт не открылся. {1}",
   "{0} accounts didn't open.": {
    "one": "{0} аккаунт не открылся.",
    "few": "{0} аккаунта не открылись.",

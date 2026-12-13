@@ -5307,6 +5307,7 @@
   "The downloaded WebView2 installer is not signed by Microsoft, so it was not run.": "Le programme d’installation de WebView2 téléchargé n’est pas signé par Microsoft : il n’a pas été lancé.",
   "Couldn't install WebView2: {0}": "Impossible d’installer WebView2 : {0}",
   "{0} account didn't open.": "{0} compte ne s’est pas ouvert.",
+  "{0} account didn't open. {1}": "{0} compte ne s’est pas ouvert. {1}",
   "{0} accounts didn't open.": {
    "one": "{0} compte ne s’est pas ouvert.",
    "other": "{0} comptes ne se sont pas ouverts."

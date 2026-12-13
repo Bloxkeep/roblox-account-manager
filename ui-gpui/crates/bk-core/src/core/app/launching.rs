@@ -973,7 +973,9 @@ impl App {
         }
         if !errors.is_empty() && !ct.is_cancelled() {
             let count = errors.len();
-            self.notify(&l::p(count as i64, "{0} account didn't open.", "{0} accounts didn't open.", &[&count]), "warn", "launch", Guid::nil(), false, None);
+            // (Which ones and why, one a line: "Open Bloxkeep to see why" alone left a Discord reader guessing.)
+            let list = errors.join("\n");
+            self.notify(&l::p(count as i64, "{0} account didn't open. {1}", "{0} accounts didn't open. {1}", &[&count, &list]), "warn", "launch", Guid::nil(), false, None);
         }
         Ok(LaunchResult {
             launched,

@@ -4932,8 +4932,8 @@ fn account_row(a: &Value, dropped: bool, root: &Root, cx: &mut Context<Root>) ->
         })).into_any_element())
     } else if trouble == Some("chip.invalid") {
         let vng = s("realm") == "vng";
-        let who = name.to_string();
-        Some(Button::new(SharedString::from(format!("relogin-{id}")), root.tr("card.relogin")).small().tint().on_click(cx.listener(move |r: &mut Root, _, window, cx| crate::pages::quick::open_for(r, vng, who.clone(), window, cx))).into_any_element())
+        let (who, user) = (name.to_string(), s("username").to_string());
+        Some(Button::new(SharedString::from(format!("relogin-{id}")), root.tr("card.relogin")).small().tint().on_click(cx.listener(move |r: &mut Root, _, window, cx| crate::pages::quick::open_for(r, vng, who.clone(), user.clone(), window, cx))).into_any_element())
     } else {
         None
     };

@@ -45,6 +45,8 @@ pub struct Data {
     expired_row: u32,
     /// Signing a signed-out account in again: its name, at the top.
     for_name: String,
+    /// And its Roblox username, put in the password sign-in's first box.
+    for_user: String,
     /// Which opening this is: the countdown loop of one closed and opened again at once stops (two ran side by side).
     opened: u64,
 }
@@ -200,13 +202,13 @@ fn close(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 }
 
 pub fn open(r: &mut Root, vng: bool, window: &mut Window, cx: &mut Context<Root>) {
-    open_for(r, vng, String::new(), window, cx)
+    open_for(r, vng, String::new(), String::new(), window, cx)
 }
 
 /// "Sign in again" on a signed-out account (app.js's quickLogin(realm, label)): its realm, and its name at the top.
-pub fn open_for(r: &mut Root, vng: bool, for_name: String, window: &mut Window, cx: &mut Context<Root>) {
+pub fn open_for(r: &mut Root, vng: bool, for_name: String, for_user: String, window: &mut Window, cx: &mut Context<Root>) {
     let opened = r.quick.opened.wrapping_add(1);
-    r.quick = Data { open: true, vng, code_n: r.quick.code_n, for_name, opened, ..Default::default() };
+    r.quick = Data { open: true, vng, code_n: r.quick.code_n, for_name, for_user, opened, ..Default::default() };
     r.help_open = true;
     start(r, window, cx);
     // The time left on the code counts down.
@@ -369,8 +371,20 @@ pub fn open_for(r: &mut Root, vng: bool, for_name: String, window: &mut Window, 
             let names = q.added.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>().join(", ");
             body = body.child(div().text_size(px(T_M)).line_height(px(17.)).text_color(c(OK)).child(r.i18n.tv("ql.addedList", &[("names", &names)])));
         }
-        let (browser, done, shut) = (this.clone(), this.clone(), this.clone());
+        let (browser, done, shut, pw) = (this.clone(), this.clone(), this.clone(), this.clone());
+        let (pw_vng, pw_user) = (q.vng, q.for_user.clone());
         let foot = dialog_foot()
+            // (Signing in again: the username and password too, as adding an account offers; it needs no roblox.com
+            // page, which some networks can't open.)
+            .when(!q.for_name.is_empty(), |d| {
+                d.child(Button::new("ql-pw", r.tr("start.pw")).on_click(move |_, w, cx| {
+                    let user = pw_user.clone();
+                    let _ = pw.update(cx, |r, cx| {
+                        close(r, w, cx);
+                        crate::pages::password::open_as(r, pw_vng, &user, w, cx);
+                    });
+                }))
+            })
             // (Roblox VNG has no roblox.com sign-in.)
             .when(!q.vng, |d| {
                 d.child(Button::new("ql-browser", r.tr("ql.browser")).on_click(move |_, w, cx| {

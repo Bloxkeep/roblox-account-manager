@@ -211,10 +211,11 @@ impl App {
                     Vec::new(),
                 );
             }
-            "launch" if en.ends_with("didn't open.") => {
+            "launch" if en.ends_with("didn't open.") || en.ends_with("didn't open. {1}") => {
+                let why = arg(1);
                 return plain(
                     self.dp(count(0), "{0} account didn't open", "{0} accounts didn't open", &[&count(0)]),
-                    Some(self.dt("Open Bloxkeep to see why.")),
+                    Some(if why.trim().is_empty() { self.dt("Open Bloxkeep to see why.") } else { webhook::escape(Some(&why[..])) }),
                     webhook::RED,
                     Vec::new(),
                 );
