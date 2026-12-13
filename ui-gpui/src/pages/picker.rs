@@ -249,7 +249,8 @@ pub fn save_server(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         r.picker.sv_open = false;
                         window.close_dialog(cx);
                     }
-                    r.toast = Some((r.i18n.tv("sv.saved", &[("name", s(&v, "name"))]), "ok".into()));
+                    let name = serde_json::from_value::<bk_base::state::SavedServerDto>(v).map(|d| d.name).unwrap_or_default();
+                    r.toast = Some((r.i18n.tv("sv.saved", &[("name", &name)]), "ok".into()));
                     // (The Saved tab is the one shown when the list opens next.)
                     r.picker.tab = 2;
                 }

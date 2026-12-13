@@ -10,7 +10,6 @@ use std::{
     time::Duration,
 };
 
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{App, close_desk::Asked};
@@ -30,23 +29,7 @@ use crate::core::{
     vault::Vault,
 };
 
-/// What a launch did. `need_confirm`: nothing was opened yet: `message` says what to look at before opening anyway.
-/// `notice`: something the person should know that isn't an error (no server had room). `skipped`: accounts left as
-/// they were because they were already open where asked. `asks`: with need_confirm, the warning kinds in the message:
-/// the page offers each one's fix, and "Don't ask again" for skippable ones.
-#[derive(Clone, Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LaunchResult {
-    pub needs_confirm: bool,
-    pub message: Option<String>,
-    pub launched: i32,
-    pub errors: Option<Vec<String>>,
-    pub cancelled: bool,
-    pub notice: Option<String>,
-    pub skipped: Option<Vec<String>>,
-    pub asks: Option<Vec<String>>,
-    pub refused: Option<Vec<Guid>>,
-}
+pub use bk_base::reply::LaunchResult;
 
 pub const MAX_PRESETS: usize = 50;
 pub const MAX_PRESET_NAME: usize = 60;

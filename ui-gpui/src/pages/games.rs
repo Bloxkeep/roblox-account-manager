@@ -1945,7 +1945,7 @@ fn alerts(root: &Root, feed: &FeedGameDto, cx: &mut Context<Root>) -> Div {
                 .cursor_pointer()
                 .child(root.tr(&format!("news.tell.{m}")))
                 .on_click(cx.listener(move |r, _, _, cx| {
-                    r.send(Cmd::FeedAlert { game: game.to_string(), mode: Some(m.to_string()), words: Value::Null });
+                    r.send(Cmd::FeedAlert { game: game.to_string(), mode: Some(m.to_string()), words: None });
                     cx.notify();
                 })),
         );

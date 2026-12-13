@@ -420,7 +420,7 @@ impl App {
     }
 
     /// game, mode ("off", "all", "words") and/or words (a list, or text split at commas and new lines).
-    pub fn set_feed_alert(&self, game: String, mode: Option<String>, words: Value) -> Res<Value> {
+    pub fn set_feed_alert(&self, game: String, mode: Option<String>, words: Option<Vec<String>>) -> Res<Value> {
         let game = game;
         if !self.feeds.feed_games.borrow().iter().any(|g| g.id == game) {
             return Err(crate::core::base::Fail::user(l::t("That game isn't in the news any more.")));
@@ -429,10 +429,8 @@ impl App {
         if let Some(mode) = mode.filter(|m| matches!(m.as_str(), "off" | "all" | "words")) {
             alert.mode = mode;
         }
-        if let Some(list) = words.as_array() {
-            alert.words = list.iter().filter_map(|w| w.as_str().map(str::to_string)).collect();
-        } else if let Some(text) = words.as_str() {
-            alert.words = text.split([',', '\n', ';']).map(str::to_string).collect();
+        if let Some(list) = words {
+            alert.words = list;
         }
         // PORT: Distinct(StringComparer.CurrentCultureIgnoreCase) compares the words lower-cased.
         let mut kept: Vec<String> = Vec::new();

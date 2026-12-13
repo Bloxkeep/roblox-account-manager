@@ -222,7 +222,8 @@ pub enum Cmd {
     FeedFollow { game: String, on: bool },
     FeedRead { game: String },
     FeedSeen,
-    FeedAlert { game: String, mode: Option<String>, words: Value },
+    /// A news feed's alert: `mode` "off", "all" or "words"; `words` the words it looks for (None keeps them).
+    FeedAlert { game: String, mode: Option<String>, words: Option<Vec<String>> },
     FeedOpen { url: String },
     PhoneTest,
     DiscordSummaryNow,
@@ -710,7 +711,7 @@ impl Cmd {
             "feedFollow" => Cmd::FeedFollow { game: text(a, "game"), on: yes(a, "on") },
             "feedRead" => Cmd::FeedRead { game: text(a, "game") },
             "feedSeen" => Cmd::FeedSeen,
-            "feedAlert" => Cmd::FeedAlert { game: text(a, "game"), mode: opt_text(a, "mode"), words: raw(a, "words") },
+            "feedAlert" => Cmd::FeedAlert { game: text(a, "game"), mode: opt_text(a, "mode"), words: alert_words(a) },
             "feedOpen" => Cmd::FeedOpen { url: text(a, "url") },
             "phoneTest" => Cmd::PhoneTest,
             "discordSummaryNow" => Cmd::DiscordSummaryNow,
@@ -1006,6 +1007,20 @@ fn wholes(a: &Value, k: &str) -> Vec<i64> {
 fn opt_wholes(a: &Value, k: &str) -> Option<Vec<i64>> {
     field(a, k).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_i64).collect())
 }
+/// A feed alert's words: a list, or text with the words between commas, semicolons or lines.
+fn alert_words(a: &Value) -> Option<Vec<String>> {
+    match field(a, "words") {
+        Some(Value::Array(l)) => Some(l.iter().filter_map(|w| w.as_str().map(str::to_string)).collect()),
+        Some(Value::String(t)) => Some(split_words(t)),
+        _ => None,
+    }
+}
+
+/// Words typed in one box, between commas, semicolons or lines.
+pub fn split_words(text: &str) -> Vec<String> {
+    text.split([',', '\n', ';']).map(str::to_string).collect()
+}
+
 fn raw(a: &Value, k: &str) -> Value {
     field(a, k).cloned().unwrap_or(Value::Null)
 }

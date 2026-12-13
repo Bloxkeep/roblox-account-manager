@@ -490,13 +490,13 @@ pub fn save(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             match answer {
                 Ok(Ok(v)) => {
                     close(r, window, cx);
-                    if is_new && v.is_object() {
-                        let key = if flag(&v, "merged") { "t.merged" } else { "t.added" };
-                        r.toast = Some((r.i18n.tv(key, &[("name", s(&v, "label"))]), "ok".into()));
+                    if let Some(added) = is_new.then(|| serde_json::from_value::<bk_base::reply::AddResult>(v).ok()).flatten() {
+                        let key = if added.merged { "t.merged" } else { "t.added" };
+                        r.toast = Some((r.i18n.tv(key, &[("name", &added.label)]), "ok".into()));
                         // The new account alone is picked, ready to play.
-                        if !s(&v, "id").is_empty() {
+                        if !added.id.is_nil() {
                             r.selected.clear();
-                            r.selected.insert(s(&v, "id").to_string());
+                            r.selected.insert(added.id.to_string());
                         }
                     }
                 }

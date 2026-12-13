@@ -2,6 +2,7 @@
 // panel, the accounts in a column beside it, and the line of Roblox's figures at the bottom. It holds what the app
 // sent (state, metrics) and the line to it; the places draw from that.
 use bk_base::cmd::{Cmd, MonitorAreaMsg, MonitorBox, MonitorShown, RobloxConfigPatch, SettingsPatch};
+use bk_base::reply::LaunchResult;
 use std::time::Duration;
 
 use futures::{StreamExt, channel::mpsc};
@@ -583,7 +584,7 @@ impl Root {
                 let words = e.read(cx).value().trim().to_string();
                 if let Some(game) = r.games.words_for.clone().filter(|_| words != r.games.words_saved) {
                     r.games.words_saved = words.clone();
-                    r.send(Cmd::FeedAlert { game: game.to_string(), mode: None, words: json!(words) });
+                    r.send(Cmd::FeedAlert { game: game.to_string(), mode: None, words: Some(bk_base::cmd::split_words(&words)) });
                 }
             }
         })
@@ -3079,25 +3080,22 @@ impl Root {
         if self.locked() {
             return Vec::new();
         }
-        if !answer.is_object() {
-            return rest;
-        }
-        let flag = |k: &str| answer.get(k).and_then(Value::as_bool).unwrap_or(false);
-        let count = |k: &str| answer.get(k).and_then(Value::as_array).map_or(0, |l| l.len()) as i64;
-        if flag("needsConfirm") {
+        let Ok(answer) = serde_json::from_value::<LaunchResult>(answer) else { return rest };
+        let count = |l: &Option<Vec<String>>| l.as_ref().map_or(0, Vec::len) as i64;
+        if answer.needs_confirm {
             self.pending.push(Pending::LaunchAsk { cmd, answer, rest });
             return Vec::new();
         }
-        let launched = answer.get("launched").and_then(Value::as_i64).unwrap_or(0);
-        if count("errors") > 0 {
+        let launched = i64::from(answer.launched);
+        if count(&answer.errors) > 0 {
             self.pending.push(Pending::LaunchErrors(answer.clone()));
         }
         if launched > 0 {
-            let key = if flag("cancelled") { "t.launchedStopped" } else { "t.launched" };
+            let key = if answer.cancelled { "t.launchedStopped" } else { "t.launched" };
             self.toast = Some((self.i18n.tn(key, launched, &[("n", &launched.to_string())]), "ok".into()));
-        } else if count("skipped") > 0 && !flag("cancelled") {
+        } else if count(&answer.skipped) > 0 && !answer.cancelled {
             // Accounts already open where asked were left alone: worth a note, not an error.
-            let n = count("skipped");
+            let n = count(&answer.skipped);
             self.toast = Some((self.i18n.tn("t.skipped", n, &[("n", &n.to_string())]), "info".into()));
         }
         self.toast_n += 1;
@@ -3117,7 +3115,7 @@ impl Root {
             // Rejoins waiting behind it (`rest`) go on after Cancel or once the forced or re-asked launch is answered;
             // the box then has no x, so it can't be put aside with them forgotten. Fix Multi-Roblox leaves them.
             Pending::LaunchAsk { cmd, answer, rest } => {
-                let asks: Vec<String> = answer.get("asks").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+                let asks: Vec<String> = answer.asks.clone().unwrap_or_default();
                 let can_skip = !asks.is_empty() && asks.iter().all(|k| ["multiOff", "watch", "memory"].contains(&k.as_str()));
                 let (multi_off, not_ready) = (asks.iter().any(|k| k == "multiOff"), asks.iter().any(|k| k == "multiNotReady"));
                 let queued = !rest.is_empty();
@@ -3160,15 +3158,15 @@ impl Root {
                         });
                     }));
                 }
-                let text = answer.get("message").and_then(Value::as_str).unwrap_or_default().to_string();
+                let text = answer.message.clone().unwrap_or_default();
                 let tick = can_skip.then(|| self.tr("common.dontAsk"));
                 self.ask_box(self.tr("t.confirmTitle"), text, Vec::new(), tick, !queued, choices, window, cx);
             }
             // The accounts that didn't open, each with why; the ones Roblox wouldn't sign in can be opened on roblox.com.
             Pending::LaunchErrors(answer) => {
-                let list: Vec<String> = answer.get("errors").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-                let refused: Vec<String> = answer.get("refused").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-                let some = answer.get("launched").and_then(Value::as_i64).unwrap_or(0) > 0;
+                let list: Vec<String> = answer.errors.clone().unwrap_or_default();
+                let refused: Vec<String> = answer.refused.iter().flatten().map(|g| g.to_string()).collect();
+                let some = answer.launched > 0;
                 let mut choices = Vec::new();
                 if !refused.is_empty() {
                     let n = refused.len() as i64;
@@ -5018,8 +5016,8 @@ impl Choice {
 /// A box that waits for a window to open in.
 enum Pending {
     /// `rest`: rejoins waiting behind this one, sent after the answer, whichever it is.
-    LaunchAsk { cmd: Cmd, answer: Value, rest: Vec<Cmd> },
-    LaunchErrors(Value),
+    LaunchAsk { cmd: Cmd, answer: LaunchResult, rest: Vec<Cmd> },
+    LaunchErrors(LaunchResult),
     Remote(bk_base::state::RemoteAskDto),
     /// Add account: which way.
     Add,

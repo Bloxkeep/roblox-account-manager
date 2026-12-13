@@ -103,13 +103,7 @@ pub const TWO_STEP_WAIT: Duration = Duration::from_secs(60);
 pub const CHECK_PARALLELISM: usize = 6;
 pub const SETTLED_DELAY_MS: u64 = 1500;
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AddResult {
-    pub id: Guid,
-    pub label: String,
-    pub merged: bool,
-}
+pub use bk_base::reply::AddResult;
 
 /// A step of the loading screen and how far along it is (0–1); the page shows it until it is None.
 #[derive(Clone, Debug, Serialize)]
