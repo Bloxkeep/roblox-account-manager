@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use super::controller::error_text;
@@ -76,31 +76,31 @@ pub fn delete_vault_picture(entry: &VaultEntry) {
 }
 
 impl App {
-    pub fn vaults_dto(&self) -> Value {
+    pub fn vaults_dto(&self) -> bk_base::state::VaultsDto {
         let (list, ask) = {
             let s = prefs::lock();
-            let list: Vec<Value> = s
+            let list: Vec<bk_base::state::VaultDto> = s
                 .vault_list
                 .iter()
-                .map(|v| json!({ "id": v.id, "name": v.name, "picture": v.picture.as_ref().map(|p| format!("user/{p}")) }))
+                .map(|v| bk_base::state::VaultDto { id: v.id.clone(), name: v.name.clone(), picture: v.picture.as_ref().map(|p| format!("user/{p}")) })
                 .collect();
             (list, s.ask_vault)
         };
         let new_vault = self.vaults.new_vault.borrow().clone();
         let current = vaults::current();
         let about = new_vault.clone().or_else(|| current.clone());
-        json!({
-            "list": list,
+        bk_base::state::VaultsDto {
+            list,
             // The vault the lock screen (or the form over the open vault) is about: the one being added, or the one offered.
-            "current": about.as_ref().map(|v| v.id.clone()),
-            "name": about.as_ref().map(|v| v.name.clone()),
-            "picture": if new_vault.is_none() { current.as_ref().and_then(|c| c.picture.as_ref()).map(|p| format!("user/{p}")) } else { None },
+            current: about.as_ref().map(|v| v.id.clone()),
+            name: about.as_ref().map(|v| v.name.clone()),
+            picture: if new_vault.is_none() { current.as_ref().and_then(|c| c.picture.as_ref()).map(|p| format!("user/{p}")) } else { None },
             // The vault open right now (none while locked): the sidebar's Switch vault, Settings › Vault & security.
-            "open": if self.vault_ref().is_none() { None } else { current.as_ref().map(|v| v.id.clone()) },
-            "pick": self.vaults.vault_pick.get(),
-            "adding": new_vault.is_some(),
-            "ask": ask,
-        })
+            open: if self.vault_ref().is_none() { None } else { current.as_ref().map(|v| v.id.clone()) },
+            pick: self.vaults.vault_pick.get(),
+            adding: new_vault.is_some(),
+            ask,
+        }
     }
 
     pub fn show_vault_picker(&self) -> Value {

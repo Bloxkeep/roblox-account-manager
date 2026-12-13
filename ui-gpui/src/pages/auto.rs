@@ -1172,8 +1172,8 @@ fn macro_list(root: &Root, macros: &[Value], runs: &[Value], narrow: bool, wide:
         return body.child(macro_start(root, width, cx));
     }
     let by_id: HashMap<&str, &AccountDto> = root.accounts().iter().map(|a| (a.id.as_str(), a)).collect();
-    let panels: HashSet<&str> = Some(&root.state.panels_shown).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
-    let can_run: HashSet<&str> = Some(&root.state.macro_can_run).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    let panels: HashSet<&str> = root.state.panels_shown.iter().map(String::as_str).collect();
+    let can_run: HashSet<&str> = root.state.macro_can_run.iter().map(String::as_str).collect();
     // A row being dragged: the list in the order it has now.
     let mut order: Vec<&Value> = macros.iter().collect();
     if let Some(d) = root.auto.drag.as_ref().filter(|d| d.macros) {

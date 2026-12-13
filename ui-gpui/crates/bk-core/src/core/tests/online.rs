@@ -220,7 +220,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     c.check("…and nothing more sent", count(&server) == 12, count(&server));
 
     // Off, with the Games tab or Statistics open: the sums asked for apart (no beat, nothing of this PC), once a minute.
-    c.check("off: no sums kept from the count", app.community_dto().is_null(), ());
+    c.check("off: no sums kept from the count", app.community_dto().is_none(), ());
     let _ = call(&app, "communityNow", json!({})).await;
     for _ in 0..100 {
         if asked(&server) >= 1 && !app.online.community_asking.get() {
@@ -231,7 +231,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     let sums = app.community_dto();
     c.check(
         "…the Games tab or Statistics asks for them apart: no beat, the board shown",
-        asked(&server) == 1 && count(&server) == 12 && !sums.is_null() && sums.to_string().contains("Farm PC"),
+        asked(&server) == 1 && count(&server) == 12 && sums.is_some_and(|s| s.data.board.iter().any(|b| b.name == "Farm PC")),
         asked(&server),
     );
     let _ = call(&app, "communityNow", json!({})).await;

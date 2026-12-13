@@ -1154,7 +1154,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .when(!opt_notes.is_empty(), |d| d.child(div().pt(px(4.)).flex().flex_col().gap(px(6.)).children(opt_notes.into_iter().map(small_note))));
 
     // Discord.
-    let dc_on = root.state.discord.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    let dc_on = root.state.dc().enabled;
     let mut dc_note = Vec::new();
     if f.saved_discord.is_some() {
         dc_note.push(root.tr("ps.dc.saved"));

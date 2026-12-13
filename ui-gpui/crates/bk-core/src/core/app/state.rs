@@ -66,7 +66,7 @@ fn secs(d: Duration) -> f64 {
 #[derive(Clone)]
 struct Probes {
     start_with_windows: bool,
-    monitors: Vec<Value>,
+    monitors: Vec<MonitorDto>,
     vault_exists: bool,
 }
 
@@ -102,7 +102,7 @@ fn probes() -> Probes {
         monitors: win_kit::all_screens()
             .into_iter()
             .enumerate()
-            .map(|(i, s)| json!({ "index": i, "primary": s.primary, "width": s.bounds.width, "height": s.bounds.height }))
+            .map(|(i, s)| MonitorDto { index: i, primary: s.primary, width: s.bounds.width, height: s.bounds.height })
             .collect(),
         vault_exists: vault::exists(),
     };
@@ -229,7 +229,7 @@ impl App {
             safe_rendering,
             update: updater.dto(),
             // An update found before the unlock, which the lock screen gives its place to; go: its answer (null: not yet).
-            lock_update: if self.update_offers_at_lock() { json!({ "go": self.relaunch.update_at_lock.get() }) } else { Value::Null },
+            lock_update: self.update_offers_at_lock().then(|| LockUpdateDto { go: self.relaunch.update_at_lock.get() }),
             count_online,
             board_name,
             community: self.community_dto(),
@@ -237,8 +237,8 @@ impl App {
             roblox_version: self.roblox_version_dto(),
             roblox_updates: self.roblox_updates_dto(),
             whats_new: match (&updated_from, &open) {
-                (Some(from), Some(_)) => json!({ "from": from, "releases": super::updates::releases_json(&crate::core::whats_new::between(Some(from), &updater.current_version())) }),
-                _ => Value::Null,
+                (Some(from), Some(_)) => Some(WhatsNewDto { from: from.to_string(), releases: super::updates::releases_dto(&crate::core::whats_new::between(Some(from), &updater.current_version())) }),
+                _ => None,
             },
             vault_exists,
             vaults: self.vaults_dto(),
@@ -265,7 +265,7 @@ impl App {
                 tile: open_settings.as_ref().map(|s| s.multi_instance_tile).unwrap_or(false),
                 tray_autostart: registry.1,
             },
-            installs: installs.to_json(),
+            installs: installs.to_dto(),
             monitors,
             settings: open_settings.as_ref().map(|s| self.settings_typed(s)),
             accounts: open_accounts.iter().map(|a| self.account_typed(a)).collect::<Vec<_>>(),

@@ -405,13 +405,21 @@ impl App {
         Value::Null
     }
 
-    pub fn wikis_dto() -> Value {
+    pub fn wikis_dto() -> bk_base::state::WikisDto {
+        use bk_base::state::{WikiMarkDto, WikiPickDto, WikisDto};
         let p = prefs::lock();
-        let marks = |list: &Vec<WikiMark>| -> Vec<Value> { list.iter().map(|m| json!({ "site": m.site, "title": m.title, "game": m.game, "at": m.at })).collect() };
-        json!({
-            "games": p.wikis.games.iter().map(|g| json!({ "id": g.id, "name": g.name, "site": g.site, "place": g.place, "img": g.img, "added": g.added })).collect::<Vec<_>>(),
-            "saved": marks(&p.wikis.saved),
-            "recent": marks(&p.wikis.recent),
-        })
+        let marks = |list: &Vec<WikiMark>| -> Vec<WikiMarkDto> {
+            list.iter().map(|m| WikiMarkDto { site: m.site.clone(), title: m.title.clone(), game: m.game.clone(), at: m.at }).collect()
+        };
+        WikisDto {
+            games: p
+                .wikis
+                .games
+                .iter()
+                .map(|g| WikiPickDto { id: g.id.clone(), name: g.name.clone(), site: g.site.clone(), place: g.place, img: g.img.clone(), added: g.added })
+                .collect(),
+            saved: marks(&p.wikis.saved),
+            recent: marks(&p.wikis.recent),
+        }
     }
 }

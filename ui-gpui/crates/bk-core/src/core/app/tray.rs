@@ -149,7 +149,7 @@ impl App {
     }
 
     pub fn tray_custom_theme(&self) -> Value {
-        App::custom_theme_dto()
+        serde_json::to_value(App::custom_theme_dto()).unwrap_or_default()
     }
 
     /// The quick panel's eye: the account's Roblox window in front.

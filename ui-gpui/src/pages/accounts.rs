@@ -2901,7 +2901,7 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 
 /// Every Roblox window laid out on the main screen, as Settings › Launching says, and how many were (app.js's arrange).
 pub fn arrange(r: &mut Root, cx: &mut Context<Root>) {
-    let monitor = Some(&r.state.monitors).and_then(|l| l.iter().find(|m| m.get("primary").and_then(Value::as_bool) == Some(true))).and_then(|m| m.get("index")).and_then(Value::as_i64).unwrap_or(0);
+    let monitor = Some(&r.state.monitors).and_then(|l| l.iter().find(|m| m.primary)).map_or(0, |m| m.index as i64);
     act(r, "arrangeWindows", json!({ "monitor": monitor }), cx, |r, v| {
         let n = v.as_i64().unwrap_or(0);
         r.toast = Some(if n > 0 { (r.i18n.tn("t.arranged", n, &[("n", &n.to_string())]), "ok".into()) } else { (r.tr("t.noWindows"), "info".into()) });
@@ -3052,7 +3052,7 @@ fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -> Div {
                 cx.notify();
             })));
         }
-        let monitor = Some(&root.state.monitors).and_then(|l| l.iter().find(|m| m.get("primary").and_then(Value::as_bool) == Some(true))).and_then(|m| m.get("index")).and_then(Value::as_i64).unwrap_or(0);
+        let monitor = Some(&root.state.monitors).and_then(|l| l.iter().find(|m| m.primary)).map_or(0, |m| m.index as i64);
         menu = menu.child(row("am-arrange", "grid", root.tr("m.arrange"), false).on_click(cx.listener(move |r, _, _, cx| {
             r.acc_menu = false;
             act(r, "arrangeWindows", json!({ "monitor": monitor }), cx, |r, v| {

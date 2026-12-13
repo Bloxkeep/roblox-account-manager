@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
 use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
@@ -930,43 +930,42 @@ impl App {
         prefs::save();
     }
 
-    pub fn roblox_updates_dto(&self) -> Value {
+    pub fn roblox_updates_dto(&self) -> bk_base::state::RobloxUpdatesDto {
+        use bk_base::state::{RobloxBuildDto, RobloxClosedDto, RobloxHistoryDto, RobloxUpdatesDto};
         let installed = self.installs().client;
         let now = Stamp::utc_now();
         let watch = self.watch_dto();
         let p = prefs::lock();
         // Only an update before the windows were closed can explain it; one after it is no reason.
         let last_update = p.roblox_closed_at.and_then(|closed_at| p.roblox_history.iter().rev().find(|h| !h.first && h.at <= closed_at).cloned());
-        let history: Vec<Value> = p
+        let history: Vec<RobloxHistoryDto> = p
             .roblox_history
             .iter()
             .rev()
-            .map(|h| {
-                json!({
-                    "at": h.at,
-                    "version": h.version,
-                    "build": h.folder,
-                    "source": h.source,
-                    "first": h.first,
-                    "check": roblox_watch::for_hash(Some(&h.folder)).map(|b| b.verdict),
-                    "worked": p.multi_worked.contains(&h.folder),
-                })
+            .map(|h| RobloxHistoryDto {
+                at: h.at,
+                version: h.version.clone(),
+                build: h.folder.clone(),
+                source: h.source.clone(),
+                first: h.first,
+                check: roblox_watch::for_hash(Some(&h.folder)).map(|b| b.verdict),
+                worked: p.multi_worked.contains(&h.folder),
             })
             .collect();
         let closed = match p.roblox_closed_at {
-            Some(at) if now.secs_since(at) < secs(CLOSED_WARNING_SHOWN) && at <= now.plus_secs(5.0 * 60.0) => json!({
-                "at": at,
-                "count": p.roblox_closed_count.max(1),
-                "updatedAt": last_update.filter(|u| now.secs_since(u.at) < secs(RECENT_ROBLOX_UPDATE)).map(|u| u.at),
+            Some(at) if now.secs_since(at) < secs(CLOSED_WARNING_SHOWN) && at <= now.plus_secs(5.0 * 60.0) => Some(RobloxClosedDto {
+                at,
+                count: p.roblox_closed_count.max(1),
+                updated_at: last_update.filter(|u| now.secs_since(u.at) < secs(RECENT_ROBLOX_UPDATE)).map(|u| u.at),
             }),
-            _ => Value::Null,
+            _ => None,
         };
-        json!({
-            "installed": installed.map(|i| json!({ "version": i.version, "build": i.folder, "source": i.source })),
-            "history": history,
-            "watch": watch,
-            "closed": closed,
-        })
+        RobloxUpdatesDto {
+            installed: installed.map(|i| RobloxBuildDto { version: i.version, build: i.folder, source: i.source }),
+            history,
+            watch,
+            closed,
+        }
     }
 
     /// Roblox's notes for a version's release ("0.742.0.…" is release 742), in the default browser.
@@ -1047,18 +1046,18 @@ impl App {
         }
     }
 
-    pub fn watch_dto(&self) -> Value {
+    pub fn watch_dto(&self) -> bk_base::state::RobloxWatchDto {
         let (version, hash, check, worked) = self.watched_build();
         let next = roblox_watch::current().and_then(|c| c.next.clone());
         let installed_folder = self.installs().client.map(|c| c.folder);
-        json!({
-            "readAt": roblox_watch::read_at(),
-            "version": version,
-            "updatesFirst": hash.is_some() && hash != installed_folder,
-            "check": check.map(|c| c.verdict),
-            "worked": worked,
-            "next": next.map(|n| json!({ "version": n.version, "check": n.verdict })),
-            "held": multi_instance::extra_held(),
-        })
+        bk_base::state::RobloxWatchDto {
+            read_at: roblox_watch::read_at(),
+            version,
+            updates_first: hash.is_some() && hash != installed_folder,
+            check: check.map(|c| c.verdict),
+            worked,
+            next: next.map(|n| bk_base::state::RobloxNextDto { version: n.version, check: n.verdict }),
+            held: multi_instance::extra_held(),
+        }
     }
 }

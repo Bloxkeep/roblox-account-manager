@@ -385,24 +385,24 @@ impl App {
         Ok(Value::Null)
     }
 
-    pub fn remote_dto(&self) -> Value {
+    pub fn remote_dto(&self) -> bk_base::state::RemoteDto {
         let link = self.remote.remote.borrow().clone();
         let open = self.remote_open();
-        json!({
-            "on": prefs::lock().remote_control(),
-            "connected": link.as_ref().is_some_and(|r| r.connected()),
-            "linked": link.as_ref().and_then(|r| r.linked()),
-            "user": link.as_ref().and_then(|r| r.user()),
-            "code": link.as_ref().and_then(|r| r.code()),
-            "codeUntil": link.as_ref().and_then(|r| r.code_until()).map(|until| until.unix_ms()),
+        bk_base::state::RemoteDto {
+            on: prefs::lock().remote_control(),
+            connected: link.as_ref().is_some_and(|r| r.connected()),
+            linked: link.as_ref().and_then(|r| r.linked()),
+            user: link.as_ref().and_then(|r| r.user()),
+            code: link.as_ref().and_then(|r| r.code()),
+            code_until: link.as_ref().and_then(|r| r.code_until()).map(|until| until.unix_ms()),
             // Asked only while unlocked: the lock screen says nothing of it, and an answer waits for the unlock.
-            "ask": match link.as_ref().and_then(|r| r.asking()) {
-                Some(Asking { user, replacing, id }) if open => json!({ "user": user, "replacing": replacing, "id": id }),
-                _ => Value::Null,
+            ask: match link.as_ref().and_then(|r| r.asking()) {
+                Some(Asking { user, replacing, id }) if open => Some(bk_base::state::RemoteAskDto { user, replacing, id }),
+                _ => None,
             },
-            "busy": link.as_ref().is_some_and(|r| r.busy()),
-            "pc": machine_name(),
-        })
+            busy: link.as_ref().is_some_and(|r| r.busy()),
+            pc: machine_name(),
+        }
     }
 
     /// An answer's text, with names hidden as Discord's own switch says (Settings › Discord): what the app wrote for itself

@@ -5,6 +5,7 @@
 // old Game info page lives here (Home opens a game on it). The rules are GamesView.tsx's: a game shows only with the
 // wiki the bot names; the commands are the app's (wikiGames, feedCards, playedGames, gameLooks, gameDetails, wikiGame,
 // feedFollow, feedRead, feedSeen, wikiOpen, openGamePage, feedOpen, launch).
+use bk_base::state::{FeedGameDto, RadarDto};
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::carousel::CarouselState;
@@ -189,7 +190,7 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     // games' unread news on the games; the rail's Roblox button adds them up (shell.rs). The messages used to be counted
     // on the bell and here at once, and the news only on the rail, found nowhere inside.
     let unread = root.games.corner.unread.1.max(0) as usize;
-    let news = root.state.feeds.get("unread").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
+    let news = root.state.feeds.unread.max(0) as usize;
     let fresh = root.profile.watch.iter().any(|w| w.fresh);
     // (view, icon, words, a count beside it and its colour, a dot)
     let items: [(View, &str, &str, usize, u32, bool); 10] = [
@@ -1142,7 +1143,7 @@ pub struct Game {
     pub id: String,
     pub name: String,
     pub place: i64,
-    pub news: Option<Value>,
+    pub news: Option<FeedGameDto>,
     pub prices: bool,
     pub wiki: Option<String>,
     pub played: Option<f64>,
@@ -1219,11 +1220,11 @@ fn mine(g: &Game) -> bool {
 }
 
 fn followed(g: &Game) -> bool {
-    g.news.as_ref().and_then(|n| n.get("followed")).and_then(Value::as_bool).unwrap_or(false)
+    g.news.as_ref().is_some_and(|n| n.followed)
 }
 
 fn unread(g: &Game) -> i64 {
-    g.news.as_ref().map(|n| int(n, "unread")).unwrap_or(0)
+    g.news.as_ref().map_or(0, |n| i64::from(n.unread))
 }
 
 /// One card per game, as GamesView: followed first, then news unread, played here, added here, played by others.
@@ -1231,8 +1232,11 @@ fn unread(g: &Game) -> i64 {
 pub fn list(root: &Root) -> std::rc::Rc<Vec<Game>> {
     use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for v in [root.state.wikis.get("games"), root.state.feeds.get("games"), root.state.community.pointer("/data/games")] {
-        sig_of(v.unwrap_or(&Value::Null), &mut h);
+    {
+        use std::hash::Hash;
+        root.state.wikis.games.hash(&mut h);
+        root.state.feeds.games.hash(&mut h);
+        root.state.community.as_ref().map(|c| &c.data.games).hash(&mut h);
     }
     h.write_u8(9);
     root.games.wiki_games.iter().flatten().for_each(|w| sig_of(w, &mut h));
@@ -1251,25 +1255,25 @@ pub fn list(root: &Root) -> std::rc::Rc<Vec<Game>> {
 
 fn build_list(root: &Root) -> Vec<Game> {
     let mut by: Vec<Game> = Vec::new();
-    let picks: Vec<Value> = root.state.wikis.get("games").and_then(Value::as_array).cloned().unwrap_or_default();
-    for n in root.state.feeds.get("games").and_then(Value::as_array).into_iter().flatten() {
+    let picks = &root.state.wikis.games;
+    for n in &root.state.feeds.games {
         by.push(Game {
-            id: s(n, "id").into(),
-            name: s(n, "name").into(),
-            place: int(n, "place"),
+            id: n.id.as_str().into(),
+            name: n.name.as_str().into(),
+            place: n.place.unwrap_or(0),
             news: Some(n.clone()),
             prices: false,
             wiki: None,
             played: None,
             playing: 0,
             added: false,
-            icon: n.get("iconUrl").and_then(Value::as_str).map(str::to_string),
+            icon: n.icon_url.as_deref().map(str::to_string),
         });
     }
     for w in root.games.wiki_games.iter().flatten() {
         let id = s(w, "id");
         let site = Some(s(w, "wiki")).filter(|u| !u.is_empty()).map(str::to_string).or_else(|| {
-            picks.iter().find(|p| s(p, "id") == id).map(|p| s(p, "site").to_string()).filter(|u| !u.is_empty())
+            picks.iter().find(|p| p.id == id).map(|p| p.site.clone()).filter(|u| !u.is_empty())
         });
         let prices = s(w, "kind") == "prices";
         match by.iter_mut().find(|g| g.id == id) {
@@ -1295,19 +1299,19 @@ fn build_list(root: &Root) -> Vec<Game> {
         }
     }
     // Games added here before (their wiki picked then) stay.
-    for p in &picks {
-        if p.get("added").and_then(Value::as_bool) == Some(true) && !s(p, "site").is_empty() && !by.iter().any(|g| g.id == s(p, "id")) {
+    for p in picks {
+        if p.added && !p.site.is_empty() && !by.iter().any(|g| g.id == p.id) {
             by.push(Game {
-                id: s(p, "id").into(),
-                name: s(p, "name").into(),
-                place: int(p, "place"),
+                id: p.id.as_str().into(),
+                name: p.name.as_str().into(),
+                place: p.place,
                 news: None,
                 prices: false,
-                wiki: Some(s(p, "site").into()),
+                wiki: Some(p.site.clone()),
                 played: None,
                 playing: 0,
                 added: true,
-                icon: p.get("img").and_then(Value::as_str).map(str::to_string),
+                icon: p.img.clone(),
             });
         }
     }
@@ -1317,9 +1321,9 @@ fn build_list(root: &Root) -> Vec<Game> {
             g.played = Some(g.played.unwrap_or(0.) + hours);
         }
     }
-    let community: Vec<Value> = root.state.community.pointer("/data/games").and_then(Value::as_array).cloned().unwrap_or_default();
+    let community: &[bk_base::state::CommunityGameDto] = root.state.community.as_ref().map_or(&[], |c| &c.data.games);
     for g in by.iter_mut() {
-        g.playing = community.iter().filter(|c| same(int(c, "place"), s(c, "name"), g.place, &g.name)).map(|c| int(c, "pcs")).max().unwrap_or(0);
+        g.playing = community.iter().filter(|c| same(c.place.unwrap_or(0), c.name.as_deref().unwrap_or_default(), g.place, &g.name)).map(|c| c.pcs).max().unwrap_or(0);
     }
     by.retain(|g| g.wiki.is_some());
     by.sort_by(|a, b| {
@@ -1528,11 +1532,10 @@ fn ask_again(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     let Some(list) = &r.games.wiki_games else { return };
     let missing: Vec<String> = r
         .state
-        .feeds.get("games")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|n| s(n, "id").to_string())
+        .feeds
+        .games
+        .iter()
+        .map(|n| n.id.clone())
         .filter(|id| !id.is_empty() && !list.iter().any(|g| s(g, "id") == id))
         .collect();
     let now = std::time::Instant::now();
@@ -1621,7 +1624,7 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
         .detach();
     }
     want_roblox(r, &link, cx);
-    let fresh = r.state.feeds.get("fresh").and_then(Value::as_i64).unwrap_or(0);
+    let fresh = r.state.feeds.fresh as i64;
     if fresh > 0 && !r.games.seen_sent {
         r.games.seen_sent = true;
         link.send("feedSeen", json!({}));
@@ -1703,8 +1706,8 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
     }
     // The news: read once shown (what came after the last read keeps its New mark while the game stays open).
     if let Some(n) = game.and_then(|g| g.news.as_ref()) {
-        let read = n.get("read").and_then(Value::as_f64).unwrap_or(0.);
-        let follow = n.get("followed").and_then(Value::as_bool).unwrap_or(false);
+        let read = n.read as f64;
+        let follow = n.followed;
         if r.games.tab == Tab::News && r.games.cards.is_some() {
             // (Never read before: nothing is New against that, or every post was "New" at once. The mark
             // goes when the page is left (shell), so a later visit counts from the last read.) (A game that posts
@@ -1724,14 +1727,14 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
                     .detach();
                 }
             }
-            if follow && int(n, "unread") > 0 && r.games.read_sent.as_deref() != Some(open.id.as_str()) {
+            if follow && n.unread > 0 && r.games.read_sent.as_deref() != Some(open.id.as_str()) {
                 r.games.read_sent = Some(open.id.clone());
                 link.send("feedRead", json!({ "game": open.id }));
             }
         } else if r.games.tab != Tab::News {
             r.games.mark = None;
         }
-        if int(n, "unread") == 0 && r.games.read_sent.as_deref() == Some(open.id.as_str()) {
+        if n.unread == 0 && r.games.read_sent.as_deref() == Some(open.id.as_str()) {
             r.games.read_sent = None;
         }
     }
@@ -1921,10 +1924,10 @@ fn switch_to(r: &mut Root, id: &str) {
 }
 
 /// "Notify me": off, every post, or only posts with some words (kept as the box is left), as NewsView.tsx's Alerts.
-fn alerts(root: &Root, feed: &Value, cx: &mut Context<Root>) -> Div {
-    let id = s(feed, "id").to_string();
-    let mode = feed.pointer("/alert/mode").and_then(Value::as_str).unwrap_or("off").to_string();
-    let words = feed.pointer("/alert/words").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+fn alerts(root: &Root, feed: &FeedGameDto, cx: &mut Context<Root>) -> Div {
+    let id = feed.id.clone();
+    let mode = Some(feed.alert.mode.as_str()).filter(|m| !m.is_empty()).unwrap_or("off").to_string();
+    let words = feed.alert.words.join(", ");
     if mode == "words" && root.games.words_for.as_deref() != Some(id.as_str()) && root.games.words_want.borrow().is_none() {
         *root.games.words_want.borrow_mut() = Some((id.clone(), words));
         let this = cx.entity();
@@ -4917,12 +4920,12 @@ fn lead(root: &Root, g: &roblox::Game, w: f32, h: f32, cx: &mut Context<Root>) -
 
 /// The little that says what a game has here, on one line: news (how many new), your hours, who plays it, prices.
 /// "Radar": the games where several Bloxkeep users dropped out the same way just now (the community's figures).
-fn radar(root: &Root, place: i64, name: &str) -> Vec<Value> {
-    root.state
-        .community.pointer("/data/radar")
-        .and_then(Value::as_array)
-        .map(|l| l.iter().filter(|r| same(int(r, "place"), s(r, "name"), place, name)).cloned().collect())
-        .unwrap_or_default()
+fn radar(root: &Root, place: i64, name: &str) -> Vec<RadarDto> {
+    radar_all_lines(root).iter().filter(|r| same(r.place.unwrap_or(0), r.name.as_deref().unwrap_or_default(), place, name)).cloned().collect()
+}
+
+fn radar_all_lines(root: &Root) -> &[RadarDto] {
+    root.state.community.as_ref().map_or(&[], |c| &c.data.radar)
 }
 
 /// Those warnings for one game, on its page: what happened, to how many PCs, in how many minutes.
@@ -4933,10 +4936,10 @@ fn radar_strip(root: &Root, place: i64, name: &str) -> Option<Div> {
 
 /// All of them over the games' list, each with its game's name (GamesView.tsx's RadarStrip).
 fn radar_all(root: &Root) -> Option<Div> {
-    radar_lines(root, root.state.community.pointer("/data/radar").and_then(Value::as_array).cloned().unwrap_or_default(), true)
+    radar_lines(root, radar_all_lines(root).to_vec(), true)
 }
 
-fn radar_lines(root: &Root, lines: Vec<Value>, named: bool) -> Option<Div> {
+fn radar_lines(root: &Root, lines: Vec<RadarDto>, named: bool) -> Option<Div> {
     if lines.is_empty() {
         return None;
     }
@@ -4944,9 +4947,9 @@ fn radar_lines(root: &Root, lines: Vec<Value>, named: bool) -> Option<Div> {
     // own small block, the words in plain text.
     let mut strip = div().px(px(12.)).py(px(8.)).rounded(px(R_L + 2.)).bg(block_ground()).border_1().border_color(ca(WARN, 0.3)).flex().flex_col().gap(px(4.));
     for r in &lines {
-        let mut text = root.i18n.tv(&format!("cm.radar.{}", s(r, "why")), &[("n", &int(r, "pcs").to_string()), ("m", &int(r, "minutes").to_string())]);
+        let mut text = root.i18n.tv(&format!("cm.radar.{}", r.why), &[("n", &r.pcs.to_string()), ("m", &r.minutes.to_string())]);
         if named {
-            let name = Some(s(r, "name")).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| root.tr("cm.aGame"));
+            let name = r.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| root.tr("cm.aGame"));
             text = format!("{name}: {text}");
         }
         strip = strip.child(
@@ -5016,7 +5019,7 @@ fn card(root: &Root, g: &Game, w: f32, cx: &mut Context<Root>) -> impl IntoEleme
     // The game's own colour (from its icon, a PNG; else its cover): the ground under its icon when no cover came.
     let tone = icon_of(root, g).as_deref().and_then(|u| images::tone(u, cx)).or_else(|| cover_url.as_deref().and_then(|u| images::tone(u, cx)));
     let h = (w - 12.) * 9. / 16.;
-    let is_new = g.news.as_ref().and_then(|n| n.get("isNew")).and_then(Value::as_bool).unwrap_or(false);
+    let is_new = g.news.as_ref().is_some_and(|n| n.is_new);
     let open = Open { id: g.id.clone(), place: g.place, name: g.name.clone() };
     let group = SharedString::from(format!("gm-{}", g.id));
     let tags = tags(root, g);
@@ -5172,7 +5175,7 @@ fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut Context<Root
 
     let content = match tab {
         Tab::Overview => div().flex().flex_col().gap(px(GAP + 2.)).children(stat_tiles(root, details, place, inner, cx)).child(overview(root, details, place, inner, cx)).into_any_element(),
-        Tab::News => news(root, game.and_then(|g| g.news.clone()).unwrap_or(Value::Null), inner, cx).into_any_element(),
+        Tab::News => news(root, game.and_then(|g| g.news.clone()).unwrap_or_default(), inner, cx).into_any_element(),
         Tab::Prices => prices(root, &open.id, inner, cx).into_any_element(),
         Tab::Passes => crate::pages::passes::view(root, width, cx),
         Tab::Badges => crate::pages::badges::view(root, width, cx),
@@ -6174,7 +6177,7 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
 
     // At the right of the head: where to play, then Play (or the price, for a game the account must buy first).
     let news = game.and_then(|g| g.news.clone());
-    let follow_on = news.as_ref().and_then(|n| n.get("followed")).and_then(Value::as_bool).unwrap_or(false);
+    let follow_on = news.as_ref().is_some_and(|n| n.followed);
     let mut acts = div().flex().flex_none().items_center().gap(px(8.));
     if place > 0 {
         acts = acts.child(region_button(root, place, cx));
@@ -6393,7 +6396,7 @@ fn page_keys(root: &Root, game: Option<&Game>, open: &Open, name: &str, place: i
     }
     let news = game.and_then(|g| g.news.clone());
     if place > 0 && news.is_some() {
-        let follow_on = news.as_ref().and_then(|n| n.get("followed")).and_then(Value::as_bool).unwrap_or(false);
+        let follow_on = news.as_ref().is_some_and(|n| n.followed);
         let game_id = open.id.clone();
         let words = root.tr(if follow_on { "news.following" } else { "news.follow" });
         keys = keys.child(act_key("gm-follow", "bell", None, follow_on, words.into()).on_click(cx.listener(move |r, _, _, _| {
@@ -7336,13 +7339,13 @@ fn emoji_of(text: &str) -> Option<String> {
     id.chars().all(|c| c.is_ascii_digit()).then(|| format!("https://cdn.discordapp.com/emojis/{id}.png?size=32"))
 }
 
-fn news(root: &Root, feed: Value, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
-    let id = s(&feed, "id").to_string();
+fn news(root: &Root, feed: FeedGameDto, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
+    let id = feed.id.clone();
     let Some(cards) = &root.games.cards else {
         return div().pt(px(8.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("news.connecting"));
     };
     // The game's sources (its Discord channels, its site…): with more than one, a row to show one of them alone.
-    let sources: Vec<(String, String)> = feed.get("sources").and_then(Value::as_array).map(|l| l.iter().map(|v| (s(v, "id").to_string(), s(v, "title").to_string())).filter(|(i, _)| !i.is_empty()).collect()).unwrap_or_default();
+    let sources: Vec<(String, String)> = feed.sources.iter().map(|v| (v.id.clone(), v.title.clone())).filter(|(i, _)| !i.is_empty()).collect();
     let source = root.games.source.clone().filter(|now| sources.len() > 1 && sources.iter().any(|(i, _)| i == now));
     let mut list: Vec<&Value> = cards.iter().filter(|c| s(c, "game") == id).filter(|c| source.as_deref().is_none_or(|src| s(c, "src") == src)).collect();
     list.sort_by(|a, b| b.get("at").and_then(Value::as_f64).unwrap_or(0.).total_cmp(&a.get("at").and_then(Value::as_f64).unwrap_or(0.)));

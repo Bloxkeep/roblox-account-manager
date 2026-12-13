@@ -1113,16 +1113,9 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 
 /// The pages marked on this wiki (saved or seen lately): their titles, newest first.
 fn marks(root: &Root, list: &str) -> Vec<String> {
-    root.state
-        .wikis
-        .get(list)
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|m| string(m, "site") == root.wiki.site)
-        .map(|m| string(m, "title"))
-        .filter(|t| !t.is_empty())
-        .collect()
+    let w = &root.state.wikis;
+    let marks = if list == "saved" { &w.saved } else { &w.recent };
+    marks.iter().filter(|m| m.site == root.wiki.site).map(|m| m.title.clone()).filter(|t| !t.is_empty()).collect()
 }
 
 fn credit(root: &Root, about: &About, cx: &mut Context<Root>) -> Div {

@@ -309,7 +309,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     if live_macros {
         out.push(a("stop", "macro.stopAllPal", &["macro", "Ctrl+Alt+0"], Run::StopMacros));
     }
-    let has_folder = !s(Some(&r.state.backup).unwrap_or(&Value::Null), "folder").is_empty();
+    let has_folder = !r.state.backup.folder.as_deref().unwrap_or_default().is_empty();
     out.push(a("cloud", "bk.now", &["backup"], Run::Backup(has_folder)));
     out.push(a("download", "pal.checkUpdates", &[], Run::Updates));
     out.push(a("message", "fb.title", &["bug", "report", "idea", "feedback", "góp ý", "báo lỗi"], Run::Feedback));
@@ -363,7 +363,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     }
 
     // Each macro's panel: Show it (or Hide it, when it is up).
-    let shown: Vec<&str> = Some(&r.state.panels_shown).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let shown: Vec<&str> = r.state.panels_shown.iter().map(String::as_str).collect();
     for m in &st.macros {
         let (id, name) = (s(m, "id"), s(m, "name"));
         let up = shown.contains(&id);

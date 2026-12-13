@@ -174,10 +174,7 @@ fn screens(root: &Root) -> Vec<(i64, i64, i64, bool)> {
     root.state
         .monitors
         .iter()
-        .map(|m| {
-            let n = |k: &str| m.get(k).and_then(Value::as_i64).unwrap_or(0);
-            (n("index"), n("width"), n("height"), m.get("primary").and_then(Value::as_bool) == Some(true))
-        })
+        .map(|m| (m.index as i64, i64::from(m.width), i64::from(m.height), m.primary))
         .collect()
 }
 

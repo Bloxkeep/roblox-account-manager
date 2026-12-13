@@ -52,16 +52,16 @@ pub(super) fn link_text(id: impl Into<ElementId>, text: String, cx: &mut Context
 /// Check for a Bloxkeep update, from the Multi-Roblox check: the answer is said in a toast.
 fn check_bloxkeep(r: &mut Root, cx: &mut Context<Root>) {
     r.ask("checkUpdates", Value::Null, cx, |r, _| {
-        let u = Some(&r.state.update).cloned().unwrap_or(Value::Null);
-        let v = s(&u, "version").to_string();
-        let p = u.get("progress").map(|p| p.to_string()).unwrap_or_default();
-        let (key, tone) = if !flag(&u, "supported") {
+        let u = r.state.update.clone();
+        let v = u.version.as_deref().unwrap_or_default().to_string();
+        let p = u.progress.to_string();
+        let (key, tone) = if !u.supported {
             ("upd.unsupported", "info")
         } else {
-            match s(&u, "status") {
+            match u.status.as_str() {
                 "upToDate" => ("upd.latest", "info"),
-                "ready" if flag(&u, "quiet") => ("upd.readyQuiet", "info"),
-                "ready" if flag(&u, "auto") => ("upd.readyAuto", "info"),
+                "ready" if u.quiet => ("upd.readyQuiet", "info"),
+                "ready" if u.auto => ("upd.readyAuto", "info"),
                 "ready" => ("upd.ready", "info"),
                 "downloading" => ("upd.downloading", "info"),
                 "error" => ("upd.error", "warn"),
@@ -83,9 +83,9 @@ fn update_roblox(r: &mut Root, cx: &mut Context<Root>) {
 
 pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let st = st(root);
-    let ru = Some(&root.state.roblox_updates).unwrap_or(&Value::Null);
+    let ru = &root.state.roblox_updates;
     let rv = &root.state.roblox_version;
-    let closed = ru.get("closed").filter(|v| v.is_object());
+    let closed = ru.closed.as_ref();
     let installed = rv.installed.as_deref().unwrap_or_default();
     let latest = rv.latest.as_deref().unwrap_or_default();
     let up_to_date = rv.up_to_date;
@@ -114,18 +114,18 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     } else {
         root.tr("rbx.unknown")
     };
-    let inst = ru.get("installed").unwrap_or(&Value::Null);
-    let source = s(inst, "source");
+    let inst = ru.installed.clone().unwrap_or_default();
+    let source = inst.source.as_deref().unwrap_or_default();
     // Roblox closed windows: the check's word is moot meanwhile, so it is greyed.
     let grey = |t: Tone| if closed.is_some() { Tone::Muted } else { t };
     let asking = root.settings.asking;
     let mut out = Vec::new();
 
     if let Some(cl) = closed {
-        let n = cl.get("count").and_then(Value::as_i64).unwrap_or(0);
-        let mut text = root.i18n.tn("ru.closed", n, &[("t", &when_text(root, s(cl, "at")))]);
-        if !s(cl, "updatedAt").is_empty() {
-            text = format!("{text} {}", root.i18n.tv("ru.closedUpdate", &[("t", &when_text(root, s(cl, "updatedAt")))]));
+        let n = i64::from(cl.count);
+        let mut text = root.i18n.tn("ru.closed", n, &[("t", &when_text(root, &cl.at.to_iso()))]);
+        if let Some(updated) = cl.updated_at {
+            text = format!("{text} {}", root.i18n.tv("ru.closedUpdate", &[("t", &when_text(root, &updated.to_iso()))]));
         }
         text = format!("{text} {}", root.tr("rw.todoClosed"));
         out.push(
@@ -165,10 +165,10 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         Some(true) => Tone::Ok,
         None => Tone::Muted,
     };
-    let build_tip = (!s(inst, "build").is_empty()).then(|| root.i18n.tv("ru.build", &[("b", &short_build(s(inst, "build")))]));
-    let w = ru.get("watch").unwrap_or(&Value::Null);
-    let word = watch_word(root, s(w, "check"), flag(w, "worked"), "rw")
-        .unwrap_or_else(|| (Tone::Muted, root.tr(if s(w, "readAt").is_empty() { "rbx.unknown" } else { "rw.unchecked" })));
+    let build_tip = (!inst.build.is_empty()).then(|| root.i18n.tv("ru.build", &[("b", &short_build(&inst.build))]));
+    let w = &ru.watch;
+    let w_check = w.check.as_deref().unwrap_or_default();
+    let word = watch_word(root, w_check, w.worked, "rw").unwrap_or_else(|| (Tone::Muted, root.tr(if w.read_at.is_none() { "rbx.unknown" } else { "rw.unchecked" })));
     let head = div()
         .px(px(ROW_X))
         .py(px(16.))
@@ -277,11 +277,11 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
 
     // ── the Multi-Roblox check: what it is, the next build, what to do when it warns
     let mut watch_desc = Vec::new();
-    if flag(w, "updatesFirst") && !s(w, "version").is_empty() {
-        watch_desc.push(root.i18n.tv("rw.updatesTo", &[("v", s(w, "version"))]));
+    if let Some(v) = w.version.as_deref().filter(|v| w.updates_first && !v.is_empty()) {
+        watch_desc.push(root.i18n.tv("rw.updatesTo", &[("v", v)]));
     }
     watch_desc.push(root.tr("rw.desc"));
-    let held: Vec<&str> = w.get("held").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let held: Vec<&str> = w.held.iter().map(String::as_str).collect();
     if !held.is_empty() {
         watch_desc.push(root.i18n.tv("rw.held", &[("n", &held.join(", "))]));
     }
@@ -295,12 +295,12 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .child(badge(word.1.clone(), grey(word.0)))
             .child(Button::new("rw-how", root.tr("rw.how")).small().quiet().icon_end("external").on_click(cx.listener(|r, _, _, _| r.send("openRobloxWatch", Value::Null)))),
     )];
-    let next = w.get("next").filter(|v| v.is_object());
-    if let Some((tone, words)) = next.and_then(|n| watch_word(root, s(n, "check"), false, "rw")) {
-        let v = next.map(|n| s(n, "version")).unwrap_or_default();
+    let next = w.next.as_ref();
+    if let Some((tone, words)) = next.and_then(|n| watch_word(root, &n.check, false, "rw")) {
+        let v = next.map(|n| n.version.as_str()).unwrap_or_default();
         watch.push(row(root.tr("rw.next"), Some(root.i18n.tv("rw.nextDesc", &[("v", v)])), badge(words, grey(tone))));
     }
-    let warns = ["changed", "renamed", "gone"].contains(&s(w, "check")) && !flag(w, "worked");
+    let warns = ["changed", "renamed", "gone"].contains(&w_check) && !w.worked;
     if warns && closed.is_none() {
         watch.push(row_el(
             root.tr("rw.todo"),
@@ -313,26 +313,26 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     out.push(group(None, card));
 
     // ── builds seen here, newest first
-    let hist: Vec<Value> = ru.get("history").and_then(Value::as_array).cloned().unwrap_or_default();
+    let hist = &ru.history;
     let mut list: Vec<AnyElement> = Vec::new();
     for (i, h) in hist.iter().enumerate() {
         let older = hist.get(i + 1);
-        let note_word = if flag(h, "first") {
+        let note_word = if h.first {
             root.tr("ru.first")
-        } else if older.is_some_and(|o| s(o, "version") == s(h, "version")) {
+        } else if older.is_some_and(|o| o.version == h.version) {
             root.tr("ru.sameVersion")
         } else {
             String::new()
         };
-        let check = watch_word(root, s(h, "check"), flag(h, "worked"), "rw.h");
-        let mut sub = when_text(root, s(h, "at"));
-        if !s(h, "source").is_empty() {
-            sub = format!("{sub}, {}", s(h, "source"));
+        let check = watch_word(root, h.check.as_deref().unwrap_or_default(), h.worked, "rw.h");
+        let mut sub = when_text(root, &h.at.to_iso());
+        if !h.source.is_empty() {
+            sub = format!("{sub}, {}", h.source);
         }
         if !note_word.is_empty() {
             sub = format!("{sub}, {note_word}");
         }
-        let version = s(h, "version").to_string();
+        let version = h.version.clone();
         list.push(
             div()
                 .px(px(ROW_X))
@@ -349,7 +349,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                         .flex_col()
                         .gap(px(3.))
                         .child(div().flex().items_center().gap(px(10.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(version.clone())).when_some(check, |d, (tone, words)| d.child(badge(words, tone))))
-                        .child(tip(div().id(("ru-sub", i)).text_size(px(T_S)).text_color(c(MUTED)).child(sub), Some(root.i18n.tv("ru.build", &[("b", &short_build(s(h, "build")))])))),
+                        .child(tip(div().id(("ru-sub", i)).text_size(px(T_S)).text_color(c(MUTED)).child(sub), Some(root.i18n.tv("ru.build", &[("b", &short_build(&h.build))])))),
                 )
                 .child(
                     Button::new(("ru-notes", i), root.tr("ru.notesShort"))

@@ -147,7 +147,7 @@ pub struct Root {
     /// When the parts' entrance last began (at start once entered, at each unlock).
     entered_at: Option<std::time::Instant>,
     /// What's new, held until the parts have come in (show_whats_new).
-    wn_waiting: Option<Vec<Value>>,
+    wn_waiting: Option<Vec<bk_base::state::ReleaseDto>>,
     /// Counts the page changes (go, Back, Forward): what was asked "for this page" (Ctrl+L's bar) is stale after one.
     pub nav: u64,
     /// Counts the app's states taken in (what is worked out from the accounts once per state is kept by it).
@@ -650,7 +650,7 @@ impl Root {
         cx.subscribe_in(&s_vault_name, window, |r: &mut Root, e, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 let name = e.read(cx).value().trim().to_string();
-                let open = r.state.vaults.get("open").and_then(Value::as_str).unwrap_or_default().to_string();
+                let open = r.state.vaults.open.as_deref().unwrap_or_default().to_string();
                 let was = r.open_vault_name();
                 if !name.is_empty() && !open.is_empty() && name != was {
                     r.send("renameVault", json!({ "id": open, "name": name }));
@@ -695,7 +695,7 @@ impl Root {
         cx.subscribe_in(&phone_topic, window, |r: &mut Root, e, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 let topic: String = e.read(cx).value().trim().chars().take(200).collect();
-                if topic != r.state.phone.get("topic").and_then(Value::as_str).unwrap_or_default() {
+                if topic != r.state.phone.topic.as_str() {
                     r.ask("setPhone", json!({ "topic": topic }), cx, |_, _| {});
                 }
             }
@@ -1085,7 +1085,7 @@ impl Root {
                     continue;
                 }
                 // (The custom theme's picture now, while Custom is the theme.)
-                let picture = |r: &Root| Some(r.state.theme.as_str()).filter(|t| *t == "custom").and_then(|_| r.state.custom_theme.get("picture")).and_then(Value::as_str).unwrap_or_default().to_string();
+                let picture = |r: &Root| Some(r.state.theme.as_str()).filter(|t| *t == "custom").and_then(|_| r.state.custom_theme.picture.as_deref()).unwrap_or_default().to_string();
                 let Ok((on, last, kept)) = this.update(cx, |r, _| {
                     let now = picture(r);
                     // A still handed over has become the theme's picture: kept with its wallpaper for the next start.
@@ -1592,7 +1592,7 @@ impl Root {
         }
         // After an update the app's state carries the notes once: shown by themselves, and the app told they were.
         if !self.wn_shown && !self.locked() {
-            if let Some(list) = self.state.whats_new.get("releases").and_then(Value::as_array).filter(|l| !l.is_empty()).cloned() {
+            if let Some(list) = self.state.whats_new.as_ref().map(|w| &w.releases).filter(|l| !l.is_empty()).cloned() {
                 self.show_whats_new(list, cx);
                 self.send("seenWhatsNew", json!({}));
             }
@@ -1600,12 +1600,11 @@ impl Root {
         // An update downloaded (or a package put into the packages folder) and waiting: offered once per version, unless
         // Later was picked for it. A quiet fix installs by itself and isn't offered, one put there by hand is.
         if !self.locked() {
-            let u = Some(&self.state.update).cloned().unwrap_or(Value::Null);
-            let flag = |k: &str| u.get(k).and_then(Value::as_bool).unwrap_or(false);
-            let version = u.get("version").and_then(Value::as_str).unwrap_or_default().to_string();
+            let u = &self.state.update;
+            let version = u.version.as_deref().unwrap_or_default().to_string();
             let later = crate::prefs::get("updPopupLater").and_then(|v| v.as_str().map(String::from));
-            if u.get("status").and_then(Value::as_str) == Some("ready")
-                && (!flag("quiet") || flag("staged"))
+            if Some(u.status.as_str()) == Some("ready")
+                && (!u.quiet || u.staged)
                 && !version.is_empty()
                 && later.as_deref() != Some(version.as_str())
                 && self.upd_popup.as_deref() != Some(version.as_str())
@@ -1682,7 +1681,7 @@ impl Root {
         if self.board_name.read(cx).value().as_ref() != on_board && !self.board_name.read(cx).focus_handle(cx).is_focused(window) {
             self.board_name.update(cx, |s, cx| s.set_value(on_board, window, cx));
         }
-        let topic = self.state.phone.get("topic").and_then(Value::as_str).unwrap_or_default().to_string();
+        let topic = self.state.phone.topic.as_str().to_string();
         if self.phone_topic.read(cx).value().as_ref() != topic && !self.phone_topic.read(cx).focus_handle(cx).is_focused(window) {
             self.phone_topic.update(cx, |s, cx| s.set_value(topic, window, cx));
         }
@@ -1693,12 +1692,13 @@ impl Root {
         }
         // A vault being added: its name box starts with the name the app proposes.
         if pages::lock::adding(self) && !was_adding {
-            let name = self.state.vaults.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+            let name = self.state.vaults.name.as_deref().unwrap_or_default().to_string();
             self.vault_name.update(cx, |s, cx| s.set_value(name, window, cx));
         }
         // Someone asks to control this PC from Discord (/pc): the box, once per request (app.js's askRemote).
-        let ask = self.state.remote.get("ask").filter(|a| a.is_object()).cloned();
-        let key = ask.as_ref().map(|a| format!("{}|{}|{}", a.get("id").map(Value::to_string).unwrap_or_default(), a.get("user").and_then(Value::as_str).unwrap_or_default(), a.get("replacing").and_then(Value::as_str).unwrap_or_default())).unwrap_or_default();
+        let ask = self.state.remote.ask.clone();
+        // (The id as its JSON was written: "null" with none, quoted with one.)
+        let key = ask.as_ref().map(|a| format!("{}|{}|{}", a.id.as_ref().map_or("null".to_string(), |id| format!("{id:?}")), a.user, a.replacing.as_deref().unwrap_or_default())).unwrap_or_default();
         if key != self.remote_asked {
             self.remote_asked = key;
             if let Some(a) = ask {
@@ -1707,7 +1707,7 @@ impl Root {
         }
         // Another vault, or an account added or removed: a sign-in lent before may be someone else's.
         let sign_key = {
-            let mut k = self.state.vaults.get("open").and_then(Value::as_str).unwrap_or_default().to_string();
+            let mut k = self.state.vaults.open.as_deref().unwrap_or_default().to_string();
             for a in self.account_list.iter() {
                 k.push('|');
                 k.push_str(a.id.as_str());
@@ -2602,7 +2602,7 @@ impl Root {
         // (Every account in a game, here or elsewhere: its card and line show that game's picture.)
         places.extend(self.accounts().iter().filter_map(crate::pages::accounts::game_place));
         places.extend(
-            self.state.community.pointer("/data/games").and_then(Value::as_array).into_iter().flatten().filter_map(|g| g.get("place").and_then(Value::as_i64)),
+            self.state.community.iter().flat_map(|c| &c.data.games).filter_map(|g| g.place),
         );
         self.want_looks(places, cx);
     }
@@ -2744,7 +2744,7 @@ impl Root {
     /// What's new, for these releases (newest first): opened once there is a window to open it in, and the app's parts
     /// have come in (one after the other, as Windows' motion guide plays a view's out and in: the box popped open in the
     /// very frame the page came, and under the start logo, so both showed at once in one cut).
-    pub fn show_whats_new(&mut self, releases: Vec<Value>, cx: &mut Context<Self>) {
+    pub fn show_whats_new(&mut self, releases: Vec<bk_base::state::ReleaseDto>, cx: &mut Context<Self>) {
         self.wn_shown = true;
         let Some(at) = self.entered_at.filter(|_| self.entered) else {
             self.wn_waiting = Some(releases);
@@ -2798,7 +2798,7 @@ impl Root {
     pub fn add_browser_as(&mut self, create: bool, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
         let rx = link.call("addViaBrowser", if create { json!({ "create": true }) } else { json!({}) });
-        let vault = self.state.vaults.get("open").cloned();
+        let vault = self.state.vaults.open.clone();
         cx.spawn(async move |this, cx| {
             let Some(r) = rx.await.ok().and_then(Result::ok) else { return };
             let added = r.get("added").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -2815,7 +2815,7 @@ impl Root {
                 };
                 r.toast = Some((text, "ok".into()));
                 // (Locked, or another vault opened while the browser was up: those ids aren't on the page.)
-                if r.locked() || r.state.vaults.get("open").cloned() != vault {
+                if r.locked() || r.state.vaults.open != vault {
                     cx.notify();
                     return;
                 }
@@ -2913,7 +2913,7 @@ impl Root {
         if scheduled > 0 {
             paused.push(self.i18n.tn("lockq.schedule", scheduled as i64, &[("n", &scheduled.to_string())]));
         }
-        if self.state.discord.get("enabled").and_then(Value::as_bool) == Some(true) && self.state.discord.get("hasWebhook").and_then(Value::as_bool) == Some(true) {
+        if self.state.dc().enabled && self.state.dc().has_webhook {
             paused.push(self.tr("lockq.discord"));
         }
         if paused.is_empty() {
@@ -3184,13 +3184,13 @@ impl Root {
             }
             // Allow or deny; it can't be put aside (closing it would be a no the asker never hears).
             Pending::Remote(ask) => {
-                let user = ask.get("user").and_then(Value::as_str).unwrap_or_default().to_string();
-                let pc = self.state.remote.get("pc").and_then(Value::as_str).unwrap_or_default().to_string();
+                let user = ask.user.clone();
+                let pc = self.state.remote.pc.as_str().to_string();
                 let mut text = self.i18n.tv("dc.remoteAsk", &[("user", &user), ("pc", &pc)]);
-                if let Some(old) = ask.get("replacing").and_then(Value::as_str).filter(|o| !o.is_empty()) {
+                if let Some(old) = ask.replacing.as_deref().filter(|o| !o.is_empty()) {
                     text = format!("{text}\n\n{}", self.i18n.tv("dc.remoteAskReplaces", &[("user", old)]));
                 }
-                let id = ask.get("id").cloned().unwrap_or(Value::Null);
+                let id = ask.id.clone();
                 let answer = |allow: bool| {
                     let id = id.clone();
                     move |r: &mut Root, _: bool, _: &mut Window, _: &mut Context<Root>| r.send("remoteAllow", json!({ "allow": allow, "id": id }))
@@ -3594,14 +3594,8 @@ impl Root {
 
     /// The open vault's name, as the app lists it.
     pub fn open_vault_name(&self) -> String {
-        let open = self.state.vaults.get("open").and_then(Value::as_str).unwrap_or_default();
-        self.state
-            .vaults.get("list")
-            .and_then(Value::as_array)
-            .and_then(|l| l.iter().find(|v| v.get("id").and_then(Value::as_str) == Some(open) && !open.is_empty()))
-            .and_then(|v| v.get("name").and_then(Value::as_str))
-            .unwrap_or_default()
-            .to_string()
+        let open = self.state.vaults.open.as_deref().unwrap_or_default();
+        self.state.vaults.list.iter().find(|v| v.id == open && !open.is_empty()).map(|v| v.name.clone()).unwrap_or_default()
     }
 
     pub fn locked(&self) -> bool {
@@ -3671,10 +3665,10 @@ impl Root {
                     let mut items = Vec::new();
                     // Roblox carries the sum of the counts inside it (99+ at most): the games' unread news, and the
                     // account's notifications (the bell) and unread messages (the inbox); a dot when news is fresh.
-                    let news = st.feeds.get("unread").and_then(Value::as_i64).unwrap_or(0).max(0);
+                    let news = (st.feeds.unread as i64).max(0);
                     let (notes, letters) = self.games.corner.unread;
                     let unread = news + notes.max(0) + letters.max(0);
-                    let fresh = st.feeds.get("fresh").and_then(Value::as_i64).unwrap_or(0) > 0; // (a count, not a flag)
+                    let fresh = st.feeds.fresh as i64 > 0; // (a count, not a flag)
                     for p in Page::ALL.into_iter().filter(|p| *p != Page::Settings) {
                         let mark = (p == Page::Games && (unread > 0 || fresh)).then(|| {
                             let base = div().absolute().top(px(3.)).right(px(3.)).rounded_full().bg(c(FACE));
@@ -3696,9 +3690,9 @@ impl Root {
             // Switch vault (its face) whenever one is open, as Sidebar.tsx: with one vault it is the way to the lock screen's
             // picker and its Create a new vault. The open vault locks only when another is picked.
             .child(div().flex().flex_col().items_center()
-                .when(st.vaults.get("open").and_then(Value::as_str).is_some_and(|o| !o.is_empty()), |d| {
-                let v = Some(&st.vaults).cloned().unwrap_or(Value::Null);
-                let (id, name) = (v.get("current").and_then(Value::as_str).unwrap_or_default().to_string(), v.get("name").and_then(Value::as_str).unwrap_or_default().to_string());
+                .when(st.vaults.open.as_deref().is_some_and(|o| !o.is_empty()), |d| {
+                let v = &st.vaults;
+                let (id, name) = (v.current.as_deref().unwrap_or_default().to_string(), v.name.as_deref().unwrap_or_default().to_string());
                 let tip: SharedString = self.i18n.tv("vault.switchTip", &[("name", &name)]).into();
                 d.child(
                     hot("vault-switch")
@@ -3709,7 +3703,7 @@ impl Root {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .child(pages::lock::face(&id, &name, v.get("picture").and_then(Value::as_str), 24., 6., 12., cx))
+                        .child(pages::lock::face(&id, &name, v.picture.as_deref(), 24., 6., 12., cx))
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
                         .on_click(cx.listener(|r, _, _, _| r.send("pickVault", json!({})))),
                 )
@@ -3948,20 +3942,20 @@ impl Root {
         let cpu = m.get("pcCpuPct").and_then(Value::as_f64).unwrap_or(0.).round() as i64;
         let gpu = m.get("gpuPct").and_then(Value::as_f64).filter(|_| windows > 0).map(|g| g.round() as i64);
         let multi = Some(st.multi.enabled).unwrap_or(false);
-        let version = st.update.get("current").and_then(Value::as_str).unwrap_or_default().to_string();
+        let version = st.update.current.as_str().to_string();
         let words = if windows == 0 { self.tr("bar.none") } else { self.i18n.tn("bar.windows", windows, &[]) };
         // An update is in and waits for a restart (not a quiet fix, which goes in by itself).
-        let ready = st.update.get("status").and_then(Value::as_str) == Some("ready") && !st.update.get("quiet").and_then(Value::as_bool).unwrap_or(false);
+        let ready = Some(st.update.status.as_str()) == Some("ready") && !st.update.quiet;
         let no_roblox = !st.roblox_installed;
         let rbx = (!no_roblox).then(|| self.roblox_version_words(&st)).flatten();
         let mini_open = st.mini_open;
         // Multi-Roblox's state, as Sidebar.tsx's MultiCard: Roblox closed windows, or the watch found the lock changed
         // in the next build: orange, and a click leads to Settings › Roblox updates instead of its box.
-        let on = |v: Option<&Value>| v.and_then(Value::as_bool).unwrap_or(false);
         let armed = st.multi.armed;
-        let closed = multi && on(st.roblox_updates.get("closed"));
-        let check = st.roblox_updates.pointer("/watch/check").and_then(Value::as_str).unwrap_or_default();
-        let watched = multi && armed && !closed && ["changed", "renamed", "gone"].contains(&check) && !on(st.roblox_updates.pointer("/watch/worked"));
+        // (Windows Roblox closed for its update lately.)
+        let closed = multi && st.roblox_updates.closed.is_some();
+        let check = st.roblox_updates.watch.check.as_deref().unwrap_or_default();
+        let watched = multi && armed && !closed && ["changed", "renamed", "gone"].contains(&check) && !st.roblox_updates.watch.worked;
         let to_updates = closed || watched;
         // (On but not ready: its name in orange says so, where a light was.)
         let multi_warn = to_updates || (multi && !armed);
@@ -4278,8 +4272,8 @@ impl Root {
                 // The one coloured thing in the bar: the app's update, waiting for a restart. Asked, not just sent:
                 // the app can refuse (Roblox being opened, a sign-in window up) and says why.
                 .when(ready, |d| {
-                    let v = st.update.get("version").and_then(Value::as_str).unwrap_or_default().to_string();
-                    let tip: SharedString = self.i18n.tv(if st.update.get("auto").and_then(Value::as_bool).unwrap_or(false) { "upd.restartTipAuto" } else { "upd.restartTip" }, &[("v", &v)]).into();
+                    let v = st.update.version.as_deref().unwrap_or_default().to_string();
+                    let tip: SharedString = self.i18n.tv(if st.update.auto { "upd.restartTipAuto" } else { "upd.restartTip" }, &[("v", &v)]).into();
                     d.child(pill_in("apply-update-in", pill_w, BAR_GROUP_GAP, no_pick(
                         hot("apply-update")
                             // (Its ground through `tones`: a hot block paints its own, over any `bg`.)
@@ -5027,10 +5021,10 @@ enum Pending {
     /// `rest`: rejoins waiting behind this one, sent after the answer, whichever it is.
     LaunchAsk { cmd: &'static str, args: Value, answer: Value, rest: Vec<Value> },
     LaunchErrors(Value),
-    Remote(Value),
+    Remote(bk_base::state::RemoteAskDto),
     /// Add account: which way.
     Add,
-    WhatsNew(Vec<Value>),
+    WhatsNew(Vec<bk_base::state::ReleaseDto>),
     /// "A new version is ready": the version.
     UpdateReady(String),
 }

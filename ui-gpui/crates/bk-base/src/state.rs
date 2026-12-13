@@ -19,8 +19,8 @@ pub struct State {
     pub theme_applied: String,
     pub theme_light: String,
     pub theme_dark: String,
-    pub custom_theme: Value,
-    pub saved_themes: Value,
+    pub custom_theme: LookDto,
+    pub saved_themes: Vec<SavedThemeDto>,
     pub close_to_tray: bool,
     pub start_with_windows: bool,
     pub hotkeys: HotkeysDto,
@@ -31,23 +31,23 @@ pub struct State {
     pub skip_confirm: Vec<String>,
     pub last_sign_in_check: Option<Stamp>,
     pub mini_open: bool,
-    pub backup: Value,
-    pub discord: Value,
-    pub phone: Value,
-    pub feeds: Value,
-    pub wikis: Value,
+    pub backup: BackupDto,
+    pub discord: Option<DiscordDto>,
+    pub phone: PhoneDto,
+    pub feeds: FeedsDto,
+    pub wikis: WikisDto,
     pub safe_rendering: bool,
-    pub update: Value,
-    pub lock_update: Value,
+    pub update: UpdateDto,
+    pub lock_update: Option<LockUpdateDto>,
     pub count_online: bool,
     pub board_name: Option<String>,
-    pub community: Value,
-    pub remote: Value,
+    pub community: Option<CommunityDto>,
+    pub remote: RemoteDto,
     pub roblox_version: RobloxVersionInfo,
-    pub roblox_updates: Value,
-    pub whats_new: Value,
+    pub roblox_updates: RobloxUpdatesDto,
+    pub whats_new: Option<WhatsNewDto>,
     pub vault_exists: bool,
-    pub vaults: Value,
+    pub vaults: VaultsDto,
     pub multi_at_start: bool,
     pub locked: bool,
     pub screen_lock: Option<ScreenLockDto>,
@@ -58,16 +58,16 @@ pub struct State {
     pub checking: bool,
     pub boot: Option<BootDto>,
     pub multi: MultiDto,
-    pub installs: Value,
-    pub monitors: Vec<Value>,
+    pub installs: InstallsDto,
+    pub monitors: Vec<MonitorDto>,
     pub settings: Option<SettingsDto>,
     pub accounts: Vec<AccountDto>,
     pub macro_runs: Value,
     pub macro_recording: Value,
     pub macro_vars: Value,
     pub macro_sweep: Value,
-    pub macro_can_run: Value,
-    pub panels_shown: Value,
+    pub macro_can_run: Vec<String>,
+    pub panels_shown: Vec<String>,
 }
 
 impl State {
@@ -77,6 +77,486 @@ impl State {
         static NONE: std::sync::LazyLock<SettingsDto> = std::sync::LazyLock::new(SettingsDto::default);
         self.settings.as_ref().unwrap_or(&NONE)
     }
+    /// Discord's settings, or each at its zero while they aren't shown (locked).
+    pub fn dc(&self) -> &DiscordDto {
+        static NONE: std::sync::LazyLock<DiscordDto> = std::sync::LazyLock::new(DiscordDto::default);
+        self.discord.as_ref().unwrap_or(&NONE)
+    }
+}
+
+/// A custom theme's look: its colours, fade and blur, and its picture or video (a "user/…" file). What one doesn't
+/// say is the first custom look's (a dark blue ground, an amber accent, 45 % fade, no blur).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LookDto {
+    pub background: String,
+    pub accent: String,
+    pub fade: i32,
+    pub blur: i32,
+    pub picture: Option<String>,
+    pub video: bool,
+}
+
+impl Default for LookDto {
+    fn default() -> Self {
+        LookDto { background: "#1b2a3a".into(), accent: "#f59e0b".into(), fade: 45, blur: 0, picture: None, video: false }
+    }
+}
+
+impl LookDto {
+    /// One of its two colours by name ("background" or "accent").
+    pub fn colour(&self, which: &str) -> &str {
+        if which == "accent" { &self.accent } else { &self.background }
+    }
+    pub fn set_colour(&mut self, which: &str, hex: String) {
+        if which == "accent" { self.accent = hex } else { self.background = hex }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedThemeDto {
+    pub id: String,
+    pub name: String,
+    pub look: LookDto,
+}
+
+/// Backups: where to, when last, what went wrong, the folders worth suggesting. `cloud`: the folder looks synced to a
+/// cloud; `weak_password`: the vault's password is too weak for a copy kept elsewhere.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupDto {
+    pub enabled: bool,
+    pub folder: Option<String>,
+    pub last_backup: Option<Stamp>,
+    pub error: Option<String>,
+    pub suggested: Vec<FolderDto>,
+    pub cloud: bool,
+    pub weak_password: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FolderDto {
+    pub path: String,
+    pub name: String,
+}
+
+/// Discord alerts and summaries, while the vault is open. The webhook stays in the app: only whether there is one and
+/// its masked form.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordDto {
+    pub enabled: bool,
+    pub presence: bool,
+    pub presence_ready: bool,
+    pub has_webhook: bool,
+    pub webhook_hint: String,
+    pub stopped: Option<String>,
+    pub username: String,
+    pub avatar_url: String,
+    pub language: String,
+    pub style: String,
+    pub hide_names: bool,
+    pub summary: DiscordSummaryDto,
+    pub board: DiscordBoardDto,
+    pub events: Vec<String>,
+    pub pings: std::collections::BTreeMap<String, String>,
+    pub quiet: DiscordQuietDto,
+    pub last_sent: Option<Stamp>,
+    pub error: Option<String>,
+    pub queued: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordSummaryDto {
+    pub daily: bool,
+    pub daily_time: String,
+    pub weekly: bool,
+    pub weekday: i32,
+    pub weekly_time: String,
+    pub after_schedule: bool,
+    pub days: i32,
+    pub parts: Vec<String>,
+    pub accounts: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscordBoardDto {
+    pub enabled: bool,
+    pub minutes: i32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscordQuietDto {
+    pub enabled: bool,
+    pub from: String,
+    pub to: String,
+}
+
+/// Phone alerts through ntfy: on, its topic, what went wrong last.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoneDto {
+    pub enabled: bool,
+    pub topic: String,
+    pub error: Option<String>,
+}
+
+/// Games' news from Bloxkeep's bot: the games it has news for and what of it is unread.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeedsDto {
+    pub on: bool,
+    pub connected: bool,
+    pub loaded: bool,
+    pub games: Vec<FeedGameDto>,
+    pub unread: i32,
+    pub fresh: i32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedGameDto {
+    pub id: String,
+    pub name: String,
+    pub place: Option<i64>,
+    pub icon_url: Option<String>,
+    pub sources: Vec<FeedSourceDto>,
+    pub followed: bool,
+    pub unread: i32,
+    pub read: i64,
+    pub is_new: bool,
+    pub alert: FeedAlertDto,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeedSourceDto {
+    pub id: String,
+    pub title: String,
+}
+
+/// When a game's news alerts: "off", or a mode with the words it waits for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeedAlertDto {
+    pub mode: String,
+    pub words: Vec<String>,
+}
+
+/// The wikis picked, and the pages saved or read lately.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WikisDto {
+    pub games: Vec<WikiPickDto>,
+    pub saved: Vec<WikiMarkDto>,
+    pub recent: Vec<WikiMarkDto>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WikiPickDto {
+    pub id: String,
+    pub name: String,
+    pub site: String,
+    pub place: i64,
+    pub img: Option<String>,
+    pub added: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WikiMarkDto {
+    pub site: String,
+    pub title: String,
+    pub game: String,
+    pub at: i64,
+}
+
+/// Bloxkeep's own updates. `status`: idle, checking, downloading, ready, upToDate or error; `quiet`: a quiet fix on its
+/// way that installs by itself; `staged`: found in the packages folder, not downloaded; `checked_at`: as .NET's "o".
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateDto {
+    pub supported: bool,
+    pub current: String,
+    pub build: String,
+    pub status: String,
+    pub version: Option<String>,
+    pub quiet: bool,
+    pub progress: i32,
+    pub staged: bool,
+    pub error: Option<String>,
+    pub auto: bool,
+    pub beta: bool,
+    pub checked_at: Option<String>,
+}
+
+/// An update found before the unlock, which the lock screen gives its place to; `go`: its answer (None: not yet).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LockUpdateDto {
+    pub go: Option<bool>,
+}
+
+/// What the bot last said Bloxkeep's users play, as it said it (services/DiscordBot/worker/online.js communityOf), and
+/// when (unix ms).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CommunityDto {
+    pub data: CommunityData,
+    pub at: i64,
+}
+
+/// What the bot says Bloxkeep's users do now: PCs and accounts running (None from a bot that doesn't say), the games
+/// played on several PCs, the radar (a game where several PCs dropped out the same way lately), the themes most PCs
+/// are in, the PCs running the most accounts (the board) and where this PC stands on it (`you`, None off it).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CommunityData {
+    pub pcs: Option<i64>,
+    pub alts: Option<i64>,
+    pub games: Vec<CommunityGameDto>,
+    pub radar: Vec<RadarDto>,
+    pub themes: Vec<CommunityThemeDto>,
+    pub board: Vec<BoardDto>,
+    pub you: Option<YouDto>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoardDto {
+    pub name: String,
+    pub alts: i64,
+}
+
+/// This PC's place on the board (None until it is ranked) of how many.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct YouDto {
+    pub rank: Option<i64>,
+    pub of: i64,
+}
+
+/// A game by its universe (`game`), with its name and start place once the bot knows them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CommunityGameDto {
+    pub game: i64,
+    pub name: Option<String>,
+    pub place: Option<i64>,
+    pub pcs: i64,
+}
+
+/// `why`: how they dropped out; `minutes`: over how long.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RadarDto {
+    pub game: i64,
+    pub name: Option<String>,
+    pub place: Option<i64>,
+    pub why: String,
+    pub pcs: i64,
+    pub minutes: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CommunityThemeDto {
+    pub id: String,
+    pub pcs: i64,
+}
+
+/// Control from Discord: on, connected, the Discord user linked, a code to link with, and someone asking to.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDto {
+    pub on: bool,
+    pub connected: bool,
+    pub linked: Option<bool>,
+    pub user: Option<String>,
+    pub code: Option<String>,
+    pub code_until: Option<i64>,
+    pub ask: Option<RemoteAskDto>,
+    pub busy: bool,
+    pub pc: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteAskDto {
+    pub user: String,
+    pub replacing: Option<String>,
+    pub id: Option<String>,
+}
+
+/// Roblox's builds here: the one installed, those seen before, what the watch says of them, and Roblox's windows
+/// closed by an update.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RobloxUpdatesDto {
+    pub installed: Option<RobloxBuildDto>,
+    pub history: Vec<RobloxHistoryDto>,
+    pub watch: RobloxWatchDto,
+    pub closed: Option<RobloxClosedDto>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RobloxBuildDto {
+    pub version: String,
+    pub build: String,
+    pub source: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RobloxHistoryDto {
+    pub at: Stamp,
+    pub version: String,
+    pub build: String,
+    pub source: String,
+    pub first: bool,
+    pub check: Option<String>,
+    pub worked: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct RobloxWatchDto {
+    pub read_at: Option<Stamp>,
+    pub version: Option<String>,
+    pub updates_first: bool,
+    pub check: Option<String>,
+    pub worked: bool,
+    pub next: Option<RobloxNextDto>,
+    pub held: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RobloxNextDto {
+    pub version: String,
+    pub check: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct RobloxClosedDto {
+    pub at: Stamp,
+    pub count: i32,
+    pub updated_at: Option<Stamp>,
+}
+
+/// What's new since the version Bloxkeep was updated from.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WhatsNewDto {
+    pub from: String,
+    pub releases: Vec<ReleaseDto>,
+}
+
+/// One release's notes, in English and Vietnamese.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReleaseDto {
+    pub version: String,
+    pub date: String,
+    pub en: Option<Vec<String>>,
+    pub vi: Option<Vec<String>>,
+    pub highlights: Option<Vec<HighlightDto>>,
+    pub new: Option<NotesDto>,
+    pub improved: Option<NotesDto>,
+    pub fixed: Option<NotesDto>,
+    pub removed: Option<NotesDto>,
+}
+
+/// A headline feature: an icon, [title, sentences, button] per language, where the button leads, its picture.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HighlightDto {
+    pub icon: String,
+    pub go: Option<String>,
+    pub en: Vec<String>,
+    pub vi: Vec<String>,
+    pub image: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotesDto {
+    pub en: Vec<String>,
+    pub vi: Vec<String>,
+}
+
+/// The vaults on this PC and the one the lock screen is about. `current`/`name`/`picture`: the one being added or
+/// offered; `open`: the one open now (None while locked).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VaultsDto {
+    pub list: Vec<VaultDto>,
+    pub current: Option<String>,
+    pub name: Option<String>,
+    pub picture: Option<String>,
+    pub open: Option<String>,
+    pub pick: bool,
+    pub adding: bool,
+    pub ask: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VaultDto {
+    pub id: String,
+    pub name: String,
+    pub picture: Option<String>,
+}
+
+/// Which Roblox clients and launchers are here, and the version of the client the chosen option starts. `others`: other
+/// Bloxstrap-style launchers.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InstallsDto {
+    pub handler: Option<String>,
+    pub bloxstrap: bool,
+    pub corestrap: bool,
+    pub fishstrap: bool,
+    pub others: Vec<String>,
+    pub roblox: bool,
+    pub direct: bool,
+    pub store: bool,
+    pub client: Option<ClientDto>,
+    pub vng: bool,
+    pub voidstrap: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClientDto {
+    pub version: String,
+    pub folder: String,
+}
+
+/// A screen: its place in Windows' list, whether it is the main one, its size.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MonitorDto {
+    pub index: usize,
+    pub primary: bool,
+    pub width: i32,
+    pub height: i32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

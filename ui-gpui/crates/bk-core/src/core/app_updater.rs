@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use serde_json::{Value, json};
 use velopack::sources::{AutoSource, UpdateSource};
 use velopack::{UpdateCheck, UpdateManager, VelopackAsset};
 
@@ -416,7 +415,7 @@ impl AppUpdater {
         }
     }
 
-    pub fn dto(&self) -> Value {
+    pub fn dto(&self) -> bk_base::state::UpdateDto {
         let (status, new_version, progress, checked_at, staged) = {
             let s = guard(&self.state);
             (s.status.clone(), s.new_version.clone(), s.progress, s.checked_at, s.staged)
@@ -425,23 +424,23 @@ impl AppUpdater {
             let p = prefs::lock();
             (p.check_updates, p.beta_updates)
         };
-        json!({
-            "supported": self.supported(),
+        bk_base::state::UpdateDto {
+            supported: self.supported(),
             // A quiet fix shows as the version it fixes; the full number stays for anyone looking closer.
-            "current": whats_new::shown(&self.current_version),
-            "build": self.current_version,
-            "status": status,
-            "version": new_version,
+            current: whats_new::shown(&self.current_version).to_string(),
+            build: self.current_version.to_string(),
             // A quiet fix (or a beta copy's next beta) on its way: no "Restart to update" while automatic updates install it by themselves.
-            "quiet": whats_new::is_quiet_update(new_version.as_deref(), Some(&self.current_version)) && check_updates,
-            "progress": progress,
+            quiet: whats_new::is_quiet_update(new_version.as_deref(), Some(&self.current_version)) && check_updates,
+            progress,
             // Found in the packages folder, not downloaded (a test build put there): offered even when quiet.
-            "staged": staged && status == "ready",
-            "error": self.error(),
-            "auto": check_updates,
-            "beta": beta_updates,
-            "checkedAt": checked_at.map(round_trip),
-        })
+            staged: staged && status == "ready",
+            status,
+            version: new_version,
+            error: self.error(),
+            auto: check_updates,
+            beta: beta_updates,
+            checked_at: checked_at.map(round_trip),
+        }
     }
 }
 

@@ -11,7 +11,7 @@ use std::fmt::Display;
 use std::rc::Rc;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::core::app::App;
@@ -246,36 +246,43 @@ impl App {
         !self.auto_lock.screen_locked.get() && self.has_open_vault()
     }
 
-    pub fn discord_dto(&self) -> Value {
+    pub fn discord_dto(&self) -> Option<bk_base::state::DiscordDto> {
+        use bk_base::state::{DiscordBoardDto, DiscordDto, DiscordQuietDto, DiscordSummaryDto};
         if !self.discord_open() {
-            return Value::Null;
+            return None;
         }
-        let Ok(d) = self.vault(|d| d.discord.clone()) else { return Value::Null };
-        json!({
-            "enabled": d.enabled,
+        let d = self.vault(|d| d.discord.clone()).ok()?;
+        Some(DiscordDto {
+            enabled: d.enabled,
             // Show on my Discord profile: this PC's choice (Prefs), offered once Bloxkeep's Discord application exists.
-            "presence": prefs::lock().discord_presence,
-            "presenceReady": !DISCORD_APPLICATION_ID.is_empty(),
-            "hasWebhook": !d.webhook_url.is_empty(),
-            "webhookHint": webhook::mask(&d.webhook_url),
-            "stopped": d.stopped,
-            "username": d.username,
-            "avatarUrl": d.avatar_url,
-            "language": d.language,
-            "style": d.style,
-            "hideNames": d.hide_names,
-            "summary": {
-                "daily": d.summary_daily, "dailyTime": d.summary_daily_time, "weekly": d.summary_weekly, "weekday": d.summary_weekday,
-                "weeklyTime": d.summary_weekly_time, "afterSchedule": d.summary_after_schedule, "days": d.summary_days,
-                "parts": d.summary_parts, "accounts": d.summary_accounts,
+            presence: prefs::lock().discord_presence,
+            presence_ready: !DISCORD_APPLICATION_ID.is_empty(),
+            has_webhook: !d.webhook_url.is_empty(),
+            webhook_hint: webhook::mask(&d.webhook_url),
+            stopped: d.stopped.clone(),
+            username: d.username.clone(),
+            avatar_url: d.avatar_url.clone(),
+            language: d.language.clone(),
+            style: d.style.clone(),
+            hide_names: d.hide_names,
+            summary: DiscordSummaryDto {
+                daily: d.summary_daily,
+                daily_time: d.summary_daily_time.clone(),
+                weekly: d.summary_weekly,
+                weekday: d.summary_weekday,
+                weekly_time: d.summary_weekly_time.clone(),
+                after_schedule: d.summary_after_schedule,
+                days: d.summary_days,
+                parts: d.summary_parts.clone(),
+                accounts: d.summary_accounts.iter().map(Guid::to_string).collect(),
             },
-            "board": { "enabled": d.board, "minutes": d.board_minutes },
-            "events": d.events.iter().filter(|e| NOTIFY_KINDS.contains(&e.as_str())).collect::<Vec<_>>(),
-            "pings": d.pings,
-            "quiet": { "enabled": d.quiet, "from": d.quiet_from, "to": d.quiet_to },
-            "lastSent": self.discord.last_sent.get(),
-            "error": self.discord.error.borrow().clone(),
-            "queued": self.discord.queue.borrow().len() + if self.discord.events.borrow().is_empty() { 0 } else { 1 },
+            board: DiscordBoardDto { enabled: d.board, minutes: d.board_minutes },
+            events: d.events.iter().filter(|e| NOTIFY_KINDS.contains(&e.as_str())).cloned().collect(),
+            pings: d.pings.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            quiet: DiscordQuietDto { enabled: d.quiet, from: d.quiet_from.clone(), to: d.quiet_to.clone() },
+            last_sent: self.discord.last_sent.get(),
+            error: self.discord.error.borrow().clone(),
+            queued: self.discord.queue.borrow().len() + if self.discord.events.borrow().is_empty() { 0 } else { 1 },
         })
     }
 

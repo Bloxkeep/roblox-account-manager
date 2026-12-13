@@ -47,15 +47,15 @@ fn utc_ticks() -> i64 {
     d.as_secs() as i64 * 10_000_000 + (d.subsec_nanos() / 100) as i64 + 621_355_968_000_000_000
 }
 
-pub fn look_dto(look: &CustomTheme) -> Value {
-    json!({
-        "background": look.background,
-        "accent": look.accent,
-        "fade": look.fade,
-        "blur": look.blur,
-        "picture": look.picture.as_ref().map(|p| format!("user/{p}")),
-        "video": themes::is_video(look.picture.as_deref()),
-    })
+pub fn look_dto(look: &CustomTheme) -> bk_base::state::LookDto {
+    bk_base::state::LookDto {
+        background: look.background.clone(),
+        accent: look.accent.clone(),
+        fade: look.fade,
+        blur: look.blur,
+        picture: look.picture.as_ref().map(|p| format!("user/{p}")),
+        video: themes::is_video(look.picture.as_deref()),
+    }
 }
 
 fn not_theme() -> Fail {
@@ -253,14 +253,14 @@ pub fn delete_theme_pictures() {
 }
 
 impl App {
-    pub fn custom_theme_dto() -> Value {
+    pub fn custom_theme_dto() -> bk_base::state::LookDto {
         let custom = prefs::lock().custom.clone();
         look_dto(&custom)
     }
 
-    pub fn saved_themes_dto() -> Value {
+    pub fn saved_themes_dto() -> Vec<bk_base::state::SavedThemeDto> {
         let saved = prefs::lock().saved_themes.clone();
-        Value::Array(saved.iter().map(|t| json!({ "id": t.id, "name": t.name, "look": look_dto(&t.look) })).collect())
+        saved.iter().map(|t| bk_base::state::SavedThemeDto { id: t.id.clone(), name: t.name.clone(), look: look_dto(&t.look) }).collect()
     }
 
     /// New colours, fade or blur; the theme becomes the custom one.

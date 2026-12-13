@@ -262,7 +262,8 @@ impl App {
         self.feeds.feed_cards.borrow().iter().filter(|c| c.game == game && c.at > read).count() as i32
     }
 
-    pub fn feeds_dto(&self) -> Value {
+    pub fn feeds_dto(&self) -> bk_base::state::FeedsDto {
+        use bk_base::state::{FeedAlertDto, FeedGameDto, FeedSourceDto, FeedsDto};
         let (follow, read, seen, alerts) = {
             let p = prefs::lock();
             let f = &p.game_feeds;
@@ -271,7 +272,7 @@ impl App {
         let feed_games = self.feeds.feed_games.borrow().clone();
         let mut unread_sum = 0;
         let mut fresh = 0;
-        let games: Vec<Value> = feed_games
+        let games: Vec<FeedGameDto> = feed_games
             .iter()
             .map(|g| {
                 let icon = g.place.and_then(|place| self.controller.games.borrow().get(&place).cloned().flatten()).and_then(|i| i.icon_url);
@@ -282,23 +283,29 @@ impl App {
                 if is_new {
                     fresh += 1;
                 }
-                json!({
-                    "id": g.id, "name": g.name, "place": g.place, "iconUrl": icon,
+                FeedGameDto {
+                    id: g.id.clone(),
+                    name: g.name.clone(),
+                    place: g.place,
+                    icon_url: icon,
                     // PORT: a source the bot sent as null failed the C# here (s.Id of null); it is left out.
-                    "sources": g.sources.iter().flatten().map(|s| json!({ "id": s.id, "title": s.title })).collect::<Vec<_>>(),
-                    "followed": follow.contains(&g.id), "unread": unread, "read": read.get(&g.id).copied().unwrap_or(0), "isNew": is_new,
-                    "alert": { "mode": alert.map_or("off", |a| a.mode.as_str()), "words": alert.map(|a| a.words.clone()).unwrap_or_default() },
-                })
+                    sources: g.sources.iter().flatten().map(|s| FeedSourceDto { id: s.id.clone(), title: s.title.clone() }).collect(),
+                    followed: follow.contains(&g.id),
+                    unread,
+                    read: read.get(&g.id).copied().unwrap_or(0),
+                    is_new,
+                    alert: FeedAlertDto { mode: alert.map_or("off", |a| a.mode.as_str()).to_string(), words: alert.map(|a| a.words.clone()).unwrap_or_default() },
+                }
             })
             .collect();
-        json!({
-            "on": self.feeds_allowed(),
-            "connected": self.feeds.feeds.borrow().as_ref().is_some_and(|f| f.connected()),
-            "loaded": self.feeds.feeds_loaded.get(),
-            "games": games,
-            "unread": unread_sum,
-            "fresh": fresh,
-        })
+        FeedsDto {
+            on: self.feeds_allowed(),
+            connected: self.feeds.feeds.borrow().as_ref().is_some_and(|f| f.connected()),
+            loaded: self.feeds.feeds_loaded.get(),
+            games,
+            unread: unread_sum,
+            fresh,
+        }
     }
 
     pub fn feed_cards_dto(&self) -> Value {

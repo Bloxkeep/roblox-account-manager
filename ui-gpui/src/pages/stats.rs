@@ -835,13 +835,13 @@ fn alt_head(size: f32, tone: Hsla) -> Div {
 /// is a row with a bar of its accounts against the leader's: the block head stays as the board's mark (a row of up to
 /// 200 little heads each was noise, review 6.2).
 fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
-    let cm = root.state.community.get("data").filter(|v| v.is_object());
+    let cm = root.state.community.as_ref().map(|c| &c.data);
     let counted = Some(root.state.count_online) != Some(false);
     let name = root.state.board_name.as_deref().unwrap_or_default().to_string();
-    let board: Vec<Value> = cm.map(|c| arr(c, "board").to_vec()).unwrap_or_default();
-    let rank = cm.and_then(|c| c.pointer("/you/rank")).and_then(Value::as_i64).unwrap_or(0);
-    let of = cm.and_then(|c| c.pointer("/you/of")).and_then(Value::as_i64).unwrap_or(0);
-    let most = board.iter().map(|b| int(b, "alts")).max().unwrap_or(0).max(1);
+    let board: &[bk_base::state::BoardDto] = cm.map_or(&[], |c| &c.board);
+    let rank = cm.and_then(|c| c.you.as_ref()).and_then(|y| y.rank).unwrap_or(0);
+    let of = cm.and_then(|c| c.you.as_ref()).map_or(0, |y| y.of);
+    let most = board.iter().map(|b| b.alts).max().unwrap_or(0).max(1);
     let narrow = w < 900.;
 
     // The head: the board's own block head, its title and liveness, and the sums on the right.
@@ -862,7 +862,7 @@ fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                 }),
         );
     if let Some(data) = cm {
-        let (alts, pcs) = (int(data, "alts"), int(data, "pcs"));
+        let (alts, pcs) = (data.alts.unwrap_or(0), data.pcs.unwrap_or(0));
         let per = if pcs > 0 { format!("{:.1}", alts as f64 / pcs as f64) } else { "0".into() };
         let per = crate::lang::cur().decimal(&per);
         let fact = |n: String, label: String| {
@@ -892,7 +892,7 @@ fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         for (i, b) in board.iter().enumerate() {
             let me = !name.is_empty() && rank == i as i64 + 1;
             let first = i == 0;
-            let alts = int(b, "alts");
+            let alts = b.alts;
             let medal = [GOLD, SILVER, BRONZE].get(i).copied();
             let tone = if me { c(OK) } else { medal.map_or(ca(TEXT_2, 0.45), c) };
             let rank_cell = div().w(px(24.)).flex_none().flex().justify_center().map(|d| match medal {
@@ -915,7 +915,7 @@ fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                         .items_center()
                         .gap(px(8.))
                         .min_w_0()
-                        .child(div().min_w_0().truncate().text_size(px(if first { T_L } else { T_M })).font_weight(FontWeight::SEMIBOLD).child(s(b, "name").to_string()))
+                        .child(div().min_w_0().truncate().text_size(px(if first { T_L } else { T_M })).font_weight(FontWeight::SEMIBOLD).child(b.name.clone()))
                         .when(me, |d| d.child(you)),
                 )
                 .when(first, |d| d.child(div().text_size(px(T_XS)).text_color(mix(c(GOLD), c(TEXT), 0.3)).child(root.tr("cm.leader"))));
@@ -955,12 +955,12 @@ fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("cm.joinOff"))
     } else {
         let on_board = !name.is_empty() && rank > 0 && rank as usize <= board.len();
-        let mine = if on_board { int(&board[rank as usize - 1], "alts") } else { root.accounts().iter().filter(|a| a.state.as_str() == "running").count() as i64 };
+        let mine = if on_board { board[rank as usize - 1].alts } else { root.accounts().iter().filter(|a| a.state.as_str() == "running").count() as i64 };
         let line = if on_board {
             Some(root.i18n.tv("cm.youLine", &[("name", &name), ("r", &rank.to_string()), ("n", &thousands(of)), ("a", &thousands(mine))]))
         } else if !name.is_empty() && rank > 0 {
             Some(root.i18n.tv("cm.yourRank", &[("r", &rank.to_string()), ("n", &thousands(of))]))
-        } else if !name.is_empty() && cm.is_some_and(|c| c.get("you").is_some_and(|y| !y.is_null())) {
+        } else if !name.is_empty() && cm.is_some_and(|c| c.you.is_some()) {
             Some(root.tr("cm.notYet"))
         } else {
             None

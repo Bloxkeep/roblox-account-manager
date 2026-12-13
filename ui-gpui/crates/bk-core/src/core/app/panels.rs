@@ -238,7 +238,7 @@ fn step_area_of(name: &str) -> Option<(i32, bool)> {
 
 /// The custom theme for a window's bar, None when it isn't on.
 fn custom_theme() -> Option<Value> {
-    Some(App::custom_theme_dto()).filter(|v| !v.is_null())
+    serde_json::to_value(App::custom_theme_dto()).ok()
 }
 
 /// GetForegroundWindow and the window questions the panels ask.
@@ -894,12 +894,11 @@ impl App {
         }
     }
 
-    pub fn panels_shown_dto(&self) -> Value {
+    pub fn panels_shown_dto(&self) -> Vec<String> {
         if self.open().is_none() {
-            return json!([]);
+            return Vec::new();
         }
-        let ids: Vec<Guid> = self.panels.panels.borrow().iter().filter(|(_, p)| !p.is_disposed() && p.visible()).map(|(id, _)| *id).collect();
-        json!(ids)
+        self.panels.panels.borrow().iter().filter(|(_, p)| !p.is_disposed() && p.visible()).map(|(id, _)| id.to_string()).collect()
     }
 
     /// The game window a panel goes beside: its account's, in screen pixels.

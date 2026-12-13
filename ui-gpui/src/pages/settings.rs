@@ -14,8 +14,6 @@ use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
 
 use crate::{kit::*, shell::Root, theme::*};
-use crate::val::s;
-use crate::val::flag;
 
 pub mod appearance;
 mod discord;
@@ -903,24 +901,24 @@ fn summary(root: &Root) -> Vec<(String, Option<Hsla>)> {
         (true, true) => (root.tr("set.sum.multiOn"), None),
         (true, false) => (root.tr("set.sum.multiBlocked"), Some(c(WARN))),
     });
-    let d = Some(&root.state.discord).unwrap_or(&Value::Null);
-    let stopped = !s(d, "stopped").is_empty() || !s(d, "error").is_empty();
-    let state = if !flag(d, "hasWebhook") {
+    let d = root.state.dc();
+    let stopped = !d.stopped.as_deref().unwrap_or_default().is_empty() || !d.error.as_deref().unwrap_or_default().is_empty();
+    let state = if !d.has_webhook {
         "set.dc.state.none"
-    } else if flag(d, "enabled") {
+    } else if d.enabled {
         "set.dc.state.on"
     } else {
         "set.dc.state.off"
     };
     out.push((format!("Discord: {}", root.tr(state)), stopped.then(|| c(WARN))));
-    let bk = Some(&root.state.backup).unwrap_or(&Value::Null);
-    if !s(bk, "folder").is_empty() {
-        let last = bk.get("lastBackup").and_then(Value::as_str).and_then(crate::time::iso_secs);
+    let bk = &root.state.backup;
+    if !bk.folder.as_deref().unwrap_or_default().is_empty() {
+        let last = bk.last_backup.map(|at| at.unix_secs());
         let text = match last {
             Some(at) => root.i18n.tv("bk.last", &[("t", &crate::time::ago(crate::time::now_secs() - at, &root.i18n))]),
             None => root.tr("bk.never"),
         };
-        out.push((text, (!s(bk, "error").is_empty()).then(|| c(WARN))));
+        out.push((text, (!bk.error.as_deref().unwrap_or_default().is_empty()).then(|| c(WARN))));
     }
     out
 }
@@ -929,14 +927,13 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let part = root.settings.part;
     // A dot on a part when something there needs a look (app.js's syncSettingsNav): Roblox closed windows to update,
     // or its new build may have broken Multi-Roblox; Discord stopped sending.
-    let said = |v: Option<&Value>| v.is_some_and(|v| !(v.is_null() || v == &Value::Bool(false) || v.as_i64() == Some(0) || v.as_array().is_some_and(|l| l.is_empty()) || v.as_str() == Some("")));
     let watch_warns = {
-        let check = root.state.roblox_updates.pointer("/watch/check").and_then(Value::as_str).unwrap_or_default();
-        ["changed", "renamed", "gone"].contains(&check) && !said(root.state.roblox_updates.pointer("/watch/worked"))
+        let check = root.state.roblox_updates.watch.check.as_deref().unwrap_or_default();
+        ["changed", "renamed", "gone"].contains(&check) && !root.state.roblox_updates.watch.worked
     };
     let needs_look = |p: Part| match p {
-        Part::Roblox => said(root.state.roblox_updates.get("closed")) || (root.state.multi.enabled && watch_warns),
-        Part::Discord => said(root.state.discord.get("stopped")),
+        Part::Roblox => root.state.roblox_updates.closed.is_some() || (root.state.multi.enabled && watch_warns),
+        Part::Discord => root.state.dc().stopped.as_deref().is_some_and(|s| !s.is_empty()),
         _ => false,
     };
     let narrow = width < 1100.;
@@ -1173,7 +1170,7 @@ const DELAYS: [i64; 12] = [0, 3, 5, 8, 10, 15, 20, 30, 45, 60, 90, 120];
 fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let st = st(root);
     let m = &root.state.multi;
-    let ins = Some(&root.state.installs).unwrap_or(&Value::Null);
+    let ins = &root.state.installs;
     let multi_on = m.enabled;
     let (pill, tone) = if !multi_on {
         ("pill.off", Tone::Muted)
@@ -1347,10 +1344,20 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     win.push(fold(root, cx, "on-window", root.tr("set.onWindow"), Some(root.tr("set.onWindowDesc")), None, shown_on));
 
     // What opens Roblox: other Bloxstrap-style launchers only when found here (or still the one chosen); VNG always last.
-    let has = |k: &str| flag(ins, k);
+    let has = |k: &str| match k {
+        "direct" => ins.direct,
+        "bloxstrap" => ins.bloxstrap,
+        "corestrap" => ins.corestrap,
+        "fishstrap" => ins.fishstrap,
+        "voidstrap" => ins.voidstrap,
+        "vng" => ins.vng,
+        "store" => ins.store,
+        "roblox" => ins.roblox,
+        _ => false,
+    };
     let mut options: Vec<(String, String, bool)> = vec![(
         "auto".into(),
-        if s(ins, "handler").is_empty() { root.tr("launch.autoNone") } else { root.i18n.tv("launch.auto", &[("name", s(ins, "handler"))]) },
+        if ins.handler.as_deref().unwrap_or_default().is_empty() { root.tr("launch.autoNone") } else { root.i18n.tv("launch.auto", &[("name", ins.handler.as_deref().unwrap_or_default())]) },
         true,
     )];
     // Bloxkeep itself, by name and first among the launchers: it starts Roblox's client with no other program between
@@ -1360,7 +1367,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         options.push((k.into(), n.into(), has(k)));
     }
     let via_saved = Some(st.launch_via.as_str()).filter(|x| !x.is_empty()).unwrap_or("auto").to_string();
-    let others: Vec<String> = ins.get("others").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let others: Vec<String> = ins.others.clone();
     let mut other_names = others.clone();
     if let Some(n) = via_saved.strip_prefix("other:") {
         if !other_names.iter().any(|x| x == n) {
@@ -1380,7 +1387,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         options.push(("custom".into(), root.i18n.tv("launch.custom", &[("name", custom)]), true));
     }
     options.push(("vng".into(), "Roblox VNG".into(), has("vng")));
-    let handler_name = s(ins, "handler").to_string();
+    let handler_name = ins.handler.as_deref().unwrap_or_default().to_string();
     let marks: Vec<Mark> = options
         .iter()
         .map(|(v, words, _)| match crate::launcher_icons::of(v, &handler_name, custom) {
@@ -1554,14 +1561,14 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             div().when(!on, |d| d.opacity(0.5)).child(row(root.tr(&format!("set.notify.{k}")), None, sw)).into_any_element()
         })
         .collect();
-    let phone = Some(&root.state.phone).unwrap_or(&Value::Null);
-    let phone_on = flag(phone, "enabled");
+    let phone = &root.state.phone;
+    let phone_on = phone.enabled;
     let mut phone_rows = Vec::new();
-    let topic = s(phone, "topic").to_string();
+    let topic = phone.topic.as_str().to_string();
     if phone_on && !topic.is_empty() {
         let mut desc = root.tr("set.phoneTopicDesc");
-        if !s(phone, "error").is_empty() {
-            desc = format!("{desc} {}", s(phone, "error"));
+        if !phone.error.as_deref().unwrap_or_default().is_empty() {
+            desc = format!("{desc} {}", phone.error.as_deref().unwrap_or_default());
         }
         let copy = topic.clone();
         phone_rows.push(row_el(
@@ -1689,17 +1696,17 @@ const AUTO_LOCK: [i64; 7] = [0, 5, 10, 15, 30, 60, 120];
 fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let mut out = Vec::new();
     let mut vault_group = None;
-    let vaults = Some(&root.state.vaults).unwrap_or(&Value::Null);
-    let open = s(vaults, "open");
-    if vaults.get("list").and_then(Value::as_array).is_some_and(|l| l.iter().any(|v| s(v, "id") == open && !open.is_empty())) {
-        let name = vaults.get("list").and_then(Value::as_array).and_then(|l| l.iter().find(|v| s(v, "id") == open)).map(|v| s(v, "name").to_string()).unwrap_or_default();
+    let vaults = &root.state.vaults;
+    let open = vaults.open.as_deref().unwrap_or_default();
+    if Some(&vaults.list).is_some_and(|l| l.iter().any(|v| v.id.as_str() == open && !open.is_empty())) {
+        let name = Some(&vaults.list).and_then(|l| l.iter().find(|v| v.id.as_str() == open)).map(|v| v.name.as_str().to_string()).unwrap_or_default();
         vault_group = Some(group(
             Some(root.tr("vault.group")),
             vec![
                 row(root.tr("vault.name"), Some(root.tr("vault.nameDesc")), field(&root.s_vault_name, None).w(px(220.))),
                 // Its picture on the lock screen, instead of the first letter of its name.
                 row(root.tr("vault.picture"), Some(root.tr("vault.pictureDesc")), {
-                    let picture = vaults.get("picture").and_then(Value::as_str);
+                    let picture = vaults.picture.as_deref();
                     let (id, id2) = (open.to_string(), open.to_string());
                     div()
                         .flex()
@@ -1711,7 +1718,7 @@ fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                         })
                         .child(Button::new("s-vault-pic", root.tr("vault.pick")).icon("image").small().on_click(cx.listener(move |r, _, _, cx| r.ask("pickVaultPicture", json!({ "id": id2 }), cx, |_, _| {}))))
                 }),
-                row(root.tr("vault.ask"), None, switch("s-vault-ask", flag(vaults, "ask"), cx, |r, on, cx| r.ask("setAskVault", json!({ "enabled": on }), cx, |_, _| {}))),
+                row(root.tr("vault.ask"), None, switch("s-vault-ask", vaults.ask, cx, |r, on, cx| r.ask("setAskVault", json!({ "enabled": on }), cx, |_, _| {}))),
                 row(
                     root.tr("vault.switch"),
                     Some(root.tr("vault.switchDesc")),
@@ -1785,10 +1792,10 @@ fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
 /// The backups (their folder, the last one, putting one back, accounts from another file), and where Bloxkeep keeps
 /// its files: Security & data's second and last groups.
 fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
-    let bk = Some(&root.state.backup).unwrap_or(&Value::Null);
-    let folder = s(bk, "folder").to_string();
+    let bk = &root.state.backup;
+    let folder = bk.folder.as_deref().unwrap_or_default().to_string();
     let has_folder = !folder.is_empty();
-    let on = bk.get("enabled").and_then(Value::as_bool).unwrap_or(true) && has_folder;
+    let on = bk.enabled && has_folder;
     let mut rows = vec![row(
         root.tr("bk.on"),
         Some(root.tr("bk.onDesc")),
@@ -1803,7 +1810,7 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
     // The folder: where it is (or that there is none), with Drive / OneDrive offered beside "Choose…" when found.
     let no_folder = root.tr("bk.noFolder");
     let suggested: Vec<(String, String)> =
-        bk.get("suggested").and_then(Value::as_array).map(|l| l.iter().map(|x| (s(x, "path").to_string(), s(x, "name").to_string())).collect()).unwrap_or_default();
+        Some(&bk.suggested).map(|l| l.iter().map(|x| (x.path.as_str().to_string(), x.name.as_str().to_string())).collect()).unwrap_or_default();
     let mut ctl = div().flex().items_center().gap(px(8.));
     for (i, (p, n)) in suggested.into_iter().enumerate() {
         ctl = ctl.child(Button::new(("s-bk-use", i), root.i18n.tv("bk.use", &[("name", &n)])).small().quiet().icon("cloud").on_click(cx.listener(move |r, _, _, cx| {
@@ -1828,17 +1835,17 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
         None,
         ctl,
     ));
-    if flag(bk, "cloud") && flag(bk, "weakPassword") {
+    if bk.cloud && bk.weak_password {
         rows.push(note("alert", root.tr("bk.weak"), WARN));
     }
-    let last = bk.get("lastBackup").and_then(Value::as_str).and_then(crate::time::iso_secs);
+    let last = bk.last_backup.map(|at| at.unix_secs());
     let status = match last {
         Some(at) => root.i18n.tv("bk.last", &[("t", &crate::time::ago(crate::time::now_secs() - at, &root.i18n))]),
         None => root.tr("bk.never"),
     };
     rows.push(row(
         status,
-        Some(s(bk, "error").to_string()).filter(|e| !e.is_empty()),
+        Some(bk.error.as_deref().unwrap_or_default().to_string()).filter(|e| !e.is_empty()),
         Button::new("s-bk-now", root.tr("bk.now")).small().disabled(!has_folder).tip(if has_folder { String::new() } else { root.tr("bk.needFolder") }).on_click(cx.listener(|r, _, _, cx| {
             r.ask("backupNow", json!({}), cx, |r, _| r.ok(r.tr("bk.done")))
         })),
@@ -1916,12 +1923,12 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
 const HOTKEYS: [(&str, &str); 5] = [("H", "set.hk.hide"), ("M", "set.hk.min"), ("N", "set.hk.next"), ("A", "set.hk.arrange"), ("B", "set.hk.open")];
 
 fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
-    let u = Some(&root.state.update).unwrap_or(&Value::Null);
-    let supported = flag(u, "supported");
-    let status = s(u, "status");
-    let v = s(u, "version");
+    let u = &root.state.update;
+    let supported = u.supported;
+    let status = u.status.as_str();
+    let v = u.version.as_deref().unwrap_or_default();
     // The time; on another day than today, the date too (UpdatesPage.tsx).
-    let when = u.get("checkedAt").and_then(Value::as_str).and_then(crate::time::iso_secs).map(|at| {
+    let when = u.checked_at.as_deref().and_then(crate::time::iso_secs).map(|at| {
         let l = at + crate::time::utc_offset_secs();
         let hm = format!("{:02}:{:02}", l.rem_euclid(86400) / 3600, l.rem_euclid(3600) / 60);
         let today = (crate::time::now_secs() + crate::time::utc_offset_secs()).div_euclid(86400);
@@ -1932,17 +1939,17 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     } else {
         match status {
             "checking" => root.tr("upd.checking"),
-            "downloading" => root.i18n.tv("upd.downloading", &[("v", v), ("p", &u.get("progress").map(|p| p.to_string()).unwrap_or_default())]),
-            "ready" if flag(u, "quiet") => root.tr("upd.readyQuiet"),
-            "ready" => root.i18n.tv(if flag(u, "auto") { "upd.readyAuto" } else { "upd.ready" }, &[("v", v)]),
+            "downloading" => root.i18n.tv("upd.downloading", &[("v", v), ("p", &u.progress.to_string())]),
+            "ready" if u.quiet => root.tr("upd.readyQuiet"),
+            "ready" => root.i18n.tv(if u.auto { "upd.readyAuto" } else { "upd.ready" }, &[("v", v)]),
             "upToDate" => root.tr("upd.latest") + &when.map(|w| format!(", {}", root.i18n.tv("upd.checkedAt", &[("t", &w)]))).unwrap_or_default(),
-            "error" if !s(u, "error").is_empty() => format!("{}: {}", root.tr("upd.error"), s(u, "error")),
+            "error" if !u.error.as_deref().unwrap_or_default().is_empty() => format!("{}: {}", root.tr("upd.error"), u.error.as_deref().unwrap_or_default()),
             "error" => root.tr("upd.error"),
-            _ if flag(u, "auto") => root.tr("upd.idle"),
+            _ if u.auto => root.tr("upd.idle"),
             _ => root.tr("upd.off"),
         }
     };
-    let ready = status == "ready" && !flag(u, "quiet");
+    let ready = status == "ready" && !u.quiet;
     let ctl: AnyElement = if !supported {
         div().into_any_element()
     } else if ready {
@@ -1955,14 +1962,14 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .on_click(cx.listener(|r, _, _, cx| r.ask("checkUpdates", json!({}), cx, |_, _| {})))
             .into_any_element()
     };
-    let auto_sw = switch("s-autoupd", flag(u, "auto"), cx, |r, on, cx| r.ask("setAutoUpdate", json!({ "enabled": on }), cx, |_, _| {})).disabled(!supported).into_any_element();
+    let auto_sw = switch("s-autoupd", u.auto, cx, |r, on, cx| r.ask("setAutoUpdate", json!({ "enabled": on }), cx, |_, _| {})).disabled(!supported).into_any_element();
     let beta = vec![row(
         root.tr("upd.beta"),
         Some(root.tr("upd.betaDesc")),
-        switch("s-betaupd", flag(u, "beta"), cx, |r, on, cx| r.ask("setBetaUpdates", json!({ "enabled": on }), cx, |_, _| {})).disabled(!supported),
+        switch("s-betaupd", u.beta, cx, |r, on, cx| r.ask("setBetaUpdates", json!({ "enabled": on }), cx, |_, _| {})).disabled(!supported),
     )];
     let auto_row = fold(root, cx, "auto-update", root.tr("upd.auto"), None, Some(auto_sw), beta);
-    let upd = vec![row(format!("Bloxkeep {}", s(u, "current")), Some(text), ctl), auto_row];
+    let upd = vec![row(format!("Bloxkeep {}", u.current.as_str()), Some(text), ctl), auto_row];
 
     let keys = &root.state.hotkeys;
     let keys_on = keys.on;

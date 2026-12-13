@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use serde_json::{Value, json};
 
 use super::App;
 use super::controller::{INSTALL_CACHE_LIFETIME, REGISTRY_CACHE_LIFETIME};
@@ -38,20 +37,20 @@ pub struct InstallsInfo {
 
 impl InstallsInfo {
     /// As the page gets it (camelCase; the client's Source and Exe are never sent).
-    pub fn to_json(&self) -> Value {
-        json!({
-            "handler": self.handler,
-            "bloxstrap": self.bloxstrap,
-            "corestrap": self.corestrap,
-            "fishstrap": self.fishstrap,
-            "others": self.others,
-            "roblox": self.roblox,
-            "direct": self.direct,
-            "store": self.store,
-            "client": self.client.as_ref().map(|c| json!({ "version": c.version, "folder": c.folder })),
-            "vng": self.vng,
-            "voidstrap": self.voidstrap,
-        })
+    pub fn to_dto(&self) -> bk_base::state::InstallsDto {
+        bk_base::state::InstallsDto {
+            handler: self.handler.clone(),
+            bloxstrap: self.bloxstrap,
+            corestrap: self.corestrap,
+            fishstrap: self.fishstrap,
+            others: self.others.clone(),
+            roblox: self.roblox,
+            direct: self.direct,
+            store: self.store,
+            client: self.client.as_ref().map(|c| bk_base::state::ClientDto { version: c.version.clone(), folder: c.folder.clone() }),
+            vng: self.vng,
+            voidstrap: self.voidstrap,
+        }
     }
 }
 

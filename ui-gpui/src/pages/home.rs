@@ -223,22 +223,20 @@ fn banner_in(b: AnyElement) -> AnyElement {
 /// What Bloxkeep's users play now (the bot's community sums): place, name, PCs on it.
 fn community_games(root: &Root) -> Vec<(i64, String, i64)> {
     root.state
-        .community.pointer("/data/games")
-        .and_then(Value::as_array)
-        .map(|l| {
-            l.iter()
-                .filter_map(|g| {
-                    let place = g.get("place").and_then(Value::as_i64)?;
-                    let name = clean(g.get("name").and_then(Value::as_str)?);
-                    (!name.is_empty()).then(|| (place, name, g.get("pcs").and_then(Value::as_i64).unwrap_or(0)))
-                })
-                .collect()
+        .community
+        .iter()
+        .flat_map(|c| &c.data.games)
+        .filter_map(|g| {
+            let place = g.place?;
+            let name = clean(g.name.as_deref()?);
+            (!name.is_empty()).then(|| (place, name, g.pcs))
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 fn community_sum(root: &Root, key: &str) -> Option<i64> {
-    root.state.community.get("data").and_then(|d| d.get(key)).and_then(Value::as_i64)
+    let d = &root.state.community.as_ref()?.data;
+    if key == "alts" { d.alts } else { d.pcs }
 }
 
 /// A little line of capitals over a block.
@@ -994,8 +992,8 @@ fn setup_theme(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let cur = crate::pages::settings::appearance::current(root);
     let mut ids: Vec<&'static str> = vec!["space", "sunset", "aurora", "dark", "light", "system"];
     // (Then the ones most PCs are in now, as Appearance's Popular has them, up to eight in all.)
-    for t in root.state.community.pointer("/data/themes").and_then(Value::as_array).into_iter().flatten() {
-        let Some(id) = t.get("id").and_then(Value::as_str) else { continue };
+    for t in root.state.community.iter().flat_map(|c| &c.data.themes) {
+        let id = t.id.as_str();
         if let Some(known) = crate::theme::all_ids().into_iter().find(|k| *k == id)
             && !ids.contains(&known)
             && ids.len() < 8
@@ -1512,7 +1510,7 @@ fn fact_line(items: Vec<AnyElement>) -> Div {
 pub fn wash(root: &Root, cx: &mut App) -> Option<(String, std::sync::Arc<Image>)> {
     let url = hero_place(root)
         .and_then(|p| look(root, p, "cover"))
-        .or_else(|| root.state.community.pointer("/data/games/0/place").and_then(Value::as_i64).and_then(|p| look(root, p, "cover")))?
+        .or_else(|| root.state.community.as_ref().and_then(|c| c.data.games.first()).and_then(|g| g.place).and_then(|p| look(root, p, "cover")))?
         .to_string();
     images::pic(&url, cx).map(|p| (url, p))
 }
@@ -1539,12 +1537,8 @@ pub(crate) fn played_time(root: &Root, hours: f64) -> String {
 fn shelf(root: &Root, all: &[Game], focus: usize, width: f32, library: Option<HomeTab>, cx: &mut Context<Root>) -> impl IntoElement {
     // (220 px at least: three to a row on a 1180 window, where 236 left two big ones; still four at 1707.)
     let (cols, tile_w) = grid_fit(width, 220., GRID_GAP);
-    let community: Vec<Value> = root
-        .state
-        .community.pointer("/data/games")
-        .and_then(Value::as_array)
-        .map(|l| l.iter().filter(|g| g.get("name").and_then(Value::as_str).is_some_and(|n| !n.is_empty())).cloned().collect())
-        .unwrap_or_default();
+    let community: Vec<&bk_base::state::CommunityGameDto> =
+        root.state.community.iter().flat_map(|c| &c.data.games).filter(|g| g.name.as_deref().is_some_and(|n| !n.is_empty())).collect();
     // Nothing played yet: the community's games show instead of a line saying there are none (a new user's Home was
     // one empty row).
     let tab_now = library.unwrap_or_else(|| {
@@ -1616,9 +1610,9 @@ fn shelf(root: &Root, all: &[Game], focus: usize, width: f32, library: Option<Ho
             .take(community_shown)
             .enumerate()
             .map(|(i, g)| {
-                let place = g.get("place").and_then(Value::as_i64).unwrap_or(0);
-                let pcs = g.get("pcs").and_then(Value::as_i64).unwrap_or(0);
-                let name = clean(g.get("name").and_then(Value::as_str).unwrap_or_default());
+                let place = g.place.unwrap_or(0);
+                let pcs = g.pcs;
+                let name = clean(g.name.as_deref().unwrap_or_default());
                 let open = name.clone();
                 cascade(
                     "home-community",

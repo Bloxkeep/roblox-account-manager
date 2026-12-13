@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use super::controller::UPDATE_CHECK_INTERVAL;
@@ -45,34 +45,34 @@ impl Default for UpdatesState {
     }
 }
 
-fn notes_json(n: &Option<whats_new::Notes>) -> Value {
-    match n {
-        Some(n) => json!({ "en": n.en, "vi": n.vi }),
-        None => Value::Null,
-    }
+fn notes_dto(n: &Option<whats_new::Notes>) -> Option<bk_base::state::NotesDto> {
+    n.as_ref().map(|n| bk_base::state::NotesDto { en: n.en.clone(), vi: n.vi.clone() })
+}
+
+/// Releases as the window gets them.
+pub fn releases_dto(list: &[Release]) -> Vec<bk_base::state::ReleaseDto> {
+    list.iter()
+        .map(|r| bk_base::state::ReleaseDto {
+            version: r.version.clone(),
+            date: r.date.clone(),
+            en: r.en.clone(),
+            vi: r.vi.clone(),
+            highlights: r.highlights.as_ref().map(|h| {
+                h.iter()
+                    .map(|h| bk_base::state::HighlightDto { icon: h.icon.clone(), go: h.go.clone(), en: h.en.clone(), vi: h.vi.clone(), image: h.image.clone() })
+                    .collect()
+            }),
+            new: notes_dto(&r.new),
+            improved: notes_dto(&r.improved),
+            fixed: notes_dto(&r.fixed),
+            removed: notes_dto(&r.removed),
+        })
+        .collect()
 }
 
 /// Releases as the page gets them (WhatsNew's records, camelCase).
 pub fn releases_json(list: &[Release]) -> Value {
-    Value::Array(
-        list.iter()
-            .map(|r| {
-                json!({
-                    "version": r.version,
-                    "date": r.date,
-                    "en": r.en,
-                    "vi": r.vi,
-                    "highlights": r.highlights.as_ref().map(|h| h.iter().map(|h| json!({
-                        "icon": h.icon, "go": h.go, "en": h.en, "vi": h.vi, "image": h.image,
-                    })).collect::<Vec<_>>()),
-                    "new": notes_json(&r.new),
-                    "improved": notes_json(&r.improved),
-                    "fixed": notes_json(&r.fixed),
-                    "removed": notes_json(&r.removed),
-                })
-            })
-            .collect(),
-    )
+    serde_json::to_value(releases_dto(list)).unwrap_or_default()
 }
 
 impl App {
@@ -104,7 +104,7 @@ impl App {
             move || updater.check()
         })
         .await;
-        Ok(updater.dto())
+        Ok(serde_json::to_value(updater.dto()).unwrap_or_default())
     }
 
     /// Remembers which version last ran. Older than this one: the page shows the release notes in between, once.

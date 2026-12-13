@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::App;
@@ -250,29 +250,29 @@ pub mod folder_dialog {
 }
 
 impl App {
-    pub fn backup_dto(&self) -> Value {
+    pub fn backup_dto(&self) -> bk_base::state::BackupDto {
         let (enabled, folder, last_backup) = {
             let s = prefs::lock();
             (s.backup_enabled, s.backup_folder.clone(), s.last_backup())
         };
-        let suggested: Vec<Value> = {
+        let suggested: Vec<bk_base::state::FolderDto> = {
             let mut cached = self.backup.suggested_folders.borrow_mut();
             cached
                 .get_or_insert_with(backup::suggestions)
                 .iter()
                 .filter(|s| !same_path(&s.path.to_string_lossy(), folder.as_deref()))
-                .map(|s| json!({ "path": s.path.to_string_lossy(), "name": s.name }))
+                .map(|s| bk_base::state::FolderDto { path: s.path.to_string_lossy().into_owned(), name: s.name.clone() })
                 .collect()
         };
-        json!({
-            "enabled": enabled,
-            "folder": folder,
-            "lastBackup": last_backup,
-            "error": self.backup.backup_error.borrow().clone(),
-            "suggested": suggested,
-            "cloud": folder.as_deref().is_some_and(backup::looks_like_cloud),
-            "weakPassword": self.vault_ref().is_some() && self.backup.weak_password.get(),
-        })
+        bk_base::state::BackupDto {
+            enabled,
+            cloud: folder.as_deref().is_some_and(backup::looks_like_cloud),
+            folder,
+            last_backup,
+            error: self.backup.backup_error.borrow().clone(),
+            suggested,
+            weak_password: self.vault_ref().is_some() && self.backup.weak_password.get(),
+        }
     }
 
     /// The page opened Settings: look for synced folders again (a drive may have been connected since).

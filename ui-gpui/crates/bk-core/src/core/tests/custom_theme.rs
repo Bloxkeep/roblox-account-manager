@@ -142,7 +142,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     );
     c.check(
         "…and in the app's state for Settings",
-        app.vault_ref().is_some() && App::saved_themes_dto().as_array().is_some_and(|a| a.len() == 1),
+        app.vault_ref().is_some() && App::saved_themes_dto().len() == 1,
         (),
     );
     let _ = call(&app, "setCustomTheme", json!({ "background": "#0a3d62", "accent": "#123456", "fade": 30 })).await;

@@ -259,7 +259,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     unsafe { std::env::set_var("BLOXKEEP_REMOTE_URL", &bot.url) };
     let (app, _said) = app();
     unlock(&app).await;
-    let field = |name: &str| app.remote_dto()[name].clone();
+    let field = |name: &str| serde_json::to_value(app.remote_dto()).unwrap_or_default()[name].clone();
 
     c.check(
         "off until turned on: nothing connects",
@@ -314,7 +314,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     );
 
     // Someone typed the code into /pc link: nothing is linked until it's answered here.
-    let asking = || app.remote_dto()["ask"].clone();
+    let asking = || serde_json::to_value(app.remote_dto()).unwrap_or_default()["ask"].clone();
     let ask_field = |name: &str| asking()[name].as_str().map(str::to_string);
     bot.send(json!({ "t": "ask", "user": "Stranger", "replacing": "Five" })).await;
     c.check(

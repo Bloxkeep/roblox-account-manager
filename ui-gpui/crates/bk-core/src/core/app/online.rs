@@ -443,11 +443,10 @@ impl App {
 
     /// What the Games tab and Statistics show of it: null while nothing came yet. With the count on, from each beat's
     /// answer; off, from `community_now`.
-    pub fn community_dto(&self) -> Value {
-        match &*self.online.community.borrow() {
-            Some(c) => json!({ "data": c, "at": self.online.community_at.get().unix_ms() }),
-            None => Value::Null,
-        }
+    pub fn community_dto(&self) -> Option<bk_base::state::CommunityDto> {
+        // (As the bot said it: what it says that doesn't fit is left out, not the whole of it.)
+        let c = self.online.community.borrow().clone()?;
+        Some(bk_base::state::CommunityDto { data: serde_json::from_value(c).unwrap_or_default(), at: self.online.community_at.get().unix_ms() })
     }
 
     /// The Games tab or Statistics is open while the count is off: the sums again, at most once a minute (the bot keeps

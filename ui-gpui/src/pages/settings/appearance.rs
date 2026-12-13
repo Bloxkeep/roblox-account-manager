@@ -3,6 +3,7 @@
 // language and hidden names. A pick shows at once (theme::preview) and is sent as the web page sent it (setTheme,
 // setCustomTheme once the dragging rests, pickThemePicture, saveTheme…); the app's next state confirms it.
 // A video picked for Custom plays behind the page (scene.rs, video.rs).
+use bk_base::state::{LookDto, SavedThemeDto};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
@@ -43,7 +44,7 @@ pub struct Look {
     /// The colour whose picker is open ("background" or "accent").
     colour: Option<&'static str>,
     /// The custom look being changed (shown at once, sent once the changes rest), and which change is the last.
-    preview: Option<Value>,
+    preview: Option<LookDto>,
     round: u64,
     /// A theme picked, until the app's state says so.
     picked: Option<(String, Instant)>,
@@ -64,8 +65,8 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 let typed = e.read(cx).value().trim().to_lowercase();
                 let typed = if typed.starts_with('#') { typed } else { format!("#{typed}") };
                 if let (Some(which), true) = (r.settings.look.colour, typed.len() == 7 && typed[1..].chars().all(|c| c.is_ascii_hexdigit())) {
-                    if custom_now(r).get(which).and_then(Value::as_str) != Some(typed.as_str()) {
-                        change(r, json!({ which: typed }), cx);
+                    if custom_now(r).colour(which) != typed {
+                        change(r, move |l| l.set_colour(which, typed), cx);
                     }
                 }
             }
@@ -121,8 +122,8 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 }
 
 /// The custom look as it shows now: the one being changed, else the app's.
-fn custom_now(r: &Root) -> Value {
-    r.settings.look.preview.clone().or_else(|| Some(&r.state.custom_theme).filter(|c| c.is_object()).cloned()).unwrap_or_else(|| json!({ "background": "#1b2a3a", "accent": "#f59e0b", "fade": 45, "blur": 0 }))
+fn custom_now(r: &Root) -> LookDto {
+    r.settings.look.preview.clone().unwrap_or_else(|| r.state.custom_theme.clone())
 }
 
 /// The theme chosen (Follow Windows is "system"), a pick not yet confirmed included.
@@ -142,7 +143,14 @@ fn customize_from(r: &mut Root, id: &str, cx: &mut Context<Root>) {
     let background = hex(solid(theme::over(p.get(PANEL), solid(p.get(GROUND)))));
     let accent = hex(solid(p.get(FACE)));
     r.settings.look.group = Some("custom");
-    change(r, json!({ "background": background, "accent": accent }), cx);
+    change(
+        r,
+        |l| {
+            l.background = background;
+            l.accent = accent;
+        },
+        cx,
+    );
     r.send("setTheme", json!({ "theme": "custom" }));
 }
 
@@ -153,31 +161,47 @@ fn surprise(r: &mut Root, cx: &mut Context<Root>) {
     let light = (n / 360) % 5 == 0;
     let ground = gpui_kit::hsla(hue, 0.28, if light { 0.94 } else { 0.11 }, 1.);
     let accent = gpui_kit::hsla((hue + 0.42 + ((n / 1800) % 20) as f32 / 100.) % 1., 0.85, if light { 0.40 } else { 0.62 }, 1.);
-    change(r, json!({ "background": hex(ground), "accent": hex(accent) }), cx);
+    change(
+        r,
+        |l| {
+            l.background = hex(ground);
+            l.accent = hex(accent);
+        },
+        cx,
+    );
 }
 
 /// The custom look as one line to send to someone ("bloxkeep:141a26-f59e0b-45-0": ground, accent, fade, blur; a picture
 /// stays on this PC), as Slack shares a theme by its colours.
-pub(crate) fn code_of(ct: &Value) -> String {
-    let colour = |k: &str, or: &str| ct.get(k).and_then(Value::as_str).unwrap_or(or).trim_start_matches('#').to_lowercase();
-    let num = |k: &str, or: i64| ct.get(k).and_then(Value::as_f64).map(|v| v.round() as i64).unwrap_or(or);
-    format!("bloxkeep:{}-{}-{}-{}", colour("background", "141a26"), colour("accent", "f59e0b"), num("fade", 45), num("blur", 0))
+pub(crate) fn code_of(ct: &LookDto) -> String {
+    let colour = |v: &str, or: &str| Some(v).filter(|v| !v.is_empty()).unwrap_or(or).trim_start_matches('#').to_lowercase();
+    format!("bloxkeep:{}-{}-{}-{}", colour(&ct.background, "141a26"), colour(&ct.accent, "f59e0b"), ct.fade, ct.blur)
 }
 
 /// The look a code says; None when it isn't one.
-pub(crate) fn look_of(code: &str) -> Option<Value> {
+pub(crate) fn look_of(code: &str) -> Option<LookDto> {
     let parts: Vec<&str> = code.trim().strip_prefix("bloxkeep:")?.split('-').collect();
     let colour = |s: &str| (s.len() == 6 && s.chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("#{}", s.to_lowercase()));
     let (background, accent) = (colour(parts.first()?)?, colour(parts.get(1)?)?);
-    let fade = parts.get(2).and_then(|s| s.parse::<i64>().ok()).unwrap_or(45).clamp(0, 90);
-    let blur = parts.get(3).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0).clamp(0, 30);
-    Some(json!({ "background": background, "accent": accent, "fade": fade, "blur": blur }))
+    let fade = parts.get(2).and_then(|s| s.parse::<i32>().ok()).unwrap_or(45).clamp(0, 90);
+    let blur = parts.get(3).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0).clamp(0, 30);
+    Some(LookDto { background, accent, fade, blur, picture: None, video: false })
 }
 
 fn apply_code(r: &mut Root, cx: &mut Context<Root>) {
     let typed = r.settings.look.boxes.as_ref().map(|b| b.code.read(cx).value().to_string()).unwrap_or_default();
     match look_of(&typed) {
-        Some(look) => change(r, look, cx),
+        // (The picture in use stays: a code holds only the colours, fade and blur.)
+        Some(look) => change(
+            r,
+            |l| {
+                l.background = look.background;
+                l.accent = look.accent;
+                l.fade = look.fade;
+                l.blur = look.blur;
+            },
+            cx,
+        ),
         None => {
             r.toast = Some((r.tr("ct.codeBad"), "warn".into()));
             cx.notify();
@@ -202,13 +226,9 @@ fn pick(r: &mut Root, id: &str, cx: &mut Context<Root>) {
 }
 
 /// A change to the custom look: shown at once, sent once the changes rest (app.js previewCustom).
-fn change(r: &mut Root, patch: Value, cx: &mut Context<Root>) {
+fn change(r: &mut Root, patch: impl FnOnce(&mut LookDto), cx: &mut Context<Root>) {
     let mut ct = custom_now(r);
-    if let (Some(o), Some(p)) = (ct.as_object_mut(), patch.as_object()) {
-        for (k, v) in p {
-            o.insert(k.clone(), v.clone());
-        }
-    }
+    patch(&mut ct);
     theme::preview("custom", Some(&ct), cx);
     r.settings.look.preview = Some(ct);
     r.settings.look.picked = Some(("custom".into(), Instant::now()));
@@ -221,9 +241,8 @@ fn change(r: &mut Root, patch: Value, cx: &mut Context<Root>) {
                 return;
             }
             let Some(c) = r.settings.look.preview.clone() else { return };
-            let field = |k: &str| c.get(k).cloned().unwrap_or(Value::Null);
             let Some(link) = r.link.clone() else { return };
-            let rx = link.call("setCustomTheme", json!({ "background": field("background"), "accent": field("accent"), "fade": field("fade"), "blur": field("blur") }));
+            let rx = link.call("setCustomTheme", json!({ "background": c.background, "accent": c.accent, "fade": c.fade, "blur": c.blur }));
             answer(rx, cx, move |r, answer, cx| {
                 // Kept or refused, the look shown is the app's again (a refused one doesn't stay as if saved).
                 if let Ok(Err(e)) = &answer {
@@ -242,7 +261,7 @@ fn change(r: &mut Root, patch: Value, cx: &mut Context<Root>) {
 
 fn save(r: &mut Root, cx: &mut Context<Root>) {
     let typed = r.settings.look.boxes.as_ref().map(|b| b.name.read(cx).value().trim().to_string()).unwrap_or_default();
-    let name = if typed.is_empty() { in_use(r).map(|s| s.get("name").and_then(Value::as_str).unwrap_or_default().to_string()).unwrap_or_default() } else { typed };
+    let name = if typed.is_empty() { in_use(r).map(|s| s.name).unwrap_or_default() } else { typed };
     if name.is_empty() {
         return;
     }
@@ -254,18 +273,13 @@ fn save(r: &mut Root, cx: &mut Context<Root>) {
 }
 
 /// The kept theme with the same look as the custom one in use (its name is what Save keeps it under again).
-fn in_use(r: &Root) -> Option<Value> {
+fn in_use(r: &Root) -> Option<SavedThemeDto> {
     if current(r) != "custom" {
         return None;
     }
     let ct = custom_now(r);
-    let same = |a: &Value| {
-        let s = |v: &Value, k: &str| v.get(k).cloned().unwrap_or(Value::Null);
-        ["background", "accent", "picture"].iter().all(|k| s(a, k) == s(&ct, k))
-            && s(a, "fade").as_f64() == s(&ct, "fade").as_f64()
-            && s(a, "blur").as_f64().unwrap_or(0.) == s(&ct, "blur").as_f64().unwrap_or(0.)
-    };
-    Some(&r.state.saved_themes).and_then(Value::as_array)?.iter().find(|s| s.get("look").is_some_and(same)).cloned()
+    let same = |a: &LookDto| a.background == ct.background && a.accent == ct.accent && a.picture == ct.picture && a.fade == ct.fade && a.blur == ct.blur;
+    r.state.saved_themes.iter().find(|s| same(&s.look)).cloned()
 }
 
 fn hex(h: Hsla) -> String {
@@ -285,14 +299,12 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let known_ids = crate::theme::all_ids();
     let popular: Vec<(&'static str, i64)> = root
         .state
-        .community.pointer("/data/themes")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .community
+        .iter()
+        .flat_map(|c| &c.data.themes)
         .filter_map(|t| {
-            let id = t.get("id").and_then(Value::as_str)?;
-            let known = known_ids.iter().find(|k| **k == id)?;
-            Some((*known, t.get("pcs").and_then(Value::as_i64).unwrap_or(0)))
+            let known = known_ids.iter().find(|k| **k == t.id)?;
+            Some((*known, t.pcs))
         })
         .collect();
     let mut groups: Vec<&'static str> = Vec::new();
@@ -509,12 +521,10 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
 /// Custom chosen: its two colours, its picture (fade and blur with one), saving it by name.
 fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
     let ct = custom_now(root);
-    let text = |k: &str| ct.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-    let num = |k: &str, or: i64| ct.get(k).and_then(Value::as_f64).map(|v| v.round() as i64).unwrap_or(or);
-    let has_pic = ct.get("picture").and_then(Value::as_str).is_some_and(|p| !p.is_empty());
+    let has_pic = ct.picture.as_deref().is_some_and(|p| !p.is_empty());
     let mut rows = vec![
-        row(root.tr("ct.background"), Some(root.tr("ct.backgroundDesc")), colour_field(root, "background", &text("background"), cx)),
-        row(root.tr("ct.accent"), Some(root.tr("ct.accentDesc")), colour_field(root, "accent", &text("accent"), cx)),
+        row(root.tr("ct.background"), Some(root.tr("ct.backgroundDesc")), colour_field(root, "background", &ct.background, cx)),
+        row(root.tr("ct.accent"), Some(root.tr("ct.accentDesc")), colour_field(root, "accent", &ct.accent, cx)),
     ];
     let this = cx.entity().downgrade();
     let mut pic_btns = div().flex().gap(px(8.));
@@ -530,10 +540,10 @@ fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
     }));
     rows.push(row(root.tr("ct.picture"), Some(root.tr("ct.pictureDesc")), pic_btns));
     if has_pic {
-        let fade = num("fade", 45);
-        rows.push(row(root.tr("ct.fade"), Some(root.tr("ct.fadeDesc")), slider("ct-fade", fade, 0, 90, 5, format!("{fade} %"), cx, |r, v, cx| change(r, json!({ "fade": v }), cx))));
-        let blur = num("blur", 0);
-        rows.push(row(root.tr("ct.blur"), Some(root.tr("ct.blurDesc")), slider("ct-blur", blur, 0, 30, 1, format!("{blur} px"), cx, |r, v, cx| change(r, json!({ "blur": v }), cx))));
+        let fade = i64::from(ct.fade);
+        rows.push(row(root.tr("ct.fade"), Some(root.tr("ct.fadeDesc")), slider("ct-fade", fade, 0, 90, 5, format!("{fade} %"), cx, |r, v, cx| change(r, |l| l.fade = v as i32, cx))));
+        let blur = i64::from(ct.blur);
+        rows.push(row(root.tr("ct.blur"), Some(root.tr("ct.blurDesc")), slider("ct-blur", blur, 0, 30, 1, format!("{blur} px"), cx, |r, v, cx| change(r, |l| l.blur = v as i32, cx))));
     }
     rows.insert(
         2,
@@ -578,7 +588,7 @@ fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
 
 /// Your themes: Add from file, then each kept theme (use it, save it as a file, delete it).
 fn saved_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
-    let saved: Vec<Value> = Some(&root.state.saved_themes).and_then(Value::as_array).cloned().unwrap_or_default();
+    let saved = &root.state.saved_themes;
     let this = cx.entity().downgrade();
     let t = this.clone();
     let mut rows = vec![row(
@@ -591,14 +601,12 @@ fn saved_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
     if saved.is_empty() {
         return rows;
     }
-    let using = in_use(root).and_then(|s| s.get("id").and_then(Value::as_str).map(str::to_string));
+    let using = in_use(root).map(|s| s.id);
     let mut list = div().px(px(12.)).py(px(8.)).flex().flex_col().gap(px(2.));
     for (i, s) in saved.iter().enumerate() {
-        let id = s.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-        let name = s.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-        let look = s.get("look").cloned().unwrap_or(Value::Null);
-        let video = look.get("video").and_then(Value::as_bool).unwrap_or(false);
-        let p = custom_palette(&look);
+        let (id, name) = (s.id.clone(), s.name.clone());
+        let video = s.look.video;
+        let p = custom_palette(&s.look);
         let on = using.as_deref() == Some(id.as_str());
         let mut dot = div().relative().w(px(34.)).h(px(24.)).flex_none().rounded(px(6.)).overflow_hidden().border_1().border_color(ca(WHITE, 0.14)).bg(p.get(GROUND));
         if let Some(bk) = &p.backdrop {
@@ -764,7 +772,8 @@ fn pick_colour(which: &'static str, hexv: String, cx: &mut Context<Root>) -> imp
             if let Some(bx) = &r.settings.look.boxes {
                 bx.hex.update(cx, |s, cx| s.set_value(hexv.clone(), window, cx));
             }
-            change(r, json!({ which: hexv.clone() }), cx);
+            let hexv = hexv.clone();
+            change(r, move |l| l.set_colour(which, hexv), cx);
         });
     }
 }

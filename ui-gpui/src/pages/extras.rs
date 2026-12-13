@@ -12,6 +12,7 @@ use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
 use crate::val::s;
+use bk_base::state::ReleaseDto;
 use crate::ask::answer;
 
 use crate::{
@@ -264,10 +265,8 @@ fn day(date: &str) -> String {
 }
 
 /// A release's lines in the language shown (English where there is no translation).
-fn pick(v: Option<&Value>, vi: bool) -> Vec<String> {
-    let list = |k: &str| v.and_then(|v| v.get(k)).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
-    let own = if vi { list("vi") } else { Vec::new() };
-    if own.is_empty() { list("en") } else { own }
+fn pick(en: &[String], own: &[String], vi: bool) -> Vec<String> {
+    if vi && !own.is_empty() { own.to_vec() } else { en.to_vec() }
 }
 
 /// "Title: what it does" as its title and its words; a note without a short title before its first ": " is all words.
@@ -311,7 +310,7 @@ fn notes(items: Vec<String>, quiet: bool) -> Div {
 }
 
 /// A release's lists: its own lines, then New, Improved, Fixed and Removed, each under its small tag.
-fn release(root: &Root, rel: &Value, also: bool) -> Vec<Div> {
+fn release(root: &Root, rel: &ReleaseDto, also: bool) -> Vec<Div> {
     let vi = root.i18n.vietnamese;
     let section = |text: Option<String>, tint: Option<u32>, items| {
         let tag = |title: String| {
@@ -324,12 +323,12 @@ fn release(root: &Root, rel: &Value, also: bool) -> Vec<Div> {
         div().flex().flex_col().gap(px(8.)).when_some(text, |d, title| d.child(tag(title))).child(notes(items, tint.is_none()))
     };
     let mut out = Vec::new();
-    let own = pick(Some(rel), vi);
+    let own = pick(rel.en.as_deref().unwrap_or_default(), rel.vi.as_deref().unwrap_or_default(), vi);
     if !own.is_empty() {
         out.push(section(also.then(|| root.tr("wn.also")), Some(FACE), own));
     }
-    for (k, tint) in [("new", Some(OK)), ("improved", Some(ONLINE)), ("fixed", None), ("removed", None)] {
-        let items = pick(rel.get(k), vi);
+    for (part, k, tint) in [(&rel.new, "new", Some(OK)), (&rel.improved, "improved", Some(ONLINE)), (&rel.fixed, "fixed", None), (&rel.removed, "removed", None)] {
+        let items = part.as_ref().map(|n| pick(&n.en, &n.vi, vi)).unwrap_or_default();
         if !items.is_empty() {
             out.push(section(Some(root.tr(&format!("wn.kind.{k}"))), tint, items));
         }
@@ -343,8 +342,10 @@ pub fn ask_whats_new(r: &mut Root, cx: &mut Context<Root>) {
     let rx = link.call("whatsNew", json!({}));
     answer(rx, cx, move |r, answer, cx| {
         match answer {
-            Ok(Ok(Value::Array(list))) if !list.is_empty() => r.show_whats_new(list, cx),
-            Ok(Ok(_)) => r.toast = Some((r.tr("wn.none"), "info".into())),
+            Ok(Ok(v)) => match serde_json::from_value::<Vec<ReleaseDto>>(v) {
+                Ok(list) if !list.is_empty() => r.show_whats_new(list, cx),
+                _ => r.toast = Some((r.tr("wn.none"), "info".into())),
+            },
             Ok(Err(e)) => r.toast = Some((e.to_string(), "error".into())),
             Err(_) => {}
         }
@@ -436,28 +437,28 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
     });
 }
 
-pub fn whats_new(r: &mut Root, releases: Vec<Value>, window: &mut Window, cx: &mut Context<Root>) {
+pub fn whats_new(r: &mut Root, releases: Vec<ReleaseDto>, window: &mut Window, cx: &mut Context<Root>) {
     if releases.is_empty() {
         return;
     }
     r.extras.older = false;
     // The pictures' files, found once as the box opens (in both languages), not on every drawing of it.
     let files: Vec<[Option<String>; 2]> = releases[0]
-        .get("highlights")
-        .and_then(Value::as_array)
-        .map(|l| l.iter().map(|h| [wn_picture(s(h, "image"), false), wn_picture(s(h, "image"), true)]).collect())
+        .highlights
+        .as_ref()
+        .map(|l| l.iter().map(|h| [wn_picture(h.image.as_deref().unwrap_or_default(), false), wn_picture(h.image.as_deref().unwrap_or_default(), true)]).collect())
         .unwrap_or_default();
     // Each demo's clip in both languages, made once as the box opens; none plays until drawn, and they go with the box.
     // One that can't play on this PC (no decoder) leaves its picture in its place.
     let failed: std::rc::Rc<std::cell::RefCell<std::collections::HashSet<String>>> = Default::default();
     let clips: Vec<[Option<(String, Entity<crate::video::Video>)>; 2]> = releases[0]
-        .get("highlights")
-        .and_then(Value::as_array)
+        .highlights
+        .as_ref()
         .map(|l| {
             l.iter()
                 .map(|h| {
                     [false, true].map(|vi| {
-                        let path = wn_clip(s(h, "image"), vi)?;
+                        let path = wn_clip(h.image.as_deref().unwrap_or_default(), vi)?;
                         let video = cx.new(|cx| crate::video::Video::quiet(std::path::PathBuf::from(&path), cx));
                         let (gone, key) = (failed.clone(), path.clone());
                         cx.subscribe(&video, move |_, _, _: &crate::video::Failed, cx| {
@@ -476,7 +477,7 @@ pub fn whats_new(r: &mut Root, releases: Vec<Value>, window: &mut Window, cx: &m
         let Some(root) = this.upgrade() else { return dialog };
         let vi = root.read(cx).i18n.vietnamese;
         let latest = &releases[0];
-        let highlights = latest.get("highlights").and_then(Value::as_array).cloned().unwrap_or_default();
+        let highlights = latest.highlights.clone().unwrap_or_default();
         // Each feature's picture or demo, in the app's language (loaded as the box shows; the box draws again then),
         // with its shape: drawn whole at the card's width, never cut to a strip (review 9.1).
         let pictures: Vec<Option<(std::sync::Arc<Image>, f32)>> = highlights
@@ -494,12 +495,12 @@ pub fn whats_new(r: &mut Root, releases: Vec<Value>, window: &mut Window, cx: &m
         let wide = (f32::from(window.viewport_size().width) - 40.).clamp(320., if has_pictures { 680. } else { 560. });
         let r = root.read(cx);
         let older = &releases[1..];
-        let when = day(s(latest, "date"));
+        let when = day(&latest.date);
         let mut body = div().flex().flex_col().gap(px(16.));
         for (i, h) in highlights.iter().enumerate() {
-            let words = pick(Some(h), vi);
+            let words = pick(&h.en, &h.vi, vi);
             let (title, text, button) = (words.first().cloned().unwrap_or_default(), words.get(1).cloned().unwrap_or_default(), words.get(2).cloned().unwrap_or_default());
-            let target = s(h, "go").to_string();
+            let target = h.go.clone().unwrap_or_default();
             let go = this.clone();
             let picture = pictures.get(i).cloned().flatten();
             let clip = clips
@@ -565,8 +566,8 @@ pub fn whats_new(r: &mut Root, releases: Vec<Value>, window: &mut Window, cx: &m
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(s(rel, "version").to_string()))
-                            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(day(s(rel, "date")))),
+                            .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(rel.version.clone()))
+                            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(day(&rel.date))),
                     );
                     for part in release(r, rel, false) {
                         body = body.child(part);
@@ -576,7 +577,7 @@ pub fn whats_new(r: &mut Root, releases: Vec<Value>, window: &mut Window, cx: &m
         }
         let star = this.clone();
         // The head: what this is, its version and day, the × at its end.
-        let version = if when.is_empty() { r.i18n.tv("wn.version", &[("v", s(latest, "version"))]) } else { format!("{}, {when}", r.i18n.tv("wn.version", &[("v", s(latest, "version"))])) };
+        let version = if when.is_empty() { r.i18n.tv("wn.version", &[("v", &latest.version)]) } else { format!("{}, {when}", r.i18n.tv("wn.version", &[("v", &latest.version)])) };
         let head = div().w_full().px(px(22.)).pt(px(20.)).pb(px(14.)).flex().items_center().gap(px(12.))
             .child(div().size(px(40.)).flex_none().rounded(px(R_M)).bg(ca(FACE, 0.14)).flex().items_center().justify_center().child(icon("news", 20., c(FACE))))
             .child(div().min_w_0().flex_1().flex().flex_col().gap(px(2.))

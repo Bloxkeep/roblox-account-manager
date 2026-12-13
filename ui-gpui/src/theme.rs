@@ -753,11 +753,9 @@ pub fn palette_of(id: &str) -> Palette {
 /// The custom theme (Settings › Appearance › Custom) from its two colours, as shared.js's customVars works it out: dark or
 /// light by the background, surfaces a step from it, words in its own hue, controls in the accent; with a picture the
 /// page goes behind glass.
-pub fn custom_palette(ct: &serde_json::Value) -> Palette {
-    let hex_of = |k: &str, or: u32| {
-        ct.get(k).and_then(|v| v.as_str()).and_then(|s| s.strip_prefix('#')).filter(|s| s.len() == 6).and_then(|s| u32::from_str_radix(s, 16).ok()).unwrap_or(or)
-    };
-    let (bg, ac) = (hex_of("background", 0x1b2a3a), hex_of("accent", 0xf59e0b));
+pub fn custom_palette(ct: &bk_base::state::LookDto) -> Palette {
+    let hex_of = |v: &str, or: u32| v.strip_prefix('#').filter(|s| s.len() == 6).and_then(|s| u32::from_str_radix(s, 16).ok()).unwrap_or(or);
+    let (bg, ac) = (hex_of(&ct.background, 0x1b2a3a), hex_of(&ct.accent, 0xf59e0b));
     let ch = |h: u32| [((h >> 16) & 255) as f32, ((h >> 8) & 255) as f32, (h & 255) as f32];
     let pack = |c: [f32; 3]| c.iter().fold(0u32, |n, v| (n << 8) | v.round().clamp(0., 255.) as u32);
     let mix = |a: [f32; 3], b: [f32; 3], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -796,22 +794,21 @@ pub fn custom_palette(ct: &serde_json::Value) -> Palette {
     w[web::ACCENT] = (ac, 1.);
     w[web::ACCENT_HOVER] = o(accent_hover);
     w[web::ACCENT_INK] = (accent_ink, 1.);
-    let video = ct.get("video").and_then(|v| v.as_bool()).unwrap_or(false);
-    let num = |k: &str, or: f64| ct.get(k).and_then(|v| v.as_f64()).unwrap_or(or);
-    let picture = ct.get("picture").and_then(|v| v.as_str()).filter(|p| !p.is_empty()).map(|file| {
-        let fade = (num("fade", 45.).clamp(0., 90.) / 100.) as f32;
+    let video = ct.video;
+    let picture = ct.picture.as_deref().filter(|p| !p.is_empty()).map(|file| {
+        let fade = (f64::from(ct.fade).clamp(0., 90.) / 100.) as f32;
         w[web::BG] = (bg, fade);
         w[web::BG_2] = (bg, (fade + 0.25).min(0.95));
         w[web::SURFACE_3] = (pack(words), 0.15);
         w[web::RAISED] = (pack(raised), 0.94);
         w[web::FIELD] = if dark { (0x000000, 0.3) } else { (0xffffff, 0.6) };
-        (if video { String::new() } else { file.to_string() }, hx((bg, 1.)), None, num("blur", 0.).clamp(0., 30.) as f32, if video { None } else { Some((18., 1.4)) })
+        (if video { String::new() } else { file.to_string() }, hx((bg, 1.)), None, f64::from(ct.blur).clamp(0., 30.) as f32, if video { None } else { Some((18., 1.4)) })
     });
     // The custom glass is as see-through as the fade the user chose: its panels are the background at that fade + 25 %
     // (shared.js), frosted. A video can't play here (only its colour shows), so its panels keep at least half.
     let video_glass = picture.is_some() && video;
     let mut p = build(dark, &w, pack(words), picture);
-    if video_glass && let (Some(b), Some(name)) = (p.backdrop.as_mut(), ct.get("picture").and_then(|v| v.as_str())) {
+    if video_glass && let (Some(b), Some(name)) = (p.backdrop.as_mut(), ct.picture.as_deref()) {
         b.video = Some(name.to_string());
     }
     if video_glass {
@@ -838,8 +835,8 @@ fn following_wallpaper_engine() -> bool {
 }
 
 /// Shows a theme: its colours on every slot, GPUI Component's parts dressed in them, every window drawn again.
-pub fn show(id: &str, custom: Option<&serde_json::Value>, cx: &mut gpui_kit::App) {
-    let key = format!("{id}|{}|{}", if id == "custom" { custom.map(|c| c.to_string()).unwrap_or_default() } else { String::new() }, id == "custom" && following_wallpaper_engine());
+pub fn show(id: &str, custom: Option<&bk_base::state::LookDto>, cx: &mut gpui_kit::App) {
+    let key = format!("{id}|{}|{}", if id == "custom" { custom.map(|c| format!("{c:?}")).unwrap_or_default() } else { String::new() }, id == "custom" && following_wallpaper_engine());
     if SHOWN.with(|s| *s.borrow() == key) {
         return;
     }
@@ -847,7 +844,7 @@ pub fn show(id: &str, custom: Option<&serde_json::Value>, cx: &mut gpui_kit::App
     // A theme coming in over another fades in (the window takes the old look as its next frame begins: `take_fade`),
     // as the C# app's page did: not the first theme of a start, and not the custom look while its colours, fade or
     // blur are being changed (the same picture under it).
-    let picture = custom.filter(|_| id == "custom").and_then(|c| c.get("picture")).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let picture = custom.filter(|_| id == "custom").and_then(|c| c.picture.as_deref()).unwrap_or_default().to_string();
     let was = LOOK.with(|l| l.replace((id.to_string(), picture.clone())));
     if !was.0.is_empty() && !(was.0 == "custom" && id == "custom" && was.1 == picture) {
         FADE_DUE.with(|f| f.set(true));
@@ -881,7 +878,7 @@ thread_local! {
 }
 
 /// Shows a theme at once, ahead of the app's answer (Settings › Appearance).
-pub fn preview(id: &str, custom: Option<&serde_json::Value>, cx: &mut gpui_kit::App) {
+pub fn preview(id: &str, custom: Option<&bk_base::state::LookDto>, cx: &mut gpui_kit::App) {
     HELD.with(|h| h.set(Some(std::time::Instant::now() + std::time::Duration::from_millis(1500))));
     show(id, custom, cx);
 }
@@ -939,7 +936,7 @@ pub fn follow(state: &bk_base::state::State, cx: &mut gpui_kit::App) {
     }
     // (A state read from JSON that doesn't say which theme is applied: the theme picked, else Dark.)
     let id = [state.theme_applied.as_str(), state.theme.as_str()].into_iter().find(|t| !t.is_empty()).unwrap_or("dark").to_string();
-    show(&id, Some(&state.custom_theme).filter(|c| c.is_object()), cx);
+    show(&id, Some(&state.custom_theme), cx);
 }
 
 /// Figures that change while you look (times, percents) keep their width: tabular digits.

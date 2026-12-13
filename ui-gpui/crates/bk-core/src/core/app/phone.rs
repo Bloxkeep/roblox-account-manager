@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use super::controller::{JsonKind, bool_of, has, opt_str};
@@ -73,14 +73,14 @@ impl App {
         }
     }
 
-    pub fn phone_dto(&self) -> Value {
+    pub fn phone_dto(&self) -> bk_base::state::PhoneDto {
         let vault = self.controller.vault.borrow().clone();
         match vault {
             Some(v) => {
                 let d = v.data();
-                json!({ "enabled": d.phone.enabled, "topic": d.phone.topic, "error": self.phone.phone_error.borrow().clone() })
+                bk_base::state::PhoneDto { enabled: d.phone.enabled, topic: d.phone.topic.clone(), error: self.phone.phone_error.borrow().clone() }
             }
-            None => json!({ "enabled": false, "topic": "", "error": null }),
+            None => bk_base::state::PhoneDto::default(),
         }
     }
 

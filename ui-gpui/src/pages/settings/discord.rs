@@ -65,8 +65,8 @@ pub struct Boxes {
     ping_id: Entity<InputState>,
 }
 
-fn dc(root: &Root) -> &Value {
-    Some(&root.state.discord).unwrap_or(&Value::Null)
+fn dc(root: &Root) -> &bk_base::state::DiscordDto {
+    root.state.dc()
 }
 fn put(e: &Entity<InputState>, v: &str, window: &mut Window, cx: &mut Context<Root>) {
     let v = v.to_string();
@@ -76,16 +76,15 @@ fn put(e: &Entity<InputState>, v: &str, window: &mut Window, cx: &mut Context<Ro
 /// What a box shows when saved, from the app's state.
 fn saved(r: &Root, which: &str) -> String {
     let d = dc(r);
-    let p = match which {
-        "daily" => "/summary/dailyTime",
-        "weekly" => "/summary/weeklyTime",
-        "from" => "/quiet/from",
-        "to" => "/quiet/to",
-        "name" => "/username",
-        "avatar" => "/avatarUrl",
-        _ => return String::new(),
-    };
-    d.pointer(p).and_then(Value::as_str).unwrap_or_default().to_string()
+    match which {
+        "daily" => d.summary.daily_time.clone(),
+        "weekly" => d.summary.weekly_time.clone(),
+        "from" => d.quiet.from.clone(),
+        "to" => d.quiet.to.clone(),
+        "name" => d.username.clone(),
+        "avatar" => d.avatar_url.clone(),
+        _ => String::new(),
+    }
 }
 
 /// Settings › Discord opened: its boxes made once, and showing what is saved.
@@ -386,8 +385,8 @@ fn ping_key(kind: &str) -> &'static str {
 
 /// Who a message pings: nobody, @here and @everyone save at once; a user or a role waits for its ID in the box under it.
 fn ping(root: &Root, kind: &'static str, cx: &mut Context<Root>) -> Div {
-    let pings = dc(root).get("pings").unwrap_or(&Value::Null);
-    let of = |k: &str| pings.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).unwrap_or("none").to_string();
+    let pings = &dc(root).pings;
+    let of = |k: &str| pings.get(k).map(String::as_str).filter(|v| !v.is_empty()).unwrap_or("none").to_string();
     let saved = if kind != "alerts" {
         of(kind)
     } else {
@@ -433,9 +432,9 @@ fn ping(root: &Root, kind: &'static str, cx: &mut Context<Root>) -> Div {
 
 pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let d = dc(root);
-    let has_hook = flag(d, "hasWebhook");
-    let on = flag(d, "enabled");
-    let hint = s(d, "webhookHint").to_string();
+    let has_hook = d.has_webhook;
+    let on = d.enabled;
+    let hint = d.webhook_hint.as_str().to_string();
     let Some(bx) = root.settings.dc.as_ref() else { return vec![] };
     let mut out = Vec::new();
 
@@ -485,7 +484,7 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 d.child(div().flex_none().flex().items_center().gap(px(10.)).child(div().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).child(root.tr("dc.on"))).child(Switch::new("s-dc-on", on).on_toggle(move |v, window, cx| {
                     let v = *v;
                     let _ = this.update(cx, |r, cx| {
-                        if v && !flag(dc(r), "hasWebhook") {
+                        if v && !dc(r).has_webhook {
                             open_link(r, true, window, cx);
                         } else {
                             r.ask("setDiscord", json!({ "enabled": v }), cx, |_, _| {});
@@ -500,7 +499,7 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             }
         });
     let mut card: Vec<AnyElement> = vec![found(&format!("{} {} Discord", root.tr("dc.on"), root.tr("dc.onDesc")), head.into_any_element())];
-    if !s(d, "stopped").is_empty() {
+    if !d.stopped.as_deref().unwrap_or_default().is_empty() {
         card.push(note("alert", root.tr("dc.gone"), WARN));
     }
     // A line of the card: its words on the left (a name, then muted lines), its buttons on the right.
@@ -528,7 +527,7 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                         cx.notify();
                         return;
                     }
-                    let hint = s(dc(r), "webhookHint").to_string();
+                    let hint = dc(r).webhook_hint.as_str().to_string();
                     let n = SHOWN_FOR.with(|f| {
                         f.set(f.get() + 1);
                         f.get()
@@ -600,13 +599,12 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     }
     if has_hook {
         // The last message: when it went (or nothing yet), what went wrong, what waits; Send test beside it.
-        let last = s(d, "lastSent");
-        let when = match crate::time::iso_secs(last) {
-            Some(at) if !last.is_empty() => root.i18n.tv("dc.last", &[("t", &crate::time::ago(crate::time::now_secs() - at, &root.i18n))]),
+        let when = match d.last_sent.map(|at| at.unix_secs()) {
+            Some(at) => root.i18n.tv("dc.last", &[("t", &crate::time::ago(crate::time::now_secs() - at, &root.i18n))]),
             _ => root.tr("dc.never"),
         };
-        let err = s(d, "error");
-        let queued = d.get("queued").and_then(Value::as_i64).unwrap_or(0);
+        let err = d.error.as_deref().unwrap_or_default();
+        let queued = d.queued as i64;
         let words = div()
             .flex_1()
             .min_w_0()
@@ -671,8 +669,8 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
 /// The play-time summary: when it goes, what it covers, who it pings.
 fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
     let d = dc(root);
-    let sm = d.get("summary").unwrap_or(&Value::Null);
-    let (daily, weekly) = (flag(sm, "daily"), flag(sm, "weekly"));
+    let sm = &d.summary;
+    let (daily, weekly) = (sm.daily, sm.weekly);
     let when = match (daily, weekly) {
         (true, true) => "both",
         (true, false) => "daily",
@@ -691,7 +689,7 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
         sched.push(row(root.tr("dc.dailyAt"), None, time_box(&bx.daily)));
     }
     if weekly {
-        let wd = sm.get("weekday").and_then(Value::as_i64).unwrap_or(0);
+        let wd = i64::from(sm.weekday);
         let days = [1, 2, 3, 4, 5, 6, 0].into_iter().map(|n| (n, crate::time::day_long(n).to_string(), false)).collect();
         sched.push(row(
             root.tr("dc.weeklyAt"),
@@ -707,17 +705,17 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
     sched.push(row(
         root.tr("dc.after"),
         Some(root.tr("dc.afterDesc")),
-        switch("s-dc-after", flag(sm, "afterSchedule"), cx, |r, on, cx| r.ask("setDiscord", json!({ "summaryAfterSchedule": on }), cx, |_, _| {})),
+        switch("s-dc-after", sm.after_schedule, cx, |r, on, cx| r.ask("setDiscord", json!({ "summaryAfterSchedule": on }), cx, |_, _| {})),
     ));
 
-    let period = sm.get("days").and_then(Value::as_i64).unwrap_or(1);
+    let period = i64::from(sm.days);
     let periods = [1, 7, 30].into_iter().map(|n| (n, root.tr(&format!("dc.days.{n}")), false)).collect();
     let mut what: Vec<AnyElement> = vec![row(
         root.tr("dc.period"),
         Some(root.tr("dc.periodDesc")),
         chips(root, cx, "s-dc-days", periods, &period, |r, v, cx| r.ask("setDiscord", json!({ "summaryDays": v }), cx, |_, _| {})),
     )];
-    let parts: Vec<String> = sm.get("parts").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let parts: Vec<String> = sm.parts.clone();
     let picking = root.settings.dc_pick.as_ref().map(|(k, _)| *k);
     let parts_words = parts.iter().map(|p| root.tr(&format!("dc.part.{p}"))).collect::<Vec<_>>().join(", ");
     what.push(row(
@@ -731,7 +729,7 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
     if picking == Some("parts") {
         what.push(dc_picker(root, cx));
     }
-    let picked = sm.get("accounts").and_then(Value::as_array).map(|l| l.len()).unwrap_or(0);
+    let picked = sm.accounts.len();
     what.push(row(
         root.tr("dc.accounts"),
         None,
@@ -743,7 +741,7 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
                 if r.accounts().is_empty() {
                     r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
                 } else {
-                    let chosen: HashSet<String> = r.state.discord.pointer("/summary/accounts").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+                    let chosen: HashSet<String> = r.state.dc().summary.accounts.iter().cloned().collect();
                     r.settings.dc_pick = Some(("accounts", chosen));
                 }
                 cx.notify();
@@ -766,7 +764,7 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
 /// Alerts: on or off as a whole (every kind follows, one at a time), the ping for all, then each kind on its own line.
 fn alerts_tab(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let d = dc(root);
-    let events: Vec<String> = d.get("events").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let events: Vec<String> = d.events.clone();
     let want = root.settings.dc_alerts_want;
     let any_on = NOTIFY_KINDS.iter().any(|k| events.iter().any(|e| e == k));
     let ev_list = events.clone();
@@ -825,10 +823,10 @@ fn alerts_tab(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
 fn messages_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
     let d = dc(root);
     let mut out = Vec::new();
-    let board = d.get("board").unwrap_or(&Value::Null);
-    let minutes = board.get("minutes").and_then(Value::as_i64).unwrap_or(5);
+    let board = &d.board;
+    let minutes = i64::from(board.minutes);
     let every = [2, 5, 10, 15, 30, 60].into_iter().map(|m| (m, root.i18n.tv("dc.everyN", &[("n", &m.to_string())]), false)).collect();
-    let quiet = d.get("quiet").unwrap_or(&Value::Null);
+    let quiet = &d.quiet;
     out.push(group(
         None,
         vec![
@@ -840,7 +838,7 @@ fn messages_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
                     .items_center()
                     .gap(px(14.))
                     .child(chips(root, cx, "s-dc-minutes", every, &minutes, |r, v, cx| r.ask("setDiscord", json!({ "boardMinutes": v }), cx, |_, _| {})))
-                    .child(switch("s-dc-board", flag(board, "enabled"), cx, |r, on, cx| r.ask("setDiscord", json!({ "board": on }), cx, |_, _| {}))),
+                    .child(switch("s-dc-board", board.enabled, cx, |r, on, cx| r.ask("setDiscord", json!({ "board": on }), cx, |_, _| {}))),
             ),
             row(
                 root.tr("dc.quietOn"),
@@ -853,12 +851,12 @@ fn messages_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
                     .child(div().text_color(c(MUTED)).child("–"))
                     .child(time_box(&bx.to))
                     .child(div().w(px(6.)))
-                    .child(switch("s-dc-quiet", flag(quiet, "enabled"), cx, |r, on, cx| r.ask("setDiscord", json!({ "quiet": on }), cx, |_, _| {}))),
+                    .child(switch("s-dc-quiet", quiet.enabled, cx, |r, on, cx| r.ask("setDiscord", json!({ "quiet": on }), cx, |_, _| {}))),
             ),
         ],
     ));
-    let lang = { let l = s(d, "language"); if l.is_empty() { "app" } else { l } }.to_string();
-    let style = { let l = s(d, "style"); if l.is_empty() { "embed" } else { l } }.to_string();
+    let lang = { let l = d.language.as_str(); if l.is_empty() { "app" } else { l } }.to_string();
+    let style = { let l = d.style.as_str(); if l.is_empty() { "embed" } else { l } }.to_string();
     let mut langs = vec![("app".to_string(), root.tr("dc.lang.app"), false)];
     langs.extend(crate::lang::picker_items().into_iter().map(|(code, name, off)| (code.to_string(), name, off)));
     let styles = ["embed", "plain"].into_iter().map(|v| (v.to_string(), root.tr(&format!("dc.style.{v}")), false)).collect();
@@ -872,7 +870,7 @@ fn messages_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
             row(
                 root.tr("dc.hideNames"),
                 Some(root.tr("dc.hideNamesDesc")),
-                switch("s-dc-hidenames", flag(d, "hideNames"), cx, |r, on, cx| r.ask("setDiscord", json!({ "hideNames": on }), cx, |_, _| {})),
+                switch("s-dc-hidenames", d.hide_names, cx, |r, on, cx| r.ask("setDiscord", json!({ "hideNames": on }), cx, |_, _| {})),
             ),
         ],
     ));
@@ -883,11 +881,11 @@ fn messages_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
 fn control_tab(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let d = dc(root);
     let mut rows = remote(root, cx);
-    if flag(d, "presenceReady") {
+    if d.presence_ready {
         rows.push(row(
             root.tr("dc.presence"),
             Some(root.tr("dc.presenceDesc")),
-            switch("s-dc-presence", flag(d, "presence"), cx, |r, on, cx| r.ask("setDiscordPresence", json!({ "enabled": on }), cx, |_, _| {})),
+            switch("s-dc-presence", d.presence, cx, |r, on, cx| r.ask("setDiscordPresence", json!({ "enabled": on }), cx, |_, _| {})),
         ));
     }
     vec![group(None, rows)]
@@ -932,14 +930,14 @@ fn dc_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
 /// the app sends, as a card (colour by meaning) or plain text.
 fn preview(root: &Root, cx: &mut Context<Root>) -> Div {
     let d = dc(root);
-    let lang = s(d, "language");
+    let lang = d.language.as_str();
     let lang = if crate::lang::by_code(lang).is_some() { crate::lang::known(lang) } else { root.i18n.lang };
     let w = |k: &str| root.i18n.t_in(lang, &format!("dcv.{k}"));
-    let hide = flag(d, "hideNames");
+    let hide = d.hide_names;
     let who = |n: i64| if hide { root.i18n.t_in(lang, "hide.account").replace("{n}", &n.to_string()) } else { format!("Player_0{n}") };
     let board = root.settings.dc_board_preview;
-    let plain = s(d, "style") == "plain";
-    let minutes = d.pointer("/board/minutes").and_then(Value::as_i64).filter(|m| *m > 0).unwrap_or(5);
+    let plain = d.style.as_str() == "plain";
+    let minutes = Some(d.board.minutes as i64).filter(|m| *m > 0).unwrap_or(5);
     // (name, lines, the first line a link)
     type Field = (String, Vec<String>, bool);
     let (author, title, bar, text, small, fields, footer): (String, String, Hsla, Vec<String>, String, Vec<Field>, String) = if !board {
@@ -966,7 +964,7 @@ fn preview(root: &Root, cx: &mut Context<Root>) -> Div {
             w("boardFoot").replace("{n}", &minutes.to_string()),
         )
     };
-    let ping = d.pointer("/pings/drop").and_then(Value::as_str).unwrap_or("none");
+    let ping = d.pings.get("drop").map_or("none", String::as_str);
     let mention = if board { None } else {
         match ping.split(':').next().unwrap_or("none") {
             "here" => Some("@here"),
@@ -977,9 +975,9 @@ fn preview(root: &Root, cx: &mut Context<Root>) -> Div {
         }
     };
     let at = crate::lang::cur().hm(14, 30);
-    let name = { let n = s(d, "username"); if n.is_empty() { "Bloxkeep" } else { n } }.to_string();
+    let name = { let n = d.username.as_str(); if n.is_empty() { "Bloxkeep" } else { n } }.to_string();
     // The sender's picture: the one linked once it has loaded, else Bloxkeep's logo (as Discord shows it then).
-    let avatar = s(d, "avatarUrl").to_string();
+    let avatar = d.avatar_url.as_str().to_string();
     let face = if avatar.is_empty() { None } else { crate::images::pic_sq(&avatar, 36., cx) };
     let face = match face {
         Some(src) => img(src).size(px(36.)).flex_none().rounded_full().into_any_element(),
@@ -1093,18 +1091,18 @@ fn preview(root: &Root, cx: &mut Context<Root>) -> Div {
 
 /// Control from Discord: on, this PC takes /pc commands from the Discord account that typed its code into /pc link.
 fn remote(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
-    let r = Some(&root.state.remote).unwrap_or(&Value::Null);
-    let on = flag(r, "on");
+    let r = &root.state.remote;
+    let on = r.on;
     let mut rows = vec![row(
         root.tr("dc.remote"),
         Some(root.tr("dc.remoteDesc")),
         switch("s-dc-remote", on, cx, |r, on, cx| r.ask("setRemote", json!({ "enabled": on }), cx, |_, _| {})),
     )];
     if on {
-        let connected = flag(r, "connected");
-        let linked = flag(r, "linked");
-        let code = s(r, "code");
-        let until = r.get("codeUntil").and_then(Value::as_i64).unwrap_or(0);
+        let connected = r.connected;
+        let linked = r.linked == Some(true);
+        let code = r.code.as_deref().unwrap_or_default();
+        let until = r.code_until.map(i64::from).unwrap_or(0);
         let left = if until > 0 { ((until - crate::time::now_secs() * 1000) as f64 / 60_000.).ceil().max(0.) as i64 } else { 0 };
         let t = |x: String| div().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).child(x);
         let dsc = |x: String, col: u32| div().text_size(px(T_S)).text_color(c(col)).child(x);
@@ -1112,10 +1110,10 @@ fn remote(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
         if !connected {
             lines = lines.child(t(root.tr("dc.remoteConnecting")));
         } else if linked {
-            let user = s(r, "user");
+            let user = r.user.as_deref().unwrap_or_default();
             lines = lines
                 .child(t(if user.is_empty() { root.tr("dc.remoteLinked") } else { root.i18n.tv("dc.remoteLinkedTo", &[("user", user)]) }))
-                .child(dsc(root.i18n.tv("dc.remoteUse", &[("pc", s(r, "pc"))]), MUTED));
+                .child(dsc(root.i18n.tv("dc.remoteUse", &[("pc", r.pc.as_str())]), MUTED));
         } else if !code.is_empty() && left > 0 {
             // The minutes left counted down: the page drawn again every 15 s while the code shows.
             if !TICKING.with(Cell::get) && !super::finding() {
@@ -1139,7 +1137,7 @@ fn remote(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
                 .child(dsc(root.i18n.tv("dc.remoteCodeHelp", &[("n", &left.to_string())]), MUTED));
         } else {
             lines = lines.child(t(root.tr("dc.remoteNoCode")));
-            if flag(r, "busy") {
+            if r.busy {
                 lines = lines.child(dsc(root.tr("dc.remoteBusy"), WARN));
             }
         }

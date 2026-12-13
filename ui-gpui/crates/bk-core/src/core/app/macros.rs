@@ -1303,13 +1303,11 @@ impl App {
 
     /// The macros on the selected accounts that Run still has somewhere to go with none selected: the accounts in their
     /// game, the Roblox window in front, or those it last ran on (as their panel works on).
-    pub fn macro_can_run_dto(&self) -> Value {
+    pub fn macro_can_run_dto(&self) -> Vec<String> {
         if self.open().is_none() {
-            return json!([]);
+            return Vec::new();
         }
-        let ids: Vec<Guid> =
-            self.macro_list().unwrap_or_default().iter().filter(|m| m.targets == "selected" && !self.panel_accounts(m).is_empty()).map(|m| m.id).collect();
-        json!(ids)
+        self.macro_list().unwrap_or_default().iter().filter(|m| m.targets == "selected" && !self.panel_accounts(m).is_empty()).map(|m| m.id.to_string()).collect()
     }
 
     pub fn macro_recording_dto(&self) -> Value {

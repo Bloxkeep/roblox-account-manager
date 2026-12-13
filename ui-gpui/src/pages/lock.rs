@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 use gpui_kit::component::input::{Input, InputState};
 
 use crate::{kit::*, shell::Root, theme::*};
-use crate::val::flag;
 use crate::ask::answer;
 
 #[derive(Default)]
@@ -169,19 +168,17 @@ pub enum Mode {
     Pick,
 }
 
-static NONE: Value = Value::Null;
-
-fn vaults(r: &Root) -> &Value {
-    Some(&r.state.vaults).unwrap_or(&NONE)
+fn vaults(r: &Root) -> &bk_base::state::VaultsDto {
+    &r.state.vaults
 }
 
 /// A vault is being added: the form asks its name too.
 pub fn adding(r: &Root) -> bool {
-    flag(vaults(r), "adding")
+    vaults(r).adding
 }
 
 pub fn mode(r: &Root) -> Mode {
-    if flag(vaults(r), "pick") {
+    if vaults(r).pick {
         Mode::Pick
     } else if adding(r) || !r.state.vault_exists {
         Mode::Create
@@ -192,7 +189,7 @@ pub fn mode(r: &Root) -> Mode {
 
 /// This screen is up: the vault is closed, or the picker / the new-vault form is over the open one.
 pub fn up(r: &Root) -> bool {
-    r.locked() || flag(vaults(r), "pick") || adding(r)
+    r.locked() || vaults(r).pick || adding(r)
 }
 
 /// Something was typed in a password box: the old problem goes.
@@ -204,7 +201,7 @@ pub fn typed(r: &mut Root) {
 /// An update found before the unlock takes the screen while it installs, unless something was already typed (they're
 /// on their way in); decided once per update offered, and the app keeps the answer (Lock.tsx).
 pub fn settle(r: &mut Root, cx: &mut Context<Root>) {
-    let offer = mode(r) != Mode::Pick && Some(&r.state.lock_update).is_some_and(Value::is_object);
+    let offer = mode(r) != Mode::Pick && r.state.lock_update.is_some();
     if !offer {
         r.lock.updating = None;
         return;
@@ -212,7 +209,7 @@ pub fn settle(r: &mut Root, cx: &mut Context<Root>) {
     if r.lock.updating.is_some() {
         return;
     }
-    let go = r.state.lock_update.get("go").and_then(Value::as_bool);
+    let go = r.state.lock_update.as_ref().and_then(|l| l.go);
     let typed = !r.lock_pw.read(cx).value().is_empty() || !r.lock_pw2.read(cx).value().is_empty();
     let take = go.unwrap_or(!typed);
     r.lock.updating = Some(take);
@@ -523,7 +520,7 @@ fn card_ground(card: Div) -> Div {
 
 /// Under the card, near the foot of the window: whose screen this is, quietly (Bloxkeep, what it is, its version).
 fn signature(root: &Root, cx: &App) -> Div {
-    let version = root.state.update.get("current").and_then(Value::as_str).unwrap_or_default();
+    let version = root.state.update.current.as_str();
     let mut parts = vec![("Bloxkeep".to_string(), None), (root.tr("brand.sub"), None)];
     if !version.is_empty() {
         parts.push((format!("v{version}"), None));
@@ -651,7 +648,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
         None => div().size_full().relative().child(dots()).when(!asking, |d| d.child(lang_switch(root, cx))),
     };
     let v = vaults(root);
-    let current = v.get("current").and_then(Value::as_str).unwrap_or_default();
+    let current = v.current.as_deref().unwrap_or_default();
     if mode == Mode::Pick {
         return layer
             .when(!current.is_empty(), |d| d.child(back(root, "closeVaultPicker", cx)))
@@ -671,7 +668,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
     let create = mode == Mode::Create;
     let busy = root.lock.busy;
     let screen_lock = root.state.screen_lock.is_some();
-    let listed = v.get("list").and_then(Value::as_array).map_or(0, |l| l.len());
+    let listed = v.list.len();
     let boxed = |state: &Entity<InputState>, bad: bool| {
         div()
             .w_full()
@@ -722,7 +719,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
     let mut lines: Vec<AnyElement> = Vec::new();
     // Which vault this is, once there are several (or one is being added), and the way to another.
     if !current.is_empty() && (listed > 1 || adding) {
-        let name = v.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+        let name = v.name.as_deref().unwrap_or_default().to_string();
         lines.push(
             div()
                 .mt(px(18.))
@@ -737,7 +734,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
                 .bg(ca(WHITE, 0.045))
                 .border_1()
                 .border_color(c(LINE))
-                .child(face(current, &name, v.get("picture").and_then(Value::as_str), 30., R_S, 14., cx))
+                .child(face(current, &name, v.picture.as_deref(), 30., R_S, 14., cx))
                 .child(div().max_w(px(180.)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(name))
                 .when(!adding && !screen_lock, |d| {
                     d.child(div().w(px(1.)).h(px(14.)).bg(c(LINE))).child(link("lock-switch", root.tr("vault.switch")).on_click(cx.listener(|r, _, _, cx| run(r, "pickVault", json!({}), cx))))
@@ -913,12 +910,12 @@ fn finish(root: &Root, layer: Div, lines: Vec<AnyElement>, intro: Option<f32>, w
 
 /// An update found before the unlock, installing: its bar, and the way to unlock now instead (Lock.tsx's lock-update).
 fn update(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
-    let u = Some(&root.state.update).unwrap_or(&NONE);
-    let ready = u.get("status").and_then(Value::as_str) == Some("ready");
-    let percent = if ready { 100. } else { u.get("progress").and_then(Value::as_f64).unwrap_or(0.).round().clamp(0., 100.) };
-    let version = u.get("version").and_then(Value::as_str).unwrap_or_default();
+    let u = &root.state.update;
+    let ready = Some(u.status.as_str()) == Some("ready");
+    let percent = if ready { 100. } else { f64::from(u.progress).round().clamp(0., 100.) };
+    let version = u.version.as_deref().unwrap_or_default();
     // A quiet fix shows no number: it is the version it fixes, as the app shows it.
-    let title = if flag(u, "quiet") || version.is_empty() { root.tr("lock.upd.title") } else { root.i18n.tv("lock.upd.titleV", &[("v", version)]) };
+    let title = if u.quiet || version.is_empty() { root.tr("lock.upd.title") } else { root.i18n.tv("lock.upd.titleV", &[("v", version)]) };
     card()
         .child(img(crate::crisp::logo(72., window)).size(px(72.)))
         .child(div().mt(px(22.)).text_size(px(T_STAGE)).line_height(px(32.)).font_weight(FontWeight::BOLD).text_center().child(title))
@@ -959,18 +956,17 @@ fn update(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
 /// ask each time Bloxkeep starts (Vaults.tsx's VaultPicker).
 fn picker(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let v = vaults(root);
-    let current = v.get("current").and_then(Value::as_str).unwrap_or_default();
-    let open = v.get("open").and_then(Value::as_str).unwrap_or_default();
-    let list: Vec<Value> = v.get("list").and_then(Value::as_array).cloned().unwrap_or_default();
+    let current = v.current.as_deref().unwrap_or_default();
+    let open = v.open.as_deref().unwrap_or_default();
+    let list = &v.list;
     let name_under = |name: String| div().w(px(132.)).truncate().text_center().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(name);
     let mut tiles = div().flex().flex_wrap().justify_center().gap(px(22.));
     for (i, one) in list.iter().enumerate() {
-        let id = one.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-        let name = one.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+        let (id, name) = (one.id.clone(), one.name.clone());
         let last = id == current;
         let pick = id.clone();
         // A picture of the app's own scenes (not a file of the user's) is drawn as the theme tiles draw it.
-        let picture = one.get("picture").and_then(Value::as_str);
+        let picture = one.picture.as_deref();
         let px_size = (128. * window.scale_factor()).round() as u32;
         let scene_pic = picture.filter(|p| p.starts_with("scene-") && crate::images::user(p).is_none()).and_then(|p| crate::scene::thumb(p, c(RAISED_2), None, px_size, px_size, cx));
         let tile = hot(("vp-tile", i))
@@ -1038,6 +1034,6 @@ fn picker(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .text_size(px(T_M))
                 .text_color(c(TEXT_2))
                 .child(root.tr("vault.ask"))
-                .child(Switch::new("vault-ask", flag(v, "ask")).on_toggle(cx.listener(|r, on: &bool, _, cx| run(r, "setAskVault", json!({ "enabled": *on }), cx)))),
+                .child(Switch::new("vault-ask", v.ask).on_toggle(cx.listener(|r, on: &bool, _, cx| run(r, "setAskVault", json!({ "enabled": *on }), cx)))),
         )
 }
