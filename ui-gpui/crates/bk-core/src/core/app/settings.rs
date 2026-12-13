@@ -1,4 +1,5 @@
 // AppController.Settings.cs: settings the page changes, one command each.
+use bk_base::cmd::SettingsPatch;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -6,7 +7,7 @@ use serde_json::Value;
 
 use super::App;
 use super::auto_lock::AUTO_LOCK_CHOICES;
-use super::controller::{JsonKind, error_text, has, int32_of, long_of, opt_bool, opt_str};
+use super::controller::error_text;
 use super::memory::{CPU_LIMIT_CHOICES, CPU_TOTAL_CHOICES, RAM_LIMIT_CHOICES};
 use super::presets::RESTART_ABOVE_CHOICES;
 use super::server_hop::HOP_ABOVE_CHOICES;
@@ -124,14 +125,14 @@ struct Effects {
 }
 
 impl App {
-    pub fn set_settings(&self, a: &Value) -> Res<Value> {
+    pub fn set_settings(&self, p: &SettingsPatch) -> Res<Value> {
         // Sent while typing in the game box or on a list-look change: the page already shows it, so just remember it.
-        let quick = a.as_object().is_some_and(|o| !o.is_empty() && o.keys().all(|k| matches!(k.as_str(), "lastPlaceInput" | "lastJobId" | "layout" | "sort")));
+        let quick = p.quick();
         let mut fx = Effects::default();
         // The disk scan for other launchers before the vault's lock, not under it: every other command would wait on it.
-        let others: Option<Vec<String>> = opt_str(a, "launchVia").and_then(|v| roblox_launcher::other_name(&v)).map(|_| roblox_installs::find_other_bootstrappers());
+        let others: Option<Vec<String>> = p.launch_via.clone().and_then(|v| roblox_launcher::other_name(&v)).map(|_| roblox_installs::find_other_bootstrappers());
         // Roblox links: one switch for the PC, in the registry with the links, not in the vault (roblox_links).
-        if let Some(own) = opt_bool(a, "ownRobloxLinks") {
+        if let Some(own) = p.own_roblox_links {
             if !own {
                 crate::core::roblox_links::turn_off();
             } else if let Err(e) = crate::core::roblox_links::turn_on() {
@@ -142,42 +143,42 @@ impl App {
         }
         self.vault_mut(|d| {
             let s = &mut d.settings;
-            if let Some(place) = opt_str(a, "lastPlaceInput") {
+            if let Some(place) = p.last_place_input.clone() {
                 s.last_place_input = place.trim().to_string();
             }
-            if let Some(job) = opt_str(a, "lastJobId") {
+            if let Some(job) = p.last_job_id.clone() {
                 s.last_job_id = job.trim().to_string();
             }
-            if let Some(layout) = opt_str(a, "layout").filter(|l| l == "cards" || l == "list") {
+            if let Some(layout) = p.layout.clone().filter(|l| l == "cards" || l == "list") {
                 s.layout = layout;
             }
-            if let Some(sort) = opt_str(a, "sort").filter(|v| matches!(v.as_str(), "name" | "status" | "recent" | "order")) {
+            if let Some(sort) = p.sort.clone().filter(|v| matches!(v.as_str(), "name" | "status" | "recent" | "order")) {
                 s.sort = sort;
             }
             if quick {
                 return;
             }
-            if let Some(rename) = opt_bool(a, "renameWindows") {
+            if let Some(rename) = p.rename_windows {
                 s.rename_windows = rename;
             }
-            if let Some(pictures) = opt_bool(a, "windowPictures") {
+            if let Some(pictures) = p.window_pictures {
                 s.window_pictures = Some(pictures);
             }
-            if let Some(groups) = opt_str(a, "taskbarGroups").filter(|g| matches!(g.as_str(), "roblox" | "account" | "preset")) {
+            if let Some(groups) = p.taskbar_groups.clone().filter(|g| matches!(g.as_str(), "roblox" | "account" | "preset")) {
                 s.taskbar_groups = groups;
             }
-            if let Some(window_layout) = opt_str(a, "windowLayout").filter(|w| roblox_processes::is_layout(w)) {
+            if let Some(window_layout) = p.window_layout.clone().filter(|w| roblox_processes::is_layout(w)) {
                 s.window_layout = window_layout;
             }
-            if let Some(width) = int32_of(a, "windowWidth") {
+            if let Some(width) = p.window_width {
                 s.window_width = width.clamp(roblox_processes::LEAST_WINDOW.width, roblox_processes::MOST_WINDOW.width);
             }
-            if let Some(height) = int32_of(a, "windowHeight") {
+            if let Some(height) = p.window_height {
                 s.window_height = height.clamp(roblox_processes::LEAST_WINDOW.height, roblox_processes::MOST_WINDOW.height);
             }
             // "custom" needs a launcher picked with PickLauncher; the page never supplies a path itself.
             // "other:<name>" only for a launcher actually found here, so the page can't name an arbitrary program.
-            if let Some(via) = opt_str(a, "launchVia") {
+            if let Some(via) = p.launch_via.clone() {
                 let ok = roblox_launcher::is_valid_option(&via)
                     && (via != "custom" || roblox_launcher::custom_launcher_ready(&s.custom_launcher))
                     && roblox_launcher::other_name(&via).is_none_or(|other| others.as_ref().is_some_and(|o| o.contains(&other)));
@@ -195,134 +196,128 @@ impl App {
                     log::note(&format!("Settings: launch option not changed ({why})."));
                 }
             }
-            if let Some(warnings) = opt_bool(a, "memoryWarnings") {
+            if let Some(warnings) = p.memory_warnings {
                 s.memory_warnings = warnings;
             }
-            if let Some(anti_afk) = opt_bool(a, "antiAfk") {
+            if let Some(anti_afk) = p.anti_afk {
                 s.anti_afk = anti_afk;
             }
-            if let Some(m) = a.get("antiAfkMinutes").and_then(Value::as_i64) {
+            if let Some(m) = p.anti_afk_minutes {
                 s.anti_afk_minutes = m.clamp(5, 18) as i32;
             }
-            if let Some(k) = a.get("antiAfkKey").and_then(Value::as_str) {
+            if let Some(k) = p.anti_afk_key.as_deref() {
                 s.anti_afk_key = if anti_afk::key_ok(k) { k.to_string() } else { "F15".into() };
             }
-            if has(a, "robloxConfig", JsonKind::Object) {
-                let rc = &a["robloxConfig"];
+            if let Some(rc) = &p.roblox_config {
                 let c = &mut s.roblox_config;
-                if let Some(mode) = opt_str(rc, "mode").filter(|m| matches!(m.as_str(), "off" | "all" | "marked")) {
+                if let Some(mode) = rc.mode.clone().filter(|m| matches!(m.as_str(), "off" | "all" | "marked")) {
                     c.mode = mode;
                 }
-                if has(rc, "graphics", JsonKind::Number) {
-                    c.graphics = long_of(rc, "graphics").clamp(0, 10) as i32;
+                if let Some(v) = rc.graphics {
+                    c.graphics = v.clamp(0, 10) as i32;
                 }
-                if has(rc, "fps", JsonKind::Number) {
-                    let fps = i32::try_from(long_of(rc, "fps")).unwrap_or(-1);
+                if let Some(v) = rc.fps {
+                    let fps = i32::try_from(v).unwrap_or(-1);
                     c.fps = if roblox_game_settings::fps_allowed(fps) { fps } else { 0 };
                 }
-                if has(rc, "volume", JsonKind::Number) {
-                    c.volume = long_of(rc, "volume").clamp(-1, 100) as i32;
+                if let Some(v) = rc.volume {
+                    c.volume = v.clamp(-1, 100) as i32;
                 }
             }
-            if let Some(areas) = a.get("cleanAreas").and_then(Value::as_u64).map(|v| v as u32 & crate::clean_ram::ALL_AREAS).filter(|v| *v != 0) {
+            if let Some(areas) = p.clean_areas.map(|v| v as u32 & crate::clean_ram::ALL_AREAS).filter(|v| *v != 0) {
                 s.clean_areas = areas;
             }
-            if let Some(at) = a.get("autoCleanAt").and_then(Value::as_i64) {
+            if let Some(at) = p.auto_clean_at {
                 s.auto_clean_at = if (50..=95).contains(&at) { at as i32 } else { 0 };
             }
-            if let Some(every) = a.get("autoCleanEvery").and_then(Value::as_i64) {
+            if let Some(every) = p.auto_clean_every {
                 s.auto_clean_every = if (5..=240).contains(&every) { every as i32 } else { 0 };
             }
-            if let Some(trim) = opt_bool(a, "trimBackground") {
+            if let Some(trim) = p.trim_background {
                 s.trim_background = trim;
                 fx.trim_reset = true;
             }
-            if let Some(mute) = opt_bool(a, "muteBackground") {
+            if let Some(mute) = p.mute_background {
                 s.mute_background = mute;
             }
-            if let Some(auto_update) = opt_bool(a, "autoUpdateRoblox") {
+            if let Some(auto_update) = p.auto_update_roblox {
                 s.auto_update_roblox = auto_update;
             }
-            if let Some(when) = opt_str(a, "robloxUpdateWhen").filter(|w| w == "idle" || w == "now" || w == "keep") {
+            if let Some(when) = p.roblox_update_when.clone().filter(|w| w == "idle" || w == "now" || w == "keep") {
                 s.roblox_update_when = when;
             }
-            if let Some(fast_flags) = opt_bool(a, "fastFlags") {
+            if let Some(fast_flags) = p.fast_flags {
                 s.fast_flags = fast_flags;
             }
-            if has(a, "hopAbovePlayers", JsonKind::Number)
-                && let Ok(v) = i32::try_from(long_of(a, "hopAbovePlayers"))
+            if let Some(v) = p.hop_above_players.and_then(|v| i32::try_from(v).ok())
                 && HOP_ABOVE_CHOICES.contains(&v)
             {
                 s.hop_above_players = v;
             }
-            if has(a, "ramLimitMb", JsonKind::Number)
-                && let Ok(v) = i32::try_from(long_of(a, "ramLimitMb"))
+            if let Some(v) = p.ram_limit_mb.and_then(|v| i32::try_from(v).ok())
                 && RAM_LIMIT_CHOICES.contains(&v)
             {
                 s.ram_limit_mb = v;
             }
-            if let Some(open) = opt_bool(a, "ramLimitOpen") {
+            if let Some(open) = p.ram_limit_open {
                 s.ram_limit_open = open;
             }
-            if has(a, "cpuLimit", JsonKind::Number)
-                && let Ok(v) = i32::try_from(long_of(a, "cpuLimit"))
+            if let Some(v) = p.cpu_limit.and_then(|v| i32::try_from(v).ok())
                 && CPU_LIMIT_CHOICES.contains(&v)
             {
                 s.cpu_limit_percent = v;
             }
-            if has(a, "cpuTotal", JsonKind::Number)
-                && let Ok(v) = i32::try_from(long_of(a, "cpuTotal"))
+            if let Some(v) = p.cpu_total.and_then(|v| i32::try_from(v).ok())
                 && CPU_TOTAL_CHOICES.contains(&v)
             {
                 s.cpu_total_percent = v;
             }
-            if has(a, "restartAboveMb", JsonKind::Number)
-                && let Ok(v) = i32::try_from(long_of(a, "restartAboveMb"))
+            if let Some(v) = p.restart_above_mb.and_then(|v| i32::try_from(v).ok())
                 && RESTART_ABOVE_CHOICES.contains(&v)
             {
                 s.restart_above_mb = v;
             }
-            if let Some(split) = opt_bool(a, "splitCores") {
+            if let Some(split) = p.split_cores {
                 s.split_cores = split;
                 fx.split = true; // at once, not at the next scan
             }
-            if has(a, "rejoinWaitSeconds", JsonKind::Number) {
-                s.rejoin_wait_seconds = long_of(a, "rejoinWaitSeconds").clamp(0, 300) as i32;
+            if let Some(v) = p.rejoin_wait_seconds {
+                s.rejoin_wait_seconds = v.clamp(0, 300) as i32;
             }
-            if let Some(same) = opt_bool(a, "rejoinSameServer") {
+            if let Some(same) = p.rejoin_same_server {
                 s.rejoin_same_server = same;
             }
-            if has(a, "launchDelaySeconds", JsonKind::Number) {
-                s.launch_delay_seconds = long_of(a, "launchDelaySeconds").clamp(0, 120) as i32;
+            if let Some(v) = p.launch_delay_seconds {
+                s.launch_delay_seconds = v.clamp(0, 120) as i32;
             }
             // Only the choices Settings offers; choosing counts as using the PC (the wait starts from now).
-            if has(a, "autoLockMinutes", JsonKind::Number) && let Ok(minutes) = i32::try_from(long_of(a, "autoLockMinutes"))
+            if let Some(minutes) = p.auto_lock_minutes.and_then(|v| i32::try_from(v).ok())
                 && AUTO_LOCK_CHOICES.contains(&minutes)
             {
                 s.auto_lock_minutes = minutes;
                 fx.active_now = true;
             }
-            if let Some(multi) = opt_bool(a, "multiInstance").filter(|m| *m != s.multi_instance) {
+            if let Some(multi) = p.multi_instance.filter(|m| *m != s.multi_instance) {
                 s.multi_instance = multi;
                 fx.multi = Some(multi);
             }
             // Both take effect at the next launch; the person's own fullscreen setting is put back by the process check.
-            if let Some(windowed) = opt_bool(a, "multiWindowed") {
+            if let Some(windowed) = p.multi_windowed {
                 s.multi_instance_windowed = windowed;
             }
-            if let Some(tile) = opt_bool(a, "multiTile") {
+            if let Some(tile) = p.multi_tile {
                 s.multi_instance_tile = tile;
                 if tile {
                     s.maximize_on_open = false;
                 }
             }
-            if let Some(close) = opt_bool(a, "closeAfterLeave") {
+            if let Some(close) = p.close_after_leave {
                 s.close_after_leave = close;
             }
-            if let Some(on_join) = a.get("onJoin").and_then(Value::as_str) {
+            if let Some(on_join) = p.on_join.as_deref() {
                 s.on_join = super::presets::on_join_value(on_join).to_string();
             }
-            if let Some(maximize) = opt_bool(a, "maximizeOnOpen") {
+            if let Some(maximize) = p.maximize_on_open {
                 s.maximize_on_open = maximize;
                 if maximize {
                     s.multi_instance_tile = false;

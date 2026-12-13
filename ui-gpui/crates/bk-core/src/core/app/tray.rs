@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use super::controller::{MB, error_text};
@@ -178,7 +178,7 @@ impl App {
             return;
         }
         // The C# let SetSettings' exception go up into the tray's click; here it is written to the log.
-        if let Err(e) = self.set_settings(&json!({ "multiInstance": false })) {
+        if let Err(e) = self.set_settings(&bk_base::cmd::SettingsPatch { multi_instance: Some(false), ..Default::default() }) {
             log::write(&e);
         }
         self.push_state();

@@ -1,7 +1,7 @@
 // The window's frame, "Tiết chế": the icon rail on the left, the search and the main action on top, the place in a
 // panel, the accounts in a column beside it, and the line of Roblox's figures at the bottom. It holds what the app
 // sent (state, metrics) and the line to it; the places draw from that.
-use bk_base::cmd::Cmd;
+use bk_base::cmd::{Cmd, RobloxConfigPatch, SettingsPatch};
 use std::time::Duration;
 
 use futures::{StreamExt, channel::mpsc};
@@ -2451,7 +2451,7 @@ impl Root {
             "askMulti" => {
                 let skip = self.state.skip_confirm.iter().any(|k| k == "multi");
                 if skip {
-                    self.send(Cmd::SetSettings(json!({ "multiInstance": true })));
+                    self.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }));
                 } else {
                     self.go(Page::Settings);
                     self.settings.part = pages::settings::Part::Launch;
@@ -3149,7 +3149,7 @@ impl Root {
                         let (cmd, rest) = (cmd.clone(), rest.clone());
                         r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), window, cx, move |r, cx| {
                             let Some(link) = r.link.clone() else { return };
-                            let rx = link.call(Cmd::SetSettings(json!({ "multiInstance": true })));
+                            let rx = link.call(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }));
                             let (cmd, rest) = (cmd.clone(), rest.clone());
                             cx.spawn(async move |this, cx| {
                                 if let Ok(Ok(_)) = rx.await {
@@ -3312,7 +3312,7 @@ impl Root {
                     w.close_dialog(cx);
                     let _ = this.update(cx, |r, cx| {
                         r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), w, cx, |r, _| {
-                            r.send(Cmd::SetSettings(json!({ "multiInstance": true })))
+                            r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
                         })
                     });
                 })));
@@ -3383,7 +3383,7 @@ impl Root {
                         )
                         .child(Switch::new(id, on(setting.trim_start_matches("multi").to_lowercase().as_str())).on_toggle(move |v, _, cx| {
                             let v = *v;
-                            let _ = this.update(cx, |r, _| r.send(Cmd::SetSettings(json!({ (setting): v }))));
+                            let _ = this.update(cx, |r, _| r.send(Cmd::SetSettings(if setting == "multiWindowed" { SettingsPatch { multi_windowed: Some(v), ..Default::default() } } else { SettingsPatch { multi_tile: Some(v), ..Default::default() } })));
                         }))
                 };
                 body = body.child(flag("mh-windowed", "mh.windowed", "multiWindowed")).child(flag("mh-tile", "mh.tile", "multiTile"));
@@ -3393,7 +3393,7 @@ impl Root {
                 let this = this.clone();
                 foot = foot.child(Button::new("mh-disable", r.tr("mh.disable")).danger().on_click(move |_, w, cx| {
                     w.close_dialog(cx);
-                    let _ = this.update(cx, |r, _| r.send(Cmd::SetSettings(json!({ "multiInstance": false }))));
+                    let _ = this.update(cx, |r, _| r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(false), ..Default::default() })));
                 }));
             }
             foot = foot.child(div().flex_1()).child(Button::new("mh-done", r.tr("common.done")).primary().on_click(|_, w, cx| w.close_dialog(cx)));
@@ -3576,7 +3576,7 @@ impl Root {
         let (w, h) = (num(&self.win_w, 160, 7680, 640), num(&self.win_h, 120, 4320, 480));
         let kept = self.state.settings.as_ref().map(|s| (s.window_width as i64, s.window_height as i64));
         if w != kept.map_or(640, |k| k.0) || h != kept.map_or(480, |k| k.1) {
-            self.send(Cmd::SetSettings(json!({ "windowWidth": w, "windowHeight": h })));
+            self.send(Cmd::SetSettings(SettingsPatch { window_width: Some((w) as i32), window_height: Some((h) as i32), ..Default::default() }));
         }
     }
 
@@ -3586,8 +3586,8 @@ impl Root {
         let Some(fps) = self.fps_box.read(cx).value().trim().parse::<f64>().ok().map(|v| (v.round() as i64).clamp(5, 360)) else { return };
         if self.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.fps).map(|v| *v as i64) != Some(fps) {
             let off = self.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.mode).map(|v| v.as_str()).is_none_or(|m| m.is_empty() || m == "off");
-            let rc = if off { json!({ "fps": fps, "mode": "all" }) } else { json!({ "fps": fps }) };
-            self.send(Cmd::SetSettings(json!({ "robloxConfig": rc })));
+            let rc = RobloxConfigPatch { fps: Some(fps), mode: off.then(|| "all".to_string()), ..Default::default() };
+            self.send(Cmd::SetSettings(SettingsPatch { roblox_config: Some(rc), ..Default::default() }));
         }
     }
 
@@ -4344,10 +4344,10 @@ impl Root {
                             // back moves the switch.
                             if *on {
                                 r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), window, cx, |r, _| {
-                                    r.send(Cmd::SetSettings(json!({ "multiInstance": true })))
+                                    r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
                                 });
                             } else {
-                                r.send(Cmd::SetSettings(json!({ "multiInstance": false })));
+                                r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(false), ..Default::default() }));
                             }
                             cx.notify();
                         })))),

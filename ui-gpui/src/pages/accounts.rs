@@ -3,7 +3,7 @@
 // opened by Bloxkeep too), then the accounts not open. Any tile or card is a tick box;
 // the bar at the foot plays, rejoins or closes those picked. The commands are the app's (launch, closeAccounts,
 // hideWindows, showWindows, monitorAct, cancelRejoin, resolveGame, openProfile, openAppeal), as the web page sends them.
-use bk_base::cmd::Cmd;
+use bk_base::cmd::{Cmd, SettingsPatch};
 use crate::threads::Hold;
 use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
@@ -1767,7 +1767,7 @@ fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx: &mut Cont
             let tip: SharedString = root.tr(&format!("layout.{key}")).into();
             view_choice(SharedString::from(format!("acc-layout-{key}")), mark, !root.acc_win && rows == list).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()).on_click(cx.listener(move |r, _, _, cx| {
                 cx.default_global::<menu::Ui>().list = Some(list);
-                r.send(Cmd::SetSettings(json!({ "layout": key })));
+                r.send(Cmd::SetSettings(SettingsPatch { layout: Some(key.to_string()), ..Default::default() }));
                 set_win_view(r, false);
                 cx.notify();
             }))
@@ -1848,7 +1848,7 @@ fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx: &mut Cont
                         st.sort = key.to_string();
                     }
                 });
-                r.send(Cmd::SetSettings(json!({ "sort": key })));
+                r.send(Cmd::SetSettings(SettingsPatch { sort: Some(key.to_string()), ..Default::default() }));
                 cx.notify();
             });
             (root.tr(&format!("sort.{key}")), how == key, f)

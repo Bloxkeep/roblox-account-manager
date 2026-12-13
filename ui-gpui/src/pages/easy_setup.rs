@@ -2,11 +2,12 @@
 // about how many fit, core/capacity.rs, measured never guessed), how many accounts the person wants at once, and the
 // settings tuned for that number (plan): the mode, the leanest drawing, the gap between windows opening, reopening a
 // window whose memory grows. Only what changes is listed and sent. Opened from Settings › Roblox.
+use bk_base::cmd::SettingsPatch;
 use bk_base::cmd::Cmd;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
 
@@ -97,7 +98,7 @@ struct Plan {
     /// The mode suggested, and the one used (the person's pick in the box, else the suggested).
     best: &'static str,
     mode: &'static str,
-    patch: Value,
+    patch: SettingsPatch,
     rows: Vec<String>,
     /// About how many fit now, when the target is more than that.
     over: Option<i64>,
@@ -155,7 +156,7 @@ fn plan(r: &Root, target: i64, keep_look: bool, cx: &App) -> Plan {
     let best = if target <= 1 { "off" } else if tight { "light" } else { "medium" };
     let mode = r.easy.picked.unwrap_or(best);
     let now = crate::pages::settings::level_now(st);
-    let mut patch = json!({});
+    let mut patch = SettingsPatch::default();
     let mut rows = Vec::new();
     if !keep_look
         && Some(mode) != now
@@ -170,14 +171,14 @@ fn plan(r: &Root, target: i64, keep_look: bool, cx: &App) -> Plan {
     let delay = st.launch_delay_seconds as i64;
     let small = (total_gb > 0. && total_gb < 16.) || (threads > 0 && threads < 8);
     if (small || target >= 8) && delay < 12 {
-        patch["launchDelaySeconds"] = json!(12);
+        patch.launch_delay_seconds = Some(12);
         rows.push(r.i18n.tv("es.do.delay", &[("n", "12")]));
     }
     // Near the number: a window whose memory keeps growing is opened again into its server before it pushes the rest.
     let restart = st.restart_above_mb as i64;
     if tight && restart == 0 && each > 0. {
         let at = (((each * 2.5) / 500.).ceil() * 500.).max(2500.) as i64;
-        patch["restartAboveMb"] = json!(at);
+        patch.restart_above_mb = Some(at);
         rows.push(r.i18n.tv("es.do.restart", &[("v", &crate::pages::accounts::mb_text(at as f64))]));
     }
     // (More than one window needs Multi-Roblox on.)
@@ -197,7 +198,7 @@ pub struct Facts {
     pub fit: Option<(i64, String, String)>,
     pub rows: Vec<String>,
     pub over: Option<i64>,
-    pub patch: Value,
+    pub patch: SettingsPatch,
 }
 
 pub fn facts(r: &Root, target: i64, cx: &App) -> Facts {
@@ -399,7 +400,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             .child(changes)
             .when(!p.rows.is_empty(), |d| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(r.tr("rc.reopen"))));
 
-        let changed = !p.rows.is_empty() || p.patch.as_object().is_some_and(|o| !o.is_empty());
+        let changed = !p.rows.is_empty() || !p.patch.is_empty();
         let (go, shut, closed) = (this.clone(), this.clone(), this.clone());
         let foot = dialog_foot()
             .child(Button::new("es-cancel", r.tr("common.cancel")).on_click({
@@ -412,7 +413,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             .child(Button::new("es-apply", r.tr("vis.apply")).icon("check").primary().disabled(!changed).on_click(move |_, w, cx| {
                 let _ = go.update(cx, |r, cx| {
                     let p = plan(r, r.easy.target, false, cx);
-                    if p.patch.as_object().is_some_and(|o| !o.is_empty()) {
+                    if !p.patch.is_empty() {
                         r.send(Cmd::SetSettings(p.patch));
                         r.toast = Some((r.tr("es.done"), "ok".into()));
                     }

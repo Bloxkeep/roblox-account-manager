@@ -2,7 +2,7 @@
 // updating Roblox, what the Multi-Roblox check found, the builds seen here. And the settings Bloxkeep gives Roblox before
 // it opens (RobloxConfig), shown at the top of Staying in game. A question the old page asked in a box (update with
 // windows open) is asked in place under its row; the accounts picker opens under its row too.
-use bk_base::cmd::Cmd;
+use bk_base::cmd::{Cmd, RobloxConfigPatch, SettingsPatch};
 use super::*;
 use crate::time::civil;
 
@@ -267,11 +267,11 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 "keep" => "rbx.autoDescKeep",
                 _ => "rbx.autoDesc",
             })),
-            switch("s-rbx-auto", auto, cx, |r, on, cx| set(r, json!({ "autoUpdateRoblox": on }), cx)),
+            switch("s-rbx-auto", auto, cx, |r, on, cx| set(r, SettingsPatch { auto_update_roblox: Some(on), ..Default::default() }, cx)),
         ));
         if auto {
             let items = ["idle", "keep", "now"].into_iter().map(|k| (k, root.tr(&format!("rbx.when.{k}")), false)).collect();
-            upd.push(row(root.tr("rbx.when"), None, chips(root, cx, "s-rbx-when", items, &when, |r, v, cx| set(r, json!({ "robloxUpdateWhen": v }), cx))));
+            upd.push(row(root.tr("rbx.when"), None, chips(root, cx, "s-rbx-when", items, &when, |r, v, cx| set(r, SettingsPatch { roblox_update_when: Some(v.to_string()), ..Default::default() }, cx))));
         }
     }
     card.extend(upd);
@@ -430,24 +430,21 @@ pub(crate) fn move_old_afk_farming(r: &mut crate::shell::Root) {
         && set.split_cores;
     crate::prefs::set("afkFarming512", json!(true));
     if old {
-        r.send(Cmd::SetSettings(json!({ "ramLimitMb": 512, "fastFlags": true })));
+        r.send(Cmd::SetSettings(SettingsPatch { ram_limit_mb: Some(512), fast_flags: Some(true), ..Default::default() }));
     }
 }
 
 /// What picking a mode sends (setSettings), as its card does.
-pub(crate) fn level_settings(id: &str) -> Option<Value> {
+pub(crate) fn level_settings(id: &str) -> Option<SettingsPatch> {
     let l = LEVELS.iter().find(|l| l.id == id)?;
-    let mut v = json!({
-        "robloxConfig": { "mode": l.mode, "graphics": l.graphics, "fps": l.fps, "volume": l.volume },
-        "trimBackground": l.trim, "splitCores": l.cores,
-    });
-    if let Some(ram) = l.ram {
-        v["ramLimitMb"] = json!(ram);
-    }
-    if let Some(on) = l.flags {
-        v["fastFlags"] = json!(on);
-    }
-    Some(v)
+    Some(SettingsPatch {
+        roblox_config: Some(RobloxConfigPatch { mode: Some(l.mode.into()), graphics: Some(l.graphics), fps: Some(l.fps), volume: Some(l.volume) }),
+        trim_background: Some(l.trim),
+        split_cores: Some(l.cores),
+        ram_limit_mb: l.ram,
+        fast_flags: l.flags,
+        ..Default::default()
+    })
 }
 
 /// "No limit" for Roblox's frame rate (core's FPS_UNLIMITED).
@@ -455,12 +452,12 @@ pub(crate) const FPS_MAX: i64 = 9999;
 
 /// A Roblox setting (robloxConfig) picked by hand: one picked while nobody gets them gives them to every account again,
 /// since picking it means wanting it.
-pub(crate) fn set_rc(r: &mut Root, mut rc: Value, cx: &mut Context<Root>) {
+pub(crate) fn set_rc(r: &mut Root, mut rc: RobloxConfigPatch, cx: &mut Context<Root>) {
     let off = r.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.mode).map(|v| v.as_str()).is_none_or(|m| m.is_empty() || m == "off");
-    if off && rc.get("mode").is_none() {
-        rc["mode"] = json!("all");
+    if off && rc.mode.is_none() {
+        rc.mode = Some("all".into());
     }
-    set(r, json!({ "robloxConfig": rc }), cx);
+    set(r, SettingsPatch { roblox_config: Some(rc), ..Default::default() }, cx);
 }
 
 /// A small head inside the card, over the rows of one kind.
@@ -657,13 +654,13 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
                 })),
         );
         let mut fps_ctl = div().relative().flex_none().child(fps_box);
-        let chosen_fps: std::rc::Rc<dyn Fn(&mut Root, i64, &mut Window, &mut Context<Root>)> = std::rc::Rc::new(|r, v, _, cx| set_rc(r, json!({ "fps": v }), cx));
+        let chosen_fps: std::rc::Rc<dyn Fn(&mut Root, i64, &mut Window, &mut Context<Root>)> = std::rc::Rc::new(|r, v, _, cx| set_rc(r, RobloxConfigPatch { fps: Some(v), ..Default::default() }, cx));
         if let Some(menu) = menu_pop(root, cx, "s-rc-fps", f_items, Vec::new(), &pick(&fl, fps), chosen_fps) {
             fps_ctl = fps_ctl.child(menu);
         }
         rows.push(row_below(root.tr("rc.fps"), Some(root.tr("rc.fpsDesc")), fps_ctl));
-        rows.push(row_below(root.tr("rc.graphics"), None, chips(root, cx, "s-rc-graphics", g_items, &pick(&gl, graphics), |r, v, cx| set_rc(r, json!({ "graphics": v }), cx))));
-        rows.push(row_below(root.tr("rc.volume"), None, chips(root, cx, "s-rc-volume", v_items, &pick(&vl, volume), |r, v, cx| set_rc(r, json!({ "volume": v }), cx))));
+        rows.push(row_below(root.tr("rc.graphics"), None, chips(root, cx, "s-rc-graphics", g_items, &pick(&gl, graphics), |r, v, cx| set_rc(r, RobloxConfigPatch { graphics: Some(v), ..Default::default() }, cx))));
+        rows.push(row_below(root.tr("rc.volume"), None, chips(root, cx, "s-rc-volume", v_items, &pick(&vl, volume), |r, v, cx| set_rc(r, RobloxConfigPatch { volume: Some(v), ..Default::default() }, cx))));
         // Fast Flags go to the same accounts as the rest; a Bloxstrap-style launcher writes its own over Bloxkeep's: said here.
         let updater = root.state.roblox_version.updater.as_ref().map(|v| v.as_str()).unwrap_or_default();
         let overridden = !updater.is_empty() && updater != "Roblox" && st.launch_via.as_str() != "direct";
@@ -675,9 +672,9 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
             root.tr("rc.noEffects"),
             Some(flags_desc),
             switch("s-rc-flags", st.fast_flags && !off, cx, move |r, on, cx| {
-                let mut v = json!({ "fastFlags": on });
+                let mut v = SettingsPatch { fast_flags: Some(on), ..Default::default() };
                 if on && off {
-                    v["robloxConfig"] = json!({ "mode": "all" });
+                    v.roblox_config = Some(RobloxConfigPatch { mode: Some("all".into()), ..Default::default() });
                 }
                 set(r, v, cx);
             }),
@@ -716,7 +713,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
             root.tr("rc.mode"),
             div().flex().flex_col().gap(px(3.)).child(root.tr("rc.mode")).child(desc),
             None,
-            chips(root, cx, "s-rc-mode", modes, &mode, |r, v, cx| set(r, json!({ "robloxConfig": { "mode": v } }), cx)),
+            chips(root, cx, "s-rc-mode", modes, &mode, |r, v, cx| set(r, SettingsPatch { roblox_config: Some(RobloxConfigPatch { mode: Some(v.to_string()), ..Default::default() }), ..Default::default() }, cx)),
         ));
         if picking {
             rows.push(rc_picker(root, cx));
@@ -777,16 +774,16 @@ fn memory_rows(root: &Root, st: &bk_base::state::SettingsDto, cx: &mut Context<R
         root.tr("set.coresDescOne")
     };
     let mut rows = vec![
-        row_below(root.tr("set.ramLimit"), Some(root.tr("set.ramLimitDesc")), chips(root, cx, "s-ram", rams, &ram, |r, v, cx| set(r, json!({ "ramLimitMb": v }), cx))),
-        row(root.tr("set.trim"), Some(root.tr("set.trimDesc")), switch("s-trim", st.trim_background, cx, |r, on, cx| set(r, json!({ "trimBackground": on }), cx))),
-        row(root.tr("set.mute"), Some(root.tr("set.muteDesc")), switch("s-mute", st.mute_background, cx, |r, on, cx| set(r, json!({ "muteBackground": on }), cx))),
-        row(root.tr("set.cores"), Some(cores_desc), switch("s-cores", st.split_cores, cx, |r, on, cx| set(r, json!({ "splitCores": on }), cx))),
-        row_below(root.tr("set.cpuLimit"), Some(root.tr("set.cpuLimitDesc")), chips(root, cx, "s-cpu", cpus, &cpu, |r, v, cx| set(r, json!({ "cpuLimit": v }), cx))),
-        row_below(root.tr("set.cpuTotal"), Some(root.tr("set.cpuTotalDesc")), chips(root, cx, "s-cpu-total", totals, &total, |r, v, cx| set(r, json!({ "cpuTotal": v }), cx))),
+        row_below(root.tr("set.ramLimit"), Some(root.tr("set.ramLimitDesc")), chips(root, cx, "s-ram", rams, &ram, |r, v, cx| set(r, SettingsPatch { ram_limit_mb: Some((v) as i64), ..Default::default() }, cx))),
+        row(root.tr("set.trim"), Some(root.tr("set.trimDesc")), switch("s-trim", st.trim_background, cx, |r, on, cx| set(r, SettingsPatch { trim_background: Some(on), ..Default::default() }, cx))),
+        row(root.tr("set.mute"), Some(root.tr("set.muteDesc")), switch("s-mute", st.mute_background, cx, |r, on, cx| set(r, SettingsPatch { mute_background: Some(on), ..Default::default() }, cx))),
+        row(root.tr("set.cores"), Some(cores_desc), switch("s-cores", st.split_cores, cx, |r, on, cx| set(r, SettingsPatch { split_cores: Some(on), ..Default::default() }, cx))),
+        row_below(root.tr("set.cpuLimit"), Some(root.tr("set.cpuLimitDesc")), chips(root, cx, "s-cpu", cpus, &cpu, |r, v, cx| set(r, SettingsPatch { cpu_limit: Some((v) as i64), ..Default::default() }, cx))),
+        row_below(root.tr("set.cpuTotal"), Some(root.tr("set.cpuTotalDesc")), chips(root, cx, "s-cpu-total", totals, &total, |r, v, cx| set(r, SettingsPatch { cpu_total: Some((v) as i64), ..Default::default() }, cx))),
     ];
     // Only with a limit picked (RAM or CPU: the switch covers both): with none, there is nothing to put on open windows.
     if ram != 0 || cpu != 0 {
-        rows.push(row(root.tr("set.ramLimitOpen"), Some(root.tr("set.ramLimitOpenDesc")), switch("s-ram-open", st.ram_limit_open, cx, |r, on, cx| set(r, json!({ "ramLimitOpen": on }), cx))));
+        rows.push(row(root.tr("set.ramLimitOpen"), Some(root.tr("set.ramLimitOpenDesc")), switch("s-ram-open", st.ram_limit_open, cx, |r, on, cx| set(r, SettingsPatch { ram_limit_open: Some(on), ..Default::default() }, cx))));
     }
     rows
 }

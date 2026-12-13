@@ -4,11 +4,11 @@
 // dock's: Open Roblox only, hide or show them all, then the layouts; picking one arranges at once, on the screen asked
 // when there are several) and in Settings › Launching. The commands are the app's: setSettings { windowLayout },
 // arrangeWindows { monitor }.
-use bk_base::cmd::Cmd;
+use bk_base::cmd::{Cmd, SettingsPatch};
 use std::time::Instant;
 
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
 use crate::ask::answer;
@@ -190,7 +190,7 @@ fn picked(r: &mut Root, layout: &'static str, cx: &mut Context<Root>) {
         r.snap.open = false;
     }
     let Some(link) = r.link.clone() else { return };
-    let saved = (layout != was).then(|| link.call(Cmd::SetSettings(json!({ "windowLayout": layout }))));
+    let saved = (layout != was).then(|| link.call(Cmd::SetSettings(SettingsPatch { window_layout: Some(layout.to_string()), ..Default::default() })));
     cx.notify();
     if several {
         // (Saved meanwhile: the screen is picked next.)

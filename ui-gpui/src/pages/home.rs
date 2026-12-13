@@ -5,6 +5,7 @@
 //
 // One thing leads: the stage, and on it what needs you (a dropped account's Rejoin, in orange). The yellow is kept for
 // the stage's one main button; everything else is grey until it matters.
+use bk_base::cmd::SettingsPatch;
 use bk_base::cmd::Cmd;
 use gpui_kit::{prelude::*, *};
 use crate::shell::AccountDto;
@@ -677,15 +678,19 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         }
         let sets = r.home.sets;
         let mut used = Vec::new();
-        let mut patch = serde_json::Map::new();
-        for (bit, key, name) in [(S_MULTI, "multiInstance", "multi"), (S_TILE, "multiTile", "tile"), (S_AFK, "antiAfk", "antiAfk")] {
+        let mut patch = SettingsPatch::default();
+        for (bit, name) in [(S_MULTI, "multi"), (S_TILE, "tile"), (S_AFK, "antiAfk")] {
             if sets & bit != 0 {
-                patch.insert(key.into(), json!(true));
+                *match bit {
+                    S_MULTI => &mut patch.multi_instance,
+                    S_TILE => &mut patch.multi_tile,
+                    _ => &mut patch.anti_afk,
+                } = Some(true);
                 used.push(name);
             }
         }
         if !patch.is_empty() {
-            r.ask(Cmd::SetSettings(Value::Object(patch)), cx, |_, _| {});
+            r.ask(Cmd::SetSettings(patch), cx, |_, _| {});
         }
         if sets & S_TRAY != 0 {
             used.push("tray");
@@ -908,11 +913,11 @@ fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let over = f.over.map(|n| div().mt(px(12.)).flex().gap(px(6.)).child(div().pt(px(1.)).child(icon("alert", 13., c(WARN)))).child(div().flex_1().min_w_0().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(root.i18n.tv("es.over", &[("n", &n.to_string())]))));
     let patch = f.patch.clone();
     let go = Button::new("setup-go", root.tr("setup.go")).icon_end("chevronRight").primary().on_click(cx.listener(move |r, _, _, cx| {
-        if patch.as_object().is_some_and(|o| !o.is_empty()) {
+        if !patch.is_empty() {
             r.ask(Cmd::SetSettings(patch.clone()), cx, |_, _| {});
         }
         #[cfg(feature = "core")]
-        crate::core::log::note_file(&format!("First run: {target} account(s) at once, {}", if patch.as_object().is_some_and(|o| !o.is_empty()) { patch.to_string() } else { "nothing to change".into() }));
+        crate::core::log::note_file(&format!("First run: {target} account(s) at once, {}", if !patch.is_empty() { serde_json::to_string(&patch).unwrap_or_default() } else { "nothing to change".into() }));
         go_stage("theme");
         cx.notify();
     }));

@@ -2,7 +2,7 @@
 // part (its words and figures, not its buttons) grows it from where it stands into a card with more; a click outside,
 // Esc or the pill again closes it. One open at a time; the card lies over the page, it doesn't push it up. As the
 // mock-up has it (artifacts/mock/con-nhong.html).
-use bk_base::cmd::Cmd;
+use bk_base::cmd::{Cmd, SettingsPatch};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
@@ -690,10 +690,10 @@ impl Root {
                         // Turning it on asks first (Roblox's rules), as the bar's switch does.
                         r.pill = None;
                         r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), window, cx, |r, _| {
-                            r.send(Cmd::SetSettings(json!({ "multiInstance": true })))
+                            r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
                         });
                     } else {
-                        r.send(Cmd::SetSettings(json!({ "multiInstance": false })));
+                        r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(false), ..Default::default() }));
                     }
                     cx.notify();
                 }))

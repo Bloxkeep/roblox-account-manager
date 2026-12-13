@@ -8,7 +8,7 @@
 // chips, never a select; a question the old page asked in a box (Multi-Roblox's risk, Restore) is asked in
 // place under its row. Every value is the app's: a change is sent (setSettings and the others) and shows once the app's
 // next state comes.
-use bk_base::cmd::Cmd;
+use bk_base::cmd::{Cmd, SettingsPatch};
 use std::collections::HashSet;
 
 use gpui_kit::{prelude::*, *};
@@ -223,7 +223,7 @@ pub fn on_leave(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 }
 
 /// A setting sent as it is (setSettings), the app's next state shows it.
-fn set(r: &mut Root, v: Value, cx: &mut Context<Root>) {
+fn set(r: &mut Root, v: SettingsPatch, cx: &mut Context<Root>) {
     r.ask(Cmd::SetSettings(v), cx, |_, _| {});
 }
 
@@ -757,7 +757,7 @@ fn afk_key(root: &Root, st: &bk_base::state::SettingsDto, cx: &mut Context<Root>
         .gap(px(8.))
         .child(chips(root, cx, "s-afk-key", items, &now, |r, v: String, cx| {
             r.settings.afk_keys = false;
-            set(r, json!({ "antiAfkKey": v }), cx)
+            set(r, SettingsPatch { anti_afk_key: Some(v.to_string()), ..Default::default() }, cx)
         }))
         .child(Button::new("s-afk-key-other", root.tr("set.antiAfkKeyOther")).small().quiet().icon(if open { "chevronUp" } else { "chevronDown" }).on_click(cx.listener(|r, _, _, cx| {
             r.settings.afk_keys = !r.settings.afk_keys;
@@ -784,7 +784,7 @@ fn afk_key(root: &Root, st: &bk_base::state::SettingsDto, cx: &mut Context<Root>
                     .child(label)
                     .on_click(cx.listener(move |r, _, _, cx| {
                         r.settings.afk_keys = false;
-                        set(r, json!({ "antiAfkKey": k.clone() }), cx);
+                        set(r, SettingsPatch { anti_afk_key: Some(k.clone().to_string()), ..Default::default() }, cx);
                     })),
             );
         }
@@ -1190,7 +1190,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             return;
         }
         r.settings.asking = None;
-        set(r, json!({ "multiInstance": on }), cx);
+        set(r, SettingsPatch { multi_instance: Some(on), ..Default::default() }, cx);
     });
     let mut windows = vec![row_el(
         root.tr("set.multi"),
@@ -1244,16 +1244,16 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                             if r.settings.no_ask {
                                 r.send(Cmd::SkipConfirm { key: "multi".into() });
                             }
-                            set(r, json!({ "multiInstance": true }), cx);
+                            set(r, SettingsPatch { multi_instance: Some(true), ..Default::default() }, cx);
                         }))),
                 )
                 .into_any_element(),
         );
     }
     let rename = st.rename_windows;
-    let mut shown_on = vec![row(root.tr("set.rename"), Some(root.tr("set.renameDesc")), switch("s-rename", rename, cx, |r, on, cx| set(r, json!({ "renameWindows": on }), cx)))];
+    let mut shown_on = vec![row(root.tr("set.rename"), Some(root.tr("set.renameDesc")), switch("s-rename", rename, cx, |r, on, cx| set(r, SettingsPatch { rename_windows: Some(on), ..Default::default() }, cx)))];
     let pictures = Some(st.window_pictures).unwrap_or(rename);
-    shown_on.push(row(root.tr("set.pictures"), Some(root.tr("set.picturesDesc")), switch("s-pictures", pictures, cx, |r, on, cx| set(r, json!({ "windowPictures": on }), cx))));
+    shown_on.push(row(root.tr("set.pictures"), Some(root.tr("set.picturesDesc")), switch("s-pictures", pictures, cx, |r, on, cx| set(r, SettingsPatch { window_pictures: Some(on), ..Default::default() }, cx))));
     let taskbar = Some(st.taskbar_groups.as_str()).filter(|x| !x.is_empty()).unwrap_or("roblox").to_string();
     shown_on.push(row_below(
         root.tr("set.taskbar"),
@@ -1264,7 +1264,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             "s-taskbar",
             ["roblox", "account", "preset"].iter().map(|k| (k.to_string(), root.tr(&format!("set.taskbar.{k}")), false)).collect(),
             &taskbar,
-            |r, v, cx| set(r, json!({ "taskbarGroups": v }), cx),
+            |r, v, cx| set(r, SettingsPatch { taskbar_groups: Some(v.to_string()), ..Default::default() }, cx),
         ),
     ));
     let mut win = Vec::new();
@@ -1280,9 +1280,9 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             &open_as,
             |r, v, cx| {
                 let args = match v.as_str() {
-                    "tile" => json!({ "multiTile": true }),
-                    "maximize" => json!({ "maximizeOnOpen": true }),
-                    _ => json!({ "multiTile": false, "maximizeOnOpen": false }),
+                    "tile" => SettingsPatch { multi_tile: Some(true), ..Default::default() },
+                    "maximize" => SettingsPatch { maximize_on_open: Some(true), ..Default::default() },
+                    _ => SettingsPatch { multi_tile: Some(false), maximize_on_open: Some(false), ..Default::default() },
                 };
                 set(r, args, cx)
             },
@@ -1301,13 +1301,13 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             "s-onjoin",
             ["keep", "minimise"].iter().map(|k| (k.to_string(), root.tr(&format!("set.onJoin.{k}")), false)).collect(),
             &on_join,
-            |r, v, cx| set(r, json!({ "onJoin": if v == "keep" { "" } else { v.as_str() } }), cx),
+            |r, v, cx| set(r, SettingsPatch { on_join: Some(if v == "keep" { "" } else { v.as_str() }.to_string()), ..Default::default() }, cx),
         ),
     ));
     let layout = Some(st.window_layout.as_str()).filter(|x| !x.is_empty()).unwrap_or("fill").to_string();
     let (w, h) = (st.window_width as i64, st.window_height as i64);
     // The layouts as small screen pictures (pages/snap.rs), as the web page's Settings had them.
-    let pick: crate::pages::snap::Pick = std::rc::Rc::new(|r: &mut Root, v: &'static str, _: &mut Window, cx: &mut Context<Root>| set(r, json!({ "windowLayout": v }), cx));
+    let pick: crate::pages::snap::Pick = std::rc::Rc::new(|r: &mut Root, v: &'static str, _: &mut Window, cx: &mut Context<Root>| set(r, SettingsPatch { window_layout: Some(v.to_string()), ..Default::default() }, cx));
     let mut layout_ctl = div().flex().flex_col().items_start().gap(px(12.)).child(crate::pages::snap::picker(root, "s-layout", &layout, w, h, 12, 74., pick, cx));
     if layout == "custom" {
         let mut sizes: Vec<(i64, i64)> = SIZES.to_vec();
@@ -1320,7 +1320,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             "s-size",
             sizes.into_iter().map(|(sw, sh)| ((sw, sh), format!("{sw} × {sh}"), false)).collect(),
             &(w, h),
-            |r, (sw, sh), cx| set(r, json!({ "windowWidth": sw, "windowHeight": sh }), cx),
+            |r, (sw, sh), cx| set(r, SettingsPatch { window_width: Some((sw) as i32), window_height: Some((sh) as i32), ..Default::default() }, cx),
         ));
         // A size of one's own, typed; and every Roblox window laid out now.
         layout_ctl = layout_ctl.child(
@@ -1423,7 +1423,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(chips_marked(root, cx, "s-launch", options, marks, &via, |r, v, _, cx| set(r, json!({ "launchVia": v }), cx)))
+            .child(chips_marked(root, cx, "s-launch", options, marks, &via, |r, v, _, cx| set(r, SettingsPatch { launch_via: Some(v.to_string()), ..Default::default() }, cx)))
             // After the choices and in words ("Other launcher…"): a bare folder before them said nothing (review 7.3).
             .child(Button::new("s-pick-launcher", root.tr("launch.pickBtn")).icon("folder").small().quiet().on_click(cx.listener(|r, _, _, cx| {
                 r.ask(Cmd::PickLauncher, cx, |_, _| {})
@@ -1435,8 +1435,8 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let close = st.close_after_leave;
     let own = st.own_roblox_links;
     let rare = vec![
-        row(root.tr("set.ownLinks"), Some(root.tr("set.ownLinksDesc")), switch("s-own-links", own, cx, |r, on, cx| set(r, json!({ "ownRobloxLinks": on }), cx))),
-        row(root.tr("set.closeAfterLeave"), Some(root.tr("set.closeAfterLeaveDesc")), switch("s-close-leave", close, cx, |r, on, cx| set(r, json!({ "closeAfterLeave": on }), cx))),
+        row(root.tr("set.ownLinks"), Some(root.tr("set.ownLinksDesc")), switch("s-own-links", own, cx, |r, on, cx| set(r, SettingsPatch { own_roblox_links: Some(on), ..Default::default() }, cx))),
+        row(root.tr("set.closeAfterLeave"), Some(root.tr("set.closeAfterLeaveDesc")), switch("s-close-leave", close, cx, |r, on, cx| set(r, SettingsPatch { close_after_leave: Some(on), ..Default::default() }, cx))),
     ];
     let delay = st.launch_delay_seconds as i64;
     let mut delays: Vec<i64> = DELAYS.to_vec();
@@ -1453,7 +1453,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             "s-delay",
             delays.into_iter().map(|n| (n, root.i18n.tv("set.seconds", &[("n", &n.to_string())]), false)).collect(),
             &delay,
-            |r, v, cx| set(r, json!({ "launchDelaySeconds": v }), cx),
+            |r, v, cx| set(r, SettingsPatch { launch_delay_seconds: Some((v) as i64), ..Default::default() }, cx),
         ),
     ));
     vec![group(None, windows), group(Some(root.tr("set.g.win")), win), group(Some(root.tr("set.g.rare")), rare)]
@@ -1497,7 +1497,7 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             waits.sort_unstable();
         }
         let items = waits.into_iter().map(|n| (n, if n == 0 { root.tr("set.rejoinWait0") } else if n % 60 == 0 { root.i18n.tv("set.minutesN", &[("n", &(n / 60).to_string())]) } else { root.i18n.tv("set.seconds", &[("n", &n.to_string())]) }, false)).collect();
-        chips(root, cx, "s-rejoin-wait", items, &now, |r, v, cx| set(r, json!({ "rejoinWaitSeconds": v }), cx))
+        chips(root, cx, "s-rejoin-wait", items, &now, |r, v, cx| set(r, SettingsPatch { rejoin_wait_seconds: Some((v) as i64), ..Default::default() }, cx))
     };
     let every_ctl = {
         let now = st.anti_afk_minutes as i64;
@@ -1507,17 +1507,17 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             every.sort_unstable();
         }
         let items = every.into_iter().map(|n| (n, root.i18n.tv("set.minutesN", &[("n", &n.to_string())]), false)).collect();
-        chips(root, cx, "s-afk-every", items, &now, |r, v, cx| set(r, json!({ "antiAfkMinutes": v }), cx))
+        chips(root, cx, "s-afk-every", items, &now, |r, v, cx| set(r, SettingsPatch { anti_afk_minutes: Some((v) as i64), ..Default::default() }, cx))
     };
-    let afk_sw = switch("s-antiafk", st.anti_afk, cx, |r, on, cx| set(r, json!({ "antiAfk": on }), cx)).into_any_element();
+    let afk_sw = switch("s-antiafk", st.anti_afk, cx, |r, on, cx| set(r, SettingsPatch { anti_afk: Some(on), ..Default::default() }, cx)).into_any_element();
     let afk_kids = vec![
         row_below(root.tr("set.antiAfkEvery"), Some(root.tr("set.antiAfkEveryDesc")), every_ctl),
         row_wide(root.tr("set.antiAfkKey"), Some(root.tr("set.antiAfkKeyDesc")), afk_key(root, st, cx)),
     ];
-    let hop_ctl = chips(root, cx, "s-hop", hops, &hop, |r, v, cx| set(r, json!({ "hopAbovePlayers": v }), cx));
+    let hop_ctl = chips(root, cx, "s-hop", hops, &hop, |r, v, cx| set(r, SettingsPatch { hop_above_players: Some((v) as i64), ..Default::default() }, cx));
     let rejoin_kids = vec![
         row_below(root.tr("set.rejoinWait"), Some(root.tr("set.rejoinWaitDesc")), wait_ctl),
-        row(root.tr("set.rejoinSame"), Some(root.tr("set.rejoinSameDesc")), switch("s-rejoin-same", st.rejoin_same_server, cx, |r, on, cx| set(r, json!({ "rejoinSameServer": on }), cx))),
+        row(root.tr("set.rejoinSame"), Some(root.tr("set.rejoinSameDesc")), switch("s-rejoin-same", st.rejoin_same_server, cx, |r, on, cx| set(r, SettingsPatch { rejoin_same_server: Some(on), ..Default::default() }, cx))),
         row_below(root.tr("set.hop"), Some(root.tr("set.hopDesc")), hop_ctl),
     ];
     let keep = vec![
@@ -1532,8 +1532,8 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     // (The RAM and CPU limits, Save RAM and the played window first are in Roblox settings' Custom, with the rest a
     // mode sets.)
     let memory = vec![
-        row(root.tr("set.memWarn"), Some(root.tr("set.memWarnDesc")), switch("s-memwarn", st.memory_warnings, cx, |r, on, cx| set(r, json!({ "memoryWarnings": on }), cx))),
-        row_below(root.tr("set.heavy"), Some(root.tr("set.heavyDesc")), chips(root, cx, "s-heavy", heavies, &heavy, |r, v, cx| set(r, json!({ "restartAboveMb": v }), cx))),
+        row(root.tr("set.memWarn"), Some(root.tr("set.memWarnDesc")), switch("s-memwarn", st.memory_warnings, cx, |r, on, cx| set(r, SettingsPatch { memory_warnings: Some(on), ..Default::default() }, cx))),
+        row_below(root.tr("set.heavy"), Some(root.tr("set.heavyDesc")), chips(root, cx, "s-heavy", heavies, &heavy, |r, v, cx| set(r, SettingsPatch { restart_above_mb: Some((v) as i64), ..Default::default() }, cx))),
         row(root.tr("ram.clean"), Some(root.tr("ram.cleanDesc")), Button::new("s-clean-ram", root.tr("ram.open")).icon("shield").small().on_click(cx.listener(|r, _, w, cx| crate::clean_ram::open(r, w, cx)))),
     ];
     // (RAM right under the mode, which sets most of what Roblox takes.)
@@ -1777,7 +1777,7 @@ fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             row_below(
                 root.tr("set.autoLock"),
                 Some(root.tr("set.autoLockDesc")),
-                chips(root, cx, "s-autolock", AUTO_LOCK.iter().map(|n| (*n, words(*n), false)).collect(), &lock, |r, v, cx| set(r, json!({ "autoLockMinutes": v }), cx)),
+                chips(root, cx, "s-autolock", AUTO_LOCK.iter().map(|n| (*n, words(*n), false)).collect(), &lock, |r, v, cx| set(r, SettingsPatch { auto_lock_minutes: Some((v) as i64), ..Default::default() }, cx)),
             ),
         ],
     ));

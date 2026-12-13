@@ -145,7 +145,7 @@ pub enum Cmd {
     CloseAccounts { force: bool, ids: Vec<String> },
     CloseAll { force: bool },
     ArrangeWindows { monitor: i64 },
-    SetSettings(Value),
+    SetSettings(SettingsPatch),
     SetRendering { gpu: bool },
     DisableTrayAutostart,
     RemoveRecent { place_id: i64 },
@@ -630,7 +630,7 @@ impl Cmd {
             "closeAccounts" => Cmd::CloseAccounts { force: yes(a, "force"), ids: texts(a, "ids") },
             "closeAll" => Cmd::CloseAll { force: yes(a, "force") },
             "arrangeWindows" => Cmd::ArrangeWindows { monitor: whole(a, "monitor") },
-            "setSettings" => Cmd::SetSettings(a.clone()),
+            "setSettings" => Cmd::SetSettings(SettingsPatch::from_json(a)),
             "setRendering" => Cmd::SetRendering { gpu: yes(a, "gpu") },
             "disableTrayAutostart" => Cmd::DisableTrayAutostart,
             "removeRecent" => Cmd::RemoveRecent { place_id: whole(a, "placeId") },
@@ -1013,6 +1013,190 @@ fn num_text(a: &Value, k: &str) -> String {
     }
 }
 
+/// setSettings: only the settings given change; the rest stay as they are.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_place_input: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_job_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_roblox_links: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rename_windows: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_pictures: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taskbar_groups: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_layout: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_width: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_height: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_via: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_warnings: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anti_afk: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anti_afk_minutes: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anti_afk_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roblox_config: Option<RobloxConfigPatch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clean_areas: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_clean_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_clean_every: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trim_background: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mute_background: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_update_roblox: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roblox_update_when: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fast_flags: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hop_above_players: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ram_limit_mb: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ram_limit_open: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_limit: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_total: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restart_above_mb: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split_cores: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejoin_wait_seconds: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejoin_same_server: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_delay_seconds: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_lock_minutes: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub multi_instance: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub multi_windowed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub multi_tile: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub close_after_leave: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_join: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maximize_on_open: Option<bool>,
+}
+
+/// The Roblox settings given to accounts (robloxConfig), only those given.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RobloxConfigPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graphics: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fps: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<i64>,
+}
+
+impl SettingsPatch {
+    /// Read leniently from the wire: a key of the wrong kind is left out, as the core always did.
+    pub fn from_json(a: &Value) -> SettingsPatch {
+        SettingsPatch {
+            last_place_input: opt_text(a, "lastPlaceInput"),
+            last_job_id: opt_text(a, "lastJobId"),
+            layout: opt_text(a, "layout"),
+            sort: opt_text(a, "sort"),
+            own_roblox_links: opt_yes(a, "ownRobloxLinks"),
+            rename_windows: opt_yes(a, "renameWindows"),
+            window_pictures: opt_yes(a, "windowPictures"),
+            taskbar_groups: opt_text(a, "taskbarGroups"),
+            window_layout: opt_text(a, "windowLayout"),
+            window_width: opt_i32(a, "windowWidth"),
+            window_height: opt_i32(a, "windowHeight"),
+            launch_via: opt_text(a, "launchVia"),
+            memory_warnings: opt_yes(a, "memoryWarnings"),
+            anti_afk: opt_yes(a, "antiAfk"),
+            anti_afk_minutes: opt_whole(a, "antiAfkMinutes"),
+            anti_afk_key: opt_text(a, "antiAfkKey"),
+            roblox_config: opt_rc(a, "robloxConfig"),
+            clean_areas: opt_u64(a, "cleanAreas"),
+            auto_clean_at: opt_whole(a, "autoCleanAt"),
+            auto_clean_every: opt_whole(a, "autoCleanEvery"),
+            trim_background: opt_yes(a, "trimBackground"),
+            mute_background: opt_yes(a, "muteBackground"),
+            auto_update_roblox: opt_yes(a, "autoUpdateRoblox"),
+            roblox_update_when: opt_text(a, "robloxUpdateWhen"),
+            fast_flags: opt_yes(a, "fastFlags"),
+            hop_above_players: num_or_zero(a, "hopAbovePlayers"),
+            ram_limit_mb: num_or_zero(a, "ramLimitMb"),
+            ram_limit_open: opt_yes(a, "ramLimitOpen"),
+            cpu_limit: num_or_zero(a, "cpuLimit"),
+            cpu_total: num_or_zero(a, "cpuTotal"),
+            restart_above_mb: num_or_zero(a, "restartAboveMb"),
+            split_cores: opt_yes(a, "splitCores"),
+            rejoin_wait_seconds: num_or_zero(a, "rejoinWaitSeconds"),
+            rejoin_same_server: opt_yes(a, "rejoinSameServer"),
+            launch_delay_seconds: num_or_zero(a, "launchDelaySeconds"),
+            auto_lock_minutes: num_or_zero(a, "autoLockMinutes"),
+            multi_instance: opt_yes(a, "multiInstance"),
+            multi_windowed: opt_yes(a, "multiWindowed"),
+            multi_tile: opt_yes(a, "multiTile"),
+            close_after_leave: opt_yes(a, "closeAfterLeave"),
+            on_join: opt_text(a, "onJoin"),
+            maximize_on_open: opt_yes(a, "maximizeOnOpen"),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        *self == SettingsPatch::default()
+    }
+    /// Only what is sent while typing in the game box or on a list-look change: just remembered, nothing else done.
+    pub fn quick(&self) -> bool {
+        let looks = SettingsPatch { last_place_input: self.last_place_input.clone(), last_job_id: self.last_job_id.clone(), layout: self.layout.clone(), sort: self.sort.clone(), ..Default::default() };
+        !self.is_empty() && *self == looks
+    }
+}
+
+impl RobloxConfigPatch {
+    pub fn from_json(a: &Value) -> RobloxConfigPatch {
+        RobloxConfigPatch {
+            mode: opt_text(a, "mode"),
+            graphics: num_or_zero(a, "graphics"),
+            fps: num_or_zero(a, "fps"),
+            volume: num_or_zero(a, "volume"),
+        }
+    }
+}
+
+/// Any number: its whole value, 0 when it has a fraction or is too big (as the core read numbers); None when not a number.
+fn num_or_zero(a: &Value, k: &str) -> Option<i64> {
+    field(a, k).filter(|v| v.is_number()).map(|v| v.as_i64().unwrap_or(0))
+}
+fn opt_whole(a: &Value, k: &str) -> Option<i64> {
+    field(a, k).and_then(Value::as_i64)
+}
+fn opt_rc(a: &Value, k: &str) -> Option<RobloxConfigPatch> {
+    field(a, k).filter(|v| v.is_object()).map(RobloxConfigPatch::from_json)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1024,7 +1208,7 @@ mod tests {
             Cmd::GetState,
             Cmd::KeepView { view: "games".into(), restart: true },
             Cmd::CloseAccounts { ids: vec!["a".into()], force: true },
-            Cmd::SetSettings(json!({ "sort": "name" })),
+            Cmd::SetSettings(SettingsPatch { sort: Some("name".into()), ..Default::default() }),
         ] {
             let v = serde_json::to_value(&cmd).unwrap();
             assert_eq!(v["cmd"], cmd.name());
