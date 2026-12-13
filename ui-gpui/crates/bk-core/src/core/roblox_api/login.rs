@@ -606,16 +606,18 @@ fn solve_puzzle(puzzle_type: &str, artifacts: &str, raw: &str, ct: &Cancel) -> R
     if n == BigUint::ZERO {
         return Err(Fail::other("DivideByZeroException: Attempted to divide by zero."));
     }
-    let two = BigUint::from(2u32);
-    let mut i = BigUint::ZERO;
-    let one = BigUint::from(1u32);
-    let mask = BigUint::from(0xFFFu32);
-    while i < t {
-        if (&i & &mask) == BigUint::ZERO {
-            ct.check()?;
+    // Each step a plain square and remainder: modpow(2) set its whole exponentiation up again at every step, 68 times
+    // slower (40.5 s against 0.6 s for 200,000 squares of a 2048-bit number), which left a sign-in waiting 25 s on it.
+    x %= &n;
+    let mut left = t;
+    let step = BigUint::from(4096u32);
+    while left > BigUint::ZERO {
+        ct.check()?;
+        let now = if left > step { 4096 } else { left.to_u64_digits().first().copied().unwrap_or(0) };
+        for _ in 0..now {
+            x = &x * &x % &n;
         }
-        x = x.modpow(&two, &n);
-        i += &one;
+        left -= BigUint::from(now);
     }
     Ok(x.to_str_radix(10))
 }
@@ -890,4 +892,26 @@ pub fn verify_two_step(prompt: &mut TwoStepPrompt, method: &str, code: &str, ct:
         return Err(RobloxApiException { attempt_over: true, ..RobloxApiException::new(l::t("This sign-in has expired. Sign in again.")) }.into());
     }
     Err(login_refused("login after two-step", done.status, &done_body))
+}
+
+#[cfg(test)]
+mod puzzle_tests {
+    use super::*;
+
+    /// The square-and-remainder steps give what Roblox's definition (A squared T times modulo N) gives, through every
+    /// count of steps around the solver's 4096-step stops.
+    #[test]
+    fn time_lock_puzzle_answers() {
+        let n = BigUint::parse_bytes(b"170141183460469231731687303715884105727", 10).unwrap() * BigUint::from(2305843009213693951u64);
+        let a = BigUint::parse_bytes(b"98765432109876543210987654321", 10).unwrap();
+        for t in [0u64, 1, 2, 4095, 4096, 4097, 9000] {
+            let mut want = a.clone();
+            for _ in 0..t {
+                want = want.modpow(&BigUint::from(2u32), &n);
+            }
+            let artifacts = format!("{{\"N\":\"{n}\",\"A\":\"{a}\",\"T\":\"{t}\"}}");
+            let got = solve_puzzle("1", &artifacts, &artifacts, &Cancel::new()).unwrap();
+            assert_eq!(got, want.to_str_radix(10), "T = {t}");
+        }
+    }
 }
