@@ -2497,11 +2497,20 @@ impl Root {
         if self.page == Page::Home && !self.state.is_null() && !self.locked() {
             pages::stats::want_home(self, cx);
         }
-        // Game stats and Find items read a game's private stat pictures as the signed-in account (game_stats::picture_key).
-        if matches!(self.page, Page::Farm | Page::Find) && !self.state.is_null() && !self.locked() {
-            pages::friends::want_sign(self, &link, cx);
-            if let Some((_, _, cookie)) = pages::friends::signed(self) {
-                crate::game_stats::picture_key(&cookie);
+        // Game stats and Find items read a game's private pictures as an account of the vault (its main one, else the
+        // first signed in: the core's robloxSignIn with no account named), asked once until one is had.
+        if matches!(self.page, Page::Farm | Page::Find) && !self.state.is_null() && !self.locked() && crate::game_stats::wants_picture_key() {
+            thread_local! { static ASKED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
+            if ASKED.with(|a| a.get()).is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(30)) {
+                ASKED.with(|a| a.set(Some(std::time::Instant::now())));
+                let rx = link.call("robloxSignIn", serde_json::json!({}));
+                cx.spawn(async move |_, _| {
+                    let got = rx.await.ok().and_then(Result::ok);
+                    if let Some(cookie) = got.as_ref().and_then(|v| v.get("cookie")).and_then(serde_json::Value::as_str) {
+                        crate::game_stats::picture_key(cookie);
+                    }
+                })
+                .detach();
             }
         }
         // Games: whose the first tab is (the app's pick) is asked at once, so its tab can say.

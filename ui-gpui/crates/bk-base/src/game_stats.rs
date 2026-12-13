@@ -1147,6 +1147,11 @@ static PICTURE_KEY: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::def
 /// Private pictures met before there was an account to ask them as (`picture_key` asks them when one comes).
 static PRIVATE_WAITING: LazyLock<Mutex<BTreeSet<i64>>> = LazyLock::new(Default::default);
 
+/// No account to read private pictures as yet (the app asks the core for one: `picture_key`).
+pub fn wants_picture_key() -> bool {
+    PICTURE_KEY.hold().is_none()
+}
+
 /// The account the app reads private stat pictures as (the one signed in to the Roblox tabs). The pictures met before
 /// it came are asked now.
 pub fn picture_key(cookie: &str) {
