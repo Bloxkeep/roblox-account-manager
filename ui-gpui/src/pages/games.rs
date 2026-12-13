@@ -3768,10 +3768,8 @@ fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> Option<AnyE
                 .into_any_element(),
         );
     }
+    // (No friends yet: the row still stands with its Add friend, as Roblox's own home shows it.)
     let Some(Ok(list)) = &root.friends.list else { return None };
-    if list.is_empty() {
-        return None;
-    }
     let rank = |k: i64| match k {
         2 => 0,
         1 | 3 => 1,

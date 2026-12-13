@@ -5556,6 +5556,11 @@
    "few": "{0} аккаунта не открылись.",
    "many": "{0} аккаунтов не открылись."
   },
+  "{0} accounts didn't open. {1}": {
+   "one": "{0} аккаунт не открылся. {1}",
+   "few": "{0} аккаунта не открылись. {1}",
+   "many": "{0} аккаунтов не открылись. {1}"
+  },
   "Couldn't open the backup folder: {0}": "Не удалось открыть папку резервных копий: {0}",
   "Roblox updated to {0}.": "Roblox обновлён до {0}.",
   "Roblox closed {0} window(s) when another one opened — Roblox may have blocked running several windows. Multi-Roblox may need an update.": "Roblox закрыл окна ({0}), когда открылось другое — возможно, Roblox запретил несколько окон. Multi-Roblox может потребоваться обновление.",

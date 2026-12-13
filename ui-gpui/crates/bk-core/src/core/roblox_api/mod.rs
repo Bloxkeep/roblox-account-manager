@@ -321,6 +321,12 @@ pub struct CreatorBan {
     pub until: Option<Stamp>,
 }
 
+/// Roblox's join answer with only its own note ("Unable to join Game 211"), no words for a person.
+pub fn bare_join_refusal(message: &str) -> bool {
+    static BARE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\s*Unable to join Game (?-u:\d)+\.?\s*$").unwrap());
+    BARE.is_match(message)
+}
+
 static JOIN_CODE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"Unable to join Game ((?-u:\d)+)").unwrap());
 
 impl JoinAnswer {

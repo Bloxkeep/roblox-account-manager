@@ -2212,6 +2212,7 @@
     "find.search": "Search accounts, games or items",
     "find.allGames": "All games",
     "find.nGames": "{n} games",
+    "find.nGames1": "1 game",
     "find.groupWord": "Group",
     "find.tileKinds": "Kinds",
     "find.fresh": "Only new data (under 1 hour)",

@@ -172,7 +172,12 @@ pub fn join_refusal_words(status: Option<i32>, message: Option<&str>) -> String 
     let message = message.map(str::trim).filter(|m| !m.is_empty());
     // Roblox's own words win: status and code don't always line up (status 29 came with a trusted-friend message,
     // while 512 + 29 is the private-server-owner code), so the table's words only stand in when Roblox said nothing.
+    // A bare "Unable to join Game 211" is Roblox's own note, never shown in its window: the window says the code's
+    // words and number (status 12 came with it while the window said "You do not have permission to join this
+    // experience. (Error Code: 524)").
+    let bare = message.is_some_and(|m| crate::core::roblox_api::bare_join_refusal(m));
     match (known, message) {
+        (Some(c), Some(_)) if bare => l::f("{0} (Error Code: {1})", &[&l::t(c.words), &c.code]),
         (_, Some(m)) => m.to_string(),
         (Some(c), None) => l::t(c.words),
         (None, None) => l::f("Roblox answered status {0}", &[&status.map(|s| s.to_string()).unwrap_or_default()]),

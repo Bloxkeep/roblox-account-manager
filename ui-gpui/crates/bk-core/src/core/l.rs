@@ -996,6 +996,7 @@ static PAIRS: &[(&str, &str)] = &[
     ("Couldn't get into the server, joining another", "Không vào được server, đang vào server khác"),
     ("Couldn't get into the game, trying again", "Không vào được game, đang thử lại"),
     ("Roblox won't let it in, not trying again", "Roblox không cho vào, không thử lại"),
+    ("{0} (Error Code: {1})", "{0} (Mã lỗi: {1})"),
     ("Roblox wants a bot check, not trying again", "Roblox đòi xác minh không phải bot, không thử lại"),
     ("{0} isn't held by a bot check right now.", "{0} hiện không bị đòi xác minh bot."),
     ("Roblox no longer asks {0} for a check. Opening its window again…", "Roblox không còn đòi {0} xác minh. Đang mở lại cửa sổ…"),

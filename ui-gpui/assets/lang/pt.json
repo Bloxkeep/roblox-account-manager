@@ -5311,6 +5311,10 @@
    "one": "{0} conta não abriu.",
    "other": "{0} contas não abriram."
   },
+  "{0} accounts didn't open. {1}": {
+   "one": "{0} conta não abriu. {1}",
+   "other": "{0} contas não abriram. {1}"
+  },
   "Couldn't open the backup folder: {0}": "Não deu para abrir a pasta de backup: {0}",
   "Roblox updated to {0}.": "O Roblox foi atualizado para {0}.",
   "Roblox closed {0} window(s) when another one opened — Roblox may have blocked running several windows. Multi-Roblox may need an update.": "O Roblox fechou janelas ({0}) quando outra abriu: o Roblox pode ter bloqueado várias janelas ao mesmo tempo. O Multi-Roblox pode precisar de uma atualização.",
