@@ -471,6 +471,13 @@ impl PartialEq for Stamp {
     }
 }
 impl Eq for Stamp {}
+
+/// 1970-01-01 UTC: what a state field stands at before the core has said (a shot's mock that leaves it out).
+impl Default for Stamp {
+    fn default() -> Stamp {
+        Stamp::from_unix_secs(0)
+    }
+}
 impl PartialOrd for Stamp {
     fn partial_cmp(&self, other: &Stamp) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))

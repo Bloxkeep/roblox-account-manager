@@ -197,8 +197,8 @@ pub(crate) fn spotted(root: &Root, key: &str, el: AnyElement) -> AnyElement {
     div().relative().child(el).child(place).child(light).into_any_element()
 }
 
-fn st(root: &Root) -> &Value {
-    root.state.get("settings").unwrap_or(&Value::Null)
+fn st(root: &Root) -> &bk_base::state::SettingsDto {
+    root.state.set()
 }
 
 /// Root's data changed (shell.rs `settle`): Settings being left, to another page or to the lock screen, is noticed
@@ -743,8 +743,8 @@ fn question(
 }
 
 /// Anti-AFK's key: F15 (the default), Space to jump, or any other from the macro keys' list, opened under it.
-fn afk_key(root: &Root, st: &Value, cx: &mut Context<Root>) -> AnyElement {
-    let now = st.get("antiAfkKey").and_then(Value::as_str).filter(|k| !k.is_empty()).unwrap_or("F15").to_string();
+fn afk_key(root: &Root, st: &bk_base::state::SettingsDto, cx: &mut Context<Root>) -> AnyElement {
+    let now = Some(st.anti_afk_key.as_str()).filter(|k| !k.is_empty()).unwrap_or("F15").to_string();
     let other = now != "F15" && now != "Space";
     let mut items: Vec<(String, String, bool)> = vec![("F15".into(), "F15".into(), false), ("Space".into(), root.tr("set.antiAfkJump"), false)];
     if other {
@@ -896,14 +896,14 @@ fn open_part(r: &mut Root, p: Part, window: &mut Window, cx: &mut Context<Root>)
 /// its warning colour.
 fn summary(root: &Root) -> Vec<(String, Option<Hsla>)> {
     let mut out = Vec::new();
-    let multi = root.state.pointer("/multi/enabled").and_then(Value::as_bool).unwrap_or(false);
-    let armed = root.state.pointer("/multi/armed").and_then(Value::as_bool).unwrap_or(false);
+    let multi = Some(root.state.multi.enabled).unwrap_or(false);
+    let armed = Some(root.state.multi.armed).unwrap_or(false);
     out.push(match (multi, armed) {
         (false, _) => (root.tr("set.sum.multiOff"), None),
         (true, true) => (root.tr("set.sum.multiOn"), None),
         (true, false) => (root.tr("set.sum.multiBlocked"), Some(c(WARN))),
     });
-    let d = root.state.get("discord").unwrap_or(&Value::Null);
+    let d = Some(&root.state.discord).unwrap_or(&Value::Null);
     let stopped = !s(d, "stopped").is_empty() || !s(d, "error").is_empty();
     let state = if !flag(d, "hasWebhook") {
         "set.dc.state.none"
@@ -913,7 +913,7 @@ fn summary(root: &Root) -> Vec<(String, Option<Hsla>)> {
         "set.dc.state.off"
     };
     out.push((format!("Discord: {}", root.tr(state)), stopped.then(|| c(WARN))));
-    let bk = root.state.get("backup").unwrap_or(&Value::Null);
+    let bk = Some(&root.state.backup).unwrap_or(&Value::Null);
     if !s(bk, "folder").is_empty() {
         let last = bk.get("lastBackup").and_then(Value::as_str).and_then(crate::time::iso_secs);
         let text = match last {
@@ -929,14 +929,14 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let part = root.settings.part;
     // A dot on a part when something there needs a look (app.js's syncSettingsNav): Roblox closed windows to update,
     // or its new build may have broken Multi-Roblox; Discord stopped sending.
-    let said = |path: &str| root.state.pointer(path).is_some_and(|v| !(v.is_null() || v == &Value::Bool(false) || v.as_i64() == Some(0) || v.as_array().is_some_and(|l| l.is_empty()) || v.as_str() == Some("")));
+    let said = |v: Option<&Value>| v.is_some_and(|v| !(v.is_null() || v == &Value::Bool(false) || v.as_i64() == Some(0) || v.as_array().is_some_and(|l| l.is_empty()) || v.as_str() == Some("")));
     let watch_warns = {
-        let check = root.state.pointer("/robloxUpdates/watch/check").and_then(Value::as_str).unwrap_or_default();
-        ["changed", "renamed", "gone"].contains(&check) && !said("/robloxUpdates/watch/worked")
+        let check = root.state.roblox_updates.pointer("/watch/check").and_then(Value::as_str).unwrap_or_default();
+        ["changed", "renamed", "gone"].contains(&check) && !said(root.state.roblox_updates.pointer("/watch/worked"))
     };
     let needs_look = |p: Part| match p {
-        Part::Roblox => said("/robloxUpdates/closed") || (said("/multi/enabled") && watch_warns),
-        Part::Discord => said("/discord/stopped"),
+        Part::Roblox => said(root.state.roblox_updates.get("closed")) || (root.state.multi.enabled && watch_warns),
+        Part::Discord => said(root.state.discord.get("stopped")),
         _ => false,
     };
     let narrow = width < 1100.;
@@ -1172,18 +1172,18 @@ const DELAYS: [i64; 12] = [0, 3, 5, 8, 10, 15, 20, 30, 45, 60, 90, 120];
 
 fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let st = st(root);
-    let m = root.state.get("multi").unwrap_or(&Value::Null);
-    let ins = root.state.get("installs").unwrap_or(&Value::Null);
-    let multi_on = flag(m, "enabled");
+    let m = &root.state.multi;
+    let ins = Some(&root.state.installs).unwrap_or(&Value::Null);
+    let multi_on = m.enabled;
     let (pill, tone) = if !multi_on {
         ("pill.off", Tone::Muted)
-    } else if flag(m, "armed") {
+    } else if m.armed {
         ("pill.ready", Tone::Ok)
     } else {
         ("pill.notReady", Tone::Warn)
     };
     let asking = root.settings.asking == Some("multi");
-    let skip = root.state.get("skipConfirm").and_then(Value::as_array).is_some_and(|l| l.iter().any(|k| k.as_str() == Some("multi")));
+    let skip = root.state.skip_confirm.iter().any(|k| k == "multi");
     let multi = switch("s-multi", multi_on || asking, cx, move |r, on, cx| {
         if on && !skip {
             r.settings.asking = Some("multi");
@@ -1206,7 +1206,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .child(multi),
     )];
     // On, but Roblox was open first: said here at once, with the button, not only behind Details.
-    if multi_on && !flag(m, "armed") && !asking {
+    if multi_on && !m.armed && !asking {
         windows.push(root.multi_blocked_note(cx).px(px(ROW_X)).py(px(12.)).bg(ca(WARN, 0.06)).into_any_element());
     }
     if asking {
@@ -1252,11 +1252,11 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 .into_any_element(),
         );
     }
-    let rename = flag(st, "renameWindows");
+    let rename = st.rename_windows;
     let mut shown_on = vec![row(root.tr("set.rename"), Some(root.tr("set.renameDesc")), switch("s-rename", rename, cx, |r, on, cx| set(r, json!({ "renameWindows": on }), cx)))];
-    let pictures = st.get("windowPictures").and_then(Value::as_bool).unwrap_or(rename);
+    let pictures = Some(st.window_pictures).unwrap_or(rename);
     shown_on.push(row(root.tr("set.pictures"), Some(root.tr("set.picturesDesc")), switch("s-pictures", pictures, cx, |r, on, cx| set(r, json!({ "windowPictures": on }), cx))));
-    let taskbar = Some(s(st, "taskbarGroups")).filter(|x| !x.is_empty()).unwrap_or("roblox").to_string();
+    let taskbar = Some(st.taskbar_groups.as_str()).filter(|x| !x.is_empty()).unwrap_or("roblox").to_string();
     shown_on.push(row_below(
         root.tr("set.taskbar"),
         Some(root.tr("set.taskbarDesc")),
@@ -1270,7 +1270,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         ),
     ));
     let mut win = Vec::new();
-    let open_as = if flag(m, "tile") { "tile" } else if flag(st, "maximizeOnOpen") { "maximize" } else { "roblox" }.to_string();
+    let open_as = if m.tile { "tile" } else if st.maximize_on_open { "maximize" } else { "roblox" }.to_string();
     win.push(row_below(
         root.tr("set.openAs"),
         Some(root.tr("set.openAsDesc")),
@@ -1293,7 +1293,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     // Whether a window stays open once in its game, a join or a rejoin (minimised, Roblox draws less). The row
     // above says where it stands; the two hold together, a minimised window opening into its tile or maximised. (A
     // "show" kept from when this row had that choice is left open, as it meant.)
-    let on_join = if s(st, "onJoin") == "minimise" { "minimise" } else { "keep" }.to_string();
+    let on_join = if st.on_join.as_str() == "minimise" { "minimise" } else { "keep" }.to_string();
     win.push(row_below(
         root.tr("set.onJoin"),
         Some(root.tr("set.onJoinDesc")),
@@ -1306,8 +1306,8 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             |r, v, cx| set(r, json!({ "onJoin": if v == "keep" { "" } else { v.as_str() } }), cx),
         ),
     ));
-    let layout = Some(s(st, "windowLayout")).filter(|x| !x.is_empty()).unwrap_or("fill").to_string();
-    let (w, h) = (st.get("windowWidth").and_then(Value::as_i64).unwrap_or(640), st.get("windowHeight").and_then(Value::as_i64).unwrap_or(480));
+    let layout = Some(st.window_layout.as_str()).filter(|x| !x.is_empty()).unwrap_or("fill").to_string();
+    let (w, h) = (st.window_width as i64, st.window_height as i64);
     // The layouts as small screen pictures (pages/snap.rs), as the web page's Settings had them.
     let pick: crate::pages::snap::Pick = std::rc::Rc::new(|r: &mut Root, v: &'static str, _: &mut Window, cx: &mut Context<Root>| set(r, json!({ "windowLayout": v }), cx));
     let mut layout_ctl = div().flex().flex_col().items_start().gap(px(12.)).child(crate::pages::snap::picker(root, "s-layout", &layout, w, h, 12, 74., pick, cx));
@@ -1359,7 +1359,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     for (k, n) in [("bloxstrap", "Bloxstrap"), ("corestrap", "Corestrap"), ("fishstrap", "Fishstrap"), ("voidstrap", "Voidstrap")] {
         options.push((k.into(), n.into(), has(k)));
     }
-    let via_saved = Some(s(st, "launchVia")).filter(|x| !x.is_empty()).unwrap_or("auto").to_string();
+    let via_saved = Some(st.launch_via.as_str()).filter(|x| !x.is_empty()).unwrap_or("auto").to_string();
     let others: Vec<String> = ins.get("others").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     let mut other_names = others.clone();
     if let Some(n) = via_saved.strip_prefix("other:") {
@@ -1375,7 +1375,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     if has("store") || via_saved == "store" {
         options.push(("store".into(), root.tr("launch.storeName"), has("store")));
     }
-    let custom = s(st, "customLauncher");
+    let custom = st.custom_launcher.as_deref().unwrap_or_default();
     if !custom.is_empty() {
         options.push(("custom".into(), root.i18n.tv("launch.custom", &[("name", custom)]), true));
     }
@@ -1424,13 +1424,13 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     if let Some(n) = store_note {
         windows.push(note("info", n, TEXT_2));
     }
-    let close = flag(st, "closeAfterLeave");
-    let own = flag(st, "ownRobloxLinks");
+    let close = st.close_after_leave;
+    let own = st.own_roblox_links;
     let rare = vec![
         row(root.tr("set.ownLinks"), Some(root.tr("set.ownLinksDesc")), switch("s-own-links", own, cx, |r, on, cx| set(r, json!({ "ownRobloxLinks": on }), cx))),
         row(root.tr("set.closeAfterLeave"), Some(root.tr("set.closeAfterLeaveDesc")), switch("s-close-leave", close, cx, |r, on, cx| set(r, json!({ "closeAfterLeave": on }), cx))),
     ];
-    let delay = st.get("launchDelaySeconds").and_then(Value::as_i64).unwrap_or(0);
+    let delay = st.launch_delay_seconds as i64;
     let mut delays: Vec<i64> = DELAYS.to_vec();
     if !delays.contains(&delay) {
         delays.push(delay);
@@ -1457,9 +1457,9 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let st = st(root);
     let accounts = root.accounts();
     let total = accounts.len();
-    let on_n = accounts.iter().filter(|a| flag(a, "autoRejoin")).count();
+    let on_n = accounts.iter().filter(|a| a.auto_rejoin).count();
     let all_on = total > 0 && on_n == total;
-    let ids: Vec<String> = accounts.iter().map(|a| s(a, "id").to_string()).collect();
+    let ids: Vec<String> = accounts.iter().map(|a| a.id.as_str().to_string()).collect();
     let rejoin = switch("s-rejoin", all_on, cx, move |r, on, cx| {
         r.ask("setAutoRejoin", json!({ "ids": ids.clone(), "enabled": on }), cx, move |r, v| {
             let n = v.as_i64().unwrap_or(0);
@@ -1476,13 +1476,13 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("set.rejoinCount", &[("n", &on_n.to_string()), ("total", &total.to_string())])))
         })
         .child(rejoin);
-    let hop = st.get("hopAbovePlayers").and_then(Value::as_i64).unwrap_or(0);
+    let hop = st.hop_above_players as i64;
     let mut hops: Vec<(i64, String, bool)> = vec![(0, root.tr("set.hopOff"), false)];
     for n in [1, 2, 3, 5, 8, 10, 15, 20] {
         hops.push((n, if n == 1 { root.tr("set.hopN1") } else { root.i18n.tv("set.hopN", &[("n", &n.to_string())]) }, false));
     }
     let wait_ctl = {
-        let now = st.get("rejoinWaitSeconds").and_then(Value::as_i64).unwrap_or(0);
+        let now = st.rejoin_wait_seconds as i64;
         let mut waits: Vec<i64> = vec![0, 10, 30, 60, 120];
         if !waits.contains(&now) {
             waits.push(now);
@@ -1492,7 +1492,7 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         chips(root, cx, "s-rejoin-wait", items, &now, |r, v, cx| set(r, json!({ "rejoinWaitSeconds": v }), cx))
     };
     let every_ctl = {
-        let now = st.get("antiAfkMinutes").and_then(Value::as_i64).unwrap_or(12);
+        let now = st.anti_afk_minutes as i64;
         let mut every: Vec<i64> = vec![5, 8, 10, 12, 15, 18];
         if !every.contains(&now) {
             every.push(now);
@@ -1501,7 +1501,7 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         let items = every.into_iter().map(|n| (n, root.i18n.tv("set.minutesN", &[("n", &n.to_string())]), false)).collect();
         chips(root, cx, "s-afk-every", items, &now, |r, v, cx| set(r, json!({ "antiAfkMinutes": v }), cx))
     };
-    let afk_sw = switch("s-antiafk", flag(st, "antiAfk"), cx, |r, on, cx| set(r, json!({ "antiAfk": on }), cx)).into_any_element();
+    let afk_sw = switch("s-antiafk", st.anti_afk, cx, |r, on, cx| set(r, json!({ "antiAfk": on }), cx)).into_any_element();
     let afk_kids = vec![
         row_below(root.tr("set.antiAfkEvery"), Some(root.tr("set.antiAfkEveryDesc")), every_ctl),
         row_wide(root.tr("set.antiAfkKey"), Some(root.tr("set.antiAfkKeyDesc")), afk_key(root, st, cx)),
@@ -1509,14 +1509,14 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let hop_ctl = chips(root, cx, "s-hop", hops, &hop, |r, v, cx| set(r, json!({ "hopAbovePlayers": v }), cx));
     let rejoin_kids = vec![
         row_below(root.tr("set.rejoinWait"), Some(root.tr("set.rejoinWaitDesc")), wait_ctl),
-        row(root.tr("set.rejoinSame"), Some(root.tr("set.rejoinSameDesc")), switch("s-rejoin-same", flag(st, "rejoinSameServer"), cx, |r, on, cx| set(r, json!({ "rejoinSameServer": on }), cx))),
+        row(root.tr("set.rejoinSame"), Some(root.tr("set.rejoinSameDesc")), switch("s-rejoin-same", st.rejoin_same_server, cx, |r, on, cx| set(r, json!({ "rejoinSameServer": on }), cx))),
         row_below(root.tr("set.hop"), Some(root.tr("set.hopDesc")), hop_ctl),
     ];
     let keep = vec![
         fold(root, cx, "anti-afk", root.tr("set.antiAfk"), Some(root.tr("set.antiAfkDesc")), Some(afk_sw), afk_kids),
         fold(root, cx, "rejoin", root.tr("set.rejoin"), Some(root.tr("set.rejoinDesc")), Some(rejoin_ctl.into_any_element()), rejoin_kids),
     ];
-    let heavy = st.get("restartAboveMb").and_then(Value::as_i64).unwrap_or(0);
+    let heavy = st.restart_above_mb as i64;
     let mut heavies: Vec<(i64, String, bool)> = vec![(0, root.tr("set.heavyOff"), false)];
     for g in [3, 4, 6, 8] {
         heavies.push((g * 1024, root.i18n.tv("set.heavyAbove", &[("n", &g.to_string())]), false));
@@ -1524,7 +1524,7 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     // (The RAM and CPU limits, Save RAM and the played window first are in Roblox settings' Custom, with the rest a
     // mode sets.)
     let memory = vec![
-        row(root.tr("set.memWarn"), Some(root.tr("set.memWarnDesc")), switch("s-memwarn", flag(st, "memoryWarnings"), cx, |r, on, cx| set(r, json!({ "memoryWarnings": on }), cx))),
+        row(root.tr("set.memWarn"), Some(root.tr("set.memWarnDesc")), switch("s-memwarn", st.memory_warnings, cx, |r, on, cx| set(r, json!({ "memoryWarnings": on }), cx))),
         row_below(root.tr("set.heavy"), Some(root.tr("set.heavyDesc")), chips(root, cx, "s-heavy", heavies, &heavy, |r, v, cx| set(r, json!({ "restartAboveMb": v }), cx))),
         row(root.tr("ram.clean"), Some(root.tr("ram.cleanDesc")), Button::new("s-clean-ram", root.tr("ram.open")).icon("shield").small().on_click(cx.listener(|r, _, w, cx| crate::clean_ram::open(r, w, cx)))),
     ];
@@ -1537,8 +1537,8 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
 const NOTIFY_KINDS: [&str; 5] = ["drop", "schedule", "signin", "ram", "launch"];
 
 fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
-    let on = root.state.get("notifications").and_then(Value::as_bool).unwrap_or(true);
-    let off: Vec<String> = root.state.get("notifyOff").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let on = root.state.notifications;
+    let off: Vec<String> = root.state.notify_off.clone();
     let kinds: Vec<AnyElement> = NOTIFY_KINDS
         .iter()
         .enumerate()
@@ -1554,7 +1554,7 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             div().when(!on, |d| d.opacity(0.5)).child(row(root.tr(&format!("set.notify.{k}")), None, sw)).into_any_element()
         })
         .collect();
-    let phone = root.state.get("phone").unwrap_or(&Value::Null);
+    let phone = Some(&root.state.phone).unwrap_or(&Value::Null);
     let phone_on = flag(phone, "enabled");
     let mut phone_rows = Vec::new();
     let topic = s(phone, "topic").to_string();
@@ -1583,7 +1583,7 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 }))),
         ));
     }
-    let skipped = root.state.get("skipConfirm").and_then(Value::as_array).map(Vec::len).unwrap_or(0) as i64;
+    let skipped = Some(&root.state.skip_confirm).map(Vec::len).unwrap_or(0) as i64;
     let asks = vec![row(
         root.tr("set.asks"),
         Some(if skipped > 0 { root.i18n.tn("set.asksN", skipped, &[]) } else { root.tr("set.asksNone") }),
@@ -1591,9 +1591,9 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             r.ask("resetSkipConfirm", json!({}), cx, |r, _| r.ok(r.tr("set.asksDone")))
         })),
     )];
-    let daily = root.state.get("dailySignInCheck").and_then(Value::as_bool).unwrap_or(true);
+    let daily = root.state.daily_sign_in_check;
     let mut daily_desc = root.tr("set.dailyDesc");
-    if let Some(at) = root.state.get("lastSignInCheck").and_then(Value::as_str).and_then(crate::time::iso_secs) {
+    if let Some(at) = root.state.last_sign_in_check.map(|t| t.unix_secs()) {
         let local = at + crate::time::utc_offset_secs();
         let today = (crate::time::now_secs() + crate::time::utc_offset_secs()).div_euclid(86400);
         let hm = format!("{:02}:{:02}", local.rem_euclid(86400) / 3600, local.rem_euclid(3600) / 60);
@@ -1689,7 +1689,7 @@ const AUTO_LOCK: [i64; 7] = [0, 5, 10, 15, 30, 60, 120];
 fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let mut out = Vec::new();
     let mut vault_group = None;
-    let vaults = root.state.get("vaults").unwrap_or(&Value::Null);
+    let vaults = Some(&root.state.vaults).unwrap_or(&Value::Null);
     let open = s(vaults, "open");
     if vaults.get("list").and_then(Value::as_array).is_some_and(|l| l.iter().any(|v| s(v, "id") == open && !open.is_empty())) {
         let name = vaults.get("list").and_then(Value::as_array).and_then(|l| l.iter().find(|v| s(v, "id") == open)).map(|v| s(v, "name").to_string()).unwrap_or_default();
@@ -1750,7 +1750,7 @@ fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 )
                 .into_any_element(),
         ];
-    let lock = st(root).get("autoLockMinutes").and_then(Value::as_i64).unwrap_or(0);
+    let lock = st(root).auto_lock_minutes as i64;
     let words = |n: i64| {
         if n == 0 {
             root.tr("set.autoLock.never")
@@ -1785,7 +1785,7 @@ fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
 /// The backups (their folder, the last one, putting one back, accounts from another file), and where Bloxkeep keeps
 /// its files: Security & data's second and last groups.
 fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
-    let bk = root.state.get("backup").unwrap_or(&Value::Null);
+    let bk = Some(&root.state.backup).unwrap_or(&Value::Null);
     let folder = s(bk, "folder").to_string();
     let has_folder = !folder.is_empty();
     let on = bk.get("enabled").and_then(Value::as_bool).unwrap_or(true) && has_folder;
@@ -1882,15 +1882,14 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
         );
     }
 
-    let paths = root.state.get("paths").unwrap_or(&Value::Null);
+    let paths = &root.state.paths;
     let mut data = vec![row_el(
         root.tr("set.dataPath"),
-        div().flex().flex_col().gap(px(4.)).child(root.tr("set.dataPath")).child(path_text(s(&root.state, "dataPath"))),
+        div().flex().flex_col().gap(px(4.)).child(root.tr("set.dataPath")).child(path_text(root.state.data_path.as_str())),
         None,
         Button::new("s-open-data", root.tr("set.openFolder")).icon("folder").small().on_click(cx.listener(|r, _, _, _| r.send("openDataFolder", json!({})))),
     )];
-    for (k, title, btn) in [("vault", "set.vaultPath", "set.showFile"), ("log", "set.logPath", "set.showFile"), ("app", "set.appPath", "set.openFolder")] {
-        let p = s(paths, k);
+    for (k, p, title, btn) in [("vault", paths.vault.as_deref().unwrap_or_default(), "set.vaultPath", "set.showFile"), ("log", paths.log.as_str(), "set.logPath", "set.showFile"), ("app", paths.app.as_str(), "set.appPath", "set.openFolder")] {
         if p.is_empty() {
             continue;
         }
@@ -1917,7 +1916,7 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
 const HOTKEYS: [(&str, &str); 5] = [("H", "set.hk.hide"), ("M", "set.hk.min"), ("N", "set.hk.next"), ("A", "set.hk.arrange"), ("B", "set.hk.open")];
 
 fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
-    let u = root.state.get("update").unwrap_or(&Value::Null);
+    let u = Some(&root.state.update).unwrap_or(&Value::Null);
     let supported = flag(u, "supported");
     let status = s(u, "status");
     let v = s(u, "version");
@@ -1965,8 +1964,8 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let auto_row = fold(root, cx, "auto-update", root.tr("upd.auto"), None, Some(auto_sw), beta);
     let upd = vec![row(format!("Bloxkeep {}", s(u, "current")), Some(text), ctl), auto_row];
 
-    let keys = root.state.get("hotkeys").unwrap_or(&Value::Null);
-    let keys_on = keys.get("on").and_then(Value::as_bool).unwrap_or(true);
+    let keys = &root.state.hotkeys;
+    let keys_on = keys.on;
     let mut chips_line = div().flex().flex_wrap().gap(px(10.)).text_size(px(T_S)).text_color(c(MUTED));
     let kbd = |k: &str| div().px(px(5.)).py(px(1.)).rounded(px(4.)).bg(ca(WHITE, 0.08)).text_color(c(TEXT_2)).child(k.to_string());
     for (i, (k, key)) in HOTKEYS.iter().enumerate() {
@@ -1976,19 +1975,19 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         }
         chips_line = chips_line.child(one.child(kbd(k)).child(div().ml(px(3.)).child(root.tr(key))));
     }
-    let taken: Vec<String> = keys.get("taken").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let taken: Vec<String> = keys.taken.clone();
     // One the keyboard types a character with (AltGr is Ctrl+Alt) is said too, when its hook was refused.
-    let typing: Vec<String> = keys.get("typing").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let typing: Vec<String> = keys.typing.clone();
     let app = vec![
         row(
             root.tr("set.boot"),
             Some(root.tr("set.bootDesc")),
-            switch("s-boot", flag(&root.state, "startWithWindows"), cx, |r, on, cx| r.ask("setStartWithWindows", json!({ "enabled": on }), cx, |_, _| {})),
+            switch("s-boot", root.state.start_with_windows, cx, |r, on, cx| r.ask("setStartWithWindows", json!({ "enabled": on }), cx, |_, _| {})),
         ),
         row(
             root.tr("set.tray"),
             Some(root.tr("set.trayDesc")),
-            switch("s-tray", root.state.get("closeToTray").and_then(Value::as_bool).unwrap_or(true), cx, |r, on, cx| {
+            switch("s-tray", root.state.close_to_tray, cx, |r, on, cx| {
                 r.ask("setCloseToTray", json!({ "enabled": on }), cx, |_, _| {})
             }),
         ),
@@ -2036,14 +2035,14 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         row(root.tr("dc.title"), Some(root.tr("dc.desc")), link("s-discord", "discord", root.tr("dc.open"), "openDiscord")),
         row(root.tr("star.title"), Some(root.tr("star.desc")), link("s-github", "star", root.tr("star.open"), "openGitHub")),
     ];
-    let counted = root.state.get("countOnline").and_then(Value::as_bool).unwrap_or(true);
+    let counted = root.state.count_online;
     let rare = vec![
         // Hardware acceleration of the windows still drawn as web pages (mini window, macro panel, sign-in browser):
         // off is the safe rendering WebView2 starts with (UpdatesPage.tsx's s-gpu).
         row(
             root.tr("set.gpu"),
             Some(root.tr("set.gpuDesc")),
-            switch("s-gpu", !flag(&root.state, "safeRendering"), cx, |r, on, cx| r.ask("setRendering", json!({ "gpu": on }), cx, |_, _| {})),
+            switch("s-gpu", !root.state.safe_rendering, cx, |r, on, cx| r.ask("setRendering", json!({ "gpu": on }), cx, |_, _| {})),
         ),
         row(
             root.tr("onl.title"),

@@ -7,7 +7,7 @@ use crate::threads::Hold;
 use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
 
-use crate::{images, kit::*, shell::Root, theme::*};
+use crate::{images, kit::*, shell::{AccountDto, Root}, theme::*};
 
 // The list layout, the account menu (its state and the page's other state Root doesn't hold), and the start for new
 // users (no accounts yet, or none opened yet).
@@ -31,8 +31,8 @@ pub enum Filter {
     Local,
 }
 
-fn conn(a: &Value) -> &str {
-    a.pointer("/session/connection").and_then(Value::as_str).unwrap_or_default()
+fn conn(a: &AccountDto) -> &str {
+    a.conn()
 }
 thread_local! {
     /// Where each account's card, tile or row was last drawn (window pixels), for `reveal` to scroll to, with the
@@ -45,9 +45,9 @@ thread_local! {
 
 /// The account being revealed (or that the arrow keys are on), as its place among `shown`: a long list draws it
 /// wherever it is, so it can be scrolled to.
-pub fn revealed_in(root: &Root, shown: &[&Value]) -> Option<usize> {
+pub fn revealed_in(root: &Root, shown: &[&AccountDto]) -> Option<usize> {
     let id = root.revealed.as_ref().map(|(id, _)| id.as_str()).or(root.acc_cursor.as_deref())?;
-    shown.iter().position(|a| s(a, "id") == id)
+    shown.iter().position(|a| a.id.as_str() == id)
 }
 
 /// Where this account was drawn in the latest Accounts frame.
@@ -118,7 +118,7 @@ fn scroll_to_spot(spot: Bounds<Pixels>) {
 /// The arrows move among the cards as they are laid out on screen (the nearest one that way), Home and End to the
 /// first and the last, Space picks; the first key lands on the first card.
 pub fn card_key(r: &mut Root, k: CardKey, cx: &mut Context<Root>) -> bool {
-    let shown: Vec<String> = shown_accounts(r, cx).iter().map(|a| s(a, "id").to_string()).collect();
+    let shown: Vec<String> = shown_accounts(r, cx).iter().map(|a| a.id.as_str().to_string()).collect();
     let mut cards: Vec<(String, Bounds<Pixels>)> = shown.iter().filter_map(|id| spot_now(id).map(|b| (id.clone(), b))).collect();
     if cards.is_empty() {
         return false;
@@ -195,7 +195,7 @@ pub fn card_key(r: &mut Root, k: CardKey, cx: &mut Context<Root>) -> bool {
 /// search that hides it is put aside first (app.js's revealAccount).
 pub fn reveal(r: &mut Root, id: &str, window: &mut Window, cx: &mut Context<Root>) {
     r.go(crate::pages::Page::Accounts);
-    if !shown_accounts(r, cx).iter().any(|a| s(a, "id") == id) {
+    if !shown_accounts(r, cx).iter().any(|a| a.id.as_str() == id) {
         r.acc_filter = Filter::All;
         r.acc_group = None;
         r.acc_search.update(cx, |st, cx| st.set_value("", window, cx));
@@ -249,45 +249,45 @@ pub const CLOSING: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Its window here closed under a minute ago and Roblox still says it is online (Accounts.tsx's closing): the card
 /// says "Closing…" and the game it was in, not "Playing elsewhere".
-pub fn closing<'a>(root: &'a Root, a: &Value) -> Option<&'a str> {
-    if is_local(a) || launching(a) || a.get("rejoin").is_some_and(|v| !v.is_null()) || !is_online(a) {
+pub fn closing<'a>(root: &'a Root, a: &AccountDto) -> Option<&'a str> {
+    if is_local(a) || launching(a) || a.rejoin.is_some() || !is_online(a) {
         return None;
     }
-    root.closed_at.get(s(a, "id")).filter(|(at, _)| at.elapsed() < CLOSING).map(|(_, game)| game.as_str())
+    root.closed_at.get(&a.id).filter(|(at, _)| at.elapsed() < CLOSING).map(|(_, game)| game.as_str())
 }
 
-pub fn is_local(a: &Value) -> bool {
-    s(a, "state") == "running"
+pub fn is_local(a: &AccountDto) -> bool {
+    a.state == "running"
 }
 /// Its window open but not in a game: back on Roblox's menu after leaving one, or signed out in it. Its session still
 /// names the last game it played, which is not where it is (Home said "Playing Thai Anomalies" for hours after they
 /// left it).
-pub fn in_menu(a: &Value) -> bool {
+pub fn in_menu(a: &AccountDto) -> bool {
     is_local(a) && matches!(conn(a), "menu" | "signedout")
 }
-fn launching(a: &Value) -> bool {
-    s(a, "state") == "launching"
+fn launching(a: &AccountDto) -> bool {
+    a.state == "launching"
 }
-pub fn is_kicked(a: &Value) -> bool {
-    is_local(a) && (conn(a) == "disconnected" || a.pointer("/session/bannedByGame").and_then(Value::as_bool).unwrap_or(false))
+pub fn is_kicked(a: &AccountDto) -> bool {
+    is_local(a) && (conn(a) == "disconnected" || a.session.as_ref().is_some_and(|s| s.banned_by_game))
 }
-pub(crate) fn presence(a: &Value) -> &str {
-    a.pointer("/presence/type").and_then(Value::as_str).unwrap_or_default()
+pub(crate) fn presence(a: &AccountDto) -> &str {
+    a.presence_of("type").and_then(Value::as_str).unwrap_or_default()
 }
-pub(crate) fn in_game(a: &Value) -> bool {
+pub(crate) fn in_game(a: &AccountDto) -> bool {
     (is_local(a) && !matches!(conn(a), "disconnected" | "menu" | "signedout")) || presence(a) == "ingame"
 }
-pub(crate) fn is_online(a: &Value) -> bool {
+pub(crate) fn is_online(a: &AccountDto) -> bool {
     is_local(a) || matches!(presence(a), "online" | "ingame" | "studio")
 }
-fn signed_out(a: &Value) -> bool {
-    a.get("cookieValid").and_then(Value::as_bool) == Some(false)
+fn signed_out(a: &AccountDto) -> bool {
+    a.cookie_valid == Some(false)
 }
-fn banned(a: &Value) -> bool {
-    a.get("banned").and_then(Value::as_bool).unwrap_or(false)
+fn banned(a: &AccountDto) -> bool {
+    a.banned
 }
-pub fn label(a: &Value) -> String {
-    ["label", "alias", "displayName", "username"].iter().map(|k| s(a, k)).find(|n| !n.is_empty()).unwrap_or_default().to_string()
+pub fn label(a: &AccountDto) -> String {
+    [&a.label, &a.alias, &a.display_name, &a.username].into_iter().find(|n| !n.is_empty()).cloned().unwrap_or_default()
 }
 // No numbered tags: the face's dot and the state line say how an account is.
 
@@ -295,44 +295,46 @@ pub fn label(a: &Value) -> String {
 const R_CARD: f32 = 18.;
 
 /// Free to join a game: not open, signed in, not banned (as the Accounts bar's Play).
-pub fn can_play(a: &Value) -> bool {
+pub fn can_play(a: &AccountDto) -> bool {
     !is_local(a) && can_join_game(a)
 }
 
 /// The game page can also switch a Roblox client that is already open to its chosen game.
-pub fn can_join_game(a: &Value) -> bool {
+pub fn can_join_game(a: &AccountDto) -> bool {
     !launching(a) && !signed_out(a) && !banned(a)
 }
-pub fn id_of(a: &Value) -> String {
-    s(a, "id").to_string()
+pub fn id_of(a: &AccountDto) -> String {
+    a.id.clone()
 }
 
-/// What it is really called while names are hidden (shell.rs keeps it under "real"), else the field.
-fn real<'a>(a: &'a Value, k: &str) -> &'a str {
-    a.pointer(&format!("/real/{k}")).and_then(Value::as_str).unwrap_or_else(|| s(a, k))
+/// Its names as they really are while names are hidden (shell.rs keeps them in `real`), else as shown: label,
+/// username, display name, alias.
+pub(crate) fn real(a: &AccountDto) -> [&str; 4] {
+    match &a.real {
+        Some(r) => [&r.label, &r.username, &r.display_name, &r.alias],
+        None => [&a.label, &a.username, &a.display_name, &a.alias],
+    }
 }
 
 /// The search as app.js's visible(): without accents ("hoang" finds "Hoàng"), "@name" for the username, a user ID
 /// whole (or its start from 6 digits on), real names while they are hidden, and the game it plays.
-pub fn found(a: &Value, query: &str) -> bool {
+pub fn found(a: &AccountDto, query: &str) -> bool {
     let q = folded(query.trim().trim_start_matches('@'));
     if q.is_empty() {
         return true;
     }
-    let id = a.get("userId").map(|v| match v {
-        Value::String(t) => t.clone(),
-        other => other.to_string(),
-    });
-    if q.chars().all(|c| c.is_ascii_digit()) && id.as_deref().is_some_and(|id| id == q || (q.len() >= 6 && id.starts_with(&q))) {
+    let id = a.user_id.to_string();
+    if q.chars().all(|c| c.is_ascii_digit()) && (id == q || (q.len() >= 6 && id.starts_with(&q))) {
         return true;
     }
-    [real(a, "alias"), real(a, "username"), real(a, "displayName"), s(a, "label"), s(a, "group"), s(a, "note")]
+    let [_, username, display_name, alias] = real(a);
+    [alias, username, display_name, a.label.as_str(), a.group.as_str(), a.note.as_str()]
         .into_iter()
-        .chain([a.pointer("/presence/game").and_then(Value::as_str).unwrap_or_default(), a.pointer("/session/game/name").and_then(Value::as_str).unwrap_or_default()])
+        .chain([a.presence_of("game").and_then(Value::as_str).unwrap_or_default(), a.game("name").and_then(Value::as_str).unwrap_or_default()])
         .any(|v| folded(v).contains(&q))
 }
 
-fn passes(a: &Value, f: Filter, query: &str) -> bool {
+fn passes(a: &AccountDto, f: Filter, query: &str) -> bool {
     found(a, query) && match f {
         Filter::All => true,
         Filter::Playing => in_game(a),
@@ -401,13 +403,13 @@ fn natural(x: &str, y: &str) -> std::cmp::Ordering {
 
 /// The order picked (the app's "sort" setting, as the web page kept it): by name, by what they are doing, by when
 /// they were last opened, or in the launch order; names break ties.
-fn sort(root: &Root, list: &mut [Value]) {
-    let how = root.state.pointer("/settings/sort").and_then(Value::as_str).unwrap_or("name").to_string();
-    let order: Vec<String> = root.state.pointer("/settings/launchOrder").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-    let place = |a: &Value| order.iter().position(|i| i == s(a, "id")).unwrap_or(usize::MAX);
+fn sort(root: &Root, list: &mut [AccountDto]) {
+    let how = root.state.settings.as_ref().map(|x| &x.sort).map(|v| v.as_str()).unwrap_or("name").to_string();
+    let order: Vec<String> = root.state.settings.as_ref().map(|x| x.launch_order.iter().map(|g| g.to_string()).collect()).unwrap_or_default();
+    let place = |a: &AccountDto| order.iter().position(|i| i == a.id.as_str()).unwrap_or(usize::MAX);
     // As app.js's statusRank: open here, opening, playing elsewhere, online or in Studio, offline, then the ones signed
     // out or banned last.
-    let rank = |a: &Value| {
+    let rank = |a: &AccountDto| {
         if is_local(a) {
             0
         } else if launching(a) {
@@ -423,18 +425,19 @@ fn sort(root: &Root, list: &mut [Value]) {
         }
     };
     // Names by their real text even while hidden (hiding doesn't reshuffle the list), then the username.
-    fn name_of(a: &Value) -> &str {
-        ["label", "alias", "displayName", "username"].iter().map(|k| real(a, k)).find(|n| !n.is_empty()).unwrap_or_default()
+    fn name_of(a: &AccountDto) -> &str {
+        let [label, username, display_name, alias] = real(a);
+        [label, alias, display_name, username].into_iter().find(|n| !n.is_empty()).unwrap_or_default()
     }
     // Each account's key made once (its names folded once), not on every compare.
     list.sort_by_cached_key(|a| {
         let (first, last) = match how.as_str() {
             "status" => (rank(a) as u64, std::cmp::Reverse(String::new())),
-            "recent" => (0u64, std::cmp::Reverse(s(a, "lastUsed").to_string())),
+            "recent" => (0u64, std::cmp::Reverse(a.last_used.map_or(String::new(), |t| t.to_utc().to_iso()))),
             "order" => (place(a) as u64, std::cmp::Reverse(String::new())),
             _ => (0, std::cmp::Reverse(String::new())),
         };
-        (first, last, Natural(folded(name_of(a))), Natural(folded(real(a, "username"))))
+        (first, last, Natural(folded(name_of(a))), Natural(folded(real(a)[1])))
     });
 }
 
@@ -454,8 +457,8 @@ struct ShownKey {
 thread_local! {
     /// The cards shown and every account in order (the windows view), made again only when what they come from
     /// changes: with hundreds of accounts, cloning and sorting them every frame cost a lot.
-    static SHOWN: std::cell::RefCell<Option<(ShownKey, std::rc::Rc<Vec<Value>>)>> = const { std::cell::RefCell::new(None) };
-    static EVERY: std::cell::RefCell<Option<(ShownKey, std::rc::Rc<Vec<Value>>)>> = const { std::cell::RefCell::new(None) };
+    static SHOWN: std::cell::RefCell<Option<(ShownKey, std::rc::Rc<Vec<AccountDto>>)>> = const { std::cell::RefCell::new(None) };
+    static EVERY: std::cell::RefCell<Option<(ShownKey, std::rc::Rc<Vec<AccountDto>>)>> = const { std::cell::RefCell::new(None) };
 }
 
 fn shown_key(root: &Root, query: String, filter: Option<Filter>, group: Option<String>, cx: &App) -> ShownKey {
@@ -465,16 +468,16 @@ fn shown_key(root: &Root, query: String, filter: Option<Filter>, group: Option<S
         query,
         filter,
         group,
-        sort: root.state.pointer("/settings/sort").and_then(Value::as_str).unwrap_or("name").to_string(),
+        sort: root.state.settings.as_ref().map(|x| &x.sort).map(|v| v.as_str()).unwrap_or("name").to_string(),
         grouped: false,
     }
 }
 
 fn cached(
-    slot: &'static std::thread::LocalKey<std::cell::RefCell<Option<(ShownKey, std::rc::Rc<Vec<Value>>)>>>,
+    slot: &'static std::thread::LocalKey<std::cell::RefCell<Option<(ShownKey, std::rc::Rc<Vec<AccountDto>>)>>>,
     key: ShownKey,
-    make: impl FnOnce() -> Vec<Value>,
-) -> std::rc::Rc<Vec<Value>> {
+    make: impl FnOnce() -> Vec<AccountDto>,
+) -> std::rc::Rc<Vec<AccountDto>> {
     if let Some(list) = slot.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, l)| l.clone())) {
         return list;
     }
@@ -484,7 +487,7 @@ fn cached(
 }
 
 /// Every account sorted, other PCs' windows after: the windows view shows them all, whatever the filter says.
-fn every_sorted(root: &Root, cx: &App) -> std::rc::Rc<Vec<Value>> {
+fn every_sorted(root: &Root, cx: &App) -> std::rc::Rc<Vec<AccountDto>> {
     cached(&EVERY, shown_key(root, String::new(), None, None, cx), || {
         let mut every = root.accounts().to_vec();
         sort(root, &mut every);
@@ -503,7 +506,7 @@ fn kick_words(root: &Root, code: i64) -> String {
 }
 
 /// The colour of an account's dot: dropped or opening orange, playing green, online blue, else grey.
-fn dot_of(a: &Value) -> u32 {
+fn dot_of(a: &AccountDto) -> u32 {
     if is_kicked(a) || launching(a) {
         WARN
     } else if in_game(a) {
@@ -515,66 +518,66 @@ fn dot_of(a: &Value) -> u32 {
     }
 }
 
-pub(crate) fn game_name(a: &Value) -> Option<String> {
-    a.pointer("/session/game/name")
+pub(crate) fn game_name(a: &AccountDto) -> Option<String> {
+    a.game("name")
         .and_then(Value::as_str)
         .filter(|g| !g.is_empty())
-        .or_else(|| (presence(a) == "ingame").then(|| a.pointer("/presence/game").and_then(Value::as_str)).flatten())
+        .or_else(|| (presence(a) == "ingame").then(|| a.presence_of("game").and_then(Value::as_str)).flatten())
         .map(crate::pages::home::clean)
 }
 /// The start place of the game the account is in: where a join with no server goes (a game's other places may take only
 /// its own teleports; Roblox refuses a plain join to them, Error Code 524).
-pub(crate) fn game_start(a: &Value) -> Option<i64> {
-    a.pointer("/session/game/startPlaceId").and_then(Value::as_i64).filter(|p| *p > 0).or_else(|| game_place(a))
+pub(crate) fn game_start(a: &AccountDto) -> Option<i64> {
+    a.game("startPlaceId").and_then(Value::as_i64).filter(|p| *p > 0).or_else(|| game_place(a))
 }
-pub(crate) fn game_place(a: &Value) -> Option<i64> {
-    a.pointer("/session/game/placeId").and_then(Value::as_i64).or_else(|| a.pointer("/presence/placeId").and_then(Value::as_i64)).filter(|p| *p > 0)
+pub(crate) fn game_place(a: &AccountDto) -> Option<i64> {
+    a.game("placeId").and_then(Value::as_i64).or_else(|| a.presence_of("placeId").and_then(Value::as_i64)).filter(|p| *p > 0)
 }
-pub(crate) fn game_icon(a: &Value) -> Option<String> {
-    a.pointer("/session/game/iconUrl")
+pub(crate) fn game_icon(a: &AccountDto) -> Option<String> {
+    a.game("iconUrl")
         .and_then(Value::as_str)
-        .or_else(|| a.pointer("/presence/iconUrl").and_then(Value::as_str))
+        .or_else(|| a.presence_of("iconUrl").and_then(Value::as_str))
         .filter(|u| !u.is_empty())
         .map(str::to_string)
 }
 
-fn phase(a: &Value) -> &str {
-    a.pointer("/session/phase").and_then(Value::as_str).unwrap_or_default()
+fn phase(a: &AccountDto) -> &str {
+    a.session.as_ref().and_then(|s| s.phase.as_deref()).unwrap_or_default()
 }
 /// Held by Roblox's bot check on the way in: the window stays open on its Security page.
-fn held(a: &Value) -> bool {
+fn held(a: &AccountDto) -> bool {
     is_local(a) && phase(a) == "challenged"
 }
 /// Auto-rejoin waiting its turn (longer after several drops in a row), or a preset's restart about to open it again.
-fn rejoin_wait(a: &Value) -> Option<&Value> {
-    a.get("rejoin").filter(|r| r.is_object() && !is_local(a))
+fn rejoin_wait(a: &AccountDto) -> Option<&bk_base::state::RejoinDto> {
+    a.rejoin.as_ref().filter(|_| !is_local(a))
 }
 /// Auto-rejoin for the account's client: a preset that opened it may turn it on or off for that client.
-fn rejoin_on(a: &Value) -> bool {
-    a.pointer("/session/autoRejoin").and_then(Value::as_bool).or_else(|| a.get("autoRejoin").and_then(Value::as_bool)).unwrap_or(false)
+fn rejoin_on(a: &AccountDto) -> bool {
+    a.session.as_ref().map_or(a.auto_rejoin, |s| s.auto_rejoin)
 }
 /// A window on an older Roblox than the newest.
-fn old_build(a: &Value) -> bool {
-    is_local(a) && a.pointer("/session/oldBuild").and_then(Value::as_bool).unwrap_or(false)
+fn old_build(a: &AccountDto) -> bool {
+    is_local(a) && a.session.as_ref().is_some_and(|s| s.old_build)
 }
 /// The FPS limit Bloxkeep set when this window opened.
-fn fps_limit(a: &Value) -> Option<i64> {
-    a.pointer("/session/fpsLimit").and_then(Value::as_i64).filter(|f| *f > 0 && is_local(a))
+fn fps_limit(a: &AccountDto) -> Option<i64> {
+    a.session.as_ref().map(|s| s.fps_limit as i64).filter(|f| *f > 0 && is_local(a))
 }
-fn pid_of(a: &Value) -> Option<i64> {
-    a.pointer("/session/pid").and_then(Value::as_i64).filter(|p| *p > 0)
+fn pid_of(a: &AccountDto) -> Option<i64> {
+    a.pid()
 }
 
 /// A countdown in whole minutes, rounded up, then "in a moment" for the last one (a rejoin waiting its turn).
-fn until(root: &Root, iso: &str, tpl: &str, soon: &str) -> String {
-    let left = crate::time::iso_secs(iso).map(|t| t - crate::time::now_secs()).unwrap_or(0);
+fn until(root: &Root, at: i64, tpl: &str, soon: &str) -> String {
+    let left = at - crate::time::now_secs();
     if left < 60 { root.tr(soon) } else { root.i18n.tv(tpl, &[("n", &((left + 59) / 60).to_string())]) }
 }
 
 /// What Bloxkeep does next with a window here (the app's session.next), in a few words: "rejoining in 8 s", "waits
 /// for the other device to leave", "asking Roblox".
-fn next_words(root: &Root, a: &Value) -> Option<String> {
-    let next = a.pointer("/session/next").filter(|n| n.is_object())?;
+fn next_words(root: &Root, a: &AccountDto) -> Option<String> {
+    let next = a.session.as_ref().and_then(|s| s.next.as_ref()).filter(|n| n.is_object())?;
     Some(match s(next, "kind") {
         "rejoin" => {
             let left = crate::time::iso_secs(s(next, "at")).map(|t| t - crate::time::now_secs()).unwrap_or(0);
@@ -587,44 +590,45 @@ fn next_words(root: &Root, a: &Value) -> Option<String> {
 }
 
 /// Whether a card counts something down now (the page is then drawn again each second).
-pub fn counting(a: &Value) -> bool {
-    a.get("rejoin").is_some_and(Value::is_object) || a.pointer("/session/next").is_some_and(Value::is_object)
+pub fn counting(a: &AccountDto) -> bool {
+    a.rejoin.is_some() || a.session.as_ref().and_then(|s| s.next.as_ref()).is_some_and(Value::is_object)
 }
 
 /// What it does now, in a few words, its colour, and whether the game's name goes after it. A window here says how its
 /// join goes (the web page's Activity): teleporting, waiting for a server, a full server and its place in line, held
 /// by Roblox's bot check, didn't get in, dropped and why.
-pub fn state_of(root: &Root, a: &Value) -> (String, u32, bool) {
+pub fn state_of(root: &Root, a: &AccountDto) -> (String, u32, bool) {
     let now = crate::time::now_secs();
     if launching(a) {
         return (root.tr("act.opening"), WARN, false);
     }
     if let Some(rj) = rejoin_wait(a) {
         // (Under a minute: the seconds, counted down; the page is drawn again each second while a card counts.)
-        let left = crate::time::iso_secs(s(rj, "at")).map(|t| t - now).unwrap_or(0);
-        let mut text = if rj.get("restart").and_then(Value::as_bool).unwrap_or(false) {
+        let left = rj.at.unix_secs() - now;
+        let mut text = if rj.restart {
             root.tr("rj.rowRestart")
         } else if (1..60).contains(&left) {
             root.i18n.tv("rj.rowSec", &[("n", &left.to_string())])
         } else {
-            until(root, s(rj, "at"), "rj.rowMin", "rj.rowSoon")
+            until(root, rj.at.unix_secs(), "rj.rowMin", "rj.rowSoon")
         };
-        if let Some(g) = rj.pointer("/game/name").and_then(Value::as_str).filter(|g| !g.is_empty()) {
+        if let Some(g) = rj.game.get("name").and_then(Value::as_str).filter(|g| !g.is_empty()) {
             text = format!("{text}, {}", crate::pages::home::clean(g));
         }
         return (text, WARN, false);
     }
     if is_local(a) {
         // The game's own words when it gave any ("Banned by the game: cheating").
-        let said = |why: String| match a.pointer("/session/kickMessage").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+        let session = a.session.as_ref();
+        let said = |why: String| match session.and_then(|s| s.kick_message.as_deref()).filter(|m| !m.is_empty()) {
             Some(m) => format!("{why}: {m}"),
             None => why,
         };
-        if a.pointer("/session/bannedByGame").and_then(Value::as_bool).unwrap_or(false) {
+        if session.is_some_and(|s| s.banned_by_game) {
             return (said(root.tr("act.bannedByGame")), BAD, true);
         }
         if conn(a) == "disconnected" {
-            let why = a.pointer("/session/reason").and_then(Value::as_i64).map(|code| kick_words(root, code)).unwrap_or_else(|| root.tr("row.kickedUnknown"));
+            let why = session.and_then(|s| s.reason).map(|code| kick_words(root, code as i64)).unwrap_or_else(|| root.tr("row.kickedUnknown"));
             // …and what comes next: "Lost connection · rejoining in 8 s".
             return match next_words(root, a) {
                 Some(next) => (format!("{}, {next}", said(why)), WARN, false),
@@ -638,7 +642,7 @@ pub fn state_of(root: &Root, a: &Value) -> (String, u32, bool) {
             ("signedout", _) => (root.tr("act.signedOutHere"), BAD, false),
             ("joining", "challenged") => (root.tr("act.botCheck"), WARN, true),
             ("joining", "full") => {
-                let line = a.pointer("/session/queuePosition").and_then(Value::as_i64).filter(|n| *n > 0);
+                let line = session.and_then(|s| s.queue_position).filter(|n| *n > 0);
                 let text = match line {
                     Some(n) => format!("{}, {}", root.tr("row.full"), root.i18n.tv("act.inLine", &[("n", &n.to_string())])),
                     None => root.tr("act.serverFull"),
@@ -669,11 +673,11 @@ pub fn state_of(root: &Root, a: &Value) -> (String, u32, bool) {
         (root.tr("card.banned"), MUTED, false)
     } else if signed_out(a) {
         (root.tr("card.expired"), BAD, false)
-    } else if let Some(t) = a.pointer("/presence/lastOnline").and_then(Value::as_str).and_then(crate::time::iso_secs) {
+    } else if let Some(t) = a.presence_of("lastOnline").and_then(Value::as_str).and_then(crate::time::iso_secs) {
         // Roblox's own "last online" when it says (Accounts.tsx's card), else when it was last opened here.
         (root.i18n.tv("act.lastOnline", &[("t", &crate::time::ago(now - t, &root.i18n))]), MUTED, false)
     } else {
-        let last = a.get("lastUsed").and_then(Value::as_str).and_then(crate::time::iso_secs);
+        let last = a.last_used.map(|t| t.unix_secs());
         (
             match last {
                 Some(t) => root.i18n.tv("card.opened", &[("t", &crate::time::ago(now - t, &root.i18n))]),
@@ -687,7 +691,7 @@ pub fn state_of(root: &Root, a: &Value) -> (String, u32, bool) {
 
 /// What it does now with the game after it, as one line (a card's, a list row's); a window here whose game Roblox
 /// hasn't named yet says it is loading it.
-fn line_of(root: &Root, a: &Value) -> (String, u32) {
+fn line_of(root: &Root, a: &AccountDto) -> (String, u32) {
     let (state, tone, with_game) = state_of(root, a);
     // Where it is when no game says it (Accounts.tsx's Activity, its second line): a window still opening, the menu,
     // signed out in a window here, online on the site or app, a game hidden by privacy, Studio, a status not known yet.
@@ -695,7 +699,7 @@ fn line_of(root: &Root, a: &Value) -> (String, u32) {
     let text = match (with_game, game_name(a)) {
         (true, Some(g)) => format!("{state}, {g}"),
         // Dropped, banned by the game, held by the bot check, a join that failed: the window is still there.
-        (true, None) if is_local(a) && (matches!(conn(a), "disconnected") || matches!(phase(a), "challenged" | "joinFailed") || a.pointer("/session/bannedByGame").and_then(Value::as_bool).unwrap_or(false)) => detail("act.stillOpen"),
+        (true, None) if is_local(a) && (matches!(conn(a), "disconnected") || matches!(phase(a), "challenged" | "joinFailed") || a.session.as_ref().is_some_and(|s| s.banned_by_game)) => detail("act.stillOpen"),
         (true, None) if is_local(a) => detail("act.gameLoading"),
         (true, None) if presence(a) == "ingame" => detail("act.hidden"),
         _ if launching(a) => match game_name(a) {
@@ -707,22 +711,22 @@ fn line_of(root: &Root, a: &Value) -> (String, u32) {
         _ if is_local(a) && conn(a) == "signedout" => detail("act.signedOutWhere"),
         _ if is_local(a) => state,
         _ if presence(a) == "online" => detail("act.onlineWhere"),
-        _ if presence(a) == "studio" => match a.pointer("/presence/game").and_then(Value::as_str).filter(|g| !g.is_empty()) {
+        _ if presence(a) == "studio" => match a.presence_of("game").and_then(Value::as_str).filter(|g| !g.is_empty()) {
             Some(g) => format!("{state}, {}", crate::pages::home::clean(g)),
             None => detail("act.studioWhat"),
         },
         // Roblox hasn't said yet (the first look after opening the app): not "never opened".
-        _ if a.get("presence").is_none_or(Value::is_null) && !banned(a) && !signed_out(a) => format!("{}, {}", root.tr("act.unknown"), root.tr("act.updating")),
+        _ if a.presence.is_null() && !banned(a) && !signed_out(a) => format!("{}, {}", root.tr("act.unknown"), root.tr("act.updating")),
         _ => state,
     };
     (text, tone)
 }
 
 /// The Robux on an account ("…" while the first count is on its way).
-fn robux_of(a: &Value) -> Option<String> {
-    match a.get("robux").and_then(Value::as_i64) {
+fn robux_of(a: &AccountDto) -> Option<String> {
+    match a.robux {
         Some(n) => Some(crate::kit::thousands(n)),
-        None => a.get("robuxWait").and_then(Value::as_bool).filter(|w| *w).map(|_| "…".to_string()),
+        None => a.robux_wait.then(|| "…".to_string()),
     }
 }
 fn robux_el(root: &Root, id: &str, text: String) -> Stateful<Div> {
@@ -760,10 +764,10 @@ fn tag(text: impl Into<SharedString>, col: u32) -> Div {
 }
 
 /// "Old build" on a window on an older Roblox: a click goes to where Roblox is updated (Settings › Roblox).
-fn old_tag(root: &Root, a: &Value, cx: &mut Context<Root>) -> Stateful<Div> {
-    let tip: SharedString = root.i18n.tv("card.oldTip", &[("v", a.pointer("/session/robloxVersion").and_then(Value::as_str).unwrap_or_default())]).into();
+fn old_tag(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Stateful<Div> {
+    let tip: SharedString = root.i18n.tv("card.oldTip", &[("v", a.session.as_ref().and_then(|x| x.roblox_version.as_deref()).unwrap_or_default())]).into();
     div()
-        .id(SharedString::from(format!("old-{}", s(a, "id"))))
+        .id(SharedString::from(format!("old-{}", a.id.as_str())))
         .flex_none()
         .cursor_pointer()
         .child(tag(root.tr("card.old"), WARN))
@@ -777,7 +781,7 @@ fn old_tag(root: &Root, a: &Value, cx: &mut Context<Root>) -> Stateful<Div> {
 }
 
 /// The process id, for tools that pick a Roblox window by it; a click copies it.
-fn pid_el(root: &Root, a: &Value, cx: &mut Context<Root>) -> Option<Stateful<Div>> {
+fn pid_el(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Option<Stateful<Div>> {
     let pid = pid_of(a)?;
     let id = id_of(a);
     let tip: SharedString = root.tr("card.pidTip").into();
@@ -795,7 +799,7 @@ fn pid_el(root: &Root, a: &Value, cx: &mut Context<Root>) -> Option<Stateful<Div
             .map(|d| {
                 if foreign(a) {
                     // A window Bloxkeep didn't open: copied by its window (MonitorView.tsx's Copy PID).
-                    let hwnd = s(a, "hwnd").to_string();
+                    let hwnd = a.foreign.as_deref().unwrap_or_default().to_string();
                     d.on_click(cx.listener(move |r, _, _, cx| {
                         r.send("monitorAct", json!({ "id": hwnd, "what": "copyPid" }));
                         r.toast = Some((r.tr("t.copiedPid"), "ok".into()));
@@ -813,7 +817,7 @@ fn pid_el(root: &Root, a: &Value, cx: &mut Context<Root>) -> Option<Stateful<Div
 /// An account's main button (the web page's card and row button): Verify while Roblox holds it on a bot check,
 /// Rejoin when dropped, Close while open, Cancel rejoin while one waits, Appeal when banned, Sign in when signed out,
 /// else Play.
-fn action(root: &Root, a: &Value, at: &str, cx: &mut Context<Root>) -> Option<Button> {
+fn action(root: &Root, a: &AccountDto, at: &str, cx: &mut Context<Root>) -> Option<Button> {
     if foreign(a) {
         return None;
     }
@@ -832,8 +836,8 @@ fn action(root: &Root, a: &Value, at: &str, cx: &mut Context<Root>) -> Option<Bu
         // Play skips it, so its button is Roblox's appeal page, signed in as it.
         Button::new(key, root.tr("card.appeal")).icon("external").tip(root.tr("card.appealTip")).on_click(cx.listener(move |r, _, _, _| r.send("openAppeal", json!({ "id": id }))))
     } else if signed_out(a) {
-        let vng = s(a, "realm") == "vng";
-        let (name, user) = (label(a), s(a, "username").to_string());
+        let vng = a.realm.as_str() == "vng";
+        let (name, user) = (label(a), a.username.as_str().to_string());
         Button::new(key, root.tr("card.relogin")).icon("logIn").tint().tip(root.tr("card.reloginTip")).on_click(cx.listener(move |r, _, window, cx| crate::pages::quick::open_for(r, vng, name.clone(), user.clone(), window, cx)))
     } else {
         Button::new(key, root.tr("card.play")).icon("play").on_click(cx.listener(move |r, _, _, cx| r.play(std::slice::from_ref(&id), cx)))
@@ -846,7 +850,7 @@ use crate::val::s;
 use crate::ask::answer;
 
 /// An account's ⋮: its menu, under it.
-fn more_button(root: &Root, a: &Value, at: &str, size: f32, cx: &mut Context<Root>) -> Div {
+fn more_button(root: &Root, a: &AccountDto, at: &str, size: f32, cx: &mut Context<Root>) -> Div {
     let id = id_of(a);
     let open = menu::open_here(&id, true, cx);
     let key = SharedString::from(format!("{at}-more-{id}"));
@@ -859,7 +863,7 @@ fn more_button(root: &Root, a: &Value, at: &str, size: f32, cx: &mut Context<Roo
 }
 
 /// A right click on a card, tile or row: its menu, where the mouse is.
-fn on_right(a: &Value, cx: &mut Context<Root>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+fn on_right(a: &AccountDto, cx: &mut Context<Root>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
     let id = id_of(a);
     cx.listener(move |_, e: &MouseDownEvent, _, cx| {
         menu::open_at(id.clone(), e.position, cx);
@@ -867,14 +871,14 @@ fn on_right(a: &Value, cx: &mut Context<Root>) -> impl Fn(&MouseDownEvent, &mut 
     })
 }
 
-fn up_of(a: &Value) -> Option<String> {
+fn up_of(a: &AccountDto) -> Option<String> {
     (is_local(a) && !is_kicked(a))
-        .then(|| a.pointer("/session/since").and_then(Value::as_str).and_then(crate::time::iso_secs).map(|t| crate::time::clock(crate::time::now_secs() - t)))
+        .then(|| a.since().map(|t| crate::time::clock(crate::time::now_secs() - t)))
         .flatten()
 }
 /// The ring round an account's face (the web page's .avatar background): green playing, blue online, red signed out
 /// or banned, amber cut off or opening, else a quiet line.
-fn ring_of(a: &Value) -> Hsla {
+fn ring_of(a: &AccountDto) -> Hsla {
     if is_kicked(a) || launching(a) {
         c(WARN)
     } else if in_game(a) {
@@ -893,7 +897,7 @@ fn ring_of(a: &Value) -> Hsla {
 /// An account's face as the web page drew it (.avatar): the picture inside a coloured ring of its state, a thin edge
 /// of the surface between them, and the state's dot at the corner; its first letter on a colour of its own while it
 /// has no picture. `ring` is the surface it sits on.
-pub fn avatar(a: &Value, size: f32, ring: u32, cx: &mut App) -> Div {
+pub fn avatar(a: &AccountDto, size: f32, ring: u32, cx: &mut App) -> Div {
     let d = (size * 0.26).clamp(9., 14.);
     face(a, size, c(ring), cx).child(div().absolute().right(px(-2.)).bottom(px(-2.)).size(px(d)).rounded(px(d * 0.35)).border_2().border_color(c(ring)).bg(c(dot_of(a))))
 }
@@ -901,24 +905,29 @@ pub fn avatar(a: &Value, size: f32, ring: u32, cx: &mut App) -> Div {
 /// An account's face in a row of faces, each over the one before: no state mark (caught under the next face's edge it
 /// read as a grey chip between them), and its edge solid, so the face before doesn't show through it where the surface
 /// `ring` is see-through (a picture theme).
-pub fn stacked(a: &Value, size: f32, ring: u32, cx: &mut App) -> Div {
+pub fn stacked(a: &AccountDto, size: f32, ring: u32, cx: &mut App) -> Div {
     face(a, size, crate::theme::over(c(ring), Hsla { a: 1., ..c(GROUND) }), cx)
 }
 
 /// What stands for an account with no picture, wherever its face shows: its first letter, on a hue of its own
 /// (FNV-1a over the id), as the web page's --h.
-pub(crate) fn letter_of(a: &Value) -> (String, Hsla) {
-    let first: String = label(a).trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
-    let h = s(a, "id").bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+pub(crate) fn letter_of(a: &AccountDto) -> (String, Hsla) {
+    letter(&label(a), &a.id)
+}
+
+/// `letter_of` from a name and an id.
+pub(crate) fn letter(name: &str, id: &str) -> (String, Hsla) {
+    let first: String = name.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
+    let h = id.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
     (first, hsla((h % 360) as f32 / 360., 0.38, 0.40, 1.))
 }
 
 /// The face itself: the picture (or the first letter) inside the ring of its state, an edge of `ring` between them.
-pub(crate) fn face(a: &Value, size: f32, ring: Hsla, cx: &mut App) -> Div {
+pub(crate) fn face(a: &AccountDto, size: f32, ring: Hsla, cx: &mut App) -> Div {
     let pad = if size >= 34. { 2. } else { 1.5 };
     let edge = if size >= 34. { 2. } else { 1.5 };
     let inner = size - 2. * pad - 2. * edge;
-    let url = s(a, "avatarUrl");
+    let url = a.avatar_url.as_deref().unwrap_or_default();
     let face = images::pic_sq(url, inner, cx);
     let r = (size * 0.3).round();
     let letter = (url.is_empty()).then(|| letter_of(a));
@@ -966,23 +975,22 @@ const SIDE_PAD: f32 = PAGE_X;
 const RISE: f32 = 4.;
 
 /// A Roblox window not opened by Bloxkeep: shown with the accounts' windows, as the old Game monitor did.
-fn foreign(a: &Value) -> bool {
-    a.get("foreign").and_then(Value::as_bool).unwrap_or(false)
+fn foreign(a: &AccountDto) -> bool {
+    a.foreign.is_some()
 }
 
 /// The window the app last sent for this account (by its process), or the foreign one itself.
-fn window_of<'a>(windows: &'a [Value], a: &Value) -> Option<&'a Value> {
-    if foreign(a) {
-        let h = s(a, "hwnd");
+fn window_of<'a>(windows: &'a [Value], a: &AccountDto) -> Option<&'a Value> {
+    if let Some(h) = &a.foreign {
         return windows.iter().find(|w| s(w, "id") == h);
     }
-    let pid = a.pointer("/session/pid").and_then(Value::as_i64).filter(|p| *p > 0)?;
+    let pid = a.pid()?;
     windows.iter().find(|w| w.get("pid").and_then(Value::as_i64) == Some(pid))
 }
 
 /// The windows Bloxkeep didn't open, as accounts of their own (named as the app names them, "Roblox"), so they sit in
 /// their game's lane; "No game" is the Roblox menu.
-fn others(root: &Root, cx: &App) -> Vec<Value> {
+fn others(root: &Root, cx: &App) -> Vec<AccountDto> {
     let no_game = root.tr("mon.noGame");
     root.windows(cx)
         .iter()
@@ -990,19 +998,28 @@ fn others(root: &Root, cx: &App) -> Vec<Value> {
         .map(|w| {
             let game = s(w, "game");
             let status = if game == no_game || game.is_empty() { "menu" } else { s(w, "status") };
-            json!({
-                "id": format!("win-{}", s(w, "id")), "hwnd": s(w, "id"), "label": s(w, "name"), "state": "running", "foreign": true,
-                "session": { "pid": w.get("pid"), "connection": status, "game": { "name": game, "iconUrl": w.get("iconUrl") } },
-            })
+            AccountDto {
+                id: format!("win-{}", s(w, "id")),
+                foreign: Some(s(w, "id").to_string()),
+                label: s(w, "name").to_string(),
+                state: "running".into(),
+                session: Some(bk_base::state::SessionDto {
+                    pid: w.get("pid").and_then(Value::as_i64).unwrap_or(0) as i32,
+                    connection: status.to_string(),
+                    game: json!({ "name": game, "iconUrl": w.get("iconUrl") }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
         })
         .collect()
 }
 
-fn ram_mb(root: &Root, a: &Value, cx: &App) -> Option<f64> {
+fn ram_mb(root: &Root, a: &AccountDto, cx: &App) -> Option<f64> {
     if let Some(mb) = window_of(&root.windows(cx), a).and_then(|w| w.get("ramMb")).and_then(Value::as_f64).filter(|m| *m > 0.) {
         return Some(mb);
     }
-    let id = s(a, "id");
+    let id = a.id.as_str();
     is_local(a)
         .then(|| root.metrics(cx).get("accounts").and_then(Value::as_array).and_then(|l| l.iter().find(|m| s(m, "id") == id)).and_then(|m| m.get("ramMb")?.as_f64()))
         .flatten()
@@ -1011,8 +1028,8 @@ fn ram_mb(root: &Root, a: &Value, cx: &App) -> Option<f64> {
 pub(crate) fn mb_text(mb: f64) -> String {
     crate::lang::cur().mb(mb)
 }
-fn hidden(a: &Value) -> bool {
-    a.pointer("/session/hidden").and_then(Value::as_bool).unwrap_or(false)
+fn hidden(a: &AccountDto) -> bool {
+    a.session.as_ref().is_some_and(|s| s.hidden)
 }
 fn cover_of(root: &Root, place: Option<i64>) -> Option<String> {
     place.and_then(|p| root.looks.get(&p)).and_then(|l| l.get("cover")).and_then(Value::as_str).filter(|u| !u.is_empty()).map(str::to_string)
@@ -1020,7 +1037,7 @@ fn cover_of(root: &Root, place: Option<i64>) -> Option<String> {
 
 /// The wide picture of the game an account is playing, behind its card, its line and its detail: none on Roblox's
 /// home screen, nor while dropped or held at a bot check (its state in red says that, a game's picture would not).
-pub(crate) fn playing_cover(root: &Root, a: &Value) -> Option<String> {
+pub(crate) fn playing_cover(root: &Root, a: &AccountDto) -> Option<String> {
     if in_menu(a) || is_kicked(a) || held(a) {
         return None;
     }
@@ -1048,12 +1065,12 @@ fn toggle(r: &mut Root, id: &str, shift: bool, cx: &App) {
     if shift && let Some(anchor) = r.acc_anchor.clone() {
         // (Accounts only: another program's window is picked by its own click, as Select all leaves them out.)
         let shown = shown_accounts(r, cx);
-        let mut own: Vec<&Value> = shown.iter().filter(|a| !foreign(a)).collect();
+        let mut own: Vec<&AccountDto> = shown.iter().filter(|a| !foreign(a)).collect();
         // In the order on screen: the cards come in sections (needs a look, open here, the rest), so a range by the
         // sorted list picked accounts that weren't between the two clicks.
-        let listed = cx.try_global::<menu::Ui>().and_then(|u| u.list).unwrap_or(r.state.pointer("/settings/layout").and_then(Value::as_str) != Some("cards"));
+        let listed = cx.try_global::<menu::Ui>().and_then(|u| u.list).unwrap_or(r.state.settings.as_ref().map(|x| &x.layout).map(|v| v.as_str()) != Some("cards"));
         if !r.acc_win && !listed {
-            let not_open = |a: &Value| !is_local(a) && !launching(a);
+            let not_open = |a: &AccountDto| !is_local(a) && !launching(a);
             own.sort_by_key(|a| if not_open(a) { if signed_out(a) || banned(a) { 0 } else { 2 } } else { 1 });
         }
         let ids: Vec<String> = own.into_iter().map(id_of).collect();
@@ -1074,13 +1091,13 @@ struct Lane {
     name: String,
     place: Option<i64>,
     icon: Option<String>,
-    items: Vec<Value>,
+    items: Vec<AccountDto>,
     kicked: usize,
     ram: f64,
 }
 
 /// The open accounts by game: a game with one cut off first, then the most windows; the Roblox menu ("No game") last.
-fn lanes(root: &Root, shown: &[Value], cx: &App) -> Vec<Lane> {
+fn lanes(root: &Root, shown: &[AccountDto], cx: &App) -> Vec<Lane> {
     let no_game = root.tr("mon.noGame");
     let loading = root.tr("act.gameLoading");
     let mut out: Vec<Lane> = Vec::new();
@@ -1123,22 +1140,22 @@ fn lanes(root: &Root, shown: &[Value], cx: &App) -> Vec<Lane> {
 /// game the accounts play here, each window a tile (its picture, face, name, time, RAM); then the accounts not open.
 /// A tile or a card is a tick box: the bar at the foot acts on those picked (play, rejoin, close).
 /// The cards the page shows: the search, the filter and the group applied, sorted, other PCs' after.
-fn shown_accounts(root: &Root, cx: &App) -> std::rc::Rc<Vec<Value>> {
+fn shown_accounts(root: &Root, cx: &App) -> std::rc::Rc<Vec<AccountDto>> {
     let query = root.acc_search.read(cx).value().to_string();
     // The list layout is a part a group: the accounts go by group first, those in none last, each group in the order
     // picked. So the arrow keys and a range picked with Shift go the way the page reads.
-    let grouped = cx.try_global::<menu::Ui>().and_then(|u| u.list).unwrap_or_else(|| root.state.pointer("/settings/layout").and_then(Value::as_str) != Some("cards"));
+    let grouped = cx.try_global::<menu::Ui>().and_then(|u| u.list).unwrap_or_else(|| root.state.settings.as_ref().map(|x| &x.layout).map(|v| v.as_str()) != Some("cards"));
     let key = ShownKey { grouped, ..shown_key(root, query.clone(), Some(root.acc_filter), root.acc_group.clone(), cx) };
     cached(&SHOWN, key, || {
         let all = root.accounts();
         // (A group picked that no account is in any more counts as none.)
-        let group = root.acc_group.clone().filter(|g| all.iter().any(|a| s(a, "group") == g));
-        let mut shown: Vec<Value> = all.iter().filter(|a| passes(a, root.acc_filter, &query)).filter(|a| group.as_deref().is_none_or(|g| s(a, "group") == g)).cloned().collect();
+        let group = root.acc_group.clone().filter(|g| all.iter().any(|a| a.group.as_str() == g));
+        let mut shown: Vec<AccountDto> = all.iter().filter(|a| passes(a, root.acc_filter, &query)).filter(|a| group.as_deref().is_none_or(|g| a.group.as_str() == g)).cloned().collect();
         sort(root, &mut shown);
         if grouped {
             // (Keeps the order within a group: this sort is stable.)
             shown.sort_by_cached_key(|a| {
-                let g = s(a, "group");
+                let g = a.group.as_str();
                 (g.is_empty(), Natural(folded(g)), g.to_string())
             });
         }
@@ -1164,16 +1181,16 @@ pub enum Key {
 
 /// Does what the key says; false when it says nothing here (the key then goes on as usual).
 pub fn key(r: &mut Root, k: Key, window: &mut Window, cx: &mut Context<Root>) -> bool {
-    let picked: Vec<Value> = r.accounts().iter().filter(|a| r.selected.contains(s(a, "id"))).cloned().collect();
+    let picked: Vec<AccountDto> = r.accounts().iter().filter(|a| r.selected.contains(a.id.as_str())).cloned().collect();
     let own: Vec<String> = picked.iter().filter(|a| !foreign(a)).map(id_of).collect();
     match k {
         Key::All => {
             // (As the header's Select all: accounts only, not another program's windows.)
-            let shown: Vec<Value> = shown_accounts(r, cx).iter().filter(|a| !foreign(a)).cloned().collect();
+            let shown: Vec<AccountDto> = shown_accounts(r, cx).iter().filter(|a| !foreign(a)).cloned().collect();
             if shown.is_empty() {
                 return false;
             }
-            let farm: Vec<String> = shown.iter().filter(|a| !a.get("isMain").and_then(Value::as_bool).unwrap_or(false)).map(id_of).collect();
+            let farm: Vec<String> = shown.iter().filter(|a| !a.is_main).map(id_of).collect();
             let all: std::collections::HashSet<String> = if farm.is_empty() { shown.iter().map(id_of).collect() } else { farm.into_iter().collect() };
             // (Again with all of them picked: none.)
             r.selected = if r.selected == all { Default::default() } else { all };
@@ -1235,7 +1252,7 @@ fn ask_delete(r: &mut Root, ids: Vec<String>, names: Vec<String>, window: &mut W
 /// The layout shown: cards or a list, as picked here or as the app's settings keep it ("layout", as app.js sent it).
 /// A list until cards are picked (the setting is "" until first chosen).
 fn as_list(root: &Root, cx: &mut App) -> bool {
-    let kept = root.state.pointer("/settings/layout").and_then(Value::as_str) != Some("cards");
+    let kept = root.state.settings.as_ref().map(|x| &x.layout).map(|v| v.as_str()) != Some("cards");
     let picked = cx.try_global::<menu::Ui>().and_then(|u| u.list);
     // (Once the settings say the same, they lead again: another vault brings its own.)
     if picked == Some(kept) {
@@ -1255,7 +1272,7 @@ pub fn accounts(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEle
     shot_place(cx);
     let all = root.accounts();
     let shown = shown_accounts(root, cx);
-    let picked: Vec<Value> = all.iter().filter(|a| root.selected.contains(s(a, "id"))).cloned().collect();
+    let picked: Vec<AccountDto> = all.iter().filter(|a| root.selected.contains(a.id.as_str())).cloned().collect();
     let inner = width - 2. * SIDE_PAD;
     let rows = as_list(root, cx);
 
@@ -1298,7 +1315,7 @@ pub fn accounts(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEle
             ),
         };
     } else if rows {
-        let own: Vec<&Value> = shown.iter().filter(|a| !foreign(a)).collect();
+        let own: Vec<&AccountDto> = shown.iter().filter(|a| !foreign(a)).collect();
         if !own.is_empty() {
             // Wide enough: the account clicked last in full beside the list (a list and its detail, as launchers lay
             // out a list of things to pick), else the first one picked, else the first one.
@@ -1306,8 +1323,8 @@ pub fn accounts(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEle
                 let focus = root
                     .acc_anchor
                     .as_deref()
-                    .and_then(|id| own.iter().copied().find(|a| s(a, "id") == id))
-                    .or_else(|| own.iter().copied().find(|a| root.selected.contains(s(a, "id"))))
+                    .and_then(|id| own.iter().copied().find(|a| a.id.as_str() == id))
+                    .or_else(|| own.iter().copied().find(|a| root.selected.contains(a.id.as_str())))
                     .unwrap_or(own[0]);
                 body = body.child(
                     div()
@@ -1449,7 +1466,7 @@ fn shot_place(cx: &mut Context<Root>) {
 /// The Roblox windows open now, a block per game with their live pictures (the old Game monitor), for the cards and the
 /// list alike: the games flow on the page's grid, each taking as many columns as it has windows (all of them at most,
 /// wrapping inside its own block past that), its head over its own tiles. None while no window is open.
-fn windows(root: &Root, shown: &[Value], inner: f32, cx: &mut Context<Root>) -> Option<Div> {
+fn windows(root: &Root, shown: &[AccountDto], inner: f32, cx: &mut Context<Root>) -> Option<Div> {
     let mut lanes = lanes(root, shown, cx);
     if lanes.is_empty() {
         return None;
@@ -1509,10 +1526,10 @@ fn monitor_grid(count: usize, width: f32, height: f32, detail_lines: usize, many
 
 /// The cards layout: what needs a look on top, a lane for each game played here with a tile a window, then the
 /// accounts not open.
-fn cards(root: &Root, mut body: Div, shown: &[Value], inner: f32, cx: &mut Context<Root>) -> Div {
-    let not_open = |a: &&Value| !is_local(a) && !launching(a);
-    let check: Vec<&Value> = shown.iter().filter(not_open).filter(|a| signed_out(a) || banned(a)).collect();
-    let idle: Vec<&Value> = shown.iter().filter(not_open).filter(|a| !signed_out(a) && !banned(a)).collect();
+fn cards(root: &Root, mut body: Div, shown: &[AccountDto], inner: f32, cx: &mut Context<Root>) -> Div {
+    let not_open = |a: &&AccountDto| !is_local(a) && !launching(a);
+    let check: Vec<&AccountDto> = shown.iter().filter(not_open).filter(|a| signed_out(a) || banned(a)).collect();
+    let idle: Vec<&AccountDto> = shown.iter().filter(not_open).filter(|a| !signed_out(a) && !banned(a)).collect();
     let (per, col_w) = grid_fit(inner, COL_MIN, GRID_GAP);
     // What needs a hand: one calm panel, a full-width row each with its fix lined up at the right.
     if !check.is_empty() {
@@ -1524,7 +1541,7 @@ fn cards(root: &Root, mut body: Div, shown: &[Value], inner: f32, cx: &mut Conte
         body = body.child(panel);
     }
     // Open here (or opening): cards as the others, their windows' pictures being on the Windows view.
-    let open: Vec<&Value> = shown.iter().filter(|a| !foreign(a) && (is_local(a) || launching(a))).collect();
+    let open: Vec<&AccountDto> = shown.iter().filter(|a| !foreign(a) && (is_local(a) || launching(a))).collect();
     if !open.is_empty() {
         let n = open.len();
         let lines = open.iter().map(|a| card_lines(root, a)).max().unwrap_or(0);
@@ -1558,7 +1575,7 @@ fn cards(root: &Root, mut body: Div, shown: &[Value], inner: f32, cx: &mut Conte
 }
 
 /// What is wrong with an account that needs a look, in plain words after its state: a sign-in to do again, a ban.
-fn look_hint(root: &Root, a: &Value) -> Option<String> {
+fn look_hint(root: &Root, a: &AccountDto) -> Option<String> {
     if rejoin_wait(a).is_some() {
         None
     } else if banned(a) {
@@ -1572,13 +1589,13 @@ fn look_hint(root: &Root, a: &Value) -> Option<String> {
 
 /// A row of the panel of what needs a look: the face, the name, what is wrong in plain words, then its fix (Sign in,
 /// Appeal, Cancel rejoin) in one column at the right, and the ⋮. A click picks it, as a card's.
-fn look_row(root: &Root, a: &Value, cx: &mut Context<Root>) -> impl IntoElement {
+fn look_row(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> impl IntoElement {
     let id = id_of(a);
     let on = root.selected.contains(&id);
     let (line, tone) = line_of(root, a);
     let hint = look_hint(root, a);
     let fix = action(root, a, "look", cx);
-    let user = s(a, "username").to_string();
+    let user = a.username.as_str().to_string();
     let pick = id.clone();
     // Its group, when Bloxkeep last opened it, its note: what the card had before it needed a look (review 2.1).
     let tags = tags_of(root, a);
@@ -1657,7 +1674,7 @@ struct Tally {
     local: usize,
     invalid: usize,
     banned: usize,
-    strays: Vec<Value>,
+    strays: Vec<AccountDto>,
     dropped: usize,
     look: usize,
     open: usize,
@@ -1668,7 +1685,7 @@ thread_local! {
     static TALLY: std::cell::RefCell<Option<(ShownKey, std::rc::Rc<Tally>)>> = const { std::cell::RefCell::new(None) };
 }
 
-fn tally(root: &Root, all: &[Value], typed: String, cx: &App) -> std::rc::Rc<Tally> {
+fn tally(root: &Root, all: &[AccountDto], typed: String, cx: &App) -> std::rc::Rc<Tally> {
     let key = shown_key(root, typed, Some(root.acc_filter), root.acc_group.clone(), cx);
     if let Some(t) = TALLY.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, t)| t.clone())) {
         return t;
@@ -1676,14 +1693,14 @@ fn tally(root: &Root, all: &[Value], typed: String, cx: &App) -> std::rc::Rc<Tal
     let typed = key.query.as_str();
     // The chips count the group picked and the search typed, as the list shows them ("All 500" over three rows read
     // wrong); in a group, empty ones go.
-    let picked_group = root.acc_group.clone().filter(|g| all.iter().any(|a| s(a, "group") == g));
-    let grouped: Vec<&Value> = all.iter().filter(|a| picked_group.as_deref().is_none_or(|g| s(a, "group") == g) && found(a, typed)).collect();
+    let picked_group = root.acc_group.clone().filter(|g| all.iter().any(|a| a.group.as_str() == g));
+    let grouped: Vec<&AccountDto> = all.iter().filter(|a| picked_group.as_deref().is_none_or(|g| a.group.as_str() == g) && found(a, typed)).collect();
     let strays = others(root, cx);
     let open = all.iter().filter(|a| is_local(a)).count() + strays.len();
     let names = groups::names(all);
     let now = root.acc_group.clone().filter(|g| names.contains(g));
-    let seen: Vec<&Value> = all.iter().filter(|a| passes(a, root.acc_filter, typed)).filter(|a| now.as_deref().is_none_or(|g| s(a, "group") == g)).collect();
-    let farm: Vec<String> = seen.iter().filter(|a| !a.get("isMain").and_then(Value::as_bool).unwrap_or(false)).map(|a| id_of(a)).collect();
+    let seen: Vec<&AccountDto> = all.iter().filter(|a| passes(a, root.acc_filter, typed)).filter(|a| now.as_deref().is_none_or(|g| a.group.as_str() == g)).collect();
+    let farm: Vec<String> = seen.iter().filter(|a| !a.is_main).map(|a| id_of(a)).collect();
     let pickable: Vec<String> = if farm.is_empty() { seen.iter().map(|a| id_of(a)).collect() } else { farm };
     let t = std::rc::Rc::new(Tally {
         playing: all.iter().filter(|a| in_game(a)).count(),
@@ -1707,7 +1724,7 @@ fn tally(root: &Root, all: &[Value], typed: String, cx: &App) -> std::rc::Rc<Tal
 /// The RAM of these accounts' windows on this PC, each as `ram_mb` gives it, with the windows and the app's figures
 /// looked up once (`ram_mb` alone looks through them all for every account). The figures change without the state,
 /// so the sum isn't kept.
-fn ram_total<'a>(root: &Root, accounts: impl Iterator<Item = &'a Value>, cx: &App) -> f64 {
+fn ram_total<'a>(root: &Root, accounts: impl Iterator<Item = &'a AccountDto>, cx: &App) -> f64 {
     let mut by_id: std::collections::HashMap<&str, &Value> = std::collections::HashMap::new();
     let mut by_pid: std::collections::HashMap<i64, &Value> = std::collections::HashMap::new();
     let windows = root.windows(cx);
@@ -1726,18 +1743,18 @@ fn ram_total<'a>(root: &Root, accounts: impl Iterator<Item = &'a Value>, cx: &Ap
         .filter(|a| is_local(a))
         .filter_map(|a| {
             // (As window_of: another PC's window by its handle, an account's by its process.)
-            let w = if foreign(a) { by_id.get(s(a, "hwnd")) } else { a.pointer("/session/pid").and_then(Value::as_i64).filter(|p| *p > 0).and_then(|p| by_pid.get(&p)) };
+            let w = if foreign(a) { by_id.get(a.foreign.as_deref().unwrap_or_default()) } else { a.pid().and_then(|p| by_pid.get(&p)) };
             if let Some(mb) = w.and_then(|w| w.get("ramMb")).and_then(Value::as_f64).filter(|m| *m > 0.) {
                 return Some(mb);
             }
-            figures.get(s(a, "id")).and_then(|m| m.get("ramMb")?.as_f64())
+            figures.get(a.id.as_str()).and_then(|m| m.get("ramMb")?.as_f64())
         })
         .sum()
 }
 
 /// The title and count with a quiet summary under them (who plays, their RAM, what needs a look), the search and Add on
 /// that line; the filters under them, and at their right one row of quiet tools, all of one height.
-fn header(root: &Root, all: &[Value], width: f32, rows: bool, cx: &mut Context<Root>) -> impl IntoElement {
+fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx: &mut Context<Root>) -> impl IntoElement {
     // Short of room (a window about 1180 wide): the tools keep the value chosen and drop their names.
     let compact = width < 1300.;
     // Cards or a list (the web page's layout switch): kept by the app with the sort, so it is the same next time.
@@ -1818,7 +1835,7 @@ fn header(root: &Root, all: &[Value], width: f32, rows: bool, cx: &mut Context<R
     }
     // The group shown, when the accounts have any (picked in the Group tool beside Sort: pages/accounts/groups.rs).
     // The order: kept by the app, so it is the same next time; under it, the order Play opens the picked accounts in.
-    let how = root.state.pointer("/settings/sort").and_then(Value::as_str).unwrap_or("name").to_string();
+    let how = root.state.settings.as_ref().map(|x| &x.sort).map(|v| v.as_str()).unwrap_or("name").to_string();
     let mut items: Vec<DropItem> = ["name", "status", "recent", "order"]
         .into_iter()
         .map(|key| {
@@ -1826,8 +1843,8 @@ fn header(root: &Root, all: &[Value], width: f32, rows: bool, cx: &mut Context<R
                 // Shown at once: the app only remembers this one and sends no new state for it (set_settings' "quick"
                 // keys: the web page showed it itself), so the list kept its old order until some other change came.
                 r.edit_state(cx, |s| {
-                    if let Some(now) = s.pointer_mut("/settings/sort") {
-                        *now = json!(key);
+                    if let Some(st) = s.settings.as_mut() {
+                        st.sort = key.to_string();
                     }
                 });
                 r.send("setSettings", json!({ "sort": key }));
@@ -1932,7 +1949,7 @@ fn header(root: &Root, all: &[Value], width: f32, rows: bool, cx: &mut Context<R
         )
         // No Roblox on this PC: nothing can open until it is installed (the web page's sidebar card); Get Roblox opens
         // Roblox's download page.
-        .when(root.state.get("robloxInstalled").and_then(Value::as_bool) == Some(false), |d| {
+        .when(!root.state.roblox_installed, |d| {
             d.child(
                 div()
                     .flex()
@@ -1987,7 +2004,7 @@ fn header(root: &Root, all: &[Value], width: f32, rows: bool, cx: &mut Context<R
         })
         // Multi-Roblox off: opening one more account closes the window before it (the web page said so in its
         // sidebar card, "Off: one Roblox window at a time", and in Multi-Roblox's box); said here, where Play is.
-        .when(root.state.pointer("/multi/enabled").and_then(Value::as_bool) == Some(false) && all.len() > 1, |d| {
+        .when(Some(root.state.multi.enabled) == Some(false) && all.len() > 1, |d| {
             d.child(
                 div()
                     .flex()
@@ -2082,13 +2099,13 @@ fn icon_menu(root: &Root, key: &'static str, button: IconButton, width: f32, lin
 }
 
 /// The header's ⋮ (app.js's tools-menu): check every sign-in, the launch order, close or end every Roblox, the guide.
-fn tools_menu(root: &Root, all: &[Value], cx: &mut Context<Root>) -> Div {
+fn tools_menu(root: &Root, all: &[AccountDto], cx: &mut Context<Root>) -> Div {
     let some = !all.is_empty();
     let act = |f: fn(&mut Root, &mut Window, &mut Context<Root>)| -> Option<DropAct> { Some(std::rc::Rc::new(f)) };
     let mut lines: Vec<MenuLine> = Vec::new();
     if some {
         // (Greyed while a check runs, as app.js's S.app.checking.)
-        let checking = root.state.get("checking").and_then(Value::as_bool).unwrap_or(false);
+        let checking = root.state.checking;
         lines.push(Some(("refresh", root.tr("m.checkAll"), false, if checking { None } else { act(|r, _, cx| check_accounts(r, Vec::new(), cx)) })));
     }
     if all.len() > 1 {
@@ -2189,7 +2206,7 @@ pub(crate) fn drop_list(root: &Root, key: &'static str, mark: &'static str, name
 
 /// A window in trouble: dropped, held by Roblox's bot check, signed out in its window. It stands on a red base, its
 /// state in words on it.
-fn trouble(a: &Value) -> bool {
+fn trouble(a: &AccountDto) -> bool {
     !foreign(a) && (is_kicked(a) || held(a) || (is_local(a) && conn(a) == "signedout"))
 }
 
@@ -2205,8 +2222,8 @@ fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, lines: usize, m
     let windows = root.windows(cx);
     // Bloxkeep's accounts by id; the other windows by their handle (closed one by one, as the Game monitor did).
     let ids: Vec<String> = l.items.iter().filter(|a| !foreign(a)).map(id_of).collect();
-    let strays: Vec<String> = l.items.iter().filter(|a| foreign(a)).map(|a| s(a, "hwnd").to_string()).collect();
-    let dropped: Vec<Value> = l.items.iter().filter(|a| is_kicked(a) && !foreign(a)).cloned().collect();
+    let strays: Vec<String> = l.items.iter().filter(|a| foreign(a)).map(|a| a.foreign.as_deref().unwrap_or_default().to_string()).collect();
+    let dropped: Vec<AccountDto> = l.items.iter().filter(|a| is_kicked(a) && !foreign(a)).cloned().collect();
     let any_hidden = l.items.iter().any(hidden);
     let gicon = l.icon.as_deref().and_then(|u| images::pic_sq(u, GROUP_PIC, cx));
     // The game's own colour, from its icon: the base its icon and its windows' tiles stand on.
@@ -2219,7 +2236,7 @@ fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, lines: usize, m
         meta.push((root.i18n.tn("mon.nBad", l.kicked as i64, &[]), Some(c(WARN))));
     }
     // How its windows are doing (the old monitor's lane head): still joining, playing.
-    let how = |a: &Value| if foreign(a) { window_of(&windows, a).map(|w| s(w, "status").to_string()).unwrap_or_default() } else { conn(a).to_string() };
+    let how = |a: &AccountDto| if foreign(a) { window_of(&windows, a).map(|w| s(w, "status").to_string()).unwrap_or_default() } else { conn(a).to_string() };
     let joining = l.items.iter().filter(|a| how(a) == "joining").count();
     let playing = l.items.iter().filter(|a| how(a) == "ingame").count();
     if joining > 0 {
@@ -2443,7 +2460,7 @@ fn still_of(_h: &str, _cx: &mut Context<Root>) -> Option<std::sync::Arc<RenderIm
 }
 
 /// The lines of facts a tile has under its state: its chips and Robux, its note.
-fn tile_lines(root: &Root, a: &Value) -> usize {
+fn tile_lines(root: &Root, a: &AccountDto) -> usize {
     if foreign(a) {
         return 0;
     }
@@ -2453,8 +2470,8 @@ fn tile_lines(root: &Root, a: &Value) -> usize {
 
 /// `lines`: the most lines of facts a tile on the page has (`tile_lines`), so all of them are one height.
 /// The server a window is in (Roblox's job id), from its log for an account, from the window list for another window.
-fn job_of(windows: &[Value], a: &Value) -> Option<String> {
-    let j = if foreign(a) { window_of(windows, a).and_then(|w| w.get("jobId")).and_then(Value::as_str) } else { a.pointer("/session/jobId").and_then(Value::as_str) };
+fn job_of(windows: &[Value], a: &AccountDto) -> Option<String> {
+    let j = if foreign(a) { window_of(windows, a).and_then(|w| w.get("jobId")).and_then(Value::as_str) } else { a.session.as_ref().and_then(|x| x.job_id.as_deref()) };
     j.filter(|j| !j.is_empty()).map(str::to_string)
 }
 
@@ -2469,7 +2486,7 @@ const SRV_TONES: [u32; 4] = [0x60a5fa, 0xf472b6, 0x34d399, 0xfbbf24];
 /// front, as the old Game monitor did; the round tick (or Ctrl+click) picks the account for the bar.
 /// `compact`: one of many windows (MON_MANY): the picture, the name, the state, the RAM and Close with the menu; the
 /// handle, playing time, PID, chips, note, day strip, Main and Edit go (Edit stays in the menu).
-fn tile(root: &Root, a: &Value, w: f32, lines: usize, srv: Option<char>, compact: bool, cx: &mut Context<Root>) -> Hot {
+fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Option<char>, compact: bool, cx: &mut Context<Root>) -> Hot {
     const INSET_PAD: f32 = 6.;
     let lines = if compact { 0 } else { lines };
     want_strips(root, cx);
@@ -2799,7 +2816,7 @@ fn act(r: &mut Root, cmd: &'static str, args: Value, cx: &mut Context<Root>, don
 pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::component::dialog::DialogEntrance;
-    let order: Vec<String> = r.state.pointer("/settings/launchOrder").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let order: Vec<String> = r.state.settings.as_ref().map(|x| x.launch_order.iter().map(|g| g.to_string()).collect()).unwrap_or_default();
     let mut ids: Vec<String> = r.accounts().iter().map(id_of).collect();
     if ids.is_empty() {
         r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
@@ -2818,7 +2835,7 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             let people = r
                 .order_edit
                 .iter()
-                .map(|id| r.accounts().iter().find(|a| s(a, "id") == id).map(|a| (label(a), s(a, "avatarUrl").to_string())).unwrap_or_default())
+                .map(|id| r.accounts().iter().find(|a| a.id.as_str() == id).map(|a| (label(a), a.avatar_url.as_deref().unwrap_or_default().to_string())).unwrap_or_default())
                 .collect();
             (
                 people,
@@ -2884,7 +2901,7 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 
 /// Every Roblox window laid out on the main screen, as Settings › Launching says, and how many were (app.js's arrange).
 pub fn arrange(r: &mut Root, cx: &mut Context<Root>) {
-    let monitor = r.state.get("monitors").and_then(Value::as_array).and_then(|l| l.iter().find(|m| m.get("primary").and_then(Value::as_bool) == Some(true))).and_then(|m| m.get("index")).and_then(Value::as_i64).unwrap_or(0);
+    let monitor = Some(&r.state.monitors).and_then(|l| l.iter().find(|m| m.get("primary").and_then(Value::as_bool) == Some(true))).and_then(|m| m.get("index")).and_then(Value::as_i64).unwrap_or(0);
     act(r, "arrangeWindows", json!({ "monitor": monitor }), cx, |r, v| {
         let n = v.as_i64().unwrap_or(0);
         r.toast = Some(if n > 0 { (r.i18n.tn("t.arranged", n, &[("n", &n.to_string())]), "ok".into()) } else { (r.tr("t.noWindows"), "info".into()) });
@@ -2941,13 +2958,12 @@ fn check_accounts(r: &mut Root, ids: Vec<String>, cx: &mut Context<Root>) {
 
 /// More for the picked accounts, as the web page's account menu: check their sign-ins, main account, hide or show
 /// their windows, another server, roblox.com and Copy for one account, force close, and Delete (after a question).
-fn more(root: &Root, picked: &[Value], cx: &mut Context<Root>) -> Div {
+fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -> Div {
     let open = root.acc_menu;
     let ids: Vec<String> = picked.iter().filter(|a| !foreign(a)).map(id_of).collect();
     let local: Vec<String> = picked.iter().filter(|a| !foreign(a) && is_local(a)).map(id_of).collect();
     let one = (ids.len() == 1).then(|| picked.iter().find(|a| !foreign(a)).cloned()).flatten();
-    let flag = |a: &Value, k: &str| a.get(k).and_then(Value::as_bool).unwrap_or(false);
-    let all_main = !ids.is_empty() && picked.iter().filter(|a| !foreign(a)).all(|a| flag(a, "isMain"));
+    let all_main = !ids.is_empty() && picked.iter().filter(|a| !foreign(a)).all(|a| a.is_main);
     let any_hidden = picked.iter().any(hidden);
     let row = |key: &'static str, icon_name: &'static str, label: String, danger: bool| {
         menu_row(key)
@@ -3036,7 +3052,7 @@ fn more(root: &Root, picked: &[Value], cx: &mut Context<Root>) -> Div {
                 cx.notify();
             })));
         }
-        let monitor = root.state.get("monitors").and_then(Value::as_array).and_then(|l| l.iter().find(|m| m.get("primary").and_then(Value::as_bool) == Some(true))).and_then(|m| m.get("index")).and_then(Value::as_i64).unwrap_or(0);
+        let monitor = Some(&root.state.monitors).and_then(|l| l.iter().find(|m| m.get("primary").and_then(Value::as_bool) == Some(true))).and_then(|m| m.get("index")).and_then(Value::as_i64).unwrap_or(0);
         menu = menu.child(row("am-arrange", "grid", root.tr("m.arrange"), false).on_click(cx.listener(move |r, _, _, cx| {
             r.acc_menu = false;
             act(r, "arrangeWindows", json!({ "monitor": monitor }), cx, |r, v| {
@@ -3063,8 +3079,8 @@ fn more(root: &Root, picked: &[Value], cx: &mut Context<Root>) -> Div {
     }
     if let Some(a) = one {
         let id = id_of(&a);
-        let vng = s(&a, "realm") == "vng";
-        let (has_pw, has_code) = (flag(&a, "hasPassword"), flag(&a, "hasAuthenticator"));
+        let vng = a.realm.as_str() == "vng";
+        let (has_pw, has_code) = (a.has_password, a.has_authenticator);
         menu = menu.child(line());
         {
             let id = id.clone();
@@ -3228,16 +3244,16 @@ fn day_strip(root: &Root, id: &str) -> Stateful<Div> {
 }
 
 /// "Opened 9 days ago" (from Bloxkeep, the last time), or "Never opened".
-fn opened_of(root: &Root, a: &Value) -> String {
-    match a.get("lastUsed").and_then(Value::as_str).and_then(crate::time::iso_secs) {
+fn opened_of(root: &Root, a: &AccountDto) -> String {
+    match a.last_used.map(|t| t.unix_secs()) {
         Some(t) => root.i18n.tv("card.opened", &[("t", &crate::time::ago(crate::time::now_secs() - t, &root.i18n))]),
         None => root.tr("card.never"),
     }
 }
 
 /// "@username · Display name" under a name (the display name only when the name shown isn't it already).
-fn handle_of(a: &Value) -> Option<String> {
-    let (user, display, shown) = (s(a, "username"), s(a, "displayName"), label(a));
+fn handle_of(a: &AccountDto) -> Option<String> {
+    let (user, display, shown) = (a.username.as_str(), a.display_name.as_str(), label(a));
     let mut parts = Vec::new();
     if !user.is_empty() {
         parts.push(format!("@{user}"));
@@ -3249,8 +3265,8 @@ fn handle_of(a: &Value) -> Option<String> {
 }
 
 /// The note a user wrote on an account (Edit), when there is one.
-fn note_of(a: &Value) -> Option<String> {
-    Some(s(a, "note").trim()).filter(|n| !n.is_empty()).map(str::to_string)
+fn note_of(a: &AccountDto) -> Option<String> {
+    Some(a.note.trim()).filter(|n| !n.is_empty()).map(str::to_string)
 }
 
 /// A quiet line of facts under a card's state: an icon, then the words, cut at the card's edge.
@@ -3268,13 +3284,13 @@ fn small_line(mark: &'static str, text: String) -> Div {
 }
 
 /// "Opened 9 days ago" as a quiet line, with "Last launched from this app" under the mouse (Accounts.tsx's title).
-fn last_line(root: &Root, a: &Value, text: String) -> Stateful<Div> {
+fn last_line(root: &Root, a: &AccountDto, text: String) -> Stateful<Div> {
     let tip: SharedString = root.tr("card.lastTip").into();
     div().id(SharedString::from(format!("last-{}", id_of(a)))).min_w_0().child(small_line("history", text)).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
 }
 
 /// The small words a card or tile carries after the name: Main, and the group it is in.
-fn tags_of(root: &Root, a: &Value) -> Vec<Div> {
+fn tags_of(root: &Root, a: &AccountDto) -> Vec<Div> {
     let mut out = Vec::new();
     // A tag with what it means under the mouse (Accounts.tsx's titles).
     let id = id_of(a);
@@ -3282,22 +3298,22 @@ fn tags_of(root: &Root, a: &Value) -> Vec<Div> {
         let tip: SharedString = tip.into();
         div().flex_none().child(div().id(SharedString::from(format!("{key}-{id}"))).child(el).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
     };
-    if a.get("isMain").and_then(Value::as_bool).unwrap_or(false) {
+    if a.is_main {
         out.push(explained("main-tag", tag(root.tr("card.main"), TEXT_2), root.tr("card.mainTip")));
     }
     // Roblox VNG's, as the list's row says (Accounts.tsx's card).
-    if s(a, "realm") == "vng" {
+    if a.realm.as_str() == "vng" {
         out.push(explained("vng-tag", tag("VNG".to_string(), ONLINE), root.tr("card.vngTip")));
     }
     // The Roblox its open window runs ("0.742"), unless it is the old build (that one has its own tag).
-    if is_local(a) && !a.pointer("/session/oldBuild").and_then(Value::as_bool).unwrap_or(false) {
-        if let Some(v) = a.pointer("/session/robloxVersion").and_then(Value::as_str).filter(|v| !v.is_empty()) {
+    if is_local(a) && !a.session.as_ref().map(|x| x.old_build).unwrap_or(false) {
+        if let Some(v) = a.session.as_ref().and_then(|x| x.roblox_version.as_deref()).filter(|v| !v.is_empty()) {
             out.push(tag(v.split('.').take(2).collect::<Vec<_>>().join("."), MUTED));
         }
     }
     // (Its group gives way where the line is short, cut with "…": a long one, at its own width, squeezed the
     // account's name to nothing and pushed its Robux out past the card's edge: the shots with long names, 2026-11-18.)
-    if let Some(g) = Some(s(a, "group").trim()).filter(|g| !g.is_empty()) {
+    if let Some(g) = Some(a.group.as_str().trim()).filter(|g| !g.is_empty()) {
         out.push(tag("", TEXT_2).flex_shrink(1.).min_w(px(36.)).max_w(px(140.)).child(div().min_w_0().truncate().child(g.to_string())));
     }
     // Auto-rejoin on: its mark beside the chips, as the web page's card has (review 2.1).
@@ -3319,9 +3335,9 @@ fn tags_of(root: &Root, a: &Value) -> Vec<Div> {
 
 /// The star: this account is a main account, or no longer (its menu's "Main account" does the same). On the card
 /// itself, since people didn't find where a main account is set; lit while it is one.
-fn main_button(root: &Root, a: &Value, at: &str, size: f32, cx: &mut Context<Root>) -> Div {
+fn main_button(root: &Root, a: &AccountDto, at: &str, size: f32, cx: &mut Context<Root>) -> Div {
     let id = id_of(a);
-    let on = a.get("isMain").and_then(Value::as_bool).unwrap_or(false);
+    let on = a.is_main;
     let key = SharedString::from(format!("{at}-main-{id}"));
     let tip: SharedString = root.tr(if on { "card.mainOn" } else { "card.mainSet" }).into();
     // Its outline alone while it isn't one (the star's inner part left clear), all of it in the face colour once it is:
@@ -3342,7 +3358,7 @@ fn main_button(root: &Root, a: &Value, at: &str, size: f32, cx: &mut Context<Roo
 }
 
 /// Edit (the pencil): the account's form, as F2 and its menu's Edit open it.
-fn edit_button(root: &Root, a: &Value, at: &str, size: f32, cx: &mut Context<Root>) -> Div {
+fn edit_button(root: &Root, a: &AccountDto, at: &str, size: f32, cx: &mut Context<Root>) -> Div {
     let id = id_of(a);
     let key = SharedString::from(format!("{at}-edit-{id}"));
     no_pick(IconButton::new(key, "edit").size(size).tip(root.tr("card.editTip")).on_click(cx.listener(move |r, _, window, cx| crate::pages::account_form::open(r, Some(id.clone()), window, cx))))
@@ -3350,7 +3366,7 @@ fn edit_button(root: &Root, a: &Value, at: &str, size: f32, cx: &mut Context<Roo
 
 /// What a card says under its name: its state, when Bloxkeep last opened it (when the state doesn't say so already:
 /// online, playing elsewhere), and its note. Today is the strip at its foot.
-fn card_facts(root: &Root, a: &Value) -> (String, u32, Option<String>, Option<String>) {
+fn card_facts(root: &Root, a: &AccountDto) -> (String, u32, Option<String>, Option<String>) {
     let (line, tone) = line_of(root, a);
     let opened = opened_of(root, a);
     let opened = (line != opened && line != root.tr("card.never")).then_some(opened);
@@ -3359,7 +3375,7 @@ fn card_facts(root: &Root, a: &Value) -> (String, u32, Option<String>, Option<St
 
 /// The lines a card has under its state: when it was opened, and its note. Every card in the grid takes as many as the
 /// fullest one, so the rows stay one height.
-fn card_lines(root: &Root, a: &Value) -> usize {
+fn card_lines(root: &Root, a: &AccountDto) -> usize {
     let (_, _, opened, note) = card_facts(root, a);
     opened.is_some() as usize + note.is_some() as usize
 }
@@ -3374,7 +3390,7 @@ fn card_h(lines: usize) -> f32 {
 }
 
 /// `lines`: the most lines of facts a card in its grid has, so all of them are one height.
-fn card(root: &Root, a: &Value, w: f32, lines: usize, cx: &mut Context<Root>) -> impl IntoElement {
+fn card(root: &Root, a: &AccountDto, w: f32, lines: usize, cx: &mut Context<Root>) -> impl IntoElement {
     want_strips(root, cx);
     let id = id_of(a);
     let on = root.selected.contains(&id);
@@ -3519,7 +3535,7 @@ fn play_picked(r: &mut Root, ids: &[String], cx: &mut Context<Root>) {
 
 /// The picked accounts played (Enter in the game box or the Job ID box, as app.js's launch([...S.selected])).
 pub fn play_selected(r: &mut Root, cx: &mut Context<Root>) {
-    let own: Vec<String> = r.accounts().iter().filter(|a| r.selected.contains(s(a, "id")) && !foreign(a)).map(id_of).collect();
+    let own: Vec<String> = r.accounts().iter().filter(|a| r.selected.contains(a.id.as_str()) && !foreign(a)).map(id_of).collect();
     r.play(&own, cx);
 }
 
@@ -3699,13 +3715,13 @@ fn browse_servers(root: &Root, compact: bool, cx: &mut Context<Root>) -> Option<
 
 /// At the foot while some are picked: their faces and count, then what can be done for them: play (the game box,
 /// games played lately, Play), rejoin those cut off, close those open; the profile when one is picked.
-fn bar(root: &Root, picked: &[Value], width: f32, cx: &mut Context<Root>) -> impl IntoElement {
+fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Context<Root>) -> impl IntoElement {
     // Short of room (a window about 1180 wide): the bar's tools keep their icons, their words the tips.
     let compact = width < 1300.;
     let n = picked.len();
-    let dropped: Vec<Value> = picked.iter().filter(|a| is_kicked(a)).cloned().collect();
+    let dropped: Vec<AccountDto> = picked.iter().filter(|a| is_kicked(a)).cloned().collect();
     let open: Vec<String> = picked.iter().filter(|a| is_local(a) || launching(a)).map(id_of).collect();
-    let profile = (n == 1).then(|| picked[0].get("userId").and_then(Value::as_i64)).flatten().filter(|u| *u > 0);
+    let profile = (n == 1).then(|| Some(picked[0].user_id as i64)).flatten().filter(|u| *u > 0);
     let game = root.game.as_ref().filter(|g| g.get("ok").and_then(Value::as_bool) == Some(true));
     let gpic = game.and_then(|g| g.get("iconUrl").and_then(Value::as_str)).filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 34., cx));
     let has_game = !root.place.read(cx).value().trim().is_empty();
@@ -3716,9 +3732,9 @@ fn bar(root: &Root, picked: &[Value], width: f32, cx: &mut Context<Root>) -> imp
     let current = game.and_then(|g| g.get("placeId").and_then(Value::as_i64));
     let recents: Vec<Value> = root
         .state
-        .pointer("/settings/recentGames")
-        .and_then(Value::as_array)
-        .map(|l| l.iter().filter(|r| r.get("placeId").and_then(Value::as_i64) != current).take(3).cloned().collect())
+        .settings
+        .as_ref()
+        .map(|st| st.recent_games.iter().filter(|r| r.get("placeId").and_then(Value::as_i64) != current).take(3).cloned().collect())
         .unwrap_or_default();
     let verb = root.tr(if has_game { "dock.play" } else { "dock.openHome" });
     let k = playable.len();
@@ -3739,7 +3755,7 @@ fn bar(root: &Root, picked: &[Value], width: f32, cx: &mut Context<Root>) -> imp
         });
 
     // (Also while opening: the ones picked are then all opening, and Stop stands in Play's place.)
-    let opening = root.state.get("launching").and_then(Value::as_bool).unwrap_or(false);
+    let opening = root.state.launching;
     // (And for Ctrl+L or "/" with none picked: the bar is there for its game box, which they focus.)
     let wanted = cx.try_global::<menu::Ui>().is_some_and(|u| u.place_wanted == Some(root.nav));
     let play = (k > 0 || opening || wanted).then(|| {
@@ -3917,5 +3933,5 @@ fn dock_info(root: &Root, has_game: bool, cx: &mut Context<Root>) -> Div {
 
 /// An account's name as the page shows it, by its id (None when it is gone).
 pub(crate) fn label_by_id(root: &Root, id: &str) -> Option<String> {
-    root.accounts().iter().find(|a| s(a, "id") == id).map(label)
+    root.accounts().iter().find(|a| a.id.as_str() == id).map(label)
 }

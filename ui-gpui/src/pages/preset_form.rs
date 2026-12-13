@@ -207,14 +207,14 @@ fn tri_of(v: &Value, k: &str) -> Option<bool> {
 
 /// Opens the form: a preset to edit, or a new one (the accounts picked on the Accounts page, the game in its box).
 pub fn open(r: &mut Root, p: Option<Value>, window: &mut Window, cx: &mut Context<Root>) {
-    let accounts: Vec<Value> = r.accounts().to_vec();
+    let accounts: Vec<crate::shell::AccountDto> = r.accounts().to_vec();
     if accounts.is_empty() {
         r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
         cx.notify();
         return;
     }
     let is_new = p.is_none();
-    let rank: Vec<String> = r.state.pointer("/settings/launchOrder").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let rank: Vec<String> = r.state.settings.as_ref().map(|x| x.launch_order.iter().map(|g| g.to_string()).collect()).unwrap_or_default();
     let pos = |id: &str| rank.iter().position(|x| x == id).unwrap_or(usize::MAX);
     let base = p.unwrap_or_else(|| {
         let mut ids: Vec<String> = r.selected.iter().cloned().collect();
@@ -223,11 +223,11 @@ pub fn open(r: &mut Root, p: Option<Value>, window: &mut Window, cx: &mut Contex
         let name = r.game.as_ref().filter(|g| g.get("ok").and_then(Value::as_bool) == Some(true)).map(|g| s(g, "name").to_string()).unwrap_or_default();
         json!({ "name": name, "accountIds": ids, "placeInput": place, "server": "any", "jobId": "", "followPlayer": "", "delaySeconds": null, "schedule": null })
     });
-    let all_ids: HashSet<&str> = accounts.iter().map(|a| s(a, "id")).collect();
+    let all_ids: HashSet<&str> = accounts.iter().map(|a| a.id.as_str()).collect();
     let saved: Vec<String> = base.get("accountIds").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     let chosen: Vec<String> = saved.iter().filter(|id| all_ids.contains(id.as_str())).cloned().collect();
     let gone = saved.len() - chosen.len();
-    let mut rest: Vec<String> = accounts.iter().map(|a| s(a, "id").to_string()).filter(|id| !chosen.contains(id)).collect();
+    let mut rest: Vec<String> = accounts.iter().map(|a| a.id.clone()).filter(|id| !chosen.contains(id)).collect();
     rest.sort_by_key(|id| pos(id));
     let ticked: HashSet<String> = chosen.iter().cloned().collect();
     let order: Vec<String> = chosen.into_iter().chain(rest).collect();
@@ -811,7 +811,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     let place_set = !place.is_empty() || f.game.is_some();
     let server = if place_set || f.server == "follow" { f.server.clone() } else { "any".into() };
     let accounts = root.accounts();
-    let accounts_by_id: std::collections::HashMap<_, _> = accounts.iter().map(|a| (s(a, "id"), a)).collect();
+    let accounts_by_id: std::collections::HashMap<_, _> = accounts.iter().map(|a| (a.id.as_str(), a)).collect();
     let by_id = |id: &str| accounts_by_id.get(id).copied();
 
     // Name and game.
@@ -864,7 +864,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         // to the form's foot.
         scroll_list("ps-found-list", &crate::scrolled::handle("ps-found-list"), 216., rows)
     };
-    let recent: Vec<Value> = root.state.pointer("/settings/recentGames").and_then(Value::as_array).map(|l| l.iter().take(6).cloned().collect()).unwrap_or_default();
+    let recent: Vec<Value> = root.state.settings.as_ref().map(|x| &x.recent_games).map(|l| l.iter().take(6).cloned().collect()).unwrap_or_default();
     let pick_row = |list: Vec<Value>, key: &'static str, cx: &mut Context<Root>| {
         let mut row = div().flex().flex_wrap().gap(px(6.));
         for (i, g) in list.into_iter().enumerate() {
@@ -909,7 +909,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     } else {
         None
     };
-    let default_delay = root.state.pointer("/settings/launchDelaySeconds").and_then(Value::as_i64).unwrap_or(8);
+    let default_delay = root.state.settings.as_ref().map(|x| &x.launch_delay_seconds).map(|v| *v as i64).unwrap_or(8);
     let follow_set_n = |n: i64| root.i18n.tv("ps.opt.followSet", &[("state", &root.i18n.tv("set.seconds", &[("n", &n.to_string())]))]);
     let follow_set = |on: bool| root.i18n.tv("ps.opt.followSet", &[("state", &root.tr(if on { "ps.opt.stOn" } else { "ps.opt.stOff" }))]);
     let mut delays: Vec<i64> = DELAYS.to_vec();
@@ -929,7 +929,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     let matching: Vec<_> = f.order.iter().enumerate().filter_map(|(i, id)| {
         let a = by_id(id)?;
         let matches = match f.account_scope {
-            "group" => !s(a, "group").is_empty() && folded(s(a, "group")).contains(&query_folded),
+            "group" => !a.group.as_str().is_empty() && folded(a.group.as_str()).contains(&query_folded),
             "label" => !label(a).is_empty() && folded(&label(a)).contains(&query_folded),
             _ => crate::pages::accounts::found(a, &query),
         };
@@ -974,8 +974,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         let (up_id, down_id) = (id.clone(), id.clone());
         let up = edit(cx, move |f| move_in(f, &up_id, -1));
         let down = edit(cx, move |f| move_in(f, &down_id, 1));
-        let user = s(a, "username");
-        let group = s(a, "group");
+        let user = a.username.as_str();
+        let group = a.group.as_str();
         let handle = if on && ticked_n > 1 {
             let hid = id.clone();
             let tip: SharedString = root.tr("lo.drag").into();
@@ -1094,8 +1094,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         }
     }
     let with_sel = if f.rejoin_with.is_empty() || f.rejoin_with == "any" || f.ticked.contains(&f.rejoin_with) { f.rejoin_with.clone() } else { String::new() };
-    let tile_on = root.state.pointer("/multi/enabled").and_then(Value::as_bool).unwrap_or(false) && root.state.pointer("/multi/tile").and_then(Value::as_bool).unwrap_or(false);
-    let afk_on = root.state.pointer("/settings/antiAfk").and_then(Value::as_bool).unwrap_or(false);
+    let tile_on = Some(root.state.multi.enabled).unwrap_or(false) && Some(root.state.multi.tile).unwrap_or(false);
+    let afk_on = root.state.settings.as_ref().map(|x| &x.anti_afk).copied().unwrap_or(false);
     let mut opt_notes = Vec::new();
     if with_on && !with_sel.is_empty() {
         opt_notes.push(root.tr("ps.opt.withNote"));
@@ -1105,8 +1105,14 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     }
     let with_box = select(root, cx, "ps-with", vec![(None, with_items)], &with_sel, |f, v| f.rejoin_with = v.to_string());
     // The macros there are, by name; one deleted since shows as none.
-    let macros: Vec<(String, String)> =
-        root.state.get("macros").and_then(Value::as_array).into_iter().flatten().map(|m| (s(m, "id").to_string(), s(m, "name").to_string())).filter(|(id, _)| !id.is_empty()).collect();
+    let macros: Vec<(String, String)> = root
+        .state
+        .set()
+        .macros
+        .iter()
+        .filter_map(|m| Some((m.get("id")?.as_str()?.to_string(), m.get("name").and_then(Value::as_str).unwrap_or_default().to_string())))
+        .filter(|(id, _)| !id.is_empty())
+        .collect();
     let macro_sel = if macros.iter().any(|(id, _)| *id == f.macro_id) { f.macro_id.clone() } else { String::new() };
     let mut macro_items = vec![(String::new(), root.tr("ps.opt.macroNone"), false)];
     macro_items.extend(macros.into_iter().map(|(id, name)| (id, name, false)));
@@ -1133,7 +1139,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .child(setting(root.tr("ps.opt.arrange"), stacked, false, tri(root, cx, "ps-arrange", f.arrange, follow_set(tile_on), |f, v| f.arrange = v)))
         .child(setting(root.tr("ps.opt.macro"), stacked, false, macro_box))
         .map(|d| {
-            let set_word = root.tr(&format!("set.onJoin.{}", if s(&root.state["settings"], "onJoin") == "minimise" { "minimise" } else { "keep" }));
+            let set_word = root.tr(&format!("set.onJoin.{}", if root.state.set().on_join == "minimise" { "minimise" } else { "keep" }));
             let follow = root.i18n.tv("ps.opt.followSet", &[("state", &set_word.to_lowercase())]);
             d.child(setting(
                 root.tr("set.onJoin"),
@@ -1151,7 +1157,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .when(!opt_notes.is_empty(), |d| d.child(div().pt(px(4.)).flex().flex_col().gap(px(6.)).children(opt_notes.into_iter().map(small_note))));
 
     // Discord.
-    let dc_on = root.state.pointer("/discord/enabled").and_then(Value::as_bool).unwrap_or(false);
+    let dc_on = root.state.discord.get("enabled").and_then(Value::as_bool).unwrap_or(false);
     let mut dc_note = Vec::new();
     if f.saved_discord.is_some() {
         dc_note.push(root.tr("ps.dc.saved"));

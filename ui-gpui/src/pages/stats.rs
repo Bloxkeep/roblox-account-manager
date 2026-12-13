@@ -177,7 +177,7 @@ fn secs(v: &Value, k: &str) -> i64 {
 
 /// Fresh figures and events when the page opens and every 30 s while it is shown.
 pub fn want(r: &mut Root, cx: &mut Context<Root>) {
-    let hide = r.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = r.state.hide_names;
     if r.stats.hid != Some(hide) {
         r.stats.hid = Some(hide);
         r.stats.last = None;
@@ -222,7 +222,7 @@ pub fn state_changed(r: &mut Root, cx: &mut Context<Root>) {
 /// Home's newest events (every account, every kind), asked when Home opens, when the app's state changes and every
 /// 30 s while it is shown.
 pub fn want_home(r: &mut Root, cx: &mut Context<Root>) {
-    let hide = r.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = r.state.hide_names;
     if r.stats.home_hid != Some(hide) {
         r.stats.home_hid = Some(hide);
         r.stats.home_at = None;
@@ -628,9 +628,9 @@ fn empty(icon_name: &'static str, title: String, text: Option<String>) -> Div {
 
 /// An account's name as the page shows it: names hidden, the list's own "Account N"; a deleted account its old name.
 fn name_of(root: &Root, a: &Value) -> String {
-    let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = root.state.hide_names;
     let id = s(a, "id");
-    let shown = if hide { root.accounts().iter().find(|x| s(x, "id") == id).map(|x| s(x, "label").to_string()) } else { Some(s(a, "label").to_string()) };
+    let shown = if hide { root.accounts().iter().find(|x| x.id.as_str() == id).map(|x| x.label.as_str().to_string()) } else { Some(s(a, "label").to_string()) };
     shown.filter(|n| !n.is_empty()).unwrap_or_else(|| root.tr("stats.deleted"))
 }
 
@@ -644,9 +644,9 @@ fn who(root: &Root, e: &Value, w: f32, cx: &mut App) -> Div {
     if account.is_empty() {
         return cell.text_color(c(MUTED)).child(crate::crisp::mark(FACE)).child("Bloxkeep");
     }
-    let acc = Some(s(e, "accountId")).filter(|x| !x.is_empty()).and_then(|id| root.accounts().iter().find(|a| s(a, "id") == id));
+    let acc = Some(s(e, "accountId")).filter(|x| !x.is_empty()).and_then(|id| root.accounts().iter().find(|a| a.id.as_str() == id));
     let pic = match acc {
-        Some(a) => face(a, FACE, cx),
+        Some(a) => face_of(a, FACE, cx),
         None => div().size(px(FACE)).flex_none().rounded_full().bg(ca(WHITE, 0.06)).flex().items_center().justify_center().child(icon("user", 12., c(MUTED))),
     };
     cell.child(pic).child(div().min_w_0().truncate().child(account.to_string()))
@@ -655,10 +655,19 @@ fn who(root: &Root, e: &Value, w: f32, cx: &mut App) -> Div {
 /// An account's picture; a deleted account's is a plain figure (its old picture may be someone else's by now).
 fn face(a: &Value, size: f32, cx: &mut App) -> Div {
     let deleted = a.get("deleted").and_then(Value::as_bool).unwrap_or(false);
-    let url = s(a, "avatarUrl");
+    let name = ["label", "alias", "displayName", "username"].iter().map(|k| s(a, k)).find(|n| !n.is_empty()).unwrap_or_default();
+    face_parts(deleted, s(a, "avatarUrl"), || crate::pages::accounts::letter(name, s(a, "id")), size, cx)
+}
+
+/// `face` for one of the app's accounts.
+fn face_of(a: &crate::shell::AccountDto, size: f32, cx: &mut App) -> Div {
+    face_parts(false, a.avatar_url.as_deref().unwrap_or_default(), || crate::pages::accounts::letter_of(a), size, cx)
+}
+
+fn face_parts(deleted: bool, url: &str, letter: impl FnOnce() -> (String, Hsla), size: f32, cx: &mut App) -> Div {
     let pic = if deleted { None } else { images::pic_sq(url, size, cx) };
     // (No picture: its first letter on its own hue, as on Home and Accounts; a deleted account, a plain face.)
-    let letter = (!deleted && url.is_empty()).then(|| crate::pages::accounts::letter_of(a));
+    let letter = (!deleted && url.is_empty()).then(letter);
     div()
         .size(px(size))
         .flex_none()
@@ -826,9 +835,9 @@ fn alt_head(size: f32, tone: Hsla) -> Div {
 /// is a row with a bar of its accounts against the leader's: the block head stays as the board's mark (a row of up to
 /// 200 little heads each was noise, review 6.2).
 fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
-    let cm = root.state.pointer("/community/data").filter(|v| v.is_object());
-    let counted = root.state.get("countOnline").and_then(Value::as_bool) != Some(false);
-    let name = s(&root.state, "boardName").to_string();
+    let cm = root.state.community.get("data").filter(|v| v.is_object());
+    let counted = Some(root.state.count_online) != Some(false);
+    let name = root.state.board_name.as_deref().unwrap_or_default().to_string();
     let board: Vec<Value> = cm.map(|c| arr(c, "board").to_vec()).unwrap_or_default();
     let rank = cm.and_then(|c| c.pointer("/you/rank")).and_then(Value::as_i64).unwrap_or(0);
     let of = cm.and_then(|c| c.pointer("/you/of")).and_then(Value::as_i64).unwrap_or(0);
@@ -946,7 +955,7 @@ fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("cm.joinOff"))
     } else {
         let on_board = !name.is_empty() && rank > 0 && rank as usize <= board.len();
-        let mine = if on_board { int(&board[rank as usize - 1], "alts") } else { root.accounts().iter().filter(|a| s(a, "state") == "running").count() as i64 };
+        let mine = if on_board { int(&board[rank as usize - 1], "alts") } else { root.accounts().iter().filter(|a| a.state.as_str() == "running").count() as i64 };
         let line = if on_board {
             Some(root.i18n.tv("cm.youLine", &[("name", &name), ("r", &rank.to_string()), ("n", &thousands(of)), ("a", &thousands(mine))]))
         } else if !name.is_empty() && rank > 0 {
@@ -1079,9 +1088,9 @@ fn tiles(root: &Root, d: &Value, w: f32) -> Div {
     };
     let long_sub = longest.map(|l| {
         let id = s(l, "account");
-        let who = root.accounts().iter().find(|a| s(a, "id") == id);
-        let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
-        let name = if hide { who.map(|a| s(a, "label").to_string()) } else { Some(s(l, "label").to_string()) }
+        let who = root.accounts().iter().find(|a| a.id.as_str() == id);
+        let hide = root.state.hide_names;
+        let name = if hide { who.map(|a| a.label.as_str().to_string()) } else { Some(s(l, "label").to_string()) }
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| root.tr("stats.deleted"));
         let text = [name, s(l, "game").to_string()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
@@ -1612,8 +1621,8 @@ fn drops(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
         let times = int(l, "times");
         // What would have prevented it, when it is off: Anti-AFK for idling, Auto-rejoin for the rest (StatsView.tsx).
         let fix = match s(l, "kind") {
-            "idle" if !root.state.pointer("/settings/antiAfk").and_then(Value::as_bool).unwrap_or(false) => Some("stats.do.antiAfk"),
-            "other" if arr(l, "accounts").iter().filter_map(Value::as_str).any(|id| root.accounts().iter().any(|a| s(a, "id") == id && a.get("autoRejoin").and_then(Value::as_bool) == Some(false))) => Some("stats.do.rejoin"),
+            "idle" if !root.state.settings.as_ref().map(|x| &x.anti_afk).copied().unwrap_or(false) => Some("stats.do.antiAfk"),
+            "other" if arr(l, "accounts").iter().filter_map(Value::as_str).any(|id| root.accounts().iter().any(|a| a.id.as_str() == id && !a.auto_rejoin)) => Some("stats.do.rejoin"),
             _ => None,
         };
         let detail = [root.i18n.tn("stats.timesN", times, &[("n", &thousands(times))]), names.join(", ")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
@@ -1929,14 +1938,14 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
         })),
     ).child(canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0());
     if crate::pages::accounts::pop_alive("al-acc-pop", st.menu) {
-        let accounts: std::collections::HashMap<_, _> = root.accounts().iter().map(|a| (s(a, "id"), a)).collect();
+        let accounts: std::collections::HashMap<_, _> = root.accounts().iter().map(|a| (a.id.as_str(), a)).collect();
         let query = st.account_query.as_ref().map(|q| folded(q.read(cx).value().trim())).unwrap_or_default();
         let mut items = vec![(String::new(), root.tr("alog.allAccounts"), None)];
         items.extend(named.iter().filter_map(|&(id, label)| {
             let account = accounts.get(id).copied();
-            let username = account.map(|a| s(a, "username")).unwrap_or_default();
+            let username = account.map(|a| a.username.as_str()).unwrap_or_default();
             let matches = query.is_empty() || folded(label).contains(query.as_str()) || folded(username).contains(query.as_str());
-            matches.then(|| (id.to_string(), label.to_string(), Some(account.cloned().unwrap_or_else(|| json!({ "deleted": true })))))
+            matches.then(|| (id.to_string(), label.to_string(), Some(account.cloned())))
         }));
         let mut menu = div()
             .id("al-acc-menu")
@@ -1967,7 +1976,9 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
             let (id, label, who) = &items[i];
             let on = *id == selected;
             let lead = match who {
-                Some(a) => face(a, 22., cx),
+                Some(Some(a)) => face_of(a, 22., cx),
+                // (An account deleted since: a plain face.)
+                Some(None) => face(&json!({ "deleted": true }), 22., cx),
                 None => div().size(px(22.)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("users", 12., c(TEXT_2))),
             };
             let (id, this) = (id.clone(), this.clone());
@@ -2220,7 +2231,7 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
     }
     let empty_vec = Vec::new();
     let all = st.con.as_ref().unwrap_or(&empty_vec);
-    let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = root.state.hide_names;
     let masks = Masks::new(all, hide, &root.tr("con.account"));
 
     let (n_err, n_acc) = (all.iter().filter(|l| is_error(l)).count(), all.iter().filter(|l| is_account(l)).count());

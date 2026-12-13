@@ -15,6 +15,7 @@ use std::{
 use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
 use crate::val::s;
+use crate::shell::AccountDto;
 use crate::ask::reply;
 
 use crate::{
@@ -396,15 +397,15 @@ const FRIEND_H: f32 = 70.;
 
 /// The accounts whose friends can be asked: signed in, on roblox.com (a shot's copy of them).
 #[cfg(feature = "shot")]
-pub fn able(root: &Root) -> Vec<Value> {
+pub fn able(root: &Root) -> Vec<AccountDto> {
     able_ref(root).into_iter().cloned().collect()
 }
 
 /// `able`, borrowed from the app's state (what a page drawn every frame asks for: no copy of every account).
-pub fn able_ref(root: &Root) -> Vec<&Value> {
+pub fn able_ref(root: &Root) -> Vec<&AccountDto> {
     root.accounts()
         .iter()
-        .filter(|a| a.get("cookieValid").and_then(Value::as_bool) != Some(false) && s(a, "realm").is_empty() && a.get("userId").and_then(Value::as_i64).unwrap_or(0) > 0)
+        .filter(|a| a.cookie_valid != Some(false) && a.realm.as_str().is_empty() && a.user_id as i64 > 0)
         .collect()
 }
 
@@ -435,16 +436,16 @@ pub fn need_account(root: &Root, id: &'static str, key: &str, mark: &'static str
 }
 
 /// The accounts that can be looked through, and the one that is: the one the app answered for, else the one picked.
-pub fn looking(root: &Root) -> (Vec<Value>, Option<Value>) {
+pub fn looking(root: &Root) -> (Vec<AccountDto>, Option<AccountDto>) {
     let (able, viewer) = looking_ref(root);
     (able.into_iter().cloned().collect(), viewer.cloned())
 }
 
 /// `looking`, borrowed from the app's state.
-pub fn looking_ref(root: &Root) -> (Vec<&Value>, Option<&Value>) {
+pub fn looking_ref(root: &Root) -> (Vec<&AccountDto>, Option<&AccountDto>) {
     let able = crate::pages::tabs::available(root);
     let at = root.friends.sign.as_ref().and_then(|s| s.as_ref()).map(|s| s.0.as_str()).or(root.friends.account.as_deref());
-    let viewer = at.and_then(|id| able.iter().find(|a| s(a, "id") == id)).copied();
+    let viewer = at.and_then(|id| able.iter().find(|a| a.id.as_str() == id)).copied();
     (able, viewer)
 }
 
@@ -471,7 +472,7 @@ pub fn want_list(r: &mut Root, cx: &mut Context<Root>) {
 /// The live feed of the account looked through, opened once for it (Roblox's hub is roblox.com's: none for VNG's).
 pub fn want_live(r: &mut Root, cx: &mut Context<Root>) {
     let Some(Some((id, _, cookie))) = r.friends.sign.clone() else { return };
-    if r.friends.live.as_ref().is_some_and(|(a, _)| *a == id) || r.accounts().iter().any(|a| s(a, "id") == id && !s(a, "realm").is_empty()) {
+    if r.friends.live.as_ref().is_some_and(|(a, _)| *a == id) || r.accounts().iter().any(|a| a.id.as_str() == id && !a.realm.as_str().is_empty()) {
         return;
     }
     r.friends.live_seq = r.friends.live_seq.wrapping_add(1);
@@ -560,7 +561,7 @@ pub fn want_feeds(r: &mut Root, ids: &[String], cx: &mut Context<Root>) {
         if viewed.as_deref() == Some(id.as_str()) || r.friends.side.contains_key(id) || r.friends.side_asking.contains(id) {
             continue;
         }
-        if r.accounts().iter().any(|a| s(a, "id") == id && !s(a, "realm").is_empty()) {
+        if r.accounts().iter().any(|a| a.id.as_str() == id && !a.realm.as_str().is_empty()) {
             continue;
         }
         r.friends.side_asking.push(id.clone());
@@ -638,8 +639,8 @@ fn followers(r: &Root) -> Vec<(String, i64)> {
     r.accounts()
         .iter()
         .filter_map(|a| {
-            let follow = a.get("rejoin").and_then(|j| j.get("follow")).and_then(Value::as_i64).unwrap_or(0);
-            (follow > 0).then(|| (s(a, "id").to_string(), follow))
+            let follow = a.rejoin.as_ref().map_or(0, |j| j.follow);
+            (follow > 0).then(|| (a.id.as_str().to_string(), follow))
         })
         .collect()
 }
@@ -775,7 +776,7 @@ pub fn want_sign(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>)
     // A VNG-only vault still gets its account tab. A VNG account's sign-in is lent for its own tab only, and its calls
     // go to VNG's hosts (roblox.rs, routed).
     if r.friends.account.is_none() && able_ref(r).is_empty()
-        && let Some(id) = crate::pages::tabs::available(r).first().map(|a| s(a, "id").to_string())
+        && let Some(id) = crate::pages::tabs::available(r).first().map(|a| a.id.as_str().to_string())
         && !crate::pages::tabs::picking(r)
     {
         crate::pages::tabs::bind_default(r, &id);
@@ -978,7 +979,7 @@ pub fn face_menu(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
     let Some(Ok(list)) = &root.friends.list else { return None };
     let f = list.iter().find(|f| f.id == user)?;
     let open = root.friends.face_menu_open;
-    let join_as = looking(root).1.and_then(|a| a.get("id").and_then(Value::as_str).map(str::to_string));
+    let join_as = looking(root).1.and_then(|a| Some(a.id.as_str()).map(str::to_string));
     let joinable = f.kind == 2 && f.place > 0 && !f.job.is_empty();
     let in_game = f.kind == 2 && f.place > 0;
     let sure = root.friends.sure == Some(user);
@@ -1190,7 +1191,7 @@ pub fn friends(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
                 .child(Button::new("fr-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.friends.loading, &mut r.friends.list), load))))
                 .into_any_element(),
             Some(Ok(l)) => {
-                let join_as = viewer.as_ref().map(|a| s(a, "id").to_string());
+                let join_as = viewer.as_ref().map(|a| a.id.as_str().to_string());
                 let mut rows = div().flex().flex_col().gap(px(SECTION_GAP)).px(px(PAGE_X)).pt(px(4.)).pb(px(24.));
                 if fr.adding {
                     rows = rows.child(add(root, l, inner, cx));
@@ -1358,7 +1359,7 @@ fn add(root: &Root, friends: &[Friend], inner: f32, cx: &mut Context<Root>) -> i
 
 /// The title and count, the Games | Friends switch, then Add friend, whose friends these are and Refresh; the filters
 /// under them.
-fn header(root: &Root, list: &[Friend], viewer: Option<&Value>, cx: &mut Context<Root>) -> impl IntoElement {
+fn header(root: &Root, list: &[Friend], viewer: Option<&AccountDto>, cx: &mut Context<Root>) -> impl IntoElement {
     let fr = &root.friends;
     let playing = list.iter().filter(|f| f.kind == 2).count();
     let online = list.iter().filter(|f| f.kind != 0).count();

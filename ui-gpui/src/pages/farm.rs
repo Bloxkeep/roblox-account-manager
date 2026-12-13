@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
+use crate::shell::AccountDto;
 
 use crate::game_stats::{self, Account, Kind, automatic, setup::Agg};
 use crate::pages::accounts as acc;
@@ -94,12 +94,8 @@ impl Default for Data {
     }
 }
 
-pub(crate) fn user_of(a: &Value) -> i64 {
-    match a.get("userId") {
-        Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
-        Some(Value::String(t)) => t.parse().unwrap_or(0),
-        _ => 0,
-    }
+pub(crate) fn user_of(a: &AccountDto) -> i64 {
+    a.user_id
 }
 
 /// A figure in a small place: 12,500 then 125K, 3.4M.
@@ -387,7 +383,7 @@ pub(crate) struct Preview {
 }
 
 pub(crate) fn preview(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: Agg) -> Preview {
-    let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = root.state.hide_names;
     let max = rows.iter().filter_map(|(_, a)| a.stat(name)).map(|s| s.max).fold(0., f64::max);
     let mut each: Vec<(f64, String, Option<String>)> = rows
         .iter()
@@ -1500,7 +1496,7 @@ fn badge(words: String, tone: u32) -> Div {
 
 /// A row's state: quiet too long (its script stopped), playing and for how long, or not playing. With the collector
 /// tracking, an account it no longer reads has left the game (its Roblox closed): not playing, not quiet.
-fn state_pill(root: &Root, vault: Option<&Value>, user: i64, place: i64, at: i64, now: i64) -> Div {
+fn state_pill(root: &Root, vault: Option<&crate::shell::AccountDto>, user: i64, place: i64, at: i64, now: i64) -> Div {
     let playing = vault.is_some_and(acc::in_game);
     let collector = automatic::status() == automatic::Status::Running;
     // (Read in this game: the same account's numbers from another game say nothing of this row.)
@@ -1509,7 +1505,7 @@ fn state_pill(root: &Root, vault: Option<&Value>, user: i64, place: i64, at: i64
         return badge(root.i18n.tv("gs.silent", &[("t", &crate::time::span(now - at))]), WARN);
     }
     if let Some(a) = vault.filter(|a| acc::in_game(a)) {
-        let since = a.pointer("/session/since").and_then(Value::as_str).and_then(crate::time::iso_secs);
+        let since = a.since();
         return match since {
             Some(t) => badge(root.i18n.tv("gs.playing", &[("t", &crate::time::span(now - t))]), OK),
             None => badge(root.tr("gs.playingNow"), OK),
@@ -1783,7 +1779,7 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
 /// the pages.
 #[allow(clippy::too_many_arguments)]
 fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names: &[(String, Kind)], pics: &Pics, trend: Option<&str>, span: i64, now: i64, w: f32, cx: &mut Context<Root>) -> Div {
-    let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = root.state.hide_names;
     const PAD: f32 = 18.;
     const CELL: f32 = 12.;
     let inner = w - 2. * PAD;

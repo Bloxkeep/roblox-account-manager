@@ -10,6 +10,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
 use crate::ask::answer;
+pub use bk_base::state::{AccountDto, State as CoreState};
 
 pub mod capsule;
 pub mod parts;
@@ -64,12 +65,12 @@ pub struct Windows {
 /// model of their own: a state that changes an account (its Roblox status, its window, its Robux) draws again only
 /// the parts that read them (`Root::accounts_in`: the page, the accounts' column, the windows card), not the rail,
 /// the top bar or the status bar. A state with the same accounts notifies nothing.
-pub struct AccountList(std::rc::Rc<Vec<Value>>);
+pub struct AccountList(std::rc::Rc<Vec<AccountDto>>);
 
 /// The rest of the app's last state (settings, vaults, the update, Roblox's version, the feeds…), in a model of its
 /// own as `AccountList` is: a change there draws again the parts that read it (`Root::state_in`), not the accounts'
 /// column; the same rest notifies nothing.
-pub struct AppState(std::rc::Rc<Value>);
+pub struct AppState(std::rc::Rc<CoreState>);
 
 pub struct Root {
     pub link: Option<Link>,
@@ -79,11 +80,13 @@ pub struct Root {
     /// The app's state (AppController.BuildState) as it sent it last, without its accounts (`account_list`): the same
     /// value `app_state` holds. Read here where nothing is drawn (commands, events) and in the pages' helpers; a part
     /// reads `state_in`, so that GPUI draws it again when it changes.
-    pub state: std::rc::Rc<Value>,
+    pub state: std::rc::Rc<CoreState>,
     pub app_state: Entity<AppState>,
+    /// A state has come from the core (until then `state` is its default).
+    got_state: bool,
     /// The state's accounts (`AccountList`), the same list `accounts` holds; `accounts()` reads it, a part
     /// `accounts_in`.
-    account_list: std::rc::Rc<Vec<Value>>,
+    account_list: std::rc::Rc<Vec<AccountDto>>,
     pub accounts: Entity<AccountList>,
     /// Roblox's and the PC's figures, every 1.5 s (`Metrics`, read with `Root::metrics`).
     pub metrics: Entity<Metrics>,
@@ -647,7 +650,7 @@ impl Root {
         cx.subscribe_in(&s_vault_name, window, |r: &mut Root, e, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 let name = e.read(cx).value().trim().to_string();
-                let open = r.state.pointer("/vaults/open").and_then(Value::as_str).unwrap_or_default().to_string();
+                let open = r.state.vaults.get("open").and_then(Value::as_str).unwrap_or_default().to_string();
                 let was = r.open_vault_name();
                 if !name.is_empty() && !open.is_empty() && name != was {
                     r.send("renameVault", json!({ "id": open, "name": name }));
@@ -682,7 +685,7 @@ impl Root {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 // (At most 20 characters, as the board shows them.)
                 let name: String = e.read(cx).value().trim().chars().take(20).collect();
-                if name != r.state.get("boardName").and_then(Value::as_str).unwrap_or_default() {
+                if name != r.state.board_name.as_deref().unwrap_or_default() {
                     r.send("setBoardName", json!({ "name": name }));
                 }
             }
@@ -692,7 +695,7 @@ impl Root {
         cx.subscribe_in(&phone_topic, window, |r: &mut Root, e, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 let topic: String = e.read(cx).value().trim().chars().take(200).collect();
-                if topic != r.state.pointer("/phone/topic").and_then(Value::as_str).unwrap_or_default() {
+                if topic != r.state.phone.get("topic").and_then(Value::as_str).unwrap_or_default() {
                     r.ask("setPhone", json!({ "topic": topic }), cx, |_, _| {});
                 }
             }
@@ -745,8 +748,9 @@ impl Root {
             link: None,
             i18n,
             tool_pages: Default::default(),
-            state: std::rc::Rc::new(Value::Null),
-            app_state: cx.new(|_| AppState(std::rc::Rc::new(Value::Null))),
+            state: std::rc::Rc::new(CoreState::default()),
+            app_state: cx.new(|_| AppState(std::rc::Rc::new(CoreState::default()))),
+            got_state: false,
             account_list: std::rc::Rc::new(Vec::new()),
             accounts: cx.new(|_| AccountList(std::rc::Rc::new(Vec::new()))),
             metrics: cx.new(|_| Metrics(std::rc::Rc::new(Value::Null))),
@@ -1075,13 +1079,13 @@ impl Root {
             loop {
                 // (Not before the app's state is here: which picture the theme has is read from it below, and a look
                 // without it handed the wallpaper's preview over again.)
-                let Ok(ready) = this.update(cx, |r, _| r.state.get("theme").is_some()) else { break };
+                let Ok(ready) = this.update(cx, |r, _| r.has_state()) else { break };
                 if !ready {
                     cx.background_executor().timer(Duration::from_millis(200)).await;
                     continue;
                 }
                 // (The custom theme's picture now, while Custom is the theme.)
-                let picture = |r: &Root| r.state.get("theme").and_then(Value::as_str).filter(|t| *t == "custom").and_then(|_| r.state.pointer("/customTheme/picture")).and_then(Value::as_str).unwrap_or_default().to_string();
+                let picture = |r: &Root| Some(r.state.theme.as_str()).filter(|t| *t == "custom").and_then(|_| r.state.custom_theme.get("picture")).and_then(Value::as_str).unwrap_or_default().to_string();
                 let Ok((on, last, kept)) = this.update(cx, |r, _| {
                     let now = picture(r);
                     // A still handed over has become the theme's picture: kept with its wallpaper for the next start.
@@ -1095,7 +1099,7 @@ impl Root {
                     // The following is the custom theme's: with another theme in use it rests (no look at Wallpaper
                     // Engine, no second copy of the wallpaper playing), until Custom is the theme again or its switch
                     // is turned on anew. A new wallpaper pulled the app back to Custom otherwise.
-                    let custom = r.state.get("theme").and_then(Value::as_str) == Some("custom");
+                    let custom = Some(r.state.theme.as_str()) == Some("custom");
                     let on = crate::prefs::get("followWallpaperEngine").and_then(|v| v.as_bool()).unwrap_or(false) && (custom || r.we_wake);
                     (on, r.we_last.clone(), kept)
                 }) else { break };
@@ -1166,7 +1170,7 @@ impl Root {
                 cx.background_executor().timer(Duration::from_millis(1000 - ms + 20)).await;
                 let alive = this.update(cx, |r, cx| {
                     // (…and a card's countdown, "rejoining in 8 s", wherever cards are.)
-                    if (matches!(r.page, Page::Home | Page::Accounts) && r.accounts().iter().any(|a| a.get("state").and_then(Value::as_str) == Some("running")))
+                    if (matches!(r.page, Page::Home | Page::Accounts) && r.accounts().iter().any(|a| Some(a.state.as_str()) == Some("running")))
                         || (matches!(r.page, Page::Home | Page::Accounts) && r.accounts().iter().any(pages::accounts::counting))
                     {
                         let Some(p) = r.parts.clone() else { return cx.notify() };
@@ -1216,14 +1220,18 @@ impl Root {
             root.tasks.push(cx.spawn_in(window, async move |this, cx| {
                 if let Ok(Ok(v)) = first.await {
                     let _ = this.update_in(cx, |r, window, cx| {
-                        r.set_state(v.get("state").cloned().unwrap_or(Value::Null), window, cx);
+                        r.take_state(v.get("state").cloned().unwrap_or(Value::Null), window, cx);
                         if let Some(view) = v.get("view").and_then(Value::as_str).and_then(|s| serde_json::from_str::<Value>(s).ok()) {
                             r.resume(&view);
                         }
                     });
                 }
-                while let Some((name, data)) = events.next().await {
-                    if this.update_in(cx, |r, window, cx| r.on_event(&name, data, window, cx)).is_err() {
+                while let Some(event) = events.next().await {
+                    let alive = this.update_in(cx, |r, window, cx| match event {
+                        crate::link::Event::State(state) => r.set_state(state, window, cx),
+                        crate::link::Event::Named(name, data) => r.on_event(&name, data, window, cx),
+                    });
+                    if alive.is_err() {
                         break;
                     }
                 }
@@ -1302,7 +1310,7 @@ impl Root {
                 }
             });
         }
-        if !self.shot_asked && !self.state.is_null() {
+        if !self.shot_asked && self.has_state() {
             self.shot_asked = true;
             // BLOXKEEP_SHOT_ASK=1: a hidden shot opens with a question, to see the box (=multi: the Multi-Roblox one).
             if let Ok(which) = std::env::var("BLOXKEEP_SHOT_ASK") {
@@ -1312,7 +1320,7 @@ impl Root {
         // The cover over the window comes off once there's something to see (ShellForm.CoverOffAsync), and its answer
         // comes once the logo is off: the parts come in then, where they are seen. (Not answered in 2.5 s, or no app
         // to answer: they come in anyway.)
-        if !self.shown && !self.state.is_null() {
+        if !self.shown && self.has_state() {
             self.shown = true;
             match self.link.clone() {
                 Some(link) => {
@@ -1351,7 +1359,7 @@ impl Root {
     fn shot_ask(r: &mut Root, which: String, window: &mut Window, cx: &mut Context<Self>) {
         // (=add the sign-in screen, =phone its code, =cookie and =edit the account form, =import, =feedback,
         // =join, =order: the other boxes.)
-        let first = r.accounts().first().and_then(|a| a.get("id")).and_then(Value::as_str).map(str::to_string);
+        let first = r.accounts().first().map(|a| a.id.clone());
         // (=launch: Play on an idle account, for the app's "Before you open" (with ?multioff=1); =launcherr:
         // on an idle and a banned one, for the list of those that didn't open; =send:CMD: that command sent
         // to the app as it is (send:addVault, send:pickVault); =saveserver: Save server once the game box
@@ -1443,7 +1451,7 @@ impl Root {
             "feedback" => return pages::extras::open_feedback(r, window, cx),
             "whatsnew" => return pages::extras::ask_whats_new(r, cx),
             "join" => return pages::join::open(r, first.into_iter().collect(), window, cx),
-            "vis" => return pages::visibility::open(r, r.accounts().iter().take(3).filter_map(|a| a.get("id").and_then(Value::as_str)).map(str::to_string).collect(), window, cx),
+            "vis" => return pages::visibility::open(r, r.accounts().iter().take(3).filter_map(|a| Some(a.id.as_str())).map(str::to_string).collect(), window, cx),
             "order" => return pages::accounts::open_order(r, window, cx),
             // (=palette quick search, =snap Accounts' Windows menu, =presets the bar's Presets menu,
             // =savepreset its Save as preset….)
@@ -1476,14 +1484,17 @@ impl Root {
     /// notify the parts that read them when they differ from the last state; Root itself (every part drawn again) only
     /// when what the frame or every part shows changed (the first state, the language, the lock, the accounts there
     /// or not, the accounts picked, the vault's accounts, what's new shown).
-    fn set_state(&mut self, mut state: Value, window: &mut Window, cx: &mut Context<Self>) {
-        let first = self.state.is_null();
+    fn set_state(&mut self, state: std::sync::Arc<CoreState>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut state = std::sync::Arc::unwrap_or_clone(state);
+        let first = !self.got_state;
+        self.got_state = true;
         let lang_was = self.i18n.lang;
         let had_accounts = !self.account_list.is_empty();
         let wn_was = self.wn_shown;
         let mut sign_moved = false;
-        if let Some(lang) = state.get("language").and_then(Value::as_str) {
-            if crate::lang::known(lang) != self.i18n.lang {
+        {
+            let lang = state.language.as_str();
+            if !lang.is_empty() && crate::lang::known(lang) != self.i18n.lang {
                 self.i18n.set_language(lang);
                 let p = self.i18n.t("ui.accSearch");
                 self.acc_search.update(cx, |s, cx| s.set_placeholder(p, window, cx));
@@ -1533,26 +1544,21 @@ impl Root {
         let was_adding = pages::lock::adding(self);
         // Names hidden (Settings › Appearance): every account goes by its first letter everywhere, as the web page
         // showed them (app.js's maskNames); what it is really called is kept under "real", never drawn.
-        if state.get("hideNames").and_then(Value::as_bool) == Some(true) {
-            if let Some(list) = state.get_mut("accounts").and_then(Value::as_array_mut) {
-                for a in list.iter_mut() {
-                    let text = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-                    let (label, user, shown, alias) = (text("label"), text("username"), text("displayName"), text("alias"));
-                    let first = [label.as_str(), user.as_str()].into_iter().map(str::trim).find(|n| !n.is_empty()).and_then(|n| n.chars().next()).map(String::from).unwrap_or_default();
-                    a["real"] = json!({ "label": label, "username": user, "displayName": shown, "alias": alias });
-                    a["label"] = format!("{first}…").into();
-                    a["username"] = "".into();
-                    a["displayName"] = "".into();
-                    a["alias"] = "".into();
-                }
+        if state.hide_names {
+            for a in state.accounts.iter_mut() {
+                let first = [a.label.as_str(), a.username.as_str()].into_iter().map(str::trim).find(|n| !n.is_empty()).and_then(|n| n.chars().next()).map(String::from).unwrap_or_default();
+                let real = bk_base::state::RealNames {
+                    label: std::mem::replace(&mut a.label, format!("{first}…")),
+                    username: std::mem::take(&mut a.username),
+                    display_name: std::mem::take(&mut a.display_name),
+                    alias: std::mem::take(&mut a.alias),
+                };
+                a.real = Some(Box::new(real));
             }
         }
         // The accounts and the rest, each kept (and its model told) only when it changed: an account's status come in
         // leaves the rest as it was, a setting the accounts.
-        let list = match state.as_object_mut().and_then(|o| o.remove("accounts")) {
-            Some(Value::Array(list)) => list,
-            _ => Vec::new(),
-        };
+        let list = std::mem::take(&mut state.accounts);
         let accounts_changed = *self.account_list != list;
         let rest_changed = *self.state != state;
         if accounts_changed {
@@ -1586,7 +1592,7 @@ impl Root {
         }
         // After an update the app's state carries the notes once: shown by themselves, and the app told they were.
         if !self.wn_shown && !self.locked() {
-            if let Some(list) = self.state.pointer("/whatsNew/releases").and_then(Value::as_array).filter(|l| !l.is_empty()).cloned() {
+            if let Some(list) = self.state.whats_new.get("releases").and_then(Value::as_array).filter(|l| !l.is_empty()).cloned() {
                 self.show_whats_new(list, cx);
                 self.send("seenWhatsNew", json!({}));
             }
@@ -1594,7 +1600,7 @@ impl Root {
         // An update downloaded (or a package put into the packages folder) and waiting: offered once per version, unless
         // Later was picked for it. A quiet fix installs by itself and isn't offered, one put there by hand is.
         if !self.locked() {
-            let u = self.state.get("update").cloned().unwrap_or(Value::Null);
+            let u = Some(&self.state.update).cloned().unwrap_or(Value::Null);
             let flag = |k: &str| u.get(k).and_then(Value::as_bool).unwrap_or(false);
             let version = u.get("version").and_then(Value::as_str).unwrap_or_default().to_string();
             let later = crate::prefs::get("updPopupLater").and_then(|v| v.as_str().map(String::from));
@@ -1616,14 +1622,14 @@ impl Root {
             .accounts()
             .iter()
             .map(|a| {
-                let id = a.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+                let id = a.id.as_str().to_string();
                 let game = pages::accounts::is_local(a).then(|| {
-                    if a.pointer("/presence/type").and_then(Value::as_str) == Some("ingame") { a.pointer("/presence/game").and_then(Value::as_str) } else { None }
-                        .or_else(|| a.pointer("/session/game/name").and_then(Value::as_str))
+                    if a.presence.get("type").and_then(Value::as_str) == Some("ingame") { a.presence.get("game").and_then(Value::as_str) } else { None }
+                        .or_else(|| a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("name")).and_then(Value::as_str))
                         .unwrap_or_default()
                         .to_string()
                 });
-                (id, game, a.get("state").and_then(Value::as_str) == Some("launching"))
+                (id, game, Some(a.state.as_str()) == Some("launching"))
             })
             .collect();
         for (id, game, launching) in seen {
@@ -1650,15 +1656,16 @@ impl Root {
             self.toast = None;
         }
         // The window size's boxes follow the app, unless one is being typed in.
-        for (e, key, or) in [(self.win_w.clone(), "/settings/windowWidth", 640), (self.win_h.clone(), "/settings/windowHeight", 480)] {
-            let v = self.state.pointer(key).and_then(Value::as_i64).unwrap_or(or).to_string();
+        let kept = self.state.settings.as_ref().map(|s| (s.window_width as i64, s.window_height as i64));
+        for (e, v) in [(self.win_w.clone(), kept.map_or(640, |k| k.0)), (self.win_h.clone(), kept.map_or(480, |k| k.1))] {
+            let v = v.to_string();
             if e.read(cx).value().as_ref() != v && !e.read(cx).focus_handle(cx).is_focused(window) {
                 e.update(cx, |s, cx| s.set_value(v, window, cx));
             }
         }
         // The frame rate box too: its number, or empty over the words for "as Roblox has it" and for no limit at all.
         {
-            let fps = self.state.pointer("/settings/robloxConfig/fps").and_then(Value::as_i64).unwrap_or(0);
+            let fps = self.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.fps).map(|v| *v as i64).unwrap_or(0);
             let v = if fps > 0 && fps != pages::settings::FPS_MAX { fps.to_string() } else { String::new() };
             let e = self.fps_box.clone();
             if e.read(cx).value().as_ref() != v && !e.read(cx).focus_handle(cx).is_focused(window) {
@@ -1671,11 +1678,11 @@ impl Root {
                 e.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
             }
         }
-        let on_board = self.state.get("boardName").and_then(Value::as_str).unwrap_or_default().to_string();
+        let on_board = self.state.board_name.as_deref().unwrap_or_default().to_string();
         if self.board_name.read(cx).value().as_ref() != on_board && !self.board_name.read(cx).focus_handle(cx).is_focused(window) {
             self.board_name.update(cx, |s, cx| s.set_value(on_board, window, cx));
         }
-        let topic = self.state.pointer("/phone/topic").and_then(Value::as_str).unwrap_or_default().to_string();
+        let topic = self.state.phone.get("topic").and_then(Value::as_str).unwrap_or_default().to_string();
         if self.phone_topic.read(cx).value().as_ref() != topic && !self.phone_topic.read(cx).focus_handle(cx).is_focused(window) {
             self.phone_topic.update(cx, |s, cx| s.set_value(topic, window, cx));
         }
@@ -1686,11 +1693,11 @@ impl Root {
         }
         // A vault being added: its name box starts with the name the app proposes.
         if pages::lock::adding(self) && !was_adding {
-            let name = self.state.pointer("/vaults/name").and_then(Value::as_str).unwrap_or_default().to_string();
+            let name = self.state.vaults.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
             self.vault_name.update(cx, |s, cx| s.set_value(name, window, cx));
         }
         // Someone asks to control this PC from Discord (/pc): the box, once per request (app.js's askRemote).
-        let ask = self.state.pointer("/remote/ask").filter(|a| a.is_object()).cloned();
+        let ask = self.state.remote.get("ask").filter(|a| a.is_object()).cloned();
         let key = ask.as_ref().map(|a| format!("{}|{}|{}", a.get("id").map(Value::to_string).unwrap_or_default(), a.get("user").and_then(Value::as_str).unwrap_or_default(), a.get("replacing").and_then(Value::as_str).unwrap_or_default())).unwrap_or_default();
         if key != self.remote_asked {
             self.remote_asked = key;
@@ -1700,10 +1707,10 @@ impl Root {
         }
         // Another vault, or an account added or removed: a sign-in lent before may be someone else's.
         let sign_key = {
-            let mut k = self.state.pointer("/vaults/open").and_then(Value::as_str).unwrap_or_default().to_string();
+            let mut k = self.state.vaults.get("open").and_then(Value::as_str).unwrap_or_default().to_string();
             for a in self.account_list.iter() {
                 k.push('|');
-                k.push_str(a.get("id").and_then(Value::as_str).unwrap_or_default());
+                k.push_str(a.id.as_str());
             }
             k
         };
@@ -2206,7 +2213,7 @@ impl Root {
         let ids: std::collections::HashSet<String> = self
             .accounts()
             .iter()
-            .filter_map(|a| a.get("id").and_then(Value::as_str).map(str::to_string))
+            .filter_map(|a| Some(a.id.as_str()).map(str::to_string))
             // (Another program's window goes by "win-" and its id, as accounts::others names it.)
             .chain(windows.iter().map(|w| format!("win-{}", w.get("id").and_then(Value::as_str).unwrap_or_default())))
             .collect();
@@ -2389,7 +2396,6 @@ impl Root {
 
     fn on_event(&mut self, name: &str, data: Value, window: &mut Window, cx: &mut Context<Self>) {
         match name {
-            "state" => self.set_state(data, window, cx),
             "tray" => crate::tray::show(self, &data, cx),
             "toolPage" => crate::toolpage::on_event(&mut self.tool_pages, &self.i18n, &data, cx),
             "macroRecorded" | "macroSeen" | "onGameEdit" => pages::macro_form::on_event(self, name, &data, window, cx),
@@ -2443,7 +2449,7 @@ impl Root {
             // Multi-Roblox turned on from the tray: Settings › Launching with its question, as its switch there asks
             // (or on at once when the person ticked not to ask again).
             "askMulti" => {
-                let skip = self.state.get("skipConfirm").and_then(Value::as_array).is_some_and(|l| l.iter().any(|k| k.as_str() == Some("multi")));
+                let skip = self.state.skip_confirm.iter().any(|k| k == "multi");
                 if skip {
                     self.send("setSettings", json!({ "multiInstance": true }));
                 } else {
@@ -2488,21 +2494,21 @@ impl Root {
     pub fn want_home_data(&mut self, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
         // (Home's Presets row shows their games' pictures too.)
-        if matches!(self.page, Page::Auto | Page::Home) && !self.state.is_null() && !self.locked() {
+        if matches!(self.page, Page::Auto | Page::Home) && self.has_state() && !self.locked() {
             pages::auto::want(self);
         }
-        if self.page == Page::Stats && !self.state.is_null() && !self.locked() {
+        if self.page == Page::Stats && self.has_state() && !self.locked() {
             pages::stats::want(self, cx);
         }
-        if self.page == Page::Home && !self.state.is_null() && !self.locked() {
+        if self.page == Page::Home && self.has_state() && !self.locked() {
             pages::stats::want_home(self, cx);
         }
         // Game stats and Find items read a game's private pictures as an account of the vault (its main one, else the
         // first signed in: the core's robloxSignIn with no account named), asked once until one is had.
-        if matches!(self.page, Page::Farm | Page::Find) && !self.state.is_null() && !self.locked() {
+        if matches!(self.page, Page::Farm | Page::Find) && self.has_state() && !self.locked() {
             crate::game_stats::retry_private();
         }
-        if matches!(self.page, Page::Farm | Page::Find) && !self.state.is_null() && !self.locked() && crate::game_stats::wants_picture_key() {
+        if matches!(self.page, Page::Farm | Page::Find) && self.has_state() && !self.locked() && crate::game_stats::wants_picture_key() {
             thread_local! { static ASKED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
             if ASKED.with(|a| a.get()).is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(30)) {
                 ASKED.with(|a| a.set(Some(std::time::Instant::now())));
@@ -2517,38 +2523,38 @@ impl Root {
             }
         }
         // Games: whose the first tab is (the app's pick) is asked at once, so its tab can say.
-        if self.page == Page::Games && !self.state.is_null() && !self.locked() {
+        if self.page == Page::Games && self.has_state() && !self.locked() {
             pages::friends::want_sign(self, &link, cx);
             pages::tabs::pulse(self, cx);
             pages::games::want_corner(self, cx);
         }
         // (The Game view shows the friends' faces too, as Roblox's home does; a game's page, those in it now.)
-        if self.page == Page::Games && (matches!(self.games.view, pages::games::View::Friends | pages::games::View::Games) || self.games.open.is_some()) && !self.state.is_null() && !self.locked() {
+        if self.page == Page::Games && (matches!(self.games.view, pages::games::View::Friends | pages::games::View::Games) || self.games.open.is_some()) && self.has_state() && !self.locked() {
             pages::friends::want(self, &link, cx);
         }
-        if self.page == Page::Games && self.games.view == pages::games::View::Avatar && !self.state.is_null() && !self.locked() {
+        if self.page == Page::Games && self.games.view == pages::games::View::Avatar && self.has_state() && !self.locked() {
             pages::avatar::want(self, &link, cx);
         }
         // A game's passes, when that tab of its page is shown.
         // (An open game's page shows whatever part of Games was last picked, so that isn't asked about.)
-        if self.page == Page::Games && self.games.tab == pages::games::Tab::Passes && !self.state.is_null() && !self.locked() {
+        if self.page == Page::Games && self.games.tab == pages::games::Tab::Passes && self.has_state() && !self.locked() {
             if let Some(place) = pages::games::shown_place(self) {
                 pages::passes::want(self, place, cx);
             }
         }
         // Its badges, likewise.
-        if self.page == Page::Games && self.games.tab == pages::games::Tab::Badges && !self.state.is_null() && !self.locked() {
+        if self.page == Page::Games && self.games.tab == pages::games::Tab::Badges && self.has_state() && !self.locked() {
             if let Some(place) = pages::games::shown_place(self) {
                 pages::badges::want(self, place, cx);
             }
         }
         // Its private servers, likewise.
-        if self.page == Page::Games && self.games.tab == pages::games::Tab::Servers && !self.state.is_null() && !self.locked() {
+        if self.page == Page::Games && self.games.tab == pages::games::Tab::Servers && self.has_state() && !self.locked() {
             if let Some(place) = pages::games::shown_place(self) {
                 pages::servers::want(self, place, cx);
             }
         }
-        if self.page == Page::Games && !self.state.is_null() && !self.locked() {
+        if self.page == Page::Games && self.has_state() && !self.locked() {
             match self.games.view {
                 pages::games::View::Profile => pages::profile::want(self, &link, cx),
                 pages::games::View::Shop => pages::profile::want_shop(self, cx),
@@ -2562,7 +2568,7 @@ impl Root {
         }
         // (Every page lays a game's picture under its top now, 2026-11-13: the games and their pictures are asked on
         // any page, once each. Statistics opened first showed none.)
-        if self.state.is_null() || self.locked() {
+        if !self.has_state() || self.locked() {
             return;
         }
         pages::games::want_wikis(self, cx);
@@ -2596,7 +2602,7 @@ impl Root {
         // (Every account in a game, here or elsewhere: its card and line show that game's picture.)
         places.extend(self.accounts().iter().filter_map(crate::pages::accounts::game_place));
         places.extend(
-            self.state.pointer("/community/data/games").and_then(Value::as_array).into_iter().flatten().filter_map(|g| g.get("place").and_then(Value::as_i64)),
+            self.state.community.pointer("/data/games").and_then(Value::as_array).into_iter().flatten().filter_map(|g| g.get("place").and_then(Value::as_i64)),
         );
         self.want_looks(places, cx);
     }
@@ -2681,20 +2687,20 @@ impl Root {
     /// the game it was in (its start place, else its server's place, its session's game, else the game Roblox says it is in), else the game in
     /// the Accounts bar's box, else Roblox's home. One at a time: the core takes one launch at once and refuses the
     /// others ("Already launching").
-    pub fn rejoin(&mut self, accounts: &[Value], cx: &mut Context<Self>) {
+    pub fn rejoin(&mut self, accounts: &[AccountDto], cx: &mut Context<Self>) {
         let dock = self.game.as_ref().filter(|g| g.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|g| g.get("placeId")).and_then(Value::as_i64).filter(|p| *p > 0);
         let jobs: Vec<Value> = accounts
             .iter()
             .filter_map(|a| {
-                let id = a.get("id").and_then(Value::as_str)?;
-                let presence = (a.pointer("/presence/type").and_then(Value::as_str) == Some("ingame")).then(|| a.pointer("/presence/placeId").and_then(Value::as_i64)).flatten();
+                let id = a.id.as_str();
+                let presence = (a.presence_of("type").and_then(Value::as_str) == Some("ingame")).then(|| a.presence_of("placeId").and_then(Value::as_i64)).flatten();
                 // (Its game's start place first: with no server to join, a game's other places may refuse it.)
                 let place = a
-                    .pointer("/session/game/startPlaceId")
+                    .game("startPlaceId")
                     .and_then(Value::as_i64)
                     .filter(|p| *p > 0)
-                    .or_else(|| a.pointer("/session/jobPlaceId").and_then(Value::as_i64).filter(|p| *p > 0))
-                    .or_else(|| a.pointer("/session/game/placeId").and_then(Value::as_i64).filter(|p| *p > 0))
+                    .or_else(|| a.session.as_ref().and_then(|x| x.job_place_id).filter(|p| *p > 0))
+                    .or_else(|| a.game("placeId").and_then(Value::as_i64).filter(|p| *p > 0))
                     .or(presence.filter(|p| *p > 0))
                     .or(dock);
                 Some(match place {
@@ -2792,7 +2798,7 @@ impl Root {
     pub fn add_browser_as(&mut self, create: bool, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
         let rx = link.call("addViaBrowser", if create { json!({ "create": true }) } else { json!({}) });
-        let vault = self.state.pointer("/vaults/open").cloned();
+        let vault = self.state.vaults.get("open").cloned();
         cx.spawn(async move |this, cx| {
             let Some(r) = rx.await.ok().and_then(Result::ok) else { return };
             let added = r.get("added").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -2809,7 +2815,7 @@ impl Root {
                 };
                 r.toast = Some((text, "ok".into()));
                 // (Locked, or another vault opened while the browser was up: those ids aren't on the page.)
-                if r.locked() || r.state.pointer("/vaults/open").cloned() != vault {
+                if r.locked() || r.state.vaults.get("open").cloned() != vault {
                     cx.notify();
                     return;
                 }
@@ -2847,7 +2853,7 @@ impl Root {
                             r.toast = Some((r.tr("macro.queuedNone"), "info".into()));
                         } else {
                             let mut text = r.i18n.tn("macro.queued", n, &[]);
-                            if let Some(sweep) = r.state.pointer("/macroSweep/seconds").and_then(Value::as_f64).filter(|s| *s > 0.) {
+                            if let Some(sweep) = r.state.macro_sweep.get("seconds").and_then(Value::as_f64).filter(|s| *s > 0.) {
                                 let d = if sweep < 60. {
                                     r.i18n.tv("macro.dur.s", &[("n", &(sweep.round() as i64).max(1).to_string())])
                                 } else {
@@ -2857,9 +2863,9 @@ impl Root {
                             }
                             let constant = r
                                 .state
-                                .pointer("/settings/macros")
-                                .and_then(Value::as_array)
-                                .and_then(|l| l.iter().find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())))
+                                .settings
+                                .as_ref()
+                                .and_then(|st| st.macros.iter().find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())))
                                 .and_then(|m| m.get("steps"))
                                 .and_then(Value::as_array)
                                 .is_some_and(|steps| {
@@ -2891,9 +2897,9 @@ impl Root {
             .accounts()
             .iter()
             .filter(|a| {
-                let local = a.get("state").and_then(Value::as_str) == Some("running");
-                let on = a.pointer("/session/autoRejoin").and_then(Value::as_bool).or_else(|| a.get("autoRejoin").and_then(Value::as_bool)).unwrap_or(false);
-                (local && on) || a.get("rejoin").is_some_and(|v| !v.is_null())
+                let local = Some(a.state.as_str()) == Some("running");
+                let on = a.session.as_ref().map(|x| &x.auto_rejoin).copied().or_else(|| Some(a.auto_rejoin)).unwrap_or(false);
+                (local && on) || a.rejoin.is_some()
             })
             .count();
         if rejoining > 0 {
@@ -2901,13 +2907,13 @@ impl Root {
         }
         let scheduled = self
             .state
-            .pointer("/settings/presets")
-            .and_then(Value::as_array)
-            .map_or(0, |l| l.iter().filter(|p| p.pointer("/schedule/enabled").and_then(Value::as_bool) == Some(true)).count());
+            .settings
+            .as_ref()
+            .map_or(0, |st| st.presets.iter().filter(|p| p.pointer("/schedule/enabled").and_then(Value::as_bool) == Some(true)).count());
         if scheduled > 0 {
             paused.push(self.i18n.tn("lockq.schedule", scheduled as i64, &[("n", &scheduled.to_string())]));
         }
-        if self.state.pointer("/discord/enabled").and_then(Value::as_bool) == Some(true) && self.state.pointer("/discord/hasWebhook").and_then(Value::as_bool) == Some(true) {
+        if self.state.discord.get("enabled").and_then(Value::as_bool) == Some(true) && self.state.discord.get("hasWebhook").and_then(Value::as_bool) == Some(true) {
             paused.push(self.tr("lockq.discord"));
         }
         if paused.is_empty() {
@@ -2930,7 +2936,7 @@ impl Root {
         cx: &mut Context<Self>,
         yes: impl Fn(&mut Root, &mut Context<Root>) + 'static,
     ) {
-        let skipped = |k: &str| self.state.get("skipConfirm").and_then(Value::as_array).is_some_and(|l| l.iter().any(|v| v.as_str() == Some(k)));
+        let skipped = |k: &str| self.state.skip_confirm.iter().any(|v| v == k);
         if remember.is_some_and(skipped) {
             yes(self, cx);
             return;
@@ -3179,7 +3185,7 @@ impl Root {
             // Allow or deny; it can't be put aside (closing it would be a no the asker never hears).
             Pending::Remote(ask) => {
                 let user = ask.get("user").and_then(Value::as_str).unwrap_or_default().to_string();
-                let pc = self.state.pointer("/remote/pc").and_then(Value::as_str).unwrap_or_default().to_string();
+                let pc = self.state.remote.get("pc").and_then(Value::as_str).unwrap_or_default().to_string();
                 let mut text = self.i18n.tv("dc.remoteAsk", &[("user", &user), ("pc", &pc)]);
                 if let Some(old) = ask.get("replacing").and_then(Value::as_str).filter(|o| !o.is_empty()) {
                     text = format!("{text}\n\n{}", self.i18n.tv("dc.remoteAskReplaces", &[("user", old)]));
@@ -3270,7 +3276,7 @@ impl Root {
     /// With the online count off the app doesn't hear the community's figures by itself: they are asked for now and
     /// once a minute while a place that shows them is up (Community.tsx).
     fn community_tick(&mut self) {
-        if self.locked() || self.state.get("countOnline").and_then(Value::as_bool) != Some(false) || !matches!(self.page, Page::Home | Page::Games | Page::Stats) {
+        if self.locked() || Some(self.state.count_online) != Some(false) || !matches!(self.page, Page::Home | Page::Games | Page::Stats) {
             return;
         }
         if self.community_at.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
@@ -3289,8 +3295,15 @@ impl Root {
         window.open_dialog(cx, move |dialog, _, cx| {
             let Some(root) = this.upgrade() else { return dialog };
             let r = root.read(cx);
-            let m = r.state.get("multi").cloned().unwrap_or(Value::Null);
-            let on = |k: &str| m.get(k).and_then(Value::as_bool).unwrap_or(false);
+            let multi = &r.state.multi;
+            let on = |k: &str| match k {
+                "enabled" => multi.enabled,
+                "armed" => multi.armed,
+                "windowed" => multi.windowed,
+                "tile" => multi.tile,
+                "trayAutostart" => multi.tray_autostart,
+                _ => false,
+            };
             let (enabled, armed) = (on("enabled"), on("armed"));
             let text = |key: &str| div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(pages::lock::plain(r.tr(key)));
             let mut body = div().flex().flex_col().gap(px(14.));
@@ -3507,32 +3520,32 @@ impl Root {
         });
     }
 
-    fn dropped(&self) -> Vec<Value> {
+    fn dropped(&self) -> Vec<AccountDto> {
         self.accounts().iter().filter(|a| pages::home::is_dropped(a)).cloned().collect()
     }
 
     /// Settings › Appearance › Hide account names is on: what names an account (on Roblox's own pages too) is shown
     /// by its first letter, or not at all.
     pub fn hides_names(&self) -> bool {
-        self.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false)
+        self.state.hide_names
     }
 
-    pub fn accounts(&self) -> &[Value] {
+    pub fn accounts(&self) -> &[AccountDto] {
         &self.account_list
     }
 
     /// The accounts (`AccountList`). Read while a part is drawn, that part is drawn again when they change.
-    pub fn accounts_in(&self, cx: &App) -> std::rc::Rc<Vec<Value>> {
+    pub fn accounts_in(&self, cx: &App) -> std::rc::Rc<Vec<AccountDto>> {
         self.accounts.read(cx).0.clone()
     }
 
     /// The rest of the state (`AppState`). Read while a part is drawn, that part is drawn again when it changes.
-    pub fn state_in(&self, cx: &App) -> std::rc::Rc<Value> {
+    pub fn state_in(&self, cx: &App) -> std::rc::Rc<CoreState> {
         self.app_state.read(cx).0.clone()
     }
 
     /// The state kept here changed at once, ahead of the app (what it only remembers, sending no state again).
-    pub fn edit_state(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Value)) {
+    pub fn edit_state(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut CoreState)) {
         f(std::rc::Rc::make_mut(&mut self.state));
         self.state_gen += 1;
         let state = self.state.clone();
@@ -3562,8 +3575,8 @@ impl Root {
     fn save_window_size(&mut self, cx: &mut Context<Self>) {
         let num = |e: &Entity<InputState>, lo: i64, hi: i64, or: i64| e.read(cx).value().trim().parse::<f64>().ok().map(|v| v.round() as i64).filter(|v| *v != 0).unwrap_or(or).clamp(lo, hi);
         let (w, h) = (num(&self.win_w, 160, 7680, 640), num(&self.win_h, 120, 4320, 480));
-        let kept = |key: &str, or: i64| self.state.pointer(key).and_then(Value::as_i64).unwrap_or(or);
-        if w != kept("/settings/windowWidth", 640) || h != kept("/settings/windowHeight", 480) {
+        let kept = self.state.settings.as_ref().map(|s| (s.window_width as i64, s.window_height as i64));
+        if w != kept.map_or(640, |k| k.0) || h != kept.map_or(480, |k| k.1) {
             self.send("setSettings", json!({ "windowWidth": w, "windowHeight": h }));
         }
     }
@@ -3572,8 +3585,8 @@ impl Root {
     /// kept. A box left empty, or holding no number, changes nothing: the list in the box sets "as Roblox has it".
     fn save_fps(&mut self, cx: &mut Context<Self>) {
         let Some(fps) = self.fps_box.read(cx).value().trim().parse::<f64>().ok().map(|v| (v.round() as i64).clamp(5, 360)) else { return };
-        if self.state.pointer("/settings/robloxConfig/fps").and_then(Value::as_i64) != Some(fps) {
-            let off = self.state.pointer("/settings/robloxConfig/mode").and_then(Value::as_str).is_none_or(|m| m.is_empty() || m == "off");
+        if self.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.fps).map(|v| *v as i64) != Some(fps) {
+            let off = self.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.mode).map(|v| v.as_str()).is_none_or(|m| m.is_empty() || m == "off");
             let rc = if off { json!({ "fps": fps, "mode": "all" }) } else { json!({ "fps": fps }) };
             self.send("setSettings", json!({ "robloxConfig": rc }));
         }
@@ -3581,9 +3594,9 @@ impl Root {
 
     /// The open vault's name, as the app lists it.
     pub fn open_vault_name(&self) -> String {
-        let open = self.state.pointer("/vaults/open").and_then(Value::as_str).unwrap_or_default();
+        let open = self.state.vaults.get("open").and_then(Value::as_str).unwrap_or_default();
         self.state
-            .pointer("/vaults/list")
+            .vaults.get("list")
             .and_then(Value::as_array)
             .and_then(|l| l.iter().find(|v| v.get("id").and_then(Value::as_str) == Some(open) && !open.is_empty()))
             .and_then(|v| v.get("name").and_then(Value::as_str))
@@ -3592,7 +3605,12 @@ impl Root {
     }
 
     pub fn locked(&self) -> bool {
-        self.state.get("locked").and_then(Value::as_bool).unwrap_or(false)
+        self.state.locked
+    }
+
+    /// A state has come from the core (until then `state` is its default, and nothing waits on what it says).
+    pub fn has_state(&self) -> bool {
+        self.got_state
     }
 
     /// What the window shows now, as a name: the place, and inside Games its part, its account tab and what is open
@@ -3620,9 +3638,12 @@ impl Root {
         format!("games-{tab}-{open}-{}-{library}", self.profile.part())
     }
 
-    /// The app's state, come as a command's answer (the lock screen's unlock).
+    /// The app's state, come as a command's answer (the first ask, the lock screen's unlock): as JSON, read into its type.
     pub fn take_state(&mut self, state: Value, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_state(state, window, cx);
+        match serde_json::from_value::<CoreState>(state) {
+            Ok(state) => self.set_state(std::sync::Arc::new(state), window, cx),
+            Err(e) => bk_base::hooks::problem(&format!("Interface: the state answered doesn't read ({e})")),
+        }
     }
 
     fn rail(&self, _window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3650,10 +3671,10 @@ impl Root {
                     let mut items = Vec::new();
                     // Roblox carries the sum of the counts inside it (99+ at most): the games' unread news, and the
                     // account's notifications (the bell) and unread messages (the inbox); a dot when news is fresh.
-                    let news = st.pointer("/feeds/unread").and_then(Value::as_i64).unwrap_or(0).max(0);
+                    let news = st.feeds.get("unread").and_then(Value::as_i64).unwrap_or(0).max(0);
                     let (notes, letters) = self.games.corner.unread;
                     let unread = news + notes.max(0) + letters.max(0);
-                    let fresh = st.pointer("/feeds/fresh").and_then(Value::as_i64).unwrap_or(0) > 0; // (a count, not a flag)
+                    let fresh = st.feeds.get("fresh").and_then(Value::as_i64).unwrap_or(0) > 0; // (a count, not a flag)
                     for p in Page::ALL.into_iter().filter(|p| *p != Page::Settings) {
                         let mark = (p == Page::Games && (unread > 0 || fresh)).then(|| {
                             let base = div().absolute().top(px(3.)).right(px(3.)).rounded_full().bg(c(FACE));
@@ -3675,8 +3696,8 @@ impl Root {
             // Switch vault (its face) whenever one is open, as Sidebar.tsx: with one vault it is the way to the lock screen's
             // picker and its Create a new vault. The open vault locks only when another is picked.
             .child(div().flex().flex_col().items_center()
-                .when(st.pointer("/vaults/open").and_then(Value::as_str).is_some_and(|o| !o.is_empty()), |d| {
-                let v = st.get("vaults").cloned().unwrap_or(Value::Null);
+                .when(st.vaults.get("open").and_then(Value::as_str).is_some_and(|o| !o.is_empty()), |d| {
+                let v = Some(&st.vaults).cloned().unwrap_or(Value::Null);
                 let (id, name) = (v.get("current").and_then(Value::as_str).unwrap_or_default().to_string(), v.get("name").and_then(Value::as_str).unwrap_or_default().to_string());
                 let tip: SharedString = self.i18n.tv("vault.switchTip", &[("name", &name)]).into();
                 d.child(
@@ -3825,7 +3846,7 @@ impl Root {
             let n = rows.len();
             if n >= crate::near::ROWS_FROM {
                 let id = crate::near::named("side-rows:", key);
-                let sig = crate::near::sig((n, rows.first().and_then(|i| all[*i].get("id")).and_then(Value::as_str)));
+                let sig = crate::near::sig((n, rows.first().map(|i| all[*i].id.as_str())));
                 list = list.child(crate::near::measured_in(Some(&scroll), crate::near::ROWS_FROM, id, n, sig, ROW_GUESS, 0., |i| row(rows[i], cx)));
             } else {
                 for &i in rows.iter() {
@@ -3873,15 +3894,14 @@ impl Root {
         // On Home the stage says it itself (with its Rejoin) when they all dropped from the game on it.
         if self.page == Page::Home {
             let hero = pages::home::hero_place(self);
-            if hero.is_some() && dropped.iter().all(|a| a.pointer("/session/game/placeId").is_some() && pages::accounts::game_start(a) == hero) {
+            if hero.is_some() && dropped.iter().all(|a| a.game("placeId").is_some() && pages::accounts::game_start(a) == hero) {
                 return None;
             }
         }
         let names: Vec<String> = dropped
             .iter()
             .map(|a| {
-                let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or_default();
-                [s("label"), s("alias"), s("displayName"), s("username")].into_iter().find(|n| !n.is_empty()).unwrap_or_default().to_string()
+                [a.label.as_str(), a.alias.as_str(), a.display_name.as_str(), a.username.as_str()].into_iter().find(|n| !n.is_empty()).unwrap_or_default().to_string()
             })
             .collect();
         let n = dropped.len() as i64;
@@ -3927,21 +3947,21 @@ impl Root {
         // window is open.
         let cpu = m.get("pcCpuPct").and_then(Value::as_f64).unwrap_or(0.).round() as i64;
         let gpu = m.get("gpuPct").and_then(Value::as_f64).filter(|_| windows > 0).map(|g| g.round() as i64);
-        let multi = st.pointer("/multi/enabled").and_then(Value::as_bool).unwrap_or(false);
-        let version = st.pointer("/update/current").and_then(Value::as_str).unwrap_or_default().to_string();
+        let multi = Some(st.multi.enabled).unwrap_or(false);
+        let version = st.update.get("current").and_then(Value::as_str).unwrap_or_default().to_string();
         let words = if windows == 0 { self.tr("bar.none") } else { self.i18n.tn("bar.windows", windows, &[]) };
         // An update is in and waits for a restart (not a quiet fix, which goes in by itself).
-        let ready = st.pointer("/update/status").and_then(Value::as_str) == Some("ready") && !st.pointer("/update/quiet").and_then(Value::as_bool).unwrap_or(false);
-        let no_roblox = st.get("robloxInstalled").and_then(Value::as_bool) == Some(false);
+        let ready = st.update.get("status").and_then(Value::as_str) == Some("ready") && !st.update.get("quiet").and_then(Value::as_bool).unwrap_or(false);
+        let no_roblox = !st.roblox_installed;
         let rbx = (!no_roblox).then(|| self.roblox_version_words(&st)).flatten();
-        let mini_open = st.get("miniOpen").and_then(Value::as_bool).unwrap_or(false);
+        let mini_open = st.mini_open;
         // Multi-Roblox's state, as Sidebar.tsx's MultiCard: Roblox closed windows, or the watch found the lock changed
         // in the next build: orange, and a click leads to Settings › Roblox updates instead of its box.
-        let on = |p: &str| st.pointer(p).and_then(Value::as_bool).unwrap_or(false);
-        let armed = on("/multi/armed");
-        let closed = multi && on("/robloxUpdates/closed");
-        let check = st.pointer("/robloxUpdates/watch/check").and_then(Value::as_str).unwrap_or_default();
-        let watched = multi && armed && !closed && ["changed", "renamed", "gone"].contains(&check) && !on("/robloxUpdates/watch/worked");
+        let on = |v: Option<&Value>| v.and_then(Value::as_bool).unwrap_or(false);
+        let armed = st.multi.armed;
+        let closed = multi && on(st.roblox_updates.get("closed"));
+        let check = st.roblox_updates.pointer("/watch/check").and_then(Value::as_str).unwrap_or_default();
+        let watched = multi && armed && !closed && ["changed", "renamed", "gone"].contains(&check) && !on(st.roblox_updates.pointer("/watch/worked"));
         let to_updates = closed || watched;
         // (On but not ready: its name in orange says so, where a light was.)
         let multi_warn = to_updates || (multi && !armed);
@@ -4258,8 +4278,8 @@ impl Root {
                 // The one coloured thing in the bar: the app's update, waiting for a restart. Asked, not just sent:
                 // the app can refuse (Roblox being opened, a sign-in window up) and says why.
                 .when(ready, |d| {
-                    let v = st.pointer("/update/version").and_then(Value::as_str).unwrap_or_default().to_string();
-                    let tip: SharedString = self.i18n.tv(if st.pointer("/update/auto").and_then(Value::as_bool).unwrap_or(false) { "upd.restartTipAuto" } else { "upd.restartTip" }, &[("v", &v)]).into();
+                    let v = st.update.get("version").and_then(Value::as_str).unwrap_or_default().to_string();
+                    let tip: SharedString = self.i18n.tv(if st.update.get("auto").and_then(Value::as_bool).unwrap_or(false) { "upd.restartTipAuto" } else { "upd.restartTip" }, &[("v", &v)]).into();
                     d.child(pill_in("apply-update-in", pill_w, BAR_GROUP_GAP, no_pick(
                         hot("apply-update")
                             // (Its ground through `tones`: a hot block paints its own, over any `bg`.)
@@ -4381,17 +4401,17 @@ impl Root {
 
     /// Roblox's version for the status bar: its words ("0.742", or "0.742 → 0.743" when a newer one is out), whether
     /// it is out of date, and its tip (the full build). None while it isn't known.
-    fn roblox_version_words(&self, st: &Value) -> Option<(String, bool, String)> {
-        let rv = st.get("robloxVersion")?;
-        let installed = rv.get("installed").and_then(Value::as_str).filter(|v| !v.is_empty())?.to_string();
-        let latest = rv.get("latest").and_then(Value::as_str).unwrap_or_default();
+    fn roblox_version_words(&self, st: &CoreState) -> Option<(String, bool, String)> {
+        let rv = &st.roblox_version;
+        let installed = rv.installed.as_deref().filter(|v| !v.is_empty())?.to_string();
+        let latest = rv.latest.as_deref().unwrap_or_default();
         let short = |v: &str| v.split('.').take(2).collect::<Vec<_>>().join(".");
-        let old = rv.get("upToDate").and_then(Value::as_bool) == Some(false);
+        let old = rv.up_to_date == Some(false);
         let words = if old && !latest.is_empty() && short(latest) != short(&installed) { format!("{} → {}", short(&installed), short(latest)) } else { short(&installed) };
         let tip = if old {
             let more = if short(latest) == short(&installed) { self.tr("rbx.newBuild") } else { self.i18n.tv("rbx.available", &[("v", &short(latest))]) };
             format!("Roblox {installed}, {more}")
-        } else if rv.get("upToDate").and_then(Value::as_bool) == Some(true) {
+        } else if rv.up_to_date == Some(true) {
             format!("Roblox {installed}, {}", self.tr("rbx.latestShort"))
         } else {
             format!("Roblox {installed}")
@@ -4810,7 +4830,7 @@ struct SideGroups {
 
 /// The column's groups, kept until a state comes or the search changes: drawn again (a hover, a song's bars, a scroll)
 /// it doesn't walk every account anew.
-fn side_groups(all: &[Value], query: &str, state: u64) -> std::rc::Rc<SideGroups> {
+fn side_groups(all: &[AccountDto], query: &str, state: u64) -> std::rc::Rc<SideGroups> {
     thread_local! {
         static KEPT: std::cell::RefCell<Option<(u64, String, std::rc::Rc<SideGroups>)>> = const { std::cell::RefCell::new(None) };
     }
@@ -4824,7 +4844,7 @@ fn side_groups(all: &[Value], query: &str, state: u64) -> std::rc::Rc<SideGroups
             continue;
         }
         g.any = true;
-        if a.get("state").and_then(Value::as_str) == Some("running") {
+        if Some(a.state.as_str()) == Some("running") {
             let dropped = pages::home::is_dropped(a);
             // Open but back on Roblox's menu (or signed out in it): a group of its own, not "Playing".
             let menu = pages::accounts::in_menu(a);
@@ -4851,12 +4871,12 @@ fn side_groups(all: &[Value], query: &str, state: u64) -> std::rc::Rc<SideGroups
     g
 }
 
-fn side_trouble(a: &Value) -> Option<&'static str> {
-    if a.get("state").and_then(Value::as_str) == Some("running") {
+fn side_trouble(a: &AccountDto) -> Option<&'static str> {
+    if a.state == "running" {
         None
-    } else if a.get("banned").and_then(Value::as_bool).unwrap_or(false) {
+    } else if a.banned {
         Some("chip.banned")
-    } else if a.get("cookieValid").and_then(Value::as_bool) == Some(false) {
+    } else if a.cookie_valid == Some(false) {
         Some("chip.invalid")
     } else {
         None
@@ -4866,23 +4886,22 @@ fn side_trouble(a: &Value) -> Option<&'static str> {
 /// An account in the column: its face (its picture at its size, else its first letter) with a dot for how it is, its
 /// name, its game or what is wrong, and the time it has played; its ground eases in under the mouse. A dropped one has
 /// Rejoin, one that must sign in again Sign in.
-fn account_row(a: &Value, dropped: bool, root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
+fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     const FACE: f32 = 32.;
-    let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or_default();
     // ("label" first: with names hidden it is the only one left, the others blanked; the row showed no name, 2026-11-12.)
-    let name = [s("label"), s("alias"), s("displayName"), s("username")].into_iter().find(|n| !n.is_empty()).unwrap_or_default().to_string();
-    let running = s("state") == "running";
+    let name = [a.label.as_str(), a.alias.as_str(), a.display_name.as_str(), a.username.as_str()].into_iter().find(|n| !n.is_empty()).unwrap_or_default().to_string();
+    let running = a.state == "running";
     // (On Roblox's menu: "Not in a game", not the last game it left.)
     let menu = pages::accounts::in_menu(a);
-    let game = if menu { Some(root.tr("act.menuWhere")) } else { a.pointer("/session/game/name").and_then(Value::as_str).filter(|g| !g.is_empty()).map(str::to_string) };
-    let face = images::pic_sq(s("avatarUrl"), FACE, cx);
-    let id = s("id").to_string();
+    let game = if menu { Some(root.tr("act.menuWhere")) } else { a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("name")).and_then(Value::as_str).filter(|g| !g.is_empty()).map(str::to_string) };
+    let face = images::pic_sq(a.avatar_url.as_deref().unwrap_or_default(), FACE, cx);
+    let id = a.id.clone();
     let can_open = pages::tabs::can_open_account(a);
     let open_tip: SharedString = root.tr("tabs.openAccount").into();
     let trouble = side_trouble(a);
     // (Banned: grey, not red, critique 2026-11-13: nothing to do now, Play skips it; red is for a sign-in to do.)
     // What Roblox says of it when it isn't open here (as the Accounts page's dot): in a game elsewhere green, online blue.
-    let presence = a.pointer("/presence/type").and_then(Value::as_str).unwrap_or_default();
+    let presence = a.presence.get("type").and_then(Value::as_str).unwrap_or_default();
     let dot = match trouble {
         Some("chip.banned") => MUTED,
         Some(_) => BAD,
@@ -4896,29 +4915,29 @@ fn account_row(a: &Value, dropped: bool, root: &Root, cx: &mut Context<Root>) ->
     // Playing: for how long (it counts up); not open: when it last was.
     let now = crate::time::now_secs();
     let when = if running {
-        a.pointer("/session/since").and_then(Value::as_str).and_then(crate::time::iso_secs).map(|t| crate::time::clock(now - t))
+        a.since().map(|t| crate::time::clock(now - t))
     } else if matches!(presence, "online" | "ingame" | "studio") {
         // Online on Roblox now: "Yesterday" beside "Online" read as a contradiction (it was when Bloxkeep last opened it).
         None
     } else {
         // When Roblox last saw it online, as the Accounts page says; else when Bloxkeep last opened it.
-        a.pointer("/presence/lastOnline")
+        a.presence.get("lastOnline")
             .and_then(Value::as_str)
             .and_then(crate::time::iso_secs)
-            .or_else(|| a.get("lastUsed").and_then(Value::as_str).and_then(crate::time::iso_secs))
+            .or_else(|| a.last_used.map(|t| t.unix_secs()))
             .map(|t| crate::time::ago(now - t, &root.i18n))
     };
     // Every row has its second line (a row without one stood shorter, review 1.2): the game here, else the game Roblox
     // says it plays elsewhere, else online, offline or never opened.
     let game = game.or_else(|| {
-        let p = a.get("presence")?;
+        let p = Some(&a.presence)?;
         match p.get("type").and_then(Value::as_str) {
             Some("ingame") => Some(p.get("game").and_then(Value::as_str).filter(|g| !g.is_empty()).map(crate::pages::home::clean).unwrap_or_else(|| root.tr("chip.ingame"))),
             Some("online") => Some(root.tr("chip.online")),
             _ => None,
         }
     });
-    let game = game.or_else(|| Some(root.tr(if a.get("lastUsed").and_then(Value::as_str).is_some_and(|t| !t.is_empty()) { "chip.offline" } else { "card.never" })));
+    let game = game.or_else(|| Some(root.tr(if a.last_used.is_some() { "chip.offline" } else { "card.never" })));
     let (sub, sub_col) = match trouble {
         // (One account: the card's words, not the filter chip's: Spanish and Portuguese say the chip's in the plural.)
         Some(k) => (Some(root.tr(if k == "chip.banned" { "card.banned" } else { "card.expired" })), c(if k == "chip.banned" { MUTED } else { BAD })),
@@ -4933,8 +4952,8 @@ fn account_row(a: &Value, dropped: bool, root: &Root, cx: &mut Context<Root>) ->
             r.rejoin(&me, cx);
         })).into_any_element())
     } else if trouble == Some("chip.invalid") {
-        let vng = s("realm") == "vng";
-        let (who, user) = (name.to_string(), s("username").to_string());
+        let vng = a.realm == "vng";
+        let (who, user) = (name.to_string(), a.username.clone());
         Some(Button::new(SharedString::from(format!("relogin-{id}")), root.tr("card.relogin")).small().tint().on_click(cx.listener(move |r: &mut Root, _, window, cx| crate::pages::quick::open_for(r, vng, who.clone(), user.clone(), window, cx))).into_any_element())
     } else {
         None

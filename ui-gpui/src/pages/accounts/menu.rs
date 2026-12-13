@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{prelude::*, *};
+use crate::shell::AccountDto;
 use serde_json::{Value, json};
 
 use super::{act, ask_delete, check_accounts, conn, copy, held, hidden, id_of, is_local, label, rejoin_on, s};
@@ -157,7 +158,7 @@ fn run(f: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static) -> Go {
 }
 
 /// The server an account is in, when it can be followed: its place and job.
-pub(crate) fn server_of(a: &Value) -> Option<(i64, String)> {
+pub(crate) fn server_of(a: &AccountDto) -> Option<(i64, String)> {
     let pick = |job: Option<&str>, places: [Option<i64>; 2]| {
         let job = job.filter(|j| !j.is_empty())?;
         let place = places.into_iter().flatten().find(|p| *p > 0)?;
@@ -165,16 +166,16 @@ pub(crate) fn server_of(a: &Value) -> Option<(i64, String)> {
     };
     if is_local(a) && conn(a) == "ingame" {
         if let Some(found) = pick(
-            a.pointer("/session/jobId").and_then(Value::as_str),
-            [a.pointer("/session/jobPlaceId").and_then(Value::as_i64), a.pointer("/session/game/placeId").and_then(Value::as_i64)],
+            a.session.as_ref().and_then(|x| x.job_id.as_ref()).map(|v| v.as_str()),
+            [a.session.as_ref().and_then(|x| x.job_place_id.as_ref()).copied(), a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("placeId")).and_then(Value::as_i64)],
         ) {
             return Some(found);
         }
     }
-    if a.pointer("/presence/type").and_then(Value::as_str) == Some("ingame") {
+    if a.presence.get("type").and_then(Value::as_str) == Some("ingame") {
         return pick(
-            a.pointer("/presence/jobId").and_then(Value::as_str),
-            [a.pointer("/presence/joinPlaceId").and_then(Value::as_i64), a.pointer("/presence/placeId").and_then(Value::as_i64)],
+            a.presence.get("jobId").and_then(Value::as_str),
+            [a.presence.get("joinPlaceId").and_then(Value::as_i64), a.presence.get("placeId").and_then(Value::as_i64)],
         );
     }
     None
@@ -182,14 +183,13 @@ pub(crate) fn server_of(a: &Value) -> Option<(i64, String)> {
 
 const FPS_CAPS: [i64; 9] = [15, 20, 30, 45, 60, 120, 144, 240, crate::pages::settings::FPS_MAX];
 
-fn main_lines(root: &Root, a: &Value, ids: &[String], picked: &[&Value]) -> Vec<Option<Line>> {
+fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto]) -> Vec<Option<Line>> {
     let id = id_of(a);
     let many = ids.len() > 1;
     let n = ids.len();
-    let flag = |x: &Value, k: &str| x.get(k).and_then(Value::as_bool).unwrap_or(false);
     let any_local = picked.iter().any(|x| is_local(x));
     let rejoins = picked.iter().filter(|x| rejoin_on(x)).count();
-    let all_main = picked.iter().all(|x| flag(x, "isMain"));
+    let all_main = picked.iter().all(|x| x.is_main);
     let mut out: Vec<Option<Line>> = Vec::new();
     let ids_of = || ids.to_vec();
 
@@ -279,8 +279,8 @@ fn main_lines(root: &Root, a: &Value, ids: &[String], picked: &[&Value]) -> Vec<
         );
         l.tick = Some(if rejoins == n { Tick::On } else if rejoins > 0 { Tick::Some } else { Tick::Off });
         let preset = picked.iter().any(|x| {
-            let own = x.pointer("/session/autoRejoin").and_then(Value::as_bool);
-            own.is_some() && own != x.get("autoRejoin").and_then(Value::as_bool)
+            let own = x.session.as_ref().map(|x| x.auto_rejoin);
+            own.is_some() && own != Some(x.auto_rejoin)
         });
         if preset {
             l.tip = Some(root.tr("m.rejoinPreset"));
@@ -301,9 +301,9 @@ fn main_lines(root: &Root, a: &Value, ids: &[String], picked: &[&Value]) -> Vec<
         let me = id.clone();
         out.push(Some(line("cm-bot", Some("shield"), root.tr("m.botCheck"), run(move |r, _, _| r.send("solveBotCheck", json!({ "id": me }))))));
     }
-    if root.state.pointer("/settings/robloxConfig/mode").and_then(Value::as_str) == Some("marked") {
+    if root.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.mode).map(|v| v.as_str()) == Some("marked") {
         let go = ids_of();
-        let all = picked.iter().all(|x| flag(x, "useRobloxConfig"));
+        let all = picked.iter().all(|x| x.use_roblox_config);
         let mut l = line(
             "cm-rc",
             Some("sliders"),
@@ -321,7 +321,7 @@ fn main_lines(root: &Root, a: &Value, ids: &[String], picked: &[&Value]) -> Vec<
     }
     {
         let mut l = line("cm-fps", Some("sliders"), root.tr("m.fps"), Go::Sub(Sub::Fps));
-        let cap = a.get("fpsCap").and_then(Value::as_i64).unwrap_or(0);
+        let cap = a.fps_cap as i64;
         if !many && cap > 0 {
             l.hint = Some(if cap == crate::pages::settings::FPS_MAX { root.tr("rc.fpsMax") } else { format!("{cap} FPS") });
         }
@@ -338,19 +338,19 @@ fn main_lines(root: &Root, a: &Value, ids: &[String], picked: &[&Value]) -> Vec<
     // Every pair of these becomes Roblox friends; a check Roblox asks is shown to solve.
     if many {
         let go = ids_of();
-        let able = picked.iter().filter(|x| s(x, "realm") != "vng" && x.get("cookieValid").and_then(Value::as_bool) != Some(false)).count();
+        let able = picked.iter().filter(|x| x.realm.as_str() != "vng" && x.cookie_valid != Some(false)).count();
         let mut l = line("cm-friends", Some("userPlus"), root.tr("m.friends"), run(move |r, _, _| r.send("makeFriends", json!({ "ids": go }))));
         l.off = able < 2;
         l.tip = Some(root.tr("m.friendsTip"));
         out.push(Some(l));
     } else {
-        if let Some(user) = a.get("userId").and_then(Value::as_i64).filter(|u| *u > 0) {
+        if let Some(user) = Some(a.user_id as i64).filter(|u| *u > 0) {
             out.push(Some(line("cm-profile", Some("external"), root.tr("m.profile"), run(move |r, _, _| r.send("openProfile", json!({ "userId": user }))))));
         }
         // roblox.com signed in as this account, in a window of Bloxkeep's own.
         let me = id.clone();
         let mut l = line("cm-web", Some("globe"), root.tr("m.website"), run(move |r, _, _| r.send("openWebsite", json!({ "id": me }))));
-        if s(a, "realm") == "vng" {
+        if a.realm.as_str() == "vng" {
             l.off = true;
             l.tip = Some(root.tr("card.vngNoWebsite"));
         }
@@ -360,7 +360,7 @@ fn main_lines(root: &Root, a: &Value, ids: &[String], picked: &[&Value]) -> Vec<
         let me = id.clone();
         let mut l = line("cm-status", Some("shieldCheck"), root.tr("m.status"), run(move |r, _, _| r.send("openAppeal", json!({ "id": me }))));
         l.tip = Some(root.tr("m.statusTip"));
-        if s(a, "realm") == "vng" {
+        if a.realm.as_str() == "vng" {
             l.off = true;
             l.tip = Some(root.tr("card.vngNoWebsite"));
         }
@@ -390,8 +390,8 @@ fn main_lines(root: &Root, a: &Value, ids: &[String], picked: &[&Value]) -> Vec<
 }
 
 /// Each account's own frame rate limit in Roblox (setFpsCap), from its next opening.
-fn fps_lines(root: &Root, ids: &[String], picked: &[&Value]) -> Vec<Option<Line>> {
-    let mut caps: Vec<i64> = picked.iter().map(|x| x.get("fpsCap").and_then(Value::as_i64).unwrap_or(0)).collect();
+fn fps_lines(root: &Root, ids: &[String], picked: &[&AccountDto]) -> Vec<Option<Line>> {
+    let mut caps: Vec<i64> = picked.iter().map(|x| x.fps_cap as i64).collect();
     caps.sort_unstable();
     caps.dedup();
     let now = (caps.len() == 1).then(|| caps[0]);
@@ -415,9 +415,8 @@ fn fps_lines(root: &Root, ids: &[String], picked: &[&Value]) -> Vec<Option<Line>
 }
 
 /// Copy: the username, the password, a 2FA code; nothing saved to copy, picking it says why.
-fn copy_lines(root: &Root, a: &Value) -> Vec<Option<Line>> {
-    let flag = |k: &str| a.get(k).and_then(Value::as_bool).unwrap_or(false);
-    [("cm-copy-user", "m.copyUser", "username", true, ""), ("cm-copy-pw", "m.copyPw", "password", flag("hasPassword"), "m.noPw"), ("cm-copy-code", "m.copyCode", "totp", flag("hasAuthenticator"), "m.noCode")]
+fn copy_lines(root: &Root, a: &AccountDto) -> Vec<Option<Line>> {
+    [("cm-copy-user", "m.copyUser", "username", true, ""), ("cm-copy-pw", "m.copyPw", "password", a.has_password, "m.noPw"), ("cm-copy-code", "m.copyCode", "totp", a.has_authenticator, "m.noCode")]
         .into_iter()
         .map(|(key, text, field, has, none)| {
             let me = id_of(a);
@@ -439,12 +438,12 @@ fn copy_lines(root: &Root, a: &Value) -> Vec<Option<Line>> {
 /// How many of an account's servers its menu lists.
 const MENU_SERVERS: usize = 8;
 
-fn recent_of(root: &Root, a: &Value) -> Vec<(String, i64, i64, String, bool)> {
+fn recent_of(root: &Root, a: &AccountDto) -> Vec<(String, i64, i64, String, bool)> {
     root.games.history.as_ref().map(|raw| crate::history::servers_of(raw, &id_of(a), MENU_SERVERS)).unwrap_or_default()
 }
 
 /// The servers it was in lately: the game and when (or "In it now"); a click opens it into that server again.
-fn server_lines(root: &Root, a: &Value) -> Vec<Option<Line>> {
+fn server_lines(root: &Root, a: &AccountDto) -> Vec<Option<Line>> {
     let now = crate::time::now_secs();
     let me = id_of(a);
     recent_of(root, a)
@@ -465,7 +464,7 @@ fn server_lines(root: &Root, a: &Value) -> Vec<Option<Line>> {
 
 /// Run a macro on these windows only.
 fn macro_lines(root: &Root, ids: &[String]) -> Vec<Option<Line>> {
-    let list = root.state.pointer("/settings/macros").and_then(Value::as_array).cloned().unwrap_or_default();
+    let list = root.state.settings.as_ref().map(|x| &x.macros).cloned().unwrap_or_default();
     if list.is_empty() {
         let mut l = line("cm-macro-none", Some("keyboard"), root.tr("macro.noneYet"), Go::Nothing);
         l.off = true;
@@ -493,9 +492,9 @@ fn macro_lines(root: &Root, ids: &[String]) -> Vec<Option<Line>> {
 
 /// This account's menu where it opens: under its ⋮ (`button`) or where the right click was; None while it is shut
 /// (and gone) or open elsewhere.
-pub fn place(root: &Root, a: &Value, button: bool, cx: &mut Context<Root>) -> Option<AnyElement> {
+pub fn place(root: &Root, a: &AccountDto, button: bool, cx: &mut Context<Root>) -> Option<AnyElement> {
     // (Whose it is looked at before the menu is copied: this runs for every card each frame.)
-    let mine = cx.try_global::<Ui>()?.menu.as_ref().is_some_and(|m| m.id == s(a, "id") && m.at.is_none() == button);
+    let mine = cx.try_global::<Ui>()?.menu.as_ref().is_some_and(|m| m.id == a.id.as_str() && m.at.is_none() == button);
     if !mine {
         return None;
     }
@@ -508,12 +507,12 @@ pub fn place(root: &Root, a: &Value, button: bool, cx: &mut Context<Root>) -> Op
     })
 }
 
-fn body(root: &Root, a: &Value, m: &Menu, cx: &mut Context<Root>) -> Stateful<Div> {
+fn body(root: &Root, a: &AccountDto, m: &Menu, cx: &mut Context<Root>) -> Stateful<Div> {
     let id = id_of(a);
     let all = root.accounts();
     // On a picked account: all those picked; on any other, that one alone (the ticks left as they are).
-    let ids: Vec<String> = if root.selected.contains(&id) { all.iter().filter(|x| root.selected.contains(s(x, "id"))).map(id_of).collect() } else { vec![id.clone()] };
-    let picked: Vec<&Value> = ids.iter().filter_map(|i| all.iter().find(|x| s(x, "id") == i)).collect();
+    let ids: Vec<String> = if root.selected.contains(&id) { all.iter().filter(|x| root.selected.contains(x.id.as_str())).map(id_of).collect() } else { vec![id.clone()] };
+    let picked: Vec<&AccountDto> = ids.iter().filter_map(|i| all.iter().find(|x| x.id.as_str() == i)).collect();
     let lines = match m.sub {
         Sub::Main => main_lines(root, a, &ids, &picked),
         Sub::Fps => fps_lines(root, &ids, &picked),
@@ -569,7 +568,7 @@ fn body(root: &Root, a: &Value, m: &Menu, cx: &mut Context<Root>) -> Stateful<Di
                         .flex()
                         .flex_col()
                         .child(div().truncate().text_size(px(T_L)).font_weight(FontWeight::BOLD).child(if ids.len() > 1 { root.i18n.tv("stats.accountsN", &[("n", &ids.len().to_string())]) } else { label(a) }))
-                        .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(if ids.len() > 1 { label(a) } else { format!("@{}", s(a, "username")) })),
+                        .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(if ids.len() > 1 { label(a) } else { format!("@{}", a.username.as_str()) })),
                 ),
         ),
         sub => {

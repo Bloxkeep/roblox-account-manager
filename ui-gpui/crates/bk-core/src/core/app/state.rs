@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::App;
@@ -111,231 +110,7 @@ fn probes() -> Probes {
     fresh
 }
 
-/// The app's whole state as the interface gets it: the fields in the order they are written. `serde_json::to_value` of it is
-/// the JSON the page was always sent (camelCase names, null for a missing value); what other files build (`Value`) is as they build it.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct State {
-    pub language: String,
-    pub language_chosen: bool,
-    pub system_language: &'static str,
-    pub theme: String,
-    pub theme_applied: &'static str,
-    pub theme_light: String,
-    pub theme_dark: String,
-    pub custom_theme: Value,
-    pub saved_themes: Value,
-    pub close_to_tray: bool,
-    pub start_with_windows: bool,
-    pub hotkeys: HotkeysDto,
-    pub hide_names: bool,
-    pub notifications: bool,
-    pub notify_off: Vec<String>,
-    pub daily_sign_in_check: bool,
-    pub skip_confirm: Vec<String>,
-    pub last_sign_in_check: Option<Stamp>,
-    pub mini_open: bool,
-    pub backup: Value,
-    pub discord: Value,
-    pub phone: Value,
-    pub feeds: Value,
-    pub wikis: Value,
-    pub safe_rendering: bool,
-    pub update: Value,
-    pub lock_update: Value,
-    pub count_online: bool,
-    pub board_name: Option<String>,
-    pub community: Value,
-    pub remote: Value,
-    pub roblox_version: super::installs::RobloxVersionInfo,
-    pub roblox_updates: Value,
-    pub whats_new: Value,
-    pub vault_exists: bool,
-    pub vaults: Value,
-    pub multi_at_start: bool,
-    pub locked: bool,
-    pub screen_lock: Option<ScreenLockDto>,
-    pub data_path: String,
-    pub paths: PathsDto,
-    pub roblox_installed: bool,
-    pub launching: bool,
-    pub checking: bool,
-    pub boot: Option<BootDto>,
-    pub multi: MultiDto,
-    pub installs: Value,
-    pub monitors: Vec<Value>,
-    pub settings: Option<SettingsDto>,
-    pub accounts: Vec<AccountDto>,
-    pub macro_runs: Value,
-    pub macro_recording: Value,
-    pub macro_vars: Value,
-    pub macro_sweep: Value,
-    pub macro_can_run: Value,
-    pub panels_shown: Value,
-}
-
-#[derive(Serialize)]
-pub struct HotkeysDto {
-    pub on: bool,
-    pub taken: Vec<String>,
-    pub typing: Vec<String>,
-}
-
-#[derive(Serialize)]
-pub struct ScreenLockDto {
-    pub minutes: i32,
-}
-
-#[derive(Serialize)]
-pub struct PathsDto {
-    pub vault: Option<String>,
-    pub log: String,
-    pub app: String,
-}
-
-#[derive(Serialize)]
-pub struct BootDto {
-    pub stage: String,
-    pub percent: f64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MultiDto {
-    pub enabled: bool,
-    pub armed: bool,
-    pub windowed: bool,
-    pub tile: bool,
-    pub tray_autostart: bool,
-}
-
-/// One account as the interface draws it.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountDto {
-    pub id: Guid,
-    pub user_id: i64,
-    pub username: String,
-    pub display_name: String,
-    pub alias: String,
-    pub label: String,
-    pub group: String,
-    pub note: String,
-    pub has_password: bool,
-    pub has_authenticator: bool,
-    pub banned: bool,
-    pub banned_since: Option<Stamp>,
-    pub realm: String,
-    pub cookie_valid: Option<bool>,
-    pub last_used: Option<Stamp>,
-    pub auto_rejoin: bool,
-    pub use_roblox_config: bool,
-    pub fps_cap: i32,
-    pub is_main: bool,
-    pub avatar_url: Option<String>,
-    pub robux: Option<i64>,
-    pub robux_wait: bool,
-    pub state: &'static str,
-    pub presence: Value,
-    pub session: Option<SessionDto>,
-    pub rejoin: Option<RejoinDto>,
-}
-
-/// The window an account has open.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionDto {
-    pub pid: i32,
-    pub since: Stamp,
-    pub game: Value,
-    pub connection: &'static str,
-    pub phase: Option<String>,
-    pub queue_position: Option<i32>,
-    pub reason: Option<i32>,
-    pub kick_message: Option<String>,
-    pub banned_by_game: bool,
-    pub job_id: Option<String>,
-    pub job_place_id: Option<i64>,
-    pub hidden: bool,
-    pub fps_limit: i32,
-    pub roblox_version: Option<String>,
-    pub old_build: bool,
-    pub auto_rejoin: bool,
-    pub next: Option<Value>,
-}
-
-/// A rejoin waiting its turn or under way.
-#[derive(Serialize)]
-pub struct RejoinDto {
-    pub at: Stamp,
-    pub restart: bool,
-    pub game: Value,
-    /// The Roblox id of the player the rejoin follows (0: none): the app opens that account's live feed for it.
-    pub follow: i64,
-}
-
-/// The vault's settings as the interface draws them.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SettingsDto {
-    pub auto_lock_minutes: i32,
-    pub last_place_input: String,
-    pub last_job_id: String,
-    pub rename_windows: bool,
-    pub window_pictures: bool,
-    pub taskbar_groups: String,
-    pub window_layout: String,
-    pub window_width: i32,
-    pub window_height: i32,
-    pub maximize_on_open: bool,
-    pub on_join: String,
-    pub close_after_leave: bool,
-    pub launch_via: String,
-    pub custom_launcher: Option<String>,
-    pub layout: String,
-    pub sort: String,
-    pub launch_delay_seconds: i32,
-    pub hop_above_players: i32,
-    pub rejoin_wait_seconds: i32,
-    pub rejoin_same_server: bool,
-    pub memory_warnings: bool,
-    pub trim_background: bool,
-    pub mute_background: bool,
-    pub clean_areas: u32,
-    pub auto_clean_at: i32,
-    pub auto_clean_every: i32,
-    pub auto_update_roblox: bool,
-    pub own_roblox_links: bool,
-    pub roblox_update_when: String,
-    pub fast_flags: bool,
-    pub ram_limit_mb: i32,
-    pub ram_limit_open: bool,
-    pub cpu_limit: i32,
-    pub cpu_total: i32,
-    pub restart_above_mb: i32,
-    pub split_cores: bool,
-    pub cores: Value,
-    pub anti_afk: bool,
-    pub anti_afk_minutes: i32,
-    pub anti_afk_key: String,
-    pub roblox_config: RobloxConfigDto,
-    pub recent_games: Vec<Value>,
-    pub pinned_games: Vec<Value>,
-    pub saved_servers: Vec<Value>,
-    pub recent_players: Vec<String>,
-    pub follow_joined_player: bool,
-    pub presets: Vec<Value>,
-    pub macros: Vec<Value>,
-    pub launch_order: Vec<Guid>,
-}
-
-#[derive(Serialize)]
-pub struct RobloxConfigDto {
-    pub mode: String,
-    pub graphics: i32,
-    pub fps: i32,
-    pub volume: i32,
-}
+pub use bk_base::state::*;
 
 impl App {
     /// The page's first request; says once whether it replaces an earlier page of this session.
@@ -429,9 +204,9 @@ impl App {
         State {
             language: l::language(),
             language_chosen: prefs::language_chosen(),
-            system_language: prefs::system_language(),
+            system_language: prefs::system_language().to_string(),
             theme,
-            theme_applied: themes::current().id,
+            theme_applied: themes::current().id.to_string(),
             theme_light: { prefs::lock().system_light.clone() },
             theme_dark: { prefs::lock().system_dark.clone() },
             custom_theme: App::custom_theme_dto(),
@@ -534,7 +309,7 @@ impl App {
                     pid,
                     since: launch.started_at.get(),
                     game: self.session_game_dto(pid, launch),
-                    connection: self.connection(a, pid, launch),
+                    connection: self.connection(a, pid, launch).to_string(),
                     queue_position: if phase.as_deref() == Some("full") { self.join_answer_of(pid).and_then(|j| j.queue_position) } else { None },
                     phase,
                     reason: disconnected.and_then(|s| s.reason),
@@ -569,7 +344,7 @@ impl App {
             None => None,
         };
         AccountDto {
-            id: a.id,
+            id: a.id.to_string(),
             user_id: a.user_id,
             username: a.username.clone(),
             display_name: a.display_name.clone(),
@@ -591,10 +366,12 @@ impl App {
             avatar_url: { self.controller.avatar_urls.borrow().get(&a.user_id).cloned() },
             robux: self.robux_of(a),
             robux_wait: self.robux_waiting(a),
-            state,
+            state: state.to_string(),
             presence: self.presence_dto(a),
             session,
             rejoin,
+            real: None,
+            foreign: None,
         }
     }
 

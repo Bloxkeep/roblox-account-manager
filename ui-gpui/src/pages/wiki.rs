@@ -1114,7 +1114,8 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 /// The pages marked on this wiki (saved or seen lately): their titles, newest first.
 fn marks(root: &Root, list: &str) -> Vec<String> {
     root.state
-        .pointer(&format!("/wikis/{list}"))
+        .wikis
+        .get(list)
         .and_then(Value::as_array)
         .into_iter()
         .flatten()

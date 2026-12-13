@@ -29,7 +29,7 @@ pub struct Data {
 }
 
 fn launching(r: &Root) -> bool {
-    r.state.get("launching").and_then(Value::as_bool).unwrap_or(false)
+    r.state.launching
 }
 
 /// The name is being typed again: what was said about the last one goes.
@@ -125,7 +125,7 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
         cx.notify();
         return;
     }
-    let follow = r.state.pointer("/settings/followJoinedPlayer").and_then(Value::as_bool) != Some(false);
+    let follow = r.state.settings.as_ref().map(|x| &x.follow_joined_player).copied() != Some(false);
     let seq = r.join.seq.wrapping_add(1);
     r.join = Data { ids, msg: None, follow, busy: false, seq, open: true };
     r.jp_name.update(cx, |s, cx| s.set_value("", window, cx));
@@ -138,7 +138,7 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
         let Some(root) = this.upgrade() else { return dialog };
         let r = root.read(cx);
         let n = r.join.ids.len() as i64;
-        let recent: Vec<String> = r.state.pointer("/settings/recentPlayers").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        let recent: Vec<String> = r.state.settings.as_ref().map(|x| x.recent_players.clone()).unwrap_or_default();
         let mut body = div()
             .flex()
             .flex_col()

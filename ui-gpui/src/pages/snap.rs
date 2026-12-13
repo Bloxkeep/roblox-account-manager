@@ -50,10 +50,9 @@ pub fn name_of(root: &Root, layout: &str) -> String {
 
 /// The layout kept in the settings, and the size of one's own (Settings › Launching).
 fn kept(root: &Root) -> (String, i64, i64) {
-    let st = root.state.get("settings");
-    let layout = st.and_then(|s| s.get("windowLayout")).and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or("fill").to_string();
-    let num = |k: &str, or: i64| st.and_then(|s| s.get(k)).and_then(Value::as_i64).unwrap_or(or);
-    (layout, num("windowWidth", 640), num("windowHeight", 480))
+    let st = root.state.settings.as_ref();
+    let layout = st.map(|s| s.window_layout.as_str()).filter(|l| !l.is_empty()).unwrap_or("fill").to_string();
+    (layout, st.map_or(640, |s| s.window_width as i64), st.map_or(480, |s| s.window_height as i64))
 }
 
 /// What picking a layout does.
@@ -173,17 +172,13 @@ pub fn arrange_main(r: &mut Root, cx: &mut Context<Root>) {
 /// The screens the app knows: (index, width, height, main).
 fn screens(root: &Root) -> Vec<(i64, i64, i64, bool)> {
     root.state
-        .get("monitors")
-        .and_then(Value::as_array)
-        .map(|l| {
-            l.iter()
-                .map(|m| {
-                    let n = |k: &str| m.get(k).and_then(Value::as_i64).unwrap_or(0);
-                    (n("index"), n("width"), n("height"), m.get("primary").and_then(Value::as_bool) == Some(true))
-                })
-                .collect()
+        .monitors
+        .iter()
+        .map(|m| {
+            let n = |k: &str| m.get(k).and_then(Value::as_i64).unwrap_or(0);
+            (n("index"), n("width"), n("height"), m.get("primary").and_then(Value::as_bool) == Some(true))
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// A layout picked in the menu: kept first (when it changed), then the windows arranged with it; with several screens
@@ -280,11 +275,11 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         }
         return m;
     }
-    let picked_ids: Vec<String> = root.accounts().iter().filter_map(|a| a.get("id").and_then(Value::as_str)).filter(|id| root.selected.contains(*id)).map(str::to_string).collect();
+    let picked_ids: Vec<String> = root.accounts().iter().filter_map(|a| Some(a.id.as_str())).filter(|id| root.selected.contains(*id)).map(str::to_string).collect();
     let any = !picked_ids.is_empty();
     let all = root.accounts();
-    let can_hide = all.iter().any(|a| crate::pages::accounts::is_local(a) && a.pointer("/session/hidden").and_then(Value::as_bool) != Some(true));
-    let can_show = all.iter().any(|a| a.pointer("/session/hidden").and_then(Value::as_bool) == Some(true));
+    let can_hide = all.iter().any(|a| crate::pages::accounts::is_local(a) && a.session.as_ref().map(|x| &x.hidden).copied() != Some(true));
+    let can_show = all.iter().any(|a| a.session.as_ref().map(|x| &x.hidden).copied() == Some(true));
     // Roblox's own app for the picked accounts, without a game: off with none picked, and says so.
     let mut open_app = row("snap-app", "monitor", root.tr("dock.openAppTip"));
     if any {

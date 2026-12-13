@@ -12,7 +12,7 @@ use crate::{kit::*, shell::Root, theme::*};
 /// (its "last opened" is set) or is open. `boxed`: in its own box over the cards, with its title.
 pub fn steps(root: &Root, boxed: bool) -> Option<Div> {
     let all = root.accounts();
-    if all.iter().any(|a| a.get("lastUsed").is_some_and(|v| !v.is_null() && v.as_str() != Some("")) || is_local(a) || launching(a)) {
+    if all.iter().any(|a| a.last_used.is_some() || is_local(a) || launching(a)) {
         return None;
     }
     // (The game box only counts once there are accounts: a game it holds from before isn't a step done yet.)

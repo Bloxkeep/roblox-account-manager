@@ -13,7 +13,7 @@ const NAME_MAX: usize = 24;
 /// The groups the accounts are in, in the order they are listed everywhere.
 /// [`names`] of the state's accounts, made again only with a new state (the button reads them on every frame the
 /// page is drawn, a scroll's too).
-fn names_kept(root: &Root, all: &[Value]) -> std::rc::Rc<Vec<String>> {
+fn names_kept(root: &Root, all: &[AccountDto]) -> std::rc::Rc<Vec<String>> {
     thread_local! {
         static KEPT: std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<String>>)>> = const { std::cell::RefCell::new(None) };
     }
@@ -25,8 +25,8 @@ fn names_kept(root: &Root, all: &[Value]) -> std::rc::Rc<Vec<String>> {
     n
 }
 
-pub fn names(all: &[Value]) -> Vec<String> {
-    let mut names: Vec<String> = all.iter().map(|a| s(a, "group").to_string()).filter(|g| !g.is_empty()).collect();
+pub fn names(all: &[AccountDto]) -> Vec<String> {
+    let mut names: Vec<String> = all.iter().map(|a| a.group.as_str().to_string()).filter(|g| !g.is_empty()).collect();
     names.sort_by_cached_key(|g| (Natural(folded(g)), g.clone()));
     names.dedup();
     names
@@ -34,7 +34,7 @@ pub fn names(all: &[Value]) -> Vec<String> {
 
 /// The accounts selected.
 fn picked(r: &Root) -> Vec<String> {
-    r.accounts().iter().filter(|a| r.selected.contains(s(a, "id"))).map(id_of).collect()
+    r.accounts().iter().filter(|a| r.selected.contains(a.id.as_str())).map(id_of).collect()
 }
 
 /// These accounts into `group` ("": out of theirs). The group alone is written (the edit form's command writes the
@@ -85,7 +85,7 @@ fn flip(key: &'static str, cx: &mut Context<Root>) -> impl Fn(&ClickEvent, &mut 
 }
 
 /// The toolbar's tool, always there: "Group" while there is none yet, else the one shown ("Group: All").
-pub fn button(root: &Root, all: &[Value], cx: &mut Context<Root>) -> Div {
+pub fn button(root: &Root, all: &[AccountDto], cx: &mut Context<Root>) -> Div {
     let names = names_kept(root, all);
     let now = root.acc_group.clone().filter(|g| names.contains(g));
     let open = root.acc_drop == Some(TOOL);
@@ -155,7 +155,7 @@ fn panel(root: &Root, key: &'static str, filter: bool, cx: &mut Context<Root>) -
             let on = g == now;
             let count = match &g {
                 None => all.len(),
-                Some(g) => all.iter().filter(|a| s(a, "group") == g).count(),
+                Some(g) => all.iter().filter(|a| a.group.as_str() == g).count(),
             };
             let text = g.clone().unwrap_or_else(|| root.tr("chip.all"));
             rows = rows.child(
@@ -188,7 +188,7 @@ fn panel(root: &Root, key: &'static str, filter: bool, cx: &mut Context<Root>) -
     }
     b = b.child(head(root.i18n.tv("grp.move", &[("n", &n.to_string())])));
     if !names.is_empty() {
-        let of: Vec<&str> = all.iter().filter(|a| ids.contains(&id_of(a))).map(|a| s(a, "group")).collect();
+        let of: Vec<&str> = all.iter().filter(|a| ids.contains(&id_of(a))).map(|a| a.group.as_str()).collect();
         let mut chips = div().px(px(6.)).pb(px(8.)).flex().flex_wrap().gap(px(6.));
         for (i, g) in names.iter().enumerate() {
             let on = of.iter().all(|x| x == g);

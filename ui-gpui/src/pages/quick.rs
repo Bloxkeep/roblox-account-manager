@@ -328,7 +328,7 @@ pub fn open_for(r: &mut Root, vng: bool, for_name: String, for_user: String, win
         let ended = |tone: Option<u32>, mark: &'static str, text: String, again: Button| {
             line(tone).child(icon(mark, 16., tone.map_or(c(MUTED), c))).child(div().min_w_0().flex_1().child(text)).child(again)
         };
-        let hide = r.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+        let hide = r.state.hide_names;
         let status = match q.phase {
             Phase::Getting => wait(r.tr("ql.getting")),
             Phase::Waiting => {

@@ -260,7 +260,7 @@ pub struct ControllerState {
     pub last_session_start: Cell<Stamp>,
     pub last_tick: Cell<Stamp>,
     pub last_metrics: RefCell<Option<String>>,
-    pub last_state: RefCell<Option<Arc<Value>>>,
+    pub last_state: RefCell<Option<Arc<super::state::State>>>,
     pub page_view: RefCell<Option<String>>,
     pub roblox_usage: RefCell<RobloxUsage>,
     pub roblox_updating: Cell<bool>,
@@ -576,26 +576,6 @@ pub fn start_error_log(fail: &Fail) -> String {
     format!("{kind} {code}: {}", crate::core::roblox_launcher::hide_ticket(fail.message()))
 }
 
-/// Whether two states are written as the same text (what `a.to_string() == b.to_string()` says, without writing either):
-/// the same keys in the same order, and numbers of the same kind and value (a float by its bits: 0.0 and -0.0 differ).
-fn same_text(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Null, Value::Null) => true,
-        (Value::Bool(a), Value::Bool(b)) => a == b,
-        (Value::String(a), Value::String(b)) => a == b,
-        (Value::Number(a), Value::Number(b)) => {
-            if a.is_f64() || b.is_f64() {
-                a.is_f64() && b.is_f64() && a.as_f64().map(f64::to_bits) == b.as_f64().map(f64::to_bits)
-            } else {
-                a.as_u64() == b.as_u64() && a.as_i64() == b.as_i64()
-            }
-        }
-        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_text(a, b)),
-        (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().zip(b.iter()).all(|((ka, a), (kb, b))| ka == kb && same_text(a, b)),
-        _ => false,
-    }
-}
-
 impl App {
     /// `Self::ids_of` and the rest, for partials that call AppController's static helpers through the type.
     pub fn ids_of(a: &Value) -> Vec<Guid> {
@@ -770,7 +750,7 @@ impl App {
     pub fn push_state(&self) {
         self.rename_websites();
         if self.controller.page_attached.get() && !self.controller.page_asleep.get() {
-            let state = self.build_state();
+            let state = self.build_state_typed();
             self.post_state(state, true);
         }
     }
@@ -779,13 +759,13 @@ impl App {
     /// always push, so a control the page changed on its own is put back when the app refused the change.
     pub fn push_state_if_changed(&self) {
         if self.controller.page_attached.get() && !self.controller.page_asleep.get() {
-            let state = super::state::with_kept_probes(|| self.build_state());
+            let state = super::state::with_kept_probes(|| self.build_state_typed());
             self.post_state(state, false);
         }
     }
 
-    fn post_state(&self, state: Value, force: bool) {
-        if !force && self.controller.last_state.borrow().as_deref().is_some_and(|last| same_text(last, &state)) {
+    fn post_state(&self, state: super::state::State, force: bool) {
+        if !force && self.controller.last_state.borrow().as_deref().is_some_and(|last| *last == state) {
             return;
         }
         let state = Arc::new(state);

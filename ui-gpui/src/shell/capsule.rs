@@ -377,8 +377,8 @@ impl Root {
         let ram = m.get("usedPct").and_then(Value::as_f64).unwrap_or(0.);
         let cpu = m.get("pcCpuPct").and_then(Value::as_f64).unwrap_or(0.);
         let gpu = m.get("gpuPct").and_then(Value::as_f64).filter(|_| windows > 0);
-        let open: Vec<Value> = self.accounts_in(cx).iter().filter(|a| pages::accounts::is_local(a)).cloned().collect();
-        let since = open.iter().filter_map(|a| a.pointer("/session/since").and_then(Value::as_str).and_then(crate::time::iso_secs)).min();
+        let open: Vec<AccountDto> = self.accounts_in(cx).iter().filter(|a| pages::accounts::is_local(a)).cloned().collect();
+        let since = open.iter().filter_map(|a| a.since()).min();
         let ram_of = |id: &str| m.get("accounts").and_then(Value::as_array).and_then(|l| l.iter().find(|x| x.get("id").and_then(Value::as_str) == Some(id))).and_then(|x| x.get("ramMb")?.as_f64());
         let tones = TONES;
         let gauge = |name: &str, pct: f64, tone: u32| {
@@ -406,18 +406,18 @@ impl Root {
                     .when_some(sub, |d, s| d.child(div().mt(px(2.)).text_size(px(T_S)).text_color(ca(TEXT, 0.6)).font_features(tnum()).child(s))),
             )
             .child(div().flex().gap(px(14.)).child(gauge("CPU", cpu, tones[0])).child(gauge("RAM", ram, tones[1])).when_some(gpu, |d, g| d.child(gauge("GPU", g, tones[2]))));
-        let shown: Vec<&Value> = open.iter().take(MAX_ROWS).collect();
+        let shown: Vec<&AccountDto> = open.iter().take(MAX_ROWS).collect();
         let mut list = div().mt(px(14.)).flex().flex_col().gap(px(6.));
         if shown.is_empty() {
             list = list.child(div().h(px(40.)).flex().items_center().px(px(4.)).text_color(ca(TEXT, 0.55)).child(self.tr("bar.none")));
         }
         for (i, a) in shown.iter().enumerate() {
             let id = pages::accounts::label(a);
-            let acc_id = a.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-            let game = a.pointer("/session/game/name").and_then(Value::as_str).filter(|g| !g.is_empty()).map(crate::pages::home::clean);
-            let up = a.pointer("/session/since").and_then(Value::as_str).and_then(crate::time::iso_secs).map(|t| crate::time::clock(crate::time::now_secs() - t));
+            let acc_id = a.id.clone();
+            let game = a.game("name").and_then(Value::as_str).filter(|g| !g.is_empty()).map(crate::pages::home::clean);
+            let up = a.since().map(|t| crate::time::clock(crate::time::now_secs() - t));
             let sub = [game, up].into_iter().flatten().collect::<Vec<_>>().join(", ");
-            let icon_url = a.pointer("/session/game/iconUrl").and_then(Value::as_str).filter(|u| !u.is_empty()).map(str::to_string);
+            let icon_url = a.game("iconUrl").and_then(Value::as_str).filter(|u| !u.is_empty()).map(str::to_string);
             let thumb = icon_url.and_then(|u| images::pic(&u, cx));
             let samples = RAM_HISTORY.with(|h| h.borrow().get(&acc_id).map(|(_, s)| s.iter().copied().collect::<Vec<f32>>()).unwrap_or_default());
             let tone = c(tones[i % tones.len()]);
@@ -616,18 +616,18 @@ impl Root {
     /// yellow while on, as Control Center's tiles.
     fn right_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let st = self.state_in(cx);
-        let on = |p: &str| st.pointer(p).and_then(Value::as_bool).unwrap_or(false);
-        let multi = on("/multi/enabled");
-        let armed = on("/multi/armed");
-        let closed = multi && on("/robloxUpdates/closed");
-        let check = st.pointer("/robloxUpdates/watch/check").and_then(Value::as_str).unwrap_or_default();
-        let watched = multi && armed && !closed && ["changed", "renamed", "gone"].contains(&check) && !on("/robloxUpdates/watch/worked");
+        let on = |v: Option<&Value>| v.and_then(Value::as_bool).unwrap_or(false);
+        let multi = st.multi.enabled;
+        let armed = st.multi.armed;
+        let closed = multi && on(st.roblox_updates.get("closed"));
+        let check = st.roblox_updates.pointer("/watch/check").and_then(Value::as_str).unwrap_or_default();
+        let watched = multi && armed && !closed && ["changed", "renamed", "gone"].contains(&check) && !on(st.roblox_updates.pointer("/watch/worked"));
         let to_updates = closed || watched;
         let multi_warn = to_updates || (multi && !armed);
-        let mini_open = on("/miniOpen");
-        let version = st.pointer("/update/current").and_then(Value::as_str).unwrap_or_default().to_string();
-        let ready = st.pointer("/update/status").and_then(Value::as_str) == Some("ready") && !on("/update/quiet");
-        let no_roblox = st.get("robloxInstalled").and_then(Value::as_bool) == Some(false);
+        let mini_open = st.mini_open;
+        let version = st.update.get("current").and_then(Value::as_str).unwrap_or_default().to_string();
+        let ready = st.update.get("status").and_then(Value::as_str) == Some("ready") && !on(st.update.get("quiet"));
+        let no_roblox = !st.roblox_installed;
         let rbx = (!no_roblox).then(|| self.roblox_version_words(&st)).flatten();
         let tile_w = (RIGHT_W - 32. - 10.) / 2.;
         let tile = |id: &'static str, lit: bool| {

@@ -85,8 +85,11 @@ pub struct Link {
     waiting: Arc<Waiting>,
 }
 
-/// An event from the app: its name and data.
-pub type Event = (String, Value);
+/// An event from the app: its whole state (typed, as bk-base's `State`), or another by its name and data.
+pub enum Event {
+    State(Arc<bk_base::state::State>),
+    Named(String, Value),
+}
 
 fn open(name: &str, write: bool) -> std::io::Result<File> {
     OpenOptions::new().read(!write).write(write).open(format!(r"\\.\pipe\{name}"))
@@ -122,7 +125,7 @@ pub fn connect(name: &str) -> anyhow::Result<(Link, mpsc::UnboundedReceiver<Even
                 let _ = w.reply.send(Err("Can't reach the app.".into()));
             }
         }
-        let _ = tx.unbounded_send(("linkClosed".into(), Value::Null));
+        let _ = tx.unbounded_send(Event::Named("linkClosed".into(), Value::Null));
     })?;
     Ok((link, rx))
 }
@@ -157,7 +160,19 @@ fn take(line: &str, waiting: &Waiting, tx: &mpsc::UnboundedSender<Event>) -> boo
                 Some(Value::String(name)) => name,
                 _ => String::new(),
             };
-            if tx.unbounded_send((name, data)).is_err() {
+            // (The state as JSON, from the shot harness's stand-in app: read into the same type the core hands over.)
+            let event = if name == "state" {
+                match serde_json::from_value(data) {
+                    Ok(state) => Event::State(Arc::new(state)),
+                    Err(_) => {
+                        link_error("state from the core doesn't read as one");
+                        return true;
+                    }
+                }
+            } else {
+                Event::Named(name, data)
+            };
+            if tx.unbounded_send(event).is_err() {
                 return false;
             }
         }
@@ -207,11 +222,11 @@ fn take_local(message: crate::core::gpui_host::Message, waiting: &Waiting, tx: &
             Err(_) => link_error("reply has no valid command id"),
         },
         Message::Event(name, data) => {
-            let _ = tx.unbounded_send((name, data));
+            let _ = tx.unbounded_send(Event::Named(name, data));
         }
-        // (The core keeps its copy to tell whether the next state differs; the window takes this one apart.)
-        Message::State(data) => {
-            let _ = tx.unbounded_send(("state".to_string(), Arc::unwrap_or_clone(data)));
+        // (The core keeps its copy to tell whether the next state differs; the window shares it.)
+        Message::State(state) => {
+            let _ = tx.unbounded_send(Event::State(state));
         }
     }
 }

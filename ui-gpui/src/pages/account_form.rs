@@ -46,9 +46,9 @@ pub struct Data {
     start: [String; 3],
 }
 
-fn account(r: &Root) -> Option<Value> {
+fn account(r: &Root) -> Option<crate::shell::AccountDto> {
     let id = r.acc_form.id.as_deref()?;
-    r.accounts().iter().find(|a| s(a, "id") == id).cloned()
+    r.accounts().iter().find(|a| a.id.as_str() == id).cloned()
 }
 
 /// "123456" as "123 456".
@@ -58,7 +58,7 @@ fn split(code: &str) -> String {
 
 /// The saved key is the one in use: there is one, it isn't being removed, and no other key is typed.
 fn saved_key(r: &Root, cx: &App) -> bool {
-    account(r).is_some_and(|a| flag(&a, "hasAuthenticator")) && !r.acc_form.remove_key && r.af_key.read(cx).value().trim().is_empty()
+    account(r).is_some_and(|a| a.has_authenticator) && !r.acc_form.remove_key && r.af_key.read(cx).value().trim().is_empty()
 }
 
 /// Opens the form: for this account, or (none) to add one by its cookie.
@@ -71,7 +71,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
     };
     r.acc_form = Data { seq, open: true, id, note: Some(note_box.clone()), ..Default::default() };
     let a = account(r);
-    let hide = flag(&r.state, "hideNames");
+    let hide = r.state.hide_names;
     let put = |e: &Entity<InputState>, v: String, window: &mut Window, cx: &mut Context<Root>| {
         e.update(cx, |st, cx| {
             st.set_value(v, window, cx);
@@ -81,22 +81,22 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
     put(&r.af_cookie.clone(), String::new(), window, cx);
     put(&r.af_password.clone(), String::new(), window, cx);
     put(&r.af_key.clone(), String::new(), window, cx);
-    let text = |k: &str| a.as_ref().map(|a| s(a, k).to_string()).unwrap_or_default();
+    let text = |f: fn(&crate::shell::AccountDto) -> &String| a.as_ref().map(|a| f(a).clone()).unwrap_or_default();
     // (While names are hidden the nickname can't be shown, so it isn't edited either.)
-    let (alias, group, note) = (if hide { String::new() } else { text("alias") }, text("group"), text("note"));
+    let (alias, group, note) = (if hide { String::new() } else { text(|a| &a.alias) }, text(|a| &a.group), text(|a| &a.note));
     r.acc_form.start = [alias.clone(), group.clone(), note.clone()];
     for (e, v) in [(r.af_alias.clone(), alias), (r.af_group.clone(), group)] {
         e.update(cx, |st, cx| st.set_value(v, window, cx));
     }
     note_box.update(cx, |st, cx| st.set_value(note, window, cx));
-    let hint = r.tr(if a.as_ref().is_some_and(|a| flag(a, "hasPassword")) { "am.pwSaved" } else { "am.pwNone" });
+    let hint = r.tr(if a.as_ref().is_some_and(|a| a.has_password) { "am.pwSaved" } else { "am.pwNone" });
     r.af_password.update(cx, |st, cx| st.set_placeholder(hint, window, cx));
     for (e, key) in [(r.af_alias.clone(), "am.aliasPh"), (r.af_group.clone(), "am.groupPh"), (r.af_key.clone(), "am.totpPh")] {
         let hint = r.tr(key);
         e.update(cx, |st, cx| st.set_placeholder(hint, window, cx));
     }
     r.help_open = true;
-    if a.as_ref().is_some_and(|a| flag(a, "hasAuthenticator")) {
+    if a.as_ref().is_some_and(|a| a.has_authenticator) {
         ask_code(r, window, cx);
     }
     // The saved key's code counts down, and is asked for again as it changes.
@@ -131,7 +131,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
         let r = root.read(cx);
         let f = &r.acc_form;
         let is_new = f.id.is_none();
-        let hide = flag(&r.state, "hideNames");
+        let hide = r.state.hide_names;
         let label = |key: &str, hint: Option<&str>| {
             div()
                 .flex()
@@ -160,8 +160,8 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
                 .child(boxed(label("am.cookie", None), secret(&r.af_cookie, 0).into_any_element()));
         } else if let Some(a) = &acc {
             // Names hidden: no @username, and no user ID either (anyone can look an account up by it).
-            let user = s(a, "username");
-            let id = a.get("userId").and_then(Value::as_i64).unwrap_or(0);
+            let user = a.username.as_str();
+            let id = a.user_id as i64;
             let under = [if user.is_empty() { String::new() } else { format!("@{user}") }, if hide || id == 0 { String::new() } else { format!("ID {id}") }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
             body = body.child(
                 div().flex().items_center().gap(px(14.)).pb(px(14.)).mb(px(2.)).border_b_1().border_color(c(LINE)).children(face).child(
@@ -183,7 +183,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
         let typed = r.af_group.read(cx).value().trim().to_string();
         let mut groups: Vec<String> = Vec::new();
         for a in r.accounts() {
-            let g = s(a, "group").trim();
+            let g = a.group.as_str().trim();
             if !g.is_empty() && !groups.iter().any(|x| x.eq_ignore_ascii_case(g)) && groups.len() < 6 {
                 groups.push(g.to_string());
             }
@@ -202,7 +202,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
         body = body.child(boxed(label("am.group", None), group_box.into_any_element()));
         body = body.child(boxed(label("am.pw", Some("am.pwHint")), secret(&r.af_password, 1).into_any_element()));
         if !is_new {
-            let has_key = acc.as_ref().is_some_and(|a| flag(a, "hasAuthenticator"));
+            let has_key = acc.as_ref().is_some_and(|a| a.has_authenticator);
             let live = has_key && !f.remove_key;
             let mut totp = div().flex().flex_col().gap(px(6.)).child(label("am.totp", Some("am.totpHint")));
             if live {
@@ -458,7 +458,7 @@ pub fn save(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         args["password"] = password.into();
     } else {
         args["id"] = r.acc_form.id.clone().into();
-        if !flag(&r.state, "hideNames") {
+        if !r.state.hide_names {
             args["alias"] = alias.into();
         }
         // The password as typed; the saved one only shown isn't a change.

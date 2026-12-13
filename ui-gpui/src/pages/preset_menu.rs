@@ -51,13 +51,13 @@ fn shut(r: &mut Root, cx: &mut Context<Root>) {
 }
 
 fn presets(root: &Root) -> &[Value] {
-    root.state.pointer("/settings/presets").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+    root.state.settings.as_ref().map(|x| &x.presets).map(Vec::as_slice).unwrap_or(&[])
 }
 
 /// How many of a preset's accounts are still there (one deleted since is left out).
 pub fn accounts_of(root: &Root, p: &Value) -> usize {
     let ids: Vec<&str> = p.get("accountIds").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    root.accounts().iter().filter(|a| ids.contains(&s(a, "id"))).count()
+    root.accounts().iter().filter(|a| ids.contains(&a.id.as_str())).count()
 }
 
 pub fn acc_count(root: &Root, n: usize) -> String {
@@ -109,7 +109,7 @@ pub fn button(root: &Root, labelled: bool, cx: &mut Context<Root>) -> Div {
 
 fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     let list = presets(root);
-    let launching = root.state.get("launching").and_then(Value::as_bool).unwrap_or(false);
+    let launching = root.state.launching;
     // (A long list scrolls while Save and Edit stay at its foot.)
     let mut rows = div().id("bar-presets-list").max_h(px(320.)).overflow_y_scroll().flex().flex_col();
     if list.is_empty() {

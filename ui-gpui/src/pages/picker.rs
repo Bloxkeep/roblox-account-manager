@@ -352,7 +352,7 @@ pub fn button(root: &Root, cx: &mut Context<Root>) -> Div {
 fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     let p = &root.picker;
     let rows_of = |key: &str| p.lists.as_ref().and_then(|l| l.get(key)).and_then(Value::as_array).cloned().unwrap_or_default();
-    let saved: Vec<Value> = root.state.pointer("/settings/savedServers").and_then(Value::as_array).cloned().unwrap_or_default();
+    let saved: Vec<Value> = root.state.settings.as_ref().map(|x| &x.saved_servers).cloned().unwrap_or_default();
     // (Popular is left out when Roblox gave none.)
     let tabs: Vec<usize> = (0..TABS.len()).filter(|i| TABS[*i] != "popular" || !rows_of("popular").is_empty()).collect();
     let tab = if tabs.contains(&p.tab) { p.tab } else { 0 };

@@ -587,8 +587,8 @@ pub fn running() -> bool {
 }
 
 /// The areas picked in Settings (the app's state), Mem Reduct's defaults before any pick.
-pub fn areas(state: &serde_json::Value) -> u32 {
-    state.pointer("/settings/cleanAreas").and_then(serde_json::Value::as_u64).map_or(DEFAULT_AREAS, |a| a as u32 & ALL_AREAS)
+pub fn areas(state: &crate::state::State) -> u32 {
+    state.settings.as_ref().map_or(DEFAULT_AREAS, |s| s.clean_areas & ALL_AREAS)
 }
 
 /// Auto clean's run (the core's memory watch, off the UI thread): through the task only, never a question.

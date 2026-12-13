@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::App;
@@ -56,27 +55,8 @@ impl InstallsInfo {
     }
 }
 
-/// `up_to_date`: None until both versions are known. `store`: Roblox from the Microsoft Store is chosen: the Store
-/// installs its updates, not Roblox itself. `updater`: the launcher that can update this copy of Roblox now (its name),
-/// when there is one. `old_windows`: windows still on a build older than Roblox's newest. `reopens`: of all the windows
-/// open, those "Close, update, reopen" would open again.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RobloxVersionInfo {
-    pub installed: Option<String>,
-    pub latest: Option<String>,
-    pub up_to_date: Option<bool>,
-    pub direct: bool,
-    pub store: bool,
-    pub updater: Option<String>,
-    pub updating: bool,
-    pub old_windows: i32,
-    pub reopens: i32,
-    /// Windows open on Bloxkeep's own builds (roblox_builds): Bloxkeep updates them, nothing has to close.
-    pub own: bool,
-    /// The build on its way, and how far: ("0.751.0.…", 0-100).
-    pub downloading: Option<(String, u64)>,
-}
+pub use bk_base::state::RobloxVersionInfo;
+
 
 /// .NET's Version.TryParse: two to four whole numbers; a part not given counts below 0 (1.2 < 1.2.0).
 pub fn net_version(text: Option<&str>) -> Option<[i64; 4]> {

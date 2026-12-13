@@ -933,12 +933,13 @@ pub fn release() {
 }
 
 /// The theme the app's state says is in use (Follow Windows already worked out, as themeApplied).
-pub fn follow(state: &serde_json::Value, cx: &mut gpui_kit::App) {
+pub fn follow(state: &bk_base::state::State, cx: &mut gpui_kit::App) {
     if HELD.with(|h| h.get()).is_some_and(|t| std::time::Instant::now() < t) {
         return;
     }
-    let id = state.get("themeApplied").or_else(|| state.get("theme")).and_then(|v| v.as_str()).unwrap_or("dark").to_string();
-    show(&id, state.get("customTheme").filter(|c| c.is_object()), cx);
+    // (A state read from JSON that doesn't say which theme is applied: the theme picked, else Dark.)
+    let id = [state.theme_applied.as_str(), state.theme.as_str()].into_iter().find(|t| !t.is_empty()).unwrap_or("dark").to_string();
+    show(&id, Some(&state.custom_theme).filter(|c| c.is_object()), cx);
 }
 
 /// Figures that change while you look (times, percents) keep their width: tabular digits.
