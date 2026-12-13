@@ -335,12 +335,12 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
                     for m in take(inbox) {
                         match m {
                             FromPage::Attached(c) => *child = c,
-                            FromPage::Message(v) => match v.get("cmd").and_then(Value::as_str) {
-                                Some("size") => {
-                                    let (w, h, vw, vh, _) = tool_page::drawn(&v["args"]);
-                                    sizes.push((w, h, vw, vh));
+                            FromPage::Message(m) => match m {
+                                bk_base::page_msg::PageMsg::Size { w, h, vw, vh, .. } => sizes.push(tool_page::drawn(w, h, vw, vh)),
+                                act @ bk_base::page_msg::PageMsg::Act(_) => {
+                                    let v = serde_json::to_value(&act).unwrap_or_default();
+                                    acts.push(v["args"]["what"].as_str().unwrap_or("").to_string());
                                 }
-                                Some("act") => acts.push(v["args"]["what"].as_str().unwrap_or("").to_string()),
                                 _ => {}
                             },
                             FromPage::Gone => acts.push("(gone)".into()),

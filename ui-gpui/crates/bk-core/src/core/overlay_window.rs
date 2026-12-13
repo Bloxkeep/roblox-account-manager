@@ -19,6 +19,7 @@ use std::{
 };
 
 use base64::Engine;
+use bk_base::page_msg::{OverlayAct, PageAct};
 use serde_json::{Value, json};
 use windows_sys::Win32::{
     Foundation::{POINT, RECT},
@@ -31,7 +32,7 @@ use super::{
     macro_model::MacroRect,
     macro_panel::{area_geometry::Dot, macro_options},
     themes::{self, Color},
-    web_tool_window::{WebTool, WebToolWindow, str_of},
+    web_tool_window::{WebTool, WebToolWindow},
     win_form::{self, Timer},
     win_kit::{Picture, Rect, hwnd},
     window_report,
@@ -284,9 +285,9 @@ impl OverlayWindow {
 }
 
 /// Parts of the picture area as the page sent them: kept inside it, rounded to 4 places as the app keeps them.
-fn part(o: &Value, name: &str) -> f64 {
-    match o.get(name).and_then(Value::as_f64) {
-        Some(d) if d.is_finite() => (d.clamp(0.0, 1.0) * 10_000.0).round() / 10_000.0,
+fn part(d: f64) -> f64 {
+    match d {
+        d if d.is_finite() => (d.clamp(0.0, 1.0) * 10_000.0).round() / 10_000.0,
         _ => f64::NAN,
     }
 }
@@ -328,14 +329,14 @@ impl WebTool for OverlayWindow {
         self.tool.focus_page();
     }
 
-    fn on_act(&self, what: &str, args: &Value) {
-        match what {
-            "done" | "cancel" => self.tool.close(),
-            "dot" if self.kind == Mode::Edit => {
-                let step = args.get("step").and_then(Value::as_i64).and_then(|s| i32::try_from(s).ok());
-                let Some(step) = step else { return };
+    fn on_act(&self, act: PageAct) {
+        let PageAct::Overlay(act) = act else { return };
+        match act {
+            OverlayAct::Done | OverlayAct::Cancel => self.tool.close(),
+            OverlayAct::Dot { step, x, y } if self.kind == Mode::Edit => {
+                let Ok(step) = i32::try_from(step) else { return };
                 let i = self.dots.borrow().iter().position(|d| d.step == step);
-                let (x, y) = (part(args, "x"), part(args, "y"));
+                let (x, y) = (part(x), part(y));
                 if let Some(i) = i {
                     if !x.is_nan() && !y.is_nan() {
                         {
@@ -348,11 +349,10 @@ impl WebTool for OverlayWindow {
                     }
                 }
             }
-            "area" if matches!(self.kind, Mode::Edit | Mode::Areas) => {
-                let name = str_of(args, "name");
+            OverlayAct::Area { name, x, y, w, h } if matches!(self.kind, Mode::Edit | Mode::Areas) => {
                 let at = self.areas.borrow().iter().position(|a| a.name == name);
                 if let Some(at) = at {
-                    let asked = MacroRect { x: part(args, "x"), y: part(args, "y"), w: part(args, "w"), h: part(args, "h") };
+                    let asked = MacroRect { x: part(x), y: part(y), w: part(w), h: part(h) };
                     if let Some(rect) = macro_options::rect(Some(asked)) {
                         self.areas.borrow_mut()[at].rect = rect;
                         if let Some(f) = self.on_area_changed.borrow().as_ref() {
@@ -361,9 +361,9 @@ impl WebTool for OverlayWindow {
                     }
                 }
             }
-            "pick" if matches!(self.kind, Mode::Pick | Mode::Screen) => {
+            OverlayAct::Pick { x, y } if matches!(self.kind, Mode::Pick | Mode::Screen) => {
                 let Some(p) = self.picture.as_ref() else { return };
-                let (px, py) = (part(args, "x"), part(args, "y"));
+                let (px, py) = (part(x), part(y));
                 if px.is_nan() || py.is_nan() {
                     return;
                 }

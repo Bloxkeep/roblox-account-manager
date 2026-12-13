@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bk_base::page_msg::{DialogAct, PageAct, PageMsg};
 use serde_json::{Value, json};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
@@ -565,30 +566,25 @@ impl DialogWindow {
                 tool_page::fit(self.hwnd, child, true);
                 tool_page::event(self.page_id.get(), "dialog", self.data.clone());
             }
-            FromPage::Message(root) => self.on_message(&root),
+            FromPage::Message(m) => self.on_message(m),
             FromPage::Gone => self.fail("its face went"),
         }
     }
 
     /// The face's messages: { cmd, args }.
-    fn on_message(self: &Rc<Self>, root: &Value) {
-        let cmd = root.get("cmd").and_then(Value::as_str).unwrap_or("");
-        let args = root.get("args").filter(|a| a.is_object());
-        match (cmd, args) {
-            ("size", Some(args)) => {
-                let (w, h, vw, vh, _) = tool_page::drawn(args);
+    fn on_message(self: &Rc<Self>, m: PageMsg) {
+        match m {
+            PageMsg::Size { w, h, vw, vh, .. } => {
+                let (w, h, vw, vh) = tool_page::drawn(w, h, vw, vh);
                 if w > 0 && h > 0 {
                     self.page.set(Size::new(w, h));
                     self.on_page_size(Size::new(w, h), vw, vh);
                 }
             }
-            ("drag", _) => self.begin_drag(HTCAPTION),
-            ("resize", _) => self.begin_drag(HTBOTTOM),
-            ("act", Some(args)) => {
-                let what = args.get("what").and_then(Value::as_str).unwrap_or("").to_string();
-                self.on_act(&what, args);
-            }
-            _ => {}
+            PageMsg::Drag => self.begin_drag(HTCAPTION),
+            PageMsg::Resize => self.begin_drag(HTBOTTOM),
+            PageMsg::Act(PageAct::Dialog(act)) => self.on_act(act),
+            PageMsg::Act(_) => {}
         }
     }
 
@@ -640,19 +636,18 @@ impl DialogWindow {
         }
     }
 
-    fn on_act(&self, what: &str, args: &Value) {
-        match what {
-            "pick" => {
-                let index = args.get("index").and_then(Value::as_f64).map(|i| i as i32).unwrap_or(-1);
+    fn on_act(&self, act: DialogAct) {
+        match act {
+            DialogAct::Pick { index, remember } => {
+                let Ok(index) = i32::try_from(index) else { return };
                 if index < 0 {
                     return;
                 }
                 self.picked.set(index);
-                self.remembered.set(args.get("remember") == Some(&Value::Bool(true)));
+                self.remembered.set(remember);
                 host::close(self.hwnd);
             }
-            "cancel" => host::close(self.hwnd),
-            _ => {}
+            DialogAct::Cancel => host::close(self.hwnd),
         }
     }
 

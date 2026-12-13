@@ -12,13 +12,14 @@ use std::{
     time::Duration,
 };
 
+use bk_base::page_msg::{MiniAct, PageAct};
 use serde_json::Value;
 
 use super::{
     app::App,
     base::Guid,
     log, prefs, rt,
-    web_tool_window::{WebTool, WebToolWindow, scale_at, scaled, str_of},
+    web_tool_window::{WebTool, WebToolWindow, scale_at, scaled},
     win_form::{self, Timer},
     win_kit::{Point, Rect, Size, all_screens},
     window_report,
@@ -327,7 +328,7 @@ impl WebTool for MiniWindow {
     }
 
     /// The page has drawn: shown now, where it was left (or at the bottom right of the main screen).
-    fn on_page_size(&self, _css: Size, _args: &Value) {
+    fn on_page_size(&self, _css: Size, _pill: bool) {
         self.place_and_show();
     }
 
@@ -349,28 +350,27 @@ impl WebTool for MiniWindow {
         prefs::save();
     }
 
-    fn on_act(&self, what: &str, args: &Value) {
-        match what {
-            "hide" => {
+    fn on_act(&self, act: PageAct) {
+        match act {
+            PageAct::Mini(MiniAct::Hide) => {
                 self.dismiss();
                 return;
             }
-            "open" => {
+            PageAct::Mini(MiniAct::Open) => {
                 (self.open_app)();
                 return;
             }
-            "show" => {
-                if let Ok(id) = Guid::parse_str(&str_of(args, "id")) {
+            PageAct::Mini(MiniAct::Show { id }) => {
+                if let Ok(id) = Guid::parse_str(&id) {
                     rt::post(move || App::with(|app| app.show_client(id)));
                 }
             }
-            "close" => {
-                if let Ok(id) = Guid::parse_str(&str_of(args, "id")) {
+            PageAct::Mini(MiniAct::Close { id }) => {
+                if let Ok(id) = Guid::parse_str(&id) {
                     rt::post(move || App::with(|app| app.close_client(id)));
                 }
             }
-            "closeAll" => {
-                let remember = args.get("remember") == Some(&Value::Bool(true));
+            PageAct::Mini(MiniAct::CloseAll { remember }) => {
                 rt::post(move || {
                     App::with(|app| {
                         if remember {

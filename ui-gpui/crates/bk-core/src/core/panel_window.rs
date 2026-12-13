@@ -24,6 +24,7 @@ use std::{
     time::Duration,
 };
 
+use bk_base::page_msg::PageAct;
 use serde_json::{Value, json};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongW, GetWindowThreadProcessId, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
@@ -505,11 +506,11 @@ impl WebTool for PanelWindow {
         }
     }
 
-    fn on_page_size(&self, css: Size, args: &Value) {
+    fn on_page_size(&self, css: Size, pill: bool) {
         if !self.tool.visible() && !self.showing() {
             return;
         }
-        self.shared.pill.store(args.get("pill") == Some(&Value::Bool(true)), Ordering::SeqCst);
+        self.shared.pill.store(pill, Ordering::SeqCst);
         // PanelGameRect and PanelsShownBesides are the App's: asked on its thread, then placed here.
         to_app(&self.shared, move |app, h| {
             let game = app.panel_game_rect(h.macro_id());
@@ -528,9 +529,9 @@ impl WebTool for PanelWindow {
         prefs::save();
     }
 
-    fn on_act(&self, what: &str, args: &Value) {
-        let (what, args) = (what.to_string(), args.clone());
-        to_app(&self.shared, move |app, h| app.panel_act(h, &what, &args));
+    fn on_act(&self, act: PageAct) {
+        let PageAct::Panel(act) = act else { return };
+        to_app(&self.shared, move |app, h| app.panel_act(h, act));
     }
 
     fn on_browser_failed(&self) {

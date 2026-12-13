@@ -1,6 +1,7 @@
 // The mini window: the accounts running now, each with its state, game, RAM, Show and Close; Close all (asked first,
 // as the main page asks) and Open Bloxkeep at the foot (MiniView.tsx, app.css .pn.mini, part for part). The core sends
 // the list every two seconds ("mini"); rows keep their account.
+use bk_base::page_msg::MiniAct;
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -9,7 +10,7 @@ use std::{
 };
 
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{Body, ToolPage, dot, drag_row, mb, title_icon};
 use crate::{kit::*, theme::*};
@@ -86,7 +87,7 @@ pub fn key(t: &mut ToolPage, key: &str, cx: &mut Context<ToolPage>) -> bool {
             m.asking = false;
             cx.notify();
         } else {
-            link.act("hide", json!({}));
+            link.act(MiniAct::Hide);
         }
     }
     true
@@ -103,7 +104,7 @@ fn close_all(t: &mut ToolPage, cx: &mut Context<ToolPage>) {
         m.asking = true;
         cx.notify();
     } else {
-        link.act("closeAll", json!({}));
+        link.act(MiniAct::CloseAll { remember: false });
     }
 }
 
@@ -144,7 +145,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
                     .child(n.to_string()),
             )
         })
-        .child(title_icon("mini-x", "x", t.t("mini.hide")).on_click(move |_, _, _| link.act("hide", json!({}))));
+        .child(title_icon("mini-x", "x", t.t("mini.hide")).on_click(move |_, _, _| link.act(MiniAct::Hide)));
 
     let empty = |icon_name: &'static str, words: String, more: Option<String>| {
         div()
@@ -218,7 +219,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
                             .child(Button::new(("mini-show", i), t.t("tray.show")).small().disabled(off).on_click(cx.listener(move |t, _, _, _| {
                                 let link = t.link;
                                 if mini(t).is_some_and(|m| m.settled(&show_id)) {
-                                    link.act("show", json!({ "id": show_id }));
+                                    link.act(MiniAct::Show { id: show_id.to_string() });
                                 }
                             })))
                             .child(Button::new(("mini-close", i), t.t(if off { "mini.closing" } else { "tray.close" })).small().quiet().disabled(off).on_click(cx.listener(move |t, _, _, cx| {
@@ -228,7 +229,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
                                     return;
                                 }
                                 m.closing.insert(close_id.clone(), Instant::now());
-                                link.act("close", json!({ "id": close_id }));
+                                link.act(MiniAct::Close { id: close_id.to_string() });
                                 cx.notify();
                                 // A close that didn't take (Roblox asked something, or hung): its buttons come back.
                                 cx.spawn(async move |this, cx| {
@@ -267,7 +268,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
                 .tip(if can { String::new() } else { t.t(if unlocked { "mini.none" } else { "mini.locked" }) })
                 .on_click(cx.listener(|t, _, _, cx| close_all(t, cx))),
         )
-        .child(Button::new("mini-open", t.t("tray.open")).small().on_click(move |_, _, _| link.act("open", json!({}))));
+        .child(Button::new("mini-open", t.t("tray.open")).small().on_click(move |_, _, _| link.act(MiniAct::Open)));
 
     let grip = div()
         .id("mini-grip")
@@ -327,7 +328,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
                         let link = t.link;
                         if let Some(m) = mini(t) {
                             m.asking = false;
-                            link.act("closeAll", json!({ "remember": m.remember }));
+                            link.act(MiniAct::CloseAll { remember: m.remember });
                         }
                         cx.notify();
                     }))),

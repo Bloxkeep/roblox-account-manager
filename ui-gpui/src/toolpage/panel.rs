@@ -2,6 +2,7 @@
 // with the hotkey, one status line with the counters, its tabs, the settings the maker let the player change, Move areas
 // and Reset all. Folded, a pill: the light, the name, Run/Stop. The core keeps every value and its maths; what is
 // clicked goes to it as an "act" and comes back in the next "panel".
+use bk_base::page_msg::PanelAct;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -223,7 +224,7 @@ impl Panel {
         let now: Vec<String> = choices.iter().filter(|c| l.ticked.contains(c)).cloned().collect();
         let before: Vec<String> = choices.iter().filter(|c| sent.contains(c)).cloned().collect();
         if now != before {
-            link.act("set", json!({ "name": l.name, "value": now }));
+            link.act(PanelAct::SetValue { name: l.name.clone(), value: json!(now) });
             self.dirty = true;
         }
     }
@@ -320,7 +321,7 @@ fn send_moved(p: &mut Panel, link: Link, name: &str) {
     if by == 0 {
         return;
     }
-    link.act("nudge", json!({ "name": name, "by": by }));
+    link.act(PanelAct::Nudge { name: name.to_string(), by: (by) as f64 });
     p.dirty = true;
 }
 
@@ -411,7 +412,7 @@ fn end_typing(t: &mut ToolPage, keep: bool, cx: &mut Context<ToolPage>) {
     let Some((name, shown, input)) = p.typing.take() else { return };
     let text = input.read(cx).value().to_string();
     if keep && text.trim() != shown.trim() {
-        link.act("typed", json!({ "name": name, "text": text }));
+        link.act(PanelAct::Typed { name: name.to_string(), text: text.to_string() });
         p.dirty = true;
     }
     cx.notify();
@@ -450,7 +451,7 @@ pub fn key(t: &mut ToolPage, key: &str, window: &mut Window, cx: &mut Context<To
                     p.waiting_key = None;
                     let now = options(&p.data).into_iter().find(|o| s(o, "name") == name).map(|o| s(o, "value")).unwrap_or_default();
                     if k != now {
-                        link.act("set", json!({ "name": name, "key": k }));
+                        link.act(PanelAct::SetKey { name: name.to_string(), key: k.to_string() });
                         p.dirty = true;
                     }
                 }
@@ -508,7 +509,7 @@ pub fn key(t: &mut ToolPage, key: &str, window: &mut Window, cx: &mut Context<To
     }
 
     if key == "escape" {
-        link.act(if p.editing() { "areas" } else { "hide" }, json!({}));
+        link.act(if p.editing() { PanelAct::Areas } else { PanelAct::Hide });
         return true;
     }
     false
@@ -551,7 +552,7 @@ fn list_pick(t: &mut ToolPage, i: usize, cx: &mut Context<ToolPage>) {
         p.list = None;
         let now = options(&p.data).into_iter().find(|o| s(o, "name") == name).map(|o| s(o, "value")).unwrap_or_default();
         if let Some(c) = choices.get(i).filter(|c| **c != now) {
-            link.act("set", json!({ "name": name, "value": c }));
+            link.act(PanelAct::SetValue { name: name.to_string(), value: json!(c) });
             p.dirty = true;
         }
     }
@@ -560,16 +561,16 @@ fn list_pick(t: &mut ToolPage, i: usize, cx: &mut Context<ToolPage>) {
 
 fn menu_run(p: &mut Panel, link: Link, i: usize) {
     match i {
-        0 => link.act("snap", json!({})),
+        0 => link.act(PanelAct::Snap),
         1 => {
             // (The pill's menu opens the macro at the step it stopped at; the panel's has its own Fix for that.)
             let err = p.now().get("lastError").filter(|e| e.is_object() && p.pill).cloned();
             match err {
-                Some(e) => link.act("edit", json!({ "step": e.get("step").cloned().unwrap_or(Value::Null), "section": e.get("section").cloned().unwrap_or(Value::Null) })),
-                None => link.act("edit", json!({})),
+                Some(e) => link.act(PanelAct::Edit { step: e.get("step").and_then(Value::as_i64), section: e.get("section").and_then(Value::as_str).map(str::to_string) }),
+                None => link.act(PanelAct::Edit { step: None, section: None }),
             }
         }
-        _ => link.act("hide", json!({})),
+        _ => link.act(PanelAct::Hide),
     }
 }
 
@@ -701,9 +702,9 @@ fn run_button(t: &ToolPage, p: &Panel, wide: bool, cx: &mut Context<ToolPage>) -
         .on_click(cx.listener(move |t, _, _, cx| {
             let Some(p) = panel(t) else { return };
             if p.running() {
-                link.act("stop", json!({}));
+                link.act(PanelAct::Stop);
             } else if !off {
-                link.act("run", json!({}));
+                link.act(PanelAct::Run);
             }
             cx.notify();
         }))
@@ -739,7 +740,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
                         return;
                     }
                     p.dirty = false;
-                    link.act("away", json!({}));
+                    link.act(PanelAct::Away);
                 }
             });
         }));
@@ -844,7 +845,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             }
             cx.notify();
         })))
-        .child(title_icon("pn-hide", "x", t.t("panel.hide")).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(move |_, _, _| link.act("hide", json!({}))));
+        .child(title_icon("pn-hide", "x", t.t("panel.hide")).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(move |_, _, _| link.act(PanelAct::Hide)));
 
     // The status line: what it does now, or a refused change, or "Settings reset · Undo"; "Fix" after a stop.
     let now = p.now().clone();
@@ -867,7 +868,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             status = status.child(div().min_w_0().truncate().child(text.clone()));
             if now.get("undoable").and_then(Value::as_bool).unwrap_or(false) {
                 status = status.child(sep()).child(link_button("pn-undo", t.t("panel.undo")).on_click(cx.listener(move |t, _, _, cx| {
-                    link.act("undoReset", json!({}));
+                    link.act(PanelAct::UndoReset);
                     if let Some(p) = panel(t) {
                         p.status = None;
                     }
@@ -880,9 +881,9 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             let tip: SharedString = said.clone().into();
             status = status.child(div().id("pn-say").min_w_0().truncate().child(said).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()));
             if s(&now, "state") == "stopped" && now.get("lastError").is_some_and(Value::is_object) {
-                let step = now.pointer("/lastError/step").cloned().unwrap_or(Value::Null);
-                let section = now.pointer("/lastError/section").cloned().unwrap_or(Value::Null);
-                status = status.child(sep()).child(link_button("pn-fix", t.t("panel.fix")).on_click(move |_, _, _| link.act("edit", json!({ "step": step, "section": section }))));
+                let step = now.pointer("/lastError/step").and_then(Value::as_i64);
+                let section = now.pointer("/lastError/section").and_then(Value::as_str).map(str::to_string);
+                status = status.child(sep()).child(link_button("pn-fix", t.t("panel.fix")).on_click(move |_, _, _| link.act(PanelAct::Edit { step, section: section.clone() })));
             }
         }
     }
@@ -1011,12 +1012,12 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
                 let off = !editing && !has_window;
                 let b = small("pn-areas", t.t(if editing { "panel.editingStop" } else { "panel.areas" }), off, off.then(|| t.t("panel.openGame")));
                 let b = if editing { b.primary() } else { b };
-                d.child(b.on_click(move |_, _, _| link.act("areas", json!({}))))
+                d.child(b.on_click(move |_, _, _| link.act(PanelAct::Areas)))
             })
             .when(has_settings, |d| {
                 d.child(div().ml_auto().child(small("pn-reset", t.t("panel.reset"), !changed, (!changed).then(|| t.t("panel.resetNone"))).quiet().on_click(cx.listener(move |t, _, _, cx| {
                     let done = t.t("panel.resetDone");
-                    link.act("reset", json!({}));
+                    link.act(PanelAct::Reset);
                     if let Some(p) = panel(t) {
                         p.say(done, false, RESET_FOR, cx);
                     }
@@ -1130,7 +1131,7 @@ fn row(t: &ToolPage, p: &Panel, o: &Value, first: bool, window: &mut Window, cx:
             let n = name.clone();
             Switch::new(SharedString::from(format!("pn-sw-{name}")), on)
                 .on_toggle(cx.listener(move |t, v: &bool, _, cx| {
-                    link.act("set", json!({ "name": n, "value": if *v { 1 } else { 0 } }));
+                    link.act(PanelAct::SetValue { name: n.clone(), value: json!(if *v { 1 } else { 0 }) });
                     if let Some(p) = panel(t) {
                         p.dirty = true;
                     }
@@ -1503,7 +1504,7 @@ fn colour_field(t: &ToolPage, o: &Value, cx: &mut Context<ToolPage>) -> AnyEleme
         .child(div().size(px(18.)).flex_none().rounded(px(4.)).border_1().border_color(ca(TEXT, 0.2)).bg(rgb_colour(rgb)))
         .child(div().font_family("Cascadia Mono").text_size(px(T_S)).text_color(c(TEXT_2)).whitespace_nowrap().child(hex))
         .child(small(SharedString::from(format!("pn-colour-{name}")), t.t("panel.pick"), false, None).on_click(cx.listener(move |t, _, _, cx| {
-            link.act("pickColour", json!({ "name": name }));
+            link.act(PanelAct::PickColour { name: name.to_string() });
             if let Some(p) = panel(t) {
                 p.dirty = true;
             }
@@ -1542,7 +1543,7 @@ fn spot_field(t: &ToolPage, p: &Panel, o: &Value, cx: &mut Context<ToolPage>) ->
         )
         .child(div().text_size(px(T_S)).text_color(c(TEXT_2)).whitespace_nowrap().child(format!("{}, {}", pct(x), pct(y))))
         .child(small(SharedString::from(format!("pn-spot-{name}")), t.t("panel.pickSpot"), !has, (!has).then(|| t.t("panel.openGame"))).on_click(cx.listener(move |t, _, _, cx| {
-            link.act("pickPoint", json!({ "name": name }));
+            link.act(PanelAct::PickPoint { name: name.to_string() });
             if let Some(p) = panel(t) {
                 p.dirty = true;
             }

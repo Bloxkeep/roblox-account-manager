@@ -8,10 +8,11 @@
 // The core sends "toolPage" events: open (a page of a kind, inside a window), event (what it draws, by name), wake
 // (its window was shown, unseen until this draws once more), close. The page answers as the web pages did: { cmd,
 // args } with "size" (what it drew, the window it drew in, and for which showing), "act", "drag", "resize".
+use bk_base::page_msg::{PageAct, PageMsg};
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{i18n::I18n, theme::*};
 
@@ -33,25 +34,23 @@ pub struct Pages(HashMap<u64, WindowHandle<ToolPage>>);
 pub struct Link(u64);
 
 impl Link {
-    pub fn send(&self, cmd: &str, args: Value) {
+    pub fn send(&self, msg: PageMsg) {
         #[cfg(feature = "core")]
-        crate::core::tool_page::from_ui(self.0, crate::core::tool_page::FromPage::Message(json!({ "cmd": cmd, "args": args })));
+        crate::core::tool_page::from_ui(self.0, crate::core::tool_page::FromPage::Message(msg));
         #[cfg(not(feature = "core"))]
-        let _ = (self.0, cmd, args);
+        let _ = (self.0, msg);
     }
-    /// Something clicked: `what`, with the rest in `args` (an object).
-    pub fn act(&self, what: &str, args: Value) {
-        let mut a = if args.is_object() { args } else { json!({}) };
-        a["what"] = json!(what);
-        self.send("act", a);
+    /// Something clicked.
+    pub fn act(&self, act: impl Into<PageAct>) {
+        self.send(PageMsg::Act(act.into()));
     }
     /// The title row dragged: the core's window moves with the pointer.
     pub fn drag(&self) {
-        self.send("drag", Value::Null);
+        self.send(PageMsg::Drag);
     }
     /// The bottom grip dragged: the core's window grows or shrinks with the pointer.
     pub fn resize(&self) {
-        self.send("resize", Value::Null);
+        self.send(PageMsg::Resize);
     }
 }
 
@@ -273,7 +272,7 @@ impl ToolPage {
                 let now = (w.ceil() as i32, h.ceil() as i32 + if pill { 100_000 } else { 0 }, f32::from(vp.width).round() as i32, f32::from(vp.height).round() as i32, seq, events);
                 if now.0 > 0 && h > 0. && said.get() != now {
                     said.set(now);
-                    link.send("size", json!({ "w": w.ceil(), "h": h.ceil(), "vw": f32::from(vp.width), "vh": f32::from(vp.height), "seq": seq, "pill": pill }));
+                    link.send(PageMsg::Size { w: w.ceil(), h: h.ceil(), vw: f32::from(vp.width), vh: f32::from(vp.height), seq, pill });
                 }
             },
             |_, _, _, _| {},

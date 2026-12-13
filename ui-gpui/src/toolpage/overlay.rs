@@ -4,11 +4,12 @@
 // frozen, a magnifier at the pointer, a click takes the place (the core reads its colour from the same picture). A bar
 // at the top says what it is for; Esc or Enter ends it. Places go to the core as parts of the picture area (0–1), when
 // a drag is let go.
+use bk_base::page_msg::OverlayAct;
 use std::sync::Arc;
 
 use base64::Engine;
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{Body, ToolPage};
 use crate::{kit::*, theme::*};
@@ -220,7 +221,7 @@ pub fn key(t: &mut ToolPage, key: &str, _cx: &mut Context<ToolPage>) -> bool {
     }
     let link = t.link;
     if let Body::Overlay(o) = &t.body {
-        link.act(if o.picking() { "cancel" } else { "done" }, json!({}));
+        link.act(if o.picking() { OverlayAct::Cancel } else { OverlayAct::Done });
     }
     true
 }
@@ -231,7 +232,7 @@ fn down(t: &mut ToolPage, e: &MouseDownEvent, window: &mut Window, cx: &mut Cont
     let Some(o) = ov(t) else { return };
     if o.picking() {
         if e.button == MouseButton::Right {
-            link.act("cancel", json!({}));
+            link.act(OverlayAct::Cancel);
         }
         return;
     }
@@ -289,19 +290,19 @@ fn up(t: &mut ToolPage, e: &MouseUpEvent, window: &mut Window, cx: &mut Context<
     let Some(o) = ov(t) else { return };
     if o.picking() {
         if e.button == MouseButton::Left {
-            link.act("pick", json!({ "x": round4((f32::from(e.position.x) / w).clamp(0., 1.)), "y": round4((f32::from(e.position.y) / h).clamp(0., 1.)) }));
+            link.act(OverlayAct::Pick { x: (round4((f32::from(e.position.x) / w).clamp(0., 1.))) as f64, y: (round4((f32::from(e.position.y) / h).clamp(0., 1.))) as f64 });
         }
         return;
     }
     match o.drag.take() {
         Some(Drag::Dot { index, moved: true }) => {
             if let Some(&(step, x, y)) = o.dots.get(index) {
-                link.act("dot", json!({ "step": step, "x": x, "y": y }));
+                link.act(OverlayAct::Dot { step: (step) as i64, x: (x) as f64, y: (y) as f64 });
             }
         }
         Some(Drag::Area { index, moved: true, .. }) => {
             if let Some(a) = o.areas.get(index) {
-                link.act("area", json!({ "name": a.name, "x": a.rect[0], "y": a.rect[1], "w": a.rect[2], "h": a.rect[3] }));
+                link.act(OverlayAct::Area { name: a.name.to_string(), x: (a.rect[0]) as f64, y: (a.rect[1]) as f64, w: (a.rect[2]) as f64, h: (a.rect[3]) as f64 });
             }
         }
         _ => {}
@@ -417,9 +418,9 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
     };
     let hint = (!picking).then(|| t.t(if mode != "edit" { "ov.areasHint" } else if !o.dots.is_empty() || !o.areas.is_empty() { "ov.dragHint" } else { "ov.emptyHint" }));
     let button = if picking {
-        Button::new("ov-cancel", t.t("ov.cancel")).small().quiet().on_click(move |_, _, _| link.act("cancel", json!({})))
+        Button::new("ov-cancel", t.t("ov.cancel")).small().quiet().on_click(move |_, _, _| link.act(OverlayAct::Cancel))
     } else {
-        Button::new("ov-done", t.t("ov.done")).small().primary().on_click(move |_, _, _| link.act("done", json!({})))
+        Button::new("ov-done", t.t("ov.done")).small().primary().on_click(move |_, _, _| link.act(OverlayAct::Done))
     };
     let bar = div()
         .id("ov-bar")

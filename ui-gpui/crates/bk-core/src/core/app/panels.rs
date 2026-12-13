@@ -8,6 +8,7 @@
 // kind, `overlay_for`); the overlay itself is held on the windows thread (`OVERLAY`) and reached through
 // `win_form::invoke`. Its events come back to the App with `rt::post`. "Is it disposed" is therefore known a moment late:
 // the core forgets the overlay when its closing reaches it (`overlay_gone`).
+use bk_base::page_msg::PanelAct;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
@@ -716,10 +717,10 @@ impl App {
     // ───────────────────────── what the panel's page does ─────────────────────────
 
     /// Something clicked on a panel (PanelWindow's page).
-    pub fn panel_act(self: &Rc<Self>, panel: &PanelHandle, what: &str, a: &Value) {
+    pub fn panel_act(self: &Rc<Self>, panel: &PanelHandle, act: PanelAct) {
         let id = panel.macro_id();
-        let name = str_of(a, "name");
-        if let Err(e) = self.panel_act_inner(panel, what, a, &name) {
+        let name = act.name().to_string();
+        if let Err(e) = self.panel_act_inner(panel, act, &name) {
             match e {
                 Fail::User(text) => {
                     self.refresh_panel(id);
@@ -731,19 +732,19 @@ impl App {
         }
     }
 
-    fn panel_act_inner(self: &Rc<Self>, panel: &PanelHandle, what: &str, a: &Value, name: &str) -> Res<()> {
+    fn panel_act_inner(self: &Rc<Self>, panel: &PanelHandle, act: PanelAct, name: &str) -> Res<()> {
         let id = panel.macro_id();
         let number_option = || self.open_macro(id).and_then(|m| m.options.into_iter().find(|o| o.name == name && o.kind == "number"));
-        match what {
-            "run" | "stop" => {
+        match act {
+            PanelAct::Run | PanelAct::Stop => {
                 self.panel_run(id)?;
                 self.hand_back(panel);
             }
-            "set" if a.get("value").is_some() => {
-                self.set_option(id, name, &a["value"], true)?;
+            PanelAct::SetValue { value, .. } => {
+                self.set_option(id, name, &value, true)?;
             }
-            "set" if a.get("key").is_some() => {
-                let key = &a["key"];
+            PanelAct::SetKey { key, .. } => {
+                let key = &Value::String(key);
                 let refused = self
                     .open_macro(id)
                     .and_then(|m| m.options.into_iter().find(|o| o.name == name))
@@ -754,19 +755,18 @@ impl App {
                     self.set_option(id, name, key, true)?;
                 }
             }
-            "nudge" if number_option().is_some() => {
+            PanelAct::Nudge { by, .. } if number_option().is_some() => {
                 let o = number_option().unwrap_or_default();
                 // (int)Math.Clamp(by, -100000, 100000): the fraction cut off.
-                let by = a.get("by").and_then(Value::as_f64).map(|b| b.clamp(-100000.0, 100000.0) as i32).unwrap_or(0);
+                let by = if by.is_finite() { by.clamp(-100000.0, 100000.0) as i32 } else { 0 };
                 if by != 0 {
                     self.set_option(id, name, &macro_options::nudge(&o, by), true)?;
                 } else {
                     self.refresh_panel(id);
                 }
             }
-            "typed" if number_option().is_some() => {
+            PanelAct::Typed { text, .. } if number_option().is_some() => {
                 let o = number_option().unwrap_or_default();
-                let text = str_of(a, "text");
                 let Some(raw) = macro_options::typed_number(&o, &text) else {
                     self.refresh_panel(id);
                     self.panel_error(id, Some(name), &l::t("That isn't a number."));
@@ -784,24 +784,23 @@ impl App {
                     self.panel_error(id, Some(name), &l::f("Min is {0}", &[&macro_options::show(&o, &json!(min))]));
                 }
             }
-            "reset" => self.reset_options(id, true)?,
-            "undoReset" => self.undo_reset(id),
-            "pickColour" => {
+            PanelAct::Reset => self.reset_options(id, true)?,
+            PanelAct::UndoReset => self.undo_reset(id),
+            PanelAct::PickColour { .. } => {
                 let (app, name, panel) = (self.clone(), name.to_string(), panel.clone());
                 rt::spawn(async move { app.panel_pick_colour(id, name, panel).await });
             }
-            "pickPoint" => {
+            PanelAct::PickPoint { .. } => {
                 let (app, name) = (self.clone(), name.to_string());
                 rt::spawn(async move { app.panel_pick_point(id, name).await });
             }
-            "areas" => self.toggle_areas_on_game(id),
-            "hide" => panel.dismiss(),
-            "snap" => panel.snap(self),
-            "away" => self.hand_back(panel),
-            "edit" => {
-                let step = a.get("step").and_then(Value::as_i64).map(|s| s as i32);
+            PanelAct::Areas => self.toggle_areas_on_game(id),
+            PanelAct::Hide => panel.dismiss(),
+            PanelAct::Snap => panel.snap(self),
+            PanelAct::Away => self.hand_back(panel),
+            PanelAct::Edit { step, section } => {
+                let step = step.map(|s| s as i32);
                 // The feature whose steps it is (none: the main steps).
-                let section = a.get("section").and_then(Value::as_str).map(str::to_string);
                 if shell_form::is_attached() {
                     log::note(&format!("Macro panel {}: main window brought to the front to edit the macro.", short(id)));
                     shell_form::with(|shell| shell.show_in_front("macro panel"));

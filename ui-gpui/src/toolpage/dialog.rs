@@ -1,8 +1,9 @@
 // The app's message box: the question, its buttons side by side (the main one right) or stacked as choices with a line
 // under each, "Don't ask again" when offered, and a footnote (DialogView.tsx, app.css .modal.dlg, part for part). Enter
 // presses the default button, Esc and ✕ cancel; the core keeps the answer. Its window is sized to it.
+use bk_base::page_msg::DialogAct;
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{Body, ToolPage};
 use crate::{kit::*, theme::*};
@@ -32,7 +33,7 @@ impl Dialog {
 
 fn pick(t: &ToolPage, index: usize) {
     if let Body::Dialog(d) = &t.body {
-        t.link.act("pick", json!({ "index": index, "remember": d.remember }));
+        t.link.act(DialogAct::Pick { index: (index) as i64, remember: d.remember });
     }
 }
 
@@ -41,7 +42,7 @@ pub fn key(t: &mut ToolPage, key: &str, _window: &mut Window, _cx: &mut Context<
     let Body::Dialog(d) = &t.body else { return false };
     match key {
         "escape" => {
-            t.link.act("cancel", json!({}));
+            t.link.act(DialogAct::Cancel);
             true
         }
         "enter" => {
@@ -94,7 +95,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
         .border_color(c(LINE))
         .on_mouse_down(MouseButton::Left, move |_, _, _| link.drag())
         .child(title)
-        .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(dialog_x(t.t("common.close"), move |_, _, _| link.act("cancel", json!({})))));
+        .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(dialog_x(t.t("common.close"), move |_, _, _| link.act(DialogAct::Cancel))));
 
     let text = d.text("text").unwrap_or_default();
     let mut body = div()

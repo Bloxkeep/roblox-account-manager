@@ -24,6 +24,7 @@ use futures::{
     channel::oneshot,
     future::{Either, select},
 };
+use bk_base::page_msg::{PageAct, PageMsg};
 use serde_json::Value;
 use windows_sys::Win32::{
     Foundation::RECT,
@@ -98,10 +99,10 @@ pub trait WebTool: 'static {
     }
     /// The page is there (also again after it went): push what it draws.
     fn on_page_ready(&self) {}
-    /// The page's size changed (CSS pixels); `args` has the rest of what it said.
-    fn on_page_size(&self, _css: Size, _args: &Value) {}
+    /// The page's size changed (CSS pixels); `pill`: a panel drawn as its pill.
+    fn on_page_size(&self, _css: Size, _pill: bool) {}
     /// Something clicked on the page.
-    fn on_act(&self, what: &str, args: &Value);
+    fn on_act(&self, act: PageAct);
     /// The page went: hidden, and made again on the next show.
     fn on_browser_failed(&self) {
         self.tool().browser_failed_base(self.type_name());
@@ -615,7 +616,7 @@ impl WebToolWindow {
                 }
                 owner.on_page_ready();
             }
-            FromPage::Message(v) => self.on_message(owner, &v),
+            FromPage::Message(m) => self.on_message(owner, m),
             FromPage::Gone => {
                 if self.child.get() != 0 {
                     owner.on_browser_failed();
@@ -702,20 +703,18 @@ impl WebToolWindow {
     }
 
     /// The page's messages: { cmd, args }.
-    fn on_message(&self, owner: &Rc<dyn WebTool>, root: &Value) {
+    fn on_message(&self, owner: &Rc<dyn WebTool>, m: PageMsg) {
         if self.is_disposed() {
             return;
         }
-        let cmd = root.get("cmd").and_then(Value::as_str).unwrap_or("");
-        let args = root.get("args").filter(|a| a.is_object()).cloned().unwrap_or(Value::Null);
-        match cmd {
-            "size" if args.is_object() => {
-                let (w, h, vw, vh, seq) = tool_page::drawn(&args);
+        match m {
+            PageMsg::Size { w, h, vw, vh, seq, pill } => {
+                let (w, h, vw, vh) = tool_page::drawn(w, h, vw, vh);
                 if w > 0 && h > 0 {
                     // (Every report, as the page's were: one comes after each event it was sent, and a window that
                     // waits to show shows on it.)
                     self.page.set(Size::new(w, h));
-                    owner.on_page_size(self.page.get(), &args);
+                    owner.on_page_size(self.page.get(), pill);
                     // Drawn for this showing at the window's size: on screen.
                     let c = self.client_css();
                     if self.cloaked.get() && seq == self.wake_seq.get() && (c.width - vw).abs() <= 1 && (c.height - vh).abs() <= 1 {
@@ -723,10 +722,9 @@ impl WebToolWindow {
                     }
                 }
             }
-            "drag" => self.begin_drag(owner),
-            "resize" => self.begin_resize(owner),
-            "act" if args.is_object() => owner.on_act(&str_of(&args, "what"), &args),
-            _ => {}
+            PageMsg::Drag => self.begin_drag(owner),
+            PageMsg::Resize => self.begin_resize(owner),
+            PageMsg::Act(act) => owner.on_act(act),
         }
     }
 

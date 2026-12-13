@@ -29,8 +29,8 @@ use super::gpui_host;
 pub enum FromPage {
     /// Its window is made and put inside the host's (the child's handle).
     Attached(isize),
-    /// One of its messages: { cmd, args }.
-    Message(Value),
+    /// One of its messages.
+    Message(bk_base::page_msg::PageMsg),
     /// Its window went without being asked (the interface closed it): drawn again on the next show.
     Gone,
 }
@@ -117,9 +117,9 @@ pub fn fit(parent: isize, child: isize, other_thread: bool) {
     }
 }
 
-/// The page's size message as numbers: what it drew (w, h), the window it drew in (vw, vh) and the showing it drew for.
-pub fn drawn(args: &Value) -> (i32, i32, i32, i32, u64) {
-    let n = |k: &str| args.get(k).and_then(Value::as_f64).map(|v| v.ceil() as i32).unwrap_or(0);
-    let r = |k: &str| args.get(k).and_then(Value::as_f64).map(|v| v.round() as i32).unwrap_or(0);
-    (n("w"), n("h"), r("vw"), r("vh"), args.get("seq").and_then(Value::as_u64).unwrap_or(0))
+/// The page's size message in whole pixels: what it drew (w, h) and the window it drew in (vw, vh).
+pub fn drawn(w: f32, h: f32, vw: f32, vh: f32) -> (i32, i32, i32, i32) {
+    let whole = |v: f32| if v.is_finite() { v.ceil() as i32 } else { 0 };
+    let near = |v: f32| if v.is_finite() { v.round() as i32 } else { 0 };
+    (whole(w), whole(h), near(vw), near(vh))
 }

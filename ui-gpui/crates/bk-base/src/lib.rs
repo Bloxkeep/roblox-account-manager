@@ -20,6 +20,7 @@ pub mod mesh;
 pub mod model_picture;
 pub mod modstore;
 pub mod net;
+pub mod page_msg;
 pub mod rbxm;
 pub mod recap_shape;
 pub mod roblox;
