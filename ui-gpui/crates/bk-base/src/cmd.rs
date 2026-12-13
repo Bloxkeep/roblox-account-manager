@@ -193,9 +193,11 @@ pub enum Cmd {
     Activity { account: Option<String>, group: Option<String>, limit: i64, offset: i64 },
     ExportActivity { account: Option<String>, group: Option<String> },
     FindPlayer { ids: Vec<String>, input: String },
-    JoinServer(Value),
+    /// The selected accounts into the server a player was found in; `follow`: their rejoins follow that player
+    /// (None leaves the remembered choice as it is).
+    JoinServer { ids: Vec<String>, place_id: i64, job_id: String, force: bool, follow: Option<bool>, follow_user_id: i64, follow_name: String },
     ForgetPlayer { name: String },
-    SetDiscord(Value),
+    SetDiscord(DiscordPatch),
     SetDiscordPresence { enabled: bool },
     SetDiscordWebhook { url: String },
     SetRemote { enabled: bool },
@@ -245,12 +247,7 @@ impl Cmd {
     /// A launch (Play, a preset, a join) as asked again: forced past its warnings, or not.
     pub fn forced(mut self, on: bool) -> Cmd {
         match &mut self {
-            Cmd::Launch { force, .. } | Cmd::RunPreset { force, .. } => *force = on,
-            Cmd::JoinServer(a) => {
-                if let Some(o) = a.as_object_mut() {
-                    o.insert("force".into(), on.into());
-                }
-            }
+            Cmd::Launch { force, .. } | Cmd::RunPreset { force, .. } | Cmd::JoinServer { force, .. } => *force = on,
             _ => {}
         }
         self
@@ -443,7 +440,7 @@ impl Cmd {
             Cmd::Activity { .. } => "activity",
             Cmd::ExportActivity { .. } => "exportActivity",
             Cmd::FindPlayer { .. } => "findPlayer",
-            Cmd::JoinServer(_) => "joinServer",
+            Cmd::JoinServer { .. } => "joinServer",
             Cmd::ForgetPlayer { .. } => "forgetPlayer",
             Cmd::SetDiscord(_) => "setDiscord",
             Cmd::SetDiscordPresence { .. } => "setDiscordPresence",
@@ -678,9 +675,17 @@ impl Cmd {
             "activity" => Cmd::Activity { account: opt_text(a, "account"), group: opt_text(a, "group"), limit: whole(a, "limit"), offset: whole(a, "offset") },
             "exportActivity" => Cmd::ExportActivity { account: opt_text(a, "account"), group: opt_text(a, "group") },
             "findPlayer" => Cmd::FindPlayer { ids: texts(a, "ids"), input: text(a, "input") },
-            "joinServer" => Cmd::JoinServer(a.clone()),
+            "joinServer" => Cmd::JoinServer {
+                ids: texts(a, "ids"),
+                place_id: num_or_zero(a, "placeId").unwrap_or(0),
+                job_id: text(a, "jobId"),
+                force: yes(a, "force"),
+                follow: opt_yes(a, "follow"),
+                follow_user_id: num_or_zero(a, "followUserId").unwrap_or(0),
+                follow_name: text(a, "followName"),
+            },
             "forgetPlayer" => Cmd::ForgetPlayer { name: text(a, "name") },
-            "setDiscord" => Cmd::SetDiscord(a.clone()),
+            "setDiscord" => Cmd::SetDiscord(DiscordPatch::from_json(a)),
             "setDiscordPresence" => Cmd::SetDiscordPresence { enabled: yes(a, "enabled") },
             "setDiscordWebhook" => Cmd::SetDiscordWebhook { url: text(a, "url") },
             "setRemote" => Cmd::SetRemote { enabled: yes(a, "enabled") },
@@ -1195,6 +1200,107 @@ fn opt_whole(a: &Value, k: &str) -> Option<i64> {
 }
 fn opt_rc(a: &Value, k: &str) -> Option<RobloxConfigPatch> {
     field(a, k).filter(|v| v.is_object()).map(RobloxConfigPatch::from_json)
+}
+
+/// setDiscord: only the Discord settings given change; each is checked before anything is kept.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_parts: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_days: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_weekday: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board_minutes: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<DiscordEventSwitch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ping: Option<DiscordPingPick>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_accounts: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_names: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_daily: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_daily_time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_weekly: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_weekly_time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_after_schedule: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet_to: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board: Option<bool>,
+}
+
+/// One notification kind switched on or off.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct DiscordEventSwitch {
+    pub kind: String,
+    pub enabled: bool,
+}
+
+/// Who a notification kind (or "summary") pings: "" or "none" for nobody, a user id, or "role:<id>".
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct DiscordPingPick {
+    pub kind: String,
+    pub value: String,
+}
+
+impl DiscordPatch {
+    /// Read leniently from the wire: a key of the wrong kind is left out, as the core always did.
+    pub fn from_json(a: &Value) -> DiscordPatch {
+        DiscordPatch {
+            enabled: opt_yes(a, "enabled"),
+            username: opt_text(a, "username"),
+            avatar_url: opt_text(a, "avatarUrl"),
+            language: opt_text(a, "language"),
+            style: opt_text(a, "style"),
+            summary_parts: opt_texts(a, "summaryParts"),
+            summary_days: num_or_zero(a, "summaryDays"),
+            summary_weekday: num_or_zero(a, "summaryWeekday"),
+            board_minutes: num_or_zero(a, "boardMinutes"),
+            event: opt_event(a, "event"),
+            ping: opt_ping(a, "ping"),
+            summary_accounts: opt_texts(a, "summaryAccounts"),
+            hide_names: opt_yes(a, "hideNames"),
+            summary_daily: opt_yes(a, "summaryDaily"),
+            summary_daily_time: opt_text(a, "summaryDailyTime"),
+            summary_weekly: opt_yes(a, "summaryWeekly"),
+            summary_weekly_time: opt_text(a, "summaryWeeklyTime"),
+            summary_after_schedule: opt_yes(a, "summaryAfterSchedule"),
+            quiet: opt_yes(a, "quiet"),
+            quiet_from: opt_text(a, "quietFrom"),
+            quiet_to: opt_text(a, "quietTo"),
+            board: opt_yes(a, "board"),
+        }
+    }
+}
+
+fn opt_event(a: &Value, k: &str) -> Option<DiscordEventSwitch> {
+    field(a, k).filter(|v| v.is_object()).map(|e| DiscordEventSwitch { kind: text(e, "kind"), enabled: yes(e, "enabled") })
+}
+fn opt_ping(a: &Value, k: &str) -> Option<DiscordPingPick> {
+    field(a, k).filter(|v| v.is_object()).map(|p| DiscordPingPick { kind: text(p, "kind"), value: text(p, "value") })
 }
 
 #[cfg(test)]

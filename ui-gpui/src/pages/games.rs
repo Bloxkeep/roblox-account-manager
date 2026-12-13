@@ -526,7 +526,7 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                 .child(root.tr("fr.join"))
                 .on_click(cx.listener(move |r, _, _, cx| {
                     r.games.live = None;
-                    r.launch(Cmd::JoinServer(json!({ "ids": [acc.clone()], "placeId": place, "jobId": job.clone(), "followUserId": user, "followName": name.clone() })), false, cx)
+                    r.launch(Cmd::JoinServer { ids: vec![acc.to_string()], place_id: place, job_id: job.to_string(), force: false, follow: None, follow_user_id: user, follow_name: name.to_string() }, false, cx)
                 })),
         );
     } else if let Some(a) = act {
@@ -3820,7 +3820,7 @@ fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> Option<AnyE
             let (place, job, name) = (f.place, f.job.clone(), f.name.clone());
             Button::new(("gf-join", i), root.tr("fr.join")).small().tint().on_click(cx.listener(move |r, _, _, cx| {
                 cx.stop_propagation();
-                r.launch(Cmd::JoinServer(json!({ "ids": [acc], "placeId": place, "jobId": job, "followUserId": who, "followName": name })), false, cx)
+                r.launch(Cmd::JoinServer { ids: vec![acc.to_string()], place_id: place, job_id: job.to_string(), force: false, follow: None, follow_user_id: who, follow_name: name.to_string() }, false, cx)
             }))
         });
         hot(("gf-face", i))
@@ -6492,8 +6492,8 @@ fn open_friends_here(r: &mut Root, place: i64, universe: i64, window: &mut Windo
                     let (go, job, name, at) = (this.clone(), f.job.clone(), f.name.clone(), f.place);
                     Button::new(("gm-fh-join", i), join_word.clone()).small().tint().on_click(move |_, w, cx| {
                         w.close_dialog(cx);
-                        let args = json!({ "ids": [acc.clone()], "placeId": at, "jobId": job.clone(), "followUserId": who, "followName": name.clone() });
-                        let _ = go.update(cx, |r, cx| r.launch(Cmd::JoinServer(args), false, cx));
+                        let args = Cmd::JoinServer { ids: vec![acc.to_string()], place_id: at, job_id: job.to_string(), force: false, follow: None, follow_user_id: who, follow_name: name.to_string() };
+                        let _ = go.update(cx, |r, cx| r.launch(args, false, cx));
                     })
                 });
                 let open = this.clone();

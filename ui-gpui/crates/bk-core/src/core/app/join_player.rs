@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::{
     App,
-    controller::{JsonKind, RejoinRequest, bool_of, has, ids_of, long_of, parse_guid, str_of},
+    controller::{RejoinRequest, parse_guid},
     launching::{launch_fail_kind, require_vault, same_vault, secs, short},
 };
 use crate::core::{
@@ -281,32 +281,30 @@ impl App {
     /// {ids, placeId, jobId, force, follow, followUserId, followName}: the selected accounts open into the server
     /// find_player found, through the usual launch. With follow, their rejoins follow that player (see follow_target);
     /// the box's choice is remembered.
-    pub async fn join_server(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn join_server(self: &Rc<Self>, ids: Vec<Guid>, place_id: i64, job_id: &str, force: bool, follow: Option<bool>, follow_user_id: i64, follow_name: &str) -> Res<Value> {
         let vault = require_vault(self)?;
-        let accounts = self.in_launch_order(&ids_of(a));
+        let accounts = self.in_launch_order(&ids);
         self.check_can_launch(&accounts)?;
-        let target = App::join_target(a)?;
-        if has(a, "follow", JsonKind::True) || has(a, "follow", JsonKind::False) {
-            let follow = bool_of(a, "follow");
+        let target = App::join_target(place_id, job_id, follow == Some(true), follow_user_id, follow_name)?;
+        if let Some(follow) = follow {
             self.vault_mut(|d| d.settings.follow_joined_player = follow)?;
             self.persist_soon();
         }
         let delay = self.vault(|d| d.settings.launch_delay_seconds)?;
-        let result = self.launch_accounts(vault, accounts, Some(target), bool_of(a, "force"), delay, None, None, None, None).await?;
+        let result = self.launch_accounts(vault, accounts, Some(target), force, delay, None, None, None, None).await?;
         Ok(serde_json::to_value(&result)?)
     }
 
     /// The server join_server opens, following the player it found when its box was ticked.
-    pub(crate) fn join_target(a: &Value) -> Res<GameTarget> {
-        let place_id = long_of(a, "placeId");
-        let job_id = str_of(a, "jobId").trim().to_string();
+    pub(crate) fn join_target(place_id: i64, job_id: &str, follow: bool, follow_id: i64, follow_name: &str) -> Res<GameTarget> {
+        let job_id = job_id.trim().to_string();
         if place_id <= 0 || parse_guid(&job_id).is_none() {
             return Err(Fail::user(l::t("That server can't be joined. Look the player up again.")));
         }
-        let follow_id = long_of(a, "followUserId");
-        let follow_name = str_of(a, "followName").trim().to_string();
+        let follow_name = follow_name.trim().to_string();
         let mut target = GameTarget::new(place_id, Some(job_id), None, None);
-        target.follow = if bool_of(a, "follow") && follow_id > 0 {
+        target.follow = if follow && follow_id > 0 {
             Some(FollowedPlayer { user_id: follow_id, name: if follow_name.is_empty() { follow_id.to_string() } else { follow_name } })
         } else {
             None

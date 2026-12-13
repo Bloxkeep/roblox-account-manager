@@ -3,7 +3,7 @@
 // Bloxkeep" on the profile and control from Discord. What the old page asked in a box is done in place: the link is
 // pasted under its row, Remove asks under it, the summary's parts and accounts are ticked under theirs. The link itself
 // never comes to the window unless asked for (Show), and goes again after half a minute.
-use bk_base::cmd::Cmd;
+use bk_base::cmd::{Cmd, DiscordEventSwitch, DiscordPatch, DiscordPingPick};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::time::Duration;
@@ -159,7 +159,7 @@ fn box_for(bx: &Boxes, which: &str) -> Entity<InputState> {
 
 /// `setDiscord` for a box: refused by the app, the reason is said and the box shows what is saved again
 /// (DiscordPage.tsx's `again`).
-fn ask_box(r: &mut Root, which: &'static str, args: Value, window: &mut Window, cx: &mut Context<Root>) {
+fn ask_box(r: &mut Root, which: &'static str, args: DiscordPatch, window: &mut Window, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
     let rx = link.call(Cmd::SetDiscord(args));
     cx.spawn_in(window, async move |this, cx| {
@@ -197,21 +197,22 @@ fn commit(r: &mut Root, which: &'static str, window: &mut Window, cx: &mut Conte
                 r.toast = Some((r.tr(if which == "name" { "dc.badName" } else { "dc.badAvatar" }), "warn".into()));
                 put(&e, &was, window, cx);
             } else if v != was {
-                let key = if which == "name" { "username" } else { "avatarUrl" };
-                ask_box(r, which, json!({ key: v }), window, cx);
+                let args = if which == "name" { DiscordPatch { username: Some(v), ..Default::default() } } else { DiscordPatch { avatar_url: Some(v), ..Default::default() } };
+                ask_box(r, which, args, window, cx);
             }
         }
         _ => match parse_time(&v) {
             Ok(Some(t)) => {
                 put(&e, &t, window, cx);
                 if t != was {
-                    let key = match which {
-                        "daily" => "summaryDailyTime",
-                        "weekly" => "summaryWeeklyTime",
-                        "from" => "quietFrom",
-                        _ => "quietTo",
-                    };
-                    ask_box(r, which, json!({ key: t }), window, cx);
+                    let mut args = DiscordPatch::default();
+                    *match which {
+                        "daily" => &mut args.summary_daily_time,
+                        "weekly" => &mut args.summary_weekly_time,
+                        "from" => &mut args.quiet_from,
+                        _ => &mut args.quiet_to,
+                    } = Some(t.clone());
+                    ask_box(r, which, args, window, cx);
                     // From and To the same never applies: said so when it happens.
                     let other = if which == "from" { input_text(&to_box, cx) } else if which == "to" { input_text(&from_box, cx) } else { String::new() };
                     if !other.is_empty() && parse_time(&other) == Ok(Some(t.clone())) {
@@ -229,13 +230,13 @@ fn commit(r: &mut Root, which: &'static str, window: &mut Window, cx: &mut Conte
 /// A ping for "alerts" is the same ping for every kind of alert, sent one at a time.
 fn set_ping(r: &mut Root, kind: &str, value: String, cx: &mut Context<Root>) {
     if kind != "alerts" {
-        r.ask(Cmd::SetDiscord(json!({ "ping": { "kind": kind, "value": value } })), cx, |_, _| {});
+        r.ask(Cmd::SetDiscord(DiscordPatch { ping: Some(DiscordPingPick { kind: kind.to_string(), value: value.to_string() }), ..Default::default() }), cx, |_, _| {});
         return;
     }
     let Some(link) = r.link.clone() else { return };
     cx.spawn(async move |this, cx| {
         for k in NOTIFY_KINDS {
-            if let Ok(Err(e)) = link.call(Cmd::SetDiscord(json!({ "ping": { "kind": k, "value": value } }))).await {
+            if let Ok(Err(e)) = link.call(Cmd::SetDiscord(DiscordPatch { ping: Some(DiscordPingPick { kind: k.to_string(), value: value.to_string() }), ..Default::default() })).await {
                 let _ = this.update(cx, |r, cx| {
                     r.toast = Some((e, "bad".into()));
                     cx.notify();
@@ -346,7 +347,7 @@ fn save_link(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         }
         let mut on_failed = None;
         if then_on {
-            if let Ok(Err(e)) = link.call(Cmd::SetDiscord(json!({ "enabled": true }))).await {
+            if let Ok(Err(e)) = link.call(Cmd::SetDiscord(DiscordPatch { enabled: Some(true), ..Default::default() })).await {
                 on_failed = Some(e);
             }
         }
@@ -488,7 +489,7 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                         if v && !dc(r).has_webhook {
                             open_link(r, true, window, cx);
                         } else {
-                            r.ask(Cmd::SetDiscord(json!({ "enabled": v })), cx, |_, _| {});
+                            r.ask(Cmd::SetDiscord(DiscordPatch { enabled: Some(v), ..Default::default() }), cx, |_, _| {});
                         }
                     });
                 })))
@@ -683,7 +684,7 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
         root.tr("dc.sendAuto"),
         None,
         chips(root, cx, "s-dc-when", whens, &when, |r, v, cx| {
-            r.ask(Cmd::SetDiscord(json!({ "summaryDaily": v == "daily" || v == "both", "summaryWeekly": v == "weekly" || v == "both" })), cx, |_, _| {});
+            r.ask(Cmd::SetDiscord(DiscordPatch { summary_daily: Some(v == "daily" || v == "both"), summary_weekly: Some(v == "weekly" || v == "both"), ..Default::default() }), cx, |_, _| {});
         }),
     )];
     if daily {
@@ -699,14 +700,14 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(chips(root, cx, "s-dc-weekday", days, &wd, |r, v, cx| r.ask(Cmd::SetDiscord(json!({ "summaryWeekday": v })), cx, |_, _| {})))
+                .child(chips(root, cx, "s-dc-weekday", days, &wd, |r, v, cx| r.ask(Cmd::SetDiscord(DiscordPatch { summary_weekday: Some(v as i64), ..Default::default() }), cx, |_, _| {})))
                 .child(time_box(&bx.weekly)),
         ));
     }
     sched.push(row(
         root.tr("dc.after"),
         Some(root.tr("dc.afterDesc")),
-        switch("s-dc-after", sm.after_schedule, cx, |r, on, cx| r.ask(Cmd::SetDiscord(json!({ "summaryAfterSchedule": on })), cx, |_, _| {})),
+        switch("s-dc-after", sm.after_schedule, cx, |r, on, cx| r.ask(Cmd::SetDiscord(DiscordPatch { summary_after_schedule: Some(on), ..Default::default() }), cx, |_, _| {})),
     ));
 
     let period = i64::from(sm.days);
@@ -714,7 +715,7 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
     let mut what: Vec<AnyElement> = vec![row(
         root.tr("dc.period"),
         Some(root.tr("dc.periodDesc")),
-        chips(root, cx, "s-dc-days", periods, &period, |r, v, cx| r.ask(Cmd::SetDiscord(json!({ "summaryDays": v })), cx, |_, _| {})),
+        chips(root, cx, "s-dc-days", periods, &period, |r, v, cx| r.ask(Cmd::SetDiscord(DiscordPatch { summary_days: Some(v as i64), ..Default::default() }), cx, |_, _| {})),
     )];
     let parts: Vec<String> = sm.parts.clone();
     let picking = root.settings.dc_pick.as_ref().map(|(k, _)| *k);
@@ -781,7 +782,7 @@ fn alerts_tab(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 cx.spawn(async move |this, cx| {
                     let mut failed = None;
                     for kind in todo {
-                        if let Ok(Err(e)) = link.call(Cmd::SetDiscord(json!({ "event": { "kind": kind, "enabled": on } }))).await {
+                        if let Ok(Err(e)) = link.call(Cmd::SetDiscord(DiscordPatch { event: Some(DiscordEventSwitch { kind: kind.to_string(), enabled: on }), ..Default::default() })).await {
                             failed = Some(e);
                             break;
                         }
@@ -812,7 +813,7 @@ fn alerts_tab(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 .items_center()
                 .gap(px(14.))
                 .child(div().when(!on, |d| d.opacity(0.45)).child(ping(root, k, cx)))
-                .child(switch(id, on, cx, move |r, on, cx| r.ask(Cmd::SetDiscord(json!({ "event": { "kind": k, "enabled": on } })), cx, |_, _| {}))),
+                .child(switch(id, on, cx, move |r, on, cx| r.ask(Cmd::SetDiscord(DiscordPatch { event: Some(DiscordEventSwitch { kind: k.to_string(), enabled: on }), ..Default::default() }), cx, |_, _| {}))),
         ));
     }
     kinds.push(note("info", root.tr("dc.idHelp"), MUTED));
@@ -838,8 +839,8 @@ fn messages_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .child(chips(root, cx, "s-dc-minutes", every, &minutes, |r, v, cx| r.ask(Cmd::SetDiscord(json!({ "boardMinutes": v })), cx, |_, _| {})))
-                    .child(switch("s-dc-board", board.enabled, cx, |r, on, cx| r.ask(Cmd::SetDiscord(json!({ "board": on })), cx, |_, _| {}))),
+                    .child(chips(root, cx, "s-dc-minutes", every, &minutes, |r, v, cx| r.ask(Cmd::SetDiscord(DiscordPatch { board_minutes: Some(v as i64), ..Default::default() }), cx, |_, _| {})))
+                    .child(switch("s-dc-board", board.enabled, cx, |r, on, cx| r.ask(Cmd::SetDiscord(DiscordPatch { board: Some(on), ..Default::default() }), cx, |_, _| {}))),
             ),
             row(
                 root.tr("dc.quietOn"),
@@ -852,7 +853,7 @@ fn messages_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
                     .child(div().text_color(c(MUTED)).child("–"))
                     .child(time_box(&bx.to))
                     .child(div().w(px(6.)))
-                    .child(switch("s-dc-quiet", quiet.enabled, cx, |r, on, cx| r.ask(Cmd::SetDiscord(json!({ "quiet": on })), cx, |_, _| {}))),
+                    .child(switch("s-dc-quiet", quiet.enabled, cx, |r, on, cx| r.ask(Cmd::SetDiscord(DiscordPatch { quiet: Some(on), ..Default::default() }), cx, |_, _| {}))),
             ),
         ],
     ));
@@ -866,12 +867,12 @@ fn messages_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
         vec![
             row(root.tr("dc.name"), Some(root.tr("dc.nameDesc")), div().w(px(220.)).child(field(&bx.name, None))),
             row(root.tr("dc.avatar"), Some(root.tr("dc.avatarDesc")), div().w(px(220.)).child(field(&bx.avatar, None))),
-            row(root.tr("dc.lang"), None, chips(root, cx, "s-dc-lang", langs, &lang, |r, v, cx| r.ask(Cmd::SetDiscord(json!({ "language": v })), cx, |_, _| {}))),
-            row(root.tr("dc.style"), Some(root.tr("dc.styleDesc")), chips(root, cx, "s-dc-style", styles, &style, |r, v, cx| r.ask(Cmd::SetDiscord(json!({ "style": v })), cx, |_, _| {}))),
+            row(root.tr("dc.lang"), None, chips(root, cx, "s-dc-lang", langs, &lang, |r, v, cx| r.ask(Cmd::SetDiscord(DiscordPatch { language: Some(v.to_string()), ..Default::default() }), cx, |_, _| {}))),
+            row(root.tr("dc.style"), Some(root.tr("dc.styleDesc")), chips(root, cx, "s-dc-style", styles, &style, |r, v, cx| r.ask(Cmd::SetDiscord(DiscordPatch { style: Some(v.to_string()), ..Default::default() }), cx, |_, _| {}))),
             row(
                 root.tr("dc.hideNames"),
                 Some(root.tr("dc.hideNamesDesc")),
-                switch("s-dc-hidenames", d.hide_names, cx, |r, on, cx| r.ask(Cmd::SetDiscord(json!({ "hideNames": on })), cx, |_, _| {})),
+                switch("s-dc-hidenames", d.hide_names, cx, |r, on, cx| r.ask(Cmd::SetDiscord(DiscordPatch { hide_names: Some(on), ..Default::default() }), cx, |_, _| {})),
             ),
         ],
     ));
@@ -901,7 +902,7 @@ fn dc_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         }
     };
     let cancel = |r: &mut Root| r.settings.dc_pick = None;
-    let saved = |r: &mut Root, v: Value, cx: &mut Context<Root>| {
+    let saved = |r: &mut Root, v: DiscordPatch, cx: &mut Context<Root>| {
         ask_busy(r, "pick", Cmd::SetDiscord(v), cx, |r, _| r.settings.dc_pick = None);
     };
     if what == "parts" {
@@ -914,16 +915,16 @@ fn dc_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 cx.notify();
                 return;
             }
-            saved(r, json!({ "summaryParts": list }), cx);
+            saved(r, DiscordPatch { summary_parts: Some(list.iter().map(|p| p.to_string()).collect()), ..Default::default() }, cx);
         }, cancel);
     }
     let mut list: Vec<crate::shell::AccountDto> = root.accounts().to_vec();
     list.sort_by_key(|a| crate::pages::accounts::label(a).to_lowercase());
     let items = list.iter().map(|a| (a.id.clone(), crate::pages::accounts::label(a), roblox::at_name(a))).collect();
-    let all = Button::new("dc-acc-all", root.tr("dc.allAccounts")).small().quiet().on_click(cx.listener(move |r, _, _, cx| saved(r, json!({ "summaryAccounts": [] }), cx)));
+    let all = Button::new("dc-acc-all", root.tr("dc.allAccounts")).small().quiet().on_click(cx.listener(move |r, _, _, cx| saved(r, DiscordPatch { summary_accounts: Some(Vec::new()), ..Default::default() }, cx)));
     picker(root, "dc-acc", root.tr("dc.accText"), items, &ticked, cx, toggle, vec![all.into_any_element()], move |r, cx| {
         let ids: Vec<String> = r.settings.dc_pick.as_ref().map(|(_, s)| s.iter().cloned().collect()).unwrap_or_default();
-        saved(r, json!({ "summaryAccounts": ids }), cx);
+        saved(r, DiscordPatch { summary_accounts: Some(ids), ..Default::default() }, cx);
     }, cancel)
 }
 

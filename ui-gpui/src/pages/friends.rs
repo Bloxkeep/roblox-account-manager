@@ -14,7 +14,7 @@ use std::{
 };
 
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 use crate::val::s;
 use crate::shell::AccountDto;
 use crate::ask::reply;
@@ -1016,7 +1016,7 @@ pub fn face_menu(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
         let (job, name) = (job.clone(), name.clone());
         menu = menu.child(row("ff-join", "play", root.tr("fr.join")).on_click(cx.listener(move |r, _, _, cx| {
             close(r);
-            r.launch(Cmd::JoinServer(json!({ "ids": [acc], "placeId": place, "jobId": job, "followUserId": user, "followName": name })), false, cx)
+            r.launch(Cmd::JoinServer { ids: vec![acc.to_string()], place_id: place, job_id: job.to_string(), force: false, follow: None, follow_user_id: user, follow_name: name.to_string() }, false, cx)
         })));
     }
     if in_game {
@@ -1653,7 +1653,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
             let (place, job, name) = (f.place, f.job.clone(), f.name.clone());
             base.when_some(join_as.filter(|_| joinable), |d, acc| {
                 d.child(Button::new(("fr-join", key), root.tr("fr.join")).small().on_click(cx.listener(move |r, _, _, cx| {
-                    r.launch(Cmd::JoinServer(json!({ "ids": [acc], "placeId": place, "jobId": job, "followUserId": user, "followName": name })), false, cx)
+                    r.launch(Cmd::JoinServer { ids: vec![acc.to_string()], place_id: place, job_id: job.to_string(), force: false, follow: None, follow_user_id: user, follow_name: name.to_string() }, false, cx)
                 })))
             })
         }

@@ -8,7 +8,7 @@ use bk_base::cmd::Cmd;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
 use crate::val::s;
@@ -102,11 +102,11 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         let place = v.get("placeId").and_then(Value::as_i64).unwrap_or(0);
                         let game = if s(&v, "game").is_empty() { r.i18n.tv("dock.placeN", &[("id", &place.to_string())]) } else { s(&v, "game").to_string() };
                         r.toast = Some((r.i18n.tn("jp.found", n, &[("name", &who), ("game", &game), ("n", &n.to_string())]), "info".into()));
-                        let args = json!({
-                            "ids": ids, "placeId": place, "jobId": s(&v, "jobId"), "follow": r.join.follow,
-                            "followUserId": v.get("userId").cloned().unwrap_or(Value::Null), "followName": name,
-                        });
-                        r.launch(Cmd::JoinServer(args), false, cx);
+                        let args = Cmd::JoinServer {
+                            ids: ids.clone(), place_id: place, job_id: s(&v, "jobId").to_string(), force: false, follow: Some(r.join.follow),
+                            follow_user_id: v.get("userId").and_then(Value::as_i64).unwrap_or(0), follow_name: name.to_string(),
+                        };
+                        r.launch(args, false, cx);
                     }
                 }
                 Ok(Err(e)) => r.join.msg = Some((e.to_string(), 2, false)),

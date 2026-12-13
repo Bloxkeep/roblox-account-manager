@@ -5,6 +5,7 @@
 //! rate limits and retries with a growing delay while offline; nothing is sent or kept waiting while locked. Only
 //! account names, game names, times, counts, process ids and RAM go out, with Roblox's picture links of games and
 //! accounts (not while names are hidden); never cookies, passwords or the link itself. Look: docs/discord-style.md.
+use bk_base::cmd::DiscordPatch;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
@@ -289,24 +290,21 @@ impl App {
     // ───────────────────────────── settings ─────────────────────────────
 
     /// Any of the Discord fields; only the ones sent change. Each is checked before anything is kept.
-    pub fn set_discord(&self, a: &Value) -> Res<Value> {
+    pub fn set_discord(&self, p: &DiscordPatch) -> Res<Value> {
         let (d, known) = self.vault(|v| (v.discord.clone(), v.accounts.iter().map(|x| x.id).collect::<HashSet<Guid>>()))?;
         let local = Stamp::now();
-        let opt_str = |name: &str| a.get(name).and_then(Value::as_str).map(str::to_string);
-        let opt_bool = |name: &str| a.get(name).and_then(Value::as_bool);
-        let number = |name: &str| a.get(name).filter(|v| v.is_number()).map(|v| v.as_i64().unwrap_or(0) as i32);
-        let time = |name: &str, current: &str| -> Res<String> {
-            match opt_str(name) {
+        let time = |given: &Option<String>, current: &str| -> Res<String> {
+            match given.clone() {
                 None => Ok(current.to_string()),
                 Some(text) if try_time(&text).is_none() => Err(Fail::user(l::t("Enter the time as HH:mm."))),
                 Some(text) => Ok(text),
             }
         };
-        let daily_time = time("summaryDailyTime", &d.summary_daily_time)?;
-        let weekly_time = time("summaryWeeklyTime", &d.summary_weekly_time)?;
-        let quiet_from = time("quietFrom", &d.quiet_from)?;
-        let quiet_to = time("quietTo", &d.quiet_to)?;
-        let mut username = opt_str("username").map(|u| u.trim().to_string());
+        let daily_time = time(&p.summary_daily_time, &d.summary_daily_time)?;
+        let weekly_time = time(&p.summary_weekly_time, &d.summary_weekly_time)?;
+        let quiet_from = time(&p.quiet_from, &d.quiet_from)?;
+        let quiet_to = time(&p.quiet_to, &d.quiet_to)?;
+        let mut username = p.username.clone().map(|u| u.trim().to_string());
         if let Some(name) = username.as_mut() {
             if name.is_empty() {
                 *name = "Bloxkeep".into();
@@ -317,25 +315,25 @@ impl App {
                 return Err(Fail::user(l::t("Discord doesn't allow that name (up to 80 characters, without \"discord\" or \"clyde\").")));
             }
         }
-        let avatar = opt_str("avatarUrl").map(|u| u.trim().to_string());
+        let avatar = p.avatar_url.clone().map(|u| u.trim().to_string());
         if let Some(avatar) = avatar.as_ref().filter(|a| !a.is_empty()) {
             if avatar.encode_utf16().count() > 2048 || !is_https_link(avatar) || avatar.chars().any(char::is_whitespace) {
                 return Err(Fail::user(l::t("The picture link must start with https://.")));
             }
         }
-        let language = opt_str("language");
+        let language = p.language.clone();
         if !language.as_deref().is_none_or(|l| l == "app" || crate::lang::by_code(l).is_some()) {
             return Err(Fail::user(l::t("Unknown language.")));
         }
-        let style = opt_str("style");
+        let style = p.style.clone();
         if !matches!(style.as_deref(), None | Some("embed" | "plain")) {
             return Err(Fail::user(l::t("Unknown message style.")));
         }
         let mut parts: Option<Vec<String>> = None;
-        if let Some(list) = a.get("summaryParts").and_then(Value::as_array) {
+        if let Some(list) = &p.summary_parts {
             let mut picked: Vec<String> = Vec::new();
-            for e in list {
-                let s = e.as_str().unwrap_or("");
+            for s in list {
+                let s = s.as_str();
                 if DISCORD_PARTS.contains(&s) && !picked.iter().any(|p| p == s) {
                     picked.push(s.to_string());
                 }
@@ -345,31 +343,31 @@ impl App {
             }
             parts = Some(picked);
         }
-        let days = number("summaryDays");
+        let days = p.summary_days.map(|v| v as i32);
         if !matches!(days, None | Some(1 | 7 | 30)) {
             return Err(Fail::user(l::t("Unknown period.")));
         }
-        let weekday = number("summaryWeekday");
+        let weekday = p.summary_weekday.map(|v| v as i32);
         if weekday.is_some_and(|w| !(0..=6).contains(&w)) {
             return Err(Fail::user(l::t("Unknown weekday.")));
         }
-        let minutes = number("boardMinutes");
+        let minutes = p.board_minutes.map(|v| v as i32);
         if minutes.is_some_and(|m| !DISCORD_BOARD_MINUTES.contains(&m)) {
             return Err(Fail::user(l::t("Update the status message every 2 to 60 minutes.")));
         }
         // {event: {kind, enabled}} and {ping: {kind, value}}: one switch or one ping choice at a time.
         let mut ev: Option<(String, bool)> = None;
-        if let Some(e) = a.get("event").filter(|e| e.is_object()) {
-            let kind = e.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+        if let Some(e) = &p.event {
+            let kind = e.kind.clone();
             if !NOTIFY_KINDS.contains(&kind.as_str()) {
                 return Err(Fail::user(l::t("Unknown notification kind.")));
             }
-            ev = Some((kind, e.get("enabled") == Some(&Value::Bool(true))));
+            ev = Some((kind, e.enabled));
         }
         let mut ping: Option<(String, String)> = None;
-        if let Some(p) = a.get("ping").filter(|p| p.is_object()) {
-            let kind = p.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
-            let value = p.get("value").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if let Some(pick) = &p.ping {
+            let kind = pick.kind.clone();
+            let value = pick.value.trim().to_string();
             if kind != "summary" && !NOTIFY_KINDS.contains(&kind.as_str()) {
                 return Err(Fail::user(l::t("Unknown notification kind.")));
             }
@@ -382,24 +380,24 @@ impl App {
             }
             ping = Some((kind, value));
         }
-        if opt_bool("enabled") == Some(true) && d.webhook_url.is_empty() {
+        if p.enabled == Some(true) && d.webhook_url.is_empty() {
             return Err(Fail::user(l::t("Paste a webhook link first.")));
         }
 
         // A summary (or sending) switched on starts at its next time, not with one already past: the latest due counts as sent.
         let latest_day = |time: &str, day: Option<i32>| last_summary_due(local, time, day).map(day_key).unwrap_or_default();
-        let summary_accounts: Option<Vec<Guid>> = a.get("summaryAccounts").and_then(Value::as_array).map(|list| {
+        let summary_accounts: Option<Vec<Guid>> = p.summary_accounts.as_ref().map(|list| {
             let mut out: Vec<Guid> = Vec::new();
             for e in list {
-                let g = e.as_str().and_then(|s| Guid::parse_str(s).ok()).unwrap_or(Guid::nil());
+                let g = Guid::parse_str(e).unwrap_or(Guid::nil());
                 if known.contains(&g) && !out.contains(&g) {
                     out.push(g);
                 }
             }
             out
         });
-        let enabled_arg = opt_bool("enabled");
-        let board_arg = opt_bool("board");
+        let enabled_arg = p.enabled;
+        let board_arg = p.board;
         let enabled_now = self.vault_mut(|v| {
             let d = &mut v.discord;
             let mut switched_on = false;
@@ -422,27 +420,27 @@ impl App {
             if let Some(st) = style.clone() {
                 d.style = st;
             }
-            if let Some(hide) = opt_bool("hideNames") {
+            if let Some(hide) = p.hide_names {
                 d.hide_names = hide;
             }
-            if let Some(daily) = opt_bool("summaryDaily") {
+            if let Some(daily) = p.summary_daily {
                 d.summary_daily = daily;
             }
-            if switched_on || opt_bool("summaryDaily") == Some(true) || opt_str("summaryDailyTime").is_some() {
+            if switched_on || p.summary_daily == Some(true) || p.summary_daily_time.clone().is_some() {
                 d.last_daily = latest_day(&daily_time, None);
             }
             d.summary_daily_time = daily_time.clone();
-            if let Some(weekly) = opt_bool("summaryWeekly") {
+            if let Some(weekly) = p.summary_weekly {
                 d.summary_weekly = weekly;
             }
             if let Some(w) = weekday {
                 d.summary_weekday = w;
             }
-            if switched_on || opt_bool("summaryWeekly") == Some(true) || opt_str("summaryWeeklyTime").is_some() || weekday.is_some() {
+            if switched_on || p.summary_weekly == Some(true) || p.summary_weekly_time.clone().is_some() || weekday.is_some() {
                 d.last_weekly = latest_day(&weekly_time, Some(d.summary_weekday));
             }
             d.summary_weekly_time = weekly_time.clone();
-            if let Some(after) = opt_bool("summaryAfterSchedule") {
+            if let Some(after) = p.summary_after_schedule {
                 d.summary_after_schedule = after;
             }
             if let Some(n) = days {
@@ -473,7 +471,7 @@ impl App {
                     d.pings.insert(kind.clone(), value.clone());
                 }
             }
-            if let Some(quiet) = opt_bool("quiet") {
+            if let Some(quiet) = p.quiet {
                 d.quiet = quiet;
             }
             d.quiet_from = quiet_from.clone();

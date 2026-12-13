@@ -175,13 +175,13 @@ async fn body(
     let set_join = |a: JoinAnswer| *join_answer.lock().unwrap() = a;
 
     // ── Join a player's box ──
-    let target = App::join_target(&json!({ "placeId": PLACE, "jobId": SERVER, "follow": true, "followUserId": FRIEND, "followName": "Friend" }));
+    let target = App::join_target(PLACE, SERVER, true, FRIEND, "Friend");
     c.check(
         "Join a player with its box ticked: the server found, following that player",
         target.as_ref().is_ok_and(|t| t.place_id == PLACE && t.job_id.as_deref() == Some(SERVER) && t.follow.as_ref() == Some(follow)),
         format!("{target:?}"),
     );
-    let target = App::join_target(&json!({ "placeId": PLACE, "jobId": SERVER, "follow": false, "followUserId": FRIEND, "followName": "Friend" }));
+    let target = App::join_target(PLACE, SERVER, false, FRIEND, "Friend");
     c.check(
         "…unticked: the server found, following nobody",
         target.as_ref().is_ok_and(|t| t.place_id == PLACE && t.job_id.as_deref() == Some(SERVER) && t.follow.is_none()),

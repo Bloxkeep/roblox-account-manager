@@ -1164,7 +1164,7 @@ impl App {
             Cmd::Activity { account, group, limit, offset } => done(self.activity_list(account, group, limit, offset)),
             Cmd::ExportActivity { account, group } => done(self.export_activity(account, group).await),
             Cmd::FindPlayer { ids, input } => done(self.find_player(guids(&ids), input).await),
-            Cmd::JoinServer(a) => done(self.join_server(&a).await),
+            Cmd::JoinServer { ids, place_id, job_id, force, follow, follow_user_id, follow_name } => done(self.join_server(guids(&ids), place_id, &job_id, force, follow, follow_user_id, &follow_name).await),
             Cmd::ForgetPlayer { name } => done(self.forget_player(&name)),
             Cmd::SetDiscord(a) => done(self.set_discord(&a)),
             Cmd::SetDiscordPresence { enabled } => done(self.set_discord_presence(enabled)),
