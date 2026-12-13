@@ -1212,6 +1212,18 @@ fn private_icons(ids: &[i64]) {
         PRIVATE_WAITING.hold().extend(ids);
         return;
     };
+    // The sign-in is checked before each ask, and its life after the ask is followed (sign_in_after_asks): an
+    // account Roblox signed out isn't asked with again; its key is let go, and the next account the vault has is taken.
+    let before = crate::roblox::still_signed_in(&cookie);
+    crate::hooks::note(&format!("Game stats pictures: the account they are asked as, before the ask: {}.", life_words(&before)));
+    if matches!(before, Ok(false)) {
+        let mut key = PICTURE_KEY.hold();
+        if key.as_deref() == Some(cookie.as_str()) {
+            *key = None;
+        }
+        PRIVATE_WAITING.hold().extend(ids);
+        return;
+    }
     let mut by_place: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
     // (A stat's picture where the stat was read; a kept thing's where its bag was.)
     let in_bags = items::games_with_pictures(ids);
@@ -1255,6 +1267,43 @@ fn private_icons(ids: &[i64]) {
     if found > 0 {
         VERSION.fetch_add(1, Ordering::AcqRel);
     }
+    sign_in_after_asks(cookie);
+}
+
+fn life_words(r: &Result<bool, String>) -> String {
+    match r {
+        Ok(true) => "signed in".into(),
+        Ok(false) => "signed out by Roblox (401)".into(),
+        Err(why) => format!("not known ({why})"),
+    }
+}
+
+/// The asking account's sign-in 1, 3 and 10 minutes after its asks, said in error.log: whether asking signs it out.
+/// One watch at a time per sign-in.
+fn sign_in_after_asks(cookie: String) {
+    static WATCHED: LazyLock<Mutex<BTreeSet<u64>>> = LazyLock::new(Default::default);
+    let tag = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        cookie.hash(&mut h);
+        h.finish()
+    };
+    if !WATCHED.hold().insert(tag) {
+        return;
+    }
+    crate::threads::run(move || {
+        let mut said = Vec::new();
+        for (wait, label) in [(60, "1 min"), (120, "3 min"), (420, "10 min")] {
+            std::thread::sleep(Duration::from_secs(wait));
+            let now = crate::roblox::still_signed_in(&cookie);
+            said.push(format!("{label}: {}", life_words(&now)));
+            crate::hooks::note(&format!("Game stats pictures: the asking account's sign-in after the ask, {}.", said.join(", ")));
+            if matches!(now, Ok(false)) {
+                break;
+            }
+        }
+        WATCHED.hold().remove(&tag);
+    });
 }
 
 /// Made-up numbers for the screenshots and the checks: two days of farming for the accounts given (user id, name).

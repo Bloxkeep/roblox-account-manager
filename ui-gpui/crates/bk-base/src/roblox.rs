@@ -1550,6 +1550,20 @@ pub fn asset_pictures(ids: &[i64], size: &str) -> Result<HashMap<i64, String>, S
     Ok(got)
 }
 
+/// Whether Roblox still takes `cookie` as signed in (users' own "authenticated", as the website asks): Ok(true) signed
+/// in, Ok(false) Roblox said 401, Err when it couldn't say.
+pub fn still_signed_in(cookie: &str) -> Result<bool, String> {
+    let url = &*routed("https://users.roblox.com/v1/users/authenticated", Some(cookie));
+    let mut req = web::request("GET", url, Some(cookie), false, realm_of(Some(cookie)));
+    plumb(&mut req, Some(cookie));
+    match web::send(&req, &Cancel::new()) {
+        Ok(r) if r.status == 401 => Ok(false),
+        Ok(r) if r.status < 400 => Ok(true),
+        Ok(r) => Err(format!("Roblox {}", r.status)),
+        Err(e) => Err(failed_words(e)),
+    }
+}
+
 /// Where Roblox keeps pictures a game made private (the thumbnails answer its grey stand-in for them), asked the way
 /// Roblox's own client asks while playing it: signed in as an account in that game, with the game's place
 /// (Roblox-Place-Id). Each answer is the picture's address on Roblox's servers. Ids it refuses are left out.
