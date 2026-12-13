@@ -1110,8 +1110,10 @@ pub fn icons(ids: &[i64]) -> HashMap<i64, String> {
         }
         crate::threads::run(move || match crate::roblox::asset_pictures(&ask, "150x150") {
             Ok(got) => {
+                let private: Vec<i64> = ask.iter().copied().filter(|i| !got.contains_key(i)).collect();
                 ICONS.hold().extend(got.into_iter().map(|(k, v)| (k, Some(v))));
                 VERSION.fetch_add(1, Ordering::AcqRel);
+                private_icons(&private);
             }
             // Not reached: asked again at the page's next redraw.
             Err(_) => ICONS.hold().retain(|k, v| v.is_some() || !ask.contains(k)),
@@ -1132,7 +1134,57 @@ pub fn fetch_icons(ids: &[i64]) {
         return;
     }
     if let Ok(got) = crate::roblox::asset_pictures(&ask, "150x150") {
+        let private: Vec<i64> = ask.iter().copied().filter(|i| !got.contains_key(i)).collect();
         ICONS.hold().extend(got.into_iter().map(|(k, v)| (k, Some(v))));
+        VERSION.fetch_add(1, Ordering::AcqRel);
+        private_icons(&private);
+    }
+}
+
+/// The signed-in account's cookie, for the pictures a game keeps private (`picture_key`).
+static PICTURE_KEY: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
+
+/// The account the app reads private stat pictures as (the one signed in to the Roblox tabs).
+pub fn picture_key(cookie: &str) {
+    let mut key = PICTURE_KEY.hold();
+    if key.as_deref() != Some(cookie) {
+        *key = (!cookie.is_empty()).then(|| cookie.to_string());
+    }
+}
+
+/// Pictures the thumbnails answer only with Roblox's grey stand-in (the game made them private): asked the way
+/// Roblox's client asks while it plays that game (roblox::private_pictures), with the place each was seen in.
+fn private_icons(ids: &[i64]) {
+    if ids.is_empty() {
+        return;
+    }
+    let Some(cookie) = PICTURE_KEY.hold().clone() else { return };
+    let mut by_place: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
+    with(|st| {
+        for a in st.games.values().flat_map(BTreeMap::values).filter(|a| a.place > 0) {
+            for s in a.stats.iter().filter(|s| ids.contains(&s.icon)) {
+                by_place.entry(a.place).or_default().insert(s.icon);
+            }
+        }
+    });
+    let mut found = 0;
+    for (place, wanted) in by_place {
+        let wanted: Vec<i64> = wanted.into_iter().filter(|i| !ICONS.hold().get(i).is_some_and(Option::is_some)).collect();
+        if wanted.is_empty() {
+            continue;
+        }
+        match crate::roblox::private_pictures(&cookie, place, &wanted) {
+            Ok(got) => {
+                found += got.len();
+                if got.len() < wanted.len() {
+                    crate::hooks::note(&format!("Game stats pictures: place {place} gave {} of {} private pictures.", got.len(), wanted.len()));
+                }
+                ICONS.hold().extend(got.into_iter().map(|(k, v)| (k, Some(v))));
+            }
+            Err(why) => crate::hooks::note(&format!("Game stats pictures: place {place}'s private pictures not given ({why}).")),
+        }
+    }
+    if found > 0 {
         VERSION.fetch_add(1, Ordering::AcqRel);
     }
 }

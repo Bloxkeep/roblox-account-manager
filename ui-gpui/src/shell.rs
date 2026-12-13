@@ -2497,6 +2497,13 @@ impl Root {
         if self.page == Page::Home && !self.state.is_null() && !self.locked() {
             pages::stats::want_home(self, cx);
         }
+        // Game stats and Find items read a game's private stat pictures as the signed-in account (game_stats::picture_key).
+        if matches!(self.page, Page::Farm | Page::Find) && !self.state.is_null() && !self.locked() {
+            pages::friends::want_sign(self, &link, cx);
+            if let Some((_, _, cookie)) = pages::friends::signed(self) {
+                crate::game_stats::picture_key(&cookie);
+            }
+        }
         // Games: whose the first tab is (the app's pick) is asked at once, so its tab can say.
         if self.page == Page::Games && !self.state.is_null() && !self.locked() {
             pages::friends::want_sign(self, &link, cx);

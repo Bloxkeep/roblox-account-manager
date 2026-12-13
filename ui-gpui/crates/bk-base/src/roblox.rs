@@ -1550,6 +1550,38 @@ pub fn asset_pictures(ids: &[i64], size: &str) -> Result<HashMap<i64, String>, S
     Ok(got)
 }
 
+/// Where Roblox keeps pictures a game made private (the thumbnails answer its grey stand-in for them), asked the way
+/// Roblox's own client asks while playing it: signed in as an account in that game, with the game's place
+/// (Roblox-Place-Id). Each answer is the picture's address on Roblox's servers. Ids it refuses are left out.
+pub fn private_pictures(cookie: &str, place: i64, ids: &[i64]) -> Result<HashMap<i64, String>, String> {
+    let mut got = HashMap::new();
+    for part in ids.chunks(50) {
+        let body = Value::Array(part.iter().map(|i| serde_json::json!({ "assetId": i, "requestId": i.to_string(), "assetType": "Image" })).collect());
+        let url = "https://assetdelivery.roblox.com/v1/assets/batch";
+        let configure = |req: &mut HttpRequest| {
+            plumb(req, Some(cookie));
+            req.add_header("Roblox-Place-Id", &place.to_string());
+            req.add_header("Roblox-Browser-Asset-Request", "false");
+        };
+        let r = web::send_with_csrf("POST", url, cookie, Some(&body.to_string()), Some(&configure), &Cancel::new(), realm_of(Some(cookie)))
+            .map_err(|e| crate::net::unreachable("Game stats pictures", url, &failed_words(e)))?;
+        if r.status >= 400 {
+            return Err(refused(url, r.status, &r));
+        }
+        let d: Value = serde_json::from_str(&read_text(&r)?).map_err(|e| e.to_string())?;
+        for one in d.as_array().into_iter().flatten() {
+            let id = one.get("requestId").and_then(Value::as_str).and_then(|s| s.parse::<i64>().ok());
+            let at = one.get("locations").and_then(Value::as_array).and_then(|l| l.first()).and_then(|l| l.get("location")).and_then(Value::as_str);
+            if let (Some(id), Some(at)) = (id, at)
+                && at.starts_with("https://")
+            {
+                got.insert(id, at.to_string());
+            }
+        }
+    }
+    Ok(got)
+}
+
 /// Going to an event or not (v1's rsvps, as RoValra's Notify me sends it).
 pub fn set_going(cookie: &str, id: &str, going: bool) -> Result<(), String> {
     let url = format!("https://apis.roblox.com/virtual-events/v1/virtual-events/{id}/rsvps");
