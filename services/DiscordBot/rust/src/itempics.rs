@@ -331,6 +331,42 @@ async fn fetch_picture(url: &str) -> Option<Vec<u8>> {
     .flatten()
 }
 
+/** Asset ids an app may ask about, or give a picture for, in one call. */
+const ASSETS_MAX: usize = 100;
+
+/** An asset id as sent: a whole number above zero, at most 20 digits. */
+fn asset_id(v: &Value) -> Option<i64> {
+    v.as_i64().filter(|i| *i > 0)
+}
+
+/**
+ * Where an app says Roblox keeps a private picture: only an address on Roblox's own picture servers (https, a host
+ * under rbxcdn.com). The bot fetches the picture from there itself; nothing an app sends is stored as a picture.
+ */
+pub fn roblox_picture_url(url: &str) -> bool {
+    url.len() <= 1000
+        && url.starts_with("https://")
+        && host_of(url).is_some_and(|h| h == "rbxcdn.com" || h.ends_with(".rbxcdn.com"))
+}
+
+/** POST /itempics/assets's body: the ids asked about, and the pictures given ({id, url}), as many as ASSETS_MAX each. */
+pub fn read_assets(body: &Value) -> Option<(Vec<i64>, Vec<(i64, String)>)> {
+    let ask: Vec<i64> = match js::get(body, "ask") {
+        Value::Null => Vec::new(),
+        Value::Array(a) if a.len() <= ASSETS_MAX => a.iter().map(asset_id).collect::<Option<_>>()?,
+        _ => return None,
+    };
+    let give: Vec<(i64, String)> = match js::get(body, "give") {
+        Value::Null => Vec::new(),
+        Value::Array(a) if a.len() <= ASSETS_MAX => a
+            .iter()
+            .map(|g| Some((asset_id(js::get(g, "id"))?, Some(str_of(js::get(g, "url"))).filter(|u| roblox_picture_url(u))?)))
+            .collect::<Option<_>>()?,
+        _ => return None,
+    };
+    Some((ask, give))
+}
+
 /** The object that keeps what is wanted and found (SQLite), and writes the pictures to R2. One for all games. */
 #[durable_object]
 pub struct ItemPics {
@@ -365,6 +401,9 @@ impl DurableObject for ItemPics {
         let _ = sql.exec("CREATE TABLE IF NOT EXISTS stale (universe INTEGER PRIMARY KEY)", &[]);
         // Each game's name as its players' apps last gave it (a found name's want is gone, so it is kept apart).
         let _ = sql.exec("CREATE TABLE IF NOT EXISTS games (universe INTEGER PRIMARY KEY, game TEXT NOT NULL)", &[]);
+        // A game's private pictures (the thumbnails answer Roblox's grey stand-in for them), by asset id: the file
+        // fetched once from Roblox's own servers (a/<id> in the bucket).
+        let _ = sql.exec("CREATE TABLE IF NOT EXISTS assets (id INTEGER PRIMARY KEY, file TEXT NOT NULL, at INTEGER NOT NULL)", &[]);
         let _ = sql.exec("INSERT OR IGNORE INTO games (universe, game) SELECT universe, MAX(game) FROM wants WHERE game != '' GROUP BY universe", &[]);
         ItemPics { state, env }
     }
@@ -377,6 +416,7 @@ impl DurableObject for ItemPics {
             "/work" => self.work().await,
             "/status" => self.status(),
             "/games" => self.games(),
+            "/assets" => self.assets(js::get(&args, "ask"), js::get(&args, "give")).await,
             _ => Err(err(format!("no method {path}"))),
         })
     }
@@ -572,6 +612,57 @@ impl ItemPics {
         Ok(false)
     }
 
+    /**
+     * Private pictures: each one given that isn't kept yet is fetched from Roblox's servers and kept (a/<id>; the
+     * first that comes stays), within the day's writes and the bucket's size; then the ids asked about that are kept.
+     */
+    async fn assets(&self, ask: &Value, give: &Value) -> R<Value> {
+        let sql = self.sql();
+        let ids = |v: &Value| v.as_array().map(|a| a.iter().filter_map(asset_id).collect::<Vec<_>>()).unwrap_or_default();
+        let mut stored = 0;
+        if js::binding(&self.env, "ITEMPICS").is_truthy() {
+            for g in give.as_array().into_iter().flatten() {
+                let (Some(id), url) = (asset_id(js::get(g, "id")), str_of(js::get(g, "url"))) else { continue };
+                if !roblox_picture_url(&url) || !sql.exec("SELECT 1 FROM assets WHERE id = ?", &[Value::from(id)])?.is_empty() {
+                    continue;
+                }
+                let day = self.day(js::now())?;
+                if day.writes >= WRITES_PER_DAY {
+                    break;
+                }
+                let Some(bytes) = fetch_picture(&url).await else { continue };
+                let Some(size) = picture_size(&bytes) else { continue };
+                let total = js::number(js::get(&sql.one("SELECT COALESCE(SUM(bytes), 0) AS n FROM files", &[])?, "n"));
+                if total + bytes.len() as f64 > BUCKET_MAX {
+                    break;
+                }
+                let file = format!("a/{id}");
+                let length = bytes.len();
+                self.env
+                    .bucket("ITEMPICS")?
+                    .put(&file, bytes)
+                    .http_metadata(HttpMetadata {
+                        content_type: Some(format!("image/{}", size.kind)),
+                        cache_control: Some("public, max-age=31536000, immutable".into()),
+                        ..Default::default()
+                    })
+                    .execute()
+                    .await?;
+                sql.exec("INSERT OR REPLACE INTO files (file, bytes) VALUES (?, ?)", &[Value::String(file.clone()), Value::from(length)])?;
+                sql.exec("INSERT OR IGNORE INTO assets (id, file, at) VALUES (?, ?, ?)", &[Value::from(id), Value::String(file), js::n(js::now())])?;
+                self.count(&day.d, "writes")?;
+                stored += 1;
+            }
+        }
+        let mut have = Vec::new();
+        for id in ids(ask) {
+            if !sql.exec("SELECT 1 FROM assets WHERE id = ?", &[Value::from(id)])?.is_empty() {
+                have.push(Value::from(id));
+            }
+        }
+        Ok(obj(vec![("have", Value::Array(have)), ("stored", Value::from(stored))]))
+    }
+
     /** The game's list for the apps: names (as compared) → file, and the page each one came from (CC BY-SA asks it). */
     async fn write_list(&self, universe: &Value) -> R<()> {
         let mut pics = Map::new();
@@ -648,6 +739,34 @@ pub async fn want_pictures(mut request: Request, env: &Env) -> R<Response> {
         return reply("bad request", 400);
     };
     match store(env, "want", obj(vec![("want", want)])).await {
+        Ok(v) => js::json_response(&v, 200),
+        Err(_) => reply("busy", 503),
+    }
+}
+
+/** POST /itempics/assets from an app: which private pictures are kept (ask), and the ones it got from Roblox (give). */
+pub async fn asset_pictures(mut request: Request, env: &Env) -> R<Response> {
+    let reply = |error: &str, status: u16| js::json_response(&obj(vec![("error", Value::String(error.into()))]), status);
+    if !has(env, "ITEMPIC_STORE") {
+        return reply("off", 503);
+    }
+    if has(env, "PING_LIMITER") {
+        let ip = request.headers().get("CF-Connecting-IP")?.filter(|i| !i.is_empty()).unwrap_or_else(|| "unknown".into());
+        let got = js::call(&js::binding(env, "PING_LIMITER"), "limit", &[js::to_js(&obj(vec![("key", Value::String(format!("assets:{ip}")))]))]).await?;
+        if !js::truthy(js::get(&js::from_js(&got), "success")) {
+            return reply("rate", 429);
+        }
+    }
+    let raw = request.text().await?;
+    if js::len16(&raw) > 200_000 {
+        return reply("too large", 413);
+    }
+    let Some((ask, give)) = js::parse(&raw).and_then(|b| read_assets(&b)) else {
+        return reply("bad request", 400);
+    };
+    let give: Vec<Value> = give.into_iter().map(|(id, url)| obj(vec![("id", Value::from(id)), ("url", Value::String(url))])).collect();
+    let ask: Vec<Value> = ask.into_iter().map(Value::from).collect();
+    match store(env, "assets", obj(vec![("ask", Value::Array(ask)), ("give", Value::Array(give))])).await {
         Ok(v) => js::json_response(&v, 200),
         Err(_) => reply("busy", 503),
     }

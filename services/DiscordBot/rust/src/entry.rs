@@ -5,7 +5,7 @@ use crate::calls::{once_more, CallError};
 use crate::discord::verify;
 use crate::errors::error_choices;
 use crate::gateway::{DOWNLOADS_EVERY, OBJECT, PLACE};
-use crate::itempics::{pictures_status, want_pictures, work_pictures};
+use crate::itempics::{asset_pictures, pictures_status, want_pictures, work_pictures};
 use crate::js::{self, obj, R};
 use crate::online::{dashboard_key, dashboard_page, read_beat};
 use crate::prices::PRICE_SOURCES;
@@ -324,6 +324,10 @@ async fn fetch(mut request: Request, env: Env, ctx: Context) -> R<Response> {
     if path == "/itempics/want" && post {
         // an app's inventory things with no picture (itempics.rs)
         return want_pictures(request, &env).await;
+    }
+    if path == "/itempics/assets" && post {
+        // a game's private pictures: which are kept, and the ones an app got from Roblox (itempics.rs)
+        return asset_pictures(request, &env).await;
     }
     if path == "/statshapes" && post {
         // what a PC's collector saw in a game, for measuring Bloxkeep's own picking (statpicks.rs)
