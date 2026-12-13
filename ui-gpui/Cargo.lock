@@ -777,6 +777,7 @@ dependencies = [
 name = "bk-base"
 version = "1.1.0"
 dependencies = [
+ "draco-core",
  "flate2",
  "futures",
  "image",
@@ -1782,6 +1783,15 @@ name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
+
+[[package]]
+name = "draco-core"
+version = "2.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8988cf631934c7cb351b4947a7d41eaca56241ec0670101b517c70aaf071e5c"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "dunce"

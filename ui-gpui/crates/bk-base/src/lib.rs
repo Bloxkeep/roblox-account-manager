@@ -16,6 +16,7 @@ pub mod i18n;
 pub mod images;
 pub mod lang;
 pub mod mesh;
+pub mod model_picture;
 pub mod modstore;
 pub mod net;
 pub mod rbxm;

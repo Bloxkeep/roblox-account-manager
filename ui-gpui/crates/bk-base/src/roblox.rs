@@ -1568,9 +1568,14 @@ pub fn still_signed_in(cookie: &str) -> Result<bool, String> {
 /// Roblox's own client asks while playing it: signed in as an account in that game, with the game's place
 /// (Roblox-Place-Id). Each answer is the picture's address on Roblox's servers. Ids it refuses are left out.
 pub fn private_pictures(cookie: &str, place: i64, ids: &[i64]) -> Result<HashMap<i64, String>, String> {
+    private_assets(cookie, place, ids, "Image")
+}
+
+/// `private_pictures` for assets of any kind (`kind`: "Image", "Mesh"…): a 3D view's meshes are asked for the same way.
+pub fn private_assets(cookie: &str, place: i64, ids: &[i64], kind: &str) -> Result<HashMap<i64, String>, String> {
     let mut got = HashMap::new();
     for part in ids.chunks(50) {
-        let body = Value::Array(part.iter().map(|i| serde_json::json!({ "assetId": i, "requestId": i.to_string(), "assetType": "Image" })).collect());
+        let body = Value::Array(part.iter().map(|i| serde_json::json!({ "assetId": i, "requestId": i.to_string(), "assetType": kind })).collect());
         let url = &*routed("https://assetdelivery.roblox.com/v1/assets/batch", Some(cookie));
         let configure = |req: &mut HttpRequest| {
             plumb(req, Some(cookie));

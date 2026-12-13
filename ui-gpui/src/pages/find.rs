@@ -220,7 +220,7 @@ fn pic_of(h: &Held, urls: &HashMap<i64, String>, shared: &HashMap<String, String
 }
 
 fn pictures(shown: &[&Held], k: &Known, cx: &mut Context<Root>) -> (HashMap<i64, String>, HashMap<String, String>) {
-    let urls = game_stats::icons(&shown.iter().map(|h| h.icon).filter(|i| *i > 0).collect::<Vec<_>>());
+    let urls = game_stats::icons(&shown.iter().map(|h| h.icon).filter(|i| *i != 0).collect::<Vec<_>>());
     let mut shared = HashMap::new();
     let mut by_game: HashMap<&str, Vec<&str>> = HashMap::new();
     for h in shown {

@@ -146,7 +146,7 @@ pub fn amount(t: &Thing) -> usize {
 
 impl Thing {
     fn resolve_icon(&mut self) {
-        if self.icon <= 0 {
+        if self.icon == 0 {
             self.icon = picture_in(&self.attributes);
         }
     }
@@ -340,6 +340,7 @@ static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(|| {
 pub fn take(v: &Value, now: i64) -> Result<(), String> {
     let user = v.get("userId").and_then(Value::as_i64).filter(|u| *u > 0).ok_or("userId missing")?;
     let place = v.get("placeId").and_then(Value::as_i64).unwrap_or(0);
+    super::keep_models(v, place);
     let list = v.get("items").and_then(Value::as_array).ok_or("items missing")?;
     let mut things: Vec<Thing> = list.iter().take(MOST_THINGS).filter_map(|t| serde_json::from_value(t.clone()).ok()).filter(|t: &Thing| !t.name.is_empty() && !unnamed(t)).map(filled).collect();
     let key = super::with(|st| st.key(place, ""));
@@ -347,7 +348,7 @@ pub fn take(v: &Value, now: i64) -> Result<(), String> {
         let mut kept = KEPT.hold();
         let pictures = kept.pictures.entry(key.clone()).or_default();
         for t in &things {
-            if t.icon > 0 {
+            if t.icon != 0 {
                 pictures.insert(t.kind().to_owned(), t.icon);
             }
         }
@@ -606,7 +607,7 @@ fn held_in(bags: &BTreeMap<String, BTreeMap<i64, Bag>>, pictures: &BTreeMap<Stri
                 if h.group.is_none() {
                     h.group = by.as_ref().and_then(|a| t.attributes.get(a)).and_then(grade_word).map(|g| screen_words(&g));
                 }
-                if h.icon == 0 && t.icon > 0 {
+                if h.icon == 0 && t.icon != 0 {
                     h.icon = t.icon;
                 }
                 if h.grade.is_none() {
