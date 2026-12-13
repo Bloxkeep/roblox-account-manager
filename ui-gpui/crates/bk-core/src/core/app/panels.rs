@@ -1259,9 +1259,9 @@ impl App {
 
     /// "Pick on game": the next click on the account's window (caught by the overlay, nothing reaches the game) gives its
     /// place and colour; Esc gives null.
-    pub async fn pick_on_game_command(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub async fn pick_on_game_command(self: &Rc<Self>, account_id: String) -> Res<Value> {
         require_vault(self)?;
-        let account = parse_guid(&str_of(a, "accountId")).unwrap_or(Guid::nil());
+        let account = parse_guid(&account_id).unwrap_or(Guid::nil());
         if account.is_nil() {
             return Err(user(l::t("Choose the account whose game to pick on.")));
         }

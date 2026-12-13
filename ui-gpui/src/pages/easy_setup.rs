@@ -2,6 +2,7 @@
 // about how many fit, core/capacity.rs, measured never guessed), how many accounts the person wants at once, and the
 // settings tuned for that number (plan): the mode, the leanest drawing, the gap between windows opening, reopening a
 // window whose memory grows. Only what changes is listed and sent. Opened from Settings › Roblox.
+use bk_base::cmd::Cmd;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
@@ -412,7 +413,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 let _ = go.update(cx, |r, cx| {
                     let p = plan(r, r.easy.target, false, cx);
                     if p.patch.as_object().is_some_and(|o| !o.is_empty()) {
-                        r.send("setSettings", p.patch);
+                        r.send(Cmd::SetSettings(p.patch));
                         r.toast = Some((r.tr("es.done"), "ok".into()));
                     }
                     r.easy.open = false;

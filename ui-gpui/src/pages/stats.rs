@@ -5,6 +5,7 @@
 // (7 and 30 days: a click opens its own timeline); by preset. Activity: the events newest first by day, filtered by
 // account (a small menu) and kind (chips), exported as CSV, a page more at a time. Figures and events are asked for when
 // the page opens and every 30 s while it is shown. The commands are the app's: playStats, activity, exportActivity.
+use bk_base::cmd::Cmd;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{prelude::*, *};
@@ -234,7 +235,7 @@ pub fn want_home(r: &mut Root, cx: &mut Context<Root>) {
     r.stats.home_at = Some(Instant::now());
     r.stats.home_seq += 1;
     let mine = r.stats.home_seq;
-    let rx = link.call("activity", json!({ "account": Value::Null, "group": Value::Null, "limit": HOME_ROWS }));
+    let rx = link.call(Cmd::Activity { account: None, group: None, limit: HOME_ROWS as i64, offset: 0 });
     cx.spawn(async move |this, cx| {
         let got = rx.await;
         let _ = this.update(cx, |r, cx| {
@@ -304,7 +305,7 @@ fn load_stats(r: &mut Root, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
     r.stats.seq += 1;
     let mine = r.stats.seq;
-    let rx = link.call("playStats", json!({ "days": r.stats.days, "game": r.stats.game }));
+    let rx = link.call(Cmd::PlayStats { game: r.stats.game.as_deref().map(str::to_string), days: r.stats.days as i64 });
     answer(rx, cx, move |r, got, cx| {
         if r.stats.seq != mine {
             return;
@@ -330,7 +331,7 @@ fn load_log(r: &mut Root, cx: &mut Context<Root>) {
     r.stats.log_seq += 1;
     let mine = r.stats.log_seq;
     let opt = |v: &str| if v.is_empty() { Value::Null } else { json!(v) };
-    let rx = link.call("activity", json!({ "account": opt(&r.stats.account), "group": opt(&r.stats.group), "limit": r.stats.limit, "offset": r.stats.log_page as i64 * PAGE }));
+    let rx = link.call(Cmd::Activity { account: Some((opt(&r.stats.account)).to_string()), group: Some((opt(&r.stats.group)).to_string()), limit: r.stats.limit as i64, offset: (r.stats.log_page as i64 * PAGE) as i64 });
     answer(rx, cx, move |r, got, cx| {
         if r.stats.log_seq != mine {
             return;
@@ -358,7 +359,7 @@ pub fn export(r: &mut Root, cx: &mut Context<Root>) {
     }
     r.stats.exporting = true;
     let opt = |v: &str| if v.is_empty() { Value::Null } else { json!(v) };
-    let rx = link.call("exportActivity", json!({ "account": opt(&r.stats.account), "group": opt(&r.stats.group) }));
+    let rx = link.call(Cmd::ExportActivity { account: Some((opt(&r.stats.account)).to_string()), group: Some((opt(&r.stats.group)).to_string()) });
     answer(rx, cx, move |r, got, cx| {
         r.stats.exporting = false;
         match got {
@@ -988,7 +989,7 @@ fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                 div().flex().items_center().gap(px(8.)).child(div().w(px(220.)).child(field(&root.board_name, None))).child(
                     Button::new("cm-save", root.tr("rs.save")).primary().disabled(!changed).on_click(cx.listener(|r, _, _, cx| {
                         let name: String = r.board_name.read(cx).value().trim().chars().take(20).collect();
-                        r.send("setBoardName", json!({ "name": name }));
+                        r.send(Cmd::SetBoardName { name: name.to_string() });
                         cx.notify();
                     })),
                 ),
@@ -2135,7 +2136,7 @@ fn console_watch(r: &mut Root, cx: &mut Context<Root>) {
                 let _ = this.update(cx, |r, _| r.stats.con_asking = false);
                 return;
             }
-            let got = link.call("console", json!({ "version": ver })).await;
+            let got = link.call(Cmd::Console { version: Some(ver as _) }).await;
             let _ = this.update(cx, |r, cx| {
                 if let Ok(Ok(v)) = got
                     && !v.is_null()
@@ -2279,7 +2280,7 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
     );
     row = row.child(tool("con-clear", Some("trash"), false).child(root.tr("con.clear")).on_click(cx.listener(|r, _, _, cx| {
         if let Some(link) = r.link.clone() {
-            link.send("consoleClear", Value::Null);
+            link.send(Cmd::ConsoleClear);
         }
         r.stats.con = Some(Vec::new());
         r.stats.con_ver = r.stats.con_ver.wrapping_add(1);

@@ -336,15 +336,14 @@ impl App {
         text + " " + &l::t("A new Roblox window may close the old one.")
     }
 
-    pub async fn launch(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub async fn launch(self: &Rc<Self>, ids: Vec<Guid>, app_only: bool, force: bool, place_input: String, job_id: String) -> Res<Value> {
         let vault = require_vault(self)?;
-        let accounts = self.in_launch_order(&Self::ids_of(a)); // several selected: the launch order from the ⋯ menu
-        let app_only = Self::bool_of(a, "appOnly");
-        log::note_file(&format!("Launch requested: accounts={} home={app_only} confirmed={}", accounts.len(), Self::bool_of(a, "force")));
+        let accounts = self.in_launch_order(&ids); // several selected: the launch order from the ⋯ menu
+        log::note_file(&format!("Launch requested: accounts={} home={app_only} confirmed={force}", accounts.len()));
         self.check_can_launch(&accounts)?;
 
-        let place_input = Self::str_of(a, "placeInput").trim().to_string();
-        let job_id = Self::str_of(a, "jobId").trim().to_string();
+        let place_input = place_input.trim().to_string();
+        let job_id = job_id.trim().to_string();
         self.vault_mut(|d| {
             d.settings.last_place_input = place_input.clone();
             d.settings.last_job_id = job_id.clone();
@@ -357,7 +356,7 @@ impl App {
             }
         }
         let delay_seconds = self.vault(|d| d.settings.launch_delay_seconds)?;
-        let result = self.launch_accounts(vault, accounts, target, Self::bool_of(a, "force"), delay_seconds, None, None, None, None).await?;
+        let result = self.launch_accounts(vault, accounts, target, force, delay_seconds, None, None, None, None).await?;
         Ok(serde_json::to_value(&result)?)
     }
 

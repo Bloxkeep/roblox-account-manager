@@ -81,13 +81,13 @@ fn profile_link(input: &str) -> Option<&str> {
 impl App {
     /// {input, ids}: where the player is, as the selected accounts may see it: "found" (with placeId, jobId, game name),
     /// "hidden", "studio", "website", "offline" or "notFound".
-    pub async fn find_player(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub async fn find_player(self: &Rc<Self>, ids: Vec<Guid>, input: String) -> Res<Value> {
         let vault = require_vault(self)?;
-        let accounts = self.in_launch_order(&ids_of(a));
+        let accounts = self.in_launch_order(&ids);
         if accounts.is_empty() {
             return Err(Fail::user(l::t("Select at least one account.")));
         }
-        let input = str_of(a, "input").trim().trim_start_matches('@').trim().to_string();
+        let input = input.trim().trim_start_matches('@').trim().to_string();
         let user = self.look_up_player(&input).await?;
         if !same_vault(self, &vault) {
             return Err(Fail::user(l::t("Bloxkeep was locked.")));

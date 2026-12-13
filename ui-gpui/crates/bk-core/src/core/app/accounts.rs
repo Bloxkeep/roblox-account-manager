@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::App;
-use super::controller::{error_text, id_of, opt_str, str_of};
+use super::controller::error_text;
 use crate::core::base::{Cancel, Fail, Guid, Res, Stamp};
 use crate::core::forms::browser_login_form::BrowserLoginForm;
 use crate::core::forms::captcha_form::CaptchaForm;
@@ -792,9 +792,9 @@ impl App {
         Ok(json!({ "status": "added", "added": added }))
     }
 
-    pub async fn add_via_cookie(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub async fn add_via_cookie(self: &Rc<Self>, cookie: String, alias: String, group: String, password: String, note: String) -> Res<Value> {
         self.vault(|_| ())?;
-        let cookie = roblox_api::normalize_cookie(&str_of(a, "cookie"));
+        let cookie = roblox_api::normalize_cookie(&cookie);
         if cookie.is_empty() {
             return Err(Fail::user(l::t("Paste the .ROBLOSECURITY cookie.")));
         }
@@ -814,10 +814,10 @@ impl App {
             user_id: user.id,
             username: user.name,
             display_name: user.display_name,
-            alias: str_of(a, "alias").trim().to_string(),
-            group: str_of(a, "group").trim().to_string(),
-            password: str_of(a, "password"),
-            note: str_of(a, "note").trim().to_string(),
+            alias: alias.trim().to_string(),
+            group: group.trim().to_string(),
+            password: password,
+            note: note.trim().to_string(),
             cookie_valid: Some(true),
             last_checked: Some(Stamp::now()),
             ..Account::default()
@@ -921,19 +921,19 @@ impl App {
         }
     }
 
-    pub async fn update_account_command(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub async fn update_account_command(self: &Rc<Self>, id: Guid, authenticator: Option<String>, cookie: Option<String>, alias: Option<String>, group: String, note: String, password: Option<String>) -> Res<Value> {
         let vault = self.require_vault_ref()?;
-        let account = self.account(id_of(a))?;
+        let account = self.account(id)?;
         let id = account.id;
         // Checked before anything changes: a key with a typo is refused with what's wrong, and nothing is saved.
         // "" removes the key; no field at all keeps it.
-        let typed_key = opt_str(a, "authenticator").map(|k| k.trim().to_string());
+        let typed_key = authenticator.map(|k| k.trim().to_string());
         let authenticator = match &typed_key {
             Some(k) if !k.is_empty() => Some(App::parse_authenticator(k)?),
             _ => None,
         };
         let mut user = None;
-        let cookie = opt_str(a, "cookie").map(|raw| roblox_api::normalize_cookie(&raw));
+        let cookie = cookie.map(|raw| roblox_api::normalize_cookie(&raw));
         if let Some(c) = cookie.as_ref().filter(|c| !c.is_empty() && **c != account.cookie) {
             if !roblox_api::cookie_text_valid(c) {
                 return Err(Fail::user(roblox_api::cookie_text_error()));
@@ -962,10 +962,10 @@ impl App {
             user = Some(found);
         }
 
-        let alias = opt_str(a, "alias");
-        let group = str_of(a, "group").trim().to_string();
-        let note = str_of(a, "note").trim().to_string();
-        let password = opt_str(a, "password");
+        let alias = alias;
+        let group = group.trim().to_string();
+        let note = note.trim().to_string();
+        let password = password;
         let new_user = user.clone();
         // C# changes the account object it holds; one deleted meanwhile is simply not saved (no error, as there).
         let _ = self.update_account(id, |account| {

@@ -4,6 +4,7 @@
 // worth by RAP and who comes out ahead (Roblox leaves that sum to the reader), and Accept (two clicks) or Decline.
 // All of it answers only that account's own sign-in, lent by the app; asked from here (roblox.rs). Nothing is spent
 // from here. Chat isn't live: Refresh reads it again, as does saying something.
+use bk_base::cmd::Cmd;
 use gpui_kit::{prelude::*, *};
 use crate::ask::reply;
 
@@ -1478,7 +1479,7 @@ fn trade(root: &Root, i: usize, t: &Trade, list: usize, cx: &mut Context<Root>) 
                     .items_center()
                     .gap(px(12.))
                     .child(div().text_size(px(T_M)).text_color(c(WARN)).child(root.i18n.tv("shop.refused", &[("why", why)])))
-                    .child(Button::new("tr-web", root.tr("shop.open")).small().icon("external").on_click(cx.listener(|r, _, _, _| r.send("openRobloxPage", serde_json::json!({ "kind": "trades" })))))
+                    .child(Button::new("tr-web", root.tr("shop.open")).small().icon("external").on_click(cx.listener(|r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: "trades".into(), id: String::new() }))))
             });
             div()
                 .flex()

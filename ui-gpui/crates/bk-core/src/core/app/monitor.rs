@@ -263,25 +263,22 @@ impl App {
     }
 
     /// A tile's click, key or menu item: show, minimize, restore, close {id}; copyPid returns the PID copied.
-    pub fn monitor_act_command(&self, a: &Value) -> Res<Value> {
+    pub fn monitor_act_command(&self, id: String, what: String) -> Res<Value> {
         self.vault(|_| ())?; // RequireVault
-        let id = str_of(a, "id");
+        let id = id;
         let Some(client) = self.monitor_clients().into_iter().find(|c| monitor_id(c.hwnd) == id) else {
-            log::note(&format!("Game monitor: {} did nothing, the window is gone.", str_of(a, "what")));
+            log::note(&format!("Game monitor: {} did nothing, the window is gone.", what.clone()));
             return Ok(Value::Null); // gone meanwhile: every action survives that
         };
-        Ok(self.monitor_act(&client, &str_of(a, "what")))
+        Ok(self.monitor_act(&client, &what))
     }
 
     /// A game's heading: front (over every app) or back (behind every app) for its windows {ids}.
-    pub fn monitor_lane_command(&self, a: &Value) -> Res<Value> {
+    pub fn monitor_lane_command(&self, ids: Vec<String>, what: String) -> Res<Value> {
         self.vault(|_| ())?; // RequireVault
-        let what = str_of(a, "what");
+        let what = what;
         // `x.GetString()`: a non-string item would have thrown; here it is left out.
-        let ids: HashSet<String> = match a.get("ids").and_then(Value::as_array) {
-            Some(list) => list.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
-            None => HashSet::new(),
-        };
+        let ids: HashSet<String> = ids.into_iter().collect();
         let windows: Vec<isize> = self.monitor_clients().into_iter().filter(|c| ids.contains(&monitor_id(c.hwnd))).map(|c| c.hwnd).collect();
         if windows.is_empty() {
             log::note(&format!("Game monitor: {what} for a game did nothing, its windows are gone."));

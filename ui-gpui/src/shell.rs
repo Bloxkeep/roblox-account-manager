@@ -1,6 +1,7 @@
 // The window's frame, "Tiết chế": the icon rail on the left, the search and the main action on top, the place in a
 // panel, the accounts in a column beside it, and the line of Roblox's figures at the bottom. It holds what the app
 // sent (state, metrics) and the line to it; the places draw from that.
+use bk_base::cmd::Cmd;
 use std::time::Duration;
 
 use futures::{StreamExt, channel::mpsc};
@@ -582,7 +583,7 @@ impl Root {
                 let words = e.read(cx).value().trim().to_string();
                 if let Some(game) = r.games.words_for.clone().filter(|_| words != r.games.words_saved) {
                     r.games.words_saved = words.clone();
-                    r.send("feedAlert", json!({ "game": game, "words": words }));
+                    r.send(Cmd::FeedAlert { game: game.to_string(), mode: None, words: json!(words) });
                 }
             }
         })
@@ -653,7 +654,7 @@ impl Root {
                 let open = r.state.vaults.open.as_deref().unwrap_or_default().to_string();
                 let was = r.open_vault_name();
                 if !name.is_empty() && !open.is_empty() && name != was {
-                    r.send("renameVault", json!({ "id": open, "name": name }));
+                    r.send(Cmd::RenameVault { id: open.to_string(), name: name.to_string() });
                 }
             }
         })
@@ -686,7 +687,7 @@ impl Root {
                 // (At most 20 characters, as the board shows them.)
                 let name: String = e.read(cx).value().trim().chars().take(20).collect();
                 if name != r.state.board_name.as_deref().unwrap_or_default() {
-                    r.send("setBoardName", json!({ "name": name }));
+                    r.send(Cmd::SetBoardName { name: name.to_string() });
                 }
             }
         })
@@ -696,7 +697,7 @@ impl Root {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 let topic: String = e.read(cx).value().trim().chars().take(200).collect();
                 if topic != r.state.phone.topic.as_str() {
-                    r.ask("setPhone", json!({ "topic": topic }), cx, |_, _| {});
+                    r.ask(Cmd::SetPhone { topic: Some(topic.to_string()), enabled: None }, cx, |_, _| {});
                 }
             }
         })
@@ -950,7 +951,7 @@ impl Root {
                     for (w, changes) in &got {
                         for ch in changes {
                             let text = format!("{}: {}", w.name, pages::profile::change_words(r, ch));
-                            r.send("notifyItem", serde_json::json!({ "text": text, "key": format!("item:{}:{}:{}", w.id, ch.kind, ch.at) }));
+                            r.send(Cmd::NotifyItem { text: text.to_string(), key: (format!("item:{}:{}:{}", w.id, ch.kind, ch.at)).to_string() });
                         }
                     }
                     // The first change also opens the capsule, with the thing's picture.
@@ -1111,7 +1112,7 @@ impl Root {
                                 if crate::wallpaper_engine::is_still(&w.media) {
                                     r.we_still = Some((key.1.clone(), picture(r)));
                                 }
-                                r.send("useWallpaperEngine", json!({ "path": w.media.to_string_lossy(), "accent": w.accent.unwrap_or_default() }));
+                                r.send(Cmd::UseWallpaperEngine { path: w.media.to_string_lossy().to_string(), accent: w.accent.unwrap_or_default().to_string() });
                             }
                             r.we_wake = false;
                             r.we_last = Some(key);
@@ -1215,7 +1216,7 @@ impl Root {
             }
         }));
         if let Some((link, mut events)) = link {
-            let first = link.call("getState", Value::Null);
+            let first = link.call(Cmd::GetState);
             root.link = Some(link);
             root.tasks.push(cx.spawn_in(window, async move |this, cx| {
                 if let Ok(Ok(v)) = first.await {
@@ -1299,7 +1300,7 @@ impl Root {
         // app.js asked for the backup folders to suggest (OneDrive, Google Drive, …) each time Settings was opened.
         let on_settings = self.page == Page::Settings && !self.locked();
         if on_settings && !self.on_settings {
-            self.send("backupSuggestions", json!({}));
+            self.send(Cmd::BackupSuggestions);
         }
         self.on_settings = on_settings;
         if !self.pending.is_empty() {
@@ -1325,7 +1326,7 @@ impl Root {
             match self.link.clone() {
                 Some(link) => {
                     cx.on_next_frame(window, move |_, _, cx| {
-                        let rx = link.call("pageShown", Value::Null);
+                        let rx = link.call(Cmd::PageShown);
                         answer(rx, cx, |r, _, cx| r.enter(cx));
                     });
                     // (Started here, not on the next frame: a window never shown, as a hidden shot's, gets no frames.)
@@ -1371,8 +1372,8 @@ impl Root {
             let banned = r.accounts().iter().filter(|a| a.get("banned").and_then(Value::as_bool) == Some(true)).find_map(id_of);
             match which.as_str() {
                 // (Two, as the app asks about Multi-Roblox only when more than one window opens.)
-                "launch" => return r.launch("launch", json!({ "ids": idle }), false, cx),
-                "launcherr" => return r.launch("launch", json!({ "ids": idle.into_iter().take(1).chain(banned).collect::<Vec<_>>() }), false, cx),
+                "launch" => return r.launch(Cmd::Launch { ids: idle.iter().map(|x| x.to_string()).collect(), app_only: false, force: false, place_input: String::new(), job_id: String::new() }, false, cx),
+                "launcherr" => return r.launch(Cmd::Launch { ids: (idle.into_iter().take(1).chain(banned).collect::<Vec<_>>()).iter().map(|x| x.to_string()).collect(), app_only: false, force: false, place_input: String::new(), job_id: String::new() }, false, cx),
                 "saveserver" => return pages::picker::shot_save(r, window, cx),
                 // (=gcadd: Game collection's Add game, for the section BLOXKEEP_SHOT_GC_ADD names.)
                 "gcadd" => return pages::collection::shot_add(r, 0, window, cx),
@@ -1476,7 +1477,7 @@ impl Root {
         let busy = window.has_active_dialog(cx) || self.auto.form.is_some() || self.auto.macro_form.is_some();
         if busy != self.busy_told {
             self.busy_told = busy;
-            self.send("pageBusy", json!({ "busy": busy }));
+            self.send(Cmd::PageBusy { busy });
         }
     }
 
@@ -1594,7 +1595,7 @@ impl Root {
         if !self.wn_shown && !self.locked() {
             if let Some(list) = self.state.whats_new.as_ref().map(|w| &w.releases).filter(|l| !l.is_empty()).cloned() {
                 self.show_whats_new(list, cx);
-                self.send("seenWhatsNew", json!({}));
+                self.send(Cmd::SeenWhatsNew);
             }
         }
         // An update downloaded (or a package put into the packages folder) and waiting: offered once per version, unless
@@ -2451,7 +2452,7 @@ impl Root {
             "askMulti" => {
                 let skip = self.state.skip_confirm.iter().any(|k| k == "multi");
                 if skip {
-                    self.send("setSettings", json!({ "multiInstance": true }));
+                    self.send(Cmd::SetSettings(json!({ "multiInstance": true })));
                 } else {
                     self.go(Page::Settings);
                     self.settings.part = pages::settings::Part::Launch;
@@ -2463,7 +2464,7 @@ impl Root {
             // Bloxkeep is about to install an update and start again: the new window comes back on this place.
             "saveView" => {
                 let view = json!({ "tab": self.page.key() }).to_string();
-                self.send("keepView", json!({ "view": view, "restart": true }));
+                self.send(Cmd::KeepView { view: view.to_string(), restart: true });
             }
             // The app closed the line (it quit, or crashed): nothing here can work without it.
             "linkClosed" => {
@@ -2480,9 +2481,9 @@ impl Root {
     }
 
     /// A command to the app whose answer the frame doesn't wait for.
-    pub fn send(&self, cmd: &str, args: Value) {
+    pub fn send(&self, cmd: Cmd) {
         if let Some(l) = &self.link {
-            l.send(cmd, args);
+            l.send(cmd);
         }
     }
 
@@ -2512,7 +2513,7 @@ impl Root {
             thread_local! { static ASKED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
             if ASKED.with(|a| a.get()).is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(30)) {
                 ASKED.with(|a| a.set(Some(std::time::Instant::now())));
-                let rx = link.call("robloxSignIn", serde_json::json!({}));
+                let rx = link.call(Cmd::RobloxSignIn { id: None });
                 cx.spawn(async move |_, _| {
                     let got = rx.await.ok().and_then(Result::ok);
                     if let Some(cookie) = got.as_ref().and_then(|v| v.get("cookie")).and_then(serde_json::Value::as_str) {
@@ -2625,7 +2626,7 @@ impl Root {
         self.played_pending = true;
         self.played_at = Some((std::time::Instant::now(), revision));
         let generation = self.played_gen;
-        let rx = link.call("playSessions", json!({}));
+        let rx = link.call(Cmd::PlaySessions);
         cx.spawn(async move |this, cx| {
             let got = rx.await.ok().and_then(Result::ok).filter(Value::is_object);
             let _ = this.update(cx, |r, cx| {
@@ -2689,7 +2690,7 @@ impl Root {
     /// others ("Already launching").
     pub fn rejoin(&mut self, accounts: &[AccountDto], cx: &mut Context<Self>) {
         let dock = self.game.as_ref().filter(|g| g.get("ok").and_then(Value::as_bool) == Some(true)).and_then(|g| g.get("placeId")).and_then(Value::as_i64).filter(|p| *p > 0);
-        let jobs: Vec<Value> = accounts
+        let jobs: Vec<Cmd> = accounts
             .iter()
             .filter_map(|a| {
                 let id = a.id.as_str();
@@ -2704,15 +2705,15 @@ impl Root {
                     .or(presence.filter(|p| *p > 0))
                     .or(dock);
                 Some(match place {
-                    Some(p) => json!({ "ids": [id], "appOnly": false, "placeInput": format!("https://www.roblox.com/games/{p}"), "jobId": "" }),
-                    None => json!({ "ids": [id], "appOnly": true, "placeInput": "", "jobId": "" }),
+                    Some(p) => Cmd::Launch { ids: vec![id.to_string()], app_only: false, force: false, place_input: format!("https://www.roblox.com/games/{p}"), job_id: String::new() },
+                    None => Cmd::Launch { ids: vec![id.to_string()], app_only: true, force: false, place_input: String::new(), job_id: String::new() },
                 })
             })
             .collect();
         self.rejoin_next(jobs, cx);
     }
 
-    fn rejoin_next(&mut self, mut jobs: Vec<Value>, cx: &mut Context<Self>) {
+    fn rejoin_next(&mut self, mut jobs: Vec<Cmd>, cx: &mut Context<Self>) {
         if jobs.is_empty() {
             return;
         }
@@ -2722,13 +2723,13 @@ impl Root {
 
     /// One rejoin sent (forced: after "Open anyway"), then the rest. A question first ("Before you open"): the rest
     /// wait for its answer, and go on after it whatever it is (the box keeps them: Pending::LaunchAsk's rest).
-    fn rejoin_run(&mut self, mut args: Value, force: bool, rest: Vec<Value>, cx: &mut Context<Self>) {
+    fn rejoin_run(&mut self, cmd: Cmd, force: bool, rest: Vec<Cmd>, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
-        args["force"] = force.into();
-        let rx = link.call("launch", args.clone());
+        let cmd = cmd.forced(force);
+        let rx = link.call(cmd.clone());
         answer(rx, cx, move |r, answer, cx| {
             let rest = match answer {
-                Ok(Ok(v)) => r.launch_done("launch", args, v, rest),
+                Ok(Ok(v)) => r.launch_done(cmd, v, rest),
                 // (Refused: the rest are left, as before.)
                 Ok(Err(e)) => {
                     r.toast = Some((e.to_string(), "error".into()));
@@ -2797,7 +2798,7 @@ impl Root {
     /// The same window on Roblox's sign-up form (create): each account made there is saved here.
     pub fn add_browser_as(&mut self, create: bool, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
-        let rx = link.call("addViaBrowser", if create { json!({ "create": true }) } else { json!({}) });
+        let rx = link.call(Cmd::AddViaBrowser { create });
         let vault = self.state.vaults.open.clone();
         cx.spawn(async move |this, cx| {
             let Some(r) = rx.await.ok().and_then(Result::ok) else { return };
@@ -2837,11 +2838,7 @@ impl Root {
     /// window the whole time, that it takes one account at a time (so a queue isn't taken for a fault).
     pub fn run_macro(&mut self, id: String, ids: Option<Vec<String>>, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
-        let args = match &ids {
-            Some(ids) => json!({ "id": id, "accountIds": ids }),
-            None => json!({ "id": id }),
-        };
-        let rx = link.call("runMacro", args);
+        let rx = link.call(Cmd::RunMacro { id: id.clone(), account_ids: ids.clone() });
         cx.spawn(async move |this, cx| {
             let answer = rx.await;
             cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
@@ -2917,11 +2914,11 @@ impl Root {
             paused.push(self.tr("lockq.discord"));
         }
         if paused.is_empty() {
-            self.send("lock", Value::Null);
+            self.send(Cmd::Lock);
             return;
         }
         let text = format!("{}\n{}", self.tr("lockq.text"), paused.iter().map(|p| format!("• {p}")).collect::<Vec<_>>().join("\n"));
-        self.confirm(self.tr("lockq.title"), text, self.tr("side.lock"), false, Some("lock"), window, cx, |r, _| r.send("lock", Value::Null));
+        self.confirm(self.tr("lockq.title"), text, self.tr("side.lock"), false, Some("lock"), window, cx, |r, _| r.send(Cmd::Lock));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2973,7 +2970,7 @@ impl Root {
                             w.close_dialog(cx);
                             let _ = this.update(cx, |r, cx| {
                                 if let (Some(key), true) = (remember, tick.get()) {
-                                    r.send("skipConfirm", json!({ "key": key }));
+                                    r.send(Cmd::SkipConfirm { key: key.to_string() });
                                 }
                                 yes(r, cx);
                                 cx.notify();
@@ -3027,7 +3024,7 @@ impl Root {
         // (Not one that went with another game: a game typed and played before its lookup said so.)
         let job = crate::pages::accounts::job_for(&place, cx);
         if !job.is_empty() && !place.is_empty() {
-            self.launch("launch", json!({ "ids": ids, "appOnly": false, "placeInput": place, "jobId": job }), false, cx);
+            self.launch(Cmd::Launch { ids: ids.iter().map(|x| x.to_string()).collect(), app_only: false, force: false, place_input: place.to_string(), job_id: job.to_string() }, false, cx);
             return;
         }
         self.play_at(ids, place, cx);
@@ -3035,34 +3032,37 @@ impl Root {
 
     /// Play these accounts into a game (a link or a Place ID; empty: Roblox's home screen).
     pub fn play_at(&mut self, ids: &[String], place: String, cx: &mut Context<Self>) {
-        self.launch("launch", json!({ "ids": ids, "appOnly": place.is_empty(), "placeInput": place, "jobId": "" }), false, cx);
+        self.launch(Cmd::Launch { ids: ids.iter().map(|x| x.to_string()).collect(), app_only: place.is_empty(), force: false, place_input: place.to_string(), job_id: "".into() }, false, cx);
     }
 
     /// Sends a launch (Play, a preset, a join) and deals with what the app says back, as app.js's launchDone: a
     /// warning that needs an answer (the box runs it again, forced or with Multi-Roblox on), the accounts that
     /// didn't open, and how many did.
-    pub fn launch(&mut self, cmd: &'static str, mut args: Value, force: bool, cx: &mut Context<Self>) {
+    pub fn launch(&mut self, cmd: Cmd, force: bool, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
         // One at a time, as the web page had it: a double click asked "Open anyway?" twice and ran it twice.
-        let busy: &'static str = if cmd == "runPreset" { "preset" } else { "launch" };
+        let busy: &'static str = if matches!(cmd, Cmd::RunPreset { .. }) { "preset" } else { "launch" };
         if !self.in_flight.insert(busy) {
             return;
         }
         // A game with its own privacy (beside Play): set on the accounts first (not again for the forced second try).
-        let privacy = if cmd == "launch" && !force { crate::pages::game_privacy::before_launch(&args) } else { None };
-        args["force"] = force.into();
-        let sent = args.clone();
+        let privacy = match &cmd {
+            Cmd::Launch { ids, app_only: false, place_input, .. } if !force => crate::pages::game_privacy::before_launch(ids, place_input),
+            _ => None,
+        };
+        let cmd = cmd.forced(force);
+        let sent = cmd.clone();
         cx.spawn(async move |this, cx| {
             if let Some((ids, place, pick)) = privacy {
                 let got = crate::pages::game_privacy::apply(link.clone(), ids, place, pick).await;
                 let _ = this.update(cx, |r, _| crate::pages::game_privacy::applied(r, got));
             }
-            let answer = link.call(cmd, sent).await;
+            let answer = link.call(sent).await;
             let _ = this.update(cx, |r, cx| {
                 r.in_flight.remove(busy);
                 match answer {
                     Ok(Ok(v)) => {
-                        r.launch_done(cmd, args, v, Vec::new());
+                        r.launch_done(cmd, v, Vec::new());
                     }
                     Ok(Err(e)) => r.toast = Some((e.to_string(), "error".into())),
                     Err(_) => {}
@@ -3075,7 +3075,7 @@ impl Root {
 
     /// `rest`: the rejoins still to send after this one (Root::rejoin_run); given back to be sent now, or kept by the
     /// question this answer asks (then sent after its answer), or dropped when the app was locked meanwhile.
-    fn launch_done(&mut self, cmd: &'static str, args: Value, answer: Value, rest: Vec<Value>) -> Vec<Value> {
+    fn launch_done(&mut self, cmd: Cmd, answer: Value, rest: Vec<Cmd>) -> Vec<Cmd> {
         // (Locked meanwhile: nothing to ask or report.)
         if self.locked() {
             return Vec::new();
@@ -3086,7 +3086,7 @@ impl Root {
         let flag = |k: &str| answer.get(k).and_then(Value::as_bool).unwrap_or(false);
         let count = |k: &str| answer.get(k).and_then(Value::as_array).map_or(0, |l| l.len()) as i64;
         if flag("needsConfirm") {
-            self.pending.push(Pending::LaunchAsk { cmd, args, answer, rest });
+            self.pending.push(Pending::LaunchAsk { cmd, answer, rest });
             return Vec::new();
         }
         let launched = answer.get("launched").and_then(Value::as_i64).unwrap_or(0);
@@ -3117,7 +3117,7 @@ impl Root {
             // play (it is off). The questions the app lets you skip offer "Don't ask again" (app.js's launchAsk).
             // Rejoins waiting behind it (`rest`) go on after Cancel or once the forced or re-asked launch is answered;
             // the box then has no x, so it can't be put aside with them forgotten. Fix Multi-Roblox leaves them.
-            Pending::LaunchAsk { cmd, args, answer, rest } => {
+            Pending::LaunchAsk { cmd, answer, rest } => {
                 let asks: Vec<String> = answer.get("asks").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
                 let can_skip = !asks.is_empty() && asks.iter().all(|k| ["multiOff", "watch", "memory"].contains(&k.as_str()));
                 let (multi_off, not_ready) = (asks.iter().any(|k| k == "multiOff"), asks.iter().any(|k| k == "multiNotReady"));
@@ -3130,31 +3130,31 @@ impl Root {
                     choices.push(Choice::new(self.tr("t.fixMulti"), 0, |r, _, window, cx| r.multi_help(window, cx)));
                 }
                 {
-                    let (args, asks, rest) = (args.clone(), asks.clone(), rest.clone());
+                    let (cmd, asks, rest) = (cmd.clone(), asks.clone(), rest.clone());
                     choices.push(Choice::new(self.tr("t.openAnyway"), if multi_off || not_ready { 0 } else { 1 }, move |r, ticked, _, cx| {
                         if can_skip && ticked {
                             for k in &asks {
-                                r.send("skipConfirm", json!({ "key": format!("launch.{k}") }));
+                                r.send(Cmd::SkipConfirm { key: (format!("launch.{k}")).to_string() });
                             }
                         }
                         if queued {
-                            r.rejoin_run(args.clone(), true, rest.clone(), cx);
+                            r.rejoin_run(cmd.clone(), true, rest.clone(), cx);
                         } else {
-                            r.launch(cmd, args.clone(), true, cx);
+                            r.launch(cmd.clone(), true, cx);
                         }
                     }));
                 }
                 if multi_off {
                     // Turned on (after its own warning), the launch runs again with its other questions still asked.
                     choices.push(Choice::new(self.tr("t.multiAndPlay"), 1, move |r, _, window, cx| {
-                        let (args, rest) = (args.clone(), rest.clone());
+                        let (cmd, rest) = (cmd.clone(), rest.clone());
                         r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), window, cx, move |r, cx| {
                             let Some(link) = r.link.clone() else { return };
-                            let rx = link.call("setSettings", json!({ "multiInstance": true }));
-                            let (args, rest) = (args.clone(), rest.clone());
+                            let rx = link.call(Cmd::SetSettings(json!({ "multiInstance": true })));
+                            let (cmd, rest) = (cmd.clone(), rest.clone());
                             cx.spawn(async move |this, cx| {
                                 if let Ok(Ok(_)) = rx.await {
-                                    let _ = this.update(cx, |r, cx| if rest.is_empty() { r.launch(cmd, args, false, cx) } else { r.rejoin_run(args, false, rest, cx) });
+                                    let _ = this.update(cx, |r, cx| if rest.is_empty() { r.launch(cmd, false, cx) } else { r.rejoin_run(cmd, false, rest, cx) });
                                 }
                             })
                             .detach();
@@ -3175,7 +3175,7 @@ impl Root {
                     let n = refused.len() as i64;
                     choices.push(Choice::new(self.i18n.tn("t.openRefused", n, &[("n", &n.to_string())]), 0, move |r, _, _, _| {
                         for id in &refused {
-                            r.send("openWebsite", json!({ "id": id }));
+                            r.send(Cmd::OpenWebsite { page: String::new(), place_id: 0, id: id.to_string() });
                         }
                     }));
                 }
@@ -3193,7 +3193,7 @@ impl Root {
                 let id = ask.id.clone();
                 let answer = |allow: bool| {
                     let id = id.clone();
-                    move |r: &mut Root, _: bool, _: &mut Window, _: &mut Context<Root>| r.send("remoteAllow", json!({ "allow": allow, "id": id }))
+                    move |r: &mut Root, _: bool, _: &mut Window, _: &mut Context<Root>| r.send(Cmd::RemoteAllow { id: id.clone(), allow })
                 };
                 let choices = vec![Choice::new(self.tr("dc.remoteDeny"), 0, answer(false)), Choice::new(self.tr("dc.remoteAllow"), 1, answer(true))];
                 self.ask_box(self.tr("dc.remoteAskTitle"), text, Vec::new(), None, false, choices, window, cx);
@@ -3283,7 +3283,7 @@ impl Root {
             return;
         }
         self.community_at = Some(std::time::Instant::now());
-        self.send("communityNow", json!({}));
+        self.send(Cmd::CommunityNow);
     }
 
     /// Multi-Roblox's box (MultiHelp.tsx; app.js's multiHelp): off, what it does and Turn on; on and working, a tick;
@@ -3313,7 +3313,7 @@ impl Root {
                     w.close_dialog(cx);
                     let _ = this.update(cx, |r, cx| {
                         r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), w, cx, |r, _| {
-                            r.send("setSettings", json!({ "multiInstance": true }))
+                            r.send(Cmd::SetSettings(json!({ "multiInstance": true })))
                         })
                     });
                 })));
@@ -3347,7 +3347,7 @@ impl Root {
                         let done = done.clone();
                         let _ = this.update(cx, |r, cx| {
                             let Some(link) = r.link.clone() else { return };
-                            let rx = link.call("disableTrayAutostart", json!({}));
+                            let rx = link.call(Cmd::DisableTrayAutostart);
                             cx.spawn(async move |_, cx| {
                                 if let Ok(Ok(_)) = rx.await {
                                     done.set(true);
@@ -3384,7 +3384,7 @@ impl Root {
                         )
                         .child(Switch::new(id, on(setting.trim_start_matches("multi").to_lowercase().as_str())).on_toggle(move |v, _, cx| {
                             let v = *v;
-                            let _ = this.update(cx, |r, _| r.send("setSettings", json!({ (setting): v })));
+                            let _ = this.update(cx, |r, _| r.send(Cmd::SetSettings(json!({ (setting): v }))));
                         }))
                 };
                 body = body.child(flag("mh-windowed", "mh.windowed", "multiWindowed")).child(flag("mh-tile", "mh.tile", "multiTile"));
@@ -3394,7 +3394,7 @@ impl Root {
                 let this = this.clone();
                 foot = foot.child(Button::new("mh-disable", r.tr("mh.disable")).danger().on_click(move |_, w, cx| {
                     w.close_dialog(cx);
-                    let _ = this.update(cx, |r, _| r.send("setSettings", json!({ "multiInstance": false })));
+                    let _ = this.update(cx, |r, _| r.send(Cmd::SetSettings(json!({ "multiInstance": false }))));
                 }));
             }
             foot = foot.child(div().flex_1()).child(Button::new("mh-done", r.tr("common.done")).primary().on_click(|_, w, cx| w.close_dialog(cx)));
@@ -3430,7 +3430,7 @@ impl Root {
 
     fn close_all_now(&mut self, force: bool, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
-        let rx = link.call("closeAll", json!({ "force": force }));
+        let rx = link.call(Cmd::CloseAll { force });
         answer(rx, cx, move |r, answer, cx| {
             r.toast = Some(match answer {
                 Ok(Ok(n)) => match n.as_i64().unwrap_or(0) {
@@ -3465,7 +3465,7 @@ impl Root {
         async move {
             let cookie = match (held, link) {
                 (Some(c), _) => Some(c),
-                (None, Some(link)) => link.call("robloxSignIn", json!({})).await.ok().and_then(Result::ok).and_then(|v| v.get("cookie").and_then(Value::as_str).map(str::to_string)),
+                (None, Some(link)) => link.call(Cmd::RobloxSignIn { id: None }).await.ok().and_then(Result::ok).and_then(|v| v.get("cookie").and_then(Value::as_str).map(str::to_string)),
                 (None, None) => None,
             };
             crate::roblox::run(move || crate::roblox::resolve(&input, cookie.as_deref())).await.ok()
@@ -3577,7 +3577,7 @@ impl Root {
         let (w, h) = (num(&self.win_w, 160, 7680, 640), num(&self.win_h, 120, 4320, 480));
         let kept = self.state.settings.as_ref().map(|s| (s.window_width as i64, s.window_height as i64));
         if w != kept.map_or(640, |k| k.0) || h != kept.map_or(480, |k| k.1) {
-            self.send("setSettings", json!({ "windowWidth": w, "windowHeight": h }));
+            self.send(Cmd::SetSettings(json!({ "windowWidth": w, "windowHeight": h })));
         }
     }
 
@@ -3588,7 +3588,7 @@ impl Root {
         if self.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.fps).map(|v| *v as i64) != Some(fps) {
             let off = self.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.mode).map(|v| v.as_str()).is_none_or(|m| m.is_empty() || m == "off");
             let rc = if off { json!({ "fps": fps, "mode": "all" }) } else { json!({ "fps": fps }) };
-            self.send("setSettings", json!({ "robloxConfig": rc }));
+            self.send(Cmd::SetSettings(json!({ "robloxConfig": rc })));
         }
     }
 
@@ -3705,7 +3705,7 @@ impl Root {
                         .cursor_pointer()
                         .child(pages::lock::face(&id, &name, v.picture.as_deref(), 24., 6., 12., cx))
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-                        .on_click(cx.listener(|r, _, _, _| r.send("pickVault", json!({})))),
+                        .on_click(cx.listener(|r, _, _, _| r.send(Cmd::PickVault))),
                 )
             })
                 .child(IconButton::new("lock", "lock").size(42.).tip(self.tr("side.lockTip")).on_click(cx.listener(|r, _, window, cx| r.lock_app(window, cx)))))
@@ -3732,7 +3732,7 @@ impl Root {
                 cx.listener(|r, e: &MouseDownEvent, _, _| {
                     if e.click_count == 2 {
                         r.drag_from = None;
-                        r.send("window", json!({ "action": "zoom" }));
+                        r.send(Cmd::Window { action: "zoom".into() });
                     } else {
                         r.drag_from = Some(e.position);
                     }
@@ -3794,9 +3794,9 @@ impl Root {
             // (The lock screen over a picture too light along its top: the window's buttons on the ground the language
             // switch under them has. Unlocked, the whole bar is glass there: scene::top_glass.)
             .child(own(div().flex().items_center().gap(px(2.))).when(locked && !crate::scene::top_reads(cx), |d| d.p(px(3.)).rounded(px(R_M)).bg(c(RAISED))).children([
-                window_button("win-min", WinGlyph::Minimize, cx.listener(|r, _, _, _| r.send("window", json!({ "action": "minimize" })))),
-                window_button("win-zoom", WinGlyph::Maximize, cx.listener(|r, _, _, _| r.send("window", json!({ "action": "zoom" })))),
-                window_button("win-close", WinGlyph::Close, cx.listener(|r, _, _, _| r.send("window", json!({ "action": "close" })))),
+                window_button("win-min", WinGlyph::Minimize, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "minimize".into() }))),
+                window_button("win-zoom", WinGlyph::Maximize, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "zoom".into() }))),
+                window_button("win-close", WinGlyph::Close, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "close".into() }))),
             ]))
     }
 
@@ -4292,7 +4292,7 @@ impl Root {
                             .child(icon("refresh", 13., c(INK)))
                             .when(level < 9, |d| d.child(upd_words.clone()))
                             .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-                            .on_click(cx.listener(|r, _, _, cx| r.ask("applyUpdate", json!({}), cx, |_, _| {}))),
+                            .on_click(cx.listener(|r, _, _, cx| r.ask(Cmd::ApplyUpdate, cx, |_, _| {}))),
                     )))
                 })
                 // Roblox's version; out of date it is orange with what is newer, and leads to Settings › Roblox
@@ -4315,7 +4315,7 @@ impl Root {
                     )
                 })
                 // The mini window: the accounts in a small window that stays over Roblox; open, its button is lit.
-                .child(no_pick(IconButton::new("sys-mini", "screens").size(BAR_KEY).on(mini_open).tip(mini_tip).on_click(cx.listener(|r, _, _, _| r.send("toggleMini", json!({}))))))
+                .child(no_pick(IconButton::new("sys-mini", "screens").size(BAR_KEY).on(mini_open).tip(mini_tip).on_click(cx.listener(|r, _, _, _| r.send(Cmd::ToggleMini)))))
                 .child(
                     div()
                         .flex()
@@ -4345,10 +4345,10 @@ impl Root {
                             // back moves the switch.
                             if *on {
                                 r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), window, cx, |r, _| {
-                                    r.send("setSettings", json!({ "multiInstance": true }))
+                                    r.send(Cmd::SetSettings(json!({ "multiInstance": true })))
                                 });
                             } else {
-                                r.send("setSettings", json!({ "multiInstance": false }));
+                                r.send(Cmd::SetSettings(json!({ "multiInstance": false })));
                             }
                             cx.notify();
                         })))),
@@ -5019,7 +5019,7 @@ impl Choice {
 /// A box that waits for a window to open in.
 enum Pending {
     /// `rest`: rejoins waiting behind this one, sent after the answer, whichever it is.
-    LaunchAsk { cmd: &'static str, args: Value, answer: Value, rest: Vec<Value> },
+    LaunchAsk { cmd: Cmd, answer: Value, rest: Vec<Cmd> },
     LaunchErrors(Value),
     Remote(bk_base::state::RemoteAskDto),
     /// Add account: which way.
@@ -5290,7 +5290,7 @@ impl Live {
                 if *me.sent.borrow() != text {
                     *me.sent.borrow_mut() = text;
                     if let Some(l) = &link {
-                        l.send("monitorArea", msg);
+                        l.send(Cmd::MonitorArea(msg));
                     }
                 }
             },

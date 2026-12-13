@@ -4,6 +4,7 @@
 // has seen it in is kept (roblox.rs), and any of them can be put on again. Reading it needs no sign-in (Roblox shows avatars to anyone); changing it is asked from here (roblox.rs)
 // with that account's own sign-in, lent by the app. Roblox draws the new picture a moment after a change, so the
 // avatar is read again then.
+use bk_base::cmd::Cmd;
 use gpui_kit::{prelude::*, *};
 use gpui_kit::component::input::{InputEvent, InputState};
 use crate::ask::{found, reply};
@@ -793,7 +794,7 @@ fn face_changed(r: &mut Root, user: i64) {
     roblox::forget_face(user);
     roblox::forget_body(user);
     crate::pages::profile::stale(r, user);
-    r.send("faceChanged", serde_json::json!({ "userId": user }));
+    r.send(Cmd::FaceChanged { user_id: user as i64 });
 }
 
 /// How far round the avatar stands when it first shows; it turns to face you from there.

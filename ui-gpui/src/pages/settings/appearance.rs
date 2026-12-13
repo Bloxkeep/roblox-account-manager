@@ -3,6 +3,7 @@
 // language and hidden names. A pick shows at once (theme::preview) and is sent as the web page sent it (setTheme,
 // setCustomTheme once the dragging rests, pickThemePicture, saveTheme…); the app's next state confirms it.
 // A video picked for Custom plays behind the page (scene.rs, video.rs).
+use bk_base::cmd::Cmd;
 use bk_base::state::{LookDto, SavedThemeDto};
 use std::time::{Duration, Instant};
 
@@ -109,7 +110,7 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 }
                 apply_code(r, cx);
             } else if let Some(file) = what.strip_prefix("video:") {
-                r.send("debugCustomTheme", json!({ "picture": file, "video": true }));
+                r.send(bk_base::cmd::Cmd::DebugCustomTheme { picture: file.to_string(), video: true });
             }
         }
     }
@@ -151,7 +152,7 @@ fn customize_from(r: &mut Root, id: &str, cx: &mut Context<Root>) {
         },
         cx,
     );
-    r.send("setTheme", json!({ "theme": "custom" }));
+    r.send(Cmd::SetTheme { theme: "custom".into() });
 }
 
 /// Two colours by chance: a ground of some hue, dark four times in five, and an accent from across the wheel.
@@ -221,7 +222,7 @@ fn pick(r: &mut Root, id: &str, cx: &mut Context<Root>) {
         "system" => theme::release(),
         _ => theme::preview(id, None, cx),
     }
-    r.send("setTheme", json!({ "theme": id }));
+    r.send(Cmd::SetTheme { theme: id.to_string() });
     cx.notify();
 }
 
@@ -242,7 +243,7 @@ fn change(r: &mut Root, patch: impl FnOnce(&mut LookDto), cx: &mut Context<Root>
             }
             let Some(c) = r.settings.look.preview.clone() else { return };
             let Some(link) = r.link.clone() else { return };
-            let rx = link.call("setCustomTheme", json!({ "background": c.background, "accent": c.accent, "fade": c.fade, "blur": c.blur }));
+            let rx = link.call(Cmd::SetCustomTheme { background: c.background.to_string(), accent: c.accent.to_string(), fade: Some(c.fade as _), blur: Some(c.blur as _) });
             answer(rx, cx, move |r, answer, cx| {
                 // Kept or refused, the look shown is the app's again (a refused one doesn't stay as if saved).
                 if let Ok(Err(e)) = &answer {
@@ -265,7 +266,7 @@ fn save(r: &mut Root, cx: &mut Context<Root>) {
     if name.is_empty() {
         return;
     }
-    r.ask("saveTheme", json!({ "name": name }), cx, move |r, _| {
+    r.ask(Cmd::SaveTheme { name: name.to_string() }, cx, move |r, _| {
         r.settings.look.clear_name = true;
         let text = r.i18n.tv("ct.savedToast", &[("name", &name)]);
         r.ok(text);
@@ -350,8 +351,8 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .collect();
         let (light, dark) = (root.state.theme_light.clone(), root.state.theme_dark.clone());
         let (dark_2, light_2) = (dark.clone(), light.clone());
-        rows.push(row(root.tr("th.sysLight"), None, chips(root, cx, "ap-sys-light", all.clone(), &light, move |r, v: String, cx| r.ask("setSystemThemes", json!({ "light": v, "dark": dark_2 }), cx, |_, _| {}))));
-        rows.push(row(root.tr("th.sysDark"), None, chips(root, cx, "ap-sys-dark", all, &dark, move |r, v: String, cx| r.ask("setSystemThemes", json!({ "light": light_2, "dark": v }), cx, |_, _| {}))));
+        rows.push(row(root.tr("th.sysLight"), None, chips(root, cx, "ap-sys-light", all.clone(), &light, move |r, v: String, cx| r.ask(Cmd::SetSystemThemes { light: v.to_string(), dark: dark_2.to_string() }, cx, |_, _| {}))));
+        rows.push(row(root.tr("th.sysDark"), None, chips(root, cx, "ap-sys-dark", all, &dark, move |r, v: String, cx| r.ask(Cmd::SetSystemThemes { light: light_2.to_string(), dark: v.to_string() }, cx, |_, _| {}))));
     } else if cur != "custom" {
         let from = cur.clone();
         rows.push(row(
@@ -389,13 +390,13 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     };
     let theme_head = section_head(root.tr("set.theme"), None).child(div().text_size(px(T_SEC)).text_color(c(MUTED)).child(theme_name));
     let theme_head = if super::finding() { div() } else { theme_head };
-    let langs = super::chips(root, cx, "s-lang", crate::lang::picker_items(), &root.i18n.lang, |r, v, _| r.send("setLanguage", json!({ "language": v })));
+    let langs = super::chips(root, cx, "s-lang", crate::lang::picker_items(), &root.i18n.lang, |r, v, _| r.send(Cmd::SetLanguage { language: v.to_string() }));
     let hide = root.state.hide_names;
     let mut more = vec![super::spotted(root, "language", row(root.tr("set.language"), None, langs))];
     more.push(row(
         root.tr("set.hideNames"),
         Some(root.tr("set.hideNamesDesc")),
-        switch("s-hidenames", hide, cx, |r, on, cx| r.ask("setHideNames", json!({ "enabled": on }), cx, |_, _| {})),
+        switch("s-hidenames", hide, cx, |r, on, cx| r.ask(Cmd::SetHideNames { enabled: on }, cx, |_, _| {})),
     ));
     let mut effects = Vec::new();
     // Only where there is a picture to see through: glass on everything (the panels), or on the blocks alone.
@@ -531,12 +532,12 @@ fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
     if has_pic {
         let t = this.clone();
         pic_btns = pic_btns.child(Button::new("ct-clear", root.tr("ct.remove")).small().quiet().on_click(move |_, _, cx| {
-            let _ = t.update(cx, |r, _| r.send("clearThemePicture", json!({})));
+            let _ = t.update(cx, |r, _| r.send(Cmd::ClearThemePicture));
         }));
     }
     let t = this.clone();
     pic_btns = pic_btns.child(Button::new("ct-pick", root.tr(if has_pic { "ct.change" } else { "ct.pick" })).small().icon("image").on_click(move |_, _, cx| {
-        let _ = t.update(cx, |r, cx| r.ask("pickThemePicture", json!({}), cx, |_, _| {}));
+        let _ = t.update(cx, |r, cx| r.ask(Cmd::PickThemePicture, cx, |_, _| {}));
     }));
     rows.push(row(root.tr("ct.picture"), Some(root.tr("ct.pictureDesc")), pic_btns));
     if has_pic {
@@ -595,7 +596,7 @@ fn saved_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
         root.tr("ct.yours"),
         Some(root.tr(if saved.is_empty() { "ct.yoursNone" } else { "ct.yoursDesc" })),
         Button::new("ct-import", root.tr("ct.import")).small().icon("folder").on_click(move |_, _, cx| {
-            let _ = t.update(cx, |r, cx| r.ask("importTheme", json!({}), cx, |_, _| {}));
+            let _ = t.update(cx, |r, cx| r.ask(Cmd::ImportTheme, cx, |_, _| {}));
         }),
     )];
     if saved.is_empty() {
@@ -647,14 +648,14 @@ fn saved_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
                             // (A change still waiting to be sent would undo the pick: it goes.)
                             r.settings.look.preview = None;
                             r.settings.look.round += 1;
-                            r.send("useSavedTheme", json!({ "id": use_id }));
+                            r.send(Cmd::UseSavedTheme { id: use_id.to_string() });
                             cx.notify();
                         })),
                 )
                 .child(IconButton::new(("ct-export", i), "download").tip(root.tr("ct.export")).on_click(move |_, _, cx| {
                     let id = ex_id.clone();
                     let _ = t.update(cx, |r, cx| {
-                        r.ask("exportTheme", json!({ "id": id }), cx, |r, v| {
+                        r.ask(Cmd::ExportTheme { id: id.to_string() }, cx, |r, v| {
                             if let Some(file) = v.get("saved").and_then(Value::as_str) {
                                 let text = r.i18n.tv("ct.exported", &[("file", file)]);
                                 r.ok(text);
@@ -667,7 +668,7 @@ fn saved_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
                         let id = del_id.clone();
                         let _ = t2.update(cx, |r, cx| {
                             r.settings.look.deleting = None;
-                            r.send("deleteSavedTheme", json!({ "id": id }));
+                            r.send(Cmd::DeleteSavedTheme { id: id.to_string() });
                             cx.notify();
                         });
                     }).into_any_element()

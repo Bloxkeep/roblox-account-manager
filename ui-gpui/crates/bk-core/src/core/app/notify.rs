@@ -9,7 +9,6 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::App;
-use super::controller::{bool_of, opt_str};
 use crate::core::base::{Fail, Guid, Res, Stamp};
 use crate::core::{l, prefs};
 
@@ -149,9 +148,9 @@ impl App {
     }
 
     /// {enabled} for the switch over all of them; {kind, enabled} for one kind.
-    pub fn set_notifications(&self, a: &Value) -> Res<Value> {
-        let enabled = bool_of(a, "enabled");
-        if let Some(kind) = opt_str(a, "kind") {
+    pub fn set_notifications(&self, enabled: bool, kind: Option<String>) -> Res<Value> {
+        let enabled = enabled;
+        if let Some(kind) = kind {
             if !NOTIFY_KINDS.contains(&kind.as_str()) {
                 return Err(Fail::user(l::t("Unknown notification kind.")));
             }

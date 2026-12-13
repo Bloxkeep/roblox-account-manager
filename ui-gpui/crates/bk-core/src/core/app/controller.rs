@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::App;
+use bk_base::cmd::Cmd;
 use super::accounts::BootProgress;
 use crate::core::base::{Cancel, Fail, Guid, Res, Stamp};
 use crate::core::game_target::GameTarget;
@@ -492,6 +493,22 @@ pub fn ids_of(a: &Value) -> Vec<Guid> {
     guid_list(a, "ids")
 }
 
+/// A command's id as a Guid, or Guid.Empty.
+pub fn guid(text: &str) -> Guid {
+    parse_guid(text).unwrap_or(Guid::nil())
+}
+
+/// A command's ids as Guids, each once in its order; one that isn't a Guid is left out.
+pub fn guids(list: &[String]) -> Vec<Guid> {
+    let mut out: Vec<Guid> = Vec::new();
+    for g in list.iter().filter_map(|s| parse_guid(s)) {
+        if g != Guid::nil() && !out.contains(&g) {
+            out.push(g);
+        }
+    }
+    out
+}
+
 /// The array's Guids, each once in its order; an entry that isn't one is left out.
 pub fn guid_list(a: &Value, name: &str) -> Vec<Guid> {
     if !has(a, name, JsonKind::Array) {
@@ -802,6 +819,17 @@ impl App {
             self.handle(&cmd, &args).await
         }
         .await;
+        self.reply(id, &asked, outcome);
+    }
+
+    /// A command from the interface in this process, as it is: its reply goes out through `post`.
+    pub async fn handle_typed(self: &Rc<Self>, id: i64, cmd: Cmd) {
+        let asked = cmd.name();
+        let outcome = self.run_command(cmd).await;
+        self.reply(id, asked, outcome);
+    }
+
+    fn reply(&self, id: i64, asked: &str, outcome: Res<Value>) {
         let reply = match outcome {
             Ok(result) => Message::Reply(id, Ok(result)),
             Err(fail) => {
@@ -826,235 +854,243 @@ impl App {
         self.auto_lock.screen_locked.get() && !SCREEN_LOCK_COMMANDS.contains(&cmd)
     }
 
-    /// One command, its answer or why not (DispatchAsync).
+    /// One command by its name and JSON arguments (a pipe, the control door, a test), its answer or why not.
     pub async fn handle(self: &Rc<Self>, cmd: &str, a: &Value) -> Res<Value> {
+        match Cmd::from_json(cmd, a) {
+            Some(cmd) => self.run_command(cmd).await,
+            None if self.withheld(cmd) => Err(Fail::user(l::t("Bloxkeep is locked."))),
+            None => Err(Fail::user(l::f("Unknown command: {0}", &[&cmd]))),
+        }
+    }
+
+    /// One command, its answer or why not (DispatchAsync).
+    pub async fn run_command(self: &Rc<Self>, cmd: Cmd) -> Res<Value> {
         // AppController.Gpui.cs: the GPUI window's own command, answered before the page's commands (and their lock
         // screen rule) were looked at, as HandleGpuiMessageAsync did (see gpui.rs).
-        if cmd == "robloxSignIn" {
-            return done(self.roblox_sign_in(a));
+        if let Cmd::RobloxSignIn { id } = &cmd {
+            return done(self.roblox_sign_in(id.as_deref()));
         }
-        if self.withheld(cmd) {
+        let name = cmd.name();
+        if self.withheld(name) {
             return Err(Fail::user(l::t("Bloxkeep is locked.")));
         }
         // Command names only. Arguments may contain private links, player names or sign-in material.
-        if matches!(cmd, "launch" | "cancelLaunch" | "joinServer" | "switchServer" | "runPreset" | "closePreset"
+        if matches!(name, "launch" | "cancelLaunch" | "joinServer" | "switchServer" | "runPreset" | "closePreset"
             | "closeAccounts" | "closeAll" | "setAutoRejoin" | "cancelRejoin")
         {
-            log::note_file(&format!("Roblox UI action={cmd}"));
+            log::note_file(&format!("Roblox UI action={name}"));
         }
-        let result = self.dispatch_command(cmd, a).await?;
+        let result = self.dispatch_command(cmd).await?;
         // The lock screen came up while it ran: what it did stands, but its answer doesn't reach the lock screen.
-        if self.withheld(cmd) {
+        if self.withheld(name) {
             return Err(Fail::user(l::t("Bloxkeep is locked.")));
         }
         Ok(result)
     }
 
-    async fn dispatch_command(self: &Rc<Self>, cmd: &str, a: &Value) -> Res<Value> {
+    async fn dispatch_command(self: &Rc<Self>, cmd: Cmd) -> Res<Value> {
         match cmd {
-            "getState" => done(self.initial_state()),
-            "console" => {
-                let since = a.get("version").and_then(Value::as_u64).unwrap_or(u64::MAX);
+            Cmd::GetState => done(self.initial_state()),
+            Cmd::Console { version } => {
+                let since = version.unwrap_or(u64::MAX);
                 Ok(match log::console_lines(since) {
                     Some((version, lines)) => json!({ "version": version, "lines": lines }),
                     None => Value::Null,
                 })
             }
-            "consoleClear" => {
+            Cmd::ConsoleClear => {
                 log::console_clear();
                 Ok(Value::Null)
             }
-            "keepView" => done(self.keep_view(&str_of(a, "view"), bool_of(a, "restart"))),
-            "pageBusy" => done(self.set_page_busy(bool_of(a, "busy"))),
-            "pageShown" => done(self.on_page_shown().await),
-            "checkUpdates" => done(self.check_updates().await),
-            "applyUpdate" => done(self.apply_update().await),
-            "updateAtLock" => done(self.set_update_at_lock(bool_of(a, "go"))),
-            "setAutoUpdate" => done(self.set_auto_update(bool_of(a, "enabled"))),
-            "setBetaUpdates" => done(self.set_beta_updates(bool_of(a, "enabled"))),
-            "setCountOnline" => done(self.set_count_online(bool_of(a, "enabled"))),
-            "setBoardName" => done(self.set_board_name(&str_of(a, "name"))),
-            "communityNow" => done(self.community_now()),
-            "whatsNew" => {
+            Cmd::KeepView { view, restart } => done(self.keep_view(&view, restart)),
+            Cmd::PageBusy { busy } => done(self.set_page_busy(busy)),
+            Cmd::PageShown => done(self.on_page_shown().await),
+            Cmd::CheckUpdates => done(self.check_updates().await),
+            Cmd::ApplyUpdate => done(self.apply_update().await),
+            Cmd::UpdateAtLock { go } => done(self.set_update_at_lock(go)),
+            Cmd::SetAutoUpdate { enabled } => done(self.set_auto_update(enabled)),
+            Cmd::SetBetaUpdates { enabled } => done(self.set_beta_updates(enabled)),
+            Cmd::SetCountOnline { enabled } => done(self.set_count_online(enabled)),
+            Cmd::SetBoardName { name } => done(self.set_board_name(&name)),
+            Cmd::CommunityNow => done(self.community_now()),
+            Cmd::WhatsNew => {
                 let current = self.updates.updater.borrow().current_version().to_string();
                 done(super::updates::releases_json(&crate::core::whats_new::between(None, &current)))
             }
-            "seenWhatsNew" => done(self.seen_whats_new()),
-            "setLanguage" => done(self.set_language(&str_of(a, "language"))),
-            "tryLanguage" => done(self.try_language(&str_of(a, "language"))),
-            "setTheme" => done(self.set_theme(&str_of(a, "theme"))),
-            "setSystemThemes" => done(self.set_system_themes(&str_of(a, "light"), &str_of(a, "dark"))),
-            "setCustomTheme" => done(self.set_custom_theme(
-                &str_of(a, "background"),
-                &str_of(a, "accent"),
-                if has(a, "fade", JsonKind::Number) { int32_of(a, "fade") } else { None },
-                if has(a, "blur", JsonKind::Number) { int32_of(a, "blur") } else { None },
+            Cmd::SeenWhatsNew => done(self.seen_whats_new()),
+            Cmd::SetLanguage { language } => done(self.set_language(&language)),
+            Cmd::TryLanguage { language } => done(self.try_language(&language)),
+            Cmd::SetTheme { theme } => done(self.set_theme(&theme)),
+            Cmd::SetSystemThemes { light, dark } => done(self.set_system_themes(&light, &dark)),
+            Cmd::SetCustomTheme { background, accent, fade, blur } => done(self.set_custom_theme(
+                &background,
+                &accent,
+                fade,
+                blur,
             )),
-            "pickThemePicture" => done(self.pick_theme_picture().await),
-            "clearThemePicture" => done(self.clear_theme_picture()),
-            "useWallpaperEngine" => done(self.use_wallpaper_engine(&str_of(a, "path"), &str_of(a, "accent"))),
-            "saveTheme" => done(self.save_theme(&str_of(a, "name"))),
-            "useSavedTheme" => done(self.use_saved_theme(&str_of(a, "id"))),
-            "deleteSavedTheme" => done(self.delete_saved_theme(&str_of(a, "id"))),
-            "exportTheme" => done(self.export_theme(&str_of(a, "id")).await),
-            "importTheme" => done(self.import_theme().await),
-            "setCloseToTray" => done(self.set_close_to_tray(bool_of(a, "enabled"))),
-            "setStartWithWindows" => done(self.set_start_with_windows(bool_of(a, "enabled"))),
-            "setHotkeys" => done(self.set_hotkeys(bool_of(a, "enabled"))),
-            "setHideNames" => done(self.set_hide_names(bool_of(a, "enabled"))),
-            "createVault" => done(self.create_vault(&str_of(a, "password"), &str_of(a, "name")).await),
-            "unlock" => done(self.unlock(&str_of(a, "password")).await),
-            "lock" => done(self.lock()),
-            "changePassword" => done(self.change_password(&str_of(a, "current"), &str_of(a, "next")).await),
-            "addViaBrowser" => done(self.add_via_browser(bool_of(a, "create")).await),
-            "quickLoginStart" => done(self.quick_login_start(realm::normalize(Some(&str_of(a, "realm")))).await),
-            "quickLoginPoll" => done(self.quick_login_poll().await),
-            "quickLoginCancel" => done(self.quick_login_cancel()),
-            "loginPassword" => {
-                let (username, password, realm) = (str_of(a, "username"), str_of(a, "password"), realm::normalize(Some(&str_of(a, "realm"))));
+            Cmd::PickThemePicture => done(self.pick_theme_picture().await),
+            Cmd::ClearThemePicture => done(self.clear_theme_picture()),
+            Cmd::UseWallpaperEngine { path, accent } => done(self.use_wallpaper_engine(&path, &accent)),
+            Cmd::SaveTheme { name } => done(self.save_theme(&name)),
+            Cmd::UseSavedTheme { id } => done(self.use_saved_theme(&id)),
+            Cmd::DeleteSavedTheme { id } => done(self.delete_saved_theme(&id)),
+            Cmd::ExportTheme { id } => done(self.export_theme(&id).await),
+            Cmd::ImportTheme => done(self.import_theme().await),
+            Cmd::SetCloseToTray { enabled } => done(self.set_close_to_tray(enabled)),
+            Cmd::SetStartWithWindows { enabled } => done(self.set_start_with_windows(enabled)),
+            Cmd::SetHotkeys { enabled } => done(self.set_hotkeys(enabled)),
+            Cmd::SetHideNames { enabled } => done(self.set_hide_names(enabled)),
+            Cmd::CreateVault { password, name } => done(self.create_vault(&password, &name).await),
+            Cmd::Unlock { password } => done(self.unlock(&password).await),
+            Cmd::Lock => done(self.lock()),
+            Cmd::ChangePassword { current, next } => done(self.change_password(&current, &next).await),
+            Cmd::AddViaBrowser { create } => done(self.add_via_browser(create).await),
+            Cmd::QuickLoginStart { realm } => done(self.quick_login_start(realm::normalize(Some(&realm))).await),
+            Cmd::QuickLoginPoll => done(self.quick_login_poll().await),
+            Cmd::QuickLoginCancel => done(self.quick_login_cancel()),
+            Cmd::LoginPassword { username, password, realm } => {
+                let (username, password, realm) = (username, password, realm::normalize(Some(&realm)));
                 let app = self.clone();
                 done(self.login_step(move || async move { app.login_password(&username, &password, realm).await }, true).await)
             }
-            "loginFinish" => {
+            Cmd::LoginFinish => {
                 let app = self.clone();
                 done(self.login_step(move || async move { app.login_finish().await }, false).await)
             }
-            "loginTwoStep" => {
-                let (method, code) = (str_of(a, "method"), str_of(a, "code"));
+            Cmd::LoginTwoStep { method, code } => {
+                let (method, code) = (method, code);
                 let app = self.clone();
                 done(self.login_step(move || async move { app.login_two_step(&method, &code).await }, false).await)
             }
-            "loginTwoStepSend" => {
-                let method = str_of(a, "method");
+            Cmd::LoginTwoStepSend { method } => {
+                let method = method;
                 let app = self.clone();
                 done(self.login_step(move || async move { app.login_two_step_send(&method).await }, false).await)
             }
-            "loginTwoStepCode" => done(self.login_two_step_code()),
-            "loginCancel" => done(self.login_cancel()),
-            "loginCaptcha" => {
+            Cmd::LoginTwoStepCode => done(self.login_two_step_code()),
+            Cmd::LoginCancel => done(self.login_cancel()),
+            Cmd::LoginCaptcha => {
                 let app = self.clone();
                 done(self.login_step(move || async move { app.login_captcha().await }, false).await)
             }
-            "addViaCookie" => done(self.add_via_cookie(a).await),
-            "vaultImportPick" => done(
-                self.vault_import_pick(if str_of(a, "from") == "ram" { super::vault_import::ImportFrom::Ram } else { super::vault_import::ImportFrom::Vault }).await,
+            Cmd::AddViaCookie { cookie, alias, group, password, note } => done(self.add_via_cookie(cookie, alias, group, password, note).await),
+            Cmd::VaultImportPick { from } => done(
+                self.vault_import_pick(if from == "ram" { super::vault_import::ImportFrom::Ram } else { super::vault_import::ImportFrom::Vault }).await,
             ),
-            "listImportOpen" => done(self.list_import_open(&str_of(a, "text")).await),
-            "vaultImportOpen" => done(self.vault_import_open(&str_of(a, "password")).await),
-            "vaultImportApply" => done(self.vault_import_apply(a)),
-            "vaultImportCancel" => done(self.drop_vault_import(false)),
-            "updateAccount" => done(self.update_account_command(a).await),
-            "setAutoRejoin" => done(self.set_auto_rejoin(&ids_of(a), bool_of(a, "enabled"))),
-            "cancelRejoin" => done(self.cancel_rejoin(id_of(a))),
-            "setUseRobloxConfig" => done(self.set_use_roblox_config(&ids_of(a), bool_of(a, "enabled"))),
-            "setFpsCap" => done(self.set_fps_cap(&ids_of(a), long_of(a, "fps").clamp(0, i32::MAX as i64) as i32)),
-            "setGroup" => done(self.set_group(&ids_of(a), &str_of(a, "group"))),
-            "setMain" => done(self.set_main(&ids_of(a), bool_of(a, "on"))),
-            "makeFriends" => done(self.make_friends(&ids_of(a)).await),
-            "friendAct" => done(self.friend_act(a).await),
-            "reveal" => done(self.reveal(id_of(a), &str_of(a, "field"))),
-            "totpCode" => done(self.authenticator_code(id_of(a))),
-            "totpCheck" => done(App::check_authenticator(&str_of(a, "key"))),
-            "deleteAccounts" => done(self.delete_accounts(&ids_of(a))),
-            "checkAccounts" => done(self.check_accounts(&ids_of(a)).await),
-            "solveBotCheck" => done(self.solve_bot_check(id_of(a)).await),
-            "faceChanged" => done(self.spawn_face_changed(long_of(a, "userId"))),
-            "switchServer" => done(self.switch_server(&ids_of(a)).await),
-            "hideWindows" => done(self.hide_windows(&ids_of(a))),
-            "showWindows" => done(self.show_windows(&ids_of(a))),
-            "refreshPresence" => done(self.refresh_presence().await),
-            "copy" => done(self.copy(id_of(a), &str_of(a, "field"))),
-            "resolveGame" => done(self.resolve_game(&str_of(a, "input")).await),
-            "searchGames" => done(self.search_games(&str_of(a, "query")).await),
-            "gameIcons" => done(self.game_icons(a).await),
-            "gameLists" => done(self.game_lists().await),
-            "servers" => done(self.servers(long_of(a, "placeId"), bool_of(a, "fewest"), opt_str(a, "cursor")).await),
-            "gameDetails" => done(self.game_details(long_of(a, "placeId")).await),
-            "gameSocialLinks" => done(self.game_social_links(long_of(a, "universeId"), id_of(a)).await),
-            "gameAccess" => done(self.game_access(long_of(a, "universeId"), id_of(a)).await),
-            "gameBuy" => done(self.game_buy(long_of(a, "universeId"), id_of(a), long_of(a, "price")).await),
-            "openGameWiki" => done(App::open_game_wiki(&str_of(a, "name"))),
-            "openGamePage" => done(App::open_game_page(long_of(a, "placeId"))),
-            "serverRegions" => done(self.server_regions(long_of(a, "placeId"), &ids_of(a), a.get("ask").and_then(Value::as_u64).unwrap_or(60) as usize).await),
-            "serverFacts" => {
-                let jobs: Vec<String> = a.get("jobs").and_then(Value::as_array).into_iter().flatten().filter_map(|j| j.as_str().map(str::to_string)).collect();
-                done(self.server_facts(long_of(a, "placeId"), jobs, &ids_of(a)).await)
+            Cmd::ListImportOpen { text } => done(self.list_import_open(&text).await),
+            Cmd::VaultImportOpen { password } => done(self.vault_import_open(&password).await),
+            Cmd::VaultImportApply { token, keys, presets } => done(self.vault_import_apply(token, keys, presets)),
+            Cmd::VaultImportCancel => done(self.drop_vault_import(false)),
+            Cmd::UpdateAccount { id, authenticator, cookie, alias, group, note, password } => done(self.update_account_command(guid(&id), authenticator, cookie, alias, group, note, password).await),
+            Cmd::SetAutoRejoin { enabled, ids } => done(self.set_auto_rejoin(&guids(&ids), enabled)),
+            Cmd::CancelRejoin { id } => done(self.cancel_rejoin(guid(&id))),
+            Cmd::SetUseRobloxConfig { enabled, ids } => done(self.set_use_roblox_config(&guids(&ids), enabled)),
+            Cmd::SetFpsCap { fps, ids } => done(self.set_fps_cap(&guids(&ids), fps.clamp(0, i32::MAX as i64) as i32)),
+            Cmd::SetGroup { group, ids } => done(self.set_group(&guids(&ids), &group)),
+            Cmd::SetMain { on, ids } => done(self.set_main(&guids(&ids), on)),
+            Cmd::MakeFriends { ids } => done(self.make_friends(&guids(&ids)).await),
+            Cmd::FriendAct { id, user_id, act } => done(self.friend_act(guid(&id), user_id, act).await),
+            Cmd::Reveal { field, id } => done(self.reveal(guid(&id), &field)),
+            Cmd::TotpCode { id } => done(self.authenticator_code(guid(&id))),
+            Cmd::TotpCheck { key } => done(App::check_authenticator(&key)),
+            Cmd::DeleteAccounts { ids } => done(self.delete_accounts(&guids(&ids))),
+            Cmd::CheckAccounts { ids } => done(self.check_accounts(&guids(&ids)).await),
+            Cmd::SolveBotCheck { id } => done(self.solve_bot_check(guid(&id)).await),
+            Cmd::FaceChanged { user_id } => done(self.spawn_face_changed(user_id)),
+            Cmd::SwitchServer { ids } => done(self.switch_server(&guids(&ids)).await),
+            Cmd::HideWindows { ids } => done(self.hide_windows(&guids(&ids))),
+            Cmd::ShowWindows { ids } => done(self.show_windows(&guids(&ids))),
+            Cmd::RefreshPresence => done(self.refresh_presence().await),
+            Cmd::Copy { field, id } => done(self.copy(guid(&id), &field)),
+            Cmd::ResolveGame { input } => done(self.resolve_game(&input).await),
+            Cmd::SearchGames { query } => done(self.search_games(&query).await),
+            Cmd::GameIcons { universe_ids } => done(self.game_icons(universe_ids).await),
+            Cmd::GameLists => done(self.game_lists().await),
+            Cmd::Servers { cursor, fewest, place_id } => done(self.servers(place_id, fewest, cursor).await),
+            Cmd::GameDetails { place_id } => done(self.game_details(place_id).await),
+            Cmd::GameSocialLinks { universe_id, id } => done(self.game_social_links(universe_id, guid(&id)).await),
+            Cmd::GameAccess { universe_id, id } => done(self.game_access(universe_id, guid(&id)).await),
+            Cmd::GameBuy { universe_id, price, id } => done(self.game_buy(universe_id, guid(&id), price).await),
+            Cmd::OpenGameWiki { name } => done(App::open_game_wiki(&name)),
+            Cmd::OpenGamePage { place_id } => done(App::open_game_page(place_id)),
+            Cmd::ServerRegions { place_id, ids, ask } => done(self.server_regions(place_id, &guids(&ids), ask.unwrap_or(60) as usize).await),
+            Cmd::ServerFacts { place_id, jobs, ids } => {
+                done(self.server_facts(place_id, jobs, &guids(&ids)).await)
             }
-            "gameCodes" => {
-                let (name, universe, place) = (str_of(a, "name"), long_of(a, "universe"), long_of(a, "placeId"));
+            Cmd::GameCodes { name, universe, place_id } => {
+                let (name, universe, place) = (name, universe, place_id);
                 done(crate::core::rt::blocking(move || crate::core::game_codes::codes(&name, universe, place, &crate::core::base::Cancel::new())).await)
             }
-            "liveFeed" => done(self.live_feed(id_of(a), bool_of(a, "open"))),
-            "friendMoved" => done(self.friend_moved(long_of(a, "userId"))),
-            "friendServers" => done(self.friend_servers(long_of(a, "placeId"), &ids_of(a), bool_of(a, "fresh"), bool_of(a, "friendsChanged")).await),
-            "privateServers" => done(self.private_servers(long_of(a, "placeId"), &ids_of(a), bool_of(a, "fresh")).await),
-            "openGameServers" => done(self.open_game_servers(id_of(a), long_of(a, "placeId"))),
-            "gameCommunity" => done(self.game_community(long_of(a, "groupId"), id_of(a), &str_of(a, "action")).await),
-            "ownedServers" => done(self.owned_servers(bool_of(a, "fresh")).await),
-            "pinGame" => done(self.toggle_pin(long_of(a, "placeId"), long_of(a, "universeId"), &str_of(a, "name"))),
-            "saveServer" => done(self.save_server(a)),
-            "deleteServer" => done(self.delete_server(id_of(a))),
-            "copyServerCode" => done(self.copy_server_code(id_of(a))),
-            "launch" => done(self.launch(a).await),
-            "cancelLaunch" => done(self.cancel_launch()),
-            "savePreset" => done(self.save_preset(a).await),
-            "deletePreset" => done(self.delete_preset(id_of(a))),
-            "runPreset" => done(self.run_preset(id_of(a), bool_of(a, "force")).await),
-            "closePreset" => done(self.close_preset_windows(id_of(a))),
-            "presetDiscordTest" => done(self.send_preset_discord_test(id_of(a), opt_str(a, "url")).await),
-            "duplicatePreset" => done(self.duplicate_preset(id_of(a))),
-            "setPresetOrder" => done(self.set_preset_order(&ids_of(a))),
-            "setPresetSchedule" => done(self.set_preset_schedule(id_of(a), bool_of(a, "enabled"))),
-            "presetIcons" => done(self.preset_icons().await),
-            "saveMacro" => done(self.save_macro(a)),
-            "deleteMacro" => done(self.delete_macro(id_of(a))),
-            "duplicateMacro" => done(self.duplicate_macro(id_of(a))),
-            "moveMacro" => done(self.move_macro(id_of(a), long_of(a, "to") as i32)),
-            "runMacro" => {
-                let accounts = if has(a, "accountIds", JsonKind::Array) { Some(guid_list(a, "accountIds")) } else { None };
-                done(self.run_macro(id_of(a), accounts.as_deref()))
+            Cmd::LiveFeed { open, id } => done(self.live_feed(guid(&id), open)),
+            Cmd::FriendMoved { user_id } => done(self.friend_moved(user_id)),
+            Cmd::FriendServers { fresh, friends_changed, place_id, ids } => done(self.friend_servers(place_id, &guids(&ids), fresh, friends_changed).await),
+            Cmd::PrivateServers { fresh, place_id, ids } => done(self.private_servers(place_id, &guids(&ids), fresh).await),
+            Cmd::OpenGameServers { place_id, id } => done(self.open_game_servers(guid(&id), place_id)),
+            Cmd::GameCommunity { action, group_id, id } => done(self.game_community(group_id, guid(&id), &action).await),
+            Cmd::OwnedServers { fresh } => done(self.owned_servers(fresh).await),
+            Cmd::PinGame { name, place_id, universe_id } => done(self.toggle_pin(place_id, universe_id, &name)),
+            Cmd::SaveServer { link, code, name, game_name, place_id, universe_id } => done(self.save_server(link, code, name, game_name, place_id, universe_id)),
+            Cmd::DeleteServer { id } => done(self.delete_server(guid(&id))),
+            Cmd::CopyServerCode { id } => done(self.copy_server_code(guid(&id))),
+            Cmd::Launch { ids, app_only, force, place_input, job_id } => done(self.launch(guids(&ids), app_only, force, place_input, job_id).await),
+            Cmd::CancelLaunch => done(self.cancel_launch()),
+            Cmd::SavePreset(a) => done(self.save_preset(&a).await),
+            Cmd::DeletePreset { id } => done(self.delete_preset(guid(&id))),
+            Cmd::RunPreset { force, id } => done(self.run_preset(guid(&id), force).await),
+            Cmd::ClosePreset { id } => done(self.close_preset_windows(guid(&id))),
+            Cmd::PresetDiscordTest { url, id } => done(self.send_preset_discord_test(guid(&id), url).await),
+            Cmd::DuplicatePreset { id } => done(self.duplicate_preset(guid(&id))),
+            Cmd::SetPresetOrder { ids } => done(self.set_preset_order(&guids(&ids))),
+            Cmd::SetPresetSchedule { enabled, id } => done(self.set_preset_schedule(guid(&id), enabled)),
+            Cmd::PresetIcons => done(self.preset_icons().await),
+            Cmd::SaveMacro(a) => done(self.save_macro(&a)),
+            Cmd::DeleteMacro { id } => done(self.delete_macro(guid(&id))),
+            Cmd::DuplicateMacro { id } => done(self.duplicate_macro(guid(&id))),
+            Cmd::MoveMacro { to, id } => done(self.move_macro(guid(&id), to as i32)),
+            Cmd::RunMacro { id, account_ids } => {
+                let accounts = account_ids.as_deref().map(guids);
+                done(self.run_macro(guid(&id), accounts.as_deref()))
             }
-            "stopMacros" => {
-                let stop = id_of(a);
-                done(self.stop_macros(if stop != Guid::nil() { Some(stop) } else { None }, parse_guid(&str_of(a, "accountId")), bool_of(a, "trial")))
+            Cmd::StopMacros { account_id, trial, id } => {
+                let stop = guid(&id);
+                done(self.stop_macros(if stop != Guid::nil() { Some(stop) } else { None }, parse_guid(&account_id), trial))
             }
-            "macroPicture" => done(self.macro_picture(parse_guid(&str_of(a, "accountId")).unwrap_or(Guid::nil())).await),
-            "macroTest" => done(self.macro_test(a).await),
-            "recordMacro" => done(self.record_macro(parse_guid(&str_of(a, "accountId")).unwrap_or(Guid::nil()))),
-            "stopRecording" => done(self.stop_recording().await),
-            "importMacro" => done(self.import_macro().await),
-            "pickModFile" => done(self.pick_mod_file().await),
-            "exportMacro" => done(self.export_macro(id_of(a)).await),
-            "showPanel" => done(self.show_panel(id_of(a), true)),
-            "hidePanel" => done(self.show_panel(id_of(a), false)),
-            "setOption" => {
+            Cmd::MacroPicture { account_id } => done(self.macro_picture(parse_guid(&account_id).unwrap_or(Guid::nil())).await),
+            Cmd::MacroTest(a) => done(self.macro_test(&a).await),
+            Cmd::RecordMacro { account_id } => done(self.record_macro(parse_guid(&account_id).unwrap_or(Guid::nil()))),
+            Cmd::StopRecording => done(self.stop_recording().await),
+            Cmd::ImportMacro => done(self.import_macro().await),
+            Cmd::PickModFile => done(self.pick_mod_file().await),
+            Cmd::ExportMacro { id } => done(self.export_macro(guid(&id)).await),
+            Cmd::ShowPanel { id } => done(self.show_panel(guid(&id), true)),
+            Cmd::HidePanel { id } => done(self.show_panel(guid(&id), false)),
+            Cmd::SetOption { id, name, value } => {
                 // PORT: `default(JsonElement)` (no "value" given) is JSON null here.
-                let value = a.as_object().and_then(|o| o.get("value")).cloned().unwrap_or(Value::Null);
-                done(self.set_option(id_of(a), &str_of(a, "name"), &value, false))
+                done(self.set_option(guid(&id), &name, &value, false))
             }
-            "editOnGame" => done(self.edit_on_game_command(a)),
-            "pickOnGame" => done(self.pick_on_game_command(a).await),
-            "macroTryRun" => done(self.macro_try_run_command(a)),
-            "macroTemplates" => done(self.macro_templates_dto()),
-            "macroWatch" => done(self.macro_watch_command(a)),
-            "setLaunchOrder" => done(self.set_launch_order(&ids_of(a))),
-            "closeAccounts" => done(self.close_accounts(&ids_of(a), bool_of(a, "force"))),
-            "closeAll" => done(self.close_all(bool_of(a, "force"))),
-            "arrangeWindows" => done(self.arrange_windows(long_of(a, "monitor") as i32, false, false).await),
-            "setSettings" => done(self.set_settings(a)),
-            "setRendering" => done(self.set_rendering(bool_of(a, "gpu")).await),
-            "disableTrayAutostart" => done(self.disable_tray_autostart()),
-            "removeRecent" => done(self.remove_recent(long_of(a, "placeId"))),
-            "openProfile" => done(App::open_url(&format!("https://www.roblox.com/users/{}/profile", long_of(a, "userId")))),
-            "openRobloxPage" => {
-                let kind = str_of(a, "kind");
+            Cmd::EditOnGame(a) => done(self.edit_on_game_command(&a)),
+            Cmd::PickOnGame { account_id } => done(self.pick_on_game_command(account_id).await),
+            Cmd::MacroTryRun(a) => done(self.macro_try_run_command(&a)),
+            Cmd::MacroTemplates => done(self.macro_templates_dto()),
+            Cmd::MacroWatch(a) => done(self.macro_watch_command(&a)),
+            Cmd::SetLaunchOrder { ids } => done(self.set_launch_order(&guids(&ids))),
+            Cmd::CloseAccounts { force, ids } => done(self.close_accounts(&guids(&ids), force)),
+            Cmd::CloseAll { force } => done(self.close_all(force)),
+            Cmd::ArrangeWindows { monitor } => done(self.arrange_windows(monitor as i32, false, false).await),
+            Cmd::SetSettings(a) => done(self.set_settings(&a)),
+            Cmd::SetRendering { gpu } => done(self.set_rendering(gpu).await),
+            Cmd::DisableTrayAutostart => done(self.disable_tray_autostart()),
+            Cmd::RemoveRecent { place_id } => done(self.remove_recent(place_id)),
+            Cmd::OpenProfile { user_id } => done(App::open_url(&format!("https://www.roblox.com/users/{}/profile", user_id))),
+            Cmd::OpenRobloxPage { kind, id } => {
+                let kind = kind;
                 let url = if kind == "trades" {
                     "https://www.roblox.com/trades".to_string()
                 } else if kind == "groupCreate" {
                     "https://www.roblox.com/communities/create".to_string()
                 } else if kind == "event" {
                     // (A game's event: its id is a long number Roblox writes as text.)
-                    let id: String = str_of(a, "id").chars().filter(char::is_ascii_digit).collect();
+                    let id: String = id.chars().filter(char::is_ascii_digit).collect();
                     format!("https://www.roblox.com/events/{id}")
                 } else {
                     let path = match kind.as_str() {
@@ -1065,119 +1101,120 @@ impl App {
                         "library" => "library",
                         _ => "catalog",
                     };
-                    format!("https://www.roblox.com/{path}/{}", long_of(a, "id"))
+                    format!("https://www.roblox.com/{path}/{}", id.trim().parse::<i64>().unwrap_or(0))
                 };
                 done(App::open_url(&url))
             }
             // (page "settings": on Roblox's own Settings page, for what it keeps there only: privacy, security…)
             // (page "game": on a game's own roblox.com page, `placeId`: to buy a paid-access game as Roblox sells it.)
-            "openWebsite" => {
-                let game = (str_of(a, "page") == "game" && long_of(a, "placeId") > 0).then(|| format!("https://www.roblox.com/games/{}", long_of(a, "placeId")));
-                let url = if str_of(a, "page") == "settings" { Some(super::website::SETTINGS_URL) } else { game.as_deref() };
-                done(self.open_website(id_of(a), url))
+            Cmd::OpenWebsite { page, place_id, id } => {
+                let game = (page.clone() == "game" && place_id > 0).then(|| format!("https://www.roblox.com/games/{}", place_id));
+                let url = if page == "settings" { Some(super::website::SETTINGS_URL) } else { game.as_deref() };
+                done(self.open_website(guid(&id), url))
             }
-            "openAppeal" => done(self.open_website(id_of(a), Some(super::website::APPEAL_URL))),
+            Cmd::OpenAppeal { id } => done(self.open_website(guid(&id), Some(super::website::APPEAL_URL))),
             // Marketplace › Watching: a change to a watched thing, said as Bloxkeep's other news is.
-            "notifyItem" => {
-                self.notify(&str_of(a, "text"), "info", "item", Guid::nil(), true, Some(&str_of(a, "key")));
+            Cmd::NotifyItem { text, key } => {
+                self.notify(&text, "info", "item", Guid::nil(), true, Some(&key));
                 done(Value::Null)
             }
-            "openModPage" => done(App::open_url(&format!("https://gamebanana.com/mods/{}", long_of(a, "id")))),
+            Cmd::OpenModPage { id } => done(App::open_url(&format!("https://gamebanana.com/mods/{}", id))),
             // Roblox › Mods: every file a mod gave back to Roblox's own, now.
-            "restoreMods" => {
+            Cmd::RestoreMods => {
                 let (back, left) = crate::core::rt::blocking(crate::core::roblox_mods::restore_all).await;
                 done(serde_json::json!({ "back": back, "left": left }))
             }
-            "openWebsiteBlank" => done(self.open_blank_website()),
-            "openDataFolder" => done(App::open_data_folder()),
-            "showPath" => done(self.show_path(&str_of(a, "which"))),
-            "monitorArea" => done(self.monitor_area_command(a)),
-            "monitorAct" => done(self.monitor_act_command(a)),
-            "monitorLane" => done(self.monitor_lane_command(a)),
-            "setNotifications" => done(self.set_notifications(a)),
-            "setDailySignInCheck" => done(self.set_daily_sign_in_check(bool_of(a, "enabled"))),
-            "skipConfirm" => done(self.skip_confirm(&str_of(a, "key"))),
-            "resetSkipConfirm" => done(self.reset_skip_confirm()),
-            "toggleMini" => done(self.toggle_mini()),
-            "window" => done(self.control_window(&str_of(a, "action"))),
-            "setBackup" => done(self.set_backup(a)),
-            "pickBackupFolder" => done(self.pick_backup_folder().await),
-            "openBackupFolder" => done(App::open_backup_folder()),
-            "backupSuggestions" => done(self.refresh_backup_suggestions()),
-            "backupNow" => done(self.backup_now().await),
-            "restoreBackup" => done(self.restore_backup().await),
-            "pickVault" => done(self.show_vault_picker()),
-            "closeVaultPicker" => done(self.close_vault_picker()),
-            "selectVault" => done(self.select_vault(&str_of(a, "id"))),
-            "addVault" => done(self.add_vault()),
-            "cancelAddVault" => done(self.cancel_add_vault()),
-            "renameVault" => done(self.rename_vault(&str_of(a, "id"), &str_of(a, "name"))),
-            "pickVaultPicture" => done(self.pick_vault_picture(&str_of(a, "id")).await),
-            "clearVaultPicture" => done(self.clear_vault_picture(&str_of(a, "id"))),
-            "removeVault" => done(self.remove_vault(&str_of(a, "id"))),
-            "setAskVault" => done(self.set_ask_vault(bool_of(a, "enabled"))),
-            "pickLauncher" => done(self.pick_launcher().await),
-            "recapMonths" => done(self.recap_months()),
-            "recapPicture" => done(self.recap_picture(a).await),
-            "recap" => done(self.recap_async(opt_str(a, "month").filter(|m| !m.is_empty())).await),
-            "playStats" => {
-                let game = opt_str(a, "game").filter(|g| !g.is_empty());
-                done(self.play_stats_async(long_of(a, "days") as i32, game).await)
+            Cmd::OpenWebsiteBlank => done(self.open_blank_website()),
+            Cmd::OpenDataFolder => done(App::open_data_folder()),
+            Cmd::ShowPath { which } => done(self.show_path(&which)),
+            Cmd::MonitorArea(a) => done(self.monitor_area_command(&a)),
+            Cmd::MonitorAct { id, what } => done(self.monitor_act_command(id, what)),
+            Cmd::MonitorLane { ids, what } => done(self.monitor_lane_command(ids, what)),
+            Cmd::SetNotifications { enabled, kind } => done(self.set_notifications(enabled, kind)),
+            Cmd::SetDailySignInCheck { enabled } => done(self.set_daily_sign_in_check(enabled)),
+            Cmd::SkipConfirm { key } => done(self.skip_confirm(&key)),
+            Cmd::ResetSkipConfirm => done(self.reset_skip_confirm()),
+            Cmd::ToggleMini => done(self.toggle_mini()),
+            Cmd::Window { action } => done(self.control_window(&action)),
+            Cmd::SetBackup { enabled, folder } => done(self.set_backup(enabled, folder)),
+            Cmd::PickBackupFolder => done(self.pick_backup_folder().await),
+            Cmd::OpenBackupFolder => done(App::open_backup_folder()),
+            Cmd::BackupSuggestions => done(self.refresh_backup_suggestions()),
+            Cmd::BackupNow => done(self.backup_now().await),
+            Cmd::RestoreBackup => done(self.restore_backup().await),
+            Cmd::PickVault => done(self.show_vault_picker()),
+            Cmd::CloseVaultPicker => done(self.close_vault_picker()),
+            Cmd::SelectVault { id } => done(self.select_vault(&id)),
+            Cmd::AddVault => done(self.add_vault()),
+            Cmd::CancelAddVault => done(self.cancel_add_vault()),
+            Cmd::RenameVault { id, name } => done(self.rename_vault(&id, &name)),
+            Cmd::PickVaultPicture { id } => done(self.pick_vault_picture(&id).await),
+            Cmd::ClearVaultPicture { id } => done(self.clear_vault_picture(&id)),
+            Cmd::RemoveVault { id } => done(self.remove_vault(&id)),
+            Cmd::SetAskVault { enabled } => done(self.set_ask_vault(enabled)),
+            Cmd::PickLauncher => done(self.pick_launcher().await),
+            Cmd::RecapMonths => done(self.recap_months()),
+            Cmd::RecapPicture(a) => done(self.recap_picture(&a).await),
+            Cmd::Recap { month } => done(self.recap_async(month.filter(|m| !m.is_empty())).await),
+            Cmd::PlayStats { game, days } => {
+                let game = game.filter(|g| !g.is_empty());
+                done(self.play_stats_async(days as i32, game).await)
             }
-            "todayStrips" => done(self.today_strips()),
-            "activity" => done(self.activity_list(a)),
-            "exportActivity" => done(self.export_activity(a).await),
-            "findPlayer" => done(self.find_player(a).await),
-            "joinServer" => done(self.join_server(a).await),
-            "forgetPlayer" => done(self.forget_player(&str_of(a, "name"))),
-            "setDiscord" => done(self.set_discord(a)),
-            "setDiscordPresence" => done(self.set_discord_presence(bool_of(a, "enabled"))),
-            "setDiscordWebhook" => done(self.set_discord_webhook(&str_of(a, "url"))),
-            "setRemote" => done(self.set_remote(bool_of(a, "enabled"))),
-            "remoteCode" => done(self.remote_new_code()),
-            "remoteAllow" => done(self.remote_allow(bool_of(a, "allow"), opt_str(a, "id").as_deref())),
-            "revealDiscordWebhook" => done(self.reveal_discord_webhook()),
-            "discordTest" => done(self.send_discord_now(false).await),
-            "setPhone" => done(self.set_phone(a)),
-            "feedCards" => done(self.feed_cards_dto()),
-            "wikiGames" => done(self.wiki_games(bool_of(a, "again")).await),
-            "gameLooks" => done(self.game_looks(a).await),
-            "playedGames" => done(self.played_games()),
-            "playSessions" => done(self.play_sessions_raw()),
-            "screenTime" => done(self.screen_time_of(long_of(a, "userId"))),
-            "wikiGame" => done(self.wiki_game(&str_of(a, "id")).await),
-            "wikiOpen" => done(self.open_wiki_link(&str_of(a, "url"))),
-            "wikiApi" => done(App::wiki_api(a).await),
-            "wikiFind" => done(App::wiki_find(a).await),
-            "wikiAbout" => done(App::wiki_about(a).await),
-            "wikiPick" => done(self.set_wiki_pick(a)),
-            "wikiMark" => done(self.mark_wiki_page(a)),
-            "feedFollow" => done(self.set_feed_follow(&str_of(a, "game"), bool_of(a, "on"))),
-            "feedRead" => done(self.mark_feed_read(&str_of(a, "game"))),
-            "feedSeen" => done(self.mark_feeds_seen()),
-            "feedAlert" => done(self.set_feed_alert(a)),
-            "feedOpen" => done(self.open_feed_link(&str_of(a, "url"))),
-            "phoneTest" => done(self.send_phone_test().await),
-            "discordSummaryNow" => done(self.send_discord_now(true).await),
-            "openReleaseNotes" => done(App::open_release_notes(&str_of(a, "version"))),
-            "hideRobloxClosed" => done(self.hide_roblox_closed()),
-            "multiOnly" => done(self.multi_only(bool_of(a, "on"))),
-            "updateRoblox" => done(self.update_roblox(false)),
-            "updateAndReopen" => done(self.update_and_reopen()),
-            "openRobloxWatch" => done(App::open_url(crate::core::roblox_watch::DOCS_URL)),
+            Cmd::TodayStrips => done(self.today_strips()),
+            Cmd::Activity { account, group, limit, offset } => done(self.activity_list(account, group, limit, offset)),
+            Cmd::ExportActivity { account, group } => done(self.export_activity(account, group).await),
+            Cmd::FindPlayer { ids, input } => done(self.find_player(guids(&ids), input).await),
+            Cmd::JoinServer(a) => done(self.join_server(&a).await),
+            Cmd::ForgetPlayer { name } => done(self.forget_player(&name)),
+            Cmd::SetDiscord(a) => done(self.set_discord(&a)),
+            Cmd::SetDiscordPresence { enabled } => done(self.set_discord_presence(enabled)),
+            Cmd::SetDiscordWebhook { url } => done(self.set_discord_webhook(&url)),
+            Cmd::SetRemote { enabled } => done(self.set_remote(enabled)),
+            Cmd::RemoteCode => done(self.remote_new_code()),
+            Cmd::RemoteAllow { id, allow } => done(self.remote_allow(allow, id.as_deref())),
+            Cmd::RevealDiscordWebhook => done(self.reveal_discord_webhook()),
+            Cmd::DiscordTest => done(self.send_discord_now(false).await),
+            Cmd::SetPhone { topic, enabled } => done(self.set_phone(topic, enabled)),
+            Cmd::FeedCards => done(self.feed_cards_dto()),
+            Cmd::WikiGames { again } => done(self.wiki_games(again).await),
+            Cmd::GameLooks { places } => done(self.game_looks(places).await),
+            Cmd::PlayedGames => done(self.played_games()),
+            Cmd::PlaySessions => done(self.play_sessions_raw()),
+            Cmd::ScreenTime { user_id } => done(self.screen_time_of(user_id)),
+            Cmd::WikiGame { id } => done(self.wiki_game(&id).await),
+            Cmd::WikiOpen { url } => done(self.open_wiki_link(&url)),
+            Cmd::WikiApi { q, site } => done(App::wiki_api(q, site).await),
+            Cmd::WikiFind { name } => done(App::wiki_find(name).await),
+            Cmd::WikiAbout { url } => done(App::wiki_about(url).await),
+            Cmd::WikiPick { id, site, img, name, place, added } => done(self.set_wiki_pick(id, site, img, name, place, added)),
+            Cmd::WikiMark { site, title, game, list, on } => done(self.mark_wiki_page(site, title, game, list, on)),
+            Cmd::FeedFollow { game, on } => done(self.set_feed_follow(&game, on)),
+            Cmd::FeedRead { game } => done(self.mark_feed_read(&game)),
+            Cmd::FeedSeen => done(self.mark_feeds_seen()),
+            Cmd::FeedAlert { game, mode, words } => done(self.set_feed_alert(game, mode, words)),
+            Cmd::FeedOpen { url } => done(self.open_feed_link(&url)),
+            Cmd::PhoneTest => done(self.send_phone_test().await),
+            Cmd::DiscordSummaryNow => done(self.send_discord_now(true).await),
+            Cmd::OpenReleaseNotes { version } => done(App::open_release_notes(&version)),
+            Cmd::HideRobloxClosed => done(self.hide_roblox_closed()),
+            Cmd::MultiOnly { on } => done(self.multi_only(on)),
+            Cmd::UpdateRoblox => done(self.update_roblox(false)),
+            Cmd::UpdateAndReopen => done(self.update_and_reopen()),
+            Cmd::OpenRobloxWatch => done(App::open_url(crate::core::roblox_watch::DOCS_URL)),
             // The user guide on GitHub, in the app's language (docs/guide.md, docs/guide.vi.md).
-            "openGuide" => done(App::open_url(&format!(
+            Cmd::OpenGuide => done(App::open_url(&format!(
                 "https://github.com/Bloxkeep/roblox-account-manager/blob/main/docs/guide{}.md",
                 if l::language() == "vi" { ".vi" } else { "" }
             ))),
-            "openGitHub" => done(App::open_url("https://github.com/Bloxkeep/roblox-account-manager")),
+            Cmd::OpenGitHub => done(App::open_url("https://github.com/Bloxkeep/roblox-account-manager")),
             // The bot redirects to a working community invite (services/DiscordBot/worker invite()), so this address never changes.
-            "openDiscord" => done(App::open_url("https://bloxkeep-bot.bloxkeep-app.workers.dev/discord")),
+            Cmd::OpenDiscord => done(App::open_url("https://bloxkeep-bot.bloxkeep-app.workers.dev/discord")),
             // Bloxkeep's app added to the person's own Discord account, so /pc works in any DM (Control from Discord).
-            "openDiscordApp" => done(App::open_url("https://discord.com/oauth2/authorize?client_id=1561788269933498408&integration_type=1&scope=applications.commands")),
-            "feedbackPreview" => done(self.feedback_preview(a)),
-            "sendFeedback" => done(self.send_feedback(a).await),
-            _ => Err(Fail::user(l::f("Unknown command: {0}", &[&cmd]))),
+            Cmd::OpenDiscordApp => done(App::open_url("https://discord.com/oauth2/authorize?client_id=1561788269933498408&integration_type=1&scope=applications.commands")),
+            Cmd::FeedbackPreview(a) => done(self.feedback_preview(&a)),
+            Cmd::SendFeedback(a) => done(self.send_feedback(&a).await),
+            Cmd::RobloxSignIn { id } => done(self.roblox_sign_in(id.as_deref())),
+            Cmd::DebugCustomTheme { .. } => Err(Fail::user(l::f("Unknown command: {0}", &[&"debugCustomTheme"]))),
         }
     }
 }

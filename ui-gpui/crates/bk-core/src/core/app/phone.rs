@@ -8,7 +8,6 @@ use std::rc::Rc;
 use serde_json::Value;
 
 use super::App;
-use super::controller::{JsonKind, bool_of, has, opt_str};
 use super::notify::{NOTIFY_REPEAT, notify_kind};
 use crate::core::base::{Cancel, Fail, Res, Stamp};
 use crate::core::{l, log, phone_alert, prefs, rt};
@@ -85,10 +84,9 @@ impl App {
     }
 
     /// enabled and/or topic ("" makes a new one). Switching on without a topic makes one.
-    pub fn set_phone(&self, a: &Value) -> Res<Value> {
-        let topic = opt_str(a, "topic");
-        let enabled = if has(a, "enabled", JsonKind::True) || has(a, "enabled", JsonKind::False) { Some(bool_of(a, "enabled")) } else { None };
-        let new_topic = match topic {
+    pub fn set_phone(&self, topic: Option<String>, enabled: Option<bool>) -> Res<Value> {
+        let topic = topic;
+                let new_topic = match topic {
             Some(topic) => Some(if topic.trim().is_empty() {
                 phone_alert::new_topic()
             } else if let Some(normalized) = phone_alert::try_normalize(&topic) {

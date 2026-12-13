@@ -10,11 +10,12 @@
 // itself (its "privateServers": each account asked with its own sign-in, the answers put together), each with who owns
 // it, how full it is, and a button for every account that can join it. Roblox's own page shows them one account at a
 // time. Joining is the app's launch, into the server by its access code.
+use bk_base::cmd::Cmd;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{prelude::*, *};
-use serde_json::{json, Value};
+use serde_json::Value;
 use crate::val::s;
 use crate::ask::answer;
 
@@ -155,7 +156,7 @@ fn buy(r: &mut Root, cx: &mut Context<Root>) {
     let (account, universe, place) = (b.account.clone(), b.universe, b.place);
     cx.notify();
     // The account's own sign-in (the one Roblox charges), as the app holds it.
-    let rx = link.call("robloxSignIn", json!({ "id": account }));
+    let rx = link.call(Cmd::RobloxSignIn { id: Some(account.to_string()) });
     answer(rx, cx, move |r, got, cx| {
         let cookie = got.ok().and_then(Result::ok).map(|v| s(&v, "cookie").to_string()).unwrap_or_default();
         if cookie.is_empty() {
@@ -289,7 +290,7 @@ fn want_facts(r: &mut Root, cx: &mut Context<Root>) {
     let place = r.servers.place;
     let ids: Vec<String> = r.selected.iter().cloned().collect();
     r.servers.facts_asking = true;
-    let rx = link.call("serverFacts", json!({ "placeId": place, "jobs": jobs, "ids": ids }));
+    let rx = link.call(Cmd::ServerFacts { place_id: place as i64, jobs: jobs.iter().map(|x| x.to_string()).collect(), ids: ids.iter().map(|x| x.to_string()).collect() });
     cx.spawn(async move |this, cx| {
         let answer = rx.await;
         let _ = this.update(cx, |r, cx| {
@@ -394,7 +395,7 @@ fn load_public(r: &mut Root, more: bool, cx: &mut Context<Root>) {
         r.servers.next = None;
         r.servers.page = 0;
     }
-    let rx = link.call("servers", json!({ "placeId": place, "fewest": fewest, "cursor": cursor }));
+    let rx = link.call(Cmd::Servers { cursor: cursor.as_deref().map(str::to_string), fewest, place_id: place as i64 });
     cx.spawn(async move |this, cx| {
         let answer = rx.await;
         let _ = this.update(cx, |r, cx| {
@@ -513,7 +514,7 @@ pub fn want(r: &mut Root, place: i64, cx: &mut Context<Root>) {
     r.servers.loading = true;
     r.servers.private_ids = ids.clone();
     let fresh = std::mem::take(&mut r.servers.private_fresh);
-    let rx = link.call("privateServers", json!({ "placeId": place, "ids": ids, "fresh": fresh }));
+    let rx = link.call(Cmd::PrivateServers { fresh, place_id: place as i64, ids: ids.iter().map(|x| x.to_string()).collect() });
     cx.spawn(async move |this, cx| {
         let got = match rx.await {
             Ok(Ok(v)) => Ok(v),
@@ -572,7 +573,7 @@ fn want_friends(r: &mut Root, place: i64, anew: bool, cx: &mut Context<Root>) {
     r.servers.friend_ids = ids.clone();
     let fresh = std::mem::take(&mut r.servers.friends_stale) || anew;
     let changed = std::mem::take(&mut r.servers.friends_changed);
-    let rx = link.call("friendServers", json!({ "placeId": place, "ids": ids, "fresh": fresh, "friendsChanged": changed }));
+    let rx = link.call(Cmd::FriendServers { fresh, friends_changed: changed, place_id: place as i64, ids: ids.iter().map(|x| x.to_string()).collect() });
     cx.spawn(async move |this, cx| {
         let got = match rx.await {
             Ok(Ok(v)) => Ok(v),
@@ -746,7 +747,7 @@ fn open_vip_checkout(root: &mut Root, place: i64, id: String, cx: &mut Context<R
     root.servers.create_private = false;
     root.servers.vip_opening = true;
     root.servers.vip_error = None;
-    let rx = link.call("openGameServers", json!({ "placeId": place, "id": id }));
+    let rx = link.call(Cmd::OpenGameServers { place_id: place as i64, id: id.to_string() });
     answer(rx, cx, move |r, reply, cx| {
         if r.servers.place != shown_place {
             return;

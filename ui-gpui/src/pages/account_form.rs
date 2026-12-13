@@ -5,13 +5,14 @@
 // "reveal", "totpCode", "totpCheck") and refuses in its own words, said under the boxes.
 //
 // Left out for now: the group's list of earlier groups, and the question before closing a changed form.
+use bk_base::cmd::Cmd;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
 use crate::val::s;
@@ -354,7 +355,7 @@ fn check_key(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return;
     }
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call("totpCheck", json!({ "key": key }));
+    let rx = link.call(Cmd::TotpCheck { key: key.to_string() });
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, _| {
@@ -379,7 +380,7 @@ fn ask_code(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     }
     r.acc_form.asking = true;
     let seq = r.acc_form.seq;
-    let rx = link.call("totpCode", json!({ "id": id }));
+    let rx = link.call(Cmd::TotpCode { id: id.to_string() });
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, _| {
@@ -415,7 +416,7 @@ fn reveal(r: &mut Root, at: usize, window: &mut Window, cx: &mut Context<Root>) 
     if now && at == 1 && r.acc_form.pw_loaded.is_none() && e.read(cx).value().is_empty() {
         if let (Some(id), Some(link)) = (r.acc_form.id.clone(), r.link.clone()) {
             let seq = r.acc_form.seq;
-            let rx = link.call("reveal", json!({ "id": id, "field": "password" }));
+            let rx = link.call(Cmd::Reveal { field: "password".into(), id: id.to_string() });
             cx.spawn_in(window, async move |this, cx| {
                 let answer = rx.await;
                 let _ = this.update_in(cx, |r, window, cx| {
@@ -451,32 +452,34 @@ pub fn save(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         window.refresh();
         return;
     }
-    let mut args = json!({ "group": group, "note": note });
-    if is_new {
-        args["alias"] = alias.into();
-        args["cookie"] = cookie.into();
-        args["password"] = password.into();
+    let cmd = if is_new {
+        Cmd::AddViaCookie { cookie, alias, group, password, note }
     } else {
-        args["id"] = r.acc_form.id.clone().into();
-        if !r.state.hide_names {
-            args["alias"] = alias.into();
-        }
         // The password as typed; the saved one only shown isn't a change.
-        if !password.is_empty() && r.acc_form.pw_loaded.as_deref() != Some(password.as_str()) {
-            args["password"] = password.into();
-        }
+        let changed = !password.is_empty() && r.acc_form.pw_loaded.as_deref() != Some(password.as_str());
         // A key typed replaces the saved one (the app checks it); Remove sends none; otherwise it stays.
-        if !key.is_empty() {
-            args["authenticator"] = key.into();
+        let authenticator = if !key.is_empty() {
+            Some(key)
         } else if r.acc_form.remove_key {
-            args["authenticator"] = "".into();
+            Some(String::new())
+        } else {
+            None
+        };
+        Cmd::UpdateAccount {
+            id: r.acc_form.id.clone().unwrap_or_default(),
+            authenticator,
+            cookie: None,
+            alias: (!r.state.hide_names).then_some(alias),
+            group,
+            note,
+            password: changed.then_some(password),
         }
-    }
+    };
     let Some(link) = r.link.clone() else { return };
     r.acc_form.busy = true;
     r.acc_form.error = None;
     let seq = r.acc_form.seq;
-    let rx = link.call(if is_new { "addViaCookie" } else { "updateAccount" }, args);
+    let rx = link.call(cmd);
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, cx| {

@@ -98,12 +98,12 @@ pub fn post(message: Message) {
 
 /// A message from the interface: as the page's messages, on the core's thread, outside the reading, so a command may
 /// open a modal window.
-pub fn on_message(message: Value) {
+pub fn on_command(id: i64, cmd: bk_base::cmd::Cmd) {
     rt::post(move || {
         App::with(|app| {
             let app = app.clone();
             rt::spawn(async move {
-                app.handle_parsed(Ok(message)).await;
+                app.handle_typed(id, cmd).await;
             });
         })
     });

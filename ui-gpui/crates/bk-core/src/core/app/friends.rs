@@ -7,7 +7,6 @@ use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 use serde_json::{Value, json};
 
 use super::App;
-use super::controller::{id_of, long_of, str_of};
 use super::presets::same_vault;
 use crate::core::{
     base::{Cancel, Fail, Guid, Res},
@@ -161,11 +160,11 @@ impl App {
     /// be friends, "accept" and "decline" answer their request, "unfriend" ends it, "follow" and "unfollow" a person's
     /// profile. A check Roblox holds it for is shown to
     /// solve, then it is asked again. { ok, held (the check was closed unsolved), http, codes }; the window words it.
-    pub async fn friend_act(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub async fn friend_act(self: &Rc<Self>, id: Guid, user_id: i64, act: String) -> Res<Value> {
         self.vault(|_| ())?;
-        let account = self.account(id_of(a))?;
-        let user = long_of(a, "userId");
-        let act_name = str_of(a, "act");
+        let account = self.account(id)?;
+        let user = user_id;
+        let act_name = act;
         let act = match act_name.as_str() {
             "request" => Some(FriendAct::Request),
             "accept" => Some(FriendAct::Accept),

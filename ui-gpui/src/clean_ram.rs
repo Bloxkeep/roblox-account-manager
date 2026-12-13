@@ -2,6 +2,7 @@
 // is bk-base's clean_ram.rs, named here as it always was.
 pub use bk_base::clean_ram::*;
 
+use bk_base::cmd::Cmd;
 use std::{ffi::c_void, sync::atomic::Ordering::Relaxed};
 
 use windows_sys::Win32::System::{
@@ -48,7 +49,7 @@ pub fn press(r: &Root, cx: &mut Context<Root>) {
 /// stays, for the button.
 pub fn choose_auto(r: &mut Root, cx: &mut Context<Root>, at: i64, every: i64) {
     let keep = move |r: &mut Root, cx: &mut Context<Root>| {
-        r.ask("setSettings", serde_json::json!({ "autoCleanAt": at, "autoCleanEvery": every }), cx, |_, _| {});
+        r.ask(Cmd::SetSettings(serde_json::json!({ "autoCleanAt": at, "autoCleanEvery": every })), cx, |_, _| {});
     };
     if at <= 0 && every <= 0 {
         keep(r, cx);
@@ -361,7 +362,7 @@ fn auto_part(r: &Root, this: &WeakEntity<Root>, total_mb: f64, each_mb: f64) -> 
         .when(!best, |d| {
             d.child(Button::new("ram-best", r.tr("ram.useBest")).small().quiet().tip(best_tip).on_click(move |_, _, cx| {
                 let _ = me.update(cx, |r, cx| {
-                    r.ask("setSettings", serde_json::json!({ "cleanAreas": DEFAULT_AREAS }), cx, |_, _| {});
+                    r.ask(Cmd::SetSettings(serde_json::json!({ "cleanAreas": DEFAULT_AREAS })), cx, |_, _| {});
                     choose_auto(r, cx, best_at, 0);
                 });
             }))
@@ -414,7 +415,7 @@ fn areas_part(r: &Root, this: &WeakEntity<Root>) -> Div {
             grid = grid.child(Check::new(("ram-area", bit as usize), areas & bit != 0).label(r.tr(key)).on_toggle(move |now, w, cx| {
                 let next = if *now { areas | bit } else { areas & !bit };
                 if next != 0 {
-                    let _ = me.update(cx, |r, cx| r.ask("setSettings", serde_json::json!({ "cleanAreas": next }), cx, |_, _| {}));
+                    let _ = me.update(cx, |r, cx| r.ask(Cmd::SetSettings(serde_json::json!({ "cleanAreas": next })), cx, |_, _| {}));
                 }
                 w.refresh();
             }));

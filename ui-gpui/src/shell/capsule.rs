@@ -2,6 +2,7 @@
 // part (its words and figures, not its buttons) grows it from where it stands into a card with more; a click outside,
 // Esc or the pill again closes it. One open at a time; the card lies over the page, it doesn't push it up. As the
 // mock-up has it (artifacts/mock/con-nhong.html).
+use bk_base::cmd::Cmd;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
@@ -689,10 +690,10 @@ impl Root {
                         // Turning it on asks first (Roblox's rules), as the bar's switch does.
                         r.pill = None;
                         r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), window, cx, |r, _| {
-                            r.send("setSettings", json!({ "multiInstance": true }))
+                            r.send(Cmd::SetSettings(json!({ "multiInstance": true })))
                         });
                     } else {
-                        r.send("setSettings", json!({ "multiInstance": false }));
+                        r.send(Cmd::SetSettings(json!({ "multiInstance": false })));
                     }
                     cx.notify();
                 }))
@@ -701,7 +702,7 @@ impl Root {
             .child(mark("screens", mini_open))
             .child(name(self.tr("sys.mini")))
             .child(sub(self.tr(if mini_open { "pill.on" } else { "pill.off" }), mini_open, false))
-            .on_click(cx.listener(|r, _, _, _| r.send("toggleMini", json!({}))));
+            .on_click(cx.listener(|r, _, _, _| r.send(Cmd::ToggleMini)));
         // Bloxkeep's version: What's new; an update in and waiting, Update (it restarts the app, asked first).
         let app = tile("pill-app", false)
             // (Bloxkeep's own logo, tile and all, as logo.svg has it: the small upright blocks read as another face.)
@@ -711,7 +712,7 @@ impl Root {
             .on_click(cx.listener(move |r, _, _, cx| {
                 r.pill = None;
                 if ready {
-                    r.ask("applyUpdate", json!({}), cx, |_, _| {});
+                    r.ask(Cmd::ApplyUpdate, cx, |_, _| {});
                 } else {
                     crate::pages::extras::ask_whats_new(r, cx);
                 }

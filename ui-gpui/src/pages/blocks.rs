@@ -4,6 +4,7 @@
 // outside: every piece becomes GPUI's own elements, pictures come only from https (Discord's servers), and a link opens
 // through the app (feedOpen), which checks it is the news's own.
 
+use bk_base::cmd::Cmd;
 use crate::threads::Hold;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -11,7 +12,7 @@ use std::sync::{LazyLock, Mutex};
 
 use gpui_kit::{prelude::*, *};
 use regex::Regex;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{images, kit::*, shell::Root, theme::*};
 use crate::val::s;
@@ -278,7 +279,7 @@ fn inline(root: &Root, id: String, text: &str, cx: &mut Context<Root>) -> AnyEle
                 let _ = this.update(cx, |r, cx| {
                     match w {
                         Click::Show(k) => show(k),
-                        Click::Open(url) => r.send("feedOpen", json!({ "url": url })),
+                        Click::Open(url) => r.send(Cmd::FeedOpen { url: url.to_string() }),
                     }
                     cx.notify();
                 });
@@ -493,7 +494,7 @@ fn size_text(b: f64) -> String {
 fn button(root: &Root, id: String, b: &Value, cx: &mut Context<Root>) -> AnyElement {
     let label = format!("{} {}", s(b, "emoji"), s(b, "label")).trim().to_string();
     if let Some(url) = b.get("url").and_then(Value::as_str).filter(|u| u.starts_with("https://")).map(str::to_string) {
-        return Button::new(SharedString::from(id), label).icon_end("external").quiet().small().on_click(cx.listener(move |r, _, _, _| r.send("feedOpen", json!({ "url": url })))).into_any_element();
+        return Button::new(SharedString::from(id), label).icon_end("external").quiet().small().on_click(cx.listener(move |r, _, _, _| r.send(Cmd::FeedOpen { url: url.to_string() }))).into_any_element();
     }
     // Another bot's own button or menu: it answers only in Discord.
     let tip: SharedString = root.tr("news.onlyDiscord").into();
@@ -574,7 +575,7 @@ fn gallery(root: &Root, id: &str, items: &[Value], w: f32, cx: &mut Context<Root
                             .justify_center()
                             .cursor_pointer()
                             .child(icon("play", 22., c(TEXT_2)))
-                            .on_click(cx.listener(move |r, _, _, _| r.send("feedOpen", json!({ "url": open })))),
+                            .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::FeedOpen { url: open.to_string() }))),
                     )
                     .into_any_element();
             }

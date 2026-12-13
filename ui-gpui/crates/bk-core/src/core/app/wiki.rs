@@ -12,7 +12,6 @@ use serde_json::{Map, Value, json};
 use url::Url;
 
 use super::App;
-use super::controller::{JsonKind, bool_of, has, long_of, opt_str, str_of};
 use super::feeds::feeds_test_url;
 use super::presets::utf16_len;
 use super::stats::PLAY_HISTORY;
@@ -223,11 +222,10 @@ impl App {
     }
 
     /// How the Games tab draws each game (its picture, icon and colour), by Roblox place.
-    pub async fn game_looks(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub async fn game_looks(self: &Rc<Self>, asked: Vec<i64>) -> Res<Value> {
         let mut places: Vec<i64> = Vec::new();
-        if has(a, "places", JsonKind::Array) {
-            for x in a["places"].as_array().into_iter().flatten() {
-                let v = x.as_i64().unwrap_or(0);
+        {
+            for v in asked {
                 if v > 0 && !places.contains(&v) {
                     places.push(v);
                     if places.len() >= 100 {
@@ -289,11 +287,9 @@ impl App {
     // ---- A game's whole wiki, read from this PC (wiki_net.rs, ui/src/WikiSite.tsx) ----
 
     /// One read of a wiki's API for the page: {site, q: {action, …}}.
-    pub async fn wiki_api(a: &Value) -> Res<Value> {
+    pub async fn wiki_api(asked: Value, site: String) -> Res<Value> {
         let mut q: HashMap<String, String> = HashMap::new();
-        if has(a, "q", JsonKind::Object)
-            && let Some(o) = a["q"].as_object()
-        {
+        if let Some(o) = asked.as_object() {
             for (name, value) in o.iter().take(30) {
                 let v = match value {
                     Value::String(s) => Some(s.clone()),
@@ -306,14 +302,13 @@ impl App {
                 }
             }
         }
-        let site = str_of(a, "site");
         // The page takes its own copy of the answer; made here, off the core's thread, and only for the page.
         rt::blocking(move || wiki_net::api(&site, &q, &Cancel::new()).map(|v| std::sync::Arc::unwrap_or_clone(v))).await
     }
 
     /// Wikis for a game's name, best first.
-    pub async fn wiki_find(a: &Value) -> Res<Value> {
-        let name = str_of(a, "name");
+    pub async fn wiki_find(name: String) -> Res<Value> {
+        let name = name;
         let found = rt::blocking(move || wiki_net::find(&name, &Cancel::new())).await?;
         Ok(Value::Array(
             found
@@ -324,8 +319,8 @@ impl App {
     }
 
     /// The wiki a pasted link (or a site) is, or a message saying it isn't one.
-    pub async fn wiki_about(a: &Value) -> Res<Value> {
-        let link = str_of(a, "url");
+    pub async fn wiki_about(url: String) -> Res<Value> {
+        let link = url;
         let site = wiki_net::site(Some(&link))
             .or_else(|| wiki_net::site_of_link(&link))
             .ok_or_else(|| Fail::user(l::t("Paste a link to a page of the game's wiki (Fandom or wiki.gg).")))?;
@@ -336,8 +331,8 @@ impl App {
     }
 
     /// A game's wiki picked (or, with no site, forgotten): {id, name, site, place, img, added}.
-    pub fn set_wiki_pick(&self, a: &Value) -> Value {
-        let id = str_of(a, "id").trim().to_string();
+    pub fn set_wiki_pick(&self, id: String, site: String, img: Option<String>, name: String, place: i64, added: bool) -> Value {
+        let id = id.trim().to_string();
         let id_len = utf16_len(&id);
         if id_len == 0 || id_len > 120 {
             return Value::Null;
@@ -346,14 +341,14 @@ impl App {
             let mut p = prefs::lock();
             let games = &mut p.wikis.games;
             games.retain(|g| g.id != id);
-            if let Some(site) = wiki_net::site(Some(&str_of(a, "site"))) {
-                let img = opt_str(a, "img").filter(|i| {
+            if let Some(site) = wiki_net::site(Some(&site)) {
+                let img = img.filter(|i| {
                     Url::parse(i).is_ok_and(|iu| {
                         let host = iu.host_str().unwrap_or("");
                         iu.scheme() == "https" && (host == "static.wikia.nocookie.net" || host.ends_with(".rbxcdn.com") || host.ends_with(".wiki.gg"))
                     })
                 });
-                let name = str_of(a, "name").trim().to_string();
+                let name = name.trim().to_string();
                 let name_len = utf16_len(&name);
                 games.push(WikiPick {
                     id: id.clone(),
@@ -363,9 +358,9 @@ impl App {
                         Url::parse(&site).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default()
                     },
                     site,
-                    place: long_of(a, "place").max(0),
+                    place: place.max(0),
                     img,
-                    added: bool_of(a, "added"),
+                    added: added,
                 });
                 if games.len() > 200 {
                     games.remove(0);
@@ -380,21 +375,21 @@ impl App {
     }
 
     /// A page saved or unsaved ({list: "saved", on}), or seen ({list: "recent"}): {site, title, game}.
-    pub fn mark_wiki_page(&self, a: &Value) -> Value {
-        let site = wiki_net::site(Some(&str_of(a, "site")));
-        let title = str_of(a, "title").trim().to_string();
-        let game = str_of(a, "game").trim().to_string();
+    pub fn mark_wiki_page(&self, site: String, title: String, game: String, list: String, on: bool) -> Value {
+        let site = wiki_net::site(Some(&site));
+        let title = title.trim().to_string();
+        let game = game.trim().to_string();
         let title_len = utf16_len(&title);
         let Some(site) = site else { return Value::Null };
         if title_len == 0 || title_len > 250 || utf16_len(&game) > 120 {
             return Value::Null;
         }
-        let recent = str_of(a, "list") == "recent";
+        let recent = list == "recent";
         {
             let mut p = prefs::lock();
             let list = if recent { &mut p.wikis.recent } else { &mut p.wikis.saved };
             list.retain(|m| !(m.site == site && m.title == title));
-            if recent || bool_of(a, "on") {
+            if recent || on {
                 list.insert(0, WikiMark { site, title, game, at: Stamp::utc_now().unix_ms() });
                 let max = if recent { 30 } else { 300 };
                 list.truncate(max);

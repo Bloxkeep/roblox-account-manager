@@ -4,6 +4,7 @@
 // schedule. The rules are PresetForm.tsx's and app.js's presetModal: what Save sends (savePreset's args) and what it
 // checks before. No browser pickers: choices are chips and switches, times are typed, a date typed or picked from
 // Bloxkeep's own calendar (calendar.rs).
+use bk_base::cmd::Cmd;
 use std::collections::HashSet;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -521,7 +522,7 @@ fn save(r: &mut Root, cx: &mut Context<Root>) {
         f.saving = true;
         f.error = None;
     }
-    let rx = link.call("savePreset", args);
+    let rx = link.call(Cmd::SavePreset(args));
     cx.notify();
     answer(rx, cx, move |r, answer, cx| {
         match answer {
@@ -1176,7 +1177,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                 cx.listener(move |r, _, _, cx| {
                     let url = r.auto.form.as_ref().map(|f| input_text(&f.dc_link, cx)).unwrap_or_default();
                     let Some(link) = r.link.clone() else { return };
-                    let rx = link.call("presetDiscordTest", json!({ "id": pid, "url": url }));
+                    let rx = link.call(Cmd::PresetDiscordTest { url: Some(url.to_string()), id: pid.to_string() });
                     answer(rx, cx, move |r, answer, cx| {
                         r.toast = Some(match answer {
                             Ok(Ok(_)) => (r.tr("dc.testOk"), "ok".into()),
@@ -1393,7 +1394,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
             let pid = pid.clone();
             r.confirm(r.tr("ps.deleteTitle"), r.i18n.tv("ps.deleteQ", &[("name", &name.unwrap_or_default())]), r.tr("ps.delete"), true, Some("deletePreset"), window, cx, move |r, cx| {
                 let Some(link) = r.link.clone() else { return };
-                let rx = link.call("deletePreset", json!({ "id": pid }));
+                let rx = link.call(Cmd::DeletePreset { id: pid.to_string() });
                 answer(rx, cx, move |r, answer, cx| {
                     match answer {
                         Ok(Ok(_)) => {

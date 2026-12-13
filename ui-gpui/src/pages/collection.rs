@@ -8,6 +8,7 @@
 // Bloxkeep's own parts and words: Roblox's square game icons (Roblox has no box art), Bloxkeep's blocks and pills, its
 // own tag list. Kept in Bloxkeep only, per Roblox account (prefs "gameCollection:<user>"): Roblox has no such thing to
 // put it in, so the section says it is seen here only.
+use bk_base::cmd::Cmd;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -152,7 +153,7 @@ fn want_icons(r: &mut Root, user: i64, cx: &mut Context<Root>) {
     if ids.is_empty() {
         return;
     }
-    let rx = link.call("gameIcons", json!({ "universeIds": ids }));
+    let rx = link.call(Cmd::GameIcons { universe_ids: Some(ids.iter().map(|&x| x as i64).collect()) });
     answer(rx, cx, |r, got, cx| {
         if let Ok(Ok(Value::Object(m))) = got {
             for (k, v) in m {
@@ -740,7 +741,7 @@ fn open_add(r: &mut Root, user: i64, kind: String, window: &mut Window, cx: &mut
     r.gc_q.update(cx, |st, cx| st.set_value("", window, cx));
     if r.collection.suggested.is_none() {
         if let Some(link) = r.link.clone() {
-            let rx = link.call("gameLists", json!({}));
+            let rx = link.call(Cmd::GameLists);
             answer(rx, cx, |r, got, cx| {
                 if let Ok(Ok(v)) = got {
                     let mut out: Vec<Value> = Vec::new();
@@ -902,7 +903,7 @@ pub fn typed(r: &mut Root, immediate: bool, window: &mut Window, cx: &mut Contex
             cx.background_executor().timer(TYPE_DELAY).await;
         }
         let Ok(Some(link)) = this.update(cx, |r, _| (r.collection.adding.is_some() && r.collection.seq == mine).then(|| r.link.clone()).flatten()) else { return };
-        let got = link.call("searchGames", json!({ "query": query })).await;
+        let got = link.call(Cmd::SearchGames { query: query.to_string() }).await;
         let rows = match got {
             Ok(Ok(v)) => Ok(v.as_array().cloned().unwrap_or_default()),
             _ => Err(()),

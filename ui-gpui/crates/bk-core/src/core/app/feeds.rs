@@ -16,7 +16,6 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use url::Url;
 
 use super::App;
-use super::controller::{JsonKind, has, opt_str, str_of};
 use super::presets::utf16_len;
 use crate::core::{
     base::{Guid, Res},
@@ -421,18 +420,18 @@ impl App {
     }
 
     /// game, mode ("off", "all", "words") and/or words (a list, or text split at commas and new lines).
-    pub fn set_feed_alert(&self, a: &Value) -> Res<Value> {
-        let game = str_of(a, "game");
+    pub fn set_feed_alert(&self, game: String, mode: Option<String>, words: Value) -> Res<Value> {
+        let game = game;
         if !self.feeds.feed_games.borrow().iter().any(|g| g.id == game) {
             return Err(crate::core::base::Fail::user(l::t("That game isn't in the news any more.")));
         }
         let mut alert = prefs::lock().game_feeds.alerts.get(&game).cloned().unwrap_or_default();
-        if let Some(mode) = opt_str(a, "mode").filter(|m| matches!(m.as_str(), "off" | "all" | "words")) {
+        if let Some(mode) = mode.filter(|m| matches!(m.as_str(), "off" | "all" | "words")) {
             alert.mode = mode;
         }
-        if has(a, "words", JsonKind::Array) {
-            alert.words = a["words"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_string)).collect();
-        } else if let Some(text) = opt_str(a, "words") {
+        if let Some(list) = words.as_array() {
+            alert.words = list.iter().filter_map(|w| w.as_str().map(str::to_string)).collect();
+        } else if let Some(text) = words.as_str() {
             alert.words = text.split([',', '\n', ';']).map(str::to_string).collect();
         }
         // PORT: Distinct(StringComparer.CurrentCultureIgnoreCase) compares the words lower-cased.

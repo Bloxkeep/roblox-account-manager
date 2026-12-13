@@ -5,6 +5,7 @@
 //
 // One thing leads: the stage, and on it what needs you (a dropped account's Rejoin, in orange). The yellow is kept for
 // the stage's one main button; everything else is grey until it matters.
+use bk_base::cmd::Cmd;
 use gpui_kit::{prelude::*, *};
 use crate::shell::AccountDto;
 use serde_json::{Value, json};
@@ -625,7 +626,7 @@ pub fn setup_follow(r: &mut Root, cx: &mut Context<Root>) {
     }
     #[cfg(feature = "core")]
     crate::core::log::note_file(&format!("First question: auto-rejoin on for {} new account(s)", off.len()));
-    r.ask_once("setup-rejoin", "setAutoRejoin", json!({ "ids": off, "enabled": true }), cx, move |_, _| keep(all));
+    r.ask_once("setup-rejoin", Cmd::SetAutoRejoin { enabled: true, ids: off.iter().map(|x| x.to_string()).collect() }, cx, move |_, _| keep(all));
 }
 
 /// What Bloxkeep is used for, asked once before the first account (from Asana's "main objective" cards, Attio's
@@ -684,11 +685,11 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             }
         }
         if !patch.is_empty() {
-            r.ask("setSettings", Value::Object(patch), cx, |_, _| {});
+            r.ask(Cmd::SetSettings(Value::Object(patch)), cx, |_, _| {});
         }
         if sets & S_TRAY != 0 {
             used.push("tray");
-            r.ask("setCloseToTray", json!({ "enabled": true }), cx, |_, _| {});
+            r.ask(Cmd::SetCloseToTray { enabled: true }, cx, |_, _| {});
         }
         if sets & S_REJOIN != 0 {
             used.push("rejoin");
@@ -908,7 +909,7 @@ fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let patch = f.patch.clone();
     let go = Button::new("setup-go", root.tr("setup.go")).icon_end("chevronRight").primary().on_click(cx.listener(move |r, _, _, cx| {
         if patch.as_object().is_some_and(|o| !o.is_empty()) {
-            r.ask("setSettings", patch.clone(), cx, |_, _| {});
+            r.ask(Cmd::SetSettings(patch.clone()), cx, |_, _| {});
         }
         #[cfg(feature = "core")]
         crate::core::log::note_file(&format!("First run: {target} account(s) at once, {}", if patch.as_object().is_some_and(|o| !o.is_empty()) { patch.to_string() } else { "nothing to change".into() }));
@@ -1920,7 +1921,7 @@ fn presets(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
                 )
                 .child(crate::kit::no_pick(
                     IconButton::new(("run", i), "play").size(34.).round().filled().disabled(n == 0).tip(root.tr("ui.run")).on_click(cx.listener(
-                        move |r, _, _, cx| r.launch("runPreset", json!({ "id": id }), false, cx),
+                        move |r, _, _, cx| r.launch(Cmd::RunPreset { force: false, id: id.to_string() }, false, cx),
                     )),
                 )));
     }

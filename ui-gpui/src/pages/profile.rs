@@ -7,6 +7,7 @@
 // Roblox has not, New free: the free limiteds still in stock, read again every few seconds while it is shown, each
 // with the game that gives it (Open game: that game's page here, to start it with the accounts wanted).
 // Asked from here (roblox.rs); the pages on roblox.com are opened by the app (openProfile, openRobloxPage).
+use bk_base::cmd::Cmd;
 use std::collections::HashSet;
 
 use gpui_kit::{prelude::*, *};
@@ -404,7 +405,7 @@ fn follow_move(r: &mut Root, user: i64, on: bool, cx: &mut Context<Root>) {
     let Some(f) = r.profile.follow.as_mut().filter(|f| f.user == user && !f.busy) else { return };
     f.busy = true;
     cx.notify();
-    let rx = link.call("friendAct", json!({ "id": id, "userId": user, "act": if on { "follow" } else { "unfollow" } }));
+    let rx = link.call(Cmd::FriendAct { id: id.to_string(), user_id: user as i64, act: (if on { "follow" } else { "unfollow" }).to_string() });
     cx.spawn(async move |this, cx| {
         let got = rx.await.ok().and_then(Result::ok);
         let ok = got.as_ref().and_then(|v| v.get("ok")).and_then(serde_json::Value::as_bool).unwrap_or(false);
@@ -461,7 +462,7 @@ fn count_games(r: &mut Root, user: i64, cookie: String, cx: &mut Context<Root>) 
 /// The hours the account has played, as kept from Roblox's Screen time, for the badge under its name.
 fn ask_hours(r: &mut Root, user: i64, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call("screenTime", json!({ "userId": user }));
+    let rx = link.call(Cmd::ScreenTime { user_id: user as i64 });
     cx.spawn(async move |this, cx| {
         let Some(got) = rx.await.ok().and_then(Result::ok) else { return };
         let minutes = got.get("minutes").and_then(serde_json::Value::as_i64).unwrap_or(0);
@@ -834,7 +835,7 @@ fn ask_club_me(r: &mut Root, cx: &mut Context<Root>) {
     #[cfg(not(feature = "shot"))]
     let asked_state = true;
     if asked_state {
-        let rx = link.call("gameCommunity", json!({ "id": app, "groupId": id, "action": "" }));
+        let rx = link.call(Cmd::GameCommunity { action: "".into(), group_id: id as i64, id: app.to_string() });
         answer(rx, cx, move |r, result, cx| {
             let Some(m) = r.profile.club.as_mut().filter(|c| c.ask == ask).and_then(|c| c.me.as_mut().filter(|m| m.user == user)) else { return };
             if let Ok(Ok(v)) = result {
@@ -865,7 +866,7 @@ fn join_club(r: &mut Root, cx: &mut Context<Root>) {
     m.busy = true;
     cx.notify();
     let users: Vec<i64> = r.accounts().iter().filter_map(|a| Some(a.user_id).filter(|u| *u > 0)).collect();
-    let rx = link.call("gameCommunity", json!({ "id": app, "groupId": id, "action": "join" }));
+    let rx = link.call(Cmd::GameCommunity { action: "join".into(), group_id: id as i64, id: app.to_string() });
     answer(rx, cx, move |r, result, cx| {
         let Some(view) = r.profile.club.as_mut().filter(|c| c.ask == ask) else { return };
         if let Some(m) = view.me.as_mut().filter(|m| m.user == user) {
@@ -1054,7 +1055,7 @@ fn join_clubs(root: &mut Root, id: i64, queue: Vec<(String, i64)>, cx: &mut Cont
 fn join_next(root: &mut Root, id: i64, mut queue: std::collections::VecDeque<(String, i64)>, cx: &mut Context<Root>) {
     let Some(link) = root.link.clone() else { return };
     let Some((account, user)) = queue.pop_front() else { return };
-    let rx = link.call("gameCommunity", json!({ "id": account, "groupId": id, "action": "join" }));
+    let rx = link.call(Cmd::GameCommunity { action: "join".into(), group_id: id as i64, id: account.to_string() });
     answer(rx, cx, move |r, result, cx| {
         r.profile.joining_clubs.remove(&(id, user));
         let state = match &result {
@@ -1125,7 +1126,7 @@ fn leave_club(root: &mut Root, id: i64, user: i64, account: &str, cx: &mut Conte
     if !root.profile.leaving_clubs.insert((id, user)) {
         return;
     }
-    let rx = link.call("gameCommunity", json!({ "id": account, "groupId": id, "action": "leave" }));
+    let rx = link.call(Cmd::GameCommunity { action: "leave".into(), group_id: id as i64, id: account.to_string() });
     answer(rx, cx, move |r, result, cx| {
         r.profile.leaving_clubs.remove(&(id, user));
         match result {
@@ -1405,7 +1406,7 @@ fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Context<Root>) -
         )
         .child(count)
         .children(club_actions(root, view, cx))
-        .child(IconButton::new("club-open", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send("openRobloxPage", json!({ "kind": "group", "id": id })))));
+        .child(IconButton::new("club-open", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: "group".into(), id: id.to_string() }))));
     let who = surface()
         .overflow_hidden()
         .flex()
@@ -1991,7 +1992,7 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
             )
         })
         .when((matches!(pf.got, Some(Ok(_))) || matches!(pf.person, Some((_, Some(Ok(_)))))) && over.is_none() && pf.folk.is_none(), |d| {
-            d.child(IconButton::new("pf-open", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send("openProfile", json!({ "userId": user })))))
+            d.child(IconButton::new("pf-open", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenProfile { user_id: user as i64 }))))
         });
 
     let body: AnyElement = if let Some(view) = over {
@@ -3022,7 +3023,7 @@ fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Context<Root>) -
     let me = signed.as_ref().map(|s| s.1).unwrap_or(0);
     let my_name = buyer(root);
     let said = |colour: u32, text: String| div().text_size(px(T_M)).text_color(c(colour)).child(text);
-    let on_roblox = || Button::new("item-open", root.tr("shop.open")).icon("external").on_click(cx.listener(move |r, _, _, _| r.send("openRobloxPage", json!({ "kind": kind, "id": id }))));
+    let on_roblox = || Button::new("item-open", root.tr("shop.open")).icon("external").on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: kind.to_string(), id: id.to_string() })));
 
     let price_of = |p: i64| {
         if p == 0 {
@@ -3203,7 +3204,7 @@ fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Context<Root>) -
                 .when(!w.about.is_empty(), |d| d.child(div().max_h(px(100.)).overflow_hidden().text_size(px(T_M)).text_color(c(TEXT_2)).line_height(px(20.)).child(w.about.clone()))),
         )
         .children(facts_side)
-        .when(matches!(&view.offer, Some(Ok(o)) if o.open), |d| d.child(IconButton::new("item-ext", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send("openRobloxPage", json!({ "kind": kind, "id": id }))))));
+        .when(matches!(&view.offer, Some(Ok(o)) if o.open), |d| d.child(IconButton::new("item-ext", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: kind.to_string(), id: id.to_string() })))));
 
     let have: AnyElement = match &view.owners {
         None if signed.is_none() => div().into_any_element(),
@@ -3800,7 +3801,7 @@ fn frees(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElement {
             let act = if f.shop || (f.known && f.place == 0) {
                 Button::new(("free-shop", n), root.tr("shop.open")).small().on_click(cx.listener(move |r, _, _, cx| {
                     cx.stop_propagation();
-                    r.send("openRobloxPage", json!({ "kind": "asset", "id": id }));
+                    r.send(Cmd::OpenRobloxPage { kind: "asset".into(), id: id.to_string() });
                 }))
             } else {
                 let (place, game) = (f.place, f.game.clone());
@@ -3817,7 +3818,7 @@ fn frees(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElement {
                 .rounded(px(R_L + 4.))
                 .flex()
                 .flex_col()
-                .on_click(cx.listener(move |r, _, _, _| r.send("openRobloxPage", json!({ "kind": "asset", "id": id }))))
+                .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: "asset".into(), id: id.to_string() })))
                 .child(
                     tile_said(tile_w - 14., &f.pic, f.name.clone(), false, Some(root.tr("news.noPicture").into()), cx)
                         .flex_1()

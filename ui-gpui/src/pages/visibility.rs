@@ -2,6 +2,7 @@
 // account's own Roblox privacy settings (Settings › Privacy › Visibility), read and written from here (roblox.rs's
 // visibility and set_visibility) with the sign-in the app hands over for each account ("robloxSignIn"). "No one" for
 // online is how an account appears offline to everybody. Nothing is kept by Bloxkeep.
+use bk_base::cmd::Cmd;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
@@ -44,7 +45,7 @@ fn why(r: &Root, row: &Value) -> String {
 async fn signs(link: crate::link::Link, ids: Vec<String>) -> Vec<(String, Option<String>)> {
     let mut out = Vec::new();
     for id in ids {
-        let got = link.call("robloxSignIn", json!({ "id": id })).await.ok().and_then(Result::ok);
+        let got = link.call(Cmd::RobloxSignIn { id: Some(id.to_string()) }).await.ok().and_then(Result::ok);
         let cookie = got.filter(|v| s(v, "id") == id).map(|v| s(&v, "cookie").to_string()).filter(|c| !c.is_empty());
         out.push((id, cookie));
     }

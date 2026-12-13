@@ -8,6 +8,7 @@
 // The other shelves are the account's whose tab is shown, as Roblox's inventory has them: accessories, clothing, body
 // parts, animations, emotes (the avatar editor's own groups, roblox::SHELVES) and badges, fifty at a time, newest
 // first. A thing opens its page on Roblox.
+use bk_base::cmd::Cmd;
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -86,7 +87,7 @@ fn open_edit(r: &mut Root, id: i64, account: String, name: String, window: &mut 
     r.owned.edit = Some(Edit { id, account: account.clone(), cookie: None, info: None, busy: false });
     r.ps_name.update(cx, |s, cx| s.set_value(name, window, cx));
     cx.notify();
-    let rx = link.call("robloxSignIn", json!({ "id": account }));
+    let rx = link.call(Cmd::RobloxSignIn { id: Some(account.to_string()) });
     crate::ask::answer(rx, cx, move |r, got, cx| {
         let cookie = got.ok().and_then(Result::ok).map(|v| s(&v, "cookie").to_string()).unwrap_or_default();
         let unsigned = r.tr("ps.noSign");
@@ -332,7 +333,7 @@ fn load(r: &mut Root, fresh: bool, cx: &mut Context<Root>) {
     }
     let Some(link) = r.link.clone() else { return };
     r.owned.loading = true;
-    let rx = link.call("ownedServers", json!({ "fresh": fresh }));
+    let rx = link.call(Cmd::OwnedServers { fresh });
     cx.spawn(async move |this, cx| {
         let got = match rx.await {
             Ok(Ok(v)) => Ok(v),
@@ -488,7 +489,7 @@ fn things(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
                     None => d.child(icon("image", 20., c(DIM))),
                 }))
                 .child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).line_clamp(2).child(t.name.clone()))
-                .on_click(cx.listener(move |r, _, _, _| r.send("openRobloxPage", json!({ "kind": kind, "id": id }))))
+                .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: kind.to_string(), id: id.to_string() })))
                 .into_any_element()
         })
         .collect();

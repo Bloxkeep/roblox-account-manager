@@ -399,10 +399,10 @@ impl App {
     }
 
     /// The entries the page's filters leave, newest first (ones noted at the same moment: the later first).
-    pub fn shown_activity(&self, a: &Value) -> Res<Vec<ActivityEntry>> {
+    pub fn shown_activity(&self, account: Option<String>, group: Option<String>) -> Res<Vec<ActivityEntry>> {
         self.add_locked_activity();
-        let account: Option<Guid> = a.get("account").and_then(Value::as_str).and_then(|s| Guid::parse_str(s).ok());
-        let group: Option<String> = a.get("group").and_then(Value::as_str).filter(|g| ACTIVITY_GROUPS.contains(g)).map(str::to_string);
+        let account: Option<Guid> = account.and_then(|s| Guid::parse_str(&s).ok());
+        let group: Option<String> = group.filter(|g| ACTIVITY_GROUPS.contains(&g.as_str()));
         let list = self.vault(|d| d.activity.clone())?;
         let mut shown: Vec<(usize, ActivityEntry)> = list
             .into_iter()
@@ -414,11 +414,11 @@ impl App {
     }
 
     /// {account?, group?, limit?}: a page of the list, how many there are, and the accounts it names (for the filter).
-    pub fn activity_list(&self, a: &Value) -> Res<Value> {
-        let shown = self.shown_activity(a)?;
-        let limit = crate::core::app::controller::long(a, "limit").clamp(ACTIVITY_PAGE, MAX_ACTIVITY as i64) as usize;
+    pub fn activity_list(&self, account: Option<String>, group: Option<String>, limit: i64, offset: i64) -> Res<Value> {
+        let shown = self.shown_activity(account, group)?;
+        let limit = limit.clamp(ACTIVITY_PAGE, MAX_ACTIVITY as i64) as usize;
         // (A page further on: from `offset`, the ones before it not read.)
-        let offset = crate::core::app::controller::long(a, "offset").max(0) as usize;
+        let offset = offset.max(0) as usize;
         let mut page: Vec<ActivityEntry> = shown.iter().skip(offset).take(limit).cloned().collect();
         if self.name_activity_games(&mut page) {
             self.store_activity_names(&page);
@@ -661,9 +661,9 @@ impl App {
 
     /// {account?, group?}: every entry the page shows, into a CSV the person picks (newest first, this PC's time
     /// zone). Returns how many, or null when cancelled.
-    pub async fn export_activity(&self, a: &Value) -> Res<Value> {
+    pub async fn export_activity(&self, account: Option<String>, group: Option<String>) -> Res<Value> {
         let token = self.vault_token();
-        let mut shown = self.shown_activity(a)?;
+        let mut shown = self.shown_activity(account, group)?;
         if shown.is_empty() {
             return Err(Fail::user(l::t("There is nothing to export.")));
         }

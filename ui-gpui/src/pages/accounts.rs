@@ -3,6 +3,7 @@
 // opened by Bloxkeep too), then the accounts not open. Any tile or card is a tick box;
 // the bar at the foot plays, rejoins or closes those picked. The commands are the app's (launch, closeAccounts,
 // hideWindows, showWindows, monitorAct, cancelRejoin, resolveGame, openProfile, openAppeal), as the web page sends them.
+use bk_base::cmd::Cmd;
 use crate::threads::Hold;
 use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
@@ -801,7 +802,7 @@ fn pid_el(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Option<Statefu
                     // A window Bloxkeep didn't open: copied by its window (MonitorView.tsx's Copy PID).
                     let hwnd = a.foreign.as_deref().unwrap_or_default().to_string();
                     d.on_click(cx.listener(move |r, _, _, cx| {
-                        r.send("monitorAct", json!({ "id": hwnd, "what": "copyPid" }));
+                        r.send(Cmd::MonitorAct { id: hwnd.to_string(), what: "copyPid".into() });
                         r.toast = Some((r.tr("t.copiedPid"), "ok".into()));
                         cx.notify();
                     }))
@@ -824,17 +825,17 @@ fn action(root: &Root, a: &AccountDto, at: &str, cx: &mut Context<Root>) -> Opti
     let id = id_of(a);
     let key = SharedString::from(format!("{at}-act-{id}"));
     let b = if held(a) {
-        Button::new(key, root.tr("card.botCheck")).icon("shield").tint().on_click(cx.listener(move |r, _, _, _| r.send("solveBotCheck", json!({ "id": id }))))
+        Button::new(key, root.tr("card.botCheck")).icon("shield").tint().on_click(cx.listener(move |r, _, _, _| r.send(Cmd::SolveBotCheck { id: id.to_string() })))
     } else if is_kicked(a) {
         let me = vec![a.clone()];
         Button::new(key, root.tr("card.rejoinNow")).icon("repeat").tint().tip(root.tr("card.rejoinNowTip")).on_click(cx.listener(move |r, _, _, cx| r.rejoin(&me, cx)))
     } else if is_local(a) || launching(a) {
         Button::new(key, root.tr("card.close")).icon("power").on_click(cx.listener(move |r, _, _, cx| close(r, vec![id.clone()], false, cx)))
     } else if rejoin_wait(a).is_some() {
-        Button::new(key, root.tr("rj.cancel")).icon("x").tip(root.tr("rj.cancelTip")).on_click(cx.listener(move |r, _, _, _| r.send("cancelRejoin", json!({ "id": id }))))
+        Button::new(key, root.tr("rj.cancel")).icon("x").tip(root.tr("rj.cancelTip")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::CancelRejoin { id: id.to_string() })))
     } else if banned(a) {
         // Play skips it, so its button is Roblox's appeal page, signed in as it.
-        Button::new(key, root.tr("card.appeal")).icon("external").tip(root.tr("card.appealTip")).on_click(cx.listener(move |r, _, _, _| r.send("openAppeal", json!({ "id": id }))))
+        Button::new(key, root.tr("card.appeal")).icon("external").tip(root.tr("card.appealTip")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenAppeal { id: id.to_string() })))
     } else if signed_out(a) {
         let vng = a.realm.as_str() == "vng";
         let (name, user) = (label(a), a.username.as_str().to_string());
@@ -1239,7 +1240,7 @@ fn ask_delete(r: &mut Root, ids: Vec<String>, names: Vec<String>, window: &mut W
     let (title, text) = (r.i18n.tn("t.deleteTitle", n, &[("n", &n.to_string())]), r.i18n.tn("t.deleteQ", n, &[("n", &n.to_string()), ("list", &list)]));
     r.confirm(title, text, r.tr("t.deleteOk"), true, None, window, cx, move |r, cx| {
         let gone = ids.clone();
-        act(r, "deleteAccounts", json!({ "ids": ids }), cx, move |r, v| {
+        act(r, Cmd::DeleteAccounts { ids: ids.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
             for id in &gone {
                 r.selected.remove(id);
             }
@@ -1766,7 +1767,7 @@ fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx: &mut Cont
             let tip: SharedString = root.tr(&format!("layout.{key}")).into();
             view_choice(SharedString::from(format!("acc-layout-{key}")), mark, !root.acc_win && rows == list).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()).on_click(cx.listener(move |r, _, _, cx| {
                 cx.default_global::<menu::Ui>().list = Some(list);
-                r.send("setSettings", json!({ "layout": key }));
+                r.send(Cmd::SetSettings(json!({ "layout": key })));
                 set_win_view(r, false);
                 cx.notify();
             }))
@@ -1847,7 +1848,7 @@ fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx: &mut Cont
                         st.sort = key.to_string();
                     }
                 });
-                r.send("setSettings", json!({ "sort": key }));
+                r.send(Cmd::SetSettings(json!({ "sort": key })));
                 cx.notify();
             });
             (root.tr(&format!("sort.{key}")), how == key, f)
@@ -2030,7 +2031,7 @@ fn refresh(r: &mut Root, cx: &mut Context<Root>) {
     }
     let Some(link) = r.link.clone() else { return };
     cx.default_global::<menu::Ui>().refreshing = true;
-    let rx = link.call("refreshPresence", json!({}));
+    let rx = link.call(Cmd::RefreshPresence);
     answer(rx, cx, move |r, answer, cx| {
         cx.default_global::<menu::Ui>().refreshing = false;
         match answer {
@@ -2117,7 +2118,7 @@ fn tools_menu(root: &Root, all: &[AccountDto], cx: &mut Context<Root>) -> Div {
     lines.push(Some(("power", root.tr("m.closeAll"), true, act(|r, window, cx| r.close_all(false, window, cx)))));
     lines.push(Some(("x", root.tr("m.killAll"), true, act(|r, window, cx| r.close_all(true, window, cx)))));
     lines.push(None);
-    lines.push(Some(("book", root.tr("help.title"), false, act(|r, _, _| r.send("openGuide", json!({}))))));
+    lines.push(Some(("book", root.tr("help.title"), false, act(|r, _, _| r.send(Cmd::OpenGuide)))));
     icon_menu(root, "acc-tools", IconButton::new("acc-tools-btn", "more").size(38.).tip(root.tr("acc.moreTip")), 280., lines, cx)
 }
 
@@ -2133,7 +2134,7 @@ fn add_menu(root: &Root, cx: &mut Context<Root>) -> Div {
         Some(("folder", root.tr("m.importVault"), false, act(|r, window, cx| crate::pages::import_vault::open(r, window, cx)))),
         Some(("download", root.tr("m.importRam"), false, act(|r, window, cx| crate::pages::import_vault::open_ram(r, window, cx)))),
         None,
-        Some(("external", root.tr("m.openWeb"), false, act(|r, _, _| r.send("openWebsiteBlank", json!({}))))),
+        Some(("external", root.tr("m.openWeb"), false, act(|r, _, _| r.send(Cmd::OpenWebsiteBlank)))),
     ];
     icon_menu(root, "acc-addmore", IconButton::new("acc-addmore-btn", "chevronDown").size(38.).primary().tip(root.tr("acc.addMoreTip")), 320., lines, cx)
 }
@@ -2261,7 +2262,10 @@ fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, lines: usize, m
     let win_btn = (!win_ids.is_empty()).then(|| {
         let label = root.tr(if any_hidden { "card.showWindow" } else { "ui.hideWin" });
         let mark = if any_hidden { "eye" } else { "eyeOff" };
-        let act = cx.listener(move |r: &mut Root, _: &ClickEvent, _, _| r.send(if any_hidden { "showWindows" } else { "hideWindows" }, json!({ "ids": win_ids })));
+        let act = cx.listener(move |r: &mut Root, _: &ClickEvent, _, _| {
+            let ids = win_ids.clone();
+            r.send(if any_hidden { Cmd::ShowWindows { ids } } else { Cmd::HideWindows { ids } })
+        });
         // (An icon on every lane, its words the tip: lanes side by side look the same whatever their width.)
         IconButton::new(("lane-win", i), mark).size(30.).tip(label).on_click(act).into_any_element()
     });
@@ -2274,10 +2278,10 @@ fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, lines: usize, m
             let (ids, hs) = (close_ids.clone(), strays.clone());
             let go = move |r: &mut Root, _: &mut Context<Root>| {
                 if !ids.is_empty() {
-                    r.send("closeAccounts", json!({ "ids": ids, "force": false }));
+                    r.send(Cmd::CloseAccounts { force: false, ids: ids.iter().map(|x| x.to_string()).collect() });
                 }
                 for h in &hs {
-                    r.send("monitorAct", json!({ "id": h, "what": "close" }));
+                    r.send(Cmd::MonitorAct { id: h.to_string(), what: "close".into() });
                 }
             };
             if n < 2 {
@@ -2324,15 +2328,15 @@ fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, lines: usize, m
     if !wins.is_empty() {
         let hs: Vec<String> = wins.iter().map(|(h, _)| h.clone()).collect();
         let (front, back) = (hs.clone(), hs);
-        win_tools.push(tool("lane-front", "winFront", root.tr("mon.frontAll")).on_click(cx.listener(move |r, _, _, _| r.send("monitorLane", json!({ "ids": front, "what": "front" })))).into_any_element());
-        win_tools.push(tool("lane-back", "winBack", root.tr("mon.backAll")).on_click(cx.listener(move |r, _, _, _| r.send("monitorLane", json!({ "ids": back, "what": "back" })))).into_any_element());
+        win_tools.push(tool("lane-front", "winFront", root.tr("mon.frontAll")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::MonitorLane { ids: front.iter().map(|x| x.to_string()).collect(), what: "front".into() }))).into_any_element());
+        win_tools.push(tool("lane-back", "winBack", root.tr("mon.backAll")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::MonitorLane { ids: back.iter().map(|x| x.to_string()).collect(), what: "back".into() }))).into_any_element());
         let flip: Vec<String> = wins.iter().filter(|(_, m)| *m != any_up).map(|(h, _)| h.clone()).collect();
         let what = if any_up { "minimize" } else { "restore" };
         win_tools.push(
             tool("lane-min", if any_up { "winMin" } else { "winRestore" }, root.tr(if any_up { "mon.minAll" } else { "mon.restoreAll" }))
                 .on_click(cx.listener(move |r, _, _, _| {
                     for h in &flip {
-                        r.send("monitorAct", json!({ "id": h, "what": what }));
+                        r.send(Cmd::MonitorAct { id: h.to_string(), what: what.to_string() });
                     }
                 }))
                 .into_any_element(),
@@ -2540,7 +2544,7 @@ fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Option<char>, co
             IconButton::new(SharedString::from(format!("tile-min-{id}")), if minimized { "winRestore" } else { "winMin" })
                 .size(30.)
                 .tip(root.tr(if minimized { "mon.restore" } else { "mon.minimize" }))
-                .on_click(cx.listener(move |r, _, _, _| r.send("monitorAct", json!({ "id": h, "what": what })))),
+                .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::MonitorAct { id: h.to_string(), what: what.to_string() }))),
         )
     });
     let group = SharedString::from(format!("tile-{id}"));
@@ -2573,7 +2577,7 @@ fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Option<char>, co
                 toggle(r, &pick, e.modifiers().shift, cx);
                 cx.notify();
             } else if let Some(h) = &front {
-                r.send("monitorAct", json!({ "id": h, "what": "show" }));
+                r.send(Cmd::MonitorAct { id: h.to_string(), what: "show".into() });
             } else if !other {
                 toggle(r, &pick, false, cx);
                 cx.notify();
@@ -2790,7 +2794,7 @@ fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Option<char>, co
                                 IconButton::new(SharedString::from(format!("tile-close-{id}")), "power")
                                     .size(30.)
                                     .tip(root.tr("mon.close"))
-                                    .on_click(cx.listener(move |r, _, _, _| r.send("monitorAct", json!({ "id": h, "what": "close" })))),
+                                    .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::MonitorAct { id: h.to_string(), what: "close".into() }))),
                             ))
                         }),
                 ),
@@ -2798,9 +2802,9 @@ fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Option<char>, co
 }
 
 /// A command for the picked accounts; the app's refusal is said as a notice.
-fn act(r: &mut Root, cmd: &'static str, args: Value, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value) + 'static) {
+fn act(r: &mut Root, cmd: Cmd, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value) + 'static) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(cmd, args);
+    let rx = link.call(cmd);
     answer(rx, cx, move |r, answer, cx| {
         match answer {
             Ok(Ok(v)) => done(r, v),
@@ -2892,7 +2896,7 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         w.close_dialog(cx);
                         let _ = done.update(cx, |r, cx| {
                             let ids = r.order_edit.clone();
-                            act(r, "setLaunchOrder", json!({ "ids": ids }), cx, |_, _| {});
+                            act(r, Cmd::SetLaunchOrder { ids: ids.iter().map(|x| x.to_string()).collect() }, cx, |_, _| {});
                         });
                     })),
             )
@@ -2902,7 +2906,7 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 /// Every Roblox window laid out on the main screen, as Settings › Launching says, and how many were (app.js's arrange).
 pub fn arrange(r: &mut Root, cx: &mut Context<Root>) {
     let monitor = Some(&r.state.monitors).and_then(|l| l.iter().find(|m| m.primary)).map_or(0, |m| m.index as i64);
-    act(r, "arrangeWindows", json!({ "monitor": monitor }), cx, |r, v| {
+    act(r, Cmd::ArrangeWindows { monitor: monitor as i64 }, cx, |r, v| {
         let n = v.as_i64().unwrap_or(0);
         r.toast = Some(if n > 0 { (r.i18n.tn("t.arranged", n, &[("n", &n.to_string())]), "ok".into()) } else { (r.tr("t.noWindows"), "info".into()) });
     });
@@ -2910,7 +2914,7 @@ pub fn arrange(r: &mut Root, cx: &mut Context<Root>) {
 
 /// Close these accounts' windows (or end them, forced), and say how many (app.js's closeIds).
 fn close(r: &mut Root, ids: Vec<String>, force: bool, cx: &mut Context<Root>) {
-    act(r, "closeAccounts", json!({ "ids": ids, "force": force }), cx, move |r, v| {
+    act(r, Cmd::CloseAccounts { force, ids: ids.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
         let n = v.as_i64().unwrap_or(0);
         r.toast = Some(if n > 0 { (r.i18n.tn(if force { "t.killing" } else { "t.closing" }, n, &[("n", &n.to_string())]), "ok".into()) } else { (r.tr("t.noneRunning"), "info".into()) });
     });
@@ -2919,7 +2923,7 @@ fn close(r: &mut Root, ids: Vec<String>, force: bool, cx: &mut Context<Root>) {
 /// Copies one thing of an account's (the app puts it on the clipboard) and says what; a 2FA code says how long it
 /// still works (app.js's copy).
 pub fn copy(r: &mut Root, id: String, field: &'static str, cx: &mut Context<Root>) {
-    act(r, "copy", json!({ "id": id, "field": field }), cx, move |r, v| {
+    act(r, Cmd::Copy { field: field.to_string(), id: id.to_string() }, cx, move |r, v| {
         if v.is_null() {
             return;
         }
@@ -2941,7 +2945,7 @@ pub fn copy(r: &mut Root, id: String, field: &'static str, cx: &mut Context<Root
 /// Asks Roblox whether these accounts are still signed in, and says how many are, how many need signing in again, how
 /// many couldn't be asked; the ones Roblox holds back (a warning to accept) are said apart (app.js's checkAccounts).
 fn check_accounts(r: &mut Root, ids: Vec<String>, cx: &mut Context<Root>) {
-    act(r, "checkAccounts", json!({ "ids": ids }), cx, |r, v| {
+    act(r, Cmd::CheckAccounts { ids: ids.iter().map(|x| x.to_string()).collect() }, cx, |r, v| {
         if !v.is_object() {
             return;
         }
@@ -3017,7 +3021,7 @@ fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -> Div {
                 .when(all_main, |d| d.child(icon("check", 14., c(TEXT))))
                 .on_click(cx.listener(move |r, _, _, cx| {
                     r.acc_menu = false;
-                    r.send("setMain", json!({ "ids": ids, "on": !all_main }));
+                    r.send(Cmd::SetMain { on: !all_main, ids: ids.iter().map(|x| x.to_string()).collect() });
                     cx.notify();
                 })),
         );
@@ -3027,7 +3031,7 @@ fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -> Div {
         let ids = ids.clone();
         menu = menu.child(row("am-app", "monitor", root.tr("dock.openAppTip"), false).on_click(cx.listener(move |r, _, _, cx| {
             r.acc_menu = false;
-            r.launch("launch", json!({ "ids": ids, "appOnly": true, "placeInput": "", "jobId": "" }), false, cx);
+            r.launch(Cmd::Launch { ids: ids.iter().map(|x| x.to_string()).collect(), app_only: true, force: false, place_input: "".into(), job_id: "".into() }, false, cx);
             cx.notify();
         })));
     }
@@ -3041,21 +3045,21 @@ fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -> Div {
         if can_hide {
             menu = menu.child(row("am-hide-all", "eyeOff", root.tr("m.hideAll"), false).on_click(cx.listener(|r, _, _, cx| {
                 r.acc_menu = false;
-                r.send("hideWindows", json!({}));
+                r.send(Cmd::HideWindows { ids: Vec::new() });
                 cx.notify();
             })));
         }
         if can_show {
             menu = menu.child(row("am-show-all", "eye", root.tr("m.showAll"), false).on_click(cx.listener(|r, _, _, cx| {
                 r.acc_menu = false;
-                r.send("showWindows", json!({}));
+                r.send(Cmd::ShowWindows { ids: Vec::new() });
                 cx.notify();
             })));
         }
         let monitor = Some(&root.state.monitors).and_then(|l| l.iter().find(|m| m.primary)).map_or(0, |m| m.index as i64);
         menu = menu.child(row("am-arrange", "grid", root.tr("m.arrange"), false).on_click(cx.listener(move |r, _, _, cx| {
             r.acc_menu = false;
-            act(r, "arrangeWindows", json!({ "monitor": monitor }), cx, |r, v| {
+            act(r, Cmd::ArrangeWindows { monitor: monitor as i64 }, cx, |r, v| {
                 let n = v.as_i64().unwrap_or(0);
                 r.toast = Some(if n > 0 { (r.i18n.tn("t.arranged", n, &[("n", &n.to_string())]), "ok".into()) } else { (r.tr("t.noWindows"), "info".into()) });
             });
@@ -3068,12 +3072,12 @@ fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -> Div {
             .child(line())
             .child(row("am-hide", if any_hidden { "eye" } else { "eyeOff" }, root.tr(if any_hidden { "m.showWindow" } else { "m.hideWindow" }), false).on_click(cx.listener(move |r, _, _, cx| {
                 r.acc_menu = false;
-                r.send(if any_hidden { "showWindows" } else { "hideWindows" }, json!({ "ids": ids }));
+                r.send(if any_hidden { Cmd::ShowWindows { ids: ids.clone() } } else { Cmd::HideWindows { ids: ids.clone() } });
                 cx.notify();
             })))
             .child(row("am-switch", "shuffle", root.tr("m.switchServer"), false).on_click(cx.listener(move |r, _, _, cx| {
                 r.acc_menu = false;
-                r.send("switchServer", json!({ "ids": ids2 }));
+                r.send(Cmd::SwitchServer { ids: ids2.iter().map(|x| x.to_string()).collect() });
                 cx.notify();
             })));
     }
@@ -3095,7 +3099,7 @@ fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -> Div {
             // roblox.com signed in as this account, in a window of Bloxkeep's own.
             menu = menu.child(row("am-web", "globe", root.tr("m.website"), false).on_click(cx.listener(move |r, _, _, cx| {
                 r.acc_menu = false;
-                r.send("openWebsite", json!({ "id": id }));
+                r.send(Cmd::OpenWebsite { page: String::new(), place_id: 0, id: id.to_string() });
                 cx.notify();
             })));
         }
@@ -3156,7 +3160,7 @@ fn want_strips(root: &Root, cx: &mut Context<Root>) {
         return;
     }
     *asked = Some(std::time::Instant::now());
-    let rx = link.call("todayStrips", json!({}));
+    let rx = link.call(Cmd::TodayStrips);
     cx.spawn(async move |_, cx| {
         if let Some(d) = rx.await.ok().and_then(Result::ok) {
             *STRIPS.hold() = Some((std::sync::Arc::new(d), std::time::Instant::now()));
@@ -3353,7 +3357,7 @@ fn main_button(root: &Root, a: &AccountDto, at: &str, size: f32, cx: &mut Contex
             .cursor_pointer()
             .child(icon2("star", (size * 0.48).round().min(20.), c(if on { FACE } else { TEXT_2 }), if on { c(FACE) } else { ca(WHITE, 0.) }))
             .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-            .on_click(cx.listener(move |r, _, _, _| r.send("setMain", json!({ "ids": [id.clone()], "on": !on })))),
+            .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::SetMain { on: !on, ids: vec![id.clone().to_string()] }))),
     )
 }
 
@@ -3745,7 +3749,7 @@ fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Context<Root>) -
         .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.i18n.tv("ui.nPicked", &[("n", &n.to_string())])))
         .when_some(profile, |d, user_id| {
             d.child(IconButton::new("bar-profile", "external").size(32.).tip(root.tr("ui.profile")).on_click(cx.listener(move |r, _, _, _| {
-                r.send("openProfile", json!({ "userId": user_id }))
+                r.send(Cmd::OpenProfile { user_id: user_id as i64 })
             })))
         });
 
@@ -3808,7 +3812,7 @@ fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Context<Root>) -
             }))
             // While accounts are being opened one after another: Stop, in Play's place.
             .child(div().flex_none().child(if opening {
-                Button::new("bar-stop", root.tr("dock.stop")).icon("stop").danger().on_click(cx.listener(|r, _, _, _| r.send("cancelLaunch", json!({}))))
+                Button::new("bar-stop", root.tr("dock.stop")).icon("stop").danger().on_click(cx.listener(|r, _, _, _| r.send(Cmd::CancelLaunch)))
             } else {
                 Button::new("bar-play", if k > 1 { format!("{verb} ({k})") } else { verb })
                     .icon(if has_game { "play" } else { "screens" })

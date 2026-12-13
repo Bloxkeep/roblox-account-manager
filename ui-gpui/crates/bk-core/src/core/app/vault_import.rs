@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::App;
 use super::backup::same_path;
-use super::controller::{JsonKind, bool_of, error_text, has, str_of};
+use super::controller::error_text;
 use super::presets::{MAX_PRESET_NAME, MAX_PRESETS, PRESET_SERVERS, RESTART_CHOICES};
 use super::other_import::RamKind;
 use super::settings::open_file_dialog;
@@ -441,12 +441,12 @@ impl App {
     }
 
     /// The import command: the merge itself is `merge_import`; then saved, shown and checked.
-    pub fn vault_import_apply(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub fn vault_import_apply(self: &Rc<Self>, token: String, keys: Vec<i64>, presets: bool) -> Res<Value> {
         let vault = self.require_vault_ref()?;
         let usable = {
             let session = self.vault_import.vault_import.borrow();
             match session.as_ref() {
-                Some(s) => Arc::ptr_eq(&s.owner, &vault) && str_of(a, "token") == s.token,
+                Some(s) => Arc::ptr_eq(&s.owner, &vault) && token == s.token,
                 None => false,
             }
         };
@@ -458,16 +458,14 @@ impl App {
             ));
             return Err(Fail::user(l::t("The file was closed because it was open too long. Open it again.")));
         }
-        let keys: HashSet<i32> = if has(a, "keys", JsonKind::Array) {
-            a["keys"].as_array().into_iter().flatten().filter_map(|e| e.as_i64()).filter_map(|v| i32::try_from(v).ok()).collect()
-        } else {
-            HashSet::new()
+        let keys: HashSet<i32> = {
+            keys.iter().filter_map(|v| i32::try_from(*v).ok()).collect()
         };
         let result = {
             let session = self.vault_import.vault_import.borrow();
             let source = &session.as_ref().expect("checked above").data;
             let mut target = vault.data();
-            merge_import(&mut target, source, &keys, bool_of(a, "presets"))
+            merge_import(&mut target, source, &keys, presets)
         };
         self.drop_vault_import(false); // the token is good once
         self.persist();

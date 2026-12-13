@@ -2,6 +2,7 @@
 // updating Roblox, what the Multi-Roblox check found, the builds seen here. And the settings Bloxkeep gives Roblox before
 // it opens (RobloxConfig), shown at the top of Staying in game. A question the old page asked in a box (update with
 // windows open) is asked in place under its row; the accounts picker opens under its row too.
+use bk_base::cmd::Cmd;
 use super::*;
 use crate::time::civil;
 
@@ -51,7 +52,7 @@ pub(super) fn link_text(id: impl Into<ElementId>, text: String, cx: &mut Context
 
 /// Check for a Bloxkeep update, from the Multi-Roblox check: the answer is said in a toast.
 fn check_bloxkeep(r: &mut Root, cx: &mut Context<Root>) {
-    r.ask("checkUpdates", Value::Null, cx, |r, _| {
+    r.ask(Cmd::CheckUpdates, cx, |r, _| {
         let u = r.state.update.clone();
         let v = u.version.as_deref().unwrap_or_default().to_string();
         let p = u.progress.to_string();
@@ -75,7 +76,7 @@ fn check_bloxkeep(r: &mut Root, cx: &mut Context<Root>) {
 
 fn update_roblox(r: &mut Root, cx: &mut Context<Root>) {
     let l = r.state.roblox_version.updater.as_ref().map(|v| v.as_str()).unwrap_or_default().to_string();
-    r.ask("updateRoblox", Value::Null, cx, move |r, _| {
+    r.ask(Cmd::UpdateRoblox, cx, move |r, _| {
         let text = r.i18n.tv("rbx.updateStarted", &[("l", &l)]);
         r.toast = Some((text, "info".into()));
     });
@@ -153,7 +154,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                                 .flex()
                                 .gap(px(8.))
                                 .child(Button::new("rw-check", root.tr("rw.checkBloxkeep")).small().on_click(cx.listener(|r, _, _, cx| check_bloxkeep(r, cx))))
-                                .child(Button::new("ru-hide", root.tr("ru.hide")).small().quiet().on_click(cx.listener(|r, _, _, _| r.send("hideRobloxClosed", Value::Null)))),
+                                .child(Button::new("ru-hide", root.tr("ru.hide")).small().quiet().on_click(cx.listener(|r, _, _, _| r.send(Cmd::HideRobloxClosed)))),
                         ),
                 ),
         );
@@ -243,7 +244,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         ));
         if asking == Some("rbx-reopen") {
             card.push(question(root, "rbx-reopen-q", root.tr("rbx.reopenTitle"), reopen_q, root.tr("rbx.reopenOk"), false, cx, |r, cx| {
-                r.ask("updateAndReopen", Value::Null, cx, |_, _| {})
+                r.ask(Cmd::UpdateAndReopen, cx, |_, _| {})
             }));
         }
     }
@@ -293,7 +294,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .items_center()
             .gap(px(12.))
             .child(badge(word.1.clone(), grey(word.0)))
-            .child(Button::new("rw-how", root.tr("rw.how")).small().quiet().icon_end("external").on_click(cx.listener(|r, _, _, _| r.send("openRobloxWatch", Value::Null)))),
+            .child(Button::new("rw-how", root.tr("rw.how")).small().quiet().icon_end("external").on_click(cx.listener(|r, _, _, _| r.send(Cmd::OpenRobloxWatch)))),
     )];
     let next = w.next.as_ref();
     if let Some((tone, words)) = next.and_then(|n| watch_word(root, &n.check, false, "rw")) {
@@ -358,7 +359,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                         // (Roblox writes them for game creators, RobloxPage.tsx says.)
                         .tip(format!("{}, {}", root.tr("ru.notes"), root.tr("ru.notesHint")))
                         .icon_end("external")
-                        .on_click(cx.listener(move |r, _, _, _| r.send("openReleaseNotes", json!({ "version": version.clone() })))),
+                        .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenReleaseNotes { version: version.clone().to_string() }))),
                 )
                 .into_any_element(),
         );
@@ -429,7 +430,7 @@ pub(crate) fn move_old_afk_farming(r: &mut crate::shell::Root) {
         && set.split_cores;
     crate::prefs::set("afkFarming512", json!(true));
     if old {
-        r.send("setSettings", json!({ "ramLimitMb": 512, "fastFlags": true }));
+        r.send(Cmd::SetSettings(json!({ "ramLimitMb": 512, "fastFlags": true })));
     }
 }
 
@@ -819,7 +820,7 @@ fn main_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     if ids.is_empty() {
                         continue;
                     }
-                    match link.call("setMain", json!({ "ids": ids, "on": enabled })).await {
+                    match link.call(Cmd::SetMain { on: enabled, ids: ids.iter().map(|x| x.to_string()).collect() }).await {
                         Ok(Ok(_)) => {}
                         Ok(Err(e)) => {
                             let _ = this.update(cx, |r, cx| {
@@ -875,7 +876,7 @@ fn rc_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     if ids.is_empty() {
                         continue;
                     }
-                    match link.call("setUseRobloxConfig", json!({ "ids": ids, "enabled": enabled })).await {
+                    match link.call(Cmd::SetUseRobloxConfig { enabled, ids: ids.iter().map(|x| x.to_string()).collect() }).await {
                         Ok(Ok(_)) => {}
                         Ok(Err(e)) => {
                             let _ = this.update(cx, |r, cx| {

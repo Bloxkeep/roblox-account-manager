@@ -1,6 +1,7 @@
 // Work done off the window (a command to the app, an ask of Roblox's) and what comes back, and the toasts that say it:
 // one way for every page. (Presets, the palette and Settings each had their own `ask`, and a hundred places spelled out
 // the wait for an answer by hand: spawn, await, update the window.)
+use bk_base::cmd::Cmd;
 use std::future::Future;
 
 use futures::channel::oneshot::Receiver;
@@ -61,9 +62,9 @@ impl Root {
     }
 
     /// A command whose answer matters: what it returns goes to `done`; a refusal is said in a toast.
-    pub fn ask(&mut self, cmd: &str, args: Value, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value) + 'static) {
+    pub fn ask(&mut self, cmd: Cmd, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value) + 'static) {
         let Some(link) = self.link.clone() else { return };
-        answer(link.call(cmd, args), cx, |r, got, cx| {
+        answer(link.call(cmd), cx, |r, got, cx| {
             match got {
                 Ok(Ok(v)) => done(r, v),
                 Ok(Err(e)) => r.say(e, "bad"),
@@ -74,12 +75,12 @@ impl Root {
     }
 
     /// `ask` for a button that must not send twice (app.js's guards): pressed again before the answer, nothing.
-    pub fn ask_once(&mut self, key: &'static str, cmd: &str, args: Value, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value) + 'static) {
+    pub fn ask_once(&mut self, key: &'static str, cmd: Cmd, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value) + 'static) {
         if self.link.is_none() || !self.in_flight.insert(key) {
             return;
         }
         let Some(link) = self.link.clone() else { return };
-        answer(link.call(cmd, args), cx, move |r, got, cx| {
+        answer(link.call(cmd), cx, move |r, got, cx| {
             r.in_flight.remove(key);
             match got {
                 Ok(Ok(v)) => done(r, v),

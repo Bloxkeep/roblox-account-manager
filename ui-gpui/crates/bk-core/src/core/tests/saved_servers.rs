@@ -18,7 +18,11 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     let (app, _said) = quiet_app();
     unlock(&app).await;
     let list = || -> Vec<SavedServer> { app.vault(|d| d.settings.saved_servers.clone()).unwrap_or_default() };
-    let save = |args: Value| app.save_server(&args).err().map(|e| e.to_string());
+    let save = |args: Value| {
+        let text = |k: &str| args[k].as_str().unwrap_or_default().to_string();
+        let whole = |k: &str| args[k].as_i64().unwrap_or(0);
+        app.save_server(text("link"), text("code"), text("name"), text("gameName"), whole("placeId"), whole("universeId")).err().map(|e| e.to_string())
+    };
 
     let said = save(json!({ "name": "VIP farm", "link": PRIVATE, "code": "", "gameName": "Blox Fruits" }));
     let l = list();

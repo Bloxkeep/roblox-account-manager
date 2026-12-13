@@ -4,8 +4,8 @@
 // installing; and, with no vault yet, Multi-Roblox alone. The app decides which (vaults.pick, vaults.adding,
 // vaultExists) and answers "unlock" / "createVault" with the opened vault's state, or with its sentence for why not.
 // The picker and the new-vault form also come up over an open vault (Switch vault): Back returns to it.
+use bk_base::cmd::Cmd;
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
 
 use gpui_kit::component::input::{Input, InputState};
 
@@ -214,14 +214,14 @@ pub fn settle(r: &mut Root, cx: &mut Context<Root>) {
     let take = go.unwrap_or(!typed);
     r.lock.updating = Some(take);
     if go.is_none() {
-        r.send("updateAtLock", json!({ "go": take }));
+        r.send(Cmd::UpdateAtLock { go: take });
     }
 }
 
 /// A command of this screen's; the app's refusal is said as a notice.
-fn run(r: &mut Root, cmd: &'static str, args: Value, cx: &mut Context<Root>) {
+fn run(r: &mut Root, cmd: Cmd, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(cmd, args);
+    let rx = link.call(cmd);
     cx.spawn(async move |this, cx| {
         if let Ok(Err(why)) = rx.await {
             let _ = this.update(cx, |r, cx| {
@@ -265,7 +265,7 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.lock.busy = true;
     typed(r);
     cx.notify();
-    let rx = link.call(if create { "createVault" } else { "unlock" }, json!({ "password": pw, "name": name }));
+    let rx = link.call(if create { Cmd::CreateVault { password: pw.to_string(), name: name.to_string() } } else { Cmd::Unlock { password: pw.to_string() } });
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, cx| {
@@ -467,7 +467,7 @@ fn dots() -> impl IntoElement {
 /// The language, top right, before anything is unlocked: the list Settings › Appearance has.
 fn lang_switch(root: &Root, cx: &mut Context<Root>) -> Div {
     let pick = super::settings::chips(root, cx, "lock-lang", crate::lang::picker_items(), &root.i18n.lang, |r, v, cx| {
-        r.send("setLanguage", json!({ "language": v }));
+        r.send(Cmd::SetLanguage { language: v.to_string() });
         cx.notify();
     });
     div().absolute().top(px(18.)).right(px(22.)).child(pick)
@@ -542,9 +542,9 @@ fn go_block(el: impl IntoElement) -> Div {
 }
 
 /// Back, top left: to the open vault (the picker is over it), or out of the new vault's form.
-fn back(root: &Root, cmd: &'static str, cx: &mut Context<Root>) -> Div {
+fn back(root: &Root, cmd: Cmd, cx: &mut Context<Root>) -> Div {
     div().absolute().top(px(18.)).left(px(18.)).child(
-        Button::new("vp-back", root.tr("vault.back")).icon("chevronLeft").on_click(cx.listener(move |r, _, _, cx| run(r, cmd, json!({}), cx))),
+        Button::new("vp-back", root.tr("vault.back")).icon("chevronLeft").on_click(cx.listener(move |r, _, _, cx| run(r, cmd.clone(), cx))),
     )
 }
 
@@ -594,7 +594,7 @@ fn language_lines(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
                 .when(on, |d| d.font_weight(FontWeight::SEMIBOLD).bg(ca(WHITE, 0.05)))
                 .hover(|d| d.bg(ca(WHITE, 0.07)).text_color(c(TEXT)))
                 .on_click(cx.listener(move |r, _, _, cx| {
-                    r.send("tryLanguage", json!({ "language": code }));
+                    r.send(Cmd::TryLanguage { language: code.to_string() });
                     cx.notify();
                 }))
                 .child(name)
@@ -623,7 +623,7 @@ fn language_lines(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
                 .hover(|d| d.bg(c(FACE_HI)))
                 .active(|d| d.bg(c(FACE_DOWN)))
                 .on_click(cx.listener(move |r, _, _, cx| {
-                    r.send("setLanguage", json!({ "language": shown.clone() }));
+                    r.send(Cmd::SetLanguage { language: shown.clone().to_string() });
                     cx.notify();
                 }))
                 .child(root.tr("lock.langGo")),
@@ -651,12 +651,12 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
     let current = v.current.as_deref().unwrap_or_default();
     if mode == Mode::Pick {
         return layer
-            .when(!current.is_empty(), |d| d.child(back(root, "closeVaultPicker", cx)))
+            .when(!current.is_empty(), |d| d.child(back(root, Cmd::CloseVaultPicker, cx)))
             .child(middle(picker(root, window, cx)))
             .into_any_element();
     }
     let adding = adding(root);
-    let layer = layer.when(adding, |d| d.child(back(root, "cancelAddVault", cx)));
+    let layer = layer.when(adding, |d| d.child(back(root, Cmd::CancelAddVault, cx)));
     if root.lock.updating == Some(true) {
         return layer.child(middle(update(root, window, cx))).child(signature(root, cx)).into_any_element();
     }
@@ -737,7 +737,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
                 .child(face(current, &name, v.picture.as_deref(), 30., R_S, 14., cx))
                 .child(div().max_w(px(180.)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(name))
                 .when(!adding && !screen_lock, |d| {
-                    d.child(div().w(px(1.)).h(px(14.)).bg(c(LINE))).child(link("lock-switch", root.tr("vault.switch")).on_click(cx.listener(|r, _, _, cx| run(r, "pickVault", json!({}), cx))))
+                    d.child(div().w(px(1.)).h(px(14.)).bg(c(LINE))).child(link("lock-switch", root.tr("vault.switch")).on_click(cx.listener(|r, _, _, cx| run(r, Cmd::PickVault, cx))))
                 })
                 .into_any_element(),
         );
@@ -845,10 +845,10 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
                 .items_center()
                 .justify_center()
                 .gap(px(10.))
-                .child(link("lock-restore", root.tr("lock.restore")).on_click(cx.listener(|r, _, _, cx| run(r, "restoreBackup", json!({}), cx))))
+                .child(link("lock-restore", root.tr("lock.restore")).on_click(cx.listener(|r, _, _, cx| run(r, Cmd::RestoreBackup, cx))))
                 .when(!create, |d| {
                     d.child(crate::kit::sep())
-                        .child(link("lock-new-vault", root.tr("vault.new")).on_click(cx.listener(|r, _, _, cx| run(r, "addVault", json!({}), cx))))
+                        .child(link("lock-new-vault", root.tr("vault.new")).on_click(cx.listener(|r, _, _, cx| run(r, Cmd::AddVault, cx))))
                 })
                 .into_any_element(),
         );
@@ -862,16 +862,16 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
             line.when(armed, |d| d.child(div().text_size(px(T_M)).line_height(px(17.)).text_color(c(TEXT_2)).text_center().child(root.tr("lock.multiOnlyOn"))))
                 // Roblox was open when it was turned on: it starts once every Roblox is closed.
                 .when(!armed, |d| d.child(root.multi_blocked_note(cx).max_w(px(460.)).px(px(14.)).py(px(10.)).rounded(px(R_M)).bg(ca(WARN, 0.1))))
-                .child(link("lock-multi-off", root.tr("lock.multiOnlyOff")).on_click(cx.listener(|r, _, _, cx| run(r, "multiOnly", json!({ "on": false }), cx))))
+                .child(link("lock-multi-off", root.tr("lock.multiOnlyOff")).on_click(cx.listener(|r, _, _, cx| run(r, Cmd::MultiOnly { on: false }, cx))))
                 .when(root.state.close_to_tray, |d| {
-                    d.child(Button::new("lock-close", root.tr("lock.closeWin")).on_click(cx.listener(|r, _, _, _| r.send("window", json!({ "action": "close" })))))
+                    d.child(Button::new("lock-close", root.tr("lock.closeWin")).on_click(cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "close".into() }))))
                 })
                 .into_any_element()
         } else {
             line.child(link("lock-multi", root.tr("lock.multiOnly")).on_click(cx.listener(|r, _, window, cx| {
                 r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, None, window, cx, |r, cx| {
                     let Some(link) = r.link.clone() else { return };
-                    let rx = link.call("multiOnly", json!({ "on": true }));
+                    let rx = link.call(Cmd::MultiOnly { on: true });
                     answer(rx, cx, move |r, answer, cx| {
                         r.toast = Some(match answer {
                             Ok(Ok(_)) => (r.tr("lock.multiOnlyDone"), "ok".into()),
@@ -946,7 +946,7 @@ fn update(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             d.child(div().mt(px(20.)).child(Button::new("lock-update-later", root.tr("lock.upd.later")).quiet().tip(root.tr("lock.upd.laterTip")).on_click(cx.listener(|r, _, _, cx| {
                 r.lock.updating = Some(false);
                 r.lock.focused = false;
-                r.send("updateAtLock", json!({ "go": false }));
+                r.send(Cmd::UpdateAtLock { go: false });
                 cx.notify();
             }))))
         })
@@ -982,7 +982,7 @@ fn picker(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 Some(p) => div().size(px(128.)).bg(c(RAISED_2)).child(img(ImageSource::Render(p)).size_full().object_fit(ObjectFit::Cover)),
                 None => face(&id, &name, picture, 128., 0., 56., cx),
             })
-            .on_click(cx.listener(move |r, _, _, cx| run(r, "selectVault", json!({ "id": pick }), cx)));
+            .on_click(cx.listener(move |r, _, _, cx| run(r, Cmd::SelectVault { id: pick.to_string() }, cx)));
         // Not the vault open behind the picker: switch away from it first.
         let remove = (id != open).then(|| {
             let (id, name) = (id.clone(), name.clone());
@@ -990,7 +990,7 @@ fn picker(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 IconButton::new(("vp-remove", i), "x").size(30.).filled().round().tip(root.tr("vault.remove")).on_click(cx.listener(move |r, _, window, cx| {
                     let id = id.clone();
                     r.confirm(r.i18n.tv("vault.removeTitle", &[("name", &name)]), r.tr("vault.removeText"), r.tr("vault.removeOk"), true, None, window, cx, move |r, cx| {
-                        run(r, "removeVault", json!({ "id": id }), cx)
+                        run(r, Cmd::RemoveVault { id: id.to_string() }, cx)
                     });
                 })),
             )
@@ -1012,7 +1012,7 @@ fn picker(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .items_center()
                 .justify_center()
                 .child(icon("plus", 44., c(TEXT_2)))
-                .on_click(cx.listener(|r, _, _, cx| run(r, "addVault", json!({}), cx))),
+                .on_click(cx.listener(|r, _, _, cx| run(r, Cmd::AddVault, cx))),
         )
         .child(name_under(root.tr("vault.add"))),
     );
@@ -1034,6 +1034,6 @@ fn picker(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .text_size(px(T_M))
                 .text_color(c(TEXT_2))
                 .child(root.tr("vault.ask"))
-                .child(Switch::new("vault-ask", v.ask).on_toggle(cx.listener(|r, on: &bool, _, cx| run(r, "setAskVault", json!({ "enabled": *on }), cx)))),
+                .child(Switch::new("vault-ask", v.ask).on_toggle(cx.listener(|r, on: &bool, _, cx| run(r, Cmd::SetAskVault { enabled: *on }, cx)))),
         )
 }

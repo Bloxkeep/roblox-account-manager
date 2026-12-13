@@ -12,7 +12,6 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -45,26 +44,9 @@ fn cut(p: &str, n: usize) -> String {
 }
 
 pub async fn run(c: &mut Checks, _dir: &str) {
-    // The command list, as the source has it: the match in dispatch_command.
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("core").join("app").join("controller.rs");
-    let mut commands: Vec<String> = Vec::new();
-    // A checkout with Windows line ends (GitHub's build machines) reads the same as one without.
-    if let Ok(text) = std::fs::read_to_string(&source).map(|t| t.replace("\r\n", "\n"))
-        && let Some(start) = text.find("async fn dispatch_command(")
-        && let Some(len) = text[start..].find("\n        }\n    }")
-    {
-        let pattern = Regex::new(r#"(?m)^            "(\w+)" =>"#).unwrap();
-        for m in pattern.captures_iter(&text[start..start + len]) {
-            if !commands.contains(&m[1].to_string()) {
-                commands.push(m[1].to_string());
-            }
-        }
-    }
-    c.check(
-        "the command list was read from AppController.cs (more than 100 names)",
-        commands.len() > 100,
-        format!("{} names from {}", commands.len(), source.display()),
-    );
+    // The command list: every typed command but the window's own sign-in, which was always answered before the lock.
+    let commands: Vec<String> = bk_base::cmd::NAMES.iter().filter(|n| **n != "robloxSignIn").map(|n| n.to_string()).collect();
+    c.check("the command list has every command (more than 100 names)", commands.len() > 100, commands.len());
     let allowed: Vec<&str> = SCREEN_LOCK_COMMANDS.to_vec();
     let typos: Vec<&str> = allowed.iter().copied().filter(|a| !commands.iter().any(|n| n == a)).collect();
     c.check("every name the lock screen may use is a command (no typo in the allow-list)", typos.is_empty(), typos.join(", "));

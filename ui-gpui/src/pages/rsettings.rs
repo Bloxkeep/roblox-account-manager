@@ -3,9 +3,9 @@
 // must be worth to change. Only what Roblox's published API docs (accountinformation, accountsettings) have; the rest
 // of Roblox's Settings (privacy, security, parental controls) is on Roblox's own page, opened in the account's website
 // window. All of it answers only that account's own sign-in, lent by the app; asked from here (roblox.rs).
+use bk_base::cmd::Cmd;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{prelude::*, *};
-use serde_json::json;
 use crate::time::now_secs as now;
 use crate::ask::reply;
 
@@ -738,7 +738,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
     let mut rows: Vec<(String, AnyElement)> = Vec::new();
     // Account status first: good standing, or what Roblox holds against it and until when, and Roblox's own page.
     let account_id = viewer.map(|a| a.id.clone()).unwrap_or_default();
-    let open = Button::new("rs-status-open", root.tr("rs.statusOpen")).small().quiet().icon_end("external").on_click(cx.listener(move |r, _, _, _| r.send("openAppeal", serde_json::json!({ "id": account_id }))));
+    let open = Button::new("rs-status-open", root.tr("rs.statusOpen")).small().quiet().icon_end("external").on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenAppeal { id: account_id.to_string() })));
     rows.push((
         root.tr("m.status"),
         match &rs.held {
@@ -915,7 +915,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
         .gap(px(14.))
         .child(div().flex_none().child(icon("shield", 19., c(TEXT_2))))
         .child(title(root.tr("rs.more"), Some(root.tr("rs.moreSub"))))
-        .child(Button::new("rs-web", root.tr("rs.open")).icon("external").small().on_click(cx.listener(move |r, _, _, _| r.send("openWebsite", json!({ "id": id, "page": "settings" })))));
+        .child(Button::new("rs-web", root.tr("rs.open")).icon("external").small().on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenWebsite { page: "settings".into(), place_id: 0, id: id.to_string() }))));
 
     // The part picked: its head, its card, and what goes with it (About me with the account, the blocked people with
     // privacy).
@@ -1058,7 +1058,7 @@ fn load_violations(r: &mut Root, cx: &mut Context<Root>) {
 /// Roblox's own page of the account's standing, signed in as it (where an appeal it won't take here is made).
 fn open_status(r: &mut Root) {
     if let Some((id, _, _)) = friends::signed(r) {
-        r.send("openAppeal", json!({ "id": id }));
+        r.send(Cmd::OpenAppeal { id: id.to_string() });
     }
 }
 
@@ -1430,7 +1430,7 @@ fn maturity_card(root: &Root, busy: bool, viewer: Option<&crate::shell::AccountD
             .items_center()
             .gap(px(12.))
             .child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(18.)).text_color(c(WARN)).child(words))
-            .child(Button::new("rs-mat-verify", root.tr("rs.verify")).small().icon("external").on_click(cx.listener(move |r, _, _, _| r.send("openWebsite", json!({ "id": id, "page": "settings" })))))
+            .child(Button::new("rs-mat-verify", root.tr("rs.verify")).small().icon("external").on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenWebsite { page: "settings".into(), place_id: 0, id: id.to_string() }))))
     });
     card.child(
         div()

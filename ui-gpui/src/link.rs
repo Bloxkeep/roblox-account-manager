@@ -23,7 +23,30 @@ use std::{
 };
 
 use futures::channel::{mpsc, oneshot};
+use bk_base::cmd::Cmd;
 use serde_json::{Value, json};
+
+/// What the window sends: a command with its id, or (over a pipe) its own handle.
+enum Out {
+    Command(u32, Cmd),
+    Hello(isize),
+}
+
+impl Out {
+    /// The line it is on a pipe: {id, cmd, args} or {type: "hello", hwnd}.
+    fn line(self) -> Value {
+        match self {
+            Out::Command(id, cmd) => {
+                let mut v = serde_json::to_value(&cmd).unwrap_or(Value::Null);
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("id".into(), id.into());
+                }
+                v
+            }
+            Out::Hello(hwnd) => json!({ "type": "hello", "hwnd": hwnd }),
+        }
+    }
+}
 
 /// What a command came back with: its result, or the app's sentence for why it failed.
 pub type Reply = Result<Value, String>;
@@ -80,7 +103,7 @@ pub struct Link {
     /// The app's core is in this process (src/core): no pipes, the window's handle goes straight to its shell.
     local: bool,
     /// Our messages, in order, to the thread that writes them (as lines on the pipe; handed over as they are in this process).
-    writer: Sender<Value>,
+    writer: Sender<Out>,
     next: Arc<AtomicU32>,
     waiting: Arc<Waiting>,
 }
@@ -99,10 +122,11 @@ fn open(name: &str, write: bool) -> std::io::Result<File> {
 pub fn connect(name: &str) -> anyhow::Result<(Link, mpsc::UnboundedReceiver<Event>)> {
     let down = open(name, false)?;
     let up = open(&format!("{name}-up"), true)?;
-    let (lines, written) = channel::<Value>();
+    let (lines, written) = channel::<Out>();
     let mut up = up;
     crate::threads::own("link-write", move || {
-        for line in written {
+        for out in written {
+            let line = out.line();
             if writeln!(up, "{line}").and_then(|_| up.flush()).is_err() {
                 break;
             }
@@ -198,10 +222,13 @@ fn deliver(waiting: &Waiting, id: u32, reply: Reply) {
 /// over in memory (core::gpui_host) instead of through pipes.
 #[cfg(feature = "core")]
 pub fn local() -> (Link, mpsc::UnboundedReceiver<Event>) {
-    let (lines, written) = channel::<Value>();
+    let (lines, written) = channel::<Out>();
     let _ = crate::threads::own("link-write", move || {
-        for message in written {
-            crate::core::gpui_host::on_message(message);
+        for out in written {
+            match out {
+                Out::Command(id, cmd) => crate::core::gpui_host::on_command(id.into(), cmd),
+                Out::Hello(_) => {}
+            }
         }
     });
     let link = Link { local: true, writer: lines, next: Arc::new(AtomicU32::new(1)), waiting: Arc::default() };
@@ -233,7 +260,7 @@ fn take_local(message: crate::core::gpui_host::Message, waiting: &Waiting, tx: &
 
 impl Link {
     #[track_caller]
-    fn write(&self, msg: Value) -> bool {
+    fn write(&self, msg: Out) -> bool {
         if self.writer.send(msg).is_err() {
             link_error("command channel closed before dispatch");
             return false;
@@ -243,19 +270,19 @@ impl Link {
 
     /// A command to the app (one of bridge.ts's COMMANDS); the receiver gets its reply.
     #[track_caller]
-    pub fn call(&self, cmd: &str, args: Value) -> oneshot::Receiver<Reply> {
+    pub fn call(&self, cmd: Cmd) -> oneshot::Receiver<Reply> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.waiting.hold().insert(id, Pending {
             reply: tx,
             #[cfg(feature = "core")]
-            command: cmd.into(),
+            command: cmd.name().into(),
             #[cfg(feature = "core")]
             started: std::time::Instant::now(),
             #[cfg(feature = "core")]
             reported: false,
         });
-        if !self.write(json!({ "id": id, "cmd": cmd, "args": args }))
+        if !self.write(Out::Command(id, cmd))
             && let Some(task) = self.waiting.hold().remove(&id)
         {
             let _ = task.reply.send(Err("Can't reach the app.".into()));
@@ -265,10 +292,10 @@ impl Link {
 
     /// A command whose answer nobody waits for.
     #[track_caller]
-    pub fn send(&self, cmd: &str, args: Value) {
+    pub fn send(&self, cmd: Cmd) {
         // (Not put among the waiting: a command the app never answered left its entry there for good.)
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let _ = self.write(json!({ "id": id, "cmd": cmd, "args": args }));
+        let _ = self.write(Out::Command(id, cmd));
     }
 
     /// Tells the app this window's handle, so it can lay the window inside its own.
@@ -279,6 +306,6 @@ impl Link {
             return crate::core::gpui_host::window_made(hwnd);
         }
         let _ = self.local;
-        let _ = self.write(json!({ "type": "hello", "hwnd": hwnd }));
+        let _ = self.write(Out::Hello(hwnd));
     }
 }

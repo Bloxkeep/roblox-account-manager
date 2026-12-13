@@ -2,6 +2,7 @@
 //! group the page shows, and the group the selected accounts go in (one there is, a new one named there, or none).
 //! A group lives on its accounts: it is made by naming it for the ones selected, and is gone with its last account.
 //! (The group's box stood in ⋮ › Edit… only.)
+use bk_base::cmd::Cmd;
 use super::*;
 
 /// The tool on the toolbar, and the one on the selected accounts' bar (each its own box: `Root::acc_drop`).
@@ -41,7 +42,7 @@ fn picked(r: &Root) -> Vec<String> {
 /// note and the name with it).
 pub fn put(r: &mut Root, ids: Vec<String>, group: &str) {
     if !ids.is_empty() {
-        r.send("setGroup", json!({ "ids": ids, "group": group }));
+        r.send(Cmd::SetGroup { group: group.to_string(), ids: ids.iter().map(|x| x.to_string()).collect() });
     }
 }
 

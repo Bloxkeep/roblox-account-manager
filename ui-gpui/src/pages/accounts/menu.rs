@@ -3,11 +3,12 @@
 // the account, Copy, then what closes or deletes; what is about one account only isn't offered for several, and what
 // can't apply isn't either. Its second lists (the FPS limit, Copy, Run macro) open in its place. The commands are the
 // app's, as the web page sends them.
+use bk_base::cmd::Cmd;
 use std::rc::Rc;
 
 use gpui_kit::{prelude::*, *};
 use crate::shell::AccountDto;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{act, ask_delete, check_accounts, conn, copy, held, hidden, id_of, is_local, label, rejoin_on, s};
 use crate::{kit::*, shell::Root, theme::*};
@@ -199,16 +200,16 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
         "cm-app",
         Some("monitor"),
         root.tr("m.openApp"),
-        run(move |r, _, cx| r.launch("launch", json!({ "ids": go, "appOnly": true, "placeInput": "", "jobId": "" }), false, cx)),
+        run(move |r, _, cx| r.launch(Cmd::Launch { ids: go.iter().map(|x| x.to_string()).collect(), app_only: true, force: false, place_input: "".into(), job_id: "".into() }, false, cx)),
     )));
     // The window goes (and its taskbar button), the game runs on; shown again from here.
     if picked.iter().any(|x| is_local(x) && !hidden(x)) {
         let go = ids_of();
-        out.push(Some(line("cm-hide", Some("eyeOff"), root.tr("m.hideWindow"), run(move |r, _, _| r.send("hideWindows", json!({ "ids": go }))))));
+        out.push(Some(line("cm-hide", Some("eyeOff"), root.tr("m.hideWindow"), run(move |r, _, _| r.send(Cmd::HideWindows { ids: go.iter().map(|x| x.to_string()).collect() })))));
     }
     if picked.iter().any(|x| hidden(x)) {
         let go = ids_of();
-        out.push(Some(line("cm-show", Some("eye"), root.tr("m.showWindow"), run(move |r, _, _| r.send("showWindows", json!({ "ids": go }))))));
+        out.push(Some(line("cm-show", Some("eye"), root.tr("m.showWindow"), run(move |r, _, _| r.send(Cmd::ShowWindows { ids: go.iter().map(|x| x.to_string()).collect() })))));
     }
     // A macro on these windows only: picked from a second list in the menu's place.
     let mut mac = line("cm-macro", Some("keyboard"), root.tr("macro.runOn"), Go::Sub(Sub::Macro));
@@ -256,7 +257,7 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
     // The window closes and opens again into another server of its game.
     if picked.iter().any(|x| is_local(x) && server_of(x).is_some()) {
         let go = ids_of();
-        out.push(Some(line("cm-switch", Some("shuffle"), root.tr("m.switchServer"), run(move |r, _, _| r.send("switchServer", json!({ "ids": go }))))));
+        out.push(Some(line("cm-switch", Some("shuffle"), root.tr("m.switchServer"), run(move |r, _, _| r.send(Cmd::SwitchServer { ids: go.iter().map(|x| x.to_string()).collect() })))));
     }
     // Ticked as the card shows it (a running window's preset may decide, and says so); some on and some off shows a bar,
     // and a click turns it on for all.
@@ -268,7 +269,7 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
             Some("repeat"),
             root.tr("m.autoRejoin"),
             run(move |r, _, cx| {
-                act(r, "setAutoRejoin", json!({ "ids": go, "enabled": enable }), cx, move |r, v| {
+                act(r, Cmd::SetAutoRejoin { enabled: enable, ids: go.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
                     let k = v.as_i64().unwrap_or(0);
                     r.toast = Some((r.i18n.tn(if enable { "t.rejoinOn" } else { "t.rejoinOff" }, k, &[]), "ok".into()));
                 })
@@ -296,7 +297,7 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
     // Roblox holds its join for a bot check: solved in Bloxkeep's own window, then the window opens again.
     if !many && held(a) {
         let me = id.clone();
-        out.push(Some(line("cm-bot", Some("shield"), root.tr("m.botCheck"), run(move |r, _, _| r.send("solveBotCheck", json!({ "id": me }))))));
+        out.push(Some(line("cm-bot", Some("shield"), root.tr("m.botCheck"), run(move |r, _, _| r.send(Cmd::SolveBotCheck { id: me.to_string() })))));
     }
     if root.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.mode).map(|v| v.as_str()) == Some("marked") {
         let go = ids_of();
@@ -307,7 +308,7 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
             root.tr("m.robloxConfig"),
             run(move |r, _, cx| {
                 let enable = !all;
-                act(r, "setUseRobloxConfig", json!({ "ids": go, "enabled": enable }), cx, move |r, v| {
+                act(r, Cmd::SetUseRobloxConfig { enabled: enable, ids: go.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
                     let k = v.as_i64().unwrap_or(0);
                     r.toast = Some((r.i18n.tn(if enable { "t.rcOn" } else { "t.rcOff" }, k, &[]), "ok".into()));
                 })
@@ -327,7 +328,7 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
     // The one played on: left out of Select all, and its window of Save RAM, the RAM limit and Arrange windows.
     {
         let go = ids_of();
-        let mut l = line("cm-main", Some(if all_main { "starFill" } else { "star" }), root.tr("m.main"), run(move |r, _, _| r.send("setMain", json!({ "ids": go, "on": !all_main }))));
+        let mut l = line("cm-main", Some(if all_main { "starFill" } else { "star" }), root.tr("m.main"), run(move |r, _, _| r.send(Cmd::SetMain { on: !all_main, ids: go.iter().map(|x| x.to_string()).collect() })));
         l.tick = Some(if all_main { Tick::On } else { Tick::Off });
         l.tip = Some(root.tr("m.mainTip"));
         out.push(Some(l));
@@ -336,17 +337,17 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
     if many {
         let go = ids_of();
         let able = picked.iter().filter(|x| x.realm.as_str() != "vng" && x.cookie_valid != Some(false)).count();
-        let mut l = line("cm-friends", Some("userPlus"), root.tr("m.friends"), run(move |r, _, _| r.send("makeFriends", json!({ "ids": go }))));
+        let mut l = line("cm-friends", Some("userPlus"), root.tr("m.friends"), run(move |r, _, _| r.send(Cmd::MakeFriends { ids: go.iter().map(|x| x.to_string()).collect() })));
         l.off = able < 2;
         l.tip = Some(root.tr("m.friendsTip"));
         out.push(Some(l));
     } else {
         if let Some(user) = Some(a.user_id as i64).filter(|u| *u > 0) {
-            out.push(Some(line("cm-profile", Some("external"), root.tr("m.profile"), run(move |r, _, _| r.send("openProfile", json!({ "userId": user }))))));
+            out.push(Some(line("cm-profile", Some("external"), root.tr("m.profile"), run(move |r, _, _| r.send(Cmd::OpenProfile { user_id: user as i64 })))));
         }
         // roblox.com signed in as this account, in a window of Bloxkeep's own.
         let me = id.clone();
-        let mut l = line("cm-web", Some("globe"), root.tr("m.website"), run(move |r, _, _| r.send("openWebsite", json!({ "id": me }))));
+        let mut l = line("cm-web", Some("globe"), root.tr("m.website"), run(move |r, _, _| r.send(Cmd::OpenWebsite { page: String::new(), place_id: 0, id: me.to_string() })));
         if a.realm.as_str() == "vng" {
             l.off = true;
             l.tip = Some(root.tr("card.vngNoWebsite"));
@@ -355,7 +356,7 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
         // Roblox's own page of the account's standing (its status, violations and appeals), signed in as it: for any
         // account, not only one Bloxkeep knows is banned (the card's Appeal button opens the same page).
         let me = id.clone();
-        let mut l = line("cm-status", Some("shieldCheck"), root.tr("m.status"), run(move |r, _, _| r.send("openAppeal", json!({ "id": me }))));
+        let mut l = line("cm-status", Some("shieldCheck"), root.tr("m.status"), run(move |r, _, _| r.send(Cmd::OpenAppeal { id: me.to_string() })));
         l.tip = Some(root.tr("m.statusTip"));
         if a.realm.as_str() == "vng" {
             l.off = true;
@@ -399,7 +400,7 @@ fn fps_lines(root: &Root, ids: &[String], picked: &[&AccountDto]) -> Vec<Option<
             let go = ids.to_vec();
             let text = if fps == 0 { root.tr("m.fpsNone") } else if fps == crate::pages::settings::FPS_MAX { root.tr("rc.fpsMax") } else { format!("{fps} FPS") };
             let mut l = line(("cm-fps-to", i), None, text, run(move |r, _, cx| {
-                act(r, "setFpsCap", json!({ "ids": go, "fps": fps }), cx, move |r, v| {
+                act(r, Cmd::SetFpsCap { fps: fps as i64, ids: go.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
                     let k = v.as_i64().unwrap_or(0);
                     let said = if fps == crate::pages::settings::FPS_MAX { r.tr("t.fpsMax") } else { r.i18n.tn(if fps > 0 { "t.fpsOn" } else { "t.fpsOff" }, k, &[("fps", &fps.to_string())]) };
                     r.toast = Some((said, "ok".into()));
@@ -451,7 +452,7 @@ fn server_lines(root: &Root, a: &AccountDto) -> Vec<Option<Line>> {
             let name = if game.is_empty() { format!("#{place}") } else { game };
             let mut l = line(("cm-server", i), None, name, run(move |r, _, cx| {
                 let link = format!("https://www.roblox.com/games/{place}");
-                r.launch("launch", json!({ "ids": [go.clone()], "appOnly": false, "placeInput": link, "jobId": job.clone() }), false, cx);
+                r.launch(Cmd::Launch { ids: vec![go.clone().to_string()], app_only: false, force: false, place_input: link.to_string(), job_id: job.clone().to_string() }, false, cx);
             }));
             l.hint = Some(if here { root.tr("srv.inNow") } else { crate::time::ago_far(now - at / 1000, &root.i18n) });
             Some(l)

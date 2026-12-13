@@ -2,10 +2,11 @@
 // each on or off, in the order they win over each other, taken out, or all of Roblox's own files put back. The mods
 // are kept by modstore.rs and laid into Roblox's builds as a window opens (core/roblox_mods.rs). For every account on
 // this PC: Roblox's files are one for all of them.
+use bk_base::cmd::Cmd;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 use crate::ask::reply;
 
 use crate::{
@@ -250,7 +251,7 @@ fn restore(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return;
     }
     r.mods.restoring = true;
-    let rx = link.call("restoreMods", json!({}));
+    let rx = link.call(Cmd::RestoreMods);
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, _, cx| {
@@ -360,7 +361,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
 /// Installed shows it.
 fn import_file(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call("pickModFile", json!({}));
+    let rx = link.call(Cmd::PickModFile);
     cx.spawn_in(window, async move |this, cx| {
         let Ok(Ok(answer)) = rx.await else { return };
         let Some(path) = answer.get("path").and_then(Value::as_str).map(std::path::PathBuf::from) else { return };
@@ -467,7 +468,7 @@ fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement 
                             .items_center()
                             .gap(px(8.))
                             .child(div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(px(5.)).text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(icon("eye", 12., c(MUTED))).child(crate::kit::thousands(x.views)).when(x.updated > 0, |d| d.child(div().w(px(6.))).child(icon("clock", 12., c(MUTED))).child(div().min_w_0().truncate().child(age(crate::time::now_secs() - x.updated)))))
-                            .child(IconButton::new(("mod-web", i), "external").size(30.).tip(root.tr("mods.onBanana")).on_click(cx.listener(move |r, _, _, _| r.send("openModPage", json!({ "id": id })))))
+                            .child(IconButton::new(("mod-web", i), "external").size(30.).tip(root.tr("mods.onBanana")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenModPage { id: id as i64 }))))
                             .child(act),
                     )
                     .children(why.map(|t| div().text_size(px(T_S)).text_color(c(WARN)).child(t)))
@@ -551,7 +552,7 @@ fn detail(root: &Root, x: &Listed, inner: f32, cx: &mut Context<Root>) -> Div {
                 .child(div().text_size(px(26.)).line_height(px(32.)).font_weight(FontWeight::BOLD).truncate().child(x.name.clone()))
                 .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(format!("{}, {}", kind_words(root, &x.kind), x.by))),
         )
-        .child(Button::new("modp-web", root.tr("mods.onBanana")).icon("external").on_click(cx.listener(move |r, _, _, _| r.send("openModPage", json!({ "id": id })))))
+        .child(Button::new("modp-web", root.tr("mods.onBanana")).icon("external").on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenModPage { id: id as i64 }))))
         .child(act);
     let why = m.refused.get(&id).cloned();
     // A few versions to pick one of, as in its card.

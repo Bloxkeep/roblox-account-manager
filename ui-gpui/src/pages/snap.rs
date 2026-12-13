@@ -4,6 +4,7 @@
 // dock's: Open Roblox only, hide or show them all, then the layouts; picking one arranges at once, on the screen asked
 // when there are several) and in Settings › Launching. The commands are the app's: setSettings { windowLayout },
 // arrangeWindows { monitor }.
+use bk_base::cmd::Cmd;
 use std::time::Instant;
 
 use gpui_kit::{prelude::*, *};
@@ -148,7 +149,7 @@ fn arranged_text(r: &Root, n: i64, layout: &str) -> String {
 /// Every Roblox window laid out on this screen (its index), and how many were, in a toast.
 pub fn arrange(r: &mut Root, monitor: i64, layout: String, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call("arrangeWindows", json!({ "monitor": monitor }));
+    let rx = link.call(Cmd::ArrangeWindows { monitor: monitor as i64 });
     answer(rx, cx, move |r, answer, cx| {
         match answer {
             Ok(Ok(v)) => {
@@ -189,7 +190,7 @@ fn picked(r: &mut Root, layout: &'static str, cx: &mut Context<Root>) {
         r.snap.open = false;
     }
     let Some(link) = r.link.clone() else { return };
-    let saved = (layout != was).then(|| link.call("setSettings", json!({ "windowLayout": layout })));
+    let saved = (layout != was).then(|| link.call(Cmd::SetSettings(json!({ "windowLayout": layout }))));
     cx.notify();
     if several {
         // (Saved meanwhile: the screen is picked next.)
@@ -282,7 +283,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     if any {
         open_app = open_app.on_click(cx.listener(move |r, _, _, cx| {
             r.snap.open = false;
-            r.launch("launch", json!({ "ids": picked_ids, "appOnly": true, "placeInput": "", "jobId": "" }), false, cx);
+            r.launch(Cmd::Launch { ids: picked_ids.iter().map(|x| x.to_string()).collect(), app_only: true, force: false, place_input: "".into(), job_id: "".into() }, false, cx);
             cx.notify();
         }));
     } else {
@@ -293,14 +294,14 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     if can_hide {
         m = m.child(row("snap-hide", "eyeOff", root.tr("m.hideAll")).on_click(cx.listener(|r, _, _, cx| {
             r.snap.open = false;
-            r.send("hideWindows", json!({}));
+            r.send(Cmd::HideWindows { ids: Vec::new() });
             cx.notify();
         })));
     }
     if can_show {
         m = m.child(row("snap-show", "eye", root.tr("m.showAll")).on_click(cx.listener(|r, _, _, cx| {
             r.snap.open = false;
-            r.send("showWindows", json!({}));
+            r.send(Cmd::ShowWindows { ids: Vec::new() });
             cx.notify();
         })));
     }

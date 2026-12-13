@@ -7,6 +7,7 @@
 // What's new (ui/src/WhatsNew.tsx; app.js's showWhatsNew): the newest release first, its headline features (each may
 // lead to a place), then what is new, improved, fixed and removed; the releases skipped since fold below. Shown by
 // itself after an update (the app's state carries whatsNew once), and from Settings.
+use bk_base::cmd::Cmd;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
@@ -67,7 +68,7 @@ fn send(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.extras.busy = true;
     r.extras.error = None;
     window.refresh();
-    let rx = link.call("sendFeedback", v);
+    let rx = link.call(Cmd::SendFeedback(v));
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, cx| {
@@ -102,7 +103,7 @@ fn look(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return;
     }
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call("feedbackPreview", values(r, cx));
+    let rx = link.call(Cmd::FeedbackPreview(values(r, cx)));
     cx.spawn_in(window, async move |this, cx| {
         if let Ok(Ok(v)) = rx.await {
             let _ = this.update_in(cx, |r, window, _| {
@@ -248,7 +249,7 @@ fn go_to(r: &mut Root, target: &str) {
         r.settings.spot = (!spot.is_empty()).then(|| (spot.to_string(), std::time::Instant::now(), Default::default()));
         r.go(Page::Settings);
     } else if target == "github" {
-        r.send("openGitHub", json!({}));
+        r.send(Cmd::OpenGitHub);
     } else if let Some(p) = Page::from_key(target) {
         r.go(p);
     }
@@ -339,7 +340,7 @@ fn release(root: &Root, rel: &ReleaseDto, also: bool) -> Vec<Div> {
 /// Settings' What's new: the app's notes for the version running, or that there are none.
 pub fn ask_whats_new(r: &mut Root, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call("whatsNew", json!({}));
+    let rx = link.call(Cmd::WhatsNew);
     answer(rx, cx, move |r, answer, cx| {
         match answer {
             Ok(Ok(v)) => match serde_json::from_value::<Vec<ReleaseDto>>(v) {
@@ -429,7 +430,7 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
                     .child(Button::new("upd-now", now.clone()).icon("refresh").primary().on_click(move |_, w, cx| {
                         w.close_dialog(cx);
                         let _ = go.update(cx, |r, cx| {
-                            r.ask("applyUpdate", json!({}), cx, |_, _| {});
+                            r.ask(Cmd::ApplyUpdate, cx, |_, _| {});
                             cx.notify();
                         });
                     })),
@@ -593,7 +594,7 @@ pub fn whats_new(r: &mut Root, releases: Vec<ReleaseDto>, window: &mut Window, c
                 .children(older_fold)
                 .child(div().flex_1())
                 .child(Button::new("wn-star", r.tr("star.open")).icon("star").quiet().small().on_click(move |_, _, cx| {
-                    let _ = star.update(cx, |r, _| r.send("openGitHub", json!({})));
+                    let _ = star.update(cx, |r, _| r.send(Cmd::OpenGitHub));
                 }))
                 .child(Button::new("wn-ok", r.tr("wn.ok")).primary().on_click(|_, w, cx| w.close_dialog(cx))))
     });

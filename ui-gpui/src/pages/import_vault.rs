@@ -9,6 +9,7 @@
 // password asked only when the file has one) and from a pasted list of cookies ("listImportOpen" { text }: one a line,
 // or username:password:cookie; the app checks each with Roblox and answers as "vaultImportOpen" does, with how many
 // lines it left out).
+use bk_base::cmd::Cmd;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
 use crate::val::s;
@@ -106,12 +107,12 @@ fn listed(root: &Root, cx: &App) -> Vec<Value> {
         .collect()
 }
 
-fn call(r: &mut Root, cmd: &'static str, args: Value, window: &mut Window, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value, &mut Window, &mut Context<Root>) + 'static) {
+fn call(r: &mut Root, cmd: Cmd, window: &mut Window, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value, &mut Window, &mut Context<Root>) + 'static) {
     let Some(link) = r.link.clone() else { return };
     r.import.busy = true;
     r.import.error = None;
     window.refresh();
-    let rx = link.call(cmd, args);
+    let rx = link.call(cmd);
     // (An answer for a box closed and opened again since is the old box's: dropped.)
     let opened = r.import.opened;
     cx.spawn_in(window, async move |this, cx| {
@@ -138,7 +139,7 @@ fn call(r: &mut Root, cmd: &'static str, args: Value, window: &mut Window, cx: &
 /// Choose file…: the app's file dialog; a file picked goes on to its password.
 fn pick(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let from = if r.import.kind == Kind::Ram { "ram" } else { "vault" };
-    call(r, "vaultImportPick", json!({ "from": from }), window, cx, |r, v, window, cx| {
+    call(r, Cmd::VaultImportPick { from: from.to_string() }, window, cx, |r, v, window, cx| {
         // (The file dialog was cancelled: things stay as they were.)
         if !v.is_object() {
             return;
@@ -178,7 +179,7 @@ pub fn next(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 window.refresh();
                 return;
             }
-            call(r, "listImportOpen", json!({ "text": text }), window, cx, opened);
+            call(r, Cmd::ListImportOpen { text: text.to_string() }, window, cx, opened);
         }
         0 => pick(r, window, cx),
         1 => {
@@ -200,7 +201,7 @@ pub fn next(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 return;
             }
             let presets = r.import.presets;
-            call(r, "vaultImportApply", json!({ "token": s(&p, "token"), "keys": keys, "presets": presets }), window, cx, |r, v, window, cx| {
+            call(r, Cmd::VaultImportApply { token: (s(&p, "token")).to_string(), keys: keys.iter().map(|&x| x as i64).collect(), presets }, window, cx, |r, v, window, cx| {
                 // (Done: the app has let go of the file itself.)
                 r.import.open = false;
                 window.close_dialog(cx);
@@ -292,7 +293,7 @@ fn line_face(line: &str) -> (Option<String>, String) {
 
 /// Opens the picked file (with its password, when it has one).
 fn open_file(r: &mut Root, password: String, window: &mut Window, cx: &mut Context<Root>) {
-    call(r, "vaultImportOpen", json!({ "password": password }), window, cx, opened);
+    call(r, Cmd::VaultImportOpen { password: password.to_string() }, window, cx, opened);
 }
 
 /// The app's answer to opening the file or checking the list: its accounts to tick, or why not.
@@ -334,7 +335,7 @@ fn step_words(r: &Root) -> String {
 fn close(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     if r.import.open {
         r.import.open = false;
-        r.send("vaultImportCancel", json!({}));
+        r.send(Cmd::VaultImportCancel);
     }
     r.iv_pw.update(cx, |st, cx| st.set_value("", window, cx));
     window.close_dialog(cx);
@@ -443,7 +444,7 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                                 let _ = other.update(cx, |r, cx| {
                                     if r.import.kind == Kind::List {
                                         // Back to the list as it was pasted; the checked one is let go.
-                                        r.send("vaultImportCancel", json!({}));
+                                        r.send(Cmd::VaultImportCancel);
                                         r.import.preview = None;
                                         r.import.error = None;
                                         r.import.step = 0;

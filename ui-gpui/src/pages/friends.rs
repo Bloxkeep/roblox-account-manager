@@ -5,6 +5,7 @@
 // from here (roblox.rs) with that account's own sign-in, lent by the app (robloxSignIn { id }): Roblox gives them only to
 // a signed-in request. What changes something goes through the app: friendAct (a request, its answer; the app shows
 // Roblox's check when it holds one), joinServer (the usual launch), openProfile.
+use bk_base::cmd::Cmd;
 use crate::threads::Hold;
 use std::{
     collections::HashMap,
@@ -567,7 +568,7 @@ pub fn want_feeds(r: &mut Root, ids: &[String], cx: &mut Context<Root>) {
         r.friends.side_asking.push(id.clone());
         let seq = r.friends.side_seq;
         let id = id.clone();
-        let rx = link.call("robloxSignIn", json!({ "id": id }));
+        let rx = link.call(Cmd::RobloxSignIn { id: Some(id.to_string()) });
         cx.spawn(async move |this, cx| {
             let cookie = rx.await.ok().and_then(Result::ok).filter(|v| s(v, "id") == id).map(|v| s(&v, "cookie").to_string()).filter(|c| !c.is_empty());
             let events = this.update(cx, |r, _| {
@@ -653,10 +654,10 @@ fn report_feeds(r: &mut Root) {
         open.push(id.clone());
     }
     for id in open.iter().filter(|id| !r.friends.reported.contains(id)) {
-        drop(link.call("liveFeed", json!({ "id": id, "open": true })));
+        drop(link.call(Cmd::LiveFeed { open: true, id: id.to_string() }));
     }
     for id in r.friends.reported.iter().filter(|id| !open.contains(id)) {
-        drop(link.call("liveFeed", json!({ "id": id, "open": false })));
+        drop(link.call(Cmd::LiveFeed { open: false, id: id.to_string() }));
     }
     r.friends.reported = open;
 }
@@ -672,7 +673,7 @@ fn followed_moved(r: &mut Root, places: &[crate::friends_live::Place]) {
     for p in places.iter().filter(|p| followed.iter().any(|(_, f)| *f == p.user)) {
         if !told.contains(&p.user) {
             told.push(p.user);
-            drop(link.call("friendMoved", json!({ "userId": p.user })));
+            drop(link.call(Cmd::FriendMoved { user_id: p.user as i64 }));
         }
     }
 }
@@ -809,7 +810,7 @@ pub fn want_sign(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>)
         r.friends.sign_count = r.accounts().len();
         let seq = r.friends.sign_seq;
         let asked = r.friends.account.clone();
-        let rx = link.call("robloxSignIn", json!({ "id": asked }));
+        let rx = link.call(Cmd::RobloxSignIn { id: asked.as_deref().map(str::to_string) });
         cx.spawn(async move |this, cx| {
             let got = rx.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |r, cx| {
@@ -1015,7 +1016,7 @@ pub fn face_menu(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
         let (job, name) = (job.clone(), name.clone());
         menu = menu.child(row("ff-join", "play", root.tr("fr.join")).on_click(cx.listener(move |r, _, _, cx| {
             close(r);
-            r.launch("joinServer", json!({ "ids": [acc], "placeId": place, "jobId": job, "followUserId": user, "followName": name }), false, cx)
+            r.launch(Cmd::JoinServer(json!({ "ids": [acc], "placeId": place, "jobId": job, "followUserId": user, "followName": name })), false, cx)
         })));
     }
     if in_game {
@@ -1105,7 +1106,7 @@ fn act(r: &mut Root, user: i64, what: &'static str, cx: &mut Context<Root>) {
     }
     r.friends.acts.insert(user, Act::Busy);
     cx.notify();
-    let rx = link.call("friendAct", json!({ "id": id, "userId": user, "act": what }));
+    let rx = link.call(Cmd::FriendAct { id: id.to_string(), user_id: user as i64, act: what.to_string() });
     cx.spawn(async move |this, cx| {
         let got = rx.await.ok().and_then(Result::ok);
         let ok = got.as_ref().and_then(|v| v.get("ok")).and_then(Value::as_bool).unwrap_or(false);
@@ -1652,7 +1653,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
             let (place, job, name) = (f.place, f.job.clone(), f.name.clone());
             base.when_some(join_as.filter(|_| joinable), |d, acc| {
                 d.child(Button::new(("fr-join", key), root.tr("fr.join")).small().on_click(cx.listener(move |r, _, _, cx| {
-                    r.launch("joinServer", json!({ "ids": [acc], "placeId": place, "jobId": job, "followUserId": user, "followName": name }), false, cx)
+                    r.launch(Cmd::JoinServer(json!({ "ids": [acc], "placeId": place, "jobId": job, "followUserId": user, "followName": name })), false, cx)
                 })))
             })
         }

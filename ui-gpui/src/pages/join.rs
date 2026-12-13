@@ -4,6 +4,7 @@
 // warnings ask first, and with "look them up again" ticked a rejoin goes wherever that player is by then. Names looked
 // up before are offered again (the app's recentPlayers), each with a way to forget it.
 
+use bk_base::cmd::Cmd;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
@@ -64,7 +65,7 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     window.refresh();
     let ids = r.join.ids.clone();
     let seq = r.join.seq;
-    let rx = link.call("findPlayer", json!({ "input": input, "ids": ids }));
+    let rx = link.call(Cmd::FindPlayer { ids: ids.iter().map(|x| x.to_string()).collect(), input: input.to_string() });
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, cx| {
@@ -105,7 +106,7 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                             "ids": ids, "placeId": place, "jobId": s(&v, "jobId"), "follow": r.join.follow,
                             "followUserId": v.get("userId").cloned().unwrap_or(Value::Null), "followName": name,
                         });
-                        r.launch("joinServer", args, false, cx);
+                        r.launch(Cmd::JoinServer(args), false, cx);
                     }
                 }
                 Ok(Err(e)) => r.join.msg = Some((e.to_string(), 2, false)),
@@ -177,7 +178,7 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
                             });
                         }))
                         .child(IconButton::new(("jp-x", i), "x").size(22.).tip(r.tr("jp.forget")).on_click(move |_, _, cx| {
-                            let _ = forget.update(cx, |r, _| r.send("forgetPlayer", json!({ "name": gone })));
+                            let _ = forget.update(cx, |r, _| r.send(Cmd::ForgetPlayer { name: gone.to_string() }));
                         })),
                 );
             }

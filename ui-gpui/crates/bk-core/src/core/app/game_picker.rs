@@ -96,11 +96,10 @@ impl App {
         Ok(Value::Array(self.game_rows(&first, true).await?))
     }
 
-    pub async fn game_icons(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub async fn game_icons(self: &Rc<Self>, universe_ids: Option<Vec<i64>>) -> Res<Value> {
         let mut ids: Vec<i64> = Vec::new();
-        if let Some(arr) = a.get("universeIds").and_then(|v| v.as_array()) {
-            for x in arr {
-                let v = x.as_i64().unwrap_or(0);
+        if let Some(arr) = universe_ids {
+            for v in arr {
                 if v > 0 && !ids.contains(&v) {
                     ids.push(v);
                 }

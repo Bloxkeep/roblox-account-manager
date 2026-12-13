@@ -4,7 +4,6 @@
 use serde_json::{Value, json};
 
 use super::App;
-use super::controller::{long_of, str_of};
 use super::presets::utf16_len;
 use crate::core::{
     base::{Fail, Guid, Res},
@@ -42,14 +41,14 @@ impl App {
     }
 
     /// Saves a private server's link, a game's code, or both; the same link saved again updates the existing one.
-    pub fn save_server(&self, a: &Value) -> Res<Value> {
+    pub fn save_server(&self, link: String, code: String, name: String, game_name: String, place_id: i64, universe_id: i64) -> Res<Value> {
         self.vault(|_| ())?;
-        let link = str_of(a, "link").trim().to_string();
-        let code = str_of(a, "code").trim().to_string();
-        let mut name = str_of(a, "name").trim().to_string();
-        let game_name = str_of(a, "gameName").trim().to_string();
-        let mut place_id = long_of(a, "placeId");
-        let universe_id = long_of(a, "universeId");
+        let link = link.trim().to_string();
+        let code = code.trim().to_string();
+        let mut name = name.trim().to_string();
+        let game_name = game_name.trim().to_string();
+        let mut place_id = place_id;
+        let universe_id = universe_id;
         if !link.is_empty() {
             let target = GameTarget::try_parse(&link, "").map_err(Fail::user)?;
             if !target.is_private() && target.share_code.is_none() {

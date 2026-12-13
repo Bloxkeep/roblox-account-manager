@@ -7,6 +7,7 @@
 // areas, Try it's outcome; then when and where it runs. The macro is held as the app keeps it (saveMacro's "macro"), a
 // JSON value edited in place, so what this form doesn't draw (a feature's steps, the panel's tabs) rides along.
 // What stops a save is marked on its step; the app checks again on Save (MacroRules.Check).
+use bk_base::cmd::Cmd;
 use bk_base::state::MacroRunDto;
 use std::{
     cell::{Cell, RefCell},
@@ -2268,7 +2269,7 @@ pub fn leave(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 pub fn close(r: &mut Root, cx: &mut Context<Root>) {
     if let Some(f) = r.auto.macro_form.take() {
         if f.on_game {
-            r.send("editOnGame", json!({ "accountId": null }));
+            r.send(Cmd::EditOnGame(json!({ "accountId": null })));
         }
         for p in [f.picture, f.seen.map(|x| x.pic)].into_iter().flatten() {
             p.image.remove_asset(cx);
@@ -2548,7 +2549,7 @@ fn save(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         f.error = None;
         id = f.id;
     }
-    let rx = link.call("saveMacro", args);
+    let rx = link.call(Cmd::SaveMacro(args));
     cx.notify();
     answer(rx, cx, move |r, answer, cx| {
         // (Left while saving and another form opened: that one stays as it is.)
@@ -2652,7 +2653,7 @@ fn take_picture(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         f.taking = true;
         id = f.id;
     }
-    let rx = link.call("macroPicture", json!({ "accountId": acc }));
+    let rx = link.call(Cmd::MacroPicture { account_id: acc.to_string() });
     cx.notify();
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
@@ -2705,7 +2706,7 @@ fn pick_on_game(r: &mut Root, i: usize, colour: Option<&'static str>, window: &m
         f.say = Some(say);
         id = f.id;
     }
-    let rx = link.call("pickOnGame", json!({ "accountId": acc }));
+    let rx = link.call(Cmd::PickOnGame { account_id: acc.to_string() });
     cx.notify();
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
@@ -2977,7 +2978,7 @@ fn push_game(r: &Root) {
         return;
     }
     let Some((acc, _)) = window_of(r, f) else { return };
-    r.send("editOnGame", json!({ "id": s(&f.m, "id"), "accountId": acc, "macro": shown_macro(f) }));
+    r.send(Cmd::EditOnGame(json!({ "id": s(&f.m, "id"), "accountId": acc, "macro": shown_macro(f) })));
 }
 
 /// What the app says about the form's game: a recording's steps (macroRecorded), what Try it sees (macroSeen), a dot or
@@ -3051,7 +3052,7 @@ pub fn on_event(r: &mut Root, name: &str, data: &Value, window: &mut Window, cx:
 fn want_templates(r: &mut Root, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
     let id = r.auto.macro_form.as_ref().map_or(0, |f| f.id);
-    let rx = link.call("macroTemplates", json!({}));
+    let rx = link.call(Cmd::MacroTemplates);
     answer(rx, cx, move |r, answer, cx| {
         if let (Some(f), Ok(Ok(v))) = (form_of(r, id), answer) {
             f.templates = Some(arr(&v, "macros").to_vec());
@@ -3183,7 +3184,7 @@ fn try_it(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let Some(f) = r.auto.macro_form.as_ref() else { return };
     if let (Some(t), Some(run)) = (f.trial.as_ref(), trial_run(r, f)) {
         if live(run) {
-            r.send("stopMacros", json!({ "id": t.id, "accountId": t.account, "trial": true }));
+            r.send(Cmd::StopMacros { account_id: t.account.to_string(), trial: true, id: t.id.to_string() });
             return;
         }
     }
@@ -3209,7 +3210,7 @@ fn try_it(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let mut draft = shown_macro(f);
     set(&mut draft, "name", json!(name));
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call("macroTryRun", json!({ "macro": draft, "accountId": acc }));
+    let rx = link.call(Cmd::MacroTryRun(json!({ "macro": draft, "accountId": acc })));
     let mut id = 0;
     if let Some(f) = r.auto.macro_form.as_mut() {
         f.error = None;
@@ -3252,7 +3253,7 @@ fn record(r: &mut Root, cx: &mut Context<Root>) {
         f.pending = None;
         id = f.id;
     }
-    let rx = link.call("recordMacro", json!({ "accountId": acc }));
+    let rx = link.call(Cmd::RecordMacro { account_id: acc.to_string() });
     cx.notify();
     answer(rx, cx, move |r, answer, cx| {
         if let (Some(f), Ok(Err(e))) = (form_of(r, id), answer) {
@@ -4920,7 +4921,7 @@ fn game_card(root: &Root, f: &Form, pic_w: f32, run: Option<&MacroRunDto>, cx: &
                     if on {
                         push_game(r);
                     } else {
-                        r.send("editOnGame", json!({ "accountId": null }));
+                        r.send(Cmd::EditOnGame(json!({ "accountId": null })));
                     }
                     cx.notify();
                 })),
@@ -6321,7 +6322,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(words))
             .child(div().flex_1().text_size(px(T_S)).text_color(c(MUTED)).child(t("macro.rec.hint")))
             .child(Button::new("mf-rec-stop", t("macro.rec.stop")).icon("stop").small().on_click(cx.listener(|r, _, _, cx| {
-                r.send("stopRecording", json!({}));
+                r.send(Cmd::StopRecording);
                 cx.notify();
             })))
     });
@@ -6426,7 +6427,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             let id = id.clone();
             r.confirm(r.tr("macro.deleteTitle"), r.i18n.tv("macro.deleteQ", &[("name", &name)]), r.tr("macro.delete"), true, None, window, cx, move |r, cx| {
                 let Some(link) = r.link.clone() else { return };
-                let rx = link.call("deleteMacro", json!({ "id": id }));
+                let rx = link.call(Cmd::DeleteMacro { id: id.to_string() });
                 answer(rx, cx, move |r, answer, cx| {
                     match answer {
                         Ok(Ok(_)) => {

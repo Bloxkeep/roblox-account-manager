@@ -1,10 +1,10 @@
 // The selection bar's Presets menu (the web dock's, app.js presetMenu): each preset to run, then Save as preset… (a new
 // preset with the picked accounts, in their launch order, and the game in the bar's box, named after that game) and
 // Edit presets…. The form is Automation's (pages/preset_form.rs); the commands are the app's (runPreset, savePreset).
+use bk_base::cmd::Cmd;
 use std::time::Instant;
 
 use gpui_kit::{prelude::*, *};
-use serde_json::json;
 use bk_base::state::PresetDto;
 
 use crate::{
@@ -145,7 +145,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         } else {
             row.on_click(cx.listener(move |r, _, _, cx| {
                 shut(r, cx);
-                r.launch("runPreset", json!({ "id": id }), false, cx);
+                r.launch(Cmd::RunPreset { force: false, id: id.to_string() }, false, cx);
                 cx.notify();
             }))
         };

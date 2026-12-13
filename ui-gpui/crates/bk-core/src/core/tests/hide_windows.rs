@@ -185,7 +185,7 @@ async fn in_turns(r: &mut Rec<'_>, w: isize) {
     let act = |what: &str| {
         *app.processes.last_players.borrow_mut() = Some((vec![PlayerProcess { pid: me, ..PlayerProcess::default() }], Stamp::utc_now()));
         let tile = app.monitor_clients().iter().any(|c| c.hwnd == w);
-        (tile, app.monitor_act_command(&json!({ "id": monitor_id(w), "what": what })).map_err(|e| e.to_string()))
+        (tile, app.monitor_act_command(monitor_id(w), what.to_string()).map_err(|e| e.to_string()))
     };
 
     // Shown; a turn brings it forward, and puts it back as it found it (not minimised) at its end.

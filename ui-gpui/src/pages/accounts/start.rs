@@ -2,8 +2,9 @@
 // the ways to add one (the phone first: Roblox asks it for no password and no puzzle) and the other ways under them.
 // With accounts none of which Bloxkeep has opened yet: the steps over the cards, each ticked when done, gone for good
 // once Bloxkeep has opened Roblox for an account.
+use bk_base::cmd::Cmd;
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{is_local, launching};
 use crate::{kit::*, shell::Root, theme::*};
@@ -133,7 +134,7 @@ pub fn empty(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                 "start-cookie" => crate::pages::account_form::open(r, None, window, cx),
                 "start-vault" => crate::pages::import_vault::open(r, window, cx),
                 "start-ram" => crate::pages::import_vault::open_ram(r, window, cx),
-                _ => r.send("openWebsiteBlank", json!({})),
+                _ => r.send(Cmd::OpenWebsiteBlank),
             }
             cx.notify();
         }))

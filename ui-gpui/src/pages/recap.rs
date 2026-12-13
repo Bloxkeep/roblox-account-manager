@@ -8,6 +8,7 @@
 // Each page moves on by itself after a few bars of the music (five or eight seconds); a click or the arrows move on or
 // back, Esc closes. What moves is worked out from the time the page has shown, every frame, and its numbers land on the
 // music's beat. The song is Elevate (assets/recap/CREDITS.txt), quiet while another music app plays.
+use bk_base::cmd::Cmd;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -204,7 +205,7 @@ pub fn open(r: &mut Root, month: Option<String>, window: &mut Window, cx: &mut C
         seq,
     }));
     let asked = Instant::now();
-    let rx = link.call("recap", json!({ "month": month }));
+    let rx = link.call(Cmd::Recap { month: month.as_deref().map(str::to_string) });
     answer(rx, cx, move |r, got, cx| {
         bk_base::hooks::note_file(&format!("Recap: the month's figures came in {} ms.", asked.elapsed().as_millis()));
         let Some(x) = r.recap.as_mut().filter(|x| x.seq == seq) else { return };
@@ -1856,7 +1857,7 @@ fn picture(r: &mut Root, copy: bool, cx: &mut Context<Root>) {
     if let Some(x) = r.recap.as_mut() {
         x.busy = true;
     }
-    let rx = link.call("recapPicture", words);
+    let rx = link.call(Cmd::RecapPicture(words));
     answer(rx, cx, move |r, got, cx| {
         let done_word = r.tr(if copy { "rc.copied" } else { "rc.saved" });
         let fail_word = r.tr("rc.pictureFailed");
@@ -1926,7 +1927,7 @@ pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
     if crate::prefs::get(DONE_PREF).and_then(|v| v.as_str().map(str::to_string)).as_deref() == Some(key.as_str()) && !shot {
         return;
     }
-    let rx = link.call("recap", json!({ "month": key }));
+    let rx = link.call(Cmd::Recap { month: Some(key.to_string()) });
     answer(rx, cx, move |r, got, cx| {
         let Ok(Ok(v)) = got else { return };
         if s(&v, "month") != key || v["done"] != true || empty(&v) {

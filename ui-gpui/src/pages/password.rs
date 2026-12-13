@@ -5,6 +5,7 @@
 // code (authenticator, email, text message; "loginTwoStep", "loginTwoStepSend", and "loginTwoStepCode" for a key saved
 // here), a puzzle in a window of its own ("loginCaptcha"), or only another try at loading the account ("loginFinish").
 // Back, and closing, end the attempt in the app too ("loginCancel": the password goes).
+use bk_base::cmd::Cmd;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
 use crate::val::s;
@@ -105,7 +106,7 @@ fn draw(r: &mut Root, step: Step, err: String, window: &mut Window, cx: &mut Con
 }
 
 /// One request at a time; the app's refusal is said under the boxes.
-fn ask(r: &mut Root, cmd: &'static str, args: Value, window: &mut Window, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value, &mut Window, &mut Context<Root>) + 'static) {
+fn ask(r: &mut Root, cmd: Cmd, window: &mut Window, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value, &mut Window, &mut Context<Root>) + 'static) {
     if r.pwl.pending {
         return;
     }
@@ -113,7 +114,7 @@ fn ask(r: &mut Root, cmd: &'static str, args: Value, window: &mut Window, cx: &m
     r.pwl.pending = true;
     r.pwl.err = None;
     window.refresh();
-    let rx = link.call(cmd, args);
+    let rx = link.call(cmd);
     let seq = r.pwl.seq;
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
@@ -138,7 +139,7 @@ fn ask(r: &mut Root, cmd: &'static str, args: Value, window: &mut Window, cx: &m
 
 /// Opens the puzzle window; the sign-in goes on once it is solved.
 fn solve(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
-    ask(r, "loginCaptcha", json!({}), window, cx, |r, v, w, cx| {
+    ask(r, Cmd::LoginCaptcha, window, cx, |r, v, w, cx| {
         // The puzzle window was closed: "Solve" asks for a fresh one.
         if s(&v, "status") == "captcha" && v.get("closed").and_then(Value::as_bool) == Some(true) {
             r.pwl.err = Some(r.tr("pw.captchaClosed"));
@@ -216,7 +217,7 @@ fn fill_code(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return;
     }
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call("loginTwoStepCode", json!({}));
+    let rx = link.call(Cmd::LoginTwoStepCode);
     cx.spawn_in(window, async move |this, cx| {
         let Ok(Ok(v)) = rx.await else { return };
         let code = s(&v, "code").to_string();
@@ -274,7 +275,7 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             }
             r.pwl.user = name.clone();
             let realm = if r.pwl.vng { "vng" } else { "" };
-            ask(r, "loginPassword", json!({ "username": name, "password": pass, "realm": realm }), window, cx, handle);
+            ask(r, Cmd::LoginPassword { username: name.to_string(), password: pass.to_string(), realm: realm.to_string() }, window, cx, handle);
         }
         Step::TwoStep => {
             let code = r.pl_code.read(cx).value().trim().to_string();
@@ -287,7 +288,7 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 return;
             }
             let method = r.pwl.method.clone();
-            ask(r, "loginTwoStep", json!({ "method": method, "code": code }), window, cx, handle);
+            ask(r, Cmd::LoginTwoStep { method: method.to_string(), code: code.to_string() }, window, cx, handle);
         }
         _ => {}
     }
@@ -303,7 +304,7 @@ fn send_code(r: &mut Root, via: String, window: &mut Window, cx: &mut Context<Ro
     r.pwl.sending = true;
     r.pwl.err = None;
     window.refresh();
-    let rx = link.call("loginTwoStepSend", json!({ "method": via }));
+    let rx = link.call(Cmd::LoginTwoStepSend { method: via.to_string() });
     let seq = r.pwl.seq;
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
@@ -334,7 +335,7 @@ fn close(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     if r.pwl.open {
         r.pwl.open = false;
         r.pwl.fill_n += 1;
-        r.send("loginCancel", json!({}));
+        r.send(Cmd::LoginCancel);
     }
     for e in [r.pl_pass.clone(), r.pl_code.clone()] {
         e.update(cx, |st, cx| st.set_value("", window, cx));
@@ -447,7 +448,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             let this = this.clone();
             Button::new("pw-back", r.tr("pw.back")).quiet().on_click(move |_, w, cx| {
                 let _ = this.update(cx, |r, cx| {
-                    r.send("loginCancel", json!({}));
+                    r.send(Cmd::LoginCancel);
                     r.pwl.pending = false;
                     reset_two(r, w, cx);
                     draw(r, Step::Login, String::new(), w, cx);
@@ -477,7 +478,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                             if captcha {
                                 solve(r, w, cx);
                             } else {
-                                ask(r, "loginFinish", json!({}), w, cx, handle);
+                                ask(r, Cmd::LoginFinish, w, cx, handle);
                             }
                         });
                     })))

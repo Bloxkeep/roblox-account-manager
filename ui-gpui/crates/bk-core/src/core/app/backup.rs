@@ -12,7 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::App;
-use super::controller::{error_text, opt_bool, opt_str};
+use super::controller::error_text;
 use super::persist::is_io_error;
 use super::settings::open_file_dialog;
 use crate::core::backup::{self, Folder};
@@ -588,11 +588,11 @@ impl App {
     }
 
     /// The switch, or a suggested folder; a new folder gets a copy right away.
-    pub fn set_backup(&self, a: &Value) -> Res<Value> {
-        if let Some(enabled) = opt_bool(a, "enabled") {
+    pub fn set_backup(&self, enabled: Option<bool>, folder: Option<String>) -> Res<Value> {
+        if let Some(enabled) = enabled {
             prefs::lock().backup_enabled = enabled;
         }
-        if let Some(folder) = opt_str(a, "folder").filter(|f| !f.is_empty()) {
+        if let Some(folder) = folder.filter(|f| !f.is_empty()) {
             self.use_backup_folder(&folder)?;
         }
         prefs::save();

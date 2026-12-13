@@ -4,6 +4,7 @@
 // for, pages seen and saved), its search as typed, every article drawn here with its box of facts as a card and its
 // links opening here, and each kind as a table to search, filter, sort and compare, with the items most like one and
 // the odds of a drop. Text and pictures are the wiki's (CC BY-SA): every page names and links it.
+use bk_base::cmd::Cmd;
 use crate::threads::Hold;
 use std::{
     cell::RefCell,
@@ -203,7 +204,7 @@ fn view_now(d: &Data) -> View {
 }
 
 pub(crate) async fn api(link: &Link, site: &str, q: Value) -> Option<Value> {
-    link.call("wikiApi", json!({ "site": site, "q": q })).await.ok().and_then(Result::ok).filter(|v| v.get("error").is_none())
+    link.call(Cmd::WikiApi { q: json!(q), site: site.to_string() }).await.ok().and_then(Result::ok).filter(|v| v.get("error").is_none())
 }
 
 fn stamp(iso: &str) -> i64 {
@@ -315,7 +316,7 @@ pub fn want(r: &mut Root, site: &str, game: &str, cx: &mut Context<Root>) {
                 && r.wiki.marked.insert(k)
             {
                 let (title, game) = (a.title.clone(), r.wiki.game.clone());
-                r.send("wikiMark", json!({ "list": "recent", "site": site, "title": title, "game": game }));
+                r.send(Cmd::WikiMark { site: site.to_string(), title: title.to_string(), game: game.to_string(), list: "recent".into(), on: false });
             }
         }
         View::Table(template) => {
@@ -549,7 +550,7 @@ fn load_page(link: Link, site: String, title: String, cx: &mut Context<Root>) {
             })
         } else {
             let d = link
-                .call("wikiApi", json!({ "site": site, "q": { "action": "parse", "page": title, "prop": "text|categories|displaytitle", "redirects": 1, "disableeditsection": 1, "disablelimitreport": 1 } }))
+                .call(Cmd::WikiApi { q: json!({ "action": "parse", "page": title, "prop": "text|categories|displaytitle", "redirects": 1, "disableeditsection": 1, "disablelimitreport": 1 }), site: site.to_string() })
                 .await
                 .ok()
                 .and_then(Result::ok);
@@ -799,7 +800,7 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         };
         go(r, View::Page { title, table });
     } else if let Some(url) = href.strip_prefix(wikihtml::OUT) {
-        r.send("wikiOpen", json!({ "url": url }));
+        r.send(Cmd::WikiOpen { url: url.to_string() });
     }
     let _ = window;
     cx.notify();
@@ -1130,9 +1131,9 @@ fn credit(root: &Root, about: &About, cx: &mut Context<Root>) -> Div {
         .text_size(px(T_S))
         .text_color(c(MUTED))
         .child(root.i18n.tv("wiki.credit", &[("site", &about.name)]))
-        .child(link_text("wk-credit-site", shown).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": site })))))
+        .child(link_text("wk-credit-site", shown).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: site.to_string() }))))
         .when_some(about.rights.clone(), |d, (name, url)| {
-            d.child(crate::kit::sep()).child(link_text("wk-credit-rights", name).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": url })))))
+            d.child(crate::kit::sep()).child(link_text("wk-credit-rights", name).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: url.to_string() }))))
         })
 }
 
@@ -1168,7 +1169,7 @@ fn home_view(root: &Root, about: &About, kinds: Option<&[Kind]>, width: f32, cx:
             cx.notify();
         })))
         .child(crate::kit::sep())
-        .child(link_text("wk-open-site", root.tr("wiki.openPage")).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": open_site })))));
+        .child(link_text("wk-open-site", root.tr("wiki.openPage")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: open_site.to_string() }))));
     let mut body = div().flex().flex_col().gap(px(14.)).child(div().flex().flex_col().gap(px(6.)).child(h1(about.name.clone())).child(tag));
 
     // New on the wiki: pages added as pictures in a row, numbers changed, pages edited most as a ranking.
@@ -1350,7 +1351,7 @@ fn saved_view(root: &Root, saved: &[String], width: f32, cx: &mut Context<Root>)
             .child(
                 div().absolute().top_0().bottom_0().right(px(40.)).flex().items_center().child(Button::new(("wk-unsave", i), root.tr("wiki.unsave")).quiet().small().on_click(cx.listener(move |r, _, _, _| {
                     let (site, game) = (r.wiki.site.clone(), r.wiki.game.clone());
-                    r.send("wikiMark", json!({ "list": "saved", "site": site, "title": gone, "game": game, "on": false }));
+                    r.send(Cmd::WikiMark { site: site.to_string(), title: gone.to_string(), game: game.to_string(), list: "saved".into(), on: false });
                 }))),
             )
             .into_any_element()
@@ -1945,11 +1946,11 @@ fn article_view(root: &Root, about: &About, title: &str, table: Option<&str>, wi
                 .child(root.tr(if saved { "wiki.savedOne" } else { "wiki.save" }))
                 .on_click(cx.listener(move |r, _, _, _| {
                     let (site, game) = (r.wiki.site.clone(), r.wiki.game.clone());
-                    r.send("wikiMark", json!({ "list": "saved", "site": site, "title": t, "game": game, "on": !saved }));
+                    r.send(Cmd::WikiMark { site: site.to_string(), title: t.to_string(), game: game.to_string(), list: "saved".into(), on: !saved });
                 })),
         );
     }
-    tag = tag.child(crate::kit::sep()).child(link_text("wk-open-page", root.tr("wiki.openPage")).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": open_url })))));
+    tag = tag.child(crate::kit::sep()).child(link_text("wk-open-page", root.tr("wiki.openPage")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: open_url.to_string() }))));
     top = top.child(h1(heading)).child(tag);
     let mut body = div().flex().flex_col().gap(px(14.)).child(top);
 

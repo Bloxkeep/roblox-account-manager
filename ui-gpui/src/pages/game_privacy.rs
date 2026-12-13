@@ -4,6 +4,7 @@
 // changed them on Roblox meanwhile (their change stays). Left over after Bloxkeep or the PC was closed: put back at the
 // next start, once the vault is open. Uses roblox.rs's visibility/set_visibility with each account's sign-in
 // ("robloxSignIn"), as the Visibility box does.
+use bk_base::cmd::Cmd;
 use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
 
@@ -86,24 +87,20 @@ fn place_of(input: &str) -> i64 {
 }
 
 /// A launch to a game with a privacy picked and on: its accounts, the place and the pick (Root::launch sets them first).
-pub fn before_launch(args: &Value) -> Option<(Vec<String>, i64, Pick)> {
-    if args.get("appOnly").and_then(Value::as_bool) == Some(true) {
-        return None;
-    }
-    let place = place_of(s(args, "placeInput"));
+pub fn before_launch(ids: &[String], place_input: &str) -> Option<(Vec<String>, i64, Pick)> {
+    let place = place_of(place_input);
     let p = pick(place);
     if place <= 0 || !p.on || (p.online.is_none() && p.join.is_none()) {
         return None;
     }
-    let ids: Vec<String> = args.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
-    (!ids.is_empty()).then_some((ids, place, p))
+    (!ids.is_empty()).then_some((ids.to_vec(), place, p))
 }
 
 /// Each account's sign-in, handed over by the app one by one; None for one that has none that works.
 async fn signs(link: crate::link::Link, ids: Vec<String>) -> Vec<(String, Option<String>)> {
     let mut out = Vec::new();
     for id in ids {
-        let got = link.call("robloxSignIn", json!({ "id": id })).await.ok().and_then(Result::ok);
+        let got = link.call(Cmd::RobloxSignIn { id: Some(id.to_string()) }).await.ok().and_then(Result::ok);
         let cookie = got.filter(|v| s(v, "id") == id).map(|v| s(&v, "cookie").to_string()).filter(|c| !c.is_empty());
         out.push((id, cookie));
     }

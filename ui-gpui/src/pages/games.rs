@@ -5,6 +5,7 @@
 // old Game info page lives here (Home opens a game on it). The rules are GamesView.tsx's: a game shows only with the
 // wiki the bot names; the commands are the app's (wikiGames, feedCards, playedGames, gameLooks, gameDetails, wikiGame,
 // feedFollow, feedRead, feedSeen, wikiOpen, openGamePage, feedOpen, launch).
+use bk_base::cmd::Cmd;
 use bk_base::state::{FeedGameDto, RadarDto};
 use std::collections::{HashMap, HashSet};
 
@@ -525,7 +526,7 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                 .child(root.tr("fr.join"))
                 .on_click(cx.listener(move |r, _, _, cx| {
                     r.games.live = None;
-                    r.launch("joinServer", json!({ "ids": [acc.clone()], "placeId": place, "jobId": job.clone(), "followUserId": user, "followName": name.clone() }), false, cx)
+                    r.launch(Cmd::JoinServer(json!({ "ids": [acc.clone()], "placeId": place, "jobId": job.clone(), "followUserId": user, "followName": name.clone() })), false, cx)
                 })),
         );
     } else if let Some(a) = act {
@@ -914,7 +915,7 @@ fn request_community(root: &mut Root, group: i64, action: &'static str, cx: &mut
     let data = root.games.community.take().filter(|p| p.group == group && p.viewer == viewer).and_then(|p| p.data);
     let request = std::time::Instant::now();
     root.games.community = Some(GameCommunity { group, viewer: viewer.clone(), request, busy: true, data, error: None });
-    let rx = link.call("gameCommunity", json!({ "id": viewer, "groupId": group, "action": action }));
+    let rx = link.call(Cmd::GameCommunity { action: action.to_string(), group_id: group as i64, id: viewer.to_string() });
     answer(rx, cx, move |r, result, cx| {
         let unavailable = r.tr("gp.communityError");
         let Some(p) = r.games.community.as_mut().filter(|p| p.request == request) else { return };
@@ -1111,7 +1112,7 @@ fn want_social(r: &mut Root, universe: i64, link: &crate::link::Link, cx: &mut C
     let links = r.games.social.take().filter(same).map_or_else(Vec::new, |social| social.links);
     r.games.social = Some(GameSocial { universe, viewer: viewer.clone(), asked, links });
     let generation = r.games.sign_gen;
-    let rx = link.call("gameSocialLinks", json!({ "id": viewer, "universeId": universe }));
+    let rx = link.call(Cmd::GameSocialLinks { universe_id: universe as i64, id: viewer.to_string() });
     cx.spawn(async move |this, cx| {
         let links = rx.await.ok().and_then(Result::ok).and_then(|v| v.as_array().cloned());
         let _ = this.update(cx, |r, cx| {
@@ -1479,7 +1480,7 @@ pub fn want_details(r: &mut Root, link: &crate::link::Link, place: i64, cx: &mut
         {
             r.games.details.insert(place, v);
         }
-        let rx = link.call("gameDetails", json!({ "placeId": place }));
+        let rx = link.call(Cmd::GameDetails { place_id: place as i64 });
         cx.spawn(async move |this, cx| {
             let got = rx.await.ok().and_then(Result::ok).filter(|v| !v.is_null());
             let failed = got.is_none();
@@ -1545,7 +1546,7 @@ fn ask_again(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     for id in missing {
         r.games.asked_again.insert(id, now);
     }
-    let rx = link.call("wikiGames", json!({ "again": true }));
+    let rx = link.call(Cmd::WikiGames { again: true });
     cx.spawn(async move |this, cx| {
         if let Some(Ok(v)) = rx.await.ok() {
             let _ = this.update(cx, |r, cx| {
@@ -1566,7 +1567,7 @@ pub fn want_wikis(r: &mut Root, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
     if !r.games.asked_wiki {
         r.games.asked_wiki = true;
-        let rx = link.call("wikiGames", json!({}));
+        let rx = link.call(Cmd::WikiGames { again: false });
         cx.spawn(async move |this, cx| {
             let got = rx.await.ok();
             let failed = !matches!(got, Some(Ok(_)));
@@ -1600,7 +1601,7 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
     ask_again(r, &link, cx);
     if !r.games.asked_cards {
         r.games.asked_cards = true;
-        let rx = link.call("feedCards", json!({}));
+        let rx = link.call(Cmd::FeedCards);
         cx.spawn(async move |this, cx| {
             let got = rx.await.ok().and_then(Result::ok);
             let failed = got.is_none();
@@ -1627,7 +1628,7 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
     let fresh = r.state.feeds.fresh as i64;
     if fresh > 0 && !r.games.seen_sent {
         r.games.seen_sent = true;
-        link.send("feedSeen", json!({}));
+        link.send(Cmd::FeedSeen);
     } else if fresh == 0 {
         r.games.seen_sent = false;
     }
@@ -1681,7 +1682,7 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
         load_regions(r, place, cx);
     }
     if game.is_some_and(|g| g.prices) && r.games.asked_prices.insert(open.id.clone()) {
-        let rx = link.call("wikiGame", json!({ "id": open.id }));
+        let rx = link.call(Cmd::WikiGame { id: open.id.to_string() });
         let id = open.id.clone();
         cx.spawn(async move |this, cx| {
             let got = rx.await.ok().and_then(Result::ok);
@@ -1729,7 +1730,7 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
             }
             if follow && n.unread > 0 && r.games.read_sent.as_deref() != Some(open.id.as_str()) {
                 r.games.read_sent = Some(open.id.clone());
-                link.send("feedRead", json!({ "game": open.id }));
+                link.send(Cmd::FeedRead { game: open.id.to_string() });
             }
         } else if r.games.tab != Tab::News {
             r.games.mark = None;
@@ -1944,7 +1945,7 @@ fn alerts(root: &Root, feed: &FeedGameDto, cx: &mut Context<Root>) -> Div {
                 .cursor_pointer()
                 .child(root.tr(&format!("news.tell.{m}")))
                 .on_click(cx.listener(move |r, _, _, cx| {
-                    r.send("feedAlert", json!({ "game": game, "mode": m }));
+                    r.send(Cmd::FeedAlert { game: game.to_string(), mode: Some(m.to_string()), words: Value::Null });
                     cx.notify();
                 })),
         );
@@ -1987,7 +1988,7 @@ fn want_codes(r: &mut Root, place: i64, universe: i64, name: String, cx: &mut Co
     }
     let Some(link) = r.link.clone() else { return };
     r.games.codes.insert(place, None);
-    let rx = link.call("gameCodes", json!({ "name": name, "universe": universe, "placeId": place }));
+    let rx = link.call(Cmd::GameCodes { name: name.to_string(), universe: universe as i64, place_id: place as i64 });
     cx.spawn(async move |this, cx| {
         let got = rx.await;
         let _ = this.update(cx, |r, cx| {
@@ -2501,7 +2502,7 @@ fn open_event(r: &mut Root, place: i64, id: String, window: &mut Window, cx: &mu
                     let ev_id = ev.id.clone();
                     Button::new("gp-evd-roblox", r.tr("gp.evOpenRoblox")).icon_end("external").quiet().big().on_click(move |_, _, cx| {
                         let ev_id = ev_id.clone();
-                        let _ = go2.update(cx, |r, _| r.send("openRobloxPage", json!({ "kind": "event", "id": ev_id })));
+                        let _ = go2.update(cx, |r, _| r.send(Cmd::OpenRobloxPage { kind: "event".into(), id: ev_id.to_string() }));
                     })
                 });
             let words = div()
@@ -2814,7 +2815,7 @@ fn want_roblox(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     let sign = r.games.sign_gen;
     if !r.games.asked_cookie {
         r.games.asked_cookie = true;
-        let rx = link.call("robloxSignIn", json!({}));
+        let rx = link.call(Cmd::RobloxSignIn { id: None });
         found(rx, cx, move |r, got, cx| {
             if r.games.sign_gen != sign {
                 return;
@@ -3290,8 +3291,8 @@ fn held_bar(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoElement> {
             .when(h.back, |d| {
                 d.child(Button::new("rb-agree", root.tr("rb.agree")).icon("check").primary().small().disabled(busy).on_click(cx.listener(|r, _, _, cx| agree(r, cx))))
             })
-            .when(!h.back, |d| d.child(Button::new("rb-appeal", root.tr("card.appeal")).icon("external").small().on_click(cx.listener(move |r, _, _, _| r.send("openAppeal", json!({ "id": id }))))))
-            .child(Button::new("rb-site", root.tr("rb.onRoblox")).icon("globe").small().on_click(cx.listener(move |r, _, _, _| r.send("openWebsite", json!({ "id": id2 }))))),
+            .when(!h.back, |d| d.child(Button::new("rb-appeal", root.tr("card.appeal")).icon("external").small().on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenAppeal { id: id.to_string() })))))
+            .child(Button::new("rb-site", root.tr("rb.onRoblox")).icon("globe").small().on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenWebsite { page: String::new(), place_id: 0, id: id2.to_string() })))),
     )
 }
 
@@ -3379,7 +3380,7 @@ fn notice_bars(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
         };
         bars.push(
             bar("rn-age-bar", "user", WARN, head, muted(root.tr("rn.ageBody")))
-                .child(Button::new("rn-age-open", root.tr("rs.verify")).icon("external").small().on_click(cx.listener(move |r, _, _, _| r.send("openWebsite", json!({ "id": id, "page": "settings" })))))
+                .child(Button::new("rn-age-open", root.tr("rs.verify")).icon("external").small().on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenWebsite { page: "settings".into(), place_id: 0, id: id.to_string() }))))
                 .into_any_element(),
         );
     }
@@ -3819,7 +3820,7 @@ fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> Option<AnyE
             let (place, job, name) = (f.place, f.job.clone(), f.name.clone());
             Button::new(("gf-join", i), root.tr("fr.join")).small().tint().on_click(cx.listener(move |r, _, _, cx| {
                 cx.stop_propagation();
-                r.launch("joinServer", json!({ "ids": [acc], "placeId": place, "jobId": job, "followUserId": who, "followName": name }), false, cx)
+                r.launch(Cmd::JoinServer(json!({ "ids": [acc], "placeId": place, "jobId": job, "followUserId": who, "followName": name })), false, cx)
             }))
         });
         hot(("gf-face", i))
@@ -5254,7 +5255,7 @@ fn want_access(r: &mut Root, link: &crate::link::Link, place: i64, cx: &mut Cont
     // (Asking: what was known stands meanwhile, and nothing asks again before this answer.)
     let kept = r.games.access.get(&key).and_then(|(v, _)| *v);
     r.games.access.insert(key.clone(), (kept, std::time::Instant::now() + std::time::Duration::from_secs(3600)));
-    let rx = link.call("gameAccess", json!({ "universeId": universe, "id": first }));
+    let rx = link.call(Cmd::GameAccess { universe_id: universe as i64, id: first.to_string() });
     cx.spawn(async move |this, cx| {
         let got = rx.await.ok().and_then(Result::ok);
         let _ = this.update(cx, |r, cx| {
@@ -5317,7 +5318,7 @@ fn buy_access(r: &mut Root, place: i64, universe: i64, price: i64, account: Stri
         return;
     }
     cx.notify();
-    let rx = link.call("gameBuy", json!({ "universeId": universe, "id": account, "price": price }));
+    let rx = link.call(Cmd::GameBuy { universe_id: universe as i64, price: price as i64, id: account.to_string() });
     cx.spawn(async move |this, cx| {
         let got = rx.await.unwrap_or_else(|_| Err(String::new()));
         let _ = this.update(cx, |r, cx| {
@@ -5448,7 +5449,7 @@ pub fn load_regions(r: &mut Root, place: i64, cx: &mut Context<Root>) {
 fn ask_regions(r: &mut Root, place: i64, round: u32, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
     let ids: Vec<String> = r.games.picking.as_ref().map(|(_, t)| t.iter().cloned().collect()).unwrap_or_else(|| preselected_join_accounts(r).into_iter().collect());
-    let rx = link.call("serverRegions", json!({ "placeId": place, "ids": ids, "ask": if round == 0 { 8 } else { 16 } }));
+    let rx = link.call(Cmd::ServerRegions { place_id: place as i64, ids: ids.iter().map(|x| x.to_string()).collect(), ask: Some((if round == 0 { 8 } else { 16 }) as _) });
     answer(rx, cx, move |r, answer, cx| {
         // (A later round that failed keeps what the earlier ones found.)
         if round > 0 && !matches!(answer, Ok(Ok(_))) {
@@ -5728,7 +5729,7 @@ fn join(root: &Root, place: i64, ticked: HashSet<String>, width: f32, cx: &mut C
                     let at = r.games.pick_place.take().unwrap_or(place);
                     let link = r.games.pick_link.take().unwrap_or_else(|| format!("https://www.roblox.com/games/{at}"));
                     match r.games.pick_job.take().filter(|j| !j.is_empty()) {
-                        Some(job) => r.launch("launch", json!({ "ids": go, "appOnly": false, "placeInput": link, "jobId": job }), false, cx),
+                        Some(job) => r.launch(Cmd::Launch { ids: go.iter().map(|x| x.to_string()).collect(), app_only: false, force: false, place_input: link.to_string(), job_id: job.to_string() }, false, cx),
                         None => r.play_at(&go, link, cx),
                     }
                     cx.notify();
@@ -6224,7 +6225,7 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
     if place <= 0 && news.is_some() {
         let game_id = open.id.clone();
         let b = Button::new("gm-follow", root.tr(if follow_on { "news.following" } else { "news.follow" })).icon(if follow_on { "check" } else { "bell" }).big();
-        acts = acts.child(if follow_on { b } else { b.primary() }.on_click(cx.listener(move |r, _, _, _| r.send("feedFollow", json!({ "game": game_id.clone(), "on": !follow_on })))));
+        acts = acts.child(if follow_on { b } else { b.primary() }.on_click(cx.listener(move |r, _, _, _| r.send(Cmd::FeedFollow { game: game_id.clone().to_string(), on: !follow_on }))));
     }
 
     let narrow = width < 760.;
@@ -6385,7 +6386,7 @@ fn page_keys(root: &Root, game: Option<&Game>, open: &Open, name: &str, place: i
         let game_name = name.to_string();
         keys = keys.child(act_key("gm-stop", "power", Some(n.to_string()), false, root.tr("card.close").into()).on_click(cx.listener(move |r, _, window, cx| {
             let ids = ids.clone();
-            let go = move |r: &mut Root, _: &mut Context<Root>| r.send("closeAccounts", json!({ "ids": ids, "force": false }));
+            let go = move |r: &mut Root, _: &mut Context<Root>| r.send(Cmd::CloseAccounts { force: false, ids: ids.iter().map(|x| x.to_string()).collect() });
             if n < 2 {
                 return go(r, cx);
             }
@@ -6400,21 +6401,21 @@ fn page_keys(root: &Root, game: Option<&Game>, open: &Open, name: &str, place: i
         let game_id = open.id.clone();
         let words = root.tr(if follow_on { "news.following" } else { "news.follow" });
         keys = keys.child(act_key("gm-follow", "bell", None, follow_on, words.into()).on_click(cx.listener(move |r, _, _, _| {
-            r.send("feedFollow", json!({ "game": game_id.clone(), "on": !follow_on }))
+            r.send(Cmd::FeedFollow { game: game_id.clone().to_string(), on: !follow_on })
         })));
     }
     // One added here (no news to follow): Remove, which drops it from the list (GamesView.tsx's Hero).
     if news.is_none() && let Some(g) = game.filter(|g| g.added) {
         let id = g.id.clone();
         keys = keys.child(act_key("gm-remove", "x", None, false, root.tr("games.remove").into()).on_click(cx.listener(move |r, _, _, cx| {
-            r.send("wikiPick", json!({ "id": id, "site": "" }));
+            r.send(Cmd::WikiPick { id: id.to_string(), site: "".into(), img: None, name: String::new(), place: 0, added: false });
             r.games.open = None;
             cx.notify();
         })));
     }
     if place > 0 {
         keys = keys.child(act_key("gm-roblox", "external", None, false, root.tr("gp.roblox").into()).on_click(cx.listener(move |r, _, _, _| {
-            r.send("openGamePage", json!({ "placeId": place }))
+            r.send(Cmd::OpenGamePage { place_id: place as i64 })
         })));
     }
     keys
@@ -6492,7 +6493,7 @@ fn open_friends_here(r: &mut Root, place: i64, universe: i64, window: &mut Windo
                     Button::new(("gm-fh-join", i), join_word.clone()).small().tint().on_click(move |_, w, cx| {
                         w.close_dialog(cx);
                         let args = json!({ "ids": [acc.clone()], "placeId": at, "jobId": job.clone(), "followUserId": who, "followName": name.clone() });
-                        let _ = go.update(cx, |r, cx| r.launch("joinServer", args, false, cx));
+                        let _ = go.update(cx, |r, cx| r.launch(Cmd::JoinServer(args), false, cx));
                     })
                 });
                 let open = this.clone();
@@ -7476,7 +7477,7 @@ fn news_card(root: &Root, card: &Value, n: usize, before: f64, w: f32, cx: &mut 
                 Some(url) => head
                     .cursor_pointer()
                     .hover(|s| s.underline())
-                    .on_click(cx.listener(move |r, _, _, _| r.send("feedOpen", json!({ "url": url }))))
+                    .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::FeedOpen { url: url.to_string() })))
                     .into_any_element(),
                 None => head.into_any_element(),
             })
@@ -7510,7 +7511,7 @@ fn news_card(root: &Root, card: &Value, n: usize, before: f64, w: f32, cx: &mut 
         .when_some(picture, |d, p| d.child(div().max_h(px(260.)).rounded(px(R_M)).overflow_hidden().child(img(p).w_full().object_fit(ObjectFit::Cover))))
         .when_some(link.filter(|_| parts.is_none()), |d, url| {
             d.child(div().flex().child(Button::new(SharedString::from(format!("nc-open-{card_id}")), root.tr("ui.openLink")).icon("external").quiet().small().on_click(
-                cx.listener(move |r, _, _, _| r.send("feedOpen", json!({ "url": url }))),
+                cx.listener(move |r, _, _, _| r.send(Cmd::FeedOpen { url: url.to_string() })),
             )))
         })
 }
@@ -7626,7 +7627,7 @@ fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) -> impl Int
             let perm = it.get("perm").and_then(Value::as_f64).filter(|v| *v > 0.);
             let name = div().id(("pk-item", i)).text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(s(it, "name").to_string());
             let name = match Some(s(it, "url").to_string()).filter(|u| u.starts_with("http")) {
-                Some(url) => focusable(name).cursor_pointer().hover(|st| st.underline()).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": url })))).into_any_element(),
+                Some(url) => focusable(name).cursor_pointer().hover(|st| st.underline()).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: url.to_string() }))).into_any_element(),
                 None => name.into_any_element(),
             };
             let mut figures: Vec<(String, Option<Hsla>)> = Vec::new();
@@ -7724,7 +7725,7 @@ fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) -> impl Int
                 .when(!site.is_empty(), |d| {
                     let from = div().id("pk-from").min_w_0().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("prices.from", &[("site", &site), ("t", &when)]));
                     d.child(match site_url.clone() {
-                        Some(url) => focusable(from).cursor_pointer().hover(|st| st.text_color(c(TEXT_2))).on_click(cx.listener(move |r, _, _, _| r.send("wikiOpen", json!({ "url": url })))).into_any_element(),
+                        Some(url) => focusable(from).cursor_pointer().hover(|st| st.text_color(c(TEXT_2))).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: url.to_string() }))).into_any_element(),
                         None => from.into_any_element(),
                     })
                 }),

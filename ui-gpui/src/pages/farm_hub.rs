@@ -4,6 +4,7 @@
 // mods (picture, title "by" its maker, a line about it, its tags, and on the right how often it was taken and liked
 // and how recent it is).
 
+use bk_base::cmd::Cmd;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::WindowExt as _;
@@ -378,7 +379,7 @@ fn warn_ban(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                     .footer(crate::kit::dialog_foot().child(Button::new("gs-ban-ok", ok.clone()).primary().on_click(move |_, w, cx| {
                         w.close_dialog(cx);
                         if tick.get() {
-                            let _ = this.update(cx, |r, _| r.send("skipConfirm", serde_json::json!({ "key": BAN_KEY })));
+                            let _ = this.update(cx, |r, _| r.send(Cmd::SkipConfirm { key: BAN_KEY.to_string() }));
                         }
                     })))
             });

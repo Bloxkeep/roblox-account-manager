@@ -55,11 +55,11 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     *app.controller.vault.borrow_mut() = Some(std::sync::Arc::new(seed));
 
     // A VNG tab gets its own account's sign-in, marked as VNG's, so the Roblox tab sends its calls to VNG's hosts.
-    let lent = app.roblox_sign_in(&json!({ "id": vng_id.to_string() }));
+    let lent = app.roblox_sign_in(Some(&vng_id.to_string()));
     let vng_cookie = lent["cookie"].as_str().unwrap_or_default().to_string();
     c.check("native VNG tab receives its own sign-in", vng_cookie.starts_with("_TEST_V_") && lent["realm"] == json!("vng"), &lent["realm"]);
     c.check("…marked as a VNG sign-in", crate::roblox::vng::owns(&vng_cookie), ());
-    let global = app.roblox_sign_in(&json!({}));
+    let global = app.roblox_sign_in(None);
     c.check("native global tabs still receive their own sign-in", global["userId"] == json!(2001) && global["realm"] == json!(""), &global["userId"]);
     c.check("…never a VNG account's, nor marked as one", !crate::roblox::vng::owns(global["cookie"].as_str().unwrap_or_default()), ());
     // Where a VNG sign-in's calls go: the same path on VNG's host; anything not on roblox.com stays where it was.

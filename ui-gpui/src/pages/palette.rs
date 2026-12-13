@@ -3,13 +3,14 @@
 // a small fuzzy match and grouped by kind (the group with the best match first). ↑ ↓ (and Page Up/Down) move, Enter
 // runs the highlighted entry, Esc closes; an account's other actions (Play or Close, Edit) are on Ctrl+Enter and
 // Shift+Enter, and on its highlighted row. The entries are built as it opens, as the web page's were.
+use bk_base::cmd::Cmd;
 use std::rc::Rc;
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 use crate::val::s;
 
 use crate::{
@@ -97,7 +98,7 @@ enum Run {
     Refresh,
     Arrange,
     CloseAll,
-    Send(&'static str),
+    Send(Cmd),
     SelectAll,
     Order,
     SavePreset,
@@ -296,7 +297,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     if accounts.iter().any(is_local) || robloxes > 0 {
         out.push(a("power", "m.closeAll", &["quit", "exit"], Run::CloseAll));
     }
-    out.push(a("monitor", if r.state.mini_open { "sys.miniHide" } else { "sys.mini" }, &[], Run::Send("toggleMini")));
+    out.push(a("monitor", if r.state.mini_open { "sys.miniHide" } else { "sys.mini" }, &[], Run::Send(Cmd::ToggleMini)));
     if !accounts.is_empty() {
         out.push(a("check", "m.selectAll", &[], Run::SelectAll));
     }
@@ -312,9 +313,9 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     out.push(a("cloud", "bk.now", &["backup"], Run::Backup(has_folder)));
     out.push(a("download", "pal.checkUpdates", &[], Run::Updates));
     out.push(a("message", "fb.title", &["bug", "report", "idea", "feedback", "góp ý", "báo lỗi"], Run::Feedback));
-    out.push(a("book", "help.title", &["help", "guide", "manual", "how", "hướng dẫn", "trợ giúp"], Run::Send("openGuide")));
-    out.push(a("star", "star.title", &["github", "star", "sao", "open source", "mã nguồn"], Run::Send("openGitHub")));
-    out.push(a("discord", "dc.title", &["discord", "community", "server", "chat", "cộng đồng", "hỏi đáp"], Run::Send("openDiscord")));
+    out.push(a("book", "help.title", &["help", "guide", "manual", "how", "hướng dẫn", "trợ giúp"], Run::Send(Cmd::OpenGuide)));
+    out.push(a("star", "star.title", &["github", "star", "sao", "open source", "mã nguồn"], Run::Send(Cmd::OpenGitHub)));
+    out.push(a("discord", "dc.title", &["discord", "community", "server", "chat", "cộng đồng", "hỏi đáp"], Run::Send(Cmd::OpenDiscord)));
     out.push(a("history", "pal.exportActivity", &["csv", "log"], Run::Export));
     // Each other language by its own name ("Español"), found by the word "language" in English and its own.
     for l in crate::lang::ALL.iter().filter(|l| l.code != r.i18n.lang) {
@@ -436,7 +437,7 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
         }
         Run::Add => r.add_account(cx),
         // How many are signed in, how many need signing in again, how many couldn't be asked (app.js's checkAccounts).
-        Run::CheckAll => r.ask("checkAccounts", json!({ "ids": [] }), cx, |r, v| {
+        Run::CheckAll => r.ask(Cmd::CheckAccounts { ids: vec![] }, cx, |r, v| {
             if !v.is_object() {
                 return;
             }
@@ -450,14 +451,14 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.toast = Some((text, if bad > 0 || refused > 0 { "warn" } else { "ok" }.into()));
         }),
         // Done shows on the cards themselves; only a click that did nothing is said.
-        Run::Refresh => r.ask("refreshPresence", json!({}), cx, |r, v| {
+        Run::Refresh => r.ask(Cmd::RefreshPresence, cx, |r, v| {
             if v.get("skipped").and_then(Value::as_bool) == Some(true) {
                 r.toast = Some((r.tr("t.refreshBusy"), "info".into()));
             }
         }),
         Run::Arrange => pages::snap::arrange_main(r, cx),
         Run::CloseAll => r.close_all(false, window, cx),
-        Run::Send(cmd) => r.send(cmd, json!({})),
+        Run::Send(cmd) => r.send(cmd),
         Run::SelectAll => {
             r.go(Page::Accounts);
             pages::accounts::key(r, pages::accounts::Key::All, window, cx);
@@ -470,12 +471,12 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.go(Page::Auto);
             pages::macro_form::open(r, None, window, cx);
         }
-        Run::StopMacros => r.ask("stopMacros", json!({}), cx, |r, _| r.toast = Some((r.tr("macro.stoppedAll"), "ok".into()))),
-        Run::Backup(true) => r.ask("backupNow", json!({}), cx, |r, _| r.toast = Some((r.tr("bk.done"), "ok".into()))),
+        Run::StopMacros => r.ask(Cmd::StopMacros { account_id: String::new(), trial: false, id: String::new() }, cx, |r, _| r.toast = Some((r.tr("macro.stoppedAll"), "ok".into()))),
+        Run::Backup(true) => r.ask(Cmd::BackupNow, cx, |r, _| r.toast = Some((r.tr("bk.done"), "ok".into()))),
         Run::Backup(false) => perform(r, Run::Settings(Part::Security), window, cx),
         Run::Updates => {
             perform(r, Run::Settings(Part::Updates), window, cx);
-            r.ask("checkUpdates", json!({}), cx, |_, _| {});
+            r.ask(Cmd::CheckUpdates, cx, |_, _| {});
         }
         Run::Feedback => pages::extras::open_feedback(r, window, cx),
         // (The list may not be loaded yet: the app knows the events.)
@@ -484,7 +485,7 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.go(Page::Stats);
             pages::stats::export(r, cx);
         }
-        Run::Lang(l) => r.send("setLanguage", json!({ "language": l })),
+        Run::Lang(l) => r.send(Cmd::SetLanguage { language: l.to_string() }),
         Run::Lock => r.lock_app(window, cx),
         Run::Go(p) => r.go(p),
         Run::Auto(tab) => {
@@ -495,8 +496,8 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.stats.tab = pages::stats::Tab::Activity;
             r.go(Page::Stats);
         }
-        Run::Panel(id, up) => r.send(if up { "hidePanel" } else { "showPanel" }, json!({ "id": id })),
-        Run::Preset(id) => r.launch("runPreset", json!({ "id": id }), false, cx),
+        Run::Panel(id, up) => r.send(if up { Cmd::HidePanel { id } } else { Cmd::ShowPanel { id } }),
+        Run::Preset(id) => r.launch(Cmd::RunPreset { force: false, id: id.to_string() }, false, cx),
         // A game put in the bar's game box (no server), as the recent games do.
         Run::Game(place) => {
             r.go(Page::Accounts);
@@ -505,8 +506,8 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.resolve_place(cx);
         }
         Run::Reveal(id) => reveal(r, &id, window, cx),
-        Run::ShowWindow(id) => r.send("showWindows", json!({ "ids": [id] })),
-        Run::Close(id) => r.ask("closeAccounts", json!({ "ids": [id], "force": false }), cx, |r, v| {
+        Run::ShowWindow(id) => r.send(Cmd::ShowWindows { ids: vec![id.to_string()] }),
+        Run::Close(id) => r.ask(Cmd::CloseAccounts { force: false, ids: vec![id.to_string()] }, cx, |r, v| {
             let n = v.as_i64().unwrap_or(0);
             r.toast = Some(if n > 0 { (r.i18n.tn("t.closing", n, &[("n", &n.to_string())]), "ok".into()) } else { (r.tr("t.noneRunning"), "info".into()) });
         }),

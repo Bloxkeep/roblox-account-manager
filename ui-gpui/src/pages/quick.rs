@@ -3,12 +3,13 @@
 // confirms, the account comes in ("quickLoginPoll": waiting, linked, adding, added, cancelled, expired), then a new code
 // for the next account. Roblox VNG accounts confirm in the Roblox VNG app. Closing forgets the code
 // ("quickLoginCancel") and leaves what was added picked.
+use bk_base::cmd::Cmd;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{images, kit::*, link::Reply, shell::Root, theme::*};
 use crate::val::s;
@@ -67,7 +68,7 @@ fn start(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.quick.phase = Phase::Getting;
     window.refresh();
     let realm = if r.quick.vng { "vng" } else { "" };
-    let rx = link.call("quickLoginStart", json!({ "realm": realm }));
+    let rx = link.call(Cmd::QuickLoginStart { realm: realm.to_string() });
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let go = this.update_in(cx, |r, window, _| {
@@ -104,7 +105,7 @@ fn start(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             if !matches!(this.update_in(cx, |r, _, _| r.quick.open && r.quick.code_n == mine), Ok(true)) {
                 break;
             }
-            let answer = link.call("quickLoginPoll", json!({})).await;
+            let answer = link.call(Cmd::QuickLoginPoll).await;
             if !matches!(this.update_in(cx, |r, window, cx| heard(r, mine, answer, window, cx)), Ok(true)) {
                 break;
             }
@@ -192,7 +193,7 @@ fn heard(r: &mut Root, mine: u64, answer: Result<Reply, futures::channel::onesho
 fn close(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.quick.open = false;
     r.quick.code_n += 1;
-    r.send("quickLoginCancel", json!({}));
+    r.send(Cmd::QuickLoginCancel);
     // What was added is picked, ready to play.
     if !r.quick.added.is_empty() {
         r.selected = r.quick.added.iter().map(|(id, _)| id.clone()).filter(|id| !id.is_empty()).collect();
