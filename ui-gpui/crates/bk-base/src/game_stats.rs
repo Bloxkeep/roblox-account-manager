@@ -1144,11 +1144,22 @@ pub fn fetch_icons(ids: &[i64]) {
 /// The signed-in account's cookie, for the pictures a game keeps private (`picture_key`).
 static PICTURE_KEY: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
 
-/// The account the app reads private stat pictures as (the one signed in to the Roblox tabs).
+/// Private pictures met before there was an account to ask them as (`picture_key` asks them when one comes).
+static PRIVATE_WAITING: LazyLock<Mutex<BTreeSet<i64>>> = LazyLock::new(Default::default);
+
+/// The account the app reads private stat pictures as (the one signed in to the Roblox tabs). The pictures met before
+/// it came are asked now.
 pub fn picture_key(cookie: &str) {
-    let mut key = PICTURE_KEY.hold();
-    if key.as_deref() != Some(cookie) {
-        *key = (!cookie.is_empty()).then(|| cookie.to_string());
+    {
+        let mut key = PICTURE_KEY.hold();
+        if key.as_deref() == Some(cookie) || cookie.is_empty() {
+            return;
+        }
+        *key = Some(cookie.to_string());
+    }
+    let waiting: Vec<i64> = std::mem::take(&mut *PRIVATE_WAITING.hold()).into_iter().collect();
+    if !waiting.is_empty() {
+        crate::threads::run(move || private_icons(&waiting));
     }
 }
 
@@ -1158,7 +1169,10 @@ fn private_icons(ids: &[i64]) {
     if ids.is_empty() {
         return;
     }
-    let Some(cookie) = PICTURE_KEY.hold().clone() else { return };
+    let Some(cookie) = PICTURE_KEY.hold().clone() else {
+        PRIVATE_WAITING.hold().extend(ids);
+        return;
+    };
     let mut by_place: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
     // (A stat's picture where the stat was read; a kept thing's where its bag was.)
     let in_bags = items::games_with_pictures(ids);
@@ -1175,6 +1189,7 @@ fn private_icons(ids: &[i64]) {
         }
     });
     let mut found = 0;
+    let (asked, places) = (ids.len(), by_place.len());
     for (place, wanted) in by_place {
         let wanted: Vec<i64> = wanted.into_iter().filter(|i| !ICONS.hold().get(i).is_some_and(Option::is_some)).collect();
         if wanted.is_empty() {
@@ -1191,6 +1206,7 @@ fn private_icons(ids: &[i64]) {
             Err(why) => crate::hooks::note(&format!("Game stats pictures: place {place}'s private pictures not given ({why}).")),
         }
     }
+    crate::hooks::note(&format!("Game stats pictures: {asked} private pictures asked, {found} given ({places} places)."));
     if found > 0 {
         VERSION.fetch_add(1, Ordering::AcqRel);
     }
