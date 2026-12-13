@@ -190,6 +190,8 @@ pub fn read_beat(body: &Value) -> Option<Value> {
         ("app", app),
         ("lang", lang),
         ("first", Value::Bool(at("first") == &Value::Bool(true))),
+        // A first beat from a PC that had Bloxkeep before and removed it (the app's own note says; nothing kept here).
+        ("back", Value::Bool(at("first") == &Value::Bool(true) && at("back") == &Value::Bool(true))),
         ("age", if one_of(&AGES, at("age")) { at("age").clone() } else { Value::Null }),
         ("games", ids(at("games"), GAMES_MAX)),
         ("alts", alts),
@@ -477,8 +479,9 @@ fn clean(s: &str) -> String {
 
 /** /online's card: online now with today's peak and the last 7 days as a chart, then what's played; for Bloxkeep's
  * developers (full) also, under a line, today's installs and removals, the versions in use, how far the bot reaches and
- * the dashboard link, and the questions the bot's notes didn't answer this week (`gaps`, [{topic, n}]). */
-pub fn online_message(o: &Value, link: Option<&str>, bot: &Value, full: bool, gaps: &[Value]) -> Value {
+ * the dashboard link, the questions the bot's notes didn't answer this week (`gaps`, [{topic, n}]), and how many
+ * inventory pictures players' apps got found for each game (`pics`, [{universe, game, n}]). */
+pub fn online_message(o: &Value, link: Option<&str>, bot: &Value, full: bool, gaps: &[Value], pics: &[Value]) -> Value {
     let time = |at: &Value| format!("<t:{}:t>", js::num_str((js::number(at) / 1000.0).floor()));
     let text = |content: String| obj(vec![("type", Value::from(10)), ("content", Value::String(content))]);
     let line = json!({ "type": 14, "divider": true, "spacing": 1 });
@@ -520,9 +523,10 @@ pub fn online_message(o: &Value, link: Option<&str>, bot: &Value, full: bool, ga
     let zero = js::n(0.0);
     let dev = full.then(|| {
         let mut lines = vec![format!(
-            "Today **{}** new {} · **{}** removed{}",
+            "Today **{}** new {}{} · **{}** removed{}",
             tpl_or(t, "installs", "0"),
             if is_one(js::get(t, "installs")) { "install" } else { "installs" },
+            if js::number(js::get(t, "returns")) > 0.0 { format!(" (**{}** came back after removing it)", tpl(t, "returns")) } else { String::new() },
             tpl_or(t, "removed", "0"),
             if why.is_empty() { String::new() } else { format!(" ({why})") }
         )];
@@ -542,6 +546,21 @@ pub fn online_message(o: &Value, link: Option<&str>, bot: &Value, full: bool, ga
                 .collect::<Vec<_>>()
                 .join(" · ");
             lines.push(format!("Bot didn't know (7 days): {said}"));
+        }
+        if !pics.is_empty() {
+            let total: f64 = pics.iter().map(|g| js::number(js::get(g, "n"))).sum();
+            let each = pics
+                .iter()
+                .take(10)
+                .map(|g| {
+                    let name = text_of(js::get(g, "game"));
+                    let name = if name.trim().is_empty() { format!("game {}", text_of(js::get(g, "universe"))) } else { clean(&name) };
+                    format!("{name} (**{}**)", tpl(g, "n"))
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let more = if pics.len() > 10 { format!(" · {} more games", pics.len() - 10) } else { String::new() };
+            lines.push(format!("Pictures players found **{}**: {each}{more}", js::num_str(total)));
         }
         if js::truthy(bot) {
             lines.push(format!(

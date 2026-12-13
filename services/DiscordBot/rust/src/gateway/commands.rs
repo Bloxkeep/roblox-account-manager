@@ -143,7 +143,7 @@ impl G {
                 // anyone, in the channel; Bloxkeep's developers get it all, seen only by them
                 let who = or(js::get(js::get(js::get(i, "member"), "user"), "id"), js::get(js::get(i, "user"), "id").clone());
                 if !self.is_developer(&who).await? {
-                    return Ok(reply(&online_message(&self.online_now()?, None, &Value::Null, false, &[]), false));
+                    return Ok(reply(&online_message(&self.online_now()?, None, &Value::Null, false, &[], &[]), false));
                 }
                 let key = dashboard_key(self.var("DISCORD_TOKEN").as_deref());
                 let base = self.var("PUBLIC_URL").filter(|b| !b.is_empty()).unwrap_or_else(|| PUBLIC_URL.into());
@@ -151,7 +151,9 @@ impl G {
                 let o = self.online_now()?;
                 let reach = self.bot_reach().await?;
                 let gaps = self.gaps_now(js::now()).await?;
-                return Ok(reply(&online_message(&o, link.as_deref(), &reach, true, &gaps), true));
+                // (A store that can't be reached leaves the line out, never the card.)
+                let pics = crate::itempics::pictures_by_game(&self.env).await.unwrap_or_default();
+                return Ok(reply(&online_message(&o, link.as_deref(), &reach, true, &gaps, &pics), true));
             }
             _ => {}
         }

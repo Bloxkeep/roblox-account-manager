@@ -363,6 +363,9 @@ impl DurableObject for ItemPics {
         let _ = sql.exec("CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, searches INTEGER NOT NULL, writes INTEGER NOT NULL)", &[]);
         // Games whose list in R2 is behind the pictures found: written once at the end of a tick, kept here until it is.
         let _ = sql.exec("CREATE TABLE IF NOT EXISTS stale (universe INTEGER PRIMARY KEY)", &[]);
+        // Each game's name as its players' apps last gave it (a found name's want is gone, so it is kept apart).
+        let _ = sql.exec("CREATE TABLE IF NOT EXISTS games (universe INTEGER PRIMARY KEY, game TEXT NOT NULL)", &[]);
+        let _ = sql.exec("INSERT OR IGNORE INTO games (universe, game) SELECT universe, MAX(game) FROM wants WHERE game != '' GROUP BY universe", &[]);
         ItemPics { state, env }
     }
 
@@ -373,6 +376,7 @@ impl DurableObject for ItemPics {
             "/want" => self.want(js::get(&args, "want")),
             "/work" => self.work().await,
             "/status" => self.status(),
+            "/games" => self.games(),
             _ => Err(err(format!("no method {path}"))),
         })
     }
@@ -396,6 +400,9 @@ impl ItemPics {
         let game = js::get(w, "game").clone();
         let (mut queued, mut waiting) = (0, 0);
         let mut pics = Map::new();
+        if !str_of(&game).is_empty() {
+            sql.exec("INSERT OR REPLACE INTO games (universe, game) VALUES (?, ?)", &[universe.clone(), game.clone()])?;
+        }
         for shown in js::get(w, "names").as_array().cloned().unwrap_or_default() {
             let name = Value::String(norm(&str_of(&shown)));
             if let Some(p) = sql.exec("SELECT file, page FROM pics WHERE universe = ? AND name = ?", &[universe.clone(), name.clone()])?.into_iter().next() {
@@ -599,6 +606,18 @@ impl ItemPics {
     }
 }
 
+impl ItemPics {
+    /** How many pictures were found for each game, most first: [{universe, game, n}]. */
+    fn games(&self) -> R<Value> {
+        let rows = self.sql().exec(
+            "SELECT p.universe AS universe, COALESCE(g.game, '') AS game, COUNT(*) AS n FROM pics p LEFT JOIN games g ON g.universe = p.universe
+        GROUP BY p.universe ORDER BY n DESC, p.universe",
+            &[],
+        )?;
+        Ok(Value::Array(rows))
+    }
+}
+
 /** A call on the one ItemPics object (store(env).method(args) in the JavaScript bot). */
 async fn store(env: &Env, method: &str, args: Value) -> R<Value> {
     js::call_object(env, "ITEMPIC_STORE", "itempics", method, &args).await
@@ -644,6 +663,14 @@ pub async fn work_pictures(env: &Env) -> R<Value> {
 }
 
 /** For /status. */
+/** How many pictures players' apps got found for each game, most first ([{universe, game, n}]; none without the store). */
+pub async fn pictures_by_game(env: &Env) -> R<Vec<Value>> {
+    if !has(env, "ITEMPIC_STORE") {
+        return Ok(Vec::new());
+    }
+    Ok(store(env, "games", obj(vec![])).await?.as_array().cloned().unwrap_or_default())
+}
+
 pub async fn pictures_status(env: &Env) -> R<Value> {
     if has(env, "ITEMPIC_STORE") {
         store(env, "status", obj(vec![])).await

@@ -402,6 +402,8 @@ impl G {
         // Who stays, counted the same way (numbers per day, nothing per PC): new installs (an app's first "open"), the
         // day's people by how long they've had Bloxkeep, and removals by reason (from the uninstaller).
         sql.exec("CREATE TABLE IF NOT EXISTS installs (day TEXT PRIMARY KEY, n INTEGER NOT NULL)", &[])?;
+        // Of those, the PCs that had Bloxkeep before and removed it (the app's first beat says `back`): a number per day.
+        sql.exec("CREATE TABLE IF NOT EXISTS returns (day TEXT PRIMARY KEY, n INTEGER NOT NULL)", &[])?;
         // The PCs that had Watch remotely on that day, each once.
         sql.exec("CREATE TABLE IF NOT EXISTS watchers (day TEXT PRIMARY KEY, n INTEGER NOT NULL)", &[])?;
         sql.exec("CREATE TABLE IF NOT EXISTS ages (day TEXT NOT NULL, age TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, age))", &[])?;

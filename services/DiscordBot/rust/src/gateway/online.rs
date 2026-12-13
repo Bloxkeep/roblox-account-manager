@@ -73,6 +73,9 @@ impl G {
             }
             if js::truthy(js::get(b, "first")) {
                 sql.exec("INSERT INTO installs (day, n) VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET n = n + 1", &[day.clone().into()])?;
+                if js::truthy(js::get(b, "back")) {
+                    sql.exec("INSERT INTO returns (day, n) VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET n = n + 1", &[day.clone().into()])?;
+                }
             }
         }
         if js::truthy(js::get(b, "watching")) && self.note_person(&format!("watch:{id}"), now, false).await? {
@@ -302,6 +305,7 @@ impl G {
         let peaks = by_day("peaks")?;
         let people = by_day("people")?;
         let installs = by_day("installs")?;
+        let returns = by_day("returns")?;
         let watchers = by_day("watchers")?;
         let mut ages: Map<String, Value> = Map::new();
         let mut why: Map<String, Value> = Map::new();
@@ -333,6 +337,7 @@ impl G {
                     ("at", p.map(|p| js::get(p, "at").clone()).unwrap_or(Value::Null)),
                     ("people", people.get(day).map(|r| js::get(r, "n").clone()).filter(|v| !v.is_null()).unwrap_or(if *day == today { Value::from(0) } else { Value::Null })),
                     ("installs", installs.get(day).map(|r| js::get(r, "n").clone()).filter(|v| !v.is_null()).unwrap_or(Value::from(0))),
+                    ("returns", returns.get(day).map(|r| js::get(r, "n").clone()).filter(|v| !v.is_null()).unwrap_or(Value::from(0))),
                     ("watchers", watchers.get(day).map(|r| js::get(r, "n").clone()).filter(|v| !v.is_null()).unwrap_or(Value::from(0))),
                     ("ages", ages.get(day).cloned().unwrap_or_else(|| json!({}))),
                     ("removed", js::n(removed)),
