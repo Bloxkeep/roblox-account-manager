@@ -46,6 +46,10 @@ const MOST_NAME: usize = 32;
 const MOST_TEXT: usize = 48;
 /// History: a point a minute for a day, then one per ten minutes, 30 days in all.
 const STEP: i64 = 60;
+/// How long a number no report holds stays: a collector's reports each hold what it could read that moment, one now
+/// and then without a number it reads most of the time. Dropped at the first report without it, the number left
+/// every page and came back, the whole table jumping and its rows saying it wasn't read.
+const GONE_AFTER: i64 = 180;
 pub const LIVE_SPAN: i64 = 120;
 const OLD_STEP: i64 = 600;
 const FINE_FOR: i64 = 86_400;
@@ -124,6 +128,9 @@ pub struct Stat {
     pub points: Vec<(i64, f64)>,
     #[serde(skip)]
     pub recent: VecDeque<(i64, f64)>,
+    /// When a report last held it (seconds since 1970; 0 not yet this run).
+    #[serde(skip)]
+    pub seen: i64,
 }
 
 impl Stat {
@@ -878,15 +885,19 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
         }
     }
     acc.at = now;
-    // (A report holds every number tracked: one it no longer holds was turned off or isn't a stat. A number kept with
-    // its place in the game is looked for by it, so one sent under a new name is still there.)
+    // (A number no report has held for GONE_AFTER was turned off or isn't a stat. A number kept with its place in the
+    // game is looked for by it, so one sent under a new name is still there.)
     if !muted {
         let sent: std::collections::HashSet<String> = stats.keys().map(|n| clip(n, MOST_NAME)).collect();
         let paths: std::collections::HashSet<&str> = stats.values().filter_map(path_of).collect();
         // (A number another place of the game sent stays: the lobby doesn't send a match's wave.)
-        acc.stats.retain(|s| {
+        acc.stats.retain_mut(|s| {
             let still = if !s.path.is_empty() && !paths.is_empty() { paths.contains(s.path.as_str()) } else { sent.contains(&s.name) };
-            still || (s.place > 0 && s.place != place)
+            if still || s.seen == 0 {
+                s.seen = now;
+            }
+            // (Its name now another number's: that one is it now.)
+            still || (s.place > 0 && s.place != place) || (now - s.seen < GONE_AFTER && !sent.contains(&s.name))
         });
     }
     // (In a session's first minute a game's screens still show what they held before its numbers came: a money label
@@ -931,6 +942,7 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
             }
         };
         let s = &mut acc.stats[i];
+        s.seen = now;
         s.name = name.clone();
         if !path.is_empty() {
             s.path = path.to_owned();
@@ -970,10 +982,23 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
         }
     }
     // In the report's order: the collector sends the player's picks, then its strongest finds, first (the page's
-    // big cards are the first numbers).
+    // big cards are the first numbers). One this report doesn't hold stays right after the one it followed.
     if !muted {
         let order: Vec<String> = stats.keys().map(|n| clip(n, MOST_NAME)).collect();
-        acc.stats.sort_by_key(|s| order.iter().position(|n| *n == s.name).unwrap_or(usize::MAX));
+        let mut last = 0;
+        let keys: Vec<usize> = acc
+            .stats
+            .iter()
+            .map(|s| {
+                if let Some(i) = order.iter().position(|n| *n == s.name) {
+                    last = i;
+                }
+                last
+            })
+            .collect();
+        let mut keyed: Vec<(usize, Stat)> = keys.into_iter().zip(std::mem::take(&mut acc.stats)).collect();
+        keyed.sort_by_key(|(k, _)| *k);
+        acc.stats = keyed.into_iter().map(|(_, s)| s).collect();
     }
 }
 
@@ -1470,11 +1495,20 @@ mod tests {
         };
         send(2, serde_json::json!({"Gems": 30, "Wave": 12}), 1000);
         send(1, serde_json::json!({"Gems": 31}), 1060);
-        // (A number the same place stops sending goes.)
+        // (A number the same place stops sending goes, once no report has held it for GONE_AFTER.)
         send(2, serde_json::json!({"Gems": 32}), 1120);
+        send(2, serde_json::json!({"Gems": 33}), 1000 + GONE_AFTER);
         let a = &st.games["u9"][&7];
         assert_eq!(a.place, 2);
         assert!(a.stat("Wave").is_none());
+        // (Missing from a report for less than GONE_AFTER, it stays.)
+        let mut st3 = Store::default();
+        st3.universes.insert(2, 9);
+        for (stats, at) in [(serde_json::json!({"Gems": 30, "Wave": 12}), 1000), (serde_json::json!({"Gems": 31}), 1120)] {
+            let v = serde_json::json!({"userId": 7, "placeId": 2, "game": "TD", "stats": stats});
+            record(&mut st3, 7, v["stats"].as_object().unwrap(), &v, at);
+        }
+        assert!(st3.games["u9"][&7].stat("Wave").is_some());
         let mut st2 = Store::default();
         st2.universes.insert(1, 9);
         st2.universes.insert(2, 9);
@@ -1484,6 +1518,23 @@ mod tests {
         }
         let a = &st2.games["u9"][&7];
         assert_eq!((a.place, a.stat("Wave").map(|s| s.value)), (1, Some(12.)));
+    }
+
+    #[test]
+    fn a_report_missing_a_number_for_a_moment_keeps_it_in_its_place() {
+        let mut st = Store::default();
+        let send = |st: &mut Store, stats: Value, at: i64| {
+            let v = serde_json::json!({"userId": 7, "placeId": 5, "game": "Eggs", "stats": stats});
+            record(st, 7, v["stats"].as_object().unwrap(), &v, at);
+        };
+        let names = |st: &Store| st.games["p5"][&7].stats.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+        send(&mut st, serde_json::json!({"Money": 10, "Eggs": 6, "Kills": 20}), 1000);
+        let first = names(&st);
+        send(&mut st, serde_json::json!({"Money": 11, "Kills": 21}), 1001);
+        send(&mut st, serde_json::json!({"Money": 12}), 1002);
+        assert_eq!(names(&st), first);
+        let a = &st.games["p5"][&7];
+        assert_eq!((a.stat("Eggs").map(|s| s.value), a.stat("Kills").map(|s| s.value)), (Some(6.), Some(21.)));
     }
 
     #[test]
@@ -1533,7 +1584,7 @@ mod tests {
 
     #[test]
     fn spending_is_not_a_loss() {
-        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, place: 0, start: None, max: 0., points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new() };
+        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, place: 0, start: None, max: 0., points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new(), seen: 0 };
         let (up, down) = stat.flows(0, 3600).unwrap();
         assert!((up - 1.3).abs() < 1e-9 && (down - 4.3).abs() < 1e-9, "{up} {down}");
         assert_eq!(stat.flows(4000, 5000), None);
@@ -1554,7 +1605,7 @@ mod tests {
         let shown = |t: i64| ((1e9 + 111. * t as f64) / 1e5).floor() * 1e5;
         let mut points: Vec<(i64, f64)> = (0..=3000).step_by(60).map(|t| (t, shown(t))).collect();
         points.extend((7200..=10_800).step_by(60).map(|t| (t, shown(t))));
-        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, place: 0, start: None, max: 0., points, recent: VecDeque::new() };
+        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, place: 0, start: None, max: 0., points, recent: VecDeque::new(), seen: 0 };
         let per_sec = stat.per_hour(10_800).unwrap() / 3600.;
         assert!((per_sec - 111.).abs() < 10., "{per_sec}");
     }
