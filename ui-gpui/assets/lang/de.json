@@ -5050,6 +5050,7 @@
   "{0}'s server shut down — joining another one…": "Der Server von {0} wurde beendet: tritt einem anderen bei…",
   "{0} couldn't get into that server (full or closed) — joining another one…": "{0} kam nicht auf diesen Server (voll oder geschlossen): tritt einem anderen bei…",
   "{0} couldn't get into the game — trying again…": "{0} kam nicht ins Spiel: neuer Versuch…",
+  "{0} couldn't get into the game, trying again: {1}": "{0} kam nicht ins Spiel, neuer Versuch: {1}",
   "{0} can't get into the game, so Bloxkeep doesn't try again: {1}": "{0} kommt nicht ins Spiel, daher versucht Bloxkeep es nicht erneut: {1}",
   "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.": "{0} kommt nicht ins Spiel: Roblox will zuerst prüfen, dass es kein Bot ist, daher lässt Bloxkeep das Fenster offen und versucht es nicht erneut.",
   "Roblox answered status {0}": "Roblox antwortete mit Status {0}",

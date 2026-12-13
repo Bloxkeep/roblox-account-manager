@@ -4932,6 +4932,7 @@
   "{0}'s server shut down — joining another one…": "{0}의 서버가 종료됐어요 — 다른 서버에 참가하는 중…",
   "{0} couldn't get into that server (full or closed) — joining another one…": "{0}이(가) 그 서버에 들어가지 못했어요(꽉 찼거나 닫힘) — 다른 서버에 참가하는 중…",
   "{0} couldn't get into the game — trying again…": "{0}이(가) 게임에 들어가지 못했어요 — 다시 시도하는 중…",
+  "{0} couldn't get into the game, trying again: {1}": "{0}이(가) 게임에 들어가지 못했어요 — 다시 시도하는 중: {1}",
   "{0} can't get into the game, so Bloxkeep doesn't try again: {1}": "{0}이(가) 게임에 들어갈 수 없어서 Bloxkeep이 다시 시도하지 않아요: {1}",
   "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.": "{0}이(가) 게임에 들어갈 수 없어요: Roblox가 먼저 봇이 아닌지 확인하려 해서, Bloxkeep은 창을 열어 두고 다시 시도하지 않아요.",
   "Roblox answered status {0}": "Roblox 응답 상태 {0}",

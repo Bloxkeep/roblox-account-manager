@@ -5059,6 +5059,7 @@
   "{0}'s server shut down — joining another one…": "Nagsara ang server ni {0} — sumasali sa iba…",
   "{0} couldn't get into that server (full or closed) — joining another one…": "Hindi makapasok si {0} sa server na iyon (puno o sarado) — sumasali sa iba…",
   "{0} couldn't get into the game — trying again…": "Hindi makapasok si {0} sa laro — sinusubukan ulit…",
+  "{0} couldn't get into the game, trying again: {1}": "Hindi makapasok si {0} sa laro — sinusubukan ulit: {1}",
   "{0} can't get into the game, so Bloxkeep doesn't try again: {1}": "Hindi makapasok si {0} sa laro, kaya hindi na susubok ulit ang Bloxkeep: {1}",
   "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.": "Hindi makapasok si {0} sa laro: gusto muna ng Roblox ng check na hindi ito bot, kaya iiwang bukas ng Bloxkeep ang window at hindi na susubok ulit.",
   "Roblox answered status {0}": "Sumagot ang Roblox ng status {0}",

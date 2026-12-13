@@ -126,7 +126,7 @@ impl App {
                         "rejoinFail" if starts("{0} waits to rejoin") => (self.dt("Waiting for memory to rejoin"), escaped_why(), webhook::YELLOW),
                         "drop" if starts("{0} isn't rejoined") => (self.dt("Disconnected, not rejoining"), escaped_why(), webhook::RED),
                         "drop" if starts("{0} couldn't get into that server") => (self.dt("Couldn't get into the server, joining another"), None, webhook::YELLOW),
-                        "drop" if starts("{0} couldn't get into the game") => (self.dt("Couldn't get into the game, trying again"), None, webhook::YELLOW),
+                        "drop" if starts("{0} couldn't get into the game") => (self.dt("Couldn't get into the game, trying again"), escaped_why(), webhook::YELLOW),
                         "drop" if starts("{0} can't get into the game: Roblox wants a check") => {
                             (self.dt("Roblox wants a bot check, not trying again"), escaped_why(), webhook::RED)
                         }

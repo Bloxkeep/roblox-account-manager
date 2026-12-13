@@ -5047,6 +5047,7 @@
   "{0}'s server shut down — joining another one…": "Server {0} ditutup, gabung ke server lain…",
   "{0} couldn't get into that server (full or closed) — joining another one…": "{0} tidak bisa masuk server itu (penuh atau ditutup), gabung ke server lain…",
   "{0} couldn't get into the game — trying again…": "{0} tidak bisa masuk game, mencoba lagi…",
+  "{0} couldn't get into the game, trying again: {1}": "{0} tidak bisa masuk game, mencoba lagi: {1}",
   "{0} can't get into the game, so Bloxkeep doesn't try again: {1}": "{0} tidak bisa masuk game, jadi Bloxkeep tidak mencoba lagi: {1}",
   "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.": "{0} tidak bisa masuk game: Roblox ingin memastikan dulu bahwa ini bukan bot, jadi Bloxkeep membiarkan jendela terbuka dan tidak mencoba lagi.",
   "Roblox answered status {0}": "Roblox menjawab status {0}",

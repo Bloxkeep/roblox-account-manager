@@ -4925,6 +4925,7 @@
   "{0}'s server shut down — joining another one…": "{0}のサーバーが閉鎖されました。別のサーバーに参加中…",
   "{0} couldn't get into that server (full or closed) — joining another one…": "{0}はそのサーバーに入れませんでした(満員か閉鎖)。別のサーバーに参加中…",
   "{0} couldn't get into the game — trying again…": "{0}はゲームに入れませんでした。再試行中…",
+  "{0} couldn't get into the game, trying again: {1}": "{0}はゲームに入れませんでした。再試行中: {1}",
   "{0} can't get into the game, so Bloxkeep doesn't try again: {1}": "{0}はゲームに入れないため、Bloxkeepは再試行しません: {1}",
   "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.": "{0}はゲームに入れません: Robloxが先にボットでないことの確認を求めているため、Bloxkeepはウィンドウを開いたままにして再試行しません。",
   "Roblox answered status {0}": "Robloxの応答ステータス {0}",

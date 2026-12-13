@@ -4931,6 +4931,7 @@
   "{0}'s server shut down — joining another one…": "ເຊີບເວີຂອງ {0} ປິດແລ້ວ — ກຳລັງເຂົ້າອັນອື່ນ…",
   "{0} couldn't get into that server (full or closed) — joining another one…": "{0} ເຂົ້າເຊີບເວີນັ້ນບໍ່ໄດ້ (ເຕັມ ຫຼື ປິດ) — ກຳລັງເຂົ້າອັນອື່ນ…",
   "{0} couldn't get into the game — trying again…": "{0} ເຂົ້າເກມບໍ່ໄດ້ — ກຳລັງລອງໃໝ່…",
+  "{0} couldn't get into the game, trying again: {1}": "{0} ເຂົ້າເກມບໍ່ໄດ້ — ກຳລັງລອງໃໝ່: {1}",
   "{0} can't get into the game, so Bloxkeep doesn't try again: {1}": "{0} ເຂົ້າເກມບໍ່ໄດ້, Bloxkeep ຈຶ່ງບໍ່ລອງອີກ: {1}",
   "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.": "{0} ເຂົ້າເກມບໍ່ໄດ້: Roblox ຕ້ອງການກວດວ່າມັນບໍ່ແມ່ນບັອດກ່ອນ, Bloxkeep ຈຶ່ງປ່ອຍໜ້າຕ່າງເປີດໄວ້ ແລະ ບໍ່ລອງອີກ.",
   "Roblox answered status {0}": "Roblox ຕອບສະຖານະ {0}",

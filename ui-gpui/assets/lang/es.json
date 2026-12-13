@@ -5049,6 +5049,7 @@
   "{0}'s server shut down — joining another one…": "El servidor de {0} se cerró: uniéndose a otro…",
   "{0} couldn't get into that server (full or closed) — joining another one…": "{0} no pudo entrar a ese servidor (lleno o cerrado): uniéndose a otro…",
   "{0} couldn't get into the game — trying again…": "{0} no pudo entrar al juego: reintentando…",
+  "{0} couldn't get into the game, trying again: {1}": "{0} no pudo entrar al juego, reintentando: {1}",
   "{0} can't get into the game, so Bloxkeep doesn't try again: {1}": "{0} no puede entrar al juego, así que Bloxkeep no lo reintenta: {1}",
   "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.": "{0} no puede entrar al juego: Roblox quiere verificar primero que no es un bot, así que Bloxkeep deja la ventana abierta y no lo reintenta.",
   "Roblox answered status {0}": "Roblox respondió con el estado {0}",

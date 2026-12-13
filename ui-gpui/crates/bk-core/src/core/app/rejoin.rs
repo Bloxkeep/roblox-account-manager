@@ -644,6 +644,25 @@ impl App {
                     && wanted.share_code.is_none()
                     && wanted.access_code.is_none()
                 {
+                    // Refused a plain join (no server) to one of a game's other places: a game may take players there
+                    // only by its own teleport, from its start place (a lobby). The window is opened again there.
+                    let start = (said.status == Some(12) && wanted.job_id.is_none() && wanted.follow.is_none())
+                        .then(|| self.controller.games.borrow().get(&wanted.place_id).cloned().flatten().map(|g| g.place_id))
+                        .flatten()
+                        .filter(|p| *p > 0 && *p != wanted.place_id);
+                    if let Some(start) = start {
+                        let place = wanted.place_id;
+                        let to = GameTarget { place_id: start, ..Default::default() };
+                        let asked = self.ask_close_with(Some(asking.id), info.0, Cause::Switch, Then::Reopen(to), false, || {
+                            log::note(&format!(
+                                "Rejoin: window {} refused a plain join to place {place} (status 12), not its game's start place; opened again at the start place {start}.",
+                                info.0
+                            ));
+                        });
+                        if asked.closing() {
+                            continue;
+                        }
+                    }
                     // A new window would only be refused again, every minute for good. The window stays; why is said once.
                     if said.refused() {
                         let newly_refused = add_launch(&mut self.rejoin.join_refused.borrow_mut(), &info.1);
@@ -762,6 +781,13 @@ impl App {
             {
                 continue;
             }
+            // Roblox's join answer for a window that never got in, when it said why (not "wait" or "go in"): the
+            // window shows those words and code, so the alert says them too.
+            let not_in_why = (!dropped)
+                .then(|| self.rejoin.join_checks.borrow().get(&info.0).and_then(|c| c.answer.borrow().clone().flatten()))
+                .flatten()
+                .filter(|a| !matches!(a.status, None | Some(0) | Some(1) | Some(2)) && !a.server_gone)
+                .map(|a| join_refusal_words(a.status, a.message.as_deref()));
             let why = if dropped {
                 DropWhy::Dropped
             } else if teleport_dead {
@@ -803,6 +829,8 @@ impl App {
                 let text = if !dropped {
                     if target_job.is_some() {
                         l::f("{0} couldn't get into that server (full or closed) — joining another one…", &[&n])
+                    } else if let Some(said) = &not_in_why {
+                        l::f("{0} couldn't get into the game, trying again: {1}", &[&n, said])
                     } else {
                         l::f("{0} couldn't get into the game — trying again…", &[&n])
                     }

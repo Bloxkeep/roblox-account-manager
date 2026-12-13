@@ -553,6 +553,7 @@ static PAIRS: &[(&str, &str)] = &[
     ("{0}'s server shut down — joining another one…", "Server của {0} đã tắt, đang vào server khác…"),
     ("{0} couldn't get into that server (full or closed) — joining another one…", "{0} không vào được server đó (đã đầy hoặc đã đóng), đang vào server khác…"),
     ("{0} couldn't get into the game — trying again…", "{0} không vào được game, đang thử lại…"),
+    ("{0} couldn't get into the game, trying again: {1}", "{0} không vào được game, đang thử lại: {1}"),
     ("{0} can't get into the game, so Bloxkeep doesn't try again: {1}", "{0} không vào được game nên Bloxkeep không thử lại: {1}"),
     ("{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.", "{0} không vào được game: Roblox đòi xác minh tài khoản không phải bot trước, nên Bloxkeep để nguyên cửa sổ và không thử lại."),
     ("Roblox answered status {0}", "Roblox trả về mã {0}"),

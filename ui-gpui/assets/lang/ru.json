@@ -5415,6 +5415,7 @@
   "{0}'s server shut down — joining another one…": "Сервер {0} закрылся — заходим на другой…",
   "{0} couldn't get into that server (full or closed) — joining another one…": "{0} не смог попасть на этот сервер (полон или закрыт) — заходим на другой…",
   "{0} couldn't get into the game — trying again…": "{0} не смог попасть в игру — пробуем снова…",
+  "{0} couldn't get into the game, trying again: {1}": "{0} не смог попасть в игру — пробуем снова: {1}",
   "{0} can't get into the game, so Bloxkeep doesn't try again: {1}": "{0} не может попасть в игру, поэтому Bloxkeep больше не пробует: {1}",
   "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.": "{0} не может попасть в игру: Roblox сначала хочет убедиться, что это не бот, поэтому Bloxkeep оставляет окно открытым и больше не пробует.",
   "Roblox answered status {0}": "Roblox ответил статусом {0}",
