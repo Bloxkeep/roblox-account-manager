@@ -197,7 +197,7 @@ fn buy(r: &mut Root, cx: &mut Context<Root>) {
 /// Roblox's Create Private Server box: for which account, a name, what it costs a month (it renews by itself until
 /// cancelled), Buy (twice) and Cancel; buying on Roblox's own page stays one click away.
 fn buy_box(root: &Root, b: &Buy, cx: &mut Context<Root>) -> Div {
-    let who = root.accounts().iter().find(|a| s(a, "id") == b.account).map(crate::pages::accounts::label).unwrap_or_default();
+    let who = root.accounts().iter().find(|a| a.id.as_str() == b.account).map(crate::pages::accounts::label).unwrap_or_default();
     let price_line: AnyElement = match &b.price {
         None => div().text_color(c(MUTED)).child(root.tr("av.reading")).into_any_element(),
         Some(Err(why)) => div().text_color(c(BAD)).child(root.i18n.tv("ps.priceFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
@@ -499,9 +499,9 @@ pub fn want(r: &mut Root, place: i64, cx: &mut Context<Root>) {
     }
     // The accounts asked: the picked ones (Servers.tsx's ids), else the signed-in ones; the app's limit of them (six).
     let able = friends::able_ref(r);
-    let picked: Vec<String> = able.iter().filter(|a| r.selected.contains(s(a, "id"))).take(6).map(|a| s(a, "id").to_string()).collect();
-    let mut ids: Vec<String> = if picked.is_empty() { able.iter().take(6).map(|a| s(a, "id").to_string()).collect() } else { picked };
-    if let Some(owner) = r.servers.vip_owner.as_ref().filter(|id| able.iter().any(|a| s(a, "id") == *id)) {
+    let picked: Vec<String> = able.iter().filter(|a| r.selected.contains(a.id.as_str())).take(6).map(|a| a.id.as_str().to_string()).collect();
+    let mut ids: Vec<String> = if picked.is_empty() { able.iter().take(6).map(|a| a.id.as_str().to_string()).collect() } else { picked };
+    if let Some(owner) = r.servers.vip_owner.as_ref().filter(|id| able.iter().any(|a| a.id.as_str() == *id)) {
         ids.retain(|id| id != owner);
         ids.insert(0, owner.clone());
         ids.truncate(6);
@@ -557,7 +557,7 @@ fn want_friends(r: &mut Root, place: i64, anew: bool, cx: &mut Context<Root>) {
     let ids: Vec<String> = r.accounts().iter().filter_map(|a| Some(a.id.as_str())).filter(|id| r.selected.contains(*id)).map(str::to_string).collect();
     // The accounts the app asks with (games.rs friend_servers: roblox.com's signed in, the picked first, three): their
     // live feeds say when to ask again.
-    let mut viewers: Vec<String> = friends::able_ref(r).iter().map(|a| s(a, "id").to_string()).collect();
+    let mut viewers: Vec<String> = friends::able_ref(r).iter().map(|a| a.id.as_str().to_string()).collect();
     viewers.sort_by_key(|id| !ids.contains(id));
     viewers.truncate(3);
     friends::want_feeds(r, &viewers, cx);
@@ -807,7 +807,7 @@ fn recent(root: &Root, root_place: i64, width: f32, cx: &mut Context<Root>) -> O
                 .take(3)
                 .enumerate()
                 .map(|(k, w)| {
-                    let face = match root.accounts().iter().find(|a| s(a, "id") == s(w, "id")) {
+                    let face = match root.accounts().iter().find(|a| a.id.as_str() == s(w, "id")) {
                         Some(a) => crate::pages::accounts::face(a, AV, block_ground(), cx),
                         None => div().size(px(AV)).rounded_full().bg(ca(WHITE, 0.08)).flex().items_center().justify_center().child(icon("user", 18., c(MUTED))),
                     };
@@ -892,7 +892,7 @@ pub fn view(root: &Root, root_place: i64, width: f32, cx: &mut Context<Root>) ->
     };
     let place = if root_place > 0 { root_place } else { root.servers.place };
     let eligible = friends::able_ref(root);
-    let only = (eligible.len() == 1).then(|| s(eligible[0], "id").to_string());
+    let only = (eligible.len() == 1).then(|| eligible[0].id.as_str().to_string());
     let private_head = section_head(root.tr("srv.privateTitle"), n_private.filter(|n| *n > 0))
         .flex_wrap().gap(px(8.)).when(place > 0, |head| {
             let tip = root.tr(if eligible.is_empty() { "gp.createPrivateNoAccount" } else { "gp.createPrivateTip" });
@@ -917,7 +917,7 @@ pub fn view(root: &Root, root_place: i64, width: f32, cx: &mut Context<Root>) ->
         });
     let picker = (root.servers.create_private && !eligible.is_empty()).then(|| {
         let accounts = eligible.into_iter().map(|account| {
-            let id = s(account, "id").to_string();
+            let id = account.id.as_str().to_string();
             Button::new(SharedString::from(format!("srv-create-{id}")), crate::pages::accounts::label(account)).small()
                 .on_click(cx.listener(move |r, _, window, cx| start_buy(r, place, id.clone(), window, cx)))
         });
@@ -953,7 +953,7 @@ fn full(v: &Value) -> bool {
 /// The accounts that would go in together (those picked that can play), and whether only servers with a seat for each
 /// are listed.
 fn party_room(root: &Root) -> (i64, bool) {
-    let party = root.accounts().iter().filter(|a| crate::pages::tabs::play_selected(root, s(a, "id")) && can_join_game(a)).count().max(1) as i64;
+    let party = root.accounts().iter().filter(|a| crate::pages::tabs::play_selected(root, a.id.as_str()) && can_join_game(a)).count().max(1) as i64;
     (party, party > 1 && root.servers.room.unwrap_or(true))
 }
 
@@ -1263,17 +1263,17 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // (The account whose Roblox tab is shown first: these servers are seen in it. Then the ones open in Roblox, then
     // the ones picked.)
     let tab_account = root.tabs.list.get(root.tabs.at).and_then(|t| t.account.clone());
-    let in_tab: Vec<&Value> = root.accounts().iter().filter(|a| tab_account.as_deref() == Some(s(a, "id"))).collect();
-    let open_now: Vec<&Value> = root.accounts().iter().filter(|a| crate::pages::accounts::is_local(a)).collect();
-    let in_use: Vec<&Value> = if !in_tab.is_empty() {
+    let in_tab: Vec<&crate::shell::AccountDto> = root.accounts().iter().filter(|a| tab_account.as_deref() == Some(a.id.as_str())).collect();
+    let open_now: Vec<&crate::shell::AccountDto> = root.accounts().iter().filter(|a| crate::pages::accounts::is_local(a)).collect();
+    let in_use: Vec<&crate::shell::AccountDto> = if !in_tab.is_empty() {
         in_tab
     } else if !open_now.is_empty() {
         open_now
     } else {
-        root.accounts().iter().filter(|a| root.selected.contains(s(a, "id"))).collect()
+        root.accounts().iter().filter(|a| root.selected.contains(a.id.as_str())).collect()
     };
-    let use_ids: std::collections::HashSet<String> = in_use.iter().map(|a| s(a, "id").to_string()).collect();
-    let use_users: std::collections::HashSet<i64> = in_use.iter().filter_map(|a| a.get("userId").and_then(Value::as_i64)).filter(|u| *u > 0).collect();
+    let use_ids: std::collections::HashSet<String> = in_use.iter().map(|a| a.id.as_str().to_string()).collect();
+    let use_users: std::collections::HashSet<i64> = in_use.iter().filter_map(|a| Some(a.user_id as i64)).filter(|u| *u > 0).collect();
     let via_use = |v: &Value| v.get("viaIds").and_then(Value::as_array).is_some_and(|l| l.iter().filter_map(Value::as_str).any(|id| use_ids.contains(id)));
     let rank = |v: &Value| {
         if v.get("ownerId").and_then(Value::as_i64).is_some_and(|o| use_users.contains(&o)) {
@@ -1337,7 +1337,7 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .take(if open { usize::MAX } else { JOINS_SHOWN })
                 .enumerate()
                 .map(|(n, (id, name))| {
-                    let account = root.accounts().iter().find(|a| s(a, "id") == id).cloned();
+                    let account = root.accounts().iter().find(|a| a.id.as_str() == id).cloned();
                     let free = account.as_ref().is_some_and(can_join_game);
                     let ok = !full && free && !code.is_empty();
                     let input = format!("roblox://experiences/start?placeId={place}&accessCode={code}");

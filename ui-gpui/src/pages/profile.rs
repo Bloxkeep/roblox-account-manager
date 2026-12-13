@@ -11,6 +11,7 @@ use std::collections::HashSet;
 
 use gpui_kit::{prelude::*, *};
 use serde_json::json;
+use crate::shell::AccountDto;
 
 use crate::{
     images,
@@ -650,7 +651,7 @@ pub fn open_club(r: &mut Root, id: i64, name: String, listed: bool, cx: &mut Con
     }
     ask_club_me(r, cx);
     // Every account with a Roblox id, whatever its sign-in's state: membership is public.
-    let users: Vec<i64> = r.accounts().iter().filter_map(|a| a["userId"].as_i64().filter(|u| *u > 0)).collect();
+    let users: Vec<i64> = r.accounts().iter().filter_map(|a| Some(a.user_id).filter(|u| *u > 0)).collect();
     let rx = roblox::run(move || roblox::club(id));
     cx.spawn(async move |this, cx| {
         let got = rx.await.unwrap_or_else(|_| Err(String::new()));
@@ -863,7 +864,7 @@ fn join_club(r: &mut Root, cx: &mut Context<Root>) {
     let Some(m) = view.me.as_mut().filter(|m| m.user == user && !m.busy && m.state == "join") else { return };
     m.busy = true;
     cx.notify();
-    let users: Vec<i64> = r.accounts().iter().filter_map(|a| a["userId"].as_i64().filter(|u| *u > 0)).collect();
+    let users: Vec<i64> = r.accounts().iter().filter_map(|a| Some(a.user_id).filter(|u| *u > 0)).collect();
     let rx = link.call("gameCommunity", json!({ "id": app, "groupId": id, "action": "join" }));
     answer(rx, cx, move |r, result, cx| {
         let Some(view) = r.profile.club.as_mut().filter(|c| c.ask == ask) else { return };
@@ -1095,7 +1096,7 @@ fn join_next(root: &mut Root, id: i64, mut queue: std::collections::VecDeque<(St
         }
         // Your accounts in it, read again with the one just in.
         if state == "member" {
-            let users: Vec<i64> = r.accounts().iter().filter_map(|a| a["userId"].as_i64().filter(|u| *u > 0)).collect();
+            let users: Vec<i64> = r.accounts().iter().filter_map(|a| Some(a.user_id).filter(|u| *u > 0)).collect();
             let rx = roblox::run(move || roblox::club_mine(id, &users));
             answer(rx, cx, move |r, mine, cx| {
                 if let (Ok(mine), Some(view)) = (mine, r.profile.club.as_mut().filter(|c| c.id == id)) {
@@ -1502,12 +1503,12 @@ fn club_about(root: &Root, view: &ClubView, club: &Club, inner: f32, cx: &mut Co
             .flex_wrap()
             .gap(px(8.))
             .children(l.iter().filter_map(|&(user, ref role)| {
-                let account = root.accounts().iter().find(|a| a["userId"].as_i64() == Some(user))?;
+                let account = root.accounts().iter().find(|a| a.user_id == user)?;
                 let name = super::accounts::label(account);
                 let id_in_app = super::accounts::id_of(account);
                 let can_leave = root.link.is_some()
                     && super::tabs::can_open_account(account)
-                    && account["realm"].as_str().unwrap_or_default().is_empty()
+                    && account.realm.is_empty()
                     && club.owner_id != user;
                 let busy = root.profile.leaving_clubs.contains(&(id, user));
                 let action = can_leave.then(|| {
@@ -1543,11 +1544,11 @@ fn club_about(root: &Root, view: &ClubView, club: &Club, inner: f32, cx: &mut Co
             .into_any_element(),
     };
     // The accounts not in it yet (signed in to roblox.com), each with Join, and all of them at once.
-    let outside: Vec<&serde_json::Value> = match &view.mine {
+    let outside: Vec<&AccountDto> = match &view.mine {
         Some(l) => friends::able_ref(root)
             .into_iter()
             .filter(|a| {
-                let user = a["userId"].as_i64().unwrap_or(0);
+                let user = a.user_id;
                 !l.iter().any(|(u, _)| *u == user) && club.owner_id != user && super::tabs::can_open_account(a)
             })
             .collect(),
@@ -1555,10 +1556,10 @@ fn club_about(root: &Root, view: &ClubView, club: &Club, inner: f32, cx: &mut Co
     };
     let free: Vec<(String, i64)> = outside
         .iter()
-        .map(|a| (super::accounts::id_of(a), a["userId"].as_i64().unwrap_or(0)))
+        .map(|a| (super::accounts::id_of(a), a.user_id))
         .filter(|(_, user)| !root.profile.sent_clubs.contains(&(id, *user)) && !root.profile.joining_clubs.contains(&(id, *user)))
         .collect();
-    let joining_any = outside.iter().any(|a| root.profile.joining_clubs.contains(&(id, a["userId"].as_i64().unwrap_or(0))));
+    let joining_any = outside.iter().any(|a| root.profile.joining_clubs.contains(&(id, a.user_id)));
     let others = (!outside.is_empty() && root.link.is_some()).then(|| {
         let head = div()
             .flex()
@@ -1576,7 +1577,7 @@ fn club_about(root: &Root, view: &ClubView, club: &Club, inner: f32, cx: &mut Co
                 )
             });
         let chips = div().flex().flex_wrap().gap(px(8.)).children(outside.iter().map(|account| {
-            let user = account["userId"].as_i64().unwrap_or(0);
+            let user = account.user_id;
             let name = super::accounts::label(account);
             let id_in_app = super::accounts::id_of(account);
             let joining = root.profile.joining_clubs.contains(&(id, user));
@@ -2839,7 +2840,7 @@ pub fn want_shop(r: &mut Root, cx: &mut Context<Root>) {
 pub fn buyer(root: &Root) -> String {
     friends::signed(root)
         .and_then(|s| root.accounts().iter().find(|a| Some(a.id.as_str()) == Some(s.0.as_str())).cloned())
-        .and_then(|a| ["label", "alias", "displayName", "username"].iter().filter_map(|k| a.get(*k).and_then(serde_json::Value::as_str)).find(|n| !n.is_empty()).map(str::to_string))
+        .and_then(|a| [a.label.as_str(), a.alias.as_str(), a.display_name.as_str(), a.username.as_str()].into_iter().find(|n| !n.is_empty()).map(str::to_string))
         .unwrap_or_default()
 }
 
@@ -2849,7 +2850,7 @@ pub fn named(r: &Root) -> Vec<(i64, String)> {
         .iter()
         .filter_map(|a| {
             let user = Some(a.user_id as i64).filter(|u| *u > 0)?;
-            let name = ["label", "alias", "displayName", "username"].iter().filter_map(|k| a.get(*k).and_then(serde_json::Value::as_str)).find(|n| !n.is_empty()).unwrap_or_default().to_string();
+            let name = [a.label.as_str(), a.alias.as_str(), a.display_name.as_str(), a.username.as_str()].into_iter().find(|n| !n.is_empty()).unwrap_or_default().to_string();
             Some((user, name))
         })
         .collect()

@@ -729,7 +729,7 @@ fn part_head(root: &Root, p: Part) -> Div {
         .child(div().min_w_0().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).child(root.tr(p.title())))
 }
 
-fn filled(root: &Root, s: &AccountSettings, viewer: Option<&serde_json::Value>, cx: &mut Context<Root>) -> impl IntoElement {
+fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::AccountDto>, cx: &mut Context<Root>) -> impl IntoElement {
     let rs = &root.rset;
     let dash = || div().text_color(c(MUTED)).child(root.tr("rs.unknown")).into_any_element();
     let words = |t: String| div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).font_features(tnum()).child(t).into_any_element();
@@ -737,7 +737,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&serde_json::Value>, 
     // The account: who, then what Roblox has of it.
     let mut rows: Vec<(String, AnyElement)> = Vec::new();
     // Account status first: good standing, or what Roblox holds against it and until when, and Roblox's own page.
-    let account_id = viewer.and_then(|a| a.get("id")).and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+    let account_id = viewer.map(|a| a.id.clone()).unwrap_or_default();
     let open = Button::new("rs-status-open", root.tr("rs.statusOpen")).small().quiet().icon_end("external").on_click(cx.listener(move |r, _, _, _| r.send("openAppeal", serde_json::json!({ "id": account_id }))));
     rows.push((
         root.tr("m.status"),
@@ -842,7 +842,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&serde_json::Value>, 
         ));
     }
     let who = viewer.map(|a| {
-        let user = a.get("username").and_then(serde_json::Value::as_str).filter(|u| !u.is_empty()).map(|u| format!("@{u}"));
+        let user = Some(a.username.as_str()).filter(|u| !u.is_empty()).map(|u| format!("@{u}"));
         let (presence, tone) = roblox_presence(a);
         let said = vec![(user.unwrap_or_else(|| root.tr("rs.account")), None), (root.tr(presence), Some(c(tone)))];
         div().px(px(20.)).pt(px(18.)).pb(px(16.)).border_b_1().border_color(c(LINE)).child(group_head(avatar(a, GROUP_PIC, RAISED, cx), label(a), facts(said)))
@@ -906,7 +906,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&serde_json::Value>, 
         });
 
     // The rest is Roblox's own page, in the account's website window.
-    let id = viewer.and_then(|a| a.get("id")).and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+    let id = viewer.map(|a| a.id.clone()).unwrap_or_default();
     let more = surface()
         .px(px(20.))
         .py(px(16.))
@@ -1392,7 +1392,7 @@ pub(super) fn privacy_card(root: &Root, vis: Option<(Option<&roblox::Choice>, Op
 /// Content maturity as Roblox's Settings has it: the four levels (the ones Roblox offers this account), what the one
 /// picked may contain, and, when a level needs an age check or a parent, that said with Roblox's own page. Where the
 /// place's own age ratings decide (Vietnam), only Roblox's note.
-fn maturity_card(root: &Root, busy: bool, viewer: Option<&serde_json::Value>, cx: &mut Context<Root>) -> Div {
+fn maturity_card(root: &Root, busy: bool, viewer: Option<&crate::shell::AccountDto>, cx: &mut Context<Root>) -> Div {
     let rs = &root.rset;
     let note = |text: String| div().px(px(20.)).py(px(18.)).text_size(px(T_M)).text_color(c(MUTED)).child(text);
     let card = surface().overflow_hidden().flex().flex_col();
@@ -1418,7 +1418,7 @@ fn maturity_card(root: &Root, busy: bool, viewer: Option<&serde_json::Value>, cx
         let _ = this.update(cx, |r, cx| set_maturity(r, v, cx));
     });
     let means = format!("rs.matIs.{}", m.now);
-    let id = viewer.and_then(|a| a.get("id")).and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+    let id = viewer.map(|a| a.id.clone()).unwrap_or_default();
     let gate = rs.gated.as_ref().map(|(_, need)| {
         let words = if need.contains("Parent") || need == "Inherited" { root.tr("rs.matParent") } else { root.tr("rs.matVerify") };
         div()

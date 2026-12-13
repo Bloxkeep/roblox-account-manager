@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use gpui_kit::{prelude::*, *};
 use crate::shell::AccountDto;
-use serde_json::Value;
 
 use crate::game_stats::{self, Account, Kind, automatic, setup::Agg};
 use crate::pages::accounts as acc;
@@ -1497,7 +1496,7 @@ fn badge(words: String, tone: u32) -> Div {
 
 /// A row's state: quiet too long (its script stopped), playing and for how long, or not playing. With the collector
 /// tracking, an account it no longer reads has left the game (its Roblox closed): not playing, not quiet.
-fn state_pill(root: &Root, vault: Option<&Value>, user: i64, place: i64, at: i64, now: i64) -> Div {
+fn state_pill(root: &Root, vault: Option<&crate::shell::AccountDto>, user: i64, place: i64, at: i64, now: i64) -> Div {
     let playing = vault.is_some_and(acc::in_game);
     let collector = automatic::status() == automatic::Status::Running;
     // (Read in this game: the same account's numbers from another game say nothing of this row.)
@@ -1506,7 +1505,7 @@ fn state_pill(root: &Root, vault: Option<&Value>, user: i64, place: i64, at: i64
         return badge(root.i18n.tv("gs.silent", &[("t", &crate::time::span(now - at))]), WARN);
     }
     if let Some(a) = vault.filter(|a| acc::in_game(a)) {
-        let since = a.pointer("/session/since").and_then(Value::as_str).and_then(crate::time::iso_secs);
+        let since = a.since();
         return match since {
             Some(t) => badge(root.i18n.tv("gs.playing", &[("t", &crate::time::span(now - t))]), OK),
             None => badge(root.tr("gs.playingNow"), OK),

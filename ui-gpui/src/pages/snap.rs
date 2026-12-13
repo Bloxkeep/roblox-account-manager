@@ -50,10 +50,9 @@ pub fn name_of(root: &Root, layout: &str) -> String {
 
 /// The layout kept in the settings, and the size of one's own (Settings › Launching).
 fn kept(root: &Root) -> (String, i64, i64) {
-    let st = root.state.get("settings");
-    let layout = st.and_then(|s| s.get("windowLayout")).and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or("fill").to_string();
-    let num = |k: &str, or: i64| st.and_then(|s| s.get(k)).and_then(Value::as_i64).unwrap_or(or);
-    (layout, num("windowWidth", 640), num("windowHeight", 480))
+    let st = root.state.settings.as_ref();
+    let layout = st.map(|s| s.window_layout.as_str()).filter(|l| !l.is_empty()).unwrap_or("fill").to_string();
+    (layout, st.map_or(640, |s| s.window_width as i64), st.map_or(480, |s| s.window_height as i64))
 }
 
 /// What picking a layout does.
@@ -173,17 +172,13 @@ pub fn arrange_main(r: &mut Root, cx: &mut Context<Root>) {
 /// The screens the app knows: (index, width, height, main).
 fn screens(root: &Root) -> Vec<(i64, i64, i64, bool)> {
     root.state
-        .get("monitors")
-        .and_then(Value::as_array)
-        .map(|l| {
-            l.iter()
-                .map(|m| {
-                    let n = |k: &str| m.get(k).and_then(Value::as_i64).unwrap_or(0);
-                    (n("index"), n("width"), n("height"), m.get("primary").and_then(Value::as_bool) == Some(true))
-                })
-                .collect()
+        .monitors
+        .iter()
+        .map(|m| {
+            let n = |k: &str| m.get(k).and_then(Value::as_i64).unwrap_or(0);
+            (n("index"), n("width"), n("height"), m.get("primary").and_then(Value::as_bool) == Some(true))
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// A layout picked in the menu: kept first (when it changed), then the windows arranged with it; with several screens

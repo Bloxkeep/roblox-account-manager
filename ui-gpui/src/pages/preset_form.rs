@@ -207,14 +207,14 @@ fn tri_of(v: &Value, k: &str) -> Option<bool> {
 
 /// Opens the form: a preset to edit, or a new one (the accounts picked on the Accounts page, the game in its box).
 pub fn open(r: &mut Root, p: Option<Value>, window: &mut Window, cx: &mut Context<Root>) {
-    let accounts: Vec<Value> = r.accounts().to_vec();
+    let accounts: Vec<crate::shell::AccountDto> = r.accounts().to_vec();
     if accounts.is_empty() {
         r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
         cx.notify();
         return;
     }
     let is_new = p.is_none();
-    let rank: Vec<String> = r.state.pointer("/settings/launchOrder").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let rank: Vec<String> = r.state.settings.as_ref().map(|x| x.launch_order.iter().map(|g| g.to_string()).collect()).unwrap_or_default();
     let pos = |id: &str| rank.iter().position(|x| x == id).unwrap_or(usize::MAX);
     let base = p.unwrap_or_else(|| {
         let mut ids: Vec<String> = r.selected.iter().cloned().collect();
@@ -223,11 +223,11 @@ pub fn open(r: &mut Root, p: Option<Value>, window: &mut Window, cx: &mut Contex
         let name = r.game.as_ref().filter(|g| g.get("ok").and_then(Value::as_bool) == Some(true)).map(|g| s(g, "name").to_string()).unwrap_or_default();
         json!({ "name": name, "accountIds": ids, "placeInput": place, "server": "any", "jobId": "", "followPlayer": "", "delaySeconds": null, "schedule": null })
     });
-    let all_ids: HashSet<&str> = accounts.iter().map(|a| s(a, "id")).collect();
+    let all_ids: HashSet<&str> = accounts.iter().map(|a| a.id.as_str()).collect();
     let saved: Vec<String> = base.get("accountIds").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     let chosen: Vec<String> = saved.iter().filter(|id| all_ids.contains(id.as_str())).cloned().collect();
     let gone = saved.len() - chosen.len();
-    let mut rest: Vec<String> = accounts.iter().map(|a| s(a, "id").to_string()).filter(|id| !chosen.contains(id)).collect();
+    let mut rest: Vec<String> = accounts.iter().map(|a| a.id.clone()).filter(|id| !chosen.contains(id)).collect();
     rest.sort_by_key(|id| pos(id));
     let ticked: HashSet<String> = chosen.iter().cloned().collect();
     let order: Vec<String> = chosen.into_iter().chain(rest).collect();
@@ -864,7 +864,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         // to the form's foot.
         scroll_list("ps-found-list", &crate::scrolled::handle("ps-found-list"), 216., rows)
     };
-    let recent: Vec<Value> = root.state.pointer("/settings/recentGames").and_then(Value::as_array).map(|l| l.iter().take(6).cloned().collect()).unwrap_or_default();
+    let recent: Vec<Value> = root.state.settings.as_ref().map(|x| &x.recent_games).map(|l| l.iter().take(6).cloned().collect()).unwrap_or_default();
     let pick_row = |list: Vec<Value>, key: &'static str, cx: &mut Context<Root>| {
         let mut row = div().flex().flex_wrap().gap(px(6.));
         for (i, g) in list.into_iter().enumerate() {
@@ -1105,8 +1105,9 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     }
     let with_box = select(root, cx, "ps-with", vec![(None, with_items)], &with_sel, |f, v| f.rejoin_with = v.to_string());
     // The macros there are, by name; one deleted since shows as none.
-    let macros: Vec<(String, String)> =
-        root.state.get("macros").and_then(Value::as_array).into_iter().flatten().map(|m| (s(m, "id").to_string(), s(m, "name").to_string())).filter(|(id, _)| !id.is_empty()).collect();
+    // (This list was read from the state's top level, which has no macros (they are under its settings), so it has
+    // always been empty; kept so while the state's shape changes.)
+    let macros: Vec<(String, String)> = Vec::new();
     let macro_sel = if macros.iter().any(|(id, _)| *id == f.macro_id) { f.macro_id.clone() } else { String::new() };
     let mut macro_items = vec![(String::new(), root.tr("ps.opt.macroNone"), false)];
     macro_items.extend(macros.into_iter().map(|(id, name)| (id, name, false)));
@@ -1133,7 +1134,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .child(setting(root.tr("ps.opt.arrange"), stacked, false, tri(root, cx, "ps-arrange", f.arrange, follow_set(tile_on), |f, v| f.arrange = v)))
         .child(setting(root.tr("ps.opt.macro"), stacked, false, macro_box))
         .map(|d| {
-            let set_word = root.tr(&format!("set.onJoin.{}", if s(&root.state["settings"], "onJoin") == "minimise" { "minimise" } else { "keep" }));
+            let set_word = root.tr(&format!("set.onJoin.{}", if root.state.set().on_join == "minimise" { "minimise" } else { "keep" }));
             let follow = root.i18n.tv("ps.opt.followSet", &[("state", &set_word.to_lowercase())]);
             d.child(setting(
                 root.tr("set.onJoin"),

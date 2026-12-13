@@ -138,7 +138,7 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
         let Some(root) = this.upgrade() else { return dialog };
         let r = root.read(cx);
         let n = r.join.ids.len() as i64;
-        let recent: Vec<String> = r.state.pointer("/settings/recentPlayers").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        let recent: Vec<String> = r.state.settings.as_ref().map(|x| x.recent_players.clone()).unwrap_or_default();
         let mut body = div()
             .flex()
             .flex_col()

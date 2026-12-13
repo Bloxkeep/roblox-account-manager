@@ -349,7 +349,7 @@ fn warn_ban(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             return;
         }
         r.farm_hub.warned = true;
-        let skipped = Some(&r.state.skip_confirm).is_some_and(|l| l.iter().any(|v| v.as_str() == Some(BAN_KEY)));
+        let skipped = r.state.skip_confirm.iter().any(|v| v == BAN_KEY);
         if skipped {
             return;
         }

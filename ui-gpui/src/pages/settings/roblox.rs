@@ -84,18 +84,18 @@ fn update_roblox(r: &mut Root, cx: &mut Context<Root>) {
 pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let st = st(root);
     let ru = Some(&root.state.roblox_updates).unwrap_or(&Value::Null);
-    let rv = root.state.get("robloxVersion").unwrap_or(&Value::Null);
+    let rv = &root.state.roblox_version;
     let closed = ru.get("closed").filter(|v| v.is_object());
-    let installed = s(rv, "installed");
-    let latest = s(rv, "latest");
-    let up_to_date = rv.get("upToDate").and_then(Value::as_bool);
-    let updater = s(rv, "updater");
-    let updating = flag(rv, "updating");
+    let installed = rv.installed.as_deref().unwrap_or_default();
+    let latest = rv.latest.as_deref().unwrap_or_default();
+    let up_to_date = rv.up_to_date;
+    let updater = rv.updater.as_deref().unwrap_or_default();
+    let updating = rv.updating;
     let can_update = up_to_date == Some(false) && !updater.is_empty();
     let n_open = root.metrics(cx).get("robloxCount").and_then(Value::as_i64).unwrap_or(0);
     // Bloxkeep's own builds: it updates them itself and no window ever closes for it (core/roblox_builds.rs).
-    let own = flag(rv, "own");
-    let downloading = rv.get("downloading").and_then(Value::as_array).map(|d| (d.first().and_then(Value::as_str).unwrap_or_default().to_string(), d.get(1).and_then(Value::as_u64).unwrap_or(0)));
+    let own = rv.own;
+    let downloading = rv.downloading.clone();
     let rv_text = if let Some((v, p)) = &downloading {
         root.i18n.tv("rbx.ownDownloading", &[("v", v), ("p", &p.to_string())])
     } else if own && up_to_date != Some(false) {
@@ -107,7 +107,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     } else if can_update {
         root.i18n.tv("rbx.outdatedUpdate", &[("v", latest), ("l", updater)])
     } else if up_to_date == Some(false) {
-        let k = if flag(rv, "store") { "rbx.outdatedStore" } else if flag(rv, "direct") { "rbx.outdatedDirect" } else { "rbx.outdated" };
+        let k = if rv.store { "rbx.outdatedStore" } else if rv.direct { "rbx.outdatedDirect" } else { "rbx.outdated" };
         root.i18n.tv(k, &[("v", latest)])
     } else if up_to_date == Some(true) {
         root.tr("rbx.latest")
@@ -220,7 +220,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         });
     let mut card: Vec<AnyElement> = vec![head.into_any_element()];
     // Roblox's own installer can't leave windows open: they close and open again.
-    let reopens = rv.get("reopens").and_then(Value::as_i64).unwrap_or(0);
+    let reopens = rv.reopens as i64;
     let reopen_q = if reopens > 0 {
         root.i18n.tn("rbx.reopenQ", n_open, &[("m", &reopens.to_string())])
     } else {
@@ -230,7 +230,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         let q = if updater == "Roblox" { reopen_q.clone() } else { root.i18n.tn("rbx.updateQ", n_open, &[("l", updater)]) };
         card.push(question(root, "rbx-update-q", root.tr("rbx.updateTitle"), q, root.tr("rbx.updateOk"), false, cx, |r, cx| update_roblox(r, cx)));
     }
-    let old = rv.get("oldWindows").and_then(Value::as_i64).unwrap_or(0);
+    let old = rv.old_windows as i64;
     // (On Bloxkeep's builds a window on an older build just plays on: nothing to close and reopen.)
     if old > 0 && !own {
         card.push(row(
@@ -248,10 +248,10 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         }
     }
     // ── updating by itself
-    let auto = st.get("autoUpdateRoblox").and_then(Value::as_bool) != Some(false);
+    let auto = Some(st.auto_update_roblox) != Some(false);
     // When it goes in: once no window is open (accounts opened before then wait, or play on the build running), or at
     // once after closing them all (like Close all).
-    let when = match s(st, "robloxUpdateWhen") {
+    let when = match st.roblox_update_when.as_str() {
         "now" => "now",
         "keep" => "keep",
         _ => "idle",
@@ -394,19 +394,19 @@ const LEVELS: [Level; 3] = [
 ];
 
 /// The mode the settings match now ("light", "medium", "off"); None for the person's own (Easy setup reads it too).
-pub(crate) fn level_now(st: &Value) -> Option<&'static str> {
-    let rc = st.get("robloxConfig").cloned().unwrap_or(json!({ "mode": "off", "graphics": 0, "fps": 0, "volume": -1 }));
-    let mode = { let m = s(&rc, "mode"); if m.is_empty() { "off" } else { m } }.to_string();
-    let (graphics, fps, volume) = (int(&rc, "graphics", 0), int(&rc, "fps", 0), int(&rc, "volume", -1));
+pub(crate) fn level_now(st: &bk_base::state::SettingsDto) -> Option<&'static str> {
+    let rc = &st.roblox_config;
+    let mode = { let m = rc.mode.as_str(); if m.is_empty() { "off" } else { m } }.to_string();
+    let (graphics, fps, volume) = (rc.graphics as i64, rc.fps as i64, rc.volume as i64);
     LEVELS
         .iter()
         .find(|l| {
             let rc_same = if l.mode == "off" { mode == "off" } else { mode == l.mode && graphics == l.graphics && fps == l.fps && volume == l.volume };
             rc_same
-                && l.flags.is_none_or(|f| flag(st, "fastFlags") == f)
-                && l.ram.is_none_or(|r| int(st, "ramLimitMb", 0) == r)
-                && flag(st, "trimBackground") == l.trim
-                && flag(st, "splitCores") == l.cores
+                && l.flags.is_none_or(|f| st.fast_flags == f)
+                && l.ram.is_none_or(|r| st.ram_limit_mb as i64 == r)
+                && st.trim_background == l.trim
+                && st.split_cores == l.cores
         })
         .map(|l| l.id)
 }
@@ -415,19 +415,18 @@ pub(crate) fn level_now(st: &Value) -> Option<&'static str> {
 /// drawing now. Settings still exactly as it left them are moved
 /// to 512 MB, once on this PC, so the card stays picked and means what it says.
 pub(crate) fn move_old_afk_farming(r: &mut crate::shell::Root) {
-    let st = &r.state;
-    let Some(set) = st.get("settings") else { return };
+    let Some(set) = r.state.settings.as_ref() else { return };
     if crate::prefs::get("afkFarming512").is_some() {
         return;
     }
-    let rc = set.get("robloxConfig").cloned().unwrap_or(Value::Null);
-    let old = s(&rc, "mode") == "all"
-        && int(&rc, "graphics", 0) == 1
-        && int(&rc, "fps", 0) == 20
-        && int(&rc, "volume", -1) == 0
-        && int(set, "ramLimitMb", 0) == -1
-        && flag(set, "trimBackground")
-        && flag(set, "splitCores");
+    let rc = &set.roblox_config;
+    let old = rc.mode == "all"
+        && rc.graphics == 1
+        && rc.fps == 20
+        && rc.volume == 0
+        && set.ram_limit_mb == -1
+        && set.trim_background
+        && set.split_cores;
     crate::prefs::set("afkFarming512", json!(true));
     if old {
         r.send("setSettings", json!({ "ramLimitMb": 512, "fastFlags": true }));
@@ -452,10 +451,6 @@ pub(crate) fn level_settings(id: &str) -> Option<Value> {
 
 /// "No limit" for Roblox's frame rate (core's FPS_UNLIMITED).
 pub(crate) const FPS_MAX: i64 = 9999;
-
-fn int(v: &Value, k: &str, d: i64) -> i64 {
-    v.get(k).and_then(Value::as_i64).unwrap_or(d)
-}
 
 /// A Roblox setting (robloxConfig) picked by hand: one picked while nobody gets them gives them to every account again,
 /// since picking it means wanting it.
@@ -487,20 +482,20 @@ fn last_level() -> Option<&'static str> {
     LEVELS.iter().map(|l| l.id).find(|l| *l == id)
 }
 
-fn st_of(r: &Root) -> &Value {
-    r.state.get("settings").unwrap_or(&Value::Null)
+fn st_of(r: &Root) -> &bk_base::state::SettingsDto {
+    r.state.set()
 }
 
 /// The Roblox settings group, first in Staying in game: one mode in a row of four, what it sets under it, and
 /// Custom with every setting it is made of.
 pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
     let st = st(root);
-    let rc = st.get("robloxConfig").cloned().unwrap_or(json!({ "mode": "off", "graphics": 0, "fps": 0, "volume": -1 }));
-    let mode = { let m = s(&rc, "mode"); if m.is_empty() { "off" } else { m } }.to_string();
-    let (graphics, fps, volume) = (int(&rc, "graphics", 0), int(&rc, "fps", 0), int(&rc, "volume", -1));
+    let rc = &st.roblox_config;
+    let mode = { let m = rc.mode.as_str(); if m.is_empty() { "off" } else { m } }.to_string();
+    let (graphics, fps, volume) = (rc.graphics as i64, rc.fps as i64, rc.volume as i64);
     let accounts = root.accounts();
-    let chosen = accounts.iter().filter(|a| flag(a, "useRobloxConfig")).count() as i64;
-    let own_fps = accounts.iter().filter(|a| int(a, "fpsCap", 0) > 0).count() as i64;
+    let chosen = accounts.iter().filter(|a| a.use_roblox_config).count() as i64;
+    let own_fps = accounts.iter().filter(|a| a.fps_cap > 0).count() as i64;
     let level = level_now(st);
     // Custom is shown on request, or by itself once the settings match no mode.
     let shown = if root.settings.rc_custom || level.is_none() { "own" } else { level.unwrap_or("own") };
@@ -670,7 +665,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
         rows.push(row_below(root.tr("rc.volume"), None, chips(root, cx, "s-rc-volume", v_items, &pick(&vl, volume), |r, v, cx| set_rc(r, json!({ "volume": v }), cx))));
         // Fast Flags go to the same accounts as the rest; a Bloxstrap-style launcher writes its own over Bloxkeep's: said here.
         let updater = root.state.roblox_version.updater.as_ref().map(|v| v.as_str()).unwrap_or_default();
-        let overridden = !updater.is_empty() && updater != "Roblox" && s(st, "launchVia") != "direct";
+        let overridden = !updater.is_empty() && updater != "Roblox" && st.launch_via.as_str() != "direct";
         let mut flags_desc = root.tr("rc.flagsDesc");
         if overridden {
             flags_desc = format!("{flags_desc} {}", root.i18n.tv("rc.flagsOver", &[("l", updater)]));
@@ -678,7 +673,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
         rows.push(row(
             root.tr("rc.noEffects"),
             Some(flags_desc),
-            switch("s-rc-flags", flag(st, "fastFlags") && !off, cx, move |r, on, cx| {
+            switch("s-rc-flags", st.fast_flags && !off, cx, move |r, on, cx| {
                 let mut v = json!({ "fastFlags": on });
                 if on && off {
                     v["robloxConfig"] = json!({ "mode": "all" });
@@ -705,7 +700,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
                 if r.accounts().is_empty() {
                     r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
                 } else {
-                    r.settings.rc_pick = Some(r.accounts().iter().filter(|a| flag(a, "useRobloxConfig")).map(|a| a.id.as_str().to_string()).collect());
+                    r.settings.rc_pick = Some(r.accounts().iter().filter(|a| a.use_roblox_config).map(|a| a.id.as_str().to_string()).collect());
                 }
                 cx.notify();
             })
@@ -728,7 +723,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
     }
     // The main account: which ones are, and a way to choose them, beside the settings that leave it out (people
     // didn't find the ⋮ menu's line). The star on an account's card sets it too.
-    let mains: Vec<String> = root.accounts().iter().filter(|a| flag(a, "isMain")).map(crate::pages::accounts::label).collect();
+    let mains: Vec<String> = root.accounts().iter().filter(|a| a.is_main).map(crate::pages::accounts::label).collect();
     let now = if mains.is_empty() { root.tr("main.none") } else { mains.join(", ") };
     let picking = root.settings.main_pick.is_some();
     rows.push(row(
@@ -744,7 +739,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
                     if r.accounts().is_empty() {
                         r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
                     } else {
-                        r.settings.main_pick = Some(r.accounts().iter().filter(|a| flag(a, "isMain")).map(|a| a.id.as_str().to_string()).collect());
+                        r.settings.main_pick = Some(r.accounts().iter().filter(|a| a.is_main).map(|a| a.id.as_str().to_string()).collect());
                     }
                     cx.notify();
                 })))
@@ -758,8 +753,8 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
 
 /// Custom's RAM and CPU rows: the RAM limit, Save RAM, the played window first, the CPU limit, the CPU limit for all
 /// Roblox (and putting them on windows already open, with a limit picked).
-fn memory_rows(root: &Root, st: &Value, cx: &mut Context<Root>) -> Vec<AnyElement> {
-    let ram = st.get("ramLimitMb").and_then(Value::as_i64).unwrap_or(0);
+fn memory_rows(root: &Root, st: &bk_base::state::SettingsDto, cx: &mut Context<Root>) -> Vec<AnyElement> {
+    let ram = st.ram_limit_mb as i64;
     let mb = |n: f64| crate::lang::cur().mb(n);
     let rams: Vec<(i64, String, bool)> = vec![
         (0, root.tr("set.ramLimitOff"), false),
@@ -770,11 +765,11 @@ fn memory_rows(root: &Root, st: &Value, cx: &mut Context<Root>) -> Vec<AnyElemen
         (1536, mb(1536.), false),
         (2048, mb(2048.), false),
     ];
-    let cpu = st.get("cpuLimit").and_then(Value::as_i64).unwrap_or(0);
+    let cpu = st.cpu_limit as i64;
     let cpus: Vec<(i64, String, bool)> = [0, 1, 2, 3, 5, 10, 15, 20, 30, 50].into_iter().map(|n| (n, if n == 0 { root.tr("set.ramLimitOff") } else { format!("{n} %") }, false)).collect();
-    let total = st.get("cpuTotal").and_then(Value::as_i64).unwrap_or(0);
+    let total = st.cpu_total as i64;
     let totals: Vec<(i64, String, bool)> = [0, 10, 20, 30, 40, 50, 60, 75].into_iter().map(|n| (n, if n == 0 { root.tr("set.ramLimitOff") } else { format!("{n} %") }, false)).collect();
-    let cores = st.get("cores").unwrap_or(&Value::Null);
+    let cores = Some(&st.cores).unwrap_or(&Value::Null);
     let cores_desc = if flag(cores, "hybrid") {
         root.i18n.tv("set.coresDesc", &[("e", &cores.get("efficient").and_then(Value::as_i64).unwrap_or(0).to_string())])
     } else {
@@ -782,15 +777,15 @@ fn memory_rows(root: &Root, st: &Value, cx: &mut Context<Root>) -> Vec<AnyElemen
     };
     let mut rows = vec![
         row_below(root.tr("set.ramLimit"), Some(root.tr("set.ramLimitDesc")), chips(root, cx, "s-ram", rams, &ram, |r, v, cx| set(r, json!({ "ramLimitMb": v }), cx))),
-        row(root.tr("set.trim"), Some(root.tr("set.trimDesc")), switch("s-trim", flag(st, "trimBackground"), cx, |r, on, cx| set(r, json!({ "trimBackground": on }), cx))),
-        row(root.tr("set.mute"), Some(root.tr("set.muteDesc")), switch("s-mute", flag(st, "muteBackground"), cx, |r, on, cx| set(r, json!({ "muteBackground": on }), cx))),
-        row(root.tr("set.cores"), Some(cores_desc), switch("s-cores", flag(st, "splitCores"), cx, |r, on, cx| set(r, json!({ "splitCores": on }), cx))),
+        row(root.tr("set.trim"), Some(root.tr("set.trimDesc")), switch("s-trim", st.trim_background, cx, |r, on, cx| set(r, json!({ "trimBackground": on }), cx))),
+        row(root.tr("set.mute"), Some(root.tr("set.muteDesc")), switch("s-mute", st.mute_background, cx, |r, on, cx| set(r, json!({ "muteBackground": on }), cx))),
+        row(root.tr("set.cores"), Some(cores_desc), switch("s-cores", st.split_cores, cx, |r, on, cx| set(r, json!({ "splitCores": on }), cx))),
         row_below(root.tr("set.cpuLimit"), Some(root.tr("set.cpuLimitDesc")), chips(root, cx, "s-cpu", cpus, &cpu, |r, v, cx| set(r, json!({ "cpuLimit": v }), cx))),
         row_below(root.tr("set.cpuTotal"), Some(root.tr("set.cpuTotalDesc")), chips(root, cx, "s-cpu-total", totals, &total, |r, v, cx| set(r, json!({ "cpuTotal": v }), cx))),
     ];
     // Only with a limit picked (RAM or CPU: the switch covers both): with none, there is nothing to put on open windows.
     if ram != 0 || cpu != 0 {
-        rows.push(row(root.tr("set.ramLimitOpen"), Some(root.tr("set.ramLimitOpenDesc")), switch("s-ram-open", flag(st, "ramLimitOpen"), cx, |r, on, cx| set(r, json!({ "ramLimitOpen": on }), cx))));
+        rows.push(row(root.tr("set.ramLimitOpen"), Some(root.tr("set.ramLimitOpenDesc")), switch("s-ram-open", st.ram_limit_open, cx, |r, on, cx| set(r, json!({ "ramLimitOpen": on }), cx))));
     }
     rows
 }
@@ -798,14 +793,14 @@ fn memory_rows(root: &Root, st: &Value, cx: &mut Context<Root>) -> Vec<AnyElemen
 /// The accounts ticked as main ones, then kept (the app's setMain, the ticked on and the rest off).
 fn main_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let ticked = root.settings.main_pick.clone().unwrap_or_default();
-    let mut list: Vec<Value> = root.accounts().to_vec();
+    let mut list: Vec<crate::shell::AccountDto> = root.accounts().to_vec();
     list.sort_by_key(|a| crate::pages::accounts::label(a).to_lowercase());
-    let all: Vec<String> = list.iter().map(|a| s(a, "id").to_string()).collect();
+    let all: Vec<String> = list.iter().map(|a| a.id.as_str().to_string()).collect();
     picker(
         root,
         "main-pick",
         root.tr("main.pickText"),
-        list.iter().map(|a| (s(a, "id").to_string(), crate::pages::accounts::label(a), at_name(a))).collect(),
+        list.iter().map(|a| (a.id.clone(), crate::pages::accounts::label(a), at_name(a))).collect(),
         &ticked,
         cx,
         |r, id, on| {
@@ -853,14 +848,14 @@ fn main_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
 /// The accounts that get the settings, ticked in place under the row; Done saves them.
 fn rc_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let ticked = root.settings.rc_pick.clone().unwrap_or_default();
-    let mut list: Vec<Value> = root.accounts().to_vec();
+    let mut list: Vec<crate::shell::AccountDto> = root.accounts().to_vec();
     list.sort_by_key(|a| crate::pages::accounts::label(a).to_lowercase());
-    let all: Vec<String> = list.iter().map(|a| s(a, "id").to_string()).collect();
+    let all: Vec<String> = list.iter().map(|a| a.id.as_str().to_string()).collect();
     picker(
         root,
         "rc-pick",
         root.tr("rc.pickText"),
-        list.iter().map(|a| (s(a, "id").to_string(), crate::pages::accounts::label(a), at_name(a))).collect(),
+        list.iter().map(|a| (a.id.clone(), crate::pages::accounts::label(a), at_name(a))).collect(),
         &ticked,
         cx,
         |r, id, on| {

@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use super::{chips, flag, group, row, switch};
+use super::{chips, group, row, switch};
 use crate::ask::answer;
 use crate::{
     kit::*,
@@ -336,8 +336,7 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .filter(|id| !matches!(**id, "system" | "custom"))
             .map(|id| (id.to_string(), root.tr(&format!("theme.{id}")), false))
             .collect();
-        let of = |k: &str, or: &str| root.state.get(k).and_then(Value::as_str).unwrap_or(or).to_string();
-        let (light, dark) = (of("themeLight", "light"), of("themeDark", "dark"));
+        let (light, dark) = (root.state.theme_light.clone(), root.state.theme_dark.clone());
         let (dark_2, light_2) = (dark.clone(), light.clone());
         rows.push(row(root.tr("th.sysLight"), None, chips(root, cx, "ap-sys-light", all.clone(), &light, move |r, v: String, cx| r.ask("setSystemThemes", json!({ "light": v, "dark": dark_2 }), cx, |_, _| {}))));
         rows.push(row(root.tr("th.sysDark"), None, chips(root, cx, "ap-sys-dark", all, &dark, move |r, v: String, cx| r.ask("setSystemThemes", json!({ "light": light_2, "dark": v }), cx, |_, _| {}))));
@@ -379,7 +378,7 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let theme_head = section_head(root.tr("set.theme"), None).child(div().text_size(px(T_SEC)).text_color(c(MUTED)).child(theme_name));
     let theme_head = if super::finding() { div() } else { theme_head };
     let langs = super::chips(root, cx, "s-lang", crate::lang::picker_items(), &root.i18n.lang, |r, v, _| r.send("setLanguage", json!({ "language": v })));
-    let hide = flag(&root.state, "hideNames");
+    let hide = root.state.hide_names;
     let mut more = vec![super::spotted(root, "language", row(root.tr("set.language"), None, langs))];
     more.push(row(
         root.tr("set.hideNames"),

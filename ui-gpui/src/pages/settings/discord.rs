@@ -918,9 +918,9 @@ fn dc_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             saved(r, json!({ "summaryParts": list }), cx);
         }, cancel);
     }
-    let mut list: Vec<Value> = root.accounts().to_vec();
+    let mut list: Vec<crate::shell::AccountDto> = root.accounts().to_vec();
     list.sort_by_key(|a| crate::pages::accounts::label(a).to_lowercase());
-    let items = list.iter().map(|a| (s(a, "id").to_string(), crate::pages::accounts::label(a), roblox::at_name(a))).collect();
+    let items = list.iter().map(|a| (a.id.clone(), crate::pages::accounts::label(a), roblox::at_name(a))).collect();
     let all = Button::new("dc-acc-all", root.tr("dc.allAccounts")).small().quiet().on_click(cx.listener(move |r, _, _, cx| saved(r, json!({ "summaryAccounts": [] }), cx)));
     picker(root, "dc-acc", root.tr("dc.accText"), items, &ticked, cx, toggle, vec![all.into_any_element()], move |r, cx| {
         let ids: Vec<String> = r.settings.dc_pick.as_ref().map(|(_, s)| s.iter().cloned().collect()).unwrap_or_default();

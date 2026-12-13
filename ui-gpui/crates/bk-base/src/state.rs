@@ -70,6 +70,15 @@ pub struct State {
     pub panels_shown: Value,
 }
 
+impl State {
+    /// The vault's settings, or each at its zero with no vault open (locked): what a page reads them through, as it
+    /// read missing fields as zero, "" or off before.
+    pub fn set(&self) -> &SettingsDto {
+        static NONE: std::sync::LazyLock<SettingsDto> = std::sync::LazyLock::new(SettingsDto::default);
+        self.settings.as_ref().unwrap_or(&NONE)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HotkeysDto {
@@ -163,6 +172,11 @@ impl AccountDto {
     /// A field of what Roblox says it is doing (`presence`).
     pub fn presence_of(&self, k: &str) -> Option<&Value> {
         self.presence.get(k)
+    }
+    /// When its window opened (unix seconds), while one is open; None for a window nobody dated (one Bloxkeep didn't
+    /// open, made by the window, or a state read from JSON without it), as the field missing read before.
+    pub fn since(&self) -> Option<i64> {
+        self.session.as_ref().map(|s| s.since.unix_secs()).filter(|t| *t > 0)
     }
     /// Its window's process, while one is open.
     pub fn pid(&self) -> Option<i64> {
@@ -301,4 +315,61 @@ pub struct RobloxVersionInfo {
     pub own: bool,
     /// The build on its way, and how far: ("0.751.0.…", 0-100).
     pub downloading: Option<(String, u64)>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The state the core hands over, written as JSON (pipe and shot modes) and read back, is the same state.
+    #[test]
+    fn json_round_trip_keeps_the_state() {
+        let state = State {
+            language: "vi".into(),
+            theme: "sunset".into(),
+            hide_names: true,
+            skip_confirm: vec!["multi".into()],
+            last_sign_in_check: Some(Stamp::from_unix_secs(1_700_000_000)),
+            multi: MultiDto { enabled: true, windowed: true, ..Default::default() },
+            roblox_version: RobloxVersionInfo { installed: Some("0.700.0".into()), up_to_date: Some(false), downloading: Some(("0.701.0".into(), 40)), ..Default::default() },
+            settings: Some(SettingsDto { sort: "status".into(), window_width: 800, launch_order: vec![Guid::nil()], presets: vec![json!({ "id": "p" })], ..Default::default() }),
+            accounts: vec![AccountDto {
+                id: "a1".into(),
+                user_id: 42,
+                label: "One".into(),
+                cookie_valid: Some(true),
+                state: "running".into(),
+                presence: json!({ "type": "ingame", "placeId": 7 }),
+                session: Some(SessionDto { pid: 1234, since: Stamp::from_unix_secs(1_700_000_100), game: json!({ "name": "G" }), connection: "ingame".into(), job_id: Some("j".into()), ..Default::default() }),
+                rejoin: Some(RejoinDto { at: Stamp::from_unix_secs(1_700_000_200), follow: 9, ..Default::default() }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&state).unwrap();
+        let back: State = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, state);
+        // (camelCase names, as the window's JSON reads always had them.)
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v.pointer("/accounts/0/session/pid"), Some(&json!(1234)));
+        assert_eq!(v.pointer("/settings/windowWidth"), Some(&json!(800)));
+        assert_eq!(v.pointer("/robloxVersion/upToDate"), Some(&json!(false)));
+    }
+
+    /// Fields a shot's JSON leaves out read as their zero, and the window's own fields are never written.
+    #[test]
+    fn missing_fields_read_as_zero() {
+        let state: State = serde_json::from_value(json!({ "accounts": [{ "id": "a", "session": { "pid": 5 } }] })).unwrap();
+        let a = &state.accounts[0];
+        assert_eq!(a.pid(), Some(5));
+        assert_eq!(a.since(), None);
+        assert_eq!(a.conn(), "");
+        assert!(state.settings.is_none());
+        assert_eq!(state.set().window_width, 0);
+        assert!(state.set().presets.is_empty());
+        let shown = AccountDto { foreign: Some("1".into()), real: Some(Box::default()), ..Default::default() };
+        let v = serde_json::to_value(&shown).unwrap();
+        assert!(v.get("foreign").is_none() && v.get("real").is_none());
+    }
 }

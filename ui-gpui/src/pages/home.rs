@@ -23,7 +23,7 @@ pub struct Game {
     pub place: i64,
     pub name: String,
     pub icon: Option<String>,
-    pub accounts: Vec<std::rc::Rc<Value>>,
+    pub accounts: Vec<std::rc::Rc<AccountDto>>,
     pub hours: f64,
     /// When it was last played (ms since 1970; 0 not known).
     pub last: f64,
@@ -111,7 +111,7 @@ fn work_out(root: &Root, full: bool) -> Vec<Game> {
     recent.sort_by(|a, b| b.0.total_cmp(&a.0));
     // No play history (yet): the games put in the Play box lately instead (Home.tsx's recentGames).
     if recent.is_empty() {
-        for g in root.state.pointer("/settings/recentGames").and_then(Value::as_array).into_iter().flatten().take(if full { usize::MAX } else { 8 }) {
+        for g in root.state.settings.as_ref().map(|x| &x.recent_games).into_iter().flatten().take(if full { usize::MAX } else { 8 }) {
             let place = g.get("placeId").and_then(Value::as_i64).unwrap_or(0);
             let name = clean(g.get("name").and_then(Value::as_str).unwrap_or_default());
             if place > 0 && !name.is_empty() && !now.iter().any(|x| x.place == place || bare(&x.name) == bare(&name)) {
@@ -170,7 +170,7 @@ pub fn home(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .overflow_y_scroll()
         // No accounts yet: the welcome (its own page, see `welcome`).
         // (Before it, once: what Bloxkeep is for, `setup`.)
-        .when(root.accounts().is_empty(), |d| d.child(if setup_waits() && !root.state.is_null() { match setup_stage() { "pc" => setup_pc(root, width, cx), "theme" => setup_theme(root, width, cx), _ => setup(root, width, cx) } } else { welcome(root, width, cx).into_any_element() }))
+        .when(root.accounts().is_empty(), |d| d.child(if setup_waits() && root.has_state() { match setup_stage() { "pc" => setup_pc(root, width, cx), "theme" => setup_theme(root, width, cx), _ => setup(root, width, cx) } } else { welcome(root, width, cx).into_any_element() }))
         .when(!root.accounts().is_empty(), |d| d.child(
             div()
                 .flex()
@@ -238,7 +238,7 @@ fn community_games(root: &Root) -> Vec<(i64, String, i64)> {
 }
 
 fn community_sum(root: &Root, key: &str) -> Option<i64> {
-    root.state.pointer(&format!("/community/data/{key}")).and_then(Value::as_i64)
+    root.state.community.get("data").and_then(|d| d.get(key)).and_then(Value::as_i64)
 }
 
 /// A little line of capitals over a block.
@@ -608,7 +608,7 @@ pub fn setup_follow(r: &mut Root, cx: &mut Context<Root>) {
     let fresh: Vec<(String, bool)> = r
         .accounts()
         .iter()
-        .filter_map(|a| Some(a.id.as_str()).map(|id| (id.to_string(), crate::val::flag(a, "autoRejoin"))))
+        .filter_map(|a| Some(a.id.as_str()).map(|id| (id.to_string(), a.auto_rejoin)))
         .filter(|(id, _)| !done.contains(id))
         .collect();
     if fresh.is_empty() {
@@ -718,11 +718,11 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .child(step_foot(root, None, go, cx));
     // The right: the settings as they will be, the ones a tick turns on lit.
     // (What is on already, here or by default, shows on and can't be switched: the question only turns things on.)
-    let multi_st = root.state.get("multi").unwrap_or(&Value::Null);
+    let multi_st = &root.state.multi;
     let already = |bit: u8| match bit {
-        S_MULTI => crate::val::flag(multi_st, "enabled"),
-        S_TILE => crate::val::flag(multi_st, "tile"),
-        S_AFK => root.state.get("settings").is_some_and(|st| crate::val::flag(st, "antiAfk")),
+        S_MULTI => multi_st.enabled,
+        S_TILE => multi_st.tile,
+        S_AFK => root.state.settings.as_ref().is_some_and(|st| st.anti_afk),
         S_TRAY => root.state.close_to_tray,
         _ => false,
     };
@@ -1132,16 +1132,16 @@ pub fn playing_now(root: &Root) -> usize {
 
 /// The stage's game's accounts that dropped from it, and when the first of them came in: kept with the game's list
 /// (until a state comes), not walked again each time the page is drawn.
-fn stage_facts(root: &Root, g: &Game) -> (Vec<std::rc::Rc<Value>>, Option<i64>) {
-    type Kept = Option<(u64, i64, Vec<std::rc::Rc<Value>>, Option<i64>)>;
+fn stage_facts(root: &Root, g: &Game) -> (Vec<std::rc::Rc<AccountDto>>, Option<i64>) {
+    type Kept = Option<(u64, i64, Vec<std::rc::Rc<AccountDto>>, Option<i64>)>;
     thread_local! {
         static KEPT: std::cell::RefCell<Kept> = const { std::cell::RefCell::new(None) };
     }
     if let Some(f) = KEPT.with(|k| k.borrow().as_ref().filter(|(at, place, ..)| (*at, *place) == (root.state_gen, g.place)).map(|(_, _, d, s)| (d.clone(), *s))) {
         return f;
     }
-    let dropped: Vec<std::rc::Rc<Value>> = g.accounts.iter().filter(|a| is_dropped(a)).cloned().collect();
-    let since = g.accounts.iter().filter_map(|a| a.pointer("/session/since").and_then(Value::as_str).and_then(crate::time::iso_secs)).min();
+    let dropped: Vec<std::rc::Rc<AccountDto>> = g.accounts.iter().filter(|a| is_dropped(a)).cloned().collect();
+    let since = g.accounts.iter().filter_map(|a| a.since()).min();
     KEPT.with(|k| *k.borrow_mut() = Some((root.state_gen, g.place, dropped.clone(), since)));
     (dropped, since)
 }
@@ -1222,7 +1222,7 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
     }
     if !dropped.is_empty() {
         let label = root.i18n.tv("ui.rejoinN", &[("n", &dropped.len().to_string())]);
-        acts = acts.child(Button::new("stage-rejoin", label).icon("refresh").tint().big().pill().on_click(cx.listener(move |r, _, _, cx| r.rejoin(&dropped.iter().map(|a| Value::clone(a)).collect::<Vec<_>>(), cx))));
+        acts = acts.child(Button::new("stage-rejoin", label).icon("refresh").tint().big().pill().on_click(cx.listener(move |r, _, _, cx| r.rejoin(&dropped.iter().map(|a| AccountDto::clone(a)).collect::<Vec<_>>(), cx))));
     }
     // The game into the Play box on Accounts, to pick who plays it (Home.tsx's put-game): "Add accounts" while it runs.
     let place = g.place;
@@ -1551,7 +1551,7 @@ fn shelf(root: &Root, all: &[Game], focus: usize, width: f32, library: Option<Ho
         if root.home_tab == HomeTab::Games && all.is_empty() && !community.is_empty() { HomeTab::Community } else { root.home_tab }
     });
     // (Two rows of them then, as nothing else is under the welcome: a big window had its lower half empty.)
-    let no_presets = root.state.pointer("/settings/presets").and_then(Value::as_array).is_none_or(|l| l.is_empty());
+    let no_presets = root.state.settings.as_ref().map(|x| &x.presets).is_none_or(|l| l.is_empty());
     // The library too, two rows while nothing plays (the figures then take a row): a user's maximised window had its
     // lower third empty under three presets (2026-11-12).
     let short = library.is_none() && small(root);
@@ -1822,7 +1822,7 @@ fn account_ids(root: &Root) -> std::rc::Rc<std::collections::HashSet<String>> {
 /// The presets, each with its game's icon, which game and how many accounts, and Run: as many as two rows of the
 /// page's grid hold.
 fn presets(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
-    let presets: Vec<Value> = root.state.pointer("/settings/presets").and_then(Value::as_array).cloned().unwrap_or_default();
+    let presets: Vec<Value> = root.state.settings.as_ref().map(|x| &x.presets).cloned().unwrap_or_default();
     let (cols, card_w) = grid_fit(width, 300., GRID_GAP);
     // Fewer presets than the row holds: they share it (two to a row at least), with room for their schedule line.
     let card_w = if !presets.is_empty() && presets.len() < cols {

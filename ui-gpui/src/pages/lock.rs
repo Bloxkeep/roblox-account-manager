@@ -858,7 +858,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
     }
     // For someone who signs in to Roblox only in their own browser: Multi-Roblox without a vault or accounts.
     if create && !adding {
-        let on = flag(&root.state, "multiAtStart");
+        let on = root.state.multi_at_start;
         let line = div().mt(px(16.)).flex().flex_col().items_center().gap(px(8.));
         let armed = Some(root.state.multi.armed).unwrap_or(false);
         lines.push(if on {
@@ -866,7 +866,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
                 // Roblox was open when it was turned on: it starts once every Roblox is closed.
                 .when(!armed, |d| d.child(root.multi_blocked_note(cx).max_w(px(460.)).px(px(14.)).py(px(10.)).rounded(px(R_M)).bg(ca(WARN, 0.1))))
                 .child(link("lock-multi-off", root.tr("lock.multiOnlyOff")).on_click(cx.listener(|r, _, _, cx| run(r, "multiOnly", json!({ "on": false }), cx))))
-                .when(flag(&root.state, "closeToTray"), |d| {
+                .when(root.state.close_to_tray, |d| {
                     d.child(Button::new("lock-close", root.tr("lock.closeWin")).on_click(cx.listener(|r, _, _, _| r.send("window", json!({ "action": "close" })))))
                 })
                 .into_any_element()

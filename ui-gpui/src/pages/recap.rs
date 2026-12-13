@@ -1906,7 +1906,7 @@ const DONE_PREF: &str = "recapSeen";
 /// The first week of a month, once a run: when last month had play and its Recap wasn't watched or put away, its banner
 /// on Home.
 pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
-    if r.recap_home.asked || r.locked() || r.state.is_null() {
+    if r.recap_home.asked || r.locked() || !r.has_state() {
         return;
     }
     let Some(link) = r.link.clone() else { return };

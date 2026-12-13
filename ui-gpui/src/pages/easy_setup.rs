@@ -79,8 +79,14 @@ fn gpus() -> Vec<String> {
     out
 }
 
-fn st(r: &Root) -> &Value {
-    r.state.get("settings").unwrap_or(&Value::Null)
+fn st(r: &Root) -> &bk_base::state::SettingsDto {
+    r.state.set()
+}
+
+/// The PC's threads as this page has read them: from the state's top level, which has no cores (the settings carry
+/// them), so always 0; kept so while the state's shape changes.
+fn threads(_r: &Root) -> i64 {
+    0
 }
 
 /// What Easy setup will change for `target` accounts at once: the mode, the leanest drawing, the gap between windows
@@ -142,7 +148,7 @@ fn plan(r: &Root, target: i64, keep_look: bool, cx: &App) -> Plan {
     let fit = fit_now(r, cx);
     let each = m.pointer("/fit/eachMb").and_then(Value::as_f64).unwrap_or(0.);
     let total_gb = m.get("systemMb").and_then(Value::as_f64).unwrap_or(0.) / 1024.;
-    let threads = r.state.pointer("/cores/logical").and_then(Value::as_i64).unwrap_or(0);
+    let threads = threads(r);
     // Near the PC's number (four in five of it) or past it; with nothing measured yet, four windows and up count as near.
     let tight = fit.map_or(target >= 4, |f| target * 5 > f * 4);
     let over = fit.filter(|f| target > *f);
@@ -161,20 +167,22 @@ fn plan(r: &Root, target: i64, keep_look: bool, cx: &App) -> Plan {
     // (The leanest drawing comes with the mode: AFK farming has it on, Roblox as is off.)
     // Windows opening further apart on a smaller PC or for many accounts (a load at once is where joins fail); never
     // shortened from what the person set.
-    let delay = st.get("launchDelaySeconds").and_then(Value::as_i64).unwrap_or(8);
+    let delay = st.launch_delay_seconds as i64;
     let small = (total_gb > 0. && total_gb < 16.) || (threads > 0 && threads < 8);
     if (small || target >= 8) && delay < 12 {
         patch["launchDelaySeconds"] = json!(12);
         rows.push(r.i18n.tv("es.do.delay", &[("n", "12")]));
     }
     // Near the number: a window whose memory keeps growing is opened again into its server before it pushes the rest.
-    let restart = st.get("restartAboveMb").and_then(Value::as_i64).unwrap_or(0);
+    let restart = st.restart_above_mb as i64;
     if tight && restart == 0 && each > 0. {
         let at = (((each * 2.5) / 500.).ceil() * 500.).max(2500.) as i64;
         patch["restartAboveMb"] = json!(at);
         rows.push(r.i18n.tv("es.do.restart", &[("v", &crate::pages::accounts::mb_text(at as f64))]));
     }
-    let multi_off = target > 1 && st.get("multiInstance").and_then(Value::as_bool) == Some(false);
+    // (Read from the settings, which have no multiInstance (Multi-Roblox is the state's multi), so never off; kept so
+    // while the state's shape changes.)
+    let multi_off = false && target > 1;
     Plan { best, mode, patch, rows, over, multi_off }
 }
 
@@ -209,7 +217,7 @@ pub fn facts(r: &Root, target: i64, cx: &App) -> Facts {
     let p = plan(r, target, true, cx);
     Facts {
         cpu: Some(cpu.clone()).filter(|c| !c.is_empty()),
-        threads: r.state.pointer("/cores/logical").and_then(Value::as_i64).unwrap_or(0),
+        threads: threads(r),
         ram: (total > 0.).then(|| gb(total)),
         free: (free > 0.).then(|| gb(free)),
         gpu: gpus.first().cloned(),
@@ -234,7 +242,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 
         // This PC: three tiles.
         let (cpu, gpus) = pc();
-        let threads = r.state.pointer("/cores/logical").and_then(Value::as_i64).unwrap_or(0);
+        let threads = threads(r);
         let total = m.get("systemMb").and_then(Value::as_f64).unwrap_or(0.);
         let free = m.get("availableMb").and_then(Value::as_f64).unwrap_or(0.);
         let gb = |mb: f64| crate::lang::cur().mb((mb / 1024.).round() * 1024.);

@@ -82,7 +82,7 @@ fn wait_left(r: &Root) -> Option<u64> {
 /// Names hidden (Settings): the file's accounts too, by their first letter as the page's are (no numbers).
 fn shown_name(root: &Root, a: &Value) -> String {
     let name = s(a, "label");
-    if flag(&root.state, "hideNames") { crate::val::first_only(name) } else { name.to_string() }
+    if root.state.hide_names { crate::val::first_only(name) } else { name.to_string() }
 }
 
 /// A long file name with its middle left out, so its start and its ".rmv" both show.
@@ -99,7 +99,7 @@ fn short_name(name: &str) -> String {
 /// The accounts the search shows (every one while its box is empty).
 fn listed(root: &Root, cx: &App) -> Vec<Value> {
     let q = folded(root.iv_q.read(cx).value().trim());
-    let hide = flag(&root.state, "hideNames");
+    let hide = root.state.hide_names;
     accounts(root)
         .into_iter()
         .filter(|a| q.is_empty() || folded(&shown_name(root, a)).contains(&q) || (!hide && folded(s(a, "username")).contains(&q)) || folded(s(a, "group")).contains(&q))
@@ -569,7 +569,7 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                         let key = key_of(a);
                         let exists = flag(a, "exists");
                         let signed = a.get("cookieValid").and_then(Value::as_bool);
-                        let hide = flag(&r.state, "hideNames");
+                        let hide = r.state.hide_names;
                         // The facts under the name, each in its own colour: who and where quiet, whether it is signed in
                         // green or pink (needs a sign-in), a saved password dimmer still (app.css .iv-row).
                         let mut facts: Vec<(String, Hsla)> = Vec::new();

@@ -51,13 +51,13 @@ fn shut(r: &mut Root, cx: &mut Context<Root>) {
 }
 
 fn presets(root: &Root) -> &[Value] {
-    root.state.pointer("/settings/presets").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+    root.state.settings.as_ref().map(|x| &x.presets).map(Vec::as_slice).unwrap_or(&[])
 }
 
 /// How many of a preset's accounts are still there (one deleted since is left out).
 pub fn accounts_of(root: &Root, p: &Value) -> usize {
     let ids: Vec<&str> = p.get("accountIds").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    root.accounts().iter().filter(|a| ids.contains(&s(a, "id"))).count()
+    root.accounts().iter().filter(|a| ids.contains(&a.id.as_str())).count()
 }
 
 pub fn acc_count(root: &Root, n: usize) -> String {

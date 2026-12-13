@@ -280,7 +280,8 @@ fn register_hooks() {
         as_kind: pages::farm::as_kind,
         signed: pages::farm::signed,
         total_now: pages::farm::total_now,
-        can_open_account: pages::tabs::can_open_account,
+        // (The core's checks hand an account over as JSON.)
+        can_open_account: |a| serde_json::from_value::<shell::AccountDto>(a.clone()).is_ok_and(|a| pages::tabs::can_open_account(&a)),
         rule_of: pages::games::rule_of,
         theme_page_checks: core_checks::theme_page_checks,
         theme_solid_checks: core_checks::theme_solid_checks,

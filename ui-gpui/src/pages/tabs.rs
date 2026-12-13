@@ -8,8 +8,6 @@
 use gpui_kit::{prelude::*, *};
 use gpui_kit::component::input::{InputEvent, InputState};
 use crate::shell::AccountDto;
-use serde_json::Value;
-use crate::val::s;
 
 use crate::{
     kit::*,
@@ -186,7 +184,7 @@ pub fn picker(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     let query = if many { folded(root.pick_q.read(cx).value().trim()) } else { String::new() };
     let tiles: Vec<_> = able
         .into_iter()
-        .filter(|a| query.is_empty() || folded(&label(a)).contains(query.as_str()) || folded(s(a, "username")).contains(query.as_str()))
+        .filter(|a| query.is_empty() || folded(&label(a)).contains(query.as_str()) || folded(a.username.as_str()).contains(query.as_str()))
         .enumerate()
         .map(|(i, a)| {
             let id = a.id.as_str().to_string();
@@ -428,7 +426,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
     let able = available(root);
     let (_, active) = friends::looking(root);
     let tabs = &root.tabs;
-    let find = |id: &Option<String>| id.as_ref().and_then(|id| able.iter().find(|a| s(a, "id") == id)).map(|a| (*a).clone());
+    let find = |id: &Option<String>| id.as_ref().and_then(|id| able.iter().find(|a| a.id.as_str() == id)).map(|a| (*a).clone());
     let many = tabs.list.len() > 1;
     // A lone tab has its cross too while there are other accounts to pick instead (with one, it would open again as
     // the same at once).
@@ -450,7 +448,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
         let on = i == tabs.at;
         let acc = if on { active.clone() } else { find(&t.account) };
         if let Some(a) = &acc {
-            open_ids.insert(s(a, "id").to_string());
+            open_ids.insert(a.id.as_str().to_string());
         }
         // No account to see Roblox as (none signed in, or it isn't known yet): Roblox itself, signed out, with a globe
         // in the face's place, rather than a bare "…".
@@ -504,7 +502,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                 })
                 .child(div().max_w(px(150.)).min_w_0().truncate().child(name))
                 .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-                .when(acc.as_ref().is_some_and(|a| s(a, "realm") == "vng"), |d| d.child(vng_badge()))
+                .when(acc.as_ref().is_some_and(|a| a.realm.as_str() == "vng"), |d| d.child(vng_badge()))
                 .when(closable, |d| {
                     // (Pressed, the cross neither shows its tab nor starts a drag.)
                     d.child(div().flex_none().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(IconButton::new(SharedString::from(format!("rbx-tab-x-{key}")), "x").size(24.).tip(root.tr("fr.close")).on_click(cx.listener(move |r, _, _, cx| {
@@ -558,7 +556,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
     }
 
     // "+": the accounts not open yet, under it (a second click closes it).
-    let rest: Vec<&Value> = able.into_iter().filter(|a| !open_ids.contains(s(a, "id"))).collect();
+    let rest: Vec<&AccountDto> = able.into_iter().filter(|a| !open_ids.contains(a.id.as_str())).collect();
     let add = IconButton::new("rbx-tab-add", "plus").size(30.).disabled(rest.is_empty());
     let add = if tabs.menu { add } else { add.tip(root.tr("tabs.open")) };
     let trigger = std::rc::Rc::new(std::cell::Cell::new(None::<Bounds<Pixels>>));
@@ -599,7 +597,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
         }
         let query = tabs.account_query.as_ref().map(|input| folded(input.read(cx).value().trim())).unwrap_or_default();
         let matches: Vec<_> = rest.into_iter().filter(|a| query.is_empty() || folded(&label(a)).contains(query.as_str())
-            || folded(s(a, "username")).contains(query.as_str())).cloned().collect();
+            || folded(a.username.as_str()).contains(query.as_str())).cloned().collect();
         let this = cx.weak_entity();
         if matches.is_empty() {
             menu = menu.child(div().p(px(8.)).text_color(c(MUTED)).child(root.tr("tabs.noMatches")));
@@ -608,7 +606,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
             let rows = uniform_list(SharedString::from(format!("rbx-tab-accounts-{query}")), matches.len(), move |range, _, cx| {
                 range.map(|i| {
                     let acc = &matches[i];
-                    let id = s(acc, "id").to_string();
+                    let id = acc.id.as_str().to_string();
                     let this = this.clone();
                     menu_row(("rbx-tab-acc", i))
                     .w_full()
@@ -616,7 +614,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                     .px(px(8.))
                     .child(avatar(acc, 22., RAISED, cx))
                     .child(div().min_w_0().flex_1().truncate().child(label(acc)))
-                    .when(s(acc, "realm") == "vng", |d| d.child(vng_badge()))
+                    .when(acc.realm.as_str() == "vng", |d| d.child(vng_badge()))
                     .on_click(move |_, _, cx| {
                         let _ = this.update(cx, |r, cx| {
                             r.tabs.account_query = None;

@@ -85,7 +85,7 @@ impl Kind {
 enum Lead {
     Icon(&'static str),
     Pic(String),
-    Face(Value),
+    Face(crate::shell::AccountDto),
 }
 
 /// What an entry does.
@@ -282,15 +282,14 @@ fn child_of(p: &Data, index: usize) -> usize {
 fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     use crate::pages::accounts::{is_local, label};
     let accounts = r.accounts();
-    let st = r.state.get("settings").cloned().unwrap_or(Value::Null);
-    let b = |p: &str| r.state.pointer(p).and_then(Value::as_bool).unwrap_or(false);
+    let st = r.state.set();
     let robloxes = r.metrics(cx).get("robloxCount").and_then(Value::as_i64).unwrap_or(0);
     let live_macros = Some(&r.state.macro_runs).and_then(Value::as_array).is_some_and(|l| l.iter().any(|m| matches!(s(m, "status"), "waiting" | "running" | "paused")))
         || !Some(&r.state.macro_recording).is_none_or(Value::is_null);
     let a = |icon: &'static str, key: &str, keys: &[&str], run: Run| entry(Kind::Action, Lead::Icon(icon), r.tr(key), String::new(), keys, run);
     // The app's own actions, as its menus and buttons have them; "off" ones (nothing to act on) aren't offered.
     let mut out = vec![a("userGo", "jp.button", &["follow", "player", "username", "server"], Run::Join), a("userPlus", "acc.add", &["sign in", "login", "cookie"], Run::Add)];
-    if !accounts.is_empty() && !b("/checking") {
+    if !accounts.is_empty() && !r.state.checking {
         out.push(a("shieldCheck", "m.checkAll", &[], Run::CheckAll));
     }
     out.push(a("refresh", "acc.refreshTip", &["presence", "status"], Run::Refresh));
@@ -298,7 +297,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     if accounts.iter().any(is_local) || robloxes > 0 {
         out.push(a("power", "m.closeAll", &["quit", "exit"], Run::CloseAll));
     }
-    out.push(a("monitor", if b("/miniOpen") { "sys.miniHide" } else { "sys.mini" }, &[], Run::Send("toggleMini")));
+    out.push(a("monitor", if r.state.mini_open { "sys.miniHide" } else { "sys.mini" }, &[], Run::Send("toggleMini")));
     if !accounts.is_empty() {
         out.push(a("check", "m.selectAll", &[], Run::SelectAll));
     }
@@ -341,7 +340,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     ]);
 
     // The presets that have accounts to open.
-    let presets: Vec<Value> = st.get("presets").and_then(Value::as_array).cloned().unwrap_or_default();
+    let presets: Vec<Value> = st.presets.clone();
     for p in &presets {
         let n = pages::preset_menu::accounts_of(r, p);
         if n == 0 {
@@ -366,7 +365,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
 
     // Each macro's panel: Show it (or Hide it, when it is up).
     let shown: Vec<&str> = Some(&r.state.panels_shown).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    for m in st.get("macros").and_then(Value::as_array).into_iter().flatten() {
+    for m in &st.macros {
         let (id, name) = (s(m, "id"), s(m, "name"));
         let up = shown.contains(&id);
         let text = r.i18n.tv(if up { "macro.panelHidePal" } else { "macro.panelShowPal" }, &[("name", name)]);
@@ -375,8 +374,8 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
 
     // The pinned games, then the recent ones (each once).
     let mut seen = std::collections::HashSet::new();
-    for (key, hint) in [("pinnedGames", "pal.pinned"), ("recentGames", "pal.recent")] {
-        for g in st.get(key).and_then(Value::as_array).into_iter().flatten() {
+    for (list, hint) in [(&st.pinned_games, "pal.pinned"), (&st.recent_games, "pal.recent")] {
+        for g in list {
             let place = g.get("placeId").and_then(Value::as_i64).unwrap_or(0);
             if place <= 0 || !seen.insert(place) {
                 continue;
@@ -394,9 +393,9 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
         let name = label(acc);
         let user = acc.username.as_str();
         let hint: Vec<String> = [if !user.is_empty() && user != name { format!("@{user}") } else { String::new() }, acc.group.as_str().to_string()].into_iter().filter(|x| !x.is_empty()).collect();
-        let real = |k: &str| acc.pointer(&format!("/real/{k}")).and_then(Value::as_str).unwrap_or_default();
+        let real = acc.real.as_deref();
         let uid = Some(acc.user_id as i64).filter(|u| *u > 0).map(|u| u.to_string()).unwrap_or_default();
-        let keys = [real("label"), real("username"), real("displayName"), user, acc.display_name.as_str(), acc.group.as_str(), uid.as_str()];
+        let keys = [real.map_or("", |n| n.label.as_str()), real.map_or("", |n| n.username.as_str()), real.map_or("", |n| n.display_name.as_str()), user, acc.display_name.as_str(), acc.group.as_str(), uid.as_str()];
         let mut e = entry(Kind::Account, Lead::Face(acc.clone()), name, hint.join(", "), &keys, Run::Reveal(id.clone()));
         let first = if acc.session.as_ref().map(|x| &x.hidden).copied() == Some(true) {
             (r.tr("m.showWindow"), Run::ShowWindow(id.clone()))
@@ -571,7 +570,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         cx.notify();
         return;
     }
-    if r.locked() || r.state.is_null() || window.has_active_dialog(cx) {
+    if r.locked() || !r.has_state() || window.has_active_dialog(cx) {
         return;
     }
     let hint = r.tr("pal.placeholder");

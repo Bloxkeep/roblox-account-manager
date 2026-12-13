@@ -4,12 +4,11 @@
 // A line is picked like a card; a double click plays it, a right click opens its menu.
 use gpui_kit::{prelude::*, *};
 use crate::shell::AccountDto;
-use serde_json::Value;
 
 use super::{
     day_line, day_strip, dot_of, edit_button, game_icon, game_name, handle_of, last_line, note_of, opened_of, small_line, tags_of, want_strips,
     action, avatar, banned, foreign, id_of, is_kicked, is_local, label, launching, line_of, menu, more_button, no_pick, old_build, old_tag, on_right, pid_el, ram_mb, mb_text, rejoin_on, robux_el,
-    robux_of, s, signed_out, tag, toggle, up_of,
+    robux_of, signed_out, tag, toggle, up_of,
 };
 use crate::{kit::*, shell::Root, theme::*};
 
@@ -34,8 +33,8 @@ struct Cols {
 }
 
 /// Keep the status and row actions visible as the pane narrows. Secondary details are still available per account.
-fn cols_of(shown: &[&Value], width: f32, sectioned: bool) -> Cols {
-    let longest = shown.iter().map(|a| s(a, "group").chars().count()).max().unwrap_or(0);
+fn cols_of(shown: &[&AccountDto], width: f32, sectioned: bool) -> Cols {
+    let longest = shown.iter().map(|a| a.group.as_str().chars().count()).max().unwrap_or(0);
     let (name, button, gap) = ((width * 0.24).clamp(112., 230.), (width * 0.14).clamp(88., 132.), if width < 880. { 10. } else { 14. });
     // (About a letter's width each, the tag's sides, at most a short word's room: a longer one is cut with "…".)
     let group = if longest > 0 && !sectioned { (longest as f32 * 7.2 + 16.).min(130.) } else { 0. };
@@ -70,7 +69,7 @@ fn cols_of(shown: &[&Value], width: f32, sectioned: bool) -> Cols {
 /// of it), then its own lines; the accounts in no group last. `shown` comes ordered by group
 /// (accounts::shown_accounts). Every part has the same columns. `from`: the list `shown` was taken from
 /// (accounts::shown_accounts), what the columns and the groups' parts are kept against.
-pub fn rows(root: &Root, from: &std::rc::Rc<Vec<Value>>, shown: &[&Value], width: f32, cx: &mut Context<Root>) -> Div {
+pub fn rows(root: &Root, from: &std::rc::Rc<Vec<AccountDto>>, shown: &[&AccountDto], width: f32, cx: &mut Context<Root>) -> Div {
     let laid = laid(from, shown, width);
     let cols = &laid.cols;
     if !cols.sectioned {
@@ -78,7 +77,7 @@ pub fn rows(root: &Root, from: &std::rc::Rc<Vec<Value>>, shown: &[&Value], width
     }
     let mut col = div().w_full().flex().flex_col().gap(px(14.));
     for (range, ids) in &laid.parts {
-        col = col.child(part(root, s(shown[range.start], "group"), &shown[range.clone()], ids, cols, cx));
+        col = col.child(part(root, shown[range.start].group.as_str(), &shown[range.clone()], ids, cols, cx));
     }
     col
 }
@@ -94,22 +93,22 @@ thread_local! {
     /// The last list's `Laid`, with the list it was worked out from (held, so it is that list and no other made
     /// since), how many of it were shown and the width. Worked out on every frame, it went through every account
     /// several times: on a scroll of 1,000 accounts, more than drawing the lines in view.
-    static LAID: std::cell::RefCell<Option<(std::rc::Rc<Vec<Value>>, usize, u32, std::rc::Rc<Laid>)>> = const { std::cell::RefCell::new(None) };
+    static LAID: std::cell::RefCell<Option<(std::rc::Rc<Vec<AccountDto>>, usize, u32, std::rc::Rc<Laid>)>> = const { std::cell::RefCell::new(None) };
 }
 
-fn laid(from: &std::rc::Rc<Vec<Value>>, shown: &[&Value], width: f32) -> std::rc::Rc<Laid> {
+fn laid(from: &std::rc::Rc<Vec<AccountDto>>, shown: &[&AccountDto], width: f32) -> std::rc::Rc<Laid> {
     let kept = LAID.with(|l| l.borrow().as_ref().filter(|(f, n, w, _)| std::rc::Rc::ptr_eq(f, from) && *n == shown.len() && *w == width.to_bits()).map(|(_, _, _, it)| it.clone()));
     if let Some(it) = kept {
         return it;
     }
-    let sectioned = shown.iter().any(|a| !s(a, "group").is_empty());
+    let sectioned = shown.iter().any(|a| !a.group.as_str().is_empty());
     let cols = cols_of(shown, width, sectioned);
     let mut parts = Vec::new();
     if sectioned {
         let mut at = 0;
         while at < shown.len() {
-            let group = s(shown[at], "group");
-            let to = at + shown[at..].iter().take_while(|a| s(a, "group") == group).count();
+            let group = shown[at].group.as_str();
+            let to = at + shown[at..].iter().take_while(|a| a.group.as_str() == group).count();
             parts.push((at..to, std::rc::Rc::new(shown[at..to].iter().map(|a| id_of(a)).collect())));
             at = to;
         }
@@ -120,7 +119,7 @@ fn laid(from: &std::rc::Rc<Vec<Value>>, shown: &[&Value], width: f32) -> std::rc
 }
 
 /// One group's part of the list.
-fn part(root: &Root, group: &str, members: &[&Value], ids: &std::rc::Rc<Vec<String>>, cols: &Cols, cx: &mut Context<Root>) -> Div {
+fn part(root: &Root, group: &str, members: &[&AccountDto], ids: &std::rc::Rc<Vec<String>>, cols: &Cols, cx: &mut Context<Root>) -> Div {
     let shut = root.acc_fold.contains(group);
     let ids = ids.clone();
     // (Fewer picked than the part has: not all of them, without looking each up.)
@@ -172,7 +171,7 @@ fn part(root: &Root, group: &str, members: &[&Value], ids: &std::rc::Rc<Vec<Stri
 }
 
 /// The lines of `shown` in one box.
-fn block(root: &Root, id: &'static str, shown: &[&Value], cols: &Cols, cx: &mut Context<Root>) -> Div {
+fn block(root: &Root, id: &'static str, shown: &[&AccountDto], cols: &Cols, cx: &mut Context<Root>) -> Div {
     // One surface, a line an account with a hairline between (a card a line read as a stack of buttons), each line
     // as tall, its columns as wide in every line.
     // A long list: only the lines in view are made (crate::near), each line and its hairline 57 px.
@@ -214,7 +213,7 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
     let pill = !local && !launching(a) && (banned(a) || signed_out(a)) && tone == BAD;
     let up = (local && tone == OK).then(|| up_of(a)).flatten();
     let robux = robux_of(a).map(|r| robux_el(root, &id, r));
-    let group = s(a, "group").to_string();
+    let group = a.group.as_str().to_string();
     let compact_group = !cols.sectioned && cols.group == 0. && !group.is_empty();
     let ram = local.then(|| ram_mb(root, a, cx)).flatten().map(|m| mb_text(m));
     let pid = local.then(|| pid_el(root, a, cx)).flatten();
@@ -302,7 +301,7 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
                 // The name keeps its room and the @username gives way first: both shrinking, a long username cut the
                 // name to one letter ("C…" on a user's real list).
                 .child(div().flex_shrink_0().max_w(px(cols.name)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(label(a)))
-                .when(!compact_group && !s(a, "username").is_empty(), |d| d.child(div().min_w_0().flex_shrink(1.).truncate().text_size(px(T_S)).text_color(c(MUTED)).child(format!("@{}", s(a, "username")))))
+                .when(!compact_group && !a.username.as_str().is_empty(), |d| d.child(div().min_w_0().flex_shrink(1.).truncate().text_size(px(T_S)).text_color(c(MUTED)).child(format!("@{}", a.username.as_str()))))
                 .when(compact_group, |d| d.child(div().flex().min_w_0().items_center().gap(px(5.))
                     .child(div().flex_none().child(icon("users", 11., c(MUTED))))
                     .child(div().min_w_0().truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(group.clone())))),
@@ -328,8 +327,8 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
                 })
                 .when_some(up, |d, t| d.child(div().flex_none().text_color(c(MUTED)).font_features(tnum()).child(t)))
                 .when(old_build(a), |d| d.child(old_tag(root, a, cx)))
-                .when(a.get("isMain").and_then(Value::as_bool).unwrap_or(false), |d| d.child(tag(root.tr("card.main"), TEXT_2)))
-                .when(s(a, "realm") == "vng", |d| d.child(tag("VNG", ONLINE))),
+                .when(a.is_main, |d| d.child(tag(root.tr("card.main"), TEXT_2)))
+                .when(a.realm.as_str() == "vng", |d| d.child(tag("VNG", ONLINE))),
         )
         // (The Robux mark at the column's left in every line, the number after it: right-aligned, the mark moved
         // with the number's length.)
@@ -463,7 +462,7 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
         .child(day_strip(root, &id))
         // Its game collection (Discord's row on a small profile: the name and a few pictures); a press opens its
         // profile in the Roblox tab, where the collection is.
-        .children(a.get("userId").and_then(Value::as_i64).filter(|u| *u > 0).and_then(|user| {
+        .children(Some(a.user_id as i64).filter(|u| *u > 0).and_then(|user| {
             let acc = id.clone();
             crate::pages::collection::row(root, user, cx, move |r, cx| {
                 r.go(crate::pages::Page::Games);

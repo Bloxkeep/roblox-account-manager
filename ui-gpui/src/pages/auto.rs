@@ -13,6 +13,7 @@ use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::{prelude::*, *};
 use serde_json::{Value, json};
 use crate::val::s;
+use crate::shell::AccountDto;
 use crate::val::int;
 use crate::time::{civil, day_short, dm, hm, hm_text, weekday};
 use crate::pages::macro_form::{live, step_icon};
@@ -70,7 +71,12 @@ const SHAPE_MAX: usize = 14;
 
 /// The app's presets or macros, as its state holds them (borrowed: the page is drawn every frame).
 fn list<'a>(root: &'a Root, k: &str) -> &'a [Value] {
-    root.state.pointer(&format!("/settings/{k}")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+    let st = root.state.set();
+    match k {
+        "presets" => &st.presets,
+        "macros" => &st.macros,
+        _ => &[],
+    }
 }
 
 /// The Presets tab's search box is on the page (Ctrl+F goes to it; else to the accounts' search, as app.js).
@@ -162,8 +168,8 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let wide = width >= 1300.;
     let runs: Vec<Value> = root
         .state
-        Some(&.macro_runs)
-        .and_then(Value::as_array)
+        .macro_runs
+        .as_array()
         .map(|l| l.iter().filter(|r| !r.get("trial").and_then(Value::as_bool).unwrap_or(false)).cloned().collect())
         .unwrap_or_default();
     let any_live = runs.iter().any(live) || !Some(&root.state.macro_recording).is_none_or(Value::is_null);
@@ -693,7 +699,7 @@ fn preset_list(root: &Root, presets: &[Value], narrow: bool, wide: bool, width: 
             body = body.child(r);
         }
     }
-    let by_id: HashMap<&str, &Value> = root.accounts().iter().map(|a| (a.id.as_str(), a)).collect();
+    let by_id: HashMap<&str, &AccountDto> = root.accounts().iter().map(|a| (a.id.as_str(), a)).collect();
     let ids: Vec<String> = if q.is_empty() { presets.iter().map(|p| s(p, "id").to_string()).collect() } else { Vec::new() };
     // A row being dragged: the list in the order it has now.
     let mut shown = shown;
@@ -718,7 +724,7 @@ fn preset_list(root: &Root, presets: &[Value], narrow: bool, wide: bool, width: 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id: &HashMap<&str, &Value>, narrow: bool, _wide: bool, cx: &mut Context<Root>) -> impl IntoElement {
+fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id: &HashMap<&str, &AccountDto>, narrow: bool, _wide: bool, cx: &mut Context<Root>) -> impl IntoElement {
     let id = s(p, "id").to_string();
     let name = s(p, "name").to_string();
     let place_input = s(p, "placeInput");
@@ -730,7 +736,7 @@ fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id
     } else {
         root.tr("ps.noGame")
     };
-    let accounts: Vec<&Value> = p.get("accountIds").and_then(Value::as_array).into_iter().flatten().filter_map(|x| x.as_str()).filter_map(|x| by_id.get(x).copied()).collect();
+    let accounts: Vec<&AccountDto> = p.get("accountIds").and_then(Value::as_array).into_iter().flatten().filter_map(|x| x.as_str()).filter_map(|x| by_id.get(x).copied()).collect();
 
     // What it sets: the server, the wait between accounts, the options it sets differently (app.js's presetOptionsText).
     let delay = p.get("delaySeconds").and_then(Value::as_i64);
@@ -1160,7 +1166,7 @@ fn macro_list(root: &Root, macros: &[Value], runs: &[Value], narrow: bool, wide:
     if macros.is_empty() {
         return body.child(macro_start(root, width, cx));
     }
-    let by_id: HashMap<&str, &Value> = root.accounts().iter().map(|a| (a.id.as_str(), a)).collect();
+    let by_id: HashMap<&str, &AccountDto> = root.accounts().iter().map(|a| (a.id.as_str(), a)).collect();
     let panels: HashSet<&str> = Some(&root.state.panels_shown).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
     let can_run: HashSet<&str> = Some(&root.state.macro_can_run).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
     // A row being dragged: the list in the order it has now.
@@ -1193,7 +1199,7 @@ fn macro_list(root: &Root, macros: &[Value], runs: &[Value], narrow: bool, wide:
 
 /// The recording under way: its countdown, then how many steps so far; F8 or Stop ends it.
 fn recording(root: &Root, rec: &Value, cx: &mut Context<Root>) -> impl IntoElement {
-    let name = root.accounts().iter().find(|a| s(a, "id") == s(rec, "accountId")).map(crate::pages::accounts::label).unwrap_or_default();
+    let name = root.accounts().iter().find(|a| a.id.as_str() == s(rec, "accountId")).map(crate::pages::accounts::label).unwrap_or_default();
     let left = crate::time::iso_secs(s(rec, "startsAt")).map_or(0, |t| t - crate::time::now_secs());
     let text = if left > 0 {
         root.i18n.tv("macro.rec.starting", &[("name", &name), ("n", &left.to_string())])
@@ -1227,7 +1233,7 @@ fn macro_row(
     group: u8,
     ids: &[String],
     runs: &[&Value],
-    by_id: &HashMap<&str, &Value>,
+    by_id: &HashMap<&str, &AccountDto>,
     shown: bool,
     can_run: bool,
     narrow: bool,

@@ -334,7 +334,7 @@ pub fn chip(r: &Root, cx: &App) -> Option<AnyElement> {
         return None;
     }
     let accounts = r.accounts_in(cx);
-    let names: Vec<String> = list.iter().map(|e| accounts.iter().find(|a| s(a, "id") == s(e, "id")).map(crate::pages::accounts::label).unwrap_or_else(|| "?".into())).collect();
+    let names: Vec<String> = list.iter().map(|e| accounts.iter().find(|a| a.id.as_str() == s(e, "id")).map(crate::pages::accounts::label).unwrap_or_else(|| "?".into())).collect();
     let tip: SharedString = r.i18n.tv("gpv.chipTip", &[("names", &names.join(", "))]).into();
     Some(
         div()

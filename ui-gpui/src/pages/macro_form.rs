@@ -2507,7 +2507,7 @@ fn collect(root: &Root, f: &Form, cx: &App) -> Result<Value, (String, At)> {
 
 /// The saved macros (the app's list).
 fn saved_macros(root: &Root) -> &[Value] {
-    root.state.pointer("/settings/macros").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+    root.state.settings.as_ref().map(|x| &x.macros).map(Vec::as_slice).unwrap_or(&[])
 }
 
 /// A problem's step brought up: its list shown, the step open.
@@ -2578,7 +2578,7 @@ fn save(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 fn windows(root: &Root) -> Vec<(String, String)> {
     root.accounts()
         .iter()
-        .filter(|a| s(a, "state") == "running" && a.session.as_ref().map(|x| &x.pid).map(|v| *v as i64).unwrap_or(0) > 0)
+        .filter(|a| a.state.as_str() == "running" && a.session.as_ref().map(|x| &x.pid).map(|v| *v as i64).unwrap_or(0) > 0)
         .map(|a| (a.id.as_str().to_string(), crate::pages::accounts::label(a)))
         .collect()
 }
@@ -3091,7 +3091,7 @@ fn use_template(r: &mut Root, k: usize, window: &mut Window, cx: &mut Context<Ro
 /// The live run of Try it, or how it ended.
 fn trial_run<'a>(root: &'a Root, f: &Form) -> Option<&'a Value> {
     let t = f.trial.as_ref()?;
-    arr(&root.state, "macroRuns")
+    root.state.macro_runs.as_array().map(Vec::as_slice).unwrap_or(&[])
         .iter()
         .filter(|x| x.get("trial").and_then(Value::as_bool) == Some(true) && s(x, "macroId") == t.id && s(x, "accountId") == t.account)
         .filter(|x| crate::time::iso_secs(s(x, "startedAt")).is_none_or(|at| at >= t.since - 5))
@@ -3171,7 +3171,7 @@ pub fn on_state(root: &Root) {
         return;
     }
     let my_id = s(&f.m, "id");
-    let saved: &[Value] = root.state.pointer("/settings/macros").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+    let saved: &[Value] = root.state.settings.as_ref().map(|x| &x.macros).map(Vec::as_slice).unwrap_or(&[]);
     let others: Vec<(String, String)> = saved.iter().filter(|o| s(o, "id") != my_id).map(|o| (s(o, "id").to_string(), s(o, "name").to_string())).collect();
     track_trial(root, f, trial_run(root, f), &others);
 }
@@ -5657,7 +5657,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let m = &f.m;
     let t = |k: &str| root.tr(k);
     let my_id = s(m, "id").to_string();
-    let saved: &[Value] = root.state.pointer("/settings/macros").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+    let saved: &[Value] = root.state.settings.as_ref().map(|x| &x.macros).map(Vec::as_slice).unwrap_or(&[]);
     // The other macros: a Run step's choices, and the hotkeys taken.
     let others: Vec<(String, String)> = saved.iter().filter(|o| s(o, "id") != my_id).map(|o| (s(o, "id").to_string(), s(o, "name").to_string())).collect();
     let taken: std::collections::HashMap<i64, String> = saved.iter().filter(|o| s(o, "id") != my_id).filter_map(|o| Some((o.get("hotkey").and_then(Value::as_i64)?, s(o, "name").to_string()))).collect();
