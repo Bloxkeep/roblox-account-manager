@@ -6,8 +6,8 @@ use serde_json::Value;
 use crate::base::{Guid, Stamp};
 
 /// The app's whole state as the window gets it: built by the core (bk-core's state.rs) and handed over as it is; the
-/// shot harness sends the same as JSON (camelCase names), read back into it. What is still `Value` is as its part of
-/// the core builds it.
+/// shot harness sends the same as JSON (camelCase names), read back into it. The one part still `Value` is the saved
+/// macros (`SettingsDto::macros`): the macro editor's own shape, fields it doesn't know kept as written.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
