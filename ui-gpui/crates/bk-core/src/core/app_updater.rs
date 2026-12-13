@@ -53,6 +53,9 @@ pub(crate) struct State {
     offline: Option<bool>,
     /// The last check failed on GitHub's hourly limit for this network (GithubSource::why).
     limited: bool,
+    /// The last download was stopped by the PC's antivirus (Windows' "the file contains a virus", error 225): the same
+    /// package is stopped at every check, so this copy stays on its version until the antivirus lets it through.
+    blocked: bool,
     not_found_logged: bool,
     checked_at: Option<Stamp>,
     /// The one ready was found in the packages folder (put there by hand, or left from before), not downloaded now.
@@ -103,6 +106,7 @@ impl AppUpdater {
                 progress: 0,
                 offline: None,
                 limited: false,
+                blocked: false,
                 not_found_logged: false,
                 checked_at: None,
                 staged: false,
@@ -149,7 +153,7 @@ impl AppUpdater {
     pub fn status(&self) -> String {
         guard(&self.state).status.clone()
     }
-    /// Where updating stands, for the online beat (the bot's UPDATES): current, getting, waiting, limit, offline, error,
+    /// Where updating stands, for the online beat (the bot's UPDATES): current, getting, waiting, limit, blocked, offline, error,
     /// or none for a copy that can't update itself. Off and failed (the app's own) are said by App::update_state.
     pub fn beat_state(&self) -> &'static str {
         if self.manager.is_none() {
@@ -160,6 +164,7 @@ impl AppUpdater {
             "upToDate" => "current",
             "ready" => "waiting",
             "error" if s.limited => "limit",
+            "error" if s.blocked => "blocked",
             "error" if s.offline == Some(true) => "offline",
             "error" => "error",
             _ => "getting",
@@ -218,6 +223,7 @@ impl AppUpdater {
             let mut s = guard(&self.state);
             s.offline = None;
             s.limited = false;
+            s.blocked = false;
         }
         self.set("checking");
         let result = (|| -> Result<(), velopack::Error> {
@@ -270,9 +276,14 @@ impl AppUpdater {
                 let mut s = guard(&self.state);
                 let lower = text.to_lowercase();
                 s.limited = text.contains("hourly limit");
-                let offline = !lower.contains("status") && (lower.contains("dns") || lower.contains("connect") || lower.contains("timed out") || lower.contains("network") || lower.contains("io error"));
+                // (Windows refuses to open a file its antivirus flagged with error 225; velopack says it as an IO error, which
+                // isn't the network.)
+                s.blocked = blocked_by_antivirus(&lower);
+                let offline = !s.blocked && !lower.contains("status") && (lower.contains("dns") || lower.contains("connect") || lower.contains("timed out") || lower.contains("network") || lower.contains("io error"));
                 s.offline = Some(offline);
-                if offline {
+                if s.blocked {
+                    log::note(&format!("Update: the download was stopped by this PC's antivirus ({}); tried again at the next check.", text.trim()));
+                } else if offline {
                     // No internet (a PC just woken from sleep checks before its network is back): said as the other
                     // parts say it, not as an error with its address.
                     log::note(&format!(
@@ -667,5 +678,26 @@ impl UpdateSource for GithubSource {
 
     fn clone_boxed(&self) -> Box<dyn UpdateSource> {
         Box::new(self.clone())
+    }
+}
+
+/// An error's words (lower case) saying Windows refused a file because its antivirus flagged it: ERROR_VIRUS_INFECTED
+/// (225) as std writes it, or its message.
+fn blocked_by_antivirus(lower: &str) -> bool {
+    lower.contains("os error 225") || lower.contains("contains a virus or potentially unwanted software")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::blocked_by_antivirus;
+
+    #[test]
+    fn an_antivirus_block_is_not_the_network() {
+        // As velopack says Windows' refusal (Defender quarantining the downloaded package).
+        let io = std::io::Error::from_raw_os_error(225);
+        let said = format!("IO error: {io}").to_lowercase();
+        assert!(blocked_by_antivirus(&said), "{said}");
+        assert!(!blocked_by_antivirus("network error: dns lookup failed"));
+        assert!(!blocked_by_antivirus("io error: the process cannot access the file because it is being used by another process. (os error 32)"));
     }
 }
