@@ -554,7 +554,7 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 /// first): their servers, to join. Read when the tab is looked at, when other accounts are picked, and when Roblox's
 /// live feed of one of those accounts pushes that a friend came into this game or left it.
 fn want_friends(r: &mut Root, place: i64, anew: bool, cx: &mut Context<Root>) {
-    let ids: Vec<String> = r.accounts().iter().filter_map(|a| a.get("id").and_then(Value::as_str)).filter(|id| r.selected.contains(*id)).map(str::to_string).collect();
+    let ids: Vec<String> = r.accounts().iter().filter_map(|a| Some(a.id.as_str())).filter(|id| r.selected.contains(*id)).map(str::to_string).collect();
     // The accounts the app asks with (games.rs friend_servers: roblox.com's signed in, the picked first, three): their
     // live feeds say when to ask again.
     let mut viewers: Vec<String> = friends::able_ref(r).iter().map(|a| s(a, "id").to_string()).collect();
@@ -1258,7 +1258,7 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // The accounts in use first (see in_use below). Their own servers lead, then the servers
     // they can join, then the other accounts' own servers (Roblox's order within each); then only the ones the search
     // words are found in: the name, the owner or an account that can join.
-    let mine: std::collections::HashSet<i64> = root.accounts().iter().filter_map(|a| a.get("userId").and_then(Value::as_i64)).filter(|u| *u > 0).collect();
+    let mine: std::collections::HashSet<i64> = root.accounts().iter().filter_map(|a| Some(a.user_id as i64)).filter(|u| *u > 0).collect();
     let own = |v: &Value| v.get("ownerId").and_then(Value::as_i64).is_some_and(|o| mine.contains(&o));
     // (The account whose Roblox tab is shown first: these servers are seen in it. Then the ones open in Roblox, then
     // the ones picked.)
@@ -1324,8 +1324,8 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             let owner_id = v.get("ownerId").and_then(Value::as_i64).unwrap_or(0);
             let is_own = own(v);
             // An own server's owner is one of the accounts: named as the app names it (hidden names stay hidden).
-            let owner_account = if is_own { root.accounts().iter().find(|a| a.get("userId").and_then(Value::as_i64) == Some(owner_id)).cloned() } else { None };
-            let owner = owner_account.as_ref().map_or_else(|| s(v, "owner").to_string(), |a| s(a, "label").to_string());
+            let owner_account = if is_own { root.accounts().iter().find(|a| Some(a.user_id as i64) == Some(owner_id)).cloned() } else { None };
+            let owner = owner_account.as_ref().map_or_else(|| s(v, "owner").to_string(), |a| a.label.as_str().to_string());
             let names: Vec<String> = v.get("via").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
             let ids: Vec<String> = v.get("viaIds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
             let all = ids.len();
@@ -1341,7 +1341,7 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     let free = account.as_ref().is_some_and(can_join_game);
                     let ok = !full && free && !code.is_empty();
                     let input = format!("roblox://experiences/start?placeId={place}&accessCode={code}");
-                    let (url, user) = account.as_ref().map_or((String::new(), 0), |a| (s(a, "avatarUrl").to_string(), a.get("userId").and_then(Value::as_i64).unwrap_or(0)));
+                    let (url, user) = account.as_ref().map_or((String::new(), 0), |a| (a.avatar_url.as_deref().unwrap_or_default().to_string(), a.user_id as i64));
                     let chip = hot(("ps-join", i * 64 + n))
                         .h(px(30.))
                         .max_w(px(170.))
@@ -1410,7 +1410,7 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             } else {
                 tag(root.tr("srv.privEmpty"), MUTED, false)
             };
-            let face_url = owner_account.as_ref().map_or_else(|| s(v, "ownerPicture").to_string(), |a| s(a, "avatarUrl").to_string());
+            let face_url = owner_account.as_ref().map_or_else(|| s(v, "ownerPicture").to_string(), |a| a.avatar_url.as_deref().unwrap_or_default().to_string());
             let owner_face = div()
                 .relative()
                 .flex_none()

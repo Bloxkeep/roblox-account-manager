@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use gpui_kit::{prelude::*, *};
+use crate::shell::AccountDto;
 use serde_json::Value;
 
 use crate::game_stats::{self, Account, Kind, automatic, setup::Agg};
@@ -94,12 +95,8 @@ impl Default for Data {
     }
 }
 
-pub(crate) fn user_of(a: &Value) -> i64 {
-    match a.get("userId") {
-        Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
-        Some(Value::String(t)) => t.parse().unwrap_or(0),
-        _ => 0,
-    }
+pub(crate) fn user_of(a: &AccountDto) -> i64 {
+    a.user_id
 }
 
 /// A figure in a small place: 12,500 then 125K, 3.4M.
@@ -387,7 +384,7 @@ pub(crate) struct Preview {
 }
 
 pub(crate) fn preview(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: Agg) -> Preview {
-    let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = root.state.hide_names;
     let max = rows.iter().filter_map(|(_, a)| a.stat(name)).map(|s| s.max).fold(0., f64::max);
     let mut each: Vec<(f64, String, Option<String>)> = rows
         .iter()
@@ -1783,7 +1780,7 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
 /// the pages.
 #[allow(clippy::too_many_arguments)]
 fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names: &[(String, Kind)], pics: &Pics, trend: Option<&str>, span: i64, now: i64, w: f32, cx: &mut Context<Root>) -> Div {
-    let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = root.state.hide_names;
     const PAD: f32 = 18.;
     const CELL: f32 = 12.;
     let inner = w - 2. * PAD;

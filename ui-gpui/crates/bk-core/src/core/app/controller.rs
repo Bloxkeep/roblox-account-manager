@@ -260,7 +260,7 @@ pub struct ControllerState {
     pub last_session_start: Cell<Stamp>,
     pub last_tick: Cell<Stamp>,
     pub last_metrics: RefCell<Option<String>>,
-    pub last_state: RefCell<Option<Arc<Value>>>,
+    pub last_state: RefCell<Option<Arc<super::state::State>>>,
     pub page_view: RefCell<Option<String>>,
     pub roblox_usage: RefCell<RobloxUsage>,
     pub roblox_updating: Cell<bool>,
@@ -770,7 +770,7 @@ impl App {
     pub fn push_state(&self) {
         self.rename_websites();
         if self.controller.page_attached.get() && !self.controller.page_asleep.get() {
-            let state = self.build_state();
+            let state = self.build_state_typed();
             self.post_state(state, true);
         }
     }
@@ -779,13 +779,13 @@ impl App {
     /// always push, so a control the page changed on its own is put back when the app refused the change.
     pub fn push_state_if_changed(&self) {
         if self.controller.page_attached.get() && !self.controller.page_asleep.get() {
-            let state = super::state::with_kept_probes(|| self.build_state());
+            let state = super::state::with_kept_probes(|| self.build_state_typed());
             self.post_state(state, false);
         }
     }
 
-    fn post_state(&self, state: Value, force: bool) {
-        if !force && self.controller.last_state.borrow().as_deref().is_some_and(|last| same_text(last, &state)) {
+    fn post_state(&self, state: super::state::State, force: bool) {
+        if !force && self.controller.last_state.borrow().as_deref().is_some_and(|last| *last == state) {
             return;
         }
         let state = Arc::new(state);

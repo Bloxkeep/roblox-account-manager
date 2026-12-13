@@ -280,11 +280,11 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         }
         return m;
     }
-    let picked_ids: Vec<String> = root.accounts().iter().filter_map(|a| a.get("id").and_then(Value::as_str)).filter(|id| root.selected.contains(*id)).map(str::to_string).collect();
+    let picked_ids: Vec<String> = root.accounts().iter().filter_map(|a| Some(a.id.as_str())).filter(|id| root.selected.contains(*id)).map(str::to_string).collect();
     let any = !picked_ids.is_empty();
     let all = root.accounts();
-    let can_hide = all.iter().any(|a| crate::pages::accounts::is_local(a) && a.pointer("/session/hidden").and_then(Value::as_bool) != Some(true));
-    let can_show = all.iter().any(|a| a.pointer("/session/hidden").and_then(Value::as_bool) == Some(true));
+    let can_hide = all.iter().any(|a| crate::pages::accounts::is_local(a) && a.session.as_ref().map(|x| &x.hidden).copied() != Some(true));
+    let can_show = all.iter().any(|a| a.session.as_ref().map(|x| &x.hidden).copied() == Some(true));
     // Roblox's own app for the picked accounts, without a game: off with none picked, and says so.
     let mut open_app = row("snap-app", "monitor", root.tr("dock.openAppTip"));
     if any {

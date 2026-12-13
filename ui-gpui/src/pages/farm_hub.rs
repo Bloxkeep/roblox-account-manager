@@ -174,7 +174,7 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let title = cx.new(|cx| InputState::new(window, cx).placeholder(r.tr("gs.shareTitleHint")));
     r.farm_hub.title = Some(title);
     // (The name it's on the alts board under, to start with.)
-    let board = r.state.get("boardName").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+    let board = r.state.board_name.as_deref().unwrap_or_default().to_owned();
     let author = cx.new(|cx| {
         let mut st = InputState::new(window, cx).placeholder(r.tr("gs.shareAuthorHint"));
         st.set_value(board, window, cx);
@@ -349,7 +349,7 @@ fn warn_ban(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             return;
         }
         r.farm_hub.warned = true;
-        let skipped = r.state.get("skipConfirm").and_then(serde_json::Value::as_array).is_some_and(|l| l.iter().any(|v| v.as_str() == Some(BAN_KEY)));
+        let skipped = Some(&r.state.skip_confirm).is_some_and(|l| l.iter().any(|v| v.as_str() == Some(BAN_KEY)));
         if skipped {
             return;
         }

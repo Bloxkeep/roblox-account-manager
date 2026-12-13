@@ -52,7 +52,7 @@ pub(super) fn link_text(id: impl Into<ElementId>, text: String, cx: &mut Context
 /// Check for a Bloxkeep update, from the Multi-Roblox check: the answer is said in a toast.
 fn check_bloxkeep(r: &mut Root, cx: &mut Context<Root>) {
     r.ask("checkUpdates", Value::Null, cx, |r, _| {
-        let u = r.state.get("update").cloned().unwrap_or(Value::Null);
+        let u = Some(&r.state.update).cloned().unwrap_or(Value::Null);
         let v = s(&u, "version").to_string();
         let p = u.get("progress").map(|p| p.to_string()).unwrap_or_default();
         let (key, tone) = if !flag(&u, "supported") {
@@ -74,7 +74,7 @@ fn check_bloxkeep(r: &mut Root, cx: &mut Context<Root>) {
 }
 
 fn update_roblox(r: &mut Root, cx: &mut Context<Root>) {
-    let l = r.state.pointer("/robloxVersion/updater").and_then(Value::as_str).unwrap_or_default().to_string();
+    let l = r.state.roblox_version.updater.as_ref().map(|v| v.as_str()).unwrap_or_default().to_string();
     r.ask("updateRoblox", Value::Null, cx, move |r, _| {
         let text = r.i18n.tv("rbx.updateStarted", &[("l", &l)]);
         r.toast = Some((text, "info".into()));
@@ -83,7 +83,7 @@ fn update_roblox(r: &mut Root, cx: &mut Context<Root>) {
 
 pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let st = st(root);
-    let ru = root.state.get("robloxUpdates").unwrap_or(&Value::Null);
+    let ru = Some(&root.state.roblox_updates).unwrap_or(&Value::Null);
     let rv = root.state.get("robloxVersion").unwrap_or(&Value::Null);
     let closed = ru.get("closed").filter(|v| v.is_object());
     let installed = s(rv, "installed");
@@ -460,7 +460,7 @@ fn int(v: &Value, k: &str, d: i64) -> i64 {
 /// A Roblox setting (robloxConfig) picked by hand: one picked while nobody gets them gives them to every account again,
 /// since picking it means wanting it.
 pub(crate) fn set_rc(r: &mut Root, mut rc: Value, cx: &mut Context<Root>) {
-    let off = r.state.pointer("/settings/robloxConfig/mode").and_then(Value::as_str).is_none_or(|m| m.is_empty() || m == "off");
+    let off = r.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.mode).map(|v| v.as_str()).is_none_or(|m| m.is_empty() || m == "off");
     if off && rc.get("mode").is_none() {
         rc["mode"] = json!("all");
     }
@@ -669,7 +669,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
         rows.push(row_below(root.tr("rc.graphics"), None, chips(root, cx, "s-rc-graphics", g_items, &pick(&gl, graphics), |r, v, cx| set_rc(r, json!({ "graphics": v }), cx))));
         rows.push(row_below(root.tr("rc.volume"), None, chips(root, cx, "s-rc-volume", v_items, &pick(&vl, volume), |r, v, cx| set_rc(r, json!({ "volume": v }), cx))));
         // Fast Flags go to the same accounts as the rest; a Bloxstrap-style launcher writes its own over Bloxkeep's: said here.
-        let updater = root.state.pointer("/robloxVersion/updater").and_then(Value::as_str).unwrap_or_default();
+        let updater = root.state.roblox_version.updater.as_ref().map(|v| v.as_str()).unwrap_or_default();
         let overridden = !updater.is_empty() && updater != "Roblox" && s(st, "launchVia") != "direct";
         let mut flags_desc = root.tr("rc.flagsDesc");
         if overridden {
@@ -705,7 +705,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
                 if r.accounts().is_empty() {
                     r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
                 } else {
-                    r.settings.rc_pick = Some(r.accounts().iter().filter(|a| flag(a, "useRobloxConfig")).map(|a| s(a, "id").to_string()).collect());
+                    r.settings.rc_pick = Some(r.accounts().iter().filter(|a| flag(a, "useRobloxConfig")).map(|a| a.id.as_str().to_string()).collect());
                 }
                 cx.notify();
             })
@@ -744,7 +744,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
                     if r.accounts().is_empty() {
                         r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
                     } else {
-                        r.settings.main_pick = Some(r.accounts().iter().filter(|a| flag(a, "isMain")).map(|a| s(a, "id").to_string()).collect());
+                        r.settings.main_pick = Some(r.accounts().iter().filter(|a| flag(a, "isMain")).map(|a| a.id.as_str().to_string()).collect());
                     }
                     cx.notify();
                 })))
@@ -907,7 +907,7 @@ fn rc_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
 }
 
 /// "@name" under an account's label in a picker.
-pub(super) fn at_name(a: &Value) -> String {
-    let u = s(a, "username");
+pub(super) fn at_name(a: &crate::shell::AccountDto) -> String {
+    let u = a.username.as_str();
     if u.is_empty() { String::new() } else { format!("@{u}") }
 }

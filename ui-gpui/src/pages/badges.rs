@@ -168,7 +168,7 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let cards: Vec<AnyElement> = rows
             .into_iter()
             .map(|(user, name, n)| {
-                let url = root.accounts().iter().find(|a| a.get("userId").and_then(serde_json::Value::as_i64) == Some(user)).and_then(|a| a.get("avatarUrl").and_then(serde_json::Value::as_str)).unwrap_or_default().to_string();
+                let url = root.accounts().iter().find(|a| Some(a.user_id as i64) == Some(user)).and_then(|a| a.avatar_url.as_deref()).unwrap_or_default().to_string();
                 let pic = (!url.is_empty()).then(|| images::pic(&url, cx)).flatten();
                 let part = n as f32 / total as f32;
                 let done = n >= total;

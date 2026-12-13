@@ -2838,7 +2838,7 @@ pub fn want_shop(r: &mut Root, cx: &mut Context<Root>) {
 /// The name the app shows for the account whose tab is shown (the one a purchase is for).
 pub fn buyer(root: &Root) -> String {
     friends::signed(root)
-        .and_then(|s| root.accounts().iter().find(|a| a.get("id").and_then(serde_json::Value::as_str) == Some(s.0.as_str())).cloned())
+        .and_then(|s| root.accounts().iter().find(|a| Some(a.id.as_str()) == Some(s.0.as_str())).cloned())
         .and_then(|a| ["label", "alias", "displayName", "username"].iter().filter_map(|k| a.get(*k).and_then(serde_json::Value::as_str)).find(|n| !n.is_empty()).map(str::to_string))
         .unwrap_or_default()
 }
@@ -2848,7 +2848,7 @@ pub fn named(r: &Root) -> Vec<(i64, String)> {
     r.accounts()
         .iter()
         .filter_map(|a| {
-            let user = a.get("userId").and_then(serde_json::Value::as_i64).filter(|u| *u > 0)?;
+            let user = Some(a.user_id as i64).filter(|u| *u > 0)?;
             let name = ["label", "alias", "displayName", "username"].iter().filter_map(|k| a.get(*k).and_then(serde_json::Value::as_str)).find(|n| !n.is_empty()).unwrap_or_default().to_string();
             Some((user, name))
         })
@@ -3874,7 +3874,7 @@ fn watch_list(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
             .child(div().max_w(px(420.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("watch.emptySub")))
             .into_any_element();
     }
-    let robux: Vec<i64> = root.accounts().iter().filter_map(|a| a.get("robux").and_then(serde_json::Value::as_i64)).collect();
+    let robux: Vec<i64> = root.accounts().iter().filter_map(|a| a.robux.map(i64::from)).collect();
     let now = crate::time::now_secs();
     let rows = list.iter().enumerate().map(|(i, w)| {
         let pic = (!w.pic.is_empty()).then(|| images::pic_pair(&w.pic, 56., 56., cx)).flatten();

@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::component::carousel::CarouselState;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{prelude::*, *};
+use crate::shell::AccountDto;
 use serde_json::{Value, json};
 use crate::val::s;
 use crate::val::int;
@@ -188,7 +189,7 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     // games' unread news on the games; the rail's Roblox button adds them up (shell.rs). The messages used to be counted
     // on the bell and here at once, and the news only on the rail, found nowhere inside.
     let unread = root.games.corner.unread.1.max(0) as usize;
-    let news = root.state.pointer("/feeds/unread").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
+    let news = root.state.feeds.get("unread").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
     let fresh = root.profile.watch.iter().any(|w| w.fresh);
     // (view, icon, words, a count beside it and its colour, a dot)
     let items: [(View, &str, &str, usize, u32, bool); 10] = [
@@ -1250,8 +1251,8 @@ pub fn list(root: &Root) -> std::rc::Rc<Vec<Game>> {
 
 fn build_list(root: &Root) -> Vec<Game> {
     let mut by: Vec<Game> = Vec::new();
-    let picks: Vec<Value> = root.state.pointer("/wikis/games").and_then(Value::as_array).cloned().unwrap_or_default();
-    for n in root.state.pointer("/feeds/games").and_then(Value::as_array).into_iter().flatten() {
+    let picks: Vec<Value> = root.state.wikis.get("games").and_then(Value::as_array).cloned().unwrap_or_default();
+    for n in root.state.feeds.get("games").and_then(Value::as_array).into_iter().flatten() {
         by.push(Game {
             id: s(n, "id").into(),
             name: s(n, "name").into(),
@@ -1316,7 +1317,7 @@ fn build_list(root: &Root) -> Vec<Game> {
             g.played = Some(g.played.unwrap_or(0.) + hours);
         }
     }
-    let community: Vec<Value> = root.state.pointer("/community/data/games").and_then(Value::as_array).cloned().unwrap_or_default();
+    let community: Vec<Value> = root.state.community.pointer("/data/games").and_then(Value::as_array).cloned().unwrap_or_default();
     for g in by.iter_mut() {
         g.playing = community.iter().filter(|c| same(int(c, "place"), s(c, "name"), g.place, &g.name)).map(|c| int(c, "pcs")).max().unwrap_or(0);
     }
@@ -1527,7 +1528,7 @@ fn ask_again(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     let Some(list) = &r.games.wiki_games else { return };
     let missing: Vec<String> = r
         .state
-        .pointer("/feeds/games")
+        .feeds.get("games")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -1620,7 +1621,7 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
         .detach();
     }
     want_roblox(r, &link, cx);
-    let fresh = r.state.pointer("/feeds/fresh").and_then(Value::as_i64).unwrap_or(0);
+    let fresh = r.state.feeds.get("fresh").and_then(Value::as_i64).unwrap_or(0);
     if fresh > 0 && !r.games.seen_sent {
         r.games.seen_sent = true;
         link.send("feedSeen", json!({}));
@@ -4918,7 +4919,7 @@ fn lead(root: &Root, g: &roblox::Game, w: f32, h: f32, cx: &mut Context<Root>) -
 /// "Radar": the games where several Bloxkeep users dropped out the same way just now (the community's figures).
 fn radar(root: &Root, place: i64, name: &str) -> Vec<Value> {
     root.state
-        .pointer("/community/data/radar")
+        .community.pointer("/data/radar")
         .and_then(Value::as_array)
         .map(|l| l.iter().filter(|r| same(int(r, "place"), s(r, "name"), place, name)).cloned().collect())
         .unwrap_or_default()
@@ -4932,7 +4933,7 @@ fn radar_strip(root: &Root, place: i64, name: &str) -> Option<Div> {
 
 /// All of them over the games' list, each with its game's name (GamesView.tsx's RadarStrip).
 fn radar_all(root: &Root) -> Option<Div> {
-    radar_lines(root, root.state.pointer("/community/data/radar").and_then(Value::as_array).cloned().unwrap_or_default(), true)
+    radar_lines(root, root.state.community.pointer("/data/radar").and_then(Value::as_array).cloned().unwrap_or_default(), true)
 }
 
 fn radar_lines(root: &Root, lines: Vec<Value>, named: bool) -> Option<Div> {
@@ -5226,9 +5227,9 @@ fn first_player(root: &Root) -> Option<String> {
     let pre = preselected_join_accounts(root);
     root.accounts()
         .iter()
-        .map(|a| s(a, "id").to_string())
+        .map(|a| a.id.as_str().to_string())
         .find(|id| pre.contains(id))
-        .or_else(|| root.accounts().iter().find(|a| crate::pages::accounts::can_join_game(a)).map(|a| s(a, "id").to_string()))
+        .or_else(|| root.accounts().iter().find(|a| crate::pages::accounts::can_join_game(a)).map(|a| a.id.as_str().to_string()))
 }
 
 /// Whether a paid-access game must still be bought by the account Play takes first (asked of the app once its
@@ -5271,7 +5272,7 @@ fn open_buy(r: &mut Root, place: i64, price: i64, account: String, window: &mut 
         return;
     }
     let game = r.games.open.as_ref().map(|o| o.name.clone()).unwrap_or_default();
-    let who = r.accounts().iter().find(|a| s(a, "id") == account).map(|a| (crate::pages::accounts::label(a), s(a, "avatarUrl").to_string()));
+    let who = r.accounts().iter().find(|a| s(a, "id") == account).map(|a| (crate::pages::accounts::label(a), a.avatar_url.as_deref().unwrap_or_default().to_string()));
     let ask = r.i18n.tv("gp.buyAsk", &[("game", game.as_str()), ("price", thousands(price).as_str())]);
     let words: [SharedString; 4] = [r.tr("gp.buyTitle").into(), r.tr("shop.buy").into(), r.tr("common.cancel").into(), r.tr("common.close").into()];
     let this = cx.weak_entity();
@@ -5348,7 +5349,7 @@ fn preselected_join_accounts(root: &Root) -> HashSet<String> {
     root.accounts()
         .iter()
         .filter(|account| crate::pages::accounts::can_join_game(account))
-        .filter_map(|account| account.get("id").and_then(Value::as_str))
+        .filter_map(|account| Some(account.id.as_str()))
         .filter(|id| crate::pages::tabs::play_selected(root, id))
         .map(str::to_owned)
         .collect()
@@ -5783,7 +5784,7 @@ fn join(root: &Root, place: i64, ticked: HashSet<String>, width: f32, cx: &mut C
         .child(body)
 }
 
-fn join_account(i: usize, account: &Value, ticked: &HashSet<String>, root: WeakEntity<Root>, cx: &mut App) -> Hot {
+fn join_account(i: usize, account: &AccountDto, ticked: &HashSet<String>, root: WeakEntity<Root>, cx: &mut App) -> Hot {
     use crate::pages::accounts::{avatar, is_local, label};
     let id = s(account, "id").to_string();
     let on = ticked.contains(&id);
@@ -5974,7 +5975,7 @@ fn mine_in_now(root: &Root, place: i64) -> Vec<String> {
             rows.iter()
                 .filter(|a| s(a, "now") == "ingame")
                 .map(|a| s(a, "id").to_string())
-                .filter(|id| root.accounts().iter().any(|x| s(x, "id") == id))
+                .filter(|id| root.accounts().iter().any(|x| x.id.as_str() == id))
                 .collect()
         })
         .unwrap_or_default()

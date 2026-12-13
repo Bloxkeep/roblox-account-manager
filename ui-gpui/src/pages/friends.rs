@@ -404,7 +404,7 @@ pub fn able(root: &Root) -> Vec<Value> {
 pub fn able_ref(root: &Root) -> Vec<&Value> {
     root.accounts()
         .iter()
-        .filter(|a| a.get("cookieValid").and_then(Value::as_bool) != Some(false) && s(a, "realm").is_empty() && a.get("userId").and_then(Value::as_i64).unwrap_or(0) > 0)
+        .filter(|a| a.cookie_valid != Some(false) && s(a, "realm").is_empty() && a.user_id as i64 > 0)
         .collect()
 }
 
@@ -471,7 +471,7 @@ pub fn want_list(r: &mut Root, cx: &mut Context<Root>) {
 /// The live feed of the account looked through, opened once for it (Roblox's hub is roblox.com's: none for VNG's).
 pub fn want_live(r: &mut Root, cx: &mut Context<Root>) {
     let Some(Some((id, _, cookie))) = r.friends.sign.clone() else { return };
-    if r.friends.live.as_ref().is_some_and(|(a, _)| *a == id) || r.accounts().iter().any(|a| s(a, "id") == id && !s(a, "realm").is_empty()) {
+    if r.friends.live.as_ref().is_some_and(|(a, _)| *a == id) || r.accounts().iter().any(|a| a.id.as_str() == id && !a.realm.as_str().is_empty()) {
         return;
     }
     r.friends.live_seq = r.friends.live_seq.wrapping_add(1);
@@ -560,7 +560,7 @@ pub fn want_feeds(r: &mut Root, ids: &[String], cx: &mut Context<Root>) {
         if viewed.as_deref() == Some(id.as_str()) || r.friends.side.contains_key(id) || r.friends.side_asking.contains(id) {
             continue;
         }
-        if r.accounts().iter().any(|a| s(a, "id") == id && !s(a, "realm").is_empty()) {
+        if r.accounts().iter().any(|a| a.id.as_str() == id && !a.realm.as_str().is_empty()) {
             continue;
         }
         r.friends.side_asking.push(id.clone());
@@ -639,7 +639,7 @@ fn followers(r: &Root) -> Vec<(String, i64)> {
         .iter()
         .filter_map(|a| {
             let follow = a.get("rejoin").and_then(|j| j.get("follow")).and_then(Value::as_i64).unwrap_or(0);
-            (follow > 0).then(|| (s(a, "id").to_string(), follow))
+            (follow > 0).then(|| (a.id.as_str().to_string(), follow))
         })
         .collect()
 }

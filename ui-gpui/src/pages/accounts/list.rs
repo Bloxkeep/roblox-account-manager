@@ -3,6 +3,7 @@
 // columns the list has (Robux, group, auto-rejoin, PID, RAM), each as wide in every line, then its button and ⋮.
 // A line is picked like a card; a double click plays it, a right click opens its menu.
 use gpui_kit::{prelude::*, *};
+use crate::shell::AccountDto;
 use serde_json::Value;
 
 use super::{
@@ -204,7 +205,7 @@ const DETAIL_W: f32 = 340.;
 /// The frame-rate column's width ("144 FPS" fits).
 const FPS_W: f32 = 64.;
 
-fn row(root: &Root, a: &Value, cols: &Cols, cx: &mut Context<Root>) -> impl IntoElement {
+fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl IntoElement {
     let id = id_of(a);
     let on = root.selected.contains(&id);
     let local = is_local(a);
@@ -361,7 +362,7 @@ fn row(root: &Root, a: &Value, cols: &Cols, cx: &mut Context<Root>) -> impl Into
 /// One account in full beside the list (its detail, the line clicked last): the face and name large, its number and
 /// tags, what it does, the game it is in, its facts a line each (play time, RAM, PID, last opened, today, note),
 /// today's strip, then its main button wide and Edit. Flat, one surface like the list's.
-pub fn detail(root: &Root, a: &Value, cx: &mut Context<Root>) -> Div {
+pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
     want_strips(root, cx);
     let id = id_of(a);
     let local = is_local(a);

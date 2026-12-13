@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{prelude::*, *};
+use crate::shell::AccountDto;
 use serde_json::{Value, json};
 
 use super::{act, ask_delete, check_accounts, conn, copy, held, hidden, id_of, is_local, label, rejoin_on, s};
@@ -157,7 +158,7 @@ fn run(f: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static) -> Go {
 }
 
 /// The server an account is in, when it can be followed: its place and job.
-pub(crate) fn server_of(a: &Value) -> Option<(i64, String)> {
+pub(crate) fn server_of(a: &AccountDto) -> Option<(i64, String)> {
     let pick = |job: Option<&str>, places: [Option<i64>; 2]| {
         let job = job.filter(|j| !j.is_empty())?;
         let place = places.into_iter().flatten().find(|p| *p > 0)?;
@@ -165,16 +166,16 @@ pub(crate) fn server_of(a: &Value) -> Option<(i64, String)> {
     };
     if is_local(a) && conn(a) == "ingame" {
         if let Some(found) = pick(
-            a.pointer("/session/jobId").and_then(Value::as_str),
-            [a.pointer("/session/jobPlaceId").and_then(Value::as_i64), a.pointer("/session/game/placeId").and_then(Value::as_i64)],
+            a.session.as_ref().and_then(|x| x.job_id.as_ref()).map(|v| v.as_str()),
+            [a.session.as_ref().and_then(|x| x.job_place_id.as_ref()).copied(), a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("placeId")).and_then(Value::as_i64)],
         ) {
             return Some(found);
         }
     }
-    if a.pointer("/presence/type").and_then(Value::as_str) == Some("ingame") {
+    if a.presence.get("type").and_then(Value::as_str) == Some("ingame") {
         return pick(
-            a.pointer("/presence/jobId").and_then(Value::as_str),
-            [a.pointer("/presence/joinPlaceId").and_then(Value::as_i64), a.pointer("/presence/placeId").and_then(Value::as_i64)],
+            a.presence.get("jobId").and_then(Value::as_str),
+            [a.presence.get("joinPlaceId").and_then(Value::as_i64), a.presence.get("placeId").and_then(Value::as_i64)],
         );
     }
     None
@@ -182,7 +183,7 @@ pub(crate) fn server_of(a: &Value) -> Option<(i64, String)> {
 
 const FPS_CAPS: [i64; 9] = [15, 20, 30, 45, 60, 120, 144, 240, crate::pages::settings::FPS_MAX];
 
-fn main_lines(root: &Root, a: &Value, ids: &[String], picked: &[&Value]) -> Vec<Option<Line>> {
+fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto]) -> Vec<Option<Line>> {
     let id = id_of(a);
     let many = ids.len() > 1;
     let n = ids.len();
@@ -301,7 +302,7 @@ fn main_lines(root: &Root, a: &Value, ids: &[String], picked: &[&Value]) -> Vec<
         let me = id.clone();
         out.push(Some(line("cm-bot", Some("shield"), root.tr("m.botCheck"), run(move |r, _, _| r.send("solveBotCheck", json!({ "id": me }))))));
     }
-    if root.state.pointer("/settings/robloxConfig/mode").and_then(Value::as_str) == Some("marked") {
+    if root.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.mode).map(|v| v.as_str()) == Some("marked") {
         let go = ids_of();
         let all = picked.iter().all(|x| flag(x, "useRobloxConfig"));
         let mut l = line(
@@ -415,7 +416,7 @@ fn fps_lines(root: &Root, ids: &[String], picked: &[&Value]) -> Vec<Option<Line>
 }
 
 /// Copy: the username, the password, a 2FA code; nothing saved to copy, picking it says why.
-fn copy_lines(root: &Root, a: &Value) -> Vec<Option<Line>> {
+fn copy_lines(root: &Root, a: &AccountDto) -> Vec<Option<Line>> {
     let flag = |k: &str| a.get(k).and_then(Value::as_bool).unwrap_or(false);
     [("cm-copy-user", "m.copyUser", "username", true, ""), ("cm-copy-pw", "m.copyPw", "password", flag("hasPassword"), "m.noPw"), ("cm-copy-code", "m.copyCode", "totp", flag("hasAuthenticator"), "m.noCode")]
         .into_iter()
@@ -439,12 +440,12 @@ fn copy_lines(root: &Root, a: &Value) -> Vec<Option<Line>> {
 /// How many of an account's servers its menu lists.
 const MENU_SERVERS: usize = 8;
 
-fn recent_of(root: &Root, a: &Value) -> Vec<(String, i64, i64, String, bool)> {
+fn recent_of(root: &Root, a: &AccountDto) -> Vec<(String, i64, i64, String, bool)> {
     root.games.history.as_ref().map(|raw| crate::history::servers_of(raw, &id_of(a), MENU_SERVERS)).unwrap_or_default()
 }
 
 /// The servers it was in lately: the game and when (or "In it now"); a click opens it into that server again.
-fn server_lines(root: &Root, a: &Value) -> Vec<Option<Line>> {
+fn server_lines(root: &Root, a: &AccountDto) -> Vec<Option<Line>> {
     let now = crate::time::now_secs();
     let me = id_of(a);
     recent_of(root, a)
@@ -508,7 +509,7 @@ pub fn place(root: &Root, a: &Value, button: bool, cx: &mut Context<Root>) -> Op
     })
 }
 
-fn body(root: &Root, a: &Value, m: &Menu, cx: &mut Context<Root>) -> Stateful<Div> {
+fn body(root: &Root, a: &AccountDto, m: &Menu, cx: &mut Context<Root>) -> Stateful<Div> {
     let id = id_of(a);
     let all = root.accounts();
     // On a picked account: all those picked; on any other, that one alone (the ticks left as they are).

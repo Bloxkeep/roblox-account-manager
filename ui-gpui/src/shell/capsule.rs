@@ -620,14 +620,14 @@ impl Root {
         let multi = on("/multi/enabled");
         let armed = on("/multi/armed");
         let closed = multi && on("/robloxUpdates/closed");
-        let check = st.pointer("/robloxUpdates/watch/check").and_then(Value::as_str).unwrap_or_default();
+        let check = st.roblox_updates.pointer("/watch/check").and_then(Value::as_str).unwrap_or_default();
         let watched = multi && armed && !closed && ["changed", "renamed", "gone"].contains(&check) && !on("/robloxUpdates/watch/worked");
         let to_updates = closed || watched;
         let multi_warn = to_updates || (multi && !armed);
         let mini_open = on("/miniOpen");
-        let version = st.pointer("/update/current").and_then(Value::as_str).unwrap_or_default().to_string();
-        let ready = st.pointer("/update/status").and_then(Value::as_str) == Some("ready") && !on("/update/quiet");
-        let no_roblox = st.get("robloxInstalled").and_then(Value::as_bool) == Some(false);
+        let version = st.update.get("current").and_then(Value::as_str).unwrap_or_default().to_string();
+        let ready = st.update.get("status").and_then(Value::as_str) == Some("ready") && !on("/update/quiet");
+        let no_roblox = !st.roblox_installed;
         let rbx = (!no_roblox).then(|| self.roblox_version_words(&st)).flatten();
         let tile_w = (RIGHT_W - 32. - 10.) / 2.;
         let tile = |id: &'static str, lit: bool| {

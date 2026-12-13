@@ -811,7 +811,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     let place_set = !place.is_empty() || f.game.is_some();
     let server = if place_set || f.server == "follow" { f.server.clone() } else { "any".into() };
     let accounts = root.accounts();
-    let accounts_by_id: std::collections::HashMap<_, _> = accounts.iter().map(|a| (s(a, "id"), a)).collect();
+    let accounts_by_id: std::collections::HashMap<_, _> = accounts.iter().map(|a| (a.id.as_str(), a)).collect();
     let by_id = |id: &str| accounts_by_id.get(id).copied();
 
     // Name and game.
@@ -909,7 +909,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     } else {
         None
     };
-    let default_delay = root.state.pointer("/settings/launchDelaySeconds").and_then(Value::as_i64).unwrap_or(8);
+    let default_delay = root.state.settings.as_ref().map(|x| &x.launch_delay_seconds).map(|v| *v as i64).unwrap_or(8);
     let follow_set_n = |n: i64| root.i18n.tv("ps.opt.followSet", &[("state", &root.i18n.tv("set.seconds", &[("n", &n.to_string())]))]);
     let follow_set = |on: bool| root.i18n.tv("ps.opt.followSet", &[("state", &root.tr(if on { "ps.opt.stOn" } else { "ps.opt.stOff" }))]);
     let mut delays: Vec<i64> = DELAYS.to_vec();
@@ -929,7 +929,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     let matching: Vec<_> = f.order.iter().enumerate().filter_map(|(i, id)| {
         let a = by_id(id)?;
         let matches = match f.account_scope {
-            "group" => !s(a, "group").is_empty() && folded(s(a, "group")).contains(&query_folded),
+            "group" => !a.group.as_str().is_empty() && folded(a.group.as_str()).contains(&query_folded),
             "label" => !label(a).is_empty() && folded(&label(a)).contains(&query_folded),
             _ => crate::pages::accounts::found(a, &query),
         };
@@ -974,8 +974,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         let (up_id, down_id) = (id.clone(), id.clone());
         let up = edit(cx, move |f| move_in(f, &up_id, -1));
         let down = edit(cx, move |f| move_in(f, &down_id, 1));
-        let user = s(a, "username");
-        let group = s(a, "group");
+        let user = a.username.as_str();
+        let group = a.group.as_str();
         let handle = if on && ticked_n > 1 {
             let hid = id.clone();
             let tip: SharedString = root.tr("lo.drag").into();
@@ -1094,8 +1094,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         }
     }
     let with_sel = if f.rejoin_with.is_empty() || f.rejoin_with == "any" || f.ticked.contains(&f.rejoin_with) { f.rejoin_with.clone() } else { String::new() };
-    let tile_on = root.state.pointer("/multi/enabled").and_then(Value::as_bool).unwrap_or(false) && root.state.pointer("/multi/tile").and_then(Value::as_bool).unwrap_or(false);
-    let afk_on = root.state.pointer("/settings/antiAfk").and_then(Value::as_bool).unwrap_or(false);
+    let tile_on = Some(root.state.multi.enabled).unwrap_or(false) && Some(root.state.multi.tile).unwrap_or(false);
+    let afk_on = root.state.settings.as_ref().map(|x| &x.anti_afk).copied().unwrap_or(false);
     let mut opt_notes = Vec::new();
     if with_on && !with_sel.is_empty() {
         opt_notes.push(root.tr("ps.opt.withNote"));
@@ -1151,7 +1151,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .when(!opt_notes.is_empty(), |d| d.child(div().pt(px(4.)).flex().flex_col().gap(px(6.)).children(opt_notes.into_iter().map(small_note))));
 
     // Discord.
-    let dc_on = root.state.pointer("/discord/enabled").and_then(Value::as_bool).unwrap_or(false);
+    let dc_on = root.state.discord.get("enabled").and_then(Value::as_bool).unwrap_or(false);
     let mut dc_note = Vec::new();
     if f.saved_discord.is_some() {
         dc_note.push(root.tr("ps.dc.saved"));

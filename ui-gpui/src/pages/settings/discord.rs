@@ -66,7 +66,7 @@ pub struct Boxes {
 }
 
 fn dc(root: &Root) -> &Value {
-    root.state.get("discord").unwrap_or(&Value::Null)
+    Some(&root.state.discord).unwrap_or(&Value::Null)
 }
 fn put(e: &Entity<InputState>, v: &str, window: &mut Window, cx: &mut Context<Root>) {
     let v = v.to_string();
@@ -743,7 +743,7 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
                 if r.accounts().is_empty() {
                     r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
                 } else {
-                    let chosen: HashSet<String> = r.state.pointer("/discord/summary/accounts").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+                    let chosen: HashSet<String> = r.state.discord.pointer("/summary/accounts").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
                     r.settings.dc_pick = Some(("accounts", chosen));
                 }
                 cx.notify();
@@ -1093,7 +1093,7 @@ fn preview(root: &Root, cx: &mut Context<Root>) -> Div {
 
 /// Control from Discord: on, this PC takes /pc commands from the Discord account that typed its code into /pc link.
 fn remote(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
-    let r = root.state.get("remote").unwrap_or(&Value::Null);
+    let r = Some(&root.state.remote).unwrap_or(&Value::Null);
     let on = flag(r, "on");
     let mut rows = vec![row(
         root.tr("dc.remote"),

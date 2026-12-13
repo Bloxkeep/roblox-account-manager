@@ -315,8 +315,8 @@ fn body(r: &Root, this: &WeakEntity<Root>, each_mb: f64) -> Div {
 /// Auto clean, as Mem Reduct has it: above a RAM level, every so many minutes, or both. Turning one on asks Windows
 /// once, unless a clean already did (choose_auto).
 fn auto_part(r: &Root, this: &WeakEntity<Root>, total_mb: f64, each_mb: f64) -> Div {
-    let at = r.state.pointer("/settings/autoCleanAt").and_then(serde_json::Value::as_i64).unwrap_or(0);
-    let every = r.state.pointer("/settings/autoCleanEvery").and_then(serde_json::Value::as_i64).unwrap_or(0);
+    let at = r.state.settings.as_ref().map(|x| &x.auto_clean_at).map(|v| *v as i64).unwrap_or(0);
+    let every = r.state.settings.as_ref().map(|x| &x.auto_clean_every).map(|v| *v as i64).unwrap_or(0);
     let areas = areas(&r.state);
     let off = r.tr("ram.autoOff");
     let mut ats = Segmented::new("ram-at", at.to_string()).item("0", off.clone());

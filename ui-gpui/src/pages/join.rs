@@ -29,7 +29,7 @@ pub struct Data {
 }
 
 fn launching(r: &Root) -> bool {
-    r.state.get("launching").and_then(Value::as_bool).unwrap_or(false)
+    r.state.launching
 }
 
 /// The name is being typed again: what was said about the last one goes.
@@ -125,7 +125,7 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
         cx.notify();
         return;
     }
-    let follow = r.state.pointer("/settings/followJoinedPlayer").and_then(Value::as_bool) != Some(false);
+    let follow = r.state.settings.as_ref().map(|x| &x.follow_joined_player).copied() != Some(false);
     let seq = r.join.seq.wrapping_add(1);
     r.join = Data { ids, msg: None, follow, busy: false, seq, open: true };
     r.jp_name.update(cx, |s, cx| s.set_value("", window, cx));

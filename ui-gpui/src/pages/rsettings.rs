@@ -1448,8 +1448,8 @@ fn maturity_card(root: &Root, busy: bool, viewer: Option<&serde_json::Value>, cx
 }
 
 /// The account's status as Roblox shows it to others (its presence): the words' key and their colour.
-pub(super) fn roblox_presence(a: &serde_json::Value) -> (&'static str, u32) {
-    match a.pointer("/presence/type").and_then(serde_json::Value::as_str) {
+pub(super) fn roblox_presence(a: &crate::shell::AccountDto) -> (&'static str, u32) {
+    match a.presence_of("type").and_then(serde_json::Value::as_str) {
         Some("ingame") => ("rs.presence.playing", OK),
         Some("online" | "studio") => ("rs.presence.online", ONLINE),
         Some("offline") if !crate::pages::accounts::is_local(a) => ("rs.presence.offline", TEXT_2),

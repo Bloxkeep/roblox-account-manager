@@ -172,7 +172,7 @@ pub enum Mode {
 static NONE: Value = Value::Null;
 
 fn vaults(r: &Root) -> &Value {
-    r.state.get("vaults").unwrap_or(&NONE)
+    Some(&r.state.vaults).unwrap_or(&NONE)
 }
 
 /// A vault is being added: the form asks its name too.
@@ -183,7 +183,7 @@ pub fn adding(r: &Root) -> bool {
 pub fn mode(r: &Root) -> Mode {
     if flag(vaults(r), "pick") {
         Mode::Pick
-    } else if adding(r) || r.state.get("vaultExists").and_then(Value::as_bool) == Some(false) {
+    } else if adding(r) || !r.state.vault_exists {
         Mode::Create
     } else {
         Mode::Unlock
@@ -204,7 +204,7 @@ pub fn typed(r: &mut Root) {
 /// An update found before the unlock takes the screen while it installs, unless something was already typed (they're
 /// on their way in); decided once per update offered, and the app keeps the answer (Lock.tsx).
 pub fn settle(r: &mut Root, cx: &mut Context<Root>) {
-    let offer = mode(r) != Mode::Pick && r.state.get("lockUpdate").is_some_and(Value::is_object);
+    let offer = mode(r) != Mode::Pick && Some(&r.state.lock_update).is_some_and(Value::is_object);
     if !offer {
         r.lock.updating = None;
         return;
@@ -212,7 +212,7 @@ pub fn settle(r: &mut Root, cx: &mut Context<Root>) {
     if r.lock.updating.is_some() {
         return;
     }
-    let go = r.state.pointer("/lockUpdate/go").and_then(Value::as_bool);
+    let go = r.state.lock_update.get("go").and_then(Value::as_bool);
     let typed = !r.lock_pw.read(cx).value().is_empty() || !r.lock_pw2.read(cx).value().is_empty();
     let take = go.unwrap_or(!typed);
     r.lock.updating = Some(take);
@@ -523,7 +523,7 @@ fn card_ground(card: Div) -> Div {
 
 /// Under the card, near the foot of the window: whose screen this is, quietly (Bloxkeep, what it is, its version).
 fn signature(root: &Root, cx: &App) -> Div {
-    let version = root.state.pointer("/update/current").and_then(Value::as_str).unwrap_or_default();
+    let version = root.state.update.get("current").and_then(Value::as_str).unwrap_or_default();
     let mut parts = vec![("Bloxkeep".to_string(), None), (root.tr("brand.sub"), None)];
     if !version.is_empty() {
         parts.push((format!("v{version}"), None));
@@ -554,7 +554,7 @@ fn back(root: &Root, cmd: &'static str, cx: &mut Context<Root>) -> Div {
 /// The first open asks the language before anything else: no one has picked one yet (Windows' own is shown) and the
 /// new vault's form is next.
 fn asks_language(root: &Root, mode: Mode) -> bool {
-    mode == Mode::Create && !adding(root) && root.state.get("languageChosen").and_then(Value::as_bool) == Some(false)
+    mode == Mode::Create && !adding(root) && !root.state.language_chosen
 }
 
 /// A row of the language step's list.
@@ -565,7 +565,7 @@ const LANG_ROW: f32 = 40.;
 /// whole screen in it at once, Continue keeps it. (After elementary OS's installer, which asks the language first with
 /// the detected one on top, and WebNovel's language list: names in their own script, a tick on the chosen.)
 fn language_lines(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
-    let system = root.state.get("systemLanguage").and_then(Value::as_str).unwrap_or("en").to_string();
+    let system = Some(root.state.system_language.as_str()).unwrap_or("en").to_string();
     let shown = root.i18n.lang.to_string();
     let mut items = crate::lang::picker_items();
     if let Some(i) = items.iter().position(|(code, _, _)| *code == system) {
@@ -670,7 +670,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
     }
     let create = mode == Mode::Create;
     let busy = root.lock.busy;
-    let screen_lock = root.state.get("screenLock").is_some_and(Value::is_object);
+    let screen_lock = root.state.screen_lock.is_some();
     let listed = v.get("list").and_then(Value::as_array).map_or(0, |l| l.len());
     let boxed = |state: &Entity<InputState>, bad: bool| {
         div()
@@ -705,7 +705,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
     // Locked by itself after the PC sat unused, or while it was in use: what kept running.
     let notice = if create {
         None
-    } else if let Some(m) = root.state.pointer("/screenLock/minutes").and_then(Value::as_i64) {
+    } else if let Some(m) = root.state.screen_lock.as_ref().map(|x| &x.minutes).map(|v| *v as i64) {
         Some(root.i18n.tv("lock.auto", &[("t", &auto_text(root, m))]))
     } else if root.seen_open && root.locked() {
         Some(root.tr("lock.paused"))
@@ -860,7 +860,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
     if create && !adding {
         let on = flag(&root.state, "multiAtStart");
         let line = div().mt(px(16.)).flex().flex_col().items_center().gap(px(8.));
-        let armed = root.state.pointer("/multi/armed").and_then(Value::as_bool).unwrap_or(false);
+        let armed = Some(root.state.multi.armed).unwrap_or(false);
         lines.push(if on {
             line.when(armed, |d| d.child(div().text_size(px(T_M)).line_height(px(17.)).text_color(c(TEXT_2)).text_center().child(root.tr("lock.multiOnlyOn"))))
                 // Roblox was open when it was turned on: it starts once every Roblox is closed.
@@ -913,7 +913,7 @@ fn finish(root: &Root, layer: Div, lines: Vec<AnyElement>, intro: Option<f32>, w
 
 /// An update found before the unlock, installing: its bar, and the way to unlock now instead (Lock.tsx's lock-update).
 fn update(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
-    let u = root.state.get("update").unwrap_or(&NONE);
+    let u = Some(&root.state.update).unwrap_or(&NONE);
     let ready = u.get("status").and_then(Value::as_str) == Some("ready");
     let percent = if ready { 100. } else { u.get("progress").and_then(Value::as_f64).unwrap_or(0.).round().clamp(0., 100.) };
     let version = u.get("version").and_then(Value::as_str).unwrap_or_default();

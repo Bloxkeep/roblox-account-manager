@@ -177,7 +177,7 @@ fn secs(v: &Value, k: &str) -> i64 {
 
 /// Fresh figures and events when the page opens and every 30 s while it is shown.
 pub fn want(r: &mut Root, cx: &mut Context<Root>) {
-    let hide = r.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = r.state.hide_names;
     if r.stats.hid != Some(hide) {
         r.stats.hid = Some(hide);
         r.stats.last = None;
@@ -222,7 +222,7 @@ pub fn state_changed(r: &mut Root, cx: &mut Context<Root>) {
 /// Home's newest events (every account, every kind), asked when Home opens, when the app's state changes and every
 /// 30 s while it is shown.
 pub fn want_home(r: &mut Root, cx: &mut Context<Root>) {
-    let hide = r.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = r.state.hide_names;
     if r.stats.home_hid != Some(hide) {
         r.stats.home_hid = Some(hide);
         r.stats.home_at = None;
@@ -628,9 +628,9 @@ fn empty(icon_name: &'static str, title: String, text: Option<String>) -> Div {
 
 /// An account's name as the page shows it: names hidden, the list's own "Account N"; a deleted account its old name.
 fn name_of(root: &Root, a: &Value) -> String {
-    let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = root.state.hide_names;
     let id = s(a, "id");
-    let shown = if hide { root.accounts().iter().find(|x| s(x, "id") == id).map(|x| s(x, "label").to_string()) } else { Some(s(a, "label").to_string()) };
+    let shown = if hide { root.accounts().iter().find(|x| s(x, "id") == id).map(|x| x.label.as_str().to_string()) } else { Some(s(a, "label").to_string()) };
     shown.filter(|n| !n.is_empty()).unwrap_or_else(|| root.tr("stats.deleted"))
 }
 
@@ -826,8 +826,8 @@ fn alt_head(size: f32, tone: Hsla) -> Div {
 /// is a row with a bar of its accounts against the leader's: the block head stays as the board's mark (a row of up to
 /// 200 little heads each was noise, review 6.2).
 fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
-    let cm = root.state.pointer("/community/data").filter(|v| v.is_object());
-    let counted = root.state.get("countOnline").and_then(Value::as_bool) != Some(false);
+    let cm = root.state.community.get("data").filter(|v| v.is_object());
+    let counted = Some(root.state.count_online) != Some(false);
     let name = s(&root.state, "boardName").to_string();
     let board: Vec<Value> = cm.map(|c| arr(c, "board").to_vec()).unwrap_or_default();
     let rank = cm.and_then(|c| c.pointer("/you/rank")).and_then(Value::as_i64).unwrap_or(0);
@@ -1080,8 +1080,8 @@ fn tiles(root: &Root, d: &Value, w: f32) -> Div {
     let long_sub = longest.map(|l| {
         let id = s(l, "account");
         let who = root.accounts().iter().find(|a| s(a, "id") == id);
-        let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
-        let name = if hide { who.map(|a| s(a, "label").to_string()) } else { Some(s(l, "label").to_string()) }
+        let hide = root.state.hide_names;
+        let name = if hide { who.map(|a| a.label.as_str().to_string()) } else { Some(s(l, "label").to_string()) }
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| root.tr("stats.deleted"));
         let text = [name, s(l, "game").to_string()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
@@ -1612,8 +1612,8 @@ fn drops(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
         let times = int(l, "times");
         // What would have prevented it, when it is off: Anti-AFK for idling, Auto-rejoin for the rest (StatsView.tsx).
         let fix = match s(l, "kind") {
-            "idle" if !root.state.pointer("/settings/antiAfk").and_then(Value::as_bool).unwrap_or(false) => Some("stats.do.antiAfk"),
-            "other" if arr(l, "accounts").iter().filter_map(Value::as_str).any(|id| root.accounts().iter().any(|a| s(a, "id") == id && a.get("autoRejoin").and_then(Value::as_bool) == Some(false))) => Some("stats.do.rejoin"),
+            "idle" if !root.state.settings.as_ref().map(|x| &x.anti_afk).copied().unwrap_or(false) => Some("stats.do.antiAfk"),
+            "other" if arr(l, "accounts").iter().filter_map(Value::as_str).any(|id| root.accounts().iter().any(|a| a.id.as_str() == id && !a.auto_rejoin)) => Some("stats.do.rejoin"),
             _ => None,
         };
         let detail = [root.i18n.tn("stats.timesN", times, &[("n", &thousands(times))]), names.join(", ")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
@@ -1929,12 +1929,12 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
         })),
     ).child(canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0());
     if crate::pages::accounts::pop_alive("al-acc-pop", st.menu) {
-        let accounts: std::collections::HashMap<_, _> = root.accounts().iter().map(|a| (s(a, "id"), a)).collect();
+        let accounts: std::collections::HashMap<_, _> = root.accounts().iter().map(|a| (a.id.as_str(), a)).collect();
         let query = st.account_query.as_ref().map(|q| folded(q.read(cx).value().trim())).unwrap_or_default();
         let mut items = vec![(String::new(), root.tr("alog.allAccounts"), None)];
         items.extend(named.iter().filter_map(|&(id, label)| {
             let account = accounts.get(id).copied();
-            let username = account.map(|a| s(a, "username")).unwrap_or_default();
+            let username = account.map(|a| a.username.as_str()).unwrap_or_default();
             let matches = query.is_empty() || folded(label).contains(query.as_str()) || folded(username).contains(query.as_str());
             matches.then(|| (id.to_string(), label.to_string(), Some(account.cloned().unwrap_or_else(|| json!({ "deleted": true })))))
         }));
@@ -2220,7 +2220,7 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
     }
     let empty_vec = Vec::new();
     let all = st.con.as_ref().unwrap_or(&empty_vec);
-    let hide = root.state.get("hideNames").and_then(Value::as_bool).unwrap_or(false);
+    let hide = root.state.hide_names;
     let masks = Masks::new(all, hide, &root.tr("con.account"));
 
     let (n_err, n_acc) = (all.iter().filter(|l| is_error(l)).count(), all.iter().filter(|l| is_account(l)).count());

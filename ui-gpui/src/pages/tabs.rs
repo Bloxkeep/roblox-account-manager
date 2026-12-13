@@ -7,6 +7,7 @@
 // dropped (each page checks whose answer it is), and the tab asks again when it is shown.
 use gpui_kit::{prelude::*, *};
 use gpui_kit::component::input::{InputEvent, InputState};
+use crate::shell::AccountDto;
 use serde_json::Value;
 use crate::val::s;
 
@@ -116,14 +117,11 @@ impl Data {
 
 /// Opening a Roblox tab is also useful for VNG: game discovery and launching use the saved account.
 /// The signed-in roblox.com pages keep their separate eligibility rules in friends::able_ref.
-pub(crate) fn can_open_account(a: &Value) -> bool {
-    !s(a, "id").is_empty()
-        && matches!(s(a, "realm"), "" | "vng")
-        && a.get("cookieValid").and_then(Value::as_bool) != Some(false)
-        && a.get("userId").and_then(Value::as_i64).unwrap_or(0) > 0
+pub(crate) fn can_open_account(a: &AccountDto) -> bool {
+    !a.id.is_empty() && matches!(a.realm.as_str(), "" | "vng") && a.cookie_valid != Some(false) && a.user_id > 0
 }
 
-pub fn available(root: &Root) -> Vec<&Value> {
+pub fn available(root: &Root) -> Vec<&AccountDto> {
     root.accounts().iter().filter(|a| can_open_account(a)).collect()
 }
 
@@ -183,7 +181,7 @@ const PICK_MANY: usize = 10;
 pub fn picker(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     const FACE: f32 = 84.;
     let mut able = available(root);
-    able.sort_by_key(|a| !a.get("isMain").and_then(Value::as_bool).unwrap_or(false));
+    able.sort_by_key(|a| !a.is_main);
     let many = able.len() > PICK_MANY;
     let query = if many { folded(root.pick_q.read(cx).value().trim()) } else { String::new() };
     let tiles: Vec<_> = able
@@ -191,8 +189,8 @@ pub fn picker(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
         .filter(|a| query.is_empty() || folded(&label(a)).contains(query.as_str()) || folded(s(a, "username")).contains(query.as_str()))
         .enumerate()
         .map(|(i, a)| {
-            let id = s(a, "id").to_string();
-            let user = s(a, "username");
+            let id = a.id.as_str().to_string();
+            let user = a.username.as_str();
             hot(("rbx-pick", i))
                 .w(px(152.))
                 .px(px(12.))
@@ -214,7 +212,7 @@ pub fn picker(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
                         .gap(px(2.))
                         .child(div().max_w_full().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(label(a)))
                         .when(!user.is_empty() && user != label(a), |d| d.child(div().max_w_full().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(format!("@{user}"))))
-                        .when(s(a, "realm") == "vng", |d| d.child(div().pt(px(4.)).child(vng_badge()))),
+                        .when(a.realm.as_str() == "vng", |d| d.child(div().pt(px(4.)).child(vng_badge()))),
                 )
                 .on_click(cx.listener(move |r, _, window, cx| {
                     // (The search starts empty the next time the choice shows.)
@@ -253,7 +251,7 @@ pub fn picker(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
 }
 
 pub fn is_vng(root: &Root) -> bool {
-    root.friends.account.as_deref().is_some_and(|id| root.accounts().iter().any(|a| s(a, "id") == id && s(a, "realm") == "vng"))
+    root.friends.account.as_deref().is_some_and(|id| root.accounts().iter().any(|a| a.id.as_str() == id && a.realm.as_str() == "vng"))
 }
 
 /// Play in a VNG tab starts with that account checked, even if Accounts has other selections.
@@ -360,7 +358,7 @@ pub fn open(r: &mut Root, id: String) {
     if let Some(i) = r.tabs.list.iter().position(|t| t.account.as_deref() == Some(id.as_str())) {
         return switch(r, i);
     }
-    let view = if r.accounts().iter().any(|a| s(a, "id") == id && s(a, "realm") == "vng") { View::Games } else { r.games.view };
+    let view = if r.accounts().iter().any(|a| a.id.as_str() == id && a.realm.as_str() == "vng") { View::Games } else { r.games.view };
     let reuse = shown.is_none() && r.tabs.list[r.tabs.at].account.is_none();
     put_away(r);
     let tab = Tab { account: Some(id.clone()), view, friends: friends::Data::of(id), ..Default::default() };
@@ -377,7 +375,7 @@ pub fn open(r: &mut Root, id: String) {
 /// Another vault opened, or accounts deleted: the tabs of accounts no longer there go (with what was read for them);
 /// the tab shown stays, on the app's pick again if its account went.
 pub fn forget_gone(r: &mut Root) {
-    let ids: std::collections::HashSet<String> = r.accounts().iter().map(|a| s(a, "id").to_string()).collect();
+    let ids: std::collections::HashSet<String> = r.accounts().iter().map(|a| a.id.as_str().to_string()).collect();
     let gone = |t: &Tab| t.account.as_ref().is_some_and(|id| !ids.contains(id));
     let at = r.tabs.at;
     let shown_gone = r.friends.account.as_ref().is_some_and(|id| !ids.contains(id));

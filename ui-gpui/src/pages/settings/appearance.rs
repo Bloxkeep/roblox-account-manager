@@ -122,12 +122,12 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 
 /// The custom look as it shows now: the one being changed, else the app's.
 fn custom_now(r: &Root) -> Value {
-    r.settings.look.preview.clone().or_else(|| r.state.get("customTheme").filter(|c| c.is_object()).cloned()).unwrap_or_else(|| json!({ "background": "#1b2a3a", "accent": "#f59e0b", "fade": 45, "blur": 0 }))
+    r.settings.look.preview.clone().or_else(|| Some(&r.state.custom_theme).filter(|c| c.is_object()).cloned()).unwrap_or_else(|| json!({ "background": "#1b2a3a", "accent": "#f59e0b", "fade": 45, "blur": 0 }))
 }
 
 /// The theme chosen (Follow Windows is "system"), a pick not yet confirmed included.
 pub(crate) fn current(r: &Root) -> String {
-    let said = r.state.get("theme").and_then(Value::as_str).unwrap_or("dark");
+    let said = Some(r.state.theme.as_str()).unwrap_or("dark");
     match &r.settings.look.picked {
         Some((id, at)) if id != said && at.elapsed() < Duration::from_secs(2) => id.clone(),
         _ => said.to_string(),
@@ -265,7 +265,7 @@ fn in_use(r: &Root) -> Option<Value> {
             && s(a, "fade").as_f64() == s(&ct, "fade").as_f64()
             && s(a, "blur").as_f64().unwrap_or(0.) == s(&ct, "blur").as_f64().unwrap_or(0.)
     };
-    r.state.get("savedThemes").and_then(Value::as_array)?.iter().find(|s| s.get("look").is_some_and(same)).cloned()
+    Some(&r.state.saved_themes).and_then(Value::as_array)?.iter().find(|s| s.get("look").is_some_and(same)).cloned()
 }
 
 fn hex(h: Hsla) -> String {
@@ -285,7 +285,7 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let known_ids = crate::theme::all_ids();
     let popular: Vec<(&'static str, i64)> = root
         .state
-        .pointer("/community/data/themes")
+        .community.pointer("/data/themes")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -579,7 +579,7 @@ fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
 
 /// Your themes: Add from file, then each kept theme (use it, save it as a file, delete it).
 fn saved_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
-    let saved: Vec<Value> = root.state.get("savedThemes").and_then(Value::as_array).cloned().unwrap_or_default();
+    let saved: Vec<Value> = Some(&root.state.saved_themes).and_then(Value::as_array).cloned().unwrap_or_default();
     let this = cx.entity().downgrade();
     let t = this.clone();
     let mut rows = vec![row(

@@ -162,11 +162,11 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let wide = width >= 1300.;
     let runs: Vec<Value> = root
         .state
-        .get("macroRuns")
+        Some(&.macro_runs)
         .and_then(Value::as_array)
         .map(|l| l.iter().filter(|r| !r.get("trial").and_then(Value::as_bool).unwrap_or(false)).cloned().collect())
         .unwrap_or_default();
-    let any_live = runs.iter().any(live) || !root.state.get("macroRecording").is_none_or(Value::is_null);
+    let any_live = runs.iter().any(live) || !Some(&root.state.macro_recording).is_none_or(Value::is_null);
 
     // The place at a glance, in muted words under the title: how many, what is scheduled or running, and when the
     // next scheduled run is.
@@ -693,7 +693,7 @@ fn preset_list(root: &Root, presets: &[Value], narrow: bool, wide: bool, width: 
             body = body.child(r);
         }
     }
-    let by_id: HashMap<&str, &Value> = root.accounts().iter().map(|a| (s(a, "id"), a)).collect();
+    let by_id: HashMap<&str, &Value> = root.accounts().iter().map(|a| (a.id.as_str(), a)).collect();
     let ids: Vec<String> = if q.is_empty() { presets.iter().map(|p| s(p, "id").to_string()).collect() } else { Vec::new() };
     // A row being dragged: the list in the order it has now.
     let mut shown = shown;
@@ -734,7 +734,7 @@ fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id
 
     // What it sets: the server, the wait between accounts, the options it sets differently (app.js's presetOptionsText).
     let delay = p.get("delaySeconds").and_then(Value::as_i64);
-    let default_delay = root.state.pointer("/settings/launchDelaySeconds").and_then(Value::as_i64).unwrap_or(8).to_string();
+    let default_delay = root.state.settings.as_ref().map(|x| &x.launch_delay_seconds).map(|v| *v as i64).unwrap_or(8).to_string();
     let mut summary: Vec<String> = Vec::new();
     if !place_input.is_empty() && server != "follow" && !server.is_empty() {
         summary.push(root.tr(&format!("ps.srv.{server}")));
@@ -862,7 +862,7 @@ fn preset_row(root: &Root, p: &Value, i: usize, group: u8, ids: &[String], by_id
     });
 
     // Run (or Close while its windows are open): quiet, so the page's one yellow block stays New preset.
-    let launching = root.state.get("launching").and_then(Value::as_bool).unwrap_or(false);
+    let launching = root.state.launching;
     let run = if running > 0 {
         let pid = id.clone();
         Button::new(("pv-close", i), root.tr("pv.close")).icon("power").small().tip(root.i18n.tn("pv.runningTip", running as i64, &[])).on_click(cx.listener(move |r, _, _, cx| {
@@ -1154,15 +1154,15 @@ fn macro_group(m: &Value, live_runs: bool) -> u8 {
 
 fn macro_list(root: &Root, macros: &[Value], runs: &[Value], narrow: bool, wide: bool, width: f32, cx: &mut Context<Root>) -> Div {
     let mut body = div().flex().flex_col().gap(px(SECTION_GAP)).px(px(SIDE)).pt(px(8.)).pb(px(32.));
-    if let Some(rec) = root.state.get("macroRecording").filter(|v| v.is_object()) {
+    if let Some(rec) = Some(&root.state.macro_recording).filter(|v| v.is_object()) {
         body = body.child(recording(root, rec, cx));
     }
     if macros.is_empty() {
         return body.child(macro_start(root, width, cx));
     }
-    let by_id: HashMap<&str, &Value> = root.accounts().iter().map(|a| (s(a, "id"), a)).collect();
-    let panels: HashSet<&str> = root.state.get("panelsShown").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
-    let can_run: HashSet<&str> = root.state.get("macroCanRun").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    let by_id: HashMap<&str, &Value> = root.accounts().iter().map(|a| (a.id.as_str(), a)).collect();
+    let panels: HashSet<&str> = Some(&root.state.panels_shown).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    let can_run: HashSet<&str> = Some(&root.state.macro_can_run).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
     // A row being dragged: the list in the order it has now.
     let mut order: Vec<&Value> = macros.iter().collect();
     if let Some(d) = root.auto.drag.as_ref().filter(|d| d.macros) {

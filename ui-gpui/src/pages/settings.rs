@@ -896,14 +896,14 @@ fn open_part(r: &mut Root, p: Part, window: &mut Window, cx: &mut Context<Root>)
 /// its warning colour.
 fn summary(root: &Root) -> Vec<(String, Option<Hsla>)> {
     let mut out = Vec::new();
-    let multi = root.state.pointer("/multi/enabled").and_then(Value::as_bool).unwrap_or(false);
-    let armed = root.state.pointer("/multi/armed").and_then(Value::as_bool).unwrap_or(false);
+    let multi = Some(root.state.multi.enabled).unwrap_or(false);
+    let armed = Some(root.state.multi.armed).unwrap_or(false);
     out.push(match (multi, armed) {
         (false, _) => (root.tr("set.sum.multiOff"), None),
         (true, true) => (root.tr("set.sum.multiOn"), None),
         (true, false) => (root.tr("set.sum.multiBlocked"), Some(c(WARN))),
     });
-    let d = root.state.get("discord").unwrap_or(&Value::Null);
+    let d = Some(&root.state.discord).unwrap_or(&Value::Null);
     let stopped = !s(d, "stopped").is_empty() || !s(d, "error").is_empty();
     let state = if !flag(d, "hasWebhook") {
         "set.dc.state.none"
@@ -913,7 +913,7 @@ fn summary(root: &Root) -> Vec<(String, Option<Hsla>)> {
         "set.dc.state.off"
     };
     out.push((format!("Discord: {}", root.tr(state)), stopped.then(|| c(WARN))));
-    let bk = root.state.get("backup").unwrap_or(&Value::Null);
+    let bk = Some(&root.state.backup).unwrap_or(&Value::Null);
     if !s(bk, "folder").is_empty() {
         let last = bk.get("lastBackup").and_then(Value::as_str).and_then(crate::time::iso_secs);
         let text = match last {
@@ -931,7 +931,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // or its new build may have broken Multi-Roblox; Discord stopped sending.
     let said = |path: &str| root.state.pointer(path).is_some_and(|v| !(v.is_null() || v == &Value::Bool(false) || v.as_i64() == Some(0) || v.as_array().is_some_and(|l| l.is_empty()) || v.as_str() == Some("")));
     let watch_warns = {
-        let check = root.state.pointer("/robloxUpdates/watch/check").and_then(Value::as_str).unwrap_or_default();
+        let check = root.state.roblox_updates.pointer("/watch/check").and_then(Value::as_str).unwrap_or_default();
         ["changed", "renamed", "gone"].contains(&check) && !said("/robloxUpdates/watch/worked")
     };
     let needs_look = |p: Part| match p {
@@ -1173,7 +1173,7 @@ const DELAYS: [i64; 12] = [0, 3, 5, 8, 10, 15, 20, 30, 45, 60, 90, 120];
 fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let st = st(root);
     let m = root.state.get("multi").unwrap_or(&Value::Null);
-    let ins = root.state.get("installs").unwrap_or(&Value::Null);
+    let ins = Some(&root.state.installs).unwrap_or(&Value::Null);
     let multi_on = flag(m, "enabled");
     let (pill, tone) = if !multi_on {
         ("pill.off", Tone::Muted)
@@ -1183,7 +1183,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         ("pill.notReady", Tone::Warn)
     };
     let asking = root.settings.asking == Some("multi");
-    let skip = root.state.get("skipConfirm").and_then(Value::as_array).is_some_and(|l| l.iter().any(|k| k.as_str() == Some("multi")));
+    let skip = Some(&root.state.skip_confirm).is_some_and(|l| l.iter().any(|k| k.as_str() == Some("multi")));
     let multi = switch("s-multi", multi_on || asking, cx, move |r, on, cx| {
         if on && !skip {
             r.settings.asking = Some("multi");
@@ -1459,7 +1459,7 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let total = accounts.len();
     let on_n = accounts.iter().filter(|a| flag(a, "autoRejoin")).count();
     let all_on = total > 0 && on_n == total;
-    let ids: Vec<String> = accounts.iter().map(|a| s(a, "id").to_string()).collect();
+    let ids: Vec<String> = accounts.iter().map(|a| a.id.as_str().to_string()).collect();
     let rejoin = switch("s-rejoin", all_on, cx, move |r, on, cx| {
         r.ask("setAutoRejoin", json!({ "ids": ids.clone(), "enabled": on }), cx, move |r, v| {
             let n = v.as_i64().unwrap_or(0);
@@ -1537,8 +1537,8 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
 const NOTIFY_KINDS: [&str; 5] = ["drop", "schedule", "signin", "ram", "launch"];
 
 fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
-    let on = root.state.get("notifications").and_then(Value::as_bool).unwrap_or(true);
-    let off: Vec<String> = root.state.get("notifyOff").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let on = root.state.notifications;
+    let off: Vec<String> = Some(&root.state.notify_off).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     let kinds: Vec<AnyElement> = NOTIFY_KINDS
         .iter()
         .enumerate()
@@ -1554,7 +1554,7 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             div().when(!on, |d| d.opacity(0.5)).child(row(root.tr(&format!("set.notify.{k}")), None, sw)).into_any_element()
         })
         .collect();
-    let phone = root.state.get("phone").unwrap_or(&Value::Null);
+    let phone = Some(&root.state.phone).unwrap_or(&Value::Null);
     let phone_on = flag(phone, "enabled");
     let mut phone_rows = Vec::new();
     let topic = s(phone, "topic").to_string();
@@ -1583,7 +1583,7 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 }))),
         ));
     }
-    let skipped = root.state.get("skipConfirm").and_then(Value::as_array).map(Vec::len).unwrap_or(0) as i64;
+    let skipped = Some(&root.state.skip_confirm).map(Vec::len).unwrap_or(0) as i64;
     let asks = vec![row(
         root.tr("set.asks"),
         Some(if skipped > 0 { root.i18n.tn("set.asksN", skipped, &[]) } else { root.tr("set.asksNone") }),
@@ -1591,9 +1591,9 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             r.ask("resetSkipConfirm", json!({}), cx, |r, _| r.ok(r.tr("set.asksDone")))
         })),
     )];
-    let daily = root.state.get("dailySignInCheck").and_then(Value::as_bool).unwrap_or(true);
+    let daily = root.state.daily_sign_in_check;
     let mut daily_desc = root.tr("set.dailyDesc");
-    if let Some(at) = root.state.get("lastSignInCheck").and_then(Value::as_str).and_then(crate::time::iso_secs) {
+    if let Some(at) = root.state.last_sign_in_check.map(|t| t.unix_secs()) {
         let local = at + crate::time::utc_offset_secs();
         let today = (crate::time::now_secs() + crate::time::utc_offset_secs()).div_euclid(86400);
         let hm = format!("{:02}:{:02}", local.rem_euclid(86400) / 3600, local.rem_euclid(3600) / 60);
@@ -1689,7 +1689,7 @@ const AUTO_LOCK: [i64; 7] = [0, 5, 10, 15, 30, 60, 120];
 fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let mut out = Vec::new();
     let mut vault_group = None;
-    let vaults = root.state.get("vaults").unwrap_or(&Value::Null);
+    let vaults = Some(&root.state.vaults).unwrap_or(&Value::Null);
     let open = s(vaults, "open");
     if vaults.get("list").and_then(Value::as_array).is_some_and(|l| l.iter().any(|v| s(v, "id") == open && !open.is_empty())) {
         let name = vaults.get("list").and_then(Value::as_array).and_then(|l| l.iter().find(|v| s(v, "id") == open)).map(|v| s(v, "name").to_string()).unwrap_or_default();
@@ -1785,7 +1785,7 @@ fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
 /// The backups (their folder, the last one, putting one back, accounts from another file), and where Bloxkeep keeps
 /// its files: Security & data's second and last groups.
 fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
-    let bk = root.state.get("backup").unwrap_or(&Value::Null);
+    let bk = Some(&root.state.backup).unwrap_or(&Value::Null);
     let folder = s(bk, "folder").to_string();
     let has_folder = !folder.is_empty();
     let on = bk.get("enabled").and_then(Value::as_bool).unwrap_or(true) && has_folder;
@@ -1917,7 +1917,7 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
 const HOTKEYS: [(&str, &str); 5] = [("H", "set.hk.hide"), ("M", "set.hk.min"), ("N", "set.hk.next"), ("A", "set.hk.arrange"), ("B", "set.hk.open")];
 
 fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
-    let u = root.state.get("update").unwrap_or(&Value::Null);
+    let u = Some(&root.state.update).unwrap_or(&Value::Null);
     let supported = flag(u, "supported");
     let status = s(u, "status");
     let v = s(u, "version");
@@ -1988,7 +1988,7 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         row(
             root.tr("set.tray"),
             Some(root.tr("set.trayDesc")),
-            switch("s-tray", root.state.get("closeToTray").and_then(Value::as_bool).unwrap_or(true), cx, |r, on, cx| {
+            switch("s-tray", root.state.close_to_tray, cx, |r, on, cx| {
                 r.ask("setCloseToTray", json!({ "enabled": on }), cx, |_, _| {})
             }),
         ),
@@ -2036,7 +2036,7 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         row(root.tr("dc.title"), Some(root.tr("dc.desc")), link("s-discord", "discord", root.tr("dc.open"), "openDiscord")),
         row(root.tr("star.title"), Some(root.tr("star.desc")), link("s-github", "star", root.tr("star.open"), "openGitHub")),
     ];
-    let counted = root.state.get("countOnline").and_then(Value::as_bool).unwrap_or(true);
+    let counted = root.state.count_online;
     let rare = vec![
         // Hardware acceleration of the windows still drawn as web pages (mini window, macro panel, sign-in browser):
         // off is the safe rendering WebView2 starts with (UpdatesPage.tsx's s-gpu).

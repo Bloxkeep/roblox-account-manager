@@ -109,7 +109,7 @@ pub fn button(root: &Root, labelled: bool, cx: &mut Context<Root>) -> Div {
 
 fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     let list = presets(root);
-    let launching = root.state.get("launching").and_then(Value::as_bool).unwrap_or(false);
+    let launching = root.state.launching;
     // (A long list scrolls while Save and Edit stay at its foot.)
     let mut rows = div().id("bar-presets-list").max_h(px(320.)).overflow_y_scroll().flex().flex_col();
     if list.is_empty() {

@@ -188,7 +188,7 @@ fn panel(root: &Root, key: &'static str, filter: bool, cx: &mut Context<Root>) -
     }
     b = b.child(head(root.i18n.tv("grp.move", &[("n", &n.to_string())])));
     if !names.is_empty() {
-        let of: Vec<&str> = all.iter().filter(|a| ids.contains(&id_of(a))).map(|a| s(a, "group")).collect();
+        let of: Vec<&str> = all.iter().filter(|a| ids.contains(&id_of(a))).map(|a| a.group.as_str()).collect();
         let mut chips = div().px(px(6.)).pb(px(8.)).flex().flex_wrap().gap(px(6.));
         for (i, g) in names.iter().enumerate() {
             let on = of.iter().all(|x| x == g);

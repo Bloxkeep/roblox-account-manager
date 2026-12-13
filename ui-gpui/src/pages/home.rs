@@ -6,6 +6,7 @@
 // One thing leads: the stage, and on it what needs you (a dropped account's Rejoin, in orange). The yellow is kept for
 // the stage's one main button; everything else is grey until it matters.
 use gpui_kit::{prelude::*, *};
+use crate::shell::AccountDto;
 use serde_json::{Value, json};
 
 use crate::{
@@ -43,7 +44,7 @@ pub fn clean(name: &str) -> String {
 }
 
 /// Dropped from its game, as the Accounts page counts it (Accounts.tsx's isKicked): disconnected, or banned by the game.
-pub fn is_dropped(a: &Value) -> bool {
+pub fn is_dropped(a: &AccountDto) -> bool {
     crate::pages::accounts::is_kicked(a)
 }
 
@@ -72,9 +73,9 @@ pub(crate) fn game_library(root: &Root, full: bool) -> std::rc::Rc<Vec<Game>> {
 fn work_out(root: &Root, full: bool) -> Vec<Game> {
     let mut now: Vec<Game> = Vec::new();
     for a in root.accounts() {
-        let st = a.get("state").and_then(Value::as_str).unwrap_or_default();
+        let st = a.state.as_str();
         // (By its start place, where Play goes in, and as the play history names the game.)
-        let Some(place) = a.pointer("/session/game/placeId").and_then(Value::as_i64).map(|_| crate::pages::accounts::game_start(a).unwrap_or_default()) else { continue };
+        let Some(place) = a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("placeId")).and_then(Value::as_i64).map(|_| crate::pages::accounts::game_start(a).unwrap_or_default()) else { continue };
         // (A window back on Roblox's menu still names its last game: it isn't playing it.)
         if (st != "running" && st != "launching") || crate::pages::accounts::in_menu(a) {
             continue;
@@ -83,8 +84,8 @@ fn work_out(root: &Root, full: bool) -> Vec<Game> {
             Some(g) => g.accounts.push(std::rc::Rc::new(a.clone())),
             None => now.push(Game {
                 place,
-                name: clean(a.pointer("/session/game/name").and_then(Value::as_str).unwrap_or_default()),
-                icon: a.pointer("/session/game/iconUrl").and_then(Value::as_str).map(str::to_string),
+                name: clean(a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("name")).and_then(Value::as_str).unwrap_or_default()),
+                icon: a.session.as_ref().map(|x| &x.game).and_then(|v| v.get("iconUrl")).and_then(Value::as_str).map(str::to_string),
                 accounts: vec![std::rc::Rc::new(a.clone())],
                 hours: 0.,
                 last: 0.,
@@ -222,7 +223,7 @@ fn banner_in(b: AnyElement) -> AnyElement {
 /// What Bloxkeep's users play now (the bot's community sums): place, name, PCs on it.
 fn community_games(root: &Root) -> Vec<(i64, String, i64)> {
     root.state
-        .pointer("/community/data/games")
+        .community.pointer("/data/games")
         .and_then(Value::as_array)
         .map(|l| {
             l.iter()
@@ -607,7 +608,7 @@ pub fn setup_follow(r: &mut Root, cx: &mut Context<Root>) {
     let fresh: Vec<(String, bool)> = r
         .accounts()
         .iter()
-        .filter_map(|a| a.get("id").and_then(Value::as_str).map(|id| (id.to_string(), crate::val::flag(a, "autoRejoin"))))
+        .filter_map(|a| Some(a.id.as_str()).map(|id| (id.to_string(), crate::val::flag(a, "autoRejoin"))))
         .filter(|(id, _)| !done.contains(id))
         .collect();
     if fresh.is_empty() {
@@ -722,7 +723,7 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         S_MULTI => crate::val::flag(multi_st, "enabled"),
         S_TILE => crate::val::flag(multi_st, "tile"),
         S_AFK => root.state.get("settings").is_some_and(|st| crate::val::flag(st, "antiAfk")),
-        S_TRAY => root.state.get("closeToTray").and_then(Value::as_bool).unwrap_or(true),
+        S_TRAY => root.state.close_to_tray,
         _ => false,
     };
     let weak = cx.entity().downgrade();
@@ -993,7 +994,7 @@ fn setup_theme(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let cur = crate::pages::settings::appearance::current(root);
     let mut ids: Vec<&'static str> = vec!["space", "sunset", "aurora", "dark", "light", "system"];
     // (Then the ones most PCs are in now, as Appearance's Popular has them, up to eight in all.)
-    for t in root.state.pointer("/community/data/themes").and_then(Value::as_array).into_iter().flatten() {
+    for t in root.state.community.pointer("/data/themes").and_then(Value::as_array).into_iter().flatten() {
         let Some(id) = t.get("id").and_then(Value::as_str) else { continue };
         if let Some(known) = crate::theme::all_ids().into_iter().find(|k| *k == id)
             && !ids.contains(&known)
@@ -1126,7 +1127,7 @@ const TOP: f32 = 28.;
 
 /// How many accounts are in a Roblox window now.
 pub fn playing_now(root: &Root) -> usize {
-    root.accounts().iter().filter(|a| a.get("state").and_then(Value::as_str) == Some("running")).count()
+    root.accounts().iter().filter(|a| Some(a.state.as_str()) == Some("running")).count()
 }
 
 /// The stage's game's accounts that dropped from it, and when the first of them came in: kept with the game's list
@@ -1463,7 +1464,7 @@ fn bloxkeep_hero(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
 /// The first game, one click away: what Bloxkeep's users play most, each with Play for the first account
 /// (after the first account, the top games with a button straight into one).
 fn first_games(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
-    let id = root.accounts().first().and_then(|a| a.get("id").and_then(Value::as_str)).map(str::to_string)?;
+    let id = root.accounts().first().and_then(|a| Some(a.id.as_str())).map(str::to_string)?;
     // (Two, one under the other: the hero's words column is narrow, and a third pushed its figures off a laptop's
     // window.)
     let n = 2;
@@ -1511,7 +1512,7 @@ fn fact_line(items: Vec<AnyElement>) -> Div {
 pub fn wash(root: &Root, cx: &mut App) -> Option<(String, std::sync::Arc<Image>)> {
     let url = hero_place(root)
         .and_then(|p| look(root, p, "cover"))
-        .or_else(|| root.state.pointer("/community/data/games/0/place").and_then(Value::as_i64).and_then(|p| look(root, p, "cover")))?
+        .or_else(|| root.state.community.pointer("/data/games/0/place").and_then(Value::as_i64).and_then(|p| look(root, p, "cover")))?
         .to_string();
     images::pic(&url, cx).map(|p| (url, p))
 }
@@ -1540,7 +1541,7 @@ fn shelf(root: &Root, all: &[Game], focus: usize, width: f32, library: Option<Ho
     let (cols, tile_w) = grid_fit(width, 220., GRID_GAP);
     let community: Vec<Value> = root
         .state
-        .pointer("/community/data/games")
+        .community.pointer("/data/games")
         .and_then(Value::as_array)
         .map(|l| l.iter().filter(|g| g.get("name").and_then(Value::as_str).is_some_and(|n| !n.is_empty())).cloned().collect())
         .unwrap_or_default();
@@ -1813,7 +1814,7 @@ fn account_ids(root: &Root) -> std::rc::Rc<std::collections::HashSet<String>> {
     if let Some(ids) = KEPT.with(|k| k.borrow().as_ref().filter(|(at, _)| *at == root.state_gen).map(|(_, ids)| ids.clone())) {
         return ids;
     }
-    let ids = std::rc::Rc::new(root.accounts().iter().filter_map(|a| a.get("id").and_then(Value::as_str)).map(str::to_string).collect::<std::collections::HashSet<String>>());
+    let ids = std::rc::Rc::new(root.accounts().iter().filter_map(|a| Some(a.id.as_str())).map(str::to_string).collect::<std::collections::HashSet<String>>());
     KEPT.with(|k| *k.borrow_mut() = Some((root.state_gen, ids.clone())));
     ids
 }

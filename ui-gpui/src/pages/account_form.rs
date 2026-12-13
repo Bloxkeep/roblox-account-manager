@@ -183,7 +183,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
         let typed = r.af_group.read(cx).value().trim().to_string();
         let mut groups: Vec<String> = Vec::new();
         for a in r.accounts() {
-            let g = s(a, "group").trim();
+            let g = a.group.as_str().trim();
             if !g.is_empty() && !groups.iter().any(|x| x.eq_ignore_ascii_case(g)) && groups.len() < 6 {
                 groups.push(g.to_string());
             }

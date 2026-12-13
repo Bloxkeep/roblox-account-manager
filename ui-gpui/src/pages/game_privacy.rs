@@ -212,7 +212,7 @@ pub fn tick(r: &mut Root, cx: &mut Context<Root>) {
     let before = list.len();
     list.retain(|e| {
         let id = s(e, "id");
-        let here = r.accounts().iter().any(|a| s(a, "id") == id);
+        let here = r.accounts().iter().any(|a| a.id.as_str() == id);
         let at = e.get("at").and_then(Value::as_i64).unwrap_or(0);
         let gone = !here && now - at > AWAY_KEPT_SECS;
         if gone {
@@ -223,7 +223,7 @@ pub fn tick(r: &mut Root, cx: &mut Context<Root>) {
     let mut changed = list.len() != before;
     for e in list.iter_mut() {
         let id = s(e, "id").to_string();
-        if !r.accounts().iter().any(|a| s(a, "id") == id) {
+        if !r.accounts().iter().any(|a| a.id.as_str() == id) {
             if !e.get("away").and_then(Value::as_bool).unwrap_or(false) {
                 log(&format!("Game privacy: {} ({id}) isn't in the open vault; its privacy is put back when it is.", name_in(e)));
                 e["away"] = json!(true);
@@ -231,7 +231,7 @@ pub fn tick(r: &mut Root, cx: &mut Context<Root>) {
             }
             continue;
         }
-        let running = r.accounts().iter().any(|a| s(a, "id") == id && s(a, "state") == "running");
+        let running = r.accounts().iter().any(|a| a.id.as_str() == id && a.state.as_str() == "running");
         let seen = e.get("seen").and_then(Value::as_bool).unwrap_or(false);
         if running && !seen {
             e["seen"] = json!(true);

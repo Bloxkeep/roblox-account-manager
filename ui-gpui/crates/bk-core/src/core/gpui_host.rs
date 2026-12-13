@@ -20,7 +20,7 @@ pub enum Message {
     /// {"type":"event","name":…,"data":…}
     Event(String, Value),
     /// The whole state, as the event named "state": shared with the controller, which keeps it to tell whether the next one differs.
-    State(Arc<Value>),
+    State(Arc<crate::core::app::state::State>),
     /// {"type":"reply","id":…,"ok":…,"result":… or "error":…}
     Reply(i64, Result<Value, String>),
 }
@@ -31,7 +31,7 @@ impl Message {
         let quoted = |text: &str| serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
         match self {
             Message::Event(name, data) => format!("{{\"type\":\"event\",\"name\":{},\"data\":{}}}", quoted(name), data),
-            Message::State(data) => format!("{{\"type\":\"event\",\"name\":\"state\",\"data\":{}}}", data),
+            Message::State(data) => format!("{{\"type\":\"event\",\"name\":\"state\",\"data\":{}}}", serde_json::to_string(&**data).unwrap_or_default()),
             Message::Reply(id, Ok(result)) => format!("{{\"type\":\"reply\",\"id\":{id},\"ok\":true,\"result\":{result}}}"),
             Message::Reply(id, Err(error)) => format!("{{\"type\":\"reply\",\"id\":{id},\"ok\":false,\"error\":{}}}", quoted(error)),
         }
