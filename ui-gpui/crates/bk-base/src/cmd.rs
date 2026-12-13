@@ -111,7 +111,7 @@ pub enum Cmd {
     CopyServerCode { id: String },
     Launch { ids: Vec<String>, app_only: bool, force: bool, place_input: String, job_id: String },
     CancelLaunch,
-    SavePreset(Value),
+    SavePreset(PresetForm),
     DeletePreset { id: String },
     RunPreset { force: bool, id: String },
     ClosePreset { id: String },
@@ -593,7 +593,7 @@ impl Cmd {
             "copyServerCode" => Cmd::CopyServerCode { id: text(a, "id") },
             "launch" => Cmd::Launch { ids: texts(a, "ids"), app_only: yes(a, "appOnly"), force: yes(a, "force"), place_input: text(a, "placeInput"), job_id: text(a, "jobId") },
             "cancelLaunch" => Cmd::CancelLaunch,
-            "savePreset" => Cmd::SavePreset(a.clone()),
+            "savePreset" => Cmd::SavePreset(PresetForm::from_json(a)),
             "deletePreset" => Cmd::DeletePreset { id: text(a, "id") },
             "runPreset" => Cmd::RunPreset { force: yes(a, "force"), id: text(a, "id") },
             "closePreset" => Cmd::ClosePreset { id: text(a, "id") },
@@ -1420,6 +1420,94 @@ pub struct FeedbackAsk {
 impl FeedbackAsk {
     pub fn from_json(a: &Value) -> FeedbackAsk {
         FeedbackAsk { kind: text(a, "kind"), text: text(a, "text"), contact: text(a, "contact"), log: yes(a, "log") }
+    }
+}
+
+/// savePreset: the preset form as saved (a new preset when `id` is none of the kept ones).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetForm {
+    pub id: String,
+    pub name: String,
+    pub place_input: String,
+    /// "any", "job", "small", "follow"…; with no game only "follow" counts.
+    pub server: String,
+    pub job_id: String,
+    pub follow_player: String,
+    pub ids: Vec<String>,
+    /// None: the app's own delay.
+    pub delay_seconds: Option<i64>,
+    pub anti_afk: Option<bool>,
+    pub auto_rejoin: Option<bool>,
+    pub rejoin_with: String,
+    pub restart_hours: i64,
+    pub arrange: Option<bool>,
+    pub on_join: String,
+    pub macro_id: String,
+    /// Its own Discord channel: None keeps the one saved, "" goes back to Settings' one, a link replaces it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discord_webhook: Option<String>,
+    /// None keeps the saved schedule, Some(None) has none, Some(Some(..)) sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<Option<ScheduleForm>>,
+}
+
+/// A preset's schedule as typed in its form.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleForm {
+    pub enabled: bool,
+    pub time: String,
+    /// Weekdays, 0 for Sunday.
+    pub days: Vec<i64>,
+    /// A date: once, on that day (the weekdays then don't count).
+    pub date: String,
+    /// "never", "after" (stop_hours) or "at" (stop_time).
+    pub stop: String,
+    pub stop_hours: f64,
+    pub stop_time: String,
+}
+
+impl PresetForm {
+    /// Read leniently from the wire, as the core always read the form.
+    pub fn from_json(a: &Value) -> PresetForm {
+        PresetForm {
+            id: text(a, "id"),
+            name: text(a, "name"),
+            place_input: text(a, "placeInput"),
+            server: text(a, "server"),
+            job_id: text(a, "jobId"),
+            follow_player: text(a, "followPlayer"),
+            ids: texts(a, "ids"),
+            delay_seconds: num_or_zero(a, "delaySeconds"),
+            anti_afk: opt_yes(a, "antiAfk"),
+            auto_rejoin: opt_yes(a, "autoRejoin"),
+            rejoin_with: text(a, "rejoinWith"),
+            restart_hours: num_or_zero(a, "restartHours").unwrap_or(0),
+            arrange: opt_yes(a, "arrange"),
+            on_join: text(a, "onJoin"),
+            macro_id: text(a, "macroId"),
+            discord_webhook: opt_text(a, "discordWebhook"),
+            schedule: match field(a, "schedule") {
+                Some(Value::Null) => Some(None),
+                Some(s) if s.is_object() => Some(Some(ScheduleForm::from_json(s))),
+                _ => None,
+            },
+        }
+    }
+}
+
+impl ScheduleForm {
+    pub fn from_json(s: &Value) -> ScheduleForm {
+        ScheduleForm {
+            enabled: yes(s, "enabled"),
+            time: text(s, "time"),
+            days: wholes(s, "days"),
+            date: text(s, "date"),
+            stop: text(s, "stop"),
+            stop_hours: field(s, "stopHours").filter(|v| v.is_number()).map(|v| v.as_f64().unwrap_or(0.0)).unwrap_or(0.0),
+            stop_time: text(s, "stopTime"),
+        }
     }
 }
 

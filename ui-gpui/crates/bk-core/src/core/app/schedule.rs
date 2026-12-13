@@ -3,6 +3,7 @@
 // minute: a DST change or a hand-set clock only skips or repeats a minute; a preset runs at most once per scheduled minute
 // and never twice within a day of uptime. Minutes missed while Bloxkeep wasn't running aren't caught up. Nobody is asked
 // anything: a launch needing a confirmation (Multi-Roblox off, low RAM) is skipped and said.
+use bk_base::cmd::ScheduleForm;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -14,7 +15,6 @@ use std::{
 use serde_json::Value;
 
 use super::App;
-use super::controller::{bool_of, str_of};
 use super::presets::{same_vault, secs, short};
 use crate::core::{
     base::{Fail, Guid, Kind, Res, Stamp},
@@ -224,36 +224,28 @@ pub fn try_date(text: &str) -> Option<Wall> {
 }
 
 /// The form's "schedule" object checked; none when the page sent null (no schedule set up), the old one when it sent nothing.
-pub fn parse_schedule(a: &Value, old: Option<&PresetSchedule>) -> Res<Option<PresetSchedule>> {
-    match a.get("schedule") {
-        Some(Value::Null) => return Ok(None),
-        Some(Value::Object(_)) => {}
-        _ => return Ok(old.cloned()),
-    }
-    let sc = &a["schedule"];
+pub fn parse_schedule(given: &Option<Option<ScheduleForm>>, old: Option<&PresetSchedule>) -> Res<Option<PresetSchedule>> {
+    let sc = match given {
+        Some(None) => return Ok(None),
+        Some(Some(sc)) => sc,
+        None => return Ok(old.cloned()),
+    };
     let mut days: Vec<i32> = Vec::new();
-    if let Some(list) = sc.get("days").and_then(|d| d.as_array()) {
-        for d in list {
-            if let Some(n) = d.as_i64().filter(|n| (0..=6).contains(n)) {
-                if !days.contains(&(n as i32)) {
-                    days.push(n as i32);
-                }
-            }
+    for n in sc.days.iter().copied().filter(|n| (0..=6).contains(n)) {
+        if !days.contains(&(n as i32)) {
+            days.push(n as i32);
         }
-        days.sort();
     }
-    let stop = str_of(sc, "stop");
+    days.sort();
+    let stop = sc.stop.clone();
     let mut s = PresetSchedule {
-        enabled: bool_of(sc, "enabled"),
-        time: str_of(sc, "time").trim().to_string(),
-        date: str_of(sc, "date").trim().to_string(),
+        enabled: sc.enabled,
+        time: sc.time.trim().to_string(),
+        date: sc.date.trim().to_string(),
         days,
         stop: if stop == "after" || stop == "at" { stop } else { "never".to_string() },
-        stop_hours: match sc.get("stopHours") {
-            Some(v) if v.is_number() => v.as_f64().unwrap_or(0.0).clamp(0.0, MAX_STOP_HOURS),
-            _ => 0.0,
-        },
-        stop_time: str_of(sc, "stopTime").trim().to_string(),
+        stop_hours: sc.stop_hours.clamp(0.0, MAX_STOP_HOURS),
+        stop_time: sc.stop_time.trim().to_string(),
         last_run: old.map(|o| o.last_run.clone()).unwrap_or_default(),
         ..PresetSchedule::default()
     };

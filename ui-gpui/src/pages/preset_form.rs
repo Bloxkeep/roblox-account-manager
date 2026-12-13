@@ -4,12 +4,12 @@
 // schedule. The rules are PresetForm.tsx's and app.js's presetModal: what Save sends (savePreset's args) and what it
 // checks before. No browser pickers: choices are chips and switches, times are typed, a date typed or picked from
 // Bloxkeep's own calendar (calendar.rs).
-use bk_base::cmd::Cmd;
+use bk_base::cmd::{Cmd, PresetForm, ScheduleForm};
 use std::collections::HashSet;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::Value;
 use crate::val::s;
 use crate::time::{civil, day_short};
 use crate::ask::answer;
@@ -59,7 +59,6 @@ pub struct Form {
     afk: Option<bool>,
     rejoin: Option<bool>,
     rejoin_with: String,
-    profile: String,
     restart: i64,
     arrange: Option<bool>,
     /// "On joining a game": "" follows Settings, "show", "minimise".
@@ -319,7 +318,6 @@ pub fn open(r: &mut Root, p: Option<bk_base::state::PresetDto>, window: &mut Win
         afk: base.anti_afk,
         rejoin: base.auto_rejoin,
         rejoin_with: rejoin_with.clone(),
-        profile: base.profile.clone(),
         restart: base.restart_hours as i64,
         arrange: base.arrange,
         on_join: base.on_join.clone(),
@@ -445,7 +443,7 @@ fn choose(r: &mut Root, g: Value, window: &mut Window, cx: &mut Context<Root>) {
 }
 
 /// What Save sends (savePreset's args), or why it can't.
-fn collect(r: &Root, f: &Form, cx: &App) -> Result<Value, String> {
+fn collect(r: &Root, f: &Form, cx: &App) -> Result<PresetForm, String> {
     // (A game looked up without its link in the box, as a shot's: its link.)
     let place = match (input_text(&f.place, cx), f.game.as_ref().and_then(|g| g.get("placeId")).and_then(Value::as_i64)) {
         (p, Some(id)) if p.is_empty() => format!("https://www.roblox.com/games/{id}"),
@@ -467,39 +465,49 @@ fn collect(r: &Root, f: &Form, cx: &App) -> Result<Value, String> {
     // Its own Discord channel: none keeps the saved link, "" goes back to Settings' channel, a link replaces it.
     let link = input_text(&f.dc_link, cx);
     let discord = if !f.dc_own {
-        f.saved_discord.as_ref().map(|_| json!(""))
+        f.saved_discord.as_ref().map(|_| String::new())
     } else if !link.is_empty() {
-        Some(json!(link))
+        Some(link)
     } else if f.saved_discord.is_none() {
         return Err(r.tr("ps.dc.needLink"));
     } else {
         None
     };
-    let ids: Vec<&String> = f.order.iter().filter(|id| f.ticked.contains(*id)).collect();
+    let ids: Vec<String> = f.order.iter().filter(|id| f.ticked.contains(*id)).cloned().collect();
     let with_on = !place.is_empty() && server != "follow" && f.rejoin != Some(false);
     let with = if with_on && (f.rejoin_with.is_empty() || f.rejoin_with == "any" || f.ticked.contains(&f.rejoin_with)) { f.rejoin_with.clone() } else { String::new() };
     let schedule = if !f.sch_on && tm.is_none() {
-        Value::Null
+        None
     } else {
-        json!({
-            "enabled": f.sch_on,
-            "time": tm.unwrap_or_default(),
-            "days": if f.once { Vec::new() } else { WEEK.iter().copied().filter(|d| f.days.contains(d)).collect::<Vec<_>>() },
-            "date": if f.once { dt.unwrap_or_default() } else { String::new() },
-            "stop": f.stop,
-            "stopHours": if hours > 0. { hours } else { 0. },
-            "stopTime": st.unwrap_or_default(),
+        Some(ScheduleForm {
+            enabled: f.sch_on,
+            time: tm.unwrap_or_default(),
+            days: if f.once { Vec::new() } else { WEEK.iter().copied().filter(|d| f.days.contains(d)).map(i64::from).collect() },
+            date: if f.once { dt.unwrap_or_default() } else { String::new() },
+            stop: f.stop.to_string(),
+            stop_hours: if hours > 0. { hours } else { 0. },
+            stop_time: st.unwrap_or_default(),
         })
     };
-    let mut args = json!({
-        "id": f.id, "name": input_text(&f.name, cx), "placeInput": place, "server": server, "jobId": input_text(&f.job, cx), "followPlayer": input_text(&f.follow, cx),
-        "ids": ids, "delaySeconds": f.delay, "antiAfk": f.afk, "autoRejoin": f.rejoin, "rejoinWith": with, "profile": f.profile,
-        "restartHours": f.restart, "arrange": f.arrange, "onJoin": f.on_join, "macroId": f.macro_id, "schedule": schedule,
-    });
-    if let Some(d) = discord {
-        args["discordWebhook"] = d;
-    }
-    Ok(args)
+    Ok(PresetForm {
+        id: f.id.clone(),
+        name: input_text(&f.name, cx),
+        place_input: place,
+        server,
+        job_id: input_text(&f.job, cx),
+        follow_player: input_text(&f.follow, cx),
+        ids,
+        delay_seconds: f.delay,
+        anti_afk: f.afk,
+        auto_rejoin: f.rejoin,
+        rejoin_with: with,
+        restart_hours: f.restart,
+        arrange: f.arrange,
+        on_join: f.on_join.to_string(),
+        macro_id: f.macro_id.clone(),
+        discord_webhook: discord,
+        schedule: Some(schedule),
+    })
 }
 
 fn save(r: &mut Root, cx: &mut Context<Root>) {

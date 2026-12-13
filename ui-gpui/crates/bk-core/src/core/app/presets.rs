@@ -1,6 +1,7 @@
 // AppController.Presets.cs: launch presets: saved accounts, game and server kind, run from the dock or by schedule
 // (schedule.rs). Servers other than "any" and a fixed Job ID are picked when the preset runs, so a scheduled run needs
 // no page.
+use bk_base::cmd::{PresetForm, ScheduleForm};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -15,7 +16,7 @@ use serde_json::{Value, json};
 use super::{App, close_desk::Asked};
 // The server picker a preset hands the launch (LaunchAccountsAsync's pickServer).
 use super::launching::PickServer;
-use super::controller::{id_of, ids_of, long_of, opt_bool, opt_str, str_of};
+use super::controller::{guids, parse_guid};
 use super::schedule::{next_run, parse_schedule, schedule_dto};
 use crate::core::{
     base::{Cancel, Fail, Guid, Res, Stamp, new_guid},
@@ -231,9 +232,9 @@ impl App {
         }
     }
 
-    pub async fn save_preset(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub async fn save_preset(self: &Rc<Self>, a: &PresetForm) -> Res<Value> {
         let vault = self.held_vault().ok_or_else(|| Fail::user(l::t("Bloxkeep is locked.")))?;
-        let mut name = str_of(a, "name").trim().to_string();
+        let mut name = a.name.trim().to_string();
         if name.is_empty() {
             return Err(Fail::user(l::t("Give the preset a name.")));
         }
@@ -241,13 +242,13 @@ impl App {
             name = App::cut_text(&name, MAX_PRESET_NAME).trim_end().to_string();
         }
         let known: HashSet<Guid> = self.vault(|d| d.accounts.iter().map(|acc| acc.id).collect())?;
-        let ids: Vec<Guid> = ids_of(a).into_iter().filter(|id| known.contains(id)).collect();
+        let ids: Vec<Guid> = guids(&a.ids).into_iter().filter(|id| known.contains(id)).collect();
         if ids.is_empty() {
             return Err(Fail::user(l::t("Select at least one account.")));
         }
-        let place = str_of(a, "placeInput").trim().to_string();
+        let place = a.place_input.trim().to_string();
         // Without a game there's no server to choose; following a player needs none (their game is used).
-        let requested = str_of(a, "server");
+        let requested = a.server.clone();
         let server = if requested == "follow" {
             "follow".to_string()
         } else if place.is_empty() {
@@ -257,26 +258,26 @@ impl App {
         } else {
             "any".to_string()
         };
-        let job = if server == "job" { str_of(a, "jobId").trim().to_string() } else { String::new() };
+        let job = if server == "job" { a.job_id.trim().to_string() } else { String::new() };
         if server == "job" && job.is_empty() {
             return Err(Fail::user(l::t("Enter the server's Job ID.")));
         }
         // "Rejoin into": only with a game, and not for a preset that follows a player (its rejoins follow that player).
-        let mut rejoin_with = str_of(a, "rejoinWith").trim().to_string();
+        let mut rejoin_with = a.rejoin_with.trim().to_string();
         let with_ok = rejoin_with == "any" || Guid::parse_str(&rejoin_with).is_ok_and(|with| ids.contains(&with));
         if place.is_empty() || server == "follow" || !with_ok {
             rejoin_with = String::new();
         }
-        let delay = if a.get("delaySeconds").is_some_and(|v| v.is_number()) { Some(long_of(a, "delaySeconds").clamp(0, 120) as i32) } else { None };
+        let delay = a.delay_seconds.map(|d| d.clamp(0, 120) as i32);
         let profile = String::new();
         // A restart opens the same game again (or follows again); a preset without a game has nothing to restart.
         let restart_hours =
-            if (!place.is_empty() || server == "follow") && RESTART_CHOICES.contains(&(long_of(a, "restartHours") as i32)) { long_of(a, "restartHours") as i32 } else { 0 };
-        let form_id = id_of(a);
+            if (!place.is_empty() || server == "follow") && RESTART_CHOICES.contains(&(a.restart_hours as i32)) { a.restart_hours as i32 } else { 0 };
+        let form_id = parse_guid(&a.id).unwrap_or(Guid::nil());
         let old_schedule = self.vault(|d| d.settings.presets.iter().find(|p| p.id == form_id).and_then(|p| p.schedule.clone()))?;
-        let mut schedule = parse_schedule(a, old_schedule.as_ref())?;
+        let mut schedule = parse_schedule(&a.schedule, old_schedule.as_ref())?;
         // Its own Discord channel: absent keeps the one saved, "" goes back to Settings' one, a link replaces it.
-        let mut discord = opt_str(a, "discordWebhook").map(|d| d.trim().to_string());
+        let mut discord = a.discord_webhook.as_ref().map(|d| d.trim().to_string());
         if let Some(d) = discord.clone().filter(|d| !d.is_empty()) {
             discord = Some(discord_webhook::try_normalize(Some(&d)).ok_or_else(|| {
                 Fail::user(l::t(
@@ -288,7 +289,7 @@ impl App {
         // Checked now, so a typo shows while saving rather than when the preset runs.
         let mut followed: Option<RobloxUser> = None;
         if server == "follow" {
-            let who = str_of(a, "followPlayer").trim().trim_start_matches('@').trim().to_string();
+            let who = a.follow_player.trim().trim_start_matches('@').trim().to_string();
             followed = Some(self.look_up_player(&who).await?.ok_or_else(|| Fail::user(l::f("Roblox has no player called {0}.", &[&who])))?);
         }
         let mut game_name = String::new();
@@ -306,12 +307,12 @@ impl App {
 
         let live_schedule = self.vault(|d| d.settings.presets.iter().find(|p| p.id == form_id).map(|p| p.schedule.clone()))?;
         App::catch_up_schedule(schedule.as_mut(), live_schedule.clone().flatten().as_ref());
-        let anti_afk = opt_bool(a, "antiAfk");
-        let auto_rejoin = opt_bool(a, "autoRejoin");
-        let arrange = opt_bool(a, "arrange");
-        let on_join = on_join_value(&str_of(a, "onJoin")).to_string();
+        let anti_afk = a.anti_afk;
+        let auto_rejoin = a.auto_rejoin;
+        let arrange = a.arrange;
+        let on_join = on_join_value(&a.on_join).to_string();
         // A macro that is there (one deleted since the form opened is dropped).
-        let macro_id = Guid::parse_str(str_of(a, "macroId").trim()).ok().filter(|id| self.vault(|d| d.settings.macros.iter().any(|m| m.id == *id)).unwrap_or(false));
+        let macro_id = Guid::parse_str(a.macro_id.trim()).ok().filter(|id| self.vault(|d| d.settings.macros.iter().any(|m| m.id == *id)).unwrap_or(false));
         let schedule_for_save = schedule.clone();
         // (preset id, its Discord link changed, its schedule changed today)
         let saved: Res<(Guid, bool, bool)> = self.vault_mut(|d| {
@@ -499,10 +500,16 @@ impl App {
         };
         if s.enabled != enabled {
             log::note(&format!("Preset {}: schedule switched {}.", short(&id), if enabled { "on" } else { "off" }));
-            let form = json!({
-                "schedule": { "enabled": enabled, "time": s.time, "days": s.days, "date": s.date, "stop": s.stop, "stopHours": s.stop_hours, "stopTime": s.stop_time },
-            });
-            let parsed = parse_schedule(&form, Some(&s))?;
+            let form = ScheduleForm {
+                enabled,
+                time: s.time.clone(),
+                days: s.days.iter().map(|d| i64::from(*d)).collect(),
+                date: s.date.clone(),
+                stop: s.stop.clone(),
+                stop_hours: s.stop_hours,
+                stop_time: s.stop_time.clone(),
+            };
+            let parsed = parse_schedule(&Some(Some(form)), Some(&s))?;
             let stored = parsed.clone();
             self.vault_mut(|d| {
                 if let Some(p) = d.settings.presets.iter_mut().find(|p| p.id == id) {
