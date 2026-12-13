@@ -83,10 +83,9 @@ fn st(r: &Root) -> &bk_base::state::SettingsDto {
     r.state.set()
 }
 
-/// The PC's threads as this page has read them: from the state's top level, which has no cores (the settings carry
-/// them), so always 0; kept so while the state's shape changes.
-fn threads(_r: &Root) -> i64 {
-    0
+/// The PC's threads (the settings' cores, as the core measured them); 0 while unknown.
+fn threads(r: &Root) -> i64 {
+    st(r).cores.get("logical").and_then(Value::as_i64).unwrap_or(0)
 }
 
 /// What Easy setup will change for `target` accounts at once: the mode, the leanest drawing, the gap between windows
@@ -180,9 +179,8 @@ fn plan(r: &Root, target: i64, keep_look: bool, cx: &App) -> Plan {
         patch["restartAboveMb"] = json!(at);
         rows.push(r.i18n.tv("es.do.restart", &[("v", &crate::pages::accounts::mb_text(at as f64))]));
     }
-    // (Read from the settings, which have no multiInstance (Multi-Roblox is the state's multi), so never off; kept so
-    // while the state's shape changes.)
-    let multi_off = false && target > 1;
+    // (More than one window needs Multi-Roblox on.)
+    let multi_off = !r.state.multi.enabled && target > 1;
     Plan { best, mode, patch, rows, over, multi_off }
 }
 

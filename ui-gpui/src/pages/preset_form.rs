@@ -1105,9 +1105,14 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     }
     let with_box = select(root, cx, "ps-with", vec![(None, with_items)], &with_sel, |f, v| f.rejoin_with = v.to_string());
     // The macros there are, by name; one deleted since shows as none.
-    // (This list was read from the state's top level, which has no macros (they are under its settings), so it has
-    // always been empty; kept so while the state's shape changes.)
-    let macros: Vec<(String, String)> = Vec::new();
+    let macros: Vec<(String, String)> = root
+        .state
+        .set()
+        .macros
+        .iter()
+        .filter_map(|m| Some((m.get("id")?.as_str()?.to_string(), m.get("name").and_then(Value::as_str).unwrap_or_default().to_string())))
+        .filter(|(id, _)| !id.is_empty())
+        .collect();
     let macro_sel = if macros.iter().any(|(id, _)| *id == f.macro_id) { f.macro_id.clone() } else { String::new() };
     let mut macro_items = vec![(String::new(), root.tr("ps.opt.macroNone"), false)];
     macro_items.extend(macros.into_iter().map(|(id, name)| (id, name, false)));
