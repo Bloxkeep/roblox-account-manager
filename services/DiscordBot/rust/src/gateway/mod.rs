@@ -407,6 +407,8 @@ impl G {
         // The PCs that had Watch remotely on that day, each once.
         sql.exec("CREATE TABLE IF NOT EXISTS watchers (day TEXT PRIMARY KEY, n INTEGER NOT NULL)", &[])?;
         sql.exec("CREATE TABLE IF NOT EXISTS ages (day TEXT NOT NULL, age TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, age))", &[])?;
+        // PCs in each update state a day (online.rs UPDATES).
+        sql.exec("CREATE TABLE IF NOT EXISTS updates (day TEXT NOT NULL, state TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, state))", &[])?;
         sql.exec("CREATE TABLE IF NOT EXISTS removals (day TEXT NOT NULL, why TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, why))", &[])?;
         // Removals by how long the PC had Bloxkeep (kind "age") and by the version removed ("app"), when the uninstaller says.
         sql.exec(

@@ -67,6 +67,7 @@ impl G {
         // Counted among the day's people once (a restart forgets that it was: the day's list then says so), and only then
         // by how long it has had Bloxkeep and as a new install, so a beat sent again counts nothing twice.
         let counted = self.m.borrow().here.get(&id).map(|h| js::get(h, "counted").clone()).unwrap_or(Value::Null);
+        let updated = self.m.borrow().here.get(&id).map(|h| js::get(h, "update").clone()).unwrap_or(Value::Null);
         if counted != Value::String(day.clone()) && self.note_person(&id, now, true).await? {
             if js::truthy(js::get(b, "age")) {
                 sql.exec("INSERT INTO ages (day, age, n) VALUES (?, ?, 1) ON CONFLICT (day, age) DO UPDATE SET n = n + 1", &[day.clone().into(), js::get(b, "age").clone()])?;
@@ -76,6 +77,13 @@ impl G {
                 if js::truthy(js::get(b, "back")) {
                     sql.exec("INSERT INTO returns (day, n) VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET n = n + 1", &[day.clone().into()])?;
                 }
+            }
+        }
+        // Each update state a PC is in counts once a day for it (the day's list, under a key of its own); looked at only
+        // when it changes or the day does.
+        if let Some(update) = js::get(b, "update").as_str().map(str::to_string) {
+            if (updated.as_str() != Some(update.as_str()) || counted != Value::String(day.clone())) && self.note_person(&format!("update:{update}:{id}"), now, false).await? {
+                sql.exec("INSERT INTO updates (day, state, n) VALUES (?, ?, 1) ON CONFLICT (day, state) DO UPDATE SET n = n + 1", &[day.clone().into(), update.into()])?;
             }
         }
         if js::truthy(js::get(b, "watching")) && self.note_person(&format!("watch:{id}"), now, false).await? {
@@ -103,6 +111,7 @@ impl G {
                 ("name", f("name")),
                 ("theme", f("theme")),
                 ("watching", f("watching")),
+                ("update", f("update")),
                 ("since", since),
             ]);
             m.here.insert(id.clone(), h);
@@ -309,6 +318,11 @@ impl G {
         let watchers = by_day("watchers")?;
         let mut ages: Map<String, Value> = Map::new();
         let mut why: Map<String, Value> = Map::new();
+        let mut updates: Map<String, Value> = Map::new();
+        for r in sql.exec("SELECT * FROM updates WHERE day >= ?", &[first.clone()])? {
+            let e = updates.entry(js::string(js::get(&r, "day"))).or_insert_with(|| json!({}));
+            e[js::string(js::get(&r, "state"))] = js::get(&r, "n").clone();
+        }
         for r in sql.exec("SELECT * FROM ages WHERE day >= ?", &[first.clone()])? {
             let e = ages.entry(js::string(js::get(&r, "day"))).or_insert_with(|| json!({}));
             e[js::string(js::get(&r, "age"))] = js::get(&r, "n").clone();
@@ -340,6 +354,7 @@ impl G {
                     ("returns", returns.get(day).map(|r| js::get(r, "n").clone()).filter(|v| !v.is_null()).unwrap_or(Value::from(0))),
                     ("watchers", watchers.get(day).map(|r| js::get(r, "n").clone()).filter(|v| !v.is_null()).unwrap_or(Value::from(0))),
                     ("ages", ages.get(day).cloned().unwrap_or_else(|| json!({}))),
+                    ("updates", updates.get(day).cloned().unwrap_or_else(|| json!({}))),
                     ("removed", js::n(removed)),
                     ("why", why.get(day).cloned().unwrap_or_else(|| json!({}))),
                     ("goneAges", gone_ages.get(day).cloned().unwrap_or_else(|| json!({}))),
@@ -351,6 +366,7 @@ impl G {
         let for_minutes = (self.online_for(self.beat_every(count)) / 60_000.0 + 0.5).floor();
         let apps = tally("app");
         let languages = tally("lang");
+        let updates_now = tally("update");
         Ok(obj(vec![
             ("now", js::n(count)),
             ("watching", Value::from(watching)),
@@ -360,6 +376,7 @@ impl G {
             ("days", Value::Array(shown)),
             ("apps", apps),
             ("languages", languages),
+            ("updatesNow", updates_now),
             ("community", without_ranked(&self.community(now))),
         ]))
     }

@@ -78,6 +78,11 @@ pub const WHY: [&str; 7] = ["broken", "signin", "launch", "antivirus", "unneeded
 // shown is the sums ("Playing now", the radar, the board), none of it written down.
 /** Why an account dropped out, for the radar: kicked by the game, connection lost, server shut down, couldn't join. */
 pub const DROPS: [&str; 4] = ["kick", "lost", "shutdown", "join"];
+
+/** Where a PC's updating stands, as the app's beat says it (App::update_state): on the version out, downloading one,
+ * one waiting to install, GitHub's hourly limit, the download stopped by its antivirus, offline, another failure, a copy
+ * that can't update itself, updates turned off, an update that failed to start. */
+pub const UPDATES: [&str; 10] = ["current", "getting", "waiting", "limit", "blocked", "offline", "error", "none", "off", "failed"];
 /** A name on the alts board: 2 to 20 letters, digits, spaces, dots, dashes, underscores, starting with a letter or digit. */
 fn board_name(s: &str) -> bool {
     static BOARD: OnceLock<Regex> = OnceLock::new();
@@ -200,6 +205,7 @@ pub fn read_beat(body: &Value) -> Option<Value> {
         ("theme", theme),
         // Watch remotely on (its private link is up): counted; the link itself is never sent.
         ("watching", Value::Bool(at("watching") == &Value::Bool(true))),
+        ("update", if one_of(&UPDATES, at("update")) { at("update").clone() } else { Value::Null }),
     ]))
 }
 
@@ -538,6 +544,12 @@ pub fn online_message(o: &Value, link: Option<&str>, bot: &Value, full: bool, ga
             lines.push(format!("Versions {versions}"));
         }
         lines.push(format!("Watch remotely {} now · {} today", count(or(js::get(o, "watching"), &zero), "PC", "PCs"), count(or(js::get(t, "watchers"), &zero), "PC", "PCs")));
+        // Updating: PCs in each state today (one that moved from one to another counts in both), the ones now beside.
+        let updates_today = UPDATES.iter().filter(|u| js::number(js::get(js::get(t, "updates"), u)) > 0.0).map(|u| format!("{u} **{}**", tpl(js::get(t, "updates"), u))).collect::<Vec<_>>();
+        if !updates_today.is_empty() {
+            let now_in = js::get(o, "updatesNow").as_array().cloned().unwrap_or_default().iter().filter(|r| js::get(r, "name").is_string()).map(|r| format!("{} {}", tpl(r, "name"), tpl(r, "n"))).collect::<Vec<_>>().join(", ");
+            lines.push(format!("Updating today: {}{}", updates_today.join(", "), if now_in.is_empty() { String::new() } else { format!(" (now: {now_in})") }));
+        }
         if !gaps.is_empty() {
             let said = gaps
                 .iter()
@@ -601,4 +613,19 @@ pub fn online_message(o: &Value, link: Option<&str>, bot: &Value, full: bool, ga
 // /online.json with the same key every 30 seconds. English, or Vietnamese for a Vietnamese browser.
 pub fn dashboard_page() -> &'static str {
     include_str!("../data/dashboard.html")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_beat_keeps_a_known_update_state_only() {
+        let beat = |update: Value| read_beat(&json!({ "id": "0123456789abcdef0123456789abcdef", "app": "1.1.11", "language": "en", "update": update })).unwrap();
+        assert_eq!(beat(json!("blocked"))["update"], json!("blocked"));
+        assert_eq!(beat(json!("offline"))["update"], json!("offline"));
+        assert_eq!(beat(json!("hacked"))["update"], Value::Null);
+        assert_eq!(beat(json!(3))["update"], Value::Null);
+    }
 }
