@@ -1557,7 +1557,7 @@ pub fn private_pictures(cookie: &str, place: i64, ids: &[i64]) -> Result<HashMap
     let mut got = HashMap::new();
     for part in ids.chunks(50) {
         let body = Value::Array(part.iter().map(|i| serde_json::json!({ "assetId": i, "requestId": i.to_string(), "assetType": "Image" })).collect());
-        let url = "https://assetdelivery.roblox.com/v1/assets/batch";
+        let url = &*routed("https://assetdelivery.roblox.com/v1/assets/batch", Some(cookie));
         let configure = |req: &mut HttpRequest| {
             plumb(req, Some(cookie));
             req.add_header("Roblox-Place-Id", &place.to_string());

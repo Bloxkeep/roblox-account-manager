@@ -1147,6 +1147,26 @@ static PICTURE_KEY: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::def
 /// Private pictures met before there was an account to ask them as (`picture_key` asks them when one comes).
 static PRIVATE_WAITING: LazyLock<Mutex<BTreeSet<i64>>> = LazyLock::new(Default::default);
 
+/// When private pictures were last asked again (`retry_private`).
+static PRIVATE_TRIED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// Private pictures an ask couldn't reach Roblox for, asked again a minute after the last try (called each second
+/// while Game stats is open).
+pub fn retry_private() {
+    if PICTURE_KEY.hold().is_none() || PRIVATE_WAITING.hold().is_empty() {
+        return;
+    }
+    {
+        let mut tried = PRIVATE_TRIED.hold();
+        if tried.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+            return;
+        }
+        *tried = Some(std::time::Instant::now());
+    }
+    let waiting: Vec<i64> = std::mem::take(&mut *PRIVATE_WAITING.hold()).into_iter().collect();
+    crate::threads::run(move || private_icons(&waiting));
+}
+
 /// No account to read private pictures as yet (the app asks the core for one: `picture_key`).
 pub fn wants_picture_key() -> bool {
     PICTURE_KEY.hold().is_none()
@@ -1208,7 +1228,11 @@ fn private_icons(ids: &[i64]) {
                 }
                 ICONS.hold().extend(got.into_iter().map(|(k, v)| (k, Some(v))));
             }
-            Err(why) => crate::hooks::note(&format!("Game stats pictures: place {place}'s private pictures not given ({why}).")),
+            Err(why) => {
+                // (Asked again a minute on: a network that dropped for a moment left them unasked for the run.)
+                PRIVATE_WAITING.hold().extend(&wanted);
+                crate::hooks::note(&format!("Game stats pictures: place {place}'s private pictures not given ({why})."));
+            }
         }
     }
     crate::hooks::note(&format!("Game stats pictures: {asked} private pictures asked, {found} given ({places} places)."));

@@ -2499,6 +2499,9 @@ impl Root {
         }
         // Game stats and Find items read a game's private pictures as an account of the vault (its main one, else the
         // first signed in: the core's robloxSignIn with no account named), asked once until one is had.
+        if matches!(self.page, Page::Farm | Page::Find) && !self.state.is_null() && !self.locked() {
+            crate::game_stats::retry_private();
+        }
         if matches!(self.page, Page::Farm | Page::Find) && !self.state.is_null() && !self.locked() && crate::game_stats::wants_picture_key() {
             thread_local! { static ASKED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
             if ASKED.with(|a| a.get()).is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(30)) {
