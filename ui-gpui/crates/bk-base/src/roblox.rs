@@ -1569,14 +1569,25 @@ pub fn private_pictures(cookie: &str, place: i64, ids: &[i64]) -> Result<HashMap
             return Err(refused(url, r.status, &r));
         }
         let d: Value = serde_json::from_str(&read_text(&r)?).map_err(|e| e.to_string())?;
+        let mut refused: Option<String> = None;
         for one in d.as_array().into_iter().flatten() {
             let id = one.get("requestId").and_then(Value::as_str).and_then(|s| s.parse::<i64>().ok());
-            let at = one.get("locations").and_then(Value::as_array).and_then(|l| l.first()).and_then(|l| l.get("location")).and_then(Value::as_str);
-            if let (Some(id), Some(at)) = (id, at)
-                && at.starts_with("https://")
-            {
-                got.insert(id, at.to_string());
+            // (The answer's own "location"; an older one listed them under "locations".)
+            let at = one
+                .get("location")
+                .and_then(Value::as_str)
+                .or_else(|| one.get("locations").and_then(Value::as_array).and_then(|l| l.first()).and_then(|l| l.get("location")).and_then(Value::as_str));
+            match (id, at) {
+                (Some(id), Some(at)) if at.starts_with("https://") => {
+                    got.insert(id, at.to_string());
+                }
+                _ => {
+                    refused.get_or_insert_with(|| one.get("errors").map(Value::to_string).unwrap_or_default());
+                }
             }
+        }
+        if let Some(why) = refused.filter(|w| !w.is_empty()) {
+            crate::hooks::note(&format!("Game stats pictures: Roblox refused some for place {place}: {}", why.chars().take(200).collect::<String>()));
         }
     }
     Ok(got)
