@@ -384,7 +384,7 @@ impl App {
             return Ok(Value::Null);
         };
         write_theme_file(&theme, &chosen)?;
-        Ok(json!({ "saved": file_name(&chosen) }))
+        Ok(serde_json::to_value(bk_base::reply::ThemeExported { saved: file_name(&chosen).to_string() })?)
     }
 
     pub async fn import_theme(&self) -> Res<Value> {

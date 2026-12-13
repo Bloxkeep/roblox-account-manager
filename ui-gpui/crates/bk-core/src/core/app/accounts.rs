@@ -1371,10 +1371,15 @@ impl App {
         if !newly_banned.is_empty() && self.is_vault(&vault) {
             self.notify_banned(banned_now);
         }
-        Ok(json!({
-            "ok": ok, "bad": bad, "failed": failed, "refused": refused.len(), "moderated": moderated, "refusedIds": refused,
-            "banned": banned_count,
-        }))
+        Ok(serde_json::to_value(bk_base::reply::AccountsChecked {
+            ok: ok as i64,
+            bad: bad as i64,
+            failed: failed as i64,
+            refused: refused.len() as i64,
+            moderated: moderated as i64,
+            refused_ids: refused,
+            banned: banned_count as i64,
+        })?)
     }
 
     pub fn copy(&self, id: Guid, field: &str) -> Res<Value> {

@@ -12,7 +12,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{chips, group, row, switch};
 use crate::ask::answer;
@@ -656,8 +656,8 @@ fn saved_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
                     let id = ex_id.clone();
                     let _ = t.update(cx, |r, cx| {
                         r.ask(Cmd::ExportTheme { id: id.to_string() }, cx, |r, v| {
-                            if let Some(file) = v.get("saved").and_then(Value::as_str) {
-                                let text = r.i18n.tv("ct.exported", &[("file", file)]);
+                            if let Ok(done) = serde_json::from_value::<bk_base::reply::ThemeExported>(v) {
+                                let text = r.i18n.tv("ct.exported", &[("file", &done.saved)]);
                                 r.ok(text);
                             }
                         })

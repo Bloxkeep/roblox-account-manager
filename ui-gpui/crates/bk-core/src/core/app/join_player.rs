@@ -2,6 +2,7 @@
 //! are comes from presence asked with each selected account's own sign-in until one is shown the server (Roblox shows it
 //! only to people the player's privacy lets join). Bloxkeep never works around that (no follow, no friend request).
 //! (AppController.JoinPlayer.cs)
+use bk_base::reply::PlayerFound;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -10,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{
     App,
@@ -93,7 +94,7 @@ impl App {
             return Err(Fail::user(l::t("Bloxkeep was locked.")));
         }
         let Some(user) = user else {
-            return Ok(json!({ "status": "notFound", "name": input }));
+            return Ok(serde_json::to_value(PlayerFound { status: "notFound".into(), name: input, ..Default::default() })?);
         };
         self.remember_player(&user.name);
 
@@ -128,15 +129,15 @@ impl App {
             }
         }
         let found = status == "found";
-        Ok(json!({
-            "status": status,
-            "userId": user.id,
-            "name": user.name,
-            "displayName": user.display_name,
-            "placeId": if found { seen.place_id } else { None },
-            "jobId": if found { seen.job_id.clone() } else { None },
-            "game": game,
-        }))
+        Ok(serde_json::to_value(PlayerFound {
+            status: status.to_string(),
+            user_id: Some(user.id),
+            name: user.name,
+            display_name: Some(user.display_name),
+            place_id: if found { seen.place_id } else { None },
+            job_id: if found { seen.job_id.clone() } else { None },
+            game,
+        })?)
     }
 
     /// An account that can ask Roblox where someone is: signed in to Roblox (not Roblox VNG, whose ids are another count).

@@ -4,14 +4,13 @@
 // warnings ask first, and with "look them up again" ticked a rejoin goes wherever that player is by then. Names looked
 // up before are offered again (the app's recentPlayers), each with a way to forget it.
 
+use bk_base::reply::PlayerFound;
 use bk_base::cmd::Cmd;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
-use crate::val::s;
 
 #[derive(Default)]
 pub struct Data {
@@ -80,7 +79,8 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             }
             match answer {
                 Ok(Ok(v)) if v.is_object() => {
-                    let (name, shown, status) = (s(&v, "name"), s(&v, "displayName"), s(&v, "status"));
+                    let v: PlayerFound = serde_json::from_value(v).unwrap_or_default();
+                    let (name, shown, status) = (v.name.as_str(), v.display_name.as_deref().unwrap_or_default(), v.status.as_str());
                     let who = if !shown.is_empty() && shown != name {
                         format!("{shown} (@{name})")
                     } else if name.is_empty() {
@@ -99,12 +99,15 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         r.join.open = false;
                         r.join.msg = None;
                         let n = ids.len() as i64;
-                        let place = v.get("placeId").and_then(Value::as_i64).unwrap_or(0);
-                        let game = if s(&v, "game").is_empty() { r.i18n.tv("dock.placeN", &[("id", &place.to_string())]) } else { s(&v, "game").to_string() };
+                        let place = v.place_id.unwrap_or(0);
+                        let game = match v.game.as_deref().filter(|g| !g.is_empty()) {
+                            Some(g) => g.to_string(),
+                            None => r.i18n.tv("dock.placeN", &[("id", &place.to_string())]),
+                        };
                         r.toast = Some((r.i18n.tn("jp.found", n, &[("name", &who), ("game", &game), ("n", &n.to_string())]), "info".into()));
                         let args = Cmd::JoinServer {
-                            ids: ids.clone(), place_id: place, job_id: s(&v, "jobId").to_string(), force: false, follow: Some(r.join.follow),
-                            follow_user_id: v.get("userId").and_then(Value::as_i64).unwrap_or(0), follow_name: name.to_string(),
+                            ids: ids.clone(), place_id: place, job_id: v.job_id.clone().unwrap_or_default(), force: false, follow: Some(r.join.follow),
+                            follow_user_id: v.user_id.unwrap_or(0), follow_name: name.to_string(),
                         };
                         r.launch(args, false, cx);
                     }

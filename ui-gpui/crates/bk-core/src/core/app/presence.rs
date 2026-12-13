@@ -8,7 +8,7 @@ use std::{
 };
 
 use futures::StreamExt;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{
     App,
@@ -68,7 +68,7 @@ impl App {
             return Ok(Value::Null);
         };
         if self.controller.presence_busy.get() {
-            return Ok(json!({ "skipped": true })); // one is under way; its answer is on its way to the page
+            return Ok(serde_json::to_value(bk_base::reply::PresenceSkipped { skipped: true })?); // one is under way; its answer is on its way to the page
         }
         // In the background (nobody is looking) only the clients open here whose log isn't followed are asked — auto-rejoin
         // relies on their status — and everyone else waits for the full round every few minutes.

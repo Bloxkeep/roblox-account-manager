@@ -32,3 +32,51 @@ pub struct AddResult {
     pub label: String,
     pub merged: bool,
 }
+
+/// findPlayer: where the player is. `status` "found" (then the server: `place_id`, `job_id`, `game`), "notFound",
+/// or why they can't be joined (offline, website, studio, hidden).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlayerFound {
+    pub status: String,
+    /// None when no such name was found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<i64>,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game: Option<String>,
+}
+
+/// checkAccounts: how the sign-ins checked went. `refused`: Roblox refused that many (`moderated` of them moderated);
+/// `banned`: accounts newly found banned.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AccountsChecked {
+    pub ok: i64,
+    pub bad: i64,
+    pub failed: i64,
+    pub refused: i64,
+    pub moderated: i64,
+    pub refused_ids: Vec<Guid>,
+    pub banned: i64,
+}
+
+/// refreshPresence: `skipped` when one was already under way (no answer at all otherwise).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PresenceSkipped {
+    pub skipped: bool,
+}
+
+/// exportTheme: the file's name it was saved as (no answer when the save was called off).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeExported {
+    pub saved: String,
+}

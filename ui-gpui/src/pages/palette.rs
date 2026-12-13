@@ -438,21 +438,18 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
         Run::Add => r.add_account(cx),
         // How many are signed in, how many need signing in again, how many couldn't be asked (app.js's checkAccounts).
         Run::CheckAll => r.ask(Cmd::CheckAccounts { ids: vec![] }, cx, |r, v| {
-            if !v.is_object() {
-                return;
-            }
-            let n = |k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0);
-            let (ok, bad, failed, refused) = (n("ok"), n("bad"), n("failed"), n("refused"));
+            let Ok(v) = serde_json::from_value::<bk_base::reply::AccountsChecked>(v) else { return };
+            let (ok, bad, failed, refused) = (v.ok, v.bad, v.failed, v.refused);
             let mut text = r.i18n.tn(if failed > 0 { "t.checkedFail" } else { "t.checked" }, bad, &[("ok", &ok.to_string()), ("bad", &bad.to_string()), ("f", &failed.to_string())]);
             if refused > 0 {
-                let key = if n("moderated") == refused { "t.checkedModerated" } else { "t.checkedRefused" };
+                let key = if v.moderated == refused { "t.checkedModerated" } else { "t.checkedRefused" };
                 text = format!("{text} {}", r.i18n.tn(key, refused, &[("n", &refused.to_string())]));
             }
             r.toast = Some((text, if bad > 0 || refused > 0 { "warn" } else { "ok" }.into()));
         }),
         // Done shows on the cards themselves; only a click that did nothing is said.
         Run::Refresh => r.ask(Cmd::RefreshPresence, cx, |r, v| {
-            if v.get("skipped").and_then(Value::as_bool) == Some(true) {
+            if serde_json::from_value::<bk_base::reply::PresenceSkipped>(v).is_ok_and(|x| x.skipped) {
                 r.toast = Some((r.tr("t.refreshBusy"), "info".into()));
             }
         }),
