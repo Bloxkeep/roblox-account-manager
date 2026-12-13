@@ -1366,9 +1366,8 @@ impl Root {
         // knows its game.)
         #[cfg(feature = "shot")]
         {
-            let id_of = |a: &Value| a.get("id").and_then(Value::as_str).map(str::to_string);
-            let idle: Vec<String> = r.accounts().iter().filter(|a| pages::accounts::can_play(a) && a.get("banned").and_then(Value::as_bool) != Some(true)).filter_map(id_of).take(2).collect();
-            let banned = r.accounts().iter().filter(|a| a.get("banned").and_then(Value::as_bool) == Some(true)).find_map(id_of);
+            let idle: Vec<String> = r.accounts().iter().filter(|a| pages::accounts::can_play(a) && !a.banned).map(|a| a.id.clone()).take(2).collect();
+            let banned = r.accounts().iter().find(|a| a.banned).map(|a| a.id.clone());
             match which.as_str() {
                 // (Two, as the app asks about Multi-Roblox only when more than one window opens.)
                 "launch" => return r.launch("launch", json!({ "ids": idle }), false, cx),
@@ -1765,7 +1764,7 @@ impl Root {
                 .accounts()
                 .iter()
                 .filter(|a| names.split(',').any(|n| n.trim() == pages::accounts::label(a)))
-                .filter_map(|a| a.get("id").and_then(Value::as_str).map(str::to_string))
+                .map(|a| a.id.clone())
                 .collect();
             self.selected.extend(ids);
             // BLOXKEEP_SHOT_MORE=1: with their "more" menu open. BLOXKEEP_SHOT_PICKER=1: with the game list open.
@@ -1999,7 +1998,7 @@ impl Root {
                 // (The main account's tick list open, the first account ticked.)
                 "main-pick" => {
                     self.settings.part = Part::Perf;
-                    self.settings.main_pick = Some(self.accounts().iter().take(1).filter_map(|a| a.get("id").and_then(Value::as_str).map(str::to_string)).collect());
+                    self.settings.main_pick = Some(self.accounts().iter().take(1).map(|a| a.id.clone()).collect());
                 }
                 "dc-link" => {
                     self.settings.part = Part::Discord;
@@ -2040,7 +2039,7 @@ impl Root {
                 }
             }
             if std::env::var("BLOXKEEP_SHOT_OPEN").is_ok() {
-                self.stats.open = self.accounts().first().and_then(|a| a.get("id")).and_then(Value::as_str).map(str::to_string);
+                self.stats.open = self.accounts().first().map(|a| a.id.clone());
             }
         }
         #[cfg(feature = "shot")]
@@ -2051,7 +2050,7 @@ impl Root {
         // (counted from 1) open.
         #[cfg(feature = "shot")]
         if let (Ok(id), true) = (std::env::var("BLOXKEEP_SHOT_MACRO"), self.auto.macro_form.is_none() && !self.accounts().is_empty()) {
-            let m = self.state.pointer("/settings/macros").and_then(Value::as_array).and_then(|l| l.iter().find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())).cloned());
+            let m = self.state.set().macros.iter().find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())).cloned();
             pages::macro_form::open(self, m, window, cx);
             if let Ok(n) = std::env::var("BLOXKEEP_SHOT_STEP").map(|v| v.parse::<usize>().unwrap_or(1)) {
                 pages::macro_form::shot_step(self, n.saturating_sub(1), window, cx);
@@ -2064,7 +2063,7 @@ impl Root {
         // BLOXKEEP_SHOT_PRESET=p1 (a preset's id) or "new": the preset form open.
         #[cfg(feature = "shot")]
         if let (Ok(id), true) = (std::env::var("BLOXKEEP_SHOT_PRESET"), self.auto.form.is_none() && !self.accounts().is_empty()) {
-            let p = self.state.pointer("/settings/presets").and_then(Value::as_array).and_then(|l| l.iter().find(|p| p.get("id").and_then(Value::as_str) == Some(id.as_str())).cloned());
+            let p = self.state.set().presets.iter().find(|p| p.get("id").and_then(Value::as_str) == Some(id.as_str())).cloned();
             pages::preset_form::open(self, p, window, cx);
             // BLOXKEEP_SHOT_PRESET_FIND="blox": the form's game box searched for those words.
             if let Ok(q) = std::env::var("BLOXKEEP_SHOT_PRESET_FIND") {
@@ -2132,7 +2131,7 @@ impl Root {
                     .accounts()
                     .iter()
                     .filter(|a| pages::accounts::can_join_game(a))
-                    .filter_map(|a| a.get("id").and_then(Value::as_str).map(str::to_string))
+                    .map(|a| a.id.clone())
                     .take(2)
                     .collect();
                 self.games.picking = Some((open_id, ticked));

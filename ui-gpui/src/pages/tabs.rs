@@ -655,7 +655,7 @@ pub fn shot_open(r: &mut Root, more: usize) {
     if r.tabs.list.len() > 1 {
         return;
     }
-    let ids: Vec<String> = friends::able(r).iter().skip(1).take(more).map(|a| s(a, "id").to_string()).collect();
+    let ids: Vec<String> = friends::able(r).iter().skip(1).take(more).map(|a| a.id.clone()).collect();
     for id in ids {
         open(r, id);
     }

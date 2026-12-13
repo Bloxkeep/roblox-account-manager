@@ -822,12 +822,12 @@ pub fn shot_layer(r: &Root, window: &mut Window, cx: &mut Context<Root>) -> Opti
             if accounts.is_empty() {
                 return None;
             }
-            let name = |a: &Value| a.get("username").and_then(Value::as_str).unwrap_or("player").to_string();
-            let acc: Vec<Value> = accounts.iter().take(6).enumerate().map(|(i, a)| json!({ "id": a.get("id"), "name": name(a), "running": i < 2, "avatar": a.get("avatarUrl") })).collect();
+            let name = |a: &crate::shell::AccountDto| if a.username.is_empty() { "player".to_string() } else { a.username.clone() };
+            let acc: Vec<Value> = accounts.iter().take(6).enumerate().map(|(i, a)| json!({ "id": a.id, "name": name(a), "running": i < 2, "avatar": a.avatar_url })).collect();
             let games = ["Blox Fruits", "Grow a Garden", "Blox Fruits"];
             let mbs = [1180, 960, 1420];
             let clients: Vec<Value> =
-                accounts.iter().take(3).enumerate().map(|(i, a)| json!({ "id": a.get("id"), "name": name(a), "game": games[i], "pid": 4100 + i, "ramMb": mbs[i], "avatar": a.get("avatarUrl") })).collect();
+                accounts.iter().take(3).enumerate().map(|(i, a)| json!({ "id": a.id, "name": name(a), "game": games[i], "pid": 4100 + i, "ramMb": mbs[i], "avatar": a.avatar_url })).collect();
             let locked = kind == "panel-locked";
             let state = json!({
                 "open": !locked, "multi": "ready", "multiOnly": false, "robloxCount": clients.len(), "ramMb": 3560, "miniOpen": false,

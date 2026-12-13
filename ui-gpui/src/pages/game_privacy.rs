@@ -512,7 +512,7 @@ pub fn button(root: &Root, place: i64, first: Option<String>, cx: &mut Context<R
 #[cfg(feature = "shot")]
 pub fn shot_open(r: &mut Root, place: i64, cx: &mut Context<Root>) {
     save_pick(place, &Pick { on: true, online: Some("NoOne".into()), join: Some("Friends".into()) });
-    let first = r.accounts().iter().map(|a| s(a, "id").to_string()).next();
+    let first = r.accounts().iter().map(|a| a.id.clone()).next();
     if let Some(id) = &first {
         save_active(&[json!({ "id": id, "place": place, "online": ["AllUsers", "NoOne"], "join": ["All", "Friends"], "at": crate::time::now_secs(), "seen": true, "tries": 0 })]);
     }
