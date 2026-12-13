@@ -284,8 +284,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     let accounts = r.accounts();
     let st = r.state.set();
     let robloxes = r.metrics(cx).get("robloxCount").and_then(Value::as_i64).unwrap_or(0);
-    let live_macros = Some(&r.state.macro_runs).and_then(Value::as_array).is_some_and(|l| l.iter().any(|m| matches!(s(m, "status"), "waiting" | "running" | "paused")))
-        || !Some(&r.state.macro_recording).is_none_or(Value::is_null);
+    let live_macros = r.state.macro_runs.iter().any(|m| m.live()) || r.state.macro_recording.is_some();
     let a = |icon: &'static str, key: &str, keys: &[&str], run: Run| entry(Kind::Action, Lead::Icon(icon), r.tr(key), String::new(), keys, run);
     // The app's own actions, as its menus and buttons have them; "off" ones (nothing to act on) aren't offered.
     let mut out = vec![a("userGo", "jp.button", &["follow", "player", "username", "server"], Run::Join), a("userPlus", "acc.add", &["sign in", "login", "cookie"], Run::Add)];

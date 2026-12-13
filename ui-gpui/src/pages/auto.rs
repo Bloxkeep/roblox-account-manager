@@ -7,6 +7,7 @@
 // and a macro's Edit open the macro form (macro_form.rs). The
 // commands are the app's: runPreset, closePreset, setPresetSchedule, duplicatePreset, deletePreset, setPresetOrder,
 // presetIcons, runMacro, stopMacros, showPanel, hidePanel, duplicateMacro, exportMacro, saveMacro, moveMacro, deleteMacro.
+use bk_base::state::{MacroRecordingDto, MacroRunDto};
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
@@ -15,9 +16,8 @@ use serde_json::{Value, json};
 use crate::val::s;
 use crate::shell::AccountDto;
 use bk_base::state::{PresetDto, ScheduleDto};
-use crate::val::int;
 use crate::time::{civil, day_short, dm, hm, hm_text, weekday};
-use crate::pages::macro_form::{live, step_icon};
+use crate::pages::macro_form::step_icon;
 
 use crate::{
     images,
@@ -167,13 +167,8 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let tab = root.auto.tab;
     let narrow = width < 900.;
     let wide = width >= 1300.;
-    let runs: Vec<Value> = root
-        .state
-        .macro_runs
-        .as_array()
-        .map(|l| l.iter().filter(|r| !r.get("trial").and_then(Value::as_bool).unwrap_or(false)).cloned().collect())
-        .unwrap_or_default();
-    let any_live = runs.iter().any(live) || !Some(&root.state.macro_recording).is_none_or(Value::is_null);
+    let runs: Vec<MacroRunDto> = root.state.macro_runs.iter().filter(|r| r.trial != Some(true)).cloned().collect();
+    let any_live = runs.iter().any(MacroRunDto::live) || root.state.macro_recording.is_some();
 
     // The place at a glance, in muted words under the title: how many, what is scheduled or running, and when the
     // next scheduled run is.
@@ -206,7 +201,7 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         }
         Tab::Macros => {
             let n = macros.len();
-            let on = runs.iter().filter(|r| live(r)).map(|r| s(r, "macroId")).collect::<HashSet<_>>().len();
+            let on = runs.iter().filter(|r| r.live()).map(|r| r.macro_id.as_str()).collect::<HashSet<_>>().len();
             let mut v = vec![(if n == 1 { root.tr("macro.count1") } else { root.i18n.tv("macro.countN", &[("n", &n.to_string())]) }, None)];
             if on > 0 {
                 v.push((root.i18n.tv("macro.runningN", &[("n", &on.to_string())]), Some(c(OK))));
@@ -1093,8 +1088,8 @@ pub(crate) fn why_text(root: &Root, reason: &str) -> String {
 }
 
 /// One account's run in words: "Main: running", "Farm 1: waiting its turn", "Farm 2: stopped (didn't see it)".
-fn run_text(root: &Root, r: &Value, name: &str) -> String {
-    let (status, reason) = (s(r, "status"), s(r, "reason"));
+fn run_text(root: &Root, r: &MacroRunDto, name: &str) -> String {
+    let (status, reason) = (r.status.as_str(), r.reason.as_deref().unwrap_or_default());
     let why = if reason.is_empty() { String::new() } else { why_text(root, reason) };
     if status == "waiting" && (reason.is_empty() || reason == "busy") {
         return root.i18n.tv("macro.line.turn", &[("a", name)]);
@@ -1163,9 +1158,9 @@ fn macro_group(m: &Value, live_runs: bool) -> u8 {
     }
 }
 
-fn macro_list(root: &Root, macros: &[Value], runs: &[Value], narrow: bool, wide: bool, width: f32, cx: &mut Context<Root>) -> Div {
+fn macro_list(root: &Root, macros: &[Value], runs: &[MacroRunDto], narrow: bool, wide: bool, width: f32, cx: &mut Context<Root>) -> Div {
     let mut body = div().flex().flex_col().gap(px(SECTION_GAP)).px(px(SIDE)).pt(px(8.)).pb(px(32.));
-    if let Some(rec) = Some(&root.state.macro_recording).filter(|v| v.is_object()) {
+    if let Some(rec) = &root.state.macro_recording {
         body = body.child(recording(root, rec, cx));
     }
     if macros.is_empty() {
@@ -1180,11 +1175,11 @@ fn macro_list(root: &Root, macros: &[Value], runs: &[Value], narrow: bool, wide:
         order.sort_by_key(|m| d.order.iter().position(|x| x == s(m, "id")).unwrap_or(usize::MAX));
     }
     let ids: Vec<String> = macros.iter().map(|m| s(m, "id").to_string()).collect();
-    let mine = |id: &str| -> Vec<&Value> { runs.iter().filter(|r| s(r, "macroId") == id).collect() };
+    let mine = |id: &str| -> Vec<&MacroRunDto> { runs.iter().filter(|r| r.macro_id == id).collect() };
     // In sections (running now, by itself, by hand) once there is more than one kind; a row moves within its own.
     let titles = ["au.grp.running", "au.grp.auto", "macro.trig.manual"];
     let groups: Vec<(u8, Vec<&Value>)> = (0..3u8)
-        .map(|g| (g, order.iter().copied().filter(|m| macro_group(m, mine(s(m, "id")).iter().any(|r| live(r))) == g).collect::<Vec<_>>()))
+        .map(|g| (g, order.iter().copied().filter(|m| macro_group(m, mine(s(m, "id")).iter().any(|r| r.live())) == g).collect::<Vec<_>>()))
         .filter(|(_, l)| !l.is_empty())
         .collect();
     let single = groups.len() == 1;
@@ -1203,13 +1198,13 @@ fn macro_list(root: &Root, macros: &[Value], runs: &[Value], narrow: bool, wide:
 }
 
 /// The recording under way: its countdown, then how many steps so far; F8 or Stop ends it.
-fn recording(root: &Root, rec: &Value, cx: &mut Context<Root>) -> impl IntoElement {
-    let name = root.accounts().iter().find(|a| a.id.as_str() == s(rec, "accountId")).map(crate::pages::accounts::label).unwrap_or_default();
-    let left = crate::time::iso_secs(s(rec, "startsAt")).map_or(0, |t| t - crate::time::now_secs());
+fn recording(root: &Root, rec: &MacroRecordingDto, cx: &mut Context<Root>) -> impl IntoElement {
+    let name = root.accounts().iter().find(|a| a.id == rec.account_id).map(crate::pages::accounts::label).unwrap_or_default();
+    let left = rec.starts_at.map_or(0, |t| t.unix_secs() - crate::time::now_secs());
     let text = if left > 0 {
         root.i18n.tv("macro.rec.starting", &[("name", &name), ("n", &left.to_string())])
     } else {
-        root.i18n.tv("macro.rec.on", &[("name", &name), ("n", &int(rec, "steps").to_string())])
+        root.i18n.tv("macro.rec.on", &[("name", &name), ("n", &rec.steps.to_string())])
     };
     div()
         .min_h(px(56.))
@@ -1237,7 +1232,7 @@ fn macro_row(
     i: usize,
     group: u8,
     ids: &[String],
-    runs: &[&Value],
+    runs: &[&MacroRunDto],
     by_id: &HashMap<&str, &AccountDto>,
     shown: bool,
     can_run: bool,
@@ -1248,8 +1243,8 @@ fn macro_row(
     let id = s(m, "id").to_string();
     let auto = m.pointer("/trigger/kind").and_then(Value::as_str).unwrap_or("manual") != "manual";
     let enabled = m.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-    let live_runs = runs.iter().filter(|r| live(r)).count();
-    let failed = runs.iter().any(|r| s(r, "status") == "failed");
+    let live_runs = runs.iter().filter(|r| r.live()).count();
+    let failed = runs.iter().any(|r| r.status == "failed");
     let targets = s(m, "targets");
     let accs = m.get("accountIds").and_then(Value::as_array).map_or(0, |l| l.iter().filter_map(Value::as_str).filter(|x| by_id.contains_key(x)).count());
     let sel: Vec<String> = root.selected.iter().filter(|x| by_id.contains_key(x.as_str())).cloned().collect();
@@ -1265,8 +1260,8 @@ fn macro_row(
     } else {
         let mut d = div().flex().items_center().gap(px(14.)).overflow_hidden().text_size(px(T_M));
         for r in runs {
-            let name = by_id.get(s(r, "accountId")).map(|a| crate::pages::accounts::label(a)).unwrap_or_else(|| "?".into());
-            let col = match s(r, "status") {
+            let name = by_id.get(r.account_id.as_str()).map(|a| crate::pages::accounts::label(a)).unwrap_or_else(|| "?".into());
+            let col = match r.status.as_str() {
                 "running" => OK,
                 "paused" | "waiting" => WARN,
                 "failed" => BAD,
@@ -1278,7 +1273,7 @@ fn macro_row(
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .text_color(if s(r, "status") == "failed" { c(BAD) } else { c(TEXT_2) })
+                    .text_color(if r.status == "failed" { c(BAD) } else { c(TEXT_2) })
                     .child(div().flex_none().size(px(7.)).rounded_full().bg(c(col)))
                     .child(div().min_w_0().truncate().child(run_text(root, r, &name))),
             );
@@ -1302,9 +1297,9 @@ fn macro_row(
             })
     };
     // Where its run stopped, for the menu's Fix (MacrosView.tsx's editAt: the step, in its list).
-    let stopped_at = runs.iter().find(|r| s(r, "status") == "failed").map(|r| {
-        let step = r.get("lastStep").and_then(Value::as_u64).or_else(|| r.get("step").and_then(Value::as_u64)).map(|x| x as usize);
-        (step, Some(s(r, "section").to_string()).filter(|x| !x.is_empty()))
+    let stopped_at = runs.iter().find(|r| r.status == "failed").map(|r| {
+        let step = r.last_step.or(r.step).and_then(|x| usize::try_from(x).ok());
+        (step, r.section.clone().filter(|x| !x.is_empty()))
     });
 
     // Its panel beside the game, shown or not; a narrow window keeps only its icon.
@@ -1374,7 +1369,7 @@ fn macro_row(
                 )
                 .child(line),
         )
-        .when(!narrow, |d| d.child(div().flex_none().w(px(if wide { 300. } else { 200. })).flex().justify_end().child(shape(root, m, i, if wide { 300. } else { 200. }, runs.iter().find(|r| s(r, "status") == "running").and_then(|r| r.get("step")).and_then(Value::as_u64).map(|x| x as usize)))))
+        .when(!narrow, |d| d.child(div().flex_none().w(px(if wide { 300. } else { 200. })).flex().justify_end().child(shape(root, m, i, if wide { 300. } else { 200. }, runs.iter().find(|r| r.status == "running").and_then(|r| r.step).and_then(|x| usize::try_from(x).ok())))))
         .child(div().flex_none().w(px(if narrow { 34. } else { 124. })).flex().justify_end().child(panel))
         .child(div().flex_none().w(px(84.)).flex().justify_end().child(run))
         // (Its place in the whole list, not in its section: Up and Down move it there.)

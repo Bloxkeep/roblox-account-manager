@@ -2853,7 +2853,7 @@ impl Root {
                             r.toast = Some((r.tr("macro.queuedNone"), "info".into()));
                         } else {
                             let mut text = r.i18n.tn("macro.queued", n, &[]);
-                            if let Some(sweep) = r.state.macro_sweep.get("seconds").and_then(Value::as_f64).filter(|s| *s > 0.) {
+                            if let Some(sweep) = r.state.macro_sweep.as_ref().map(|s| s.seconds).filter(|s| *s > 0.) {
                                 let d = if sweep < 60. {
                                     r.i18n.tv("macro.dur.s", &[("n", &(sweep.round() as i64).max(1).to_string())])
                                 } else {

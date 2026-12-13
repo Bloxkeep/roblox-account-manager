@@ -1270,35 +1270,34 @@ impl App {
 
     // ───────────────────────── the page's state ─────────────────────────
 
-    pub fn macro_runs_dto(&self) -> Value {
+    pub fn macro_runs_dto(&self) -> Vec<bk_base::state::MacroRunDto> {
         let player = self.macro_player();
         let (Some(_), Some(player)) = (self.open(), player) else {
-            return json!([]);
+            return Vec::new();
         };
-        let runs: Vec<Value> = player
+        player
             .runs()
             .iter()
             .map(|r| {
                 let r = lk(r);
                 let finished = r.finished();
-                json!({
-                    "macroId": r.r#macro.id,
-                    "accountId": r.account_id,
-                    "status": r.status,
-                    "reason": r.reason,
-                    "step": if finished { None } else { Some(r.shown_pc()) },
+                bk_base::state::MacroRunDto {
+                    macro_id: r.r#macro.id.to_string(),
+                    account_id: r.account_id.to_string(),
+                    status: r.status.clone(),
+                    reason: r.reason.clone(),
+                    step: if finished { None } else { Some(r.shown_pc()) },
                     // The feature playing (or where an ended run was): its id; none for the main steps.
-                    "section": r.section,
+                    section: r.section.clone(),
                     // Where an ended run was: the editor marks the step a failed run stopped at.
-                    "lastStep": if finished { Some(r.shown_pc()) } else { None },
-                    "trial": if r.trial { Some(true) } else { None },
-                    "loops": if r.loops > 0 { Some(r.loops) } else { None },
-                    "startedAt": r.started_at,
-                    "endsAt": r.ends_at,
-                })
+                    last_step: if finished { Some(r.shown_pc()) } else { None },
+                    trial: if r.trial { Some(true) } else { None },
+                    loops: if r.loops > 0 { Some(r.loops) } else { None },
+                    started_at: Some(r.started_at),
+                    ends_at: r.ends_at,
+                }
             })
-            .collect();
-        Value::Array(runs)
+            .collect()
     }
 
     /// The macros on the selected accounts that Run still has somewhere to go with none selected: the accounts in their
@@ -1310,31 +1309,27 @@ impl App {
         self.macro_list().unwrap_or_default().iter().filter(|m| m.targets == "selected" && !self.panel_accounts(m).is_empty()).map(|m| m.id.to_string()).collect()
     }
 
-    pub fn macro_recording_dto(&self) -> Value {
-        if self.open().is_none() {
-            return Value::Null;
-        }
-        match self.macros.recorder.borrow().as_ref() {
-            Some(r) => json!({ "accountId": r.account_id, "startsAt": r.starts_at, "steps": r.steps() }),
-            None => Value::Null,
-        }
+    pub fn macro_recording_dto(&self) -> Option<bk_base::state::MacroRecordingDto> {
+        self.open()?;
+        let rec = self.macros.recorder.borrow();
+        let r = rec.as_ref()?;
+        Some(bk_base::state::MacroRecordingDto { account_id: r.account_id.to_string(), starts_at: Some(r.starts_at), steps: r.steps() })
     }
 
-    pub fn macro_vars_dto(&self) -> Value {
+    pub fn macro_vars_dto(&self) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>> {
         match (self.open(), self.macro_player()) {
             (Some(_), Some(player)) => {
                 let st = player.state();
-                let map: serde_json::Map<String, Value> = st.vars.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
-                Value::Object(map)
+                st.vars.iter().map(|(k, v)| (k.to_string(), v.iter().map(|(n, x)| (n.clone(), *x)).collect())).collect()
             }
-            _ => json!({}),
+            _ => Default::default(),
         }
     }
 
-    pub fn macro_sweep_dto(&self) -> Value {
+    pub fn macro_sweep_dto(&self) -> Option<bk_base::state::MacroSweepDto> {
         match (self.open(), self.macros.macro_sweep.get()) {
-            (Some(_), Some(seconds)) if self.macro_player().is_some_and(|p| p.active()) => json!({ "seconds": seconds }),
-            _ => Value::Null,
+            (Some(_), Some(seconds)) if self.macro_player().is_some_and(|p| p.active()) => Some(bk_base::state::MacroSweepDto { seconds }),
+            _ => None,
         }
     }
 }

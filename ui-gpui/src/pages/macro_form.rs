@@ -7,6 +7,7 @@
 // areas, Try it's outcome; then when and where it runs. The macro is held as the app keeps it (saveMacro's "macro"), a
 // JSON value edited in place, so what this form doesn't draw (a feature's steps, the panel's tabs) rides along.
 // What stops a save is marked on its step; the app checks again on Save (MacroRules.Check).
+use bk_base::state::MacroRunDto;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -3089,17 +3090,18 @@ fn use_template(r: &mut Root, k: usize, window: &mut Window, cx: &mut Context<Ro
 }
 
 /// The live run of Try it, or how it ended.
-fn trial_run<'a>(root: &'a Root, f: &Form) -> Option<&'a Value> {
+fn trial_run<'a>(root: &'a Root, f: &Form) -> Option<&'a MacroRunDto> {
     let t = f.trial.as_ref()?;
-    root.state.macro_runs.as_array().map(Vec::as_slice).unwrap_or(&[])
+    root.state
+        .macro_runs
         .iter()
-        .filter(|x| x.get("trial").and_then(Value::as_bool) == Some(true) && s(x, "macroId") == t.id && s(x, "accountId") == t.account)
-        .filter(|x| crate::time::iso_secs(s(x, "startedAt")).is_none_or(|at| at >= t.since - 5))
+        .filter(|x| x.trial == Some(true) && x.macro_id == t.id && x.account_id == t.account)
+        .filter(|x| x.started_at.is_none_or(|at| at.unix_secs() >= t.since - 5))
         .last()
 }
 
-pub(crate) fn live(run: &Value) -> bool {
-    matches!(s(run, "status"), "waiting" | "running" | "paused")
+fn live(run: &MacroRunDto) -> bool {
+    run.live()
 }
 
 /// The steps that look for something: passed, Try it says it "found" it (MacroEditor.tsx's LOOKS).
@@ -3110,7 +3112,7 @@ const BLOCKS: [&str; 5] = ["loop", "endLoop", "else", "endIf", "break"];
 /// Try it's lines followed as its run moves (MacroEditor.tsx's effect on run.step and run.status): each step it got past
 /// is a line ("found" for those that look for something), and the step it stopped on says why (a setting empty, or
 /// nothing seen). While a feature plays in the middle of the main steps, the lines wait where those were.
-fn track_trial(root: &Root, f: &Form, run: Option<&Value>, names: &[(String, String)]) {
+fn track_trial(root: &Root, f: &Form, run: Option<&MacroRunDto>, names: &[(String, String)]) {
     let (Some(t), Some(run)) = (f.trial.as_ref(), run) else { return };
     if f.trial_over.get() {
         return;
@@ -3141,16 +3143,16 @@ fn track_trial(root: &Root, f: &Form, run: Option<&Value>, names: &[(String, Str
             }
         }
     };
-    let in_feature = !s(run, "section").is_empty();
+    let in_feature = run.section.as_deref().is_some_and(|x| !x.is_empty());
     let last = f.last_step.get();
-    let at = if in_feature { last } else { run.get("step").and_then(Value::as_u64).map(|x| x as usize) };
+    let at = if in_feature { last } else { run.step.and_then(|x| usize::try_from(x).ok()) };
     let over = !live(run);
     match last {
         Some(l) if at != Some(l) && over => {
-            let why = s(run, "reason");
-            if s(run, "status") == "failed" && matches!(why, "missingValue" | "notFound" | "timeout") {
+            let why = run.reason.as_deref().unwrap_or_default();
+            if run.status == "failed" && matches!(why, "missingValue" | "notFound" | "timeout") {
                 line(l, if why == "missingValue" { "missingValue" } else { "notFound" });
-            } else if s(run, "status") == "done" {
+            } else if run.status == "done" {
                 passed(l, &mut line);
             }
         }
@@ -4896,7 +4898,7 @@ fn frame(root: &Root, f: &Form, w: f32, cx: &mut Context<Root>) -> AnyElement {
 }
 
 /// The game: whose window, the still with the dots and boxes, Edit on game, Try it's outcome, the areas.
-fn game_card(root: &Root, f: &Form, pic_w: f32, run: Option<&Value>, cx: &mut Context<Root>) -> Div {
+fn game_card(root: &Root, f: &Form, pic_w: f32, run: Option<&MacroRunDto>, cx: &mut Context<Root>) -> Div {
     let t = |k: &str| root.tr(k);
     let wins = windows(root);
     let win = window_of(root, f);
@@ -4970,7 +4972,7 @@ fn game_card(root: &Root, f: &Form, pic_w: f32, run: Option<&Value>, cx: &mut Co
     if let (Some(run), Some(_)) = (run, f.trial.as_ref()) {
         let (ok, words) = if live(run) {
             (true, root.i18n.tv("macro.try.running", &[("name", &wname)]))
-        } else if s(run, "status") == "done" {
+        } else if run.status == "done" {
             (true, root.i18n.tv("macro.try.end.done", &[("name", &wname)]))
         } else {
             (false, root.i18n.tv("macro.try.end.stopped", &[("name", &wname)]))
@@ -5670,8 +5672,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // What stops a save: on its step, and (once Save or Try was pressed) at the foot.
     let probs = form_problems(root, f, saved, cx);
     let run = trial_run(root, f);
-    let running_at = run.filter(|x| live(x)).and_then(|x| x.get("step")).and_then(Value::as_u64).map(|x| x as usize);
-    let stopped = run.filter(|x| !live(x) && s(x, "status") == "failed").and_then(|x| Some((x.get("lastStep")?.as_u64()? as usize, s(x, "reason").to_string())));
+    let running_at = run.filter(|x| x.live()).and_then(|x| x.step).and_then(|x| usize::try_from(x).ok());
+    let stopped = run.filter(|x| !x.live() && x.status == "failed").and_then(|x| Some((usize::try_from(x.last_step?).ok()?, x.reason.clone().unwrap_or_default())));
     let trying = run.is_some_and(live);
     track_trial(root, f, run, &others);
 
@@ -6272,7 +6274,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     }
 
     // Add step (its kinds: add_list), and Record.
-    let rec = Some(&root.state.macro_recording).filter(|v| v.is_object());
+    let rec = root.state.macro_recording.as_ref();
     let open_here = f.adding && f.add_here.is_none();
     let mut add = div().flex().flex_col().gap(px(12.)).child(
         div()
@@ -6305,8 +6307,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 
     // A recording under way (its countdown, then its steps so far), or its steps waiting to be added.
     let recording = rec.filter(|_| f.recording).map(|rec| {
-        let left = crate::time::iso_secs(s(rec, "startsAt")).map_or(0, |at| at - crate::time::now_secs());
-        let words = if left > 0 { root.i18n.tv("macro.rec.startIn", &[("n", &left.to_string())]) } else { root.i18n.tv(if count > 0 { "macro.rec.new" } else { "macro.rec.count" }, &[("n", &trim(num(rec, "steps")))]) };
+        let left = rec.starts_at.map_or(0, |at| at.unix_secs() - crate::time::now_secs());
+        let words = if left > 0 { root.i18n.tv("macro.rec.startIn", &[("n", &left.to_string())]) } else { root.i18n.tv(if count > 0 { "macro.rec.new" } else { "macro.rec.count" }, &[("n", &rec.steps.to_string())]) };
         div()
             .px(px(14.))
             .py(px(10.))

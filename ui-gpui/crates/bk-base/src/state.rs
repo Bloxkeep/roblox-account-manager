@@ -62,10 +62,11 @@ pub struct State {
     pub monitors: Vec<MonitorDto>,
     pub settings: Option<SettingsDto>,
     pub accounts: Vec<AccountDto>,
-    pub macro_runs: Value,
-    pub macro_recording: Value,
-    pub macro_vars: Value,
-    pub macro_sweep: Value,
+    pub macro_runs: Vec<MacroRunDto>,
+    pub macro_recording: Option<MacroRecordingDto>,
+    /// Each account's macro variables: account id, then name and value.
+    pub macro_vars: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
+    pub macro_sweep: Option<MacroSweepDto>,
     pub macro_can_run: Vec<String>,
     pub panels_shown: Vec<String>,
 }
@@ -82,6 +83,49 @@ impl State {
         static NONE: std::sync::LazyLock<DiscordDto> = std::sync::LazyLock::new(DiscordDto::default);
         self.discord.as_ref().unwrap_or(&NONE)
     }
+}
+
+/// A macro playing (or how it ended) on an account. `step`: the step playing (shown from 1 as the editor counts),
+/// `lastStep`: where an ended run was; `section`: the feature playing, none for the main steps; `trial`: Try it's.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct MacroRunDto {
+    pub macro_id: String,
+    pub account_id: String,
+    pub status: String,
+    pub reason: Option<String>,
+    pub step: Option<i32>,
+    pub section: Option<String>,
+    pub last_step: Option<i32>,
+    pub trial: Option<bool>,
+    pub loops: Option<i32>,
+    pub started_at: Option<Stamp>,
+    pub ends_at: Option<Stamp>,
+}
+
+impl MacroRunDto {
+    /// Still playing: waiting its turn, running or paused.
+    pub fn live(&self) -> bool {
+        matches!(self.status.as_str(), "waiting" | "running" | "paused")
+    }
+}
+
+/// A recording under way: on which account, when it starts (a countdown first), how many steps so far.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct MacroRecordingDto {
+    pub account_id: String,
+    pub starts_at: Option<Stamp>,
+    pub steps: i32,
+}
+
+/// Macros waiting for their turn go round every `seconds`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MacroSweepDto {
+    pub seconds: f64,
 }
 
 /// A custom theme's look: its colours, fade and blur, and its picture or video (a "user/…" file). What one doesn't
