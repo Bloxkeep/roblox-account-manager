@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{Body, Link, ToolPage, drag_row, title_icon};
 use crate::{kit::*, theme::*};
@@ -74,19 +74,10 @@ pub struct Panel {
     stacked: Rc<RefCell<HashSet<String>>>,
 }
 
-fn f(v: &Value, k: &str) -> Option<f64> {
-    v.get(k).and_then(Value::as_f64)
-}
-fn s(v: &Value, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
-}
-fn strs(v: Option<&Value>) -> Vec<String> {
-    v.and_then(Value::as_array).map(|l| l.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
-}
 
 impl Panel {
     pub fn new(data: PanelView) -> Panel {
-        let id = data.r#macro.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+        let id = data.r#macro.as_ref().map(|m| m.id.clone()).unwrap_or_default();
         let pill = data.pill;
         let mut p = Panel {
             data: PanelView::default(),
@@ -117,18 +108,19 @@ impl Panel {
 
     /// Another macro: drawn afresh (the page keyed its view by the macro).
     pub fn is_for(&self, data: &PanelView) -> bool {
-        data.r#macro.get("id").and_then(Value::as_str).unwrap_or_default() == self.id
+        data.r#macro.as_ref().map_or("", |m| m.id.as_str()) == self.id
     }
 
     /// The core's next "panel": a number's value it answered replaces what was moved here meanwhile.
     pub fn set(&mut self, data: PanelView, cx: &mut Context<ToolPage>) {
-        let old: HashMap<String, (Value, Value)> = options(&self.data).iter().map(|o| (s(o, "name"), (o.get("value").cloned().unwrap_or(Value::Null), o.get("shown").cloned().unwrap_or(Value::Null)))).collect();
-        for o in options(&data) {
-            let name = s(o, "name");
-            let now = (o.get("value").cloned().unwrap_or(Value::Null), o.get("shown").cloned().unwrap_or(Value::Null));
-            if old.get(&name) != Some(&now) && self.held.as_deref() != Some(name.as_str()) {
-                self.moved.remove(&name);
-            }
+        let old: HashMap<&str, (&Option<OptVal>, &str)> = options(&self.data).into_iter().map(|o| (o.name.as_str(), (&o.value, o.shown.as_str()))).collect();
+        let gone: Vec<String> = options(&data)
+            .into_iter()
+            .filter(|o| old.get(o.name.as_str()) != Some(&(&o.value, o.shown.as_str())) && self.held.as_deref() != Some(o.name.as_str()))
+            .map(|o| o.name.clone())
+            .collect();
+        for name in gone {
+            self.moved.remove(&name);
         }
         self.data = data;
         self.ticking(cx);
@@ -143,20 +135,20 @@ impl Panel {
         }
     }
 
-    fn now(&self) -> &Value {
+    fn now(&self) -> &PanelNow {
         &self.data.now
     }
     fn state(&self) -> String {
-        s(self.now(), "state")
+        self.now().state.clone()
     }
     fn running(&self) -> bool {
         matches!(self.state().as_str(), "running" | "paused")
     }
     fn editing(&self) -> bool {
-        self.now().get("editingAreas").and_then(Value::as_bool).unwrap_or(false)
+        self.now().editing_areas
     }
     fn has_window(&self) -> bool {
-        self.now().get("hasWindow").and_then(Value::as_bool).unwrap_or(false)
+        self.now().has_window
     }
     /// Something holds the keyboard (a number typed, a key waited for, a list open): Esc is theirs.
     fn holds(&self) -> bool {
@@ -218,9 +210,9 @@ impl Panel {
         if !l.many {
             return;
         }
-        let Some(o) = options(&self.data).into_iter().find(|o| s(o, "name") == l.name) else { return };
-        let choices = strs(o.get("choices"));
-        let sent = strs(o.get("value"));
+        let Some(o) = options(&self.data).into_iter().find(|o| o.name == l.name) else { return };
+        let choices = o.choices.clone().unwrap_or_default();
+        let sent = o.ticked();
         let now: Vec<String> = choices.iter().filter(|c| l.ticked.contains(c)).cloned().collect();
         let before: Vec<String> = choices.iter().filter(|c| sent.contains(c)).cloned().collect();
         if now != before {
@@ -237,8 +229,8 @@ impl Panel {
     }
 }
 
-fn options(data: &PanelView) -> Vec<&Value> {
-    data.r#macro.get("options").and_then(Value::as_array).map(|l| l.iter().collect()).unwrap_or_default()
+fn options(data: &PanelView) -> Vec<&PanelOption> {
+    data.r#macro.as_ref().map(|m| m.options.iter().collect()).unwrap_or_default()
 }
 
 fn panel(t: &mut ToolPage) -> Option<&mut Panel> {
@@ -274,14 +266,14 @@ struct Num {
 }
 
 impl Num {
-    fn of(o: &Value) -> Num {
+    fn of(o: &PanelOption) -> Num {
         Num {
-            raw: f(o, "value").unwrap_or(0.),
-            step: f(o, "step").filter(|v| *v != 0.).unwrap_or(1.),
-            scale: f(o, "scale").filter(|v| *v != 0.).unwrap_or(1.),
-            min: f(o, "min").unwrap_or(f64::NEG_INFINITY),
-            max: f(o, "max").unwrap_or(f64::INFINITY),
-            suffix: s(o, "suffix"),
+            raw: o.num().unwrap_or(0.),
+            step: o.step.filter(|v| *v != 0.).unwrap_or(1.),
+            scale: o.scale.filter(|v| *v != 0.).unwrap_or(1.),
+            min: o.min.unwrap_or(f64::NEG_INFINITY),
+            max: o.max.unwrap_or(f64::INFINITY),
+            suffix: o.suffix.clone().unwrap_or_default(),
         }
     }
     fn at(&self, by: i64) -> f64 {
@@ -304,7 +296,7 @@ impl Num {
 
 /// Moves a number by `by` steps here (not sent yet); false at its end.
 fn move_by(p: &mut Panel, name: &str, by: i64) -> bool {
-    let Some(o) = options(&p.data).into_iter().find(|o| s(o, "name") == name) else { return false };
+    let Some(o) = options(&p.data).into_iter().find(|o| o.name == name) else { return false };
     let n = Num::of(o);
     let was = p.moved.get(name).copied().unwrap_or(0);
     let next = was + by;
@@ -449,7 +441,7 @@ pub fn key(t: &mut ToolPage, key: &str, window: &mut Window, cx: &mut Context<To
                 None => p.hint(&name, i18n_bad, 3000, cx),
                 Some(k) => {
                     p.waiting_key = None;
-                    let now = options(&p.data).into_iter().find(|o| s(o, "name") == name).map(|o| s(o, "value")).unwrap_or_default();
+                    let now = options(&p.data).into_iter().find(|o| o.name == name).map(PanelOption::text).unwrap_or_default();
                     if k != now {
                         link.act(PanelAct::SetKey { name: name.to_string(), key: k.to_string() });
                         p.dirty = true;
@@ -517,7 +509,7 @@ pub fn key(t: &mut ToolPage, key: &str, window: &mut Window, cx: &mut Context<To
 
 /// A list's rows: its choices, after "All" and "None" when it ticks several.
 fn list_rows(data: &PanelView, l: &List, all_none: &[String; 2]) -> Vec<String> {
-    let choices = options(data).into_iter().find(|o| s(o, "name") == l.name).map(|o| strs(o.get("choices"))).unwrap_or_default();
+    let choices = options(data).into_iter().find(|o| o.name == l.name).and_then(|o| o.choices.clone()).unwrap_or_default();
     if l.many {
         let mut v = all_none.to_vec();
         v.extend(choices);
@@ -531,7 +523,7 @@ fn list_pick(t: &mut ToolPage, i: usize, cx: &mut Context<ToolPage>) {
     let link = t.link;
     let Some(p) = panel(t) else { return };
     let Some(l) = &mut p.list else { return };
-    let choices = options(&p.data).into_iter().find(|o| s(o, "name") == l.name).map(|o| strs(o.get("choices"))).unwrap_or_default();
+    let choices = options(&p.data).into_iter().find(|o| o.name == l.name).and_then(|o| o.choices.clone()).unwrap_or_default();
     if l.many {
         match i {
             0 => l.ticked = choices,
@@ -550,7 +542,7 @@ fn list_pick(t: &mut ToolPage, i: usize, cx: &mut Context<ToolPage>) {
     } else {
         let name = l.name.clone();
         p.list = None;
-        let now = options(&p.data).into_iter().find(|o| s(o, "name") == name).map(|o| s(o, "value")).unwrap_or_default();
+        let now = options(&p.data).into_iter().find(|o| o.name == name).map(PanelOption::text).unwrap_or_default();
         if let Some(c) = choices.get(i).filter(|c| **c != now) {
             link.act(PanelAct::SetValue { name: name.to_string(), value: json!(c) });
             p.dirty = true;
@@ -564,9 +556,9 @@ fn menu_run(p: &mut Panel, link: Link, i: usize) {
         0 => link.act(PanelAct::Snap),
         1 => {
             // (The pill's menu opens the macro at the step it stopped at; the panel's has its own Fix for that.)
-            let err = p.now().get("lastError").filter(|e| e.is_object() && p.pill).cloned();
+            let err = p.now().last_error.clone().filter(|_| p.pill);
             match err {
-                Some(e) => link.act(PanelAct::Edit { step: e.get("step").and_then(Value::as_i64), section: e.get("section").and_then(Value::as_str).map(str::to_string) }),
+                Some(e) => link.act(PanelAct::Edit { step: Some(e.step), section: e.section }),
                 None => link.act(PanelAct::Edit { step: None, section: None }),
             }
         }
@@ -589,29 +581,29 @@ fn state_tone(state: &str, editing: bool) -> Hsla {
 }
 
 /// The status line: what the macro does now.
-fn status_text(t: &ToolPage, now: &Value) -> String {
-    let state = s(now, "state");
+fn status_text(t: &ToolPage, now: &PanelNow) -> String {
+    let state = now.state.as_str();
     if state == "recording" {
-        let account = now.pointer("/recording/account").and_then(Value::as_str).unwrap_or_default();
+        let account = now.recording.as_ref().map_or("", |r| r.account.as_str());
         return t.i18n.tv("panel.recording", &[("account", account)]);
     }
-    if now.get("editingAreas").and_then(Value::as_bool).unwrap_or(false) {
+    if now.editing_areas {
         return t.t("panel.editing");
     }
     if state == "running" || state == "paused" {
-        let runs = now.get("runs").and_then(Value::as_array).cloned().unwrap_or_default();
+        let runs = &now.runs;
         let Some(first) = runs.first() else { return t.t("panel.ready") };
-        let name = s(first, "name");
-        let one = match s(first, "status").as_str() {
-            "paused" => t.i18n.tv("panel.paused", &[("name", &name), ("reason", &s(first, "reason"))]),
-            "waiting" => t.i18n.tv("panel.waits", &[("name", &name)]),
-            "recovering" => t.i18n.tv("panel.unstuck", &[("name", &name)]),
-            _ => t.i18n.tv("panel.runs", &[("name", &name)]),
+        let name = first.name.as_str();
+        let one = match first.status.as_str() {
+            "paused" => t.i18n.tv("panel.paused", &[("name", name), ("reason", first.reason.as_deref().unwrap_or_default())]),
+            "waiting" => t.i18n.tv("panel.waits", &[("name", name)]),
+            "recovering" => t.i18n.tv("panel.unstuck", &[("name", name)]),
+            _ => t.i18n.tv("panel.runs", &[("name", name)]),
         };
         return if runs.len() > 1 { format!("{one}, {}", t.i18n.tv("panel.more", &[("n", &(runs.len() - 1).to_string())])) } else { one };
     }
     if state == "stopped" {
-        let reason = now.pointer("/lastError/text").and_then(Value::as_str).unwrap_or_default();
+        let reason = now.last_error.as_ref().map_or("", |e| e.text.as_str());
         return t.i18n.tv("panel.stopped", &[("reason", reason)]);
     }
     if state == "noGame" {
@@ -667,7 +659,7 @@ fn run_button(t: &ToolPage, p: &Panel, wide: bool, cx: &mut Context<ToolPage>) -
     let off = !running && blocked.is_some();
     let link = t.link;
     let (ground, over, ink) = if running { (c(BAD), mix(c(BAD), c(WHITE), 0.12), c(WHITE)) } else { (c(FACE), c(FACE_HI), c(INK)) };
-    let hotkey = p.data.r#macro.get("hotkey").and_then(Value::as_i64).filter(|_| p.now().get("hotkeysOn").and_then(Value::as_bool).unwrap_or(false)).map(|n| format!("Ctrl+Alt+{n}"));
+    let hotkey = p.data.r#macro.as_ref().and_then(|m| m.hotkey).filter(|_| p.now().hotkeys_on).map(|n| format!("Ctrl+Alt+{n}"));
     let words = t.t(if running { "macro.stop" } else { "macro.run" });
     let mut b = hot(if wide { "pn-run" } else { "pn-run-pill" })
         .tones(ground, over)
@@ -713,11 +705,11 @@ fn run_button(t: &ToolPage, p: &Panel, wide: bool, cx: &mut Context<ToolPage>) -
 
 pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> AnyElement {
     let Body::Panel(p) = &t.body else { return div().into_any_element() };
-    if p.data.r#macro.is_null() || p.now().is_null() {
+    if p.data.r#macro.is_none() {
         return div().into_any_element();
     }
     let link = t.link;
-    let name = p.data.r#macro.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+    let name = p.data.r#macro.as_ref().map(|m| m.name.clone()).unwrap_or_default();
     let light = div().size(px(8.)).flex_none().rounded_full().bg(state_tone(&p.state(), p.editing()));
     let from = Rc::new(Cell::new(None));
 
@@ -804,7 +796,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         return pill.into_any_element();
     }
 
-    let tabs: Vec<String> = strs(p.data.r#macro.get("tabs")).into_iter().collect::<Vec<_>>();
+    let tabs: Vec<String> = p.data.r#macro.as_ref().map(|m| m.tabs.clone()).unwrap_or_default();
     let tabs = if tabs.len() >= 2 { tabs } else { Vec::new() };
     let shown_tab = p.tab.clone().filter(|x| tabs.contains(x)).or_else(|| tabs.first().cloned());
 
@@ -866,7 +858,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         Some((text, true, _)) => status = status.text_color(c(BAD)).child(div().min_w_0().truncate().child(text.clone())),
         Some((text, false, _)) => {
             status = status.child(div().min_w_0().truncate().child(text.clone()));
-            if now.get("undoable").and_then(Value::as_bool).unwrap_or(false) {
+            if now.undoable {
                 status = status.child(sep()).child(link_button("pn-undo", t.t("panel.undo")).on_click(cx.listener(move |t, _, _, cx| {
                     link.act(PanelAct::UndoReset);
                     if let Some(p) = panel(t) {
@@ -880,9 +872,9 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             let said = status_text(t, &now);
             let tip: SharedString = said.clone().into();
             status = status.child(div().id("pn-say").min_w_0().truncate().child(said).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()));
-            if s(&now, "state") == "stopped" && now.get("lastError").is_some_and(Value::is_object) {
-                let step = now.pointer("/lastError/step").and_then(Value::as_i64);
-                let section = now.pointer("/lastError/section").and_then(Value::as_str).map(str::to_string);
+            if let Some(e) = now.last_error.as_ref().filter(|_| now.state == "stopped") {
+                let step = Some(e.step);
+                let section = e.section.clone();
                 status = status.child(sep()).child(link_button("pn-fix", t.t("panel.fix")).on_click(move |_, _, _| link.act(PanelAct::Edit { step, section: section.clone() })));
             }
         }
@@ -890,11 +882,10 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
 
     // The counters, and the clock of a run going on.
     let counters: Vec<(String, String)> = p
-        .data.r#macro.get("counters")
-        .and_then(Value::as_array)
-        .map(|l| l.iter().map(|c| (s(c, "name"), s(c, "label"))).filter(|(n, _)| now.get("counters").and_then(|m| m.get(n)).is_some()).collect())
+        .data.r#macro.as_ref()
+        .map(|m| m.counters.iter().map(|c| (c.name.clone(), c.label.clone())).filter(|(n, _)| now.counters.contains_key(n)).collect())
         .unwrap_or_default();
-    let started = now.get("startedAt").and_then(Value::as_str).and_then(crate::time::iso_secs).filter(|_| p.running());
+    let started = now.started_at.map(|at| at.unix_secs()).filter(|_| p.running());
     let chip = |label: Option<String>, value: String, clock: bool| {
         div()
             .h(px(22.))
@@ -919,7 +910,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             .flex_wrap()
             .gap(px(6.))
             .children(counters.iter().map(|(n, l)| {
-                let v = now.get("counters").and_then(|m| m.get(n)).map(|v| v.to_string()).unwrap_or_default();
+                let v = now.counters.get(n).map(|v| v.to_string()).unwrap_or_default();
                 chip(Some(l.clone()), v, false)
             }))
             .children(started.map(|at| chip(None, crate::time::clock(crate::time::now_secs() - at), true)))
@@ -952,14 +943,14 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
 
     // The rows of the tab shown (all of them without tabs).
     let all = options(&p.data);
-    let shown_rows: Vec<&Value> = all
+    let shown_rows: Vec<&PanelOption> = all
         .iter()
         .copied()
         .filter(|o| {
             if tabs.is_empty() {
                 return true;
             }
-            let own = o.get("tab").and_then(Value::as_str).filter(|x| tabs.iter().any(|y| y == x)).map(str::to_string).or_else(|| tabs.first().cloned());
+            let own = o.tab.as_deref().filter(|x| tabs.iter().any(|y| y == x)).map(str::to_string).or_else(|| tabs.first().cloned());
             own == shown_tab
         })
         .collect();
@@ -991,12 +982,12 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
                 ),
         );
 
-    let has_settings = all.iter().any(|o| s(o, "kind") != "heading");
-    let areas = p.data.r#macro.get("areasCount").and_then(Value::as_i64).unwrap_or(0);
+    let has_settings = all.iter().any(|o| o.kind != "heading");
+    let areas = p.data.r#macro.as_ref().map_or(0, |m| m.areas_count);
     let foot = (areas > 0 || has_settings).then(|| {
         let editing = p.editing();
         let has_window = p.has_window();
-        let changed = now.get("changed").and_then(Value::as_bool).unwrap_or(false);
+        let changed = now.changed;
         div()
             .flex_none()
             .flex()
@@ -1104,10 +1095,10 @@ fn menu(t: &ToolPage, at: Point<Pixels>, active: usize, cx: &mut Context<ToolPag
 /// One setting: its label (cut with … and whole in its tip) left, its control right; a control wider than 55 % of the
 /// row goes under the label at full width. A refused change says why under it for a few seconds; a feature's switch
 /// says what it does now while the macro runs.
-fn row(t: &ToolPage, p: &Panel, o: &Value, first: bool, window: &mut Window, cx: &mut Context<ToolPage>) -> AnyElement {
-    let name = s(o, "name");
-    let kind = s(o, "kind");
-    let label = s(o, "label");
+fn row(t: &ToolPage, p: &Panel, o: &PanelOption, first: bool, window: &mut Window, cx: &mut Context<ToolPage>) -> AnyElement {
+    let name = o.name.clone();
+    let kind = o.kind.clone();
+    let label = o.label.clone();
     if kind == "heading" {
         return div()
             .mt(px(if first { 4. } else { 10. }))
@@ -1125,7 +1116,7 @@ fn row(t: &ToolPage, p: &Panel, o: &Value, first: bool, window: &mut Window, cx:
     let control: AnyElement = match kind.as_str() {
         "number" => stepper(t, p, o, cx),
         "check" => {
-            let on = f(o, "value").is_some_and(|v| v != 0.);
+            let on = o.num().is_some_and(|v| v != 0.);
             let link = t.link;
             let n = name.clone();
             Switch::new(SharedString::from(format!("pn-sw-{name}")), on)
@@ -1142,7 +1133,7 @@ fn row(t: &ToolPage, p: &Panel, o: &Value, first: bool, window: &mut Window, cx:
         "key" => key_field(t, p, o, cx),
         "colour" => colour_field(t, o, cx),
         "point" => spot_field(t, p, o, cx),
-        _ => div().text_size(px(T_S)).text_color(c(TEXT_2)).child(s(o, "shown")).into_any_element(),
+        _ => div().text_size(px(T_S)).text_color(c(TEXT_2)).child(o.shown.clone()).into_any_element(),
     };
     // The control's own width against the row's, read as drawn: stacked from the next frame when it doesn't fit.
     let stacked = p.stacked.clone();
@@ -1168,7 +1159,7 @@ fn row(t: &ToolPage, p: &Panel, o: &Value, first: bool, window: &mut Window, cx:
     .inset_0();
     let inner = div().relative().flex().items_center().gap(px(6.)).flex_none().when(flex, |d| d.flex_1().min_w_0()).child(control).when(!flex, |d| d.child(measure));
     let hint = p.hints.get(&name).map(|h| h.0.clone());
-    let feature = (kind == "check").then(|| p.now().get("features").and_then(|m| m.get(&name)).cloned()).flatten().filter(|v| v.is_object());
+    let feature = (kind == "check").then(|| p.now().features.as_ref().and_then(|m| m.get(&name)).cloned()).flatten();
     let tip: SharedString = label.clone().into();
     div()
         .relative()
@@ -1197,37 +1188,36 @@ fn row(t: &ToolPage, p: &Panel, o: &Value, first: bool, window: &mut Window, cx:
 }
 
 /// Under a feature's switch while the macro runs: what it does now.
-fn feature_line(t: &ToolPage, v: &Value) -> Div {
-    let state = s(v, "state");
-    let text = match state.as_str() {
-        "playing" => t.i18n.tv("panel.feat.playing", &[("n", &v.get("step").map(|x| x.to_string()).unwrap_or_default()), ("of", &v.get("of").map(|x| x.to_string()).unwrap_or_default())]),
-        "due" => t.t("panel.feat.due"),
-        "failed" => t.i18n.tv("panel.feat.failed", &[("why", &s(v, "why"))]),
-        "next" => {
-            let left = v.get("at").and_then(Value::as_str).and_then(crate::time::iso_secs).map(|at| (at - crate::time::now_secs()).max(0)).unwrap_or(0);
+fn feature_line(t: &ToolPage, v: &FeatureNow) -> Div {
+    let text = match v {
+        FeatureNow::Playing { step, of } => t.i18n.tv("panel.feat.playing", &[("n", &step.to_string()), ("of", &of.to_string())]),
+        FeatureNow::Due => t.t("panel.feat.due"),
+        FeatureNow::Failed { why } => t.i18n.tv("panel.feat.failed", &[("why", why)]),
+        FeatureNow::Next { at } => {
+            let left = (at.unix_secs() - crate::time::now_secs()).max(0);
             t.i18n.tv("panel.feat.next", &[("d", &dur_text(t, if left >= 60 { (left + 59) / 60 * 60 } else { left }))])
         }
-        _ => t.t("panel.feat.round"),
+        FeatureNow::Round => t.t("panel.feat.round"),
     };
-    let tone = match state.as_str() {
-        "playing" => c(TEXT),
-        "failed" => c(WARN),
+    let tone = match v {
+        FeatureNow::Playing { .. } => c(TEXT),
+        FeatureNow::Failed { .. } => c(WARN),
         _ => c(MUTED),
     };
     div().w_full().mt(px(-6.)).mb(px(6.)).text_size(px(T_S)).text_color(tone).child(text)
 }
 
 /// [−][ value unit ][+]: held repeats, the wheel moves it, the value is typed; the core is told once, steps added up.
-fn stepper(t: &ToolPage, p: &Panel, o: &Value, cx: &mut Context<ToolPage>) -> AnyElement {
-    let name = s(o, "name");
+fn stepper(t: &ToolPage, p: &Panel, o: &PanelOption, cx: &mut Context<ToolPage>) -> AnyElement {
+    let name = o.name.clone();
     let n = Num::of(o);
     let moved = p.moved.get(&name).copied().unwrap_or(0);
-    let shown = if moved != 0 { n.fmt(n.value_at(moved)) } else { s(o, "shown") };
+    let shown = if moved != 0 { n.fmt(n.value_at(moved)) } else { o.shown.clone() };
     let now = if moved != 0 { n.value_at(moved) } else { n.raw };
-    let range = (o.get("minShown").and_then(Value::as_str).is_some_and(|x| !x.is_empty()) && o.get("maxShown").and_then(Value::as_str).is_some_and(|x| !x.is_empty())).then(|| {
-        let min = s(o, "minShown");
+    let range = (o.min_shown.as_deref().is_some_and(|x| !x.is_empty()) && o.max_shown.as_deref().is_some_and(|x| !x.is_empty())).then(|| {
+        let min = o.min_shown.clone().unwrap_or_default();
         let min = if !n.suffix.is_empty() && min.ends_with(&n.suffix) { min[..min.len() - n.suffix.len()].to_string() } else { min };
-        t.i18n.tv("panel.range", &[("min", &min), ("max", &s(o, "maxShown"))])
+        t.i18n.tv("panel.range", &[("min", &min), ("max", o.max_shown.as_deref().unwrap_or_default())])
     });
     let step_button = |dir: i64| {
         let off = if dir < 0 { now <= n.min } else { now >= n.max };
@@ -1309,24 +1299,24 @@ fn stepper(t: &ToolPage, p: &Panel, o: &Value, cx: &mut Context<ToolPage>) -> An
 }
 
 /// The choice (or "2 of 5") in a box opening its list (≤ 8 rows, then scrolling); a second click closes it.
-fn select(t: &ToolPage, p: &Panel, o: &Value, many: bool, window: &mut Window, cx: &mut Context<ToolPage>) -> AnyElement {
-    let name = s(o, "name");
-    let choices = strs(o.get("choices"));
+fn select(t: &ToolPage, p: &Panel, o: &PanelOption, many: bool, window: &mut Window, cx: &mut Context<ToolPage>) -> AnyElement {
+    let name = o.name.clone();
+    let choices = o.choices.clone().unwrap_or_default();
     let open = p.list.as_ref().filter(|l| l.name == name);
     let words = if many {
         let shown: Vec<String> = match open {
             Some(l) => l.ticked.clone(),
-            None => strs(o.get("value")),
+            None => o.ticked(),
         };
         let n = choices.iter().filter(|c| shown.contains(c)).count();
         t.i18n.tv("panel.of", &[("n", &n.to_string()), ("all", &choices.len().to_string())])
     } else {
-        Some(s(o, "value")).filter(|v| !v.is_empty()).unwrap_or_else(|| "—".into())
+        Some(o.text()).filter(|v| !v.is_empty()).unwrap_or_else(|| "—".into())
     };
     let is_open = open.is_some();
     let nm = name.clone();
-    let sent = if many { strs(o.get("value")) } else { Vec::new() };
-    let now = s(o, "value");
+    let sent = if many { o.ticked() } else { Vec::new() };
+    let now = o.text();
     let button = div()
         .id(SharedString::from(format!("pn-select-{name}")))
         .w_full()
@@ -1366,7 +1356,7 @@ fn select(t: &ToolPage, p: &Panel, o: &Value, many: bool, window: &mut Window, c
         let rows = list_rows(&p.data, l, &all_none);
         let cap = rows.len().min(MAX_ROWS + if many { 1 } else { 0 }) as f32 * ROW + 10.;
         let room = (f32::from(window.viewport_size().height) - 12.).max(ROW + 10.);
-        let now = s(o, "value");
+        let now = o.text();
         let list = div()
             .id(SharedString::from(format!("pn-list-{name}")))
             .min_w(px(150.))
@@ -1444,10 +1434,10 @@ fn tick_box(on: bool) -> Div {
 }
 
 /// The key in a cap and Change; while it waits the cap says "Press a key…"; Esc or a press elsewhere changes nothing.
-fn key_field(t: &ToolPage, p: &Panel, o: &Value, cx: &mut Context<ToolPage>) -> AnyElement {
-    let name = s(o, "name");
+fn key_field(t: &ToolPage, p: &Panel, o: &PanelOption, cx: &mut Context<ToolPage>) -> AnyElement {
+    let name = o.name.clone();
     let wait = p.waiting_key.as_deref() == Some(name.as_str());
-    let cap = if wait { t.t("panel.pressKey") } else { key_name(t, &s(o, "value")) };
+    let cap = if wait { t.t("panel.pressKey") } else { key_name(t, &o.text()) };
     let nm = name.clone();
     div()
         .flex()
@@ -1491,9 +1481,9 @@ fn key_field(t: &ToolPage, p: &Panel, o: &Value, cx: &mut Context<ToolPage>) -> 
 }
 
 /// The colour's swatch, its hex, and Pick (on the game; on the screen when no game is open).
-fn colour_field(t: &ToolPage, o: &Value, cx: &mut Context<ToolPage>) -> AnyElement {
-    let name = s(o, "name");
-    let hex = Some(s(o, "value")).filter(|v| v.starts_with('#')).unwrap_or_else(|| "#ffffff".into());
+fn colour_field(t: &ToolPage, o: &PanelOption, cx: &mut Context<ToolPage>) -> AnyElement {
+    let name = o.name.clone();
+    let hex = Some(o.text()).filter(|v| v.starts_with('#')).unwrap_or_else(|| "#ffffff".into());
     let rgb = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0xffffff);
     let link = t.link;
     div()
@@ -1517,10 +1507,12 @@ fn rgb_colour(rgb: u32) -> Hsla {
 }
 
 /// Where on the game: a small map with the dot, the place in percent, and Pick spot (needs a game window).
-fn spot_field(t: &ToolPage, p: &Panel, o: &Value, cx: &mut Context<ToolPage>) -> AnyElement {
-    let name = s(o, "name");
-    let v = o.get("value").filter(|v| v.is_object());
-    let (x, y) = v.map(|v| (f(v, "x").unwrap_or(0.5), f(v, "y").unwrap_or(0.5))).unwrap_or((0.5, 0.5));
+fn spot_field(t: &ToolPage, p: &Panel, o: &PanelOption, cx: &mut Context<ToolPage>) -> AnyElement {
+    let name = o.name.clone();
+    let (x, y) = match &o.value {
+        Some(OptVal::Point(at)) => (at.x, at.y),
+        _ => (0.5, 0.5),
+    };
     let pct = |v: f64| format!("{} %", (v * 100.).round() as i64);
     let has = p.has_window();
     let link = t.link;
@@ -1551,4 +1543,5 @@ fn spot_field(t: &ToolPage, p: &Panel, o: &Value, cx: &mut Context<ToolPage>) ->
         .into_any_element()
 }
 
-use bk_base::events::{PanelView, PanelError};
+use bk_base::events::{FeatureNow, PanelError, PanelNow, PanelOption, PanelView};
+use bk_base::macro_doc::OptVal;

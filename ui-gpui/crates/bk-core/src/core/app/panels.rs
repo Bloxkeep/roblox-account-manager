@@ -145,26 +145,26 @@ fn counter_label(m: &Macro, name: &str) -> String {
         .unwrap_or_else(|| name.to_string())
 }
 
-fn panel_option(o: &MacroOption) -> Value {
+fn panel_option(o: &MacroOption) -> bk_base::events::PanelOption {
     let value = if o.kind == "heading" { None } else { Some(macro_options::value_of(o)) };
     let number = o.kind == "number";
-    json!({
-        "name": o.name,
-        "label": o.label,
-        "kind": o.kind,
-        "tab": o.tab,
-        "value": value,
-        "choices": o.choices,
-        "shown": value.as_ref().map(|v| macro_options::show(o, v)).unwrap_or_default(),
+    bk_base::events::PanelOption {
+        name: o.name.clone(),
+        label: o.label.clone(),
+        kind: o.kind.clone(),
+        tab: o.tab.clone(),
+        shown: value.as_ref().map(|v| macro_options::show(o, v)).unwrap_or_default(),
+        value: value.and_then(|v| serde_json::from_value(v).ok()),
+        choices: o.choices.clone(),
         // A number: its range, step and unit as the page shows them while − and + are held (the host's text replaces it after).
-        "min": if number { o.min } else { None },
-        "max": if number { o.max } else { None },
-        "step": if number { Some(macro_options::step(o)) } else { None },
-        "scale": if number { Some(macro_options::shown_scale(o)) } else { None },
-        "suffix": if number { Some(macro_options::suffix(o)) } else { None },
-        "minShown": if number { o.min.map(|min| macro_options::show(o, &json!(min))) } else { None },
-        "maxShown": if number { o.max.map(|max| macro_options::show(o, &json!(max))) } else { None },
-    })
+        min: if number { o.min } else { None },
+        max: if number { o.max } else { None },
+        step: number.then(|| macro_options::step(o)),
+        scale: number.then(|| macro_options::shown_scale(o)),
+        suffix: number.then(|| macro_options::suffix(o)),
+        min_shown: if number { o.min.map(|min| macro_options::show(o, &json!(min))) } else { None },
+        max_shown: if number { o.max.map(|max| macro_options::show(o, &json!(max))) } else { None },
+    }
 }
 
 /// A run's reason as the panel says it (the page has its own wording for these).
@@ -547,7 +547,7 @@ impl App {
 
     /// What the panel shows now (the page puts it in words): its state, who runs, the counters, since when, the last
     /// error, and what can be done.
-    pub fn panel_now(&self, m: &Macro) -> (String, Value) {
+    pub fn panel_now(&self, m: &Macro) -> (String, bk_base::events::PanelNow) {
         let id = m.id;
         let player = self.macros.macro_player.borrow().clone();
         let all: Vec<RunRef> = player.as_ref().map(|p| p.runs()).unwrap_or_default();
@@ -605,59 +605,60 @@ impl App {
             "noGame"
         };
         let vars = player.as_ref().map(|p| p.state().vars.clone()).unwrap_or_default();
-        let counters: serde_json::Map<String, Value> = macro_options::counters(m)
+        let counters = macro_options::counters(m)
             .into_iter()
             .map(|c| {
                 let sum: f64 = vars.values().map(|d| d.get(&c).copied().unwrap_or(0.0)).sum();
-                (c, json!(sum))
+                (c, sum)
             })
             .collect();
         let name = |account: Guid| self.find_account(account).map(|acc| self.name_text(&acc)).unwrap_or_else(|| "?".into());
         let changed = m.options.iter().any(|o| o.kind != "heading" && !same_value(&o.value, &o.default));
-        let runs_dto: Vec<Value> = runs
+        let runs_dto = runs
             .iter()
             .map(|r| {
                 let r = lk(r);
-                json!({
-                    "name": name(r.account_id),
-                    "status": if r.status == "running" && r.reason.as_deref() == Some("recovering") { "recovering".to_string() } else { r.status.clone() },
-                    "reason": if r.status == "paused" { Some(reason_text(r.reason.as_deref())) } else { None },
-                })
+                bk_base::events::PanelRun {
+                    name: name(r.account_id),
+                    status: if r.status == "running" && r.reason.as_deref() == Some("recovering") { "recovering".to_string() } else { r.status.clone() },
+                    reason: if r.status == "paused" { Some(reason_text(r.reason.as_deref())) } else { None },
+                }
             })
             .collect();
         let started_at = runs.iter().map(|r| lk(r).started_at).min();
         let last_error = failed.as_ref().map(|f| {
             let f = lk(f);
-            json!({ "text": fail_text(f.reason.as_deref()), "step": f.shown_pc(), "section": f.section })
+            bk_base::events::PanelLastError { text: fail_text(f.reason.as_deref()), step: f.shown_pc() as i64, section: f.section.clone() }
         });
         let undoable = self.panels.undo_values.borrow().get(&id).is_some_and(|(_, until)| Stamp::utc_now() < *until);
-        let dto = json!({
-            "state": state,
-            "runs": runs_dto,
-            "counters": counters,
-            "startedAt": started_at,
-            "lastError": last_error,
-            "editingAreas": self.editing_areas_of(id),
-            "hotkeysOn": prefs::lock().global_hotkeys,
-            "hasGame": has_game,
-            "hasWindow": !self.controller.running.borrow().is_empty(),
-            "recording": recording.map(|acc| json!({ "account": name(acc) })),
-            "undoable": undoable,
-            "changed": changed,
-            "features": self.features_now(m, &runs),
-        });
+        let dto = bk_base::events::PanelNow {
+            state: state.to_string(),
+            runs: runs_dto,
+            counters,
+            started_at,
+            last_error,
+            editing_areas: self.editing_areas_of(id),
+            hotkeys_on: prefs::lock().global_hotkeys,
+            has_game,
+            has_window: !self.controller.running.borrow().is_empty(),
+            recording: recording.map(|acc| bk_base::events::PanelRecording { account: name(acc) }),
+            undoable,
+            changed,
+            features: self.features_now(m, &runs),
+        };
         (state.to_string(), dto)
     }
 
     /// While it runs: each feature switched on, by its switch, as the panel says it under the switch: playing (at its
     /// step), due at this safe point, stopped last time (why), its next time (it plays every so often), or at the end of
     /// a round. The run playing it is the one shown, else the first.
-    fn features_now(&self, m: &Macro, runs: &[RunRef]) -> Option<Value> {
+    fn features_now(&self, m: &Macro, runs: &[RunRef]) -> Option<std::collections::BTreeMap<String, bk_base::events::FeatureNow>> {
+        use bk_base::events::FeatureNow;
         let player = self.macros.macro_player.borrow().clone()?;
         if runs.is_empty() || m.features.is_empty() {
             return None;
         }
-        let mut now = serde_json::Map::new();
+        let mut now = std::collections::BTreeMap::new();
         for f in m.features.iter().filter(|f| macro_player::switch_on(m, f)) {
             let run = runs
                 .iter()
@@ -673,40 +674,38 @@ impl App {
                     Some(o) if !o.is_empty() => o[o.len() - 1] + 1,
                     _ => f.steps.len() as i32,
                 };
-                json!({ "state": "playing", "step": r.shown_pc() + 1, "of": of })
+                FeatureNow::Playing { step: r.shown_pc() as i64 + 1, of: of as i64 }
             } else if r.due.contains(&f.id) {
-                json!({ "state": "due" })
+                FeatureNow::Due
             } else if let Some(failed) = record.as_ref().and_then(|rec| rec.failed.clone()) {
-                json!({ "state": "failed", "why": fail_text(Some(&failed)) })
+                FeatureNow::Failed { why: fail_text(Some(&failed)) }
             } else if let (Some(every), Some(last)) = (f.every_ms, record.as_ref().and_then(|rec| rec.last_ran))
                 && Stamp::utc_now().secs_since(last) < every as f64 / 1000.0
             {
-                json!({ "state": "next", "at": last.plus_secs(every as f64 / 1000.0) })
+                FeatureNow::Next { at: last.plus_secs(every as f64 / 1000.0) }
             } else {
-                json!({ "state": "round" })
+                FeatureNow::Round
             };
             now.insert(f.option.clone(), value);
         }
-        Some(Value::Object(now))
+        Some(now)
     }
 
     /// The page of a macro's panel: the macro (its settings with their values as shown), what it does now, the theme and
     /// the language.
     pub fn panel_message(&self, id: Guid, pill: bool) -> bk_base::events::PanelView {
         let m = self.open_macro(id);
-        let dto = m.as_ref().map(|m| {
-            json!({
-                "id": m.id,
-                "name": m.name,
-                "hotkey": m.hotkey,
-                "tabs": m.panel.tabs,
-                "areasCount": m.areas.len(),
-                "counters": macro_options::counters(m).iter().map(|c| json!({ "name": c, "label": counter_label(m, c) })).collect::<Vec<_>>(),
-                "options": m.options.iter().map(panel_option).collect::<Vec<_>>(),
-            })
+        let dto = m.as_ref().map(|m| bk_base::events::PanelMacro {
+            id: m.id.to_string(),
+            name: m.name.clone(),
+            hotkey: m.hotkey.map(i64::from),
+            tabs: m.panel.tabs.clone(),
+            areas_count: m.areas.len() as i64,
+            counters: macro_options::counters(m).iter().map(|c| bk_base::events::PanelCounter { name: c.clone(), label: counter_label(m, c) }).collect(),
+            options: m.options.iter().map(panel_option).collect(),
         });
         bk_base::events::PanelView {
-            r#macro: dto.unwrap_or_default(),
+            r#macro: dto,
             now: m.as_ref().map(|m| self.panel_now(m).1).unwrap_or_default(),
             theme: themes::current().id.to_string(), custom_theme: App::custom_theme_dto(), language: l::language(), pill,
         }

@@ -128,12 +128,129 @@ pub struct DialogChoice {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PanelView {
-    pub r#macro: Value,
-    pub now: Value,
+    /// None: the macro is gone.
+    pub r#macro: Option<PanelMacro>,
+    pub now: PanelNow,
     pub theme: String,
     pub custom_theme: crate::state::LookDto,
     pub language: String,
     pub pill: bool,
+}
+
+/// The macro as its panel shows it: its settings with their values, as shown.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PanelMacro {
+    pub id: String,
+    pub name: String,
+    pub hotkey: Option<i64>,
+    pub tabs: Vec<String>,
+    pub areas_count: i64,
+    pub counters: Vec<PanelCounter>,
+    pub options: Vec<PanelOption>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelCounter {
+    pub name: String,
+    pub label: String,
+}
+
+/// One of the macro's settings on its panel. A number's range, step and unit come as the panel shows them while −
+/// and + are held (the host's text replaces it after).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PanelOption {
+    pub name: String,
+    pub label: String,
+    pub kind: String,
+    pub tab: Option<String>,
+    /// None for a heading.
+    pub value: Option<crate::macro_doc::OptVal>,
+    pub choices: Option<Vec<String>>,
+    pub shown: String,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    pub scale: Option<f64>,
+    pub suffix: Option<String>,
+    pub min_shown: Option<String>,
+    pub max_shown: Option<String>,
+}
+
+impl PanelOption {
+    /// The value as a number (a check's 1 or 0).
+    pub fn num(&self) -> Option<f64> {
+        self.value.as_ref().and_then(crate::macro_doc::OptVal::num)
+    }
+    /// The value as text (a choice, a key, a colour).
+    pub fn text(&self) -> String {
+        self.value.as_ref().and_then(crate::macro_doc::OptVal::text).unwrap_or_default().to_string()
+    }
+    /// A list's ticked words.
+    pub fn ticked(&self) -> Vec<String> {
+        match &self.value {
+            Some(crate::macro_doc::OptVal::List(l)) => l.clone(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// What the macro does now, for its panel.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PanelNow {
+    /// "recording", "running", "paused", "stopped", "ready" or "noGame".
+    pub state: String,
+    pub runs: Vec<PanelRun>,
+    /// Each counter's sum over the accounts.
+    pub counters: std::collections::BTreeMap<String, f64>,
+    pub started_at: Option<crate::base::Stamp>,
+    pub last_error: Option<PanelLastError>,
+    pub editing_areas: bool,
+    pub hotkeys_on: bool,
+    pub has_game: bool,
+    pub has_window: bool,
+    pub recording: Option<PanelRecording>,
+    pub undoable: bool,
+    pub changed: bool,
+    /// While it runs: each feature switched on, by its switch.
+    pub features: Option<std::collections::BTreeMap<String, FeatureNow>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelRun {
+    pub name: String,
+    pub status: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelLastError {
+    pub text: String,
+    pub step: i64,
+    pub section: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelRecording {
+    pub account: String,
+}
+
+/// A feature while the macro runs: playing (at its step), due at this safe point, stopped last time (why), its next
+/// time, or at the end of a round.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum FeatureNow {
+    Playing { step: i64, of: i64 },
+    Due,
+    Failed { why: String },
+    Next { at: crate::base::Stamp },
+    Round,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -413,6 +530,40 @@ pub struct FeedAuthor {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn panel_reads_each_kind_of_setting() {
+        let view: PanelView = serde_json::from_value(json!({
+            "macro": {
+                "id": "m1", "name": "Auto farm", "hotkey": 1, "tabs": ["Main"], "areasCount": 2,
+                "counters": [{ "name": "kills", "label": "Kills" }],
+                "options": [
+                    { "name": "speed", "kind": "number", "value": 500, "shown": "0,5 s", "min": 100, "step": 100, "scale": 1000, "minShown": "0,1 s" },
+                    { "name": "loot", "kind": "check", "value": 1, "shown": "On" },
+                    { "name": "mode", "kind": "choice", "value": "Fast", "choices": ["Fast", "Safe"] },
+                    { "name": "spot", "kind": "point", "value": { "x": 0.25, "y": 0.6 } },
+                    { "name": "zones", "kind": "list", "value": ["A"], "choices": ["A", "B"] },
+                    { "name": "h", "kind": "heading", "value": null }
+                ]
+            },
+            "now": { "state": "running", "counters": { "kills": 12.0 }, "startedAt": "2026-12-15T10:00:00Z", "lastError": { "text": "x", "step": 3, "section": null },
+                     "features": { "loot": { "state": "playing", "step": 2, "of": 5 }, "mode": { "state": "next", "at": "2026-12-15T10:05:00Z" } } }
+        }))
+        .unwrap();
+        let m = view.r#macro.as_ref().unwrap();
+        let o = &m.options;
+        assert_eq!((o[0].num(), o[0].step, o[0].min_shown.as_deref()), (Some(500.), Some(100.), Some("0,1 s")));
+        assert_eq!(o[1].num(), Some(1.));
+        assert_eq!(o[2].text(), "Fast");
+        assert!(matches!(o[3].value, Some(crate::macro_doc::OptVal::Point(p)) if p.x == 0.25 && p.y == 0.6));
+        assert_eq!(o[4].ticked(), vec!["A".to_string()]);
+        assert!(o[5].value.is_none());
+        assert_eq!((m.areas_count, m.hotkey, view.now.counters["kills"].to_string()), (2, Some(1), "12".to_string()));
+        assert!(view.now.started_at.is_some() && view.now.last_error.as_ref().is_some_and(|e| e.step == 3));
+        let f = view.now.features.as_ref().unwrap();
+        assert_eq!(f["loot"], FeatureNow::Playing { step: 2, of: 5 });
+        assert!(matches!(f["mode"], FeatureNow::Next { .. }));
+    }
+
     #[test]
     fn event_wire_compatibility() {
         for wire in [
