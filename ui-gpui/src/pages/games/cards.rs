@@ -1430,7 +1430,7 @@ pub(super) fn radar_lines(root: &Root, lines: Vec<RadarDto>, named: bool) -> Opt
     }
     // The Accounts page's calm panel for what needs a look: a faint ground of the warning's colour, the mark on its
     // own small block, the words in plain text.
-    let mut strip = div().px(px(12.)).py(px(8.)).rounded(px(R_L + 2.)).bg(block_ground()).border_1().border_color(ca(WARN, 0.3)).flex().flex_col().gap(px(4.));
+    let mut strip = glass_ground(div().px(px(12.)).py(px(8.)).rounded(px(R_L + 2.)), R_L + 1.).border_1().border_color(ca(WARN, 0.3)).flex().flex_col().gap(px(4.));
     for r in &lines {
         let mut text = root.i18n.tv(&format!("cm.radar.{}", r.why), &[("n", &r.pcs.to_string()), ("m", &r.minutes.to_string())]);
         if named {

@@ -1175,18 +1175,43 @@ pub fn icons(ids: &[i64]) -> HashMap<i64, String> {
         for i in &ask {
             known.insert(*i, None);
         }
-        crate::threads::run(move || match crate::roblox::asset_pictures(&ask, "150x150") {
-            Ok(got) => {
-                let private: Vec<i64> = ask.iter().copied().filter(|i| !got.contains_key(i)).collect();
-                ICONS.hold().extend(got.into_iter().map(|(k, v)| (k, Some(v))));
-                VERSION.fetch_add(1, Ordering::AcqRel);
-                private_icons(&private);
+        crate::threads::run(move || {
+            // (Found in an earlier run: shown at once, without asking anyone again.)
+            let ask = kept_icons(&ask);
+            if ask.is_empty() {
+                return;
             }
-            // Not reached: asked again at the page's next redraw.
-            Err(_) => ICONS.hold().retain(|k, v| v.is_some() || !ask.contains(k)),
+            match crate::roblox::asset_pictures(&ask, "150x150") {
+                Ok(got) => {
+                    let private: Vec<i64> = ask.iter().copied().filter(|i| !got.contains_key(i)).collect();
+                    crate::roblox::keep_addresses(KEPT_PUBLIC, &got);
+                    ICONS.hold().extend(got.into_iter().map(|(k, v)| (k, Some(v))));
+                    VERSION.fetch_add(1, Ordering::AcqRel);
+                    private_icons(&private);
+                }
+                // Not reached: asked again at the page's next redraw.
+                Err(_) => ICONS.hold().retain(|k, v| v.is_some() || !ask.contains(k)),
+            }
         });
     }
     out
+}
+
+/// How the stats' pictures are kept between runs (roblox::kept_addresses): an address that lasts (a thumbnail's, the
+/// shared store's), and a signed one on Roblox's servers (a private picture's), trusted a day.
+const KEPT_PUBLIC: &str = "stat-pictures";
+const KEPT_SIGNED: &str = "signed-stat-pictures";
+const KEPT_FILES: &str = "signed-stat-files";
+
+/// The pictures among `ids` kept from an earlier run put with the known ones (the page redraws); the rest returned.
+fn kept_icons(ids: &[i64]) -> Vec<i64> {
+    let (public, rest) = crate::roblox::kept_addresses(KEPT_PUBLIC, ids);
+    let (signed, rest) = crate::roblox::kept_addresses(KEPT_SIGNED, &rest);
+    if !public.is_empty() || !signed.is_empty() {
+        ICONS.hold().extend(public.into_iter().chain(signed).map(|(k, v)| (k, Some(v))));
+        VERSION.fetch_add(1, Ordering::AcqRel);
+    }
+    rest
 }
 
 /// The pictures' own files (Roblox's original, not a thumbnail), by asset: what a part of a sheet is cut from.
@@ -1230,6 +1255,15 @@ fn full_pictures(ids: &[i64]) {
         std::thread::sleep(Duration::from_secs(60));
         FULL.hold().retain(|k, v| v.is_some() || !ids.contains(k));
     };
+    let (kept, ids) = crate::roblox::kept_addresses(KEPT_FILES, ids);
+    if !kept.is_empty() {
+        FULL.hold().extend(kept.into_iter().map(|(k, v)| (k, Some(v))));
+        VERSION.fetch_add(1, Ordering::AcqRel);
+    }
+    if ids.is_empty() {
+        return;
+    }
+    let ids = &ids[..];
     let Some(cookie) = PICTURE_KEY.hold().clone() else { return later(ids) };
     if !matches!(crate::roblox::still_signed_in(&cookie), Ok(true)) {
         return later(ids);
@@ -1251,6 +1285,7 @@ fn full_pictures(ids: &[i64]) {
         match crate::roblox::private_pictures(&cookie, place, &wanted) {
             Ok(got) => {
                 found += got.len();
+                crate::roblox::keep_addresses(KEPT_FILES, &got);
                 FULL.hold().extend(got.into_iter().map(|(k, v)| (k, Some(v))));
             }
             Err(why) => crate::hooks::note(&format!("Game stats pictures: place {place}'s picture files not given ({why})."))
@@ -1271,11 +1306,13 @@ pub fn fetch_icons(ids: &[i64]) {
     };
     ask.sort_unstable();
     ask.dedup();
+    let ask = kept_icons(&ask);
     if ask.is_empty() {
         return;
     }
     if let Ok(got) = crate::roblox::asset_pictures(&ask, "150x150") {
         let private: Vec<i64> = ask.iter().copied().filter(|i| !got.contains_key(i)).collect();
+        crate::roblox::keep_addresses(KEPT_PUBLIC, &got);
         ICONS.hold().extend(got.into_iter().map(|(k, v)| (k, Some(v))));
         VERSION.fetch_add(1, Ordering::AcqRel);
         private_icons(&private);
@@ -1342,6 +1379,7 @@ fn private_icons(ids: &[i64]) {
     let shared = shared_pics::kept_assets(&unknown);
     if !shared.is_empty() {
         let n = shared.len();
+        crate::roblox::keep_addresses(KEPT_PUBLIC, &shared);
         ICONS.hold().extend(shared.into_iter().map(|(k, v)| (k, Some(v))));
         VERSION.fetch_add(1, Ordering::AcqRel);
         crate::hooks::note(&format!("Game stats pictures: {n} private pictures from the shared store."));
@@ -1392,6 +1430,7 @@ fn private_icons(ids: &[i64]) {
         match crate::roblox::private_pictures(&cookie, place, &wanted) {
             Ok(got) => {
                 found += got.len();
+                crate::roblox::keep_addresses(KEPT_SIGNED, &got);
                 let given: Vec<(i64, String)> = got.iter().map(|(k, v)| (*k, v.clone())).collect();
                 crate::threads::run(move || shared_pics::give_assets(&given));
                 if got.len() < wanted.len() {

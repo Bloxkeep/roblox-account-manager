@@ -1028,10 +1028,13 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
     }));
 
     let making = ib.making.is_some();
-    let list = div()
+    // (A block as the open talk beside it is: on the bare picture the talks' names and last lines stood on the trees
+    // and flowers, as the Communities page's own list doesn't.)
+    let list = surface()
         .w(px(340.))
         .flex_none()
         .h_full()
+        .p(px(6.))
         .flex()
         .flex_col()
         .gap(px(8.))

@@ -498,7 +498,7 @@ fn record_menu(root: &Root, cx: &mut Context<Root>) -> Option<Div> {
 /// A list of rows on one calm panel (a section's presets or macros): rows a hairline apart, each easing in under the
 /// mouse, as the Accounts page's panel of what needs a look.
 fn list_panel() -> Div {
-    div().w_full().flex().flex_col().p(px(4.)).rounded(px(R_L + 2.)).bg(ca(WHITE, 0.03)).border_1().border_color(c(LINE))
+    block_of(R_L + 2., ca(WHITE, 0.03)).w_full().flex().flex_col().p(px(4.))
 }
 
 /// The hairline between a [`list_panel`]'s rows.

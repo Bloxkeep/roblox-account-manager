@@ -36,6 +36,12 @@ pub fn of(file: &str) -> Option<&'static str> {
     MOVING.into_iter().chain(scenes::all()).find(|t| *t == id)
 }
 
+/// Whether theme `id`'s moving things are parts of its picture (a redrawn picture's clouds, birds and water, scenes.rs)
+/// rather than lights over it (the page's own animated themes: fireflies, rain on the glass).
+pub fn part_of_picture(id: &str) -> bool {
+    scenes::of(id).is_some()
+}
+
 fn start(id: &str) -> Box<dyn Effect> {
     if let Some(m) = scenes::of(id) {
         return Box::new(Drawn(m));

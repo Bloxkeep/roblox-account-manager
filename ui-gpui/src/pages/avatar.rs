@@ -1671,7 +1671,8 @@ pub fn avatar(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEleme
         friends::need_account(root, "av-add-acc", "av.noAccount", "user", cx)
     } else {
         match &av.got {
-            None => empty_note(root.tr("av.loading")).into_any_element(),
+            // (The page's blocks breathing in their place: a lone "Loading…" over a theme's picture stood on its sun.)
+            None => waiting_page(width - 2. * PAGE_X, 300.),
             Some(Err(why)) => div()
                 .flex_1()
                 .flex()
@@ -2580,13 +2581,12 @@ pub fn tile_zoomed(w: f32, url: &str, name: String, busy: bool, lost: Option<Sha
 }
 
 fn frame(w: f32, name: String, busy: bool, fill: impl FnOnce(Div) -> Div) -> Div {
-    div()
-        .relative()
-        .w(px(w))
-        .flex()
-        .flex_col()
-        .when(busy, |d| d.opacity(0.5))
-        .child(fill(div().w(px(w)).h(px(w)).flex_none().rounded(px(R_L)).overflow_hidden().bg(c(RAISED)).p(px(8.)).flex().items_center().justify_center()))
+    // (Over a theme's picture its name and price have the game tiles' backing: on the bare picture they stood on
+    // the sun's glow and the flowers.)
+    let caption = GameCaption::new();
+    caption
+        .frame(div().relative().w(px(w)).flex().flex_col().when(busy, |d| d.opacity(0.5)), w)
+        .child(fill(div().w(px(w)).mx(px(caption.bleed())).h(px(w)).flex_none().rounded(px(R_L)).overflow_hidden().bg(c(RAISED)).p(px(8.)).flex().items_center().justify_center()))
         // (Two lines and no more: the clip is the text's own box, so a third never shows in the padding under it. A
         // one-line name takes one line: what goes under it follows close, and the room left in a row whose tiles
         // stand as tall as its tallest comes before it, so a row's prices and buttons still line up.)

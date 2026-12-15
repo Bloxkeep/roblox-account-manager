@@ -128,6 +128,20 @@ impl GameCaption {
         )
     }
 
+    /// The same backing for a tile that isn't pressed (a thing's picture, its name and price under it): its lines
+    /// keep `inset` from the backing's sides, and the picture on top keeps the tile's whole width (`bleed`).
+    pub fn frame(&self, d: Div, art_h: f32) -> Div {
+        let Some(ground) = self.ground else { return d };
+        d.relative().px(px(self.inset)).text_color(on_picture(1.)).child(
+            div().absolute().top(px(art_h - R_L)).left_0().right_0().bottom_0().rounded_b(px(R_L)).bg(ground),
+        )
+    }
+
+    /// How far the picture of a [`frame`](Self::frame) reaches past its lines' inset, to stand the tile's full width.
+    pub fn bleed(&self) -> f32 {
+        if self.ground.is_some() { -self.inset } else { 0. }
+    }
+
     // Share the space above the text with the bottom edge without changing the grid's row height.
     pub fn gap(&self, plain: f32) -> f32 {
         if self.ground.is_some() { 6. } else { plain }
@@ -1244,6 +1258,18 @@ pub fn block_of(radius: f32, ground: Hsla) -> Div {
     d.bg(ground).border_color(c(LINE))
 }
 
+/// A block's ground with no hairline of its own (a figure's tile, a band, a panel of rows): the theme's block
+/// ground, or with glass on the blocks only the glass itself. That ground alone is a tenth of white, made to lie on a
+/// frosted panel; with glass on the blocks the panel under the page is clear, and on it the sharp picture and the
+/// theme's moving things showed through the block's words. Give it before the block's children: the glass lies
+/// under them.
+pub fn glass_ground<E: Styled + ParentElement>(el: E, radius: f32) -> E {
+    if crate::theme::glass_blocks() {
+        return el.relative().child(glass_pane(radius));
+    }
+    el.bg(block_ground())
+}
+
 /// A glass block's edge: as it rests, and under the mouse.
 pub fn glass_edge() -> (Hsla, Hsla) {
     (ca(WHITE, 0.16), ca(WHITE, 0.4))
@@ -1497,7 +1523,7 @@ pub fn alert_panel(tone: u32, title: impl Into<SharedString>, count: usize) -> D
         .p(px(4.))
         .rounded(px(R_L + 2.))
         // (Its tone in its hairline and its mark, not under it all: 7 % of amber read as one more brown block.)
-        .bg(block_ground())
+        .map(|d| glass_ground(d, R_L + 1.))
         .border_1()
         .border_color(ca(tone, 0.3))
         .child(
@@ -1626,8 +1652,9 @@ fn after(delay: f32, run: f32, curve: impl Fn(f32) -> f32 + 'static) -> Animatio
 /// further down the rail; -1. from above), a little past its place and back, as the web page's views did (view-in:
 /// .42 s on --spring-soft). `key` names what is shown, so the step plays when that changes and not on every draw.
 pub fn step_in(key: impl Into<SharedString>, from: f32, body: impl IntoElement) -> impl IntoElement {
+    let fades = see_through_fades();
     div().size_full().relative().child(body).with_animation(ElementId::Name(key.into()), Animation::new(std::time::Duration::from_millis(420)).with_easing(sampled(&SPRING_SOFT)), move |d, t| {
-        d.opacity(t.clamp(0., 1.)).top(px((1. - t) * 14. * from))
+        d.when(fades, |d| d.opacity(t.clamp(0., 1.))).top(px((1. - t) * 14. * from))
     })
 }
 
@@ -1635,7 +1662,15 @@ pub fn step_in(key: impl Into<SharedString>, from: f32, body: impl IntoElement) 
 /// a little as it fades in (the web page's "pop", dealt out along the row). `scope` names what the row shows, so a
 /// row showing something else comes in anew.
 pub fn cascade(scope: impl Into<SharedString>, i: usize, el: Hot) -> impl IntoElement {
-    el.with_animation(ElementId::NamedInteger(scope.into(), i as u64), after(i.min(16) as f32 * 22., 300., ease_out_quint()), |e, t| e.opacity(t).offset((1. - t) * 8.))
+    let fades = see_through_fades();
+    el.with_animation(ElementId::NamedInteger(scope.into(), i as u64), after(i.min(16) as f32 * 22., 300., ease_out_quint()), move |e, t| e.when(fades, |e| e.opacity(t)).offset((1. - t) * 8.))
+}
+
+/// Whether a page or a block coming in may fade as it moves in. Over a theme's picture a half-seen page is the
+/// picture with the page's ghost on it, its glass blocks see-through with the sharp picture under their words, for
+/// the whole of the step: there they move in whole.
+fn see_through_fades() -> bool {
+    backdrop().is_none()
 }
 
 /// A line of a screen that builds itself (the lock screen's): after `i` others, rising into place on the soft spring.
@@ -1972,7 +2007,9 @@ pub fn spinner(size: f32, color: Hsla) -> AnyElement {
 /// `n` waiting shapes `w`×`h`, `gap` apart, breathing: 0.35 to 1 and back each 1.3 s, or still at 0.6 while the window
 /// is behind. Each breathes in the motion layer (motion.rs): its frames draw the window again, not the page.
 fn breathing(n: usize, w: f32, h: f32, gap: f32) -> AnyElement {
-    let ground = ca(WHITE, 0.045);
+    // (On a picture a twentieth of white is lost on the picture's own light and dark: the blocks' own raised ground
+    // there, which is what the tiles that come in its place stand on.)
+    let ground = if backdrop().is_some() { c(RAISED) } else { ca(WHITE, 0.045) };
     let shapes = div().flex().flex_wrap().gap(px(gap));
     if !looping() {
         return shapes.children((0..n).map(|_| div().w(px(w)).h(px(h)).rounded(px(R_L)).bg(ground))).opacity(0.6).into_any_element();
@@ -2074,7 +2111,7 @@ impl RenderOnce for Arrive {
         window.request_animation_frame();
         // (Quint out, as pictures fade: most of the way early, settling gently.)
         let e = 1. - (1. - t).powi(5);
-        div().relative().top(px((1. - e) * 8.)).opacity(e).child(self.el)
+        div().relative().top(px((1. - e) * 8.)).when(see_through_fades(), |d| d.opacity(e)).child(self.el)
     }
 }
 

@@ -54,7 +54,7 @@ pub(super) fn bad_line(t: String, warn: bool) -> Div {
 pub(super) const SIDE: f32 = 24.;
 
 pub(super) fn card() -> Div {
-    div().rounded(px(R_L + 2.)).bg(ca(WHITE, 0.03)).border_1().border_color(c(LINE)).p(px(20.)).flex().flex_col().gap(px(18.))
+    block_of(R_L + 2., ca(WHITE, 0.03)).p(px(20.)).flex().flex_col().gap(px(18.))
 }
 
 pub(super) fn swatch(hex: &str, size: f32) -> Div {

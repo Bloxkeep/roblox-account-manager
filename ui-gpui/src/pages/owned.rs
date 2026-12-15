@@ -476,7 +476,10 @@ fn things(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
         .map(|(i, t)| {
             let pic = (!t.pic.is_empty()).then(|| crate::images::pic_pair(&t.pic, side, side, cx)).flatten();
             let id = t.id;
-            hot(("inv-thing", i))
+            // (Over a theme's picture its name has the game tiles' backing, as the Marketplace's tiles have.)
+            let caption = GameCaption::new();
+            caption
+                .tile(("inv-thing", i), w, 0.)
                 .w(px(w))
                 .rounded(px(R_L))
                 .flex()
@@ -487,7 +490,7 @@ fn things(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
                     Some((src, key)) => d.child(fade_in(img(src).size(px(side)).object_fit(ObjectFit::Contain), &key)),
                     None => d.child(icon("image", 20., c(DIM))),
                 }))
-                .child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).line_clamp(2).child(t.name.clone()))
+                .child(div().px(px(caption.inset)).when(caption.ground.is_some(), |d| d.pb(px(8.))).text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).line_clamp(2).child(t.name.clone()))
                 .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: kind.to_string(), id: id.to_string() })))
                 .into_any_element()
         })
@@ -563,7 +566,9 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
         .children(summary).children(halves));
 
     let body: AnyElement = match &o.got {
-        None => note(root.tr("own.reading"), true).into_any_element(),
+        // (Its servers' blocks breathing in their place, as the other lists still on their way: the lone words stood
+        // on the bare picture over a theme's sun.)
+        None => crate::kit::waiting_rows(2, inner, 150., GRID_GAP),
         Some(Err(why)) => note(root.i18n.tv("own.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]), false).into_any_element(),
         Some(Ok(_)) if asked == 0 => note(root.tr("own.noAccount"), false).into_any_element(),
         Some(Ok(_)) if all.is_empty() => note(root.tr("own.none"), false).into_any_element(),
