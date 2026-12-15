@@ -8,7 +8,8 @@
 // JSON value edited in place, so what this form doesn't draw (a feature's steps, the panel's tabs) rides along.
 // What stops a save is marked on its step; the app checks again on Save (MacroRules.Check).
 use bk_base::cmd::Cmd;
-use bk_base::reply::{GamePick, MacroPicture, MacroTemplates, MacroTrial};
+use bk_base::macro_doc::{AreaDoc, FeatureDoc, MacroDoc, Marker, OptVal, OptionDoc, Point as XY, Rect, Region, StepDoc, TestDoc, Val, Words};
+use bk_base::reply::{GamePick, MacroPicture, MacroTemplate, MacroTemplates, MacroTrial};
 use bk_base::state::MacroRunDto;
 use std::{
     cell::{Cell, RefCell},
@@ -20,11 +21,7 @@ use std::{
 use base64::Engine;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
-
 use crate::{i18n::I18n, kit::*, shell::Root, theme::*};
-use crate::val::s;
-use crate::val::arr;
 use crate::ask::answer;
 
 /// The kinds Add step offers, by group (macros.ts's STEP_GROUPS).
@@ -126,10 +123,10 @@ enum ListBox {
 
 pub struct Form {
     /// The macro as the app keeps it.
-    m: Value,
+    m: MacroDoc,
     is_new: bool,
     /// What the form held as it opened (`snapshot`): leaving with something else asks "Discard changes?" first.
-    start: Option<Value>,
+    start: Option<Snap>,
     name: Entity<InputState>,
     /// "Every": the number, and whether it counts minutes (else seconds).
     every: Entity<InputState>,
@@ -180,11 +177,11 @@ pub struct Form {
     /// "Area {n}" in the page's language.
     area_n: String,
     // ── templates, Try it, recording ──
-    templates: Option<bk_base::macro_doc::MacroLibrary>,
+    templates: Option<Vec<MacroTemplate>>,
     trial: Option<Trial>,
     recording: bool,
     /// Recorded steps waiting: added to the end, in place of the steps, or thrown away.
-    pending: Option<Value>,
+    pending: Option<(Vec<StepDoc>, bk_base::macro_doc::Size)>,
     thumbs: RefCell<Vec<(u64, Arc<Image>)>>,
     // ── features, the panel's tabs, counters ──
     /// The list of steps shown: a feature's (its id), or the main steps (None).
@@ -240,16 +237,23 @@ fn form_of(r: &mut Root, id: u64) -> Option<&mut Form> {
 
 /// What the form holds as typed (the macro and the boxes' text): leaving with something else asks first. Not checked
 /// for problems, so a macro that can't be saved yet still asks.
-fn snapshot(f: &Form, cx: &App) -> Value {
+#[derive(PartialEq)]
+struct Snap {
+    m: MacroDoc,
+    boxes: [String; 7],
+    every_min: bool,
+}
+
+fn snapshot(f: &Form, cx: &App) -> Snap {
     // Without the form's own marks: a block folded or unfolded is the view, not a change to the macro, and asked
     // "Discard changes?" on Back with nothing changed.
     let mut m = f.m.clone();
     strip_marks(&mut m);
-    json!({
-        "m": m,
-        "boxes": [text(&f.name, cx), text(&f.every, cx), text(&f.max, cx), text(&f.jit_ms, cx), text(&f.jit_px, cx), text(&f.wait, cx), text(&f.wait_up, cx)],
-        "everyMin": f.every_min,
-    })
+    Snap {
+        m,
+        boxes: [text(&f.name, cx), text(&f.every, cx), text(&f.max, cx), text(&f.jit_ms, cx), text(&f.jit_px, cx), text(&f.wait, cx), text(&f.wait_up, cx)],
+        every_min: f.every_min,
+    }
 }
 
 /// Whether leaving now would lose something.
@@ -304,10 +308,10 @@ fn synonyms(kind: &str) -> &'static [&'static str] {
 
 /// The kinds that fit where a step would go in (macros.ts's kindsAt): an Otherwise straight inside an If without one,
 /// Leave the repeat inside a repeat, one If stuck, in the main steps only; in Add step's order.
-fn kinds_fit(steps: &[Value], at: usize, feature: bool) -> Vec<&'static str> {
+fn kinds_fit(steps: &[StepDoc], at: usize, feature: bool) -> Vec<&'static str> {
     let mut stack: Vec<(bool, bool)> = Vec::new();
     for st in steps.get(..at.min(steps.len())).unwrap_or(&[]) {
-        match s(st, "kind") {
+        match st.kind.as_str() {
             "if" => stack.push((true, false)),
             "loop" | "loopUntil" => stack.push((false, false)),
             "else" => {
@@ -324,7 +328,7 @@ fn kinds_fit(steps: &[Value], at: usize, feature: bool) -> Vec<&'static str> {
     let fits = |kind: &str| match kind {
         "else" => stack.last().is_some_and(|(is_if, has_else)| *is_if && !*has_else),
         "break" => stack.iter().any(|(is_if, _)| !*is_if),
-        "recover" => !feature && !steps.iter().any(|st| s(st, "kind") == "recover"),
+        "recover" => !feature && !steps.iter().any(|st| st.kind == "recover"),
         _ => true,
     };
     GROUPS.iter().flat_map(|(_, kinds)| kinds.iter().copied()).filter(|k| fits(k)).collect()
@@ -353,111 +357,92 @@ fn step_matches(root: &Root, q: &str, fit: &[&'static str]) -> Vec<&'static str>
 
 // ── the form's own marks on a step, never saved: a folded block, a template's to-dos as they were when it opened ──
 
-const FOLD: &str = "_fold";
-const TODO_WAS: &str = "_todoWas";
-
-fn is_folded(st: &Value) -> bool {
-    st.get(FOLD).and_then(Value::as_bool) == Some(true)
+fn is_folded(st: &StepDoc) -> bool {
+    st.fold
 }
 
 /// A to-do's field as it is now (MacroEditor.tsx's sig): an area by its box on the game, a setting by its value.
-fn todo_sig(m: &Value, st: &Value, field: &str) -> String {
-    let named = |list: &str, name: &str, key: &str| arr(m, list).iter().find(|x| s(x, "name") == name).and_then(|x| x.get(key)).cloned().unwrap_or(Value::Null);
-    let v = if field == "region" {
-        match area_ref(st.get("region")) {
-            Some(n) => named("areas", n, "rect"),
-            None => st.get("region").cloned().unwrap_or(Value::Null),
-        }
-    } else {
-        match opt_ref(st.get(field)) {
-            Some(n) => named("options", n, "value"),
-            None => st.get(field).cloned().unwrap_or(Value::Null),
-        }
-    };
-    v.to_string()
+fn todo_sig(m: &MacroDoc, st: &StepDoc, field: &str) -> String {
+    fn sig<T: serde::Serialize>(v: &T) -> String {
+        serde_json::to_string(v).unwrap_or_default()
+    }
+    if field == "region" {
+        return match area_ref(st.region.as_ref()).and_then(|n| m.area(n)) {
+            Some(a) => sig(&a.rect),
+            None => sig(&st.region),
+        };
+    }
+    let v = st.val(field);
+    match opt_ref(v.as_ref()).and_then(|n| m.option(n)) {
+        Some(o) => sig(&o.value),
+        None => sig(&v),
+    }
 }
 
 /// A template's to-dos (the fields it marked on its steps, "todo") noted as they are now: each is done once changed.
-fn mark_todos(m: &mut Value) {
-    let src: &Value = m;
-    let was: Vec<Option<Value>> = arr(src, "steps")
+fn mark_todos(m: &mut MacroDoc) {
+    let was: Vec<Option<std::collections::BTreeMap<String, String>>> = m
+        .steps
         .iter()
         .map(|st| {
-            let fields: Vec<&str> = arr(st, "todo").iter().filter_map(Value::as_str).collect();
-            (!fields.is_empty() && !has(st, TODO_WAS)).then(|| Value::Object(fields.iter().map(|f| (f.to_string(), json!(todo_sig(src, st, f)))).collect()))
+            let fields = st.todo.as_deref().unwrap_or_default();
+            (!fields.is_empty() && st.todo_was.is_none()).then(|| fields.iter().map(|f| (f.clone(), todo_sig(m, st, f))).collect())
         })
         .collect();
-    if let Some(steps) = arr_mut(m, "steps") {
-        for (st, w) in steps.iter_mut().zip(was) {
-            if let Some(w) = w {
-                set(st, TODO_WAS, w);
-            }
+    for (st, w) in m.steps.iter_mut().zip(was) {
+        if w.is_some() {
+            st.todo_was = w;
         }
     }
 }
 
 /// The template's to-dos: the step each is on, its field, and whether it is done (MacroEditor.tsx's todoList).
-fn todo_items(m: &Value) -> Vec<(usize, String, bool)> {
+fn todo_items(m: &MacroDoc) -> Vec<(usize, String, bool)> {
     let mut out = Vec::new();
-    for (i, st) in arr(m, "steps").iter().enumerate() {
-        let Some(was) = st.get(TODO_WAS).and_then(Value::as_object) else { continue };
-        for field in arr(st, "todo").iter().filter_map(Value::as_str) {
-            let done = was.get(field).and_then(Value::as_str).is_none_or(|w| w != todo_sig(m, st, field));
-            out.push((i, field.to_string(), done));
+    for (i, st) in m.steps.iter().enumerate() {
+        let Some(was) = st.todo_was.as_ref() else { continue };
+        for field in st.todo.as_deref().unwrap_or_default() {
+            let done = was.get(field).is_none_or(|w| *w != todo_sig(m, st, field));
+            out.push((i, field.clone(), done));
         }
     }
     out
 }
 
 /// The macro as saved: each step keeps only the to-dos not done yet (MacroEditor.tsx's clean), the form's marks go.
-fn finish_marks(m: &mut Value) {
-    let src: &Value = m;
-    let still: Vec<Option<Vec<String>>> = arr(src, "steps")
+fn finish_marks(m: &mut MacroDoc) {
+    let still: Vec<Option<Vec<String>>> = m
+        .steps
         .iter()
         .map(|st| {
-            let was = st.get(TODO_WAS).and_then(Value::as_object)?;
-            Some(arr(st, "todo").iter().filter_map(Value::as_str).filter(|f| was.get(*f).and_then(Value::as_str) == Some(todo_sig(src, st, f).as_str())).map(str::to_string).collect())
+            let was = st.todo_was.as_ref()?;
+            Some(st.todo.as_deref().unwrap_or_default().iter().filter(|f| was.get(*f).is_some_and(|w| *w == todo_sig(m, st, f))).cloned().collect())
         })
         .collect();
-    if let Some(steps) = arr_mut(m, "steps") {
-        for (st, left) in steps.iter_mut().zip(still) {
-            match left {
-                Some(l) if l.is_empty() => drop_key(st, "todo"),
-                Some(l) => set(st, "todo", json!(l)),
-                None => {}
-            }
+    for (st, left) in m.steps.iter_mut().zip(still) {
+        match left {
+            Some(l) if l.is_empty() => st.todo = None,
+            Some(l) => st.todo = Some(l),
+            None => {}
         }
     }
     strip_marks(m);
 }
 
 /// The form's marks off every step (the main ones and each feature's).
-fn strip_marks(m: &mut Value) {
-    let clean = |l: &mut Vec<Value>| {
-        for st in l {
-            drop_key(st, FOLD);
-            drop_key(st, TODO_WAS);
-        }
-    };
-    if let Some(l) = arr_mut(m, "steps") {
-        clean(l);
-    }
-    if let Some(fs) = arr_mut(m, "features") {
-        for fe in fs {
-            if let Some(l) = arr_mut(fe, "steps") {
-                clean(l);
-            }
-        }
+fn strip_marks(m: &mut MacroDoc) {
+    for st in m.steps.iter_mut().chain(m.features.iter_mut().flat_map(|f| f.steps.iter_mut())) {
+        st.fold = false;
+        st.todo_was = None;
     }
 }
 
 /// What a template needs from the game before it works (MacrosView.tsx's needsText): a picture of the button, an area
 /// on it, or that it is ready as it is.
-fn needs_text(root: &Root, tp: &Value) -> String {
-    let steps = arr(tp, "steps");
-    let todo: HashSet<&str> = steps.iter().flat_map(|x| arr(x, "todo").iter().filter_map(Value::as_str)).collect();
-    let pic = todo.contains("image") || steps.iter().any(|x| matches!(s(x, "kind"), "clickImage" | "waitImage") && s(x, "image").is_empty());
-    let area = todo.contains("region") || !arr(tp, "areas").is_empty();
+fn needs_text(root: &Root, tp: &MacroDoc) -> String {
+    let todo: HashSet<&str> = tp.steps.iter().flat_map(|x| x.todo.as_deref().unwrap_or_default().iter().map(String::as_str)).collect();
+    let pic = todo.contains("image");
+    let area = todo.contains("region") || !tp.areas.is_empty();
     let what: Vec<String> = [(pic, "macro.tpl.needs.pic"), (area, "macro.tpl.needs.area")].into_iter().filter(|(on, _)| *on).map(|(_, k)| root.tr(k)).collect();
     match what.as_slice() {
         [] => root.tr("macro.tpl.needs.none"),
@@ -468,45 +453,29 @@ fn needs_text(root: &Root, tp: &Value) -> String {
 
 // ───────────────────────── values ─────────────────────────
 
-fn num(v: &Value, k: &str) -> f64 {
-    v.get(k).and_then(Value::as_f64).unwrap_or(0.)
+/// A step's field as a number (0 when it isn't one).
+fn num(st: &StepDoc, path: &str) -> f64 {
+    st.val(path).and_then(|v| v.num()).unwrap_or(0.)
 }
 
 fn text(e: &Entity<InputState>, cx: &App) -> String {
     e.read(cx).value().to_string()
 }
 
-/// A field set on an object (nothing on anything else: bad data never crashes the window).
-fn set(v: &mut Value, k: &str, x: Value) {
-    if let Some(o) = v.as_object_mut() {
-        o.insert(k.to_string(), x);
+/// A step's text field ("" when it has none or it is a number).
+fn txt(st: &StepDoc, path: &str) -> String {
+    match st.val(path) {
+        Some(Val::Text(t)) => t,
+        _ => String::new(),
     }
 }
 
-/// An object's field that is an object itself (made one when it isn't).
-fn obj_mut<'a>(v: &'a mut Value, k: &str) -> Option<&'a mut Value> {
-    let e = v.as_object_mut()?.entry(k.to_string()).or_insert_with(|| json!({}));
-    if !e.is_object() {
-        *e = json!({});
-    }
-    Some(e)
+fn put(st: &mut StepDoc, path: &str, v: impl Into<Val>) {
+    st.set_val(path, Some(v.into()));
 }
 
-fn arr_mut<'a>(v: &'a mut Value, k: &str) -> Option<&'a mut Vec<Value>> {
-    if !v.get(k).is_some_and(Value::is_array) {
-        set(v, k, json!([]));
-    }
-    v.get_mut(k).and_then(Value::as_array_mut)
-}
-
-fn drop_key(v: &mut Value, key: &str) {
-    if let Some(o) = v.as_object_mut() {
-        o.remove(key);
-    }
-}
-
-fn has(v: &Value, k: &str) -> bool {
-    v.get(k).is_some_and(|x| !x.is_null())
+fn has(st: &StepDoc, path: &str) -> bool {
+    st.has(path)
 }
 
 /// "1.5", "2", "0.06": a number without the zeros nobody typed.
@@ -528,33 +497,8 @@ fn round4(v: f32) -> f64 {
     (v as f64 * 10000.).round() / 10000.
 }
 
-fn get<'a>(st: &'a Value, path: &str) -> Option<&'a Value> {
-    match path.split_once('.') {
-        Some((a, b)) => st.get(a)?.get(b),
-        None => st.get(path),
-    }
-}
-
-fn put(st: &mut Value, path: &str, v: Value) {
-    match path.split_once('.') {
-        Some((a, b)) => {
-            if let Some(o) = obj_mut(st, a) {
-                set(o, b, v);
-            }
-        }
-        None => set(st, path, v),
-    }
-}
-
-fn drop_at(st: &mut Value, path: &str) {
-    match path.split_once('.') {
-        Some((a, b)) => {
-            if let Some(o) = st.get_mut(a) {
-                drop_key(o, b);
-            }
-        }
-        None => drop_key(st, path),
-    }
+fn rect4(r: [f32; 4]) -> Rect {
+    Rect { x: round4(r[0]), y: round4(r[1]), w: round4(r[2]), h: round4(r[3]) }
 }
 
 fn ident(t: &str) -> bool {
@@ -563,18 +507,37 @@ fn ident(t: &str) -> bool {
 }
 
 /// A setting a step's value stands for ("$o1"): its name.
-fn opt_ref(v: Option<&Value>) -> Option<&str> {
-    v.and_then(Value::as_str).and_then(|x| x.strip_prefix('$')).filter(|x| ident(x))
+fn opt_ref(v: Option<&Val>) -> Option<&str> {
+    v.and_then(Val::text).and_then(|x| x.strip_prefix('$')).filter(|x| ident(x))
 }
 
 /// An area a step looks in ("@a1"): its name.
-fn area_ref(v: Option<&Value>) -> Option<&str> {
-    v.and_then(Value::as_str).and_then(|x| x.strip_prefix('@')).filter(|x| ident(x))
+fn area_ref(r: Option<&Region>) -> Option<&str> {
+    r.and_then(Region::area).filter(|x| ident(x))
 }
 
-fn opt_at(m: &Value, v: Option<&Value>) -> Option<usize> {
+/// The list setting a step reads its words from ("$o1"; "" for none).
+fn words_ref(w: Option<&Words>) -> &str {
+    match w {
+        Some(Words::Setting(t)) => t,
+        _ => "",
+    }
+}
+
+fn opt_at(m: &MacroDoc, v: Option<&Val>) -> Option<usize> {
     let name = opt_ref(v)?;
-    arr(m, "options").iter().position(|o| s(o, "name") == name)
+    m.options.iter().position(|o| o.name == name)
+}
+
+/// A setting's value as a step's field holds it: a point's x or y (`part`), a check as 1 or 0, a list's words.
+fn opt_as_val(v: Option<&OptVal>, part: Option<&str>) -> Option<Val> {
+    match (v?, part) {
+        (OptVal::Point(p), Some("y")) => Some(Val::Num(p.y)),
+        (OptVal::Point(p), _) => Some(Val::Num(p.x)),
+        (OptVal::One(v), _) => Some(v.clone()),
+        (OptVal::Check(b), _) => Some(Val::Num(if *b { 1. } else { 0. })),
+        (OptVal::List(_) | OptVal::Other(_), _) => None,
+    }
 }
 
 fn hexv(t: &str) -> Option<u32> {
@@ -603,11 +566,11 @@ fn is_test(kind: &str) -> bool {
 }
 
 /// How far in each step sits: inside an If or a Repeat, one step in.
-fn depths(steps: &[Value]) -> Vec<usize> {
+fn depths(steps: &[StepDoc]) -> Vec<usize> {
     let mut d = 0usize;
     steps
         .iter()
-        .map(|st| match s(st, "kind") {
+        .map(|st| match st.kind.as_str() {
             k if ender(k) => {
                 d = d.saturating_sub(1);
                 d
@@ -623,19 +586,19 @@ fn depths(steps: &[Value]) -> Vec<usize> {
 }
 
 /// The end of the block the step at `i` opens.
-fn block_end(steps: &[Value], i: usize) -> Option<usize> {
-    if !opener(s(steps.get(i)?, "kind")) {
+fn block_end(steps: &[StepDoc], i: usize) -> Option<usize> {
+    if !opener(&steps.get(i)?.kind) {
         return None;
     }
     let mut d = 0;
     for (j, st) in steps.iter().enumerate().skip(i + 1) {
-        match s(st, "kind") {
+        match st.kind.as_str() {
             k if opener(k) => d += 1,
             k if ender(k) => {
                 if d == 0 {
                     // Closed by the other kind (an If by End repeat: only in a broken macro, an import say): no block,
                     // as macros.ts's blockEnd, so deleting the opener doesn't take everything up to that wrong end.
-                    let want = if s(&steps[i], "kind") == "if" { "endIf" } else { "endLoop" };
+                    let want = if steps[i].kind == "if" { "endIf" } else { "endLoop" };
                     return (k == want).then_some(j);
                 }
                 d -= 1;
@@ -647,17 +610,17 @@ fn block_end(steps: &[Value], i: usize) -> Option<usize> {
 }
 
 /// The rows a step takes when moved: an If or a Repeat with its whole block, else itself.
-fn span(steps: &[Value], i: usize) -> (usize, usize) {
+fn span(steps: &[StepDoc], i: usize) -> (usize, usize) {
     (i, block_end(steps, i).unwrap_or(i))
 }
 
 /// The main steps' safe points (where the features switched on play): each "End repeat" of a repeat inside no other
 /// block, before If stuck.
-fn safe_ends(steps: &[Value]) -> Vec<usize> {
+fn safe_ends(steps: &[StepDoc]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut depth = 0i32;
     for (i, st) in steps.iter().enumerate() {
-        match s(st, "kind") {
+        match st.kind.as_str() {
             "recover" => break,
             k if opener(k) => depth += 1,
             "endIf" => depth -= 1,
@@ -674,27 +637,26 @@ fn safe_ends(steps: &[Value]) -> Vec<usize> {
 }
 
 /// A feature by its id.
-fn feat_of<'a>(m: &'a Value, id: &str) -> Option<&'a Value> {
-    arr(m, "features").iter().find(|f| s(f, "id") == id)
+fn feat_of<'a>(m: &'a MacroDoc, id: &str) -> Option<&'a FeatureDoc> {
+    m.feature(id)
 }
 
 /// The features in their switches' order on the panel: the order they play in.
-fn feats_in_order(m: &Value) -> Vec<&Value> {
-    let opts = arr(m, "options");
-    let at = |fe: &Value| opts.iter().position(|o| s(o, "name") == s(fe, "option")).unwrap_or(usize::MAX);
-    let mut l: Vec<&Value> = arr(m, "features").iter().collect();
+fn feats_in_order(m: &MacroDoc) -> Vec<&FeatureDoc> {
+    let at = |fe: &FeatureDoc| m.options.iter().position(|o| o.name == fe.option).unwrap_or(usize::MAX);
+    let mut l: Vec<&FeatureDoc> = m.features.iter().collect();
     l.sort_by_key(|fe| at(fe));
     l
 }
 
 /// A feature's name: its switch's label on the panel.
-fn feat_label(root: &Root, m: &Value, fe: &Value) -> String {
-    arr(m, "options").iter().find(|o| s(o, "name") == s(fe, "option")).map(|o| s(o, "label").trim()).filter(|l| !l.is_empty()).map(str::to_string).unwrap_or_else(|| root.tr("macro.feat.unnamed"))
+fn feat_label(root: &Root, m: &MacroDoc, fe: &FeatureDoc) -> String {
+    m.option(&fe.option).map(|o| o.label.trim()).filter(|l| !l.is_empty()).map(str::to_string).unwrap_or_else(|| root.tr("macro.feat.unnamed"))
 }
 
 /// A feature's switch is on.
-fn feat_on(m: &Value, fe: &Value) -> bool {
-    arr(m, "options").iter().find(|o| s(o, "name") == s(fe, "option")).and_then(|o| o.get("value")).is_some_and(|v| v.as_bool() == Some(true) || v.as_f64().is_some_and(|x| x != 0.))
+fn feat_on(m: &MacroDoc, fe: &FeatureDoc) -> bool {
+    m.option(&fe.option).and_then(|o| o.value.as_ref()).is_some_and(|v| matches!(v, OptVal::Check(true)) || v.num().is_some_and(|x| x != 0.))
 }
 
 /// A counter's name: a letter or _, then letters, digits or _, 32 at most.
@@ -704,54 +666,69 @@ fn counter_ok(t: &str) -> bool {
 }
 
 /// What the panel calls a counter.
-fn counter_name<'a>(m: &'a Value, name: &'a str) -> &'a str {
-    m.pointer("/panel/counterLabels").and_then(|l| l.get(name)).and_then(Value::as_str).filter(|x| !x.trim().is_empty()).unwrap_or(name)
+fn counter_name<'a>(m: &'a MacroDoc, name: &'a str) -> &'a str {
+    m.panel.counter_labels.as_ref().and_then(|l| l.get(name)).map(String::as_str).filter(|x| !x.trim().is_empty()).unwrap_or(name)
 }
 
 /// What a new step of a kind starts as (macros.ts's newStep), a block with its end (stepsToAdd).
-fn new_steps(kind: &str) -> Vec<Value> {
+fn new_steps(kind: &str) -> Vec<StepDoc> {
+    let n = |x: f64| Some(Val::Num(x));
+    let t = |x: &str| Some(x.to_string());
+    let st = StepDoc::new(kind);
     let one = match kind {
-        "key" => json!({ "kind": kind, "key": "Space", "ms": 60 }),
-        "down" | "up" => json!({ "kind": kind, "key": "W" }),
-        "click" => json!({ "kind": kind, "x": 0.5, "y": 0.5, "button": "left", "double": false }),
-        "clickImage" => json!({ "kind": kind, "image": "", "button": "left", "threshold": 0.9, "timeoutMs": 5000 }),
-        "camera" => json!({ "kind": kind, "dx": 200, "dy": 0, "ms": 300, "button": "right" }),
-        "scroll" => json!({ "kind": kind, "notches": -3 }),
-        "move" => json!({ "kind": kind, "x": 0.5, "y": 0.5 }),
-        "wait" => json!({ "kind": kind, "ms": 1000 }),
-        "waitImage" => json!({ "kind": kind, "image": "", "threshold": 0.9, "timeoutMs": 30000, "gone": false }),
-        "waitText" => json!({ "kind": kind, "text": "", "timeoutMs": 30000, "gone": false }),
-        "waitColour" => json!({ "kind": kind, "x": 0.5, "y": 0.5, "colour": "#ffffff", "tolerance": 24, "timeoutMs": 30000, "gone": false }),
-        "waitStill" => json!({ "kind": kind, "ms": 2000, "timeoutMs": 30000 }),
-        "if" => json!({ "kind": kind, "test": { "kind": "text", "text": "" } }),
-        "loop" => json!({ "kind": kind, "times": 0 }),
-        "loopUntil" => json!({ "kind": kind, "test": { "kind": "text", "text": "" }, "max": 0 }),
-        "type" => json!({ "kind": kind, "text": "" }),
-        "setVar" => json!({ "kind": kind, "name": "count", "value": 0 }),
-        "addVar" => json!({ "kind": kind, "name": "count", "value": 1 }),
-        "read" => json!({ "kind": kind, "name": "coins", "mode": "number", "from": "screen", "timeoutMs": 10000 }),
-        "write" => json!({ "kind": kind, "to": "file", "fileName": "Bloxkeep log", "text": "" }),
-        "alert" => json!({ "kind": kind, "text": "", "picture": false }),
-        "follow" => json!({
-            "kind": kind, "target": "#22c55e", "marker": "#ffffff", "tolerance": 24, "button": "left", "mode": "onOff", "predict": false,
-            "kp": 1, "kd": 0.4, "fps": 60, "untilGoneMs": 1000, "timeoutMs": 30000
-        }),
-        "clickColour" => json!({ "kind": kind, "colour": "#ffffff", "tolerance": 24, "minSize": 4, "button": "left", "timeoutMs": 30000 }),
-        _ => json!({ "kind": kind }),
+        "key" => StepDoc { key: t("Space"), ms: n(60.), ..st },
+        "down" | "up" => StepDoc { key: t("W"), ..st },
+        "click" => StepDoc { x: n(0.5), y: n(0.5), button: t("left"), double: Some(false), ..st },
+        "clickImage" => StepDoc { image: t(""), button: t("left"), threshold: n(0.9), timeout_ms: n(5000.), ..st },
+        "camera" => StepDoc { dx: n(200.), dy: n(0.), ms: n(300.), button: t("right"), ..st },
+        "scroll" => StepDoc { notches: n(-3.), ..st },
+        "move" => StepDoc { x: n(0.5), y: n(0.5), ..st },
+        "wait" => StepDoc { ms: n(1000.), ..st },
+        "waitImage" => StepDoc { image: t(""), threshold: n(0.9), timeout_ms: n(30000.), gone: Some(false), ..st },
+        "waitText" => StepDoc { text: t(""), timeout_ms: n(30000.), gone: Some(false), ..st },
+        "waitColour" => StepDoc { x: n(0.5), y: n(0.5), colour: t("#ffffff"), tolerance: n(24.), timeout_ms: n(30000.), gone: Some(false), ..st },
+        "waitStill" => StepDoc { ms: n(2000.), timeout_ms: n(30000.), ..st },
+        "if" => StepDoc { test: Some(new_test("text")), ..st },
+        "loop" => StepDoc { times: n(0.), ..st },
+        "loopUntil" => StepDoc { test: Some(new_test("text")), max: n(0.), ..st },
+        "type" => StepDoc { text: t(""), ..st },
+        "setVar" => StepDoc { name: t("count"), value: n(0.), ..st },
+        "addVar" => StepDoc { name: t("count"), value: n(1.), ..st },
+        "read" => StepDoc { name: t("coins"), mode: t("number"), from: t("screen"), timeout_ms: n(10000.), ..st },
+        "write" => StepDoc { to: t("file"), file_name: t("Bloxkeep log"), text: t(""), ..st },
+        "alert" => StepDoc { text: t(""), picture: Some(false), ..st },
+        "follow" => StepDoc {
+            target: t("#22c55e"),
+            marker: Some(Marker::Colour("#ffffff".into())),
+            tolerance: n(24.),
+            button: t("left"),
+            mode: t("onOff"),
+            predict: Some(false),
+            kp: n(1.),
+            kd: n(0.4),
+            fps: n(60.),
+            until_gone_ms: n(1000.),
+            timeout_ms: n(30000.),
+            ..st
+        },
+        "clickColour" => StepDoc { colour: t("#ffffff"), tolerance: n(24.), min_size: n(4.), button: t("left"), timeout_ms: n(30000.), ..st },
+        _ => st,
     };
     match kind {
-        "if" => vec![one, json!({ "kind": "endIf" })],
-        "loop" | "loopUntil" => vec![one, json!({ "kind": "endLoop" })],
+        "if" => vec![one, StepDoc::new("endIf")],
+        "loop" | "loopUntil" => vec![one, StepDoc::new("endLoop")],
         _ => vec![one],
     }
 }
 
-fn new_test(kind: &str) -> Value {
+fn new_test(kind: &str) -> TestDoc {
+    let n = |x: f64| Some(Val::Num(x));
+    let t = |x: &str| Some(x.to_string());
     match kind {
-        "image" => json!({ "kind": "image", "image": "", "threshold": 0.9 }),
-        "colour" => json!({ "kind": "colour", "x": 0.5, "y": 0.5, "colour": "#ffffff", "tolerance": 24 }),
-        "var" => json!({ "kind": "var", "name": "count", "op": ">=", "value": 1 }),
-        _ => json!({ "kind": "text", "text": "" }),
+        "image" => TestDoc { image: t(""), threshold: n(0.9), ..TestDoc::new("image") },
+        "colour" => TestDoc { x: n(0.5), y: n(0.5), colour: t("#ffffff"), tolerance: n(24.), ..TestDoc::new("colour") },
+        "var" => TestDoc { name: t("count"), op: t(">="), value: n(1.), ..TestDoc::new("var") },
+        _ => TestDoc { text: t(""), ..TestDoc::new("text") },
     }
 }
 
@@ -772,11 +749,15 @@ fn meta(kind: &str, path: &str) -> Option<(&'static str, Option<(i64, i64)>, Opt
     })
 }
 
+/// A Repeat's times: a setting's name, or a number over 0 (none: for ever).
+fn times_set(st: &StepDoc) -> bool {
+    st.times.as_ref().is_some_and(|t| matches!(t, Val::Text(_)) || t.num().is_some_and(|x| x > 0.))
+}
+
 /// The open step's values the player may be handed.
-fn can_hand(st: &Value) -> Vec<&'static str> {
-    let kind = s(st, "kind");
+fn can_hand(st: &StepDoc) -> Vec<&'static str> {
     let mut v: Vec<&'static str> = Vec::new();
-    match kind {
+    match st.kind.as_str() {
         "key" => v.push("key"),
         "click" => {
             v.push("point");
@@ -795,86 +776,102 @@ fn can_hand(st: &Value) -> Vec<&'static str> {
         "waitColour" => v.push("colour"),
         "follow" => {
             v.push("target");
-            if !st.get("marker").is_some_and(Value::is_object) {
+            if !matches!(st.marker, Some(Marker::Edges(_))) {
                 v.push("marker");
             }
         }
-        "loop" if st.get("times").is_some_and(|t| t.is_string() || t.as_f64().is_some_and(|x| x > 0.)) => v.push("times"),
-        "if" | "loopUntil" if st.get("test").map(|t| s(t, "kind")) == Some("var") => v.push("test.value"),
+        "loop" if times_set(st) => v.push("times"),
+        "if" | "loopUntil" if st.test.as_ref().is_some_and(|t| t.kind == "var") => v.push("test.value"),
         _ => {}
     }
     v
 }
 
 /// The step's own point (a numbered dot), when it has one: a click, a move, a colour waited for at a point.
-fn point_of(st: &Value, m: &Value) -> Option<(f32, f32)> {
-    let kind = s(st, "kind");
-    let xy = |o: &Value| Some((o.get("x")?.as_f64()? as f32, o.get("y")?.as_f64()? as f32));
-    if matches!(kind, "click" | "move") || (kind == "waitColour" && !has(st, "region")) {
-        if let Some(i) = opt_at(m, st.get("x")) {
-            return arr(m, "options").get(i).and_then(|o| o.get("value")).and_then(xy);
+fn point_of(st: &StepDoc, m: &MacroDoc) -> Option<(f32, f32)> {
+    let kind = st.kind.as_str();
+    let xy = |x: &Option<Val>, y: &Option<Val>| Some((x.as_ref()?.num()? as f32, y.as_ref()?.num()? as f32));
+    if matches!(kind, "click" | "move") || (kind == "waitColour" && st.region.is_none()) {
+        if let Some(i) = opt_at(m, st.x.as_ref()) {
+            return match m.options.get(i)?.value.as_ref()? {
+                OptVal::Point(p) => Some((p.x as f32, p.y as f32)),
+                _ => None,
+            };
         }
-        return xy(st);
+        return xy(&st.x, &st.y);
     }
-    let t = st.get("test")?;
-    (is_test(kind) && s(t, "kind") == "colour" && !has(t, "region")).then(|| xy(t)).flatten()
+    let t = st.test.as_ref()?;
+    (is_test(kind) && t.kind == "colour" && t.region.is_none()).then(|| xy(&t.x, &t.y)).flatten()
 }
 
 /// Where the step names its area ("region", or its test's), when it looks somewhere.
-fn region_path(st: &Value) -> Option<&'static str> {
-    match s(st, "kind") {
+fn region_path(st: &StepDoc) -> Option<&'static str> {
+    match st.kind.as_str() {
         "waitStill" | "clickImage" | "waitImage" | "waitText" | "waitColour" | "clickColour" | "follow" => Some("region"),
-        "read" if matches!(s(st, "from"), "" | "screen") => Some("region"),
-        k if is_test(k) && st.get("test").is_some_and(|t| s(t, "kind") != "var") => Some("test.region"),
+        "read" if matches!(st.from.as_deref().unwrap_or_default(), "" | "screen") => Some("region"),
+        k if is_test(k) && st.test.as_ref().is_some_and(|t| t.kind != "var") => Some("test.region"),
         _ => None,
     }
 }
 
 /// Where a picture step keeps its picture.
-fn image_path(st: &Value) -> Option<&'static str> {
-    match s(st, "kind") {
+fn image_path(st: &StepDoc) -> Option<&'static str> {
+    match st.kind.as_str() {
         "clickImage" | "waitImage" => Some("image"),
-        k if is_test(k) && st.get("test").is_some_and(|t| s(t, "kind") == "image") => Some("test.image"),
+        k if is_test(k) && st.test.as_ref().is_some_and(|t| t.kind == "image") => Some("test.image"),
         _ => None,
     }
 }
 
-fn area_rect(a: &Value) -> [f32; 4] {
-    let r = a.get("rect");
-    let g = |k: &str, d: f32| r.and_then(|r| r.get(k)).and_then(Value::as_f64).map_or(d, |x| x as f32);
-    [g("x", 0.35), g("y", 0.35), g("w", 0.3), g("h", 0.3)]
+fn area_rect(a: &AreaDoc) -> [f32; 4] {
+    a.rect.as_array()
+}
+
+/// The "$name"s a step uses.
+fn step_refs(st: &StepDoc, out: &mut HashSet<String>) {
+    for p in st.paths() {
+        if let Some(n) = opt_ref(st.val(&p).as_ref()) {
+            out.insert(n.to_string());
+        }
+    }
+    for w in [st.words.as_ref(), st.test.as_ref().and_then(|t| t.words.as_ref())] {
+        if let Some(n) = words_ref(w).strip_prefix('$') {
+            out.insert(n.to_string());
+        }
+    }
+    for v in st.extra.values().chain(st.test.iter().flat_map(|t| t.extra.values())) {
+        if let Some(n) = v.as_str().and_then(|x| x.strip_prefix('$')).filter(|x| ident(x)) {
+            out.insert(n.to_string());
+        }
+    }
 }
 
 /// The "$name"s the steps use.
-fn refs(m: &Value) -> HashSet<String> {
-    fn scan(v: &Value, out: &mut HashSet<String>) {
-        match v {
-            Value::String(_) => {
-                if let Some(n) = opt_ref(Some(v)) {
-                    out.insert(n.to_string());
-                }
-            }
-            Value::Object(o) => o.values().for_each(|x| scan(x, out)),
-            Value::Array(a) => a.iter().for_each(|x| scan(x, out)),
-            _ => {}
-        }
-    }
+fn refs(m: &MacroDoc) -> HashSet<String> {
     let mut out = HashSet::new();
-    scan(m.get("steps").unwrap_or(&Value::Null), &mut out);
-    for f in arr(m, "features") {
-        scan(f.get("steps").unwrap_or(&Value::Null), &mut out);
+    for st in m.steps.iter().chain(m.features.iter().flat_map(|f| f.steps.iter())) {
+        step_refs(st, &mut out);
     }
     out
 }
 
 /// Every "$name" in a step (its test's, its marker's) given back as the setting's value.
-fn restore(v: &mut Value, name: &str, value: &Value, point: bool) {
-    let Some(o) = v.as_object_mut() else { return };
-    for (k, x) in o.iter_mut() {
-        if x.is_object() {
-            restore(x, name, value, point);
-        } else if opt_ref(Some(x)) == Some(name) {
-            *x = if point { value.get(k.as_str()).cloned().unwrap_or(json!(0.5)) } else { value.clone() };
+fn restore(st: &mut StepDoc, name: &str, value: Option<&OptVal>, point: bool) {
+    for p in st.paths() {
+        if opt_ref(st.val(&p).as_ref()) == Some(name) {
+            let part = p.rsplit('.').next().unwrap_or(&p);
+            let v = if point { Some(opt_as_val(value, Some(part)).unwrap_or(Val::Num(0.5))) } else { opt_as_val(value, None) };
+            st.set_val(&p, v);
+        }
+    }
+    let at = format!("${name}");
+    let list = match value {
+        Some(OptVal::List(l)) => Some(Words::List(l.clone())),
+        _ => None,
+    };
+    for path in ["words", "test.words"] {
+        if words_ref(st.words_at(path)) == at {
+            st.set_words(path, list.clone());
         }
     }
 }
@@ -899,9 +896,9 @@ enum Bx {
 }
 
 /// The open step's boxes: where each writes, what it is called, how it reads.
-fn specs(st: &Value, m: &Value) -> Vec<Spec> {
+fn specs(st: &StepDoc, m: &MacroDoc) -> Vec<Spec> {
     use Bx::*;
-    let kind = s(st, "kind");
+    let kind = st.kind.as_str();
     let point: [Spec; 2] = [("x", "X %", Pct), ("y", "Y %", Pct)];
     let timeout: Spec = ("timeoutMs", "macro.e.giveUpL", Secs);
     let close: Spec = ("tolerance", "macro.tune.close", Close);
@@ -929,7 +926,7 @@ fn specs(st: &Value, m: &Value) -> Vec<Spec> {
         "wait" => v.push(("ms", "macro.e.waitL", Secs)),
         "waitStill" => v.extend([("ms", "macro.e.waitL", Secs), timeout]),
         "waitText" => {
-            if s(st, "words").is_empty() {
+            if words_ref(st.words.as_ref()).is_empty() {
                 v.push(("text", "macro.e.textL", Text));
             }
             v.push(timeout);
@@ -937,7 +934,7 @@ fn specs(st: &Value, m: &Value) -> Vec<Spec> {
         "clickImage" | "waitImage" => v.extend([timeout, ("threshold", "macro.e.matchL", Pct)]),
         "waitColour" => {
             v.push(("colour", "macro.e.colourL", Colour));
-            if !has(st, "region") {
+            if st.region.is_none() {
                 v.extend(point);
             }
             v.extend([timeout, close]);
@@ -951,7 +948,7 @@ fn specs(st: &Value, m: &Value) -> Vec<Spec> {
         }
         "follow" => {
             v.push(("target", "macro.e.targetL", Colour));
-            if st.get("marker").is_some_and(Value::is_object) {
+            if matches!(st.marker, Some(Marker::Edges(_))) {
                 v.extend([("marker.left", "macro.e.leftL", Colour), ("marker.right", "macro.e.rightL", Colour)]);
             } else {
                 v.push(("marker", "macro.e.markerL", Colour));
@@ -959,40 +956,41 @@ fn specs(st: &Value, m: &Value) -> Vec<Spec> {
             v.extend([("untilGoneMs", "macro.e.goneL", Secs), close, ("fps", "macro.e.fpsL", Int), timeout]);
         }
         "if" | "loopUntil" => {
-            let t = st.get("test").unwrap_or(&Value::Null);
-            match s(t, "kind") {
-                "text" if s(t, "words").is_empty() => v.push(("test.text", "macro.e.textL", Text)),
-                "var" => {
-                    let o = arr(m, "options").iter().find(|o| s(o, "name") == s(t, "name"));
-                    if !o.is_some_and(|o| matches!(s(o, "kind"), "check" | "choice")) {
-                        let word = matches!(s(t, "op"), "has" | "!has");
-                        v.push(("test.value", if word { "macro.e.wordL" } else { "macro.e.valueL" }, if word { Text } else { Num }));
+            if let Some(t) = st.test.as_ref() {
+                match t.kind.as_str() {
+                    "text" if words_ref(t.words.as_ref()).is_empty() => v.push(("test.text", "macro.e.textL", Text)),
+                    "var" => {
+                        let o = m.option(t.name.as_deref().unwrap_or_default());
+                        if !o.is_some_and(|o| matches!(o.kind.as_str(), "check" | "choice")) {
+                            let word = matches!(t.op.as_deref().unwrap_or_default(), "has" | "!has");
+                            v.push(("test.value", if word { "macro.e.wordL" } else { "macro.e.valueL" }, if word { Text } else { Num }));
+                        }
                     }
-                }
-                "colour" => {
-                    v.push(("test.colour", "macro.e.colourL", Colour));
-                    if !has(t, "region") {
-                        v.extend([("test.x", "X %", Pct), ("test.y", "Y %", Pct)]);
+                    "colour" => {
+                        v.push(("test.colour", "macro.e.colourL", Colour));
+                        if t.region.is_none() {
+                            v.extend([("test.x", "X %", Pct), ("test.y", "Y %", Pct)]);
+                        }
                     }
+                    "image" => v.push(("test.threshold", "macro.e.matchL", Pct)),
+                    _ => {}
                 }
-                "image" => v.push(("test.threshold", "macro.e.matchL", Pct)),
-                _ => {}
             }
             if kind == "loopUntil" && num(st, "max") > 0. {
                 v.push(("max", "macro.e.atMostL", Int));
             }
         }
-        "loop" if st.get("times").is_some_and(|t| t.is_string() || t.as_f64().is_some_and(|x| x > 0.)) => v.push(("times", "macro.e.timesL", Int)),
+        "loop" if times_set(st) => v.push(("times", "macro.e.timesL", Int)),
         "setVar" | "addVar" => {
-            v.push(if st.get("text").is_some_and(Value::is_string) { ("text", "macro.e.textL", Text) } else { ("value", "macro.e.valueL", Num) });
+            v.push(if st.text.is_some() { ("text", "macro.e.textL", Text) } else { ("value", "macro.e.valueL", Num) });
         }
         "read" => {
-            place(&mut v, s(st, "from"));
+            place(&mut v, st.from.as_deref().unwrap_or_default());
             v.push(timeout);
         }
         "write" => {
             v.push(("text", "macro.e.textL", Text));
-            place(&mut v, Some(s(st, "to")).filter(|x| !x.is_empty()).unwrap_or("file"));
+            place(&mut v, st.to.as_deref().filter(|x| !x.is_empty()).unwrap_or("file"));
         }
         "alert" => v.push(("text", "macro.e.alertL", Text)),
         _ => {}
@@ -1001,97 +999,104 @@ fn specs(st: &Value, m: &Value) -> Vec<Spec> {
     v
 }
 
-/// What a box shows for a value (a value that is one of the macro's settings shows the setting's).
-fn shown(st: &Value, path: &str, bx: Bx) -> String {
-    if path == "value" {
-        if let Some(e) = st.get("expr").and_then(Value::as_str) {
-            return e.to_string();
-        }
-    }
-    match get(st, path) {
-        Some(Value::String(t)) => t.clone(),
-        Some(v) => match (v.as_f64(), bx) {
-            (Some(n), Bx::Secs) => trim(n / 1000.),
-            (Some(n), Bx::Pct) => trim(n * 100.),
-            (Some(n), Bx::Int) => trim(n.abs()),
-            (Some(n), Bx::Close) => trim((n / 2.55).round()),
-            (Some(n), _) => trim(n),
-            (None, _) => String::new(),
+/// What a box shows for a value.
+fn shown_v(v: Option<&Val>, bx: Bx) -> String {
+    match v {
+        Some(Val::Text(t)) => t.clone(),
+        Some(Val::Num(n)) => match bx {
+            Bx::Secs => trim(n / 1000.),
+            Bx::Pct => trim(n * 100.),
+            Bx::Int => trim(n.abs()),
+            Bx::Close => trim((n / 2.55).round()),
+            _ => trim(*n),
         },
         None => String::new(),
     }
 }
 
-/// The same through a setting: what the box shows when the step's value is "$o1".
-fn shown_in(m: &Value, st: &Value, path: &str, bx: Bx) -> String {
-    let Some(o) = opt_at(m, get(st, path)).and_then(|i| arr(m, "options").get(i)) else { return shown(st, path, bx) };
-    let v = o.get("value").cloned().unwrap_or(Value::Null);
-    if s(o, "kind") == "point" {
-        let last = path.rsplit('.').next().unwrap_or(path);
-        return shown(&v, last, bx);
+/// What a box shows for a step's value (a value that is one of the macro's settings shows the setting's).
+fn shown(st: &StepDoc, path: &str, bx: Bx) -> String {
+    if path == "value" {
+        if let Some(e) = st.expr.as_ref() {
+            return e.clone();
+        }
     }
-    shown(&json!({ "v": v }), "v", bx)
+    shown_v(st.val(path).as_ref(), bx)
 }
 
-/// What is typed in a box, written to the step; a number that doesn't read yet leaves the step as it was.
-fn typed(st: &mut Value, path: &str, bx: Bx, t: &str) {
+/// The same through a setting: what the box shows when the step's value is "$o1".
+fn shown_in(m: &MacroDoc, st: &StepDoc, path: &str, bx: Bx) -> String {
+    let v = st.val(path);
+    let Some(o) = opt_at(m, v.as_ref()).and_then(|i| m.options.get(i)) else { return shown(st, path, bx) };
+    let part = (o.kind == "point").then(|| path.rsplit('.').next().unwrap_or(path));
+    shown_v(opt_as_val(o.value.as_ref(), part).as_ref(), bx)
+}
+
+/// What is typed in a box, read: a value to keep, a formula (a value's: "coins * 2"), or nothing yet.
+enum Typed {
+    Set(Val),
+    Formula(String),
+    Keep,
+}
+
+/// What is typed in a box, read as the box reads it; `down` keeps a scroll's way (down is below zero).
+fn read_box(path: &str, bx: Bx, t: &str, down: bool) -> Typed {
     if bx == Bx::Text {
-        return put(st, path, json!(t));
+        return Typed::Set(Val::Text(t.to_string()));
     }
     let t = t.trim();
     if t.starts_with('$') {
-        return put(st, path, json!(t));
+        return Typed::Set(Val::Text(t.to_string()));
     }
     if bx == Bx::Colour {
-        if let Some(h) = hexv(t) {
-            put(st, path, json!(format!("#{h:06x}")));
-        }
-        return;
+        return match hexv(t) {
+            Some(h) => Typed::Set(Val::Text(format!("#{h:06x}"))),
+            None => Typed::Keep,
+        };
     }
     match (bx, parse(t)) {
-        (Bx::Secs, Some(n)) => put(st, path, json!((n.max(0.) * 1000.).round() as i64)),
-        (Bx::Pct, Some(n)) => put(st, path, json!((n / 100.).clamp(0., 1.))),
-        (Bx::Close, Some(n)) => put(st, path, json!((n.clamp(0., 100.) * 2.55).round() as i64)),
+        (Bx::Secs, Some(n)) => Typed::Set(Val::Num((n.max(0.) * 1000.).round())),
+        (Bx::Pct, Some(n)) => Typed::Set(Val::Num((n / 100.).clamp(0., 1.))),
+        (Bx::Close, Some(n)) => Typed::Set(Val::Num((n.clamp(0., 100.) * 2.55).round())),
         (Bx::Int, Some(n)) => {
-            let n = n.abs().round() as i64;
-            // (A scroll keeps its way: down is below zero.)
-            let n = if path == "notches" { n.max(1) * if num(st, "notches") > 0. { 1 } else { -1 } } else { n };
-            put(st, path, json!(n));
+            let n = n.abs().round();
+            Typed::Set(Val::Num(if path == "notches" { n.max(1.) * if down { -1. } else { 1. } } else { n }))
         }
-        (Bx::Num, Some(n)) => {
-            if path == "value" {
-                drop_key(st, "expr");
-            }
-            put(st, path, if n.fract() == 0. { json!(n as i64) } else { json!(n) });
-        }
+        (Bx::Num, Some(n)) => Typed::Set(Val::Num(n)),
         // Not a number: a value's formula ("coins * 2"), a test's word ("has").
-        (Bx::Num, None) if !t.is_empty() => {
-            if path == "value" {
-                set(st, "expr", json!(t));
-            } else {
-                put(st, path, json!(t));
+        (Bx::Num, None) if !t.is_empty() => Typed::Formula(t.to_string()),
+        _ => Typed::Keep,
+    }
+}
+
+/// What is typed in a box, written to the step; a number that doesn't read yet leaves the step as it was.
+fn typed(st: &mut StepDoc, path: &str, bx: Bx, t: &str) {
+    match read_box(path, bx, t, num(st, "notches") <= 0.) {
+        Typed::Set(v) => {
+            if path == "value" && matches!(v, Val::Num(_)) {
+                st.expr = None;
             }
+            put(st, path, v);
         }
-        _ => {}
+        Typed::Formula(f) if path == "value" => st.expr = Some(f),
+        Typed::Formula(f) => put(st, path, Val::Text(f)),
+        Typed::Keep => {}
     }
 }
 
 impl Form {
     /// The steps shown: a feature's, or the main ones.
-    fn steps(&self) -> &[Value] {
+    fn steps(&self) -> &[StepDoc] {
         match self.sec.as_deref().and_then(|id| feat_of(&self.m, id)) {
-            Some(f) => arr(f, "steps"),
-            None => arr(&self.m, "steps"),
+            Some(f) => &f.steps,
+            None => &self.m.steps,
         }
     }
 
-    fn steps_mut(&mut self) -> Option<&mut Vec<Value>> {
+    fn steps_mut(&mut self) -> Option<&mut Vec<StepDoc>> {
         match self.sec.clone() {
-            Some(id) if feat_of(&self.m, &id).is_some() => {
-                let f = arr_mut(&mut self.m, "features")?.iter_mut().find(|f| s(f, "id") == id)?;
-                arr_mut(f, "steps")
-            }
-            _ => arr_mut(&mut self.m, "steps"),
+            Some(id) if feat_of(&self.m, &id).is_some() => self.feat_mut(&id).map(|f| &mut f.steps),
+            _ => Some(&mut self.m.steps),
         }
     }
 
@@ -1101,8 +1106,8 @@ impl Form {
             return;
         }
         self.sec = to.filter(|id| feat_of(&self.m, id).is_some());
-        let every = self.sec.as_deref().and_then(|id| feat_of(&self.m, id)).and_then(|fe| fe.get("everyMs")).and_then(Value::as_f64);
-        self.feat_every_min = every.is_some_and(|ms| ms >= 60000. && ms % 60000. == 0.);
+        let every = self.sec.as_deref().and_then(|id| feat_of(&self.m, id)).and_then(|fe| fe.every_ms);
+        self.feat_every_min = every.is_some_and(|ms| ms >= 60000 && ms % 60000 == 0);
         self.open = None;
         self.adding = false;
         self.keys = false;
@@ -1133,8 +1138,8 @@ impl Form {
 
     /// The panel's tabs (fewer than two: none) and the one shown.
     fn tabs(&self) -> Vec<String> {
-        let t: Vec<String> = self.m.pointer("/panel/tabs").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-        if t.len() >= 2 { t } else { Vec::new() }
+        let t = &self.m.panel.tabs;
+        if t.len() >= 2 { t.clone() } else { Vec::new() }
     }
 
     fn cur_tab(&self) -> Option<String> {
@@ -1143,10 +1148,10 @@ impl Form {
     }
 
     /// A new setting goes on the tab shown ("tab", unless that is the first).
-    fn on_tab(&self, o: &mut Value) {
+    fn on_tab(&self, o: &mut OptionDoc) {
         let tabs = self.tabs();
         if let Some(t) = self.cur_tab().filter(|t| tabs.first() != Some(t)) {
-            set(o, "tab", json!(t));
+            o.tab = Some(t);
         }
     }
 
@@ -1161,9 +1166,7 @@ impl Form {
         }
         let name = (next.len() + 1..).map(|n| nth.replace("{n}", &n.to_string())).find(|x| !next.iter().any(|y| y.to_lowercase() == x.to_lowercase())).unwrap_or_default();
         next.push(name.clone());
-        if let Some(p) = obj_mut(&mut self.m, "panel") {
-            set(p, "tabs", json!(next));
-        }
+        self.m.panel.tabs = next;
         self.tab_sel = Some(name);
     }
 
@@ -1175,14 +1178,9 @@ impl Form {
         if nu.is_empty() || nu == old || tabs.iter().any(|x| *x != old && x.to_lowercase() == nu.to_lowercase()) {
             return;
         }
-        let next: Vec<String> = tabs.iter().map(|x| if *x == old { nu.clone() } else { x.clone() }).collect();
-        if let Some(p) = obj_mut(&mut self.m, "panel") {
-            set(p, "tabs", json!(next));
-        }
-        if let Some(l) = arr_mut(&mut self.m, "options") {
-            for o in l.iter_mut().filter(|o| s(o, "tab") == old) {
-                set(o, "tab", json!(nu));
-            }
+        self.m.panel.tabs = tabs.iter().map(|x| if *x == old { nu.clone() } else { x.clone() }).collect();
+        for o in self.m.options.iter_mut().filter(|o| o.tab.as_deref() == Some(old.as_str())) {
+            o.tab = Some(nu.clone());
         }
         self.tab_sel = Some(nu);
     }
@@ -1192,17 +1190,13 @@ impl Form {
         let next: Vec<String> = self.tabs().into_iter().filter(|x| x != name).collect();
         let keep = next.len() >= 2;
         let first = next.first().cloned().unwrap_or_default();
-        if let Some(l) = arr_mut(&mut self.m, "options") {
-            for o in l.iter_mut() {
-                let t = s(o, "tab");
-                if !(keep && !t.is_empty() && t != name && t != first) {
-                    drop_key(o, "tab");
-                }
+        for o in self.m.options.iter_mut() {
+            let t = o.tab.as_deref().unwrap_or_default();
+            if !(keep && !t.is_empty() && t != name && t != first) {
+                o.tab = None;
             }
         }
-        if let Some(p) = obj_mut(&mut self.m, "panel") {
-            set(p, "tabs", json!(if keep { next } else { Vec::new() }));
-        }
+        self.m.panel.tabs = if keep { next } else { Vec::new() };
         if self.tab_sel.as_deref() == Some(name) {
             self.tab_sel = None;
         }
@@ -1210,77 +1204,66 @@ impl Form {
 
     fn move_to_tab(&mut self, name: &str, tab: &str) {
         let first = self.tabs().first().cloned().unwrap_or_default();
-        if let Some(o) = arr_mut(&mut self.m, "options").and_then(|l| l.iter_mut().find(|o| s(o, "name") == name)) {
-            if tab == first {
-                drop_key(o, "tab");
-            } else {
-                set(o, "tab", json!(tab));
-            }
+        if let Some(o) = self.m.options.iter_mut().find(|o| o.name == name) {
+            o.tab = (tab != first).then(|| tab.to_string());
         }
         self.tab_menu = None;
     }
 
     /// A feature: a switch on the panel (on, so Try plays it at once) with a list of steps of its own, shown next.
     fn add_feature(&mut self, label: &str, full_feats: String, full_opts: String) {
-        let feats = arr(&self.m, "features");
+        let feats = &self.m.features;
         if feats.len() >= MAX_FEATURES {
             self.error = Some(full_feats);
             return;
         }
-        let opts = arr(&self.m, "options");
+        let opts = &self.m.options;
         if opts.len() >= MAX_OPTIONS {
             self.error = Some(full_opts);
             return;
         }
-        let taken: Vec<&str> = opts.iter().map(|o| s(o, "name")).collect();
+        let taken: Vec<&str> = opts.iter().map(|o| o.name.as_str()).collect();
         let name = free_name("o", &taken);
-        let labels: Vec<&str> = opts.iter().map(|o| s(o, "label")).collect();
+        let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
         let label = (feats.len() + 1..).map(|n| label.replace("{n}", &n.to_string())).find(|l| !labels.contains(&l.as_str())).unwrap_or_default();
-        let ids: Vec<&str> = feats.iter().map(|f| s(f, "id")).collect();
+        let ids: Vec<&str> = feats.iter().map(|f| f.id.as_str()).collect();
         let id = free_name("f", &ids);
-        let mut o = json!({ "name": name, "label": label, "kind": "check", "value": 1, "default": 1 });
+        let on = Some(OptVal::One(Val::Num(1.)));
+        let mut o = OptionDoc { name: name.clone(), label, kind: "check".into(), value: on.clone(), default: on, ..Default::default() };
         self.on_tab(&mut o);
-        if let Some(l) = arr_mut(&mut self.m, "options") {
-            l.push(o);
-        }
-        if let Some(l) = arr_mut(&mut self.m, "features") {
-            l.push(json!({ "id": id, "option": name, "everyMs": null, "onFail": "skip", "steps": [] }));
-        }
+        self.m.options.push(o);
+        self.m.features.push(FeatureDoc { id: id.clone(), option: name, every_ms: None, on_fail: "skip".into(), ..Default::default() });
         self.switch_to(Some(id));
     }
 
     /// A feature gone, its steps with it; its switch too, unless a step still reads it (then it stays a plain switch).
     fn drop_feature(&mut self, id: &str) {
-        let Some(option) = feat_of(&self.m, id).map(|f| s(f, "option").to_string()) else { return };
+        let Some(option) = feat_of(&self.m, id).map(|f| f.option.clone()) else { return };
         if self.sec.as_deref() == Some(id) {
             self.switch_to(None);
         }
-        if let Some(l) = arr_mut(&mut self.m, "features") {
-            l.retain(|f| s(f, "id") != id);
-        }
+        self.m.features.retain(|f| f.id != id);
         if self.readers_all(&option).is_empty() {
-            if let Some(l) = arr_mut(&mut self.m, "options") {
-                l.retain(|o| s(o, "name") != option);
-            }
+            self.m.options.retain(|o| o.name != option);
         }
     }
 
-    fn feat_mut(&mut self, id: &str) -> Option<&mut Value> {
-        arr_mut(&mut self.m, "features")?.iter_mut().find(|f| s(f, "id") == id)
+    fn feat_mut(&mut self, id: &str) -> Option<&mut FeatureDoc> {
+        self.m.features.iter_mut().find(|f| f.id == id)
     }
 
     /// A step (an If or a Repeat with its whole block) taken to the end of another list.
     fn move_to_list(&mut self, i: usize, to: Option<String>) {
         let (a, b) = span(self.steps(), i);
-        let Some(moved) = self.steps().get(a..=b).map(<[Value]>::to_vec) else { return };
+        let Some(moved) = self.steps().get(a..=b).map(<[StepDoc]>::to_vec) else { return };
         if let Some(l) = self.steps_mut() {
             if b < l.len() {
                 l.drain(a..=b);
             }
         }
         let target = match to.as_deref() {
-            Some(id) => self.feat_mut(id).and_then(|f| arr_mut(f, "steps")),
-            None => arr_mut(&mut self.m, "steps"),
+            Some(id) => self.feat_mut(id).map(|f| &mut f.steps),
+            None => Some(&mut self.m.steps),
         };
         if let Some(l) = target {
             l.extend(moved);
@@ -1301,7 +1284,7 @@ impl Form {
         }
         let to = if j < from { j } else { j + 1 - len };
         let Some(l) = self.steps_mut() else { return };
-        let moved: Vec<Value> = l.drain(from..from + len).collect();
+        let moved: Vec<StepDoc> = l.drain(from..from + len).collect();
         for (k, st) in moved.into_iter().enumerate() {
             l.insert(to + k, st);
         }
@@ -1322,10 +1305,9 @@ impl Form {
     /// The counters the steps keep (Set, Add and Read steps' names), in every list.
     fn counters(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        let lists = std::iter::once(arr(&self.m, "steps")).chain(arr(&self.m, "features").iter().map(|f| arr(f, "steps")));
-        for st in lists.flatten() {
-            if matches!(s(st, "kind"), "setVar" | "addVar" | "read") {
-                let n = s(st, "name").trim();
+        for st in self.m.steps.iter().chain(self.m.features.iter().flat_map(|f| f.steps.iter())) {
+            if matches!(st.kind.as_str(), "setVar" | "addVar" | "read") {
+                let n = st.name.as_deref().unwrap_or_default().trim();
                 if !n.is_empty() && !out.iter().any(|x| x == n) {
                     out.push(n.to_string());
                 }
@@ -1344,32 +1326,30 @@ impl Form {
             return Err("macro.counter.taken");
         }
         if let Some(st) = self.step_mut(i) {
-            put(st, path, json!(name));
+            put(st, path, name);
         }
         let label: String = label.trim().chars().take(30).collect();
         if !label.is_empty() && label != name {
-            if let Some(l) = obj_mut(&mut self.m, "panel").and_then(|p| obj_mut(p, "counterLabels")) {
-                set(l, name, json!(label));
-            }
+            self.m.panel.counter_labels.get_or_insert_default().insert(name.to_string(), label);
         }
         self.naming = None;
         Ok(())
     }
 
-    fn step_mut(&mut self, i: usize) -> Option<&mut Value> {
+    fn step_mut(&mut self, i: usize) -> Option<&mut StepDoc> {
         self.steps_mut()?.get_mut(i)
     }
 
     /// A step's value set, or the setting's when the value is one of the macro's settings ("$o1").
-    fn put_val(&mut self, i: usize, path: &str, v: Value) {
-        let at = self.steps().get(i).and_then(|st| opt_at(&self.m, get(st, path)));
-        match at.and_then(|oi| arr_mut(&mut self.m, "options")?.get_mut(oi)) {
+    fn put_val(&mut self, i: usize, path: &str, v: OptVal) {
+        let at = self.steps().get(i).and_then(|st| opt_at(&self.m, st.val(path).as_ref()));
+        match at.and_then(|oi| self.m.options.get_mut(oi)) {
             Some(o) => {
-                set(o, "value", v.clone());
-                set(o, "default", v);
+                o.value = Some(v.clone());
+                o.default = Some(v);
             }
             None => {
-                if let Some(st) = self.step_mut(i) {
+                if let (Some(st), Some(v)) = (self.step_mut(i), opt_as_val(Some(&v), None)) {
                     put(st, path, v);
                 }
             }
@@ -1381,20 +1361,32 @@ impl Form {
         let Some(i) = self.open else { return };
         let Some(st) = self.steps().get(i) else { return };
         let Some(&(path, _, bx)) = specs(st, &self.m).get(n) else { return };
-        let at = opt_at(&self.m, get(st, path));
-        match at.and_then(|oi| arr_mut(&mut self.m, "options")?.get_mut(oi)) {
+        let down = num(st, "notches") <= 0.;
+        let at = opt_at(&self.m, st.val(path).as_ref());
+        match at.and_then(|oi| self.m.options.get_mut(oi)) {
             Some(o) => {
                 // The setting's value changes (a point's x or y; the rest whole).
-                let point = s(o, "kind") == "point";
-                let mut tmp = if point { o.get("value").cloned().filter(Value::is_object).unwrap_or(json!({ "x": 0.5, "y": 0.5 })) } else { json!({ "v": o.get("value").cloned().unwrap_or(Value::Null) }) };
-                let sub = if point { path.rsplit('.').next().unwrap_or(path) } else { "v" };
                 if t.trim().starts_with('$') {
                     return;
                 }
-                typed(&mut tmp, sub, bx, t);
-                let v = if point { tmp } else { tmp.get("v").cloned().unwrap_or(Value::Null) };
-                set(o, "value", v.clone());
-                set(o, "default", v);
+                let v = match read_box(if o.kind == "point" { "" } else { path }, bx, t, down) {
+                    Typed::Set(v) => v,
+                    Typed::Formula(f) => Val::Text(f),
+                    Typed::Keep => return,
+                };
+                let v = if o.kind == "point" {
+                    let mut p = match o.value.as_ref() {
+                        Some(OptVal::Point(p)) => *p,
+                        _ => XY { x: 0.5, y: 0.5 },
+                    };
+                    let n = v.num().unwrap_or(0.5);
+                    if path.ends_with('y') { p.y = n } else { p.x = n }
+                    OptVal::Point(p)
+                } else {
+                    OptVal::One(v)
+                };
+                o.value = Some(v.clone());
+                o.default = Some(v);
             }
             None => {
                 if let Some(st) = self.step_mut(i) {
@@ -1408,11 +1400,7 @@ impl Form {
     fn note_typed(&mut self, t: &str) {
         let Some(st) = self.open.and_then(|i| self.step_mut(i)) else { return };
         let t: String = t.chars().take(MAX_NOTE).collect();
-        if t.trim().is_empty() {
-            drop_key(st, "note");
-        } else {
-            set(st, "note", json!(t));
-        }
+        st.note = (!t.trim().is_empty()).then_some(t);
     }
 
     /// Where Add step puts a step: where a row's "+" said, else after the open one, else at the end.
@@ -1427,11 +1415,8 @@ impl Form {
 
     /// An If or a Repeat folded to its one row, or opened again (MacroEditor.tsx's toggleFold).
     fn toggle_fold(&mut self, i: usize) {
-        let Some(st) = self.step_mut(i) else { return };
-        if is_folded(st) {
-            drop_key(st, FOLD);
-        } else {
-            set(st, FOLD, json!(true));
+        if let Some(st) = self.step_mut(i) {
+            st.fold = !st.fold;
         }
     }
 
@@ -1440,7 +1425,7 @@ impl Form {
         let around: Vec<usize> = (0..i.min(self.steps().len())).filter(|&j| is_folded(&self.steps()[j]) && block_end(self.steps(), j).is_some_and(|e| e >= i)).collect();
         for j in around {
             if let Some(st) = self.step_mut(j) {
-                drop_key(st, FOLD);
+                st.fold = false;
             }
         }
     }
@@ -1455,9 +1440,9 @@ impl Form {
         // (If stuck's steps are the macro's last; it turns on starting again and the stuck watch.)
         let at = if kind == "recover" { self.steps().len() } else { self.add_at() };
         if kind == "recover" {
-            set(&mut self.m, "onFail", json!("restart"));
-            if num(&self.m, "stuckMinutes") <= 0. {
-                set(&mut self.m, "stuckMinutes", json!(5));
+            self.m.on_fail = "restart".into();
+            if self.m.stuck_minutes.unwrap_or(0) <= 0 {
+                self.m.stuck_minutes = Some(5);
             }
         }
         let Some(steps) = self.steps_mut() else { return };
@@ -1508,7 +1493,7 @@ impl Form {
     /// A copy right after it; a block is copied whole, to its end.
     fn dup_step(&mut self, i: usize, too_many: String) {
         let end = block_end(self.steps(), i).unwrap_or(i);
-        let Some(copy) = self.steps().get(i..=end).map(<[Value]>::to_vec) else { return };
+        let Some(copy) = self.steps().get(i..=end).map(<[StepDoc]>::to_vec) else { return };
         if self.steps().len() + copy.len() > MAX_STEPS {
             self.error = Some(too_many);
             return;
@@ -1525,7 +1510,7 @@ impl Form {
     /// The steps inside an If or a Repeat (its Otherwise and the ends not counted), as MacroEditor.tsx's fold shape.
     fn inner_steps(&self, i: usize) -> usize {
         let Some(end) = block_end(self.steps(), i) else { return 0 };
-        self.steps()[i + 1..end].iter().filter(|x| !matches!(s(x, "kind"), "else" | "endIf" | "endLoop")).count()
+        self.steps()[i + 1..end].iter().filter(|x| !matches!(x.kind.as_str(), "else" | "endIf" | "endLoop")).count()
     }
 
     /// The step goes; an If or a Repeat goes whole, the steps inside it too (MacroEditor.tsx's delStep, after it asked).
@@ -1551,42 +1536,41 @@ impl Form {
     fn set_xy(&mut self, i: usize, x: f32, y: f32) {
         let (x, y) = (round4(cl(x, 0., 1.)), round4(cl(y, 0., 1.)));
         let Some(st) = self.steps().get(i) else { return };
-        if is_test(s(st, "kind")) {
-            if let Some(t) = self.step_mut(i).and_then(|st| obj_mut(st, "test")) {
-                set(t, "x", json!(x));
-                set(t, "y", json!(y));
+        if is_test(&st.kind) {
+            if let Some(st) = self.step_mut(i) {
+                let t = st.test.get_or_insert_with(TestDoc::default);
+                t.x = Some(Val::Num(x));
+                t.y = Some(Val::Num(y));
             }
             return;
         }
-        if opt_at(&self.m, st.get("x")).is_some() {
-            return self.put_val(i, "x", json!({ "x": x, "y": y }));
+        if opt_at(&self.m, st.x.as_ref()).is_some() {
+            return self.put_val(i, "x", OptVal::Point(XY { x, y }));
         }
         if let Some(st) = self.step_mut(i) {
-            set(st, "x", json!(x));
-            set(st, "y", json!(y));
+            st.x = Some(Val::Num(x));
+            st.y = Some(Val::Num(y));
         }
     }
 
     /// A new area ("Area 3"), its name as a step names it ("@a3"); None when the macro has as many as it may.
     fn new_area(&mut self, rect: [f32; 4]) -> Option<String> {
-        let areas = arr(&self.m, "areas");
+        let areas = &self.m.areas;
         if areas.len() >= MAX_AREAS {
             return None;
         }
-        let taken: Vec<&str> = areas.iter().map(|a| s(a, "name")).collect();
+        let taken: Vec<&str> = areas.iter().map(|a| a.name.as_str()).collect();
         let name = free_name("a", &taken);
-        let labels: Vec<&str> = areas.iter().map(|a| s(a, "label")).collect();
+        let labels: Vec<&str> = areas.iter().map(|a| a.label.as_str()).collect();
         let label = (areas.len() + 1..).map(|n| self.area_n.replace("{n}", &n.to_string())).find(|l| !labels.contains(&l.as_str())).unwrap_or_default();
-        let colour = AREA_COLOURS.get(areas.len() % AREA_COLOURS.len()).copied().unwrap_or("#22c55e");
-        let rect = json!({ "x": round4(rect[0]), "y": round4(rect[1]), "w": round4(rect[2]), "h": round4(rect[3]) });
-        arr_mut(&mut self.m, "areas")?.push(json!({ "name": name, "label": label, "colour": colour, "rect": rect }));
+        let colour = AREA_COLOURS.get(areas.len() % AREA_COLOURS.len()).copied().unwrap_or("#22c55e").to_string();
+        self.m.areas.push(AreaDoc { name: name.clone(), label, colour, rect: rect4(rect), ..Default::default() });
         Some(format!("@{name}"))
     }
 
     fn set_area_rect(&mut self, name: &str, r: [f32; 4]) {
-        let rect = json!({ "x": round4(r[0]), "y": round4(r[1]), "w": round4(r[2]), "h": round4(r[3]) });
-        if let Some(a) = arr_mut(&mut self.m, "areas").and_then(|l| l.iter_mut().find(|a| s(a, "name") == name)) {
-            set(a, "rect", rect);
+        if let Some(a) = self.m.areas.iter_mut().find(|a| a.name == name) {
+            a.rect = rect4(r);
         }
     }
 
@@ -1604,27 +1588,23 @@ impl Form {
             x => Some(x.to_string()),
         };
         if let Some(st) = self.step_mut(i) {
-            match r {
-                Some(r) => put(st, path, json!(r)),
-                None => drop_at(st, path),
-            }
+            st.set_region(path, r.map(Region::Area));
         }
     }
 
     /// Each step, in the main steps and every feature's, that `yes` picks: as "3", or "Feature 1 · 3".
-    fn find_all(&self, yes: impl Fn(&Value) -> bool) -> Vec<String> {
-        let mut out: Vec<String> = arr(&self.m, "steps").iter().enumerate().filter(|(_, st)| yes(st)).map(|(i, _)| (i + 1).to_string()).collect();
-        for f in arr(&self.m, "features") {
-            let label = arr(&self.m, "options").iter().find(|o| s(o, "name") == s(f, "option")).map(|o| s(o, "label")).unwrap_or("…");
-            out.extend(arr(f, "steps").iter().enumerate().filter(|(_, st)| yes(st)).map(|(i, _)| format!("{label} {}", i + 1)));
+    fn find_all(&self, yes: impl Fn(&StepDoc) -> bool) -> Vec<String> {
+        let mut out: Vec<String> = self.m.steps.iter().enumerate().filter(|(_, st)| yes(st)).map(|(i, _)| (i + 1).to_string()).collect();
+        for f in &self.m.features {
+            let label = self.m.option(&f.option).map(|o| o.label.as_str()).unwrap_or("…");
+            out.extend(f.steps.iter().enumerate().filter(|(_, st)| yes(st)).map(|(i, _)| format!("{label} {}", i + 1)));
         }
         out
     }
 
     /// The steps that look in an area.
     fn area_users(&self, name: &str) -> Vec<String> {
-        let at = format!("@{name}");
-        self.find_all(|st| s(st, "region") == at || st.get("test").is_some_and(|t| s(t, "region") == at))
+        self.find_all(|st| area_ref(st.region.as_ref()) == Some(name) || st.test.as_ref().is_some_and(|t| area_ref(t.region.as_ref()) == Some(name)))
     }
 
     fn del_area(&mut self, name: &str) -> Result<(), Vec<String>> {
@@ -1632,67 +1612,66 @@ impl Form {
         if !by.is_empty() {
             return Err(by);
         }
-        if let Some(l) = arr_mut(&mut self.m, "areas") {
-            l.retain(|a| s(a, "name") != name);
-        }
+        self.m.areas.retain(|a| a.name != name);
         Ok(())
     }
 
     /// A value handed to the player (a setting made for it), or taken back.
     fn tick(&mut self, i: usize, path: &str, want: bool, label: &str, full: String) -> Result<(), String> {
         let Some(st) = self.steps().get(i) else { return Ok(()) };
-        let kind = s(st, "kind").to_string();
+        let kind = st.kind.clone();
         let raw_path = if path == "point" { "x" } else { path };
-        let cur = get(st, raw_path).cloned();
+        let cur = st.val(raw_path);
         if want {
             if opt_ref(cur.as_ref()).is_some() {
                 return Ok(());
             }
             let Some((okind, range, unit, _)) = meta(&kind, path) else { return Ok(()) };
-            let opts = arr(&self.m, "options");
+            let opts = &self.m.options;
             if opts.len() >= MAX_OPTIONS {
                 return Err(full);
             }
             let value = if path == "point" {
-                let g = |k: &str| st.get(k).and_then(Value::as_f64).unwrap_or(0.5);
-                json!({ "x": g("x"), "y": g("y") })
+                let g = |v: &Option<Val>| v.as_ref().and_then(Val::num).unwrap_or(0.5);
+                Some(OptVal::Point(XY { x: g(&st.x), y: g(&st.y) }))
             } else {
-                cur.unwrap_or(Value::Null)
+                cur.map(OptVal::One)
             };
-            let taken: Vec<&str> = opts.iter().map(|o| s(o, "name")).collect();
+            let taken: Vec<&str> = opts.iter().map(|o| o.name.as_str()).collect();
             let name = free_name("o", &taken);
-            let labels: Vec<&str> = opts.iter().map(|o| s(o, "label")).collect();
+            let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
             let label = std::iter::once(label.to_string()).chain((2..).map(|n| format!("{label} {n}"))).find(|l| !labels.contains(&l.as_str())).unwrap_or_default();
-            let mut o = json!({ "name": name, "label": label, "kind": okind, "value": value, "default": value });
-            if let Some((lo, hi)) = range {
-                set(&mut o, "min", json!(lo));
-                set(&mut o, "max", json!(hi));
-            }
-            if let Some(u) = unit {
-                set(&mut o, "unit", json!(u));
-            }
+            let mut o = OptionDoc {
+                name: name.clone(),
+                label,
+                kind: okind.to_string(),
+                value: value.clone(),
+                default: value,
+                min: range.map(|r| r.0 as f64),
+                max: range.map(|r| r.1 as f64),
+                unit: unit.map(str::to_string),
+                ..Default::default()
+            };
             self.on_tab(&mut o);
-            if let Some(l) = arr_mut(&mut self.m, "options") {
-                l.push(o);
-            }
-            let r = json!(format!("${name}"));
+            self.m.options.push(o);
+            let r = Val::Text(format!("${name}"));
             if let Some(st) = self.step_mut(i) {
                 if path == "point" {
-                    set(st, "x", r.clone());
-                    set(st, "y", r);
+                    st.x = Some(r.clone());
+                    st.y = Some(r);
                 } else {
                     put(st, path, r);
                 }
             }
         } else {
-            let Some(o) = opt_at(&self.m, cur.as_ref()).and_then(|oi| arr(&self.m, "options").get(oi)) else { return Ok(()) };
-            let v = o.get("value").cloned().unwrap_or(Value::Null);
+            let Some(o) = opt_at(&self.m, cur.as_ref()).and_then(|oi| self.m.options.get(oi)) else { return Ok(()) };
+            let v = o.value.clone();
             if let Some(st) = self.step_mut(i) {
                 if path == "point" {
-                    set(st, "x", v.get("x").cloned().unwrap_or(json!(0.5)));
-                    set(st, "y", v.get("y").cloned().unwrap_or(json!(0.5)));
+                    st.x = Some(opt_as_val(v.as_ref(), Some("x")).unwrap_or(Val::Num(0.5)));
+                    st.y = Some(opt_as_val(v.as_ref(), Some("y")).unwrap_or(Val::Num(0.5)));
                 } else {
-                    put(st, path, v);
+                    st.set_val(path, opt_as_val(v.as_ref(), None));
                 }
             }
             self.prune_opts();
@@ -1703,83 +1682,73 @@ impl Form {
     /// The settings no step names go, but those made on the panel (a switch, a choice, a list, a heading).
     fn prune_opts(&mut self) {
         let used = refs(&self.m);
-        if let Some(l) = arr_mut(&mut self.m, "options") {
-            l.retain(|o| FREE.contains(&s(o, "kind")) || used.contains(s(o, "name")));
-        }
+        self.m.options.retain(|o| FREE.contains(&o.kind.as_str()) || used.contains(&o.name));
     }
 
     /// A switch, a choice, a list or a heading added on the panel.
     fn add_free(&mut self, kind: &str, label: &str, choices: [String; 2]) -> bool {
-        let opts = arr(&self.m, "options");
+        let opts = &self.m.options;
         if opts.len() >= MAX_OPTIONS {
             return false;
         }
-        let taken: Vec<&str> = opts.iter().map(|o| s(o, "name")).collect();
+        let taken: Vec<&str> = opts.iter().map(|o| o.name.as_str()).collect();
         let name = free_name("o", &taken);
-        let labels: Vec<&str> = opts.iter().map(|o| s(o, "label")).collect();
+        let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
         let label = std::iter::once(label.to_string()).chain((2..).map(|n| format!("{label} {n}"))).find(|l| !labels.contains(&l.as_str())).unwrap_or_default();
         let value = match kind {
-            "check" => json!(0),
-            "choice" => json!(choices.first().cloned().unwrap_or_default()),
-            "list" => json!([]),
-            _ => Value::Null,
+            "check" => Some(OptVal::One(Val::Num(0.))),
+            "choice" => Some(OptVal::One(Val::Text(choices.first().cloned().unwrap_or_default()))),
+            "list" => Some(OptVal::List(Vec::new())),
+            _ => None,
         };
-        let mut o = json!({ "name": name, "label": label, "kind": kind, "value": value, "default": value });
+        let mut o = OptionDoc { name, label, kind: kind.to_string(), value: value.clone(), default: value, ..Default::default() };
         if matches!(kind, "choice" | "list") {
-            set(&mut o, "choices", json!(choices));
+            o.choices = Some(choices.to_vec());
         }
         self.on_tab(&mut o);
-        arr_mut(&mut self.m, "options").map(|l| l.push(o)).is_some()
+        self.m.options.push(o);
+        true
     }
 
     /// The steps, in every list, that read a setting made on the panel.
     fn readers_all(&self, name: &str) -> Vec<String> {
         let at = format!("${name}");
         self.find_all(|st| {
-            let t = st.get("test");
-            t.is_some_and(|t| s(t, "kind") == "var" && s(t, "name") == name) || s(st, "words") == at || t.is_some_and(|t| s(t, "words") == at)
+            let t = st.test.as_ref();
+            t.is_some_and(|t| t.kind == "var" && t.name.as_deref() == Some(name)) || words_ref(st.words.as_ref()) == at || t.is_some_and(|t| words_ref(t.words.as_ref()) == at)
         })
     }
 
     /// A setting taken off the panel: one a step reads stays; a value handed over goes back to its steps (in every list).
     fn remove_opt(&mut self, name: &str) -> Result<(), Vec<String>> {
-        let Some(o) = arr(&self.m, "options").iter().find(|o| s(o, "name") == name) else { return Ok(()) };
-        if FREE.contains(&s(o, "kind")) {
+        let Some(o) = self.m.option(name) else { return Ok(()) };
+        if FREE.contains(&o.kind.as_str()) {
             let by = self.readers_all(name);
             if !by.is_empty() {
                 return Err(by);
             }
         } else {
-            let (value, point) = (o.get("value").cloned().unwrap_or(Value::Null), s(o, "kind") == "point");
-            if let Some(steps) = arr_mut(&mut self.m, "steps") {
-                for st in steps.iter_mut() {
-                    restore(st, name, &value, point);
-                }
-            }
-            if let Some(feats) = arr_mut(&mut self.m, "features") {
-                for st in feats.iter_mut().filter_map(|f| arr_mut(f, "steps")).flat_map(|l| l.iter_mut()) {
-                    restore(st, name, &value, point);
-                }
+            let (value, point) = (o.value.clone(), o.kind == "point");
+            for st in self.m.steps.iter_mut().chain(self.m.features.iter_mut().flat_map(|f| f.steps.iter_mut())) {
+                restore(st, name, value.as_ref(), point);
             }
         }
-        if let Some(l) = arr_mut(&mut self.m, "options") {
-            l.retain(|o| s(o, "name") != name);
-        }
+        self.m.options.retain(|o| o.name != name);
         Ok(())
     }
 
     /// Up or down among the rows of its tab.
     fn move_opt(&mut self, name: &str, dir: i32) {
         let tabs = self.tabs();
-        let tab_of = |o: &Value| -> String {
-            let t = s(o, "tab");
+        let tab_of = |o: &OptionDoc| -> String {
+            let t = o.tab.as_deref().unwrap_or_default();
             if !tabs.is_empty() && tabs.iter().any(|x| x == t) { t.to_string() } else { tabs.first().cloned().unwrap_or_default() }
         };
         let used = refs(&self.m);
-        let Some(l) = arr_mut(&mut self.m, "options") else { return };
-        let Some(i) = l.iter().position(|o| s(o, "name") == name) else { return };
+        let l = &mut self.m.options;
+        let Some(i) = l.iter().position(|o| o.name == name) else { return };
         let Some(mine) = l.get(i).map(&tab_of) else { return };
-        let shown = |o: &Value| FREE.contains(&s(o, "kind")) || used.contains(s(o, "name"));
+        let shown = |o: &OptionDoc| FREE.contains(&o.kind.as_str()) || used.contains(&o.name);
         let mut j = i as i64 + dir as i64;
         while j >= 0 && (j as usize) < l.len() && l.get(j as usize).is_some_and(|o| !shown(o) || tab_of(o) != mine) {
             j += dir as i64;
@@ -1791,24 +1760,29 @@ impl Form {
 
     /// An area's, a setting's name or a choice's options typed in their boxes.
     fn list_typed(&mut self, kind: ListBox, key: &str, t: &str) {
-        let (list, field) = match kind {
-            ListBox::Area => ("areas", "label"),
-            ListBox::Label | ListBox::Choices => ("options", "label"),
+        match kind {
             ListBox::Counter => {
                 let label: String = t.trim().chars().take(30).collect();
-                if let Some(l) = obj_mut(&mut self.m, "panel").and_then(|p| obj_mut(p, "counterLabels")) {
-                    if label.is_empty() || label == key {
-                        drop_key(l, key);
-                    } else {
-                        set(l, key, json!(label));
-                    }
+                let l = self.m.panel.counter_labels.get_or_insert_default();
+                if label.is_empty() || label == key {
+                    l.remove(key);
+                } else {
+                    l.insert(key.to_string(), label);
                 }
                 return;
             }
-        };
-        let Some(x) = arr_mut(&mut self.m, list).and_then(|l| l.iter_mut().find(|x| s(x, "name") == key)) else { return };
-        match kind {
+            ListBox::Area => {
+                if let Some(a) = self.m.areas.iter_mut().find(|a| a.name == key) {
+                    a.label = t.chars().take(30).collect();
+                }
+            }
+            ListBox::Label => {
+                if let Some(o) = self.m.options.iter_mut().find(|o| o.name == key) {
+                    o.label = t.chars().take(30).collect();
+                }
+            }
             ListBox::Choices => {
+                let Some(x) = self.m.options.iter_mut().find(|o| o.name == key) else { return };
                 let mut words: Vec<String> = Vec::new();
                 for w in t.split(',').map(|w| w.trim().chars().take(30).collect::<String>()).filter(|w| !w.is_empty()) {
                     if !words.iter().any(|x| x.to_lowercase() == w.to_lowercase()) && words.len() < 20 {
@@ -1818,22 +1792,25 @@ impl Form {
                 if words.is_empty() {
                     return;
                 }
-                let keep = |v: Option<&Value>| -> Value {
-                    if s(x, "kind") == "list" {
-                        json!(v.and_then(Value::as_array).map(|l| l.iter().filter(|w| w.as_str().is_some_and(|w| words.iter().any(|x| x == w))).cloned().collect::<Vec<_>>()).unwrap_or_default())
+                let list = x.kind == "list";
+                let keep = |v: Option<&OptVal>| -> OptVal {
+                    if list {
+                        OptVal::List(match v {
+                            Some(OptVal::List(l)) => l.iter().filter(|w| words.contains(w)).cloned().collect(),
+                            _ => Vec::new(),
+                        })
                     } else {
-                        match v.and_then(Value::as_str) {
-                            Some(w) if words.iter().any(|x| x == w) => json!(w),
-                            _ => json!(words.first().cloned().unwrap_or_default()),
+                        match v.and_then(OptVal::text) {
+                            Some(w) if words.iter().any(|x| x == w) => OptVal::One(Val::Text(w.to_string())),
+                            _ => OptVal::One(Val::Text(words.first().cloned().unwrap_or_default())),
                         }
                     }
                 };
-                let (value, default) = (keep(x.get("value")), keep(x.get("default")));
-                set(x, "value", value);
-                set(x, "default", default);
-                set(x, "choices", json!(words));
+                let (value, default) = (keep(x.value.as_ref()), keep(x.default.as_ref()));
+                x.value = Some(value);
+                x.default = Some(default);
+                x.choices = Some(words);
             }
-            _ => set(x, field, json!(t.chars().take(30).collect::<String>())),
         }
         self.error = None;
     }
@@ -1873,12 +1850,14 @@ fn list_box(kind: ListBox, key: String, value: String, window: &mut Window, cx: 
 
 /// The areas' and settings' boxes follow the macro's areas and settings (one made for each new one, gone with it).
 fn sync_lists(f: &mut Form, window: &mut Window, cx: &mut Context<Root>) {
-    let areas: Vec<(String, String)> = arr(&f.m, "areas").iter().map(|a| (s(a, "name").to_string(), s(a, "label").to_string())).collect();
-    let opts: Vec<(String, String, String)> = arr(&f.m, "options")
+    let areas: Vec<(String, String)> = f.m.areas.iter().map(|a| (a.name.clone(), a.label.clone())).collect();
+    let opts: Vec<(String, String, String)> = f
+        .m
+        .options
         .iter()
         .map(|o| {
-            let words: Vec<&str> = arr(o, "choices").iter().filter_map(Value::as_str).collect();
-            (s(o, "name").to_string(), s(o, "label").to_string(), if matches!(s(o, "kind"), "choice" | "list") { words.join(", ") } else { String::new() })
+            let words = o.choices.as_deref().unwrap_or_default().join(", ");
+            (o.name.clone(), o.label.clone(), if matches!(o.kind.as_str(), "choice" | "list") { words } else { String::new() })
         })
         .collect();
     let sync = |list: &mut Vec<(String, Entity<InputState>)>, want: Vec<(String, String)>, kind: ListBox, window: &mut Window, cx: &mut Context<Root>| {
@@ -1916,7 +1895,7 @@ fn sync_lists(f: &mut Form, window: &mut Window, cx: &mut Context<Root>) {
 fn fill(f: &mut Form, window: &mut Window, cx: &mut Context<Root>) {
     if let Some(st) = f.open.and_then(|i| f.steps().get(i)) {
         let vals: Vec<String> = specs(st, &f.m).into_iter().map(|(path, _, bx)| shown_in(&f.m, st, path, bx)).collect();
-        let note = s(st, "note").to_string();
+        let note = st.note.clone().unwrap_or_default();
         for (n, v) in vals.into_iter().enumerate() {
             if let Some(b) = f.boxes.get(n) {
                 set_box(b, v, window, cx);
@@ -1927,8 +1906,8 @@ fn fill(f: &mut Form, window: &mut Window, cx: &mut Context<Root>) {
     sync_lists(f, window, cx);
     // The feature shown: its name (its switch's label) and how often it plays; the panel's tab shown: its name.
     if let Some(fe) = f.sec.as_deref().and_then(|id| feat_of(&f.m, id)) {
-        let label = arr(&f.m, "options").iter().find(|o| s(o, "name") == s(fe, "option")).map(|o| s(o, "label").to_string()).unwrap_or_default();
-        let every = fe.get("everyMs").and_then(Value::as_f64).map(|ms| trim(ms / if f.feat_every_min { 60000. } else { 1000. }));
+        let label = f.m.option(&fe.option).map(|o| o.label.clone()).unwrap_or_default();
+        let every = fe.every_ms.map(|ms| trim(ms as f64 / if f.feat_every_min { 60000. } else { 1000. }));
         set_box(&f.feat_name, label, window, cx);
         if let Some(e) = every {
             set_box(&f.feat_every, e, window, cx);
@@ -1945,17 +1924,18 @@ fn fill(f: &mut Form, window: &mut Window, cx: &mut Context<Root>) {
 
 /// The settings' boxes from the macro (a template taken).
 fn load_top(f: &mut Form, window: &mut Window, cx: &mut Context<Root>) {
-    let secs = f.m.pointer("/trigger/everySeconds").and_then(Value::as_f64).unwrap_or(300.);
+    let secs = f.m.trigger.every_seconds.unwrap_or(300) as f64;
     f.every_min = secs >= 60. && secs % 60. == 0.;
     let every = trim(if f.every_min { secs / 60. } else { secs });
+    let t = &f.m.trigger;
     let vals = [
-        (f.name.clone(), s(&f.m, "name").to_string()),
+        (f.name.clone(), f.m.name.clone()),
         (f.every.clone(), every),
-        (f.max.clone(), f.m.get("maxMinutes").and_then(Value::as_f64).map(trim).unwrap_or_default()),
-        (f.jit_ms.clone(), f.m.get("jitterMs").and_then(Value::as_f64).map(|n| trim(n / 1000.)).unwrap_or_default()),
-        (f.jit_px.clone(), f.m.get("jitterPx").and_then(Value::as_f64).map(trim).unwrap_or_default()),
-        (f.wait.clone(), f.m.pointer("/trigger/waitSeconds").and_then(Value::as_f64).map(trim).unwrap_or_default()),
-        (f.wait_up.clone(), f.m.pointer("/trigger/waitUpTo").and_then(Value::as_f64).map(trim).unwrap_or_default()),
+        (f.max.clone(), trim(f.m.max_minutes as f64)),
+        (f.jit_ms.clone(), trim(f.m.jitter_ms as f64 / 1000.)),
+        (f.jit_px.clone(), trim(f.m.jitter_px as f64)),
+        (f.wait.clone(), t.wait_seconds.map(|n| trim(n as f64)).unwrap_or_default()),
+        (f.wait_up.clone(), t.wait_up_to.map(|n| trim(n as f64)).unwrap_or_default()),
     ];
     for (e, v) in vals {
         set_box(&e, v, window, cx);
@@ -1963,27 +1943,19 @@ fn load_top(f: &mut Form, window: &mut Window, cx: &mut Context<Root>) {
 }
 
 /// A new macro (None), or one of the saved ones to change.
-pub fn open(r: &mut Root, m: Option<Value>, window: &mut Window, cx: &mut Context<Root>) {
+pub fn open(r: &mut Root, m: Option<MacroDoc>, window: &mut Window, cx: &mut Context<Root>) {
     // (One with no id yet is new too: a macro read from a file, saved as a new one.)
-    let is_new = m.as_ref().is_none_or(|m| m.get("id").and_then(Value::as_str).unwrap_or_default().is_empty());
-    let blank = json!({
-        "id": "", "name": "", "steps": [], "targets": "selected", "accountIds": [], "trigger": { "kind": "manual" }, "enabled": true, "hotkey": null,
-        "jitterMs": 40, "jitterPx": 3, "maxMinutes": 10, "onFail": "stop", "stuckMinutes": 5, "options": [], "areas": [], "panel": { "autoShow": false, "placeId": null }
-    });
-    let m = match m.filter(Value::is_object) {
+    let is_new = m.as_ref().is_none_or(|m| m.id.is_empty());
+    let mut m = match m {
         // What it has over the blank's defaults (MacrosView.tsx's importFile: { ...blankMacro(), ...m, id: '' }).
-        Some(Value::Object(given)) if is_new => {
-            let mut all = blank;
-            for (k, v) in given {
-                all[k] = v;
-            }
-            all["id"] = json!("");
-            all
+        Some(mut given) if is_new => {
+            given.id = String::new();
+            given.stuck_minutes = given.stuck_minutes.or(Some(5));
+            given
         }
         Some(m) => m,
-        None => blank,
+        None => MacroDoc { enabled: true, stuck_minutes: Some(5), ..Default::default() },
     };
-    let mut m = m;
     mark_todos(&mut m);
     let watch =|e: &Entity<InputState>, cx: &mut Context<Root>| {
         cx.subscribe(e, |_, _, ev: &InputEvent, cx| {
@@ -2031,7 +2003,7 @@ pub fn open(r: &mut Root, m: Option<Value>, window: &mut Window, cx: &mut Contex
         }
     })
     .detach();
-    let place_now = m.pointer("/panel/placeId").and_then(Value::as_i64).map(|p| format!("https://www.roblox.com/games/{p}")).unwrap_or_default();
+    let place_now = m.panel.place_id.map(|p| format!("https://www.roblox.com/games/{p}")).unwrap_or_default();
     // A feature's name (its switch's label: the Player sees row follows) and how often it plays; the shown tab's name;
     // New name…'s two boxes.
     let feat_name = mk_box(String::new(), String::new(), window, cx);
@@ -2039,9 +2011,9 @@ pub fn open(r: &mut Root, m: Option<Value>, window: &mut Window, cx: &mut Contex
         if matches!(ev, InputEvent::Change) {
             let t: String = e.read(cx).value().chars().take(30).collect();
             if let Some(f) = r.auto.macro_form.as_mut() {
-                let opt = f.sec.as_deref().and_then(|id| feat_of(&f.m, id)).map(|fe| s(fe, "option").to_string());
-                if let Some(o) = opt.and_then(|n| arr_mut(&mut f.m, "options")?.iter_mut().find(|o| s(o, "name") == n)) {
-                    set(o, "label", json!(t));
+                let opt = f.sec.as_deref().and_then(|id| feat_of(&f.m, id)).map(|fe| fe.option.clone());
+                if let Some(o) = opt.and_then(|n| f.m.options.iter_mut().find(|o| o.name == n)) {
+                    o.label = t;
                 }
                 sync_lists(f, window, cx);
             }
@@ -2058,7 +2030,7 @@ pub fn open(r: &mut Root, m: Option<Value>, window: &mut Window, cx: &mut Contex
                 // (A number that doesn't read is kept as 0: the check says what's wrong.)
                 let ms = parse(&t).map_or(0, |n| (n * unit).round() as i64);
                 if let Some(fe) = f.sec.clone().and_then(|id| f.feat_mut(&id)) {
-                    set(fe, "everyMs", json!(ms));
+                    fe.every_ms = Some(ms);
                 }
             }
             cx.notify();
@@ -2088,8 +2060,8 @@ pub fn open(r: &mut Root, m: Option<Value>, window: &mut Window, cx: &mut Contex
             let t = t.trim();
             let digits = t.split("games/").nth(1).unwrap_or(t);
             let id: String = digits.chars().take_while(char::is_ascii_digit).collect();
-            if let Some(p) = r.auto.macro_form.as_mut().and_then(|f| obj_mut(&mut f.m, "panel")) {
-                set(p, "placeId", if id.len() >= 3 { id.parse::<i64>().map_or(Value::Null, |n| json!(n)) } else { Value::Null });
+            if let Some(f) = r.auto.macro_form.as_mut() {
+                f.m.panel.place_id = if id.len() >= 3 { id.parse::<i64>().ok() } else { None };
             }
             cx.notify();
         }
@@ -2118,9 +2090,8 @@ pub fn open(r: &mut Root, m: Option<Value>, window: &mut Window, cx: &mut Contex
     })
     .detach();
     let wins = windows(r);
-    let mine: Vec<&str> = arr(&m, "accountIds").iter().filter_map(Value::as_str).collect();
-    let account = wins.iter().find(|(id, _)| mine.contains(&id.as_str())).or(wins.first()).map(|(id, _)| id.clone()).unwrap_or_default();
-    let adding = arr(&m, "steps").is_empty();
+    let account = wins.iter().find(|(id, _)| m.account_ids.contains(id)).or(wins.first()).map(|(id, _)| id.clone()).unwrap_or_default();
+    let adding = m.steps.is_empty();
     let mut f = Form {
         m,
         is_new,
@@ -2204,7 +2175,7 @@ pub fn open(r: &mut Root, m: Option<Value>, window: &mut Window, cx: &mut Contex
 
 /// A saved macro opened at a step (the list's Fix on a run that stopped, MacrosView.tsx's editAt): that step's list
 /// shown (the main steps, or a feature's), the step open.
-pub fn open_at(r: &mut Root, m: Value, step: Option<usize>, sec: Option<String>, window: &mut Window, cx: &mut Context<Root>) {
+pub fn open_at(r: &mut Root, m: MacroDoc, step: Option<usize>, sec: Option<String>, window: &mut Window, cx: &mut Context<Root>) {
     open(r, Some(m), window, cx);
     if let Some(f) = r.auto.macro_form.as_mut() {
         let sec = sec.filter(|id| feat_of(&f.m, id).is_some());
@@ -2345,7 +2316,7 @@ pub fn shot_more(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             }
         }
         if std::env::var("BLOXKEEP_SHOT_TABS").is_ok() {
-            let names: Vec<String> = arr(&f.m, "options").iter().map(|o| s(o, "name").to_string()).collect();
+            let names: Vec<String> = f.m.options.iter().map(|o| o.name.clone()).collect();
             f.add_tab(&tab_first, &tab_n, tab_full);
             if let (Some(first), Some(tab)) = (names.first(), f.cur_tab()) {
                 f.move_to_tab(first, &tab);
@@ -2411,7 +2382,7 @@ fn open_step(r: &mut Root, i: Option<usize>, window: &mut Window, cx: &mut Conte
 fn fix_area(r: &mut Root, i: usize, window: &mut Window, cx: &mut Context<Root>) {
     let full = r.i18n.tv("macro.area.full", &[("n", &MAX_AREAS.to_string())]);
     if let Some(f) = r.auto.macro_form.as_mut() {
-        if arr(&f.m, "areas").is_empty() {
+        if f.m.areas.is_empty() {
             let path = f.steps().get(i).and_then(region_path).unwrap_or("region");
             f.set_region(i, path, "new", &full);
         }
@@ -2425,7 +2396,7 @@ fn fix_area(r: &mut Root, i: usize, window: &mut Window, cx: &mut Context<Root>)
 fn fix_name(r: &mut Root, area: bool, window: &mut Window, cx: &mut Context<Root>) {
     let Some(f) = r.auto.macro_form.as_ref() else { return };
     let target = if area {
-        let empty = arr(&f.m, "areas").iter().find(|a| s(a, "label").trim().is_empty()).map(|a| s(a, "name").to_string());
+        let empty = f.m.areas.iter().find(|a| a.label.trim().is_empty()).map(|a| a.name.clone());
         empty.and_then(|n| f.area_boxes.iter().find(|(k, _)| *k == n).map(|(_, e)| e.clone()))
     } else {
         Some(f.name.clone())
@@ -2440,18 +2411,18 @@ fn fix_name(r: &mut Root, area: bool, window: &mut Window, cx: &mut Context<Root
 type At = (Option<usize>, Option<String>);
 
 /// What Save sends, or what stops it (and the step it is on).
-fn collect(root: &Root, f: &Form, cx: &App) -> Result<Value, (String, At)> {
+fn collect(root: &Root, f: &Form, cx: &App) -> Result<MacroDoc, (String, At)> {
     let mut m = f.m.clone();
     finish_marks(&mut m);
     let name = text(&f.name, cx).trim().to_string();
-    set(&mut m, "name", json!(name));
-    let kind = m.get("trigger").map(|t| s(t, "kind")).filter(|k| !k.is_empty()).unwrap_or("manual").to_string();
+    m.name = name.clone();
+    let kind = Some(m.trigger.kind.clone()).filter(|k| !k.is_empty()).unwrap_or_else(|| "manual".into());
     if kind == "interval" {
         let secs = parse(&text(&f.every, cx)).map(|n| (n * if f.every_min { 60. } else { 1. }).round() as i64).unwrap_or(0);
         if !(10..=86400).contains(&secs) {
             return Err((root.tr("macro.err.every"), (None, None)));
         }
-        set(&mut m, "trigger", json!({ "kind": kind, "everySeconds": secs }));
+        m.trigger = bk_base::macro_doc::TriggerDoc { kind, every_seconds: Some(secs), ..Default::default() };
     } else {
         // A join's wait (empty: the usual 30 s), and the most of a random one (empty: always the same). Kept with any
         // kind: a Preset may run this macro on a join.
@@ -2461,49 +2432,37 @@ fn collect(root: &Root, f: &Form, cx: &App) -> Result<Value, (String, At)> {
         if wait.is_some_and(|w| !(5. ..=3600.).contains(&w)) || up.is_some_and(|u| u < least || u > 3600.) {
             return Err((root.tr("macro.err.joinWait"), (None, None)));
         }
-        let mut trigger = json!({ "kind": kind });
-        if let Some(w) = wait {
-            trigger["waitSeconds"] = json!(w.round() as i64);
-        }
-        if let Some(u) = up.filter(|u| *u > least) {
-            trigger["waitUpTo"] = json!(u.round() as i64);
-        }
-        set(&mut m, "trigger", trigger);
+        m.trigger = bk_base::macro_doc::TriggerDoc {
+            kind,
+            wait_seconds: wait.map(|w| w.round() as i64),
+            wait_up_to: up.filter(|u| *u > least).map(|u| u.round() as i64),
+            ..Default::default()
+        };
     }
     if let Some(n) = parse(&text(&f.max, cx)) {
-        set(&mut m, "maxMinutes", json!(n.round().clamp(1., 240.) as i64));
+        m.max_minutes = n.round().clamp(1., 240.) as i64;
     }
     // (The box shows seconds with 2 decimals: left as shown, the exact ms the macro has stay, 45 not 50.)
     let jit = text(&f.jit_ms, cx);
-    let shown = f.m.get("jitterMs").and_then(Value::as_f64).map(|n| trim(n / 1000.));
-    if let Some(n) = parse(&jit).filter(|_| shown.as_deref() != Some(jit.as_str())) {
-        set(&mut m, "jitterMs", json!((n.clamp(0., 0.5) * 1000.).round() as i64));
+    let shown = trim(f.m.jitter_ms as f64 / 1000.);
+    if let Some(n) = parse(&jit).filter(|_| shown != jit) {
+        m.jitter_ms = (n.clamp(0., 0.5) * 1000.).round() as i64;
     }
     if let Some(n) = parse(&text(&f.jit_px, cx)) {
-        set(&mut m, "jitterPx", json!(n.clamp(0., 20.).round() as i64));
+        m.jitter_px = n.clamp(0., 20.).round() as i64;
     }
     // The settings no step names any more go, but those made on the panel.
     let used = refs(&m);
-    if let Some(l) = arr_mut(&mut m, "options") {
-        l.retain(|o| FREE.contains(&s(o, "kind")) || used.contains(s(o, "name")));
-    }
+    m.options.retain(|o| FREE.contains(&o.kind.as_str()) || used.contains(&o.name));
     // The features in their switches' order (the order they play in); counters' labels no step keeps go.
-    let order: Vec<String> = feats_in_order(&m).into_iter().map(|fe| s(fe, "id").to_string()).collect();
-    if let Some(l) = arr_mut(&mut m, "features") {
-        l.sort_by_key(|fe| order.iter().position(|id| id == s(fe, "id")).unwrap_or(usize::MAX));
-    }
+    let order: Vec<String> = feats_in_order(&m).into_iter().map(|fe| fe.id.clone()).collect();
+    m.features.sort_by_key(|fe| order.iter().position(|id| *id == fe.id).unwrap_or(usize::MAX));
     let names = f.counters();
-    if let Some(p) = m.get_mut("panel").filter(|p| p.is_object()) {
-        let keep: serde_json::Map<String, Value> = p
-            .get("counterLabels")
-            .and_then(Value::as_object)
-            .map(|l| l.iter().filter(|(k, v)| names.contains(k) && v.as_str().is_some_and(|x| !x.trim().is_empty())).map(|(k, v)| (k.clone(), v.clone())).collect())
-            .unwrap_or_default();
-        if keep.is_empty() {
-            drop_key(p, "counterLabels");
-        } else {
-            set(p, "counterLabels", Value::Object(keep));
-        }
+    if let Some(l) = m.panel.counter_labels.as_mut() {
+        l.retain(|k, v| names.contains(k) && !v.trim().is_empty());
+    }
+    if m.panel.counter_labels.as_ref().is_some_and(|l| l.is_empty()) {
+        m.panel.counter_labels = None;
     }
     let saved = saved_macros(root);
     if let Some(p) = problems(&root.i18n, &m, &name, saved).into_iter().find(|p| !p.warn) {
@@ -2513,8 +2472,8 @@ fn collect(root: &Root, f: &Form, cx: &App) -> Result<Value, (String, At)> {
 }
 
 /// The saved macros (the app's list).
-fn saved_macros(root: &Root) -> &[Value] {
-    root.state.settings.as_ref().map(|x| x.macros.editor()).unwrap_or(&[])
+fn saved_macros(root: &Root) -> &[MacroDoc] {
+    root.state.settings.as_ref().map(|x| x.macros.as_slice()).unwrap_or(&[])
 }
 
 /// A problem's step brought up: its list shown, the step open.
@@ -2678,8 +2637,8 @@ fn take_picture(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         if let Some(old) = f.seen.take() {
                             old.pic.image.remove_asset(cx);
                         }
-                        if !has(&f.m, "recordedSize") {
-                            set(&mut f.m, "recordedSize", json!({ "w": w.round() as i64, "h": h.round() as i64 }));
+                        if f.m.recorded_size.is_none() {
+                            f.m.recorded_size = Some(bk_base::macro_doc::Size { w: w.round() as i64, h: h.round() as i64 });
                         }
                         #[cfg(feature = "shot")]
                         shot_drag(r, window, cx);
@@ -2732,16 +2691,16 @@ fn pick_on_game(r: &mut Root, i: usize, colour: Option<&'static str>, window: &m
                                 None => f.set_xy(i, x, y),
                                 Some(path) => {
                                     // A colour at a point: the point goes with it (Wait for a colour, If a colour shows, without an area).
-                                    let at = f.steps().get(i).is_some_and(|st| match s(st, "kind") {
-                                        "waitColour" => !has(st, "region"),
-                                        k if is_test(k) => path == "test.colour" && !st.get("test").is_some_and(|t| has(t, "region")),
+                                    let at = f.steps().get(i).is_some_and(|st| match st.kind.as_str() {
+                                        "waitColour" => st.region.is_none(),
+                                        k if is_test(k) => path == "test.colour" && !st.test.as_ref().is_some_and(|t| t.region.is_some()),
                                         _ => false,
                                     });
                                     if at {
                                         f.set_xy(i, x, y);
                                     }
                                     if let Some(h) = hexv(&pick.colour) {
-                                        f.put_val(i, path, json!(format!("#{h:06x}")));
+                                        f.put_val(i, path, OptVal::One(Val::Text(format!("#{h:06x}"))));
                                     }
                                 }
                             }
@@ -2853,7 +2812,7 @@ fn pic_down(r: &mut Root, pos: Point<Pixels>, cx: &mut Context<Root>) {
             .filter_map(|(i, st)| point_of(st, &f.m).map(|(px_, py_)| (i, ((px_ - x) * w).hypot((py_ - y) * h), px_, py_)))
             .filter(|d| d.1 <= 12.)
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        let areas = arr(&f.m, "areas");
+        let areas = &f.m.areas;
         let corner = areas.iter().rev().find(|a| {
             let r = area_rect(a);
             ((r[0] + r[2] - x) * w).abs() <= 10. && ((r[1] + r[3] - y) * h).abs() <= 10.
@@ -2866,11 +2825,11 @@ fn pic_down(r: &mut Root, pos: Point<Pixels>, cx: &mut Context<Root>) {
         if let Some((i, _, px_, py_)) = dot {
             start(DragKind::Dot(i), [px_, py_, 0., 0.])
         } else if let Some(a) = corner {
-            start(DragKind::Size(s(a, "name").to_string()), area_rect(a))
+            start(DragKind::Size(a.name.clone()), area_rect(a))
         } else if let Some((i, _)) = open.filter(|(_, st)| point_of(st, &f.m).is_some()) {
             start(DragKind::Dot(i), [x, y, 0., 0.])
         } else if let Some(a) = inside {
-            start(DragKind::Move(s(a, "name").to_string()), area_rect(a))
+            start(DragKind::Move(a.name.clone()), area_rect(a))
         } else if let Some((i, _)) = open.filter(|(_, st)| region_path(st).is_some()) {
             start(DragKind::Draw(i), [x, y, 0., 0.])
         } else {
@@ -2921,7 +2880,7 @@ fn finish_drag(r: &mut Root, d: Drag, window: &mut Window, cx: &mut Context<Root
             if let Some((b64, down)) = got {
                 let path = f.steps().get(i).and_then(image_path).unwrap_or("image");
                 if let Some(st) = f.step_mut(i) {
-                    put(st, path, json!(b64));
+                    put(st, path, b64);
                 }
                 f.cutting = None;
                 f.say = down.then_some(cut_max);
@@ -2932,13 +2891,13 @@ fn finish_drag(r: &mut Root, d: Drag, window: &mut Window, cx: &mut Context<Root
         DragKind::Draw(i) => {
             if r4[2] >= MIN_BOX && r4[3] >= MIN_BOX {
                 let Some(path) = f.steps().get(i).and_then(region_path) else { return };
-                let mine = f.steps().get(i).and_then(|st| area_ref(get(st, path))).map(str::to_string).filter(|n| arr(&f.m, "areas").iter().any(|a| s(a, "name") == n));
+                let mine = f.steps().get(i).and_then(|st| area_ref(st.region_at(path))).map(str::to_string).filter(|n| f.m.area(n).is_some());
                 match mine {
                     Some(n) => f.set_area_rect(&n, r4),
                     None => match f.new_area(r4) {
                         Some(at) => {
                             if let Some(st) = f.step_mut(i) {
-                                put(st, path, json!(at));
+                                st.set_region(path, Some(Region::Area(at)));
                             }
                         }
                         None => f.error = Some(full),
@@ -2955,12 +2914,11 @@ fn finish_drag(r: &mut Root, d: Drag, window: &mut Window, cx: &mut Context<Root
 }
 
 /// The macro with the steps shown as its own (Edit on game draws these; a feature's Try plays them alone).
-fn shown_macro(f: &Form) -> Value {
+fn shown_macro(f: &Form) -> MacroDoc {
     let mut m = f.m.clone();
     if f.sec.is_some() {
-        let steps = f.steps().to_vec();
-        set(&mut m, "steps", json!(steps));
-        set(&mut m, "features", json!([]));
+        m.steps = f.steps().to_vec();
+        m.features = Vec::new();
     }
     strip_marks(&mut m);
     m
@@ -2987,7 +2945,7 @@ fn push_game(r: &Root) {
         return;
     }
     let Some((acc, _)) = window_of(r, f) else { return };
-    r.send(Cmd::EditOnGame { account_id: Some(acc), id: Some(s(&f.m, "id").to_string()), draft: Some(shown_macro(f).into()) });
+    r.send(Cmd::EditOnGame { account_id: Some(acc), id: Some(f.m.id.clone()), draft: Some(shown_macro(f).into()) });
 }
 
 /// What the app says about the form's game: a recording's steps (macroRecorded), what Try it sees (macroSeen), a dot or
@@ -3007,12 +2965,12 @@ pub fn on_event(r: &mut Root, event: bk_base::events::CoreEvent, window: &mut Wi
                 r.toast = Some((nothing, "info".into()));
             } else if f.steps().is_empty() {
                 if let Some(l) = f.steps_mut() {
-                    l.extend(steps.into_iter().map(|step| serde_json::to_value(step).expect("recorded step")));
+                    l.extend(steps);
                 }
-                set(&mut f.m, "recordedSize", json!({ "w": w, "h": h }));
+                f.m.recorded_size = Some(bk_base::macro_doc::Size { w: w as i64, h: h as i64 });
                 f.adding = false;
             } else {
-                f.pending = Some(json!({ "w": w, "h": h, "steps": steps }));
+                f.pending = Some((steps, bk_base::macro_doc::Size { w: w as i64, h: h as i64 }));
             }
         }
         CoreEvent::MacroSeen { account_id, image, w, h, boxes, .. } => {
@@ -3033,8 +2991,8 @@ pub fn on_event(r: &mut Root, event: bk_base::events::CoreEvent, window: &mut Wi
                 GameEdit::Area { area, rect } => f.set_area_rect(&area, [rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32]),
                 GameEdit::Region { region, test, rect } => {
                     if let Ok(i) = usize::try_from(region) && let Some(st) = f.step_mut(i) {
-                        let region = json!({ "x": round4(rect.x as f32), "y": round4(rect.y as f32), "w": round4(rect.w as f32), "h": round4(rect.h as f32) });
-                        put(st, if test { "test.region" } else { "region" }, region);
+                        let region = rect4([rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32]);
+                        st.set_region(if test { "test.region" } else { "region" }, Some(Region::Box(region)));
                     }
                 }
             }
@@ -3061,17 +3019,15 @@ fn want_templates(r: &mut Root, cx: &mut Context<Root>) {
 /// A template taken: the macro starts as it is (its steps, settings and areas), as a new one.
 fn use_template(r: &mut Root, k: usize, window: &mut Window, cx: &mut Context<Root>) {
     let Some(f) = r.auto.macro_form.as_mut() else { return };
-    let Some(mut t) = f.templates.as_ref().and_then(|l| l.editor().get(k)).filter(|t| t.is_object()).cloned() else { return };
-    for key in ["about", "icon"] {
-        drop_key(&mut t, key);
+    let Some(t) = f.templates.as_ref().and_then(|l| l.get(k)) else { return };
+    // The template over what the form has (what the template leaves out stays).
+    let mut m = t.r#macro.clone();
+    m.id = String::new();
+    m.stuck_minutes = m.stuck_minutes.or(f.m.stuck_minutes);
+    m.recorded_size = m.recorded_size.or(f.m.recorded_size);
+    for (key, v) in &f.m.extra {
+        m.extra.entry(key.clone()).or_insert_with(|| v.clone());
     }
-    let mut m = f.m.clone();
-    if let (Some(base), Some(over)) = (m.as_object_mut(), t.as_object()) {
-        for (key, v) in over {
-            base.insert(key.clone(), v.clone());
-        }
-    }
-    set(&mut m, "id", json!(""));
     // Its to-dos (the fields it marked on its steps) are said over the form until each is set.
     mark_todos(&mut m);
     f.switch_to(None);
@@ -3115,9 +3071,9 @@ fn track_trial(root: &Root, f: &Form, run: Option<&MacroRunDto>, names: &[(Strin
     if f.trial_over.get() {
         return;
     }
-    let tried: &[Value] = match t.sec.as_deref().and_then(|id| feat_of(&f.m, id)) {
-        Some(fe) => arr(fe, "steps"),
-        None => arr(&f.m, "steps"),
+    let tried: &[StepDoc] = match t.sec.as_deref().and_then(|id| feat_of(&f.m, id)) {
+        Some(fe) => &fe.steps,
+        None => &f.m.steps,
     };
     let mut lines = f.lines.borrow_mut();
     let mut line = |k: usize, outcome: &str| {
@@ -3135,7 +3091,7 @@ fn track_trial(root: &Root, f: &Form, run: Option<&MacroRunDto>, names: &[(Strin
     };
     let passed = |k: usize, line: &mut dyn FnMut(usize, &str)| {
         if let Some(st) = tried.get(k) {
-            let kind = s(st, "kind");
+            let kind = st.kind.as_str();
             if !BLOCKS.contains(&kind) {
                 line(k, if LOOKS.contains(&kind) { "found" } else { "done" });
             }
@@ -3170,9 +3126,7 @@ pub fn on_state(root: &Root) {
     if f.trial.is_none() || f.trial_over.get() {
         return;
     }
-    let my_id = s(&f.m, "id");
-    let saved: &[Value] = root.state.settings.as_ref().map(|x| x.macros.editor()).unwrap_or(&[]);
-    let others: Vec<(String, String)> = saved.iter().filter(|o| s(o, "id") != my_id).map(|o| (s(o, "id").to_string(), s(o, "name").to_string())).collect();
+    let others: Vec<(String, String)> = saved_macros(root).iter().filter(|o| o.id != f.m.id).map(|o| (o.id.clone(), o.name.clone())).collect();
     track_trial(root, f, trial_run(root, f), &others);
 }
 
@@ -3205,7 +3159,7 @@ fn try_it(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return cx.notify();
     }
     let mut draft = shown_macro(f);
-    set(&mut draft, "name", json!(name));
+    draft.name = name;
     let Some(link) = r.link.clone() else { return };
     let rx = link.typed::<MacroTrial>(Cmd::MacroTryRun { account_id: acc.clone(), draft: draft.into() });
     let mut id = 0;
@@ -3299,39 +3253,39 @@ fn say(out: &mut Vec<Prob>, i18n: &I18n, step: Option<usize>, key: &str, vars: &
     out.push(Prob { step, text, bare, warn, sec: None, fix: None });
 }
 
-fn ok_num(v: Option<&Value>, min: f64, max: f64) -> bool {
-    opt_ref(v).is_some() || v.and_then(Value::as_f64).is_some_and(|n| n >= min && n <= max)
+fn ok_num(v: Option<&Val>, min: f64, max: f64) -> bool {
+    opt_ref(v).is_some() || v.and_then(Val::num).is_some_and(|n| n >= min && n <= max)
 }
 
-fn ok_num_or(v: Option<&Value>, d: f64, min: f64, max: f64) -> bool {
+fn ok_num_or(v: Option<&Val>, d: f64, min: f64, max: f64) -> bool {
     match v {
-        None | Some(Value::Null) => d >= min && d <= max,
+        None => d >= min && d <= max,
         v => ok_num(v, min, max),
     }
 }
 
-fn ok_colour(v: Option<&Value>) -> bool {
-    opt_ref(v).is_some() || v.and_then(Value::as_str).is_some_and(|t| t.starts_with('#') && hexv(t).is_some())
+fn ok_colour(v: Option<&Val>) -> bool {
+    opt_ref(v).is_some() || v.and_then(Val::text).is_some_and(|t| t.starts_with('#') && hexv(t).is_some())
 }
 
 /// What stops the macro from saving (and a warning or two that don't), each tied to its step (macros.ts's problems):
 /// the app checks the same.
 /// `name` is the name as typed (the box, not yet in the macro).
-fn problems(i18n: &I18n, m: &Value, name: &str, saved: &[Value]) -> Vec<Prob> {
+fn problems(i18n: &I18n, m: &MacroDoc, name: &str, saved: &[MacroDoc]) -> Vec<Prob> {
     let mut out: Vec<Prob> = Vec::new();
     let o = &mut out;
     let name = name.trim();
     if name.is_empty() {
         say(o, i18n, None, "macro.err.name", &[], false);
         fix_last(o, "name");
-    } else if saved.iter().any(|x| s(x, "id") != s(m, "id") && s(x, "name").trim().to_lowercase() == name.to_lowercase()) {
+    } else if saved.iter().any(|x| x.id != m.id && x.name.trim().to_lowercase() == name.to_lowercase()) {
         say(o, i18n, None, "macro.err.sameName", &[], true);
         fix_last(o, "name");
     }
-    if s(m, "targets") == "accounts" && arr(m, "accountIds").is_empty() {
+    if m.targets == "accounts" && m.account_ids.is_empty() {
         say(o, i18n, None, "macro.err.noAccounts", &[], false);
     }
-    let steps = arr(m, "steps");
+    let steps = &m.steps;
     if steps.is_empty() {
         say(o, i18n, None, "macro.err.noSteps", &[], false);
     }
@@ -3339,32 +3293,31 @@ fn problems(i18n: &I18n, m: &Value, name: &str, saved: &[Value]) -> Vec<Prob> {
         say(o, i18n, None, "macro.err.tooMany", &[("max", &MAX_STEPS.to_string())], false);
     }
     step_problems(i18n, m, steps, saved, false, o);
-    if arr(m, "options").iter().any(|x| s(x, "label").trim().is_empty()) {
+    if m.options.iter().any(|x| x.label.trim().is_empty()) {
         say(o, i18n, None, "macro.err.optLabel", &[], false);
     }
-    if arr(m, "areas").iter().any(|x| s(x, "label").trim().is_empty()) {
+    if m.areas.iter().any(|x| x.label.trim().is_empty()) {
         say(o, i18n, None, "macro.err.areaName", &[], false);
         fix_last(o, "areaName");
     }
     // Each feature's steps, checked as the main ones are (macros.ts's featureProblems); no If stuck in them; how
     // often it plays; on the main steps, a key held where the features would come in.
-    let feats = arr(m, "features");
+    let feats = &m.features;
     for fe in feats {
-        let id = s(fe, "id").to_string();
-        let lead = arr(m, "options").iter().find(|x| s(x, "name") == s(fe, "option")).map(|x| s(x, "label")).filter(|l| !l.trim().is_empty()).unwrap_or("…");
-        let fsteps = arr(fe, "steps");
+        let id = fe.id.clone();
+        let lead = m.option(&fe.option).map(|x| x.label.as_str()).filter(|l| !l.trim().is_empty()).unwrap_or("…");
+        let fsteps = &fe.steps;
         let mut mine: Vec<Prob> = Vec::new();
         step_problems(i18n, m, fsteps, saved, true, &mut mine);
         for (i, st) in fsteps.iter().enumerate() {
-            if s(st, "kind") == "recover" {
+            if st.kind == "recover" {
                 say(&mut mine, i18n, Some(i), "macro.feat.errRecover", &[], false);
             }
         }
         if fsteps.is_empty() {
             say(&mut mine, i18n, None, "macro.feat.warnEmpty", &[("name", lead)], true);
         }
-        let every = fe.get("everyMs").filter(|v| !v.is_null());
-        if every.is_some_and(|v| !v.as_f64().is_some_and(|x| (1000. ..=86_400_000.).contains(&x))) {
+        if fe.every_ms.is_some_and(|x| !(1000..=86_400_000).contains(&x)) {
             say(&mut mine, i18n, None, "macro.feat.errEvery", &[("name", lead)], false);
         }
         for mut p in mine {
@@ -3377,11 +3330,12 @@ fn problems(i18n: &I18n, m: &Value, name: &str, saved: &[Value]) -> Vec<Prob> {
     }
     if !feats.is_empty() {
         let ends = safe_ends(steps);
-        let mut held: Vec<&str> = Vec::new();
+        let mut held: Vec<String> = Vec::new();
         for (i, st) in steps.iter().enumerate() {
-            match s(st, "kind") {
-                "down" => held.push(s(st, "key")),
-                "up" => held.retain(|k| *k != s(st, "key")),
+            let key = st.key.clone().unwrap_or_default();
+            match st.kind.as_str() {
+                "down" => held.push(key),
+                "up" => held.retain(|k| *k != key),
                 _ => {}
             }
             if let Some(k) = held.first().filter(|_| ends.contains(&i)) {
@@ -3393,17 +3347,19 @@ fn problems(i18n: &I18n, m: &Value, name: &str, saved: &[Value]) -> Vec<Prob> {
 }
 
 /// What stops one list of steps (the main ones, or a feature's: `feature`) from saving.
-fn step_problems(i18n: &I18n, m: &Value, steps: &[Value], saved: &[Value], feature: bool, o: &mut Vec<Prob>) {
+fn step_problems(i18n: &I18n, m: &MacroDoc, steps: &[StepDoc], saved: &[MacroDoc], feature: bool, o: &mut Vec<Prob>) {
     let keys = all_keys();
-    let opt_names: HashSet<&str> = arr(m, "options").iter().map(|x| s(x, "name")).collect();
-    let area_names: HashSet<&str> = arr(m, "areas").iter().map(|x| s(x, "name")).collect();
+    let opt_names: HashSet<&str> = m.options.iter().map(|x| x.name.as_str()).collect();
+    let area_names: HashSet<&str> = m.areas.iter().map(|x| x.name.as_str()).collect();
     let mut open: Vec<(bool, usize, bool)> = Vec::new();
     let mut held: Vec<(String, usize)> = Vec::new();
-    let first_recover = steps.iter().position(|x| s(x, "kind") == "recover");
+    let first_recover = steps.iter().position(|x| x.kind == "recover");
     for (i, st) in steps.iter().enumerate() {
-        let k = s(st, "kind");
+        let k = st.kind.as_str();
         let p = Some(i);
-        let key = s(st, "key");
+        let key = st.key.as_deref().unwrap_or_default();
+        let text = st.text.as_deref().unwrap_or_default();
+        let v = |path: &str| st.val(path);
         match k {
             "if" => open.push((true, i, false)),
             "loop" | "loopUntil" => open.push((false, i, false)),
@@ -3443,7 +3399,7 @@ fn step_problems(i18n: &I18n, m: &Value, steps: &[Value], saved: &[Value], featu
                     say(o, i18n, p, "macro.err.recoverTwice", &[], false);
                 } else if let Some((h, _)) = held.first() {
                     say(o, i18n, p, "macro.err.heldAtRecover", &[("k", &key_cap(h))], false);
-                } else if !feature && !matches!(s(m, "onFail"), "restart" | "skip") && num(m, "stuckMinutes") <= 0. {
+                } else if !feature && !matches!(m.on_fail.as_str(), "restart" | "skip") && m.stuck_minutes.unwrap_or(0) <= 0 {
                     say(o, i18n, p, "macro.warn.recoverOff", &[], true);
                 }
             }
@@ -3462,157 +3418,152 @@ fn step_problems(i18n: &I18n, m: &Value, steps: &[Value], saved: &[Value], featu
             },
             _ => {}
         }
-        if k == "move" && has(st, "ms") && (!ok_num(st.get("ms"), 60., 60000.)
-            || has(st, "repeatKeyMs") && (!ok_num(st.get("repeatKeyMs"), 60., 60000.) || !keys.iter().any(|x| x == key))) {
+        if k == "move" && has(st, "ms") && (!ok_num(v("ms").as_ref(), 60., 60000.)
+            || has(st, "repeatKeyMs") && (!ok_num(v("repeatKeyMs").as_ref(), 60., 60000.) || !keys.iter().any(|x| x == key))) {
             say(o, i18n, p, "macro.glide.error", &[], false);
         }
-        if matches!(k, "key" | "down" | "up") && !(k == "key" && opt_ref(st.get("key")).is_some()) && !keys.iter().any(|x| x == key) && !(k != "key" && MOUSE_KEYS.contains(&key)) {
+        if matches!(k, "key" | "down" | "up") && !(k == "key" && opt_ref(v("key").as_ref()).is_some()) && !keys.iter().any(|x| x == key) && !(k != "key" && MOUSE_KEYS.contains(&key)) {
             say(o, i18n, p, "macro.err.key", &[], false);
         }
         if k == "key" && key == "Alt" {
             say(o, i18n, p, "macro.err.altTap", &[], false);
         }
-        if k == "key" && !ok_num(st.get("ms"), 30., 10000.) {
+        if k == "key" && !ok_num(v("ms").as_ref(), 30., 10000.) {
             say(o, i18n, p, "macro.err.hold", &[], false);
         }
         if matches!(k, "key" | "down") && key == "Escape" {
             say(o, i18n, p, "macro.warn.escape", &[], true);
         }
-        if matches!(k, "click" | "move" | "waitColour") && !(k == "waitColour" && has(st, "region")) && !(ok_num(st.get("x"), 0., 1.) && ok_num(st.get("y"), 0., 1.)) {
+        if matches!(k, "click" | "move" | "waitColour") && !(k == "waitColour" && st.region.is_some()) && !(ok_num(v("x").as_ref(), 0., 1.) && ok_num(v("y").as_ref(), 0., 1.)) {
             say(o, i18n, p, "macro.err.point", &[], false);
         }
-        if matches!(k, "clickImage" | "waitImage") && s(st, "image").is_empty() {
+        if matches!(k, "clickImage" | "waitImage") && st.image.as_deref().unwrap_or_default().is_empty() {
             say(o, i18n, p, "macro.err.image", &[], false);
         }
-        if k == "waitText" && s(st, "words").is_empty() && s(st, "text").trim().is_empty() {
+        if k == "waitText" && words_ref(st.words.as_ref()).is_empty() && text.trim().is_empty() {
             say(o, i18n, p, "macro.err.text", &[], false);
         }
-        if k == "wait" && !ok_num(st.get("ms"), 0., 3_600_000.) {
+        if k == "wait" && !ok_num(v("ms").as_ref(), 0., 3_600_000.) {
             say(o, i18n, p, "macro.err.wait", &[], false);
         }
-        if matches!(k, "clickImage" | "waitImage" | "waitText" | "waitColour" | "waitStill" | "read") && !ok_num(st.get("timeoutMs"), 100., 3_600_000.) {
+        if matches!(k, "clickImage" | "waitImage" | "waitText" | "waitColour" | "waitStill" | "read") && !ok_num(v("timeoutMs").as_ref(), 100., 3_600_000.) {
             say(o, i18n, p, "macro.err.timeout", &[], false);
         }
-        if k == "type" && s(st, "text").trim().is_empty() {
+        if k == "type" && text.trim().is_empty() {
             say(o, i18n, p, "macro.err.typeEmpty", &[], false);
         }
-        if k == "type" && s(st, "text").chars().count() > 200 {
+        if k == "type" && text.chars().count() > 200 {
             say(o, i18n, p, "macro.err.typeLong", &[], false);
         }
-        if matches!(k, "setVar" | "addVar" | "read") && s(st, "name").trim().is_empty() {
+        if matches!(k, "setVar" | "addVar" | "read") && st.name.as_deref().unwrap_or_default().trim().is_empty() {
             say(o, i18n, p, "macro.err.varName", &[], false);
         }
-        if matches!(k, "setVar" | "addVar") && !st.get("text").is_some_and(Value::is_string) {
-            let bad = match st.get("expr") {
-                Some(e) => e.as_str().is_none_or(|e| e.trim().is_empty()),
-                None => !ok_num(st.get("value"), -1e12, 1e12),
+        if matches!(k, "setVar" | "addVar") && st.text.is_none() {
+            let bad = match st.expr.as_deref() {
+                Some(e) => e.trim().is_empty(),
+                None => !ok_num(v("value").as_ref(), -1e12, 1e12),
             };
             if bad {
                 say(o, i18n, p, "macro.err.formula", &[], false);
             }
         }
-        if k == "read" && matches!(s(st, "from"), "" | "screen") && !has(st, "region") {
+        let from = st.from.as_deref().unwrap_or_default();
+        if k == "read" && matches!(from, "" | "screen") && st.region.is_none() {
             say(o, i18n, p, "macro.err.readArea", &[], false);
             fix_last(o, "area");
         }
         let place = match k {
-            "read" => s(st, "from"),
-            "write" => Some(s(st, "to")).filter(|x| !x.is_empty()).unwrap_or("file"),
+            "read" => from,
+            "write" => st.to.as_deref().filter(|x| !x.is_empty()).unwrap_or("file"),
             _ => "",
         };
         if place == "file" {
-            let n = s(st, "fileName").trim();
+            let n = st.file_name.as_deref().unwrap_or_default().trim();
             if n.is_empty() || n.chars().count() > 40 || !n.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-')) {
                 say(o, i18n, p, "macro.err.fileName", &[], false);
             }
         }
         if place == "web" {
-            let u = s(st, "url").trim();
+            let u = st.url.as_deref().unwrap_or_default().trim();
             if !(u.starts_with("https://") && u.len() > 8 && !u.contains(char::is_whitespace)) {
                 say(o, i18n, p, "macro.err.url", &[], false);
             }
         }
-        if k == "write" && s(st, "text").trim().is_empty() {
+        if k == "write" && text.trim().is_empty() {
             say(o, i18n, p, "macro.err.writeEmpty", &[], false);
         }
         if k == "call" {
-            let id = s(st, "macroId");
+            let id = st.macro_id.as_deref().unwrap_or_default();
             if id.is_empty() {
                 say(o, i18n, p, "macro.err.callPick", &[], false);
-            } else if !saved.iter().any(|x| s(x, "id") == id) {
+            } else if !saved.iter().any(|x| x.id == id) {
                 say(o, i18n, p, "macro.err.callGone", &[], false);
             }
         }
-        if k == "alert" && s(st, "text").trim().is_empty() {
+        if k == "alert" && text.trim().is_empty() {
             say(o, i18n, p, "macro.err.alertEmpty", &[], false);
         }
         if k == "follow" {
-            if !has(st, "region") {
+            if st.region.is_none() {
                 say(o, i18n, p, "macro.err.followArea", &[], false);
                 fix_last(o, "area");
             }
-            let marker = st.get("marker");
-            let marker_ok = match marker {
-                Some(mk) if mk.is_object() => ok_colour(mk.get("left")) && ok_colour(mk.get("right")),
-                mk => ok_colour(mk),
+            let marker_ok = match st.marker.as_ref() {
+                Some(Marker::Edges(_)) => ok_colour(v("marker.left").as_ref()) && ok_colour(v("marker.right").as_ref()),
+                _ => ok_colour(v("marker").as_ref()),
             };
-            if !ok_colour(st.get("target")) || !marker_ok {
+            if !ok_colour(v("target").as_ref()) || !marker_ok {
                 say(o, i18n, p, "macro.err.colour", &[], false);
             }
-            if s(st, "mode") == "smooth" && !(ok_num_or(st.get("kp"), 1., 0., 10.) && ok_num_or(st.get("kd"), 0.4, 0., 10.)) {
+            if st.mode.as_deref() == Some("smooth") && !(ok_num_or(v("kp").as_ref(), 1., 0., 10.) && ok_num_or(v("kd").as_ref(), 0.4, 0., 10.)) {
                 say(o, i18n, p, "macro.err.gains", &[], false);
             }
-            if !ok_num(st.get("tolerance"), 0., 255.) {
+            if !ok_num(v("tolerance").as_ref(), 0., 255.) {
                 say(o, i18n, p, "macro.err.tolerance", &[], false);
             }
-            if s(st, "button") == "key" && !keys.iter().any(|x| x == key) {
+            if st.button.as_deref() == Some("key") && !keys.iter().any(|x| x == key) {
                 say(o, i18n, p, "macro.err.key", &[], false);
             }
-            if !ok_num(st.get("untilGoneMs"), 100., 60000.) {
+            if !ok_num(v("untilGoneMs").as_ref(), 100., 60000.) {
                 say(o, i18n, p, "macro.err.untilGone", &[], false);
             }
-            if !ok_num_or(st.get("fps"), 60., 15., 240.) {
+            if !ok_num_or(v("fps").as_ref(), 60., 15., 240.) {
                 say(o, i18n, p, "macro.err.fps", &[], false);
             }
-            if !ok_num(st.get("timeoutMs"), 100., 3_600_000.) {
+            if !ok_num(v("timeoutMs").as_ref(), 100., 3_600_000.) {
                 say(o, i18n, p, "macro.err.timeout", &[], false);
             }
         }
-        if k == "waitColour" && !ok_colour(st.get("colour")) {
+        if k == "waitColour" && !ok_colour(v("colour").as_ref()) {
             say(o, i18n, p, "macro.err.colour", &[], false);
         }
-        if k == "click" && st.get("holdMs").is_some_and(|h| !h.is_null() && h.as_f64() != Some(0.)) && !ok_num(st.get("holdMs"), 30., 10000.) {
+        if k == "click" && st.hold_ms.as_ref().is_some_and(|h| h.num() != Some(0.)) && !ok_num(v("holdMs").as_ref(), 30., 10000.) {
             say(o, i18n, p, "macro.err.holdMs", &[], false);
         }
         if k == "clickColour" {
-            if !ok_colour(st.get("colour")) {
+            if !ok_colour(v("colour").as_ref()) {
                 say(o, i18n, p, "macro.err.colour", &[], false);
             }
-            if !ok_num(st.get("tolerance"), 0., 255.) {
+            if !ok_num(v("tolerance").as_ref(), 0., 255.) {
                 say(o, i18n, p, "macro.err.tolerance", &[], false);
             }
-            if has(st, "minSize") && !ok_num(st.get("minSize"), 0., 10000.) {
+            if has(st, "minSize") && !ok_num(v("minSize").as_ref(), 0., 10000.) {
                 say(o, i18n, p, "macro.err.minSize", &[], false);
             }
-            if !ok_num(st.get("timeoutMs"), 100., 3_600_000.) {
+            if !ok_num(v("timeoutMs").as_ref(), 100., 3_600_000.) {
                 say(o, i18n, p, "macro.err.timeout", &[], false);
             }
-            if has(st, "repeatUntilGoneMs") && !ok_num(st.get("repeatUntilGoneMs"), 0., 600000.) {
+            if has(st, "repeatUntilGoneMs") && !ok_num(v("repeatUntilGoneMs").as_ref(), 0., 600000.) {
                 say(o, i18n, p, "macro.err.untilGone", &[], false);
             }
         }
         // A setting or area the macro no longer has: the run would stop there.
-        let mut values: Vec<&Value> = st.as_object().map(|x| x.values().collect()).unwrap_or_default();
-        for sub in ["test", "marker"] {
-            if let Some(x) = st.get(sub).and_then(Value::as_object) {
-                values.extend(x.values());
-            }
-        }
-        let (mut no_opt, mut no_area) = (false, false);
-        for v in values {
-            no_opt |= opt_ref(Some(v)).is_some_and(|n| !opt_names.contains(n));
-            no_area |= area_ref(Some(v)).is_some_and(|n| !area_names.contains(n));
-        }
+        let mut used = HashSet::new();
+        step_refs(st, &mut used);
+        let no_opt = used.iter().any(|n| !opt_names.contains(n.as_str()));
+        let mut areas: Vec<&str> = [st.region.as_ref(), st.test.as_ref().and_then(|t| t.region.as_ref())].into_iter().filter_map(area_ref).collect();
+        areas.extend(st.extra.values().filter_map(|x| x.as_str()?.strip_prefix('@')).filter(|x| ident(x)));
+        let no_area = areas.iter().any(|n| !area_names.contains(n));
         if no_opt {
             say(o, i18n, p, "macro.err.noOption", &[], false);
         }
@@ -3621,11 +3572,11 @@ fn step_problems(i18n: &I18n, m: &Value, steps: &[Value], saved: &[Value], featu
             fix_last(o, "area");
         }
         if is_test(k) {
-            let t = st.get("test").unwrap_or(&Value::Null);
-            match s(t, "kind") {
-                "image" if s(t, "image").is_empty() => say(o, i18n, p, "macro.err.image", &[], false),
-                "text" if s(t, "words").is_empty() && s(t, "text").trim().is_empty() => say(o, i18n, p, "macro.err.text", &[], false),
-                "var" if s(t, "name").trim().is_empty() => say(o, i18n, p, "macro.err.varName", &[], false),
+            let t = st.test.clone().unwrap_or_default();
+            match t.kind.as_str() {
+                "image" if t.image.as_deref().unwrap_or_default().is_empty() => say(o, i18n, p, "macro.err.image", &[], false),
+                "text" if words_ref(t.words.as_ref()).is_empty() && t.text.as_deref().unwrap_or_default().trim().is_empty() => say(o, i18n, p, "macro.err.text", &[], false),
+                "var" if t.name.as_deref().unwrap_or_default().trim().is_empty() => say(o, i18n, p, "macro.err.varName", &[], false),
                 _ => {}
             }
         }
@@ -3758,24 +3709,23 @@ fn dur(root: &Root, secs: i64) -> String {
 }
 
 /// A value, or the setting of the macro's it stands for ("$o1").
-fn val(m: &Value, v: Option<&Value>) -> Value {
-    match opt_at(m, v) {
-        Some(i) => arr(m, "options").get(i).and_then(|o| o.get("value")).cloned().unwrap_or(Value::Null),
-        None => v.cloned().unwrap_or(Value::Null),
+fn val(m: &MacroDoc, v: Option<Val>) -> Option<Val> {
+    match opt_at(m, v.as_ref()) {
+        Some(i) => opt_as_val(m.options.get(i)?.value.as_ref(), None),
+        None => v,
     }
 }
 
-fn said(v: &Value) -> String {
+fn said(v: Option<&Val>) -> String {
     match v {
-        Value::String(t) => t.clone(),
-        Value::Number(n) => n.as_f64().map(trim).unwrap_or_default(),
-        Value::Bool(b) => b.to_string(),
-        _ => String::new(),
+        Some(Val::Text(t)) => t.clone(),
+        Some(Val::Num(n)) => trim(*n),
+        None => String::new(),
     }
 }
 
-fn ms_text(root: &Root, m: &Value, v: Option<&Value>) -> String {
-    match val(m, v).as_f64() {
+fn ms_text(root: &Root, m: &MacroDoc, v: Option<Val>) -> String {
+    match val(m, v).as_ref().and_then(Val::num) {
         Some(ms) if ms < 60000. && ms % 1000. != 0. => root.i18n.tv("macro.dur.s", &[("n", &trim(ms / 1000.))]),
         Some(ms) => dur(root, (ms / 1000.).round() as i64),
         None => "…".into(),
@@ -3787,39 +3737,41 @@ fn or_dots(t: &str) -> String {
 }
 
 /// What a step does, as a sentence (macros.ts's stepText): its row's words. `n` is its number, a point's name.
-fn step_text(root: &Root, m: &Value, names: &[(String, String)], st: &Value, n: usize) -> String {
+fn step_text(root: &Root, m: &MacroDoc, names: &[(String, String)], st: &StepDoc, n: usize) -> String {
     let i = &root.i18n;
     let n = n.to_string();
-    let kind = s(st, "kind");
-    let area = |r: Option<&Value>| match area_ref(r) {
+    let kind = st.kind.as_str();
+    let area = |r: Option<&Region>| match area_ref(r) {
         Some(a) => {
-            let label = arr(m, "areas").iter().find(|x| s(x, "name") == a).map(|x| s(x, "label").to_string()).unwrap_or_else(|| root.tr("macro.s.gone"));
+            let label = m.area(a).map(|x| x.label.clone()).unwrap_or_else(|| root.tr("macro.s.gone"));
             i.tv("macro.s.inArea", &[("area", &label)])
         }
         None => root.tr("macro.s.anywhere"),
     };
-    let wher = area(st.get("region"));
-    let shows = if st.get("gone").and_then(Value::as_bool) == Some(true) { "gone" } else { "shows" };
-    let option = |name: &str| arr(m, "options").iter().find(|o| s(o, "name") == name);
-    let counter = |name: &str| if name.is_empty() { "…".to_string() } else { m.pointer("/panel/counterLabels").and_then(|l| l.get(name)).and_then(Value::as_str).unwrap_or(name).to_string() };
-    let list = |words: &str| option(words.trim_start_matches('$')).map(|o| s(o, "label").to_string()).unwrap_or_else(|| root.tr("macro.s.gone"));
-    let button = root.tr(&format!("macro.s.b.{}", match s(st, "button") {
+    let wher = area(st.region.as_ref());
+    let shows = if st.gone == Some(true) { "gone" } else { "shows" };
+    let counter = |name: &str| if name.is_empty() { "…".to_string() } else { counter_name(m, name).to_string() };
+    let list = |words: &str| m.option(words.trim_start_matches('$')).map(|o| o.label.clone()).unwrap_or_else(|| root.tr("macro.s.gone"));
+    let button = root.tr(&format!("macro.s.b.{}", match st.button.as_deref().unwrap_or_default() {
         "right" => "right",
         "middle" => "middle",
         _ => "left",
     }));
-    let key = |k: &Value| key_name(root, k.as_str().unwrap_or_default());
-    let formula = || st.get("expr").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| said(&val(m, st.get("value"))));
+    let key = |k: Option<Val>| key_name(root, k.as_ref().and_then(Val::text).unwrap_or_default());
+    let formula = || st.expr.clone().unwrap_or_else(|| said(val(m, st.value.clone()).as_ref()));
+    let t = |x: &Option<String>| x.clone().unwrap_or_default();
+    let name = t(&st.name);
+    let host = || or_dots(t(&st.url).trim_start_matches("https://").split('/').next().unwrap_or_default());
     match kind {
-        "key" => i.tv("macro.s.key", &[("k", &key(&val(m, st.get("key"))))]),
-        "down" => i.tv("macro.s.down", &[("k", &key_name(root, s(st, "key")))]),
-        "up" => i.tv("macro.s.up", &[("k", &key_name(root, s(st, "key")))]),
-        "type" => i.tv("macro.s.type", &[("text", &or_dots(s(st, "text")))]),
+        "key" => i.tv("macro.s.key", &[("k", &key(val(m, st.val("key"))))]),
+        "down" => i.tv("macro.s.down", &[("k", &key_name(root, &t(&st.key)))]),
+        "up" => i.tv("macro.s.up", &[("k", &key_name(root, &t(&st.key)))]),
+        "type" => i.tv("macro.s.type", &[("text", &or_dots(&t(&st.text)))]),
         "click" => {
-            if st.get("holdMs").is_some_and(|h| h.is_string() || h.as_f64().is_some_and(|x| x > 0.)) {
-                i.tv("macro.s.clickHold", &[("b", &button), ("d", &ms_text(root, m, st.get("holdMs"))), ("n", &n)])
+            if st.hold_ms.as_ref().is_some_and(|h| matches!(h, Val::Text(_)) || h.num().is_some_and(|x| x > 0.)) {
+                i.tv("macro.s.clickHold", &[("b", &button), ("d", &ms_text(root, m, st.hold_ms.clone())), ("n", &n)])
             } else {
-                i.tv(if st.get("double").and_then(Value::as_bool) == Some(true) { "macro.s.dblClick" } else { "macro.s.click" }, &[("b", &button), ("n", &n)])
+                i.tv(if st.double == Some(true) { "macro.s.dblClick" } else { "macro.s.click" }, &[("b", &button), ("n", &n)])
             }
         }
         "clickImage" => i.tv("macro.s.clickImage", &[("where", &wher)]),
@@ -3827,84 +3779,84 @@ fn step_text(root: &Root, m: &Value, names: &[(String, String)], st: &Value, n: 
         "move" => i.tv("macro.s.move", &[("n", &n)]),
         "camera" => i.tv("macro.s.camera", &[("dir", &root.tr(&format!("macro.e.dir.{}", cam_dir(st))))]),
         "scroll" => i.tv(if num(st, "notches") > 0. { "macro.s.scrollUp" } else { "macro.s.scrollDown" }, &[("n", &trim(num(st, "notches").abs()))]),
-        "wait" => i.tv("macro.s.wait", &[("d", &ms_text(root, m, st.get("ms")))]),
+        "wait" => i.tv("macro.s.wait", &[("d", &ms_text(root, m, st.ms.clone()))]),
         "waitImage" => i.tv(&format!("macro.s.waitImage.{shows}"), &[("where", &wher)]),
         "waitText" => {
-            let words = s(st, "words");
+            let words = words_ref(st.words.as_ref());
             if words.is_empty() {
-                i.tv(&format!("macro.s.waitText.{shows}"), &[("text", &or_dots(s(st, "text"))), ("where", &wher)])
+                i.tv(&format!("macro.s.waitText.{shows}"), &[("text", &or_dots(&t(&st.text))), ("where", &wher)])
             } else {
                 i.tv(&format!("macro.s.waitWords.{shows}"), &[("name", &list(words)), ("where", &wher)])
             }
         }
         "waitColour" => {
-            let at = if has(st, "region") { wher.clone() } else { i.tv("macro.s.atPoint", &[("n", &n)]) };
+            let at = if st.region.is_some() { wher.clone() } else { i.tv("macro.s.atPoint", &[("n", &n)]) };
             i.tv(&format!("macro.s.waitColour.{shows}"), &[("where", &at)])
         }
-        "waitStill" => i.tv("macro.s.waitStill", &[("d", &ms_text(root, m, st.get("ms")))]),
+        "waitStill" => i.tv("macro.s.waitStill", &[("d", &ms_text(root, m, st.ms.clone()))]),
         "if" | "loopUntil" => {
             let lead = root.tr(if kind == "if" { "macro.s.if" } else { "macro.s.until" });
-            let Some(test) = st.get("test").filter(|t| t.is_object()) else { return lead };
-            let tk = s(test, "kind");
+            let Some(test) = st.test.as_ref() else { return lead };
+            let tk = test.kind.as_str();
             if tk == "var" {
-                let name = s(test, "name");
-                let opt = option(name);
-                if let Some(o) = opt.filter(|o| s(o, "kind") == "check") {
-                    let on = test.get("value").is_some_and(|v| v.as_bool() == Some(true) || v.as_f64().is_some_and(|x| x != 0.));
-                    return format!("{lead} {}", i.tv(if on { "macro.s.switchOn" } else { "macro.s.switchOff" }, &[("name", s(o, "label"))]));
+                let name = t(&test.name);
+                let opt = m.option(&name);
+                if let Some(o) = opt.filter(|o| o.kind == "check") {
+                    let on = test.value.as_ref().and_then(Val::num).is_some_and(|x| x != 0.);
+                    return format!("{lead} {}", i.tv(if on { "macro.s.switchOn" } else { "macro.s.switchOff" }, &[("name", &o.label)]));
                 }
-                let shown = opt.map(|o| s(o, "label").to_string()).unwrap_or_else(|| counter(name));
-                let op = root.tr(&format!("macro.e.op.{}", Some(s(test, "op")).filter(|o| !o.is_empty()).unwrap_or(">=")));
-                return format!("{lead} {}", i.tv(if opt.is_some() { "macro.s.settingIs" } else { "macro.s.counterIs" }, &[("name", &shown), ("op", &op), ("v", &said(&val(m, test.get("value"))))]));
+                let shown = opt.map(|o| o.label.clone()).unwrap_or_else(|| counter(&name));
+                let op = root.tr(&format!("macro.e.op.{}", test.op.as_deref().filter(|o| !o.is_empty()).unwrap_or(">=")));
+                return format!("{lead} {}", i.tv(if opt.is_some() { "macro.s.settingIs" } else { "macro.s.counterIs" }, &[("name", &shown), ("op", &op), ("v", &said(val(m, test.value.clone()).as_ref()))]));
             }
-            let at = if has(test, "region") {
-                area(test.get("region"))
+            let at = if test.region.is_some() {
+                area(test.region.as_ref())
             } else if tk == "colour" {
                 i.tv("macro.s.atPoint", &[("n", &n)])
             } else {
                 root.tr("macro.s.anywhere")
             };
             let what = if tk == "text" {
-                let words = s(test, "words");
-                if words.is_empty() { i.tv("macro.s.theText", &[("text", &or_dots(s(test, "text")))]) } else { i.tv("macro.s.theWords", &[("name", &list(words))]) }
+                let words = words_ref(test.words.as_ref());
+                if words.is_empty() { i.tv("macro.s.theText", &[("text", &or_dots(&t(&test.text)))]) } else { i.tv("macro.s.theWords", &[("name", &list(words))]) }
             } else {
                 root.tr(&format!("macro.s.the.{tk}"))
             };
-            let not = test.get("not").and_then(Value::as_bool) == Some(true);
+            let not = test.not == Some(true);
             format!("{lead} {}", i.tv(if not { "macro.s.isGone" } else { "macro.s.shows" }, &[("what", &what), ("where", &at)]))
         }
         "loop" => {
-            let times = val(m, st.get("times"));
-            if times.as_f64().is_some_and(|t| t > 0.) { i.tv("macro.s.loopN", &[("n", &said(&times))]) } else { root.tr("macro.s.loop") }
+            let times = val(m, st.times.clone());
+            if times.as_ref().and_then(Val::num).is_some_and(|t| t > 0.) { i.tv("macro.s.loopN", &[("n", &said(times.as_ref()))]) } else { root.tr("macro.s.loop") }
         }
-        "setVar" => match st.get("text").and_then(Value::as_str) {
-            Some(t) => i.tv("macro.s.setText", &[("name", &counter(s(st, "name"))), ("text", t)]),
-            None => i.tv("macro.s.setVar", &[("name", &counter(s(st, "name"))), ("v", &formula())]),
+        "setVar" => match st.text.as_deref() {
+            Some(text) => i.tv("macro.s.setText", &[("name", &counter(&name)), ("text", text)]),
+            None => i.tv("macro.s.setVar", &[("name", &counter(&name)), ("v", &formula())]),
         },
-        "addVar" => i.tv("macro.s.addVar", &[("name", &counter(s(st, "name"))), ("v", &formula())]),
+        "addVar" => i.tv("macro.s.addVar", &[("name", &counter(&name)), ("v", &formula())]),
         "read" => {
-            let from = match s(st, "from") {
+            let from = match st.from.as_deref().unwrap_or_default() {
                 "clipboard" => root.tr("macro.s.fromClip"),
-                "file" => i.tv("macro.s.fromFile", &[("name", &or_dots(s(st, "fileName")))]),
-                "web" => i.tv("macro.s.fromWeb", &[("host", &or_dots(s(st, "url").trim_start_matches("https://").split('/').next().unwrap_or_default()))]),
+                "file" => i.tv("macro.s.fromFile", &[("name", &or_dots(&t(&st.file_name)))]),
+                "web" => i.tv("macro.s.fromWeb", &[("host", &host())]),
                 _ => wher.clone(),
             };
-            i.tv(&format!("macro.s.read.{}", if s(st, "mode") == "text" { "text" } else { "number" }), &[("name", &counter(s(st, "name"))), ("where", &from)])
+            i.tv(&format!("macro.s.read.{}", if st.mode.as_deref() == Some("text") { "text" } else { "number" }), &[("name", &counter(&name)), ("where", &from)])
         }
         "write" => {
-            let to = match s(st, "to") {
+            let to = match st.to.as_deref().unwrap_or_default() {
                 "clipboard" => root.tr("macro.s.toClip"),
-                "web" => i.tv("macro.s.toWeb", &[("host", &or_dots(s(st, "url").trim_start_matches("https://").split('/').next().unwrap_or_default()))]),
-                _ => i.tv("macro.s.toFile", &[("name", &or_dots(s(st, "fileName")))]),
+                "web" => i.tv("macro.s.toWeb", &[("host", &host())]),
+                _ => i.tv("macro.s.toFile", &[("name", &or_dots(&t(&st.file_name)))]),
             };
-            i.tv("macro.s.write", &[("text", &or_dots(s(st, "text"))), ("to", &to)])
+            i.tv("macro.s.write", &[("text", &or_dots(&t(&st.text))), ("to", &to)])
         }
         "call" => {
-            let id = s(st, "macroId");
-            let name = names.iter().find(|(i, _)| i == id).map(|(_, n)| n.clone()).unwrap_or_else(|| "…".into());
+            let id = t(&st.macro_id);
+            let name = names.iter().find(|(i, _)| *i == id).map(|(_, n)| n.clone()).unwrap_or_else(|| "…".into());
             i.tv("macro.s.call", &[("name", &name)])
         }
-        "alert" => root.tr(if st.get("picture").and_then(Value::as_bool) == Some(true) { "macro.s.alertPic" } else { "macro.s.alert" }),
+        "alert" => root.tr(if st.picture == Some(true) { "macro.s.alertPic" } else { "macro.s.alert" }),
         "follow" => i.tv("macro.s.follow", &[("where", &wher)]),
         "recover" => root.tr("macro.s.recover"),
         k => root.tr(&format!("macro.kind.{k}")),
@@ -3912,7 +3864,7 @@ fn step_text(root: &Root, m: &Value, names: &[(String, String)], st: &Value, n: 
 }
 
 /// A camera turn's way, from its drag.
-fn cam_dir(st: &Value) -> &'static str {
+fn cam_dir(st: &StepDoc) -> &'static str {
     let (dx, dy) = (num(st, "dx"), num(st, "dy"));
     if dx.abs() >= dy.abs() {
         if dx < 0. { "left" } else { "right" }
@@ -3923,7 +3875,7 @@ fn cam_dir(st: &Value) -> &'static str {
     }
 }
 
-fn cam_amount(st: &Value) -> &'static str {
+fn cam_amount(st: &StepDoc) -> &'static str {
     let size = num(st, "dx").abs().max(num(st, "dy").abs());
     if size <= 150. {
         "little"
@@ -3934,25 +3886,25 @@ fn cam_amount(st: &Value) -> &'static str {
     }
 }
 
-fn cam_turn(st: &mut Value, dir: &str, amount: &str) {
+fn cam_turn(st: &mut StepDoc, dir: &str, amount: &str) {
     let by = match amount {
-        "little" => 100,
-        "lot" => 500,
-        _ => 250,
+        "little" => 100.,
+        "lot" => 500.,
+        _ => 250.,
     };
-    set(st, "dx", json!(match dir {
+    st.dx = Some(Val::Num(match dir {
         "left" => -by,
         "right" => by,
-        _ => 0,
+        _ => 0.,
     }));
-    set(st, "dy", json!(match dir {
+    st.dy = Some(Val::Num(match dir {
         "up" => -by,
         "down" => by,
-        _ => 0,
+        _ => 0.,
     }));
-    set(st, "button", json!("right"));
-    if !st.get("ms").is_some_and(Value::is_number) {
-        set(st, "ms", json!(300));
+    st.button = Some("right".into());
+    if !matches!(st.ms, Some(Val::Num(_))) {
+        st.ms = Some(Val::Num(300.));
     }
 }
 
@@ -4010,7 +3962,7 @@ fn pick(cx: &mut Context<Root>, key: &'static str, items: Vec<(String, String, b
 }
 
 /// A row of choices that change the step at `i`.
-fn step_pick(cx: &mut Context<Root>, key: &'static str, i: usize, items: Vec<(String, String)>, selected: &str, f: impl Fn(&mut Value, &str) + 'static) -> Div {
+fn step_pick(cx: &mut Context<Root>, key: &'static str, i: usize, items: Vec<(String, String)>, selected: &str, f: impl Fn(&mut StepDoc, &str) + 'static) -> Div {
     pick(cx, key, items.into_iter().map(|(v, l)| (v, l, true)).collect(), selected, move |form, v| {
         if let Some(st) = form.step_mut(i) {
             f(st, v);
@@ -4046,8 +3998,7 @@ fn swatch(hex: &str, size: f32) -> Div {
 /// The key a step presses: chosen from the list, or the next key pressed in the "Press a key" box.
 fn key_box(root: &Root, f: &Form, i: usize, path: &'static str, mouse: bool, cx: &mut Context<Root>) -> (Div, Option<Div>) {
     let t = |k: &str| root.tr(k);
-    let st = f.steps().get(i).unwrap_or(&Value::Null);
-    let cur = val(&f.m, get(st, path)).as_str().unwrap_or_default().to_string();
+    let cur = f.steps().get(i).and_then(|st| val(&f.m, st.val(path))).and_then(|v| v.text().map(str::to_string)).unwrap_or_default();
     let shown = if cur.is_empty() { "—".to_string() } else { key_name(root, &cur) };
     let list = hot("mf-key-btn")
         .h(px(36.))
@@ -4111,7 +4062,7 @@ fn key_box(root: &Root, f: &Form, i: usize, path: &'static str, mouse: bool, cx:
             let Some(f) = r.auto.macro_form.as_mut() else { return };
             match key_from(&e.keystroke.key) {
                 Some(k) => {
-                    f.put_val(i, path, json!(k));
+                    f.put_val(i, path, OptVal::One(Val::Text(k)));
                     f.capture = false;
                     f.error = None;
                     fill(f, window, cx);
@@ -4145,7 +4096,7 @@ fn key_box(root: &Root, f: &Form, i: usize, path: &'static str, mouse: bool, cx:
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label)
                     .on_click(edit(cx, move |form| {
-                        form.put_val(i, path, json!(k));
+                        form.put_val(i, path, OptVal::One(Val::Text(k.clone())));
                         form.keys = false;
                     })),
             );
@@ -4156,59 +4107,59 @@ fn key_box(root: &Root, f: &Form, i: usize, path: &'static str, mouse: bool, cx:
 }
 
 /// Where the step looks: anywhere (or at its point), in one of the areas, or in a new one.
-fn where_row(root: &Root, f: &Form, i: usize, st: &Value, path: &'static str, with_point: bool, cx: &mut Context<Root>) -> Div {
+fn where_row(root: &Root, f: &Form, i: usize, st: &StepDoc, path: &'static str, with_point: bool, cx: &mut Context<Root>) -> Div {
     let n = (i + 1).to_string();
-    let raw = get(st, path);
-    let cur = match raw.and_then(Value::as_str) {
-        Some(a) if a.starts_with('@') => a.to_string(),
+    let cur = match st.region_at(path) {
+        Some(Region::Area(a)) if a.starts_with('@') => a.to_string(),
         _ => if with_point { "point" } else { "anywhere" }.to_string(),
     };
     let mut items = vec![if with_point { ("point".to_string(), root.i18n.tv("macro.s.atPoint", &[("n", &n)]), true) } else { ("anywhere".to_string(), root.tr("macro.s.anywhere"), true) }];
-    for a in arr(&f.m, "areas") {
-        items.push((format!("@{}", s(a, "name")), root.i18n.tv("macro.s.inArea", &[("area", s(a, "label"))]), true));
+    for a in &f.m.areas {
+        items.push((format!("@{}", a.name), root.i18n.tv("macro.s.inArea", &[("area", &a.label)]), true));
     }
     if cur.starts_with('@') && !items.iter().any(|(v, _, _)| *v == cur) {
         items.push((cur.clone(), root.i18n.tv("macro.s.inArea", &[("area", &root.tr("macro.s.gone"))]), true));
     }
-    items.push(("new".into(), root.tr("macro.area.newIn"), arr(&f.m, "areas").len() < MAX_AREAS));
+    items.push(("new".into(), root.tr("macro.area.newIn"), f.m.areas.len() < MAX_AREAS));
     let full = root.i18n.tv("macro.area.full", &[("n", &MAX_AREAS.to_string())]);
     lab(root.tr("macro.e.whereL"), pick(cx, "mf-where", items, &cur, move |form, v| form.set_region(i, path, v, &full)))
 }
 
 /// Shows or goes away.
-fn shows_row(root: &Root, st: &Value, i: usize, path: &'static str, cx: &mut Context<Root>) -> Div {
-    let gone = get(st, path).and_then(Value::as_bool) == Some(true);
+fn shows_row(root: &Root, st: &StepDoc, i: usize, path: &'static str, cx: &mut Context<Root>) -> Div {
+    let flag = |st: &StepDoc| match path.strip_prefix("test.") {
+        Some(f) => st.test.as_ref().and_then(|t| t.flag(f)),
+        None => st.flag(path),
+    };
+    let gone = flag(st) == Some(true);
     lab(
         root.tr("macro.e.showsL"),
-        step_pick(cx, "mf-shows", i, vec![("shows".into(), root.tr("macro.e.shows")), ("gone".into(), root.tr("macro.e.gone"))], if gone { "gone" } else { "shows" }, move |st, v| put(st, path, json!(v == "gone"))),
+        step_pick(cx, "mf-shows", i, vec![("shows".into(), root.tr("macro.e.shows")), ("gone".into(), root.tr("macro.e.gone"))], if gone { "gone" } else { "shows" }, move |st, v| match path.strip_prefix("test.") {
+            Some(f) => st.test.get_or_insert_with(TestDoc::default).set_flag(f, Some(v == "gone")),
+            None => st.set_flag(path, Some(v == "gone")),
+        }),
     )
 }
 
 /// A text to look for, or any word the player ticks in a list setting (once the panel has one).
-fn words_row(root: &Root, f: &Form, st: &Value, i: usize, path: &'static str, cx: &mut Context<Root>) -> Option<Div> {
-    let words = get(st, path).and_then(Value::as_str).unwrap_or_default().to_string();
-    let lists: Vec<&Value> = arr(&f.m, "options").iter().filter(|o| s(o, "kind") == "list").collect();
+fn words_row(root: &Root, f: &Form, st: &StepDoc, i: usize, path: &'static str, cx: &mut Context<Root>) -> Option<Div> {
+    let words = words_ref(st.words_at(path)).to_string();
+    let lists: Vec<&OptionDoc> = f.m.options.iter().filter(|o| o.kind == "list").collect();
     if lists.is_empty() && words.is_empty() {
         return None;
     }
     let mut items = vec![(String::new(), root.tr("macro.e.thisText"))];
-    items.extend(lists.iter().map(|o| (format!("${}", s(o, "name")), root.i18n.tv("macro.e.oneOf", &[("name", s(o, "label"))]))));
+    items.extend(lists.iter().map(|o| (format!("${}", o.name), root.i18n.tv("macro.e.oneOf", &[("name", &o.label)]))));
     Some(lab(
         root.tr("macro.e.readL"),
-        step_pick(cx, "mf-words", i, items, &words, move |st, v| {
-            if v.is_empty() {
-                drop_at(st, path);
-            } else {
-                put(st, path, json!(v));
-            }
-        }),
+        step_pick(cx, "mf-words", i, items, &words, move |st, v| st.set_words(path, (!v.is_empty()).then(|| Words::Setting(v.to_string())))),
     ))
 }
 
 /// A picture step's picture: its thumbnail and the button that cuts it from the still.
-fn pic_row(root: &Root, f: &Form, i: usize, st: &Value, path: &'static str, cx: &mut Context<Root>) -> Div {
-    let b64 = get(st, path).and_then(Value::as_str).unwrap_or_default();
-    let image = thumb(f, b64, cx);
+fn pic_row(root: &Root, f: &Form, i: usize, st: &StepDoc, path: &'static str, cx: &mut Context<Root>) -> Div {
+    let b64 = txt(st, path);
+    let image = thumb(f, &b64, cx);
     let cutting = f.cutting == Some(i);
     let label = if cutting {
         "macro.e.cutting"
@@ -4250,13 +4201,13 @@ fn pic_row(root: &Root, f: &Form, i: usize, st: &Value, path: &'static str, cx: 
 fn counter_pick(root: &Root, f: &Form, i: usize, path: &'static str, with_settings: bool, cx: &mut Context<Root>) -> (Div, Option<Div>) {
     let t = |k: &str| root.tr(k);
     let m = &f.m;
-    let cur = f.steps().get(i).and_then(|st| get(st, path)).and_then(Value::as_str).unwrap_or_default().to_string();
+    let cur = f.steps().get(i).map(|st| txt(st, path)).unwrap_or_default();
     let mut items: Vec<(String, String)> = f.counters().into_iter().map(|c| {
         let label = counter_name(m, &c).to_string();
         (c, label)
     }).collect();
     if with_settings {
-        items.extend(arr(m, "options").iter().filter(|o| matches!(s(o, "kind"), "check" | "choice" | "number")).map(|o| (s(o, "name").to_string(), s(o, "label").to_string())));
+        items.extend(m.options.iter().filter(|o| matches!(o.kind.as_str(), "check" | "choice" | "number")).map(|o| (o.name.clone(), o.label.clone())));
     }
     if !cur.is_empty() && !items.iter().any(|(k, _)| *k == cur) {
         items.insert(0, (cur.clone(), counter_name(m, &cur).to_string()));
@@ -4268,7 +4219,7 @@ fn counter_pick(root: &Root, f: &Form, i: usize, path: &'static str, with_settin
         row = row.child(pill(("mf-ctr", n), on, true).child(label).on_click(edit(cx, move |form| {
             form.naming = None;
             if let Some(st) = form.step_mut(i) {
-                put(st, path, json!(name));
+                put(st, path, name.as_str());
             }
         })));
     }
@@ -4324,15 +4275,15 @@ fn counter_pick(root: &Root, f: &Form, i: usize, path: &'static str, with_settin
 }
 
 /// What the open step can be set to: its choices, its boxes, its note, the values the player may change.
-fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, String)], win: bool, probs: &[&Prob], cx: &mut Context<Root>) -> Div {
-    let kind = s(st, "kind").to_string();
+fn step_body(root: &Root, f: &Form, i: usize, st: &StepDoc, others: &[(String, String)], win: bool, probs: &[&Prob], cx: &mut Context<Root>) -> Div {
+    let kind = st.kind.clone();
     let m = &f.m;
     let t = |k: &str| root.tr(k);
     let pairs = |keys: &[&str], pre: &str| -> Vec<(String, String)> { keys.iter().map(|k| (k.to_string(), root.tr(&format!("{pre}{k}")))).collect() };
     let mut row = div().flex().flex_wrap().items_end().gap_x(px(18.)).gap_y(px(12.));
     let mut notes: Vec<String> = Vec::new();
     let mut under: Vec<AnyElement> = Vec::new();
-    let test = st.get("test").cloned().unwrap_or(Value::Null);
+    let test = st.test.clone().unwrap_or_default();
     match kind.as_str() {
         "key" | "down" | "up" => {
             let (k, grid) = key_box(root, f, i, "key", kind != "key", cx);
@@ -4345,16 +4296,16 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
             row = row.child(lab(t("macro.glide.mode"), step_pick(cx, "mf-glide", i,
                 pairs(&["instant", "smooth", "repeat"], "macro.glide."), mode, |st, mode| {
                     if mode == "instant" {
-                        drop_key(st, "ms");
-                    } else if !has(st, "ms") {
-                        set(st, "ms", json!(3000));
+                        st.ms = None;
+                    } else if st.ms.is_none() {
+                        st.ms = Some(Val::Num(3000.));
                     }
                     if mode == "repeat" {
-                        if !has(st, "key") { set(st, "key", json!("F")); }
-                        if !has(st, "repeatKeyMs") { set(st, "repeatKeyMs", json!(100)); }
+                        st.key.get_or_insert_with(|| "F".into());
+                        st.repeat_key_ms.get_or_insert(Val::Num(100.));
                     } else {
-                        drop_key(st, "key");
-                        drop_key(st, "repeatKeyMs");
+                        st.key = None;
+                        st.repeat_key_ms = None;
                     }
                 })));
             if repeat {
@@ -4368,27 +4319,25 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
         "click" => {
             let how = if has(st, "holdMs") {
                 "hold"
-            } else if st.get("double").and_then(Value::as_bool) == Some(true) {
+            } else if st.double == Some(true) {
                 "double"
             } else {
                 "click"
             };
             row = row.child(lab(t("macro.e.howL"), step_pick(cx, "mf-how", i, pairs(&["click", "double", "hold"], "macro.e.how."), how, |st, v| {
-                set(st, "double", json!(v == "double"));
+                st.double = Some(v == "double");
                 if v == "hold" {
-                    if !has(st, "holdMs") {
-                        set(st, "holdMs", json!(600));
-                    }
+                    st.hold_ms.get_or_insert(Val::Num(600.));
                 } else {
-                    drop_key(st, "holdMs");
+                    st.hold_ms = None;
                 }
             })));
-            let b = match s(st, "button") {
+            let b = match st.button.as_deref().unwrap_or_default() {
                 "right" => "right",
                 "middle" => "middle",
                 _ => "left",
             };
-            row = row.child(lab(t("macro.e.buttonL"), step_pick(cx, "mf-btn", i, pairs(&["left", "right", "middle"], "macro.s.b."), b, |st, v| set(st, "button", json!(v)))));
+            row = row.child(lab(t("macro.e.buttonL"), step_pick(cx, "mf-btn", i, pairs(&["left", "right", "middle"], "macro.s.b."), b, |st, v| st.button = Some(v.to_string()))));
         }
         "camera" => {
             let (dir, amount) = (cam_dir(st), cam_amount(st));
@@ -4398,8 +4347,8 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
         "scroll" => {
             let up = num(st, "notches") > 0.;
             row = row.child(lab(t("macro.e.dirL"), step_pick(cx, "mf-dir", i, pairs(&["up", "down"], "macro.e.dir."), if up { "up" } else { "down" }, |st, v| {
-                let n = (num(st, "notches").abs().round() as i64).max(1);
-                set(st, "notches", json!(if v == "up" { n } else { -n }));
+                let n = num(st, "notches").abs().round().max(1.);
+                st.notches = Some(Val::Num(if v == "up" { n } else { -n }));
             })));
         }
         "waitText" => {
@@ -4408,8 +4357,8 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
         "waitStill" => row = row.child(where_row(root, f, i, st, "region", false, cx)),
         "clickImage" => {
             row = row.child(pic_row(root, f, i, st, "image", cx)).child(where_row(root, f, i, st, "region", false, cx));
-            let b = if s(st, "button") == "right" { "right" } else { "left" };
-            row = row.child(lab(t("macro.e.buttonL"), step_pick(cx, "mf-btn", i, pairs(&["left", "right"], "macro.s.b."), b, |st, v| set(st, "button", json!(v)))));
+            let b = if st.button.as_deref() == Some("right") { "right" } else { "left" };
+            row = row.child(lab(t("macro.e.buttonL"), step_pick(cx, "mf-btn", i, pairs(&["left", "right"], "macro.s.b."), b, |st, v| st.button = Some(v.to_string()))));
         }
         "waitImage" => {
             row = row.child(pic_row(root, f, i, st, "image", cx)).child(shows_row(root, st, i, "gone", cx)).child(where_row(root, f, i, st, "region", false, cx));
@@ -4426,35 +4375,35 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
             };
             let items = vec![("once".into(), t("macro.e.clickOnce")), ("again".into(), t("macro.e.again")), ("each".into(), t("macro.e.clickEach"))];
             row = row.child(lab(t("macro.e.clickHowL"), step_pick(cx, "mf-each", i, items, how, |st, v| {
-                let again = st.get("repeatUntilGoneMs").and_then(Value::as_f64).filter(|x| *x > 0.).map_or(json!(1000), |x| json!(x));
+                let again = Some(Val::Num(st.repeat_until_gone_ms.as_ref().and_then(Val::num).filter(|x| *x > 0.).unwrap_or(1000.)));
                 match v {
                     "each" => {
-                        set(st, "eachAfterMs", json!(300));
-                        set(st, "repeatUntilGoneMs", again);
+                        st.each_after_ms = Some(Val::Num(300.));
+                        st.repeat_until_gone_ms = again;
                     }
                     "again" => {
-                        drop_key(st, "eachAfterMs");
-                        set(st, "repeatUntilGoneMs", again);
+                        st.each_after_ms = None;
+                        st.repeat_until_gone_ms = again;
                     }
                     _ => {
-                        drop_key(st, "eachAfterMs");
-                        drop_key(st, "repeatUntilGoneMs");
+                        st.each_after_ms = None;
+                        st.repeat_until_gone_ms = None;
                     }
                 }
             })));
         }
         "follow" => {
             row = row.child(where_row(root, f, i, st, "region", false, cx));
-            let b = match s(st, "button") {
+            let b = match st.button.as_deref().unwrap_or_default() {
                 "right" => "right",
                 "key" => "key",
                 _ => "left",
             };
             let items = vec![("left".into(), t("macro.s.b.left")), ("right".into(), t("macro.s.b.right")), ("key".into(), t("macro.e.aKey"))];
             row = row.child(lab(t("macro.e.buttonL"), step_pick(cx, "mf-btn", i, items, b, |st, v| {
-                set(st, "button", json!(v));
-                if v == "key" && s(st, "key").is_empty() {
-                    set(st, "key", json!("Space"));
+                st.button = Some(v.to_string());
+                if v == "key" && st.key.as_deref().unwrap_or_default().is_empty() {
+                    st.key = Some("Space".into());
                 }
             })));
             if b == "key" {
@@ -4462,27 +4411,31 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
                 row = row.child(k);
                 under.extend(grid.map(IntoElement::into_any_element));
             }
-            let edges = st.get("marker").is_some_and(Value::is_object);
+            let edges = matches!(st.marker, Some(Marker::Edges(_)));
             let items = vec![("one".into(), t("macro.e.markerOne")), ("edges".into(), t("macro.e.markerEdges"))];
             row = row.child(lab(t("macro.e.markerIsL"), step_pick(cx, "mf-mk", i, items, if edges { "edges" } else { "one" }, |st, v| {
-                let now = st.get("marker").cloned().unwrap_or(json!("#ffffff"));
-                let one = if now.is_object() { now.get("left").cloned().unwrap_or(json!("#ffffff")) } else { now.clone() };
-                if v == "edges" && !now.is_object() {
-                    set(st, "marker", json!({ "left": one, "right": one }));
-                } else if v == "one" && now.is_object() {
-                    set(st, "marker", one);
+                let edges = matches!(st.marker, Some(Marker::Edges(_)));
+                let one = match st.marker.as_ref() {
+                    Some(Marker::Edges(e)) => e.left.clone(),
+                    Some(Marker::Colour(c)) => c.clone(),
+                    _ => "#ffffff".into(),
+                };
+                if v == "edges" && !edges {
+                    st.marker = Some(Marker::Edges(bk_base::macro_doc::Edges { left: one.clone(), right: one, ..Default::default() }));
+                } else if v == "one" && edges {
+                    st.marker = Some(Marker::Colour(one));
                 }
             })));
-            let mode = if s(st, "mode") == "smooth" { "smooth" } else { "onOff" };
+            let mode = if st.mode.as_deref() == Some("smooth") { "smooth" } else { "onOff" };
             let items = vec![("onOff".into(), t("macro.e.modeOnOff")), ("smooth".into(), t("macro.e.modeSmooth"))];
-            row = row.child(lab(t("macro.e.movesL"), step_pick(cx, "mf-mode", i, items, mode, |st, v| set(st, "mode", json!(v)))));
-            let on = st.get("predict").and_then(Value::as_bool) == Some(true);
+            row = row.child(lab(t("macro.e.movesL"), step_pick(cx, "mf-mode", i, items, mode, |st, v| st.mode = Some(v.to_string()))));
+            let on = st.predict == Some(true);
             under.push(
                 Check::new("mf-predict", on)
                     .label(t("macro.e.predict"))
                     .on_toggle(cx.listener(move |r, on: &bool, _, cx| {
                         if let Some(st) = r.auto.macro_form.as_mut().and_then(|f| f.step_mut(i)) {
-                            set(st, "predict", json!(*on));
+                            st.predict = Some(*on);
                         }
                         cx.notify();
                     }))
@@ -4491,10 +4444,10 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
             notes.push(t("macro.followNote"));
         }
         "if" | "loopUntil" => {
-            let tk = s(&test, "kind").to_string();
+            let tk = test.kind.clone();
             row = row.child(lab(t("macro.e.checkL"), step_pick(cx, "mf-check", i, pairs(&["image", "text", "colour", "var"], "macro.e.check."), &tk, |st, v| {
-                if st.get("test").map(|t| s(t, "kind")) != Some(v) {
-                    set(st, "test", new_test(v));
+                if st.test.as_ref().map(|t| t.kind.as_str()) != Some(v) {
+                    st.test = Some(new_test(v));
                 }
             })));
             match tk.as_str() {
@@ -4509,37 +4462,35 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
                     let (pick_row, new_row) = counter_pick(root, f, i, "test.name", true, cx);
                     row = row.child(pick_row);
                     under.extend(new_row.map(IntoElement::into_any_element));
-                    let o = arr(m, "options").iter().find(|o| s(o, "name") == s(&test, "name"));
-                    match o.map(|o| s(o, "kind")) {
+                    let o = m.option(test.name.as_deref().unwrap_or_default());
+                    match o.map(|o| o.kind.as_str()) {
                         Some("check") => {
-                            let on = test.get("value").is_some_and(|v| v.as_bool() == Some(true) || v.as_f64().is_some_and(|x| x != 0.));
+                            let on = test.value.as_ref().and_then(Val::num).is_some_and(|x| x != 0.);
                             let items = vec![("1".into(), t("macro.e.switchOn")), ("0".into(), t("macro.e.switchOff"))];
                             row = row.child(lab(t("macro.e.valueL"), step_pick(cx, "mf-sw", i, items, if on { "1" } else { "0" }, |st, v| {
-                                if let Some(t) = obj_mut(st, "test") {
-                                    set(t, "op", json!("="));
-                                    set(t, "value", json!(if v == "1" { 1 } else { 0 }));
-                                }
+                                let t = st.test.get_or_insert_with(TestDoc::default);
+                                t.op = Some("=".into());
+                                t.value = Some(Val::Num(if v == "1" { 1. } else { 0. }));
                             })));
                         }
                         Some("choice") => {
-                            let items: Vec<(String, String)> = o.map(|o| arr(o, "choices").iter().filter_map(Value::as_str).map(|c| (c.to_string(), c.to_string())).collect()).unwrap_or_default();
-                            row = row.child(lab(t("macro.e.valueL"), step_pick(cx, "mf-choice", i, items, s(&test, "value"), |st, v| {
-                                if let Some(t) = obj_mut(st, "test") {
-                                    set(t, "op", json!("="));
-                                    set(t, "value", json!(v));
-                                }
+                            let items: Vec<(String, String)> = o.and_then(|o| o.choices.as_ref()).map(|l| l.iter().map(|c| (c.clone(), c.clone())).collect()).unwrap_or_default();
+                            let cur = test.value.as_ref().and_then(Val::text).unwrap_or_default().to_string();
+                            row = row.child(lab(t("macro.e.valueL"), step_pick(cx, "mf-choice", i, items, &cur, |st, v| {
+                                let t = st.test.get_or_insert_with(TestDoc::default);
+                                t.op = Some("=".into());
+                                t.value = Some(Val::Text(v.to_string()));
                             })));
                         }
                         _ => {
-                            let op = Some(s(&test, "op")).filter(|o| !o.is_empty()).unwrap_or(">=").to_string();
+                            let op = test.op.as_deref().filter(|o| !o.is_empty()).unwrap_or(">=").to_string();
                             row = row.child(lab(t("macro.e.opL"), step_pick(cx, "mf-op", i, pairs(&OPS, "macro.e.op."), &op, |st, v| {
                                 let word = matches!(v, "has" | "!has");
-                                if let Some(t) = obj_mut(st, "test") {
-                                    let was_word = t.get("value").is_some_and(Value::is_string) && opt_ref(t.get("value")).is_none();
-                                    set(t, "op", json!(v));
-                                    if word != was_word {
-                                        set(t, "value", if word { json!("") } else { json!(1) });
-                                    }
+                                let t = st.test.get_or_insert_with(TestDoc::default);
+                                let was_word = matches!(t.value, Some(Val::Text(_))) && opt_ref(t.value.as_ref()).is_none();
+                                t.op = Some(v.to_string());
+                                if word != was_word {
+                                    t.value = Some(if word { Val::Text(String::new()) } else { Val::Num(1.) });
                                 }
                             })));
                         }
@@ -4554,7 +4505,7 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
                         .on_toggle(cx.listener(move |r, on: &bool, window, cx| {
                             if let Some(f) = r.auto.macro_form.as_mut() {
                                 if let Some(st) = f.step_mut(i) {
-                                    set(st, "max", json!(if *on { 0 } else { 10 }));
+                                    st.max = Some(Val::Num(if *on { 0. } else { 10. }));
                                 }
                                 fill(f, window, cx);
                             }
@@ -4565,12 +4516,12 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
             }
         }
         "loop" => {
-            let count = st.get("times").is_some_and(|t| t.is_string() || t.as_f64().is_some_and(|x| x > 0.));
+            let count = times_set(st);
             row = row.child(lab(t("macro.e.loopL"), step_pick(cx, "mf-loop", i, vec![("forever".into(), t("macro.e.loopForever")), ("n".into(), t("macro.e.loopCount"))], if count { "n" } else { "forever" }, |st, v| {
                 if v == "forever" {
-                    set(st, "times", json!(0));
-                } else if !st.get("times").is_some_and(|t| t.is_string() || t.as_f64().is_some_and(|x| x > 0.)) {
-                    set(st, "times", json!(10));
+                    st.times = Some(Val::Num(0.));
+                } else if !times_set(st) {
+                    st.times = Some(Val::Num(10.));
                 }
             })));
         }
@@ -4578,19 +4529,15 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
             let (pick_row, new_row) = counter_pick(root, f, i, "name", false, cx);
             row = row.child(pick_row);
             under.extend(new_row.map(IntoElement::into_any_element));
-            let is_text = st.get("text").is_some_and(Value::is_string);
+            let is_text = st.text.is_some();
             row = row.child(lab(t("macro.e.asL"), step_pick(cx, "mf-as", i, pairs(&["num", "text"], "macro.e.as."), if is_text { "text" } else { "num" }, |st, v| {
-                drop_key(st, "expr");
+                st.expr = None;
                 if v == "text" {
-                    drop_key(st, "value");
-                    if !st.get("text").is_some_and(Value::is_string) {
-                        set(st, "text", json!(""));
-                    }
+                    st.value = None;
+                    st.text.get_or_insert_with(String::new);
                 } else {
-                    drop_key(st, "text");
-                    if !has(st, "value") {
-                        set(st, "value", json!(0));
-                    }
+                    st.text = None;
+                    st.value.get_or_insert(Val::Num(0.));
                 }
             })));
             notes.push(if is_text { root.i18n.tv("macro.varsNote", &[("x", "{coins}")]) } else { t("macro.formulaNote") });
@@ -4605,9 +4552,9 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
             let (pick_row, new_row) = counter_pick(root, f, i, "name", false, cx);
             row = row.child(pick_row);
             under.extend(new_row.map(IntoElement::into_any_element));
-            let mode = if s(st, "mode") == "text" { "text" } else { "number" };
-            row = row.child(lab(t("macro.e.readWhatL"), step_pick(cx, "mf-mode", i, pairs(&["number", "text"], "macro.e.read."), mode, |st, v| set(st, "mode", json!(v)))));
-            let from = Some(s(st, "from")).filter(|x| !x.is_empty()).unwrap_or("screen").to_string();
+            let mode = if st.mode.as_deref() == Some("text") { "text" } else { "number" };
+            row = row.child(lab(t("macro.e.readWhatL"), step_pick(cx, "mf-mode", i, pairs(&["number", "text"], "macro.e.read."), mode, |st, v| st.mode = Some(v.to_string()))));
+            let from = st.from.as_deref().filter(|x| !x.is_empty()).unwrap_or("screen").to_string();
             row = row.child(lab(t("macro.e.placeL"), step_pick(cx, "mf-from", i, pairs(&["screen", "clipboard", "file", "web"], "macro.e.place."), &from, |st, v| place_set(st, "from", v))));
             if from == "screen" {
                 row = row.child(where_row(root, f, i, st, "region", false, cx));
@@ -4621,7 +4568,7 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
             }));
         }
         "write" => {
-            let to = Some(s(st, "to")).filter(|x| !x.is_empty()).unwrap_or("file").to_string();
+            let to = st.to.as_deref().filter(|x| !x.is_empty()).unwrap_or("file").to_string();
             row = row.child(lab(t("macro.e.placeL"), step_pick(cx, "mf-to", i, pairs(&["clipboard", "file", "web"], "macro.e.place."), &to, |st, v| place_set(st, "to", v))));
             notes.push(root.i18n.tv("macro.varsNote", &[("x", "{coins}")]));
             if to != "clipboard" {
@@ -4629,22 +4576,22 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
             }
         }
         "call" => {
-            let cur = s(st, "macroId").to_string();
+            let cur = st.macro_id.clone().unwrap_or_default();
             if others.is_empty() {
                 notes.push(t("macro.emptyTitle"));
             } else {
-                row = row.child(lab(t("macro.e.callL"), step_pick(cx, "mf-call", i, others.to_vec(), &cur, |st, v| set(st, "macroId", json!(v)))));
+                row = row.child(lab(t("macro.e.callL"), step_pick(cx, "mf-call", i, others.to_vec(), &cur, |st, v| st.macro_id = Some(v.to_string()))));
             }
             notes.push(t("macro.callNote"));
         }
         "alert" => {
-            let on = st.get("picture").and_then(Value::as_bool) == Some(true);
+            let on = st.picture == Some(true);
             under.push(
                 Check::new("mf-alert-pic", on)
                     .label(t("macro.e.alertPic"))
                     .on_toggle(cx.listener(move |r, on: &bool, _, cx| {
                         if let Some(st) = r.auto.macro_form.as_mut().and_then(|f| f.step_mut(i)) {
-                            set(st, "picture", json!(*on));
+                            st.picture = Some(*on);
                         }
                         cx.notify();
                     }))
@@ -4673,7 +4620,7 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
             Bx::Close => Some("%".to_string()),
             _ => None,
         };
-        let shown_hex = if bx == Bx::Colour { val(m, get(st, path)).as_str().unwrap_or_default().to_string() } else { String::new() };
+        let shown_hex = if bx == Bx::Colour { val(m, st.val(path)).as_ref().and_then(Val::text).unwrap_or_default().to_string() } else { String::new() };
         let mut line = div().flex().items_center().gap(px(8.));
         if bx == Bx::Colour {
             line = line.child(swatch(&shown_hex, 26.));
@@ -4702,10 +4649,9 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
     }
     row = row.children(point_x);
     // To another list of steps (the main ones, a feature's), at its end: an If or a Repeat with its block.
-    let feats = arr(m, "features");
-    if !feats.is_empty() && !matches!(kind.as_str(), "else" | "recover") {
+    if !m.features.is_empty() && !matches!(kind.as_str(), "else" | "recover") {
         let mut lists: Vec<(Option<String>, String)> = vec![(None, t("macro.feat.main"))];
-        lists.extend(feats_in_order(m).into_iter().map(|fe| (Some(s(fe, "id").to_string()), feat_label(root, m, fe))));
+        lists.extend(feats_in_order(m).into_iter().map(|fe| (Some(fe.id.clone()), feat_label(root, m, fe))));
         let mut l = div().flex().flex_wrap().gap(px(6.));
         for (k, (key, label)) in lists.into_iter().filter(|(key, _)| *key != f.sec).enumerate() {
             let moved = root.i18n.tv("macro.feat.moved", &[("name", &label)]);
@@ -4726,10 +4672,10 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
     let ticks = (!can.is_empty()).then(|| {
         let mut l = div().flex().flex_wrap().items_center().gap_x(px(18.)).gap_y(px(8.)).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(t("macro.opt.can")));
         for (k, path) in can.into_iter().enumerate() {
-            let raw = get(st, if path == "point" { "x" } else { path });
-            let o = opt_at(m, raw).and_then(|oi| arr(m, "options").get(oi));
+            let raw = st.val(if path == "point" { "x" } else { path });
+            let o = opt_at(m, raw.as_ref()).and_then(|oi| m.options.get(oi));
             let first = meta(&kind, path).map(|x| t(x.3)).unwrap_or_default();
-            let label = o.map(|o| s(o, "label").to_string()).filter(|l| !l.is_empty()).unwrap_or_else(|| first.clone());
+            let label = o.map(|o| o.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| first.clone());
             let full = root.i18n.tv("macro.opt.full", &[("n", &MAX_OPTIONS.to_string())]);
             l = l.child(Check::new(("mf-tick", k), o.is_some()).label(label).on_toggle(cx.listener(move |r, on: &bool, window, cx| {
                 if let Some(f) = r.auto.macro_form.as_mut() {
@@ -4770,24 +4716,24 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
 }
 
 /// Where a Read step reads, or a Write step writes; a file or a web address gets its first name.
-fn place_set(st: &mut Value, field: &str, v: &str) {
-    set(st, field, json!(v));
+fn place_set(st: &mut StepDoc, field: &str, v: &str) {
+    put(st, field, v);
     if v == "file" {
-        if s(st, "fileName").is_empty() {
-            set(st, "fileName", json!("Bloxkeep log"));
+        if st.file_name.as_deref().unwrap_or_default().is_empty() {
+            st.file_name = Some("Bloxkeep log".into());
         }
     } else {
-        drop_key(st, "fileName");
+        st.file_name = None;
     }
     if v == "web" {
-        if s(st, "url").is_empty() {
-            set(st, "url", json!("https://"));
+        if st.url.as_deref().unwrap_or_default().is_empty() {
+            st.url = Some("https://".into());
         }
     } else {
-        drop_key(st, "url");
+        st.url = None;
     }
     if field == "from" && v != "screen" {
-        drop_key(st, "region");
+        st.region = None;
     }
 }
 
@@ -4795,14 +4741,14 @@ fn place_set(st: &mut Value, field: &str, v: &str) {
 fn frame(root: &Root, f: &Form, w: f32, cx: &mut Context<Root>) -> AnyElement {
     let m = &f.m;
     let shown = f.seen.as_ref().map(|x| &x.pic).or(f.picture.as_ref());
-    let recorded = m.get("recordedSize").map(|r| (num(r, "w") as f32, num(r, "h") as f32)).filter(|(a, b)| *a > 0. && *b > 0.);
+    let recorded = m.recorded_size.map(|r| (r.w as f32, r.h as f32)).filter(|(a, b)| *a > 0. && *b > 0.);
     let aspect = shown.map(|p| p.w / p.h).or(recorded.map(|(a, b)| a / b)).filter(|a| a.is_finite() && *a > 0.2 && *a < 5.).unwrap_or(16. / 9.);
     let h = (w / aspect).round();
     let bounds = f.frame.clone();
     // No still yet: Take picture is in the box, with what it will show (the points and areas the steps use).
     let can_take = shown.is_none() && window_of(root, f).is_some() && !f.taking;
     let dots = f.steps().iter().filter(|st| point_of(st, m).is_some()).count();
-    let areas = arr(m, "areas").len();
+    let areas = m.areas.len();
     let waits = (dots + areas > 0).then(|| root.i18n.tv("macro.pic.waits", &[("n", &dots.to_string()), ("a", &areas.to_string())]));
     // No still yet: the box only as tall as what it says (a game-sized empty box was 400 px of nothing, review 5.5).
     let h = if shown.is_none() { h.min(250.) } else { h };
@@ -4852,15 +4798,15 @@ fn frame(root: &Root, f: &Form, w: f32, cx: &mut Context<Root>) -> AnyElement {
     }
     let live = f.drag.as_ref().map(|x| (x.kind.clone(), moved(x)));
     let at = |r: [f32; 4]| (r[0] * w, r[1] * h, r[2] * w, r[3] * h);
-    let open_area = f.open.and_then(|i| f.steps().get(i)).and_then(|st| region_path(st).and_then(|p| area_ref(get(st, p)))).map(str::to_string);
-    for a in arr(m, "areas") {
-        let name = s(a, "name");
+    let open_area = f.open.and_then(|i| f.steps().get(i)).and_then(|st| region_path(st).and_then(|p| area_ref(st.region_at(p)))).map(str::to_string);
+    for a in &m.areas {
+        let name = a.name.as_str();
         let r = match &live {
             Some((DragKind::Move(n) | DragKind::Size(n), r)) if n == name => *r,
             _ => area_rect(a),
         };
         let (x, y, bw, bh) = at(r);
-        let tone = hex_c(s(a, "colour"));
+        let tone = hex_c(&a.colour);
         let mine = open_area.as_deref() == Some(name);
         d = d.child(
             div()
@@ -4872,7 +4818,7 @@ fn frame(root: &Root, f: &Form, w: f32, cx: &mut Context<Root>) -> AnyElement {
                 .border_2()
                 .border_color(tone)
                 .bg(if mine { tone.opacity(0.16) } else { tone.opacity(0.06) })
-                .child(div().absolute().top(px(-1.)).left(px(-1.)).px(px(5.)).py(px(1.)).bg(tone).text_color(c(INK)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child(s(a, "label").to_string()))
+                .child(div().absolute().top(px(-1.)).left(px(-1.)).px(px(5.)).py(px(1.)).bg(tone).text_color(c(INK)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child(a.label.clone()))
                 .child(div().absolute().right(px(-5.)).bottom(px(-5.)).size(px(10.)).rounded(px(2.)).bg(tone)),
         );
     }
@@ -4986,8 +4932,8 @@ fn game_card(root: &Root, f: &Form, pic_w: f32, run: Option<&MacroRunDto>, cx: &
             .child(div().flex_1().min_w_0().text_size(px(T_S)).text_color(c(MUTED)).child(size)),
     ));
     // A window of another shape than the one the macro was made on: its points land elsewhere.
-    if let (Some(p), Some(r)) = (f.picture.as_ref(), f.m.get("recordedSize")) {
-        let (rw, rh) = (num(r, "w") as f32, num(r, "h") as f32);
+    if let (Some(p), Some(r)) = (f.picture.as_ref(), f.m.recorded_size) {
+        let (rw, rh) = (r.w as f32, r.h as f32);
         if rw > 0. && rh > 0. && ((p.w / p.h) / (rw / rh) - 1.).abs() > 0.05 {
             let a = format!("{} × {}", trim(p.w as f64), trim(p.h as f64));
             let b = format!("{} × {}", trim(rw as f64), trim(rh as f64));
@@ -5020,20 +4966,20 @@ fn game_card(root: &Root, f: &Form, pic_w: f32, run: Option<&MacroRunDto>, cx: &
         body = body.child(section(t("macro.try.title"), list));
     }
     // The areas: each one's colour, its name (what the steps say: "in Fish area"), and taking it away.
-    let areas = arr(&f.m, "areas");
+    let areas = &f.m.areas;
     let mut list = div().flex().flex_col().gap(px(8.));
     if areas.is_empty() {
         list = list.child(small_note(t("macro.area.none")));
     }
     for (k, a) in areas.iter().enumerate() {
-        let name = s(a, "name").to_string();
+        let name = a.name.clone();
         let Some((_, b)) = f.area_boxes.iter().find(|(n, _)| *n == name) else { continue };
         list = list.child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().size(px(14.)).flex_none().rounded(px(3.)).border_2().border_color(hex_c(s(a, "colour"))))
+                .child(div().size(px(14.)).flex_none().rounded(px(3.)).border_2().border_color(hex_c(&a.colour)))
                 .child(field(b, None).h(px(32.)).flex_1().min_w_0())
                 .child(IconButton::new(("mf-area-del", k), "trash").size(30.).tip(t("macro.area.del")).on_click(cx.listener(move |r, _, window, cx| {
                     let res = r.auto.macro_form.as_mut().map(|f| f.del_area(&name));
@@ -5077,8 +5023,8 @@ fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
     let used = refs(m);
     let tabs = f.tabs();
     let cur = f.cur_tab();
-    let tab_of = |o: &Value| -> Option<String> {
-        let x = s(o, "tab");
+    let tab_of = |o: &OptionDoc| -> Option<String> {
+        let x = o.tab.as_deref().unwrap_or_default();
         if tabs.is_empty() {
             None
         } else if tabs.iter().any(|y| y == x) {
@@ -5087,9 +5033,9 @@ fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
             tabs.first().cloned()
         }
     };
-    let all: Vec<&Value> = arr(m, "options").iter().filter(|o| FREE.contains(&s(o, "kind")) || used.contains(s(o, "name"))).collect();
-    let opts: Vec<&Value> = all.iter().copied().filter(|o| tabs.is_empty() || tab_of(o) == cur).collect();
-    let feats = arr(m, "features");
+    let all: Vec<&OptionDoc> = m.options.iter().filter(|o| FREE.contains(&o.kind.as_str()) || used.contains(&o.name)).collect();
+    let opts: Vec<&OptionDoc> = all.iter().copied().filter(|o| tabs.is_empty() || tab_of(o) == cur).collect();
+    let feats = &m.features;
 
     // The status line as the panel shows it: Ready, then each counter by what the panel calls it.
     let counters = f.counters();
@@ -5131,19 +5077,20 @@ fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
     }
     let count = opts.len();
     for (k, o) in opts.iter().enumerate() {
-        let name = s(o, "name").to_string();
+        let name = o.name.clone();
         let Some((_, label)) = f.opt_boxes.iter().find(|(n, _)| *n == name) else { continue };
-        let kind = s(o, "kind");
-        let v = o.get("value").unwrap_or(&Value::Null);
-        let feat = feats.iter().find(|fe| s(fe, "option") == name);
+        let kind = o.kind.as_str();
+        let v = o.value.as_ref();
+        let text = v.and_then(OptVal::text).unwrap_or_default().to_string();
+        let feat = feats.iter().find(|fe| fe.option == name);
         let value: AnyElement = match kind {
-            "colour" => div().flex().items_center().gap(px(6.)).child(swatch(v.as_str().unwrap_or_default(), 18.)).child(v.as_str().unwrap_or_default().to_string()).into_any_element(),
+            "colour" => div().flex().items_center().gap(px(6.)).child(swatch(&text, 18.)).child(text.clone()).into_any_element(),
             "check" => {
-                let on_off = t(if v.as_bool() == Some(true) || v.as_f64().is_some_and(|x| x != 0.) { "macro.feat.isOn" } else { "macro.feat.isOff" });
+                let on_off = t(if v.and_then(OptVal::num).is_some_and(|x| x != 0.) { "macro.feat.isOn" } else { "macro.feat.isOff" });
                 match feat {
                     // A feature's switch: its steps, a click away.
                     Some(fe) => {
-                        let id = s(fe, "id").to_string();
+                        let id = fe.id.clone();
                         div()
                             .flex()
                             .items_center()
@@ -5159,7 +5106,7 @@ fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
                                     .tones(ca(WHITE, 0.05), ca(WHITE, 0.1))
                                     .cursor_pointer()
                                     .text_color(c(TEXT))
-                                    .child(root.i18n.tn("macro.feat.steps", arr(fe, "steps").len() as i64, &[]))
+                                    .child(root.i18n.tn("macro.feat.steps", fe.steps.len() as i64, &[]))
                                     .child(icon("chevronRight", 13., c(TEXT_2)))
                                     .tooltip({
                                         let tip: SharedString = root.tr("macro.feat.open").into();
@@ -5173,11 +5120,23 @@ fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
                     None => on_off.into_any_element(),
                 }
             }
-            "key" => key_name(root, v.as_str().unwrap_or_default()).into_any_element(),
-            "point" => format!("{} %, {} %", trim(num(v, "x") * 100.), trim(num(v, "y") * 100.)).into_any_element(),
-            "number" if matches!(s(o, "unit"), "s" | "ms") => ms_text(root, m, Some(v)).into_any_element(),
-            "number" => format!("{} {}", said(v), s(o, "unit")).trim().to_string().into_any_element(),
-            "list" => root.i18n.tv("macro.opt.ticked", &[("n", &arr(o, "value").len().to_string()), ("all", &arr(o, "choices").len().to_string())]).into_any_element(),
+            "key" => key_name(root, &text).into_any_element(),
+            "point" => {
+                let p = match v {
+                    Some(OptVal::Point(p)) => *p,
+                    _ => XY::default(),
+                };
+                format!("{} %, {} %", trim(p.x * 100.), trim(p.y * 100.)).into_any_element()
+            }
+            "number" if matches!(o.unit.as_deref().unwrap_or_default(), "s" | "ms") => ms_text(root, m, opt_as_val(v, None)).into_any_element(),
+            "number" => format!("{} {}", said(opt_as_val(v, None).as_ref()), o.unit.as_deref().unwrap_or_default()).trim().to_string().into_any_element(),
+            "list" => {
+                let n = match v {
+                    Some(OptVal::List(l)) => l.len(),
+                    _ => 0,
+                };
+                root.i18n.tv("macro.opt.ticked", &[("n", &n.to_string()), ("all", &o.choices.as_ref().map_or(0, Vec::len).to_string())]).into_any_element()
+            }
             _ => div().into_any_element(),
         };
         let choices = f.choice_boxes.iter().find(|(n, _)| *n == name).map(|(_, b)| {
@@ -5320,14 +5279,14 @@ fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
         section(t("macro.counter.label"), rows)
     });
 
-    let auto = m.pointer("/panel/autoShow").and_then(Value::as_bool) == Some(true);
+    let auto = m.panel.auto_show;
     let auto_row = div()
         .flex()
         .items_start()
         .gap(px(12.))
         .child(Switch::new("mf-panel-auto", auto).on_toggle(cx.listener(|r, on: &bool, _, cx| {
-            if let Some(p) = r.auto.macro_form.as_mut().and_then(|f| obj_mut(&mut f.m, "panel")) {
-                set(p, "autoShow", json!(*on));
+            if let Some(f) = r.auto.macro_form.as_mut() {
+                f.m.panel.auto_show = *on;
             }
             cx.notify();
         })))
@@ -5369,7 +5328,7 @@ fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
 /// step reads stays, and says which steps.
 fn remove_row(r: &mut Root, name: &str, window: &mut Window, cx: &mut Context<Root>) {
     let Some(f) = r.auto.macro_form.as_ref() else { return };
-    let feat = arr(&f.m, "features").iter().find(|fe| s(fe, "option") == name).map(|fe| (s(fe, "id").to_string(), arr(fe, "steps").len(), feat_label(r, &f.m, fe)));
+    let feat = f.m.features.iter().find(|fe| fe.option == name).map(|fe| (fe.id.clone(), fe.steps.len(), feat_label(r, &f.m, fe)));
     if let Some((id, n, label)) = feat {
         let gone = move |r: &mut Root, cx: &mut Context<Root>| {
             if let Some(f) = r.auto.macro_form.as_mut() {
@@ -5428,7 +5387,7 @@ fn feat_tabs(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<Root>) -> O
         return None;
     }
     let mut row = div().flex().flex_wrap().items_center().gap(px(6.));
-    let lists = std::iter::once((None, root.tr("macro.feat.main"), None, arr(m, "steps").len())).chain(feats.iter().map(|fe| (Some(s(fe, "id").to_string()), feat_label(root, m, fe), Some(feat_on(m, fe)), arr(fe, "steps").len())));
+    let lists = std::iter::once((None, root.tr("macro.feat.main"), None, m.steps.len())).chain(feats.iter().map(|fe| (Some(fe.id.clone()), feat_label(root, m, fe), Some(feat_on(m, fe)), fe.steps.len())));
     for (k, (key, name, lit, n)) in lists.enumerate() {
         let on = f.sec == key;
         let bad = probs.iter().any(|p| !p.warn && p.sec == key);
@@ -5464,10 +5423,10 @@ fn feat_head(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<Root>) -> O
     let t = |k: &str| root.tr(k);
     let id = f.sec.clone()?;
     let fe = feat_of(&f.m, &id)?;
-    let option = s(fe, "option").to_string();
+    let option = fe.option.clone();
     let on = feat_on(&f.m, fe);
-    let every = fe.get("everyMs").filter(|v| !v.is_null()).is_some();
-    let fail = if s(fe, "onFail") == "macro" { "macro" } else { "skip" };
+    let every = fe.every_ms.is_some();
+    let fail = if fe.on_fail == "macro" { "macro" } else { "skip" };
     let opt = option.clone();
     let name_row = div()
         .flex()
@@ -5481,10 +5440,10 @@ fn feat_head(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<Root>) -> O
                 .items_center()
                 .gap(px(10.))
                 .child(Switch::new("mf-feat-on", on).on_toggle(cx.listener(move |r, on: &bool, _, cx| {
-                    if let Some(o) = r.auto.macro_form.as_mut().and_then(|f| arr_mut(&mut f.m, "options")).and_then(|l| l.iter_mut().find(|o| s(o, "name") == opt)) {
-                        let v = json!(if *on { 1 } else { 0 });
-                        set(o, "value", v.clone());
-                        set(o, "default", v);
+                    if let Some(o) = r.auto.macro_form.as_mut().and_then(|f| f.m.options.iter_mut().find(|o| o.name == opt)) {
+                        let v = Some(OptVal::One(Val::Num(if *on { 1. } else { 0. })));
+                        o.value = v.clone();
+                        o.default = v;
                     }
                     push_game(r);
                     cx.notify();
@@ -5497,7 +5456,7 @@ fn feat_head(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<Root>) -> O
     let mut when = div().flex().flex_wrap().items_center().gap(px(10.)).child(pick(cx, "mf-feat-when", when_items, if every { "every" } else { "round" }, |form, v| {
         let every = v == "every";
         if let Some(fe) = form.sec.clone().and_then(|id| form.feat_mut(&id)) {
-            set(fe, "everyMs", if every { json!(300_000) } else { Value::Null });
+            fe.every_ms = every.then_some(300_000);
         }
         form.feat_every_min = every;
     }));
@@ -5512,8 +5471,8 @@ fn feat_head(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<Root>) -> O
                 }
                 let (old, new) = if min { (1000., 60000.) } else { (60000., 1000.) };
                 if let Some(fe) = form.sec.clone().and_then(|id| form.feat_mut(&id)) {
-                    if let Some(ms) = fe.get("everyMs").and_then(Value::as_f64) {
-                        set(fe, "everyMs", json!((ms / old * new).round() as i64));
+                    if let Some(ms) = fe.every_ms {
+                        fe.every_ms = Some((ms as f64 / old * new).round() as i64);
                     }
                 }
                 form.feat_every_min = min;
@@ -5522,7 +5481,7 @@ fn feat_head(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<Root>) -> O
     let fail_items = vec![("skip".to_string(), t("macro.feat.fail.skip"), true), ("macro".to_string(), t("macro.feat.fail.macro"), true)];
     let on_fail = pick(cx, "mf-feat-fail", fail_items, fail, |form, v| {
         if let Some(fe) = form.sec.clone().and_then(|id| form.feat_mut(&id)) {
-            set(fe, "onFail", json!(v));
+            fe.on_fail = v.to_string();
         }
     });
     let errs: Vec<&Prob> = probs.iter().filter(|p| p.step.is_none() && p.sec.as_deref() == Some(id.as_str())).collect();
@@ -5662,12 +5621,23 @@ fn add_list(root: &Root, f: &Form, fit: &[&'static str], cx: &mut Context<Root>)
 }
 
 /// The form's problems, worked out again only when the macro, its name, the saved ones or the language changed.
-fn form_problems(root: &Root, f: &Form, saved: &[Value], cx: &App) -> Rc<Vec<Prob>> {
+fn form_problems(root: &Root, f: &Form, saved: &[MacroDoc], cx: &App) -> Rc<Vec<Prob>> {
     use std::hash::{Hash, Hasher};
+    /// The macros written straight into the hash (nothing kept): the same macros, the same hash.
+    struct Feed<'a>(&'a mut std::collections::hash_map::DefaultHasher);
+    impl std::io::Write for Feed<'_> {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.write(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
     let name = text(&f.name, cx);
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    crate::pages::games::sig_of(&f.m, &mut h);
-    saved.iter().for_each(|x| crate::pages::games::sig_of(x, &mut h));
+    let _ = serde_json::to_writer(Feed(&mut h), &f.m);
+    let _ = serde_json::to_writer(Feed(&mut h), saved);
     (&name, root.i18n.lang).hash(&mut h);
     let key = h.finish();
     if let Some((k, p)) = f.probs.borrow().as_ref()
@@ -5684,11 +5654,10 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let Some(f) = root.auto.macro_form.as_ref() else { return div().into_any_element() };
     let m = &f.m;
     let t = |k: &str| root.tr(k);
-    let my_id = s(m, "id").to_string();
-    let saved: &[Value] = root.state.settings.as_ref().map(|x| x.macros.editor()).unwrap_or(&[]);
+    let saved = saved_macros(root);
     // The other macros: a Run step's choices, and the hotkeys taken.
-    let others: Vec<(String, String)> = saved.iter().filter(|o| s(o, "id") != my_id).map(|o| (s(o, "id").to_string(), s(o, "name").to_string())).collect();
-    let taken: std::collections::HashMap<i64, String> = saved.iter().filter(|o| s(o, "id") != my_id).filter_map(|o| Some((o.get("hotkey").and_then(Value::as_i64)?, s(o, "name").to_string()))).collect();
+    let others: Vec<(String, String)> = saved.iter().filter(|o| o.id != m.id).map(|o| (o.id.clone(), o.name.clone())).collect();
+    let taken: std::collections::HashMap<i64, String> = saved.iter().filter(|o| o.id != m.id).filter_map(|o| Some((o.hotkey?, o.name.clone()))).collect();
     let win = window_of(root, f);
     let wide = width >= 1100.;
     // The game and the settings in a column at the right, wider as the window is; its picture fills it.
@@ -5724,13 +5693,14 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // A template to start from (a new macro with no steps yet): what each does and what it needs from the game
     // (MacrosView.tsx's template cards), or that there are none.
     let templates = (f.is_new && f.steps().is_empty()).then(|| f.templates.as_ref()).flatten().map(|list| {
-        let list = list.editor();
         let mut tiles = div().flex().flex_wrap().gap(px(10.));
         if list.is_empty() {
             tiles = tiles.child(small_note(t("macro.noTemplates")));
         }
         for (k, tp) in list.iter().enumerate() {
-            let ic = Some(s(tp, "icon")).filter(|x| ICONS.contains(x)).unwrap_or("play");
+            let ic = Some(tp.icon.as_str()).filter(|x| ICONS.contains(x)).unwrap_or("play");
+            let tp_about = tp.about.clone();
+            let tp = &tp.r#macro;
             tiles = tiles.child(
                 crate::kit::card(("mf-tpl", k))
                     .w(px(250.))
@@ -5747,9 +5717,9 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                             .flex()
                             .flex_col()
                             .gap(px(3.))
-                            .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(s(tp, "name").to_string()))
-                            .child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).child(s(tp, "about").to_string()))
-                            .when(!arr(tp, "steps").is_empty(), |d| d.child(div().pt(px(2.)).text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).child(needs_text(root, tp)))),
+                            .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(tp.name.clone()))
+                            .child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).child(tp_about))
+                            .when(!tp.steps.is_empty(), |d| d.child(div().pt(px(2.)).text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).child(needs_text(root, tp)))),
                     )
                     .on_click(cx.listener(move |r, _, window, cx| use_template(r, k, window, cx))),
             );
@@ -5766,7 +5736,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         for (k, (i, fld, done)) in todos.iter().enumerate() {
             let (i, done) = (*i, *done);
             let area = if fld == "region" {
-                arr(m, "steps").get(i).and_then(|st| area_ref(st.get("region"))).and_then(|n| arr(m, "areas").iter().find(|a| s(a, "name") == n)).map(|a| s(a, "label").to_string()).filter(|l| !l.is_empty())
+                m.steps.get(i).and_then(|st| area_ref(st.region.as_ref())).and_then(|n| m.area(n)).map(|a| a.label.clone()).filter(|l| !l.is_empty())
             } else {
                 None
             };
@@ -5811,13 +5781,9 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     });
 
     // When it runs.
-    let trig = m.get("trigger").map(|x| s(x, "kind")).filter(|k| !k.is_empty()).unwrap_or("manual").to_string();
+    let trig = Some(m.trigger.kind.as_str()).filter(|k| !k.is_empty()).unwrap_or("manual").to_string();
     let trig_items = ["manual", "interval", "join", "rejoin"].iter().map(|k| (k.to_string(), t(&format!("macro.trigOpt.{k}")), true)).collect();
-    let mut when = div().flex().flex_col().gap(px(10.)).child(pick(cx, "mf-trig", trig_items, &trig, |form, v| {
-        if let Some(tr) = obj_mut(&mut form.m, "trigger") {
-            set(tr, "kind", json!(v));
-        }
-    }));
+    let mut when = div().flex().flex_col().gap(px(10.)).child(pick(cx, "mf-trig", trig_items, &trig, |form, v| form.m.trigger.kind = v.to_string()));
     if trig == "interval" {
         when = when.child(
             div()
@@ -5851,7 +5817,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         );
     }
     if trig != "manual" {
-        let on = m.get("enabled").and_then(Value::as_bool) != Some(false);
+        let on = m.enabled;
         when = when.child(
             div()
                 .flex()
@@ -5859,7 +5825,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .gap(px(12.))
                 .child(Switch::new("mf-enabled", on).on_toggle(cx.listener(|r, on: &bool, _, cx| {
                     if let Some(f) = r.auto.macro_form.as_mut() {
-                        set(&mut f.m, "enabled", json!(*on));
+                        f.m.enabled = *on;
                     }
                     cx.notify();
                 })))
@@ -5868,23 +5834,22 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     }
 
     // Which accounts.
-    let targets = Some(s(m, "targets")).filter(|k| !k.is_empty()).unwrap_or("selected").to_string();
+    let targets = Some(m.targets.as_str()).filter(|k| !k.is_empty()).unwrap_or("selected").to_string();
     let tg_items = ["selected", "all", "accounts"].iter().map(|k| (k.to_string(), t(&format!("macro.tg.{k}")), true)).collect();
-    let mut who = div().flex().flex_col().gap(px(10.)).child(pick(cx, "mf-tg", tg_items, &targets, |form, v| set(&mut form.m, "targets", json!(v))));
+    let mut who = div().flex().flex_col().gap(px(10.)).child(pick(cx, "mf-tg", tg_items, &targets, |form, v| form.m.targets = v.to_string()));
     if targets == "accounts" {
-        let ticked: Vec<&str> = arr(m, "accountIds").iter().filter_map(Value::as_str).collect();
+        let ticked: Vec<&str> = m.account_ids.iter().map(String::as_str).collect();
         let mut list = div().flex().flex_wrap().gap_x(px(22.)).gap_y(px(10.));
         for (n, a) in root.accounts().iter().enumerate() {
             let id = a.id.as_str().to_string();
             let on = ticked.contains(&id.as_str());
             list = list.child(Check::new(("mf-acc", n), on).label(crate::pages::accounts::label(a)).on_toggle(cx.listener(move |r, on: &bool, _, cx| {
                 if let Some(form) = r.auto.macro_form.as_mut() {
-                    let mut ids: Vec<String> = arr(&form.m, "accountIds").iter().filter_map(Value::as_str).map(str::to_string).collect();
+                    let ids = &mut form.m.account_ids;
                     ids.retain(|x| x != &id);
                     if *on {
                         ids.push(id.clone());
                     }
-                    set(&mut form.m, "accountIds", json!(ids));
                     form.error = None;
                 }
                 cx.notify();
@@ -5897,7 +5862,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     }
 
     // Hotkey: Ctrl+Alt and a digit; one another macro has can't be picked.
-    let hot_now = m.get("hotkey").and_then(Value::as_i64).map(|n| n.to_string()).unwrap_or_default();
+    let hot_now = m.hotkey.map(|n| n.to_string()).unwrap_or_default();
     let mut hk_items = vec![(String::new(), t("macro.hk.none"), true)];
     // One another macro has says whose it is (MacroEditor.tsx's macro.hk.taken: "3 · Farm").
     hk_items.extend((1..=9i64).map(|n| match taken.get(&n) {
@@ -5905,17 +5870,17 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         None => (n.to_string(), n.to_string(), true),
     }));
     let hk_title = if hot_now.is_empty() { t("macro.hotkey") } else { format!("{}: Ctrl+Alt+{hot_now}", t("macro.hotkey")) };
-    let hotkey = pick(cx, "mf-hk", hk_items, &hot_now, |form, v| set(&mut form.m, "hotkey", v.parse::<i64>().map_or(Value::Null, |n| json!(n))));
+    let hotkey = pick(cx, "mf-hk", hk_items, &hot_now, |form, v| form.m.hotkey = v.parse::<i64>().ok());
     // A hotkey while the app's hotkeys are off (Settings): it won't work until they are on (MacroEditor.tsx).
     let hk_off = !hot_now.is_empty() && Some(root.state.hotkeys.on) == Some(false);
     let hotkey = div().flex().flex_col().gap(px(8.)).child(hotkey).when(hk_off, |d| d.child(small_note(t("macro.hk.off"))));
 
     // What a wait that runs out does, when a run counts as stuck, how long it may run, its random extras.
-    let fail = Some(s(m, "onFail")).filter(|k| !k.is_empty()).unwrap_or("stop").to_string();
-    let recover = f.steps().iter().any(|x| s(x, "kind") == "recover");
+    let fail = Some(m.on_fail.as_str()).filter(|k| !k.is_empty()).unwrap_or("stop").to_string();
+    let recover = f.steps().iter().any(|x| x.kind == "recover");
     let fail_items = ["stop", "skip", "restart", "rejoin", "alert"].iter().map(|k| (k.to_string(), if *k == "restart" && recover { t("macro.fail.recover") } else { t(&format!("macro.fail.{k}")) }, true)).collect();
-    let on_fail = pick(cx, "mf-fail", fail_items, &fail, |form, v| set(&mut form.m, "onFail", json!(v)));
-    let stuck_now = m.get("stuckMinutes").and_then(Value::as_i64).filter(|n| *n > 0);
+    let on_fail = pick(cx, "mf-fail", fail_items, &fail, |form, v| form.m.on_fail = v.to_string());
+    let stuck_now = m.stuck_minutes.filter(|n| *n > 0);
     let mut mins = vec![2i64, 5, 10, 30];
     if let Some(n) = stuck_now.filter(|n| !mins.contains(n)) {
         mins.push(n);
@@ -5925,8 +5890,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     stuck_items.extend(mins.into_iter().map(|n| (n.to_string(), root.i18n.tv("macro.stuck.after", &[("n", &n.to_string())]), true)));
     // Only a step that looks for something can find nothing (MacroEditor.tsx's LOOK_STEPS, main steps and features).
     const LOOK: [&str; 7] = ["waitImage", "waitText", "waitColour", "waitStill", "clickImage", "clickColour", "follow"];
-    let looks = arr(m, "steps").iter().chain(arr(m, "features").iter().flat_map(|fe| arr(fe, "steps").iter())).any(|x| LOOK.contains(&s(x, "kind")));
-    let stuck = pick(cx, "mf-stuck", stuck_items, &stuck_now.unwrap_or(0).to_string(), |form, v| set(&mut form.m, "stuckMinutes", v.parse::<i64>().ok().filter(|n| *n > 0).map_or(Value::Null, |n| json!(n))));
+    let looks = m.steps.iter().chain(m.features.iter().flat_map(|fe| fe.steps.iter())).any(|x| LOOK.contains(&x.kind.as_str()));
+    let stuck = pick(cx, "mf-stuck", stuck_items, &stuck_now.unwrap_or(0).to_string(), |form, v| form.m.stuck_minutes = v.parse::<i64>().ok().filter(|n| *n > 0));
     let unit = |u: String| div().text_size(px(T_S)).text_color(c(MUTED)).child(u);
     let limits = div()
         .flex()
@@ -5939,7 +5904,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 
     // When it runs, on whom, its hotkey: one line under the name (the web editor's), that opens to all of it.
     let mut run_words = crate::pages::auto::when_text(root, m);
-    if m.get("hotkey").and_then(Value::as_i64).is_none() {
+    if m.hotkey.is_none() {
         run_words = format!("{run_words}, {}", t("macro.hk.noneLine"));
     }
     let run_open = f.run_open;
@@ -5977,7 +5942,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let steps = f.steps();
     let deep = depths(steps);
     let count = steps.len();
-    let feats = arr(m, "features");
+    let feats = &m.features;
     // Where the features switched on come in (the main steps' safe points), when there are features.
     let safe = if f.sec.is_none() && !feats.is_empty() { safe_ends(steps) } else { Vec::new() };
     let dragged = f.step_drag.map(|(from, len)| from..from + len);
@@ -6028,7 +5993,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         if hide_to.is_some_and(|e| i <= e) {
             continue;
         }
-        let kind = s(st, "kind");
+        let kind = st.kind.as_str();
         let open = f.open == Some(i);
         if draw_near {
             // A folded block's opener hides its rows here as well, drawn or not.
@@ -6234,8 +6199,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         rows = rows.child(line);
         // Under a closed row: its note, and where Try it stopped.
         let under_ml = indent + 66.;
-        if !open && !s(st, "note").is_empty() {
-            rows = rows.child(div().ml(px(under_ml)).mb(px(4.)).text_size(px(T_S)).text_color(c(MUTED)).child(s(st, "note").to_string()));
+        if let Some(note) = st.note.as_ref().filter(|n| !open && !n.is_empty()) {
+            rows = rows.child(div().ml(px(under_ml)).mb(px(4.)).text_size(px(T_S)).text_color(c(MUTED)).child(note.clone()));
         }
         if let Some((_, why)) = stopped.as_ref().filter(|(k, _)| *k == i) {
             let words = if why.is_empty() || why == "notFound" || why == "timeout" { t("macro.stop.here") } else { root.i18n.tv("macro.stop.hereWhy", &[("why", &crate::pages::auto::why_text(root, why))]) };
@@ -6353,7 +6318,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             })))
     });
     let pending = f.pending.as_ref().map(|p| {
-        let n = arr(p, "steps").len() as i64;
+        let n = p.0.len() as i64;
         div()
             .px(px(14.))
             .py(px(10.))
@@ -6365,19 +6330,18 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .gap(px(8.))
             .child(div().flex_1().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.i18n.tn("macro.rec.done", n, &[])))
             .child(Button::new("mf-rec-add", t("macro.rec.append")).primary().small().on_click(edit(cx, |form| {
-                if let Some(p) = form.pending.take() {
-                    let more = arr(&p, "steps").to_vec();
+                if let Some((more, _)) = form.pending.take() {
                     if let Some(l) = form.steps_mut() {
                         l.extend(more);
                     }
                 }
             })))
             .child(Button::new("mf-rec-swap", t("macro.rec.replace")).small().on_click(edit(cx, |form| {
-                if let Some(p) = form.pending.take() {
+                if let Some((steps, size)) = form.pending.take() {
                     if let Some(l) = form.steps_mut() {
-                        *l = arr(&p, "steps").to_vec();
+                        *l = steps;
                     }
-                    set(&mut form.m, "recordedSize", json!({ "w": num(&p, "w").round() as i64, "h": num(&p, "h").round() as i64 }));
+                    form.m.recorded_size = Some(size);
                     form.open = None;
                     form.remap(|_| None);
                 }
@@ -6420,7 +6384,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 
     // When it runs, on whom, its hotkey, how many steps: the web editor's summary line, said at once under its name.
     let mut summary: Vec<(String, Option<Hsla>)> = Vec::new();
-    summary.push((root.i18n.tn("au.stepsN", arr(m, "steps").len() as i64, &[]), None));
+    summary.push((root.i18n.tn("au.stepsN", m.steps.len() as i64, &[]), None));
     if trying {
         summary.push((t("macro.run.here"), Some(c(OK))));
     }
@@ -6447,7 +6411,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .child(facts(summary));
 
     let del = (!f.is_new).then(|| {
-        let id = my_id.clone();
+        let id = m.id.clone();
         Button::new("mf-del-macro", t("macro.delete")).icon("trash").danger().on_click(cx.listener(move |r, _, window, cx| {
             let name = r.auto.macro_form.as_ref().map(|f| f.name.read(cx).value().trim().to_string()).unwrap_or_default();
             let id = id.clone();

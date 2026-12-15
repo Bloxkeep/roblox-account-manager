@@ -20,7 +20,7 @@ pub enum CoreEvent {
     Metrics(Box<Metrics>),
     FeedCards(Vec<FeedCard>),
     MacroRecorded {
-        steps: Vec<crate::macro_doc::TestDraft>,
+        steps: Vec<crate::macro_doc::StepDoc>,
         w: i32,
         h: i32,
     },

@@ -10,7 +10,6 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{prelude::*, *};
-use crate::val::s;
 
 use crate::{
     kit::*,
@@ -363,8 +362,8 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
 
     // Each macro's panel: Show it (or Hide it, when it is up).
     let shown: Vec<&str> = r.state.panels_shown.iter().map(String::as_str).collect();
-    for m in st.macros.editor() {
-        let (id, name) = (s(m, "id"), s(m, "name"));
+    for m in &st.macros {
+        let (id, name) = (m.id.as_str(), m.name.as_str());
         let up = shown.contains(&id);
         let text = r.i18n.tv(if up { "macro.panelHidePal" } else { "macro.panelShowPal" }, &[("name", name)]);
         out.push(entry(Kind::Panel, Lead::Icon("screens"), text, String::new(), &[name, "macro", "panel", "bảng"], Run::Panel(id.to_string(), up)));

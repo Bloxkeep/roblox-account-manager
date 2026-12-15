@@ -8,9 +8,8 @@ use std::rc::Rc;
 
 use gpui_kit::{prelude::*, *};
 use crate::shell::AccountDto;
-use serde_json::Value;
 
-use super::{ask_delete, check_accounts, conn, copy, held, hidden, id_of, is_local, label, rejoin_on, s};
+use super::{ask_delete, check_accounts, conn, copy, held, hidden, id_of, is_local, label, rejoin_on};
 use crate::{kit::*, shell::Root, theme::*};
 
 /// The Accounts page's own state that Root doesn't hold: the layout picked here, and the account menu.
@@ -462,7 +461,7 @@ fn server_lines(root: &Root, a: &AccountDto) -> Vec<Option<Line>> {
 
 /// Run a macro on these windows only.
 fn macro_lines(root: &Root, ids: &[String]) -> Vec<Option<Line>> {
-    let list = root.state.settings.as_ref().map(|x| x.macros.editor()).unwrap_or_default();
+    let list: &[bk_base::macro_doc::MacroDoc] = root.state.settings.as_ref().map(|x| x.macros.as_slice()).unwrap_or_default();
     if list.is_empty() {
         let mut l = line("cm-macro-none", Some("keyboard"), root.tr("macro.noneYet"), Go::Nothing);
         l.off = true;
@@ -478,11 +477,11 @@ fn macro_lines(root: &Root, ids: &[String]) -> Vec<Option<Line>> {
     list.iter()
         .enumerate()
         .map(|(i, m)| {
-            let (mid, go) = (s(m, "id").to_string(), ids.to_vec());
-            let mut l = line(("cm-macro-run", i), Some("play"), s(m, "name").to_string(), run(move |r, _, cx| {
+            let (mid, go) = (m.id.clone(), ids.to_vec());
+            let mut l = line(("cm-macro-run", i), Some("play"), m.name.clone(), run(move |r, _, cx| {
                 r.run_macro(mid.clone(), Some(go.clone()), cx)
             }));
-            l.hint = m.get("hotkey").and_then(Value::as_str).filter(|k| !k.is_empty()).map(|k| format!("Ctrl+Alt+{k}"));
+            l.hint = m.hotkey.map(|k| format!("Ctrl+Alt+{k}"));
             Some(l)
         })
         .collect()

@@ -841,7 +841,9 @@ pub struct SettingsDto {
     pub recent_players: Vec<String>,
     pub follow_joined_player: bool,
     pub presets: Vec<PresetDto>,
-    pub macros: crate::macro_doc::MacroLibrary,
+    /// The macros in the page's shape. One that can't be read is left out, not the whole state.
+    #[serde(deserialize_with = "crate::macro_doc::lenient_list")]
+    pub macros: Vec<crate::macro_doc::MacroDoc>,
     pub launch_order: Vec<Guid>,
 }
 

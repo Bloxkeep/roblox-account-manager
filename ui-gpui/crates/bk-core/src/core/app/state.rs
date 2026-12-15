@@ -592,10 +592,7 @@ impl App {
             follow_joined_player: s.follow_joined_player,
             presets: s.presets.iter().map(|p| self.preset_dto(p)).collect::<Vec<_>>(),
             // The macros as they are, in the page's camelCase shape (Web options), unknown fields as written.
-            macros: s.macros.iter().map(|m| {
-                let v = serde_json::to_value(m).unwrap_or(Value::Null);
-                crate::core::macro_model::macro_rules::page_json::to_page(v, crate::core::macro_model::macro_rules::page_json::Shape::Macro)
-            }).collect(),
+            macros: s.macros.iter().filter_map(|m| crate::core::macro_model::macro_rules::page_json::doc(m)).collect(),
             launch_order: self.launch_order_dto(),
         }
     }

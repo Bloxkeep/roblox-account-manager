@@ -62,7 +62,7 @@ pub enum CommandReply {
     FeedCards(Vec<crate::events::FeedCard>),
     SavedServer(crate::state::SavedServerDto),
     Games(Vec<GameRow>),
-    ImportedMacro(crate::macro_doc::MacroDraft),
+    ImportedMacro(crate::macro_doc::MacroDoc),
     ActivityPage(ActivityPage),
     PlayHistory(crate::history::PlayHistory),
     CommunityInfo(CommunityInfo),
@@ -456,10 +456,20 @@ impl FromReply for i64 {
     }
 }
 
-/// Like SettingsDto::macros, each template retains its editor-specific fields.
+/// macroTemplates: macros to start from, each new (its id "") with what it does and its icon; a step still to finish
+/// on the game carries its to-dos.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MacroTemplates {
-    pub macros: crate::macro_doc::MacroLibrary,
+    pub macros: Vec<MacroTemplate>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MacroTemplate {
+    pub about: String,
+    pub icon: String,
+    #[serde(flatten)]
+    pub r#macro: crate::macro_doc::MacroDoc,
 }
 
 #[cfg(test)]
@@ -525,7 +535,8 @@ mod tests {
         round_trip::<MacroPicture>(json!({ "image": "data:", "w": 800, "h": 600 }));
         round_trip::<GamePick>(json!({ "x": 0.5, "y": 0.75, "colour": "#ffffff" }));
         round_trip::<Option<GamePick>>(Value::Null);
-        round_trip::<MacroTemplates>(json!({ "macros": [{ "about": "template", "steps": [{ "todo": ["region"] }] }] }));
+        let t: MacroTemplates = serde_json::from_value(json!({ "macros": [{ "about": "template", "icon": "mouse", "id": "", "steps": [{ "kind": "click", "todo": ["region"] }] }] })).unwrap();
+        assert_eq!((t.macros[0].about.as_str(), t.macros[0].r#macro.steps[0].todo.as_deref()), ("template", Some(&["region".to_string()][..])));
     }
 
     #[test]
@@ -1163,7 +1174,7 @@ native! {
     FeedCards: Vec<crate::events::FeedCard>,
     SavedServer: crate::state::SavedServerDto,
     Games: Vec<GameRow>,
-    ImportedMacro: crate::macro_doc::MacroDraft,
+    ImportedMacro: crate::macro_doc::MacroDoc,
 
     BrowserAdded: BrowserAdded,
     QuickLoginShown: QuickLoginShown,

@@ -832,8 +832,8 @@ impl App {
         }
         self.push_state();
         if self.controller.vault.borrow().is_some() {
-            let steps: Vec<Value> = steps.iter().map(|s| page_json::write(s, Shape::Step)).collect();
-            self.emit(CoreEvent::MacroRecorded { steps: steps.into_iter().map(Into::into).collect(), w: recorder.client.width, h: recorder.client.height });
+            let steps: Vec<bk_base::macro_doc::StepDoc> = steps.iter().filter_map(|s| serde_json::from_value(page_json::write(s, Shape::Step)).ok()).collect();
+            self.emit(CoreEvent::MacroRecorded { steps, w: recorder.client.width, h: recorder.client.height });
         }
         Ok(Value::Null)
     }
@@ -852,7 +852,7 @@ impl App {
 
     // ───────────────────────── files ─────────────────────────
 
-    pub async fn import_macro(&self) -> Res<Option<bk_base::macro_doc::MacroDraft>> {
+    pub async fn import_macro(&self) -> Res<Option<bk_base::macro_doc::MacroDoc>> {
         self.vault(|_| ())?;
         let t = MACRO_FILE_TYPE;
         let filter = format!(
@@ -887,7 +887,7 @@ impl App {
             let text = l::f("The recording was longer than a macro holds ({0} steps): its last {1} steps were left out.", &[&macro_rules::MAX_STEPS, &left_out]);
             self.notify(&text, "warn", "macro", Guid::nil(), true, None);
         }
-        Ok(Some(App::for_page(&m).into()))
+        Ok(Some(serde_json::from_value(App::for_page(&m)).map_err(|e| Fail::Other(format!("Macros: the file's macro doesn't fit the page ({e})")))?))
     }
 
     /// A mod file on this PC to put in (Roblox › Mods › Import): its path, or null when the box was closed. The page

@@ -1631,6 +1631,17 @@ pub mod macro_rules {
             to_page(serde_json::to_value(x).unwrap_or(Json::Null), shape)
         }
 
+        /// A saved macro as the page's typed shape; one that doesn't fit it is said in error.log and left out.
+        pub fn doc(m: &super::super::Macro) -> Option<bk_base::macro_doc::MacroDoc> {
+            match serde_json::from_value(write(m, Shape::Macro)) {
+                Ok(d) => Some(d),
+                Err(e) => {
+                    crate::core::log::note(&format!("Macros: \"{}\" doesn't fit the page's shape ({e}); left out of the list.", m.name));
+                    None
+                }
+            }
+        }
+
         /// JsonSerializer.Deserialize<T>(json, PageJson); a JsonException is a `Fail::Other`.
         pub fn read<T: DeserializeOwned>(v: &Json, shape: Shape) -> Res<T> {
             serde_json::from_value(from_page(v.clone(), shape)).map_err(|e| Fail::Other(e.to_string()))

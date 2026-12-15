@@ -439,7 +439,7 @@ native_replies!(bool, String, Guid,
     bk_base::history::PlayHistory,
 
     bk_base::state::SavedServerDto,
-    bk_base::macro_doc::MacroDraft,
+    bk_base::macro_doc::MacroDoc,
     reply::ConsoleSnapshot,
     reply::FeedbackPreview,
     reply::ModRestore,

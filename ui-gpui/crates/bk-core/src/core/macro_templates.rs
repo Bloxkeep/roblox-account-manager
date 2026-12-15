@@ -24,14 +24,10 @@ pub struct Template {
 pub fn all() -> Res<MacroTemplates> {
     let macros = build()?
         .into_iter()
-        .map(|t| {
-            let mut node = page_json::write(&t.r#macro, page_json::Shape::Macro);
-            if let Json::Object(o) = &mut node {
-                o.insert("id".into(), Json::String(String::new()));
-                o.insert("about".into(), Json::String(t.about));
-                o.insert("icon".into(), Json::String(t.icon));
-            }
-            node
+        .filter_map(|t| {
+            let mut m = page_json::doc(&t.r#macro)?;
+            m.id = String::new();
+            Some(bk_base::reply::MacroTemplate { about: t.about, icon: t.icon, r#macro: m })
         })
         .collect();
     Ok(MacroTemplates { macros })

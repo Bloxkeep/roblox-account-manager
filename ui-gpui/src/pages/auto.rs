@@ -13,8 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
-use crate::val::s;
+use bk_base::macro_doc::{MacroDoc, Val};
 use crate::shell::AccountDto;
 use bk_base::state::{PresetDto, ScheduleDto};
 use crate::time::{civil, day_short, dm, hm, hm_text, weekday};
@@ -77,8 +76,8 @@ fn presets_of(root: &Root) -> &[PresetDto] {
 }
 
 /// The app's macros, as its state holds them.
-fn macros_of(root: &Root) -> &[Value] {
-    root.state.set().macros.editor()
+fn macros_of(root: &Root) -> &[MacroDoc] {
+    &root.state.set().macros
 }
 
 /// The Presets tab's search box is on the page (Ctrl+F goes to it; else to the accounts' search, as app.js).
@@ -372,7 +371,7 @@ fn macros_full(r: &mut Root, full: bool, cx: &mut Context<Root>) -> bool {
 /// A macro saved to a file (Export) opens in the form as a new one (MacrosView.tsx's importFile).
 fn import_macro(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.typed::<Option<bk_base::macro_doc::MacroDraft>>(Cmd::ImportMacro);
+    let rx = link.typed::<Option<MacroDoc>>(Cmd::ImportMacro);
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, cx| {
@@ -380,7 +379,7 @@ fn import_macro(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 // (A form opened while the file box was up keeps its edits: the file isn't put over it.)
                 Ok(Ok(Some(m))) if r.auto.macro_form.is_none() => {
                     r.auto.confirm = None;
-                    crate::pages::macro_form::open(r, Some(serde_json::to_value(m).expect("macro editor document")), window, cx);
+                    crate::pages::macro_form::open(r, Some(m), window, cx);
                 }
                 Ok(Err(e)) => r.toast = Some((e, "bad".into())),
                 _ => {}
@@ -572,7 +571,7 @@ fn drag_over(r: &mut Root, over: &str) -> bool {
 /// The grip let go: the new order is saved (presets as a whole order, a macro as its new place).
 fn drag_end(r: &mut Root, cx: &mut Context<Root>) {
     let Some(d) = r.auto.drag.take() else { return };
-    let before: Vec<String> = if d.macros { macros_of(r).iter().map(|v| s(v, "id").to_string()).collect() } else { presets_of(r).iter().map(|p| p.id.clone()).collect() };
+    let before: Vec<String> = if d.macros { macros_of(r).iter().map(|v| v.id.clone()).collect() } else { presets_of(r).iter().map(|p| p.id.clone()).collect() };
     if before != d.order {
         if d.macros {
             if let Some(to) = d.order.iter().position(|x| *x == d.id) {
@@ -1120,45 +1119,45 @@ fn dur_text(root: &Root, secs: i64) -> String {
 }
 
 /// When it runs and on whom, as one line of words: "Khi bạn bấm Chạy, Tài khoản đang chọn, Ctrl+Alt+2".
-pub(crate) fn when_text(root: &Root, m: &Value) -> String {
+pub(crate) fn when_text(root: &Root, m: &MacroDoc) -> String {
     when_parts(root, m).join(", ")
 }
 
 /// When it runs and on whom, each a part of its own.
-fn when_parts(root: &Root, m: &Value) -> Vec<String> {
-    let kind = m.pointer("/trigger/kind").and_then(Value::as_str).unwrap_or("manual");
+fn when_parts(root: &Root, m: &MacroDoc) -> Vec<String> {
+    let kind = m.trigger.kind.as_str();
     let when = if kind == "interval" {
-        let every = m.pointer("/trigger/everySeconds").and_then(Value::as_i64).unwrap_or(60);
+        let every = m.trigger.every_seconds.unwrap_or(60);
         root.i18n.tv("macro.trig.every", &[("d", &dur_text(root, every))])
     } else {
         root.tr(&format!("macro.when.{kind}"))
     };
-    let targets = s(m, "targets");
+    let targets = m.targets.as_str();
     let who = if targets == "accounts" {
-        let n = m.get("accountIds").and_then(Value::as_array).map_or(0, Vec::len);
+        let n = m.account_ids.len();
         if n == 1 { root.tr("macro.tg.n1") } else { root.i18n.tv("macro.tg.n", &[("n", &n.to_string())]) }
     } else {
         root.tr(&format!("macro.tg.{targets}"))
     };
     let mut v = vec![when, who];
-    if let Some(k) = m.get("hotkey").and_then(Value::as_i64) {
+    if let Some(k) = m.hotkey {
         v.push(format!("Ctrl+Alt+{k}"));
     }
     v
 }
 
 /// Which section a macro is in: running now, running by itself (a join, a rejoin, a time), by hand.
-fn macro_group(m: &Value, live_runs: bool) -> u8 {
+fn macro_group(m: &MacroDoc, live_runs: bool) -> u8 {
     if live_runs {
         0
-    } else if m.pointer("/trigger/kind").and_then(Value::as_str).unwrap_or("manual") != "manual" {
+    } else if m.trigger.kind != "manual" {
         1
     } else {
         2
     }
 }
 
-fn macro_list(root: &Root, macros: &[Value], runs: &[MacroRunDto], narrow: bool, wide: bool, width: f32, cx: &mut Context<Root>) -> Div {
+fn macro_list(root: &Root, macros: &[MacroDoc], runs: &[MacroRunDto], narrow: bool, wide: bool, width: f32, cx: &mut Context<Root>) -> Div {
     let mut body = div().flex().flex_col().gap(px(SECTION_GAP)).px(px(SIDE)).pt(px(8.)).pb(px(32.));
     if let Some(rec) = &root.state.macro_recording {
         body = body.child(recording(root, rec, cx));
@@ -1170,16 +1169,16 @@ fn macro_list(root: &Root, macros: &[Value], runs: &[MacroRunDto], narrow: bool,
     let panels: HashSet<&str> = root.state.panels_shown.iter().map(String::as_str).collect();
     let can_run: HashSet<&str> = root.state.macro_can_run.iter().map(String::as_str).collect();
     // A row being dragged: the list in the order it has now.
-    let mut order: Vec<&Value> = macros.iter().collect();
+    let mut order: Vec<&MacroDoc> = macros.iter().collect();
     if let Some(d) = root.auto.drag.as_ref().filter(|d| d.macros) {
-        order.sort_by_key(|m| d.order.iter().position(|x| x == s(m, "id")).unwrap_or(usize::MAX));
+        order.sort_by_key(|m| d.order.iter().position(|x| *x == m.id).unwrap_or(usize::MAX));
     }
-    let ids: Vec<String> = macros.iter().map(|m| s(m, "id").to_string()).collect();
+    let ids: Vec<String> = macros.iter().map(|m| m.id.clone()).collect();
     let mine = |id: &str| -> Vec<&MacroRunDto> { runs.iter().filter(|r| r.macro_id == id).collect() };
     // In sections (running now, by itself, by hand) once there is more than one kind; a row moves within its own.
     let titles = ["au.grp.running", "au.grp.auto", "macro.trig.manual"];
-    let groups: Vec<(u8, Vec<&Value>)> = (0..3u8)
-        .map(|g| (g, order.iter().copied().filter(|m| macro_group(m, mine(s(m, "id")).iter().any(|r| r.live())) == g).collect::<Vec<_>>()))
+    let groups: Vec<(u8, Vec<&MacroDoc>)> = (0..3u8)
+        .map(|g| (g, order.iter().copied().filter(|m| macro_group(m, mine(&m.id).iter().any(|r| r.live())) == g).collect::<Vec<_>>()))
         .filter(|(_, l)| !l.is_empty())
         .collect();
     let single = groups.len() == 1;
@@ -1188,7 +1187,7 @@ fn macro_list(root: &Root, macros: &[Value], runs: &[MacroRunDto], narrow: bool,
         let n = items.len();
         let mut rows = Vec::new();
         for m in items {
-            let id = s(m, "id");
+            let id = m.id.as_str();
             rows.push(macro_row(root, m, k, g, &ids, &mine(id), &by_id, panels.contains(id), can_run.contains(id), narrow, wide, cx).into_any_element());
             k += 1;
         }
@@ -1228,7 +1227,7 @@ fn recording(root: &Root, rec: &MacroRecordingDto, cx: &mut Context<Root>) -> im
 #[allow(clippy::too_many_arguments)]
 fn macro_row(
     root: &Root,
-    m: &Value,
+    m: &MacroDoc,
     i: usize,
     group: u8,
     ids: &[String],
@@ -1240,13 +1239,13 @@ fn macro_row(
     wide: bool,
     cx: &mut Context<Root>,
 ) -> impl IntoElement {
-    let id = s(m, "id").to_string();
-    let auto = m.pointer("/trigger/kind").and_then(Value::as_str).unwrap_or("manual") != "manual";
-    let enabled = m.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let id = m.id.clone();
+    let auto = m.trigger.kind != "manual";
+    let enabled = m.enabled;
     let live_runs = runs.iter().filter(|r| r.live()).count();
     let failed = runs.iter().any(|r| r.status == "failed");
-    let targets = s(m, "targets");
-    let accs = m.get("accountIds").and_then(Value::as_array).map_or(0, |l| l.iter().filter_map(Value::as_str).filter(|x| by_id.contains_key(x)).count());
+    let targets = m.targets.as_str();
+    let accs = m.account_ids.iter().filter(|x| by_id.contains_key(x.as_str())).count();
     let sel: Vec<String> = root.selected.iter().filter(|x| by_id.contains_key(x.as_str())).cloned().collect();
     let cant = (targets == "selected" && sel.is_empty() && !can_run) || (targets == "accounts" && accs == 0);
 
@@ -1347,7 +1346,7 @@ fn macro_row(
         let (mid, all) = (id.clone(), ids.to_vec());
         grip(root, "mc-grip", i, held, cx, move |r| r.auto.drag = Some(Drag { macros: true, group, id: mid.clone(), order: all.clone() }))
     });
-    let steps = m.get("steps").and_then(Value::as_array).map_or(0, Vec::len) as i64;
+    let steps = m.steps.len() as i64;
 
     follow_drag(row_shell(("mc-row", i)), id.clone(), group, cx)
         .pl(px(if handle.is_some() { 4. } else { 12. }))
@@ -1367,7 +1366,7 @@ fn macro_row(
                         .items_baseline()
                         .gap(px(10.))
                         .min_w_0()
-                        .child(div().flex_shrink(1.).min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(s(m, "name").to_string()))
+                        .child(div().flex_shrink(1.).min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(m.name.clone()))
                         .child(div().flex_none().text_size(px(T_M)).text_color(c(MUTED)).font_features(tnum()).child(root.i18n.tn("au.stepsN", steps, &[]))),
                 )
                 .child(line),
@@ -1384,11 +1383,11 @@ type MenuAct = Box<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
 /// A macro's "…": Fix (its last run stopped: the editor at that step), Edit, Duplicate, Export, pause or resume (one
 /// that runs by itself), its place, Delete (MacrosView.tsx's row menu). A second click on the button, or a click
 /// outside, closes it.
-fn more_menu(root: &Root, m: &Value, i: usize, count: usize, stopped_at: Option<(Option<usize>, Option<String>)>, cx: &mut Context<Root>) -> Div {
-    let id = s(m, "id").to_string();
+fn more_menu(root: &Root, m: &MacroDoc, i: usize, count: usize, stopped_at: Option<(Option<usize>, Option<String>)>, cx: &mut Context<Root>) -> Div {
+    let id = m.id.clone();
     let open = root.auto.menu.as_deref() == Some(id.as_str());
-    let auto = m.pointer("/trigger/kind").and_then(Value::as_str).unwrap_or("manual") != "manual";
-    let enabled = m.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let auto = m.trigger.kind != "manual";
+    let enabled = m.enabled;
     let button = {
         let mid = id.clone();
         IconButton::new(("mc-more", i), "more").size(32.).selected(open).tip(root.tr("macro.moreActs")).on_click(cx.listener(move |r, _, _, cx| {
@@ -1434,7 +1433,7 @@ fn more_menu(root: &Root, m: &Value, i: usize, count: usize, stopped_at: Option<
     }
     if auto {
         let mut changed = m.clone();
-        changed["enabled"] = json!(!enabled);
+        changed.enabled = !enabled;
         items.push(Some((
             if enabled { "pause" } else { "play" },
             root.tr(if enabled { "macro.autoPause" } else { "macro.autoResume" }),
@@ -1455,7 +1454,7 @@ fn more_menu(root: &Root, m: &Value, i: usize, count: usize, stopped_at: Option<
     items.push(None);
     {
         let mid = id.clone();
-        let (title, text) = (root.tr("macro.deleteTitle"), root.i18n.tv("macro.deleteQ", &[("name", s(m, "name"))]));
+        let (title, text) = (root.tr("macro.deleteTitle"), root.i18n.tv("macro.deleteQ", &[("name", &m.name)]));
         items.push(Some((
             "trash",
             root.tr("macro.delete"),
@@ -1518,14 +1517,20 @@ fn more_menu(root: &Root, m: &Value, i: usize, count: usize, stopped_at: Option<
 /// on it), so the macro's rhythm shows: a burst of keys, then a long pause. A block's end a short blue bar. The step a
 /// run is on is ringed green.
 /// Each mark says what it is under the mouse ("Press a key: W", "Wait: 2s").
-fn shape(root: &Root, m: &Value, row_i: usize, max_w: f32, at: Option<usize>) -> Div {
-    let steps: &[Value] = m.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+fn shape(root: &Root, m: &MacroDoc, row_i: usize, max_w: f32, at: Option<usize>) -> Div {
+    let steps = m.steps.as_slice();
     // A value set by one of the macro's choices ("$o2") shows the choice's value.
-    let value = |v: Option<&Value>| -> Option<Value> {
-        let v = v?;
-        match v.as_str().and_then(|x| x.strip_prefix('$')) {
-            Some(name) => m.get("options").and_then(Value::as_array)?.iter().find(|o| s(o, "name") == name).and_then(|o| o.get("value")).cloned(),
-            None => Some(v.clone()),
+    let num = |v: Option<&Val>| -> Option<f64> {
+        match v? {
+            Val::Text(t) => m.option(t.strip_prefix('$')?)?.value.as_ref()?.num(),
+            Val::Num(n) => Some(*n),
+        }
+    };
+    let key = |k: Option<&String>| -> Option<String> {
+        let k = k?;
+        match k.strip_prefix('$') {
+            Some(name) => m.option(name)?.value.as_ref()?.text().map(str::to_string),
+            None => Some(k.clone()),
         }
     };
     let thread = |w: f32| div().flex_none().w(px(w)).h(px(26.)).flex().items_center().child(div().w_full().h(px(1.)).bg(ca(TEXT, 0.22)));
@@ -1533,11 +1538,11 @@ fn shape(root: &Root, m: &Value, row_i: usize, max_w: f32, at: Option<usize>) ->
     // Whether the last thing put down was a mark (the next mark is joined to it by a short thread).
     let mut after_mark = false;
     for (k, st) in steps.iter().take(SHAPE_MAX).enumerate() {
-        let kind = s(st, "kind");
+        let kind = st.kind.as_str();
         let chip_id = SharedString::from(format!("mc-sh-{row_i}-{k}"));
         let what = root.tr(&format!("macro.kind.{kind}"));
         if kind == "wait" {
-            let ms = value(st.get("ms")).and_then(|v| v.as_f64()).unwrap_or(0.);
+            let ms = num(st.ms.as_ref()).unwrap_or(0.);
             let secs = format!("{}s", (ms / 100.).round() / 10.);
             // 0.5 s a short thread, each doubling a little longer (a 30 s wait doesn't take the whole line).
             let w = (18. + 9. * (1. + ms as f32 / 500.).log2()).clamp(18., 64.);
@@ -1587,9 +1592,9 @@ fn shape(root: &Root, m: &Value, row_i: usize, max_w: f32, at: Option<usize>) ->
             continue;
         }
         let label = match kind {
-            "key" | "down" | "up" => value(st.get("key")).and_then(|k| k.as_str().map(|k| key_name(root, k))),
-            "loop" => Some(match st.get("times").and_then(Value::as_i64) {
-                Some(n) if n > 0 => format!("×{n}"),
+            "key" | "down" | "up" => key(st.key.as_ref()).map(|k| key_name(root, &k)),
+            "loop" => Some(match st.times.as_ref().and_then(Val::num) {
+                Some(n) if n > 0. => format!("×{n}"),
                 _ => "∞".into(),
             }),
             _ => None,

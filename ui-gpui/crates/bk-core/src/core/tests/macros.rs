@@ -94,6 +94,24 @@ fn check_of(steps: &str, extra: &str) -> Option<String> {
     }
 }
 
+/// A page macro read into the window's type and written back: None when it came back the same, else where it differs.
+fn typed_back(page: &Json) -> Option<String> {
+    fn diff(a: &Json, b: &Json, at: &str) -> Option<String> {
+        match (a, b) {
+            (Json::Object(x), Json::Object(y)) => x
+                .keys()
+                .chain(y.keys())
+                .find_map(|k| diff(x.get(k).unwrap_or(&Json::Null), y.get(k).unwrap_or(&Json::Null), &format!("{at}.{k}")).or_else(|| (x.contains_key(k) != y.contains_key(k)).then(|| format!("{at}.{k}: only on one side")))),
+            (Json::Array(x), Json::Array(y)) if x.len() == y.len() => x.iter().zip(y).enumerate().find_map(|(i, (p, q))| diff(p, q, &format!("{at}[{i}]"))),
+            _ => (a != b).then(|| format!("{at}: {a} became {b}")),
+        }
+    }
+    match serde_json::from_value::<bk_base::macro_doc::MacroDoc>(page.clone()).map(serde_json::to_value) {
+        Ok(Ok(back)) => diff(page, &back, ""),
+        Ok(Err(e)) | Err(e) => Some(e.to_string()),
+    }
+}
+
 fn page(m: &Macro) -> String {
     page_json::write(m, Shape::Macro).to_string()
 }
@@ -2392,6 +2410,9 @@ fn panels(c: &mut Checks) {
     );
     let error = check_macro(&mut good);
     c.check("a macro with every kind of setting passes", error.is_none(), &error);
+    let whole = page_json::write(&good, Shape::Macro);
+    let back = typed_back(&whole);
+    c.check("the window's macro type reads every kind of setting and writes it back the same", back.is_none(), back.unwrap_or_default());
     let o = good.options.clone();
     let opts_page = Json::Array(o.iter().map(|x| page_json::write(x, Shape::Option)).collect()).to_string();
     c.check(
@@ -2697,6 +2718,12 @@ fn templates(c: &mut Checks) {
             error.is_none() && missing.is_empty(),
             error.unwrap_or_else(|| missing.join(",")),
         );
+    }
+    // The window holds a macro in its own types: each template reads into them and writes back exactly as it came.
+    for t in &all {
+        let page = page_json::write(&t.r#macro, Shape::Macro);
+        let back = typed_back(&page);
+        c.check(&format!("template {}: the window's macro type reads it and writes it back the same", t.id), back.is_none(), back.unwrap_or_default());
     }
     let tpl_page = match macro_templates::all().and_then(|p| Ok(serde_json::to_value(p)?)) {
         Ok(p) => p,

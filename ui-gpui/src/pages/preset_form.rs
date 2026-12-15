@@ -1114,9 +1114,9 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     let macros: Vec<(String, String)> = root
         .state
         .set()
-        .macros.editor()
+        .macros
         .iter()
-        .filter_map(|m| Some((m.get("id")?.as_str()?.to_string(), m.get("name").and_then(Value::as_str).unwrap_or_default().to_string())))
+        .map(|m| (m.id.clone(), m.name.clone()))
         .filter(|(id, _)| !id.is_empty())
         .collect();
     let macro_sel = if macros.iter().any(|(id, _)| *id == f.macro_id) { f.macro_id.clone() } else { String::new() };

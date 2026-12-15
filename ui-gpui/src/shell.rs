@@ -2052,7 +2052,7 @@ impl Root {
         // (counted from 1) open.
         #[cfg(feature = "shot")]
         if let (Ok(id), true) = (std::env::var("BLOXKEEP_SHOT_MACRO"), self.auto.macro_form.is_none() && !self.accounts().is_empty()) {
-            let m = self.state.set().macros.editor().iter().find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())).cloned();
+            let m = self.state.set().macros.iter().find(|m| m.id == id).cloned();
             pages::macro_form::open(self, m, window, cx);
             if let Ok(n) = std::env::var("BLOXKEEP_SHOT_STEP").map(|v| v.parse::<usize>().unwrap_or(1)) {
                 pages::macro_form::shot_step(self, n.saturating_sub(1), window, cx);
@@ -2857,13 +2857,10 @@ impl Root {
                                 .state
                                 .settings
                                 .as_ref()
-                                .and_then(|st| st.macros.editor().iter().find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())))
-                                .and_then(|m| m.get("steps"))
-                                .and_then(Value::as_array)
-                                .is_some_and(|steps| {
-                                    steps.iter().any(|st| {
-                                        let kind = st.get("kind").and_then(Value::as_str).unwrap_or_default();
-                                        kind == "follow" || (kind == "clickColour" && st.get("repeatUntilGoneMs").and_then(Value::as_i64).unwrap_or(0) > 0)
+                                .and_then(|st| st.macros.iter().find(|m| m.id == id))
+                                .is_some_and(|m| {
+                                    m.steps.iter().any(|st| {
+                                        st.kind == "follow" || (st.kind == "clickColour" && st.repeat_until_gone_ms.as_ref().and_then(|v| v.num()).unwrap_or(0.) > 0.)
                                     })
                                 });
                             if constant && n > 1 {
