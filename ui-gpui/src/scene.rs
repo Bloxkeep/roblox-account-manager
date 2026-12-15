@@ -428,6 +428,18 @@ pub fn top_glass(window: &Window, cx: &App) -> Option<AnyElement> {
     frost_under(Corners { top_left: px(0.), top_right: px(0.), bottom_left: foot, bottom_right: foot }, Hsla::transparent_black(), window, cx)
 }
 
+/// The colour for quiet words laid on the bare page (a footnote, a list's "1–24 of 164"): `want` (the theme's quiet
+/// colour) where it reads 4.5:1 against the picture's worst part under the theme's wash (its lightest under light
+/// words, its darkest under dark ones), else the theme's second words colour if that does, else its words colour.
+/// `want` itself on a theme without a picture and until the picture is drawn.
+pub fn bare_words(want: Hsla, cx: &App) -> Hsla {
+    use crate::theme::{TEXT, TEXT_2, c, contrast, over};
+    let Some(b) = crate::theme::backdrop() else { return want };
+    let Some(e) = cx.try_global::<Scene>().and_then(|s| s.extremes) else { return want };
+    let under = over(b.wash, grey_of(if crate::theme::light() { e[0] } else { e[1] }));
+    [want, c(TEXT_2)].into_iter().find(|w| contrast(*w, under) >= 4.5).unwrap_or(c(TEXT))
+}
+
 /// Whether the theme's words read standing on the picture itself, under the theme's wash alone (4.5:1 against the
 /// picture's mean): a page's title and headings and the rail's icons do, with glass on the blocks only. True until the
 /// picture is drawn, and on a theme without one.

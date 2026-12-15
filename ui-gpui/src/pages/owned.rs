@@ -688,5 +688,5 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
         }
     };
     let missed = (failed > 0).then(|| div().text_size(px(T_S)).text_color(c(WARN)).child(root.i18n.tv("own.missed", &[("n", &failed.to_string()), ("of", &asked.to_string())])));
-    div().flex().flex_col().gap(px(18.)).children(bar).children(missed).child(body).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("own.onRoblox"))).into_any_element()
+    div().flex().flex_col().gap(px(18.)).children(bar).children(missed).child(body).child(div().text_size(px(T_S)).text_color(crate::scene::bare_words(c(MUTED), cx)).child(root.tr("own.onRoblox"))).into_any_element()
 }
