@@ -2656,6 +2656,17 @@ fn thumbs_from(path: &str, ids: &[i64], kept: bool) -> HashMap<i64, String> {
     out
 }
 
+/// Picture addresses kept on this PC between runs (`pics`), for the parts that ask for pictures their own way (Game
+/// stats): those kept for `kind`, and the ids not kept.
+pub fn kept_addresses(kind: &str, ids: &[i64]) -> (HashMap<i64, String>, Vec<i64>) {
+    pics::known(kind, ids)
+}
+
+/// Addresses just found for `kind`, kept with the rest (`pics`).
+pub fn keep_addresses(kind: &str, got: &HashMap<i64, String>) {
+    pics::learn(kind, got);
+}
+
 /// The pictures' addresses Roblox gave by id, kept on this PC a while (an item's for a week, a game's for a day, a
 /// face's for two hours: it changes with the avatar), so a page opened again asks Roblox only for what is new. Asking
 /// for an address costs a quarter of a second at least, and a picture still being drawn a second and a half more.
@@ -2699,7 +2710,8 @@ mod pics {
     fn life(kind: &str) -> i64 {
         if kind.starts_with("faces") || kind.starts_with("users/") {
             2 * 3600
-        } else if kind.starts_with("icons") || kind.starts_with("covers") || kind.starts_with("groups/") {
+        // (A signed address on Roblox's servers, a private picture's, lives about a day and a half.)
+        } else if kind.starts_with("icons") || kind.starts_with("covers") || kind.starts_with("groups/") || kind.starts_with("signed") {
             24 * 3600
         } else {
             7 * 24 * 3600
