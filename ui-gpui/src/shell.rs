@@ -254,6 +254,8 @@ pub struct Root {
     pub shop_maker: Entity<InputState>,
     /// Roblox settings: the new display name being typed.
     pub rs_name: Entity<InputState>,
+    /// A Limited's page: the price a copy of the account's own is put on sale at.
+    pub shop_sell: Entity<InputState>,
     /// A private server's name: the one being bought (pages/servers.rs) or renamed (pages/owned.rs).
     pub ps_name: Entity<InputState>,
     /// Inbox (inside Games): that account's messages, notifications and Robux lines.
@@ -662,6 +664,7 @@ impl Root {
             .detach();
         }
         let rs_name = mk("rs.nameHint", window, cx);
+        let shop_sell = mk("shop.sellPrice", window, cx);
         let ps_name = mk("ps.namePlaceholder", window, cx);
         let label_box = mk("tag.name", window, cx);
         cx.subscribe(&label_box, |r: &mut Root, _, e: &InputEvent, cx| {
@@ -866,6 +869,7 @@ impl Root {
             shop_max,
             shop_maker,
             rs_name,
+            shop_sell,
             ps_name,
             inbox: Default::default(),
             rset: Default::default(),

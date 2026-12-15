@@ -3961,6 +3961,56 @@ pub fn buy_resale(cookie: &str, user: i64, collectible: &str, offer: &ResaleOffe
     Err(["errorMessage", "purchaseResult"].iter().map(|k| text(&d, k)).find(|t| !t.is_empty()).unwrap_or_else(|| "Roblox".into()))
 }
 
+/// One copy of a Limited the account owns, as Roblox's own Sell page reads them (marketplace-sales v1
+/// resellable-instances: itemInstances[] with collectibleInstanceId, serialNumber, isHeld, saleState OnSale/OffSale):
+/// on sale or not, at what price, and held (bought too lately to be resold yet).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OwnCopy {
+    pub serial: i64,
+    pub on_sale: bool,
+    pub price: i64,
+    pub held: bool,
+    instance: String,
+    product: String,
+}
+
+/// The account's own copies of a Limited (signed in: only its owner may read them).
+pub fn own_copies(cookie: &str, user: i64, collectible: &str) -> Result<Vec<OwnCopy>, String> {
+    let d = get(&format!("https://apis.roblox.com/marketplace-sales/v1/item/{}/resellable-instances?ownerType=User&ownerId={user}&limit=100", enc(collectible)), Some(cookie))?;
+    let list = d.get("itemInstances").or(d.get("data")).and_then(Value::as_array).cloned().unwrap_or_default();
+    if !list.is_empty() {
+        let mut keys = Vec::new();
+        shape(&d, "", &mut keys);
+        keys.truncate(40);
+        crate::net::note_worked(&format!("Resale: own copies answered with {}", keys.join(", ")));
+    }
+    Ok(list
+        .iter()
+        .map(|v| OwnCopy {
+            serial: int(v, "serialNumber"),
+            on_sale: text(v, "saleState") == "OnSale" || v.get("isOnSale").and_then(Value::as_bool) == Some(true),
+            price: int(v, "price"),
+            held: v.get("isHeld").and_then(Value::as_bool) == Some(true),
+            instance: [text(v, "collectibleInstanceId"), text(v, "collectibleItemInstanceId")].into_iter().find(|t| !t.is_empty()).unwrap_or_default(),
+            product: text(v, "collectibleProductId"),
+        })
+        .filter(|c| !c.instance.is_empty())
+        .collect())
+}
+
+/// Puts the account's copy on sale at `price`, or takes it off (the same resale call and fields Roblox's app sends).
+/// Roblox holds the price to its own limits and says why in its own words when it won't.
+pub fn set_resale(cookie: &str, user: i64, collectible: &str, copy: &OwnCopy, on_sale: bool, price: i64) -> Result<(), String> {
+    let body = serde_json::json!({
+        "collectibleProductId": copy.product,
+        "isOnSale": on_sale,
+        "price": price,
+        "sellerId": user,
+        "sellerType": "User",
+    });
+    send_said("PATCH", &format!("https://apis.roblox.com/marketplace-sales/v1/item/{}/instance/{}/resale", enc(collectible), enc(&copy.instance)), &body, cookie).map(|_| ())
+}
+
 /// The signed-in account buys a thing from its maker at the price it was shown. The offer is read again first: a sale
 /// that closed ("off") or a price that moved ("price") stops it here, and Roblox holds the purchase to the same price
 /// itself. Asked once: nothing here sends it a second time.
@@ -5544,8 +5594,12 @@ pub fn privacy_more(cookie: &str) -> Result<Vec<(String, Choice)>, String> {
 
 /// Sets one of them, in Roblox's word for the choice.
 pub fn set_privacy(cookie: &str, key: &str, value: &str) -> Result<(), String> {
-    let mut body = serde_json::Map::new();
-    body.insert(key.to_string(), value.into());
+    set_privacies(cookie, &[(key.to_string(), value.to_string())])
+}
+
+/// Sets several of them at once (one user-settings call, as Roblox's settings page saves them).
+pub fn set_privacies(cookie: &str, pairs: &[(String, String)]) -> Result<(), String> {
+    let body: serde_json::Map<String, Value> = pairs.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect();
     send_said("POST", USER_SETTINGS, &Value::Object(body), cookie).map(|_| ())
 }
 

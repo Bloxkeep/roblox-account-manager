@@ -21,6 +21,9 @@ pub struct Data {
     /// What Apply will set: None leaves that setting as it is.
     online: Option<&'static str>,
     join: Option<&'static str>,
+    /// The same for the settings past those two (roblox::MORE_PRIVACY, in its order): who may chat with the accounts,
+    /// party with them and see their inventory, in Roblox's words.
+    more: Vec<Option<String>>,
     busy: bool,
     /// What the last Apply did: its words, and whether something failed.
     said: Option<(String, bool)>,
@@ -64,7 +67,8 @@ fn load(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     // (A shot has no Roblox to ask: made-up settings, the third account without a sign-in.)
     #[cfg(feature = "shot")]
     if std::env::var("BLOXKEEP_SHOT_ASK").is_ok() {
-        r.vis.rows = Some(ids.iter().enumerate().map(|(i, id)| if i == 2 { bad_row(id, String::new()) } else { json!({ "id": id, "ok": true, "online": "Friends", "join": if i == 0 { "AllUsers" } else { "Friends" } }) }).collect());
+        let more: serde_json::Map<String, Value> = roblox::MORE_PRIVACY.iter().map(|k| (k.to_string(), json!({ "now": "Friends", "options": VALUES }))).collect();
+        r.vis.rows = Some(ids.iter().enumerate().map(|(i, id)| if i == 2 { bad_row(id, String::new()) } else { json!({ "id": id, "ok": true, "online": "Friends", "join": if i == 0 { "AllUsers" } else { "Friends" }, "more": more }) }).collect());
         return;
     }
     let all = ids.clone();
@@ -73,10 +77,16 @@ fn load(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         let rows = roblox::run(move || {
             signs
                 .into_iter()
-                .map(|(id, cookie)| match cookie.as_deref().map(roblox::visibility) {
-                    Some(Ok((online, join))) => json!({ "id": id, "ok": true, "online": online.map(|c| c.now).unwrap_or_default(), "join": join.map(|c| c.now).unwrap_or_default() }),
-                    Some(Err(e)) => bad_row(&id, e),
+                .map(|(id, cookie)| match cookie {
                     None => bad_row(&id, String::new()),
+                    Some(cookie) => match roblox::visibility(&cookie) {
+                        Ok((online, join)) => {
+                            // (The other settings: each with the choices Roblox offers this account; none when not read.)
+                            let more: serde_json::Map<String, Value> = roblox::privacy_more(&cookie).unwrap_or_default().into_iter().map(|(k, c)| (k, json!({ "now": c.now, "options": c.options }))).collect();
+                            json!({ "id": id, "ok": true, "online": online.map(|c| c.now).unwrap_or_default(), "join": join.map(|c| c.now).unwrap_or_default(), "more": more })
+                        }
+                        Err(e) => bad_row(&id, e),
+                    },
                 })
                 .collect::<Vec<Value>>()
         })
@@ -97,7 +107,7 @@ fn load(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 }
 
 fn apply(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
-    if r.vis.busy || (r.vis.online.is_none() && r.vis.join.is_none()) {
+    if r.vis.busy || idle(&r.vis) {
         return;
     }
     let Some(link) = r.link.clone() else { return };
@@ -105,6 +115,7 @@ fn apply(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.vis.said = None;
     window.refresh();
     let (ids, online, join) = (r.vis.ids.clone(), r.vis.online, r.vis.join);
+    let more: Vec<(String, String)> = roblox::MORE_PRIVACY.iter().zip(r.vis.more.iter()).filter_map(|(k, v)| v.clone().map(|v| (k.to_string(), v))).collect();
     let seq = r.vis.seq;
     cx.spawn_in(window, async move |this, cx| {
         let signs = signs(link, ids).await;
@@ -120,7 +131,9 @@ fn apply(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 if done > 0 {
                     std::thread::sleep(std::time::Duration::from_millis(400));
                 }
-                match roblox::set_visibility(&cookie, online, join) {
+                let vis = if online.is_some() || join.is_some() { roblox::set_visibility(&cookie, online, join) } else { Ok(()) };
+                let rest = if more.is_empty() { Ok(()) } else { roblox::set_privacies(&cookie, &more) };
+                match vis.and(rest) {
                     Ok(()) => done += 1,
                     Err(e) => failed.push(bad_row(&id, e)),
                 }
@@ -160,6 +173,11 @@ fn apply(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         });
     })
     .detach();
+}
+
+/// Nothing picked to change.
+fn idle(d: &Data) -> bool {
+    d.online.is_none() && d.join.is_none() && d.more.iter().all(Option::is_none)
 }
 
 /// Opens the box for these accounts.
@@ -224,6 +242,65 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
         };
         body = body.child(setting("vis-online", r.tr("vis.online"), d.online, |d, v| d.online = v)).child(setting("vis-join", r.tr("vis.join"), d.join, |d, v| d.join = v));
         body = body.child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(r.tr("vis.offlineHint")));
+        // Who may chat, party and see the inventory: the choices the accounts read offer (in Roblox's order), each with
+        // Keep, and what they have now.
+        for (i, key) in roblox::MORE_PRIVACY.iter().enumerate() {
+            let mut options: Vec<String> = Vec::new();
+            let mut seen: Vec<String> = Vec::new();
+            for row in &read {
+                let Some(m) = row.pointer(&format!("/more/{key}")) else { continue };
+                for o in m.get("options").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                    if !options.iter().any(|x| x == o) {
+                        options.push(o.to_string());
+                    }
+                }
+                let now = s(m, "now");
+                if !now.is_empty() && !seen.iter().any(|x| x == now) {
+                    seen.push(now.to_string());
+                }
+            }
+            if options.is_empty() {
+                continue;
+            }
+            let now = match seen.as_slice() {
+                [] => None,
+                [one] => Some(r.i18n.tv("vis.now", &[("v", &crate::pages::rsettings::vis_word(r, one))])),
+                _ => Some(r.tr("vis.mixed")),
+            };
+            let picked = d.more.get(i).cloned().flatten();
+            let mut row = div().flex().flex_wrap().gap(px(6.));
+            let choices = std::iter::once((None, r.tr("vis.keep"))).chain(options.iter().map(|v| (Some(v.clone()), crate::pages::rsettings::vis_word(r, v))));
+            for (j, (value, label)) in choices.enumerate() {
+                let this = this.clone();
+                let on = picked == value;
+                row = row.child(pill(("vis-more", (i * 100 + j) as u64), on, true).child(label).on_click(move |_, w, cx| {
+                    let value = value.clone();
+                    let _ = this.update(cx, |r, _| {
+                        if r.vis.more.len() < roblox::MORE_PRIVACY.len() {
+                            r.vis.more.resize(roblox::MORE_PRIVACY.len(), None);
+                        }
+                        r.vis.more[i] = value;
+                        r.vis.said = None;
+                    });
+                    w.refresh();
+                }));
+            }
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(10.))
+                            .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr(&format!("rs.p.{key}"))))
+                            .children(now.map(|t| div().text_size(px(T_S)).text_color(c(MUTED)).child(t))),
+                    )
+                    .child(row),
+            );
+        }
 
         if d.rows.is_none() {
             body = body.child(div().flex().items_center().gap(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(spinner(13., c(MUTED))).child(r.tr("vis.reading")));
@@ -239,7 +316,7 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
 
         let go = this.clone();
         let (cancel, closed, shut) = (this.clone(), this.clone(), this.clone());
-        let idle = d.online.is_none() && d.join.is_none();
+        let idle = idle(d);
         let foot = dialog_foot()
             .child(Button::new("vis-cancel", r.tr("common.cancel")).on_click(move |_, w, cx| {
                 let _ = cancel.update(cx, |r, _| {

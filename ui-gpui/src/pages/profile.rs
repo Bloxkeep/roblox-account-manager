@@ -83,6 +83,9 @@ pub struct Data {
     price_from: Option<i64>,
     price_to: Option<i64>,
     maker: String,
+    /// Limiteds only (the catalog's salesTypeFilter=2, "Collectibles"), as applied, and as picked in the open list.
+    limited: bool,
+    limited_pick: bool,
     fil_open: bool,
     fil_closed: Option<std::time::Instant>,
     /// New free, shown in place of the catalog: the free limiteds in stock (None while the first read runs), when
@@ -181,6 +184,12 @@ struct ItemView {
     /// The copies its owners offer, cheapest first (None while asked), and the one whose Buy waits for a second click.
     sellers: Option<Result<Vec<roblox::ResaleOffer>, String>>,
     armed_copy: Option<usize>,
+    /// The account's own copies of it (a Limited), None while asked; the copy whose price box is open, the copy whose
+    /// Take off sale waits for a second click, and a change on its way.
+    copies: Option<Result<Vec<roblox::OwnCopy>, String>>,
+    pricing: Option<usize>,
+    arm_off: Option<usize>,
+    selling: bool,
 }
 
 /// The community shown: its id and name (known before it loads), its page (None while it loads), and which of the
