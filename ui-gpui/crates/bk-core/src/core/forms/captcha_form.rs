@@ -41,7 +41,8 @@ pub enum AutoSolve {
 /// One captcha window at a time, whatever asked for it (a join's bot check, a friend request's, a sign-in's puzzle):
 /// the person sees whose it is instead of a pile of windows over one another, and the windows share one browser
 /// profile (HUMAN's cookies too), so two holds at once could write over each other's. The others wait their turn, in
-/// the order they asked. Kept by the core (its thread only).
+/// the order they asked. A join's check Bloxkeep presses by itself takes no turn: its window has a profile of its own.
+/// Kept by the core (its thread only).
 #[derive(Default)]
 pub struct CaptchaTurns {
     busy: Cell<bool>,
@@ -279,6 +280,12 @@ impl CaptchaForm {
         }
     }
 
+    /// The profile of a window that presses the hold by itself: one of its own, so several such windows run at once
+    /// (one hold's HUMAN cookies never written over by another's). Kept between windows, as the shared one is.
+    fn solving_profile(slot: usize) -> PathBuf {
+        vault::cache_folder("captcha-solving").join(slot.to_string())
+    }
+
     /// Removes the per-window profiles older versions made in %TEMP%.
     pub fn cleanup_leftover_profiles() {
         let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
@@ -287,6 +294,34 @@ impl CaptchaForm {
             if is_dir && entry.file_name().to_string_lossy().starts_with(PROFILE_PREFIX) {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
+        }
+    }
+}
+
+/// Which solving profiles are in use, by number (`CaptchaForm::solving_profile`).
+static SOLVING_IN_USE: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+/// A solving profile held by one window, free again once the window is gone.
+struct SolvingProfile(usize);
+
+impl SolvingProfile {
+    /// The lowest one not in use.
+    fn take() -> SolvingProfile {
+        let mut used = SOLVING_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = used.iter().position(|u| !u).unwrap_or(used.len());
+        if slot == used.len() {
+            used.push(true);
+        } else {
+            used[slot] = true;
+        }
+        SolvingProfile(slot)
+    }
+}
+
+impl Drop for SolvingProfile {
+    fn drop(&mut self) {
+        if let Some(u) = SOLVING_IN_USE.lock().unwrap_or_else(|e| e.into_inner()).get_mut(self.0) {
+            *u = false;
         }
     }
 }
@@ -316,6 +351,9 @@ struct CaptchaWindow {
     unknown_paths: RefCell<HashSet<String>>,
     web: RefCell<Option<Rc<WebHost>>>,
     profile_dir: RefCell<Option<PathBuf>>,
+    /// Pressing the hold by itself: a profile of its own (`solving`) instead of the shared one.
+    own_profile: bool,
+    solving: RefCell<Option<SolvingProfile>>,
     closing: Cell<bool>,
     clock: Instant,
     ready_noted: Cell<bool>,
@@ -361,6 +399,8 @@ impl CaptchaWindow {
             unknown_paths: RefCell::new(HashSet::new()),
             web: RefCell::new(None),
             profile_dir: RefCell::new(None),
+            own_profile: spec.auto_solve,
+            solving: RefCell::new(None),
             closing: Cell::new(false),
             clock: spec.clock,
             ready_noted: Cell::new(false),
@@ -457,7 +497,15 @@ impl CaptchaWindow {
     }
 
     async fn open_page(self: Rc<Self>) {
-        let dir = CaptchaForm::profile_dir();
+        let dir = if self.own_profile {
+            let profile = SolvingProfile::take();
+            let dir = CaptchaForm::solving_profile(profile.0);
+            log::note(&format!("Captcha window: pressing by itself, in solving profile {}.", profile.0));
+            *self.solving.borrow_mut() = Some(profile);
+            dir
+        } else {
+            CaptchaForm::profile_dir()
+        };
         *self.profile_dir.borrow_mut() = Some(dir.clone());
         let web = WebHost::new(self.hwnd, self.background);
         let s = host::client_size(self.hwnd);
@@ -719,6 +767,7 @@ impl CaptchaWindow {
         if let Some(web) = self.web.borrow_mut().take() {
             web.dispose();
         }
+        self.solving.borrow_mut().take();
         if let Some(done) = self.done.borrow_mut().take() {
             let _ = done.send(());
         }

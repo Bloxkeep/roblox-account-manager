@@ -54,6 +54,13 @@ pub(crate) fn captcha_answer(challenge: &JoinChallenge, token: &str) -> Res<Stri
 
 impl App {
     pub async fn solve_bot_check(self: &Rc<Self>, id: Guid) -> Res<Value> {
+        self.solve_bot_check_as(id, false).await
+    }
+
+    /// `by_itself`: opened by Auto-solve captcha. Its window presses the hold in a profile of its own, so it doesn't wait
+    /// for other accounts' check windows (several accounts held at once are solved at once); a check shown again for the
+    /// person waits its turn as the button's does.
+    async fn solve_bot_check_as(self: &Rc<Self>, id: Guid, by_itself: bool) -> Res<Value> {
         let vault = require_vault(self)?;
         let account = self.account(id)?;
         let run = run_of(self, id);
@@ -85,7 +92,7 @@ impl App {
         // Other accounts' check windows first, and only then the join asked: a check asked while it waited in line
         // could be gone (Roblox forgets one about a minute after asking) by the time its window opened.
         let turns = self.accounts.captcha_turns.clone();
-        let turn = turns.take().await;
+        let mut turn = if by_itself && self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false) { None } else { Some(turns.take().await) };
         // The window it was for closed while it waited: nothing to answer for.
         if !same_vault(self, &vault) || run_of(self, id).is_none_or(|now| now.0 != run.0) {
             return Ok(Value::Null);
@@ -107,6 +114,10 @@ impl App {
                 }
                 return Ok(Value::Null);
             };
+            // Shown again, it is for the person: in line with the other windows.
+            if fresh > 0 && turn.is_none() {
+                turn = Some(turns.take().await);
+            }
             match self.check_answer(&account, &challenge, true, fresh > 0).await? {
                 Checked::Answer(answer) => break (challenge, answer),
                 Checked::Closed => return Ok(Value::Null),
@@ -268,7 +279,7 @@ impl App {
         log::note("Bot check: opened by itself (Auto-solve captcha).");
         let app = self.clone();
         rt::spawn(async move {
-            if let Err(fail) = app.solve_bot_check(id).await {
+            if let Err(fail) = app.solve_bot_check_as(id, true).await {
                 let text = super::controller::error_text(&fail);
                 app.tell_check(id, &text, "captchaError");
             }
