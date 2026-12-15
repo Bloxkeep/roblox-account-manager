@@ -200,7 +200,10 @@ pub fn section(root: &Root, user: i64, inner: f32, cx: &mut Context<Root>) -> An
     let b = board(user);
     let missing: Vec<&str> = KINDS.iter().map(|k| k.0).filter(|k| !b.parts.iter().any(|p| p.0 == *k)).collect();
     let head = section_head(root.tr("gcol.title"), None)
-        .child(div().flex_none().flex().items_center().gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(icon("eye", 13., c(MUTED))).child(root.tr("gcol.only")))
+        .child({
+            let quiet = crate::scene::bare_words(c(MUTED), cx);
+            div().flex_none().flex().items_center().gap(px(6.)).text_size(px(T_S)).text_color(quiet).child(icon("eye", 13., quiet)).child(root.tr("gcol.only"))
+        })
         .when(!missing.is_empty() && !b.parts.is_empty(), |d| d.child(more_button(root, user, &missing, cx)));
     let body: AnyElement = if b.parts.is_empty() {
         starters(root, user, inner, cx)

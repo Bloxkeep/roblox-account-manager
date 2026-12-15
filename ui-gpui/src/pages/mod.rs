@@ -175,7 +175,7 @@ pub fn pager(root: &Root, id: &'static str, page: usize, per: usize, have: usize
             .items_center()
             .gap(px(8.))
             .child(IconButton::new((id, 0usize), "chevronLeft").size(28.).tip(root.tr("rx.prev")).disabled(page == 0).on_click(cx.listener(move |r, _, _, cx| back(r, page.saturating_sub(1), cx))))
-            .child(div().min_w(px(120.)).text_center().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(words))
+            .child(div().min_w(px(120.)).text_center().text_size(px(T_S)).text_color(crate::scene::bare_words(c(MUTED), cx)).font_features(tnum()).child(words))
             .child(IconButton::new((id, 1usize), "chevronRight").size(28.).tip(root.tr("rx.next")).disabled(!can_next).on_click(cx.listener(move |r, _, _, cx| go(r, page + 1, cx)))),
     )
 }
