@@ -349,7 +349,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                     .px(px(14.))
                     .py(px(8.))
                     .rounded(px(R_M))
-                    .bg(block_ground())
+                    .map(|d| glass_ground(d, R_M - 1.))
                     .border_1()
                     .border_color(ca(WARN, 0.3))
                     .child(icon("alert", 16., c(WARN)))

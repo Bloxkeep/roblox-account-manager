@@ -1053,7 +1053,7 @@ fn tiles(root: &Root, d: &PlayStats, w: f32) -> Div {
         div()
             .when(w >= 700., |d| d.flex_basis(px(0.)).flex_grow(if hero { 2. } else { 1. }))
             .min_w(px(if hero { 260. } else { 160. }))
-            .when(hero, |d| d.rounded(px(R_L)).bg(block_ground()).shadow(block_edge()))
+            .when(hero, |d| glass_ground(d.rounded(px(R_L)), R_L).shadow(block_edge()))
             .px(px(20.))
             .py(px(16.))
             .flex()
@@ -1113,7 +1113,7 @@ fn tiles(root: &Root, d: &PlayStats, w: f32) -> Div {
                 .when(w < 700., |d| d.flex_col())
                 // (No hairline: a block's ground and edge, as every block now; see kit::surface.)
                 .rounded(px(R_L))
-                .bg(block_ground())
+                .map(|d| glass_ground(d, R_L))
                 .shadow(block_edge())
         .child(tile(
             false,

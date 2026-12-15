@@ -1467,7 +1467,7 @@ pub(super) fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64,
     let tile_w = ((width - (GAP + 2.) * (cols - 1.)) / cols).floor();
     let count = |n: i64| Some(n).filter(|v| *v >= 0);
     let word = |t: String| div().max_w_full().truncate().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(t.to_uppercase());
-    let tile = || div().w(px(tile_w)).flex_none().h(px(128.)).rounded(px(R_L)).bg(block_ground()).shadow(block_edge());
+    let tile = || glass_ground(div().w(px(tile_w)).flex_none().h(px(128.)).rounded(px(R_L)), R_L).shadow(block_edge());
     let mut tiles: Vec<AnyElement> = Vec::new();
     let mut figure = |mark: &'static str, value: String, label: String| {
         tiles.push(

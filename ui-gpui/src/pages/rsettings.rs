@@ -653,7 +653,8 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         friends::need_account(root, "rs-add-acc", "rs.noAccount", "sliders", cx)
     } else {
         match &rs.got {
-            None => empty_note(root.tr("rs.loading")).into_any_element(),
+            // (The page's blocks breathing in their place: a lone "Loading…" over a theme's picture stood on its sun.)
+            None => waiting_page(width - 2. * PAGE_X, 120.),
             Some(Err(why)) => empty_note(root.i18n.tv("rs.readFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
             Some(Ok(s)) => {
                 let compact = width < 760.;

@@ -2450,7 +2450,7 @@ fn events_block(root: &Root, place: i64, width: f32, cx: &mut Context<Root>) -> 
                 .flex()
                 .map(|d| if alone { d.flex_row() } else { d.flex_col() })
                 .rounded(px(R_L))
-                .bg(block_ground())
+                .map(|d| glass_ground(d, R_L))
                 .shadow(block_edge())
                 .child(picture)
                 .child(words),
