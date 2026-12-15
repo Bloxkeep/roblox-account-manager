@@ -18,7 +18,7 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::Input::KeyboardAndMouse::EnableWindow,
     UI::WindowsAndMessaging::{
-        DestroyWindow, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        DestroyWindow, GetForegroundWindow, IsIconic, IsWindowVisible, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
         WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_SIZE,
         WS_CLIPCHILDREN, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW,
     },
@@ -283,7 +283,65 @@ impl CaptchaForm {
     /// The profile of a window that presses the hold by itself: one of its own, so several such windows run at once
     /// (one hold's HUMAN cookies never written over by another's). Kept between windows, as the shared one is.
     fn solving_profile(slot: usize) -> PathBuf {
-        vault::cache_folder("captcha-solving").join(slot.to_string())
+        let dir = vault::cache_folder("captcha-solving").join(slot.to_string());
+        Self::seed_solving_profile(&dir);
+        dir
+    }
+
+    /// A new solving profile starts as a copy of the shared one's site data (its cookies with the key that opens them,
+    /// local storage, the preferences), not empty: HUMAN knows that browser from earlier checks, and one it has never
+    /// seen is trusted less (an empty profile's first hold ran 10 s and was refused where the shared one's ran 3-6 s and
+    /// passed). Caches aren't copied; a file the shared profile's open window holds is left out.
+    fn seed_solving_profile(dir: &std::path::Path) {
+        let to = dir.join("EBWebView");
+        if to.join("Local State").exists() {
+            return;
+        }
+        let from = Self::profile_dir().join("EBWebView");
+        if !from.join("Local State").exists() {
+            log::note("Captcha: no shared profile to start a solving profile from; it starts empty.");
+            return;
+        }
+        const PARTS: [&str; 8] = [
+            "Local State",
+            "Default/Preferences",
+            "Default/Network/Cookies",
+            "Default/Network/Network Persistent State",
+            "Default/Network/TransportSecurity",
+            "Default/Local Storage",
+            "Default/Session Storage",
+            "Default/IndexedDB",
+        ];
+        let (mut copied, mut missed) = (0, Vec::new());
+        for part in PARTS {
+            let (src, dst) = (from.join(part), to.join(part));
+            if !src.exists() {
+                continue;
+            }
+            match copy_part(&src, &dst) {
+                Ok(()) => copied += 1,
+                Err(e) => missed.push(format!("{part} ({e})")),
+            }
+        }
+        if missed.is_empty() {
+            log::note(&format!("Captcha: solving profile started from the shared one ({copied} parts)."));
+        } else {
+            log::note(&format!(
+                "Captcha: solving profile started from the shared one ({copied} parts); left out: {}.",
+                missed.join(", ")
+            ));
+        }
+    }
+
+    /// How long ago this profile was first used (its Local State made), as a log words.
+    fn profile_age(dir: &std::path::Path) -> String {
+        let made = std::fs::metadata(dir.join("EBWebView").join("Local State")).and_then(|m| m.created());
+        match made.ok().and_then(|t| t.elapsed().ok()) {
+            Some(age) if age.as_secs() < 3600 => format!("{} min old", age.as_secs() / 60),
+            Some(age) if age.as_secs() < 86_400 * 2 => format!("{} h old", age.as_secs() / 3600),
+            Some(age) => format!("{} days old", age.as_secs() / 86_400),
+            None => "age unknown".into(),
+        }
     }
 
     /// Removes the per-window profiles older versions made in %TEMP%.
@@ -295,6 +353,27 @@ impl CaptchaForm {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
+    }
+}
+
+/// Copies a file, or a folder with all it holds, making the folders above it.
+fn copy_part(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    if src.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            // A store's lock file is made anew by the browser that opens it (and an open one can't be read).
+            if entry.file_name() == "LOCK" {
+                continue;
+            }
+            copy_part(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(src, dst).map(|_| ())
     }
 }
 
@@ -365,6 +444,10 @@ struct CaptchaWindow {
     page_size: Cell<(i32, i32)>,
     /// The hold pressed for the person: 0 none, 1 holding, 2 taken by HUMAN and waiting on Roblox's answer.
     auto_state: Cell<u8>,
+    /// The hold-pressing task is still at work (the person's hold is timed only once it is done).
+    auto_running: Cell<bool>,
+    /// Counts the buttons HUMAN drew, so a timing of the person's hold stops when a new button replaces its own.
+    person_watch: Cell<u32>,
     outcomes: Option<futures::channel::mpsc::UnboundedSender<AutoSolve>>,
     slot: Arc<Mutex<Slot>>,
     done: RefCell<Option<oneshot::Sender<()>>>,
@@ -409,6 +492,8 @@ impl CaptchaWindow {
             button_at: Cell::new(None),
             page_size: Cell::new((0, 0)),
             auto_state: Cell::new(0),
+            auto_running: Cell::new(spec.auto_solve),
+            person_watch: Cell::new(0),
             outcomes: spec.outcomes,
             slot: spec.slot,
             done: RefCell::new(Some(done)),
@@ -448,7 +533,10 @@ impl CaptchaWindow {
             let (tx, rx) = oneshot::channel::<(i32, i32)>();
             *me.solve_trigger.borrow_mut() = Some(tx);
             let me2 = me.clone();
-            host::spawn(async move { me2.auto_solve_human(rx).await });
+            host::spawn(async move {
+                me2.clone().auto_solve_human(rx).await;
+                me2.auto_running.set(false);
+            });
         }
         if owner != 0 {
             // SAFETY: plain call; the owner is enabled again when this window closes.
@@ -679,7 +767,7 @@ impl CaptchaWindow {
         }
     }
 
-    fn on_page_message(&self, json: &str) {
+    fn on_page_message(self: &Rc<Self>, json: &str) {
         if self.closing.get() {
             return;
         }
@@ -694,7 +782,14 @@ impl CaptchaWindow {
             self.ready_noted.set(true);
         } else if let Some(note) = o.get("log") {
             // PORT: GetString() on a value that isn't a string threw in the C# (not caught); read as "" here.
-            log::note(&format!("Captcha: {}", note.as_str().unwrap_or("")));
+            let note = note.as_str().unwrap_or("");
+            log::note(&format!("Captcha: {note}"));
+            if note == "press-and-hold rendered" && self.relay_human {
+                let watch = self.person_watch.get().wrapping_add(1);
+                self.person_watch.set(watch);
+                let me = self.clone();
+                host::spawn(async move { me.time_person_hold(watch).await });
+            }
         } else if let Some(value) = o.get("token").and_then(Value::as_str).filter(|v| !v.is_empty()) {
             {
                 let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -779,6 +874,64 @@ impl CaptchaWindow {
         }
     }
 
+    /// The window as HUMAN's page can tell it: shown, hidden or minimised, in front or not.
+    fn window_state(&self) -> String {
+        let h = self.hwnd as HWND;
+        // SAFETY: plain calls on this window's handle.
+        let (front, shown, min) = unsafe { (GetForegroundWindow() == h, IsWindowVisible(h) != 0, IsIconic(h) != 0) };
+        let how = if min { "minimised" } else if shown { "shown" } else { "hidden" };
+        format!("a {how} window{}", if front { " in front" } else { " not in front" })
+    }
+
+    /// Times a hold the person does on the button HUMAN just drew: when the fill began, when it spanned the button and
+    /// when HUMAN answered, set beside the machine's own holds in error.log. Waits out the machine's hold first; stops
+    /// at an answer, a new button, the window closing or 3 minutes.
+    async fn time_person_hold(self: Rc<Self>, watch: u32) {
+        let shown = Instant::now();
+        let gone = |me: &Self| me.closing.get() || me.person_watch.get() != watch;
+        while self.auto_running.get() {
+            if gone(&self) || shown.elapsed() > Duration::from_secs(30) {
+                return;
+            }
+            captcha_sleep(200).await;
+        }
+        self.hold_done.set(None);
+        let Some(core) = self.web.borrow().as_ref().and_then(|w| w.core()) else { return };
+        let mut base: Option<(usize, f64)> = None;
+        let (mut began, mut full, mut early): (Option<Instant>, Option<Instant>, u32) = (None, None, 0);
+        loop {
+            captcha_sleep(250).await;
+            if gone(&self) || shown.elapsed() > Duration::from_secs(180) {
+                return;
+            }
+            if let Some(ok) = self.hold_done.get() {
+                let at = |t: Option<Instant>| t.map(|t| format!("{:.1} s", t.duration_since(shown).as_secs_f32())).unwrap_or_else(|| "not seen".into());
+                log::note(&format!(
+                    "Captcha: the person's hold: the fill began {} after the button showed and spanned it at {}; HUMAN answered {} after that ({}){}.",
+                    at(began),
+                    at(full),
+                    full.map(|t| format!("{:.1} s", t.elapsed().as_secs_f32())).unwrap_or_else(|| "-".into()),
+                    if ok { "passed" } else { "refused" },
+                    if early > 0 { format!("; let go early {early} times") } else { String::new() },
+                ));
+                return;
+            }
+            let Some(b) = human_button(&core).await else { continue };
+            let (spans0, partial0) = *base.get_or_insert((b.spans, b.partial));
+            let running = b.partial > partial0 + 4.0;
+            if full.is_none() && b.spans > spans0 {
+                full = Some(Instant::now());
+                began.get_or_insert(Instant::now());
+            } else if began.is_none() && running {
+                began = Some(Instant::now());
+            } else if began.is_some() && full.is_none() && !running {
+                // The fill ran back: let go before it spanned the button.
+                early += 1;
+                began = None;
+            }
+        }
+    }
+
     /// Moves in on the button along a curved path, holds it until its fill spans it, lets go, and waits for the page's
     /// own `_pxOnCaptchaSuccess` callback. Never retries on failure: a human takes over from the page's own "try again"
     /// button instead, so a run of automated attempts never becomes its own tell.
@@ -808,6 +961,7 @@ impl CaptchaWindow {
         let (w, h) = self.page_size.get();
         // HUMAN's own button (role=button, in a frame and closed parts the page can't reach), found as DevTools sees it.
         let found = human_button(&core).await;
+        let base_partial = found.as_ref().map(|b| b.partial).unwrap_or(0.0);
         let (cx, cy, spans_before) = match found {
             Some(b) => {
                 log::note(&format!(
@@ -823,6 +977,9 @@ impl CaptchaWindow {
         };
         // Where it presses and in what, so a press that lands wrong shows in error.log (no account in it).
         log::note(&format!("Captcha: pressing the press-and-hold for the person at {cx},{cy} on a {w}×{h} page."));
+        // What HUMAN may weigh on this side, so refusals can be set beside passes: the window's state, the profile's age.
+        let profile = self.profile_dir.borrow().as_ref().map(|d| CaptchaForm::profile_age(d)).unwrap_or_else(|| "no profile".into());
+        log::note(&format!("Captcha: pressing in {}; profile {profile}.", self.window_state()));
         self.tell(AutoSolve::Started);
         let mouse = |kind: &str, x: f64, y: f64, held: bool| page_mouse(&core, kind, x, y, held);
 
@@ -859,6 +1016,7 @@ impl CaptchaWindow {
         let unseen_hold = Duration::from_millis(4000 + rng.next_range(0, 4000) as u64);
         let (mut hx, mut hy) = (px as f64, py as f64);
         let held = Instant::now();
+        let (mut fill_began, mut filled_at): (Option<Instant>, Option<Instant>) = (None, None);
         let why = loop {
             // A hand's small tremor while it holds.
             captcha_sleep(80 + rng.next_range(0, 170) as u32).await;
@@ -871,11 +1029,15 @@ impl CaptchaWindow {
             match spans_before {
                 // The fill is the part that grows to the button's width: one more part spanning it is a full button.
                 Some(before) => {
-                    if let Some(now) = human_button(&core).await
-                        && now.spans > before
-                    {
-                        captcha_sleep(200 + rng.next_range(0, 400) as u32).await;
-                        break "the button filled";
+                    if let Some(now) = human_button(&core).await {
+                        if fill_began.is_none() && (now.partial > base_partial + 4.0 || now.spans > before) {
+                            fill_began = Some(Instant::now());
+                        }
+                        if now.spans > before {
+                            filled_at = Some(Instant::now());
+                            captcha_sleep(200 + rng.next_range(0, 400) as u32).await;
+                            break "the button filled";
+                        }
                     }
                 }
                 None if held.elapsed() >= unseen_hold => break "the fill can't be seen, a person's few seconds",
@@ -889,7 +1051,14 @@ impl CaptchaWindow {
             mouse("mouseMoved", hx, hy, true);
         };
         mouse("mouseReleased", hx, hy, false);
-        log::note(&format!("Captcha: let go after {:.1} s ({why}).", held.elapsed().as_secs_f32()));
+        let since = |t: Option<Instant>| t.map(|t| format!("{:.1} s", t.duration_since(held).as_secs_f32())).unwrap_or_else(|| "not seen".into());
+        log::note(&format!(
+            "Captcha: let go after {:.1} s ({why}); the fill began {} into the hold and spanned the button {} in; let go {} after that.",
+            held.elapsed().as_secs_f32(),
+            since(fill_began),
+            since(filled_at),
+            filled_at.map(|t| format!("{:.2} s", t.elapsed().as_secs_f32())).unwrap_or_else(|| "-".into()),
+        ));
 
         // HUMAN's answer comes after the release.
         let released = Instant::now();
@@ -936,6 +1105,8 @@ struct HumanButton {
     w: f64,
     h: f64,
     spans: usize,
+    /// The widths of its parts that don't span it, added up: it grows as the fill runs across the button.
+    partial: f64,
 }
 
 /// One DevTools call into the page, answered as JSON.
@@ -987,15 +1158,15 @@ async fn human_button(core: &ICoreWebView2) -> Option<HumanButton> {
     for id in found {
         let Some((x, y, w, h)) = node_box(core, id).await else { continue };
         let parts = devtools(core, "DOM.querySelectorAll", json!({ "nodeId": id, "selector": "div" })).await;
-        let mut spans = 0;
+        let (mut spans, mut partial) = (0, 0.0);
         for part in parts.as_ref().and_then(|p| p["nodeIds"].as_array()).into_iter().flatten().filter_map(Value::as_i64) {
-            if let Some((_, _, pw, _)) = node_box(core, part).await
-                && pw >= w - 1.0
-            {
-                spans += 1;
+            match node_box(core, part).await {
+                Some((_, _, pw, _)) if pw >= w - 1.0 => spans += 1,
+                Some((_, _, pw, _)) => partial += pw,
+                None => {}
             }
         }
-        return Some(HumanButton { x, y, w, h, spans });
+        return Some(HumanButton { x, y, w, h, spans, partial });
     }
     None
 }
