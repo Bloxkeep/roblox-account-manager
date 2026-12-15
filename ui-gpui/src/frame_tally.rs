@@ -137,10 +137,11 @@ fn watch_still(cx: &mut App) {
 }
 
 /// The window brought to the front (taskbar click, Alt+Tab, the tray) and slow to show: said when it took BACK_SLOW or
-/// more from Windows' message to the first frame drawn after, split into the wait behind the busy app and the time to
+/// more (a hitch felt as one beat late, well under a second; an ordinary one takes a few ms) from Windows' message to the
+/// first frame drawn after, split into the wait behind the busy app and the time to
 /// that frame (with how long drawing it took). One still waiting after 2 s is said once too, with where this thread is.
 fn brought_back() {
-    const BACK_SLOW: u64 = 150;
+    const BACK_SLOW: u64 = 50;
     thread_local!(static TOLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     let (seen, waiting) = gpui_kit::take_brought_back();
     for b in seen {
