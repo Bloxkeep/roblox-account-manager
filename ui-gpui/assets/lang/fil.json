@@ -533,6 +533,8 @@
   "time.day": "{n} araw ang nakalipas",
   "time.day1": "1 araw ang nakalipas",
   "dur.min": "{m} min",
+  "in.n.GroupJoinRequestAccepted": "Tinanggap ka sa {name}",
+  "in.n.GameUpdate": "May update ang {name}",
   "fr.trustedAdd": "Idagdag bilang Trusted Connection",
   "fr.trustedRemove": "Alisin sa Trusted Connections",
   "fr.trustedAccept": "Tanggapin ang Trusted Connection",

@@ -1091,6 +1091,8 @@
   "dur.hour": "{h} h {m} min",
   "dur.hours": "{h} h",
   "dur.min": "{m} min",
+  "in.n.GroupJoinRequestAccepted": "Tu as été accepté dans {name}",
+  "in.n.GameUpdate": "{name} a une mise à jour",
   "fr.trustedAdd": "Ajouter comme connexion de confiance",
   "fr.trustedRemove": "Retirer la connexion de confiance",
   "fr.trustedAccept": "Accepter la connexion de confiance",

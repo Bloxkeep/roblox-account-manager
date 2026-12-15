@@ -998,6 +998,8 @@
   "dur.hour": "{h} ชม. {m} นาที",
   "dur.hours": "{h} ชม.",
   "dur.min": "{m} นาที",
+  "in.n.GroupJoinRequestAccepted": "คุณได้รับการอนุมัติเข้า {name}",
+  "in.n.GameUpdate": "{name} มีอัปเดต",
   "fr.trustedAdd": "เพิ่มเป็น Trusted Connection",
   "fr.trustedRemove": "เลิก Trusted Connection",
   "fr.trustedAccept": "ยอมรับ Trusted Connection",

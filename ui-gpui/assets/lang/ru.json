@@ -1115,6 +1115,8 @@
   "dur.hour": "{h} ч {m} мин",
   "dur.hours": "{h} ч",
   "dur.min": "{m} мин",
+  "in.n.GroupJoinRequestAccepted": "Вас приняли в {name}",
+  "in.n.GameUpdate": "В {name} вышло обновление",
   "fr.trustedAdd": "Добавить в доверенные связи",
   "fr.trustedRemove": "Убрать из доверенных связей",
   "fr.trustedAccept": "Принять доверенную связь",

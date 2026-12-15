@@ -533,6 +533,8 @@
   "time.day": "{n} hari lalu",
   "time.day1": "1 hari lalu",
   "dur.min": "{m} min",
+  "in.n.GroupJoinRequestAccepted": "Anda diterima masuk ke {name}",
+  "in.n.GameUpdate": "{name} ada kemas kini",
   "fr.trustedAdd": "Tambah sebagai Sambungan Dipercayai",
   "fr.trustedRemove": "Buang Sambungan Dipercayai",
   "fr.trustedAccept": "Terima Sambungan Dipercayai",

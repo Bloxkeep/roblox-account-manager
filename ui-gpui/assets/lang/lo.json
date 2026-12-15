@@ -1064,6 +1064,8 @@
   "dur.hour": "{h} ຊມ. {m} ນາທີ",
   "dur.hours": "{h} ຊມ.",
   "dur.min": "{m} ນາທີ",
+  "in.n.GroupJoinRequestAccepted": "ທ່ານໄດ້ຮັບເຂົ້າ {name} ແລ້ວ",
+  "in.n.GameUpdate": "{name} ມີການອັບເດດ",
   "fr.trustedAdd": "ເພີ່ມເປັນ Trusted Connection",
   "fr.trustedRemove": "ເອົາອອກຈາກ Trusted Connections",
   "fr.trustedAccept": "ຮັບ Trusted Connection",

@@ -1064,6 +1064,8 @@
   "dur.hour": "{h} sa {m} dk",
   "dur.hours": "{h} sa",
   "dur.min": "{m} dk",
+  "in.n.GroupJoinRequestAccepted": "{name} topluluğuna kabul edildin",
+  "in.n.GameUpdate": "{name} güncellendi",
   "fr.trustedAdd": "Güvenilir Bağlantı olarak ekle",
   "fr.trustedRemove": "Güvenilir Bağlantıyı kaldır",
   "fr.trustedAccept": "Güvenilir Bağlantıyı kabul et",

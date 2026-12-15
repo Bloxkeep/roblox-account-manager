@@ -1036,11 +1036,11 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                     let mut rows: Vec<(&Notice, usize)> = Vec::new();
                     for n in by {
                         match rows.last_mut() {
-                            Some((last, k)) if last.kind == n.kind && last.name == n.name && last.text == n.text => *k += 1,
+                            Some((last, k)) if last.kind == n.kind && last.name == n.name && last.text == n.text && last.title == n.title && last.body == n.body => *k += 1,
                             _ => rows.push((n, 1)),
                         }
                     }
-                    Ok(Some(rows.into_iter().enumerate().map(|(i, (n, k))| notice(root, i, n, k).into_any_element()).collect()))
+                    Ok(Some(rows.into_iter().enumerate().map(|(i, (n, k))| notice(root, i, n, k, cx).into_any_element()).collect()))
                 }
             },
             3 => match &ib.deals {
@@ -1724,31 +1724,52 @@ fn letter(_root: &Root, i: usize, m: &Letter, on: bool, cx: &mut Context<Root>) 
         .when(!m.read, |d| d.child(div().size(px(8.)).flex_none().rounded_full().bg(c(FACE))))
 }
 
-fn notice(root: &Root, i: usize, n: &Notice, times: usize) -> impl IntoElement {
+fn notice(root: &Root, i: usize, n: &Notice, times: usize, cx: &mut Context<Root>) -> impl IntoElement {
     // Roblox's own words when it sent them; else worded here by its kind, with the name it is about.
     let words = if !n.text.is_empty() {
         n.text.clone()
     } else {
         let key = format!("in.n.{}", n.kind);
-        let known = ["FriendRequestReceived", "FriendRequestAccepted", "PrivateMessageReceived", "ExperienceInvitation"].contains(&n.kind.as_str()) && !n.name.is_empty();
+        let known = ["FriendRequestReceived", "FriendRequestAccepted", "PrivateMessageReceived", "ExperienceInvitation", "GroupJoinRequestAccepted", "GameUpdate"].contains(&n.kind.as_str()) && !n.name.is_empty();
         if known { root.i18n.tv(&key, &[("name", &n.name)]) } else { root.tr("in.n.other") }
     };
-    row(i)
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .child(div().size(px(36.)).flex_none().rounded_full().bg(ca(WHITE, 0.05)).flex().items_center().justify_center().child(icon(
+    // Its picture as Roblox's list has it (a face round, the rest with soft corners), else a mark for its kind.
+    let pic = (!n.pic.is_empty()).then(|| images::pic(&n.pic, cx)).flatten();
+    let mark = div().size(px(40.)).flex_none().overflow_hidden().bg(ca(WHITE, 0.05)).flex().items_center().justify_center().map(|d| if n.round { d.rounded_full() } else { d.rounded(px(R_S)) });
+    let mark = match pic {
+        Some(p) => mark.child(img(p).size_full().object_fit(ObjectFit::Cover)),
+        None => mark.child(icon(
             match n.kind.as_str() {
                 "FriendRequestReceived" => "userPlus",
                 "FriendRequestAccepted" => "users",
                 "PrivateMessageReceived" => "message",
                 "ExperienceInvitation" => "gamepad",
+                "GroupJoinRequestAccepted" => "users",
+                "GameUpdate" => "gamepad",
                 _ => "bell",
             },
             16.,
             c(TEXT_2),
-        )))
-        .child(div().flex_1().min_w_0().text_size(px(T_M)).text_color(c(TEXT)).child(words))
+        )),
+    };
+    // (Not acted on yet: its words in full ink; acted on: a step quieter, as Roblox's list has them.)
+    let ink = if n.fresh { c(TEXT) } else { c(TEXT_2) };
+    row(i)
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(mark)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .when(!n.title.is_empty(), |d| d.child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(n.title.clone())))
+                .child(div().text_size(px(T_M)).text_color(ink).when(n.fresh && n.title.is_empty(), |d| d.font_weight(FontWeight::MEDIUM)).child(words))
+                .when(!n.body.is_empty(), |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(n.body.clone()))),
+        )
         .when(times > 1, |d| d.child(times_pill(times)))
         .child(div().flex_none().w(px(90.)).text_right().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(day(&n.when)))
 }

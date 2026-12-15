@@ -1062,6 +1062,8 @@
   "dur.hour": "{h}時間{m}分",
   "dur.hours": "{h}時間",
   "dur.min": "{m}分",
+  "in.n.GroupJoinRequestAccepted": "{name} への参加が承認されました",
+  "in.n.GameUpdate": "{name} にアップデートがあります",
   "fr.trustedAdd": "信頼できるつながりに追加",
   "fr.trustedRemove": "信頼できるつながりを解除",
   "fr.trustedAccept": "信頼できるつながりを承認",

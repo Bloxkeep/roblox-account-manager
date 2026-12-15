@@ -5379,13 +5379,19 @@ pub fn mark_read(cookie: &str, id: i64) -> Result<(), String> {
 }
 
 /// A notification: Roblox's own words when it sends them, else its kind ("FriendRequestReceived"…) and the name it is
-/// about, for the page to word.
+/// about, for the page to word; Roblox's title over them, a message's first words, its picture (a person's face, a
+/// game's, a community's or an item's: `round` for a face), and whether it hasn't been acted on yet (isInteracted).
 #[derive(Clone, Debug, Default)]
 pub struct Notice {
     pub text: String,
     pub kind: String,
     pub name: String,
     pub when: String,
+    pub title: String,
+    pub body: String,
+    pub pic: String,
+    pub round: bool,
+    pub fresh: bool,
 }
 
 /// The signed-in account's latest notifications: two pages of 20, as roblox.com asks for them (its notification stream's
@@ -5409,27 +5415,95 @@ pub fn notices(cookie: &str) -> Result<Vec<Notice>, String> {
         all.extend(rows);
     }
     crate::net::note_worked(&format!("Roblox tab: notifications read ({} at {PAGE} a page).", all.len()));
-    Ok(all
+    // Each one as roblox.com's notification list reads it (its Navigation bundle): a Sendr one is its content's
+    // states[currentState].visualItems (textBody's title and label, thumbnail's idType and id); the older kinds carry
+    // their details in metadataCollection (AccepterGroupId/Name, AuthorUserId/DisplayName/BodyPreview, UniverseId/GameName).
+    let id_of = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_i64().or_else(|| x.as_str().and_then(|s| s.trim().parse().ok()))).unwrap_or(0);
+    let mut wanted: Vec<(String, i64, String)> = Vec::new();
+    let mut list: Vec<Notice> = all
         .iter()
         .map(|v| {
+            let kind = text(v, "notificationSourceType");
+            let meta: Vec<&Value> = v.get("metadataCollection").and_then(Value::as_array).into_iter().flatten().collect();
+            let first = meta.first().copied().cloned().unwrap_or_default();
+            let mut n = Notice { kind: kind.clone(), when: text(v, "eventDate"), fresh: v.get("isInteracted").and_then(Value::as_bool) == Some(false), ..Default::default() };
+            let mut pic: Option<(String, i64, String)> = None;
             let c = v.get("content").filter(|c| c.is_object());
-            let state = c.map(|c| text(c, "currentState")).filter(|s| !s.is_empty()).unwrap_or_else(|| "default".into());
-            let words = c.and_then(|c| c.pointer(&format!("/states/{state}/visualItems/textBody/0/label/text"))).and_then(Value::as_str).map(plain).unwrap_or_default();
-            // The name it is about: the first "…UserName" its details carry.
-            let name = v
-                .get("metadataCollection")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_object)
-                .flat_map(|o| o.iter())
-                .find(|(k, v)| k.ends_with("UserName") && v.is_string())
-                .and_then(|(_, v)| v.as_str())
-                .unwrap_or_default()
-                .to_string();
-            Notice { text: words, kind: text(v, "notificationSourceType"), name, when: text(v, "eventDate") }
+            if let Some(c) = c {
+                let state = Some(text(c, "currentState")).filter(|s| !s.is_empty()).unwrap_or_else(|| "default".into());
+                let items = c.pointer(&format!("/states/{state}/visualItems"));
+                n.text = items.and_then(|i| i.pointer("/textBody/0/label/text")).and_then(Value::as_str).map(plain).unwrap_or_default();
+                n.title = items.and_then(|i| i.pointer("/textBody/0/title/text")).and_then(Value::as_str).map(plain).unwrap_or_default();
+                if let Some(t) = items.and_then(|i| i.pointer("/thumbnail/0")) {
+                    let how = text(t, "idType");
+                    let raw = t.get("id").map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).unwrap_or_default();
+                    pic = Some((how, id_of(t, "id"), raw));
+                }
+            }
+            match kind.as_str() {
+                "GroupJoinRequestAccepted" => {
+                    n.name = text(&first, "AccepterGroupName");
+                    pic = Some(("groupThumbnail".into(), id_of(&first, "AccepterGroupId"), String::new()));
+                }
+                "PrivateMessageReceived" => {
+                    n.name = Some(text(&first, "AuthorDisplayName")).filter(|s| !s.is_empty()).unwrap_or_else(|| text(&first, "AuthorUserName"));
+                    n.body = plain(&text(&first, "BodyPreview"));
+                    pic = Some(("userThumbnail".into(), id_of(&first, "AuthorUserId"), String::new()));
+                }
+                "GameUpdate" => {
+                    n.name = text(&first, "GameName");
+                    pic = Some(("gameThumbnail".into(), id_of(&first, "UniverseId"), String::new()));
+                }
+                _ => {}
+            }
+            // The name it is about, otherwise: the first "…UserName" its details carry (and that person's face).
+            if n.name.is_empty() {
+                let found = meta.iter().filter_map(|m| m.as_object()).flat_map(|o| o.iter()).find(|(k, v)| k.ends_with("UserName") && v.is_string()).map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()));
+                if let Some((k, name)) = found {
+                    n.name = name;
+                    let id_key = k.trim_end_matches("UserName").to_string() + "UserId";
+                    let who = meta.iter().map(|m| id_of(m, &id_key)).find(|i| *i > 0).unwrap_or(0);
+                    if pic.is_none() && who > 0 {
+                        pic = Some(("userThumbnail".into(), who, String::new()));
+                    }
+                }
+            }
+            if let Some((how, id, raw)) = pic {
+                n.round = how == "userThumbnail" || how == "avatarImageUrlThumbnail";
+                wanted.push((how, id, raw));
+            } else {
+                wanted.push((String::new(), 0, String::new()));
+            }
+            n
         })
-        .collect())
+        .collect();
+    // Their pictures, each kind asked once (pictures are public: no sign-in goes with them).
+    let ids = |k: &str| -> Vec<i64> {
+        let mut l: Vec<i64> = wanted.iter().filter(|(h, i, _)| h == k && *i > 0).map(|x| x.1).collect();
+        l.sort_unstable();
+        l.dedup();
+        l
+    };
+    let users = faces(&ids("userThumbnail"));
+    let games = icons(&ids("gameThumbnail"));
+    let groups = thumbs("groups/icons?size=150x150&groupIds=", &ids("groupThumbnail"));
+    let assets = asset_pictures(&ids("assetThumbnail"), "150x150").unwrap_or_default();
+    let bundles = thumbs("bundles/thumbnails?size=150x150&bundleIds=", &ids("bundleThumbnail"));
+    let passes = thumbs("game-passes?size=150x150&gamePassIds=", &ids("gamePassThumbnail"));
+    for (n, (how, id, raw)) in list.iter_mut().zip(wanted.iter()) {
+        n.pic = match how.as_str() {
+            "userThumbnail" => users.get(id).cloned(),
+            "gameThumbnail" => games.get(id).cloned(),
+            "groupThumbnail" => groups.get(id).cloned(),
+            "assetThumbnail" => assets.get(id).cloned(),
+            "bundleThumbnail" => bundles.get(id).cloned(),
+            "gamePassThumbnail" => passes.get(id).cloned(),
+            "avatarImageUrlThumbnail" => Some(raw.clone()).filter(|u| u.starts_with("https://")),
+            _ => None,
+        }
+        .unwrap_or_default();
+    }
+    Ok(list)
 }
 
 /// A line of the Robux account: what it was for, with whom, how much (in is above zero) and when.

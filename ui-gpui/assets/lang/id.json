@@ -1077,6 +1077,8 @@
   "dur.hour": "{h} j {m} mnt",
   "dur.hours": "{h} jam",
   "dur.min": "{m} mnt",
+  "in.n.GroupJoinRequestAccepted": "Kamu diterima di {name}",
+  "in.n.GameUpdate": "{name} punya pembaruan",
   "fr.trustedAdd": "Jadikan Koneksi Tepercaya",
   "fr.trustedRemove": "Hapus Koneksi Tepercaya",
   "fr.trustedAccept": "Terima Koneksi Tepercaya",
