@@ -16,11 +16,11 @@ use std::{
 };
 
 use base64::Engine;
+use bk_base::reply::{MacroPicture, MacroQueued};
 use serde_json::{Value, json};
 
 use super::{App, close_desk::Asked};
 use crate::core::close_plan::{Cause, No, Then};
-use super::controller::{JsonKind, has, parse_guid, str_of};
 use super::settings::{open_file_dialog, save_file_dialog};
 use crate::core::base::{Cancel, Fail, Guid, Res, Stamp, new_guid};
 use crate::core::discord_webhook::{self, DiscordFile, DiscordMessage, DiscordPing};
@@ -362,12 +362,12 @@ impl App {
         self.vault(|d| d.settings.macros.iter().find(|m| m.id == id).cloned())?.ok_or_else(|| user(l::t("That macro isn't there any more.")))
     }
 
-    pub fn save_macro(&self, a: &Value) -> Res<Value> {
+    pub fn save_macro(&self, draft: &Value) -> Res<Value> {
         let known: HashSet<Guid> = self.vault(|d| d.accounts.iter().map(|acc| acc.id).collect())?;
-        if !has(a, "macro", JsonKind::Object) {
+        if !draft.is_object() {
             return Err(user(l::t("That isn't a macro.")));
         }
-        let mut m = App::read_macro(&a["macro"])?;
+        let mut m = App::read_macro(draft)?;
         let macros = self.macro_list()?;
         let index = if m.id.is_nil() { None } else { macros.iter().position(|x| x.id == m.id) };
         if index.is_none() && macros.len() >= macro_rules::MAX_MACROS as usize {
@@ -533,7 +533,7 @@ impl App {
         Ok(out)
     }
 
-    pub fn run_macro(&self, id: Guid, account_ids: Option<&[Guid]>) -> Res<Value> {
+    pub fn run_macro(&self, id: Guid, account_ids: Option<&[Guid]>) -> Res<MacroQueued> {
         let m = self.macro_by_id(id)?;
         // Accounts sent, but none (nothing selected): not the macro's own instead. On the selected accounts with none sent
         // (the Macros page with nothing selected): where its panel works, the accounts in its game or the window in front.
@@ -575,7 +575,7 @@ impl App {
         }
         log::note(&format!("{tag} pressed for {} open accounts.", open.len()));
         let queued = self.queue_macro(&m, &open)?;
-        Ok(json!({ "queued": queued }))
+        Ok(MacroQueued { queued })
     }
 
     pub fn queue_macro(&self, m: &Macro, accounts: &[Guid]) -> Res<i32> {
@@ -622,15 +622,15 @@ impl App {
     // ───────────────────────── the editor's tools ─────────────────────────
 
     /// The account's window as it is now, for the editor to cut pictures and pick places from.
-    pub async fn macro_picture(self: &Rc<Self>, account_id: Guid) -> Res<Value> {
+    pub async fn macro_picture(self: &Rc<Self>, account_id: Guid) -> Res<MacroPicture> {
         self.vault(|_| ())?;
         let picture = self.macro_picture_of(account_id).await?;
         let png = macro_player::png_of(&picture)?;
-        Ok(json!({
-            "image": format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)),
-            "w": picture.width,
-            "h": picture.height,
-        }))
+        Ok(MacroPicture {
+            image: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)),
+            w: picture.width,
+            h: picture.height,
+        })
     }
 
     /// The window's client area, taken in its turn (a minimised or hidden one is shown unseen for it).
@@ -674,14 +674,13 @@ impl App {
     }
 
     /// The editor's Try: one check on the window as it is now.
-    pub async fn macro_test(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub async fn macro_test(self: &Rc<Self>, account_id: Guid, test: &Value, width: Option<i32>) -> Res<Value> {
         self.vault(|_| ())?;
-        let mut test: Option<MacroTest> = if has(a, "test", JsonKind::Object) { page_json::read::<MacroTest>(&a["test"], Shape::Test).ok() } else { None };
+        let mut test: Option<MacroTest> = if test.is_object() { page_json::read::<MacroTest>(test, Shape::Test).ok() } else { None };
         macro_rules::check_test(test.as_mut())?;
         let Some(test) = test else {
             return Err(user(l::t("That isn't a macro.")));
         };
-        let account_id = parse_guid(&str_of(a, "accountId")).unwrap_or(Guid::nil());
         if test.kind == "var" {
             let (texts, numbers) = match self.macro_player() {
                 Some(p) => {
@@ -704,7 +703,6 @@ impl App {
         let picture = self.macro_picture_of(account_id).await?;
         let (pw, ph) = (picture.width, picture.height);
         // Cut from a window of another width (the macro's recordedSize, when the page sends it): scaled to this one's.
-        let width = a.get("recordedSize").filter(|r| r.is_object()).and_then(|r| r.get("w")).and_then(Value::as_i64).and_then(|w| i32::try_from(w).ok());
         let scale = match width {
             Some(w) if w > 0 => pw as f64 / w as f64,
             _ => 1.0,
@@ -835,7 +833,7 @@ impl App {
         self.push_state();
         if self.controller.vault.borrow().is_some() {
             let steps: Vec<Value> = steps.iter().map(|s| page_json::write(s, Shape::Step)).collect();
-            self.emit("macroRecorded", json!({ "steps": steps, "w": recorder.client.width, "h": recorder.client.height }));
+            self.emit(CoreEvent::MacroRecorded { steps: steps.into_iter().map(Into::into).collect(), w: recorder.client.width, h: recorder.client.height });
         }
         Ok(Value::Null)
     }
@@ -854,7 +852,7 @@ impl App {
 
     // ───────────────────────── files ─────────────────────────
 
-    pub async fn import_macro(&self) -> Res<Value> {
+    pub async fn import_macro(&self) -> Res<Option<bk_base::macro_doc::MacroDraft>> {
         self.vault(|_| ())?;
         let t = MACRO_FILE_TYPE;
         let filter = format!(
@@ -871,7 +869,7 @@ impl App {
         // On a worker thread, so the core keeps answering while the dialog is open (a running macro asks it about its
         // windows; a stalled core reads as the window gone).
         let Some(path) = rt::blocking(move || ui::modal(|| open_file_dialog(owner, &title, &filter, &dir))).await else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
         self.vault(|_| ())?; // asked again: it may have locked while the dialog was open
         let (m, left_out, lines) = App::read_macro_file_full(&path)?;
@@ -889,20 +887,20 @@ impl App {
             let text = l::f("The recording was longer than a macro holds ({0} steps): its last {1} steps were left out.", &[&macro_rules::MAX_STEPS, &left_out]);
             self.notify(&text, "warn", "macro", Guid::nil(), true, None);
         }
-        Ok(App::for_page(&m))
+        Ok(Some(App::for_page(&m).into()))
     }
 
     /// A mod file on this PC to put in (Roblox › Mods › Import): its path, or null when the box was closed. The page
     /// puts it in (modstore::import).
-    pub async fn pick_mod_file(&self) -> Res<Value> {
+    pub async fn pick_mod_file(&self) -> Res<Option<bk_base::reply::ModFile>> {
         let filter = format!("{} (*.zip; *.rar; *.7z; *.png; *.ogg; *.ttf…)|*.zip;*.rar;*.7z;*.png;*.jpg;*.jpeg;*.webp;*.tga;*.dds;*.ktx;*.ogg;*.mp3;*.wav;*.ttf;*.otf;*.mesh", l::t("Roblox mods"));
         let owner = self.controller.owner.get();
         let title = l::t("Add a mod from a file");
         let dir = std::env::var("USERPROFILE").map(|h| format!("{h}\\Downloads")).unwrap_or_else(|_| documents());
         let Some(path) = rt::blocking(move || ui::modal(|| open_file_dialog(owner, &title, &filter, &dir))).await else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
-        Ok(json!({ "path": path }))
+        Ok(Some(bk_base::reply::ModFile { path }))
     }
 
     /// A fishing tool's exe (IRUS Glorp, Idiotproof): never run, only its folder looked at, for the settings file
@@ -987,7 +985,7 @@ impl App {
         Ok((m, 0, Vec::new()))
     }
 
-    pub async fn export_macro(&self, id: Guid) -> Res<Value> {
+    pub async fn export_macro(&self, id: Guid) -> Res<Option<bk_base::reply::MacroExport>> {
         let m = self.macro_by_id(id)?;
         // Path.GetInvalidFileNameChars() on Windows.
         let invalid = |ch: char| (ch as u32) < 32 || matches!(ch, '"' | '<' | '>' | '|' | ':' | '*' | '?' | '\\' | '/');
@@ -998,11 +996,11 @@ impl App {
         let dir = documents();
         // On a worker thread, as Import's.
         let Some(path) = rt::blocking(move || ui::modal(|| save_file_dialog(owner, &title, &filter, &file_name, &dir))).await else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
         std::fs::write(&path, App::macro_file_text(&m))?;
         let saved = std::path::Path::new(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-        Ok(json!({ "saved": saved }))
+        Ok(Some(bk_base::reply::MacroExport { saved }))
     }
 
     /// A macro as its file has it: the page's shape, without this vault's accounts.
@@ -1377,3 +1375,5 @@ mod fishing_exe_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+use bk_base::events::CoreEvent;

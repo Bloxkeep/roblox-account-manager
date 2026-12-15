@@ -148,8 +148,8 @@ impl App {
         self.controller.avatar_urls.borrow().get(&account.user_id).cloned()
     }
 
-    pub fn tray_custom_theme(&self) -> Value {
-        serde_json::to_value(App::custom_theme_dto()).unwrap_or_default()
+    pub fn tray_custom_theme(&self) -> bk_base::state::LookDto {
+        App::custom_theme_dto()
     }
 
     /// The quick panel's eye: the account's Roblox window in front.
@@ -174,7 +174,7 @@ impl App {
             // Turning on is asked in Bloxkeep: its window is up (the tray's "multiAsk"), and the page asks Multi-Roblox's
             // question there (or turns it on at once when the person said not to ask again).
             log::note("Tray: Multi-Roblox turned on from the tray, asked in Bloxkeep.");
-            self.emit("askMulti", Value::Null);
+            self.emit(CoreEvent::AskMulti);
             return;
         }
         // The C# let SetSettings' exception go up into the tray's click; here it is written to the log.
@@ -511,3 +511,5 @@ impl App {
         prefs::save();
     }
 }
+
+use bk_base::events::CoreEvent;

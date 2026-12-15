@@ -26,7 +26,7 @@ const TYPE_DELAY: Duration = Duration::from_millis(330);
 
 enum SearchResults {
     Loading,
-    Games(Vec<Value>),
+    Games(Vec<bk_base::reply::GameRow>),
     Failed,
 }
 
@@ -37,7 +37,7 @@ pub struct Data {
     /// A click outside closed it just now: that click on its own button only closes it.
     closed: Option<Instant>,
     tab: usize,
-    lists: Option<Value>,
+    lists: Option<bk_base::reply::GameLists>,
     loading: bool,
     /// A search by name: what was asked, and its games once Roblox has answered; and which asking is the latest.
     found: Option<(String, SearchResults)>,
@@ -102,9 +102,9 @@ fn search(r: &mut Root, query: String, immediate: bool, cx: &mut Context<Root>) 
         let Ok(Some(link)) = this.update(cx, |r, _| {
             (r.picker.open && r.picker.seq == mine).then(|| r.link.clone()).flatten()
         }) else { return };
-        let result = link.call(Cmd::SearchGames { query: query.to_string() }).await;
+        let result = link.typed::<Vec<bk_base::reply::GameRow>>(Cmd::SearchGames { query: query.to_string() }).await;
         let games = match result {
-            Ok(Ok(rows)) => SearchResults::Games(rows.as_array().cloned().unwrap_or_default()),
+            Ok(Ok(rows)) => SearchResults::Games(rows),
             _ => SearchResults::Failed,
         };
         let _ = this.update(cx, |r, cx| {
@@ -232,7 +232,7 @@ pub fn save_server(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let at = if has_link { r.place.read(cx).value().trim().to_string() } else { String::new() };
     r.picker.sv_busy = true;
     r.picker.sv_error = None;
-    let rx = link.call(Cmd::SaveServer { link: at.to_string(), code: code.to_string(), name: name.to_string(), game_name: game.to_string(), place_id: place as i64, universe_id: universe as i64 });
+    let rx = link.typed::<bk_base::state::SavedServerDto>(Cmd::SaveServer { link: at.to_string(), code: code.to_string(), name: name.to_string(), game_name: game.to_string(), place_id: place as i64, universe_id: universe as i64 });
     let seq = r.picker.sv_seq;
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
@@ -249,7 +249,7 @@ pub fn save_server(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         r.picker.sv_open = false;
                         window.close_dialog(cx);
                     }
-                    let name = serde_json::from_value::<bk_base::state::SavedServerDto>(v).map(|d| d.name).unwrap_or_default();
+                    let name = v.name;
                     r.toast = Some((r.i18n.tv("sv.saved", &[("name", &name)]), "ok".into()));
                     // (The Saved tab is the one shown when the list opens next.)
                     r.picker.tab = 2;
@@ -277,13 +277,11 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
         return;
     }
     r.picker.loading = true;
-    let rx = link.call(Cmd::GameLists);
+    let rx = link.typed::<bk_base::reply::GameLists>(Cmd::GameLists);
     answer(rx, cx, move |r, answer, cx| {
         r.picker.loading = false;
         if let Ok(Ok(v)) = answer {
-            if v.is_object() {
-                r.picker.lists = Some(v);
-            }
+            r.picker.lists = Some(v);
         }
         cx.notify();
     });
@@ -317,9 +315,9 @@ fn pick(r: &mut Root, link: String, window: &mut Window, cx: &mut Context<Root>)
     cx.notify();
 }
 
-fn tell(r: &mut Root, cmd: Cmd, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value, &mut Context<Root>) + 'static) {
+fn tell<T: bk_base::reply::FromReply>(r: &mut Root, cmd: Cmd, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, T, &mut Context<Root>) + 'static) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(cmd);
+    let rx = link.typed::<T>(cmd);
     answer(rx, cx, move |r, answer, cx| {
         match answer {
             Ok(Ok(v)) => done(r, v, cx),
@@ -353,7 +351,7 @@ pub fn button(root: &Root, cx: &mut Context<Root>) -> Div {
 
 fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     let p = &root.picker;
-    let rows_of = |key: &str| p.lists.as_ref().and_then(|l| l.get(key)).and_then(Value::as_array).cloned().unwrap_or_default();
+    let rows_of = |key: &str| p.lists.as_ref().map(|l| l.rows(key)).unwrap_or_default();
     let saved: &[bk_base::state::SavedServerDto] = &root.state.set().saved_servers;
     // (Popular is left out when Roblox gave none.)
     let tabs: Vec<usize> = (0..TABS.len()).filter(|i| TABS[*i] != "popular" || !rows_of("popular").is_empty()).collect();
@@ -426,8 +424,8 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                         pick(r, to, window, cx);
                         if !pick_code.is_empty() {
                             let code = pick_code.clone();
-                            tell(r, Cmd::CopyServerCode { id: pick_id.to_string() }, cx, move |r, v, _| {
-                                if v.as_bool() != Some(false) && !v.is_null() {
+                            tell::<bk_base::reply::ServerCode>(r, Cmd::CopyServerCode { id: pick_id.to_string() }, cx, move |r, v, _| {
+                                if !v.code.is_empty() {
                                     r.toast = Some((r.i18n.tv("sv.codeCopied", &[("code", &code)]), "ok".into()));
                                 }
                             });
@@ -435,8 +433,8 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                     })))
                     .when(!code.is_empty(), |d| {
                         d.child(IconButton::new(("picker-copy", i), "copy").size(28.).tip(root.tr("sv.copyCode")).on_click(cx.listener(move |r, _, _, cx| {
-                            tell(r, Cmd::CopyServerCode { id: copy_id.to_string() }, cx, |r, v, _| {
-                                if v.as_bool() != Some(false) && !v.is_null() {
+                            tell::<bk_base::reply::ServerCode>(r, Cmd::CopyServerCode { id: copy_id.to_string() }, cx, |r, v, _| {
+                                if !v.code.is_empty() {
                                     r.toast = Some((r.tr("sv.codeCopiedShort"), "ok".into()));
                                 }
                             });
@@ -452,8 +450,8 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         }
     } else {
         let rows = match found {
-            Some((_, SearchResults::Games(rows))) => rows.clone(),
-            Some(_) => Vec::new(),
+            Some((_, SearchResults::Games(rows))) => rows.as_slice(),
+            Some(_) => &[],
             None => rows_of(key),
         };
         if rows.is_empty() {
@@ -467,11 +465,11 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             body = body.child(div().p(px(14.)).text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).child(text));
         }
         for (i, g) in rows.iter().enumerate() {
-            let (place, universe, name) = (int(g, "placeId"), int(g, "universeId"), s(g, "name").to_string());
-            let playing = int(g, "playing");
-            let pinned = g.get("pinned").and_then(Value::as_bool).unwrap_or(key == "pinned");
+            let (place, universe, name) = (g.place_id, g.universe_id, g.name.clone());
+            let playing = g.playing;
+            let pinned = g.pinned || key == "pinned";
             let under = if playing > 0 { root.i18n.tv("dock.playing", &[("n", &grouped(playing))]) } else { root.i18n.tv("dock.placeN", &[("id", &place.to_string())]) };
-            let pic = Some(s(g, "iconUrl")).filter(|u| !u.is_empty()).and_then(|u| images::pic(u, cx));
+            let pic = g.icon_url.as_deref().filter(|u| !u.is_empty()).and_then(|u| images::pic(u, cx));
             let pin_name = name.clone();
             body = body.child(
                 div()
@@ -482,11 +480,11 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                         pick(r, format!("https://www.roblox.com/games/{place}"), window, cx);
                     })))
                     .child(IconButton::new(("picker-pin", i), if pinned { "starFill" } else { "star" }).size(28.).tip(root.tr(if pinned { "picker.unpin" } else { "picker.pin" })).on_click(cx.listener(move |r, _, _, cx| {
-                        tell(r, Cmd::PinGame { name: pin_name.to_string(), place_id: place as i64, universe_id: universe as i64 }, cx, |r, _, cx| load(r, cx));
+                        tell::<()>(r, Cmd::PinGame { name: pin_name.to_string(), place_id: place as i64, universe_id: universe as i64 }, cx, |r, _, cx| load(r, cx));
                     })))
                     .when(key == "recent", |d| {
                         d.child(IconButton::new(("picker-forget", i), "x").size(28.).tip(root.tr("dock.recentRemove")).on_click(cx.listener(move |r, _, _, cx| {
-                            tell(r, Cmd::RemoveRecent { place_id: place as i64 }, cx, |r, _, cx| load(r, cx));
+                            tell::<()>(r, Cmd::RemoveRecent { place_id: place as i64 }, cx, |r, _, cx| load(r, cx));
                         })))
                     }),
             );

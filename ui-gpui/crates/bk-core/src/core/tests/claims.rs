@@ -398,10 +398,23 @@ pub async fn run(c: &mut Checks, dir: &str) {
     let report = diagnostic_log();
     c.check(
         "the failed start, retry delay and cancellation of that queued attempt are traceable",
-        report.contains("opened no window; try 2 in 30 s") && report.contains("Roblox UI action=cancelRejoin")
+        report.contains("opened no window; try 2 in 10 s") && report.contains("Roblox UI action=cancelRejoin")
             && report.contains("cancelled by hand, queued-removed=1 interrupted=false") && app.controller.rejoin_queue.borrow().is_empty(),
         (),
     );
+    rejoin(1);
+    claim(&[]);
+    {
+        let q = app.controller.rejoin_queue.borrow();
+        let now = Stamp::utc_now();
+        c.check(
+            "the next failed start queues try 3 in 30 s and logs the same delay",
+            q.len() == 1 && q[0].open_retries == 2 && q[0].due > now.plus_secs(25.0) && q[0].due < now.plus_secs(35.0)
+                && diagnostic_log().contains("opened no window; try 3 in 30 s"),
+            q.len(),
+        );
+    }
+    app.controller.rejoin_queue.borrow_mut().clear();
     rejoin(3);
     claim(&[]);
     let (len, tries, due) = {

@@ -10,7 +10,7 @@ use gpui_kit::{prelude::*, *};
 use crate::shell::AccountDto;
 use serde_json::Value;
 
-use super::{act, ask_delete, check_accounts, conn, copy, held, hidden, id_of, is_local, label, rejoin_on, s};
+use super::{ask_delete, check_accounts, conn, copy, held, hidden, id_of, is_local, label, rejoin_on, s};
 use crate::{kit::*, shell::Root, theme::*};
 
 /// The Accounts page's own state that Root doesn't hold: the layout picked here, and the account menu.
@@ -269,8 +269,8 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
             Some("repeat"),
             root.tr("m.autoRejoin"),
             run(move |r, _, cx| {
-                act(r, Cmd::SetAutoRejoin { enabled: enable, ids: go.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
-                    let k = v.as_i64().unwrap_or(0);
+                r.ask_typed::<i64>(Cmd::SetAutoRejoin { enabled: enable, ids: go.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
+                    let k = v;
                     r.toast = Some((r.i18n.tn(if enable { "t.rejoinOn" } else { "t.rejoinOff" }, k, &[]), "ok".into()));
                 })
             }),
@@ -308,8 +308,8 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
             root.tr("m.robloxConfig"),
             run(move |r, _, cx| {
                 let enable = !all;
-                act(r, Cmd::SetUseRobloxConfig { enabled: enable, ids: go.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
-                    let k = v.as_i64().unwrap_or(0);
+                r.ask_typed::<i64>(Cmd::SetUseRobloxConfig { enabled: enable, ids: go.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
+                    let k = v;
                     r.toast = Some((r.i18n.tn(if enable { "t.rcOn" } else { "t.rcOff" }, k, &[]), "ok".into()));
                 })
             }),
@@ -400,8 +400,8 @@ fn fps_lines(root: &Root, ids: &[String], picked: &[&AccountDto]) -> Vec<Option<
             let go = ids.to_vec();
             let text = if fps == 0 { root.tr("m.fpsNone") } else if fps == crate::pages::settings::FPS_MAX { root.tr("rc.fpsMax") } else { format!("{fps} FPS") };
             let mut l = line(("cm-fps-to", i), None, text, run(move |r, _, cx| {
-                act(r, Cmd::SetFpsCap { fps: fps as i64, ids: go.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
-                    let k = v.as_i64().unwrap_or(0);
+                r.ask_typed::<i64>(Cmd::SetFpsCap { fps: fps as i64, ids: go.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
+                    let k = v;
                     let said = if fps == crate::pages::settings::FPS_MAX { r.tr("t.fpsMax") } else { r.i18n.tn(if fps > 0 { "t.fpsOn" } else { "t.fpsOff" }, k, &[("fps", &fps.to_string())]) };
                     r.toast = Some((said, "ok".into()));
                 })
@@ -462,7 +462,7 @@ fn server_lines(root: &Root, a: &AccountDto) -> Vec<Option<Line>> {
 
 /// Run a macro on these windows only.
 fn macro_lines(root: &Root, ids: &[String]) -> Vec<Option<Line>> {
-    let list = root.state.settings.as_ref().map(|x| &x.macros).cloned().unwrap_or_default();
+    let list = root.state.settings.as_ref().map(|x| x.macros.editor()).unwrap_or_default();
     if list.is_empty() {
         let mut l = line("cm-macro-none", Some("keyboard"), root.tr("macro.noneYet"), Go::Nothing);
         l.off = true;

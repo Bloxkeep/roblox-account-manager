@@ -4,7 +4,7 @@
 // requests, so Roblox doesn't rate-limit a dozen accounts. Not yet tried on real accounts (2026-11-05).
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use super::presets::same_vault;
@@ -160,7 +160,7 @@ impl App {
     /// be friends, "accept" and "decline" answer their request, "unfriend" ends it, "follow" and "unfollow" a person's
     /// profile. A check Roblox holds it for is shown to
     /// solve, then it is asked again. { ok, held (the check was closed unsolved), http, codes }; the window words it.
-    pub async fn friend_act(self: &Rc<Self>, id: Guid, user_id: i64, act: String) -> Res<Value> {
+    pub async fn friend_act(self: &Rc<Self>, id: Guid, user_id: i64, act: String) -> Res<bk_base::reply::FriendAction> {
         self.vault(|_| ())?;
         let account = self.account(id)?;
         let user = user_id;
@@ -175,19 +175,19 @@ impl App {
             _ => None,
         };
         let Some(act) = act.filter(|_| user > 0 && !account.cookie.is_empty() && account.realm == realm::GLOBAL) else {
-            return Ok(json!({ "ok": false, "held": false, "http": 0, "codes": [] }));
+            return Ok(bk_base::reply::FriendAction::default());
         };
         let mut answer = friend_call(act, &account.cookie, user, &account.realm, None).await?;
         if let Some(check) = answer.challenge.clone() {
             let Some(passed) = self.pass_check(&account, &check).await? else {
-                return Ok(json!({ "ok": false, "held": true, "http": answer.http, "codes": [] }));
+                return Ok(bk_base::reply::FriendAction { held: true, http: answer.http, ..Default::default() });
             };
             answer = friend_call(act, &account.cookie, user, &account.realm, Some(passed)).await?;
         }
         if !answer.ok() {
             log::note(&format!("Friends: {act_name} was refused (HTTP {}, codes {}).", answer.http, codes_text(&answer.codes)));
         }
-        Ok(json!({ "ok": answer.ok(), "held": false, "http": answer.http, "codes": answer.codes }))
+        Ok(bk_base::reply::FriendAction { ok: answer.ok(), held: false, http: answer.http, codes: answer.codes })
     }
 
     /// `from` asks `to`; Some(true) sent, Some(false) refused, None a check closed unsolved.

@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use bk_base::reply::InitialState;
+use serde_json::Value;
 
 use super::App;
 use super::controller::{DISCONNECT_GRACE, PendingLaunch};
@@ -114,7 +115,7 @@ pub use bk_base::state::*;
 
 impl App {
     /// The page's first request; says once whether it replaces an earlier page of this session.
-    pub fn initial_state(self: &Rc<Self>) -> Value {
+    pub fn initial_state(self: &Rc<Self>) -> InitialState {
         let resume = self.controller.resuming_page.get();
         self.controller.resuming_page.set(false);
         self.controller.page_attached.set(true);
@@ -132,7 +133,7 @@ impl App {
         }
         let view = if resume && self.open().is_some() { self.controller.page_view.borrow().clone() } else { None };
         *self.controller.page_view.borrow_mut() = None;
-        json!({ "resume": resume, "view": view, "state": self.build_state() })
+        InitialState { resume, view, state: Box::new(self.build_state_typed()) }
     }
 
     /// What the page had on screen (selection, filter, search, scroll), kept in memory while the browser is closed in
@@ -594,7 +595,7 @@ impl App {
             macros: s.macros.iter().map(|m| {
                 let v = serde_json::to_value(m).unwrap_or(Value::Null);
                 crate::core::macro_model::macro_rules::page_json::to_page(v, crate::core::macro_model::macro_rules::page_json::Shape::Macro)
-            }).collect::<Vec<_>>(),
+            }).collect(),
             launch_order: self.launch_order_dto(),
         }
     }

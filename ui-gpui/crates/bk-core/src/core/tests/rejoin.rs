@@ -1935,6 +1935,7 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     // rejoined once closed.
     r.new_window();
     let checked_game = r.run(game(920587237));
+    set_reply(answer(403, None, None));
     questions.store(0, Ordering::SeqCst);
     r.line(now().plus_secs(-70.0), LAUNCH);
     r.line(
@@ -1959,18 +1960,18 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     );
     let check_alert = r.alert_title(
         "drop",
-        "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.",
+        "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so leave the window open. Bloxkeep will resume once Roblox allows the join.",
         vec![r.label()],
         check_said.as_deref().unwrap_or(""),
     );
     c.check(
-        "…Discord's alert says it: \"Roblox wants a bot check, not trying again\", with why",
-        check_alert.title == "Roblox wants a bot check, not trying again" && check_alert.text.as_deref().is_some_and(|t| t.contains("isn't a bot")),
+        "…Discord's alert says it: \"Waiting for manual Roblox verification\", with why",
+        check_alert.title == "Waiting for manual Roblox verification" && check_alert.text.as_deref().is_some_and(|t| t.contains("isn't a bot")),
         format!("{} / {:?}", check_alert.title, check_alert.text),
     );
     r.tick().await;
     let once = r.told();
-    c.check("…said once, and Roblox's join API not asked", once.is_none() && !r.closing() && q() == 0, q());
+    c.check("…said once, one status check after a minute and no restart on 403", once.is_none() && !r.closing() && q() == 1, q());
     c.check("…its card says so (Roblox wants a bot check), not joining", app.phase(me).as_deref() == Some("challenged"), app.phase(me));
     let checked_end = app.ended_state(me);
     c.check(
@@ -1987,6 +1988,26 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
         rt::sleep(Duration::from_millis(200)).await;
     }
     c.check("…a game started again in the window: the bot check isn't held over", !challenged(r), ());
+    // A new launch, same pid, now admitted after verification on another device.
+    r.new_window();
+    r.run(game(920587237));
+    set_reply(answer(200, Some(2), None));
+    questions.store(0, Ordering::SeqCst);
+    r.line(now().plus_secs(-70.0), LAUNCH);
+    r.line(
+        now().plus_secs(-69.0),
+        r#"Error [DFLog::HttpTraceError] HttpResponse(#21 0x1dbb2c53ff8) time:320.8ms (net:320.8ms timeInRetryQueue:0.0ms)status:403  bodySize:82 url:{ "https://gamejoin.roblox.com/v1/join-game" } ip:128.116.97.3 external:0 numberOfTimesRetried:0 challengedByGcs"#,
+    );
+    let begun = Instant::now();
+    while !challenged(r) && begun.elapsed() < Duration::from_secs(15) {
+        app.controller.logs.borrow_mut().poll(&[me]);
+        rt::sleep(Duration::from_millis(200)).await;
+    }
+    r.clear_closing();
+    r.tick().await;
+    r.tick().await;
+    c.check("manual verification followed by admission reopens the held launch once", r.closing() && q() == 1, q());
+    r.clear_closing();
     // The person starts a game in a window held as banned: the card no longer says the ban, and the window isn't held as banned.
     r.new_window();
     r.run(game(GPO));

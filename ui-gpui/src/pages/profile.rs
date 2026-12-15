@@ -306,7 +306,7 @@ fn ask_where(r: &mut Root, user: i64, cx: &mut Context<Root>) {
     let Some((_, _, cookie)) = friends::signed(r).filter(|s| !s.2.is_empty() || cfg!(feature = "shot")) else { return };
     r.profile.where_busy = true;
     r.profile.where_at = Some((user, std::time::Instant::now()));
-    let rx = roblox::run(move || roblox::whereabouts(&cookie, user));
+    let rx = crate::requests::whereabouts(cookie, user);
     reply(rx, cx, move |r, got, cx| {
         r.profile.where_busy = false;
         // (A failed ask leaves what was known, and is asked again when it is old.)
@@ -336,7 +336,7 @@ fn ask_follow(r: &mut Root, cx: &mut Context<Root>) {
     let Some(f) = r.profile.follow.as_mut().filter(|f| !f.asked && f.user != me) else { return };
     f.asked = true;
     let user = f.user;
-    let rx = roblox::run(move || roblox::following(&cookie, user));
+    let rx = crate::requests::following(cookie, user);
     cx.spawn(async move |this, cx| {
         if let Ok(Ok(on)) = rx.await {
             let _ = this.update(cx, |r, cx| {
@@ -356,7 +356,7 @@ fn ask_block(r: &mut Root, cx: &mut Context<Root>) {
     let Some(f) = r.profile.block.as_mut().filter(|f| !f.asked && f.user != me) else { return };
     f.asked = true;
     let user = f.user;
-    let rx = roblox::run(move || roblox::is_blocked(&cookie, user));
+    let rx = crate::requests::is_blocked(cookie, user);
     reply(rx, cx, move |r, got, cx| {
         if let (Ok(on), Some(f)) = (got, r.profile.block.as_mut().filter(|f| f.user == user)) {
             f.on = Some(on);
@@ -380,7 +380,7 @@ fn block_move(r: &mut Root, user: i64, on: bool, name: String, window: &mut Wind
         let Some(f) = r.profile.block.as_mut().filter(|f| f.user == user && !f.busy) else { return };
         f.busy = true;
         cx.notify();
-        let rx = roblox::run(move || roblox::set_blocked(&cookie, user, on));
+        let rx = crate::requests::set_blocked(cookie, user, on);
         reply(rx, cx, move |r, got, cx| {
             if let Some(f) = r.profile.block.as_mut().filter(|f| f.user == user) {
                 f.busy = false;
@@ -405,11 +405,11 @@ fn follow_move(r: &mut Root, user: i64, on: bool, cx: &mut Context<Root>) {
     let Some(f) = r.profile.follow.as_mut().filter(|f| f.user == user && !f.busy) else { return };
     f.busy = true;
     cx.notify();
-    let rx = link.call(Cmd::FriendAct { id: id.to_string(), user_id: user as i64, act: (if on { "follow" } else { "unfollow" }).to_string() });
+    let rx = link.typed::<bk_base::reply::FriendAction>(Cmd::FriendAct { id: id.to_string(), user_id: user as i64, act: (if on { "follow" } else { "unfollow" }).to_string() });
     cx.spawn(async move |this, cx| {
         let got = rx.await.ok().and_then(Result::ok);
-        let ok = got.as_ref().and_then(|v| v.get("ok")).and_then(serde_json::Value::as_bool).unwrap_or(false);
-        let held = got.as_ref().and_then(|v| v.get("held")).and_then(serde_json::Value::as_bool).unwrap_or(false);
+        let ok = got.as_ref().is_some_and(|v| v.ok);
+        let held = got.as_ref().is_some_and(|v| v.held);
         let _ = this.update(cx, |r, cx| {
             if let Some(f) = r.profile.follow.as_mut().filter(|f| f.user == user) {
                 f.busy = false;
@@ -433,7 +433,7 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
     r.profile.load_ask = ask;
     count_games(r, user, cookie.clone(), cx);
     ask_hours(r, user, cx);
-    let rx = roblox::run(move || roblox::profile(&cookie, &cookie, user));
+    let rx = crate::requests::profile(cookie.clone(), cookie, user);
     reply(rx, cx, move |r, got, cx| {
         // Overtaken (another account, or asked again since): dropped.
         if r.profile.load_ask != ask || r.profile.of != user {
@@ -452,7 +452,7 @@ fn count_games(r: &mut Root, user: i64, cookie: String, cx: &mut Context<Root>) 
         return;
     }
     r.profile.played.insert(user, None);
-    let rx = roblox::run(move || roblox::games_played(&cookie, user));
+    let rx = crate::requests::games_played(cookie, user);
     reply(rx, cx, move |r, got, cx| {
         r.profile.played.insert(user, got.ok());
         cx.notify();
@@ -462,11 +462,11 @@ fn count_games(r: &mut Root, user: i64, cookie: String, cx: &mut Context<Root>) 
 /// The hours the account has played, as kept from Roblox's Screen time, for the badge under its name.
 fn ask_hours(r: &mut Root, user: i64, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(Cmd::ScreenTime { user_id: user as i64 });
+    let rx = link.typed::<bk_base::reply::ScreenTime>(Cmd::ScreenTime { user_id: user as i64 });
     cx.spawn(async move |this, cx| {
         let Some(got) = rx.await.ok().and_then(Result::ok) else { return };
-        let minutes = got.get("minutes").and_then(serde_json::Value::as_i64).unwrap_or(0);
-        let since = got.get("since").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+        let minutes = got.minutes;
+        let since = got.since;
         let _ = this.update(cx, |r, cx| {
             r.profile.hours.insert(user, (minutes, since));
             cx.notify();
@@ -490,7 +490,7 @@ pub fn open_person(r: &mut Root, user: i64, cx: &mut Context<Root>) {
     r.games.view = crate::pages::games::View::Profile;
     count_games(r, user, String::new(), cx);
     let viewer = friends::signed(r).map(|s| s.2).unwrap_or_default();
-    let rx = roblox::run(move || roblox::profile("", &viewer, user));
+    let rx = crate::requests::profile("".into(), viewer, user);
     reply(rx, cx, move |r, got, cx| {
         if let Some(p) = r.profile.person.as_mut().filter(|p| p.0 == user) {
             p.1 = Some(got);
@@ -653,7 +653,7 @@ pub fn open_club(r: &mut Root, id: i64, name: String, listed: bool, cx: &mut Con
     ask_club_me(r, cx);
     // Every account with a Roblox id, whatever its sign-in's state: membership is public.
     let users: Vec<i64> = r.accounts().iter().filter_map(|a| Some(a.user_id).filter(|u| *u > 0)).collect();
-    let rx = roblox::run(move || roblox::club(id));
+    let rx = crate::requests::club(id);
     cx.spawn(async move |this, cx| {
         let got = rx.await.unwrap_or_else(|_| Err(String::new()));
         let shown = this.update(cx, |r, cx| match &mut r.profile.club {
@@ -670,7 +670,7 @@ pub fn open_club(r: &mut Root, id: i64, name: String, listed: bool, cx: &mut Con
         }
         // The head is shown and its members asked; the rest of the page and which of the app's accounts are in it
         // come after it, asked at once.
-        let (rest, mine) = (roblox::run(move || roblox::club_rest(id)), roblox::run(move || roblox::club_mine(id, &users)));
+        let (rest, mine) = (crate::requests::club_rest(id), roblox::run(move || roblox::club_mine(id, &users)));
         let rest = rest.await.unwrap_or_default();
         let _ = this.update(cx, |r, cx| {
             if let Some(Ok(c)) = r.profile.club.as_mut().filter(|c| c.ask == ask).and_then(|c| c.got.as_mut()) {
@@ -733,7 +733,7 @@ fn club_more(r: &mut Root, cx: &mut Context<Root>) {
         if let Some(v) = r.profile.club.as_mut() {
             v.more.perms = Some((user, None));
         }
-        let rx = roblox::run(move || roblox::club_perms(id, &cookie));
+        let rx = crate::requests::club_perms(id, cookie);
         reply(rx, cx, move |r, got, cx| {
             if let Some(p) = r.profile.club.as_mut().filter(|c| c.ask == ask).and_then(|c| c.more.perms.as_mut().filter(|p| p.0 == user)) {
                 p.1 = Some(got);
@@ -751,7 +751,7 @@ fn club_more(r: &mut Root, cx: &mut Context<Root>) {
         if let Some(v) = r.profile.club.as_mut() {
             v.more.allies = Some(None);
         }
-        let rx = roblox::run(move || roblox::club_allies(id));
+        let rx = crate::requests::club_allies(id);
         reply(rx, cx, move |r, got, cx| {
             if let Some(v) = r.profile.club.as_mut().filter(|c| c.ask == ask) {
                 v.more.allies = Some(Some(got));
@@ -768,7 +768,7 @@ fn ask_members(r: &mut Root, cursor: String, page: usize, cx: &mut Context<Root>
     let (id, ask, role) = (v.id, v.ask, v.more.role);
     v.more.members = Some(None);
     v.more.page = page;
-    let rx = roblox::run(move || roblox::club_members(id, role, &cursor, &cookie));
+    let rx = crate::requests::club_members(id, role, cursor, cookie);
     reply(rx, cx, move |r, got, cx| {
         if let Some(v) = r.profile.club.as_mut().filter(|c| c.ask == ask && c.more.role == role && c.more.page == page) {
             v.more.members = Some(Some(got));
@@ -790,7 +790,7 @@ fn store_page(r: &mut Root, cx: &mut Context<Root>) {
     };
     let (id, ask) = (v.id, v.ask);
     v.more.store_busy = true;
-    let rx = roblox::run(move || roblox::club_store(id, &cursor));
+    let rx = crate::requests::club_store(id, cursor);
     reply(rx, cx, move |r, got, cx| {
         let Some(v) = r.profile.club.as_mut().filter(|c| c.ask == ask) else { return };
         v.more.store_busy = false;
@@ -835,17 +835,17 @@ fn ask_club_me(r: &mut Root, cx: &mut Context<Root>) {
     #[cfg(not(feature = "shot"))]
     let asked_state = true;
     if asked_state {
-        let rx = link.call(Cmd::GameCommunity { action: "".into(), group_id: id as i64, id: app.to_string() });
+        let rx = link.typed::<bk_base::reply::CommunityInfo>(Cmd::GameCommunity { action: "".into(), group_id: id as i64, id: app.to_string() });
         answer(rx, cx, move |r, result, cx| {
             let Some(m) = r.profile.club.as_mut().filter(|c| c.ask == ask).and_then(|c| c.me.as_mut().filter(|m| m.user == user)) else { return };
             if let Ok(Ok(v)) = result {
-                m.state = v["state"].as_str().unwrap_or_default().to_string();
-                m.approval = v["approval"] == true;
+                m.state = v.state.clone();
+                m.approval = v.approval;
                 cx.notify();
             }
         });
     }
-    let rx = roblox::run(move || roblox::primary_club(user));
+    let rx = crate::requests::primary_club(user);
     reply(rx, cx, move |r, got, cx| {
         let Some(m) = r.profile.club.as_mut().filter(|c| c.ask == ask).and_then(|c| c.me.as_mut().filter(|m| m.user == user)) else { return };
         if let Ok(p) = got {
@@ -866,13 +866,13 @@ fn join_club(r: &mut Root, cx: &mut Context<Root>) {
     m.busy = true;
     cx.notify();
     let users: Vec<i64> = r.accounts().iter().filter_map(|a| Some(a.user_id).filter(|u| *u > 0)).collect();
-    let rx = link.call(Cmd::GameCommunity { action: "join".into(), group_id: id as i64, id: app.to_string() });
+    let rx = link.typed::<bk_base::reply::CommunityInfo>(Cmd::GameCommunity { action: "join".into(), group_id: id as i64, id: app.to_string() });
     answer(rx, cx, move |r, result, cx| {
         let Some(view) = r.profile.club.as_mut().filter(|c| c.ask == ask) else { return };
         if let Some(m) = view.me.as_mut().filter(|m| m.user == user) {
             m.busy = false;
             if let Ok(Ok(v)) = &result {
-                m.state = v["state"].as_str().unwrap_or_default().to_string();
+                m.state = v.state.clone();
             }
         }
         let state = view.me.as_ref().map(|m| m.state.clone()).unwrap_or_default();
@@ -887,7 +887,7 @@ fn join_club(r: &mut Root, cx: &mut Context<Root>) {
         // Your accounts in it, read again with the one just in.
         if state == "member" {
             roblox::club_forget(user);
-            let rx = roblox::run(move || roblox::club_mine(id, &users));
+            let rx = crate::requests::club_mine(id, users);
             answer(rx, cx, move |r, mine, cx| {
                 if let (Ok(mine), Some(view)) = (mine, r.profile.club.as_mut().filter(|c| c.ask == ask)) {
                     view.mine = Some(mine);
@@ -906,7 +906,7 @@ fn primary_move(r: &mut Root, on: bool, cx: &mut Context<Root>) {
     let Some(m) = view.me.as_mut().filter(|m| m.user == user && !m.busy) else { return };
     m.busy = true;
     cx.notify();
-    let rx = roblox::run(move || roblox::set_primary_club(&cookie, on.then_some(id)));
+    let rx = crate::requests::set_primary_club(cookie, on.then_some(id));
     reply(rx, cx, move |r, got, cx| {
         if let Some(m) = r.profile.club.as_mut().filter(|c| c.ask == ask).and_then(|c| c.me.as_mut().filter(|m| m.user == user)) {
             m.busy = false;
@@ -1028,7 +1028,7 @@ fn ask_club_friends(root: &mut Root, cx: &mut Context<Root>) {
     }
     let (id, ask) = (view.id, view.ask);
     view.friends = Some((user, None));
-    let rx = roblox::run(move || roblox::club_friends(id, user, &cookie));
+    let rx = crate::requests::club_friends(id, user, cookie);
     reply(rx, cx, move |r, got, cx| {
         if let Some(f) = r.profile.club.as_mut().filter(|c| c.ask == ask)
             .and_then(|c| c.friends.as_mut().filter(|f| f.0 == user))
@@ -1055,11 +1055,11 @@ fn join_clubs(root: &mut Root, id: i64, queue: Vec<(String, i64)>, cx: &mut Cont
 fn join_next(root: &mut Root, id: i64, mut queue: std::collections::VecDeque<(String, i64)>, cx: &mut Context<Root>) {
     let Some(link) = root.link.clone() else { return };
     let Some((account, user)) = queue.pop_front() else { return };
-    let rx = link.call(Cmd::GameCommunity { action: "join".into(), group_id: id as i64, id: account.to_string() });
+    let rx = link.typed::<bk_base::reply::CommunityInfo>(Cmd::GameCommunity { action: "join".into(), group_id: id as i64, id: account.to_string() });
     answer(rx, cx, move |r, result, cx| {
         r.profile.joining_clubs.remove(&(id, user));
         let state = match &result {
-            Ok(Ok(v)) => v["state"].as_str().unwrap_or_default().to_string(),
+            Ok(Ok(v)) => v.state.clone(),
             _ => String::new(),
         };
         if let Some(m) = r.profile.club.as_mut().filter(|c| c.id == id).and_then(|c| c.me.as_mut()).filter(|m| m.user == user) {
@@ -1098,7 +1098,7 @@ fn join_next(root: &mut Root, id: i64, mut queue: std::collections::VecDeque<(St
         // Your accounts in it, read again with the one just in.
         if state == "member" {
             let users: Vec<i64> = r.accounts().iter().filter_map(|a| Some(a.user_id).filter(|u| *u > 0)).collect();
-            let rx = roblox::run(move || roblox::club_mine(id, &users));
+            let rx = crate::requests::club_mine(id, users);
             answer(rx, cx, move |r, mine, cx| {
                 if let (Ok(mine), Some(view)) = (mine, r.profile.club.as_mut().filter(|c| c.id == id)) {
                     view.mine = Some(mine);
@@ -1126,11 +1126,11 @@ fn leave_club(root: &mut Root, id: i64, user: i64, account: &str, cx: &mut Conte
     if !root.profile.leaving_clubs.insert((id, user)) {
         return;
     }
-    let rx = link.call(Cmd::GameCommunity { action: "leave".into(), group_id: id as i64, id: account.to_string() });
+    let rx = link.typed::<bk_base::reply::CommunityInfo>(Cmd::GameCommunity { action: "leave".into(), group_id: id as i64, id: account.to_string() });
     answer(rx, cx, move |r, result, cx| {
         r.profile.leaving_clubs.remove(&(id, user));
         match result {
-            Ok(Ok(data)) if matches!(data["state"].as_str(), Some("join" | "pending")) => {
+            Ok(Ok(data)) if matches!(data.state.as_str(), "join" | "pending") => {
                 roblox::club_left(id, user);
                 r.tabs.club_left(id, user);
                 if r.profile.of == user {
@@ -2758,7 +2758,7 @@ fn uploaded(asset: i64, cx: &mut Context<Root>) -> Option<String> {
     }
     UPLOADED.with(|u| u.borrow_mut().insert(asset, None));
     let dir = images::kept_dir("banners");
-    let rx = crate::roblox::run(move || crate::roblox::uploaded_picture(asset, &dir));
+    let rx = crate::requests::uploaded_picture(asset, dir);
     cx.spawn(async move |this, cx| {
         if let Some(file) = rx.await.ok().flatten() {
             UPLOADED.with(|u| u.borrow_mut().insert(asset, Some(file.to_string_lossy().replace('\\', "/"))));
@@ -2866,7 +2866,7 @@ fn open_item(r: &mut Root, ware: Ware, cx: &mut Context<Root>) {
     // Its price history, when it is resold (a Limited): Roblox's own, for the chart under the card.
     if !r.profile.item.as_ref().is_some_and(|i| i.ware.bundle) {
         let c2 = collectible.clone();
-        let rx = roblox::run(move || roblox::resale(id, &c2));
+        let rx = crate::requests::resale(id, c2);
         reply(rx, cx, move |r, got, cx| {
             if let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id && !i.ware.bundle) {
                 i.resale = Some(got);
@@ -2879,7 +2879,7 @@ fn open_item(r: &mut Root, ware: Ware, cx: &mut Context<Root>) {
     if collectible.is_empty() {
         return;
     }
-    let rx = roblox::run(move || roblox::offer(&collectible));
+    let rx = crate::requests::offer(collectible);
     reply(rx, cx, move |r, got, cx| {
         if let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id) {
             i.offer = Some(got);
@@ -2918,7 +2918,7 @@ fn ask_item(r: &mut Root, user: i64, cookie: String, cx: &mut Context<Root>) {
         });
     })
     .detach();
-    let rx = roblox::run(move || roblox::owners(kind, id, &users, Some((user, &cookie))));
+    let rx = crate::requests::owners(kind.into(), id, users, Some((user, cookie)));
     cx.spawn(async move |this, cx| {
         let Ok(owners) = rx.await else { return };
         let _ = this.update(cx, |r, cx| {
@@ -2957,7 +2957,7 @@ fn buy(r: &mut Root, cx: &mut Context<Root>) {
     item.armed = false;
     item.done = None;
     pf.buying.push((user, id, bundle));
-    let rx = roblox::run(move || roblox::buy(&cookie, user, &collectible, price));
+    let rx = crate::requests::buy(cookie, user, collectible, price);
     cx.spawn(async move |this, cx| {
         let done = rx.await.unwrap_or_else(|_| Err(String::new()));
         let _ = this.update(cx, |r, cx| {
@@ -3001,7 +3001,7 @@ fn try_on(r: &mut Root, cx: &mut Context<Root>) {
     item.trying = true;
     item.on_me = true;
     item.tried = None;
-    let rx = roblox::run(move || roblox::try_on(&cookie, id));
+    let rx = crate::requests::try_on(cookie, id);
     reply(rx, cx, move |r, got, cx| {
         if let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id) {
             i.trying = false;
@@ -3416,7 +3416,7 @@ fn page(r: &mut Root, cx: &mut Context<Root>) {
     r.profile.page_ask = ticket;
     let (cat, sort) = (r.profile.cat, r.profile.sort);
     let by = filters(cat, sort, !q.is_empty());
-    let rx = roblox::run(move || roblox::catalog(&ask, &cursor, &by));
+    let rx = crate::requests::catalog(ask, cursor, by);
     reply(rx, cx, move |r, got, cx| {
         // A page for words, or filters, no longer asked is dropped; so is one overtaken by a newer ask (the same
         // words asked again after others: their first page would come twice).

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+
 
 use super::App;
 use crate::core::base::{Cancel, Stamp};
@@ -110,13 +110,13 @@ impl App {
     }
 
     /// The minutes kept for `user_id` and the first day kept ("" for none): {minutes, since}.
-    pub fn screen_time_of(&self, user_id: i64) -> Value {
+    pub fn screen_time_of(&self, user_id: i64) -> bk_base::reply::ScreenTime {
         let (minutes, since) = self
             .vault(|d| d.screen_time.get(&user_id).map(|days| (days.values().sum::<i64>(), days.keys().next().cloned().unwrap_or_default())))
             .ok()
             .flatten()
             .unwrap_or_default();
-        json!({ "minutes": minutes, "since": since })
+        bk_base::reply::ScreenTime { minutes, since }
     }
 }
 

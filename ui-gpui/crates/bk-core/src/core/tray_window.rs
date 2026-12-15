@@ -18,7 +18,7 @@ use std::{
     sync::atomic::{AtomicIsize, Ordering},
 };
 
-use serde_json::{Value, json};
+use bk_base::events::{CoreEvent, TrayView, TrayAction};
 use windows_sys::Win32::{
     Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute},
     UI::{
@@ -259,48 +259,42 @@ impl TrayWindow {
         }
     }
 
-    fn id_of(o: &Value) -> Guid {
-        o.get("id").and_then(Value::as_str).and_then(|s| Guid::parse_str(s).ok()).unwrap_or(Guid::nil())
-    }
-
-    pub fn act(&self, a: &Value) {
-        let what = a.get("what").and_then(Value::as_str).unwrap_or("");
+    pub fn act(&self, what: TrayAction) {
+        use TrayAction::*;
         let ev = |f: &dyn Fn(&TrayEvents)| f(&self.events.borrow());
         match what {
-            "open" => {
+            Open => {
                 self.hide_tray();
                 ev(&|e| if let Some(f) = &e.open_clicked { f() });
             }
-            "mini" => {
+            Mini => {
                 self.hide_tray();
                 ev(&|e| if let Some(f) = &e.mini_clicked { f() });
             }
             // Turning Multi-Roblox on with a vault: Bloxkeep comes up and asks its question there (App::tray_multi).
-            "multiAsk" => {
+            MultiAsk => {
                 self.hide_tray();
                 ev(&|e| if let Some(f) = &e.open_clicked { f() });
                 ev(&|e| if let Some(f) = &e.multi_clicked { f(false) });
             }
-            "multi" => {
-                let on = a.get("on") == Some(&Value::Bool(true));
+            Multi { on } => {
                 ev(&|e| if let Some(f) = &e.multi_clicked { f(on) });
                 self.push();
             }
-            "account" | "preset" | "panel" | "closeClient" => {
-                let id = TrayWindow::id_of(a);
+            Account { id } | Preset { id } | Panel { id } | CloseClient { id } => {
                 if id.is_nil() {
                     return;
                 }
                 match what {
-                    "account" => {
+                    Account { id } => {
                         self.hide_tray();
                         ev(&|e| if let Some(f) = &e.account_clicked { f(id) });
                     }
-                    "preset" => {
+                    Preset { id } => {
                         self.hide_tray();
                         ev(&|e| if let Some(f) = &e.preset_clicked { f(id) });
                     }
-                    "panel" => {
+                    Panel { id } => {
                         self.hide_tray();
                         ev(&|e| if let Some(f) = &e.panel_clicked { f(id) });
                     }
@@ -310,11 +304,11 @@ impl TrayWindow {
                     }
                 }
             }
-            "newRoblox" => {
+            NewRoblox => {
                 self.hide_tray();
                 ev(&|e| if let Some(f) = &e.new_roblox_clicked { f() });
             }
-            "closeAll" => {
+            CloseAll => {
                 // From the panel, after its second click: it stays, showing the windows go. From the menu: done.
                 ev(&|e| if let Some(f) = &e.close_all_clicked { f() });
                 if *self.mode.borrow() == "menu" {
@@ -323,36 +317,31 @@ impl TrayWindow {
                     self.push();
                 }
             }
-            "show" => {
-                let Some(pid) = a.get("pid").and_then(Value::as_f64) else { return };
+            Show { pid } => {
                 self.hide_tray();
-                let pid = pid as i32;
                 ev(&|e| if let Some(f) = &e.show_client_clicked { f(pid) });
             }
-            "quit" => {
+            Quit => {
                 self.hide_tray();
                 ev(&|e| if let Some(f) = &e.quit_clicked { f() });
             }
-            "hide" => self.hide_tray(),
-            _ => {}
+            Hide => self.hide_tray(),
         }
     }
 
     /// What the interface draws: which part, the state now, the theme and the language. On the core's thread (the
     /// App's TrayState, TrayPictureUrl and TrayCustomTheme).
-    pub fn message(app: &App, mode: &str, opened: i32, mini_open: bool) -> Value {
+    pub fn message(app: &App, mode: &str, opened: i32, mini_open: bool) -> TrayView {
+        use bk_base::events::{TrayAccount, TrayClient, TrayMacro, TrayPreset, TrayState};
         let s = app.tray_state();
-        let state = json!({
-            "open": s.open, "multi": s.multi, "multiOnly": s.multi_only, "robloxCount": s.roblox_count, "ramMb": s.ram_mb, "miniOpen": mini_open,
-            "presets": s.presets.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>(),
-            "accounts": s.accounts.as_deref().unwrap_or(&[]).iter().map(|(id, name, running)| json!({ "id": id, "name": name, "running": running, "avatar": app.tray_picture_url(*id) })).collect::<Vec<_>>(),
-            "macros": s.macros.as_deref().unwrap_or(&[]).iter().map(|(id, name, shown, state)| json!({ "id": id, "name": name, "shown": shown, "state": state })).collect::<Vec<_>>(),
-            "clients": s.clients.as_deref().unwrap_or(&[]).iter().map(|x| json!({ "id": x.id, "name": x.name, "game": x.game, "pid": x.pid, "ramMb": x.ram_mb, "avatar": app.tray_picture_url(x.id) })).collect::<Vec<_>>(),
-        });
-        json!({
-            "type": "event", "name": "tray",
-            "data": { "mode": mode, "opened": opened, "state": state, "theme": themes::current().id, "customTheme": app.tray_custom_theme(), "language": l::language() },
-        })
+        let state = TrayState {
+            open: s.open, multi: s.multi, multi_only: s.multi_only, roblox_count: s.roblox_count.into(), ram_mb: s.ram_mb, mini_open,
+            presets: s.presets.into_iter().map(|(id, name)| TrayPreset { id: id.to_string(), name }).collect(),
+            accounts: s.accounts.unwrap_or_default().into_iter().map(|(id, name, running)| TrayAccount { id: id.to_string(), name, running, avatar: app.tray_picture_url(id) }).collect(),
+            macros: s.macros.unwrap_or_default().into_iter().map(|(id, name, shown, state)| TrayMacro { id: id.to_string(), name, shown, state }).collect(),
+            clients: s.clients.unwrap_or_default().into_iter().map(|x| TrayClient { id: x.id.to_string(), name: x.name, game: x.game, pid: x.pid, ram_mb: x.ram_mb, avatar: app.tray_picture_url(x.id) }).collect(),
+        };
+        TrayView { mode: mode.into(), opened: opened.into(), state, theme: themes::current().id.to_string(), custom_theme: app.tray_custom_theme(), language: l::language().to_string() }
     }
 
     /// What the interface draws now: on open, after a click and on the refresh. The corners follow a theme change.
@@ -368,7 +357,7 @@ impl TrayWindow {
         let mode = self.mode.borrow().clone();
         let opened = self.opened.get();
         let mini_open = self.mini_open.borrow().as_ref().is_some_and(|f| f());
-        rt::post(move || App::with(|app| gpui_host::post(gpui_host::Message::Event("tray".to_string(), TrayWindow::message(app, &mode, opened, mini_open)["data"].take()))));
+        rt::post(move || App::with(|app| gpui_host::post(gpui_host::Message::Event(CoreEvent::Tray(Box::new(TrayWindow::message(app, &mode, opened, mini_open)))))));
     }
 
     /// The size the interface drew (its own pixels) and the size of the window it drew in. An opening (`opened`)

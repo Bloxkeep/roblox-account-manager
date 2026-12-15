@@ -142,7 +142,7 @@ pub fn pulse(r: &mut Root, cx: &mut Context<Root>) {
     }
     told.1 = now;
     let session = told.0.clone();
-    let rx = crate::roblox::run(move || crate::roblox::pulse(&cookie, &session));
+    let rx = crate::requests::pulse(cookie, session);
     cx.background_executor()
         .spawn(async move {
             if let Ok(Ok(())) = rx.await {

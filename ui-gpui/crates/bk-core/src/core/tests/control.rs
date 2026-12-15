@@ -20,7 +20,10 @@ async fn ask(port: u16, key: &str, origin: bool, body: Value) -> (u16, Value) {
         let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) else { return (0, Value::Null) };
         let _ = s.set_read_timeout(Some(Duration::from_secs(20)));
         let extra = if origin { "Origin: https://example.com\r\n" } else { "" };
-        let _ = write!(s, "POST /call HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Bloxkeep-Key: {key}\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        // Rejected requests get a reply as soon as the headers arrive. Send this small test request
+        // together so a separate body write doesn't race the server closing the connection.
+        let request = format!("POST /call HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Bloxkeep-Key: {key}\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        s.write_all(request.as_bytes()).expect("send the test request");
         let mut text = String::new();
         let _ = s.read_to_string(&mut text);
         let status = text.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);

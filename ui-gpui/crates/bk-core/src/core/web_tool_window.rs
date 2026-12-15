@@ -694,12 +694,12 @@ impl WebToolWindow {
     // ───────────────────────── messages ─────────────────────────
 
     /// An event to the page, as the app's page got them: by name, with its data.
-    pub fn send_event(&self, name: &str, data: Value) {
+    pub fn send_event(&self, payload: bk_base::events::ToolPayload) {
         let id = self.page_id.get();
         if id == 0 || self.child.get() == 0 {
             return;
         }
-        tool_page::event(id, name, data);
+        tool_page::event(id, payload);
     }
 
     /// The page's messages: { cmd, args }.

@@ -1,7 +1,7 @@
 //! AppController.Authenticator.cs: authenticator (2-step) codes per account (`totp`). The key sits in the vault, encrypted like
 //! the password, and never goes to the page or the log: the page gets only the current code (edit form, "Copy 2FA code", the
 //! sign-in's code box). Anyone with the master password can make codes; the edit form says so.
-use serde_json::{Value, json};
+use bk_base::reply::TotpNow;
 
 use super::App;
 use crate::core::base::{Fail, Guid, Res, Stamp};
@@ -32,22 +32,28 @@ impl App {
     }
 
     /// The code of the moment and the seconds it has left: all the page ever gets from a key.
-    pub fn code_dto(key: &TotpKey) -> Value {
+    pub fn code_dto(key: &TotpKey) -> TotpNow {
         let now = Stamp::utc_now();
-        json!({ "ok": true, "code": totp::code(key, now), "seconds": totp::seconds_left(key, now), "period": key.period })
+        TotpNow {
+            ok: true,
+            code: Some(totp::code(key, now)),
+            seconds: Some(totp::seconds_left(key, now) as u64),
+            period: Some(key.period),
+            error: None,
+        }
     }
 
     /// The edit form's live code for the key saved with an account.
-    pub fn authenticator_code(&self, id: Guid) -> Res<Value> {
+    pub fn authenticator_code(&self, id: Guid) -> Res<TotpNow> {
         let key = self.account(id)?.authenticator.ok_or_else(|| Fail::user(l::t("This account has no authenticator key.")))?;
         Ok(App::code_dto(&key))
     }
 
     /// A key being typed: whether it reads and its current code, to compare with the app before saving. Nothing is kept.
-    pub fn check_authenticator(input: &str) -> Value {
+    pub fn check_authenticator(input: &str) -> TotpNow {
         match totp::parse(Some(input)) {
             (Some(key), _, _) => App::code_dto(&key),
-            (None, problem, detail) => json!({ "ok": false, "error": App::authenticator_problem(problem, &detail) }),
+            (None, problem, detail) => TotpNow { error: Some(App::authenticator_problem(problem, &detail)), ..Default::default() },
         }
     }
 
@@ -72,7 +78,7 @@ impl App {
 
     /// The code for the sign-in's 2-step box, filled in for the person, who still presses Verify: Bloxkeep never sends a
     /// code by itself, nor tries another after Roblox refused one.
-    pub fn login_two_step_code(&self) -> Res<Value> {
+    pub fn login_two_step_code(&self) -> Res<TotpNow> {
         self.vault(|_| ())?;
         let prompt = self.accounts.two_step.borrow().clone();
         let key = prompt.and_then(|p| {

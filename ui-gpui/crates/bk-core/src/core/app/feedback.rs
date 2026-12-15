@@ -226,7 +226,7 @@ impl App {
     }
 
     /// Exactly what Send would send, as the person reads it.
-    pub fn feedback_preview(&self, a: &FeedbackAsk) -> Res<Value> {
+    pub fn feedback_preview(&self, a: &FeedbackAsk) -> Res<bk_base::reply::FeedbackPreview> {
         let f = self.read_feedback(a)?;
         let nl = "\r\n"; // Environment.NewLine
         let mut lines = String::new();
@@ -259,7 +259,7 @@ impl App {
             }
         }
         lines += nl;
-        Ok(json!({ "preview": lines.trim_end() }))
+        Ok(bk_base::reply::FeedbackPreview { preview: lines.trim_end().to_owned() })
     }
 
     pub async fn send_feedback(self: &Rc<Self>, a: &FeedbackAsk) -> Res<Value> {

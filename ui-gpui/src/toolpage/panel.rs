@@ -45,7 +45,7 @@ struct List {
 }
 
 pub struct Panel {
-    data: Value,
+    data: PanelView,
     id: String,
     pub pill: bool,
     tab: Option<String>,
@@ -85,11 +85,11 @@ fn strs(v: Option<&Value>) -> Vec<String> {
 }
 
 impl Panel {
-    pub fn new(data: Value) -> Panel {
-        let id = data.pointer("/macro/id").and_then(Value::as_str).unwrap_or_default().to_string();
-        let pill = data.get("pill").and_then(Value::as_bool).unwrap_or(false);
+    pub fn new(data: PanelView) -> Panel {
+        let id = data.r#macro.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+        let pill = data.pill;
         let mut p = Panel {
-            data: Value::Null,
+            data: PanelView::default(),
             id: id.clone(),
             pill,
             tab: TABS.with(|t| t.borrow().get(&id).cloned()),
@@ -116,12 +116,12 @@ impl Panel {
     }
 
     /// Another macro: drawn afresh (the page keyed its view by the macro).
-    pub fn is_for(&self, data: &Value) -> bool {
-        data.pointer("/macro/id").and_then(Value::as_str).unwrap_or_default() == self.id
+    pub fn is_for(&self, data: &PanelView) -> bool {
+        data.r#macro.get("id").and_then(Value::as_str).unwrap_or_default() == self.id
     }
 
     /// The core's next "panel": a number's value it answered replaces what was moved here meanwhile.
-    pub fn set(&mut self, data: Value, cx: &mut Context<ToolPage>) {
+    pub fn set(&mut self, data: PanelView, cx: &mut Context<ToolPage>) {
         let old: HashMap<String, (Value, Value)> = options(&self.data).iter().map(|o| (s(o, "name"), (o.get("value").cloned().unwrap_or(Value::Null), o.get("shown").cloned().unwrap_or(Value::Null)))).collect();
         for o in options(&data) {
             let name = s(o, "name");
@@ -135,16 +135,16 @@ impl Panel {
     }
 
     /// A change the core refused: under its row, or in the status line.
-    pub fn error(&mut self, data: Value, cx: &mut Context<ToolPage>) {
-        let text = s(&data, "text");
-        match data.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()) {
+    pub fn error(&mut self, data: PanelError, cx: &mut Context<ToolPage>) {
+        let text = data.text;
+        match data.name.as_deref().filter(|n| !n.is_empty()) {
             Some(n) => self.hint(n, text, ERROR_FOR, cx),
             None => self.say(text, true, ERROR_FOR, cx),
         }
     }
 
     fn now(&self) -> &Value {
-        self.data.get("now").unwrap_or(&Value::Null)
+        &self.data.now
     }
     fn state(&self) -> String {
         s(self.now(), "state")
@@ -237,8 +237,8 @@ impl Panel {
     }
 }
 
-fn options(data: &Value) -> Vec<&Value> {
-    data.pointer("/macro/options").and_then(Value::as_array).map(|l| l.iter().collect()).unwrap_or_default()
+fn options(data: &PanelView) -> Vec<&Value> {
+    data.r#macro.get("options").and_then(Value::as_array).map(|l| l.iter().collect()).unwrap_or_default()
 }
 
 fn panel(t: &mut ToolPage) -> Option<&mut Panel> {
@@ -516,7 +516,7 @@ pub fn key(t: &mut ToolPage, key: &str, window: &mut Window, cx: &mut Context<To
 }
 
 /// A list's rows: its choices, after "All" and "None" when it ticks several.
-fn list_rows(data: &Value, l: &List, all_none: &[String; 2]) -> Vec<String> {
+fn list_rows(data: &PanelView, l: &List, all_none: &[String; 2]) -> Vec<String> {
     let choices = options(data).into_iter().find(|o| s(o, "name") == l.name).map(|o| strs(o.get("choices"))).unwrap_or_default();
     if l.many {
         let mut v = all_none.to_vec();
@@ -667,7 +667,7 @@ fn run_button(t: &ToolPage, p: &Panel, wide: bool, cx: &mut Context<ToolPage>) -
     let off = !running && blocked.is_some();
     let link = t.link;
     let (ground, over, ink) = if running { (c(BAD), mix(c(BAD), c(WHITE), 0.12), c(WHITE)) } else { (c(FACE), c(FACE_HI), c(INK)) };
-    let hotkey = p.data.pointer("/macro/hotkey").and_then(Value::as_i64).filter(|_| p.now().get("hotkeysOn").and_then(Value::as_bool).unwrap_or(false)).map(|n| format!("Ctrl+Alt+{n}"));
+    let hotkey = p.data.r#macro.get("hotkey").and_then(Value::as_i64).filter(|_| p.now().get("hotkeysOn").and_then(Value::as_bool).unwrap_or(false)).map(|n| format!("Ctrl+Alt+{n}"));
     let words = t.t(if running { "macro.stop" } else { "macro.run" });
     let mut b = hot(if wide { "pn-run" } else { "pn-run-pill" })
         .tones(ground, over)
@@ -713,11 +713,11 @@ fn run_button(t: &ToolPage, p: &Panel, wide: bool, cx: &mut Context<ToolPage>) -
 
 pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> AnyElement {
     let Body::Panel(p) = &t.body else { return div().into_any_element() };
-    if p.data.get("macro").is_none_or(Value::is_null) || p.now().is_null() {
+    if p.data.r#macro.is_null() || p.now().is_null() {
         return div().into_any_element();
     }
     let link = t.link;
-    let name = p.data.pointer("/macro/name").and_then(Value::as_str).unwrap_or_default().to_string();
+    let name = p.data.r#macro.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
     let light = div().size(px(8.)).flex_none().rounded_full().bg(state_tone(&p.state(), p.editing()));
     let from = Rc::new(Cell::new(None));
 
@@ -804,7 +804,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         return pill.into_any_element();
     }
 
-    let tabs: Vec<String> = strs(p.data.pointer("/macro/tabs")).into_iter().collect::<Vec<_>>();
+    let tabs: Vec<String> = strs(p.data.r#macro.get("tabs")).into_iter().collect::<Vec<_>>();
     let tabs = if tabs.len() >= 2 { tabs } else { Vec::new() };
     let shown_tab = p.tab.clone().filter(|x| tabs.contains(x)).or_else(|| tabs.first().cloned());
 
@@ -890,8 +890,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
 
     // The counters, and the clock of a run going on.
     let counters: Vec<(String, String)> = p
-        .data
-        .pointer("/macro/counters")
+        .data.r#macro.get("counters")
         .and_then(Value::as_array)
         .map(|l| l.iter().map(|c| (s(c, "name"), s(c, "label"))).filter(|(n, _)| now.get("counters").and_then(|m| m.get(n)).is_some()).collect())
         .unwrap_or_default();
@@ -993,7 +992,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         );
 
     let has_settings = all.iter().any(|o| s(o, "kind") != "heading");
-    let areas = p.data.pointer("/macro/areasCount").and_then(Value::as_i64).unwrap_or(0);
+    let areas = p.data.r#macro.get("areasCount").and_then(Value::as_i64).unwrap_or(0);
     let foot = (areas > 0 || has_settings).then(|| {
         let editing = p.editing();
         let has_window = p.has_window();
@@ -1551,3 +1550,5 @@ fn spot_field(t: &ToolPage, p: &Panel, o: &Value, cx: &mut Context<ToolPage>) ->
         })))
         .into_any_element()
 }
+
+use bk_base::events::{PanelView, PanelError};

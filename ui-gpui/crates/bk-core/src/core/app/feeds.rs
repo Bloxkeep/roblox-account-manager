@@ -11,7 +11,7 @@ use std::{
     rc::Rc,
 };
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use url::Url;
 
@@ -201,7 +201,7 @@ impl App {
 
     /// The page's list of news changed (it asks for it with feedCards and hears of it here); the badge too.
     pub fn feeds_changed(&self) {
-        self.emit("feedCards", self.feed_cards_dto());
+        self.emit(CoreEvent::FeedCards(self.feed_cards_dto()));
         self.push_state();
     }
 
@@ -307,25 +307,18 @@ impl App {
         }
     }
 
-    pub fn feed_cards_dto(&self) -> Value {
-        Value::Array(
-            self.feeds
-                .feed_cards
-                .borrow()
-                .iter()
-                .map(|c| {
-                    json!({
-                        "id": c.id, "src": c.src, "game": c.game, "at": c.at, "title": c.title, "text": c.text,
-                        // PORT: a null field failed the C# here; it is left out.
-                        "fields": c.fields.iter().flatten().map(|f| json!({ "name": f.name, "value": f.value })).collect::<Vec<_>>(),
-                        "picture": App::discord_picture(c.picture.as_deref()), "image": App::discord_picture(c.image.as_deref()),
-                        "author": c.author.as_ref().filter(|by| !by.name.is_empty()).map(|by| json!({ "name": by.name, "icon": App::discord_picture(by.icon.as_deref()), "url": by.url })),
-                        "link": c.link, "color": c.color, "until": c.until,
-                        "blocks": c.blocks, "spoiler": c.spoiler,
-                    })
-                })
-                .collect(),
-        )
+    pub fn feed_cards_dto(&self) -> Vec<bk_base::events::FeedCard> {
+        use bk_base::events::{FeedAuthor, FeedCard, FeedField};
+        self.feeds.feed_cards.borrow().iter().map(|c| FeedCard {
+            id: c.id.clone(), src: c.src.clone(), game: c.game.clone(), at: c.at,
+            title: c.title.clone(), text: c.text.clone(),
+            fields: c.fields.iter().flatten().map(|f| FeedField { name: f.name.clone(), value: f.value.clone() }).collect(),
+            picture: App::discord_picture(c.picture.as_deref()), image: App::discord_picture(c.image.as_deref()),
+            author: c.author.as_ref().filter(|by| !by.name.is_empty()).map(|by| FeedAuthor {
+                name: by.name.clone(), icon: App::discord_picture(by.icon.as_deref()), url: by.url.clone(),
+            }),
+            link: c.link.clone(), color: c.color, until: c.until, blocks: c.blocks.clone(), spoiler: c.spoiler,
+        }).collect()
     }
 
     /// A link in a piece of news (a button, a masked link, its title): opened in the browser, if it is one of the news's
@@ -460,3 +453,5 @@ impl App {
         Ok(Value::Null)
     }
 }
+
+use bk_base::events::CoreEvent;

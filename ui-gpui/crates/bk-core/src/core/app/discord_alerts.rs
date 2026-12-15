@@ -128,7 +128,7 @@ impl App {
                         "drop" if starts("{0} couldn't get into that server") => (self.dt("Couldn't get into the server, joining another"), None, webhook::YELLOW),
                         "drop" if starts("{0} couldn't get into the game") => (self.dt("Couldn't get into the game, trying again"), escaped_why(), webhook::YELLOW),
                         "drop" if starts("{0} can't get into the game: Roblox wants a check") => {
-                            (self.dt("Roblox wants a bot check, not trying again"), escaped_why(), webhook::RED)
+                            (self.dt("Waiting for manual Roblox verification"), escaped_why(), webhook::RED)
                         }
                         "drop" if starts("{0} can't get into the game") => (self.dt("Roblox won't let it in, not trying again"), escaped_why(), webhook::RED),
                         "drop" => (self.dt("Disconnected, rejoining"), None, webhook::YELLOW),

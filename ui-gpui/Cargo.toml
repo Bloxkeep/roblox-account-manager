@@ -107,14 +107,15 @@ gpui-pre-windows = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }
-windows = { workspace = true, optional = true }
+# mem_tally reads DXGI memory usage in every Windows build.
+windows = { workspace = true }
 windows-core = { workspace = true, optional = true }
 
 [features]
 # The Rust core (bk-core), joined in: `cargo check --features core`.
-core = ["dep:bk-core", "bk-base/core", "dep:tungstenite", "dep:backtrace", "dep:windows", "dep:windows-core", "serde_json/preserve_order", "image/jpeg", "image/gif", "image/bmp", "image/webp"]
+core = ["dep:bk-core", "bk-base/core", "dep:tungstenite", "dep:backtrace", "dep:windows-core", "serde_json/preserve_order", "image/jpeg", "image/gif", "image/bmp", "image/webp"]
 # GPUI draws the hidden window into a picture (its test support): --shot, for checking screens without showing a window.
-shot = ["bk-base/shot", "dep:gpui-pre", "gpui-pre-windows/test-support", "dep:windows", "dep:windows-core", "dep:backtrace"]
+shot = ["bk-base/shot", "dep:gpui-pre", "gpui-pre-windows/test-support", "dep:windows-core", "dep:backtrace"]
 
 [build-dependencies]
 embed-resource = "=3.0.12"
@@ -144,6 +145,9 @@ incremental = true
 # it with another app in front drew 30 or 20 frames a second instead of every refresh (2026-11-30).
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
+# GPUI 0.3.16's inspector uses unstable str::trim_prefix in debug builds.
+# The local copy uses strip_prefix so the inspector also builds on Rust 1.99.1.
+gpui-pre-macros = { path = "vendor/gpui-pre-macros" }
 # GPUI's Windows renderer with surfaces drawn (vendor/gpui-pre-windows/src/directx_renderer.rs, draw_surfaces): a
 # Direct3D texture another device fills, shared by handle, so Wallpaper Engine's live wallpaper goes from its capture
 # to the screen without passing through memory (window_capture.rs › run_shared; 2026-11-18).

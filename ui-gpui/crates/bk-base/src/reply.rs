@@ -4,6 +4,260 @@
 use serde::{Deserialize, Serialize};
 
 use crate::base::Guid;
+use crate::state::State;
+
+/// The first getState reply also carries the view saved when the window was closed.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct InitialState {
+    #[serde(default)]
+    pub resume: bool,
+    pub view: Option<String>,
+    pub state: Box<State>,
+}
+
+/// A state can be large. Move it directly to the window and serialize only for JSON callers.
+/// The request determines how to decode a pipe reply, since even an empty object can be a State.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum CommandReply {
+    Initial(InitialState),
+    State(Box<State>),
+    Empty,
+    Flag(bool),
+    Text(String),
+    Number(serde_json::Number),
+    Id(Guid),
+    BrowserAdded(BrowserAdded),
+    QuickLoginShown(QuickLoginShown),
+    QuickLoginState(QuickLoginState),
+    LoginState(LoginState),
+    TotpNow(TotpNow),
+    CopyResult(CopyResult),
+    MacroQueued(MacroQueued),
+    MacroPicture(MacroPicture),
+    GamePick(GamePick),
+    MacroTrial(MacroTrial),
+    MacroTemplates(MacroTemplates),
+    MacroExport(MacroExport),
+    LaunchResult(LaunchResult),
+    AddResult(AddResult),
+    PlayerFound(PlayerFound),
+    AccountsChecked(AccountsChecked),
+    PresenceSkipped(PresenceSkipped),
+    ThemeExported(ThemeExported),
+    RobloxSession(RobloxSession),
+    ConsoleSnapshot(ConsoleSnapshot),
+    FeedbackPreview(FeedbackPreview),
+    ModRestore(ModRestore),
+    ModFile(ModFile),
+    ScreenTime(ScreenTime),
+    FriendAction(FriendAction),
+    GameAccess(GameAccess),
+    ServerFacts(ServerFacts),
+    GameLists(GameLists),
+    ServerCode(ServerCode),
+    TodayStrips(TodayStrips),
+    GameIcons(GameIcons),
+    Releases(Vec<crate::state::ReleaseDto>),
+    FeedCards(Vec<crate::events::FeedCard>),
+    SavedServer(crate::state::SavedServerDto),
+    Games(Vec<GameRow>),
+    ImportedMacro(crate::macro_doc::MacroDraft),
+    ActivityPage(ActivityPage),
+    PlayHistory(crate::history::PlayHistory),
+    CommunityInfo(CommunityInfo),
+    SocialLinks(Vec<SocialLink>),
+    Json(serde_json::Value),
+}
+
+impl CommandReply {
+    pub fn into_json(self) -> serde_json::Result<serde_json::Value> {
+        match self {
+            Self::Json(v) => Ok(v),
+            other => serde_json::to_value(other),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConsoleLine {
+    pub id: u64,
+    /// Unix seconds: the first time, and the last time when said again.
+    pub at: i64,
+    pub last: i64,
+    /// "error", "warn", "note", or an activity's kind ("launched", "disconnected", "rejoined"…).
+    pub kind: String,
+    /// Who said it: the part before the first ": " of a short note ("Rejoin", "Bot check"), else "Bloxkeep".
+    pub source: String,
+    /// The account's name, for an activity line (never written to a file).
+    pub account: String,
+    /// How it reads: "bad" (an error), "warn" (a drop, signed out), "ok", "info", "note".
+    pub tone: String,
+    pub text: String,
+    pub times: u32,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ConsoleSnapshot {
+    pub version: u64,
+    pub lines: Vec<ConsoleLine>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FeedbackPreview {
+    pub preview: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ModRestore {
+    pub back: i64,
+    pub left: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ModFile {
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ScreenTime {
+    pub minutes: i64,
+    pub since: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FriendAction {
+    pub ok: bool,
+    pub held: bool,
+    pub http: i32,
+    pub codes: Vec<i32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GameAccess {
+    pub price: i64,
+    pub must_buy: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ServerFacts {
+    pub facts: Vec<ServerFact>,
+    pub newest: i64,
+    pub blocked: bool,
+    pub stopped: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ServerFact {
+    pub job_id: String,
+    pub version: i64,
+    pub started: i64,
+    pub cc: Option<String>,
+    pub city: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GameRow {
+    pub place_id: i64,
+    pub universe_id: i64,
+    pub name: String,
+    pub playing: i64,
+    pub icon_url: Option<String>,
+    pub pinned: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GameLists {
+    pub recent: Vec<GameRow>,
+    pub pinned: Vec<GameRow>,
+    pub favorites: Vec<GameRow>,
+    pub popular: Vec<GameRow>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ServerCode {
+    pub code: String,
+}
+
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TodayStrips {
+    pub since: crate::base::Stamp,
+    pub now: crate::base::Stamp,
+    pub rows: std::collections::BTreeMap<String, Vec<[i32; 3]>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GameIcons(pub std::collections::BTreeMap<i64, String>);
+
+impl GameLists {
+    pub fn rows(&self, key: &str) -> &[GameRow] {
+        match key {
+            "recent" => &self.recent,
+            "pinned" => &self.pinned,
+            "favorites" => &self.favorites,
+            "popular" => &self.popular,
+            _ => &[],
+        }
+    }
+}
+
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityPage {
+    pub total: usize,
+    pub entries: Vec<ActivityRow>,
+    pub accounts: Vec<ActivityAccount>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityAccount {
+    pub id: String,
+    pub label: String,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityRow {
+    pub at: crate::base::Stamp,
+    pub kind: String,
+    pub group: String,
+    pub tone: String,
+    pub account_id: Option<String>,
+    pub account: Option<String>,
+    pub text: String,
+}
+
+
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CommunityInfo {
+    pub name: String,
+    pub description: String,
+    pub members: Option<i64>,
+    pub approval: bool,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SocialLink {
+    pub url: String,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    pub title: Option<String>,
+}
 
 /// What a launch (Play, a preset, a join) did. `needs_confirm`: nothing was opened yet: `message` says what to look
 /// at before opening anyway. `notice`: something the person should know that isn't an error (no server had room).
@@ -79,4 +333,326 @@ pub struct PresenceSkipped {
 #[serde(default)]
 pub struct ThemeExported {
     pub saved: String,
+}
+
+/// One browser window can add several accounts before it closes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BrowserAdded {
+    pub added: Vec<AddResult>,
+}
+
+/// quickLoginStart: the code to type on a signed-in phone, its QR picture and how long it lasts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QuickLoginShown {
+    pub code: String,
+    pub qr: Option<String>,
+    pub seconds: Option<u64>,
+}
+
+/// quickLoginPoll. A linked phone may have neither a name nor a picture to show.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum QuickLoginState {
+    Waiting { seconds: Option<u64> },
+    Linked { name: Option<String>, picture: Option<String> },
+    Adding,
+    Added { added: AddResult },
+    Cancelled,
+    Expired,
+    None,
+}
+
+/// The next step of a password sign-in. A cancelled attempt returns null instead.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum LoginState {
+    Login { error: String },
+    Finish { error: String },
+    Wait { error: String, seconds: u64 },
+    Captcha {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        closed: bool,
+    },
+    TwoStep { media: Option<String>, methods: Vec<String>, autofill: bool },
+    Sent,
+    Added { added: AddResult },
+}
+
+/// totpCode, totpCheck and loginTwoStepCode: only the current code or an error, never the key.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TotpNow {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// copy: the clipboard contents stay in the core.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CopyResult {
+    pub secret: bool,
+    pub seconds: Option<i32>,
+}
+
+/// The editor's still of the game window and the size it was captured at.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MacroPicture {
+    pub image: String,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// pickOnGame returns null if the user cancelled without picking.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GamePick {
+    pub x: f64,
+    pub y: f64,
+    pub colour: String,
+}
+
+/// runMacro: how many accounts were queued.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MacroQueued {
+    pub queued: i32,
+}
+
+/// The draft ID follows a trial run even before the macro is saved.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacroTrial {
+    pub queued: i32,
+    pub macro_id: Guid,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MacroExport {
+    pub saved: String,
+}
+
+impl FromReply for i64 {
+    fn from_reply(reply: CommandReply) -> Result<Self, String> {
+        match reply {
+            CommandReply::Number(n) | CommandReply::Json(serde_json::Value::Number(n)) => n.as_i64(),
+            _ => None,
+        }.ok_or_else(|| "Expected integer reply".into())
+    }
+}
+
+/// Like SettingsDto::macros, each template retains its editor-specific fields.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MacroTemplates {
+    pub macros: crate::macro_doc::MacroLibrary,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn round_trip<T: Serialize + serde::de::DeserializeOwned>(wire: Value) {
+        let reply: T = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(reply).unwrap(), wire);
+    }
+
+    #[test]
+    fn state_replies_keep_the_existing_json_shapes() {
+        let state = Box::new(State { locked: true, ..State::default() });
+        let wire = json!({ "resume": true, "view": null, "state": state });
+        let first = InitialState { resume: true, view: None, state: state.clone() };
+        assert_eq!(CommandReply::Initial(first).into_json().unwrap(), wire);
+        round_trip::<InitialState>(wire);
+        let bare = CommandReply::State(state).into_json().unwrap();
+        assert_eq!(bare["locked"], true);
+        assert_eq!(bare["accounts"], json!([]));
+        assert!(bare.get("state").is_none());
+        assert_eq!(CommandReply::Json(bare.clone()).into_json().unwrap(), bare);
+    }
+
+    #[test]
+    fn quick_login_keeps_nulls_and_each_poll_status() {
+        round_trip::<QuickLoginShown>(json!({ "code": "ABC", "qr": null, "seconds": 120 }));
+        round_trip::<QuickLoginState>(json!({ "status": "waiting", "seconds": 0 }));
+        round_trip::<QuickLoginState>(json!({ "status": "linked", "name": null, "picture": null }));
+        for status in ["adding", "cancelled", "expired", "none"] {
+            round_trip::<QuickLoginState>(json!({ "status": status }));
+        }
+    }
+
+    #[test]
+    fn both_sign_ins_return_the_same_added_account() {
+        let wire = json!({ "status": "added", "added": { "id": Guid::from_u128(7), "label": "Player", "merged": true } });
+        round_trip::<QuickLoginState>(wire.clone());
+        round_trip::<BrowserAdded>(json!({ "added": [wire["added"], wire["added"]] }));
+        round_trip::<LoginState>(wire);
+        assert!(serde_json::from_value::<QuickLoginState>(json!({ "status": "added" })).is_err());
+    }
+
+    #[test]
+    fn password_sign_in_keeps_the_puzzle_and_two_step_shapes() {
+        round_trip::<Option<LoginState>>(Value::Null);
+        round_trip::<LoginState>(json!({ "status": "captcha" }));
+        round_trip::<LoginState>(json!({ "status": "captcha", "closed": true }));
+        round_trip::<LoginState>(json!({ "status": "twostep", "media": "email", "methods": ["email", "sms"], "autofill": false }));
+        round_trip::<LoginState>(json!({ "status": "sent" }));
+        round_trip::<LoginState>(json!({ "status": "wait", "error": "wait", "seconds": 60 }));
+        for status in ["login", "finish"] {
+            round_trip::<LoginState>(json!({ "status": status, "error": "try again" }));
+        }
+    }
+
+    #[test]
+    fn editor_replies_keep_their_wire_fields() {
+        round_trip::<MacroQueued>(json!({ "queued": 0 }));
+        round_trip::<MacroTrial>(json!({ "queued": 1, "macroId": Guid::from_u128(42) }));
+        round_trip::<MacroPicture>(json!({ "image": "data:", "w": 800, "h": 600 }));
+        round_trip::<GamePick>(json!({ "x": 0.5, "y": 0.75, "colour": "#ffffff" }));
+        round_trip::<Option<GamePick>>(Value::Null);
+        round_trip::<MacroTemplates>(json!({ "macros": [{ "about": "template", "steps": [{ "todo": ["region"] }] }] }));
+    }
+
+    #[test]
+    fn authenticator_keeps_leading_zeroes_and_omits_absent_fields() {
+        round_trip::<CopyResult>(json!({ "secret": false, "seconds": null }));
+        round_trip::<TotpNow>(json!({ "ok": true, "code": "012345", "seconds": 3, "period": 30 }));
+        round_trip::<TotpNow>(json!({ "ok": false, "error": "invalid" }));
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RobloxSession {
+    pub realm: Option<String>,
+    pub id: Option<Guid>,
+    pub user_id: i64,
+    pub cookie: Option<String>,
+}
+impl std::fmt::Debug for RobloxSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RobloxSession(REDACTED)")
+    }
+}
+
+pub trait FromReply: Sized + Send + 'static {
+    fn from_reply(reply: CommandReply) -> Result<Self, String>;
+}
+/// The caller only needs success or failure. Delivery already checked the error channel.
+impl FromReply for () {
+    fn from_reply(_: CommandReply) -> Result<Self, String> { Ok(()) }
+}
+impl<T: FromReply> FromReply for Option<T> {
+    fn from_reply(reply: CommandReply) -> Result<Self, String> {
+        match reply {
+            CommandReply::Empty | CommandReply::Json(serde_json::Value::Null) => Ok(None),
+            other => T::from_reply(other).map(Some),
+        }
+    }
+}
+macro_rules! native {
+    ($($variant:ident : $ty:ty),* $(,)?) => {$(
+        impl From<$ty> for CommandReply {
+            fn from(value: $ty) -> Self { Self::$variant(value) }
+        }
+        impl FromReply for $ty {
+            fn from_reply(reply: CommandReply) -> Result<Self, String> {
+                match reply {
+                    CommandReply::$variant(value) => Ok(value),
+                    CommandReply::Json(data) => serde_json::from_value(data).map_err(|_| concat!("Invalid ", stringify!($variant), " reply").into()),
+                    _ => Err(concat!("Expected ", stringify!($variant), " reply").into()),
+                }
+            }
+        }
+    )*}
+}
+native! {
+    Flag: bool, Text: String, Id: Guid,
+    CommunityInfo: CommunityInfo,
+    SocialLinks: Vec<SocialLink>,
+
+    PlayHistory: crate::history::PlayHistory,
+
+    ActivityPage: ActivityPage,
+
+    ConsoleSnapshot: ConsoleSnapshot,
+    FeedbackPreview: FeedbackPreview,
+    ModRestore: ModRestore,
+    ModFile: ModFile,
+    ScreenTime: ScreenTime,
+    FriendAction: FriendAction,
+    GameAccess: GameAccess,
+    ServerFacts: ServerFacts,
+    GameLists: GameLists,
+    ServerCode: ServerCode,
+    TodayStrips: TodayStrips,
+    GameIcons: GameIcons,
+    Releases: Vec<crate::state::ReleaseDto>,
+    FeedCards: Vec<crate::events::FeedCard>,
+    SavedServer: crate::state::SavedServerDto,
+    Games: Vec<GameRow>,
+    ImportedMacro: crate::macro_doc::MacroDraft,
+
+    BrowserAdded: BrowserAdded,
+    QuickLoginShown: QuickLoginShown,
+    QuickLoginState: QuickLoginState,
+    LoginState: LoginState,
+    TotpNow: TotpNow,
+    CopyResult: CopyResult,
+    MacroQueued: MacroQueued,
+    MacroPicture: MacroPicture,
+    GamePick: GamePick,
+    MacroTrial: MacroTrial,
+    MacroTemplates: MacroTemplates,
+    MacroExport: MacroExport,
+    LaunchResult: LaunchResult,
+    AddResult: AddResult,
+    PlayerFound: PlayerFound,
+    AccountsChecked: AccountsChecked,
+    PresenceSkipped: PresenceSkipped,
+    ThemeExported: ThemeExported,
+    RobloxSession: RobloxSession,
+}
+
+#[cfg(test)]
+mod native_tests {
+    use super::*;
+    #[test]
+    fn typed_and_wire_replies_agree_and_unrelated_replies_fail() {
+        let typed = CommandReply::from(MacroQueued { queued: 3 });
+        let json = serde_json::to_value(&typed).unwrap();
+        assert_eq!(MacroQueued::from_reply(typed).unwrap().queued, 3);
+        assert_eq!(MacroQueued::from_reply(CommandReply::Json(json)).unwrap().queued, 3);
+        assert!(MacroQueued::from_reply(CommandReply::Flag(false)).is_err());
+        assert!(Option::<MacroQueued>::from_reply(CommandReply::Empty).unwrap().is_none());
+        assert_eq!(CommandReply::Empty.into_json().unwrap(), serde_json::Value::Null);
+    }
+    #[test]
+    fn game_lists_move_rows_and_keep_the_legacy_wire_names() {
+        let row = GameRow { place_id: 3, universe_id: 7, name: "Demo".into(), ..GameRow::default() };
+        let lists = GameLists { recent: vec![row], ..GameLists::default() };
+        let before = lists.recent.as_ptr();
+        let reply = CommandReply::from(lists);
+        let wire = serde_json::to_value(&reply).unwrap();
+        let native = GameLists::from_reply(reply).unwrap();
+        assert_eq!(native.recent.as_ptr(), before);
+        assert_eq!(wire["recent"][0]["placeId"], 3);
+        assert_eq!(wire["recent"][0]["universeId"], 7);
+        assert_eq!(GameLists::from_reply(CommandReply::Json(wire)).unwrap(), native);
+    }
+
+    #[test]
+    fn game_icons_and_optional_console_replies_decode_from_the_pipe() {
+        let icons = GameIcons::from_reply(CommandReply::Json(serde_json::json!({"23":"image"}))).unwrap();
+        assert_eq!(icons.0[&23], "image");
+        assert!(Option::<ConsoleSnapshot>::from_reply(CommandReply::Empty).unwrap().is_none());
+        let snapshot = serde_json::json!({"version":99,"lines":[{"id":2,"text":"hello"}]});
+        let got = ConsoleSnapshot::from_reply(CommandReply::Json(snapshot)).unwrap();
+        assert_eq!(got.lines[0].id, 2);
+        assert_eq!(got.version, 99);
+    }
+
 }

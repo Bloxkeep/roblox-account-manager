@@ -3,16 +3,15 @@
 // confirms, the account comes in ("quickLoginPoll": waiting, linked, adding, added, cancelled, expired), then a new code
 // for the next account. Roblox VNG accounts confirm in the Roblox VNG app. Closing forgets the code
 // ("quickLoginCancel") and leaves what was added picked.
+use bk_base::reply::{QuickLoginShown, QuickLoginState};
 use bk_base::cmd::Cmd;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
 
-use crate::{images, kit::*, link::Reply, shell::Root, theme::*};
-use crate::val::s;
+use crate::{images, kit::*, shell::Root, theme::*};
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Phase {
@@ -68,7 +67,7 @@ fn start(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.quick.phase = Phase::Getting;
     window.refresh();
     let realm = if r.quick.vng { "vng" } else { "" };
-    let rx = link.call(Cmd::QuickLoginStart { realm: realm.to_string() });
+    let rx = link.typed::<Option<QuickLoginShown>>(Cmd::QuickLoginStart { realm: realm.to_string() });
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let go = this.update_in(cx, |r, window, _| {
@@ -76,10 +75,15 @@ fn start(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 return false;
             }
             let ok = match answer {
-                Ok(Ok(v)) if v.is_object() => {
-                    r.quick.code = s(&v, "code").to_string();
-                    r.quick.qr = s(&v, "qr").to_string();
-                    r.quick.until = Some(Instant::now() + Duration::from_secs(v.get("seconds").and_then(Value::as_u64).unwrap_or(120)));
+                Ok(Ok(v)) => {
+                    let Some(v) = v else {
+                        r.quick.phase = Phase::Failed;
+                        window.refresh();
+                        return false;
+                    };
+                    r.quick.code = v.code;
+                    r.quick.qr = v.qr.unwrap_or_default();
+                    r.quick.until = Some(Instant::now() + Duration::from_secs(v.seconds.unwrap_or(120)));
                     r.quick.phase = Phase::Waiting;
                     true
                 }
@@ -105,7 +109,7 @@ fn start(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             if !matches!(this.update_in(cx, |r, _, _| r.quick.open && r.quick.code_n == mine), Ok(true)) {
                 break;
             }
-            let answer = link.call(Cmd::QuickLoginPoll).await;
+            let answer = link.typed::<QuickLoginState>(Cmd::QuickLoginPoll).await;
             if !matches!(this.update_in(cx, |r, window, cx| heard(r, mine, answer, window, cx)), Ok(true)) {
                 break;
             }
@@ -115,7 +119,7 @@ fn start(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 }
 
 /// What Roblox said about the code; whether to go on asking about it.
-fn heard(r: &mut Root, mine: u64, answer: Result<Reply, futures::channel::oneshot::Canceled>, window: &mut Window, cx: &mut Context<Root>) -> bool {
+fn heard(r: &mut Root, mine: u64, answer: Result<Result<QuickLoginState, String>, futures::channel::oneshot::Canceled>, window: &mut Window, cx: &mut Context<Root>) -> bool {
     if !r.quick.open || r.quick.code_n != mine {
         return false;
     }
@@ -138,35 +142,33 @@ fn heard(r: &mut Root, mine: u64, answer: Result<Reply, futures::channel::onesho
             return false;
         }
     };
-    let go_on = match s(&v, "status") {
-        "added" => {
-            let a = v.get("added").cloned().unwrap_or(Value::Null);
-            let (id, name) = (s(&a, "id").to_string(), s(&a, "label").to_string());
-            let key = if a.get("merged").and_then(Value::as_bool).unwrap_or(false) { "t.merged" } else { "t.added" };
-            r.toast = Some((r.i18n.tv(key, &[("name", &name)]), "ok".into()));
-            r.quick.added.push((id, name));
+    let go_on = match v {
+        QuickLoginState::Added { added } => {
+            let key = if added.merged { "t.merged" } else { "t.added" };
+            r.toast = Some((r.i18n.tv(key, &[("name", &added.label)]), "ok".into()));
+            r.quick.added.push((added.id.to_string(), added.label));
             r.quick.expired_row = 0;
             // (The next account's code.)
             start(r, window, cx);
             false
         }
-        "linked" => {
+        QuickLoginState::Linked { name, picture } => {
             r.quick.expired_row = 0;
-            r.quick.linked = s(&v, "name").to_string();
-            r.quick.linked_pic = s(&v, "picture").to_string();
+            r.quick.linked = name.unwrap_or_default();
+            r.quick.linked_pic = picture.unwrap_or_default();
             r.quick.phase = Phase::Linked;
             true
         }
-        "adding" => {
+        QuickLoginState::Adding => {
             r.quick.phase = Phase::Adding;
             true
         }
-        "cancelled" => {
+        QuickLoginState::Cancelled => {
             clear(r);
             r.quick.phase = Phase::Cancelled;
             false
         }
-        "expired" | "none" => {
+        QuickLoginState::Expired | QuickLoginState::None => {
             // Renewed quietly a few times; after that it stops asking Roblox until the person comes back.
             r.quick.expired_row += 1;
             if r.quick.expired_row <= 3 {
@@ -177,8 +179,8 @@ fn heard(r: &mut Root, mine: u64, answer: Result<Reply, futures::channel::onesho
             }
             false
         }
-        _ => {
-            if let Some(secs) = v.get("seconds").and_then(Value::as_u64) {
+        QuickLoginState::Waiting { seconds } => {
+            if let Some(secs) = seconds {
                 r.quick.until = Some(Instant::now() + Duration::from_secs(secs));
             }
             r.quick.phase = Phase::Waiting;

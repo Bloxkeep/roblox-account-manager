@@ -2,7 +2,7 @@
 // panel, the accounts in a column beside it, and the line of Roblox's figures at the bottom. It holds what the app
 // sent (state, metrics) and the line to it; the places draw from that.
 use bk_base::cmd::{Cmd, MonitorAreaMsg, MonitorBox, MonitorShown, RobloxConfigPatch, SettingsPatch};
-use bk_base::reply::LaunchResult;
+use bk_base::reply::{BrowserAdded, LaunchResult, MacroQueued};
 use std::time::Duration;
 
 use futures::{StreamExt, channel::mpsc};
@@ -41,7 +41,7 @@ pub enum HomeTab {
 /// model of their own, as GPUI apps keep what changes often apart from the view: the parts that show them read it
 /// (`Root::metrics`), and GPUI draws again those parts alone when new figures come (the status bar, its windows card,
 /// the Accounts page…), never the whole app as when they were Root's.
-pub struct Metrics(std::rc::Rc<Value>);
+pub struct Metrics(std::rc::Rc<bk_base::events::Metrics>);
 
 /// What Spotify plays (media.rs), None when it is closed or plays nothing, in a model of its own as `Metrics` is: a new
 /// song, or a song paused or played, draws again only the parts that show it (the status bar's pill, its card, the
@@ -58,7 +58,7 @@ impl Music {
 /// The Roblox windows as the app sent them last ("monitor": every 1.5 s while Accounts shows their pictures), in a model
 /// of their own as `Metrics` is: what reads them (the Accounts page) is drawn again when they change, not the app.
 pub struct Windows {
-    list: std::rc::Rc<Vec<Value>>,
+    list: std::rc::Rc<Vec<bk_base::events::MonitorTile>>,
     /// Counts the changes, so lists made from the windows know when to be made again.
     changes: u64,
 }
@@ -123,7 +123,7 @@ pub struct Root {
     /// This window's handle, for moving the app's window from the top bar (frame.rs).
     pub hwnd: Option<isize>,
     /// Recent local games for Home and Roblox, derived from their shared session snapshot.
-    pub played: Option<Vec<Value>>,
+    pub played: Option<Vec<crate::history::Played>>,
     played_at: Option<(std::time::Instant, u64)>,
     played_pending: bool,
     played_gen: u64,
@@ -698,7 +698,7 @@ impl Root {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 let topic: String = e.read(cx).value().trim().chars().take(200).collect();
                 if topic != r.state.phone.topic.as_str() {
-                    r.ask(Cmd::SetPhone { topic: Some(topic.to_string()), enabled: None }, cx, |_, _| {});
+                    r.ask_typed::<()>(Cmd::SetPhone { topic: Some(topic.to_string()), enabled: None }, cx, |_, _| {});
                 }
             }
         })
@@ -755,7 +755,7 @@ impl Root {
             got_state: false,
             account_list: std::rc::Rc::new(Vec::new()),
             accounts: cx.new(|_| AccountList(std::rc::Rc::new(Vec::new()))),
-            metrics: cx.new(|_| Metrics(std::rc::Rc::new(Value::Null))),
+            metrics: cx.new(|_| Metrics(Default::default())),
             page: Page::Home,
             acc_search,
             progress: None,
@@ -1217,13 +1217,13 @@ impl Root {
             }
         }));
         if let Some((link, mut events)) = link {
-            let first = link.call(Cmd::GetState);
+            let first = link.initial_state();
             root.link = Some(link);
             root.tasks.push(cx.spawn_in(window, async move |this, cx| {
                 if let Ok(Ok(v)) = first.await {
                     let _ = this.update_in(cx, |r, window, cx| {
-                        r.take_state(v.get("state").cloned().unwrap_or(Value::Null), window, cx);
-                        if let Some(view) = v.get("view").and_then(Value::as_str).and_then(|s| serde_json::from_str::<Value>(s).ok()) {
+                        r.set_state(v.state.into(), window, cx);
+                        if let Some(view) = v.view.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()) {
                             r.resume(&view);
                         }
                     });
@@ -1231,7 +1231,7 @@ impl Root {
                 while let Some(event) = events.next().await {
                     let alive = this.update_in(cx, |r, window, cx| match event {
                         crate::link::Event::State(state) => r.set_state(state, window, cx),
-                        crate::link::Event::Named(name, data) => r.on_event(&name, data, window, cx),
+                        crate::link::Event::Core(event) => r.on_event(event, window, cx),
                     });
                     if alive.is_err() {
                         break;
@@ -1327,7 +1327,7 @@ impl Root {
             match self.link.clone() {
                 Some(link) => {
                     cx.on_next_frame(window, move |_, _, cx| {
-                        let rx = link.call(Cmd::PageShown);
+                        let rx = link.typed::<()>(Cmd::PageShown);
                         answer(rx, cx, |r, _, cx| r.enter(cx));
                     });
                     // (Started here, not on the next frame: a window never shown, as a hidden shot's, gets no frames.)
@@ -1485,7 +1485,7 @@ impl Root {
     /// notify the parts that read them when they differ from the last state; Root itself (every part drawn again) only
     /// when what the frame or every part shows changed (the first state, the language, the lock, the accounts there
     /// or not, the accounts picked, the vault's accounts, what's new shown).
-    fn set_state(&mut self, state: std::sync::Arc<CoreState>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_state(&mut self, state: std::sync::Arc<CoreState>, window: &mut Window, cx: &mut Context<Self>) {
         let mut state = std::sync::Arc::unwrap_or_clone(state);
         let first = !self.got_state;
         self.got_state = true;
@@ -2052,7 +2052,7 @@ impl Root {
         // (counted from 1) open.
         #[cfg(feature = "shot")]
         if let (Ok(id), true) = (std::env::var("BLOXKEEP_SHOT_MACRO"), self.auto.macro_form.is_none() && !self.accounts().is_empty()) {
-            let m = self.state.set().macros.iter().find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())).cloned();
+            let m = self.state.set().macros.editor().iter().find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())).cloned();
             pages::macro_form::open(self, m, window, cx);
             if let Ok(n) = std::env::var("BLOXKEEP_SHOT_STEP").map(|v| v.parse::<usize>().unwrap_or(1)) {
                 pages::macro_form::shot_step(self, n.saturating_sub(1), window, cx);
@@ -2216,7 +2216,7 @@ impl Root {
             .iter()
             .filter_map(|a| Some(a.id.as_str()).map(str::to_string))
             // (Another program's window goes by "win-" and its id, as accounts::others names it.)
-            .chain(windows.iter().map(|w| format!("win-{}", w.get("id").and_then(Value::as_str).unwrap_or_default())))
+            .chain(windows.iter().map(|w| format!("win-{}", w.id)))
             .collect();
         self.selected.retain(|id| ids.contains(id));
     }
@@ -2260,13 +2260,13 @@ impl Root {
 
     /// The figures as the app sent them last (`Metrics`). Read while a part is drawn, that part is drawn again when
     /// new figures come.
-    pub fn metrics(&self, cx: &App) -> std::rc::Rc<Value> {
+    pub fn metrics(&self, cx: &App) -> std::rc::Rc<bk_base::events::Metrics> {
         self.metrics.read(cx).0.clone()
     }
 
     /// The Roblox windows as the app sent them last (`Windows`). Read while a part is drawn, that part is drawn again
     /// when they change.
-    pub fn windows(&self, cx: &App) -> std::rc::Rc<Vec<Value>> {
+    pub fn windows(&self, cx: &App) -> std::rc::Rc<Vec<bk_base::events::MonitorTile>> {
         self.windows.read(cx).list.clone()
     }
 
@@ -2395,21 +2395,21 @@ impl Root {
         }
     }
 
-    fn on_event(&mut self, name: &str, data: Value, window: &mut Window, cx: &mut Context<Self>) {
-        match name {
-            "tray" => crate::tray::show(self, &data, cx),
-            "toolPage" => crate::toolpage::on_event(&mut self.tool_pages, &self.i18n, &data, cx),
-            "macroRecorded" | "macroSeen" | "onGameEdit" => pages::macro_form::on_event(self, name, &data, window, cx),
-            "metrics" => self.metrics.update(cx, |m, cx| {
-                m.0 = std::rc::Rc::new(data);
+    fn on_event(&mut self, event: bk_base::events::CoreEvent, window: &mut Window, cx: &mut Context<Self>) {
+        use bk_base::events::CoreEvent::*;
+        match event {
+            Tray(view) => crate::tray::show(self, *view, cx),
+            ToolPage(page) => crate::toolpage::on_event(&mut self.tool_pages, &self.i18n, page, cx),
+            event @ (MacroRecorded { .. } | MacroSeen { .. } | OnGameEdit(_)) => pages::macro_form::on_event(self, event, window, cx),
+            Metrics(data) => self.metrics.update(cx, |m, cx| {
+                m.0 = std::rc::Rc::new(*data);
                 cx.notify();
             }),
-            "feedCards" => {
-                self.games.cards = data.as_array().cloned();
+            FeedCards(cards) => {
+                self.games.cards = Some(cards);
                 cx.notify();
             }
-            "monitor" => {
-                let list = data.get("tiles").and_then(Value::as_array).cloned().unwrap_or_default();
+            Monitor { tiles: list } => {
                 // (The app sends them at each look, changed or not: the same windows draw nothing again.)
                 if *self.windows.read(cx).list == list {
                     return;
@@ -2426,13 +2426,11 @@ impl Root {
                     cx.notify();
                 }
             }
-            "progress" => {
-                self.progress = data.get("text").and_then(Value::as_str).map(str::to_string);
+            Progress { text } => {
+                self.progress = text;
                 cx.notify();
             }
-            "toast" => {
-                let text = data.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
-                let kind = data.get("kind").and_then(Value::as_str).unwrap_or("info").to_string();
+            Toast { text, kind } => {
                 self.toast_core = Some(text.clone());
                 self.toast = Some((text.clone(), kind));
                 self.toast_n += 1;
@@ -2449,7 +2447,7 @@ impl Root {
             }
             // Multi-Roblox turned on from the tray: Settings › Launching with its question, as its switch there asks
             // (or on at once when the person ticked not to ask again).
-            "askMulti" => {
+            AskMulti => {
                 let skip = self.state.skip_confirm.iter().any(|k| k == "multi");
                 if skip {
                     self.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }));
@@ -2462,12 +2460,12 @@ impl Root {
                 cx.notify();
             }
             // Bloxkeep is about to install an update and start again: the new window comes back on this place.
-            "saveView" => {
+            SaveView => {
                 let view = json!({ "tab": self.page.key() }).to_string();
                 self.send(Cmd::KeepView { view: view.to_string(), restart: true });
             }
             // The app closed the line (it quit, or crashed): nothing here can work without it.
-            "linkClosed" => {
+            LinkClosed => {
                 self.lost = true;
                 cx.notify();
                 cx.spawn(async move |_, cx| {
@@ -2476,7 +2474,7 @@ impl Root {
                 })
                 .detach();
             }
-            _ => {}
+            Settled | EditMacro { .. } => {}
         }
     }
 
@@ -2513,10 +2511,10 @@ impl Root {
             thread_local! { static ASKED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
             if ASKED.with(|a| a.get()).is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(30)) {
                 ASKED.with(|a| a.set(Some(std::time::Instant::now())));
-                let rx = link.call(Cmd::RobloxSignIn { id: None });
+                let rx = link.typed::<bk_base::reply::RobloxSession>(Cmd::RobloxSignIn { id: None });
                 cx.spawn(async move |_, _| {
                     let got = rx.await.ok().and_then(Result::ok);
-                    if let Some(cookie) = got.as_ref().and_then(|v| v.get("cookie")).and_then(serde_json::Value::as_str) {
+                    if let Some(cookie) = got.as_ref().and_then(|v| v.cookie.as_deref()) {
                         crate::game_stats::picture_key(cookie);
                     }
                 })
@@ -2617,7 +2615,7 @@ impl Root {
     }
 
     fn want_play_history(&mut self, link: &crate::link::Link, cx: &mut Context<Self>) {
-        let revision = self.metrics(cx)["playRevision"].as_u64().unwrap_or_default();
+        let revision = self.metrics(cx).play_revision;
         if self.played_pending || self.played_at.is_some_and(|(at, last_revision)| {
             last_revision == revision && at.elapsed() < Duration::from_secs(30)
         }) {
@@ -2626,19 +2624,16 @@ impl Root {
         self.played_pending = true;
         self.played_at = Some((std::time::Instant::now(), revision));
         let generation = self.played_gen;
-        let rx = link.call(Cmd::PlaySessions);
+        let rx = link.typed::<crate::history::PlayHistory>(Cmd::PlaySessions);
         cx.spawn(async move |this, cx| {
-            let got = rx.await.ok().and_then(Result::ok).filter(Value::is_object);
+            let got = rx.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |r, cx| {
                 if r.played_gen != generation || r.locked() {
                     return;
                 }
                 r.played_pending = false;
                 if let Some(raw) = got {
-                    let (sessions, known, now) = crate::history::read(&raw);
-                    r.played = Some(crate::history::recently_played(&sessions, &known, now).into_iter()
-                        .map(|game| json!({ "name": game.name, "place": game.place, "hours": game.hours, "last": game.last }))
-                        .collect());
+                    r.played = Some(crate::history::recently_played(&raw.sessions, &raw.games, raw.now));
                     r.played_ver = r.played_ver.wrapping_add(1);
                     pages::games::set_play_history(r, raw);
                 }
@@ -2658,7 +2653,7 @@ impl Root {
         }
         self.asked_looks.extend(places.iter().copied());
         let asked = places.clone();
-        let rx = crate::roblox::run(move || crate::roblox::looks(&places));
+        let rx = crate::requests::looks(places);
         cx.spawn(async move |this, cx| {
             let got = rx.await.unwrap_or_default();
             // (One not answered may be asked again after a while: a passing failure isn't kept for the session.)
@@ -2726,7 +2721,7 @@ impl Root {
     fn rejoin_run(&mut self, cmd: Cmd, force: bool, rest: Vec<Cmd>, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
         let cmd = cmd.forced(force);
-        let rx = link.call(cmd.clone());
+        let rx = link.typed::<LaunchResult>(cmd.clone());
         answer(rx, cx, move |r, answer, cx| {
             let rest = match answer {
                 Ok(Ok(v)) => r.launch_done(cmd, v, rest),
@@ -2798,19 +2793,18 @@ impl Root {
     /// The same window on Roblox's sign-up form (create): each account made there is saved here.
     pub fn add_browser_as(&mut self, create: bool, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
-        let rx = link.call(Cmd::AddViaBrowser { create });
+        let rx = link.typed::<BrowserAdded>(Cmd::AddViaBrowser { create });
         let vault = self.state.vaults.open.clone();
         cx.spawn(async move |this, cx| {
             let Some(r) = rx.await.ok().and_then(Result::ok) else { return };
-            let added = r.get("added").and_then(Value::as_array).cloned().unwrap_or_default();
+            let BrowserAdded { added } = r;
             if added.is_empty() {
                 return;
             }
             let _ = this.update(cx, |r, cx| {
                 let text = if added.len() == 1 {
-                    let name = added[0].get("label").and_then(Value::as_str).unwrap_or_default();
-                    let key = if added[0].get("merged").and_then(Value::as_bool).unwrap_or(false) { "t.merged" } else { "t.added" };
-                    r.i18n.tv(key, &[("name", name)])
+                    let key = if added[0].merged { "t.merged" } else { "t.added" };
+                    r.i18n.tv(key, &[("name", &added[0].label)])
                 } else {
                     r.i18n.tv("t.addedMany", &[("n", &added.len().to_string())])
                 };
@@ -2821,7 +2815,7 @@ impl Root {
                     return;
                 }
                 // The ones added are picked, ready to play (app.js's addBrowser).
-                let ids: Vec<String> = added.iter().filter_map(|a| a.get("id").and_then(Value::as_str)).map(str::to_string).collect();
+                let ids: Vec<String> = added.iter().filter(|a| !a.id.is_nil()).map(|a| a.id.to_string()).collect();
                 r.acc_anchor = ids.last().cloned();
                 r.selected = ids.into_iter().collect();
                 cx.notify();
@@ -2838,14 +2832,15 @@ impl Root {
     /// window the whole time, that it takes one account at a time (so a queue isn't taken for a fault).
     pub fn run_macro(&mut self, id: String, ids: Option<Vec<String>>, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
-        let rx = link.call(Cmd::RunMacro { id: id.clone(), account_ids: ids.clone() });
+        let rx = link.typed::<MacroQueued>(Cmd::RunMacro { id: id.clone(), account_ids: ids.clone() });
         cx.spawn(async move |this, cx| {
             let answer = rx.await;
             cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
             let _ = this.update(cx, |r, cx| {
                 match answer {
                     Ok(Ok(v)) => {
-                        let n = v.get("queued").and_then(Value::as_i64).unwrap_or(0);
+                        let MacroQueued { queued } = v;
+                        let n = i64::from(queued);
                         if n == 0 {
                             r.toast = Some((r.tr("macro.queuedNone"), "info".into()));
                         } else {
@@ -2862,7 +2857,7 @@ impl Root {
                                 .state
                                 .settings
                                 .as_ref()
-                                .and_then(|st| st.macros.iter().find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())))
+                                .and_then(|st| st.macros.editor().iter().find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str())))
                                 .and_then(|m| m.get("steps"))
                                 .and_then(Value::as_array)
                                 .is_some_and(|steps| {
@@ -3057,7 +3052,7 @@ impl Root {
                 let got = crate::pages::game_privacy::apply(link.clone(), ids, place, pick).await;
                 let _ = this.update(cx, |r, _| crate::pages::game_privacy::applied(r, got));
             }
-            let answer = link.call(sent).await;
+            let answer = link.typed::<LaunchResult>(sent).await;
             let _ = this.update(cx, |r, cx| {
                 r.in_flight.remove(busy);
                 match answer {
@@ -3075,12 +3070,11 @@ impl Root {
 
     /// `rest`: the rejoins still to send after this one (Root::rejoin_run); given back to be sent now, or kept by the
     /// question this answer asks (then sent after its answer), or dropped when the app was locked meanwhile.
-    fn launch_done(&mut self, cmd: Cmd, answer: Value, rest: Vec<Cmd>) -> Vec<Cmd> {
+    fn launch_done(&mut self, cmd: Cmd, answer: LaunchResult, rest: Vec<Cmd>) -> Vec<Cmd> {
         // (Locked meanwhile: nothing to ask or report.)
         if self.locked() {
             return Vec::new();
         }
-        let Ok(answer) = serde_json::from_value::<LaunchResult>(answer) else { return rest };
         let count = |l: &Option<Vec<String>>| l.as_ref().map_or(0, Vec::len) as i64;
         if answer.needs_confirm {
             self.pending.push(Pending::LaunchAsk { cmd, answer, rest });
@@ -3147,7 +3141,7 @@ impl Root {
                         let (cmd, rest) = (cmd.clone(), rest.clone());
                         r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), window, cx, move |r, cx| {
                             let Some(link) = r.link.clone() else { return };
-                            let rx = link.call(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }));
+                            let rx = link.typed::<()>(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }));
                             let (cmd, rest) = (cmd.clone(), rest.clone());
                             cx.spawn(async move |this, cx| {
                                 if let Ok(Ok(_)) = rx.await {
@@ -3344,7 +3338,7 @@ impl Root {
                         let done = done.clone();
                         let _ = this.update(cx, |r, cx| {
                             let Some(link) = r.link.clone() else { return };
-                            let rx = link.call(Cmd::DisableTrayAutostart);
+                            let rx = link.typed::<()>(Cmd::DisableTrayAutostart);
                             cx.spawn(async move |_, cx| {
                                 if let Ok(Ok(_)) = rx.await {
                                     done.set(true);
@@ -3427,10 +3421,10 @@ impl Root {
 
     fn close_all_now(&mut self, force: bool, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else { return };
-        let rx = link.call(Cmd::CloseAll { force });
+        let rx = link.typed::<i64>(Cmd::CloseAll { force });
         answer(rx, cx, move |r, answer, cx| {
             r.toast = Some(match answer {
-                Ok(Ok(n)) => match n.as_i64().unwrap_or(0) {
+                Ok(Ok(n)) => match n {
                     0 => (r.tr("t.noRoblox"), "ok".into()),
                     n => (r.i18n.tn(if force { "t.killing" } else { "t.closingAll" }, n, &[("n", &n.to_string())]), "ok".into()),
                 },
@@ -3444,7 +3438,7 @@ impl Root {
 
     /// Close every Roblox window (or end them, forced), after the question (app.js's closeAll).
     pub fn close_all(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.metrics(cx).get("robloxCount").and_then(Value::as_i64).unwrap_or(0);
+        let open = self.metrics(cx).roblox_count as i64;
         let (title, text) = if force {
             (self.tr("common.confirm"), self.tr("t.killAllQ"))
         } else {
@@ -3462,10 +3456,10 @@ impl Root {
         async move {
             let cookie = match (held, link) {
                 (Some(c), _) => Some(c),
-                (None, Some(link)) => link.call(Cmd::RobloxSignIn { id: None }).await.ok().and_then(Result::ok).and_then(|v| v.get("cookie").and_then(Value::as_str).map(str::to_string)),
+                (None, Some(link)) => link.typed::<bk_base::reply::RobloxSession>(Cmd::RobloxSignIn { id: None }).await.ok().and_then(Result::ok).and_then(|v| v.cookie),
                 (None, None) => None,
             };
-            crate::roblox::run(move || crate::roblox::resolve(&input, cookie.as_deref())).await.ok()
+            crate::requests::resolve(input, cookie).await.ok()
         }
     }
 
@@ -3627,14 +3621,6 @@ impl Root {
         // page in again at each move faded it in and out, a user's OBS video.)
         let tab = self.tabs.list.get(self.tabs.at).and_then(|t| t.account.clone()).unwrap_or_else(|| format!("#{}", self.tabs.at));
         format!("games-{tab}-{open}-{}-{library}", self.profile.part())
-    }
-
-    /// The app's state, come as a command's answer (the first ask, the lock screen's unlock): as JSON, read into its type.
-    pub fn take_state(&mut self, state: Value, window: &mut Window, cx: &mut Context<Self>) {
-        match serde_json::from_value::<CoreState>(state) {
-            Ok(state) => self.set_state(std::sync::Arc::new(state), window, cx),
-            Err(e) => bk_base::hooks::problem(&format!("Interface: the state answered doesn't read ({e})")),
-        }
     }
 
     fn rail(&self, _window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3931,13 +3917,13 @@ impl Root {
     fn status(&self, with_side: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let st = self.state_in(cx);
         let m = self.metrics(cx);
-        let windows = m.get("robloxCount").and_then(Value::as_i64).unwrap_or(0);
-        let ram = m.get("usedPct").and_then(Value::as_f64).unwrap_or(0.).round() as i64;
+        let windows = m.roblox_count as i64;
+        let ram = f64::from(m.used_pct).round() as i64;
         // The whole PC's CPU, as RAM beside it is the whole PC's (with no Roblox open: Roblox's own share was shown, so
         // it went with the windows). GPU stays Roblox's own (Windows gives no whole-PC figure here), shown while a
         // window is open.
-        let cpu = m.get("pcCpuPct").and_then(Value::as_f64).unwrap_or(0.).round() as i64;
-        let gpu = m.get("gpuPct").and_then(Value::as_f64).filter(|_| windows > 0).map(|g| g.round() as i64);
+        let cpu = m.pc_cpu_pct.unwrap_or(0.).round() as i64;
+        let gpu = m.gpu_pct.map(f64::from).filter(|_| windows > 0).map(|g| g.round() as i64);
         let multi = Some(st.multi.enabled).unwrap_or(false);
         let version = st.update.current.as_str().to_string();
         let words = if windows == 0 { self.tr("bar.none") } else { self.i18n.tn("bar.windows", windows, &[]) };
@@ -4130,13 +4116,13 @@ impl Root {
 
         let left = {
             // Rest the mouse on the count: about how many windows this PC runs, and what runs out first.
-            let fit = m.get("fit").filter(|f| f.is_object());
+            let fit = m.fit.as_ref();
             let tip: Option<SharedString> = fit.map(|f| {
-                let by = self.tr(&format!("cap.by.{}", f.get("by").and_then(Value::as_str).unwrap_or("ram")));
-                let each = crate::pages::accounts::mb_text(f.get("eachMb").and_then(Value::as_f64).unwrap_or(0.));
-                self.i18n.tv("cap.tip", &[("n", &f.get("max").and_then(Value::as_i64).unwrap_or(0).to_string()), ("each", &each), ("by", &by)]).into()
+                let by = self.tr(&format!("cap.by.{}", f.by.as_str()));
+                let each = crate::pages::accounts::mb_text(f.each_mb);
+                self.i18n.tv("cap.tip", &[("n", &f.max.to_string()), ("each", &each), ("by", &by)]).into()
             });
-            let free = m.get("availableMb").and_then(Value::as_f64).map(|mb| crate::lang::cur().mb(mb)).unwrap_or_default();
+            let free = crate::lang::cur().mb(m.available_mb as f64);
             let (show_cpu, show_ram) = (level < 2, level < 10);
             let cpu_el = show_cpu.then(|| figure("bar-cpu", "CPU", capsule::TONES[0], cpu, self.i18n.tv("bar.cpuTip", &[("pct", &cpu.to_string())]), window, cx));
             let ram_el = show_ram.then(|| figure("bar-ram", "RAM", capsule::TONES[1], ram, self.i18n.tv("sys.used", &[("pct", &ram.to_string()), ("free", &free)]), window, cx));
@@ -4289,7 +4275,7 @@ impl Root {
                             .child(icon("refresh", 13., c(INK)))
                             .when(level < 9, |d| d.child(upd_words.clone()))
                             .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-                            .on_click(cx.listener(|r, _, _, cx| r.ask(Cmd::ApplyUpdate, cx, |_, _| {}))),
+                            .on_click(cx.listener(|r, _, _, cx| r.ask_typed::<()>(Cmd::ApplyUpdate, cx, |_, _| {}))),
                     )))
                 })
                 // Roblox's version; out of date it is orange with what is newer, and leads to Settings › Roblox

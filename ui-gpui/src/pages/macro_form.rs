@@ -8,6 +8,7 @@
 // JSON value edited in place, so what this form doesn't draw (a feature's steps, the panel's tabs) rides along.
 // What stops a save is marked on its step; the app checks again on Save (MacroRules.Check).
 use bk_base::cmd::Cmd;
+use bk_base::reply::{GamePick, MacroPicture, MacroTemplates, MacroTrial};
 use bk_base::state::MacroRunDto;
 use std::{
     cell::{Cell, RefCell},
@@ -179,7 +180,7 @@ pub struct Form {
     /// "Area {n}" in the page's language.
     area_n: String,
     // ── templates, Try it, recording ──
-    templates: Option<Vec<Value>>,
+    templates: Option<bk_base::macro_doc::MacroLibrary>,
     trial: Option<Trial>,
     recording: bool,
     /// Recorded steps waiting: added to the end, in place of the steps, or thrown away.
@@ -919,7 +920,11 @@ fn specs(st: &Value, m: &Value) -> Vec<Spec> {
                 v.push(("holdMs", "macro.e.holdL", Secs));
             }
         }
-        "move" => v.extend(point),
+        "move" => {
+            v.extend(point);
+            if has(st, "ms") { v.push(("ms", "macro.glide.duration", Secs)); }
+            if has(st, "repeatKeyMs") { v.push(("repeatKeyMs", "macro.glide.period", Int)); }
+        }
         "scroll" => v.push(("notches", "macro.e.timesL", Int)),
         "wait" => v.push(("ms", "macro.e.waitL", Secs)),
         "waitStill" => v.extend([("ms", "macro.e.waitL", Secs), timeout]),
@@ -2269,7 +2274,7 @@ pub fn leave(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 pub fn close(r: &mut Root, cx: &mut Context<Root>) {
     if let Some(f) = r.auto.macro_form.take() {
         if f.on_game {
-            r.send(Cmd::EditOnGame(json!({ "accountId": null })));
+            r.send(Cmd::EditOnGame { account_id: None, id: None, draft: None });
         }
         for p in [f.picture, f.seen.map(|x| x.pic)].into_iter().flatten() {
             p.image.remove_asset(cx);
@@ -2504,12 +2509,12 @@ fn collect(root: &Root, f: &Form, cx: &App) -> Result<Value, (String, At)> {
     if let Some(p) = problems(&root.i18n, &m, &name, saved).into_iter().find(|p| !p.warn) {
         return Err((p.text, (p.step, p.sec)));
     }
-    Ok(json!({ "macro": m }))
+    Ok(m)
 }
 
 /// The saved macros (the app's list).
 fn saved_macros(root: &Root) -> &[Value] {
-    root.state.settings.as_ref().map(|x| &x.macros).map(Vec::as_slice).unwrap_or(&[])
+    root.state.settings.as_ref().map(|x| x.macros.editor()).unwrap_or(&[])
 }
 
 /// A problem's step brought up: its list shown, the step open.
@@ -2530,7 +2535,7 @@ fn save(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     if f.saving {
         return;
     }
-    let args = match collect(r, f, cx) {
+    let draft = match collect(r, f, cx) {
         Ok(a) => a,
         Err((e, at)) => {
             if let Some(f) = r.auto.macro_form.as_mut() {
@@ -2549,7 +2554,7 @@ fn save(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         f.error = None;
         id = f.id;
     }
-    let rx = link.call(Cmd::SaveMacro(args));
+    let rx = link.typed::<()>(Cmd::SaveMacro { draft: draft.into() });
     cx.notify();
     answer(rx, cx, move |r, answer, cx| {
         // (Left while saving and another form opened: that one stays as it is.)
@@ -2653,7 +2658,7 @@ fn take_picture(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         f.taking = true;
         id = f.id;
     }
-    let rx = link.call(Cmd::MacroPicture { account_id: acc.to_string() });
+    let rx = link.typed::<MacroPicture>(Cmd::MacroPicture { account_id: acc.to_string() });
     cx.notify();
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
@@ -2662,8 +2667,11 @@ fn take_picture(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             f.taking = false;
             match answer {
                 Ok(Ok(v)) => {
-                    let (w, h) = (num(&v, "w") as f32, num(&v, "h") as f32);
-                    if let Some(image) = decode_image(s(&v, "image")).filter(|_| w > 0. && h > 0.) {
+                    let pic = v;
+                    if pic.w > 0 && pic.h > 0
+                        && let Some(image) = decode_image(&pic.image)
+                    {
+                        let (w, h) = (pic.w as f32, pic.h as f32);
                         if let Some(old) = f.picture.replace(Pic { image, w, h }) {
                             old.image.remove_asset(cx);
                         }
@@ -2706,7 +2714,7 @@ fn pick_on_game(r: &mut Root, i: usize, colour: Option<&'static str>, window: &m
         f.say = Some(say);
         id = f.id;
     }
-    let rx = link.call(Cmd::PickOnGame { account_id: acc.to_string() });
+    let rx = link.typed::<Option<GamePick>>(Cmd::PickOnGame { account_id: acc.to_string() });
     cx.notify();
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
@@ -2717,27 +2725,28 @@ fn pick_on_game(r: &mut Root, i: usize, colour: Option<&'static str>, window: &m
                 // The step it was for, where it is now (it may have moved, or gone, while the click was awaited).
                 let at = f.pick_at.take();
                 match answer {
-                    Ok(Ok(v)) if v.is_object() && at.is_some() => {
-                        let i = at.unwrap_or_default();
-                        let (x, y) = (num(&v, "x") as f32, num(&v, "y") as f32);
-                        match colour {
-                            None => f.set_xy(i, x, y),
-                            Some(path) => {
-                                // A colour at a point: the point goes with it (Wait for a colour, If a colour shows, without an area).
-                                let at = f.steps().get(i).is_some_and(|st| match s(st, "kind") {
-                                    "waitColour" => !has(st, "region"),
-                                    k if is_test(k) => path == "test.colour" && !st.get("test").is_some_and(|t| has(t, "region")),
-                                    _ => false,
-                                });
-                                if at {
-                                    f.set_xy(i, x, y);
-                                }
-                                if let Some(h) = hexv(s(&v, "colour")) {
-                                    f.put_val(i, path, json!(format!("#{h:06x}")));
+                    Ok(Ok(v)) => {
+                        if let (Some(i), Some(pick)) = (at, v) {
+                            let (x, y) = (pick.x as f32, pick.y as f32);
+                            match colour {
+                                None => f.set_xy(i, x, y),
+                                Some(path) => {
+                                    // A colour at a point: the point goes with it (Wait for a colour, If a colour shows, without an area).
+                                    let at = f.steps().get(i).is_some_and(|st| match s(st, "kind") {
+                                        "waitColour" => !has(st, "region"),
+                                        k if is_test(k) => path == "test.colour" && !st.get("test").is_some_and(|t| has(t, "region")),
+                                        _ => false,
+                                    });
+                                    if at {
+                                        f.set_xy(i, x, y);
+                                    }
+                                    if let Some(h) = hexv(&pick.colour) {
+                                        f.put_val(i, path, json!(format!("#{h:06x}")));
+                                    }
                                 }
                             }
+                            fill(f, window, cx);
                         }
-                        fill(f, window, cx);
                     }
                     Ok(Err(e)) => f.error = Some(e),
                     _ => {}
@@ -2978,65 +2987,53 @@ fn push_game(r: &Root) {
         return;
     }
     let Some((acc, _)) = window_of(r, f) else { return };
-    r.send(Cmd::EditOnGame(json!({ "id": s(&f.m, "id"), "accountId": acc, "macro": shown_macro(f) })));
+    r.send(Cmd::EditOnGame { account_id: Some(acc), id: Some(s(&f.m, "id").to_string()), draft: Some(shown_macro(f).into()) });
 }
 
 /// What the app says about the form's game: a recording's steps (macroRecorded), what Try it sees (macroSeen), a dot or
 /// box dragged on the window (onGameEdit).
-pub fn on_event(r: &mut Root, name: &str, data: &Value, window: &mut Window, cx: &mut Context<Root>) {
+pub fn on_event(r: &mut Root, event: bk_base::events::CoreEvent, window: &mut Window, cx: &mut Context<Root>) {
+    use bk_base::events::{CoreEvent, GameEdit};
     let nothing = r.tr("macro.nothingRecorded");
     let acc = r.auto.macro_form.as_ref().and_then(|f| window_of(r, f)).map(|(a, _)| a);
     let Some(f) = r.auto.macro_form.as_mut() else { return };
-    match name {
-        "macroRecorded" => {
+    match event {
+        CoreEvent::MacroRecorded { steps, w, h } => {
             if !f.recording {
                 return;
             }
             f.recording = false;
-            let steps = arr(data, "steps");
             if steps.is_empty() {
                 r.toast = Some((nothing, "info".into()));
             } else if f.steps().is_empty() {
                 if let Some(l) = f.steps_mut() {
-                    l.extend(steps.iter().cloned());
+                    l.extend(steps.into_iter().map(|step| serde_json::to_value(step).expect("recorded step")));
                 }
-                set(&mut f.m, "recordedSize", json!({ "w": num(data, "w").round() as i64, "h": num(data, "h").round() as i64 }));
+                set(&mut f.m, "recordedSize", json!({ "w": w, "h": h }));
                 f.adding = false;
             } else {
-                f.pending = Some(data.clone());
+                f.pending = Some(json!({ "w": w, "h": h, "steps": steps }));
             }
         }
-        "macroSeen" => {
-            if f.trial.is_none() || acc.as_deref().is_some_and(|a| !s(data, "accountId").is_empty() && s(data, "accountId") != a) {
-                return;
-            }
-            let (w, h) = (num(data, "w") as f32, num(data, "h") as f32);
-            let Some(image) = decode_image(s(data, "image")).filter(|_| w > 0. && h > 0.) else { return };
-            let boxes = arr(data, "boxes")
-                .iter()
-                .map(|b| {
-                    let g = |k: &str| b.get(k).and_then(Value::as_f64).unwrap_or(0.) as f32;
-                    [g("x"), g("y"), g("w"), g("h")]
-                })
-                .collect();
-            if let Some(old) = f.seen.replace(Seen { pic: Pic { image, w, h }, boxes }) {
+        CoreEvent::MacroSeen { account_id, image, w, h, boxes, .. } => {
+            if f.trial.is_none() || acc.is_some_and(|a| a != account_id.to_string()) || w <= 0 || h <= 0 { return; }
+            let Some(image) = image.as_deref().and_then(decode_image) else { return };
+            let boxes = boxes.into_iter().map(|b| [b.x as f32, b.y as f32, b.w as f32, b.h as f32]).collect();
+            let pic = Pic { image, w: w as f32, h: h as f32 };
+            if let Some(old) = f.seen.replace(Seen { pic, boxes }) {
                 old.pic.image.remove_asset(cx);
             }
         }
-        "onGameEdit" => {
-            if data.get("done").and_then(Value::as_bool) == Some(true) {
-                f.on_game = false;
-            } else if let (Some(i), Some(x), Some(y)) = (data.get("step").and_then(Value::as_u64), data.get("x").and_then(Value::as_f64), data.get("y").and_then(Value::as_f64)) {
-                f.set_xy(i as usize, x as f32, y as f32);
-            } else if let Some(rect) = data.get("rect").filter(|x| x.is_object()) {
-                let g = |k: &str| rect.get(k).and_then(Value::as_f64).unwrap_or(0.) as f32;
-                let r4 = [g("x"), g("y"), g("w"), g("h")];
-                if let Some(area) = data.get("area").and_then(Value::as_str) {
-                    f.set_area_rect(area, r4);
-                } else if let Some(i) = data.get("region").and_then(Value::as_u64) {
-                    let test = data.get("test").and_then(Value::as_bool) == Some(true);
-                    let region = json!({ "x": round4(r4[0]), "y": round4(r4[1]), "w": round4(r4[2]), "h": round4(r4[3]) });
-                    if let Some(st) = f.step_mut(i as usize) {
+        CoreEvent::OnGameEdit(edit) => {
+            match edit {
+                GameEdit::Done { done } => { if done { f.on_game = false; } }
+                GameEdit::Move { step, x, y } => {
+                    if let Ok(i) = usize::try_from(step) { f.set_xy(i, x as f32, y as f32); }
+                }
+                GameEdit::Area { area, rect } => f.set_area_rect(&area, [rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32]),
+                GameEdit::Region { region, test, rect } => {
+                    if let Ok(i) = usize::try_from(region) && let Some(st) = f.step_mut(i) {
+                        let region = json!({ "x": round4(rect.x as f32), "y": round4(rect.y as f32), "w": round4(rect.w as f32), "h": round4(rect.h as f32) });
                         put(st, if test { "test.region" } else { "region" }, region);
                     }
                 }
@@ -3052,10 +3049,10 @@ pub fn on_event(r: &mut Root, name: &str, data: &Value, window: &mut Window, cx:
 fn want_templates(r: &mut Root, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
     let id = r.auto.macro_form.as_ref().map_or(0, |f| f.id);
-    let rx = link.call(Cmd::MacroTemplates);
+    let rx = link.typed::<MacroTemplates>(Cmd::MacroTemplates);
     answer(rx, cx, move |r, answer, cx| {
         if let (Some(f), Ok(Ok(v))) = (form_of(r, id), answer) {
-            f.templates = Some(arr(&v, "macros").to_vec());
+            f.templates = Some(v.macros);
             cx.notify();
         }
     });
@@ -3064,7 +3061,7 @@ fn want_templates(r: &mut Root, cx: &mut Context<Root>) {
 /// A template taken: the macro starts as it is (its steps, settings and areas), as a new one.
 fn use_template(r: &mut Root, k: usize, window: &mut Window, cx: &mut Context<Root>) {
     let Some(f) = r.auto.macro_form.as_mut() else { return };
-    let Some(mut t) = f.templates.as_ref().and_then(|l| l.get(k)).filter(|t| t.is_object()).cloned() else { return };
+    let Some(mut t) = f.templates.as_ref().and_then(|l| l.editor().get(k)).filter(|t| t.is_object()).cloned() else { return };
     for key in ["about", "icon"] {
         drop_key(&mut t, key);
     }
@@ -3174,7 +3171,7 @@ pub fn on_state(root: &Root) {
         return;
     }
     let my_id = s(&f.m, "id");
-    let saved: &[Value] = root.state.settings.as_ref().map(|x| &x.macros).map(Vec::as_slice).unwrap_or(&[]);
+    let saved: &[Value] = root.state.settings.as_ref().map(|x| x.macros.editor()).unwrap_or(&[]);
     let others: Vec<(String, String)> = saved.iter().filter(|o| s(o, "id") != my_id).map(|o| (s(o, "id").to_string(), s(o, "name").to_string())).collect();
     track_trial(root, f, trial_run(root, f), &others);
 }
@@ -3210,7 +3207,7 @@ fn try_it(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let mut draft = shown_macro(f);
     set(&mut draft, "name", json!(name));
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(Cmd::MacroTryRun(json!({ "macro": draft, "accountId": acc })));
+    let rx = link.typed::<MacroTrial>(Cmd::MacroTryRun { account_id: acc.clone(), draft: draft.into() });
     let mut id = 0;
     if let Some(f) = r.auto.macro_form.as_mut() {
         f.error = None;
@@ -3219,10 +3216,9 @@ fn try_it(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     answer(rx, cx, move |r, answer, cx| {
         let Some(f) = form_of(r, id) else { return };
         match answer {
-            Ok(Ok(v)) => {
-                let id = s(&v, "macroId").to_string();
-                if !id.is_empty() {
-                    f.trial = Some(Trial { id, account: acc, since: crate::time::now_secs(), sec: f.sec.clone() });
+            Ok(Ok(trial)) => {
+                {
+                    f.trial = Some(Trial { id: trial.macro_id.to_string(), account: acc, since: crate::time::now_secs(), sec: f.sec.clone() });
                     // A new try's lines start over (MacroEditor.tsx's tryIt: setLines([]), lastStep = null).
                     f.lines.borrow_mut().clear();
                     f.last_step.set(None);
@@ -3253,7 +3249,7 @@ fn record(r: &mut Root, cx: &mut Context<Root>) {
         f.pending = None;
         id = f.id;
     }
-    let rx = link.call(Cmd::RecordMacro { account_id: acc.to_string() });
+    let rx = link.typed::<()>(Cmd::RecordMacro { account_id: acc.to_string() });
     cx.notify();
     answer(rx, cx, move |r, answer, cx| {
         if let (Some(f), Ok(Err(e))) = (form_of(r, id), answer) {
@@ -3465,6 +3461,10 @@ fn step_problems(i18n: &I18n, m: &Value, steps: &[Value], saved: &[Value], featu
                 None => say(o, i18n, p, "macro.err.upAlone", &[("k", &key_cap(key))], false),
             },
             _ => {}
+        }
+        if k == "move" && has(st, "ms") && (!ok_num(st.get("ms"), 60., 60000.)
+            || has(st, "repeatKeyMs") && (!ok_num(st.get("repeatKeyMs"), 60., 60000.) || !keys.iter().any(|x| x == key))) {
+            say(o, i18n, p, "macro.glide.error", &[], false);
         }
         if matches!(k, "key" | "down" | "up") && !(k == "key" && opt_ref(st.get("key")).is_some()) && !keys.iter().any(|x| x == key) && !(k != "key" && MOUSE_KEYS.contains(&key)) {
             say(o, i18n, p, "macro.err.key", &[], false);
@@ -4339,6 +4339,31 @@ fn step_body(root: &Root, f: &Form, i: usize, st: &Value, others: &[(String, Str
             row = row.child(k);
             under.extend(grid.map(IntoElement::into_any_element));
         }
+        "move" => {
+            let repeat = has(st, "repeatKeyMs");
+            let mode = if repeat { "repeat" } else if has(st, "ms") { "smooth" } else { "instant" };
+            row = row.child(lab(t("macro.glide.mode"), step_pick(cx, "mf-glide", i,
+                pairs(&["instant", "smooth", "repeat"], "macro.glide."), mode, |st, mode| {
+                    if mode == "instant" {
+                        drop_key(st, "ms");
+                    } else if !has(st, "ms") {
+                        set(st, "ms", json!(3000));
+                    }
+                    if mode == "repeat" {
+                        if !has(st, "key") { set(st, "key", json!("F")); }
+                        if !has(st, "repeatKeyMs") { set(st, "repeatKeyMs", json!(100)); }
+                    } else {
+                        drop_key(st, "key");
+                        drop_key(st, "repeatKeyMs");
+                    }
+                })));
+            if repeat {
+                let (k, grid) = key_box(root, f, i, "key", false, cx);
+                row = row.child(k);
+                under.extend(grid.map(IntoElement::into_any_element));
+            }
+            if mode != "instant" { notes.push(t("macro.glide.note")); }
+        }
         "type" => notes.push(t("macro.typeNote")),
         "click" => {
             let how = if has(st, "holdMs") {
@@ -4921,7 +4946,7 @@ fn game_card(root: &Root, f: &Form, pic_w: f32, run: Option<&MacroRunDto>, cx: &
                     if on {
                         push_game(r);
                     } else {
-                        r.send(Cmd::EditOnGame(json!({ "accountId": null })));
+                        r.send(Cmd::EditOnGame { account_id: None, id: None, draft: None });
                     }
                     cx.notify();
                 })),
@@ -5660,7 +5685,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let m = &f.m;
     let t = |k: &str| root.tr(k);
     let my_id = s(m, "id").to_string();
-    let saved: &[Value] = root.state.settings.as_ref().map(|x| &x.macros).map(Vec::as_slice).unwrap_or(&[]);
+    let saved: &[Value] = root.state.settings.as_ref().map(|x| x.macros.editor()).unwrap_or(&[]);
     // The other macros: a Run step's choices, and the hotkeys taken.
     let others: Vec<(String, String)> = saved.iter().filter(|o| s(o, "id") != my_id).map(|o| (s(o, "id").to_string(), s(o, "name").to_string())).collect();
     let taken: std::collections::HashMap<i64, String> = saved.iter().filter(|o| s(o, "id") != my_id).filter_map(|o| Some((o.get("hotkey").and_then(Value::as_i64)?, s(o, "name").to_string()))).collect();
@@ -5699,6 +5724,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // A template to start from (a new macro with no steps yet): what each does and what it needs from the game
     // (MacrosView.tsx's template cards), or that there are none.
     let templates = (f.is_new && f.steps().is_empty()).then(|| f.templates.as_ref()).flatten().map(|list| {
+        let list = list.editor();
         let mut tiles = div().flex().flex_wrap().gap(px(10.));
         if list.is_empty() {
             tiles = tiles.child(small_note(t("macro.noTemplates")));
@@ -6427,7 +6453,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             let id = id.clone();
             r.confirm(r.tr("macro.deleteTitle"), r.i18n.tv("macro.deleteQ", &[("name", &name)]), r.tr("macro.delete"), true, None, window, cx, move |r, cx| {
                 let Some(link) = r.link.clone() else { return };
-                let rx = link.call(Cmd::DeleteMacro { id: id.to_string() });
+                let rx = link.typed::<()>(Cmd::DeleteMacro { id: id.to_string() });
                 answer(rx, cx, move |r, answer, cx| {
                     match answer {
                         Ok(Ok(_)) => {

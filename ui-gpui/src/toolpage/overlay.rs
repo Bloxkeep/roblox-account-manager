@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use base64::Engine;
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
+use bk_base::events::OverlayView;
 
 use super::{Body, ToolPage};
 use crate::{kit::*, theme::*};
@@ -46,7 +46,7 @@ enum Drag {
 }
 
 pub struct Overlay {
-    data: Value,
+    data: OverlayView,
     dots: Vec<(i64, f32, f32)>,
     areas: Vec<Area>,
     drag: Option<Drag>,
@@ -100,39 +100,22 @@ fn drag_box(s: [f32; 4], grip: Grip, mut dx: f32, mut dy: f32, w: f32, h: f32) -
 }
 
 impl Overlay {
-    pub fn new(data: Value) -> Overlay {
-        let mut o = Overlay { data: Value::Null, dots: Vec::new(), areas: Vec::new(), drag: None, at: None, cursor: CursorStyle::Crosshair, picture: None, picture_src: String::new() };
+    pub fn new(data: OverlayView) -> Overlay {
+        let mut o = Overlay { data: OverlayView::default(), dots: Vec::new(), areas: Vec::new(), drag: None, at: None, cursor: CursorStyle::Crosshair, picture: None, picture_src: String::new() };
         o.set(data);
         o
     }
 
     /// The core's dots and areas; kept here while one is dragged (the core's next draft waits until it is let go).
-    pub fn set(&mut self, data: Value) {
+    pub fn set(&mut self, data: OverlayView) {
         if self.drag.is_none() {
-            self.dots = data
-                .get("dots")
-                .and_then(Value::as_array)
-                .map(|l| l.iter().map(|d| (d.get("step").and_then(Value::as_i64).unwrap_or(0), f(d, "x"), f(d, "y"))).collect())
-                .unwrap_or_default();
-            self.areas = data
-                .get("areas")
-                .and_then(Value::as_array)
-                .map(|l| {
-                    l.iter()
-                        .map(|a| {
-                            let r = a.get("rect").cloned().unwrap_or(Value::Null);
-                            Area {
-                                name: s(a, "name"),
-                                label: s(a, "label"),
-                                colour: hex_of(&s(a, "colour")),
-                                rect: [f(&r, "x"), f(&r, "y"), f(&r, "w"), f(&r, "h")],
-                            }
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            self.dots = data.dots.iter().map(|d| (i64::from(d.step), d.x as f32, d.y as f32)).collect();
+            self.areas = data.areas.iter().map(|a| Area {
+                name: a.name.clone(), label: a.label.clone(), colour: hex_of(&a.colour),
+                rect: [a.rect.x as f32, a.rect.y as f32, a.rect.w as f32, a.rect.h as f32],
+            }).collect();
         }
-        let src = s(&data, "picture");
+        let src = data.picture.clone().unwrap_or_default();
         if src != self.picture_src {
             self.picture_src = src.clone();
             self.picture = decode(&src);
@@ -141,7 +124,7 @@ impl Overlay {
     }
 
     fn mode(&self) -> &str {
-        self.data.get("mode").and_then(Value::as_str).unwrap_or("edit")
+        if self.data.mode.is_empty() { "edit" } else { &self.data.mode }
     }
     fn picking(&self) -> bool {
         matches!(self.mode(), "pick" | "screen")
@@ -189,12 +172,6 @@ impl Overlay {
     }
 }
 
-fn f(v: &Value, k: &str) -> f32 {
-    v.get(k).and_then(Value::as_f64).unwrap_or(0.) as f32
-}
-fn s(v: &Value, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
-}
 
 /// A PNG data address as a picture to draw and its pixels (both in BGRA, GPUI's order).
 fn decode(src: &str) -> Option<(Arc<RenderImage>, image::RgbaImage)> {
@@ -321,7 +298,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
     let (w, h) = view(window);
     let picking = o.picking();
     let mode = o.mode().to_string();
-    let name = s(&o.data, "name");
+    let name = o.data.name.clone();
 
     let mut root = div()
         .id("ov")

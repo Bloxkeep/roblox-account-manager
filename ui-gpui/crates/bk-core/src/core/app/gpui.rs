@@ -1,14 +1,5 @@
-// AppController.Gpui.cs: what only the GPUI interface (1.1, Rust) may ask: it calls some of Roblox's services itself now
-// (the core moves to Rust bit by bit), and the ones that answer only a signed-in account (the charts' games, an
-// account's friends) need an account's sign-in.
-//
-// PORT: in the C# this came over the shell's own pipe to bloxkeep-ui, which kept it in memory only, and the web page's
-// messages never reached it (ShellForm handed only the pipe's messages to HandleGpuiMessageAsync, which answered
-// "robloxSignIn" itself and passed every other message to HandleMessageAsync). Here the interface is in the same
-// process: "robloxSignIn" is an ordinary command, answered by `handle` before the lock screen rule, as the pipe's
-// handler answered it before HandleMessageAsync's.
-use serde_json::{Value, json};
-
+//! Session selection shared by Core queries and the remaining UI features that need a session.
+//! Resolution runs on the core thread and respects the auto-lock state.
 use super::App;
 use super::controller::parse_guid;
 use crate::core::roblox_api::realm;
@@ -18,7 +9,7 @@ impl App {
     /// main account when it has a good sign-in, else any roblox.com account's (as the app's own calls use). Its ids go
     /// with it, so the window knows whose it holds. A Roblox VNG account's is lent only when asked for by its id (its
     /// own tab), marked as VNG's (roblox::vng::mark) so the Roblox tab sends its calls to VNG's hosts, never roblox.com.
-    pub fn roblox_sign_in(&self, id: Option<&str>) -> Value {
+    pub fn roblox_sign_in(&self, id: Option<&str>) -> bk_base::reply::RobloxSession {
         let wanted = id.and_then(parse_guid);
         // Behind the idle lock screen no sign-in goes out, as no other answer does.
         let vault = if self.auto_lock.screen_locked.get() { None } else { self.controller.vault.borrow().clone() };
@@ -34,11 +25,11 @@ impl App {
         if let Some(a) = from.as_ref().filter(|a| a.realm == realm::VNG) {
             crate::roblox::vng::mark(&a.cookie);
         }
-        json!({
-            "realm": from.as_ref().map(|a| realm::normalize(Some(a.realm.as_str()))),
-            "cookie": from.as_ref().map(|a| a.cookie.clone()),
-            "userId": from.as_ref().map(|a| a.user_id).unwrap_or(0),
-            "id": from.as_ref().map(|a| a.id),
-        })
+        bk_base::reply::RobloxSession {
+            realm: from.as_ref().map(|a| realm::normalize(Some(a.realm.as_str())).to_string()),
+            user_id: from.as_ref().map_or(0, |a| a.user_id),
+            id: from.as_ref().map(|a| a.id),
+            cookie: from.map(|a| a.cookie),
+        }
     }
 }

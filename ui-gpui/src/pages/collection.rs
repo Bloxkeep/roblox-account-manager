@@ -105,10 +105,10 @@ pub struct Data {
     /// Add game's box: whose board and which section.
     adding: Option<(i64, String)>,
     /// Its search: what was asked and the games Roblox gave (None while asked; Err when it failed); the latest asking.
-    found: Option<(String, Option<Result<Vec<Value>, ()>>)>,
+    found: Option<(String, Option<Result<Vec<bk_base::reply::GameRow>, ()>>)>,
     seq: u64,
     /// The games suggested before anything is typed (the app's lists), once read.
-    suggested: Option<Vec<Value>>,
+    suggested: Option<Vec<bk_base::reply::GameRow>>,
     /// The ⋮ of a section open, a game's tag list open (section, game).
     menu: Option<String>,
     tag_menu: Option<(String, usize)>,
@@ -153,14 +153,10 @@ fn want_icons(r: &mut Root, user: i64, cx: &mut Context<Root>) {
     if ids.is_empty() {
         return;
     }
-    let rx = link.call(Cmd::GameIcons { universe_ids: Some(ids.iter().map(|&x| x as i64).collect()) });
+    let rx = link.typed::<bk_base::reply::GameIcons>(Cmd::GameIcons { universe_ids: Some(ids.iter().map(|&x| x as i64).collect()) });
     answer(rx, cx, |r, got, cx| {
-        if let Ok(Ok(Value::Object(m))) = got {
-            for (k, v) in m {
-                if let (Ok(id), Some(u)) = (k.parse::<i64>(), v.as_str()) {
-                    r.collection.icons.insert(id, u.to_string());
-                }
-            }
+        if let Ok(Ok(m)) = got {
+            r.collection.icons.extend(m.0);
             cx.notify();
         }
     });
@@ -741,13 +737,13 @@ fn open_add(r: &mut Root, user: i64, kind: String, window: &mut Window, cx: &mut
     r.gc_q.update(cx, |st, cx| st.set_value("", window, cx));
     if r.collection.suggested.is_none() {
         if let Some(link) = r.link.clone() {
-            let rx = link.call(Cmd::GameLists);
+            let rx = link.typed::<bk_base::reply::GameLists>(Cmd::GameLists);
             answer(rx, cx, |r, got, cx| {
                 if let Ok(Ok(v)) = got {
-                    let mut out: Vec<Value> = Vec::new();
+                    let mut out: Vec<bk_base::reply::GameRow> = Vec::new();
                     for list in ["recent", "pinned", "favorites"] {
-                        for g in v.get(list).and_then(Value::as_array).into_iter().flatten() {
-                            if int(g, "placeId") > 0 && !out.iter().any(|x| int(x, "placeId") == int(g, "placeId")) {
+                        for g in v.rows(list) {
+                            if g.place_id > 0 && !out.iter().any(|x| x.place_id == g.place_id) {
                                 out.push(g.clone());
                             }
                         }
@@ -794,7 +790,7 @@ fn add_body(root: &Entity<Root>, user: i64, kind: &str, this: &WeakEntity<Root>,
     let (q_box, _query, head, rows, empty_words, full_words, playing_words) = {
         let r = root.read(cx);
         let query = r.gc_q.read(cx).value().trim().to_string();
-        let (head, rows): (String, Option<Vec<Value>>) = if query.is_empty() {
+        let (head, rows): (String, Option<Vec<bk_base::reply::GameRow>>) = if query.is_empty() {
             (r.tr("gcol.suggested"), r.collection.suggested.clone())
         } else {
             match &r.collection.found {
@@ -803,7 +799,7 @@ fn add_body(root: &Entity<Root>, user: i64, kind: &str, this: &WeakEntity<Root>,
                 _ => (r.tr("gcol.results"), None),
             }
         };
-        let playing: Vec<String> = rows.iter().flatten().take(40).map(|g| { let n = int(g, "playing"); if n > 0 { r.i18n.tv("gcol.playing", &[("n", &thousands(n))]) } else { String::new() } }).collect();
+        let playing: Vec<String> = rows.iter().flatten().take(40).map(|g| { let n = g.playing; if n > 0 { r.i18n.tv("gcol.playing", &[("n", &thousands(n))]) } else { String::new() } }).collect();
         (r.gc_q.clone(), query.clone(), head, rows, r.tr(if query.is_empty() { "gcol.noSuggest" } else { "gcol.none" }), r.tr("gcol.full"), playing)
     };
     let list: AnyElement = match rows {
@@ -817,9 +813,9 @@ fn add_body(root: &Entity<Root>, user: i64, kind: &str, this: &WeakEntity<Root>,
             .flex_col()
             .gap(px(2.))
             .children(v.iter().take(40).enumerate().map(|(n, g)| {
-                let place = int(g, "placeId");
+                let place = g.place_id;
                 let on = have.contains(&place);
-                let item = Game { place, universe: int(g, "universeId"), name: s(g, "name").to_string(), icon: s(g, "iconUrl").to_string(), note: String::new(), tags: Vec::new() };
+                let item = Game { place, universe: g.universe_id, name: g.name.clone(), icon: g.icon_url.clone().unwrap_or_default(), note: String::new(), tags: Vec::new() };
                 let pic = (!item.icon.is_empty()).then(|| images::pic_pair(&item.icon, 40., 40., cx)).flatten();
                 let playing = playing_words.get(n).cloned().unwrap_or_default();
                 let this = this.clone();
@@ -903,9 +899,9 @@ pub fn typed(r: &mut Root, immediate: bool, window: &mut Window, cx: &mut Contex
             cx.background_executor().timer(TYPE_DELAY).await;
         }
         let Ok(Some(link)) = this.update(cx, |r, _| (r.collection.adding.is_some() && r.collection.seq == mine).then(|| r.link.clone()).flatten()) else { return };
-        let got = link.call(Cmd::SearchGames { query: query.to_string() }).await;
+        let got = link.typed::<Vec<bk_base::reply::GameRow>>(Cmd::SearchGames { query: query.to_string() }).await;
         let rows = match got {
-            Ok(Ok(v)) => Ok(v.as_array().cloned().unwrap_or_default()),
+            Ok(Ok(v)) => Ok(v),
             _ => Err(()),
         };
         let _ = this.update_in(cx, |r, window, cx| {

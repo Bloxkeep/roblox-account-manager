@@ -1056,36 +1056,35 @@ impl App {
             usage.refresh(&keys, unfocused);
             (usage.cpu_pct(), usage.gpu_pct())
         };
-        let accounts: Vec<serde_json::Value> = running(self)
+        let accounts: Vec<bk_base::events::AccountMemory> = running(self)
             .into_iter()
-            .map(|(id, r)| serde_json::json!({ "id": id, "ramMb": working_sets.get(&r.0).copied().unwrap_or(0) / MB }))
+            .map(|(id, r)| bk_base::events::AccountMemory { id: id.to_string(), ram_mb: working_sets.get(&r.0).copied().unwrap_or(0) / MB })
             .collect();
         // About how many windows fit on this PC, from what these take (capacity.rs).
         let fit = crate::core::capacity::tick(players, memory, cpu, gpu, crate::core::capacity::now_filetime());
-        let data = serde_json::json!({
-            "accounts": accounts,
-            "playRevision": self.stats.play_revision.get(),
-            "fit": fit,
-            "robloxCount": players.len(),
+        let data = bk_base::events::Metrics {
+            accounts,
+            play_revision: self.stats.play_revision.get(),
+            fit,
+            roblox_count: players.len(),
             // The monitor tab's tiles: clients with a visible window (see monitor_clients), from this tick's window pass.
-            "monitorCount": players.iter().filter(|p| windows.get(&p.pid).is_some_and(|l| !l.is_empty())).count(),
-            "totalMb": players.iter().map(|p| p.ram()).sum::<i64>() / MB,
-            "systemMb": memory.total_mb,
-            "availableMb": memory.available_mb / 128 * 128, // coarse, so idle jitter doesn't repaint the page
-            "usedPct": memory.load_percent,
-            "cpuPct": cpu,
-            "gpuPct": gpu,
+            monitor_count: players.iter().filter(|p| windows.get(&p.pid).is_some_and(|l| !l.is_empty())).count(),
+            total_mb: players.iter().map(|p| p.ram()).sum::<i64>() / MB,
+            system_mb: memory.total_mb,
+            available_mb: memory.available_mb / 128 * 128, // coarse, so idle jitter doesn't repaint the page
+            used_pct: memory.load_percent,
+            cpu_pct: cpu,
+            gpu_pct: gpu,
             // The whole PC's CPU, and the memory Windows has handed out (the Game monitor's load).
-            "pcCpuPct": crate::core::capacity::pc_busy().map(|b| b.round()),
-            "commitMb": (memory.commit_limit_mb - memory.commit_available_mb).max(0) / 128 * 128,
-        });
-        let json = data.to_string();
-        if self.controller.last_metrics.borrow().as_deref() == Some(json.as_str()) {
+            pc_cpu_pct: crate::core::capacity::pc_busy().map(|b| b.round()),
+            commit_mb: (memory.commit_limit_mb - memory.commit_available_mb).max(0) / 128 * 128,
+        };
+        if self.controller.last_metrics.borrow().as_ref() == Some(&data) {
             return Ok(());
         }
-        *self.controller.last_metrics.borrow_mut() = Some(json.clone());
+        *self.controller.last_metrics.borrow_mut() = Some(data.clone());
         self.processes.metrics_sent_at.set(now);
-        self.post(crate::core::gpui_host::Message::Event("metrics".to_string(), data));
+        self.post(crate::core::gpui_host::Message::Event(CoreEvent::Metrics(Box::new(data))));
         Ok(())
     }
 
@@ -1173,3 +1172,5 @@ impl App {
         adopted
     }
 }
+
+use bk_base::events::CoreEvent;

@@ -221,7 +221,7 @@ pub fn settle(r: &mut Root, cx: &mut Context<Root>) {
 /// A command of this screen's; the app's refusal is said as a notice.
 fn run(r: &mut Root, cmd: Cmd, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(cmd);
+    let rx = link.typed::<()>(cmd);
     cx.spawn(async move |this, cx| {
         if let Ok(Err(why)) = rx.await {
             let _ = this.update(cx, |r, cx| {
@@ -265,15 +265,14 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.lock.busy = true;
     typed(r);
     cx.notify();
-    let rx = link.call(if create { Cmd::CreateVault { password: pw.to_string(), name: name.to_string() } } else { Cmd::Unlock { password: pw.to_string() } });
+    let rx = link.open_vault(pw, create.then_some(name));
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, cx| {
             r.lock.busy = false;
             match answer {
                 // The app's state, with the vault open (it sends it again as it goes on loading).
-                Ok(Ok(state)) if state.is_object() => r.take_state(state, window, cx),
-                Ok(Ok(_)) => {}
+                Ok(Ok(state)) => r.set_state(state.into(), window, cx),
                 Ok(Err(why)) => {
                     r.lock.said = Some(why);
                     r.lock.wrong = 1;
@@ -871,7 +870,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
             line.child(link("lock-multi", root.tr("lock.multiOnly")).on_click(cx.listener(|r, _, window, cx| {
                 r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, None, window, cx, |r, cx| {
                     let Some(link) = r.link.clone() else { return };
-                    let rx = link.call(Cmd::MultiOnly { on: true });
+                    let rx = link.typed::<()>(Cmd::MultiOnly { on: true });
                     answer(rx, cx, move |r, answer, cx| {
                         r.toast = Some(match answer {
                             Ok(Ok(_)) => (r.tr("lock.multiOnlyDone"), "ok".into()),

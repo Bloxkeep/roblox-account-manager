@@ -269,13 +269,13 @@ pub async fn run(c: &mut Checks, _dir: &str) {
             c.check("restarted behind the lock screen: still behind it, the vault open", next_locked && open, ());
             c.check(
                 "…the page gets no accounts and no view back",
-                first["state"]["locked"].as_bool() == Some(true) && first["view"].is_null(),
+                first.state.locked && first.state.accounts.is_empty() && first.view.is_none(),
                 (),
             );
         } else {
             c.check(
                 "restarted unlocked: unlocked again, as before",
-                !next_locked && open && first["state"]["locked"].as_bool() == Some(false),
+                !next_locked && open && !first.state.locked,
                 (),
             );
         }

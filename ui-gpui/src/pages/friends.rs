@@ -14,8 +14,6 @@ use std::{
 };
 
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
-use crate::val::s;
 use crate::shell::AccountDto;
 use crate::ask::reply;
 
@@ -568,9 +566,9 @@ pub fn want_feeds(r: &mut Root, ids: &[String], cx: &mut Context<Root>) {
         r.friends.side_asking.push(id.clone());
         let seq = r.friends.side_seq;
         let id = id.clone();
-        let rx = link.call(Cmd::RobloxSignIn { id: Some(id.to_string()) });
+        let rx = link.typed::<bk_base::reply::RobloxSession>(Cmd::RobloxSignIn { id: Some(id.to_string()) });
         cx.spawn(async move |this, cx| {
-            let cookie = rx.await.ok().and_then(Result::ok).filter(|v| s(v, "id") == id).map(|v| s(&v, "cookie").to_string()).filter(|c| !c.is_empty());
+            let cookie = rx.await.ok().and_then(Result::ok).filter(|v| v.id.is_some_and(|a| a.to_string() == id)).and_then(|v| v.cookie).filter(|c| !c.is_empty());
             let events = this.update(cx, |r, _| {
                 // (No sign-in: it stays asked, not asked again each second, until the app's sign-ins change.)
                 let cookie = cookie.filter(|_| r.friends.side_seq == seq)?;
@@ -654,10 +652,10 @@ fn report_feeds(r: &mut Root) {
         open.push(id.clone());
     }
     for id in open.iter().filter(|id| !r.friends.reported.contains(id)) {
-        drop(link.call(Cmd::LiveFeed { open: true, id: id.to_string() }));
+        link.send(Cmd::LiveFeed { open: true, id: id.to_string() });
     }
     for id in r.friends.reported.iter().filter(|id| !open.contains(id)) {
-        drop(link.call(Cmd::LiveFeed { open: false, id: id.to_string() }));
+        link.send(Cmd::LiveFeed { open: false, id: id.to_string() });
     }
     r.friends.reported = open;
 }
@@ -673,7 +671,7 @@ fn followed_moved(r: &mut Root, places: &[crate::friends_live::Place]) {
     for p in places.iter().filter(|p| followed.iter().any(|(_, f)| *f == p.user)) {
         if !told.contains(&p.user) {
             told.push(p.user);
-            drop(link.call(Cmd::FriendMoved { user_id: p.user as i64 }));
+            link.send(Cmd::FriendMoved { user_id: p.user as i64 });
         }
     }
 }
@@ -810,7 +808,7 @@ pub fn want_sign(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>)
         r.friends.sign_count = r.accounts().len();
         let seq = r.friends.sign_seq;
         let asked = r.friends.account.clone();
-        let rx = link.call(Cmd::RobloxSignIn { id: asked.as_deref().map(str::to_string) });
+        let rx = link.typed::<bk_base::reply::RobloxSession>(Cmd::RobloxSignIn { id: asked.as_deref().map(str::to_string) });
         cx.spawn(async move |this, cx| {
             let got = rx.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |r, cx| {
@@ -820,9 +818,9 @@ pub fn want_sign(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>)
                     return;
                 }
                 let sign = got.and_then(|v| {
-                    let cookie = s(&v, "cookie").to_string();
-                    let id = s(&v, "id").to_string();
-                    let user = v.get("userId").and_then(Value::as_i64).unwrap_or(0);
+                    let cookie = v.cookie?;
+                    let id = v.id?.to_string();
+                    let user = v.user_id;
                     (!cookie.is_empty() && user > 0 && !id.is_empty()
                         && asked.as_ref().is_none_or(|expected| *expected == id)).then_some((id, user, cookie))
                 });
@@ -850,11 +848,11 @@ pub fn coming(r: &Root) -> bool {
 }
 
 fn load(r: &mut Root, cx: &mut Context<Root>) {
-    let Some(Some((id, user, cookie))) = r.friends.sign.clone() else { return };
+    let Some(Some((id, user, _))) = r.friends.sign.clone() else { return };
     r.friends.loading = true;
     // Nothing shown yet: the list as last read stands in until Roblox answers.
     if r.friends.list.is_none() {
-        let kept = roblox::run(move || roblox::kept_friends(user));
+        let kept = crate::requests::kept_friends(user);
         let for_id = id.clone();
         cx.spawn(async move |this, cx| {
             let Ok(Some(list)) = kept.await else { return };
@@ -867,14 +865,7 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
         })
         .detach();
     }
-    let rx = roblox::run(move || {
-        // (The requests are asked while the friends are.)
-        let (mut got, asks) = roblox::both(|| roblox::friends(&cookie, user), || roblox::requests(&cookie).unwrap_or_default());
-        // The list that came is held against the one known here: what changed is kept, which Roblox never tells; and
-        // each friend gets when this PC last saw them online and the game it sees them in most.
-        let shifts = got.as_mut().map(|l| roblox::friend_shifts(user, l)).unwrap_or_default();
-        (got, asks, shifts)
-    });
+    let rx = crate::catalog::friends(id.clone(), user);
     cx.spawn(async move |this, cx| {
         let (got, asks, shifts) = rx.await.unwrap_or_else(|_| (Err(String::new()), Vec::new(), Vec::new()));
         let _ = this.update(cx, |r, cx| {
@@ -1088,7 +1079,7 @@ pub fn find(r: &mut Root, cx: &mut Context<Root>) {
     r.friends.found = Some((q.clone(), None));
     cx.notify();
     let ask = q.clone();
-    let rx = roblox::run(move || roblox::people(&ask));
+    let rx = crate::requests::people(ask);
     reply(rx, cx, move |r, got, cx| {
         if r.friends.found.as_ref().is_some_and(|(at, _)| *at == q) {
             r.friends.found = Some((q, Some(got)));
@@ -1106,12 +1097,12 @@ fn act(r: &mut Root, user: i64, what: &'static str, cx: &mut Context<Root>) {
     }
     r.friends.acts.insert(user, Act::Busy);
     cx.notify();
-    let rx = link.call(Cmd::FriendAct { id: id.to_string(), user_id: user as i64, act: what.to_string() });
+    let rx = link.typed::<bk_base::reply::FriendAction>(Cmd::FriendAct { id: id.to_string(), user_id: user as i64, act: what.to_string() });
     cx.spawn(async move |this, cx| {
         let got = rx.await.ok().and_then(Result::ok);
-        let ok = got.as_ref().and_then(|v| v.get("ok")).and_then(Value::as_bool).unwrap_or(false);
+        let ok = got.as_ref().is_some_and(|v| v.ok);
         // A check closed unsolved isn't Roblox's refusal: the button comes back as it was.
-        let held = got.as_ref().and_then(|v| v.get("held")).and_then(Value::as_bool).unwrap_or(false);
+        let held = got.as_ref().is_some_and(|v| v.held);
         let _ = this.update(cx, |r, cx| {
             if !r.friends.sign.as_ref().and_then(|s| s.as_ref()).is_some_and(|s| s.0 == id) {
                 return;

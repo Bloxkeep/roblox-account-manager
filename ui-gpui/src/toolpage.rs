@@ -8,11 +8,12 @@
 // The core sends "toolPage" events: open (a page of a kind, inside a window), event (what it draws, by name), wake
 // (its window was shown, unseen until this draws once more), close. The page answers as the web pages did: { cmd,
 // args } with "size" (what it drew, the window it drew in, and for which showing), "act", "drag", "resize".
+use bk_base::events::ToolKind;
 use bk_base::page_msg::{PageAct, PageMsg};
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
+use bk_base::events::ToolPayload;
 
 use crate::{i18n::I18n, theme::*};
 
@@ -68,7 +69,7 @@ pub struct ToolPage {
     pub i18n: I18n,
     pub focus: FocusHandle,
     pub body: Body,
-    kind: String,
+    kind: ToolKind,
     /// The showing to draw for (the core's wake), and how many events came: each is said back with the size.
     seq: u64,
     events: u64,
@@ -77,29 +78,19 @@ pub struct ToolPage {
 }
 
 /// A "toolPage" event from the core.
-pub fn on_event(pages: &mut Pages, i18n: &I18n, data: &Value, cx: &mut App) {
-    let id = data.get("id").and_then(Value::as_u64).unwrap_or(0);
-    if id == 0 {
-        return;
-    }
-    match data.get("op").and_then(Value::as_str).unwrap_or("") {
-        "open" => {
-            let kind = data.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
-            let parent = data.get("parent").and_then(Value::as_i64).unwrap_or(0) as isize;
-            open(pages, i18n, id, kind, parent, cx);
-        }
-        "event" => {
-            let name = data.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-            let payload = data.get("data").cloned().unwrap_or(Value::Null);
+pub fn on_event(pages: &mut Pages, i18n: &I18n, data: bk_base::events::ToolEvent, cx: &mut App) {
+    use bk_base::events::ToolEvent;
+    match data {
+        ToolEvent::Open { id, kind, parent } => open(pages, i18n, id, kind, parent, cx),
+        ToolEvent::Event { id, payload } => {
             if let Some(h) = pages.0.get(&id).copied() {
-                if h.update(cx, |t, window, cx| t.event(&name, payload, window, cx)).is_err() {
+                if h.update(cx, |t, window, cx| t.event(payload, window, cx)).is_err() {
                     pages.0.remove(&id);
                     gone(id);
                 }
             }
         }
-        "wake" => {
-            let seq = data.get("seq").and_then(Value::as_u64).unwrap_or(0);
+        ToolEvent::Wake { id, seq } => {
             if let Some(h) = pages.0.get(&id).copied() {
                 let _ = h.update(cx, |t, _, cx| {
                     t.seq = seq;
@@ -107,12 +98,11 @@ pub fn on_event(pages: &mut Pages, i18n: &I18n, data: &Value, cx: &mut App) {
                 });
             }
         }
-        "close" => {
+        ToolEvent::Close { id } => {
             if let Some(h) = pages.0.remove(&id) {
                 let _ = h.update(cx, |_, window, _| window.remove_window());
             }
         }
-        _ => {}
     }
 }
 
@@ -124,9 +114,9 @@ fn gone(id: u64) {
     let _ = id;
 }
 
-fn open(pages: &mut Pages, i18n: &I18n, id: u64, kind: String, parent: isize, cx: &mut App) {
+fn open(pages: &mut Pages, i18n: &I18n, id: u64, kind: ToolKind, parent: isize, cx: &mut App) {
     let i18n = i18n.clone();
-    let see_through = kind == "overlay";
+    let see_through = kind == ToolKind::Overlay;
     let options = WindowOptions {
         kind: WindowKind::PopUp,
         window_background: if see_through { WindowBackgroundAppearance::Transparent } else { WindowBackgroundAppearance::Opaque },
@@ -191,7 +181,7 @@ fn adopt(child: isize, parent: isize) -> bool {
 }
 
 impl ToolPage {
-    fn new(id: u64, kind: String, i18n: I18n, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(id: u64, kind: ToolKind, i18n: I18n, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         // Its window took the keyboard (the core's window was activated): the keys come here (Esc, Enter, Tab).
         let active = cx.observe_window_activation(window, |t, window, cx| {
@@ -209,22 +199,27 @@ impl ToolPage {
     }
 
     /// What the core sent: drawn anew; the size is said again after it, as the pages did after each event.
-    fn event(&mut self, name: &str, data: Value, window: &mut Window, cx: &mut Context<Self>) {
+    fn event(&mut self, payload: ToolPayload, window: &mut Window, cx: &mut Context<Self>) {
         // The keys (Esc, Enter, a panel's arrows) come to the page itself while nothing in it has them (a number typed
         // into keeps them): with nothing focused GPUI gives a key to no one.
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
-        if let Some(l) = data.get("language").and_then(Value::as_str) {
-            self.i18n.set_language(l);
-        }
-        match (self.kind.as_str(), name) {
-            ("mini", "mini") => match &mut self.body {
+        let language = match &payload {
+            ToolPayload::Mini(v) => &v.language,
+            ToolPayload::Panel(v) => &v.language,
+            ToolPayload::Dialog(v) => &v.language,
+            ToolPayload::Overlay(v) => &v.language,
+            ToolPayload::PanelError(_) => "",
+        };
+        if !language.is_empty() { self.i18n.set_language(language); }
+        match (self.kind, payload) {
+            (ToolKind::Mini, ToolPayload::Mini(data)) => match &mut self.body {
                 Body::Mini(m) => m.set(data),
                 _ => self.body = Body::Mini(mini::Mini::new(data)),
             },
-            ("dialog", "dialog") => self.body = Body::Dialog(dialog::Dialog::new(data)),
-            ("panel", "panel") => match &mut self.body {
+            (ToolKind::Dialog, ToolPayload::Dialog(data)) => self.body = Body::Dialog(dialog::Dialog::new(data)),
+            (ToolKind::Panel, ToolPayload::Panel(data)) => match &mut self.body {
                 Body::Panel(p) if p.is_for(&data) => p.set(data, cx),
                 _ => {
                     let mut p = panel::Panel::new(data.clone());
@@ -232,12 +227,12 @@ impl ToolPage {
                     self.body = Body::Panel(p);
                 }
             },
-            ("panel", "panelError") => {
+            (ToolKind::Panel, ToolPayload::PanelError(data)) => {
                 if let Body::Panel(p) = &mut self.body {
                     p.error(data, cx);
                 }
             }
-            ("overlay", "overlay") => match &mut self.body {
+            (ToolKind::Overlay, ToolPayload::Overlay(data)) => match &mut self.body {
                 Body::Overlay(o) => o.set(data),
                 _ => self.body = Body::Overlay(overlay::Overlay::new(data)),
             },

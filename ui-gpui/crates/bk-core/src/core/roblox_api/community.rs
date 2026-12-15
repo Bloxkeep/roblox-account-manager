@@ -1,4 +1,5 @@
-use serde_json::{Value, json};
+use serde_json::Value;
+use bk_base::reply::CommunityInfo;
 
 use super::login::{decode_metadata, safe_name};
 use super::{HttpRequest, JoinChallenge, add_challenge_headers, header, parse_json, raw_text, realm, refused, request, send, send_with_csrf};
@@ -41,7 +42,7 @@ fn read(url: &str, cookie: Option<&str>, ct: &Cancel) -> Res<Value> {
     }
 }
 
-pub fn read_group(group: i64, viewer: Option<(i64, &str)>, ct: &Cancel) -> Res<Value> {
+pub fn read_group(group: i64, viewer: Option<(i64, &str)>, ct: &Cancel) -> Res<CommunityInfo> {
     let details = read(&format!("{HOST}/v1/groups/{group}"), None, ct)?;
     let approval = details["publicEntryAllowed"].as_bool() == Some(false);
     let state = match viewer {
@@ -61,26 +62,25 @@ pub fn read_group(group: i64, viewer: Option<(i64, &str)>, ct: &Cancel) -> Res<V
             }
         }
     };
-    Ok(json!({
-        "name": details["name"],
-        "description": details["description"],
-        "members": details["memberCount"],
-        "approval": approval,
-        "state": state,
-    }))
+    Ok(CommunityInfo {
+        name: details["name"].as_str().unwrap_or_default().into(),
+        description: details["description"].as_str().unwrap_or_default().into(),
+        members: details["memberCount"].as_i64(),
+        approval, state: state.into(),
+    })
 }
 
 /// Joins or leaves; when Roblox holds the change for a check (rblx-challenge-* headers, as it does a friend request),
 /// the check comes back to be solved, and `answered` carries it solved when the change is asked again.
-pub fn change_group(group: i64, user: i64, cookie: &str, join: bool, answered: Option<&JoinChallenge>, ct: &Cancel) -> Res<(Value, Option<JoinChallenge>)> {
+pub fn change_group(group: i64, user: i64, cookie: &str, join: bool, answered: Option<&JoinChallenge>, ct: &Cancel) -> Res<(CommunityInfo, Option<JoinChallenge>)> {
     // (Asked fresh, and nothing kept from before the change: membership is what changes.)
     KEPT.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let mut details = read_group(group, Some((user, cookie)), ct)?;
     KEPT.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    if details["state"] == "owner" && !join {
+    if details.state == "owner" && !join {
         return Err(Fail::user(l::t("Transfer community ownership before leaving.")));
     }
-    if (join && details["state"] != "join") || (!join && details["state"] != "member") {
+    if (join && details.state != "join") || (!join && details.state != "member") {
         return Ok((details, None));
     }
     let members = format!("{HOST}/v1/groups/{group}/users");
@@ -108,12 +108,12 @@ pub fn change_group(group: i64, user: i64, cookie: &str, join: bool, answered: O
         return Err(refused("Roblox community", response.status, &response.text(), response.status == 401));
     }
     let answer = if response.body.is_empty() { Value::Null } else { parse_json(&response.text()).unwrap_or(Value::Null) };
-    details["state"] = json!(if !join {
+    details.state = (if !join {
         "join"
-    } else if answer["isPendingJoin"].as_bool().unwrap_or(details["approval"].as_bool().unwrap_or(false)) {
+    } else if answer["isPendingJoin"].as_bool().unwrap_or(details.approval) {
         "pending"
     } else {
         "member"
-    });
+    }).to_owned();
     Ok((details, None))
 }

@@ -175,50 +175,36 @@ impl App {
     /// The stays as they are kept, for the GPUI interface to make its sums from (ui-gpui/src/history.rs): each stay's
     /// account, place, universe, game name, start, end and last-seen (ms), why it ended; the games looked up for their
     /// places; and this PC's clock. Account names are left out while Hide account names is on. Nothing while locked.
-    pub fn play_sessions_raw(&self) -> Value {
+    pub fn play_history(&self) -> bk_base::history::PlayHistory {
+        use bk_base::history::{PlayHistory, Session, SeenServer, Known, Ban};
         let now = App::unix_ms(Stamp::utc_now());
-        let empty = json!({ "now": now, "sessions": [], "games": {}, "bans": [] });
-        if self.open().is_none() {
-            return empty;
-        }
-        let Ok((sessions, bans)) = self.vault(|d| {
-            let bans: Vec<(crate::core::base::Guid, i64)> = d.accounts.iter().flat_map(|a| a.game_bans.iter().map(move |b| (a.id, b.place_id))).collect();
-            (d.play_sessions.clone(), bans)
-        }) else {
-            return empty;
-        };
         let hide = prefs::lock().hide_names;
-        let list: Vec<Value> = sessions
-            .iter()
-            .map(|s| {
-                json!({
-                    "account": s.account_id, "label": if hide { None } else { s.account_label.clone() }, "place": s.place_id, "universe": s.universe_id,
-                    "game": s.game_name, "start": App::unix_ms(s.started_at), "end": s.ended_at.map(App::unix_ms), "seen": s.last_seen_at.map(App::unix_ms),
-                    "reason": s.end_reason, "code": s.reason_code, "preset": s.preset_id,
-                    "servers": s.servers.iter().map(|v| json!({ "job": v.job_id, "place": v.place_id, "at": App::unix_ms(v.at) })).collect::<Vec<_>>(),
-                })
-            })
-            .collect();
-        let mut places: Vec<i64> = Vec::new();
-        let mut seen: HashSet<i64> = HashSet::new();
-        for p in sessions.iter().map(|s| s.place_id).chain(bans.iter().map(|b| b.1)) {
-            if seen.insert(p) {
-                places.push(p);
+        let mut history = PlayHistory { now, ..Default::default() };
+        if self.open().is_none() { return history; }
+        let Ok((sessions, bans)) = self.vault(|d| {
+            let sessions: Vec<_> = d.play_sessions.iter().map(|s| Session {
+                account: s.account_id.to_string(), label: if hide { None } else { s.account_label.clone() },
+                place: s.place_id, universe: s.universe_id, game: s.game_name.clone(),
+                start: App::unix_ms(s.started_at), end: s.ended_at.map(App::unix_ms), seen: s.last_seen_at.map(App::unix_ms),
+                reason: s.end_reason.clone(), code: s.reason_code.map(i64::from), preset: s.preset_id.map(|id| id.to_string()),
+                servers: s.servers.iter().map(|v| SeenServer {
+                    job: v.job_id.clone(), place: v.place_id, at: App::unix_ms(v.at)
+                }).collect(),
+            }).collect();
+            let bans: Vec<_> = d.accounts.iter().flat_map(|a| a.game_bans.iter().map(move |b| Ban {
+                account: a.id.to_string(), place: b.place_id,
+            })).collect();
+            (sessions, bans)
+        }) else { return history };
+        let mut seen = HashSet::new();
+        for place in sessions.iter().map(|s| s.place).chain(bans.iter().map(|b| b.place)) {
+            if seen.insert(place) && let Some(g) = self.known_game_of(place) {
+                history.games.insert(place, Known { universe: g.universe, name: g.name, root: g.root });
             }
         }
-        let mut games = Map::new();
-        for p in places {
-            if let Some(g) = self.known_game_of(p) {
-                games.insert(p.to_string(), json!({ "universe": g.universe, "name": g.name, "root": g.root }));
-            }
-        }
-        json!({
-            "now": now,
-            "sessions": list,
-            "games": games,
-            // The games that banned an account (a game's page says so in place of when the account last played).
-            "bans": bans.iter().map(|(account, place)| json!({ "account": account, "place": place })).collect::<Vec<_>>(),
-        })
+        history.sessions = sessions;
+        history.bans = bans;
+        history
     }
 
     /// How the Games tab draws each game (its picture, icon and colour), by Roblox place.

@@ -6,6 +6,7 @@
 // here), a puzzle in a window of its own ("loginCaptcha"), or only another try at loading the account ("loginFinish").
 // Back, and closing, end the attempt in the app too ("loginCancel": the password goes).
 use bk_base::cmd::Cmd;
+use bk_base::reply::{LoginState, TotpNow};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -13,10 +14,8 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
-use crate::val::s;
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Step {
@@ -106,7 +105,7 @@ fn draw(r: &mut Root, step: Step, err: String, window: &mut Window, cx: &mut Con
 }
 
 /// One request at a time; the app's refusal is said under the boxes.
-fn ask(r: &mut Root, cmd: Cmd, window: &mut Window, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value, &mut Window, &mut Context<Root>) + 'static) {
+fn ask(r: &mut Root, cmd: Cmd, window: &mut Window, cx: &mut Context<Root>) {
     if r.pwl.pending {
         return;
     }
@@ -114,7 +113,7 @@ fn ask(r: &mut Root, cmd: Cmd, window: &mut Window, cx: &mut Context<Root>, done
     r.pwl.pending = true;
     r.pwl.err = None;
     window.refresh();
-    let rx = link.call(cmd);
+    let rx = link.typed::<Option<LoginState>>(cmd);
     let seq = r.pwl.seq;
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
@@ -125,7 +124,11 @@ fn ask(r: &mut Root, cmd: Cmd, window: &mut Window, cx: &mut Context<Root>, done
             r.pwl.pending = false;
             if r.pwl.open {
                 match answer {
-                    Ok(Ok(v)) => done(r, v, window, cx),
+                    Ok(Ok(v)) => {
+                        if let Some(state) = v {
+                            handle(r, state, window, cx);
+                        }
+                    }
                     Ok(Err(e)) => r.pwl.err = Some(e),
                     Err(_) => {}
                 }
@@ -139,69 +142,61 @@ fn ask(r: &mut Root, cmd: Cmd, window: &mut Window, cx: &mut Context<Root>, done
 
 /// Opens the puzzle window; the sign-in goes on once it is solved.
 fn solve(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
-    ask(r, Cmd::LoginCaptcha, window, cx, |r, v, w, cx| {
-        // The puzzle window was closed: "Solve" asks for a fresh one.
-        if s(&v, "status") == "captcha" && v.get("closed").and_then(Value::as_bool) == Some(true) {
-            r.pwl.err = Some(r.tr("pw.captchaClosed"));
-        } else {
-            handle(r, v, w, cx);
-        }
-    });
+    ask(r, Cmd::LoginCaptcha, window, cx);
 }
 
 /// What the app said about the sign-in.
-fn handle(r: &mut Root, v: Value, window: &mut Window, cx: &mut Context<Root>) {
-    match s(&v, "status") {
+fn handle(r: &mut Root, state: LoginState, window: &mut Window, cx: &mut Context<Root>) {
+    match state {
         // The attempt is over (wrong password, account locked, too many tries): back to the first step with the reason.
-        "login" => {
+        LoginState::Login { error } => {
             reset_two(r, window, cx);
-            draw(r, Step::Login, s(&v, "error").to_string(), window, cx);
+            draw(r, Step::Login, error, window, cx);
         }
         // Signed in, but the account couldn't be looked up: "Try again" only does that.
-        "finish" => {
+        LoginState::Finish { error } => {
             reset_two(r, window, cx);
-            draw(r, Step::Finish, s(&v, "error").to_string(), window, cx);
+            draw(r, Step::Finish, error, window, cx);
         }
         // Too many codes tried: the code screen stays, Verify waits.
-        "wait" => {
-            r.pwl.verify_at = Some(Instant::now() + Duration::from_secs(v.get("seconds").and_then(Value::as_u64).unwrap_or(60)));
+        LoginState::Wait { seconds, .. } => {
+            r.pwl.verify_at = Some(Instant::now() + Duration::from_secs(seconds));
             r.pwl.err = None;
         }
         // (Solved, and Roblox wants another one: said, or it looks like nothing happened.)
-        "captcha" => {
+        LoginState::Captcha { closed: true } => r.pwl.err = Some(r.tr("pw.captchaClosed")),
+        LoginState::Captcha { closed: false } => {
             let again = if r.pwl.step == Step::Captcha { r.tr("pw.captchaAgain") } else { String::new() };
             draw(r, Step::Captcha, again, window, cx);
             // Opened at once: Roblox's press-and-hold expires about a minute after it is asked, and waiting for a click
             // on Solve let it run out before it was solved.
             solve(r, window, cx);
         }
-        "twostep" => {
+        LoginState::TwoStep { media, methods, autofill } => {
             reset_two(r, window, cx);
-            let known: Vec<String> = v.get("methods").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).filter(|m| ["authenticator", "email", "sms"].contains(m)).map(str::to_string).collect()).unwrap_or_default();
+            let known: Vec<String> = methods.into_iter().filter(|m| matches!(m.as_str(), "authenticator" | "email" | "sms")).collect();
             let list = if known.is_empty() { vec!["authenticator".to_string(), "email".to_string()] } else { known };
             // Roblox may have sent the code a given way already: that tab first.
-            let first = if list.iter().any(|m| m == s(&v, "media")) { s(&v, "media").to_string() } else { list[0].clone() };
+            let first = media.filter(|m| list.contains(m)).unwrap_or_else(|| list[0].clone());
             if first != "authenticator" {
                 r.pwl.sent.insert(first.clone());
                 r.pwl.resend_at.insert(first.clone(), Instant::now() + RESEND);
             }
-            r.pwl.autofill = v.get("autofill").and_then(Value::as_bool).unwrap_or(false);
+            r.pwl.autofill = autofill;
             r.pwl.methods = list;
             r.pwl.method = first;
             draw(r, Step::TwoStep, String::new(), window, cx);
             fill_code(r, window, cx);
         }
-        "added" => {
-            let a = v.get("added").cloned().unwrap_or(Value::Null);
-            let name = s(&a, "label").to_string();
-            let key = if a.get("merged").and_then(Value::as_bool).unwrap_or(false) { "t.merged" } else { "t.added" };
-            r.toast = Some((r.i18n.tv(key, &[("name", &name)]), "ok".into()));
-            r.pwl.added.push((s(&a, "id").to_string(), name));
+        LoginState::Added { added } => {
+            let key = if added.merged { "t.merged" } else { "t.added" };
+            r.toast = Some((r.i18n.tv(key, &[("name", &added.label)]), "ok".into()));
+            r.pwl.added.push((added.id.to_string(), added.label));
             reset_two(r, window, cx);
             r.pl_user.update(cx, |st, cx| st.set_value("", window, cx));
             draw(r, Step::Login, String::new(), window, cx);
         }
-        _ => {}
+        LoginState::Sent => {} // send_code starts the resend timer.
     }
 }
 
@@ -217,11 +212,11 @@ fn fill_code(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return;
     }
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(Cmd::LoginTwoStepCode);
+    let rx = link.typed::<TotpNow>(Cmd::LoginTwoStepCode);
     cx.spawn_in(window, async move |this, cx| {
         let Ok(Ok(v)) = rx.await else { return };
-        let code = s(&v, "code").to_string();
-        let secs = v.get("seconds").and_then(Value::as_u64).unwrap_or(30).max(1);
+        let TotpNow { ok: true, code: Some(code), seconds, .. } = v else { return };
+        let secs = seconds.unwrap_or(30).max(1);
         let took = this.update_in(cx, |r, window, cx| {
             if !r.pwl.open || r.pwl.seq != seq || r.pwl.fill_n != mine || code.is_empty() || r.pwl.method != "authenticator" || !untouched(r, cx) {
                 return false;
@@ -275,7 +270,7 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             }
             r.pwl.user = name.clone();
             let realm = if r.pwl.vng { "vng" } else { "" };
-            ask(r, Cmd::LoginPassword { username: name.to_string(), password: pass.to_string(), realm: realm.to_string() }, window, cx, handle);
+            ask(r, Cmd::LoginPassword { username: name.to_string(), password: pass.to_string(), realm: realm.to_string() }, window, cx);
         }
         Step::TwoStep => {
             let code = r.pl_code.read(cx).value().trim().to_string();
@@ -288,7 +283,7 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 return;
             }
             let method = r.pwl.method.clone();
-            ask(r, Cmd::LoginTwoStep { method: method.to_string(), code: code.to_string() }, window, cx, handle);
+            ask(r, Cmd::LoginTwoStep { method: method.to_string(), code: code.to_string() }, window, cx);
         }
         _ => {}
     }
@@ -304,7 +299,7 @@ fn send_code(r: &mut Root, via: String, window: &mut Window, cx: &mut Context<Ro
     r.pwl.sending = true;
     r.pwl.err = None;
     window.refresh();
-    let rx = link.call(Cmd::LoginTwoStepSend { method: via.to_string() });
+    let rx = link.typed::<Option<LoginState>>(Cmd::LoginTwoStepSend { method: via.to_string() });
     let seq = r.pwl.seq;
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
@@ -315,11 +310,14 @@ fn send_code(r: &mut Root, via: String, window: &mut Window, cx: &mut Context<Ro
             r.pwl.sending = false;
             if r.pwl.open {
                 match answer {
-                    Ok(Ok(v)) if s(&v, "status") == "sent" => {
-                        r.pwl.sent.insert(via.clone());
-                        r.pwl.resend_at.insert(via.clone(), Instant::now() + RESEND);
-                    }
-                    Ok(Ok(v)) => handle(r, v, window, cx),
+                    Ok(Ok(v)) => match v {
+                        Some(LoginState::Sent) => {
+                            r.pwl.sent.insert(via.clone());
+                            r.pwl.resend_at.insert(via, Instant::now() + RESEND);
+                        }
+                        Some(state) => handle(r, state, window, cx),
+                        None => {}
+                    },
                     Ok(Err(e)) => r.pwl.err = Some(e),
                     Err(_) => {}
                 }
@@ -478,7 +476,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                             if captcha {
                                 solve(r, w, cx);
                             } else {
-                                ask(r, Cmd::LoginFinish, w, cx, handle);
+                                ask(r, Cmd::LoginFinish, w, cx);
                             }
                         });
                     })))

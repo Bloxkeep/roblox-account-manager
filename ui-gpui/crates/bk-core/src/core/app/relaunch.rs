@@ -435,7 +435,7 @@ impl App {
         if !self.controller.page_attached.get() || self.controller.background.get() {
             return;
         }
-        self.emit("saveView", Value::Null);
+        self.emit(CoreEvent::SaveView);
         rt::sleep(Duration::from_millis(700)).await;
     }
 
@@ -668,3 +668,5 @@ fn watch_update(version: Option<&str>, show_window: bool) {
         log::write(&ex);
     }
 }
+
+use bk_base::events::CoreEvent;

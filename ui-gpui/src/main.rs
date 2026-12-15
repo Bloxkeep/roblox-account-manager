@@ -23,6 +23,14 @@ mod crisp;
 mod duo_icons;
 mod frame;
 mod friends_live;
+#[cfg(feature = "core")]
+use bk_core::{catalog, requests};
+#[cfg(not(feature = "core"))]
+#[path = "../crates/bk-core/src/requests.rs"]
+mod requests;
+#[cfg(not(feature = "core"))]
+#[path = "../crates/bk-core/src/catalog.rs"]
+mod catalog;
 mod frame_tally;
 mod heap;
 mod mem_regions;

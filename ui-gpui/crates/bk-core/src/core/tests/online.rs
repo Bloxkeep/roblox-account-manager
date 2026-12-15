@@ -1,6 +1,6 @@
 // Tests/Bloxkeep.Tests/OnlineSuite.cs: Add me to the online count (app/online.rs): a development copy never counts; an
-// installed one says it's open with an id made from this PC (the same after a reinstall), its version and language and
-// nothing else, locked or not, as often as the bot says (held between a minute and six hours), tries a failed beat again
+// installed one sends the fields listed in PRIVACY.md, including an id made from this PC (the same after a reinstall),
+// locked or not, as often as the bot says (held between a minute and six hours), tries a failed beat again
 // sooner but never more often than usual, says goodbye as it closes, and turned off says goodbye, forgets the id and sends
 // nothing more. Sent to a little server of the test's own on 127.0.0.1 (feedback.rs's StandInServer), never the bot.
 use std::{
@@ -120,8 +120,8 @@ pub async fn run(c: &mut Checks, dir: &str) {
     };
     let pc_ok = pc.as_ref().is_some_and(|pc| pc.len() == 32 && pc.chars().all(|ch| ch.is_ascii_hexdigit()) && *pc == pc.to_lowercase());
     c.check(
-        "…with this PC's id (32 hex digits, not Windows' own id), the version and the language, where its updating stands, nothing else",
-        names.iter().filter(|n| *n != "theme").cloned().collect::<Vec<_>>().join(",") == "age,alts,app,board,drops,first,games,held,id,language,update"
+        "…only the documented online fields, with a 32-digit hex id distinct from the Windows id",
+        names.iter().filter(|n| *n != "theme").cloned().collect::<Vec<_>>().join(",") == "age,alts,app,back,board,drops,first,games,held,id,language,tracking,update,watching"
             // A check's copy can't update itself (no Velopack install): "none", nothing holding it.
             && first["update"] == "none"
             && first["held"].is_null()
@@ -137,7 +137,12 @@ pub async fn run(c: &mut Checks, dir: &str) {
             && !first.to_string().to_lowercase().contains(&machine_guid().to_lowercase())
             && first["app"].as_str() == Some(app.updates.updater.borrow().current_version())
             && matches!(first["language"].as_str(), Some("en" | "vi")),
-        &first,
+        &names,
+    );
+    // A previous installation can leave a marker on this PC. Only a boolean may go out, never the date.
+    c.check("…a reinstall flag, no remote session and no tracked games in this empty vault",
+        first["back"].is_boolean() && first["watching"] == false && first["tracking"].as_array().is_some_and(|a| a.is_empty()),
+        (),
     );
     let prefs_text = std::fs::read_to_string(std::path::Path::new(dir).join("prefs.json")).unwrap_or_default();
     c.check("…the id kept in prefs.json, outside the vault", prefs_text.contains(&format!("\"onlineId\":\"{id}\"")), &prefs_text);
@@ -154,7 +159,8 @@ pub async fn run(c: &mut Checks, dir: &str) {
     set_answer(r#"{"next":86400}"#);
     c.check(
         "then the same id again, no longer a first open",
-        beat(Stamp::utc_now().plus_secs(180.0), 2).await && last(&server)["id"].as_str() == Some(id.as_str()) && last(&server)["first"] == false,
+        beat(Stamp::utc_now().plus_secs(180.0), 2).await && last(&server)["id"].as_str() == Some(id.as_str())
+            && last(&server)["first"] == false && last(&server)["back"] == false,
         last(&server),
     );
     c.check("…and a gap longer than six hours is held to six", near(next(), 6.0 * 3600.0), next());

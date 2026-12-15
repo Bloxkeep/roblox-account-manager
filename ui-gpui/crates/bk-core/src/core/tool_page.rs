@@ -17,7 +17,7 @@ use std::{
     },
 };
 
-use serde_json::{Value, json};
+use bk_base::events::{CoreEvent, ToolEvent, ToolKind};
 use windows_sys::Win32::{
     Foundation::HWND,
     UI::WindowsAndMessaging::{GetClientRect, IsWindow, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos},
@@ -79,27 +79,28 @@ pub fn open(id: u64, kind: &str, parent: isize) -> bool {
     if !interface_there() {
         return false;
     }
-    post(json!({ "op": "open", "id": id, "kind": kind, "parent": parent }));
+    let Some(kind) = ToolKind::parse(kind) else { return false };
+    post(ToolEvent::Open { id, kind, parent });
     true
 }
 
 /// An event to page `id`, as a page got them: by name, with its data.
-pub fn event(id: u64, name: &str, data: Value) {
-    post(json!({ "op": "event", "id": id, "name": name, "data": data }));
+pub fn event(id: u64, payload: bk_base::events::ToolPayload) {
+    post(ToolEvent::Event { id, payload });
 }
 
 /// The host showed its window (unseen until the page draws): the page draws once more and says so with `seq`.
 pub fn wake(id: u64, seq: u64) {
-    post(json!({ "op": "wake", "id": id, "seq": seq }));
+    post(ToolEvent::Wake { id, seq });
 }
 
 /// Page `id` goes (its window with it).
 pub fn close(id: u64) {
-    post(json!({ "op": "close", "id": id }));
+    post(ToolEvent::Close { id });
 }
 
-fn post(data: Value) {
-    gpui_host::post(gpui_host::Message::Event("toolPage".to_string(), data));
+fn post(data: ToolEvent) {
+    gpui_host::post(gpui_host::Message::Event(CoreEvent::ToolPage(data)));
 }
 
 /// The page's window fills its host's inside. `other_thread`: the host is on another thread than the page (the dialogs):

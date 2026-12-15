@@ -11,7 +11,7 @@ use crate::{
     images,
     kit::*,
     pages::{friends, profile},
-    roblox::{self, GameBadge as Badge},
+    roblox::GameBadge as Badge,
     shell::Root,
     theme::*,
 };
@@ -53,7 +53,7 @@ pub fn want(r: &mut Root, place: i64, cx: &mut Context<Root>) {
     r.badges.loading = true;
     let users: Vec<i64> = profile::named(r).into_iter().map(|a| a.0).collect();
     let cookie = signed.map(|s| s.2);
-    let rx = roblox::run(move || roblox::badges(place));
+    let rx = crate::requests::badges(place);
     cx.spawn(async move |this, cx| {
         let got = rx.await.unwrap_or_else(|_| Err(String::new()));
         let ids: Vec<i64> = got.as_ref().map(|l| l.iter().map(|b| b.id).collect()).unwrap_or_default();
@@ -88,7 +88,7 @@ pub fn want(r: &mut Root, place: i64, cx: &mut Context<Root>) {
             });
             return;
         }
-        let won = roblox::run(move || roblox::badge_owners(&ids, &users, cookie.as_deref())).await.unwrap_or_default();
+        let won = crate::requests::badge_owners(ids, users, cookie).await.unwrap_or_default();
         let _ = this.update(cx, |r, cx| {
             if r.badges.place == place && r.badges.me == me {
                 r.badges.won = Some(won);

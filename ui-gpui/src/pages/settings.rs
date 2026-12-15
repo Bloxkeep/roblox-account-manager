@@ -12,7 +12,7 @@ use bk_base::cmd::{Cmd, SettingsPatch};
 use std::collections::HashSet;
 
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{kit::*, shell::Root, theme::*};
 
@@ -224,7 +224,7 @@ pub fn on_leave(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 
 /// A setting sent as it is (setSettings), the app's next state shows it.
 fn set(r: &mut Root, v: SettingsPatch, cx: &mut Context<Root>) {
-    r.ask(Cmd::SetSettings(v), cx, |_, _| {});
+    r.ask_typed::<()>(Cmd::SetSettings(v), cx, |_, _| {});
 }
 
 // ───────────────────────── parts of a page ─────────────────────────
@@ -1426,7 +1426,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .child(chips_marked(root, cx, "s-launch", options, marks, &via, |r, v, _, cx| set(r, SettingsPatch { launch_via: Some(v.to_string()), ..Default::default() }, cx)))
             // After the choices and in words ("Other launcher…"): a bare folder before them said nothing (review 7.3).
             .child(Button::new("s-pick-launcher", root.tr("launch.pickBtn")).icon("folder").small().quiet().on_click(cx.listener(|r, _, _, cx| {
-                r.ask(Cmd::PickLauncher, cx, |_, _| {})
+                r.ask_typed::<()>(Cmd::PickLauncher, cx, |_, _| {})
             }))),
     ));
     if let Some(n) = store_note {
@@ -1469,8 +1469,7 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let all_on = total > 0 && on_n == total;
     let ids: Vec<String> = accounts.iter().map(|a| a.id.as_str().to_string()).collect();
     let rejoin = switch("s-rejoin", all_on, cx, move |r, on, cx| {
-        r.ask(Cmd::SetAutoRejoin { enabled: on, ids: ids.clone().iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
-            let n = v.as_i64().unwrap_or(0);
+        r.ask_typed::<i64>(Cmd::SetAutoRejoin { enabled: on, ids: ids.clone().iter().map(|x| x.to_string()).collect() }, cx, move |r, n| {
             let text = r.i18n.tn(if on { "t.rejoinOn" } else { "t.rejoinOff" }, n, &[]);
             r.ok(text);
         })
@@ -1556,7 +1555,7 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 let this = cx.entity().downgrade();
                 move |v, _, cx| {
                     let (v, kind) = (*v, kind.clone());
-                    let _ = this.update(cx, |r, cx| r.ask(Cmd::SetNotifications { enabled: v, kind: Some(kind.to_string()) }, cx, |_, _| {}));
+                    let _ = this.update(cx, |r, cx| r.ask_typed::<()>(Cmd::SetNotifications { enabled: v, kind: Some(kind.to_string()) }, cx, |_, _| {}));
                 }
             });
             div().when(!on, |d| d.opacity(0.5)).child(row(root.tr(&format!("set.notify.{k}")), None, sw)).into_any_element()
@@ -1587,7 +1586,7 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                     cx.notify();
                 })))
                 .child(Button::new("s-phone-test", root.tr("set.phoneTest")).small().on_click(cx.listener(|r, _, _, cx| {
-                    r.ask(Cmd::PhoneTest, cx, |r, _| r.ok(r.tr("set.phoneSent")))
+                    r.ask_typed::<()>(Cmd::PhoneTest, cx, |r, _| r.ok(r.tr("set.phoneSent")))
                 }))),
         ));
     }
@@ -1596,7 +1595,7 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         root.tr("set.asks"),
         Some(if skipped > 0 { root.i18n.tn("set.asksN", skipped, &[]) } else { root.tr("set.asksNone") }),
         Button::new("s-asks", root.tr("set.asksBtn")).small().disabled(skipped == 0).on_click(cx.listener(|r, _, _, cx| {
-            r.ask(Cmd::ResetSkipConfirm, cx, |r, _| r.ok(r.tr("set.asksDone")))
+            r.ask_typed::<()>(Cmd::ResetSkipConfirm, cx, |r, _| r.ok(r.tr("set.asksDone")))
         })),
     )];
     let daily = root.state.daily_sign_in_check;
@@ -1614,9 +1613,9 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         };
         daily_desc = format!("{daily_desc} {}", root.i18n.tv("set.dailyLast", &[("t", &when)]));
     }
-    let notify_sw = switch("s-notify", on, cx, |r, on, cx| r.ask(Cmd::SetNotifications { enabled: on, kind: None }, cx, |_, _| {})).into_any_element();
+    let notify_sw = switch("s-notify", on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetNotifications { enabled: on, kind: None }, cx, |_, _| {})).into_any_element();
     let mut main = vec![fold(root, cx, "notify", root.tr("set.notify"), Some(root.tr("set.notifyDesc")), Some(notify_sw), kinds)];
-    let phone_sw = switch("s-phone", phone_on, cx, |r, on, cx| r.ask(Cmd::SetPhone { topic: None, enabled: Some(on) }, cx, |_, _| {})).into_any_element();
+    let phone_sw = switch("s-phone", phone_on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetPhone { topic: None, enabled: Some(on) }, cx, |_, _| {})).into_any_element();
     if phone_rows.is_empty() {
         main.push(row(root.tr("set.phoneOn"), Some(root.tr("set.phoneDesc")), phone_sw));
     } else {
@@ -1625,7 +1624,7 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     main.push(row(
         root.tr("set.daily"),
         Some(daily_desc),
-        switch("s-daily", daily, cx, |r, on, cx| r.ask(Cmd::SetDailySignInCheck { enabled: on }, cx, |_, _| {})),
+        switch("s-daily", daily, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetDailySignInCheck { enabled: on }, cx, |_, _| {})),
     ));
     vec![group(None, main), group(Some(root.tr("set.g.rare")), asks)]
 }
@@ -1670,7 +1669,7 @@ pub fn change_password(r: &mut Root, window: &mut Window, cx: &mut Context<Root>
     r.settings.pw_busy = true;
     r.settings.pw_msg = None;
     cx.notify();
-    let rx = link.call(Cmd::ChangePassword { current: cur.to_string(), next: new.to_string() });
+    let rx = link.typed::<()>(Cmd::ChangePassword { current: cur.to_string(), next: new.to_string() });
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, cx| {
@@ -1715,15 +1714,15 @@ fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                         .gap(px(8.))
                         .child(crate::pages::lock::face(open, &name, picture, 32., R_S, 14., cx))
                         .when(picture.is_some(), |d| {
-                            d.child(Button::new("s-vault-pic-x", root.tr("vault.pictureRemove")).small().on_click(cx.listener(move |r, _, _, cx| r.ask(Cmd::ClearVaultPicture { id: id.to_string() }, cx, |_, _| {}))))
+                            d.child(Button::new("s-vault-pic-x", root.tr("vault.pictureRemove")).small().on_click(cx.listener(move |r, _, _, cx| r.ask_typed::<()>(Cmd::ClearVaultPicture { id: id.to_string() }, cx, |_, _| {}))))
                         })
-                        .child(Button::new("s-vault-pic", root.tr("vault.pick")).icon("image").small().on_click(cx.listener(move |r, _, _, cx| r.ask(Cmd::PickVaultPicture { id: id2.to_string() }, cx, |_, _| {}))))
+                        .child(Button::new("s-vault-pic", root.tr("vault.pick")).icon("image").small().on_click(cx.listener(move |r, _, _, cx| r.ask_typed::<()>(Cmd::PickVaultPicture { id: id2.to_string() }, cx, |_, _| {}))))
                 }),
-                row(root.tr("vault.ask"), None, switch("s-vault-ask", vaults.ask, cx, |r, on, cx| r.ask(Cmd::SetAskVault { enabled: on }, cx, |_, _| {}))),
+                row(root.tr("vault.ask"), None, switch("s-vault-ask", vaults.ask, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetAskVault { enabled: on }, cx, |_, _| {}))),
                 row(
                     root.tr("vault.switch"),
                     Some(root.tr("vault.switchDesc")),
-                    Button::new("s-vault-pick", root.tr("vault.switch")).icon("repeat").small().on_click(cx.listener(|r, _, _, cx| r.ask(Cmd::PickVault, cx, |_, _| {}))),
+                    Button::new("s-vault-pick", root.tr("vault.switch")).icon("repeat").small().on_click(cx.listener(|r, _, _, cx| r.ask_typed::<()>(Cmd::PickVault, cx, |_, _| {}))),
                 ),
             ],
         ));
@@ -1802,9 +1801,9 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
         Some(root.tr("bk.onDesc")),
         switch("s-bk-on", on, cx, move |r, v, cx| {
             if v && !has_folder {
-                r.ask(Cmd::PickBackupFolder, cx, |_, _| {});
+                r.ask_typed::<()>(Cmd::PickBackupFolder, cx, |_, _| {});
             } else {
-                r.ask(Cmd::SetBackup { enabled: Some(v), folder: None }, cx, |_, _| {});
+                r.ask_typed::<()>(Cmd::SetBackup { enabled: Some(v), folder: None }, cx, |_, _| {});
             }
         }),
     )];
@@ -1815,14 +1814,14 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
     let mut ctl = div().flex().items_center().gap(px(8.));
     for (i, (p, n)) in suggested.into_iter().enumerate() {
         ctl = ctl.child(Button::new(("s-bk-use", i), root.i18n.tv("bk.use", &[("name", &n)])).small().quiet().icon("cloud").on_click(cx.listener(move |r, _, _, cx| {
-            r.ask(Cmd::SetBackup { enabled: None, folder: Some(p.clone().to_string()) }, cx, |_, _| {})
+            r.ask_typed::<()>(Cmd::SetBackup { enabled: None, folder: Some(p.clone().to_string()) }, cx, |_, _| {})
         })));
     }
     ctl = ctl
         .when(has_folder, |d| {
             d.child(IconButton::new("s-bk-open", "folder").tip(root.tr("set.openFolder")).on_click(cx.listener(|r, _, _, _| r.send(Cmd::OpenBackupFolder))))
         })
-        .child(Button::new("s-bk-pick", root.tr("bk.choose")).small().on_click(cx.listener(|r, _, _, cx| r.ask(Cmd::PickBackupFolder, cx, |_, _| {}))));
+        .child(Button::new("s-bk-pick", root.tr("bk.choose")).small().on_click(cx.listener(|r, _, _, cx| r.ask_typed::<()>(Cmd::PickBackupFolder, cx, |_, _| {}))));
     rows.push(row_el(
         root.tr("bk.folder"),
         div()
@@ -1848,7 +1847,7 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
         status,
         Some(bk.error.as_deref().unwrap_or_default().to_string()).filter(|e| !e.is_empty()),
         Button::new("s-bk-now", root.tr("bk.now")).small().disabled(!has_folder).tip(if has_folder { String::new() } else { root.tr("bk.needFolder") }).on_click(cx.listener(|r, _, _, cx| {
-            r.ask(Cmd::BackupNow, cx, |r, _| r.ok(r.tr("bk.done")))
+            r.ask_typed::<()>(Cmd::BackupNow, cx, |r, _| r.ok(r.tr("bk.done")))
         })),
     ));
 
@@ -1883,7 +1882,7 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
                         })))
                         .child(Button::new("s-bk-yes", root.tr("bk.restoreBtn")).small().danger().on_click(cx.listener(|r, _, _, cx| {
                             r.settings.asking = None;
-                            r.ask(Cmd::RestoreBackup, cx, |_, _| {});
+                            r.ask_typed::<()>(Cmd::RestoreBackup, cx, |_, _| {});
                         }))),
                 )
                 .into_any_element(),
@@ -1954,20 +1953,20 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let ctl: AnyElement = if !supported {
         div().into_any_element()
     } else if ready {
-        Button::new("s-upd-apply", root.tr("upd.restart")).icon("refresh").small().primary().on_click(cx.listener(|r, _, _, cx| r.ask(Cmd::ApplyUpdate, cx, |_, _| {}))).into_any_element()
+        Button::new("s-upd-apply", root.tr("upd.restart")).icon("refresh").small().primary().on_click(cx.listener(|r, _, _, cx| r.ask_typed::<()>(Cmd::ApplyUpdate, cx, |_, _| {}))).into_any_element()
     } else {
         Button::new("s-upd-check", root.tr("upd.check"))
             .icon("refresh")
             .small()
             .disabled(matches!(status, "checking" | "downloading" | "ready"))
-            .on_click(cx.listener(|r, _, _, cx| r.ask(Cmd::CheckUpdates, cx, |_, _| {})))
+            .on_click(cx.listener(|r, _, _, cx| r.ask_typed::<()>(Cmd::CheckUpdates, cx, |_, _| {})))
             .into_any_element()
     };
-    let auto_sw = switch("s-autoupd", u.auto, cx, |r, on, cx| r.ask(Cmd::SetAutoUpdate { enabled: on }, cx, |_, _| {})).disabled(!supported).into_any_element();
+    let auto_sw = switch("s-autoupd", u.auto, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetAutoUpdate { enabled: on }, cx, |_, _| {})).disabled(!supported).into_any_element();
     let beta = vec![row(
         root.tr("upd.beta"),
         Some(root.tr("upd.betaDesc")),
-        switch("s-betaupd", u.beta, cx, |r, on, cx| r.ask(Cmd::SetBetaUpdates { enabled: on }, cx, |_, _| {})).disabled(!supported),
+        switch("s-betaupd", u.beta, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetBetaUpdates { enabled: on }, cx, |_, _| {})).disabled(!supported),
     )];
     let auto_row = fold(root, cx, "auto-update", root.tr("upd.auto"), None, Some(auto_sw), beta);
     let upd = vec![row(format!("Bloxkeep {}", u.current.as_str()), Some(text), ctl), auto_row];
@@ -1990,13 +1989,13 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         row(
             root.tr("set.boot"),
             Some(root.tr("set.bootDesc")),
-            switch("s-boot", root.state.start_with_windows, cx, |r, on, cx| r.ask(Cmd::SetStartWithWindows { enabled: on }, cx, |_, _| {})),
+            switch("s-boot", root.state.start_with_windows, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetStartWithWindows { enabled: on }, cx, |_, _| {})),
         ),
         row(
             root.tr("set.tray"),
             Some(root.tr("set.trayDesc")),
             switch("s-tray", root.state.close_to_tray, cx, |r, on, cx| {
-                r.ask(Cmd::SetCloseToTray { enabled: on }, cx, |_, _| {})
+                r.ask_typed::<()>(Cmd::SetCloseToTray { enabled: on }, cx, |_, _| {})
             }),
         ),
         div()
@@ -2021,7 +2020,7 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                         d.child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.i18n.tv("set.hotkeysTyping", &[("keys", &typing.join(", "))])))
                     }),
             )
-            .child(switch("s-hotkeys", keys_on, cx, |r, on, cx| r.ask(Cmd::SetHotkeys { enabled: on }, cx, |_, _| {})))
+            .child(switch("s-hotkeys", keys_on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetHotkeys { enabled: on }, cx, |_, _| {})))
             .into_any_element(),
     ];
     let link = |id: &'static str, icon_name: &'static str, label: String, cmd: Cmd| {
@@ -2050,12 +2049,12 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         row(
             root.tr("set.gpu"),
             Some(root.tr("set.gpuDesc")),
-            switch("s-gpu", !root.state.safe_rendering, cx, |r, on, cx| r.ask(Cmd::SetRendering { gpu: on }, cx, |_, _| {})),
+            switch("s-gpu", !root.state.safe_rendering, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetRendering { gpu: on }, cx, |_, _| {})),
         ),
         row(
             root.tr("onl.title"),
             Some(root.tr("onl.desc")),
-            switch("s-online", counted, cx, |r, on, cx| r.ask(Cmd::SetCountOnline { enabled: on }, cx, |_, _| {})),
+            switch("s-online", counted, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetCountOnline { enabled: on }, cx, |_, _| {})),
         ),
     ];
     vec![

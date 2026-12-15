@@ -981,12 +981,12 @@ fn foreign(a: &AccountDto) -> bool {
 }
 
 /// The window the app last sent for this account (by its process), or the foreign one itself.
-fn window_of<'a>(windows: &'a [Value], a: &AccountDto) -> Option<&'a Value> {
+fn window_of<'a>(windows: &'a [bk_base::events::MonitorTile], a: &AccountDto) -> Option<&'a bk_base::events::MonitorTile> {
     if let Some(h) = &a.foreign {
-        return windows.iter().find(|w| s(w, "id") == h);
+        return windows.iter().find(|w| w.id.as_str() == h);
     }
     let pid = a.pid()?;
-    windows.iter().find(|w| w.get("pid").and_then(Value::as_i64) == Some(pid))
+    windows.iter().find(|w| i64::from(w.pid) == pid)
 }
 
 /// The windows Bloxkeep didn't open, as accounts of their own (named as the app names them, "Roblox"), so they sit in
@@ -995,19 +995,19 @@ fn others(root: &Root, cx: &App) -> Vec<AccountDto> {
     let no_game = root.tr("mon.noGame");
     root.windows(cx)
         .iter()
-        .filter(|w| w.get("ours").and_then(Value::as_bool) == Some(false))
+        .filter(|w| !w.ours)
         .map(|w| {
-            let game = s(w, "game");
-            let status = if game == no_game || game.is_empty() { "menu" } else { s(w, "status") };
+            let game = w.game.as_str();
+            let status = if game == no_game || game.is_empty() { "menu" } else { w.status.as_str() };
             AccountDto {
-                id: format!("win-{}", s(w, "id")),
-                foreign: Some(s(w, "id").to_string()),
-                label: s(w, "name").to_string(),
+                id: format!("win-{}", w.id.as_str()),
+                foreign: Some(w.id.as_str().to_string()),
+                label: w.name.as_str().to_string(),
                 state: "running".into(),
                 session: Some(bk_base::state::SessionDto {
-                    pid: w.get("pid").and_then(Value::as_i64).unwrap_or(0) as i32,
+                    pid: w.pid,
                     connection: status.to_string(),
-                    game: Some(bk_base::state::GameDto { name: game.to_string(), icon_url: w.get("iconUrl").and_then(Value::as_str).map(str::to_string), ..Default::default() }),
+                    game: Some(bk_base::state::GameDto { name: game.to_string(), icon_url: w.icon_url.clone(), ..Default::default() }),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -1017,12 +1017,12 @@ fn others(root: &Root, cx: &App) -> Vec<AccountDto> {
 }
 
 fn ram_mb(root: &Root, a: &AccountDto, cx: &App) -> Option<f64> {
-    if let Some(mb) = window_of(&root.windows(cx), a).and_then(|w| w.get("ramMb")).and_then(Value::as_f64).filter(|m| *m > 0.) {
+    if let Some(mb) = window_of(&root.windows(cx), a).map(|w| w.ram_mb as f64).filter(|m| *m > 0.) {
         return Some(mb);
     }
     let id = a.id.as_str();
     is_local(a)
-        .then(|| root.metrics(cx).get("accounts").and_then(Value::as_array).and_then(|l| l.iter().find(|m| s(m, "id") == id)).and_then(|m| m.get("ramMb")?.as_f64()))
+        .then(|| root.metrics(cx).accounts.iter().find(|m| m.id == id).map(|m| m.ram_mb as f64))
         .flatten()
 }
 /// RAM in MB or GB in the language shown ("1,7 GB", "1,7 ГБ"): lang.rs › mb.
@@ -1240,11 +1240,11 @@ fn ask_delete(r: &mut Root, ids: Vec<String>, names: Vec<String>, window: &mut W
     let (title, text) = (r.i18n.tn("t.deleteTitle", n, &[("n", &n.to_string())]), r.i18n.tn("t.deleteQ", n, &[("n", &n.to_string()), ("list", &list)]));
     r.confirm(title, text, r.tr("t.deleteOk"), true, None, window, cx, move |r, cx| {
         let gone = ids.clone();
-        act(r, Cmd::DeleteAccounts { ids: ids.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
+        r.ask_typed::<i64>(Cmd::DeleteAccounts { ids: ids.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
             for id in &gone {
                 r.selected.remove(id);
             }
-            let n = v.as_i64().unwrap_or(0);
+            let n = v;
             r.toast = Some((r.i18n.tn("t.deleted", n, &[("n", &n.to_string())]), "ok".into()));
         });
     });
@@ -1726,29 +1726,27 @@ fn tally(root: &Root, all: &[AccountDto], typed: String, cx: &App) -> std::rc::R
 /// looked up once (`ram_mb` alone looks through them all for every account). The figures change without the state,
 /// so the sum isn't kept.
 fn ram_total<'a>(root: &Root, accounts: impl Iterator<Item = &'a AccountDto>, cx: &App) -> f64 {
-    let mut by_id: std::collections::HashMap<&str, &Value> = std::collections::HashMap::new();
-    let mut by_pid: std::collections::HashMap<i64, &Value> = std::collections::HashMap::new();
+    let mut by_id: std::collections::HashMap<&str, &bk_base::events::MonitorTile> = std::collections::HashMap::new();
+    let mut by_pid: std::collections::HashMap<i64, &bk_base::events::MonitorTile> = std::collections::HashMap::new();
     let windows = root.windows(cx);
     for w in windows.iter() {
-        by_id.entry(s(w, "id")).or_insert(w);
-        if let Some(p) = w.get("pid").and_then(Value::as_i64) {
-            by_pid.entry(p).or_insert(w);
-        }
+        by_id.entry(w.id.as_str()).or_insert(w);
+        by_pid.entry(i64::from(w.pid)).or_insert(w);
     }
     let metrics = root.metrics(cx);
-    let mut figures: std::collections::HashMap<&str, &Value> = std::collections::HashMap::new();
-    for m in metrics.get("accounts").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
-        figures.entry(s(m, "id")).or_insert(m);
+    let mut figures: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
+    for m in &metrics.accounts {
+        figures.entry(&m.id).or_insert(m.ram_mb);
     }
     accounts
         .filter(|a| is_local(a))
         .filter_map(|a| {
             // (As window_of: another PC's window by its handle, an account's by its process.)
             let w = if foreign(a) { by_id.get(a.foreign.as_deref().unwrap_or_default()) } else { a.pid().and_then(|p| by_pid.get(&p)) };
-            if let Some(mb) = w.and_then(|w| w.get("ramMb")).and_then(Value::as_f64).filter(|m| *m > 0.) {
+            if let Some(mb) = w.map(|w| w.ram_mb as f64).filter(|m| *m > 0.) {
                 return Some(mb);
             }
-            figures.get(a.id.as_str()).and_then(|m| m.get("ramMb")?.as_f64())
+            figures.get(a.id.as_str()).map(|mb| *mb as f64)
         })
         .sum()
 }
@@ -1825,7 +1823,7 @@ fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx: &mut Cont
         summary.push((mb_text(ram), None));
     }
     // About how many windows this PC runs at once, measured from the person's own windows (core/capacity.rs).
-    if let Some(n) = root.metrics(cx).pointer("/fit/max").and_then(Value::as_i64) {
+    if let Some(n) = root.metrics(cx).fit.as_ref().map(|f| f.max) {
         summary.push((root.i18n.tv("cap.fits", &[("n", &n.to_string())]), None));
     }
     if dropped > 0 {
@@ -2031,13 +2029,17 @@ fn refresh(r: &mut Root, cx: &mut Context<Root>) {
     }
     let Some(link) = r.link.clone() else { return };
     cx.default_global::<menu::Ui>().refreshing = true;
-    let rx = link.call(Cmd::RefreshPresence);
+    let rx = link.typed::<Option<bk_base::reply::PresenceSkipped>>(Cmd::RefreshPresence);
     answer(rx, cx, move |r, answer, cx| {
         cx.default_global::<menu::Ui>().refreshing = false;
         match answer {
-            Ok(Ok(v)) if v.get("skipped").and_then(Value::as_bool) == Some(true) => r.toast = Some((r.tr("t.refreshBusy"), "info".into())),
+            Ok(Ok(v)) => {
+                if v.is_some_and(|x| x.skipped) {
+                    r.toast = Some((r.tr("t.refreshBusy"), "info".into()));
+                }
+            }
             Ok(Err(e)) => r.toast = Some((e.to_string(), "error".into())),
-            _ => {}
+            Err(_) => {}
         }
         cx.notify();
     });
@@ -2237,7 +2239,7 @@ fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, lines: usize, m
         meta.push((root.i18n.tn("mon.nBad", l.kicked as i64, &[]), Some(c(WARN))));
     }
     // How its windows are doing (the old monitor's lane head): still joining, playing.
-    let how = |a: &AccountDto| if foreign(a) { window_of(&windows, a).map(|w| s(w, "status").to_string()).unwrap_or_default() } else { conn(a).to_string() };
+    let how = |a: &AccountDto| if foreign(a) { window_of(&windows, a).map(|w| w.status.as_str().to_string()).unwrap_or_default() } else { conn(a).to_string() };
     let joining = l.items.iter().filter(|a| how(a) == "joining").count();
     let playing = l.items.iter().filter(|a| how(a) == "ingame").count();
     if joining > 0 {
@@ -2317,7 +2319,7 @@ fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, lines: usize, m
         .items
         .iter()
         .filter_map(|a| window_of(&windows, a))
-        .map(|w| (s(w, "id").to_string(), w.get("minimized").and_then(Value::as_bool).unwrap_or(false)))
+        .map(|w| (w.id.as_str().to_string(), w.minimized))
         .filter(|(h, _)| !h.is_empty())
         .collect();
     let any_up = wins.iter().any(|(_, m)| !m);
@@ -2474,8 +2476,8 @@ fn tile_lines(root: &Root, a: &AccountDto) -> usize {
 
 /// `lines`: the most lines of facts a tile on the page has (`tile_lines`), so all of them are one height.
 /// The server a window is in (Roblox's job id), from its log for an account, from the window list for another window.
-fn job_of(windows: &[Value], a: &AccountDto) -> Option<String> {
-    let j = if foreign(a) { window_of(windows, a).and_then(|w| w.get("jobId")).and_then(Value::as_str) } else { a.session.as_ref().and_then(|x| x.job_id.as_deref()) };
+fn job_of(windows: &[bk_base::events::MonitorTile], a: &AccountDto) -> Option<String> {
+    let j = if foreign(a) { window_of(windows, a).and_then(|w| w.job_id.as_deref()) } else { a.session.as_ref().and_then(|x| x.job_id.as_deref()) };
     j.filter(|j| !j.is_empty()).map(str::to_string)
 }
 
@@ -2501,8 +2503,8 @@ fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Option<char>, co
     let (state, tone, _) = state_of(root, a);
     let windows = root.windows(cx);
     let win = window_of(&windows, a);
-    let hwnd = win.map(|w| s(w, "id").to_string()).filter(|h| !h.is_empty());
-    let minimized = win.and_then(|w| w.get("minimized")).and_then(Value::as_bool).unwrap_or(false);
+    let hwnd = win.map(|w| w.id.as_str().to_string()).filter(|h| !h.is_empty());
+    let minimized = win.is_some_and(|w| w.minimized);
     let live = hwnd.clone().filter(|_| !minimized && !hidden(a));
     // A hidden or minimized window: its picture taken every half minute (hidden_stills.rs), instead of the game's only.
     let still = (minimized || hidden(a)).then(|| still_of(hwnd.as_deref().unwrap_or_default(), cx)).flatten();
@@ -2801,19 +2803,6 @@ fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Option<char>, co
         )
 }
 
-/// A command for the picked accounts; the app's refusal is said as a notice.
-fn act(r: &mut Root, cmd: Cmd, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value) + 'static) {
-    let Some(link) = r.link.clone() else { return };
-    let rx = link.call(cmd);
-    answer(rx, cx, move |r, answer, cx| {
-        match answer {
-            Ok(Ok(v)) => done(r, v),
-            Ok(Err(e)) => r.toast = Some((e.to_string(), "error".into())),
-            Err(_) => {}
-        }
-        cx.notify();
-    });
-}
 
 /// Launch order (app.js's launchOrderModal): every account, moved up or down into the order Play opens them in; Done
 /// hands the order to the app ("setLaunchOrder"). The web page's list could also be dragged.
@@ -2896,7 +2885,7 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         w.close_dialog(cx);
                         let _ = done.update(cx, |r, cx| {
                             let ids = r.order_edit.clone();
-                            act(r, Cmd::SetLaunchOrder { ids: ids.iter().map(|x| x.to_string()).collect() }, cx, |_, _| {});
+                            r.ask_typed::<()>(Cmd::SetLaunchOrder { ids: ids.iter().map(|x| x.to_string()).collect() }, cx, |_, _| {});
                         });
                     })),
             )
@@ -2906,16 +2895,16 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 /// Every Roblox window laid out on the main screen, as Settings › Launching says, and how many were (app.js's arrange).
 pub fn arrange(r: &mut Root, cx: &mut Context<Root>) {
     let monitor = Some(&r.state.monitors).and_then(|l| l.iter().find(|m| m.primary)).map_or(0, |m| m.index as i64);
-    act(r, Cmd::ArrangeWindows { monitor: monitor as i64 }, cx, |r, v| {
-        let n = v.as_i64().unwrap_or(0);
+    r.ask_typed::<i64>(Cmd::ArrangeWindows { monitor: monitor as i64 }, cx, |r, v| {
+        let n = v;
         r.toast = Some(if n > 0 { (r.i18n.tn("t.arranged", n, &[("n", &n.to_string())]), "ok".into()) } else { (r.tr("t.noWindows"), "info".into()) });
     });
 }
 
 /// Close these accounts' windows (or end them, forced), and say how many (app.js's closeIds).
 fn close(r: &mut Root, ids: Vec<String>, force: bool, cx: &mut Context<Root>) {
-    act(r, Cmd::CloseAccounts { force, ids: ids.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
-        let n = v.as_i64().unwrap_or(0);
+    r.ask_typed::<i64>(Cmd::CloseAccounts { force, ids: ids.iter().map(|x| x.to_string()).collect() }, cx, move |r, v| {
+        let n = v;
         r.toast = Some(if n > 0 { (r.i18n.tn(if force { "t.killing" } else { "t.closing" }, n, &[("n", &n.to_string())]), "ok".into()) } else { (r.tr("t.noneRunning"), "info".into()) });
     });
 }
@@ -2923,13 +2912,11 @@ fn close(r: &mut Root, ids: Vec<String>, force: bool, cx: &mut Context<Root>) {
 /// Copies one thing of an account's (the app puts it on the clipboard) and says what; a 2FA code says how long it
 /// still works (app.js's copy).
 pub fn copy(r: &mut Root, id: String, field: &'static str, cx: &mut Context<Root>) {
-    act(r, Cmd::Copy { field: field.to_string(), id: id.to_string() }, cx, move |r, v| {
-        if v.is_null() {
-            return;
-        }
+    r.ask_typed::<bk_base::reply::CopyResult>(Cmd::Copy { field: field.to_string(), id: id.to_string() }, cx, move |r, v| {
+        let result = v;
         let text = if field == "totp" {
-            r.i18n.tv("t.copiedCode", &[("s", &v.get("seconds").and_then(Value::as_i64).unwrap_or(0).to_string())])
-        } else if v.get("secret").and_then(Value::as_bool).unwrap_or(false) {
+            r.i18n.tv("t.copiedCode", &[("s", &result.seconds.unwrap_or(0).to_string())])
+        } else if result.secret {
             r.tr("t.copiedSecret")
         } else {
             r.tr(match field {
@@ -2945,8 +2932,7 @@ pub fn copy(r: &mut Root, id: String, field: &'static str, cx: &mut Context<Root
 /// Asks Roblox whether these accounts are still signed in, and says how many are, how many need signing in again, how
 /// many couldn't be asked; the ones Roblox holds back (a warning to accept) are said apart (app.js's checkAccounts).
 fn check_accounts(r: &mut Root, ids: Vec<String>, cx: &mut Context<Root>) {
-    act(r, Cmd::CheckAccounts { ids: ids.iter().map(|x| x.to_string()).collect() }, cx, |r, v| {
-        let Ok(v) = serde_json::from_value::<bk_base::reply::AccountsChecked>(v) else { return };
+    r.ask_typed::<bk_base::reply::AccountsChecked>(Cmd::CheckAccounts { ids: ids.iter().map(|x| x.to_string()).collect() }, cx, |r, v| {
         let (ok, bad, failed, refused) = (v.ok, v.bad, v.failed, v.refused);
         let mut text = r.i18n.tn(if failed > 0 { "t.checkedFail" } else { "t.checked" }, bad, &[("ok", &ok.to_string()), ("bad", &bad.to_string()), ("f", &failed.to_string())]);
         if refused > 0 {
@@ -3056,8 +3042,8 @@ fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -> Div {
         let monitor = Some(&root.state.monitors).and_then(|l| l.iter().find(|m| m.primary)).map_or(0, |m| m.index as i64);
         menu = menu.child(row("am-arrange", "grid", root.tr("m.arrange"), false).on_click(cx.listener(move |r, _, _, cx| {
             r.acc_menu = false;
-            act(r, Cmd::ArrangeWindows { monitor: monitor as i64 }, cx, |r, v| {
-                let n = v.as_i64().unwrap_or(0);
+            r.ask_typed::<i64>(Cmd::ArrangeWindows { monitor: monitor as i64 }, cx, |r, v| {
+                let n = v;
                 r.toast = Some(if n > 0 { (r.i18n.tn("t.arranged", n, &[("n", &n.to_string())]), "ok".into()) } else { (r.tr("t.noWindows"), "info".into()) });
             });
             cx.notify();
@@ -3147,7 +3133,7 @@ fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -> Div {
 
 /// Today's stays of every account (todayStrips: since local midnight), asked once a minute while cards show, and when.
 /// (Shared: each card reads it, and a clone of the handle costs nothing next to one of the whole answer.)
-static STRIPS: std::sync::Mutex<Option<(std::sync::Arc<Value>, std::time::Instant)>> = std::sync::Mutex::new(None);
+static STRIPS: std::sync::Mutex<Option<(std::sync::Arc<bk_base::reply::TodayStrips>, std::time::Instant)>> = std::sync::Mutex::new(None);
 static STRIPS_ASKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
 fn want_strips(root: &Root, cx: &mut Context<Root>) {
@@ -3157,7 +3143,7 @@ fn want_strips(root: &Root, cx: &mut Context<Root>) {
         return;
     }
     *asked = Some(std::time::Instant::now());
-    let rx = link.call(Cmd::TodayStrips);
+    let rx = link.typed::<bk_base::reply::TodayStrips>(Cmd::TodayStrips);
     cx.spawn(async move |_, cx| {
         if let Some(d) = rx.await.ok().and_then(Result::ok) {
             *STRIPS.hold() = Some((std::sync::Arc::new(d), std::time::Instant::now()));
@@ -3171,21 +3157,10 @@ fn want_strips(root: &Root, cx: &mut Context<Root>) {
 /// midnight and how often it dropped, only when it played at all ("Played 2 h 10 min today · 1 drop").
 fn day_line(root: &Root, id: &str) -> Option<String> {
     let (d, _) = STRIPS.hold().clone()?;
-    let stays: Vec<(f64, bool)> = d
-        .pointer(&format!("/rows/{id}"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|s| {
-            let s = s.as_array()?;
-            Some(((s.get(1)?.as_f64()? - s.first()?.as_f64()?).max(0.), s.get(2).and_then(Value::as_i64).unwrap_or(0) == 1))
-        })
-        .collect();
-    let played: f64 = stays.iter().map(|s| s.0).sum();
-    if played < 60. {
-        return None;
-    }
-    let drops = stays.iter().filter(|s| s.1).count() as i64;
+    let stays = d.rows.get(id)?;
+    let played: i64 = stays.iter().map(|&[from, to, _]| (i64::from(to) - i64::from(from)).max(0)).sum();
+    if played < 60 { return None; }
+    let drops = stays.iter().filter(|s| s[2] == 1).count() as i64;
     let mut t = root.i18n.tv("acc.today", &[("t", &crate::pages::stats::played(root, played as i64))]);
     if drops > 0 {
         t = format!("{t}, {}", root.i18n.tn("acc.todayDrops", drops, &[]));
@@ -3202,20 +3177,11 @@ fn day_strip(root: &Root, id: &str) -> Stateful<Div> {
     let mut stays: Vec<(f32, f32, bool)> = Vec::new();
     let mut now = None;
     if let Some(d) = data.as_ref() {
-        stays = d
-            .pointer(&format!("/rows/{id}"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|s| {
-                let s = s.as_array()?;
-                let (from, to) = (s.first()?.as_f64()? as f32, s.get(1)?.as_f64()? as f32);
-                Some((from.clamp(0., DAY), to.clamp(0., DAY), s.get(2).and_then(Value::as_i64).unwrap_or(0) == 1))
-            })
+        stays = d.rows.get(id).into_iter().flatten()
+            .map(|&[from, to, cut]| ((from as f32).clamp(0., DAY), (to as f32).clamp(0., DAY), cut == 1))
             .filter(|(a, b, _)| b > a)
             .collect();
-        let at = |k: &str| d.get(k).and_then(Value::as_str).and_then(crate::time::iso_secs);
-        now = at("now").zip(at("since")).map(|(n, s)| ((n - s) as f32).clamp(0., DAY));
+        now = Some(((d.now.unix_secs() - d.since.unix_secs()) as f32).clamp(0., DAY));
     }
     let tip: SharedString = day_line(root, id).unwrap_or_else(|| root.tr("card.dayNone")).into();
     let frac = |s: f32| s / DAY;

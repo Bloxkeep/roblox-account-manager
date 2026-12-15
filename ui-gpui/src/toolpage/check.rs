@@ -327,7 +327,7 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
                 let sink = inbox.clone();
                 let id = tool_page::register(move |_, m| sink.lock().unwrap_or_else(|e| e.into_inner()).push(m));
                 let take = |inbox: &Inbox| std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner()));
-                let _ = cx.update(|cx| super::on_event(&mut pages, &words, &json!({ "op": "open", "id": id, "kind": case.kind, "parent": parent }), cx));
+                let _ = cx.update(|cx| super::on_event(&mut pages, &words, bk_base::events::ToolEvent::Open { id, kind: bk_base::events::ToolKind::parse(case.kind).unwrap(), parent }, cx));
                 let mut child = 0isize;
                 let mut sizes: Vec<(i32, i32, i32, i32)> = Vec::new();
                 let mut acts: Vec<String> = Vec::new();
@@ -362,7 +362,7 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
                 read(&inbox, &mut child, &mut sizes, &mut acts);
                 sizes.clear();
-                let _ = cx.update(|cx| super::on_event(&mut pages, &words, &json!({ "op": "event", "id": id, "name": case.kind, "data": case.data }), cx));
+                let _ = cx.update(|cx| super::on_event(&mut pages, &words, bk_base::events::ToolEvent::Event { id, payload: serde_json::from_value(serde_json::json!({"name":case.kind, "data":case.data})).expect("typed tool fixture") }, cx));
                 let (cw0, ch0) = client(parent);
                 let at_window = move |r: &[(i32, i32, i32, i32)]| r.last().is_some_and(|&(w, h, vw, vh)| (vw - (cw0 as f32 / s).round() as i32).abs() <= 1 && (vh - (ch0 as f32 / s).round() as i32).abs() <= 1 && w > 1 && h > 1);
                 let mut ms = 0;
@@ -437,14 +437,14 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
                     cx.background_executor().timer(Duration::from_millis(150)).await;
                     read(&inbox, &mut child, &mut sizes, &mut acts);
                     sizes.clear();
-                    let _ = cx.update(|cx| super::on_event(&mut pages, &words, &json!({ "op": "event", "id": id, "name": case.kind, "data": case.data }), cx));
+                    let _ = cx.update(|cx| super::on_event(&mut pages, &words, bk_base::events::ToolEvent::Event { id, payload: serde_json::from_value(serde_json::json!({"name":case.kind, "data":case.data})).expect("typed tool fixture") }, cx));
                     cx.background_executor().timer(Duration::from_millis(700)).await;
                     read(&inbox, &mut child, &mut sizes, &mut acts);
                     lines.push(format!("  (hidden, sent its data again: {} size reports in 700 ms)", sizes.len()));
                     sizes.clear();
                     // SAFETY: as make() shows it: cloaked already, without the keyboard.
                     unsafe { ShowWindow(parent as HWND, SW_SHOWNOACTIVATE) };
-                    let _ = cx.update(|cx| super::on_event(&mut pages, &words, &json!({ "op": "wake", "id": id, "seq": 2 }), cx));
+                    let _ = cx.update(|cx| super::on_event(&mut pages, &words, bk_base::events::ToolEvent::Wake { id, seq: 2 }, cx));
                     let mut ms = 0;
                     while ms < 2000 && sizes.is_empty() {
                         cx.background_executor().timer(Duration::from_millis(25)).await;
@@ -453,7 +453,7 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
                     }
                     say(!sizes.is_empty(), format!("shown again under the cloak with its page kept: its size said after {ms} ms: {:?}", sizes.last()), &mut lines);
                 }
-                let _ = cx.update(|cx| super::on_event(&mut pages, &words, &json!({ "op": "close", "id": id }), cx));
+                let _ = cx.update(|cx| super::on_event(&mut pages, &words, bk_base::events::ToolEvent::Close { id }, cx));
                 tool_page::unregister(id);
                 // SAFETY: our own windows; the other thread's goes on its own thread.
                 unsafe {

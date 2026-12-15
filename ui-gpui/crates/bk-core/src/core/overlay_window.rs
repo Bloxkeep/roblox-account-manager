@@ -20,7 +20,7 @@ use std::{
 
 use base64::Engine;
 use bk_base::page_msg::{OverlayAct, PageAct};
-use serde_json::{Value, json};
+use serde_json::Value;
 use windows_sys::Win32::{
     Foundation::{POINT, RECT},
     Graphics::Gdi::ClientToScreen,
@@ -199,24 +199,17 @@ impl OverlayWindow {
             Mode::Pick => "pick",
             Mode::Screen => "screen",
         };
-        let dots: Vec<Value> = self.dots.borrow().iter().map(|d| json!({ "step": d.step, "x": d.x, "y": d.y })).collect();
-        let areas: Vec<Value> = self
-            .areas
-            .borrow()
-            .iter()
-            .map(|a| json!({ "name": a.name, "label": a.label, "colour": screen_picker::hex(a.colour), "rect": { "x": a.rect.x, "y": a.rect.y, "w": a.rect.w, "h": a.rect.h } }))
-            .collect();
-        let data = json!({
-            "mode": mode,
-            "name": *self.name.borrow(),
-            "dots": dots,
-            "areas": areas,
-            "picture": self.picture_url,
-            "theme": themes::current().id,
-            "customTheme": self.custom_theme.borrow().clone(),
-            "language": l::language(),
-        });
-        self.tool.send_event("overlay", data);
+        use bk_base::events::{OverlayView, OverlayDot, OverlayArea, OverlayRect, ToolPayload};
+        self.tool.send_event(ToolPayload::Overlay(OverlayView {
+            mode: mode.into(), name: self.name.borrow().clone(),
+            dots: self.dots.borrow().iter().map(|d| OverlayDot { step: d.step, x: d.x, y: d.y }).collect(),
+            areas: self.areas.borrow().iter().map(|a| OverlayArea {
+                name: a.name.clone(), label: a.label.clone(), colour: screen_picker::hex(a.colour),
+                rect: OverlayRect { x: a.rect.x, y: a.rect.y, w: a.rect.w, h: a.rect.h }
+            }).collect(),
+            picture: self.picture_url.clone(), theme: themes::current().id.to_string(),
+            custom_theme: self.custom_theme.borrow().clone(), language: l::language(),
+        }));
     }
 
     /// Over the game's picture area as it is now; hidden while it is minimised or another program is in front

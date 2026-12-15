@@ -450,11 +450,11 @@ impl App {
 
     /// Today's stays of every account, for the strip on its card: seconds from local midnight, and 1 where one
     /// ended cut off. Asked for by the Accounts tab every minute while it shows.
-    pub fn today_strips(&self) -> Res<Value> {
+    pub fn today_strips(&self) -> Res<bk_base::reply::TodayStrips> {
         let sessions = self.vault(|d| d.play_sessions.clone())?;
         let now = Stamp::utc_now();
         let since = local_day(now, 0).to_utc();
-        let mut rows: IndexMap<String, Vec<[i32; 3]>> = IndexMap::new();
+        let mut rows: std::collections::BTreeMap<String, Vec<[i32; 3]>> = Default::default();
         for s in &sessions {
             let end = match s.ended_at {
                 Some(ended) if ended < now => ended,
@@ -467,7 +467,7 @@ impl App {
             let cut = if s.end_reason.as_deref() == Some("disconnected") && s.ended_at.is_some() { 1 } else { 0 };
             rows.entry(s.account_id.to_string()).or_default().push([from.secs_since(since) as i32, end.secs_since(since) as i32, cut]);
         }
-        Ok(json!({ "since": since, "now": now, "rows": rows }))
+        Ok(bk_base::reply::TodayStrips { since, now, rows })
     }
 
     /// A game's icon from what is known: its place's lookup, or the icon fetched for its universe.

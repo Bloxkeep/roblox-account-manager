@@ -10,7 +10,7 @@ use std::{
 };
 
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
+use bk_base::events::{MiniView, MiniRow};
 
 use super::{Body, ToolPage, dot, drag_row, mb, title_icon};
 use crate::{kit::*, theme::*};
@@ -21,7 +21,7 @@ const SETTLE: Duration = Duration::from_millis(500);
 const CLOSE_WAIT: Duration = Duration::from_secs(10);
 
 pub struct Mini {
-    data: Value,
+    data: MiniView,
     asking: bool,
     remember: bool,
     closing: HashMap<String, Instant>,
@@ -32,16 +32,16 @@ pub struct Mini {
 }
 
 impl Mini {
-    pub fn new(data: Value) -> Mini {
-        let mut m = Mini { data: Value::Null, asking: false, remember: false, closing: HashMap::new(), places: HashMap::new(), from: Rc::new(Cell::new(None)), scroll: ScrollHandle::new() };
+    pub fn new(data: MiniView) -> Mini {
+        let mut m = Mini { data: MiniView::default(), asking: false, remember: false, closing: HashMap::new(), places: HashMap::new(), from: Rc::new(Cell::new(None)), scroll: ScrollHandle::new() };
         m.set(data);
         m
     }
 
-    pub fn set(&mut self, data: Value) {
+    pub fn set(&mut self, data: MiniView) {
         self.data = data;
         let now = Instant::now();
-        let ids: Vec<String> = self.clients().iter().map(|c| s(c, "id")).collect();
+        let ids: Vec<String> = self.clients().iter().map(|c| c.id.clone()).collect();
         for (i, id) in ids.iter().enumerate() {
             if self.places.get(id).is_none_or(|(at, _)| *at != i) {
                 self.places.insert(id.clone(), (i, now));
@@ -51,23 +51,15 @@ impl Mini {
         self.closing.retain(|id, at| at.elapsed() < CLOSE_WAIT && ids.contains(id));
     }
 
-    fn clients(&self) -> Vec<Value> {
-        self.data.get("clients").and_then(Value::as_array).cloned().unwrap_or_default()
-    }
-    fn flag(&self, k: &str) -> bool {
-        self.data.get(k).and_then(Value::as_bool).unwrap_or(false)
-    }
+    fn clients(&self) -> &[MiniRow] { &self.data.clients }
     fn settled(&self, id: &str) -> bool {
         self.places.get(id).is_none_or(|(_, since)| since.elapsed() >= SETTLE)
     }
     fn can_close_all(&self) -> bool {
-        self.flag("unlocked") && (!self.clients().is_empty() || self.data.get("robloxCount").and_then(Value::as_i64).unwrap_or(0) > 0)
+        self.data.unlocked && (!self.clients().is_empty() || self.data.roblox_count as i64 > 0)
     }
 }
 
-fn s(v: &Value, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
-}
 
 fn mini(t: &mut ToolPage) -> Option<&mut Mini> {
     match &mut t.body {
@@ -99,7 +91,7 @@ fn close_all(t: &mut ToolPage, cx: &mut Context<ToolPage>) {
     if !m.can_close_all() {
         return;
     }
-    if m.flag("askCloseAll") {
+    if m.data.ask_close_all {
         m.remember = false;
         m.asking = true;
         cx.notify();
@@ -110,7 +102,7 @@ fn close_all(t: &mut ToolPage, cx: &mut Context<ToolPage>) {
 
 pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) -> AnyElement {
     let Body::Mini(m) = &t.body else { return div().into_any_element() };
-    let unlocked = m.flag("unlocked");
+    let unlocked = m.data.unlocked;
     let clients = m.clients();
     let n = clients.len() as i64;
     let link = t.link;
@@ -165,21 +157,21 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
     if !unlocked {
         list = list.child(empty("lock", t.t("mini.locked"), None));
     } else if n == 0 {
-        let count = m.data.get("robloxCount").and_then(Value::as_i64).unwrap_or(0);
+        let count = m.data.roblox_count as i64;
         list = list.child(empty("screens", t.t("mini.none"), (count > 0).then(|| t.tn("tray.openCount", count))));
     } else {
         for (i, cl) in clients.iter().enumerate() {
-            let id = s(cl, "id");
-            let state = s(cl, "state");
+            let id = cl.id.clone();
+            let state = cl.state.clone();
             let off = m.closing.contains_key(&id);
             let (tone, words) = match state.as_str() {
                 "game" => (c(OK), "mini.inGame"),
                 "menu" => (c(ONLINE), "mini.inMenu"),
                 _ => (c(BAD), "mini.dropped"),
             };
-            let ram_mb = cl.get("ramMb").and_then(Value::as_i64).unwrap_or(0);
+            let ram_mb = cl.ram_mb;
             let (show_id, close_id) = (id.clone(), id.clone());
-            let tip: SharedString = format!("PID {}, {}", cl.get("pid").and_then(Value::as_i64).unwrap_or(0), t.t(words)).into();
+            let tip: SharedString = format!("PID {}, {}", cl.pid, t.t(words)).into();
             list = list.child(
                 div()
                     .id(("mini-row", i))
@@ -200,14 +192,14 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(s(cl, "name")))
+                            .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(cl.name.clone()))
                             .child(
                                 div()
                                     .flex()
                                     .min_w_0()
                                     .text_size(px(T_S))
                                     .text_color(c(TEXT_2))
-                                    .child(div().min_w_0().truncate().child(s(cl, "game")))
+                                    .child(div().min_w_0().truncate().child(cl.game.clone()))
                                     .when(ram_mb > 0, |d| d.child(div().flex_none().w(px(10.))).child(div().flex_none().child(mb(ram_mb)))),
                             ),
                     )

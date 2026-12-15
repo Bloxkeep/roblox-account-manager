@@ -370,7 +370,7 @@ impl App {
         Value::Null
     }
 
-    pub async fn export_theme(&self, id: &str) -> Res<Value> {
+    pub async fn export_theme(&self, id: &str) -> Res<Option<bk_base::reply::ThemeExported>> {
         let theme = prefs::lock().saved_themes.iter().find(|t| t.id == id).cloned();
         let theme = theme.ok_or_else(|| Fail::user(l::t("That theme isn't there any more.")))?;
         let owner = self.controller.owner.get();
@@ -381,10 +381,10 @@ impl App {
         let file = file + THEME_FILE_TYPE;
         let initial = special_folder(CSIDL_MYDOCUMENTS);
         let Some(chosen) = crate::core::rt::blocking(move || crate::core::ui::modal(|| save_file_dialog(owner, &title, &filter, &file, &initial))).await else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
         write_theme_file(&theme, &chosen)?;
-        Ok(serde_json::to_value(bk_base::reply::ThemeExported { saved: file_name(&chosen).to_string() })?)
+        Ok(Some(bk_base::reply::ThemeExported { saved: file_name(&chosen).to_string() }))
     }
 
     pub async fn import_theme(&self) -> Res<Value> {

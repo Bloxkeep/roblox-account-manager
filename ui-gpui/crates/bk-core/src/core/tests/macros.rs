@@ -1135,6 +1135,16 @@ fn turns(c: &mut Checks) {
 
 fn player(c: &mut Checks) {
     {
+        let (player, desk, accounts) = setup(1);
+        let m = mk(r#"[{"kind":"move","x":0.1,"y":0.2},{"kind":"move","x":0.8,"y":0.5,"ms":3000,"key":"F","repeatKeyMs":100}]"#, "");
+        queue(&player, &m, &accounts);
+        done(&player);
+        let lines = desk.log();
+        let count = |word: &str| lines.iter().filter(|l| l.contains(word)).count();
+        c.check("timed move repeats F and releases every press", count(" key F down") == 30 && count(" key F up") == 30 && count(" move ") > 100, desk.joined());
+        c.check("a timed move rejects zero cadence", check_of(r#"[{"kind":"move","x":0.2,"y":0.5,"ms":1000,"key":"F","repeatKeyMs":0}]"#, "").is_some(), ());
+    }
+    {
         let (player, desk, accounts) = setup(2);
         let m = mk(r#"[{"kind":"loop","times":3},{"kind":"key","key":"A"},{"kind":"wait","ms":2000},{"kind":"endLoop"}]"#, "");
         queue(&player, &m, &accounts);
@@ -2688,7 +2698,7 @@ fn templates(c: &mut Checks) {
             error.unwrap_or_else(|| missing.join(",")),
         );
     }
-    let tpl_page = match macro_templates::all() {
+    let tpl_page = match macro_templates::all().and_then(|p| Ok(serde_json::to_value(p)?)) {
         Ok(p) => p,
         Err(e) => {
             c.check("macroTemplates: { macros: Macro & {about, icon} } and nothing else", false, e);

@@ -243,7 +243,7 @@ fn change(r: &mut Root, patch: impl FnOnce(&mut LookDto), cx: &mut Context<Root>
             }
             let Some(c) = r.settings.look.preview.clone() else { return };
             let Some(link) = r.link.clone() else { return };
-            let rx = link.call(Cmd::SetCustomTheme { background: c.background.to_string(), accent: c.accent.to_string(), fade: Some(c.fade as _), blur: Some(c.blur as _) });
+            let rx = link.typed::<()>(Cmd::SetCustomTheme { background: c.background.to_string(), accent: c.accent.to_string(), fade: Some(c.fade as _), blur: Some(c.blur as _) });
             answer(rx, cx, move |r, answer, cx| {
                 // Kept or refused, the look shown is the app's again (a refused one doesn't stay as if saved).
                 if let Ok(Err(e)) = &answer {
@@ -266,7 +266,7 @@ fn save(r: &mut Root, cx: &mut Context<Root>) {
     if name.is_empty() {
         return;
     }
-    r.ask(Cmd::SaveTheme { name: name.to_string() }, cx, move |r, _| {
+    r.ask_typed::<()>(Cmd::SaveTheme { name: name.to_string() }, cx, move |r, _| {
         r.settings.look.clear_name = true;
         let text = r.i18n.tv("ct.savedToast", &[("name", &name)]);
         r.ok(text);
@@ -351,8 +351,8 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .collect();
         let (light, dark) = (root.state.theme_light.clone(), root.state.theme_dark.clone());
         let (dark_2, light_2) = (dark.clone(), light.clone());
-        rows.push(row(root.tr("th.sysLight"), None, chips(root, cx, "ap-sys-light", all.clone(), &light, move |r, v: String, cx| r.ask(Cmd::SetSystemThemes { light: v.to_string(), dark: dark_2.to_string() }, cx, |_, _| {}))));
-        rows.push(row(root.tr("th.sysDark"), None, chips(root, cx, "ap-sys-dark", all, &dark, move |r, v: String, cx| r.ask(Cmd::SetSystemThemes { light: light_2.to_string(), dark: v.to_string() }, cx, |_, _| {}))));
+        rows.push(row(root.tr("th.sysLight"), None, chips(root, cx, "ap-sys-light", all.clone(), &light, move |r, v: String, cx| r.ask_typed::<()>(Cmd::SetSystemThemes { light: v.to_string(), dark: dark_2.to_string() }, cx, |_, _| {}))));
+        rows.push(row(root.tr("th.sysDark"), None, chips(root, cx, "ap-sys-dark", all, &dark, move |r, v: String, cx| r.ask_typed::<()>(Cmd::SetSystemThemes { light: light_2.to_string(), dark: v.to_string() }, cx, |_, _| {}))));
     } else if cur != "custom" {
         let from = cur.clone();
         rows.push(row(
@@ -396,7 +396,7 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     more.push(row(
         root.tr("set.hideNames"),
         Some(root.tr("set.hideNamesDesc")),
-        switch("s-hidenames", hide, cx, |r, on, cx| r.ask(Cmd::SetHideNames { enabled: on }, cx, |_, _| {})),
+        switch("s-hidenames", hide, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetHideNames { enabled: on }, cx, |_, _| {})),
     ));
     let mut effects = Vec::new();
     // Only where there is a picture to see through: glass on everything (the panels), or on the blocks alone.
@@ -537,7 +537,7 @@ fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
     }
     let t = this.clone();
     pic_btns = pic_btns.child(Button::new("ct-pick", root.tr(if has_pic { "ct.change" } else { "ct.pick" })).small().icon("image").on_click(move |_, _, cx| {
-        let _ = t.update(cx, |r, cx| r.ask(Cmd::PickThemePicture, cx, |_, _| {}));
+        let _ = t.update(cx, |r, cx| r.ask_typed::<()>(Cmd::PickThemePicture, cx, |_, _| {}));
     }));
     rows.push(row(root.tr("ct.picture"), Some(root.tr("ct.pictureDesc")), pic_btns));
     if has_pic {
@@ -596,7 +596,7 @@ fn saved_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
         root.tr("ct.yours"),
         Some(root.tr(if saved.is_empty() { "ct.yoursNone" } else { "ct.yoursDesc" })),
         Button::new("ct-import", root.tr("ct.import")).small().icon("folder").on_click(move |_, _, cx| {
-            let _ = t.update(cx, |r, cx| r.ask(Cmd::ImportTheme, cx, |_, _| {}));
+            let _ = t.update(cx, |r, cx| r.ask_typed::<()>(Cmd::ImportTheme, cx, |_, _| {}));
         }),
     )];
     if saved.is_empty() {
@@ -655,8 +655,8 @@ fn saved_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
                 .child(IconButton::new(("ct-export", i), "download").tip(root.tr("ct.export")).on_click(move |_, _, cx| {
                     let id = ex_id.clone();
                     let _ = t.update(cx, |r, cx| {
-                        r.ask(Cmd::ExportTheme { id: id.to_string() }, cx, |r, v| {
-                            if let Ok(done) = serde_json::from_value::<bk_base::reply::ThemeExported>(v) {
+                        r.ask_typed::<Option<bk_base::reply::ThemeExported>>(Cmd::ExportTheme { id: id.to_string() }, cx, |r, v| {
+                            if let Some(done) = v {
                                 let text = r.i18n.tv("ct.exported", &[("file", &done.saved)]);
                                 r.ok(text);
                             }

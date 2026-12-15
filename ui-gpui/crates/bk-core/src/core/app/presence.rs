@@ -8,7 +8,6 @@ use std::{
 };
 
 use futures::StreamExt;
-use serde_json::Value;
 
 use super::{
     App,
@@ -63,12 +62,12 @@ impl App {
     }
 
     /// Who is online and playing what: one request for everyone; accounts hidden by privacy are asked with their own cookie.
-    pub async fn refresh_presence(self: &Rc<Self>) -> Res<Value> {
+    pub async fn refresh_presence(self: &Rc<Self>) -> Res<Option<bk_base::reply::PresenceSkipped>> {
         let Some(vault) = vault_now(self) else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
         if self.controller.presence_busy.get() {
-            return Ok(serde_json::to_value(bk_base::reply::PresenceSkipped { skipped: true })?); // one is under way; its answer is on its way to the page
+            return Ok(Some(bk_base::reply::PresenceSkipped { skipped: true })); // one is under way; its answer is on its way to the page
         }
         // In the background (nobody is looking) only the clients open here whose log isn't followed are asked — auto-rejoin
         // relies on their status — and everyone else waits for the full round every few minutes.
@@ -84,7 +83,7 @@ impl App {
             .collect();
         self.controller.next_presence.set(Stamp::utc_now().plus_secs(secs(PRESENCE_INTERVAL)));
         if accounts.is_empty() {
-            return Ok(Value::Null);
+            return Ok(None);
         }
 
         let busy = crate::core::base::Busy::set(&self.controller.presence_busy);
@@ -268,7 +267,7 @@ impl App {
             self.push_state_if_changed();
         }
         outcome?;
-        Ok(Value::Null)
+        Ok(None)
     }
 
     /// One rejected request isn't proof of a sign-out (an outage of Roblox's sign-in service answers 401 for everyone):

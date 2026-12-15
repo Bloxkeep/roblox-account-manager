@@ -10,7 +10,6 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
 use crate::val::s;
 
 use crate::{
@@ -284,7 +283,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     use crate::pages::accounts::{is_local, label};
     let accounts = r.accounts();
     let st = r.state.set();
-    let robloxes = r.metrics(cx).get("robloxCount").and_then(Value::as_i64).unwrap_or(0);
+    let robloxes = r.metrics(cx).roblox_count as i64;
     let live_macros = r.state.macro_runs.iter().any(|m| m.live()) || r.state.macro_recording.is_some();
     let a = |icon: &'static str, key: &str, keys: &[&str], run: Run| entry(Kind::Action, Lead::Icon(icon), r.tr(key), String::new(), keys, run);
     // The app's own actions, as its menus and buttons have them; "off" ones (nothing to act on) aren't offered.
@@ -364,7 +363,7 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
 
     // Each macro's panel: Show it (or Hide it, when it is up).
     let shown: Vec<&str> = r.state.panels_shown.iter().map(String::as_str).collect();
-    for m in &st.macros {
+    for m in st.macros.editor() {
         let (id, name) = (s(m, "id"), s(m, "name"));
         let up = shown.contains(&id);
         let text = r.i18n.tv(if up { "macro.panelHidePal" } else { "macro.panelShowPal" }, &[("name", name)]);
@@ -437,8 +436,7 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
         }
         Run::Add => r.add_account(cx),
         // How many are signed in, how many need signing in again, how many couldn't be asked (app.js's checkAccounts).
-        Run::CheckAll => r.ask(Cmd::CheckAccounts { ids: vec![] }, cx, |r, v| {
-            let Ok(v) = serde_json::from_value::<bk_base::reply::AccountsChecked>(v) else { return };
+        Run::CheckAll => r.ask_typed::<bk_base::reply::AccountsChecked>(Cmd::CheckAccounts { ids: vec![] }, cx, |r, v| {
             let (ok, bad, failed, refused) = (v.ok, v.bad, v.failed, v.refused);
             let mut text = r.i18n.tn(if failed > 0 { "t.checkedFail" } else { "t.checked" }, bad, &[("ok", &ok.to_string()), ("bad", &bad.to_string()), ("f", &failed.to_string())]);
             if refused > 0 {
@@ -448,8 +446,8 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.toast = Some((text, if bad > 0 || refused > 0 { "warn" } else { "ok" }.into()));
         }),
         // Done shows on the cards themselves; only a click that did nothing is said.
-        Run::Refresh => r.ask(Cmd::RefreshPresence, cx, |r, v| {
-            if serde_json::from_value::<bk_base::reply::PresenceSkipped>(v).is_ok_and(|x| x.skipped) {
+        Run::Refresh => r.ask_typed::<Option<bk_base::reply::PresenceSkipped>>(Cmd::RefreshPresence, cx, |r, v| {
+            if v.is_some_and(|x| x.skipped) {
                 r.toast = Some((r.tr("t.refreshBusy"), "info".into()));
             }
         }),
@@ -468,12 +466,12 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.go(Page::Auto);
             pages::macro_form::open(r, None, window, cx);
         }
-        Run::StopMacros => r.ask(Cmd::StopMacros { account_id: String::new(), trial: false, id: String::new() }, cx, |r, _| r.toast = Some((r.tr("macro.stoppedAll"), "ok".into()))),
-        Run::Backup(true) => r.ask(Cmd::BackupNow, cx, |r, _| r.toast = Some((r.tr("bk.done"), "ok".into()))),
+        Run::StopMacros => r.ask_typed::<()>(Cmd::StopMacros { account_id: String::new(), trial: false, id: String::new() }, cx, |r, _| r.toast = Some((r.tr("macro.stoppedAll"), "ok".into()))),
+        Run::Backup(true) => r.ask_typed::<()>(Cmd::BackupNow, cx, |r, _| r.toast = Some((r.tr("bk.done"), "ok".into()))),
         Run::Backup(false) => perform(r, Run::Settings(Part::Security), window, cx),
         Run::Updates => {
             perform(r, Run::Settings(Part::Updates), window, cx);
-            r.ask(Cmd::CheckUpdates, cx, |_, _| {});
+            r.ask_typed::<()>(Cmd::CheckUpdates, cx, |_, _| {});
         }
         Run::Feedback => pages::extras::open_feedback(r, window, cx),
         // (The list may not be loaded yet: the app knows the events.)
@@ -504,8 +502,7 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
         }
         Run::Reveal(id) => reveal(r, &id, window, cx),
         Run::ShowWindow(id) => r.send(Cmd::ShowWindows { ids: vec![id.to_string()] }),
-        Run::Close(id) => r.ask(Cmd::CloseAccounts { force: false, ids: vec![id.to_string()] }, cx, |r, v| {
-            let n = v.as_i64().unwrap_or(0);
+        Run::Close(id) => r.ask_typed::<i64>(Cmd::CloseAccounts { force: false, ids: vec![id.to_string()] }, cx, |r, n| {
             r.toast = Some(if n > 0 { (r.i18n.tn("t.closing", n, &[("n", &n.to_string())]), "ok".into()) } else { (r.tr("t.noneRunning"), "info".into()) });
         }),
         Run::Play(id) => {

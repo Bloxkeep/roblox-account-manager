@@ -193,6 +193,7 @@ pub fn run_one(name: &str, dir: &str) -> i32 {
     let dir = dir.to_string();
     let result = std::thread::Builder::new()
         .name("core".into())
+        .stack_size(crate::core::program::CORE_STACK_BYTES)
         .spawn(move || {
             let out = Rc::new(RefCell::new(Checks::default()));
             let inner = out.clone();

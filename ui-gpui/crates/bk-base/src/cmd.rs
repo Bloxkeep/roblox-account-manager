@@ -1,7 +1,8 @@
 //! The window's commands to the core, typed: what the window sends and the core matches on. In this process a
 //! command goes over as it is; over a pipe, the control door or a test it travels as `{"cmd": name, "args": {...}}`,
 //! read back by [`Cmd::from_json`] as leniently as the core always read its arguments (a missing or mistyped
-//! argument is its empty value, never an error). Arguments that are whole forms still go as JSON (`Value`).
+//! argument is its empty value, never an error). Macro drafts and tests keep their editor JSON, including fields
+//! the current editor doesn't draw. Option values and external wiki queries are also dynamic.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -120,14 +121,22 @@ pub enum Cmd {
     SetPresetOrder { ids: Vec<String> },
     SetPresetSchedule { enabled: bool, id: String },
     PresetIcons,
-    SaveMacro(Value),
+    SaveMacro {
+        #[serde(rename = "macro")]
+        draft: crate::macro_doc::MacroDraft,
+    },
     DeleteMacro { id: String },
     DuplicateMacro { id: String },
     MoveMacro { to: i64, id: String },
     RunMacro { id: String, account_ids: Option<Vec<String>> },
     StopMacros { account_id: String, trial: bool, id: String },
     MacroPicture { account_id: String },
-    MacroTest(Value),
+    MacroTest {
+        account_id: String,
+        test: crate::macro_doc::TestDraft,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        recorded_size: Option<RecordedSize>,
+    },
     RecordMacro { account_id: String },
     StopRecording,
     ImportMacro,
@@ -136,11 +145,27 @@ pub enum Cmd {
     ShowPanel { id: String },
     HidePanel { id: String },
     SetOption { id: String, name: String, value: Value },
-    EditOnGame(Value),
+    EditOnGame {
+        account_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(rename = "macro", skip_serializing_if = "Option::is_none")]
+        draft: Option<crate::macro_doc::MacroDraft>,
+    },
     PickOnGame { account_id: String },
-    MacroTryRun(Value),
+    MacroTryRun {
+        account_id: String,
+        #[serde(rename = "macro")]
+        draft: crate::macro_doc::MacroDraft,
+    },
     MacroTemplates,
-    MacroWatch(Value),
+    MacroWatch {
+        account_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        macro_id: Option<String>,
+        #[serde(rename = "macro", skip_serializing_if = "Option::is_none")]
+        draft: Option<crate::macro_doc::MacroDraft>,
+    },
     SetLaunchOrder { ids: Vec<String> },
     CloseAccounts { force: bool, ids: Vec<String> },
     CloseAll { force: bool },
@@ -368,14 +393,14 @@ impl Cmd {
             Cmd::SetPresetOrder { .. } => "setPresetOrder",
             Cmd::SetPresetSchedule { .. } => "setPresetSchedule",
             Cmd::PresetIcons => "presetIcons",
-            Cmd::SaveMacro(_) => "saveMacro",
+            Cmd::SaveMacro { .. } => "saveMacro",
             Cmd::DeleteMacro { .. } => "deleteMacro",
             Cmd::DuplicateMacro { .. } => "duplicateMacro",
             Cmd::MoveMacro { .. } => "moveMacro",
             Cmd::RunMacro { .. } => "runMacro",
             Cmd::StopMacros { .. } => "stopMacros",
             Cmd::MacroPicture { .. } => "macroPicture",
-            Cmd::MacroTest(_) => "macroTest",
+            Cmd::MacroTest { .. } => "macroTest",
             Cmd::RecordMacro { .. } => "recordMacro",
             Cmd::StopRecording => "stopRecording",
             Cmd::ImportMacro => "importMacro",
@@ -384,11 +409,11 @@ impl Cmd {
             Cmd::ShowPanel { .. } => "showPanel",
             Cmd::HidePanel { .. } => "hidePanel",
             Cmd::SetOption { .. } => "setOption",
-            Cmd::EditOnGame(_) => "editOnGame",
+            Cmd::EditOnGame { .. } => "editOnGame",
             Cmd::PickOnGame { .. } => "pickOnGame",
-            Cmd::MacroTryRun(_) => "macroTryRun",
+            Cmd::MacroTryRun { .. } => "macroTryRun",
             Cmd::MacroTemplates => "macroTemplates",
-            Cmd::MacroWatch(_) => "macroWatch",
+            Cmd::MacroWatch { .. } => "macroWatch",
             Cmd::SetLaunchOrder { .. } => "setLaunchOrder",
             Cmd::CloseAccounts { .. } => "closeAccounts",
             Cmd::CloseAll { .. } => "closeAll",
@@ -603,14 +628,18 @@ impl Cmd {
             "setPresetOrder" => Cmd::SetPresetOrder { ids: texts(a, "ids") },
             "setPresetSchedule" => Cmd::SetPresetSchedule { enabled: yes(a, "enabled"), id: text(a, "id") },
             "presetIcons" => Cmd::PresetIcons,
-            "saveMacro" => Cmd::SaveMacro(a.clone()),
+            "saveMacro" => Cmd::SaveMacro { draft: raw(a, "macro").into() },
             "deleteMacro" => Cmd::DeleteMacro { id: text(a, "id") },
             "duplicateMacro" => Cmd::DuplicateMacro { id: text(a, "id") },
             "moveMacro" => Cmd::MoveMacro { to: whole(a, "to"), id: text(a, "id") },
             "runMacro" => Cmd::RunMacro { id: text(a, "id"), account_ids: opt_texts(a, "accountIds") },
             "stopMacros" => Cmd::StopMacros { account_id: text(a, "accountId"), trial: yes(a, "trial"), id: text(a, "id") },
             "macroPicture" => Cmd::MacroPicture { account_id: text(a, "accountId") },
-            "macroTest" => Cmd::MacroTest(a.clone()),
+            "macroTest" => Cmd::MacroTest {
+                account_id: text(a, "accountId"),
+                test: raw(a, "test").into(),
+                recorded_size: field(a, "recordedSize").filter(|s| s.is_object()).map(|s| RecordedSize { w: opt_i32(s, "w"), h: opt_i32(s, "h") }),
+            },
             "recordMacro" => Cmd::RecordMacro { account_id: text(a, "accountId") },
             "stopRecording" => Cmd::StopRecording,
             "importMacro" => Cmd::ImportMacro,
@@ -619,11 +648,11 @@ impl Cmd {
             "showPanel" => Cmd::ShowPanel { id: text(a, "id") },
             "hidePanel" => Cmd::HidePanel { id: text(a, "id") },
             "setOption" => Cmd::SetOption { id: text(a, "id"), name: text(a, "name"), value: raw(a, "value") },
-            "editOnGame" => Cmd::EditOnGame(a.clone()),
+            "editOnGame" => Cmd::EditOnGame { account_id: opt_text(a, "accountId"), id: opt_text(a, "id"), draft: macro_draft(a) },
             "pickOnGame" => Cmd::PickOnGame { account_id: text(a, "accountId") },
-            "macroTryRun" => Cmd::MacroTryRun(a.clone()),
+            "macroTryRun" => Cmd::MacroTryRun { account_id: text(a, "accountId"), draft: raw(a, "macro").into() },
             "macroTemplates" => Cmd::MacroTemplates,
-            "macroWatch" => Cmd::MacroWatch(a.clone()),
+            "macroWatch" => Cmd::MacroWatch { account_id: opt_text(a, "accountId"), macro_id: opt_text(a, "macroId"), draft: macro_draft(a) },
             "setLaunchOrder" => Cmd::SetLaunchOrder { ids: texts(a, "ids") },
             "closeAccounts" => Cmd::CloseAccounts { force: yes(a, "force"), ids: texts(a, "ids") },
             "closeAll" => Cmd::CloseAll { force: yes(a, "force") },
@@ -1019,6 +1048,20 @@ fn alert_words(a: &Value) -> Option<Vec<String>> {
 /// Words typed in one box, between commas, semicolons or lines.
 pub fn split_words(text: &str) -> Vec<String> {
     text.split([',', '\n', ';']).map(str::to_string).collect()
+}
+
+/// An absent or malformed draft lets the overlay and watch use the saved macro instead.
+fn macro_draft(a: &Value) -> Option<crate::macro_doc::MacroDraft> {
+    field(a, "macro").filter(|v| v.is_object()).cloned().map(Into::into)
+}
+
+/// The window the test's picture was cut from. A missing width means no scaling.
+#[derive(Clone, Debug, Serialize)]
+pub struct RecordedSize {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub w: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h: Option<i32>,
 }
 
 fn raw(a: &Value, k: &str) -> Value {
@@ -1544,6 +1587,34 @@ mod tests {
             let back = Cmd::from_json(cmd.name(), v.get("args").unwrap_or(&Value::Null)).unwrap();
             assert_eq!(format!("{back:?}"), format!("{cmd:?}"));
         }
+    }
+
+    #[test]
+    fn macro_commands_keep_the_draft_and_wire_names() {
+        let draft = json!({ "id": "draft", "steps": [{ "kind": "click", "extra": true }], "future": { "v": 1 } });
+        for (name, args) in [
+            ("saveMacro", json!({ "macro": draft })),
+            ("macroTryRun", json!({ "macro": draft, "accountId": "a" })),
+            ("macroTest", json!({ "test": { "kind": "var" }, "recordedSize": { "w": 800, "h": 600 }, "accountId": "a" })),
+            ("editOnGame", json!({ "accountId": "a", "id": "b", "macro": draft })),
+            ("editOnGame", json!({ "accountId": null })),
+            ("macroWatch", json!({ "accountId": "a", "macroId": "b" })),
+            ("macroWatch", json!({ "accountId": "a", "macro": draft })),
+            ("macroWatch", json!({ "accountId": null })),
+        ] {
+            let cmd = Cmd::from_json(name, &args).unwrap();
+            assert_eq!(cmd.name(), name);
+            assert_eq!(serde_json::to_value(cmd).unwrap(), json!({ "cmd": name, "args": args }));
+        }
+    }
+
+    #[test]
+    fn invalid_macro_fields_keep_the_saved_fallback_and_do_not_scale() {
+        let args = json!({ "macro": 1, "id": "b", "macroId": "b", "accountId": false });
+        assert!(matches!(Cmd::from_json("editOnGame", &args), Some(Cmd::EditOnGame { account_id: None, id: Some(id), draft: None }) if id == "b"));
+        assert!(matches!(Cmd::from_json("macroWatch", &args), Some(Cmd::MacroWatch { account_id: None, macro_id: Some(id), draft: None }) if id == "b"));
+        let args = json!({ "recordedSize": { "w": 2147483648_i64, "h": 400 } });
+        assert!(matches!(Cmd::from_json("macroTest", &args), Some(Cmd::MacroTest { recorded_size: Some(RecordedSize { w: None, h: Some(400) }), .. })));
     }
 
     #[test]

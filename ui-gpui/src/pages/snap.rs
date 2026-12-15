@@ -8,7 +8,6 @@ use bk_base::cmd::{Cmd, SettingsPatch};
 use std::time::Instant;
 
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
 use crate::ask::answer;
@@ -62,7 +61,7 @@ pub type Pick = std::rc::Rc<dyn Fn(&mut Root, &'static str, &mut Window, &mut Co
 /// The pictures: `cols` to a row, each `tile` wide. `value` is the layout chosen (ringed); `w`×`h` the size of one's
 /// own, drawn as one window of that size in the corner of a 1920 × 1080 screen.
 pub fn picker(root: &Root, key: &'static str, value: &str, w: i64, h: i64, cols: usize, tile: f32, pick: Pick, cx: &mut Context<Root>) -> Div {
-    let count = root.metrics(cx).get("robloxCount").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
+    let count = (root.metrics(cx).roblox_count as i64).max(0) as usize;
     let screen_w = tile - 12. - 2.;
     let screen_h = (screen_w * 10. / 16.).round();
     let inner_w = screen_w - 8.;
@@ -149,11 +148,11 @@ fn arranged_text(r: &Root, n: i64, layout: &str) -> String {
 /// Every Roblox window laid out on this screen (its index), and how many were, in a toast.
 pub fn arrange(r: &mut Root, monitor: i64, layout: String, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(Cmd::ArrangeWindows { monitor: monitor as i64 });
+    let rx = link.typed::<i64>(Cmd::ArrangeWindows { monitor: monitor as i64 });
     answer(rx, cx, move |r, answer, cx| {
         match answer {
             Ok(Ok(v)) => {
-                let n = v.as_i64().unwrap_or(0);
+                let n = v;
                 r.toast = Some(if n > 0 { (arranged_text(r, n, &layout), "ok".into()) } else { (r.tr("t.noWindows"), "info".into()) });
             }
             Ok(Err(e)) => r.toast = Some((e, "bad".into())),
@@ -190,7 +189,7 @@ fn picked(r: &mut Root, layout: &'static str, cx: &mut Context<Root>) {
         r.snap.open = false;
     }
     let Some(link) = r.link.clone() else { return };
-    let saved = (layout != was).then(|| link.call(Cmd::SetSettings(SettingsPatch { window_layout: Some(layout.to_string()), ..Default::default() })));
+    let saved = (layout != was).then(|| link.typed::<()>(Cmd::SetSettings(SettingsPatch { window_layout: Some(layout.to_string()), ..Default::default() })));
     cx.notify();
     if several {
         // (Saved meanwhile: the screen is picked next.)

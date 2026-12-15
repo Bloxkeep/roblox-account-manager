@@ -63,6 +63,8 @@ pub struct RejoinState {
     /// When each account's dropped window last had Roblox's own lines written to error.log (note_drop_lines).
     pub drop_lines_at: RefCell<HashMap<Guid, Stamp>>,
     pub join_checks: RefCell<HashMap<i32, JoinCheck>>,
+    verification: RefCell<HashMap<i32, (Rc<PendingLaunch>, Stamp, JoinCheck)>>,
+    last_verified_restart: RefCell<HashMap<Guid, Stamp>>,
     /// The answer that gave a client its place in a full game's line, shown until the new one.
     pub in_line: RefCell<HashMap<i32, JoinAnswer>>,
     /// Launches refused (JoinAnswer::refused) or held for a bot check: not rejoined once they end. By reference, not
@@ -520,6 +522,9 @@ impl App {
     pub fn rejoin_from_logs(self: &Rc<Self>) {
         // First, also with nothing open: a process id Windows gives a later client mustn't come with an old one's answer.
         let alive: HashSet<i32> = running(self).iter().map(|(_, r)| r.0).collect();
+        self.rejoin.verification.borrow_mut().retain(|pid, (_, at, _)| {
+            alive.contains(pid) && self.unlocked() && self.controller.logs.borrow().join_challenged_at(*pid) == Some(*at)
+        });
         self.rejoin.join_checks.borrow_mut().retain(|pid, _| alive.contains(pid));
         self.rejoin.game_ban_noted.borrow_mut().retain(|pid| alive.contains(pid));
         self.rejoin.no_rejoin_told.borrow_mut().retain(|pid| alive.contains(pid));
@@ -532,6 +537,7 @@ impl App {
             return;
         }
         let now = Stamp::utc_now();
+        self.rejoin.last_verified_restart.borrow_mut().retain(|_, t| (0.0..300.0).contains(&now.secs_since(*t)));
         for (id, info) in running(self) {
             let Some(state) = log_of(self, info.0) else {
                 continue;
@@ -542,6 +548,8 @@ impl App {
             }
             // A rejoin of a hidden window: hidden again once in its game.
             if state.status == "ingame" {
+                self.rejoin.last_verified_restart.borrow_mut().remove(&id);
+                remove_launch(&mut self.rejoin.join_refused.borrow_mut(), &info.1);
                 let marked = self.rejoin.hide_when_in.borrow_mut().remove(&id);
                 if marked && info.1.rejoin {
                     roblox_processes::hide_windows(&[info.0]);
@@ -566,10 +574,11 @@ impl App {
             let stuck_joining = state.status == "joining" && state.job_id.is_none() && !state.person_started;
             // Held for Roblox's bot check (RobloxLogWatcher's CHALLENGED_MARK): closing and reopening it looped into the same
             // check for good. The window stays, why is said once, and it isn't rejoined once closed.
-            if stuck_joining && self.controller.logs.borrow().join_challenged_at(info.0).is_some() {
+            let challenge_at = self.controller.logs.borrow().join_challenged_at(info.0);
+            if stuck_joining && let Some(at) = challenge_at {
                 let newly_held = add_launch(&mut self.rejoin.join_refused.borrow_mut(), &info.1);
                 if newly_held {
-                    log::note(&format!("Rejoin: window {} held on Roblox's bot check; left open, not rejoined.", info.0));
+                    log::note(&format!("Rejoin: window {} held on Roblox's bot check; waiting for manual verification.", info.0));
                 }
                 if newly_held
                     && let Some(challenged) = self.find_account(id)
@@ -578,7 +587,7 @@ impl App {
                     let n = self.name(&challenged);
                     self.notify(
                         &l::f(
-                            "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so Bloxkeep leaves the window open and doesn't try again.",
+                            "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so leave the window open. Bloxkeep will resume once Roblox allows the join.",
                             &[&n],
                         ),
                         "warn",
@@ -587,6 +596,33 @@ impl App {
                         true,
                         None,
                     );
+                }
+                if let Some(account) = self.find_account(id).filter(|a| self.unlocked()
+                    && self.rejoin_on(a, info.1.preset_id) && !a.cookie.is_empty())
+                    && let Some(target) = info.1.target.clone()
+                    && self.game_ban_of(&account, Some(target.place_id)).is_none()
+                    && !self.rejoin.last_verified_restart.borrow().contains_key(&id)
+                {
+                    let check = self.rejoin.verification.borrow().get(&info.0)
+                        .filter(|v| Rc::ptr_eq(&v.0, &info.1) && v.1 == at).map(|v| v.2.clone());
+                    let answer = check.as_ref().and_then(|v| v.answer.borrow().clone());
+                    let age = now.secs_since(check.as_ref().map_or(at, |v| v.at));
+                    if age >= 60.0 && (check.is_none() || answer.is_some()) {
+                        let slot = self.spawn_check_join(account, target, "Waiting for manual verification", Cancel::new());
+                        self.rejoin.verification.borrow_mut().insert(info.0, (info.1.clone(), at, JoinCheck { answer: slot, at: now }));
+                    } else if (0.0..60.0).contains(&age) && answer.flatten().as_ref().is_some_and(verified_join) {
+                        self.rejoin.verification.borrow_mut().remove(&info.0);
+                        // Reopen the exact launch that was checked, including a requested server.
+                        let asked = self.ask_close_with(Some(id), info.0, Cause::BotCheck, Then::Reopen(target), false, || {
+                            remove_launch(&mut self.rejoin.join_refused.borrow_mut(), &info.1);
+                        });
+                        if asked.closing() {
+                            self.rejoin.last_verified_restart.borrow_mut().insert(id, now);
+                            self.push_state();
+                        }
+                    }
+                } else {
+                    self.rejoin.verification.borrow_mut().remove(&info.0);
                 }
                 continue;
             }
@@ -668,7 +704,7 @@ impl App {
                         let newly_refused = add_launch(&mut self.rejoin.join_refused.borrow_mut(), &info.1);
                         if newly_refused {
                             log::note(&format!(
-                                "Rejoin: window {} refused by Roblox's join answer (status {}); left open, not rejoined.",
+                                "Rejoin: window {} refused by Roblox's join answer (status {}); waiting for manual verification.",
                                 info.0,
                                 said.status.map(|s| s.to_string()).unwrap_or_default()
                             ));
@@ -724,7 +760,7 @@ impl App {
                 ));
             }
             if state.status != "disconnected" && self.rejoin.rejoin_wait_noted.borrow_mut().remove(&info.0) {
-                log::note(&format!("Rejoin: window {} is {} again by itself within the wait; left open, not rejoined.", info.0, state.status));
+                log::note(&format!("Rejoin: window {} is {} again by itself within the wait; waiting for manual verification.", info.0, state.status));
             }
             let dropped = state.status == "disconnected" && !signed_in_elsewhere(state.reason) && now.secs_since(state.at) >= wait;
             // Taken by another device (273): never fought while that device plays. Once Roblox's own status says the
@@ -1738,5 +1774,18 @@ impl App {
                 self.notify(&l::f("{0} dropped out of the game, reason unknown — restarting Roblox…", &[&n]), "info", "drop", account.id, true, None);
             });
         }
+    }
+}
+
+/// Only a positive admission can resume a held launch. Missing challenge headers alone prove nothing.
+pub(crate) fn verified_join(answer: &JoinAnswer) -> bool {
+    answer.http == 200 && answer.status == Some(2) && answer.challenge.is_none()
+        && !answer.banned() && !answer.refused() && !answer.ended() && answer.queue_position.unwrap_or(0) == 0
+}
+
+#[test]
+fn verification_needs_positive_admission() {
+    for (http, status, expected) in [(200, Some(2), true), (403, Some(2), false), (200, None, false), (200, Some(12), false), (200, Some(6), false)] {
+        assert_eq!(verified_join(&JoinAnswer { http, status, ..Default::default() }), expected);
     }
 }

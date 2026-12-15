@@ -15,7 +15,6 @@ use std::{
 use super::base::Stamp;
 use crate::threads::Hold;
 use regex::Regex;
-use serde::Serialize;
 
 /// error.log's size before it moves to error.log.1: 1 MB each, about a week of a real log (256 KB held about a day and
 /// a half, 2026-11-17). Only appended to and its size looked at while the app runs; a bug report sends the end
@@ -571,23 +570,7 @@ pub const CONSOLE_MOST: usize = 1500;
 /// A line the same as one of the last few (same kind, source, account and words) is folded into it.
 const FOLD_WITHIN: usize = 40;
 
-#[derive(Clone, Debug, Serialize)]
-pub struct Line {
-    pub id: u64,
-    /// Unix seconds: the first time, and the last time when said again.
-    pub at: i64,
-    pub last: i64,
-    /// "error", "warn", "note", or an activity's kind ("launched", "disconnected", "rejoined"…).
-    pub kind: String,
-    /// Who said it: the part before the first ": " of a short note ("Rejoin", "Bot check"), else "Bloxkeep".
-    pub source: String,
-    /// The account's name, for an activity line (never written to a file).
-    pub account: String,
-    /// How it reads: "bad" (an error), "warn" (a drop, signed out), "ok", "info", "note".
-    pub tone: String,
-    pub text: String,
-    pub times: u32,
-}
+pub use bk_base::reply::ConsoleLine as Line;
 
 struct Console {
     lines: VecDeque<Line>,

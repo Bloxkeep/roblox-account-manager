@@ -79,7 +79,6 @@ impl BrowserLoginForm {
     }
 
     /// The same window, never shown: for the checks.
-    #[cfg(any(test, feature = "core"))]
     pub fn unseen(mut self) -> BrowserLoginForm {
         self.unseen = true;
         self

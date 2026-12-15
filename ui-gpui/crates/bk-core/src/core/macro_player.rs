@@ -1450,7 +1450,18 @@ impl MacroPlayer {
             "move" => {
                 let Some(input) = self.front(turn, ct)? else { return Ok(Then::EndTurn) };
                 let at = self.offset(macro_geometry::client_point(input.client(), need(&s.x)?, need(&s.y)?), m.jitter_px);
-                input.move_to(at);
+                let duration = s.ms.unwrap_or(0);
+                if duration <= 0 {
+                    input.move_to(at);
+                } else {
+                    let repeat = match s.repeat_key_ms {
+                        Some(ms) => Some((key_of(s.key.as_deref())?, ms.clamp(60, 60_000))),
+                        None => None,
+                    };
+                    if let Some(then) = self.glide(&*input, turn, at, duration.min(60_000), repeat, ct)? {
+                        return Ok(then);
+                    }
+                }
                 self.delay(frame, ct)?;
             }
             "wait" => {
@@ -2509,6 +2520,42 @@ impl MacroPlayer {
         }
     }
 
+    /// Use the desk clock for both trajectories. A delayed frame skips missed taps.
+    fn glide(&self, input: &dyn IMacroTurn, turn: &Turn, to: Point, duration: i32,
+             repeat: Option<(&MacroKey, i32)>, ct: &Cancel) -> Result<Option<Then>, Halt> {
+        let start = input.cursor_at();
+        let began = self.desk.now();
+        let mut due = 0;
+        let mut release = None;
+        let result = (|| {
+            loop {
+                if ct.is_cancelled() { return Err(Halt::Cancelled); }
+                if let Some(stop) = self.interrupted(turn) { return Ok(Some(stop)); }
+                let t = (ms_since(self.desk.now(), began).round() as i32).clamp(0, duration);
+                let lerp = |a: i32, b: i32| (a as f64 + (b as f64 - a as f64) * t as f64 / duration as f64).round() as i32;
+                input.move_to(Point { x: lerp(start.x, to.x), y: lerp(start.y, to.y) });
+                if t >= duration { return Ok(None); }
+                let mut next = duration.min(t + 16);
+                if let Some((key, period)) = repeat {
+                    if release.is_some_and(|end| t >= end) {
+                        input.key(key, true);
+                        release = None;
+                        due = due.max(t + 1);
+                    }
+                    if release.is_none() && t >= due {
+                        input.key(key, false);
+                        release = Some(t + 30);
+                        due = (t / period + 1) * period;
+                    }
+                    next = next.min(release.unwrap_or(due));
+                }
+                self.delay((next - t).max(1), ct)?;
+            }
+        })();
+        if let Some((key, _)) = repeat && release.is_some() { input.key(key, true); }
+        result
+    }
+
     /// `hold_ms`: held this long (a charge); 0: a plain click.
     #[allow(clippy::too_many_arguments)]
     fn click(&self, input: &dyn IMacroTurn, turn: &Turn, at: Point, button: &str, twice: bool, ct: &Cancel, hold_ms: i32) -> Result<(), Halt> {
@@ -2819,7 +2866,8 @@ pub fn sweep_seconds(m: &Macro, windows: i32, fps: i32) -> f64 {
     for s in &m.steps {
         let ms = match s.kind.as_str() {
             "key" => (hold_for(s.ms.unwrap_or(60), fps) + frame) as f64,
-            "down" | "up" | "move" | "setVar" | "addVar" => frame as f64,
+            "move" => (s.ms.unwrap_or(0) + frame) as f64,
+            "down" | "up" | "setVar" | "addVar" => frame as f64,
             "read" => 300.0,
             "click" => (frame * 2 + hold_for(60, fps) * if s.double == Some(true) { 2 } else { 1 }) as f64,
             "clickImage" => (300 + frame * 2 + hold_for(60, fps)) as f64,

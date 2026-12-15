@@ -379,7 +379,7 @@ impl App {
     /// The Servers tab's servers (`jobs`, the ones on screen): each one's country and city, game version and start,
     /// asked of gamejoin for those not known yet (at most 40 a time). `newest`: the highest version seen, so a server
     /// still on an older one can be told apart.
-    pub async fn server_facts(self: &Rc<Self>, place_id: i64, jobs: Vec<String>, preferred: &[Guid]) -> Res<Value> {
+    pub async fn server_facts(self: &Rc<Self>, place_id: i64, jobs: Vec<String>, preferred: &[Guid]) -> Res<bk_base::reply::ServerFacts> {
         self.held_vault().ok_or_else(|| Fail::user(l::t("Bloxkeep is locked.")))?;
         if place_id <= 0 {
             return Err(Fail::user(l::t("Invalid Place ID.")));
@@ -397,16 +397,16 @@ impl App {
             log::write(&format!("Server facts: stopped asking for place {place_id}: {why}"));
         }
         let blocked = stopped.as_deref().is_some_and(roblox_api::is_region_blocked);
-        let rows: Vec<Value> = jobs
+        let rows: Vec<bk_base::reply::ServerFact> = jobs
             .iter()
             .filter_map(|j| {
                 let (version, started) = crate::core::server_regions::facts(j)?;
                 let at = crate::core::server_regions::known(j);
-                Some(json!({ "jobId": j, "version": version, "started": started, "cc": at.as_ref().map(|a| a.0.clone()), "city": at.map(|a| a.1) }))
+                Some(bk_base::reply::ServerFact { job_id: j.clone(), version, started, cc: at.as_ref().map(|a| a.0.clone()), city: at.map(|a| a.1) })
             })
             .collect();
-        let newest = rows.iter().filter_map(|r| r.get("version").and_then(Value::as_i64)).max().unwrap_or(0);
-        Ok(json!({ "facts": rows, "newest": newest, "blocked": blocked, "stopped": stopped.is_some() && !blocked }))
+        let newest = rows.iter().map(|r| r.version).max().unwrap_or(0);
+        Ok(bk_base::reply::ServerFacts { facts: rows, newest, blocked, stopped: stopped.is_some() && !blocked })
     }
 
     /// Friends of your accounts playing this game, with their server. Each account asks with its own cookie: Roblox gives

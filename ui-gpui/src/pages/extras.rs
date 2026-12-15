@@ -12,7 +12,6 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
 use serde_json::json;
-use crate::val::s;
 use bk_base::state::ReleaseDto;
 use crate::ask::answer;
 
@@ -68,7 +67,7 @@ fn send(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.extras.busy = true;
     r.extras.error = None;
     window.refresh();
-    let rx = link.call(Cmd::SendFeedback(v));
+    let rx = link.typed::<()>(Cmd::SendFeedback(v));
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, cx| {
@@ -103,12 +102,12 @@ fn look(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return;
     }
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(Cmd::FeedbackPreview(values(r, cx)));
+    let rx = link.typed::<bk_base::reply::FeedbackPreview>(Cmd::FeedbackPreview(values(r, cx)));
     cx.spawn_in(window, async move |this, cx| {
         if let Ok(Ok(v)) = rx.await {
             let _ = this.update_in(cx, |r, window, _| {
                 if r.extras.fb_open {
-                    r.extras.preview = Some(s(&v, "preview").to_string());
+                    r.extras.preview = Some(v.preview);
                     window.refresh();
                 }
             });
@@ -340,13 +339,11 @@ fn release(root: &Root, rel: &ReleaseDto, also: bool) -> Vec<Div> {
 /// Settings' What's new: the app's notes for the version running, or that there are none.
 pub fn ask_whats_new(r: &mut Root, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(Cmd::WhatsNew);
+    let rx = link.typed::<Vec<ReleaseDto>>(Cmd::WhatsNew);
     answer(rx, cx, move |r, answer, cx| {
         match answer {
-            Ok(Ok(v)) => match serde_json::from_value::<Vec<ReleaseDto>>(v) {
-                Ok(list) if !list.is_empty() => r.show_whats_new(list, cx),
-                _ => r.toast = Some((r.tr("wn.none"), "info".into())),
-            },
+            Ok(Ok(list)) if !list.is_empty() => r.show_whats_new(list, cx),
+            Ok(Ok(_)) => r.toast = Some((r.tr("wn.none"), "info".into())),
             Ok(Err(e)) => r.toast = Some((e.to_string(), "error".into())),
             Err(_) => {}
         }
@@ -430,7 +427,7 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
                     .child(Button::new("upd-now", now.clone()).icon("refresh").primary().on_click(move |_, w, cx| {
                         w.close_dialog(cx);
                         let _ = go.update(cx, |r, cx| {
-                            r.ask(Cmd::ApplyUpdate, cx, |_, _| {});
+                            r.ask_typed::<()>(Cmd::ApplyUpdate, cx, |_, _| {});
                             cx.notify();
                         });
                     })),

@@ -52,7 +52,7 @@ pub(super) fn link_text(id: impl Into<ElementId>, text: String, cx: &mut Context
 
 /// Check for a Bloxkeep update, from the Multi-Roblox check: the answer is said in a toast.
 fn check_bloxkeep(r: &mut Root, cx: &mut Context<Root>) {
-    r.ask(Cmd::CheckUpdates, cx, |r, _| {
+    r.ask_typed::<()>(Cmd::CheckUpdates, cx, |r, _| {
         let u = r.state.update.clone();
         let v = u.version.as_deref().unwrap_or_default().to_string();
         let p = u.progress.to_string();
@@ -76,7 +76,7 @@ fn check_bloxkeep(r: &mut Root, cx: &mut Context<Root>) {
 
 fn update_roblox(r: &mut Root, cx: &mut Context<Root>) {
     let l = r.state.roblox_version.updater.as_ref().map(|v| v.as_str()).unwrap_or_default().to_string();
-    r.ask(Cmd::UpdateRoblox, cx, move |r, _| {
+    r.ask_typed::<()>(Cmd::UpdateRoblox, cx, move |r, _| {
         let text = r.i18n.tv("rbx.updateStarted", &[("l", &l)]);
         r.toast = Some((text, "info".into()));
     });
@@ -93,7 +93,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let updater = rv.updater.as_deref().unwrap_or_default();
     let updating = rv.updating;
     let can_update = up_to_date == Some(false) && !updater.is_empty();
-    let n_open = root.metrics(cx).get("robloxCount").and_then(Value::as_i64).unwrap_or(0);
+    let n_open = root.metrics(cx).roblox_count as i64;
     // Bloxkeep's own builds: it updates them itself and no window ever closes for it (core/roblox_builds.rs).
     let own = rv.own;
     let downloading = rv.downloading.clone();
@@ -244,7 +244,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         ));
         if asking == Some("rbx-reopen") {
             card.push(question(root, "rbx-reopen-q", root.tr("rbx.reopenTitle"), reopen_q, root.tr("rbx.reopenOk"), false, cx, |r, cx| {
-                r.ask(Cmd::UpdateAndReopen, cx, |_, _| {})
+                r.ask_typed::<()>(Cmd::UpdateAndReopen, cx, |_, _| {})
             }));
         }
     }
@@ -817,7 +817,7 @@ fn main_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     if ids.is_empty() {
                         continue;
                     }
-                    match link.call(Cmd::SetMain { on: enabled, ids: ids.iter().map(|x| x.to_string()).collect() }).await {
+                    match link.typed::<()>(Cmd::SetMain { on: enabled, ids: ids.iter().map(|x| x.to_string()).collect() }).await {
                         Ok(Ok(_)) => {}
                         Ok(Err(e)) => {
                             let _ = this.update(cx, |r, cx| {
@@ -873,7 +873,7 @@ fn rc_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     if ids.is_empty() {
                         continue;
                     }
-                    match link.call(Cmd::SetUseRobloxConfig { enabled, ids: ids.iter().map(|x| x.to_string()).collect() }).await {
+                    match link.typed::<()>(Cmd::SetUseRobloxConfig { enabled, ids: ids.iter().map(|x| x.to_string()).collect() }).await {
                         Ok(Ok(_)) => {}
                         Ok(Err(e)) => {
                             let _ = this.update(cx, |r, cx| {

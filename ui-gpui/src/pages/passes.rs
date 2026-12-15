@@ -350,7 +350,7 @@ pub fn want(r: &mut Root, place: i64, cx: &mut Context<Root>) {
     }
     r.passes.loading = true;
     let cookie = signed.map(|s| s.2);
-    let rx = roblox::run(move || roblox::passes(place, cookie.as_deref()));
+    let rx = crate::requests::passes(place, cookie);
     cx.spawn(async move |this, cx| {
         let got = rx.await.unwrap_or_else(|_| Err(String::new()));
         let failed = got.is_err();
@@ -476,7 +476,7 @@ fn buy(r: &mut Root, cx: &mut Context<Root>) {
     r.passes.done = None;
     r.passes.buying.push((user, id));
     let place = r.passes.place;
-    let rx = roblox::run(move || roblox::buy_pass(&cookie, &pass, price));
+    let rx = crate::requests::buy_pass(cookie, pass, price);
     cx.spawn(async move |this, cx| {
         let done = rx.await.unwrap_or_else(|_| Err(String::new()));
         let _ = this.update(cx, |r, cx| {

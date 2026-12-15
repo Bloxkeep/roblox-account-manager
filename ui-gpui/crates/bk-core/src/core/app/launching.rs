@@ -336,7 +336,7 @@ impl App {
         text + " " + &l::t("A new Roblox window may close the old one.")
     }
 
-    pub async fn launch(self: &Rc<Self>, ids: Vec<Guid>, app_only: bool, force: bool, place_input: String, job_id: String) -> Res<Value> {
+    pub async fn launch(self: &Rc<Self>, ids: Vec<Guid>, app_only: bool, force: bool, place_input: String, job_id: String) -> Res<bk_base::reply::LaunchResult> {
         let vault = require_vault(self)?;
         let accounts = self.in_launch_order(&ids); // several selected: the launch order from the ⋯ menu
         log::note_file(&format!("Launch requested: accounts={} home={app_only} confirmed={force}", accounts.len()));
@@ -357,7 +357,7 @@ impl App {
         }
         let delay_seconds = self.vault(|d| d.settings.launch_delay_seconds)?;
         let result = self.launch_accounts(vault, accounts, target, force, delay_seconds, None, None, None, None).await?;
-        Ok(serde_json::to_value(&result)?)
+        Ok(result)
     }
 
     pub fn check_can_launch(&self, accounts: &[Account]) -> Res<()> {

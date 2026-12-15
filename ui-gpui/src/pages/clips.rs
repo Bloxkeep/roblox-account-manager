@@ -13,7 +13,7 @@ use std::{
 
 use gpui_kit::{prelude::*, *};
 
-use crate::{images, roblox, shell::Root, video::{Failed, Video}};
+use crate::{images, shell::Root, video::{Failed, Video}};
 
 /// How long the mouse rests on a picture before its clip is asked for.
 const REST: Duration = Duration::from_millis(450);
@@ -147,7 +147,7 @@ pub fn hover(r: &mut Root, place: i64, over: bool, at: Option<EntityId>, cx: &mu
 /// Fetches the clip of the game at `place` (marked Asking already) and keeps what came.
 async fn fetch(this: WeakEntity<Root>, place: i64, cx: &mut AsyncApp) {
     let dir = images::kept_dir("videos");
-    let got = roblox::run(move || roblox::place_clip(place, &dir)).await.ok().flatten();
+    let got = crate::requests::place_clip(place, dir).await.ok().flatten();
     let _ = this.update(cx, |r, cx| {
         match got {
             Some(path) => {

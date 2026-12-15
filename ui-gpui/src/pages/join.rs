@@ -4,7 +4,6 @@
 // warnings ask first, and with "look them up again" ticked a rejoin goes wherever that player is by then. Names looked
 // up before are offered again (the app's recentPlayers), each with a way to forget it.
 
-use bk_base::reply::PlayerFound;
 use bk_base::cmd::Cmd;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
@@ -64,7 +63,7 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     window.refresh();
     let ids = r.join.ids.clone();
     let seq = r.join.seq;
-    let rx = link.call(Cmd::FindPlayer { ids: ids.iter().map(|x| x.to_string()).collect(), input: input.to_string() });
+    let rx = link.typed::<bk_base::reply::PlayerFound>(Cmd::FindPlayer { ids: ids.iter().map(|x| x.to_string()).collect(), input: input.to_string() });
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, cx| {
@@ -78,8 +77,7 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 return;
             }
             match answer {
-                Ok(Ok(v)) if v.is_object() => {
-                    let v: PlayerFound = serde_json::from_value(v).unwrap_or_default();
+                Ok(Ok(v)) => {
                     let (name, shown, status) = (v.name.as_str(), v.display_name.as_deref().unwrap_or_default(), v.status.as_str());
                     let who = if !shown.is_empty() && shown != name {
                         format!("{shown} (@{name})")

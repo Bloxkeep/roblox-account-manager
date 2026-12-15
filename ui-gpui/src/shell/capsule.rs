@@ -84,14 +84,14 @@ pub(super) fn note_at(id: &'static str) -> impl IntoElement {
 }
 
 /// Keeps each open window's RAM for its sparkline (called every frame the bar is drawn; a sample a metrics tick).
-pub(super) fn note_ram(metrics: &Value) {
-    let Some(list) = metrics.get("accounts").and_then(Value::as_array) else { return };
+pub(super) fn note_ram(metrics: &bk_base::events::Metrics) {
+    let list = &metrics.accounts;
     let now = Instant::now();
     RAM_HISTORY.with(|h| {
         let mut h = h.borrow_mut();
-        h.retain(|id, _| list.iter().any(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str())));
+        h.retain(|id, _| list.iter().any(|a| a.id == *id));
         for a in list {
-            let (Some(id), Some(mb)) = (a.get("id").and_then(Value::as_str), a.get("ramMb").and_then(Value::as_f64)) else { continue };
+            let (id, mb) = (&a.id, a.ram_mb);
             let e = h.entry(id.to_string()).or_insert_with(|| (now - Duration::from_secs(5), VecDeque::new()));
             if now.duration_since(e.0) >= Duration::from_millis(1400) {
                 e.0 = now;
@@ -374,13 +374,13 @@ impl Root {
     /// been open, its RAM over the last minute and now; Statistics and Close all at its foot.
     fn left_card(&self, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, f32) {
         let m = self.metrics(cx);
-        let windows = m.get("robloxCount").and_then(Value::as_i64).unwrap_or(0);
-        let ram = m.get("usedPct").and_then(Value::as_f64).unwrap_or(0.);
-        let cpu = m.get("pcCpuPct").and_then(Value::as_f64).unwrap_or(0.);
-        let gpu = m.get("gpuPct").and_then(Value::as_f64).filter(|_| windows > 0);
+        let windows = m.roblox_count as i64;
+        let ram = f64::from(m.used_pct);
+        let cpu = m.pc_cpu_pct.unwrap_or(0.);
+        let gpu = m.gpu_pct.map(f64::from).filter(|_| windows > 0);
         let open: Vec<AccountDto> = self.accounts_in(cx).iter().filter(|a| pages::accounts::is_local(a)).cloned().collect();
         let since = open.iter().filter_map(|a| a.since()).min();
-        let ram_of = |id: &str| m.get("accounts").and_then(Value::as_array).and_then(|l| l.iter().find(|x| x.get("id").and_then(Value::as_str) == Some(id))).and_then(|x| x.get("ramMb")?.as_f64());
+        let ram_of = |id: &str| m.accounts.iter().find(|x| x.id == id).map(|x| x.ram_mb as f64);
         let tones = TONES;
         let gauge = |name: &str, pct: f64, tone: u32| {
             let col = if pct >= LOAD_FULL { c(BAD) } else if pct >= LOAD_BUSY { c(WARN) } else { c(tone) };
@@ -712,7 +712,7 @@ impl Root {
             .on_click(cx.listener(move |r, _, _, cx| {
                 r.pill = None;
                 if ready {
-                    r.ask(Cmd::ApplyUpdate, cx, |_, _| {});
+                    r.ask_typed::<()>(Cmd::ApplyUpdate, cx, |_, _| {});
                 } else {
                     crate::pages::extras::ask_whats_new(r, cx);
                 }

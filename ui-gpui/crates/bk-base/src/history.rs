@@ -1,21 +1,18 @@
-// The play history: what the accounts' stays in games add up to. The stays themselves are still kept by the C# app
-// (in the vault, written as it watches the Roblox windows); it hands them over raw ("playSessions"), and the sums are
-// made here. The first is the games played in the last 90 days, which was the app's PlayedGames
-// (RobloxManager/AppController.Wiki.cs); the app keeps its own for the old web page, so one table of cases holds
-// both to the same answers: Tests/played-games-cases.json, run by the C# suite "played-games" and the test below.
+//! Core constructs this snapshot once. GPUI borrows it for the game, account and server views.
 use std::collections::HashMap;
 
-use serde_json::Value;
-use crate::val::int;
+use serde::{Deserialize, Serialize};
 
 /// A stay of an account in a game (times in milliseconds since 1970).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Session {
     /// Whose it is (the app's id for the account), the name the account had then (none while names are hidden), why
     /// the stay ended ("left", "disconnected", "closed"…) and Roblox's code for a disconnect.
     pub account: String,
     pub label: Option<String>,
-    pub reason: String,
+    pub reason: Option<String>,
+    pub preset: Option<String>,
     pub code: Option<i64>,
     pub place: i64,
     pub universe: i64,
@@ -29,7 +26,8 @@ pub struct Session {
 }
 
 /// A server a stay was in: Roblox's Job ID, the place it runs and when the client came in (ms since 1970).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SeenServer {
     pub job: String,
     pub place: i64,
@@ -67,7 +65,8 @@ const RECENT_SERVERS: usize = 12;
 const RECENT_DAYS: i64 = 30;
 
 /// A game the app has looked up: its universe, name and start place.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Known {
     pub universe: i64,
     pub name: String,
@@ -86,42 +85,13 @@ pub struct Played {
 /// How far back the history is counted.
 pub const HISTORY_MS: i64 = 90 * 24 * 3600 * 1000;
 
-/// The app's "playSessions" answer, read: the stays, the games it knows, and its clock.
-pub fn read(v: &Value) -> (Vec<Session>, HashMap<i64, Known>, i64) {
-    let sessions = v
-        .get("sessions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|s| Session {
-            account: s.get("account").and_then(Value::as_str).unwrap_or_default().to_string(),
-            label: s.get("label").and_then(Value::as_str).map(str::to_string),
-            reason: s.get("reason").and_then(Value::as_str).unwrap_or_default().to_string(),
-            code: s.get("code").and_then(Value::as_i64),
-            place: int(s, "place"),
-            universe: int(s, "universe"),
-            game: s.get("game").and_then(Value::as_str).unwrap_or_default().to_string(),
-            start: int(s, "start"),
-            end: s.get("end").and_then(Value::as_i64),
-            seen: s.get("seen").and_then(Value::as_i64),
-            servers: s
-                .get("servers")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .map(|v| SeenServer { job: v.get("job").and_then(Value::as_str).unwrap_or_default().to_string(), place: int(v, "place"), at: int(v, "at") })
-                .filter(|v| !v.job.is_empty())
-                .collect(),
-        })
-        .collect();
-    let known = v
-        .get("games")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .filter_map(|(place, g)| Some((place.parse().ok()?, Known { universe: int(g, "universe"), name: g.get("name").and_then(Value::as_str).unwrap_or_default().to_string(), root: int(g, "root") })))
-        .collect();
-    (sessions, known, int(v, "now"))
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlayHistory {
+    pub now: i64,
+    pub sessions: Vec<Session>,
+    pub games: HashMap<i64, Known>,
+    pub bans: Vec<Ban>,
 }
 
 /// The games played in the 90 days before `now`, most played first, thirty at most. Stays are of one game when they
@@ -249,7 +219,7 @@ pub fn game_accounts(sessions: &[Session], known: &HashMap<i64, Known>, place: i
     let mut out: Vec<Stay> = groups
         .into_iter()
         .map(|(account, stays)| {
-            let dropped: Vec<&&Session> = stays.iter().filter(|s| s.reason == "disconnected" && s.end.is_some_and(|e| e > since)).collect();
+            let dropped: Vec<&&Session> = stays.iter().filter(|s| s.reason.as_deref() == Some("disconnected") && s.end.is_some_and(|e| e > since)).collect();
             let kicks = dropped.iter().filter(|s| s.code.is_some_and(|c| KICKS.contains(&c))).count() as i64;
             Stay {
                 account: account.to_string(),
@@ -301,23 +271,17 @@ pub fn recent_servers(sessions: &[Session], place: i64, universe: i64, now: i64)
 
 /// One account's servers lately, newest first, each once, straight from the app's "playSessions" answer (read when its
 /// menu shows, so the stays aren't all made first): Job ID, place, when (ms), the game's name and whether it is in it now.
-pub fn servers_of(raw: &Value, account: &str, at_most: usize) -> Vec<(String, i64, i64, String, bool)> {
-    let now = int(raw, "now");
-    let since = now - RECENT_DAYS * 24 * 3600 * 1000;
-    let games = raw.get("games");
-    let mut all: Vec<(String, i64, i64, String, bool)> = Vec::new();
-    for st in raw.get("sessions").and_then(Value::as_array).into_iter().flatten().filter(|st| st.get("account").and_then(Value::as_str) == Some(account)) {
-        let Some(list) = st.get("servers").and_then(Value::as_array).filter(|l| !l.is_empty()) else { continue };
-        let open = st.get("end").is_none_or(Value::is_null);
-        let name = st.get("game").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string);
-        for (i, v) in list.iter().enumerate() {
-            let (job, at) = (v.get("job").and_then(Value::as_str).unwrap_or_default(), int(v, "at"));
-            if job.is_empty() || at <= since {
-                continue;
-            }
-            let place = Some(int(v, "place")).filter(|p| *p > 0).unwrap_or_else(|| int(st, "place"));
-            let game = name.clone().or_else(|| games.and_then(|g| g.get(place.to_string())).and_then(|g| g.get("name")).and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
-            all.push((job.to_string(), place, at, game, open && i == list.len() - 1));
+pub fn servers_of(raw: &PlayHistory, account: &str, at_most: usize) -> Vec<(String, i64, i64, String, bool)> {
+    let since = raw.now - RECENT_DAYS * 24 * 3600 * 1000;
+    let mut all = Vec::new();
+    for st in raw.sessions.iter().filter(|st| st.account == account) {
+        for (i, v) in st.servers.iter().enumerate() {
+            if v.job.is_empty() || v.at <= since { continue; }
+            let place = if v.place > 0 { v.place } else { st.place };
+            let game = if st.game.is_empty() {
+                raw.games.get(&place).map(|g| g.name.clone()).unwrap_or_default()
+            } else { st.game.clone() };
+            all.push((v.job.clone(), place, v.at, game, st.end.is_none() && i + 1 == st.servers.len()));
         }
     }
     all.sort_by(|a, b| b.4.cmp(&a.4).then(b.2.cmp(&a.2)));
@@ -332,15 +296,10 @@ pub fn servers_of(raw: &Value, account: &str, at_most: usize) -> Vec<(String, i6
 }
 
 /// A game that banned an account, by the place the ban names.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ban {
     pub account: String,
     pub place: i64,
-}
-
-/// The bans in the app's "playSessions" answer.
-pub fn bans(v: &Value) -> Vec<Ban> {
-    v.get("bans").and_then(Value::as_array).into_iter().flatten().map(|b| Ban { account: b.get("account").and_then(Value::as_str).unwrap_or_default().to_string(), place: int(b, "place") }).collect()
 }
 
 /// Whether a ban is of this game: the same place, or places the app knows to be of one universe (its SameGame).
@@ -356,6 +315,17 @@ pub fn universe_of(sessions: &[Session], known: &HashMap<i64, Known>, place: i64
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
+    use crate::val::int;
+
+    #[test]
+    fn history_wire_preserves_nullable_fields_and_server_order() {
+        let wire = serde_json::json!({"now":500,"sessions":[{"account":"one","label":null,"game":"","place":7,"universe":1,"preset":"p","start":1,"seen":null,"end":null,"reason":null,"code":null,"servers":[{"job":"a","place":7,"at":2},{"job":"b","place":7,"at":3}]}],"games":{"7":{"root":7,"name":"Demo","universe":1}},"bans":[]});
+        let history: PlayHistory = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&history).unwrap(), wire);
+        assert_eq!(servers_of(&history, "one", 1), vec![("b".to_owned(), 7, 3, "Demo".to_owned(), true)]);
+        assert!(servers_of(&history, "other", 5).is_empty());
+    }
 
     /// The table both this and the C# app are held to for a game's accounts (Tests/game-accounts-cases.json; the C#
     /// suite is "game-accounts"). Its times are minutes from its `now`.
@@ -376,7 +346,8 @@ mod tests {
                 .map(|s| Session {
                     account: s["account"].as_str().unwrap().into(),
                     label: s["label"].as_str().map(str::to_string),
-                    reason: s["reason"].as_str().unwrap_or_default().into(),
+                    preset: None,
+                    reason: s["reason"].as_str().map(str::to_owned),
                     code: s["code"].as_i64(),
                     place: int(s, "place"),
                     universe: int(s, "universe"),

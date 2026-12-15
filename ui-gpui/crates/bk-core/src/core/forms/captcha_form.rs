@@ -82,9 +82,10 @@ impl CaptchaForm {
         CaptchaForm { site: site.to_string(), page, relay_human, clock: Instant::now(), window: Arc::new(Mutex::new(Slot::default())), unseen: false }
     }
 
-    /// The same window, never shown: for the checks.
-    #[cfg(any(test, feature = "core"))]
-    pub fn unseen(mut self) -> CaptchaForm {
+    /// The hidden window lifetime test needs a stable page. A dummy session on the
+    /// live service can expire and close the window before the test calls close().
+    pub(crate) fn unseen(mut self) -> CaptchaForm {
+        self.page = "<!doctype html><title>Window lifetime test</title>".into();
         self.unseen = true;
         self
     }

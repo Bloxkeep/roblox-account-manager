@@ -25,7 +25,7 @@ use std::{
 };
 
 use bk_base::page_msg::PageAct;
-use serde_json::{Value, json};
+use serde_json::Value;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongW, GetWindowThreadProcessId, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
 };
@@ -193,8 +193,8 @@ impl PanelHandle {
 
     /// A change refused or a Run that couldn't start: said under its row (name) or in the status line (None).
     pub fn error(&self, name: Option<&str>, text: &str) {
-        let data = json!({ "name": name, "text": text });
-        self.on_window(move |p| p.tool.send_event("panelError", data));
+        let data = bk_base::events::PanelError { name: name.map(str::to_owned), text: text.to_owned() };
+        self.on_window(move |p| p.tool.send_event(bk_base::events::ToolPayload::PanelError(data)));
     }
 
     /// "Snap to game": the kept place forgotten, placed by the game again.
@@ -287,7 +287,7 @@ pub struct PanelWindow {
     shared: Arc<Shared>,
     placed: Cell<bool>,
     /// What the page was last sent, and the theme its frame was last drawn in: pushed again only when changed.
-    sent: RefCell<Option<String>>,
+    sent: RefCell<Option<bk_base::events::PanelView>>,
     framed: RefCell<Option<Theme>>,
     /// The layering error.log was last told (on top, move done).
     layer_logged: Cell<Option<(bool, bool)>>,
@@ -364,7 +364,7 @@ impl PanelWindow {
     }
 
     /// Push's second half: the message the App made, sent only when it changed.
-    fn send(&self, message: Value) {
+    fn send(&self, message: bk_base::events::PanelView) {
         if self.tool.is_disposed() || !self.tool.browser_ready() || (!self.tool.visible() && !self.showing()) {
             return;
         }
@@ -373,12 +373,11 @@ impl PanelWindow {
             *self.framed.borrow_mut() = Some(theme);
             self.tool.frame();
         }
-        let json = message.to_string();
-        if self.sent.borrow().as_deref() == Some(json.as_str()) && self.tool.visible() && !self.showing() {
+        if self.sent.borrow().as_ref() == Some(&message) && self.tool.visible() && !self.showing() {
             return;
         }
-        *self.sent.borrow_mut() = Some(json);
-        self.tool.send_event("panel", message);
+        *self.sent.borrow_mut() = Some(message.clone());
+        self.tool.send_event(bk_base::events::ToolPayload::Panel(message));
     }
 
     fn hide_quietly(&self) {

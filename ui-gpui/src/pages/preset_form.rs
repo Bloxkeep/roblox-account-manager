@@ -406,7 +406,7 @@ fn search(r: &mut Root, query: String, cx: &mut Context<Root>) {
     // (A new search starts its list at the top.)
     crate::scrolled::handle("ps-found-list").set_offset(point(px(0.), px(0.)));
     let ask = query.clone();
-    let rx = crate::roblox::run(move || crate::roblox::search_rows(&ask));
+    let rx = crate::requests::search_rows(ask);
     cx.notify();
     cx.spawn(async move |this, cx| {
         let list = rx.await.unwrap_or_default();
@@ -530,7 +530,7 @@ fn save(r: &mut Root, cx: &mut Context<Root>) {
         f.saving = true;
         f.error = None;
     }
-    let rx = link.call(Cmd::SavePreset(args));
+    let rx = link.typed::<()>(Cmd::SavePreset(args));
     cx.notify();
     answer(rx, cx, move |r, answer, cx| {
         match answer {
@@ -1114,7 +1114,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     let macros: Vec<(String, String)> = root
         .state
         .set()
-        .macros
+        .macros.editor()
         .iter()
         .filter_map(|m| Some((m.get("id")?.as_str()?.to_string(), m.get("name").and_then(Value::as_str).unwrap_or_default().to_string())))
         .filter(|(id, _)| !id.is_empty())
@@ -1185,7 +1185,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                 cx.listener(move |r, _, _, cx| {
                     let url = r.auto.form.as_ref().map(|f| input_text(&f.dc_link, cx)).unwrap_or_default();
                     let Some(link) = r.link.clone() else { return };
-                    let rx = link.call(Cmd::PresetDiscordTest { url: Some(url.to_string()), id: pid.to_string() });
+                    let rx = link.typed::<()>(Cmd::PresetDiscordTest { url: Some(url.to_string()), id: pid.to_string() });
                     answer(rx, cx, move |r, answer, cx| {
                         r.toast = Some(match answer {
                             Ok(Ok(_)) => (r.tr("dc.testOk"), "ok".into()),
@@ -1402,7 +1402,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
             let pid = pid.clone();
             r.confirm(r.tr("ps.deleteTitle"), r.i18n.tv("ps.deleteQ", &[("name", &name.unwrap_or_default())]), r.tr("ps.delete"), true, Some("deletePreset"), window, cx, move |r, cx| {
                 let Some(link) = r.link.clone() else { return };
-                let rx = link.call(Cmd::DeletePreset { id: pid.to_string() });
+                let rx = link.typed::<()>(Cmd::DeletePreset { id: pid.to_string() });
                 answer(rx, cx, move |r, answer, cx| {
                     match answer {
                         Ok(Ok(_)) => {

@@ -397,7 +397,7 @@ fn load_profile_background(r: &mut Root, cx: &mut Context<Root>) {
     let viewer = friends::signed(r).map(|s| s.2).unwrap_or_default();
     let ask = ticket();
     r.avatar.profile_background_ask = Some(ask);
-    let rx = roblox::run(move || roblox::profile_background(&viewer, user));
+    let rx = crate::requests::profile_background(viewer, user);
     found(rx, cx, move |r, background, cx| {
         let av = &mut r.avatar;
         if av.of != user || av.profile_background_ask != Some(ask) {
@@ -1365,7 +1365,7 @@ fn price(r: &mut Root, cx: &mut Context<Root>) {
     let user = r.avatar.of;
     r.avatar.pricing = true;
     let asked = ids.clone();
-    let rx = roblox::run(move || roblox::worth(&ids));
+    let rx = crate::requests::worth(ids);
     cx.spawn(async move |this, cx| {
         let got = rx.await.ok().and_then(Result::ok);
         let _ = this.update(cx, |r, cx| {
@@ -1393,7 +1393,7 @@ fn shelf_page(r: &mut Root, cx: &mut Context<Root>) {
     r.avatar.reading = Some(shelf);
     let ask = ticket();
     r.avatar.shelf_ask = ask;
-    let rx = roblox::run(move || roblox::inventory(&cookie, user, kinds, &cursor));
+    let rx = crate::requests::inventory(cookie, user, kinds.into(), cursor);
     reply(rx, cx, move |r, got, cx| {
         // A page for a shelf or an account no longer shown, or overtaken by a newer ask, is dropped.
         if r.avatar.of != user || r.avatar.reading != Some(shelf) || r.avatar.shelf_ask != ask {
@@ -1468,7 +1468,7 @@ fn save_look(r: &mut Root, cx: &mut Context<Root>) {
     }
     r.avatar.saving_look = true;
     let name = format!("{} {}", r.tr("av.lookName"), crate::time::day_time(crate::time::now_secs()));
-    let rx = roblox::run(move || roblox::save_outfit(&cookie, &name));
+    let rx = crate::requests::save_outfit(cookie, name);
     reply(rx, cx, move |r, done, cx| {
         if r.avatar.of != user {
             return;
@@ -1490,7 +1490,7 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
     r.avatar.loading = true;
     let ask = ticket();
     r.avatar.load_ask = ask;
-    let rx = roblox::run(move || roblox::avatar(user));
+    let rx = crate::requests::avatar(user);
     reply(rx, cx, move |r, got, cx| {
         if r.avatar.of == user && r.avatar.load_ask == ask {
             // A read that fails after a change keeps what was shown.
@@ -2613,7 +2613,7 @@ fn open_swap(r: &mut Root, cx: &mut Context<Root>) {
     let outfits = a.outfits.clone();
     r.avatar.swap = Some(Swap::default());
     cx.notify();
-    let rx = roblox::run(move || roblox::outfit_parts(&cookie, &outfits));
+    let rx = crate::requests::outfit_parts(cookie, outfits);
     reply(rx, cx, move |r, got, cx| {
         if r.avatar.of != user {
             return;
@@ -2637,7 +2637,7 @@ fn pick_from(r: &mut Root, id: i64, kind: i64, cx: &mut Context<Root>) {
     sw.owned = None;
     sw.skip.clear();
     cx.notify();
-    let rx = roblox::run(move || roblox::owned_of_kind(&cookie, user, kind));
+    let rx = crate::requests::owned_of_kind(cookie, user, kind);
     reply(rx, cx, move |r, got, cx| {
         if let Some(sw) = r.avatar.swap.as_mut().filter(|sw| sw.from == Some(id)) {
             sw.owned = Some(got);
@@ -2681,7 +2681,7 @@ fn run_swap(r: &mut Root, cx: &mut Context<Root>) {
                 cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
             }
             let (c, o, t) = (cookie.clone(), outfit.clone(), to.clone().map(|(id, name)| (id, kind, name)));
-            let done = roblox::run(move || roblox::swap_in_outfit(&c, &o, from, t)).await.unwrap_or_else(|_| Err(String::new()));
+            let done = crate::requests::swap_in_outfit(c, o, from, t).await.unwrap_or_else(|_| Err(String::new()));
             if done.is_ok() {
                 ok += 1;
             } else {
@@ -2734,7 +2734,7 @@ fn undo_swap(r: &mut Root, cx: &mut Context<Root>) {
                 cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
             }
             let c = cookie.clone();
-            if !matches!(roblox::run(move || roblox::set_outfit_items(&c, outfit.id, &outfit.items)).await, Ok(Ok(()))) {
+            if !matches!(crate::requests::set_outfit_items(c, outfit.id, outfit.items).await, Ok(Ok(()))) {
                 bad += 1;
             }
             let on = this
@@ -3598,7 +3598,7 @@ fn open_pic(r: &mut Root, cx: &mut Context<Root>) {
     });
     let looks = {
         let cookie = cookie.clone();
-        roblox::run(move || roblox::picture_looks(&cookie))
+        crate::requests::picture_looks(cookie)
     };
     reply(looks, cx, move |r, got, cx| {
         if r.avatar.of != user {
@@ -3620,7 +3620,7 @@ fn open_pic(r: &mut Root, cx: &mut Context<Root>) {
     });
     let emotes = {
         let cookie = cookie.clone();
-        roblox::run(move || roblox::owned_emotes(&cookie, user))
+        crate::requests::owned_emotes(cookie, user)
     };
     reply(emotes, cx, move |r, got, cx| {
         if r.avatar.of != user {
@@ -3681,7 +3681,7 @@ fn save_pic(r: &mut Root, cx: &mut Context<Root>) {
     r.avatar.refused = None;
     let old_pic = p.pics[usize::from(look.kind - 1)].clone();
     cx.notify();
-    let rx = roblox::run(move || roblox::set_picture_look(&cookie, &look));
+    let rx = crate::requests::set_picture_look(cookie, look);
     reply(rx, cx, move |r, done, cx| {
         if r.avatar.of != user {
             return;
@@ -4015,7 +4015,7 @@ fn want_owned(r: &mut Root, cx: &mut Context<Root>) {
         return;
     }
     r.avatar.add_loading = true;
-    let rx = roblox::run(move || roblox::owned_wearables(&cookie, user));
+    let rx = crate::requests::owned_wearables(cookie, user);
     reply(rx, cx, move |r, got, cx| {
         if r.avatar.of != user {
             return;

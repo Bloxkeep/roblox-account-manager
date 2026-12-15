@@ -398,7 +398,7 @@ pub fn get_game_details(universe_id: i64, cookie: Option<&str>, ct: &Cancel) -> 
 }
 
 /// Roblox filters the links using the signed-in viewer's eligibility.
-pub fn get_game_social_links(universe: i64, cookie: &str, ct: &Cancel) -> Res<Vec<Value>> {
+pub fn get_game_social_links(universe: i64, cookie: &str, ct: &Cancel) -> Res<Vec<bk_base::reply::SocialLink>> {
     let url = format!("https://games.roblox.com/v1/games/{universe}/social-links/list");
     let data = get_json(&url, ct, Some(cookie))?;
     let links = data.as_ref().and_then(|value| value.get("data")).and_then(Value::as_array);
@@ -408,7 +408,11 @@ pub fn get_game_social_links(universe: i64, cookie: &str, ct: &Cancel) -> Res<Ve
         if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
             return None;
         }
-        Some(json!({ "url": url.as_str(), "type": link.get("type"), "title": link.get("title") }))
+        Some(bk_base::reply::SocialLink {
+            url: url.to_string(),
+            kind: link.get("type").and_then(Value::as_str).map(str::to_owned),
+            title: link.get("title").and_then(Value::as_str).map(str::to_owned),
+        })
     }).collect())
 }
 

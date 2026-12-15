@@ -55,7 +55,7 @@ pub async fn run(c: &mut Checks, _dir: &str) {
 
     multi_instance::enable();
     let armed = multi_instance::armed();
-    let sent = TrayWindow::message(&app, "panel", 1, true);
+    let sent = json!({"name":"tray", "data":TrayWindow::message(&app, "panel", 1, true)});
     multi_instance::disable();
     let data = &sent["data"];
     let st = &data["state"];
@@ -130,7 +130,7 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         let s = seen.clone();
         e.multi_clicked = Some(Box::new(move |on| s.borrow_mut().switched = Some(on)));
     }
-    let act = |a: Value| window.act(&a);
+    let act = |a: Value| if let Ok(action) = serde_json::from_value(a) { window.act(action) };
     act(json!({ "what": "account", "id": alt.to_string() }));
     act(json!({ "what": "preset", "id": farm.to_string() }));
     act(json!({ "what": "newRoblox" }));

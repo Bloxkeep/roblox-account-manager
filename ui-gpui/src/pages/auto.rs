@@ -78,7 +78,7 @@ fn presets_of(root: &Root) -> &[PresetDto] {
 
 /// The app's macros, as its state holds them.
 fn macros_of(root: &Root) -> &[Value] {
-    &root.state.set().macros
+    root.state.set().macros.editor()
 }
 
 /// The Presets tab's search box is on the page (Ctrl+F goes to it; else to the accounts' search, as app.js).
@@ -269,7 +269,7 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             let full = macros.len() >= 100;
             // Stop all only while something runs; Import and New only once there is a list (the empty one has both).
             d.when(any_live, |d| d.child(Button::new("mc-stop-all", root.tr("macro.stopAll")).icon("stop").tip(root.tr("macro.stopAllTip")).on_click(cx.listener(|r, _, _, cx| {
-                r.ask(Cmd::StopMacros { account_id: String::new(), trial: false, id: String::new() }, cx, |r, _| r.ok(r.tr("macro.stoppedAll")))
+                r.ask_typed::<()>(Cmd::StopMacros { account_id: String::new(), trial: false, id: String::new() }, cx, |r, _| r.ok(r.tr("macro.stoppedAll")))
             }))))
             .when(!macros.is_empty(), |d| d.child(Button::new("mc-import", root.tr("macro.import")).icon("folder").quiet().on_click(cx.listener(move |r, _, window, cx| {
                 if !macros_full(r, full, cx) {
@@ -372,15 +372,15 @@ fn macros_full(r: &mut Root, full: bool, cx: &mut Context<Root>) -> bool {
 /// A macro saved to a file (Export) opens in the form as a new one (MacrosView.tsx's importFile).
 fn import_macro(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(Cmd::ImportMacro);
+    let rx = link.typed::<Option<bk_base::macro_doc::MacroDraft>>(Cmd::ImportMacro);
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, cx| {
             match answer {
                 // (A form opened while the file box was up keeps its edits: the file isn't put over it.)
-                Ok(Ok(m)) if m.is_object() && r.auto.macro_form.is_none() => {
+                Ok(Ok(Some(m))) if r.auto.macro_form.is_none() => {
                     r.auto.confirm = None;
-                    crate::pages::macro_form::open(r, Some(m), window, cx);
+                    crate::pages::macro_form::open(r, Some(serde_json::to_value(m).expect("macro editor document")), window, cx);
                 }
                 Ok(Err(e)) => r.toast = Some((e, "bad".into())),
                 _ => {}
@@ -576,10 +576,10 @@ fn drag_end(r: &mut Root, cx: &mut Context<Root>) {
     if before != d.order {
         if d.macros {
             if let Some(to) = d.order.iter().position(|x| *x == d.id) {
-                r.ask(Cmd::MoveMacro { to: to as i64, id: d.id.to_string() }, cx, |_, _| {});
+                r.ask_typed::<()>(Cmd::MoveMacro { to: to as i64, id: d.id.to_string() }, cx, |_, _| {});
             }
         } else {
-            r.ask(Cmd::SetPresetOrder { ids: d.order.iter().map(|x| x.to_string()).collect() }, cx, |_, _| {});
+            r.ask_typed::<()>(Cmd::SetPresetOrder { ids: d.order.iter().map(|x| x.to_string()).collect() }, cx, |_, _| {});
         }
     }
     cx.notify();
@@ -860,7 +860,7 @@ fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], b
             move |on, _, cx| {
                 let (pid, pname, on) = (pid.clone(), pname.clone(), *on);
                 let _ = this.update(cx, |r, cx| {
-                    r.ask(Cmd::SetPresetSchedule { enabled: on, id: pid.to_string() }, cx, move |r, _| {
+                    r.ask_typed::<()>(Cmd::SetPresetSchedule { enabled: on, id: pid.to_string() }, cx, move |r, _| {
                         r.ok(r.i18n.tv(if on { "t.schOn" } else { "t.schOff" }, &[("name", &pname)]))
                     })
                 });
@@ -873,8 +873,7 @@ fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], b
     let run = if running > 0 {
         let pid = id.clone();
         Button::new(("pv-close", i), root.tr("pv.close")).icon("power").small().tip(root.i18n.tn("pv.runningTip", running as i64, &[])).on_click(cx.listener(move |r, _, _, cx| {
-            r.ask(Cmd::ClosePreset { id: pid.to_string() }, cx, |r, v| {
-                let n = v.as_i64().unwrap_or(0);
+            r.ask_typed::<i64>(Cmd::ClosePreset { id: pid.to_string() }, cx, |r, n| {
                 r.toast = Some(if n > 0 { (r.i18n.tn("t.closing", n, &[]), "ok".into()) } else { (r.tr("t.noneRunning"), "info".into()) });
             })
         }))
@@ -1222,7 +1221,7 @@ fn recording(root: &Root, rec: &MacroRecordingDto, cx: &mut Context<Root>) -> im
         .child(div().flex_none().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(text))
         .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("macro.rec.hint")))
         .child(Button::new("mc-rec-stop", root.tr("macro.rec.stop")).icon("stop").small().on_click(cx.listener(|r, _, _, cx| {
-            r.ask(Cmd::StopRecording, cx, |_, _| {})
+            r.ask_typed::<()>(Cmd::StopRecording, cx, |_, _| {})
         })))
 }
 
@@ -1308,7 +1307,7 @@ fn macro_row(
         let mid = id.clone();
         let toggle = move |r: &mut Root, cx: &mut Context<Root>| {
             let id = mid.clone();
-            r.ask(if shown { Cmd::HidePanel { id } } else { Cmd::ShowPanel { id } }, cx, |_, _| {})
+            r.ask_typed::<()>(if shown { Cmd::HidePanel { id } } else { Cmd::ShowPanel { id } }, cx, |_, _| {})
         };
         if narrow {
             IconButton::new(("mc-panel", i), "screens")
@@ -1332,7 +1331,7 @@ fn macro_row(
     let run = if live_runs > 0 {
         let mid = id.clone();
         Button::new(("mc-stop", i), root.tr("macro.stop")).icon("stop").small().on_click(cx.listener(move |r, _, _, cx| {
-            r.ask(Cmd::StopMacros { account_id: String::new(), trial: false, id: mid.to_string() }, cx, |r, _| r.ok(r.tr("macro.stopped")))
+            r.ask_typed::<()>(Cmd::StopMacros { account_id: String::new(), trial: false, id: mid.to_string() }, cx, |r, _| r.ok(r.tr("macro.stopped")))
         }))
     } else {
         let mid = id.clone();
@@ -1415,7 +1414,7 @@ fn more_menu(root: &Root, m: &Value, i: usize, count: usize, stopped_at: Option<
     }
     {
         let mid = id.clone();
-        items.push(Some(("copy", root.tr("macro.duplicate"), false, false, Box::new(move |r, _, cx| r.ask(Cmd::DuplicateMacro { id: mid.to_string() }, cx, |r, _| r.ok(r.tr("macro.duplicated")))))));
+        items.push(Some(("copy", root.tr("macro.duplicate"), false, false, Box::new(move |r, _, cx| r.ask_typed::<()>(Cmd::DuplicateMacro { id: mid.to_string() }, cx, |r, _| r.ok(r.tr("macro.duplicated")))))));
     }
     {
         let mid = id.clone();
@@ -1425,8 +1424,8 @@ fn more_menu(root: &Root, m: &Value, i: usize, count: usize, stopped_at: Option<
             false,
             false,
             Box::new(move |r, _, cx| {
-                r.ask(Cmd::ExportMacro { id: mid.to_string() }, cx, |r, v| {
-                    if v.as_bool().unwrap_or(!v.is_null()) {
+                r.ask_typed::<Option<bk_base::reply::MacroExport>>(Cmd::ExportMacro { id: mid.to_string() }, cx, |r, v| {
+                    if v.is_some() {
                         r.ok(r.tr("macro.exported"));
                     }
                 })
@@ -1441,7 +1440,7 @@ fn more_menu(root: &Root, m: &Value, i: usize, count: usize, stopped_at: Option<
             root.tr(if enabled { "macro.autoPause" } else { "macro.autoResume" }),
             false,
             false,
-            Box::new(move |r, _, cx| r.ask(Cmd::SaveMacro(json!({ "macro": changed })), cx, |_, _| {})),
+            Box::new(move |r, _, cx| r.ask_typed::<()>(Cmd::SaveMacro { draft: changed.clone().into() }, cx, |_, _| {})),
         )));
     }
     if count > 1 {
@@ -1450,7 +1449,7 @@ fn more_menu(root: &Root, m: &Value, i: usize, count: usize, stopped_at: Option<
             let mid = id.clone();
             let to = i as i32 + dir;
             let off = to < 0 || to as usize >= count;
-            items.push(Some((mark, root.tr(key), off, false, Box::new(move |r, _, cx| r.ask(Cmd::MoveMacro { to: to as i64, id: mid.to_string() }, cx, |_, _| {})))));
+            items.push(Some((mark, root.tr(key), off, false, Box::new(move |r, _, cx| r.ask_typed::<()>(Cmd::MoveMacro { to: to as i64, id: mid.to_string() }, cx, |_, _| {})))));
         }
     }
     items.push(None);
@@ -1465,7 +1464,7 @@ fn more_menu(root: &Root, m: &Value, i: usize, count: usize, stopped_at: Option<
             Box::new(move |r, window, cx| {
                 let mid = mid.clone();
                 let yes = r.tr("ps.delete");
-                r.confirm(title.clone(), text.clone(), yes, true, None, window, cx, move |r, cx| r.ask(Cmd::DeleteMacro { id: mid.to_string() }, cx, |r, _| r.ok(r.tr("macro.deleted"))));
+                r.confirm(title.clone(), text.clone(), yes, true, None, window, cx, move |r, cx| r.ask_typed::<()>(Cmd::DeleteMacro { id: mid.to_string() }, cx, |r, _| r.ok(r.tr("macro.deleted"))));
             }),
         )));
     }

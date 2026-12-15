@@ -10,7 +10,7 @@ use std::{
 };
 
 use bk_base::page_msg::{DialogAct, PageAct, PageMsg};
-use serde_json::{Value, json};
+use bk_base::events::{DialogChoice, DialogView, ToolPayload};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     Graphics::Dwm::DwmSetWindowAttribute,
@@ -330,7 +330,7 @@ struct DialogWindow {
     #[allow(dead_code)]
     owned: bool,
     center: Point,
-    data: Value,
+    data: DialogView,
     limit: Rc<Timer>,
     /// Drawn but not yet at the window's size after this long: shown anyway (logged).
     reveal_late: Rc<Timer>,
@@ -367,18 +367,13 @@ impl DialogWindow {
         let owned = owner.is_some();
         let center = center_for(owner);
         let n = q.choices.len() as i32;
-        let data = json!({
-            "text": q.text,
-            "heading": q.heading,
-            "kind": match q.kind { Kind::Error => "error", Kind::Warning => "warning", Kind::Info => "info" },
-            "choices": q.choices.iter().map(|c| json!({ "text": c.text, "detail": c.detail, "danger": c.danger })).collect::<Vec<_>>(),
-            // PORT: Math.Clamp threw for an empty list of choices; 0 here.
-            "def": if n == 0 { 0 } else { q.default_index.clamp(0, n - 1) },
-            "cancel": q.cancel_index,
-            "footnote": q.footnote,
-            "remember": q.remember,
-            "language": l::language(),
-        });
+        let data = DialogView {
+            text: q.text.clone(), heading: q.heading.clone(),
+            kind: match q.kind { Kind::Error => "error", Kind::Warning => "warning", Kind::Info => "info" }.into(),
+            choices: q.choices.iter().map(|c| DialogChoice { text: c.text.clone(), detail: c.detail.clone(), danger: c.danger }).collect(),
+            def: if n == 0 { 0 } else { q.default_index.clamp(0, n - 1) },
+            cancel: q.cancel_index, footnote: q.footnote.clone(), remember: q.remember.clone(), language: l::language(),
+        };
         // Without an owner (the uninstaller's question) it is a window of its own on the taskbar, so it can't get lost.
         let ex_style = if owned { WS_EX_TOOLWINDOW } else { WS_EX_APPWINDOW };
         // Unseen and tiny until the face has said its size; there already, so it starts at that monitor's scale.
@@ -564,7 +559,7 @@ impl DialogWindow {
             FromPage::Attached(child) => {
                 self.child.set(child);
                 tool_page::fit(self.hwnd, child, true);
-                tool_page::event(self.page_id.get(), "dialog", self.data.clone());
+                tool_page::event(self.page_id.get(), ToolPayload::Dialog(self.data.clone()));
             }
             FromPage::Message(m) => self.on_message(m),
             FromPage::Gone => self.fail("its face went"),

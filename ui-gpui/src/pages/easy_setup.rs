@@ -7,7 +7,6 @@ use bk_base::cmd::Cmd;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
 
@@ -116,16 +115,16 @@ fn kept_mb(total: f64) -> f64 {
 
 /// What one window takes: as measured here (capacity.rs), else FIRST_EACH_MB.
 pub(crate) fn each_mb(r: &Root, cx: &App) -> f64 {
-    r.metrics(cx).pointer("/fit/eachMb").and_then(Value::as_f64).filter(|e| *e >= 50.).unwrap_or(FIRST_EACH_MB)
+    r.metrics(cx).fit.as_ref().map(|f| f.each_mb).filter(|e| *e >= 50.).unwrap_or(FIRST_EACH_MB)
 }
 
 /// About how many windows fit now: capacity.rs's number once a window was measured; before that (a first run) from
 /// the RAM free now at FIRST_EACH_MB each. None when the PC's memory isn't read yet.
 fn fit_now(r: &Root, cx: &App) -> Option<i64> {
     let m = r.metrics(cx);
-    m.pointer("/fit/max").and_then(Value::as_i64).or_else(|| {
-        let free = m.get("availableMb").and_then(Value::as_f64).filter(|f| *f > 0.)?;
-        let total = m.get("systemMb").and_then(Value::as_f64).unwrap_or(free);
+    m.fit.as_ref().map(|f| f.max).or_else(|| {
+        let free = Some(m.available_mb as f64).filter(|f| *f > 0.)?;
+        let total = if m.system_mb > 0 { m.system_mb as f64 } else { free };
         Some((((free - kept_mb(total)) / FIRST_EACH_MB).floor() as i64).max(1))
     })
 }
@@ -134,7 +133,7 @@ fn fit_now(r: &Root, cx: &App) -> Option<i64> {
 /// else closed (60 at most). They went to 60 on any PC: 57 at once on a 32 GB laptop took no notice. Past what fits
 /// now, the plan says so (`over`).
 pub fn most(r: &Root, cx: &App) -> i64 {
-    match r.metrics(cx).get("systemMb").and_then(Value::as_f64).filter(|t| *t > 0.) {
+    match Some(r.metrics(cx).system_mb as f64).filter(|t| *t > 0.) {
         Some(total) => (((total - kept_mb(total)) / each_mb(r, cx)).floor() as i64).clamp(1, 60),
         None => 60,
     }
@@ -147,8 +146,8 @@ fn plan(r: &Root, target: i64, keep_look: bool, cx: &App) -> Plan {
     let st = st(r);
     let m = r.metrics(cx);
     let fit = fit_now(r, cx);
-    let each = m.pointer("/fit/eachMb").and_then(Value::as_f64).unwrap_or(0.);
-    let total_gb = m.get("systemMb").and_then(Value::as_f64).unwrap_or(0.) / 1024.;
+    let each = m.fit.as_ref().map(|f| f.each_mb).unwrap_or(0.);
+    let total_gb = m.system_mb as f64 / 1024.;
     let threads = threads(r);
     // Near the PC's number (four in five of it) or past it; with nothing measured yet, four windows and up count as near.
     let tight = fit.map_or(target >= 4, |f| target * 5 > f * 4);
@@ -204,14 +203,14 @@ pub struct Facts {
 pub fn facts(r: &Root, target: i64, cx: &App) -> Facts {
     let (cpu, gpus) = pc();
     let m = r.metrics(cx);
-    let total = m.get("systemMb").and_then(Value::as_f64).unwrap_or(0.);
-    let free = m.get("availableMb").and_then(Value::as_f64).unwrap_or(0.);
+    let total = m.system_mb as f64;
+    let free = m.available_mb as f64;
     let gb = |mb: f64| crate::lang::cur().mb((mb / 1024.).round() * 1024.);
-    let fit = m.get("fit").filter(|f| f.is_object()).map(|f| {
+    let fit = m.fit.as_ref().map(|f| {
         (
-            f.get("max").and_then(Value::as_i64).unwrap_or(0),
-            crate::pages::accounts::mb_text(f.get("eachMb").and_then(Value::as_f64).unwrap_or(0.)),
-            r.tr(&format!("cap.by.{}", f.get("by").and_then(Value::as_str).unwrap_or("ram"))),
+            f.max,
+            crate::pages::accounts::mb_text(f.each_mb),
+            r.tr(&format!("cap.by.{}", f.by.as_str())),
         )
     });
     let p = plan(r, target, true, cx);
@@ -243,8 +242,8 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         // This PC: three tiles.
         let (cpu, gpus) = pc();
         let threads = threads(r);
-        let total = m.get("systemMb").and_then(Value::as_f64).unwrap_or(0.);
-        let free = m.get("availableMb").and_then(Value::as_f64).unwrap_or(0.);
+        let total = m.system_mb as f64;
+        let free = m.available_mb as f64;
         let gb = |mb: f64| crate::lang::cur().mb((mb / 1024.).round() * 1024.);
         let tile = |ic: &'static str, head: String, main: String, sub: Option<String>| {
             div()
@@ -269,12 +268,12 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             .child(tile("monitor", "GPU".into(), gpus.first().cloned().unwrap_or(unknown), gpus.get(1).cloned()));
 
         // What one window takes here, and the number.
-        let fit = m.get("fit").filter(|f| f.is_object());
+        let fit = m.fit.as_ref();
         let result = match fit {
             Some(f) => {
-                let n = f.get("max").and_then(Value::as_i64).unwrap_or(0);
-                let by = r.tr(&format!("cap.by.{}", f.get("by").and_then(Value::as_str).unwrap_or("ram")));
-                let each = crate::pages::accounts::mb_text(f.get("eachMb").and_then(Value::as_f64).unwrap_or(0.));
+                let n = f.max;
+                let by = r.tr(&format!("cap.by.{}", f.by.as_str()));
+                let each = crate::pages::accounts::mb_text(f.each_mb);
                 div()
                     .p(px(14.))
                     .rounded(px(R_M))

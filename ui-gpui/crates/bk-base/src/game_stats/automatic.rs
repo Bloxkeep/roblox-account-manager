@@ -13,10 +13,12 @@ pub enum Status {
 struct Collector {
     child: Option<Child>,
     status: Status,
+    latest: Option<std::sync::Arc<Mutex<Vec<Seen>>>>,
 }
 
 static COLLECTOR: Mutex<Collector> = Mutex::new(Collector {
     child: None,
+    latest: None,
     status: Status::Stopped,
 });
 
@@ -28,6 +30,7 @@ pub fn status() -> Status {
         .is_some_and(|child| matches!(child.try_wait(), Ok(Some(_))))
     {
         collector.child = None;
+        collector.latest = None;
         collector.status = Status::Exited;
     }
     collector.status
@@ -60,21 +63,33 @@ pub fn start() -> Result<(), Error> {
         .arg(super::PORT.to_string())
         .arg("--parent-pid")
         .arg(std::process::id().to_string())
-        .arg("--status-file")
-        .arg(status_file())
+        .arg("--status-stdout")
         .arg("--setups-dir")
         .arg(super::setup::dir())
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(log_file().map_or_else(Stdio::null, Stdio::from));
-    // (A status left by an earlier run would say things about processes this one hasn't looked at yet.)
-    let _ = std::fs::remove_file(status_file());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    collector.child = Some(command.spawn().map_err(|_| Error::Launch)?);
+    let mut child = command.spawn().map_err(|_| Error::Launch)?;
+    let latest = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let sink = latest.clone();
+    let pipe = child.stdout.take().expect("piped stdout");
+    if crate::threads::own("stats-status", move || {
+        read_status(std::io::BufReader::new(pipe), &sink);
+        sink.hold().clear();
+    })
+    .is_err()
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Error::Launch);
+    }
+    collector.latest = Some(latest);
+    collector.child = Some(child);
     collector.status = Status::Running;
     Ok(())
 }
@@ -85,7 +100,11 @@ pub fn turn(on: bool) -> Result<(), Error> {
     let r = if on { start() } else { stop() };
     if r.is_ok() {
         let mark = wanted_file();
-        let _ = if on { std::fs::write(&mark, b"on") } else { std::fs::remove_file(&mark).or(Ok(())) };
+        let _ = if on {
+            std::fs::write(&mark, b"on")
+        } else {
+            std::fs::remove_file(&mark).or(Ok(()))
+        };
     }
     r
 }
@@ -94,7 +113,9 @@ pub fn turn(on: bool) -> Result<(), Error> {
 pub fn resume() {
     if wanted_file().is_file() {
         if let Err(e) = start() {
-            crate::hooks::note(&format!("Game stats: tracking was on, the collector didn't start again ({e:?})."));
+            crate::hooks::note(&format!(
+                "Game stats: tracking was on, the collector didn't start again ({e:?})."
+            ));
         }
     }
 }
@@ -103,62 +124,79 @@ fn wanted_file() -> std::path::PathBuf {
     super::data_dir().join("game-stats-tracking")
 }
 
-/// What the collector says it did (`--status-file`, written by it as things change).
-fn status_file() -> std::path::PathBuf {
-    super::data_dir().join("game-stats-collector.json")
-}
-
 /// Its errors reading or sending, with their times: kept beside the numbers, started afresh past 512 KB.
 fn log_file() -> Option<std::fs::File> {
     let path = super::data_dir().join("game-stats-collector.log");
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 512 * 1024) {
         let _ = std::fs::rename(&path, path.with_extension("old.log"));
     }
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok()?;
-    let _ = std::io::Write::write_all(&mut file, format!("[{}] Bloxkeep started the collector
-", crate::time::iso(crate::time::now_secs())).as_bytes());
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .ok()?;
+    let _ = std::io::Write::write_all(
+        &mut file,
+        format!(
+            "[{}] Bloxkeep started the collector
+",
+            crate::time::iso(crate::time::now_secs())
+        )
+        .as_bytes(),
+    );
     Some(file)
 }
 
 /// One Roblox process as the collector last told of it.
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize)]
+#[serde(default)]
 pub struct Seen {
+    #[serde(rename = "userId")]
     pub user: i64,
+    #[serde(rename = "placeId")]
     pub place: i64,
     pub reports: u64,
+    #[serde(rename = "lastSentAt")]
     pub sent_at: Option<i64>,
+    #[serde(rename = "lastError")]
     pub error: Option<String>,
 }
 
-/// The Roblox processes the collector is looking at, read from its status (at most once a second).
+/// A fresh channel per launch prevents late frames from an old child reaching a new session.
+fn read_status(mut reader: impl std::io::BufRead, latest: &Mutex<Vec<Seen>>) {
+    use std::io::{BufRead, Read};
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let Ok(n) = reader.by_ref().take(LIMIT).read_until(b'\n', &mut line) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        if !line.ends_with(b"\n") {
+            if reader.skip_until(b'\n').is_err() {
+                break;
+            }
+            continue;
+        }
+        if let Some(list) = line.strip_prefix(b"BK_STATUS_V1 ").and_then(decode_status) {
+            *latest.hold() = list;
+        }
+    }
+}
+
 pub fn seen() -> Vec<Seen> {
-    static LAST: Mutex<Option<(std::time::Instant, Vec<Seen>)>> = Mutex::new(None);
     if status() != Status::Running {
         return Vec::new();
     }
-    let mut last = LAST.hold();
-    if let Some((at, list)) = last.as_ref().filter(|(at, _)| at.elapsed().as_secs() < 1) {
-        let _ = at;
-        return list.clone();
-    }
-    let list: Vec<Seen> = std::fs::read(status_file())
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|v| v.get("processes")?.as_object().cloned())
-        .map(|m| {
-            m.values()
-                .map(|p| Seen {
-                    user: p.get("userId").and_then(serde_json::Value::as_i64).unwrap_or(0),
-                    place: p.get("placeId").and_then(serde_json::Value::as_i64).unwrap_or(0),
-                    reports: p.get("reports").and_then(serde_json::Value::as_u64).unwrap_or(0),
-                    sent_at: p.get("lastSentAt").and_then(serde_json::Value::as_i64),
-                    error: p.get("lastError").and_then(serde_json::Value::as_str).map(str::to_owned),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    *last = Some((std::time::Instant::now(), list.clone()));
-    list
+    COLLECTOR
+        .hold()
+        .latest
+        .as_ref()
+        .map(|s| s.hold().clone())
+        .unwrap_or_default()
 }
 
 pub fn stop() -> Result<(), Error> {
@@ -170,6 +208,43 @@ pub fn stop() -> Result<(), Error> {
         child.wait().map_err(|_| Error::Stop)?;
     }
     collector.child = None;
+    collector.latest = None;
     collector.status = Status::Stopped;
     Ok(())
+}
+
+fn decode_status(bytes: &[u8]) -> Option<Vec<Seen>> {
+    #[derive(serde::Deserialize)]
+    struct StatusFrame {
+        processes: std::collections::BTreeMap<String, Option<Seen>>,
+    }
+    let status = serde_json::from_slice::<StatusFrame>(bytes).ok()?;
+    Some(status.processes.into_values().flatten().collect())
+}
+
+#[cfg(test)]
+#[test]
+fn status_handles_partial_writes_and_missing_fields() {
+    assert!(decode_status(br#"{"processes":{"#).is_none());
+    let entries =
+        decode_status(br#"{"processes":{"1":{"userId":5,"placeId":9,"lastSentAt":23},"2":null}}"#)
+            .unwrap();
+    assert_eq!(
+        entries,
+        vec![Seen {
+            user: 5,
+            place: 9,
+            sent_at: Some(23),
+            ..Seen::default()
+        }]
+    );
+}
+
+#[test]
+fn status_stream_ignores_noise_truncation_and_malformed_updates() {
+    let latest = Mutex::new(Vec::new());
+    read_status(&b"note\nBK_STATUS_V1 {\"processes\":{\"1\":{\"userId\":42}}}\r\nBK_STATUS_V1 bad\nBK_STATUS_V1 {\"processes\":{}}"[..], &latest);
+    assert_eq!(latest.hold()[0].user, 42);
+    read_status(&b"BK_STATUS_V1 {\"processes\":{}}\n"[..], &latest);
+    assert!(latest.hold().is_empty());
 }

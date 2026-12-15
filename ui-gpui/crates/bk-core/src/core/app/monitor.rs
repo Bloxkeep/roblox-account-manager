@@ -240,17 +240,12 @@ impl App {
         if self.open().is_none() {
             return;
         }
-        let tiles: Vec<Value> = clients
-            .iter()
-            .map(|c| {
-                json!({
-                    "id": monitor_id(c.hwnd), "pid": c.pid, "name": c.label, "game": c.game, "ramMb": c.ram_mb,
-                    "ours": c.account_id.is_some(), "minimized": minimized(c.hwnd),
-                    "status": c.status, "jobId": c.job_id, "iconUrl": c.icon_url,
-                })
-            })
-            .collect();
-        self.emit("monitor", json!({ "tiles": tiles }));
+        let tiles = clients.iter().map(|c| bk_base::events::MonitorTile {
+            id: monitor_id(c.hwnd), pid: c.pid, name: c.label.clone(), game: c.game.clone(), ram_mb: c.ram_mb,
+            ours: c.account_id.is_some(), minimized: minimized(c.hwnd), status: c.status.clone(),
+            job_id: c.job_id.clone(), icon_url: c.icon_url.clone(),
+        }).collect();
+        self.emit(CoreEvent::Monitor { tiles });
     }
 
     /// A tile's click, key or menu item: show, minimize, restore, close {id}; copyPid returns the PID copied.
@@ -353,3 +348,5 @@ impl App {
         Ok(Value::Null)
     }
 }
+
+use bk_base::events::CoreEvent;

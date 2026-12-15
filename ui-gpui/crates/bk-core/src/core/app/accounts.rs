@@ -1,4 +1,5 @@
 //! AppController.Accounts.cs: adding, editing, checking and removing accounts, and what is done to them from the page.
+use bk_base::reply::{BrowserAdded, CopyResult, LoginState, QuickLoginShown, QuickLoginState};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
@@ -197,7 +198,7 @@ impl CheckRun {
 impl App {
     /// Opens the sign-in window; every account signed in there is saved right away (several in a row).
     /// `create`: Roblox's sign-up form instead: each account made there is saved the same way.
-    pub async fn add_via_browser(self: &Rc<Self>, create: bool) -> Res<Value> {
+    pub async fn add_via_browser(self: &Rc<Self>, create: bool) -> Res<BrowserAdded> {
         self.vault(|_| ())?;
         let added: Rc<RefCell<Vec<AddResult>>> = Rc::default();
         let on_signed_in: Rc<dyn Fn(String) -> LocalBoxFuture<'static, Res<String>>> = {
@@ -228,8 +229,7 @@ impl App {
         };
         let form = Rc::new(BrowserLoginForm::new(move |cookie| on_signed_in(cookie), create));
         self.show_sign_in_window(SignInWindow::Browser(form)).await;
-        let added = added.borrow().clone();
-        Ok(json!({ "added": added }))
+        Ok(BrowserAdded { added: added.take() })
     }
 
     /// A sign-in or captcha window, shown over the app until it is closed (by the person, or by `close_sign_in_windows`).
@@ -248,7 +248,7 @@ impl App {
         }
     }
 
-    pub async fn quick_login_start(self: &Rc<Self>, realm: &str) -> Res<Value> {
+    pub async fn quick_login_start(self: &Rc<Self>, realm: &str) -> Res<Option<QuickLoginShown>> {
         self.vault(|_| ())?;
         self.quick_login_cancel();
         let start = self.accounts.quick_login_starts.get() + 1;
@@ -259,7 +259,7 @@ impl App {
         if start != self.accounts.quick_login_starts.get() || self.vault_ref().is_none() {
             log::note("Quick Login: a code came after another was asked for (or the vault locked); it was cancelled.");
             cancel_quick_login_later(login);
-            return Ok(Value::Null);
+            return Ok(None);
         }
         let login = Rc::new(login);
         *self.accounts.quick_login.borrow_mut() = Some(login.clone());
@@ -267,10 +267,10 @@ impl App {
         let qr = rt::blocking(move || roblox_api::get_quick_login_qr(&l2, &Cancel::new())).await?;
         // Again after the picture: a newer code asked for meanwhile is the one polled, so this one isn't shown.
         if start != self.accounts.quick_login_starts.get() {
-            return Ok(Value::Null);
+            return Ok(None);
         }
         let seconds = seconds_left(login.expires_utc);
-        Ok(json!({ "code": login.code, "qr": qr, "seconds": seconds }))
+        Ok(Some(QuickLoginShown { code: login.code.clone(), qr, seconds: Some(seconds as u64) }))
     }
 
     fn quick_login_is(&self, login: &Rc<QuickLoginCode>) -> bool {
@@ -282,11 +282,11 @@ impl App {
     }
 
     /// Polled while the window is open; once confirmed on the device the code is traded for a session and saved.
-    pub async fn quick_login_poll(self: &Rc<Self>) -> Res<Value> {
+    pub async fn quick_login_poll(self: &Rc<Self>) -> Res<QuickLoginState> {
         let finishing = self.accounts.quick_login_finishing.get();
         let current = self.accounts.quick_login.borrow().clone();
         let Some(login) = current.filter(|_| !finishing) else {
-            return Ok(json!({ "status": if finishing { "adding" } else { "none" } }));
+            return Ok(if finishing { QuickLoginState::Adding } else { QuickLoginState::None });
         };
         // A session already in hand only needs its account looked up again: the spent code's status no longer matters.
         let status = if self.quick_cookie_is(&login) {
@@ -296,15 +296,15 @@ impl App {
             rt::blocking(move || roblox_api::get_quick_login_status(&l2, &Cancel::new())).await?
         };
         if !self.quick_login_is(&login) {
-            return Ok(json!({ "status": "none" })); // the window asked for a new code meanwhile
+            return Ok(QuickLoginState::None); // the window asked for a new code meanwhile
         }
-        let picture = status.picture_url.clone().filter(|p| rbxcdn(p));
+        let picture = status.picture_url.filter(|p| rbxcdn(p));
         match status.status.as_str() {
             "Validated" => {
                 // Cleared by the finally below, or by a panic or a dropped poll: "adding" mustn't stay for good.
                 let finishing = crate::core::base::Busy::set(&self.accounts.quick_login_finishing);
                 let mut retry = false;
-                let outcome: Res<Value> = async {
+                let outcome: Res<QuickLoginState> = async {
                     // The code is spent once traded: a retry after the account lookup failed reuses the session it gave.
                     let held = self.accounts.quick_login_cookie.borrow().clone();
                     let cookie = match held {
@@ -330,7 +330,7 @@ impl App {
                         last_checked: Some(Stamp::now()),
                         ..Account::default()
                     })?;
-                    Ok(json!({ "status": "added", "added": added }))
+                    Ok(QuickLoginState::Added { added })
                 }
                 .await;
                 let result = match outcome {
@@ -350,7 +350,7 @@ impl App {
                             App::log_kind_of(&ex),
                             self.accounts.quick_login_finish_tries.get()
                         ));
-                        Ok(json!({ "status": "adding" }))
+                        Ok(QuickLoginState::Adding)
                     }
                     Err(ex) => Err(ex),
                 };
@@ -365,15 +365,15 @@ impl App {
                 }
                 result
             }
-            "UserLinked" => Ok(json!({ "status": "linked", "name": status.account_name, "picture": picture })),
+            "UserLinked" => Ok(QuickLoginState::Linked { name: status.account_name, picture }),
             "Cancelled" | "Expired" => {
                 log::note(&format!("Quick Login: the code was {} on Roblox's side.", status.status.to_lowercase()));
                 if self.quick_login_is(&login) {
                     *self.accounts.quick_login.borrow_mut() = None;
                 }
-                Ok(json!({ "status": status.status.to_lowercase() }))
+                Ok(if status.status == "Cancelled" { QuickLoginState::Cancelled } else { QuickLoginState::Expired })
             }
-            _ => Ok(json!({ "status": "waiting", "seconds": seconds_left(login.expires_utc) })),
+            _ => Ok(QuickLoginState::Waiting { seconds: Some(seconds_left(login.expires_utc) as u64) }),
         }
     }
 
@@ -427,10 +427,10 @@ impl App {
     /// an error of this step: the prompt holding the password is dropped so nothing can resend it, and the page goes back to
     /// the username and password with the reason ({ status: "login", error }).
     /// `new_attempt`: a new password sign-in: whatever attempt was going on is dropped, and a late reply to it too.
-    pub async fn login_step<F, Fut>(self: &Rc<Self>, step: F, new_attempt: bool) -> Res<Value>
+    pub async fn login_step<F, Fut>(self: &Rc<Self>, step: F, new_attempt: bool) -> Res<Option<LoginState>>
     where
         F: FnOnce() -> Fut,
-        Fut: std::future::Future<Output = Res<Value>>,
+        Fut: std::future::Future<Output = Res<Option<LoginState>>>,
     {
         if new_attempt {
             self.login_cancel();
@@ -443,30 +443,30 @@ impl App {
             Err(ex)
                 if roblox_api::is_fail_kind(&ex, roblox_api::TASK_CANCELED_EXCEPTION) && generation != self.accounts.login_generation.get() =>
             {
-                Ok(Value::Null)
+                Ok(None)
             }
             Err(ex) if ex.attempt_over() => {
                 if generation != self.accounts.login_generation.get() {
-                    return Ok(Value::Null);
+                    return Ok(None);
                 }
                 log::note(&format!("Password sign-in: Roblox ended the attempt ({}); back to the start.", App::log_kind_of(&ex)));
                 self.drop_login_prompts();
-                Ok(json!({ "status": "login", "error": ex.message() }))
+                Ok(Some(LoginState::Login { error: ex.message().to_owned() }))
             }
             // Too many codes tried: the code screen stays (the prompt is still good), with Verify held back for a minute.
             Err(ex) if ex.rate_limited() && self.accounts.two_step.borrow().is_some() => {
                 if generation != self.accounts.login_generation.get() {
-                    return Ok(Value::Null);
+                    return Ok(None);
                 }
                 self.accounts.two_step_wait_until.set(Some(Stamp::utc_now().plus_secs(TWO_STEP_WAIT.as_secs_f64())));
                 log::note("Password sign-in: too many 2-step codes tried; Verify waits a minute.");
-                Ok(json!({ "status": "wait", "error": ex.message(), "seconds": TWO_STEP_WAIT.as_secs() as i32 }))
+                Ok(Some(LoginState::Wait { error: ex.message().to_owned(), seconds: TWO_STEP_WAIT.as_secs() }))
             }
             // The step spent its prompt (puzzle or code answered), then failed: back to username and password with the reason.
             // A session already handed out is kept and only looked up again.
             Err(ex) if matches!(ex, Fail::User(_)) || roblox_api::is_expected_error(&ex) => {
                 if generation != self.accounts.login_generation.get() {
-                    return Ok(Value::Null);
+                    return Ok(None);
                 }
                 let has_cookie = self.accounts.login_cookie.borrow().is_some();
                 let has_prompt = self.has_login_prompt();
@@ -482,10 +482,10 @@ impl App {
                     }
                 ));
                 if has_cookie {
-                    return Ok(json!({ "status": "finish", "error": error_text(&ex) }));
+                    return Ok(Some(LoginState::Finish { error: error_text(&ex) }));
                 }
                 if had_prompt && !has_prompt {
-                    return Ok(json!({ "status": "login", "error": error_text(&ex) }));
+                    return Ok(Some(LoginState::Login { error: error_text(&ex) }));
                 }
                 Err(ex)
             }
@@ -493,7 +493,7 @@ impl App {
         }
     }
 
-    pub async fn login_password(self: &Rc<Self>, username: &str, password: &str, realm: &str) -> Res<Value> {
+    pub async fn login_password(self: &Rc<Self>, username: &str, password: &str, realm: &str) -> Res<Option<LoginState>> {
         self.vault(|_| ())?;
         if username.trim().is_empty() || password.is_empty() {
             return Err(Fail::user(l::t("Enter the username and password.")));
@@ -504,13 +504,13 @@ impl App {
         self.handle_login(result, realm, generation).await
     }
 
-    /// Ok(Null) when the sign-in was cancelled (or the vault locked) while Roblox was answering: nothing is kept.
-    pub async fn handle_login(self: &Rc<Self>, mut result: LoginResult, realm: &str, generation: i32) -> Res<Value> {
+    /// Ok(None) when the sign-in was cancelled (or the vault locked) while Roblox was answering: nothing is kept.
+    pub async fn handle_login(self: &Rc<Self>, mut result: LoginResult, realm: &str, generation: i32) -> Res<Option<LoginState>> {
         // Proof-of-work needs no input: solve it and carry on. Answering repeats the password sign-in, so at most once per click,
         // and not once the sign-in was cancelled or Bloxkeep locked (the token stops it mid-solve).
         if let Some(pow) = result.proof_of_work.clone() {
             if generation != self.accounts.login_generation.get() {
-                return Ok(Value::Null);
+                return Ok(None);
             }
             let ct = self.accounts.login_cts.borrow().clone();
             result = rt::blocking(move || roblox_api::finish_proof_of_work_login(&pow, &ct)).await?;
@@ -520,7 +520,7 @@ impl App {
             result = rt::blocking(move || roblox_api::with_two_step_methods(&asked, &Cancel::new())).await?;
         }
         if generation != self.accounts.login_generation.get() {
-            return Ok(Value::Null);
+            return Ok(None);
         }
         if result.proof_of_work.is_some() {
             log::note("Password sign-in: Roblox didn't accept the solved proof-of-work check.");
@@ -535,14 +535,14 @@ impl App {
             log::note("Password sign-in: Roblox asked for a puzzle (Arkose).");
             *self.accounts.captcha.borrow_mut() = Some(Rc::new(captcha));
             self.accounts.captcha_used.set(false);
-            return Ok(json!({ "status": "captcha" }));
+            return Ok(Some(LoginState::Captcha { closed: false }));
         }
         if let Some(human) = result.human_captcha.clone() {
             log::note("Password sign-in: Roblox asked for a puzzle (human check).");
             *self.accounts.human_captcha.borrow_mut() = Some(Rc::new(human));
             self.accounts.human_captcha_at.set(Some(std::time::Instant::now()));
             self.accounts.captcha_used.set(false);
-            return Ok(json!({ "status": "captcha" }));
+            return Ok(Some(LoginState::Captcha { closed: false }));
         }
         if let Some(prompt) = result.two_step.clone() {
             log::note(&format!("Password sign-in: Roblox asked for 2-step verification ({}).", prompt.methods.join(", ")));
@@ -552,14 +552,14 @@ impl App {
             let methods = prompt.methods.clone();
             *self.accounts.two_step.borrow_mut() = Some(Rc::new(RefCell::new(prompt)));
             // The first method is the one the code was sent by, or Roblox's preferred one.
-            return Ok(json!({ "status": "twostep", "media": media, "methods": methods, "autofill": autofill }));
+            return Ok(Some(LoginState::TwoStep { media, methods, autofill }));
         }
         let cookie = result.cookie.clone().ok_or_else(|| Fail::other("NullReferenceException: the sign-in gave no cookie"))?;
         self.save_login(cookie, realm, generation).await
     }
 
     /// Shows the captcha for the user to solve; on success the sign-in carries on (it may still ask for 2-step).
-    pub async fn login_captcha(self: &Rc<Self>) -> Res<Value> {
+    pub async fn login_captcha(self: &Rc<Self>) -> Res<Option<LoginState>> {
         self.vault(|_| ())?;
         let generation = self.accounts.login_generation.get();
         // A puzzle belongs to one sign-in attempt; once its window was closed, ask Roblox for a fresh one.
@@ -620,7 +620,7 @@ impl App {
             // Cancelled, locked or the page gone while the puzzle was open: nothing more goes to Roblox.
             let same = matches!(&*self.accounts.human_captcha.borrow(), Some(h) if Rc::ptr_eq(h, &human));
             if generation != self.accounts.login_generation.get() || self.vault_ref().is_none() || !same {
-                return Ok(Value::Null);
+                return Ok(None);
             }
             let Some(redemption) = redemption else {
                 self.accounts.captcha_used.set(true);
@@ -630,7 +630,7 @@ impl App {
                     return Box::pin(self.login_captcha()).await;
                 }
                 log::note("Password sign-in: the puzzle window was closed unsolved.");
-                return Ok(json!({ "status": "captcha", "closed": true }));
+                return Ok(Some(LoginState::Captcha { closed: true }));
             };
             *self.accounts.human_captcha.borrow_mut() = None;
             let h2 = (*human).clone();
@@ -644,17 +644,17 @@ impl App {
         let r = prompt.realm.clone();
         let key = rt::blocking(move || roblox_api::get_login_captcha_key(&r, &Cancel::new())).await?;
         if generation != self.accounts.login_generation.get() {
-            return Ok(Value::Null);
+            return Ok(None);
         }
         let token = self.show_captcha(CaptchaForm::arkose(&prompt.realm, &key, &prompt.blob)).await;
         let same = matches!(&*self.accounts.captcha.borrow(), Some(c) if Rc::ptr_eq(c, &prompt));
         if generation != self.accounts.login_generation.get() || self.vault_ref().is_none() || !same {
-            return Ok(Value::Null);
+            return Ok(None);
         }
         let Some(token) = token else {
             log::note("Password sign-in: the puzzle window was closed unsolved.");
             self.accounts.captcha_used.set(true);
-            return Ok(json!({ "status": "captcha", "closed": true }));
+            return Ok(Some(LoginState::Captcha { closed: true }));
         };
         *self.accounts.captcha.borrow_mut() = None;
         let p2 = (*prompt).clone();
@@ -669,7 +669,7 @@ impl App {
         form.token()
     }
 
-    pub async fn login_two_step(self: &Rc<Self>, method: &str, code: &str) -> Res<Value> {
+    pub async fn login_two_step(self: &Rc<Self>, method: &str, code: &str) -> Res<Option<LoginState>> {
         self.vault(|_| ())?;
         let current = self.accounts.two_step.borrow().clone();
         let Some(prompt) = current else {
@@ -707,13 +707,13 @@ impl App {
             }
         };
         if generation != self.accounts.login_generation.get() {
-            return Ok(Value::Null);
+            return Ok(None);
         }
         *self.accounts.two_step.borrow_mut() = None;
         self.handle_login(result, &p.realm, generation).await
     }
 
-    pub async fn login_two_step_send(self: &Rc<Self>, method: &str) -> Res<Value> {
+    pub async fn login_two_step_send(self: &Rc<Self>, method: &str) -> Res<Option<LoginState>> {
         self.vault(|_| ())?;
         let current = self.accounts.two_step.borrow().clone();
         let Some(prompt) = current else {
@@ -726,7 +726,7 @@ impl App {
         }
         self.wait_for_two_step()?;
         rt::blocking(move || roblox_api::send_two_step_code(&snapshot, &chosen, &Cancel::new())).await?;
-        Ok(json!({ "status": "sent" }))
+        Ok(Some(LoginState::Sent))
     }
 
     /// The method the page picked, if it is one this account was offered; otherwise the first offered.
@@ -750,7 +750,7 @@ impl App {
     }
 
     /// "Try again" after the account couldn't be looked up: the session Roblox handed out is used, no new sign-in.
-    pub async fn login_finish(self: &Rc<Self>) -> Res<Value> {
+    pub async fn login_finish(self: &Rc<Self>) -> Res<Option<LoginState>> {
         self.vault(|_| ())?;
         let held = self.accounts.login_cookie.borrow().clone();
         let Some((cookie, realm)) = held else {
@@ -759,13 +759,13 @@ impl App {
         self.save_login(cookie, &realm, self.accounts.login_generation.get()).await
     }
 
-    pub async fn save_login(self: &Rc<Self>, cookie: String, realm: &str, generation: i32) -> Res<Value> {
+    pub async fn save_login(self: &Rc<Self>, cookie: String, realm: &str, generation: i32) -> Res<Option<LoginState>> {
         *self.accounts.login_cookie.borrow_mut() = Some((cookie.clone(), realm.to_string()));
         let (c2, r2) = (cookie.clone(), realm.to_string());
         let user = rt::blocking(move || roblox_api::get_authenticated_user(&c2, &r2, &Cancel::new())).await?;
         // Locked or cancelled meanwhile: the account isn't saved.
         if generation != self.accounts.login_generation.get() {
-            return Ok(Value::Null);
+            return Ok(None);
         }
         let Some(user) = user else {
             log::note("Sign-in: Roblox didn't accept the session it just handed out; nothing saved.");
@@ -783,10 +783,10 @@ impl App {
             ..Account::default()
         })?;
         *self.accounts.login_cookie.borrow_mut() = None;
-        Ok(json!({ "status": "added", "added": added }))
+        Ok(Some(LoginState::Added { added }))
     }
 
-    pub async fn add_via_cookie(self: &Rc<Self>, cookie: String, alias: String, group: String, password: String, note: String) -> Res<Value> {
+    pub async fn add_via_cookie(self: &Rc<Self>, cookie: String, alias: String, group: String, password: String, note: String) -> Res<bk_base::reply::AddResult> {
         self.vault(|_| ())?;
         let cookie = roblox_api::normalize_cookie(&cookie);
         if cookie.is_empty() {
@@ -816,7 +816,7 @@ impl App {
             last_checked: Some(Stamp::now()),
             ..Account::default()
         })?;
-        Ok(serde_json::to_value(result)?)
+        Ok(result)
     }
 
     /// Signed in again: auto-rejoin comes back on if a sign-in Roblox ended was what switched it off.
@@ -1186,7 +1186,7 @@ impl App {
     /// Asks Roblox who each saved sign-in belongs to (the read-only call the website makes on every page). A rejected
     /// sign-in means Roblox ended that session (password change, "log out everywhere", security). Six at a time; when Roblox
     /// asks to slow down, all checks pause.
-    pub async fn check_accounts(self: &Rc<Self>, ids: &[Guid]) -> Res<Value> {
+    pub async fn check_accounts(self: &Rc<Self>, ids: &[Guid]) -> Res<bk_base::reply::AccountsChecked> {
         let vault = self.require_vault_ref()?;
         if self.controller.checking.get() {
             return Err(Fail::user(l::t("Already checking — please wait.")));
@@ -1371,7 +1371,7 @@ impl App {
         if !newly_banned.is_empty() && self.is_vault(&vault) {
             self.notify_banned(banned_now);
         }
-        Ok(serde_json::to_value(bk_base::reply::AccountsChecked {
+        Ok(bk_base::reply::AccountsChecked {
             ok: ok as i64,
             bad: bad as i64,
             failed: failed as i64,
@@ -1379,10 +1379,10 @@ impl App {
             moderated: moderated as i64,
             refused_ids: refused,
             banned: banned_count as i64,
-        })?)
+        })
     }
 
-    pub fn copy(&self, id: Guid, field: &str) -> Res<Value> {
+    pub fn copy(&self, id: Guid, field: &str) -> Res<CopyResult> {
         let account = self.account(id)?;
         let now = Stamp::utc_now();
         let (value, secret, missing) = match field {
@@ -1405,10 +1405,10 @@ impl App {
             return Err(Fail::user(l::t("Couldn't access the clipboard; try again.")));
         }
         let seconds = match (field, account.authenticator.as_ref()) {
-            ("totp", Some(key)) => json!(totp::seconds_left(key, now)),
-            _ => Value::Null,
+            ("totp", Some(key)) => Some(totp::seconds_left(key, now)),
+            _ => None,
         };
-        Ok(json!({ "secret": secret, "seconds": seconds }))
+        Ok(CopyResult { secret, seconds })
     }
 
     /// `_ = LoadAvatarsAsync(ids)`.
@@ -1523,7 +1523,7 @@ impl App {
             && self.controller.boot.borrow().is_none()
             && self.controller.page_attached.get()
         {
-            self.emit("settled", Value::Null);
+            self.emit(CoreEvent::Settled);
         }
     }
 
@@ -1543,3 +1543,5 @@ impl App {
         self.vault_ref().ok_or_else(|| Fail::user(l::t("Bloxkeep is locked.")))
     }
 }
+
+use bk_base::events::CoreEvent;

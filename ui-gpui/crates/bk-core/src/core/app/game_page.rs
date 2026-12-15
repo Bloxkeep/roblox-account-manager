@@ -49,7 +49,7 @@ pub struct GameStay {
 }
 
 impl App {
-    pub async fn game_community(self: &Rc<Self>, group: i64, id: Guid, action: &str) -> Res<Value> {
+    pub async fn game_community(self: &Rc<Self>, group: i64, id: Guid, action: &str) -> Res<bk_base::reply::CommunityInfo> {
         self.vault(|_| ())?;
         if group <= 0 {
             return Err(Fail::user(l::t("Invalid Roblox community.")));
@@ -87,10 +87,10 @@ impl App {
     /// A paid-access game's price in Robux (Roblox's games-product-info, no sign-in) and whether this account still
     /// has to buy it (its playability says PurchaseRequired, as Roblox's client asks before joining): Roblox's page
     /// shows the price in place of Play then. `price` 0: free to enter; `mustBuy` null: not known for this account.
-    pub async fn game_access(&self, universe: i64, account: Guid) -> Res<Value> {
+    pub async fn game_access(&self, universe: i64, account: Guid) -> Res<bk_base::reply::GameAccess> {
         self.vault(|_| ())?;
         if universe <= 0 {
-            return Ok(json!({ "price": 0, "mustBuy": null }));
+            return Ok(bk_base::reply::GameAccess::default());
         }
         let price = rt::blocking(move || roblox_api::get_access_price(universe, &Cancel::new())).await.unwrap_or(None).unwrap_or(0);
         let account = self.find_account(account).filter(|a| a.realm.is_empty() && a.cookie_valid != Some(false) && !a.cookie.is_empty());
@@ -102,7 +102,7 @@ impl App {
                 .map(|p| matches!(p.status, Some(10 | 21))),
             None => None,
         };
-        Ok(json!({ "price": price, "mustBuy": must_buy }))
+        Ok(bk_base::reply::GameAccess { price, must_buy })
     }
 
     /// Buys a paid-access game for this account at the `price` its page showed (roblox_api::buy_access: a changed
@@ -119,13 +119,13 @@ impl App {
         Ok(json!({ "bought": true }))
     }
 
-    pub async fn game_social_links(&self, universe: i64, account: Guid) -> Res<Value> {
+    pub async fn game_social_links(&self, universe: i64, account: Guid) -> Res<Vec<bk_base::reply::SocialLink>> {
         self.vault(|_| ())?;
         let Some(account) = self.find_account(account).filter(|a| {
             universe > 0 && a.realm.is_empty() && a.cookie_valid != Some(false) && !a.cookie.is_empty()
-        }) else { return Ok(json!([])) };
+        }) else { return Ok(Vec::new()) };
         let links = rt::blocking(move || roblox_api::get_game_social_links(universe, &account.cookie, &Cancel::new())).await?;
-        Ok(json!(links))
+        Ok(links)
     }
 
     pub async fn game_details(self: &Rc<Self>, place_id: i64) -> Res<Value> {

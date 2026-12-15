@@ -275,6 +275,9 @@ pub struct MacroStep {
     /// click: held this long (a charge, a cast); 0 or none: a plain click.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold_ms: Option<i32>,
+    /// Optional key cadence during a timed absolute move.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repeat_key_ms: Option<i32>,
     /// clickColour: patches smaller than this (px across) are specks, not the button.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_size: Option<i32>,
@@ -806,7 +809,18 @@ pub mod macro_rules {
                     return Err(user(l::t("Scroll 1 to 50 notches up or down.")));
                 }
             }
-            "move" => need_point(s.x, s.y)?,
+            "move" => {
+                need_point(s.x, s.y)?;
+                if s.ms.is_some() && !within(s.ms, 0, 60_000) {
+                    return Err(user(l::t("Move the mouse for up to 60 s.")));
+                }
+                if s.repeat_key_ms.is_some() {
+                    need_key(s.key.as_deref(), false)?;
+                    if !within(s.repeat_key_ms, 60, 60_000) || !within(s.ms, 60, 60_000) {
+                        return Err(user(l::t("Use 60 to 60000 ms for the move and key interval.")));
+                    }
+                }
+            }
             "wait" => {
                 if !within(s.ms, 0, MAX_WAIT_MS) {
                     return Err(user(l::t("Wait up to 1 hour.")));
@@ -1495,6 +1509,7 @@ pub mod macro_rules {
                     ("Kd", Real),
                     ("Predict", Plain),
                     ("HoldMs", Int),
+                    ("RepeatKeyMs", Int),
                     ("MinSize", Int),
                     ("RepeatUntilGoneMs", Int),
                     ("EachAfterMs", Int),

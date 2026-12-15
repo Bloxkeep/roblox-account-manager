@@ -45,7 +45,7 @@ pub struct Data {
     seq: u64,
     /// 7 and 30 days: the account whose own timeline is open under the cards.
     pub open: Option<String>,
-    pub log: Option<Value>,
+    pub log: Option<bk_base::reply::ActivityPage>,
     log_failed: bool,
     log_seq: u64,
     pub account: String,
@@ -63,7 +63,7 @@ pub struct Data {
     hid: Option<bool>,
     pub scroll: ScrollHandle,
     /// Home's "Recent activity": the newest events of every account, when they were asked, and Hide names then.
-    home_log: Option<Value>,
+    home_log: Option<bk_base::reply::ActivityPage>,
     home_at: Option<Instant>,
     /// Home's events are to be asked again shortly (a state came right after the last asking).
     home_due: bool,
@@ -73,7 +73,7 @@ pub struct Data {
     /// An export under way: another click waits for it.
     exporting: bool,
     /// The Console: its lines (oldest first, as the app keeps them), the version they are, and whether it is asking now.
-    pub con: Option<Vec<Value>>,
+    pub con: Option<Vec<bk_base::reply::ConsoleLine>>,
     con_ver: u64,
     con_asking: bool,
     /// Its filters: 0 every line, 1 errors, 2 accounts; one source or account clicked on; one minute of the strip.
@@ -235,13 +235,12 @@ pub fn want_home(r: &mut Root, cx: &mut Context<Root>) {
     r.stats.home_at = Some(Instant::now());
     r.stats.home_seq += 1;
     let mine = r.stats.home_seq;
-    let rx = link.call(Cmd::Activity { account: None, group: None, limit: HOME_ROWS as i64, offset: 0 });
+    let rx = link.typed::<bk_base::reply::ActivityPage>(Cmd::Activity { account: None, group: None, limit: HOME_ROWS as i64, offset: 0 });
     cx.spawn(async move |this, cx| {
         let got = rx.await;
         let _ = this.update(cx, |r, cx| {
             if r.stats.home_seq == mine
                 && let Ok(Ok(v)) = got
-                && v.is_object()
                 && r.stats.home_log.as_ref() != Some(&v)
             {
                 // (Shown by Home's page alone: an answer the same as the last draws nothing, a new one the page.)
@@ -257,7 +256,7 @@ pub fn want_home(r: &mut Root, cx: &mut Context<Root>) {
 /// while there are none: Home ended in an empty half under the presets.
 pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
     let log = root.stats.home_log.as_ref()?;
-    let entries = arr(log, "entries");
+    let entries = &log.entries;
     if entries.is_empty() {
         return None;
     }
@@ -265,7 +264,7 @@ pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
     let today = local_day(now);
     let mut list = div().flex().flex_col();
     for (i, e) in entries.iter().take(HOME_ROWS as usize).enumerate() {
-        let at = secs(e, "at");
+        let at = e.at.unix_secs();
         let tone = entry_tone(e);
         let when = if local_day(at) == today { crate::time::ago(now - at, &root.i18n) } else { format!("{}, {}", day_heading(root, local_day(at), today), clock_at(root, at)) };
         list = list.child(
@@ -278,7 +277,7 @@ pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                 .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
                 .child(div().size(px(7.)).flex_none().rounded_full().bg(tone))
                 .child(who(root, e, 150., cx))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(c(TEXT_2)).child(s(e, "text").to_string()))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(c(TEXT_2)).child(e.text.clone()))
                 .child(div().flex_none().text_size(px(T_S)).font_features(tnum()).text_color(c(MUTED)).child(when)),
         );
     }
@@ -326,18 +325,21 @@ fn load_stats(r: &mut Root, cx: &mut Context<Root>) {
     });
 }
 
+fn activity_filter(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
 fn load_log(r: &mut Root, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
     r.stats.log_seq += 1;
     let mine = r.stats.log_seq;
-    let opt = |v: &str| if v.is_empty() { Value::Null } else { json!(v) };
-    let rx = link.call(Cmd::Activity { account: Some((opt(&r.stats.account)).to_string()), group: Some((opt(&r.stats.group)).to_string()), limit: r.stats.limit as i64, offset: (r.stats.log_page as i64 * PAGE) as i64 });
+    let rx = link.typed::<bk_base::reply::ActivityPage>(Cmd::Activity { account: activity_filter(&r.stats.account), group: activity_filter(&r.stats.group), limit: r.stats.limit as i64, offset: (r.stats.log_page as i64 * PAGE) as i64 });
     answer(rx, cx, move |r, got, cx| {
         if r.stats.log_seq != mine {
             return;
         }
         match got {
-            Ok(Ok(v)) if v.is_object() => {
+            Ok(Ok(v)) => {
                 r.stats.log = Some(v);
                 // BLOXKEEP_SHOT_SCROLL=900: a shot of the list scrolled down that far.
                 #[cfg(feature = "shot")]
@@ -358,13 +360,12 @@ pub fn export(r: &mut Root, cx: &mut Context<Root>) {
         return;
     }
     r.stats.exporting = true;
-    let opt = |v: &str| if v.is_empty() { Value::Null } else { json!(v) };
-    let rx = link.call(Cmd::ExportActivity { account: Some((opt(&r.stats.account)).to_string()), group: Some((opt(&r.stats.group)).to_string()) });
+    let rx = link.typed::<Option<i64>>(Cmd::ExportActivity { account: activity_filter(&r.stats.account), group: activity_filter(&r.stats.group) });
     answer(rx, cx, move |r, got, cx| {
         r.stats.exporting = false;
         match got {
             Ok(Ok(v)) => {
-                let n = v.as_i64().unwrap_or(0);
+                let n = v.unwrap_or(0);
                 if n > 0 {
                     r.toast = Some((r.i18n.tn("alog.exported", n, &[("n", &thousands(n))]), "ok".into()));
                 }
@@ -638,14 +639,14 @@ fn name_of(root: &Root, a: &Value) -> String {
 /// Who an activity line is about, `w` wide: the account's face and name; for a line about no account (an update, a
 /// backup, the vault) Bloxkeep's own mark and name; an account no longer in the vault gets a plain face. No line
 /// stands without one.
-fn who(root: &Root, e: &Value, w: f32, cx: &mut App) -> Div {
+fn who(root: &Root, e: &bk_base::reply::ActivityRow, w: f32, cx: &mut App) -> Div {
     const FACE: f32 = 20.;
-    let account = s(e, "account");
+    let account = e.account.as_deref().unwrap_or_default();
     let cell = div().w(px(w)).flex_none().flex().items_center().gap(px(8.)).min_w_0().text_size(px(T_M)).font_weight(FontWeight::MEDIUM);
     if account.is_empty() {
         return cell.text_color(c(MUTED)).child(crate::crisp::mark(FACE)).child("Bloxkeep");
     }
-    let acc = Some(s(e, "accountId")).filter(|x| !x.is_empty()).and_then(|id| root.accounts().iter().find(|a| a.id.as_str() == id));
+    let acc = e.account_id.as_deref().filter(|x| !x.is_empty()).and_then(|id| root.accounts().iter().find(|a| a.id.as_str() == id));
     let pic = match acc {
         Some(a) => face_of(a, FACE, cx),
         None => div().size(px(FACE)).flex_none().rounded_full().bg(ca(WHITE, 0.06)).flex().items_center().justify_center().child(icon("user", 12., c(MUTED))),
@@ -1416,7 +1417,7 @@ fn clock(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div {
         );
     }
     let focus = active.as_deref().and_then(|id| accounts.iter().find(|a| s(a, "id") == id));
-    let windows = root.metrics(cx).get("robloxCount").and_then(Value::as_i64).unwrap_or(0);
+    let windows = root.metrics(cx).roblox_count as i64;
     let middle_small = match focus {
         Some(a) => name_of(root, a),
         None if windows > 0 => root.i18n.tn("stats.runningNow", windows, &[]),
@@ -1913,9 +1914,9 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
     let st = &root.stats;
     let log = st.log.as_ref();
     let mut seen = std::collections::HashSet::new();
-    let named: Vec<_> = log.into_iter().flat_map(|l| arr(l, "accounts")).filter_map(|a| {
-        let id = s(a, "id");
-        (!id.is_empty() && seen.insert(id)).then(|| (id, s(a, "label")))
+    let named: Vec<_> = log.into_iter().flat_map(|l| &l.accounts).filter_map(|a| {
+        let id = a.id.as_str();
+        (!id.is_empty() && seen.insert(id)).then(|| (id, a.label.as_str()))
     }).collect();
 
     // The account filter: a button with a small list under it (a second click closes it).
@@ -2024,7 +2025,7 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
                 })),
         );
     }
-    let total = log.map(|l| int(l, "total")).unwrap_or(0);
+    let total = log.map(|l| l.total as i64).unwrap_or(0);
     let tools = div()
         .flex()
         .items_center()
@@ -2052,7 +2053,7 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
         }
         return note("…".into());
     };
-    let entries = arr(log, "entries");
+    let entries = &log.entries;
     if entries.is_empty() {
         let filtered = !st.account.is_empty() || !st.group.is_empty();
         return note(root.tr(if filtered { "alog.emptyFilter" } else { "alog.empty" }));
@@ -2061,12 +2062,12 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
     let today = local_day(now);
     // A line each, its day's heading over the day's first: only the lines near the view are made (crate::near), a page
     // more at a time making the list ever longer.
-    let key = crate::near::sig((entries.len(), &st.account, &st.group, entries.first().map(|e| secs(e, "at"))));
+    let key = crate::near::sig((entries.len(), &st.account, &st.group, entries.first().map(|e| e.at.unix_secs())));
     let line = |i: usize, cx: &mut Context<Root>| {
         let e = &entries[i];
-        let at = secs(e, "at");
+        let at = e.at.unix_secs();
         let day = local_day(at);
-        let day_first = i == 0 || local_day(secs(&entries[i - 1], "at")) != day;
+        let day_first = i == 0 || local_day(entries[i - 1].at.unix_secs()) != day;
         let mut list = div().w_full().flex().flex_col();
         if day_first {
             list = list.child(
@@ -2103,13 +2104,13 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
                 )
                 .child(who(root, e, 140., cx))
-                .child(div().flex_1().min_w_0().py(px(6.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(s(e, "text").to_string())),
+                .child(div().flex_1().min_w_0().py(px(6.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(e.text.clone())),
         );
         list.into_any_element()
     };
     let list = div().flex().flex_col().child(crate::near::measured_in(Some(&st.scroll), crate::near::FROM, "al-rows", entries.len(), key, 37., 0., |i| line(i, cx)));
     // A page at a time (crate::pages::pager): the app reads only that page of the log.
-    let total = int(log, "total").max(0) as usize;
+    let total = log.total;
     let list = list.children(crate::pages::pager(root, "al-page", st.log_page, PAGE as usize, total, false, false, |r, to, cx| {
         r.stats.log_page = to;
         r.stats.scroll.set_offset(point(px(0.), px(0.)));
@@ -2136,13 +2137,12 @@ fn console_watch(r: &mut Root, cx: &mut Context<Root>) {
                 let _ = this.update(cx, |r, _| r.stats.con_asking = false);
                 return;
             }
-            let got = link.call(Cmd::Console { version: Some(ver as _) }).await;
+            let got = link.typed::<Option<bk_base::reply::ConsoleSnapshot>>(Cmd::Console { version: Some(ver as _) }).await;
             let _ = this.update(cx, |r, cx| {
-                if let Ok(Ok(v)) = got
-                    && !v.is_null()
+                if let Ok(Ok(Some(v))) = got
                 {
-                    r.stats.con_ver = v.get("version").and_then(Value::as_u64).unwrap_or(0);
-                    r.stats.con = Some(arr(&v, "lines").to_vec());
+                    r.stats.con_ver = v.version;
+                    r.stats.con = Some(v.lines);
                     cx.notify();
                 }
             });
@@ -2157,11 +2157,11 @@ fn console_watch(r: &mut Root, cx: &mut Context<Root>) {
 struct Masks(Vec<(String, String)>);
 
 impl Masks {
-    fn new(lines: &[Value], hide: bool, word: &str) -> Self {
+    fn new(lines: &[bk_base::reply::ConsoleLine], hide: bool, word: &str) -> Self {
         let mut out: Vec<(String, String)> = Vec::new();
         if hide {
             for l in lines {
-                let a = s(l, "account");
+                let a = l.account.as_str();
                 if !a.is_empty() && !out.iter().any(|(n, _)| n == a) {
                     let shown = format!("{word} {}", out.len() + 1);
                     out.push((a.to_string(), shown));
@@ -2180,17 +2180,17 @@ impl Masks {
     }
 }
 
-fn is_error(l: &Value) -> bool {
-    s(l, "kind") == "error"
+fn is_error(l: &bk_base::reply::ConsoleLine) -> bool {
+    l.kind.as_str() == "error"
 }
 /// An activity line's dot: joined green, dropped or signed out amber, failed red; the rest by what it is about: play
 /// (a window closed, restarted) blue, Bloxkeep's and Roblox's updates violet, sign-ins teal, schedules gold.
-fn entry_tone(e: &Value) -> Hsla {
-    match s(e, "tone") {
+fn entry_tone(e: &bk_base::reply::ActivityRow) -> Hsla {
+    match e.tone.as_str() {
         "ok" => c(OK),
         "warn" => c(WARN),
         "bad" => c(BAD),
-        _ => c(match s(e, "group") {
+        _ => c(match e.group.as_str() {
             "play" => 0x4db8ff,
             "updates" => 0xb388ff,
             "signin" => 0x2ec4b6,
@@ -2200,13 +2200,13 @@ fn entry_tone(e: &Value) -> Hsla {
     }
 }
 
-fn is_account(l: &Value) -> bool {
-    !s(l, "account").is_empty()
+fn is_account(l: &bk_base::reply::ConsoleLine) -> bool {
+    !l.account.as_str().is_empty()
 }
 
 /// What a line's source is coloured: errors red, an account dropped or signed out amber, Bloxkeep's own notes muted.
-fn kind_color(l: &Value) -> u32 {
-    match s(l, "tone") {
+fn kind_color(l: &bk_base::reply::ConsoleLine) -> u32 {
+    match l.tone.as_str() {
         "bad" => BAD,
         "warn" => WARN,
         "note" => MUTED,
@@ -2378,7 +2378,7 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
 }
 
 /// Copy uses the same selection as the list. Masks are built from all lines so account numbers stay stable.
-fn visible_lines<'a>(st: &'a Data, all: &'a [Value]) -> impl Iterator<Item = &'a Value> {
+fn visible_lines<'a>(st: &'a Data, all: &'a [bk_base::reply::ConsoleLine]) -> impl Iterator<Item = &'a bk_base::reply::ConsoleLine> {
     all
         .iter()
         .filter(|l| match st.con_kind {
@@ -2386,13 +2386,13 @@ fn visible_lines<'a>(st: &'a Data, all: &'a [Value]) -> impl Iterator<Item = &'a
             2 => is_account(l),
             _ => true,
         })
-        .filter(|l| st.con_source.as_deref().is_none_or(|v| s(l, "source") == v))
-        .filter(|l| st.con_account.as_deref().is_none_or(|v| s(l, "account") == v))
+        .filter(|l| st.con_source.as_deref().is_none_or(|v| l.source.as_str() == v))
+        .filter(|l| st.con_account.as_deref().is_none_or(|v| l.account.as_str() == v))
 }
 
 /// The lines to show, made again only when the lines, the filters or Hide names changed. The list is told: following
 /// the newest line it goes on following; read further up it stays on the line it was showing.
-fn con_rows(st: &Data, all: &[Value], masks: &Masks, hide: bool, q: &str) -> std::rc::Rc<Vec<ConRow>> {
+fn con_rows(st: &Data, all: &[bk_base::reply::ConsoleLine], masks: &Masks, hide: bool, q: &str) -> std::rc::Rc<Vec<ConRow>> {
     let key = ConKey { ver: st.con_ver, kind: st.con_kind, source: st.con_source.clone(), account: st.con_account.clone(), hide, q: q.to_string() };
     let mut cache = st.con_rows.borrow_mut();
     if cache.0.as_ref() == Some(&key) {
@@ -2401,21 +2401,21 @@ fn con_rows(st: &Data, all: &[Value], masks: &Masks, hide: bool, q: &str) -> std
     let off = crate::time::utc_offset_secs();
     let rows: Vec<ConRow> = visible_lines(st, all)
         // (Searched as the line reads: its [source], the account's name as shown and its words.)
-        .filter(|l| q.is_empty() || folded(&format!("[{}] {} {}", s(l, "source"), masks.name(s(l, "account")), masks.words(s(l, "text")))).contains(q))
+        .filter(|l| q.is_empty() || folded(&format!("[{}] {} {}", l.source.as_str(), masks.name(l.account.as_str()), masks.words(l.text.as_str()))).contains(q))
         .map(|l| {
-            let t = int(l, "at") + off;
-            let times = int(l, "times");
-            let account = s(l, "account").to_string();
+            let t = l.at + off;
+            let times = l.times;
+            let account = l.account.as_str().to_string();
             ConRow {
-                id: l.get("id").and_then(Value::as_u64).unwrap_or(0),
+                id: l.id,
                 at: format!("{}:{:02}", hh_mm(t), t.rem_euclid(60)),
-                source: s(l, "source").to_string(),
+                source: l.source.as_str().to_string(),
                 tone: kind_color(l),
                 account_shown: masks.name(&account),
                 account,
-                text: masks.words(s(l, "text")),
+                text: masks.words(l.text.as_str()),
                 bad: is_error(l),
-                again: (times > 1).then(|| format!("×{times} → {}", hh_mm(int(l, "last") + off))),
+                again: (times > 1).then(|| format!("×{times} → {}", hh_mm(l.last + off))),
             }
         })
         .collect();
@@ -2459,20 +2459,20 @@ fn found(text: &str, q: &str) -> Vec<std::ops::Range<usize>> {
 }
 
 /// One line as copied, including the severity and the last time a folded line came.
-fn plain_line(l: &Value, masks: &Masks) -> String {
+fn plain_line(l: &bk_base::reply::ConsoleLine, masks: &Masks) -> String {
     let off = crate::time::utc_offset_secs();
-    let t = int(l, "at") + off;
-    let last = int(l, "last") + off;
-    let times = int(l, "times");
-    let acc = s(l, "account");
+    let t = l.at + off;
+    let last = l.last + off;
+    let times = l.times;
+    let acc = l.account.as_str();
     format!(
         "{}:{:02} {}[{}] {}{}{}",
         hh_mm(t),
         t.rem_euclid(60),
-        match s(l, "kind") { "error" => "[ERROR] ", "warn" => "[WARN] ", _ => "" },
-        masks.words(s(l, "source")),
+        match l.kind.as_str() { "error" => "[ERROR] ", "warn" => "[WARN] ", _ => "" },
+        masks.words(l.source.as_str()),
         if acc.is_empty() { String::new() } else { format!("{}: ", masks.name(acc)) },
-        masks.words(s(l, "text")),
+        masks.words(l.text.as_str()),
         if times > 1 { format!(" (×{times} → {}:{:02})", hh_mm(last), last.rem_euclid(60)) } else { String::new() }
     )
 }
@@ -2484,12 +2484,12 @@ mod console_tests {
 
     #[test]
     fn copy_respects_filters_and_masks_names_outside_the_selection() {
-        let lines = vec![
+        let lines: Vec<bk_base::reply::ConsoleLine> = vec![
             json!({"kind":"launched", "source":"Games", "account":"HiddenName", "text":"opened"}),
             json!({"kind":"note", "source":"Rejoin", "text":"unrelated"}),
             json!({"kind":"error", "source":"Rejoin", "text":"HiddenName failed  [core/app/rejoin.rs:18]", "times":3, "at":1, "last":23}),
             json!({"kind":"error", "source":"Other", "text":"unrelated"}),
-        ];
+        ].into_iter().map(|line| serde_json::from_value(line).unwrap()).collect();
         let mut st = Data { con_kind: 1, con_source: Some("Rejoin".into()), ..Default::default() };
         let masks = Masks::new(&lines, true, "Account");
         let copied: Vec<_> = visible_lines(&st, &lines).map(|l| plain_line(l, &masks)).collect();

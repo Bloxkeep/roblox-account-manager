@@ -6,7 +6,8 @@
 // cover); the process, the pipes, the reparenting and the keyboard hand-over went with the second process.
 use std::sync::{Arc, Mutex, OnceLock};
 
-use serde_json::Value;
+use bk_base::reply::CommandReply;
+use bk_base::events::CoreEvent;
 
 use windows_sys::Win32::UI::{
     HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
@@ -18,11 +19,11 @@ use super::{app::App, log, rt, shell_form, vault, win_kit::hwnd};
 /// One message to the interface, as the controller's postJson carried it as a JSON line, handed over as it is (no text).
 pub enum Message {
     /// {"type":"event","name":…,"data":…}
-    Event(String, Value),
+    Event(CoreEvent),
     /// The whole state, as the event named "state": shared with the controller, which keeps it to tell whether the next one differs.
     State(Arc<crate::core::app::state::State>),
     /// {"type":"reply","id":…,"ok":…,"result":… or "error":…}
-    Reply(i64, Result<Value, String>),
+    Reply(i64, Result<CommandReply, String>),
 }
 
 impl Message {
@@ -30,9 +31,14 @@ impl Message {
     pub fn line(&self) -> String {
         let quoted = |text: &str| serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
         match self {
-            Message::Event(name, data) => format!("{{\"type\":\"event\",\"name\":{},\"data\":{}}}", quoted(name), data),
+            Message::Event(event) => {
+                let mut wire = serde_json::to_value(event).expect("serializable event");
+                wire["type"] = "event".into();
+                if wire.get("data").is_none() { wire["data"] = serde_json::Value::Null; }
+                wire.to_string()
+            },
             Message::State(data) => format!("{{\"type\":\"event\",\"name\":\"state\",\"data\":{}}}", serde_json::to_string(&**data).unwrap_or_default()),
-            Message::Reply(id, Ok(result)) => format!("{{\"type\":\"reply\",\"id\":{id},\"ok\":true,\"result\":{result}}}"),
+            Message::Reply(id, Ok(result)) => format!("{{\"type\":\"reply\",\"id\":{id},\"ok\":true,\"result\":{}}}", serde_json::to_string(result).unwrap_or_else(|_| "null".into())),
             Message::Reply(id, Err(error)) => format!("{{\"type\":\"reply\",\"id\":{id},\"ok\":false,\"error\":{}}}", quoted(error)),
         }
     }

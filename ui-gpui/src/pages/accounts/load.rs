@@ -3,7 +3,6 @@
 // CPU and RAM, Windows' memory handed out, and about how many windows the PC runs (capacity.rs).
 // Figures from the app's metrics, every few seconds.
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
 
 use super::{mb_text, pop_alive};
 use crate::{kit::*, shell::Root, theme::*};
@@ -28,18 +27,17 @@ struct Load {
 impl Load {
     fn of(root: &Root, cx: &App) -> Load {
         let m = root.metrics(cx);
-        let f = |k: &str| m.get(k).and_then(Value::as_f64);
-        let (ram_mb, system_mb) = (f("totalMb").unwrap_or(0.), f("systemMb").unwrap_or(0.));
+        let (ram_mb, system_mb) = (m.total_mb as f64, m.system_mb as f64);
         Load {
-            windows: m.get("robloxCount").and_then(Value::as_i64).unwrap_or(0),
-            cpu: f("cpuPct"),
-            gpu: f("gpuPct"),
+            windows: (m.roblox_count as i64),
+            cpu: m.cpu_pct.map(f64::from),
+            gpu: m.gpu_pct.map(f64::from),
             ram: if system_mb > 0. { ram_mb * 100. / system_mb } else { 0. },
             ram_mb,
             system_mb,
-            pc_cpu: f("pcCpuPct"),
-            pc_ram: f("usedPct").unwrap_or(0.),
-            commit_mb: f("commitMb").unwrap_or(0.),
+            pc_cpu: m.pc_cpu_pct,
+            pc_ram: m.used_pct as f64,
+            commit_mb: m.commit_mb as f64,
         }
     }
 
@@ -133,9 +131,10 @@ fn panel(root: &Root, load: &Load, cx: &mut Context<Root>) -> Stateful<Div> {
     };
     let pc = root.i18n.tv("mon.load.pc", &[("cpu", &pct(load.pc_cpu)), ("ram", &pct(Some(load.pc_ram)))]);
     // About how many windows this PC runs, and what runs out first (capacity.rs): Bloxkeep's own measure.
-    let fit = root.metrics(cx).get("fit").filter(|f| f.is_object()).map(|f| {
-        let max = f.get("max").and_then(Value::as_i64).unwrap_or(0).to_string();
-        let by = f.get("by").and_then(Value::as_str).unwrap_or("ram");
+    let metrics = root.metrics(cx);
+    let fit = metrics.fit.as_ref().map(|f| {
+        let max = f.max.to_string();
+        let by = f.by.as_str();
         format!("{}, {}", root.i18n.tv("cap.fits", &[("n", &max)]), root.i18n.tv("mon.load.first", &[("by", &root.tr(&format!("cap.by.{by}")))]))
     });
     div()

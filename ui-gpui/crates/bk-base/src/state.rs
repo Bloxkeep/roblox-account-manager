@@ -1,13 +1,13 @@
 // The app's state as the core builds it and the window draws it: one set of types for both sides (bk-core makes it,
 // the window reads its fields), so a name the window reads that the core doesn't make fails to compile.
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use serde_json::Value;
 
 use crate::base::{Guid, Stamp};
 
 /// The app's whole state as the window gets it: built by the core (bk-core's state.rs) and handed over as it is; the
-/// shot harness sends the same as JSON (camelCase names), read back into it. The one part still `Value` is the saved
-/// macros (`SettingsDto::macros`): the macro editor's own shape, fields it doesn't know kept as written.
+/// shot harness sends the same as JSON. MacroLibrary preserves editor-specific fields.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
@@ -841,7 +841,7 @@ pub struct SettingsDto {
     pub recent_players: Vec<String>,
     pub follow_joined_player: bool,
     pub presets: Vec<PresetDto>,
-    pub macros: Vec<Value>,
+    pub macros: crate::macro_doc::MacroLibrary,
     pub launch_order: Vec<Guid>,
 }
 

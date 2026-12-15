@@ -5,6 +5,7 @@
 // "reveal", "totpCode", "totpCheck") and refuses in its own words, said under the boxes.
 //
 // Left out for now: the group's list of earlier groups, and the question before closing a changed form.
+use bk_base::reply::TotpNow;
 use bk_base::cmd::Cmd;
 use std::time::{Duration, Instant};
 
@@ -12,11 +13,8 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
-use crate::val::s;
-use crate::val::flag;
 
 #[derive(Default)]
 pub struct Data {
@@ -355,7 +353,7 @@ fn check_key(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return;
     }
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(Cmd::TotpCheck { key: key.to_string() });
+    let rx = link.typed::<TotpNow>(Cmd::TotpCheck { key: key.to_string() });
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, _| {
@@ -364,7 +362,10 @@ fn check_key(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 return;
             }
             if let Ok(Ok(v)) = answer {
-                r.acc_form.key_msg = Some(if flag(&v, "ok") { (r.i18n.tv("am.totpNow", &[("code", &split(s(&v, "code")))]), true) } else { (s(&v, "error").to_string(), false) });
+                r.acc_form.key_msg = match v {
+                    TotpNow { ok: true, code: Some(code), .. } => Some((r.i18n.tv("am.totpNow", &[("code", &split(&code))]), true)),
+                    TotpNow { error, .. } => error.map(|e| (e, false)),
+                };
                 window.refresh();
             }
         });
@@ -380,7 +381,7 @@ fn ask_code(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     }
     r.acc_form.asking = true;
     let seq = r.acc_form.seq;
-    let rx = link.call(Cmd::TotpCode { id: id.to_string() });
+    let rx = link.typed::<TotpNow>(Cmd::TotpCode { id: id.to_string() });
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, window, _| {
@@ -391,13 +392,13 @@ fn ask_code(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             // (Failed: the clock asks again in 10 s, not every second.)
             r.acc_form.code_retry = Some(Instant::now() + Duration::from_secs(10));
             if let Ok(Ok(v)) = answer {
-                if flag(&v, "ok") {
-                    let secs = v.get("seconds").and_then(Value::as_u64).unwrap_or(30).max(1);
-                    r.acc_form.code = Some((s(&v, "code").to_string(), Instant::now() + Duration::from_secs(secs)));
+                if let Some(code) = v.code.filter(|_| v.ok) {
+                    let secs = v.seconds.unwrap_or(30).max(1);
+                    r.acc_form.code = Some((code, Instant::now() + Duration::from_secs(secs)));
                     r.acc_form.code_retry = None;
                 } else {
                     r.acc_form.code = None;
-                    r.acc_form.error = Some(s(&v, "error").to_string()).filter(|e| !e.is_empty());
+                    r.acc_form.error = v.error.filter(|e| !e.is_empty());
                 }
                 window.refresh();
             }
@@ -416,14 +417,14 @@ fn reveal(r: &mut Root, at: usize, window: &mut Window, cx: &mut Context<Root>) 
     if now && at == 1 && r.acc_form.pw_loaded.is_none() && e.read(cx).value().is_empty() {
         if let (Some(id), Some(link)) = (r.acc_form.id.clone(), r.link.clone()) {
             let seq = r.acc_form.seq;
-            let rx = link.call(Cmd::Reveal { field: "password".into(), id: id.to_string() });
+            let rx = link.typed::<String>(Cmd::Reveal { field: "password".into(), id: id.to_string() });
             cx.spawn_in(window, async move |this, cx| {
                 let answer = rx.await;
                 let _ = this.update_in(cx, |r, window, cx| {
                     if r.acc_form.seq != seq {
                         return;
                     }
-                    if let Ok(Ok(Value::String(pw))) = answer {
+                    if let Ok(Ok(pw)) = answer {
                         r.acc_form.pw_loaded = Some(pw.clone());
                         // Typed into meanwhile: what the person typed stays, the saved one isn't put over it.
                         if r.af_password.read(cx).value().is_empty() {
@@ -479,9 +480,16 @@ pub fn save(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.acc_form.busy = true;
     r.acc_form.error = None;
     let seq = r.acc_form.seq;
-    let rx = link.call(cmd);
+    let rx = if is_new {
+        Ok(link.typed::<bk_base::reply::AddResult>(cmd))
+    } else {
+        Err(link.typed::<()>(cmd))
+    };
     cx.spawn_in(window, async move |this, cx| {
-        let answer = rx.await;
+        let answer = match rx {
+            Ok(add) => add.await.map(|v| v.map(Some)),
+            Err(edit) => edit.await.map(|v| v.map(|_| None)),
+        };
         let _ = this.update_in(cx, |r, window, cx| {
             if r.acc_form.seq != seq {
                 return;
@@ -490,7 +498,7 @@ pub fn save(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             match answer {
                 Ok(Ok(v)) => {
                     close(r, window, cx);
-                    if let Some(added) = is_new.then(|| serde_json::from_value::<bk_base::reply::AddResult>(v).ok()).flatten() {
+                    if let Some(added) = v {
                         let key = if added.merged { "t.merged" } else { "t.added" };
                         r.toast = Some((r.i18n.tv(key, &[("name", &added.label)]), "ok".into()));
                         // The new account alone is picked, ready to play.

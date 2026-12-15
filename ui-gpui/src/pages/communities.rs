@@ -12,7 +12,7 @@ use crate::{
     images,
     kit::*,
     pages::{friends, games, profile, Page},
-    roblox::{self, ClubHit, Group},
+    roblox::{ClubHit, Group},
     shell::Root,
     theme::*,
 };
@@ -38,7 +38,7 @@ pub fn want(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     let Some((_, user, _)) = friends::signed(r) else { return };
     if !r.communities.got.contains_key(&user) {
         r.communities.got.insert(user, None);
-        let rx = roblox::run(move || roblox::clubs_of(user));
+        let rx = crate::requests::clubs_of(user);
         reply(rx, cx, move |r, got, cx| {
             r.communities.got.insert(user, Some(got));
             cx.notify();
@@ -95,7 +95,7 @@ fn search(r: &mut Root, words: String, cx: &mut Context<Root>) {
     r.communities.found = Some((words.clone(), None));
     cx.notify();
     let ask = words.clone();
-    let rx = roblox::run(move || roblox::club_search(&ask));
+    let rx = crate::requests::club_search(ask);
     reply(rx, cx, move |r, got, cx| {
         if r.communities.found.as_ref().is_some_and(|(at, _)| *at == words) {
             r.communities.found = Some((words, Some(got)));

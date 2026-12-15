@@ -266,14 +266,17 @@ pub fn init(cx: &mut App) {
     })
     .detach();
     cx.spawn(async move |cx| {
+        let mut hidden_since = None;
         loop {
             cx.background_executor().timer(SWEEP_EVERY).await;
             let asked = Instant::now();
-            cx.update(|cx| drop_far(cx));
-            // No window of the app on screen (in the tray, minimized): the pictures it isn't showing go at this look,
-            // not 45 s after (of 230 MB in Task Manager).
+            // A quick taskbar toggle must not race an aggressive sweep. The usual size caps
+            // still apply. Trim only after two consecutive observations of a hidden window.
             let hidden = cx.update(|cx| none_on_screen(cx));
             if hidden {
+                if asked.duration_since(*hidden_since.get_or_insert(asked)) < SWEEP_EVERY {
+                    continue;
+                }
                 cx.update(|cx| {
                     // What the window showed when it left stays (the pictures of its last frame, drawn within a second of
                     // the newest): it comes back at once as it was, with nothing to fetch, decode or upload again. All
@@ -292,6 +295,8 @@ pub fn init(cx: &mut App) {
                 });
                 continue;
             }
+            hidden_since = None;
+            cx.update(|cx| drop_far(cx));
             let some = cx.update(|cx| {
                 let some = may_be_away(cx.global::<Images>(), asked);
                 if some {
@@ -304,6 +309,7 @@ pub fn init(cx: &mut App) {
             }
             cx.background_executor().timer(SETTLE).await;
             cx.update(|cx| {
+                if none_on_screen(cx) { return; }
                 trim(cx, Some(asked));
                 // BLOXKEEP_SHOT_MEM=1: a hidden run says what is kept after each look.
                 #[cfg(feature = "shot")]

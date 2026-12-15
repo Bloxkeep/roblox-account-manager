@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::App;
 use super::games::MAX_CACHED_GAMES;
@@ -59,7 +59,7 @@ impl App {
     }
 
     /// `fetch_icons`: false when the caller already requested the icons.
-    pub async fn game_rows(self: &Rc<Self>, games: &[GameSummary], fetch_icons: bool) -> Res<Vec<Value>> {
+    pub async fn game_rows(self: &Rc<Self>, games: &[GameSummary], fetch_icons: bool) -> Res<Vec<bk_base::reply::GameRow>> {
         let mut list: Vec<GameSummary> = Vec::new();
         for g in games {
             if !list.iter().any(|x| x.place_id == g.place_id) {
@@ -74,29 +74,27 @@ impl App {
         Ok(list
             .iter()
             .map(|g| {
-                json!({
-                    "placeId": g.place_id,
-                    "universeId": g.universe_id,
-                    "name": g.name,
-                    "playing": g.playing,
-                    "iconUrl": icons.get(&g.universe_id),
-                    "pinned": pinned.contains(&g.place_id),
-                })
+                bk_base::reply::GameRow {
+                    place_id: g.place_id, universe_id: g.universe_id,
+                    name: g.name.clone(), playing: g.playing,
+                    icon_url: icons.get(&g.universe_id).cloned(),
+                    pinned: pinned.contains(&g.place_id),
+                }
             })
             .collect())
     }
 
-    pub async fn search_games(self: &Rc<Self>, query: &str) -> Res<Value> {
+    pub async fn search_games(self: &Rc<Self>, query: &str) -> Res<Vec<bk_base::reply::GameRow>> {
         let query = query.trim().to_string();
         if query.is_empty() {
-            return Ok(json!([]));
+            return Ok(Vec::new());
         }
         let found = rt::blocking(move || roblox_api::search_games(&query, &Cancel::new())).await?;
         let first: Vec<GameSummary> = found.into_iter().take(12).collect();
-        Ok(Value::Array(self.game_rows(&first, true).await?))
+        self.game_rows(&first, true).await
     }
 
-    pub async fn game_icons(self: &Rc<Self>, universe_ids: Option<Vec<i64>>) -> Res<Value> {
+    pub async fn game_icons(self: &Rc<Self>, universe_ids: Option<Vec<i64>>) -> Res<bk_base::reply::GameIcons> {
         let mut ids: Vec<i64> = Vec::new();
         if let Some(arr) = universe_ids {
             for v in arr {
@@ -127,17 +125,17 @@ impl App {
             }
         }
         let known = self.game_picker.icon_by_universe.borrow();
-        let mut out = Map::new();
+        let mut out = std::collections::BTreeMap::new();
         for id in ids {
             if let Some(url) = known.get(&id) {
-                out.insert(id.to_string(), json!(url));
+                out.insert(id, url.clone());
             }
         }
-        Ok(Value::Object(out))
+        Ok(bk_base::reply::GameIcons(out))
     }
 
     /// Recent and pinned games plus, cached for a while, the accounts' Roblox favourites and the popular chart.
-    pub async fn game_lists(self: &Rc<Self>) -> Res<Value> {
+    pub async fn game_lists(self: &Rc<Self>) -> Res<bk_base::reply::GameLists> {
         let vault = self.held_vault().ok_or_else(|| Fail::user(l::t("Bloxkeep is locked.")))?;
         // Roblox's own accounts only: a Roblox VNG user id is a stranger's on roblox.com (review, 2026-10-30).
         let users: Vec<i64> = self.vault(|d| d.accounts.iter().filter(|a| a.user_id > 0 && a.realm == realm::GLOBAL).take(5).map(|a| a.user_id).collect())?;
@@ -248,12 +246,12 @@ impl App {
             pinned_saved.iter().map(|g| GameSummary { place_id: g.place_id, universe_id: g.universe_id, name: g.name.clone(), playing: 0 }).collect();
         let all: Vec<GameSummary> = recent.iter().chain(pinned.iter()).chain(favorites.iter()).chain(popular.iter()).cloned().collect();
         self.fetch_icons(&all).await?;
-        Ok(json!({
-            "recent": self.game_rows(&recent, true).await?,
-            "pinned": self.game_rows(&pinned, true).await?,
-            "favorites": self.game_rows(&favorites, true).await?,
-            "popular": self.game_rows(&popular, true).await?,
-        }))
+        Ok(bk_base::reply::GameLists {
+            recent: self.game_rows(&recent, true).await?,
+            pinned: self.game_rows(&pinned, true).await?,
+            favorites: self.game_rows(&favorites, true).await?,
+            popular: self.game_rows(&popular, true).await?,
+        })
     }
 
     pub fn toggle_pin(&self, place_id: i64, universe_id: i64, name: &str) -> Res<Value> {

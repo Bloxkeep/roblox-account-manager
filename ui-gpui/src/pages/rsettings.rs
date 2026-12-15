@@ -162,7 +162,7 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
     let Some((_, user, cookie)) = friends::signed(r) else { return };
     r.rset.reading = true;
     let c3 = cookie.clone();
-    let held = roblox::run(move || roblox::held(&c3));
+    let held = crate::requests::held(c3);
     reply(held, cx, move |r, got, cx| {
         if r.rset.of == user {
             r.rset.held = Some(got);
@@ -191,7 +191,7 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
         }
     });
     let c2 = cookie.clone();
-    let vis = roblox::run(move || roblox::visibility(&c2));
+    let vis = crate::requests::visibility(c2);
     reply(vis, cx, move |r, got, cx| {
         if r.rset.of == user {
             match got {
@@ -201,7 +201,7 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
             cx.notify();
         }
     });
-    let rx = roblox::run(move || roblox::account_settings(&cookie));
+    let rx = crate::requests::account_settings(cookie);
     reply(rx, cx, move |r, got, cx| {
         if r.rset.of == user {
             r.rset.fill = Some(got.as_ref().ok().and_then(|s| s.about.clone()).unwrap_or_default());
@@ -221,7 +221,7 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
 fn load_blocked(r: &mut Root, cx: &mut Context<Root>) {
     let Some((_, user, cookie)) = friends::signed(r) else { return };
     r.rset.reading_blocked = true;
-    let rx = roblox::run(move || roblox::blocked(&cookie));
+    let rx = crate::requests::blocked(cookie);
     reply(rx, cx, move |r, got, cx| {
         if r.rset.of == user {
             r.rset.reading_blocked = false;
@@ -242,7 +242,7 @@ fn unblock(r: &mut Root, who: i64, name: String, window: &mut Window, cx: &mut C
         let Some((_, user, cookie)) = friends::signed(r) else { return };
         r.rset.unblocking.push(who);
         cx.notify();
-        let rx = roblox::run(move || roblox::set_blocked(&cookie, who, false));
+        let rx = crate::requests::set_blocked(cookie, who, false);
         reply(rx, cx, move |r, got, cx| {
             if r.rset.of != user {
                 return;
@@ -443,7 +443,7 @@ fn save_about(r: &mut Root, cx: &mut Context<Root>) {
     let words = r.rset_about.read(cx).value().to_string();
     r.rset.saving = Some("about");
     r.rset.said = None;
-    let rx = roblox::run(move || roblox::set_about(&cookie, &words));
+    let rx = crate::requests::set_about(cookie, words);
     reply(rx, cx, move |r, done, cx| {
         if r.rset.of != user {
             return;
@@ -538,7 +538,7 @@ fn set_maturity(r: &mut Root, level: String, cx: &mut Context<Root>) {
     r.rset.gated = None;
     let before = std::mem::replace(&mut m.now, level.clone());
     r.rset.saving = Some("maturity");
-    let rx = roblox::run(move || roblox::set_maturity(&cookie, &level));
+    let rx = crate::requests::set_maturity(cookie, level);
     reply(rx, cx, move |r, done, cx| {
         if r.rset.of != user {
             return;
@@ -564,7 +564,7 @@ pub fn unlock_pin(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.rset.unlocking = true;
     r.rset.pin_said = None;
     r.rs_pin.update(cx, |s, cx| s.set_value("", window, cx));
-    let rx = roblox::run(move || roblox::unlock_pin(&cookie, &pin));
+    let rx = crate::requests::unlock_pin(cookie, pin);
     reply(rx, cx, move |r, done, cx| {
         if r.rset.of != user {
             return;
@@ -584,7 +584,7 @@ pub fn unlock_pin(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 /// Locked again before the unlock runs out (Roblox's padlock).
 fn lock_pin(r: &mut Root, cx: &mut Context<Root>) {
     let Some((_, user, cookie)) = friends::signed(r) else { return };
-    let rx = roblox::run(move || roblox::lock_pin(&cookie));
+    let rx = crate::requests::lock_pin(cookie);
     reply(rx, cx, move |r, done, cx| {
         if r.rset.of == user && done.is_ok() {
             r.rset.pin = Some(roblox::Pin { on: true, left: None });
@@ -1046,7 +1046,7 @@ fn violations_card(root: &Root, cx: &mut Context<Root>) -> Div {
 
 fn load_violations(r: &mut Root, cx: &mut Context<Root>) {
     let Some((_, user, cookie)) = friends::signed(r) else { return };
-    let rx = roblox::run(move || roblox::violations(&cookie, user));
+    let rx = crate::requests::violations(cookie, user);
     reply(rx, cx, move |r, got, cx| {
         if r.rset.of == user {
             r.rset.violations = Some(got);
@@ -1077,7 +1077,7 @@ fn start_appeal(r: &mut Root, v: roblox::Violation, review: bool, window: &mut W
         st.set_value("", window, cx);
         st.set_placeholder(hint, window, cx);
     });
-    let rx = roblox::run(move || roblox::appeal_ok(&cookie, user, &id));
+    let rx = crate::requests::appeal_ok(cookie, user, id);
     cx.spawn_in(window, async move |this, cx| {
         let got = rx.await;
         let _ = this.update_in(cx, |r, window, _| {
@@ -1172,7 +1172,7 @@ fn send_appeal(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let (name, ty) = (a.of.name.clone(), a.ty.clone());
     let message = if a.review { String::new() } else { message };
     window.refresh();
-    let rx = roblox::run(move || roblox::send_appeal(&cookie, user, &name, &ty, &message));
+    let rx = crate::requests::send_appeal(cookie, user, name, ty, message);
     cx.spawn_in(window, async move |this, cx| {
         let got = rx.await.unwrap_or_else(|_| Err(String::new()));
         let _ = this.update_in(cx, |r, window, cx| {

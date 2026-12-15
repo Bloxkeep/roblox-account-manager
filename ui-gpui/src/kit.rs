@@ -102,6 +102,38 @@ fn ground(radius: f32, round: bool, (bg, hot): (Hsla, Hsla), (edge, edge_hot): (
     })
 }
 
+/// Keep both lines under a game cover legible over a scene, including when panels are transparent.
+/// The backing starts behind the cover's lower corners so it never covers the art or its hover clip.
+pub struct GameCaption {
+    pub ground: Option<Hsla>,
+    pub inset: f32,
+    pub secondary: Hsla,
+}
+
+impl GameCaption {
+    pub fn new() -> Self {
+        if backdrop().is_none() {
+            return Self { ground: None, inset: 0., secondary: c(MUTED) };
+        }
+        let ground = Hsla { a: if light() { 0.91 } else { 0.84 }, ..solid_panel() };
+        Self { ground: Some(ground), inset: 10., secondary: on_picture(0.88) }
+    }
+
+    pub fn tile(&self, id: impl Into<ElementId>, art_h: f32, pad: f32) -> Hot {
+        let tile = hot(id);
+        let Some(ground) = self.ground else { return tile };
+        tile.relative().text_color(on_picture(1.)).child(
+            div().absolute().top(px(pad + art_h - R_L)).left(px(pad)).right(px(pad))
+                .bottom(px((pad - 2.).max(0.))).rounded_b(px(R_L)).bg(ground),
+        )
+    }
+
+    // Share the space above the text with the bottom edge without changing the grid's row height.
+    pub fn gap(&self, plain: f32) -> f32 {
+        if self.ground.is_some() { 6. } else { plain }
+    }
+}
+
 /// Anything else you point at and press (a row, a pill, a card, a menu's line): a div whose ground eases in under the
 /// mouse and deepens while pressed, a tab stop like every control. Styled and given children and clicks as a div is.
 #[derive(IntoElement)]

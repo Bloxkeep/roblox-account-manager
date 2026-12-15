@@ -6,7 +6,9 @@
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use serde_json::json;
+#[cfg(feature="shot")]
+use serde_json::Value;
 
 use crate::{i18n::I18n, images, kit::*, shell::Root, theme::*};
 
@@ -29,7 +31,7 @@ pub struct Tray {
     i18n: I18n,
     mode: String,
     opened: i64,
-    state: Value,
+    state: TrayState,
     page: Page,
     /// "Close N windows?" until then, back to "Close all" after.
     confirm_until: Option<Instant>,
@@ -40,12 +42,9 @@ pub struct Tray {
 }
 
 /// A "tray" event from the core: the tray's window drawn with it, made the first time.
-pub fn show(r: &mut Root, data: &Value, cx: &mut Context<Root>) {
-    let mode = data.get("mode").and_then(Value::as_str).unwrap_or("panel").to_string();
-    let opened = data.get("opened").and_then(Value::as_i64).unwrap_or(0);
-    let state = data.get("state").cloned().unwrap_or(Value::Null);
-    // (Its words in the language the core says; the app's own words, copied once, when the window is made.)
-    let lang = data.get("language").and_then(Value::as_str).map_or(r.i18n.lang, crate::lang::known);
+pub fn show(r: &mut Root, data: TrayView, cx: &mut Context<Root>) {
+    let TrayView { mode, opened, state, language, .. } = data;
+    let lang = crate::lang::known(&language);
     if let Some(h) = r.tray {
         let (m, s) = (mode.clone(), state.clone());
         if h.update(cx, move |t, window, cx| t.set(lang, m, opened, s, window, cx)).is_ok() {
@@ -104,13 +103,13 @@ struct NoCore;
 #[allow(dead_code)]
 impl NoCore {
     fn attach(&self, _: isize) {}
-    fn act(&self, _: &Value) {}
+    fn act(&self, _: TrayAction) {}
     fn on_deactivate(&self) {}
     fn on_size(&self, _: i32, _: i32, _: i32, _: i32, _: i32) {}
 }
 
 impl Tray {
-    fn new(i18n: I18n, mode: String, opened: i64, state: Value, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(i18n: I18n, mode: String, opened: i64, state: TrayState, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         // Something else clicked: it goes (the core hides it). Shown: the keyboard on it, for Esc and Tab.
         let active = cx.observe_window_activation(window, |t, window, cx| {
@@ -124,7 +123,7 @@ impl Tray {
     }
 
     /// What the core sent: a new opening starts on the first page; the refresh keeps the page, unless its list emptied.
-    fn set(&mut self, lang: &str, mode: String, opened: i64, state: Value, window: &mut Window, cx: &mut Context<Self>) {
+    fn set(&mut self, lang: &str, mode: String, opened: i64, state: TrayState, window: &mut Window, cx: &mut Context<Self>) {
         if opened != self.opened || mode != self.mode {
             self.page = Page::Home;
             self.confirm_until = None;
@@ -133,30 +132,18 @@ impl Tray {
         self.mode = mode;
         self.opened = opened;
         self.state = state;
-        let open = self.flag("open");
-        let empty = |k: &str| self.state.get(k).and_then(Value::as_array).is_none_or(Vec::is_empty);
-        if (self.page == Page::Accounts && (!open || empty("accounts"))) || (self.page == Page::Presets && (!open || empty("presets"))) || (self.page == Page::Macros && (!open || empty("macros"))) {
+        let open = self.state.open;
+        if (self.page == Page::Accounts && (!open || self.state.accounts.is_empty())) || (self.page == Page::Presets && (!open || self.state.presets.is_empty())) || (self.page == Page::Macros && (!open || self.state.macros.is_empty())) {
             self.page = Page::Home;
         }
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
-    fn flag(&self, k: &str) -> bool {
-        self.state.get(k).and_then(Value::as_bool).unwrap_or(false)
-    }
-    fn num(&self, k: &str) -> i64 {
-        self.state.get(k).and_then(Value::as_f64).unwrap_or(0.) as i64
-    }
-    fn list(&self, k: &str) -> Vec<Value> {
-        self.state.get(k).and_then(Value::as_array).cloned().unwrap_or_default()
-    }
-    fn multi(&self) -> &str {
-        self.state.get("multi").and_then(Value::as_str).unwrap_or("off")
-    }
+    fn multi(&self) -> &str { &self.state.multi }
     /// Switched from here: with Multi-Roblox only, both ways; with a vault, only off (on asks first, in Bloxkeep).
     fn can_switch(&self, on: bool) -> bool {
-        self.flag("multiOnly") || (on && self.flag("open"))
+        self.state.multi_only || (on && self.state.open)
     }
     fn t(&self, k: &str) -> String {
         self.i18n.t(k)
@@ -165,8 +152,8 @@ impl Tray {
         self.i18n.tn(k, n, &[])
     }
 
-    fn act(&mut self, a: Value) {
-        to_core(move |t| t.act(&a));
+    fn act(&mut self, a: TrayAction) {
+        to_core(move |t| t.act(a));
     }
 
     fn go(&mut self, p: Page, cx: &mut Context<Self>) {
@@ -178,8 +165,8 @@ impl Tray {
     // ── Parts ──────────────────────────────────────────────────────────────────────────────────────────────────────
     /// Bloxkeep's logo and name, with what is going on under it (the menu's own line, with Multi-Roblox's light).
     fn head(&self, line: Option<String>, dot: bool, end: Option<AnyElement>) -> Div {
-        let count = self.num("robloxCount");
-        let status = line.unwrap_or_else(|| if count > 0 { self.i18n.tn("tray.status", count, &[("ram", &ram(self.num("ramMb")))]) } else { self.t("tray.none") });
+        let count = self.state.roblox_count;
+        let status = line.unwrap_or_else(|| if count > 0 { self.i18n.tn("tray.status", count, &[("ram", &ram(self.state.ram_mb))]) } else { self.t("tray.none") });
         let dot_tone = match self.multi() {
             "ready" => c(OK),
             "notReady" => c(WARN),
@@ -260,11 +247,11 @@ impl Tray {
     /// The accounts to play as (a running one can't be picked: "Playing").
     fn account_rows(&self, small: bool, cx: &mut Context<Self>) -> Div {
         let mut list = div().flex().flex_col().gap(px(2.));
-        for (i, a) in self.list("accounts").iter().enumerate() {
-            let name = a.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-            let id = a.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-            let running = a.get("running").and_then(Value::as_bool).unwrap_or(false);
-            let face = self.avatar(&name, a.get("avatar").and_then(Value::as_str), if small { 26. } else { 32. }, cx);
+        for (i, a) in self.state.accounts.iter().enumerate() {
+            let name = a.name.clone();
+            let id = bk_base::base::Guid::parse_str(&a.id).unwrap_or_default();
+            let running = a.running;
+            let face = self.avatar(&name, a.avatar.as_deref(), if small { 26. } else { 32. }, cx);
             list = list.child(
                 div()
                     .id(("tray-acc", i))
@@ -278,7 +265,7 @@ impl Tray {
                     .rounded(px(11.))
                     .when(running, |d| d.opacity(0.55))
                     .when(!running, |d| {
-                        d.cursor_pointer().hover(|d| d.bg(ca(WHITE, 0.06))).on_click(cx.listener(move |t, _, _, _| t.act(json!({ "what": "account", "id": id }))))
+                        d.cursor_pointer().hover(|d| d.bg(ca(WHITE, 0.06))).on_click(cx.listener(move |t, _, _, _| t.act(TrayAction::Account { id })))
                     })
                     .child(face)
                     .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
@@ -290,12 +277,12 @@ impl Tray {
 
     // ── The quick panel (left click) ───────────────────────────────────────────────────────────────────────────────
     fn panel(&mut self, cx: &mut Context<Self>) -> Div {
-        let mini_open = self.flag("miniOpen");
+        let mini_open = self.state.mini_open;
         let head_keys = div()
             .flex()
             .gap(px(2.))
-            .child(self.icon_button("tray-mini", "screens", mini_open, false, false, self.t("tray.mini"), cx, |t, _| t.act(json!({ "what": "mini" }))))
-            .child(self.icon_button("tray-open", "external", false, false, false, self.t("tray.open"), cx, |t, _| t.act(json!({ "what": "open" }))))
+            .child(self.icon_button("tray-mini", "screens", mini_open, false, false, self.t("tray.mini"), cx, |t, _| t.act(TrayAction::Mini)))
+            .child(self.icon_button("tray-open", "external", false, false, false, self.t("tray.open"), cx, |t, _| t.act(TrayAction::Open)))
             .into_any_element();
         let head = self.head(None, false, Some(head_keys));
         let body = div().w(px(PANEL_W)).p(px(14.)).flex().flex_col().gap(px(12.));
@@ -307,9 +294,9 @@ impl Tray {
                 self.account_rows(false, cx)
             } else {
                 let mut l = div().flex().flex_col().gap(px(2.));
-                for (i, p) in self.list("presets").iter().enumerate() {
-                    let id = p.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-                    let name = p.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+                for (i, p) in self.state.presets.iter().enumerate() {
+                    let id = bk_base::base::Guid::parse_str(&p.id).unwrap_or_default();
+                    let name = p.name.clone();
                     l = l.child(
                         div()
                             .id(("tray-preset", i))
@@ -324,7 +311,7 @@ impl Tray {
                             .hover(|d| d.bg(ca(WHITE, 0.06)))
                             .child(div().size(px(32.)).flex_none().rounded(px(9.)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("layers", 16., c(TEXT_2))))
                             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
-                            .on_click(cx.listener(move |t, _, _, _| t.act(json!({ "what": "preset", "id": id })))),
+                            .on_click(cx.listener(move |t, _, _, _| t.act(TrayAction::Preset { id }))),
                     );
                 }
                 l
@@ -334,8 +321,8 @@ impl Tray {
 
         let multi = self.multi().to_string();
         let on = multi != "off";
-        let open = self.flag("open");
-        let multi_only = self.flag("multiOnly");
+        let open = self.state.open;
+        let multi_only = self.state.multi_only;
         let locked = !open && !multi_only;
         let switchable = self.can_switch(on) && !(multi == "notReady" && open);
         let sub = if !self.can_switch(on) && locked {
@@ -381,12 +368,12 @@ impl Tray {
             .child(switch_look(on, multi == "notReady"))
             .on_click(cx.listener(move |t, _, _, _| {
                 t.act(if switchable {
-                    json!({ "what": "multi", "on": on })
+                    TrayAction::Multi { on }
                 } else if !on && open {
                     // On asks first: Bloxkeep opens with Multi-Roblox's question (it only opened).
-                    json!({ "what": "multiAsk" })
+                    TrayAction::MultiAsk
                 } else {
-                    json!({ "what": "open" })
+                    TrayAction::Open
                 })
             }));
 
@@ -415,14 +402,14 @@ impl Tray {
                         .hover(|d| d.bg(ca(WHITE, 0.06)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(self.t("tray.unlock"))
-                        .on_click(cx.listener(|t, _, _, _| t.act(json!({ "what": "open" })))),
+                        .on_click(cx.listener(|t, _, _, _| t.act(TrayAction::Open))),
                 )
         } else {
-            let count = self.num("robloxCount");
+            let count = self.state.roblox_count;
             let confirming = self.confirm_until.is_some_and(|u| u > Instant::now());
             let can_close = count > 0 && (open || multi_only);
-            let clients = self.list("clients");
-            let shown: Vec<&Value> = if clients.len() > MAX_CLIENTS { clients.iter().take(MAX_CLIENTS - 1).collect() } else { clients.iter().collect() };
+            let clients = &self.state.clients;
+            let shown: Vec<&bk_base::events::TrayClient> = if clients.len() > MAX_CLIENTS { clients.iter().take(MAX_CLIENTS - 1).collect() } else { clients.iter().collect() };
             let label = div()
                 .flex()
                 .items_center()
@@ -448,7 +435,7 @@ impl Tray {
                             .on_click(cx.listener(move |t, _, _, cx| {
                                 if t.confirm_until.is_some_and(|u| u > Instant::now()) {
                                     t.confirm_until = None;
-                                    t.act(json!({ "what": "closeAll" }));
+                                    t.act(TrayAction::CloseAll);
                                 } else {
                                     // "Close N windows?" goes back to "Close all" after four seconds.
                                     t.confirm_until = Some(Instant::now() + std::time::Duration::from_secs(4));
@@ -467,15 +454,15 @@ impl Tray {
             } else {
                 let mut l = div().flex().flex_col().gap(px(2.));
                 for (i, cl) in shown.iter().enumerate() {
-                    let name = cl.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-                    let game = cl.get("game").and_then(Value::as_str).unwrap_or_default().to_string();
-                    let pid = cl.get("pid").and_then(Value::as_i64).unwrap_or(0);
-                    let id = cl.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-                    let mb = cl.get("ramMb").and_then(Value::as_f64).unwrap_or(0.) as i64;
+                    let name = cl.name.clone();
+                    let game = cl.game.clone();
+                    let pid = cl.pid;
+                    let id = bk_base::base::Guid::parse_str(&cl.id).unwrap_or_default();
+                    let mb = cl.ram_mb;
                     let group = SharedString::from(format!("tray-client-{i}"));
-                    let face = self.avatar(&name, cl.get("avatar").and_then(Value::as_str), 32., cx);
-                    let show_key = self.icon_button(("tray-show", i), "eye", false, true, false, self.t("tray.show"), cx, move |t, _| t.act(json!({ "what": "show", "pid": pid })));
-                    let close_key = self.icon_button(("tray-x", i), "x", false, true, true, self.t("tray.close"), cx, move |t, _| t.act(json!({ "what": "closeClient", "id": id })));
+                    let face = self.avatar(&name, cl.avatar.as_deref(), 32., cx);
+                    let show_key = self.icon_button(("tray-show", i), "eye", false, true, false, self.t("tray.show"), cx, move |t, _| t.act(TrayAction::Show { pid }));
+                    let close_key = self.icon_button(("tray-x", i), "x", false, true, true, self.t("tray.close"), cx, move |t, _| t.act(TrayAction::CloseClient { id }));
                     l = l.child(
                         div()
                             .id(("tray-client", i))
@@ -498,7 +485,7 @@ impl Tray {
                                     .px(px(8.))
                                     .py(px(6.))
                                     .cursor_pointer()
-                                    .on_click(cx.listener(move |t, _, _, _| t.act(json!({ "what": "show", "pid": pid }))))
+                                    .on_click(cx.listener(move |t, _, _, _| t.act(TrayAction::Show { pid })))
                                     .child(face)
                                     .child(
                                         div()
@@ -529,7 +516,7 @@ impl Tray {
                             .cursor_pointer()
                             .hover(|d| d.bg(ca(WHITE, 0.06)))
                             .child(self.i18n.tv("tray.more", &[("n", &more.to_string())]))
-                            .on_click(cx.listener(|t, _, _, _| t.act(json!({ "what": "open" })))),
+                            .on_click(cx.listener(|t, _, _, _| t.act(TrayAction::Open))),
                     );
                 }
                 l
@@ -537,7 +524,6 @@ impl Tray {
             div().flex().flex_col().gap(px(4.)).child(label).child(div().id("tray-clients").max_h(px(340.)).overflow_y_scroll().child(list))
         };
 
-        let has = |k: &str| open && !self.list(k).is_empty();
         let tile = |id: &'static str, name: &'static str, label: String, primary: bool| {
             div()
                 .id(id)
@@ -563,12 +549,12 @@ impl Tray {
         let tiles = div()
             .flex()
             .gap(px(8.))
-            .when(has("accounts"), |d| d.child(tile("tray-play", "play", self.t("tray.play"), true).on_click(cx.listener(|t, _, _, cx| t.go(Page::Accounts, cx)))))
-            .when(has("presets"), |d| d.child(tile("tray-presets", "layers", self.t("tray.presets"), false).on_click(cx.listener(|t, _, _, cx| t.go(Page::Presets, cx)))))
+            .when(open && !self.state.accounts.is_empty(), |d| d.child(tile("tray-play", "play", self.t("tray.play"), true).on_click(cx.listener(|t, _, _, cx| t.go(Page::Accounts, cx)))))
+            .when(open && !self.state.presets.is_empty(), |d| d.child(tile("tray-presets", "layers", self.t("tray.presets"), false).on_click(cx.listener(|t, _, _, cx| t.go(Page::Presets, cx)))))
             .child(
                 tile("tray-new", "userPlus", self.t("tray.new"), false)
                     .tooltip(move |_, cx| cx.new(|_| Tip(new_tip.clone())).into())
-                    .on_click(cx.listener(|t, _, _, _| t.act(json!({ "what": "newRoblox" })))),
+                    .on_click(cx.listener(|t, _, _, _| t.act(TrayAction::NewRoblox))),
             );
         body.child(head).child(multi_row).child(middle).child(tiles)
     }
@@ -603,9 +589,9 @@ impl Tray {
         let body = div().w(px(MENU_W)).p(px(6.)).flex().flex_col();
         let multi = self.multi().to_string();
         let on = multi != "off";
-        let open = self.flag("open");
-        let multi_only = self.flag("multiOnly");
-        let count = self.num("robloxCount");
+        let open = self.state.open;
+        let multi_only = self.state.multi_only;
+        let count = self.state.roblox_count;
         match self.page {
             Page::Accounts => {
                 let back = self.back(self.t("tray.playAs"), cx);
@@ -614,10 +600,10 @@ impl Tray {
             Page::Presets => {
                 let back = self.back(self.t("tray.runPreset"), cx);
                 let mut l = div().flex().flex_col().gap(px(2.));
-                for (i, p) in self.list("presets").iter().enumerate() {
-                    let id = p.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-                    let name = p.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-                    l = l.child(self.item(("tray-mp", i), "layers", name, None, false, false, false, false, cx, move |t, _| t.act(json!({ "what": "preset", "id": id }))));
+                for (i, p) in self.state.presets.iter().enumerate() {
+                    let id = bk_base::base::Guid::parse_str(&p.id).unwrap_or_default();
+                    let name = p.name.clone();
+                    l = l.child(self.item(("tray-mp", i), "layers", name, None, false, false, false, false, cx, move |t, _| t.act(TrayAction::Preset { id })));
                 }
                 return body.child(back).child(div().id("tray-list").max_h(px(340.)).overflow_y_scroll().child(l));
             }
@@ -625,11 +611,11 @@ impl Tray {
             Page::Macros => {
                 let back = self.back(self.t("tray.macros"), cx);
                 let mut l = div().flex().flex_col().gap(px(2.));
-                for (i, m) in self.list("macros").iter().enumerate() {
-                    let id = m.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-                    let name = m.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-                    let shown = m.get("shown").and_then(Value::as_bool).unwrap_or(false);
-                    let state = m.get("state").and_then(Value::as_str).unwrap_or(if shown { "ready" } else { "off" });
+                for (i, m) in self.state.macros.iter().enumerate() {
+                    let id = bk_base::base::Guid::parse_str(&m.id).unwrap_or_default();
+                    let name = m.name.clone();
+                    let shown = m.shown;
+                    let state = m.state.as_str();
                     let dot = match state {
                         "ready" | "running" => c(OK),
                         "paused" => c(WARN),
@@ -652,26 +638,26 @@ impl Tray {
                             .child(div().flex_1().min_w_0().truncate().child(name))
                             .when(shown, |d| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(self.t("tray.shown"))))
                             .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-                            .on_click(cx.listener(move |t, _, _, _| t.act(json!({ "what": "panel", "id": id })))),
+                            .on_click(cx.listener(move |t, _, _, _| t.act(TrayAction::Panel { id }))),
                     );
                 }
                 return body.child(back).child(div().id("tray-list").max_h(px(340.)).overflow_y_scroll().child(l));
             }
             Page::Multi => {
                 let back = self.back("Multi-Roblox".into(), cx);
-                let fix = (multi == "notReady" && open && !multi_only).then(|| self.item("tray-fix", "wrench", self.t("tray.fix"), None, false, false, false, false, cx, |t, _| t.act(json!({ "what": "open" }))));
+                let fix = (multi == "notReady" && open && !multi_only).then(|| self.item("tray-fix", "wrench", self.t("tray.fix"), None, false, false, false, false, cx, |t, _| t.act(TrayAction::Open)));
                 let switch = if self.can_switch(on) {
                     self.item("tray-switch", "power", self.t(if on { "tray.turnOff" } else { "tray.turnOn" }), None, false, false, false, false, cx, move |t, _| {
-                        t.act(if !on && open && !multi_only { json!({ "what": "multiAsk" }) } else { json!({ "what": "multi", "on": on }) })
+                        t.act(if !on && open && !multi_only { TrayAction::MultiAsk } else { TrayAction::Multi { on } })
                     })
                 } else {
-                    self.item("tray-switch", if !open { "lock" } else { "external" }, self.t(if !open { "tray.unlockToChange" } else { "tray.openToTurnOn" }), None, false, false, false, false, cx, |t, _| t.act(json!({ "what": "open" })))
+                    self.item("tray-switch", if !open { "lock" } else { "external" }, self.t(if !open { "tray.unlockToChange" } else { "tray.openToTurnOn" }), None, false, false, false, false, cx, |t, _| t.act(TrayAction::Open))
                 };
                 return body.child(back).children(fix).child(switch);
             }
             Page::Close => {
                 let back = self.back(self.t("tray.closeAllRoblox"), cx);
-                let close = self.item("tray-close-n", "x", self.tn("tray.closeN", count), None, false, false, false, true, cx, |t, _| t.act(json!({ "what": "closeAll" })));
+                let close = self.item("tray-close-n", "x", self.tn("tray.closeN", count), None, false, false, false, true, cx, |t, _| t.act(TrayAction::CloseAll));
                 return body.child(back).child(close);
             }
             Page::Home => {}
@@ -690,19 +676,18 @@ impl Tray {
             short
         };
         let can_close = count > 0 && (open || multi_only);
-        let has = |k: &str| open && !self.list(k).is_empty();
-        let mini_open = self.flag("miniOpen");
+        let mini_open = self.state.mini_open;
         let head = self.head(Some(line), true, None).px(px(8.)).pt(px(8.)).pb(px(10.));
-        let open_item = self.item("tray-i-open", "external", self.t("tray.open"), None, false, false, true, false, cx, |t, _| t.act(json!({ "what": "open" })));
-        let mini_item = self.item("tray-i-mini", "screens", self.t("tray.mini"), None, false, mini_open, false, false, cx, |t, _| t.act(json!({ "what": "mini" })));
-        let play = has("accounts").then(|| self.item("tray-i-play", "play", self.t("tray.playAs"), None, true, false, false, false, cx, |t, cx| t.go(Page::Accounts, cx)));
-        let presets = has("presets").then(|| self.item("tray-i-presets", "layers", self.t("tray.runPreset"), None, true, false, false, false, cx, |t, cx| t.go(Page::Presets, cx)));
-        let macros = has("macros").then(|| self.item("tray-i-macros", "keyboard", self.t("tray.macros"), None, true, false, false, false, cx, |t, cx| t.go(Page::Macros, cx)));
+        let open_item = self.item("tray-i-open", "external", self.t("tray.open"), None, false, false, true, false, cx, |t, _| t.act(TrayAction::Open));
+        let mini_item = self.item("tray-i-mini", "screens", self.t("tray.mini"), None, false, mini_open, false, false, cx, |t, _| t.act(TrayAction::Mini));
+        let play = (open && !self.state.accounts.is_empty()).then(|| self.item("tray-i-play", "play", self.t("tray.playAs"), None, true, false, false, false, cx, |t, cx| t.go(Page::Accounts, cx)));
+        let presets = (open && !self.state.presets.is_empty()).then(|| self.item("tray-i-presets", "layers", self.t("tray.runPreset"), None, true, false, false, false, cx, |t, cx| t.go(Page::Presets, cx)));
+        let macros = (open && !self.state.macros.is_empty()).then(|| self.item("tray-i-macros", "keyboard", self.t("tray.macros"), None, true, false, false, false, cx, |t, cx| t.go(Page::Macros, cx)));
         let new_tip: SharedString = self.t("tray.newTip").into();
-        let new_item = self.item("tray-i-new", "userPlus", self.t("tray.newWindow"), None, false, false, false, false, cx, |t, _| t.act(json!({ "what": "newRoblox" }))).tooltip(move |_, cx| cx.new(|_| Tip(new_tip.clone())).into());
+        let new_item = self.item("tray-i-new", "userPlus", self.t("tray.newWindow"), None, false, false, false, false, cx, |t, _| t.act(TrayAction::NewRoblox)).tooltip(move |_, cx| cx.new(|_| Tip(new_tip.clone())).into());
         // Switched right here when it can be (a tick while on); otherwise, or to fix it, its own page.
         let multi_item = if self.can_switch(on) && !(multi == "notReady" && open && !multi_only) {
-            self.item("tray-i-multi", "copy", "Multi-Roblox".into(), (multi == "notReady").then(|| self.t("tray.notReady")), false, on, false, false, cx, move |t, _| t.act(json!({ "what": "multi", "on": on })))
+            self.item("tray-i-multi", "copy", "Multi-Roblox".into(), (multi == "notReady").then(|| self.t("tray.notReady")), false, on, false, false, cx, move |t, _| t.act(TrayAction::Multi { on }))
         } else {
             let v = self.t(match multi.as_str() {
                 "ready" => "tray.on",
@@ -712,7 +697,7 @@ impl Tray {
             self.item("tray-i-multi", "copy", "Multi-Roblox".into(), Some(v), true, false, false, false, cx, |t, cx| t.go(Page::Multi, cx))
         };
         let close = can_close.then(|| self.item("tray-i-close", "x", self.t("tray.closeAllRoblox"), Some(count.to_string()), true, false, false, false, cx, |t, cx| t.go(Page::Close, cx)));
-        let quit = self.item("tray-i-quit", "power", self.t("tray.quit"), None, false, false, false, false, cx, |t, _| t.act(json!({ "what": "quit" })));
+        let quit = self.item("tray-i-quit", "power", self.t("tray.quit"), None, false, false, false, false, cx, |t, _| t.act(TrayAction::Quit));
         body.child(head)
             .child(Self::sep())
             .child(open_item)
@@ -777,7 +762,7 @@ impl Render for Tray {
                     if t.page != Page::Home {
                         t.go(Page::Home, cx);
                     } else {
-                        t.act(json!({ "what": "hide" }));
+                        t.act(TrayAction::Hide);
                     }
                     cx.stop_propagation();
                 }
@@ -844,7 +829,7 @@ pub fn shot_layer(r: &Root, window: &mut Window, cx: &mut Context<Root>) -> Opti
             };
             let i18n = r.i18n.clone();
             let t = cx.new(|cx| {
-                let mut t = Tray::new(i18n, mode.into(), 1, state, window, cx);
+                let mut t = Tray::new(i18n, mode.into(), 1, serde_json::from_value(state).expect("tray fixture"), window, cx);
                 t.page = page;
                 t
             });
@@ -893,7 +878,7 @@ pub fn window_check(out: std::path::PathBuf, assets: std::path::PathBuf) {
             "presets": [{ "id": "p1", "name": "Farm squad" }], "macros": [], "accounts": [{ "id": "a1", "name": "player_one", "running": false }],
             "clients": [{ "id": "a1", "name": "player_one", "game": "A game", "pid": 1, "ramMb": 1070 }],
         });
-        let made = cx.open_window_sync(window_options(), move |window, cx| cx.new(|cx| Tray::new(words, "menu".into(), 1, state, window, cx)));
+        let made = cx.open_window_sync(window_options(), move |window, cx| cx.new(|cx| Tray::new(words, "menu".into(), 1, serde_json::from_value(state).expect("tray fixture"), window, cx)));
         let h = made.as_ref().ok().and_then(|w| w.update(cx, |_, window, _| crate::hwnd_of(window)).ok().flatten()).unwrap_or(0);
         let made_err = made.as_ref().err().map(|e| e.to_string());
         cx.spawn(async move |cx| {
@@ -990,3 +975,5 @@ pub fn window_check(out: std::path::PathBuf, assets: std::path::PathBuf) {
         .detach();
     });
 }
+
+use bk_base::events::{TrayState, TrayView, TrayAction};

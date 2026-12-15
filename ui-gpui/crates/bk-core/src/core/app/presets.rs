@@ -530,9 +530,9 @@ impl App {
     }
 
     /// The page's command: the same run, typed for the dispatcher (the schedule calls `start_preset`).
-    pub async fn run_preset(self: &Rc<Self>, id: Guid, force: bool) -> Res<Value> {
+    pub async fn run_preset(self: &Rc<Self>, id: Guid, force: bool) -> Res<bk_base::reply::LaunchResult> {
         let result = self.start_preset(id, force).await?;
-        Ok(serde_json::to_value(result)?)
+        Ok(result)
     }
 
     /// Opens the preset's remaining accounts in order through the dock's Play launch (same waits, warnings, Stop, progress).

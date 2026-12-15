@@ -104,7 +104,7 @@ fn start_compose(r: &mut Root, with: i64, name: String, counter: Option<(i64, Tr
     cx.notify();
     for (user, theirs) in [(me, false), (with, true)] {
         let c = cookie.clone();
-        let rx = roblox::run(move || roblox::tradables(&c, user));
+        let rx = crate::requests::tradables(c, user);
         reply(rx, cx, move |r, got, cx| {
             if let Some(t) = r.inbox.compose.as_mut().filter(|t| t.with == with) {
                 if theirs { t.theirs = Some(got) } else { t.mine = Some(got) }
@@ -112,7 +112,7 @@ fn start_compose(r: &mut Root, with: i64, name: String, counter: Option<(i64, Tr
             }
         });
     }
-    let rx = roblox::run(move || roblox::can_trade_with(&cookie, with));
+    let rx = crate::requests::can_trade_with(cookie, with);
     reply(rx, cx, move |r, got, cx| {
         if let (Ok(can), Some(t)) = (got, r.inbox.compose.as_mut().filter(|t| t.with == with)) {
             t.can = Some(can);
@@ -146,7 +146,7 @@ fn trade_send(r: &mut Root, cx: &mut Context<Root>) {
     t.busy = true;
     let (with, give, take, robux, counter) = (t.with, t.give.clone(), t.take.clone(), t.robux, t.counter);
     cx.notify();
-    let rx = roblox::run(move || roblox::trade_send(&cookie, me, with, (give, robux.0), (take, robux.1), counter));
+    let rx = crate::requests::trade_send(cookie, me, with, (give, robux.0), (take, robux.1), counter);
     reply(rx, cx, move |r, got, cx| {
         if r.inbox.of != me {
             return;
@@ -412,7 +412,7 @@ fn load(r: &mut Root, tab: usize, cx: &mut Context<Root>) {
         0 => read!(roblox::talks(&cookie, user), talks),
         // The messages read: the Inbox button counts what they hold unread, so its number is one to be found here.
         1 => {
-            let rx = roblox::run(move || roblox::letters(&cookie));
+            let rx = crate::requests::letters(cookie);
             reply(rx, cx, move |r, got: Result<Vec<Letter>, String>, cx| {
                 if r.inbox.of == user {
                     if let Ok(l) = &got {
@@ -454,7 +454,7 @@ fn load(r: &mut Root, tab: usize, cx: &mut Context<Root>) {
         _ => {
             // (An answer for a list no longer shown is dropped.)
             let list = r.inbox.trade_list.min(roblox::TRADES.len() - 1);
-            let rx = roblox::run(move || roblox::trades(&cookie, roblox::TRADES[list]));
+            let rx = crate::requests::trades(cookie, roblox::TRADES[list].into());
             reply(rx, cx, move |r, got, cx| {
                 if r.inbox.of == user && r.inbox.trade_list == list {
                     r.inbox.trades = Some(got);
@@ -517,7 +517,7 @@ fn open_trade(r: &mut Root, id: i64, cx: &mut Context<Root>) {
         _ => 0,
     };
     r.inbox.trade_at = Some(id);
-    let rx = roblox::run(move || roblox::trade(&cookie, id, with));
+    let rx = crate::requests::trade(cookie, id, with);
     reply(rx, cx, move |r, got, cx| {
         if r.inbox.of == user && r.inbox.trade_at == Some(id) {
             r.inbox.trade = Some(got);
@@ -536,7 +536,7 @@ fn trade_act(r: &mut Root, accept: bool, cx: &mut Context<Root>) {
     r.inbox.trade_busy = true;
     r.inbox.trade_armed = false;
     r.inbox.trade_said = None;
-    let rx = roblox::run(move || roblox::trade_act(&cookie, id, accept));
+    let rx = crate::requests::trade_act(cookie, id, accept);
     reply(rx, cx, move |r, done, cx| {
         if r.inbox.of != user {
             return;
@@ -636,7 +636,7 @@ fn open_talk(r: &mut Root, id: String, cx: &mut Context<Root>) {
     }
     if let Some((_, user, cookie)) = friends::signed(r).filter(|s| !s.2.is_empty()) {
         let ask = id.clone();
-        let rx = roblox::run(move || roblox::seen(&cookie, &ask));
+        let rx = crate::requests::seen(cookie, ask);
         // Roblox not told: the chat's unread count comes back (it is still unread there).
         cx.spawn(async move |this, cx| {
             if matches!(rx.await, Ok(Ok(()))) || was == 0 {
@@ -663,7 +663,7 @@ fn open_talk(r: &mut Root, id: String, cx: &mut Context<Root>) {
 fn read_lines(r: &mut Root, cx: &mut Context<Root>) {
     let (Some(id), Some((_, user, cookie))) = (r.inbox.talk_at.clone(), friends::signed(r)) else { return };
     let ask = id.clone();
-    let rx = roblox::run(move || roblox::lines(&cookie, &ask));
+    let rx = crate::requests::lines(cookie, ask);
     reply(rx, cx, move |r, got, cx| {
         if r.inbox.of == user && r.inbox.talk_at.as_deref() == Some(id.as_str()) {
             // Lines that fail to come again leave the ones shown.
@@ -685,7 +685,7 @@ pub fn say(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.inbox.saying = true;
     cx.notify();
     let (ask, said) = (id.clone(), words.clone());
-    let rx = roblox::run(move || roblox::say(&cookie, &ask, &said));
+    let rx = crate::requests::say(cookie, ask, said);
     cx.spawn_in(window, async move |this, cx| {
         let done = rx.await.unwrap_or_else(|_| Err(String::new()));
         let _ = this.update_in(cx, |r, window, cx| {
@@ -859,7 +859,7 @@ fn open(r: &mut Root, id: i64, cx: &mut Context<Root>) {
         crate::pages::games::letter_read(r);
         // A hidden shot's messages aren't Roblox's to mark (no sign-in there).
         if !cookie.is_empty() {
-            drop(roblox::run(move || roblox::mark_read(&cookie, id)));
+            drop(crate::requests::mark_read(cookie, id));
         }
     }
     cx.notify();

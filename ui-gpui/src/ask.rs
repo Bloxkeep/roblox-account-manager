@@ -6,7 +6,6 @@ use std::future::Future;
 
 use futures::channel::oneshot::Receiver;
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
 
 use crate::shell::Root;
 
@@ -62,9 +61,9 @@ impl Root {
     }
 
     /// A command whose answer matters: what it returns goes to `done`; a refusal is said in a toast.
-    pub fn ask(&mut self, cmd: Cmd, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value) + 'static) {
+    pub fn ask_typed<T: bk_base::reply::FromReply>(&mut self, cmd: Cmd, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, T) + 'static) {
         let Some(link) = self.link.clone() else { return };
-        answer(link.call(cmd), cx, |r, got, cx| {
+        answer(link.typed(cmd), cx, |r, got, cx| {
             match got {
                 Ok(Ok(v)) => done(r, v),
                 Ok(Err(e)) => r.say(e, "bad"),
@@ -75,12 +74,12 @@ impl Root {
     }
 
     /// `ask` for a button that must not send twice (app.js's guards): pressed again before the answer, nothing.
-    pub fn ask_once(&mut self, key: &'static str, cmd: Cmd, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value) + 'static) {
+    pub fn ask_once(&mut self, key: &'static str, cmd: Cmd, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, ()) + 'static) {
         if self.link.is_none() || !self.in_flight.insert(key) {
             return;
         }
         let Some(link) = self.link.clone() else { return };
-        answer(link.call(cmd), cx, move |r, got, cx| {
+        answer(link.typed::<()>(cmd), cx, move |r, got, cx| {
             r.in_flight.remove(key);
             match got {
                 Ok(Ok(v)) => done(r, v),

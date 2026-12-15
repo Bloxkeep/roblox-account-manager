@@ -13,7 +13,6 @@ use std::{
 };
 
 use bk_base::page_msg::{MiniAct, PageAct};
-use serde_json::Value;
 
 use super::{
     app::App,
@@ -43,7 +42,7 @@ pub struct MiniWindow {
     failed: Cell<bool>,
     placed: Cell<bool>,
     /// What the page was last sent: the two-second refresh sends only a change.
-    sent: RefCell<Option<String>>,
+    sent: RefCell<Option<bk_base::events::MiniView>>,
     /// Its height in CSS pixels, as the person left it.
     height: Cell<i32>,
     /// Dismissed, or its page couldn't start.
@@ -194,16 +193,15 @@ impl MiniWindow {
         });
     }
 
-    fn send(&self, message: Value) {
+    fn send(&self, message: bk_base::events::MiniView) {
         if self.tool.is_disposed() || !self.tool.browser_ready() || (!self.tool.visible() && !self.showing.get()) {
             return;
         }
-        let json = message.to_string();
-        if self.sent.borrow().as_deref() == Some(json.as_str()) && self.tool.visible() && !self.showing.get() {
+        if self.sent.borrow().as_ref() == Some(&message) && self.tool.visible() && !self.showing.get() {
             return;
         }
-        *self.sent.borrow_mut() = Some(json);
-        self.tool.send_event("mini", message);
+        *self.sent.borrow_mut() = Some(message.clone());
+        self.tool.send_event(bk_base::events::ToolPayload::Mini(message));
         // Opening: shown (unseen until its page has drawn, WebToolWindow::show) once the page has what to draw, not
         // when the page says its size. A page kept from the last showing sits in a hidden window, which GPUI doesn't
         // draw, so it never said it: opened again within a minute of hiding, the window stayed away and the button

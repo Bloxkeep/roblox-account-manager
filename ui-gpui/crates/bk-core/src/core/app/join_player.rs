@@ -82,7 +82,7 @@ fn profile_link(input: &str) -> Option<&str> {
 impl App {
     /// {input, ids}: where the player is, as the selected accounts may see it: "found" (with placeId, jobId, game name),
     /// "hidden", "studio", "website", "offline" or "notFound".
-    pub async fn find_player(self: &Rc<Self>, ids: Vec<Guid>, input: String) -> Res<Value> {
+    pub async fn find_player(self: &Rc<Self>, ids: Vec<Guid>, input: String) -> Res<bk_base::reply::PlayerFound> {
         let vault = require_vault(self)?;
         let accounts = self.in_launch_order(&ids);
         if accounts.is_empty() {
@@ -94,7 +94,7 @@ impl App {
             return Err(Fail::user(l::t("Bloxkeep was locked.")));
         }
         let Some(user) = user else {
-            return Ok(serde_json::to_value(PlayerFound { status: "notFound".into(), name: input, ..Default::default() })?);
+            return Ok(PlayerFound { status: "notFound".into(), name: input, ..Default::default() });
         };
         self.remember_player(&user.name);
 
@@ -129,7 +129,7 @@ impl App {
             }
         }
         let found = status == "found";
-        Ok(serde_json::to_value(PlayerFound {
+        Ok(PlayerFound {
             status: status.to_string(),
             user_id: Some(user.id),
             name: user.name,
@@ -137,7 +137,7 @@ impl App {
             place_id: if found { seen.place_id } else { None },
             job_id: if found { seen.job_id.clone() } else { None },
             game,
-        })?)
+        })
     }
 
     /// An account that can ask Roblox where someone is: signed in to Roblox (not Roblox VNG, whose ids are another count).
@@ -283,7 +283,7 @@ impl App {
     /// find_player found, through the usual launch. With follow, their rejoins follow that player (see follow_target);
     /// the box's choice is remembered.
     #[allow(clippy::too_many_arguments)]
-    pub async fn join_server(self: &Rc<Self>, ids: Vec<Guid>, place_id: i64, job_id: &str, force: bool, follow: Option<bool>, follow_user_id: i64, follow_name: &str) -> Res<Value> {
+    pub async fn join_server(self: &Rc<Self>, ids: Vec<Guid>, place_id: i64, job_id: &str, force: bool, follow: Option<bool>, follow_user_id: i64, follow_name: &str) -> Res<bk_base::reply::LaunchResult> {
         let vault = require_vault(self)?;
         let accounts = self.in_launch_order(&ids);
         self.check_can_launch(&accounts)?;
@@ -294,7 +294,7 @@ impl App {
         }
         let delay = self.vault(|d| d.settings.launch_delay_seconds)?;
         let result = self.launch_accounts(vault, accounts, Some(target), force, delay, None, None, None, None).await?;
-        Ok(serde_json::to_value(&result)?)
+        Ok(result)
     }
 
     /// The server join_server opens, following the player it found when its box was ticked.

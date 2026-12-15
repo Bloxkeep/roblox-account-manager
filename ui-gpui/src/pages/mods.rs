@@ -6,7 +6,6 @@ use bk_base::cmd::Cmd;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
 use crate::ask::reply;
 
 use crate::{
@@ -251,13 +250,13 @@ fn restore(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return;
     }
     r.mods.restoring = true;
-    let rx = link.call(Cmd::RestoreMods);
+    let rx = link.typed::<bk_base::reply::ModRestore>(Cmd::RestoreMods);
     cx.spawn_in(window, async move |this, cx| {
         let answer = rx.await;
         let _ = this.update_in(cx, |r, _, cx| {
             r.mods.restoring = false;
             let (back, left) = match &answer {
-                Ok(Ok(v)) => (v.get("back").and_then(Value::as_i64).unwrap_or(0), v.get("left").and_then(Value::as_i64).unwrap_or(0)),
+                Ok(Ok(v)) => (v.back, v.left),
                 _ => (0, -1),
             };
             r.toast = Some(if left > 0 {
@@ -361,10 +360,10 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
 /// Installed shows it.
 fn import_file(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
-    let rx = link.call(Cmd::PickModFile);
+    let rx = link.typed::<Option<bk_base::reply::ModFile>>(Cmd::PickModFile);
     cx.spawn_in(window, async move |this, cx| {
-        let Ok(Ok(answer)) = rx.await else { return };
-        let Some(path) = answer.get("path").and_then(Value::as_str).map(std::path::PathBuf::from) else { return };
+        let Ok(Ok(Some(answer))) = rx.await else { return };
+        let path = std::path::PathBuf::from(answer.path);
         let _ = this.update(cx, |r, cx| {
             r.mods.importing = true;
             cx.notify();

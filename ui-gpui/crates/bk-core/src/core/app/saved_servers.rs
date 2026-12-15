@@ -1,7 +1,7 @@
 // AppController.SavedServers.cs: servers saved to join again (the game picker's Saved tab): a private server's link (put
 // in the game box, so Play sends the accounts there), or a code a game asks for inside it (puts the game in the box and
 // copies the code; Bloxkeep never types into Roblox).
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use super::presets::utf16_len;
@@ -41,7 +41,7 @@ impl App {
     }
 
     /// Saves a private server's link, a game's code, or both; the same link saved again updates the existing one.
-    pub fn save_server(&self, link: String, code: String, name: String, game_name: String, place_id: i64, universe_id: i64) -> Res<Value> {
+    pub fn save_server(&self, link: String, code: String, name: String, game_name: String, place_id: i64, universe_id: i64) -> Res<bk_base::state::SavedServerDto> {
         self.vault(|_| ())?;
         let link = link.trim().to_string();
         let code = code.trim().to_string();
@@ -100,7 +100,7 @@ impl App {
         let server = saved?;
         self.persist();
         self.push_state();
-        Ok(serde_json::to_value(self.saved_server_dto(&server)).unwrap_or_default())
+        Ok(self.saved_server_dto(&server))
     }
 
     pub fn delete_server(&self, id: Guid) -> Res<Value> {
@@ -119,7 +119,7 @@ impl App {
     }
 
     /// The code a saved server's game asks for, onto the clipboard: the person pastes it in the game.
-    pub fn copy_server_code(&self, id: Guid) -> Res<Value> {
+    pub fn copy_server_code(&self, id: Guid) -> Res<bk_base::reply::ServerCode> {
         let server = self
             .vault(|d| d.settings.saved_servers.iter().find(|s| s.id == id).cloned())?
             .ok_or_else(|| Fail::user(l::t("That saved server isn't there any more.")))?;
@@ -129,6 +129,6 @@ impl App {
         if !ui::copy_to_clipboard(&server.code, false) {
             return Err(Fail::user(l::t("Couldn't access the clipboard; try again.")));
         }
-        Ok(json!({ "code": server.code }))
+        Ok(bk_base::reply::ServerCode { code: server.code.clone() })
     }
 }

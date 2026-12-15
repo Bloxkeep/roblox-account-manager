@@ -414,7 +414,7 @@ impl App {
     }
 
     /// {account?, group?, limit?}: a page of the list, how many there are, and the accounts it names (for the filter).
-    pub fn activity_list(&self, account: Option<String>, group: Option<String>, limit: i64, offset: i64) -> Res<Value> {
+    pub fn activity_list(&self, account: Option<String>, group: Option<String>, limit: i64, offset: i64) -> Res<bk_base::reply::ActivityPage> {
         let shown = self.shown_activity(account, group)?;
         let limit = limit.clamp(ACTIVITY_PAGE, MAX_ACTIVITY as i64) as usize;
         // (A page further on: from `offset`, the ones before it not read.)
@@ -450,19 +450,16 @@ impl App {
             let by_place = if hide { x.2.cmp(&y.2) } else { std::cmp::Ordering::Equal };
             by_place.then_with(|| crate::core::win_kit::culture_cmp(&x.1, &y.1))
         });
-        Ok(json!({
-            "total": shown.len(),
-            "entries": page.iter().map(|e| json!({
-                "at": e.at,
-                "kind": e.kind,
-                "group": activity_group(&e.kind),
-                "tone": activity_tone(e),
-                "accountId": e.account_id,
-                "account": self.activity_account(e),
-                "text": self.activity_sentence(e, &names),
-            })).collect::<Vec<_>>(),
-            "accounts": named.iter().map(|(id, label, _)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
-        }))
+        use bk_base::reply::{ActivityPage, ActivityAccount, ActivityRow};
+        Ok(ActivityPage {
+            total: shown.len(),
+            entries: page.iter().map(|e| ActivityRow {
+                at: e.at, kind: e.kind.clone(), group: activity_group(&e.kind).into(), tone: activity_tone(e),
+                account_id: e.account_id.map(|id| id.to_string()), account: self.activity_account(e),
+                text: self.activity_sentence(e, &names),
+            }).collect(),
+            accounts: named.into_iter().map(|(id, label, _)| ActivityAccount { id: id.to_string(), label }).collect(),
+        })
     }
 
     /// Writes game names filled in on copies back to the vault's own entries (C# changed the one object).

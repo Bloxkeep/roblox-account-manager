@@ -14,10 +14,11 @@ use std::time::Duration;
 
 use indexmap::IndexMap;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use bk_base::cmd::Cmd;
+use bk_base::reply::{self, CommandReply};
 use super::accounts::BootProgress;
 use crate::core::base::{Cancel, Fail, Guid, Res, Stamp};
 use crate::core::game_target::GameTarget;
@@ -260,7 +261,7 @@ pub struct ControllerState {
     pub resumed_at: Cell<Stamp>,
     pub last_session_start: Cell<Stamp>,
     pub last_tick: Cell<Stamp>,
-    pub last_metrics: RefCell<Option<String>>,
+    pub last_metrics: RefCell<Option<bk_base::events::Metrics>>,
     pub last_state: RefCell<Option<Arc<super::state::State>>>,
     pub page_view: RefCell<Option<String>>,
     pub roblox_usage: RefCell<RobloxUsage>,
@@ -361,55 +362,110 @@ impl Default for ControllerState {
 /// What a command's method hands back, as the interface's `result` (C#'s `object?`): every method of the command table
 /// returns one of these, sync or awaited.
 pub trait Reply {
-    fn into_reply(self) -> Res<Value>;
+    fn into_reply(self) -> Res<CommandReply>;
 }
 
 impl Reply for Value {
-    fn into_reply(self) -> Res<Value> {
-        Ok(self)
+    fn into_reply(self) -> Res<CommandReply> {
+        Ok(match self {
+            Value::Null => CommandReply::Empty,
+            Value::Bool(v) => CommandReply::Flag(v),
+            Value::Number(v) => CommandReply::Number(v),
+            Value::String(v) => CommandReply::Text(v),
+            other => CommandReply::Json(other),
+        })
     }
 }
 impl Reply for () {
-    fn into_reply(self) -> Res<Value> {
-        Ok(Value::Null)
+    fn into_reply(self) -> Res<CommandReply> {
+        Ok(CommandReply::Empty)
     }
 }
 impl<T: Reply> Reply for Option<T> {
-    fn into_reply(self) -> Res<Value> {
+    fn into_reply(self) -> Res<CommandReply> {
         match self {
             Some(v) => v.into_reply(),
-            None => Ok(Value::Null),
+            None => Ok(CommandReply::Empty),
         }
     }
 }
 impl<T: Reply> Reply for Res<T> {
-    fn into_reply(self) -> Res<Value> {
+    fn into_reply(self) -> Res<CommandReply> {
         self.and_then(Reply::into_reply)
     }
 }
 impl<T: Serialize> Reply for Vec<T> {
-    fn into_reply(self) -> Res<Value> {
-        Ok(serde_json::to_value(self)?)
+    fn into_reply(self) -> Res<CommandReply> {
+        Ok(CommandReply::Json(serde_json::to_value(self)?))
     }
 }
 
-/// `impl Reply` for types serialized as they are (their serde shape must be the page's: camelCase).
-#[macro_export]
-macro_rules! reply_as_json {
-    ($($t:ty),* $(,)?) => {
-        $(impl $crate::core::app::controller::Reply for $t {
-            fn into_reply(self) -> $crate::core::base::Res<serde_json::Value> {
-                Ok(serde_json::to_value(self)?)
-            }
-        })*
-    };
+macro_rules! native_replies {
+    ($($ty:ty),*) => {$(
+        impl Reply for $ty {
+            fn into_reply(self) -> Res<CommandReply> { Ok(self.into()) }
+        }
+    )*}
 }
-reply_as_json!(bool, String, &str, i32, i64, u32, u64, usize, f64, Guid);
+native_replies!(bool, String, Guid,
+    reply::BrowserAdded,
+    reply::QuickLoginShown,
+    reply::QuickLoginState,
+    reply::LoginState,
+    reply::TotpNow,
+    reply::CopyResult,
+    reply::MacroQueued,
+    reply::MacroPicture,
+    reply::GamePick,
+    reply::MacroTrial,
+    reply::MacroTemplates,
+    reply::MacroExport,
+    reply::CommunityInfo,
 
-/// Task.FromResult(value): the command's answer, whatever it was.
-pub fn done(value: impl Reply) -> Res<Value> {
-    value.into_reply()
+
+    reply::ActivityPage,
+    bk_base::history::PlayHistory,
+
+    bk_base::state::SavedServerDto,
+    bk_base::macro_doc::MacroDraft,
+    reply::ConsoleSnapshot,
+    reply::FeedbackPreview,
+    reply::ModRestore,
+    reply::ModFile,
+    reply::ScreenTime,
+    reply::FriendAction,
+    reply::GameAccess,
+    reply::ServerFacts,
+    reply::GameLists,
+    reply::ServerCode,
+    reply::TodayStrips,
+    reply::GameIcons,
+
+    reply::LaunchResult,
+    reply::AddResult,
+    reply::PlayerFound,
+    reply::AccountsChecked,
+    reply::PresenceSkipped,
+    reply::ThemeExported,
+    reply::RobloxSession);
+impl Reply for &str {
+    fn into_reply(self) -> Res<CommandReply> { Ok(CommandReply::Text(self.to_owned())) }
 }
+macro_rules! integers {
+    ($($ty:ty),*) => {$(
+        impl Reply for $ty {
+            fn into_reply(self) -> Res<CommandReply> { Ok(CommandReply::Number(self.into())) }
+        }
+    )*}
+}
+integers!(i32, i64, u32, u64, usize);
+impl Reply for f64 {
+    fn into_reply(self) -> Res<CommandReply> {
+        Ok(serde_json::Number::from_f64(self).map_or(CommandReply::Empty, CommandReply::Number))
+    }
+}
+
+pub fn done(value: impl Reply) -> Res<CommandReply> { value.into_reply() }
 
 // ───────────────────────────── arguments ─────────────────────────────
 
@@ -496,6 +552,10 @@ pub fn ids_of(a: &Value) -> Vec<Guid> {
 /// A command's id as a Guid, or Guid.Empty.
 pub fn guid(text: &str) -> Guid {
     parse_guid(text).unwrap_or(Guid::nil())
+}
+
+fn optional_guid(text: Option<&str>) -> Guid {
+    text.and_then(parse_guid).unwrap_or_default()
 }
 
 /// A command's ids as Guids, each once in its order; one that isn't a Guid is left out.
@@ -739,9 +799,9 @@ impl App {
     }
 
     /// An event for the page; none while the screen is locked (a toast could name an account on the lock screen).
-    pub fn emit(&self, name: &str, data: Value) {
-        if !self.auto_lock.screen_locked.get() || name == "saveView" {
-            self.post(Message::Event(name.to_string(), data));
+    pub fn emit(&self, event: CoreEvent) {
+        if !self.auto_lock.screen_locked.get() || matches!(event, CoreEvent::SaveView) {
+            self.post(Message::Event(event));
         }
     }
 
@@ -751,17 +811,17 @@ impl App {
         if kind == "warn" || kind == "error" {
             log::shown(kind, &self.scrub(text));
         }
-        self.emit("toast", json!({ "text": text, "kind": kind }));
+        self.emit(CoreEvent::Toast { text: text.to_string(), kind: kind.to_string() });
     }
 
     pub fn progress(&self, text: Option<&str>) {
         // The clear names nobody, so it goes through the lock screen too: a check that ends behind it would otherwise
         // leave its banner up after unlocking.
         if text.is_none() {
-            self.post(Message::Event("progress".to_string(), json!({ "text": Value::Null })));
+            self.post(Message::Event(CoreEvent::Progress { text: None }));
             return;
         }
-        self.emit("progress", json!({ "text": text }));
+        self.emit(CoreEvent::Progress { text: text.map(str::to_owned) });
     }
 
     pub fn push_state(&self) {
@@ -819,7 +879,7 @@ impl App {
             self.handle(&cmd, &args).await
         }
         .await;
-        self.reply(id, &asked, outcome);
+        self.reply(id, &asked, outcome.map(CommandReply::Json));
     }
 
     /// A command from the interface in this process, as it is: its reply goes out through `post`.
@@ -829,7 +889,7 @@ impl App {
         self.reply(id, asked, outcome);
     }
 
-    fn reply(&self, id: i64, asked: &str, outcome: Res<Value>) {
+    fn reply(&self, id: i64, asked: &str, outcome: Res<CommandReply>) {
         let reply = match outcome {
             Ok(result) => Message::Reply(id, Ok(result)),
             Err(fail) => {
@@ -857,14 +917,14 @@ impl App {
     /// One command by its name and JSON arguments (a pipe, the control door, a test), its answer or why not.
     pub async fn handle(self: &Rc<Self>, cmd: &str, a: &Value) -> Res<Value> {
         match Cmd::from_json(cmd, a) {
-            Some(cmd) => self.run_command(cmd).await,
+            Some(cmd) => Ok(self.run_command(cmd).await?.into_json()?),
             None if self.withheld(cmd) => Err(Fail::user(l::t("Bloxkeep is locked."))),
             None => Err(Fail::user(l::f("Unknown command: {0}", &[&cmd]))),
         }
     }
 
     /// One command, its answer or why not (DispatchAsync).
-    pub async fn run_command(self: &Rc<Self>, cmd: Cmd) -> Res<Value> {
+    pub async fn run_command(self: &Rc<Self>, cmd: Cmd) -> Res<CommandReply> {
         // AppController.Gpui.cs: the GPUI window's own command, answered before the page's commands (and their lock
         // screen rule) were looked at, as HandleGpuiMessageAsync did (see gpui.rs).
         if let Cmd::RobloxSignIn { id } = &cmd {
@@ -888,19 +948,16 @@ impl App {
         Ok(result)
     }
 
-    async fn dispatch_command(self: &Rc<Self>, cmd: Cmd) -> Res<Value> {
-        match cmd {
-            Cmd::GetState => done(self.initial_state()),
+    async fn dispatch_command(self: &Rc<Self>, cmd: Cmd) -> Res<CommandReply> {
+        let value = match cmd {
+            Cmd::GetState => return Ok(CommandReply::Initial(self.initial_state())),
             Cmd::Console { version } => {
                 let since = version.unwrap_or(u64::MAX);
-                Ok(match log::console_lines(since) {
-                    Some((version, lines)) => json!({ "version": version, "lines": lines }),
-                    None => Value::Null,
-                })
+                done(log::console_lines(since).map(|(version, lines)| reply::ConsoleSnapshot { version, lines }))
             }
             Cmd::ConsoleClear => {
                 log::console_clear();
-                Ok(Value::Null)
+                done(())
             }
             Cmd::KeepView { view, restart } => done(self.keep_view(&view, restart)),
             Cmd::PageBusy { busy } => done(self.set_page_busy(busy)),
@@ -915,7 +972,7 @@ impl App {
             Cmd::CommunityNow => done(self.community_now()),
             Cmd::WhatsNew => {
                 let current = self.updates.updater.borrow().current_version().to_string();
-                done(super::updates::releases_json(&crate::core::whats_new::between(None, &current)))
+                Ok(super::updates::releases_dto(&crate::core::whats_new::between(None, &current)).into())
             }
             Cmd::SeenWhatsNew => done(self.seen_whats_new()),
             Cmd::SetLanguage { language } => done(self.set_language(&language)),
@@ -940,8 +997,8 @@ impl App {
             Cmd::SetStartWithWindows { enabled } => done(self.set_start_with_windows(enabled)),
             Cmd::SetHotkeys { enabled } => done(self.set_hotkeys(enabled)),
             Cmd::SetHideNames { enabled } => done(self.set_hide_names(enabled)),
-            Cmd::CreateVault { password, name } => done(self.create_vault(&password, &name).await),
-            Cmd::Unlock { password } => done(self.unlock(&password).await),
+            Cmd::CreateVault { password, name } => return self.create_vault(&password, &name).await.map(CommandReply::State),
+            Cmd::Unlock { password } => return self.unlock(&password).await.map(CommandReply::State),
             Cmd::Lock => done(self.lock()),
             Cmd::ChangePassword { current, next } => done(self.change_password(&current, &next).await),
             Cmd::AddViaBrowser { create } => done(self.add_via_browser(create).await),
@@ -1003,12 +1060,12 @@ impl App {
             Cmd::RefreshPresence => done(self.refresh_presence().await),
             Cmd::Copy { field, id } => done(self.copy(guid(&id), &field)),
             Cmd::ResolveGame { input } => done(self.resolve_game(&input).await),
-            Cmd::SearchGames { query } => done(self.search_games(&query).await),
+            Cmd::SearchGames { query } => Ok(self.search_games(&query).await?.into()),
             Cmd::GameIcons { universe_ids } => done(self.game_icons(universe_ids).await),
             Cmd::GameLists => done(self.game_lists().await),
             Cmd::Servers { cursor, fewest, place_id } => done(self.servers(place_id, fewest, cursor).await),
             Cmd::GameDetails { place_id } => done(self.game_details(place_id).await),
-            Cmd::GameSocialLinks { universe_id, id } => done(self.game_social_links(universe_id, guid(&id)).await),
+            Cmd::GameSocialLinks { universe_id, id } => Ok(self.game_social_links(universe_id, guid(&id)).await?.into()),
             Cmd::GameAccess { universe_id, id } => done(self.game_access(universe_id, guid(&id)).await),
             Cmd::GameBuy { universe_id, price, id } => done(self.game_buy(universe_id, guid(&id), price).await),
             Cmd::OpenGameWiki { name } => done(App::open_game_wiki(&name)),
@@ -1043,7 +1100,7 @@ impl App {
             Cmd::SetPresetOrder { ids } => done(self.set_preset_order(&guids(&ids))),
             Cmd::SetPresetSchedule { enabled, id } => done(self.set_preset_schedule(guid(&id), enabled)),
             Cmd::PresetIcons => done(self.preset_icons().await),
-            Cmd::SaveMacro(a) => done(self.save_macro(&a)),
+            Cmd::SaveMacro { draft } => done(self.save_macro(&serde_json::to_value(draft)?)),
             Cmd::DeleteMacro { id } => done(self.delete_macro(guid(&id))),
             Cmd::DuplicateMacro { id } => done(self.duplicate_macro(guid(&id))),
             Cmd::MoveMacro { to, id } => done(self.move_macro(guid(&id), to as i32)),
@@ -1056,7 +1113,7 @@ impl App {
                 done(self.stop_macros(if stop != Guid::nil() { Some(stop) } else { None }, parse_guid(&account_id), trial))
             }
             Cmd::MacroPicture { account_id } => done(self.macro_picture(parse_guid(&account_id).unwrap_or(Guid::nil())).await),
-            Cmd::MacroTest(a) => done(self.macro_test(&a).await),
+            Cmd::MacroTest { account_id, test, recorded_size } => done(self.macro_test(guid(&account_id), &serde_json::to_value(test)?, recorded_size.and_then(|s| s.w)).await),
             Cmd::RecordMacro { account_id } => done(self.record_macro(parse_guid(&account_id).unwrap_or(Guid::nil()))),
             Cmd::StopRecording => done(self.stop_recording().await),
             Cmd::ImportMacro => done(self.import_macro().await),
@@ -1068,11 +1125,15 @@ impl App {
                 // PORT: `default(JsonElement)` (no "value" given) is JSON null here.
                 done(self.set_option(guid(&id), &name, &value, false))
             }
-            Cmd::EditOnGame(a) => done(self.edit_on_game_command(&a)),
+            Cmd::EditOnGame { account_id, id, draft } => {
+                done(self.edit_on_game_command(optional_guid(account_id.as_deref()), optional_guid(id.as_deref()), draft.map(serde_json::to_value).transpose()?.as_ref()))
+            }
             Cmd::PickOnGame { account_id } => done(self.pick_on_game_command(account_id).await),
-            Cmd::MacroTryRun(a) => done(self.macro_try_run_command(&a)),
+            Cmd::MacroTryRun { account_id, draft } => done(self.macro_try_run_command(guid(&account_id), &serde_json::to_value(draft)?)),
             Cmd::MacroTemplates => done(self.macro_templates_dto()),
-            Cmd::MacroWatch(a) => done(self.macro_watch_command(&a)),
+            Cmd::MacroWatch { account_id, macro_id, draft } => {
+                done(self.macro_watch_command(optional_guid(account_id.as_deref()), optional_guid(macro_id.as_deref()), draft.map(serde_json::to_value).transpose()?.as_ref()))
+            }
             Cmd::SetLaunchOrder { ids } => done(self.set_launch_order(&guids(&ids))),
             Cmd::CloseAccounts { force, ids } => done(self.close_accounts(&guids(&ids), force)),
             Cmd::CloseAll { force } => done(self.close_all(force)),
@@ -1122,7 +1183,7 @@ impl App {
             // Roblox › Mods: every file a mod gave back to Roblox's own, now.
             Cmd::RestoreMods => {
                 let (back, left) = crate::core::rt::blocking(crate::core::roblox_mods::restore_all).await;
-                done(serde_json::json!({ "back": back, "left": left }))
+                done(reply::ModRestore { back: back as i64, left: left as i64 })
             }
             Cmd::OpenWebsiteBlank => done(self.open_blank_website()),
             Cmd::OpenDataFolder => done(App::open_data_folder()),
@@ -1175,11 +1236,11 @@ impl App {
             Cmd::RevealDiscordWebhook => done(self.reveal_discord_webhook()),
             Cmd::DiscordTest => done(self.send_discord_now(false).await),
             Cmd::SetPhone { topic, enabled } => done(self.set_phone(topic, enabled)),
-            Cmd::FeedCards => done(self.feed_cards_dto()),
+            Cmd::FeedCards => Ok(self.feed_cards_dto().into()),
             Cmd::WikiGames { again } => done(self.wiki_games(again).await),
             Cmd::GameLooks { places } => done(self.game_looks(places).await),
             Cmd::PlayedGames => done(self.played_games()),
-            Cmd::PlaySessions => done(self.play_sessions_raw()),
+            Cmd::PlaySessions => done(self.play_history()),
             Cmd::ScreenTime { user_id } => done(self.screen_time_of(user_id)),
             Cmd::WikiGame { id } => done(self.wiki_game(&id).await),
             Cmd::WikiOpen { url } => done(self.open_wiki_link(&url)),
@@ -1215,6 +1276,9 @@ impl App {
             Cmd::SendFeedback(a) => done(self.send_feedback(&a).await),
             Cmd::RobloxSignIn { id } => done(self.roblox_sign_in(id.as_deref())),
             Cmd::DebugCustomTheme { .. } => Err(Fail::user(l::f("Unknown command: {0}", &[&"debugCustomTheme"]))),
-        }
+        }?;
+        Ok(value)
     }
 }
+
+use bk_base::events::CoreEvent;

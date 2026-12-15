@@ -2,6 +2,7 @@
 // are done on the game (an area moved, a colour picked). Each comes with the settings the player changes on its panel
 // ("$o1") and its areas ("@a1"), and a note on its steps saying why each is there (they teach as they're used). Kept as
 // data: the page lists them and opens a copy in the editor.
+use bk_base::reply::MacroTemplates;
 use crate::core::base::{Fail, Json, Res};
 use crate::core::l;
 use crate::core::macro_model::macro_rules::{self, page_json};
@@ -20,8 +21,8 @@ pub struct Template {
 
 /// For the page: { macros: (Macro & {about, icon})[] }, each new (its id ""). A step the person still has to
 /// finish on the game carries "todo" (its checklist: the fields to set, "region", "colour", "target", "marker", "x").
-pub fn all() -> Res<Json> {
-    let macros: Vec<Json> = build()?
+pub fn all() -> Res<MacroTemplates> {
+    let macros = build()?
         .into_iter()
         .map(|t| {
             let mut node = page_json::write(&t.r#macro, page_json::Shape::Macro);
@@ -33,7 +34,7 @@ pub fn all() -> Res<Json> {
             node
         })
         .collect();
-    Ok(serde_json::json!({ "macros": macros }))
+    Ok(MacroTemplates { macros })
 }
 
 /// The person's to-do on a step (the editor's checklist): the fields still to set for their game, kept with

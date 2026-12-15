@@ -1,15 +1,6 @@
-// The line to the C# app (AppController): the same JSON messages the web page sends and gets, one per line, over two
-// one-way named pipes made by the app: `<name>` brings its messages, `<name>-up` takes ours. (One two-way pipe opened
-// for synchronous use would hold a write until the pending read finished.)
-//
-// Ours are written by one thread kept for the life of the line, never by the one that draws: a write to a pipe waits for the app to read
-// it, and the app, laying this window inside its own, waits for this window to answer (2026-11-11: each waited for
-// the other, and both stood still).
-//
-// Ours:   {"id":1,"cmd":"getState","args":{…}}            a command, answered by a reply with the same id
-//         {"type":"hello","hwnd":123}                       once, so the app can put this window inside its own
-// Theirs: {"type":"reply","id":1,"ok":true,"result":…}     or ok:false with "error"
-//         {"type":"event","name":"state","data":…}         the whole state, metrics, toasts, progress…
+//! Local builds pass Rust commands, replies and events over in-process channels.
+//! Only the external mock host uses newline-delimited JSON over named pipes.
+//! A separate writer prevents a synchronous pipe write from blocking rendering.
 use crate::threads::Hold;
 use std::{
     collections::HashMap,
@@ -24,6 +15,8 @@ use std::{
 
 use futures::channel::{mpsc, oneshot};
 use bk_base::cmd::Cmd;
+use bk_base::reply::{CommandReply, InitialState};
+use bk_base::state::State;
 use serde_json::{Value, json};
 
 /// What the window sends: a command with its id, or (over a pipe) its own handle.
@@ -51,8 +44,62 @@ impl Out {
 /// What a command came back with: its result, or the app's sentence for why it failed.
 pub type Reply = Result<Value, String>;
 
+/// The caller selects the expected reply shape. A pipe supplies JSON for all three.
+trait Deliver: Send {
+    fn cancelled(&self) -> bool;
+    fn deliver(self: Box<Self>, result: Result<CommandReply, String>);
+}
+impl<T: bk_base::reply::FromReply> Deliver for oneshot::Sender<Result<T, String>> {
+    fn cancelled(&self) -> bool { self.is_canceled() }
+    fn deliver(self: Box<Self>, result: Result<CommandReply, String>) {
+        let _ = (*self).send(result.and_then(T::from_reply));
+    }
+}
+
+enum ReplyTo {
+    Typed(Box<dyn Deliver>),
+    Json(oneshot::Sender<Reply>),
+    Initial(oneshot::Sender<Result<InitialState, String>>),
+    State(oneshot::Sender<Result<Box<State>, String>>),
+}
+
+impl ReplyTo {
+    #[cfg(feature = "core")]
+    fn is_canceled(&self) -> bool {
+        match self {
+            Self::Typed(tx) => tx.cancelled(),
+            Self::Json(tx) => tx.is_canceled(),
+            Self::Initial(tx) => tx.is_canceled(),
+            Self::State(tx) => tx.is_canceled(),
+        }
+    }
+
+    fn send(self, reply: Result<CommandReply, String>) {
+        match (self, reply) {
+            (Self::Typed(tx), result) => tx.deliver(result),
+            (Self::Json(tx), result) => {
+                let _ = tx.send(result.and_then(|v| v.into_json().map_err(|e| e.to_string())));
+            }
+            (Self::Initial(tx), Ok(CommandReply::Initial(first))) => { let _ = tx.send(Ok(first)); }
+            (Self::State(tx), Ok(CommandReply::State(state))) => { let _ = tx.send(Ok(state)); }
+            (Self::Initial(tx), Ok(CommandReply::Json(v))) => send_decoded(tx, v),
+            (Self::State(tx), Ok(CommandReply::Json(v))) => send_decoded(tx, v),
+            (Self::Initial(tx), Err(e)) => { let _ = tx.send(Err(e)); }
+            (Self::State(tx), Err(e)) => { let _ = tx.send(Err(e)); }
+            _ => link_error("unexpected state reply type"),
+        }
+    }
+}
+
+fn send_decoded<T: serde::de::DeserializeOwned>(tx: oneshot::Sender<Result<T, String>>, value: Value) {
+    match serde_json::from_value(value) {
+        Ok(state) => { let _ = tx.send(Ok(state)); }
+        Err(_) => link_error("invalid state reply"),
+    }
+}
+
 struct Pending {
-    reply: oneshot::Sender<Reply>,
+    reply: ReplyTo,
     #[cfg(feature = "core")]
     command: String,
     #[cfg(feature = "core")]
@@ -111,7 +158,7 @@ pub struct Link {
 /// An event from the app: its whole state (typed, as bk-base's `State`), or another by its name and data.
 pub enum Event {
     State(Arc<bk_base::state::State>),
-    Named(String, Value),
+    Core(bk_base::events::CoreEvent),
 }
 
 fn open(name: &str, write: bool) -> std::io::Result<File> {
@@ -146,10 +193,10 @@ pub fn connect(name: &str) -> anyhow::Result<(Link, mpsc::UnboundedReceiver<Even
         {
             let mut m = waiting.hold();
             for (_, w) in m.drain() {
-                let _ = w.reply.send(Err("Can't reach the app.".into()));
+                w.reply.send(Err("Can't reach the app.".into()));
             }
         }
-        let _ = tx.unbounded_send(Event::Named("linkClosed".into(), Value::Null));
+        let _ = tx.unbounded_send(Event::Core(bk_base::events::CoreEvent::LinkClosed));
     })?;
     Ok((link, rx))
 }
@@ -172,7 +219,7 @@ fn take(line: &str, waiting: &Waiting, tx: &mpsc::UnboundedSender<Event>) -> boo
                 link_error("reply missing its success flag");
             }
             let reply = if msg.get("ok").and_then(Value::as_bool) == Some(true) {
-                Ok(msg.remove("result").unwrap_or(Value::Null))
+                Ok(CommandReply::Json(msg.remove("result").unwrap_or(Value::Null)))
             } else {
                 Err(msg.get("error").and_then(Value::as_str).unwrap_or("Unknown error").to_string())
             };
@@ -194,7 +241,10 @@ fn take(line: &str, waiting: &Waiting, tx: &mpsc::UnboundedSender<Event>) -> boo
                     }
                 }
             } else {
-                Event::Named(name, data)
+                match serde_json::from_value(json!({"name":name,"data":data})) {
+                    Ok(event) => Event::Core(event),
+                    Err(_) => return true,
+                }
             };
             if tx.unbounded_send(event).is_err() {
                 return false;
@@ -206,7 +256,7 @@ fn take(line: &str, waiting: &Waiting, tx: &mpsc::UnboundedSender<Event>) -> boo
 }
 
 /// A reply to whoever waits for it; one said as late (check_pending) says when it came.
-fn deliver(waiting: &Waiting, id: u32, reply: Reply) {
+fn deliver(waiting: &Waiting, id: u32, reply: Result<CommandReply, String>) {
     let w = waiting.hold().remove(&id);
     if let Some(w) = w {
         #[cfg(feature = "core")]
@@ -214,7 +264,7 @@ fn deliver(waiting: &Waiting, id: u32, reply: Reply) {
             let outcome = if reply.is_ok() { "finished" } else { "failed" };
             crate::core::log::note(&format!("Interface: {} {outcome} after {} s", w.command, w.started.elapsed().as_secs()));
         }
-        let _ = w.reply.send(reply);
+        w.reply.send(reply);
     }
 }
 
@@ -248,8 +298,8 @@ fn take_local(message: crate::core::gpui_host::Message, waiting: &Waiting, tx: &
             Ok(id) => deliver(waiting, id, reply),
             Err(_) => link_error("reply has no valid command id"),
         },
-        Message::Event(name, data) => {
-            let _ = tx.unbounded_send(Event::Named(name, data));
+        Message::Event(event) => {
+            let _ = tx.unbounded_send(Event::Core(event));
         }
         // (The core keeps its copy to tell whether the next state differs; the window shares it.)
         Message::State(state) => {
@@ -270,11 +320,32 @@ impl Link {
 
     /// A command to the app (one of bridge.ts's COMMANDS); the receiver gets its reply.
     #[track_caller]
+    pub fn typed<T: bk_base::reply::FromReply>(&self, cmd: Cmd) -> oneshot::Receiver<Result<T, String>> {
+        self.request(cmd, |tx| ReplyTo::Typed(Box::new(tx)))
+    }
+
     pub fn call(&self, cmd: Cmd) -> oneshot::Receiver<Reply> {
+        self.request(cmd, ReplyTo::Json)
+    }
+
+    pub fn initial_state(&self) -> oneshot::Receiver<Result<InitialState, String>> {
+        self.request(Cmd::GetState, ReplyTo::Initial)
+    }
+
+    pub fn open_vault(&self, password: String, new_name: Option<String>) -> oneshot::Receiver<Result<Box<State>, String>> {
+        let cmd = match new_name {
+            Some(name) => Cmd::CreateVault { password, name },
+            None => Cmd::Unlock { password },
+        };
+        self.request(cmd, ReplyTo::State)
+    }
+
+    #[track_caller]
+    fn request<T>(&self, cmd: Cmd, target: impl FnOnce(oneshot::Sender<Result<T, String>>) -> ReplyTo) -> oneshot::Receiver<Result<T, String>> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.waiting.hold().insert(id, Pending {
-            reply: tx,
+            reply: target(tx),
             #[cfg(feature = "core")]
             command: cmd.name().into(),
             #[cfg(feature = "core")]
@@ -285,7 +356,7 @@ impl Link {
         if !self.write(Out::Command(id, cmd))
             && let Some(task) = self.waiting.hold().remove(&id)
         {
-            let _ = task.reply.send(Err("Can't reach the app.".into()));
+            task.reply.send(Err("Can't reach the app.".into()));
         }
         rx
     }
@@ -307,5 +378,64 @@ impl Link {
         }
         let _ = self.local;
         let _ = self.write(Out::Hello(hwnd));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_link() -> (Link, std::sync::mpsc::Receiver<Out>) {
+        let (writer, rx) = channel();
+        (Link { local: false, writer, next: Arc::new(AtomicU32::new(1)), waiting: Arc::default() }, rx)
+    }
+
+    #[test]
+    fn local_replies_move_the_original_state_and_match_the_request_id() {
+        let (link, commands) = test_link();
+        let mut first = link.initial_state();
+        let mut unlocked = link.open_vault(String::new(), None);
+        assert!(matches!(commands.try_recv(), Ok(Out::Command(1, Cmd::GetState))));
+        assert!(matches!(commands.try_recv(), Ok(Out::Command(2, Cmd::Unlock { .. }))));
+
+        let state = Box::new(State::default());
+        let original = std::ptr::from_ref(&*state);
+        deliver(&link.waiting, 2, Ok(CommandReply::State(state)));
+        let received = unlocked.try_recv().unwrap().unwrap().unwrap();
+        assert!(std::ptr::eq(original, &*received));
+        assert!(first.try_recv().unwrap().is_none());
+
+        let init = InitialState { resume: true, view: Some("{}".into()), state: received };
+        deliver(&link.waiting, 1, Ok(CommandReply::Initial(init)));
+        let received = first.try_recv().unwrap().unwrap().unwrap();
+        assert!(std::ptr::eq(original, &*received.state));
+        assert_eq!(received.view.as_deref(), Some("{}"));
+        assert!(link.waiting.hold().is_empty());
+    }
+
+    #[test]
+    fn pipe_replies_preserve_initial_state_vault_state_errors_and_plain_json() {
+        let (link, commands) = test_link();
+        let (events, _rx) = mpsc::unbounded();
+        let mut first = link.initial_state();
+        let mut created = link.open_vault(String::new(), Some(String::new()));
+        let mut refused = link.open_vault(String::new(), None);
+        let mut other = link.call(Cmd::PageShown);
+        assert!(matches!(commands.try_recv(), Ok(Out::Command(1, Cmd::GetState))));
+        assert!(matches!(commands.try_recv(), Ok(Out::Command(2, Cmd::CreateVault { .. }))));
+        for line in [
+            r#"{"type":"reply","id":1,"ok":true,"result":{"state":{"locked":true},"view":null}}"#,
+            r#"{"type":"reply","id":2,"ok":true,"result":{"locked":false,"language":"vi"}}"#,
+            r#"{"type":"reply","id":3,"ok":false,"error":"refused"}"#,
+            r#"{"type":"reply","id":4,"ok":true,"result":null}"#,
+        ] {
+            assert!(take(line, &link.waiting, &events));
+        }
+        let first = first.try_recv().unwrap().unwrap().unwrap();
+        assert!(first.state.locked && !first.resume && first.view.is_none());
+        assert_eq!(created.try_recv().unwrap().unwrap().unwrap().language, "vi");
+        assert_eq!(refused.try_recv().unwrap().unwrap().unwrap_err(), "refused");
+        assert_eq!(other.try_recv().unwrap(), Some(Ok(Value::Null)));
+        assert!(link.waiting.hold().is_empty());
     }
 }

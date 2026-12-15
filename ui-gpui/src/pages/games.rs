@@ -16,7 +16,7 @@ use crate::shell::AccountDto;
 use serde_json::{Value, json};
 use crate::val::s;
 use crate::val::int;
-use crate::ask::{answer, found, reply};
+use crate::ask::{answer, reply};
 
 use crate::{
     images,
@@ -714,7 +714,7 @@ pub struct Data {
     pub corner: Corner,
     pub wiki_games: Option<Vec<Value>>,
     pub wiki_failed: bool,
-    pub cards: Option<Vec<Value>>,
+    pub cards: Option<Vec<bk_base::events::FeedCard>>,
     pub details: HashMap<i64, Value>,
     pub prices: HashMap<String, Value>,
     asked_wiki: bool,
@@ -754,10 +754,10 @@ pub struct Data {
     pub words_for: Option<String>,
     pub words_saved: String,
     pub words_want: std::cell::RefCell<Option<(String, String)>>,
-    /// Roblox's charts and search, asked from here (roblox.rs): the sign-in the app lent for them (None: not asked yet),
+    /// Roblox's charts and search, asked from here (roblox.rs): whether a chart account is available,
     /// the rows, the row shown, each row's games, the icons, and a search with its answer (None while it runs).
-    cookie: Option<Option<String>>,
-    asked_cookie: bool,
+    chart_signed_in: Option<bool>,
+    asked_chart_account: bool,
     pub sorts: Option<Result<Vec<roblox::Sort>, String>>,
     asked_sorts: bool,
     pub sort_at: Option<String>,
@@ -789,7 +789,7 @@ pub struct Data {
     asked_big: HashSet<i64>,
     /// A game's page: the play history as the app handed it last (raw stays, history.rs), and each game's accounts
     /// summed from it here (by place), which the app's gameDetails summed until 2026-11-11.
-    pub(crate) history: Option<Value>,
+    pub(crate) history: Option<crate::history::PlayHistory>,
     /// A game's own pictures (by place) and the carousel that turns through them (GPUI Component's), with its
     /// gameplay clip first when it has one (`shot_clips`), as Roblox's page has it.
     pub shots: HashMap<i64, (Vec<String>, Entity<CarouselState>)>,
@@ -884,7 +884,7 @@ struct GameSocial {
     universe: i64,
     viewer: String,
     asked: std::time::Instant,
-    links: Vec<Value>,
+    links: Vec<bk_base::reply::SocialLink>,
 }
 
 fn social_viewer(root: &Root) -> Option<&str> {
@@ -905,7 +905,7 @@ struct GameCommunity {
     viewer: String,
     request: std::time::Instant,
     busy: bool,
-    data: Option<Value>,
+    data: Option<bk_base::reply::CommunityInfo>,
     error: Option<String>,
 }
 
@@ -915,7 +915,7 @@ fn request_community(root: &mut Root, group: i64, action: &'static str, cx: &mut
     let data = root.games.community.take().filter(|p| p.group == group && p.viewer == viewer).and_then(|p| p.data);
     let request = std::time::Instant::now();
     root.games.community = Some(GameCommunity { group, viewer: viewer.clone(), request, busy: true, data, error: None });
-    let rx = link.call(Cmd::GameCommunity { action: action.to_string(), group_id: group as i64, id: viewer.to_string() });
+    let rx = link.typed::<bk_base::reply::CommunityInfo>(Cmd::GameCommunity { action: action.to_string(), group_id: group as i64, id: viewer.to_string() });
     answer(rx, cx, move |r, result, cx| {
         let unavailable = r.tr("gp.communityError");
         let Some(p) = r.games.community.as_mut().filter(|p| p.request == request) else { return };
@@ -941,22 +941,23 @@ fn open_community(root: &mut Root, group: i64, cx: &mut Context<Root>) {
 
 fn community_panel(root: &Root, group: i64, cx: &mut Context<Root>) -> Option<Div> {
     let p = root.games.community.as_ref().filter(|p| p.group == group && p.viewer == community_viewer(root))?;
-    let data = p.data.as_ref().unwrap_or(&Value::Null);
-    let title = s(data, "name");
+    let empty = bk_base::reply::CommunityInfo::default();
+    let data = p.data.as_ref().unwrap_or(&empty);
+    let title = data.name.as_str();
     let head = section_head(if title.is_empty() { root.tr("gp.communityTitle") } else { title.to_string() }, None)
         .child(IconButton::new("gp-community-close", "x").size(30.).tip(root.tr("common.close")).on_click(cx.listener(|r, _, _, cx| {
             r.games.community = None;
             cx.notify();
         })));
-    let state = s(data, "state");
+    let state = data.state.as_str();
     let viewer = root.accounts().iter().find(|a| a.id.as_str() == p.viewer).map(crate::pages::accounts::label);
     let mut panel = surface().p(px(16.)).flex().flex_col().gap(px(9.)).child(head);
-    if let Some(n) = data["members"].as_i64() {
+    if let Some(n) = data.members {
         panel = panel.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(
             root.i18n.tv("gp.communityMembers", &[("n", &thousands(n))])));
     }
-    if !s(data, "description").is_empty() {
-        panel = panel.child(div().text_size(px(T_M)).line_clamp(3).text_color(c(TEXT_2)).child(s(data, "description").to_string()));
+    if !data.description.as_str().is_empty() {
+        panel = panel.child(div().text_size(px(T_M)).line_clamp(3).text_color(c(TEXT_2)).child(data.description.as_str().to_string()));
     }
     let mut actions = div().flex().flex_wrap().items_center().gap(px(8.)).text_size(px(T_S)).text_color(c(MUTED));
     if let Some(viewer) = viewer {
@@ -964,7 +965,7 @@ fn community_panel(root: &Root, group: i64, cx: &mut Context<Root>) -> Option<Di
     }
     match state {
         "join" => {
-            actions = actions.child(Button::new("gp-community-join", root.tr(if data["approval"] == true { "gp.communityRequest" } else { "gp.communityJoin" }))
+            actions = actions.child(Button::new("gp-community-join", root.tr(if data.approval { "gp.communityRequest" } else { "gp.communityJoin" }))
                 .small().disabled(p.busy).on_click(cx.listener(move |r, _, _, cx| request_community(r, group, "join", cx))));
         }
         "member" => {
@@ -996,12 +997,12 @@ fn community_panel(root: &Root, group: i64, cx: &mut Context<Root>) -> Option<Di
 
 /// Whether the account looked through has favourited or voted this game: asked once for each (its own sign-in).
 fn want_mine(r: &mut Root, universe: i64, cx: &mut Context<Root>) {
-    let Some((_, user, cookie)) = crate::pages::friends::signed(r).filter(|(_, _, c)| universe > 0 && !c.is_empty()) else { return };
+    let Some((id, user, _)) = crate::pages::friends::signed(r).filter(|(_, _, c)| universe > 0 && !c.is_empty()) else { return };
     if r.games.mine.get(&universe).is_some_and(|m| m.of == user && m.asked) {
         return;
     }
     r.games.mine.insert(universe, Mine { of: user, asked: true, ..Default::default() });
-    let rx = roblox::run(move || roblox::game_mine(&cookie, universe));
+    let rx = crate::catalog::mine(id, universe);
     crate::ask::reply(rx, cx, move |r, got, cx| {
         if let (Ok((fav, vote, can)), Some(m)) = (got, r.games.mine.get_mut(&universe).filter(|m| m.of == user && !m.busy)) {
             (m.fav, m.vote, m.no_vote) = (fav, vote, can == Some(false));
@@ -1085,7 +1086,7 @@ fn set_mine(r: &mut Root, place: i64, universe: i64, vote: Option<bool>, cx: &mu
             m.busy = false;
             // A vote taken back: what Roblox holds now, read back, so the thumbs show its answer, not a guess.
             if again {
-                let rx = roblox::run(move || roblox::game_mine(&cookie_back, universe));
+                let rx = crate::requests::game_mine(cookie_back, universe);
                 crate::ask::reply(rx, cx, move |r, got, cx| {
                     if let (Ok((_, held, _)), Some(m)) = (got, r.games.mine.get_mut(&universe).filter(|m| m.of == user && !m.busy)) {
                         m.vote = held;
@@ -1112,9 +1113,9 @@ fn want_social(r: &mut Root, universe: i64, link: &crate::link::Link, cx: &mut C
     let links = r.games.social.take().filter(same).map_or_else(Vec::new, |social| social.links);
     r.games.social = Some(GameSocial { universe, viewer: viewer.clone(), asked, links });
     let generation = r.games.sign_gen;
-    let rx = link.call(Cmd::GameSocialLinks { universe_id: universe as i64, id: viewer.to_string() });
+    let rx = link.typed::<Vec<bk_base::reply::SocialLink>>(Cmd::GameSocialLinks { universe_id: universe as i64, id: viewer.to_string() });
     cx.spawn(async move |this, cx| {
-        let links = rx.await.ok().and_then(Result::ok).and_then(|v| v.as_array().cloned());
+        let links = rx.await.ok().and_then(Result::ok);
         let _ = this.update(cx, |r, cx| {
             if r.games.sign_gen == generation
                 && let Some(social) = &mut r.games.social
@@ -1242,7 +1243,7 @@ pub fn list(root: &Root) -> std::rc::Rc<Vec<Game>> {
     h.write_u8(9);
     root.games.wiki_games.iter().flatten().for_each(|w| sig_of(w, &mut h));
     h.write_u8(9);
-    root.played.iter().flatten().for_each(|p| sig_of(p, &mut h));
+    h.write_u64(root.played_ver as u64);
     let key = h.finish();
     if let Some((k, l)) = root.games.list_cache.borrow().as_ref()
         && *k == key
@@ -1317,8 +1318,8 @@ fn build_list(root: &Root) -> Vec<Game> {
         }
     }
     for p in root.played.iter().flatten() {
-        let hours = p.get("hours").and_then(Value::as_f64).unwrap_or(0.);
-        if let Some(g) = by.iter_mut().find(|g| same(int(p, "place"), s(p, "name"), g.place, &g.name)) {
+        let hours = p.hours;
+        if let Some(g) = by.iter_mut().find(|g| same(p.place, &p.name, g.place, &g.name)) {
             g.played = Some(g.played.unwrap_or(0.) + hours);
         }
     }
@@ -1601,13 +1602,13 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
     ask_again(r, &link, cx);
     if !r.games.asked_cards {
         r.games.asked_cards = true;
-        let rx = link.call(Cmd::FeedCards);
+        let rx = link.typed::<Vec<bk_base::events::FeedCard>>(Cmd::FeedCards);
         cx.spawn(async move |this, cx| {
             let got = rx.await.ok().and_then(Result::ok);
             let failed = got.is_none();
             let _ = this.update(cx, |r, cx| {
                 match got {
-                    Some(v) => r.games.cards = Some(v.as_array().cloned().unwrap_or_default()),
+                    Some(v) => r.games.cards = Some(v),
                     None => {
                         r.games.cards.get_or_insert_with(Vec::new);
                     }
@@ -1719,7 +1720,7 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
                 let next = if follow && read > 0. { read } else { f64::INFINITY };
                 r.games.mark = Some((open.id.clone(), next, std::time::Instant::now()));
                 // (Redrawn when the minute is up while some card shows New, so the marks go by themselves.)
-                let marked = r.games.cards.iter().flatten().any(|c| c.get("game").and_then(Value::as_str) == Some(open.id.as_str()) && c.get("at").and_then(Value::as_f64).is_some_and(|at| at > next));
+                let marked = r.games.cards.iter().flatten().any(|c| c.game == open.id && c.at as f64 > next);
                 if marked {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(std::time::Duration::from_secs(61)).await;
@@ -1891,7 +1892,7 @@ fn switch_ask_soon(r: &mut Root, cx: &mut Context<Root>) {
             return;
         }
         let ask = q.clone();
-        let got = roblox::run(move || roblox::search(&ask)).await.unwrap_or_else(|_| Err(String::new()));
+        let got = crate::catalog::search(ask).await.unwrap_or_else(|_| Err(String::new()));
         if let Err(e) = &got {
             crate::net::note_failed("Game switch: Roblox's search didn't answer.", "https://apis.roblox.com/search-api/omni-search", e);
         }
@@ -1965,11 +1966,11 @@ fn alerts(root: &Root, feed: &FeedGameDto, cx: &mut Context<Root>) -> Div {
 fn want_events(r: &mut Root, place: i64, universe: i64, cx: &mut Context<Root>) {
     // (A hidden shot with BLOXKEEP_SHOT_EVENTS reads its file, signed in or not.)
     let shot = cfg!(feature = "shot") && std::env::var("BLOXKEEP_SHOT_EVENTS").is_ok();
-    let Some(cookie) = crate::pages::friends::signed(r).map(|s| s.2).filter(|c| !c.is_empty()).or_else(|| shot.then(String::new)) else { return };
+    let Some(id) = crate::pages::friends::signed(r).filter(|s| !s.2.is_empty()).map(|s| s.0).or_else(|| shot.then(String::new)) else { return };
     if universe <= 0 || !r.games.asked_events.insert(place) {
         return;
     }
-    let rx = roblox::run(move || roblox::game_events(&cookie, universe));
+    let rx = crate::catalog::events(id, universe);
     cx.spawn(async move |this, cx| {
         if let Ok(Ok(list)) = rx.await {
             let _ = this.update(cx, |r, cx| {
@@ -2227,7 +2228,7 @@ fn toggle_going(r: &mut Root, place: i64, id: String, cx: &mut Context<Root>) {
     };
     let Some(going) = flip(r) else { return };
     cx.notify();
-    let rx = roblox::run(move || roblox::set_going(&cookie, &ask, going));
+    let rx = crate::requests::set_going(cookie, ask, going);
     cx.spawn(async move |this, cx| {
         let got = rx.await.unwrap_or_else(|_| Err(String::new()));
         if let Err(why) = got {
@@ -2626,7 +2627,7 @@ fn want_shots(r: &mut Root, place: i64, universe: i64, cx: &mut Context<Root>) {
         return;
     }
     want_shot_clip(r, place, universe, cx);
-    let rx = roblox::run(move || roblox::shots(universe));
+    let rx = crate::requests::shots(universe);
     cx.spawn(async move |this, cx| {
         let got = rx.await.unwrap_or_default();
         // (None at all is a failed asking: Roblox sends its placeholder for a game without pictures.)
@@ -2693,7 +2694,7 @@ fn restate_shots(r: &mut Root, place: i64, cx: &mut Context<Root>) {
 /// A game's accounts over 7 days, summed here from the raw stays once both they and the game's details (which name
 /// its universe) are in: history::game_accounts, rows shaped as the app's gameDetails gave them. An account still in
 /// the app goes by its name there; one deleted, by the name its last stay kept.
-pub fn set_play_history(r: &mut Root, raw: Value) {
+pub fn set_play_history(r: &mut Root, raw: crate::history::PlayHistory) {
     r.games.history = Some(raw);
     r.games.stays.clear();
     r.games.recent_servers.clear();
@@ -2704,10 +2705,10 @@ pub fn set_play_history(r: &mut Root, raw: Value) {
 
 fn settle_stays(r: &mut Root, place: i64) {
     let Some(raw) = &r.games.history else { return };
-    let (sessions, known, now) = crate::history::read(raw);
+    let (sessions, known, now) = (&raw.sessions, &raw.games, raw.now);
     let universe = r.games.details.get(&place).map(|d| int(d, "universe")).filter(|u| *u > 0)
         .unwrap_or_else(|| crate::history::universe_of(&sessions, &known, place));
-    let bans = crate::history::bans(raw);
+    let bans = &raw.bans;
     let rows: Vec<Value> = crate::history::game_accounts(&sessions, &known, place, universe, now)
         .into_iter()
         .map(|stay| {
@@ -2765,11 +2766,11 @@ impl Data {
         self.home_games = None;
         self.home_asked = None;
         self.recommended_all = false;
-        if !self.asked_cookie {
+        if !self.asked_chart_account {
             return;
         }
-        self.cookie = None;
-        self.asked_cookie = false;
+        self.chart_signed_in = None;
+        self.asked_chart_account = false;
         self.sorts = None;
         self.asked_sorts = false;
         self.rows.clear();
@@ -2789,7 +2790,7 @@ fn want_home_games(r: &mut Root, cx: &mut Context<Root>) {
     let asked_at = std::time::Instant::now();
     let sign_gen = r.games.sign_gen;
     r.games.home_asked = Some((user, asked_at));
-    let rx = roblox::run(move || roblox::home_games(&cookie));
+    let rx = crate::catalog::home(id.clone());
     reply(rx, cx, move |r, got, cx| {
         if r.games.sign_gen != sign_gen || r.games.home_asked != Some((user, asked_at))
             || crate::pages::friends::signed(r).is_none_or(|(active, _, _)| active != id)
@@ -2810,25 +2811,21 @@ fn active_home_games(root: &Root) -> Option<&roblox::HomeGames> {
     root.games.home_games.as_ref().filter(|(id, _)| *id == user).map(|(_, home)| home)
 }
 
-fn want_roblox(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
+fn want_roblox(r: &mut Root, _link: &crate::link::Link, cx: &mut Context<Root>) {
     want_home_games(r, cx);
     let sign = r.games.sign_gen;
-    if !r.games.asked_cookie {
-        r.games.asked_cookie = true;
-        let rx = link.call(Cmd::RobloxSignIn { id: None });
-        found(rx, cx, move |r, got, cx| {
-            if r.games.sign_gen != sign {
-                return;
-            }
-            r.games.cookie = Some(got.and_then(|v| v.get("cookie").and_then(Value::as_str).map(str::to_string)));
+    if !r.games.asked_chart_account {
+        r.games.asked_chart_account = true;
+        crate::ask::answer(crate::catalog::chart_account(), cx, move |r, got, cx| {
+            if r.games.sign_gen != sign { return; }
+            r.games.chart_signed_in = Some(got.unwrap_or(false));
             cx.notify();
         });
     }
-    let Some(cookie) = r.games.cookie.clone() else { return };
+    if r.games.chart_signed_in.is_none() { return; }
     if !r.games.asked_sorts {
         r.games.asked_sorts = true;
-        let c = cookie.clone();
-        let rx = roblox::run(move || roblox::sorts(c.as_deref()));
+        let rx = crate::catalog::charts();
         cx.spawn(async move |this, cx| {
             let got = rx.await.unwrap_or_else(|_| Err(String::new()));
             let failed = got.is_err();
@@ -2868,9 +2865,8 @@ fn want_roblox(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     };
     for sort in every {
         if r.games.asked_rows.insert(sort.id.clone()) {
-            let c = cookie.clone();
             let id = sort.id.clone();
-            let rx = roblox::run(move || roblox::sort_games(c.as_deref(), &sort));
+            let rx = crate::catalog::chart(sort);
             cx.spawn(async move |this, cx| {
                 let got = rx.await.unwrap_or_else(|_| Err(String::new()));
                 let failed = got.is_err();
@@ -2930,7 +2926,7 @@ fn want_roblox(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     if !want.is_empty() {
         r.games.asked_icons.extend(want.iter().copied());
         let asked = want.clone();
-        let rx = roblox::run(move || roblox::icons(&want));
+        let rx = crate::requests::icons(want);
         cx.spawn(async move |this, cx| {
             let icons = rx.await.unwrap_or_default();
             // (Roblox answers every game, a placeholder for one without an icon: one left out wasn't answered.)
@@ -2958,7 +2954,7 @@ fn want_roblox(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     let lead = shown_sort(r).and_then(|s| r.games.rows.get(&s.id).and_then(|l| l.as_ref().ok()).and_then(|l| l.first()).map(|g| g.universe)).filter(|u| *u > 0);
     if let Some(u) = lead {
         if r.games.asked_big.insert(u) {
-            let rx = roblox::run(move || roblox::covers(&[u], "768x432"));
+            let rx = crate::requests::covers(vec![u], "768x432".into());
             cx.spawn(async move |this, cx| {
                 let got = rx.await.unwrap_or_default();
                 let failed = !got.contains_key(&u);
@@ -3032,7 +3028,7 @@ pub fn search(r: &mut Root, cx: &mut Context<Root>) {
     r.games.clubs_found = Some((q.clone(), None));
     cx.notify();
     let (ask, q2) = (q.clone(), q.clone());
-    let rx = roblox::run(move || roblox::club_search(&ask));
+    let rx = crate::requests::club_search(ask);
     reply(rx, cx, move |r, got, cx| {
         if r.games.clubs_found.as_ref().is_some_and(|(at, _)| *at == q2) {
             r.games.clubs_found = Some((q2, Some(got)));
@@ -3040,7 +3036,7 @@ pub fn search(r: &mut Root, cx: &mut Context<Root>) {
         }
     });
     let ask = q.clone();
-    let rx = roblox::run(move || roblox::search(&ask));
+    let rx = crate::catalog::search(ask);
     reply(rx, cx, move |r, got, cx| {
         if r.games.found.as_ref().is_some_and(|(at, _)| *at == q) {
             r.games.found = Some((q, Some(got)));
@@ -3431,7 +3427,7 @@ fn accept_deals(r: &mut Root, cx: &mut Context<Root>) {
     }
     k.agreeing = true;
     let ids: Vec<String> = k.deals.iter().map(|d| d.id.clone()).collect();
-    let rx = roblox::run(move || roblox::accept_agreements(&cookie, &ids));
+    let rx = crate::requests::accept_agreements(cookie, ids);
     reply(rx, cx, move |r, done, cx| {
         if r.games.corner.of != user {
             return;
@@ -3543,7 +3539,7 @@ fn agree(r: &mut Root, cx: &mut Context<Root>) {
     }
     r.games.corner.waking = true;
     r.games.corner.refused = None;
-    let rx = roblox::run(move || roblox::reactivate(&cookie));
+    let rx = crate::requests::reactivate(cookie);
     reply(rx, cx, move |r, done, cx| {
         let k = &mut r.games.corner;
         if k.of != user {
@@ -3813,6 +3809,8 @@ fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> Option<AnyE
         let shown = if f.display.is_empty() { f.name.clone() } else { f.display.clone() };
         // In a game: its icon on the face in place of the green dot, and for how long under the name.
         let game_pic = (f.kind == 2 && !f.game_icon.is_empty()).then(|| images::pic_pair(&f.game_icon, 26., 26., cx)).flatten();
+        // The game badge replaces the small dot, but the ring always shows presence.
+        let ring = dot.map(c).unwrap_or_else(|| ca(DIM, 0.75));
         let dot = if game_pic.is_some() { None } else { dot };
         let span = (f.kind == 2 && f.since > 0).then(|| crate::time::span(crate::time::now_secs() - f.since));
         let joinable = f.kind == 2 && f.place > 0 && !f.job.is_empty();
@@ -3837,6 +3835,7 @@ fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> Option<AnyE
                     Some((p, k)) => fade_in(img(p).size_full().rounded_full().object_fit(ObjectFit::Cover), &k).into_any_element(),
                     None => letter(&shown, 26.).into_any_element(),
                 })
+                .child(div().absolute().inset_0().rounded_full().border_2().border_color(ring))
                 .when_some(dot, |d, col| d.child(div().absolute().right(px(2.)).bottom(px(2.)).size(px(16.)).rounded_full().bg(c(PANEL)).flex().items_center().justify_center().child(div().size(px(10.)).rounded_full().bg(c(col)))))
                 .when_some(game_pic, |d, (p, k)| {
                     d.child(div().absolute().right(px(-4.)).bottom(px(-2.)).size(px(30.)).rounded(px(8.)).bg(c(OK)).p(px(2.)).child(div().size_full().rounded(px(6.)).overflow_hidden().child(fade_in(img(p).size_full().object_fit(ObjectFit::Cover), &k))))
@@ -3900,7 +3899,7 @@ fn keep_list(root: &Root) -> Vec<crate::pages::home::Game> {
     let hours = |place: i64| -> (f64, f64) {
         match &mine {
             Some(list) => list.iter().find(|p| p.0 == place).map_or((0., 0.), |p| (p.1, p.2)),
-            None => root.played.iter().flatten().find(|p| p.get("place").and_then(Value::as_i64) == Some(place)).map_or((0., 0.), |p| (p.get("hours").and_then(Value::as_f64).unwrap_or(0.), p.get("last").and_then(Value::as_f64).unwrap_or(0.))),
+            None => root.played.iter().flatten().find(|p| p.place == place).map_or((0., 0.), |p| (p.hours, p.last as f64)),
         }
     };
     if mine.is_some() {
@@ -3989,8 +3988,8 @@ fn account_played(root: &Root) -> Option<std::rc::Rc<Vec<(i64, f64, f64)>>> {
         {
             return Some(list.clone());
         }
-        let (sessions, known, now) = crate::history::read(raw);
-        let own: Vec<crate::history::Session> = sessions.into_iter().filter(|s| s.account == app).collect();
+        let (sessions, known, now) = (&raw.sessions, &raw.games, raw.now);
+        let own: Vec<crate::history::Session> = sessions.iter().filter(|s| s.account == app).cloned().collect();
         let list = std::rc::Rc::new(crate::history::recently_played(&own, &known, now).into_iter().map(|g| (g.place, g.hours, g.last as f64)).collect::<Vec<_>>());
         *m.borrow_mut() = Some((root.played_ver, app, list.clone()));
         Some(list)
@@ -4131,6 +4130,7 @@ fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f32, cx: &mut
     // The picture stays 16:9 whatever room the row has (a cover cut to a tall strip lost its words).
     let pic_w = (row_h * 16. / 9.).min(cell_w * 0.6).round();
     let pic_h = (pic_w * 9. / 16.).round();
+    let caption = GameCaption::new();
     let side = all.iter().skip(1).take(shown).enumerate().map(|(i, g)| {
         let (place, name) = (g.place, g.name.clone());
         let (sub, running) = played(root, g);
@@ -4148,6 +4148,12 @@ fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f32, cx: &mut
             .bg(c(RAISED))
             .children(pic.map(|(p, k)| fade_in(img(p).size_full().rounded(px(R_L)).object_fit(ObjectFit::Cover), &k).into_any_element()))
             .children(clip.layer);
+        let title = div().text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD);
+        let title = if caption.ground.is_some() {
+            title.text_color(on_picture(1.)).line_height(px(20.)).line_clamp(2).child(name.clone())
+        } else {
+            title.truncate().child(game_name(name.clone(), crate::pages::home::look(root, place, "icon").map(str::to_string).as_deref(), cx))
+        };
         cascade(
             "gs-in",
             i,
@@ -4157,25 +4163,32 @@ fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f32, cx: &mut
                 .rounded(px(R_L))
                 .flex()
                 .items_center()
-                .gap(px(14.))
+                .gap(px(if caption.ground.is_some() { caption.inset } else { 14. }))
+                // Match the cover, even when a wide row leaves space above and below it.
+                .relative()
+                .children(caption.ground.map(|ground| {
+                    div().absolute().left(px(pic_w - R_L)).right_0().top(px((row_h - pic_h) / 2.))
+                        .h(px(pic_h)).rounded_r(px(R_L)).bg(ground)
+                }))
                 .cursor_pointer()
                 .child(art)
                 .child(
                     div()
                         .min_w_0()
+                        .when(caption.ground.is_some(), |d| d.flex_1().pr(px(caption.inset)))
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .child(div().truncate().text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD).child(game_name(name.clone(), crate::pages::home::look(root, place, "icon").map(str::to_string).as_deref(), cx)))
+                        .child(title)
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
                                 .text_size(px(T_S))
-                                .text_color(c(MUTED))
+                                .text_color(caption.secondary)
                                 .when(running, |d| d.child(div().size(px(6.)).rounded_full().bg(c(OK))))
-                                .child(sub),
+                                .child(div().min_w_0().truncate().child(sub)),
                         ),
                 )
                 .on_click(cx.listener(move |r, _, _, cx| {
@@ -4252,15 +4265,31 @@ fn charts(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let got = root.games.rows.get(&picked.id).cloned();
         return roblox_section(root, root.tr("games.charts"), Some(pills), Some(label(picked)), got.as_ref(), width, cx);
     }
+    // Re-activation redraws the page. Preserve measured space for distant charts without
+    // reconstructing every tile, tooltip and image on that first frame.
+    let scroll = crate::scrolled::handle("games-body");
     let rows: Vec<AnyElement> = sorts
         .iter()
         .take(CHART_ROWS)
         .enumerate()
-        .filter_map(|(k, s)| chart_row(root, k == 0, s, label(s), width, cx).map(|row| crate::kit::arrive(("g-chart", k), row).into_any_element()))
+        .filter_map(|(k, s)| {
+            let state = match root.games.rows.get(&s.id) {
+                Some(Ok(games)) if games.is_empty() => return None,
+                Some(Ok(games)) => Some(Ok(games.len())),
+                Some(Err(_)) => Some(Err(())),
+                None => None,
+            };
+            let key = crate::near::named("games-chart-row-", &k.to_string());
+            let sig = crate::near::sig((s.id.as_str(), width.to_bits(), state));
+            let row = crate::near::away_in(&scroll, key, sig, false, None, || {
+                chart_row(root, k == 0, s, label(s), width, cx).unwrap_or_else(|| div().into_any_element())
+            });
+            Some(crate::kit::arrive(("g-chart", k), row).into_any_element())
+        })
         .collect();
     if rows.is_empty() {
         // (Every row empty with no account to ask with: Roblox's rule, the line with Add account.)
-        if matches!(root.games.cookie, Some(None)) && let Some(first) = root.games.rows.get(&sorts[0].id).cloned() {
+        if matches!(root.games.chart_signed_in, Some(false)) && let Some(first) = root.games.rows.get(&sorts[0].id).cloned() {
             return roblox_section(root, root.tr("games.charts"), Some(div()), None, Some(&first), width, cx);
         }
         let failed = sorts.iter().take(CHART_ROWS).all(|s| matches!(root.games.rows.get(&s.id), Some(Err(_))));
@@ -4478,8 +4507,9 @@ fn chart_tile(root: &Root, row: &str, i: usize, g: &roblox::Game, wide: bool, w:
     let votes = g.up + g.down;
     let (place, name) = (g.place, g.name.clone());
     let clip = crate::pages::clips::tile_clip(root, place, cx);
-    let figure = |mark: &'static str, text: String| div().flex().items_center().gap(px(4.)).child(icon(mark, 12., c(MUTED))).child(text);
-    hot(SharedString::from(format!("rxt-{row}-{i}-{place}")))
+    let caption = GameCaption::new();
+    let figure = |mark: &'static str, text: String| div().flex().items_center().gap(px(4.)).child(icon(mark, 12., caption.secondary)).child(text);
+    caption.tile(SharedString::from(format!("rxt-{row}-{i}-{place}")), art_h, TPAD)
         .w(px(w))
         .h(px(tile_h))
         .flex_none()
@@ -4518,7 +4548,8 @@ fn chart_tile(root: &Root, row: &str, i: usize, g: &roblox::Game, wide: bool, w:
         )
         .child(
             div()
-                .mt(px(8.))
+                .mt(px(caption.gap(8.)))
+                .px(px(caption.inset))
                 // (As tall as the name is, one line or two, and the figures right under it.)
                 .max_h(px(if wide { 18. } else { 36. }))
                 .flex_none()
@@ -4532,6 +4563,7 @@ fn chart_tile(root: &Root, row: &str, i: usize, g: &roblox::Game, wide: bool, w:
         .child(
             div()
                 .mt(px(4.))
+                .px(px(caption.inset))
                 .h(px(15.))
                 .flex_none()
                 .flex()
@@ -4539,7 +4571,7 @@ fn chart_tile(root: &Root, row: &str, i: usize, g: &roblox::Game, wide: bool, w:
                 .gap(px(10.))
                 .text_size(px(T_S))
                 .line_height(px(15.))
-                .text_color(c(MUTED))
+                .text_color(caption.secondary)
                 .font_features(tnum())
                 .when(g.playing > 0, |d| d.child(figure("user", short_count(g.playing))))
                 .when(votes > 0, |d| d.child(figure("like", format!("{}%", (g.up * 100 + votes / 2) / votes)))),
@@ -4574,7 +4606,7 @@ fn roblox_section(root: &Root, title: String, pills: Option<Div>, chart: Option<
     let charts = pills.is_some();
     // No account signed in to ask with: the charts' pills would pick among nothing. The heading and one line that says
     // why, with Add account in it (five pills over an info line looked unfinished, review 3a.1).
-    let locked = charts && matches!(got, Some(Ok(l)) if l.is_empty()) && matches!(root.games.cookie, Some(None));
+    let locked = charts && matches!(got, Some(Ok(l)) if l.is_empty()) && matches!(root.games.chart_signed_in, Some(false));
     let pills = if locked { None } else { pills };
     let body = match got {
         None => {
@@ -4644,14 +4676,23 @@ fn board(root: &Root, list: &[roblox::Game], chart: Option<String>, width: f32, 
             .child(lead(root, leader, hero_w, hero_h, cx))
             .when(from > 1, |d| d.child(rail)));
     }
-    out.child(div().mx(px(-TPAD)).flex().flex_col().gap(px(TGAP)).children(
-        list[from..].chunks(cols).enumerate().map(|(row, games)| {
-            div().flex().gap(px(TGAP)).children(games.iter().enumerate().map(|(col, game)| {
-                let i = from + row * cols + col;
-                cascade(scope.clone(), i, tile(root, i, game, ranked, w, art_h, tile_h, cx))
-            }).collect::<Vec<_>>())
-        }).collect::<Vec<_>>(),
-    )).into_any_element()
+    let scroll = crate::scrolled::handle("games-body");
+    let key = if ranked { "games-ranked-grid" } else { "games-recommended-grid" };
+    let rows = list[from..].chunks(cols);
+    let near = crate::near::Near::new_in(Some(&scroll), true, key, rows.len(), tile_h, TGAP, None);
+    let mut grid = div().mx(px(-TPAD)).flex().flex_col().children(near.mark());
+    for part in near.parts {
+        grid = grid.child(match part {
+            crate::near::Part::Space(h) => crate::near::space(h),
+            crate::near::Part::Rows(range) => div().flex().flex_col().gap(px(TGAP)).children(range.map(|row| {
+                let first = from + row * cols;
+                div().flex().gap(px(TGAP)).children((first..(first + cols).min(list.len())).map(|i| {
+                    cascade(scope.clone(), i, tile(root, i, &list[i], ranked, w, art_h, tile_h, cx))
+                }).collect::<Vec<_>>())
+            }).collect::<Vec<_>>()).into_any_element(),
+        });
+    }
+    out.child(grid).into_any_element()
 }
 
 fn rank_row(root: &Root, rank: usize, game: &roblox::Game, width: f32, height: f32, cx: &mut Context<Root>) -> Hot {
@@ -4725,7 +4766,7 @@ fn ask_covers(r: &mut Root, cx: &mut Context<Root>) {
         return;
     }
     let asked = want.clone();
-    let rx = roblox::run(move || roblox::covers(&want, "480x270"));
+    let rx = crate::requests::covers(want, "480x270".into());
     cx.spawn(async move |this, cx| {
         let covers = rx.await.unwrap_or_default();
         let missed: Vec<i64> = asked.into_iter().filter(|u| !covers.contains_key(u)).collect();
@@ -4787,7 +4828,8 @@ fn tile(root: &Root, i: usize, g: &roblox::Game, ranked: bool, w: f32, art_h: f3
     let votes = g.up + g.down;
     let (place, name) = (g.place, g.name.clone());
     let clip = crate::pages::clips::tile_clip(root, place, cx);
-    hot(SharedString::from(format!("rxg-{i}-{}", g.place)))
+    let caption = GameCaption::new();
+    caption.tile(SharedString::from(format!("rxg-{i}-{}", g.place)), art_h, TPAD)
         .w(px(w))
         .h(px(tile_h))
         .flex_none()
@@ -4846,17 +4888,18 @@ fn tile(root: &Root, i: usize, g: &roblox::Game, ranked: bool, w: f32, art_h: f3
                 })
                 .when(!ranked && g.playing > 0, |d| d.child(div().absolute().left(px(8.)).bottom(px(8.)).child(playing_pill(g.playing)))),
         )
-        .child(div().mt(px(8.)).h(px(18.)).flex_none().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).line_height(px(18.)).truncate().child(clean(&g.name)))
+        .child(div().mt(px(caption.gap(8.))).px(px(caption.inset)).h(px(18.)).flex_none().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).line_height(px(18.)).truncate().child(clean(&g.name)))
         .child(
             div()
                 .mt(px(3.))
+                .px(px(caption.inset))
                 .h(px(15.))
                 .flex_none()
                 .text_size(px(T_S))
                 .line_height(px(15.))
-                .text_color(c(MUTED))
+                .text_color(caption.secondary)
                 .font_features(tnum())
-                .when(ranked, |d| d.child(chart_stats(root, g, false)))
+                .when(ranked, |d| d.child(chart_stats(root, g, false).text_color(caption.secondary)))
                 .when(!ranked && votes > 0, |d| d.child(root.i18n.tv("games.likesP", &[("n", &((g.up * 100 + votes / 2) / votes).to_string())]))),
         )
 }
@@ -5024,7 +5067,8 @@ fn card(root: &Root, g: &Game, w: f32, cx: &mut Context<Root>) -> impl IntoEleme
     let open = Open { id: g.id.clone(), place: g.place, name: g.name.clone() };
     let group = SharedString::from(format!("gm-{}", g.id));
     let tags = tags(root, g);
-    let mut line = div().flex().items_center().gap(px(7.)).overflow_hidden().text_size(px(T_S)).text_color(c(MUTED));
+    let caption = GameCaption::new();
+    let mut line = div().flex().items_center().gap(px(7.)).overflow_hidden().text_size(px(T_S)).text_color(caption.secondary);
     // Followed: said in words at the head of the line (a lone round tick at the card's edge had no label, review 3a.2).
     let follows = followed(g);
     if follows {
@@ -5043,7 +5087,7 @@ fn card(root: &Root, g: &Game, w: f32, cx: &mut Context<Root>) -> impl IntoEleme
             None => line.child(tag),
         };
     }
-    hot(group.clone())
+    caption.tile(group.clone(), h, CPAD)
         .group(group.clone())
         .w(px(w))
         .p(px(CPAD))
@@ -5051,7 +5095,7 @@ fn card(root: &Root, g: &Game, w: f32, cx: &mut Context<Root>) -> impl IntoEleme
         .flex_col()
         // (The text under the picture as Keep playing's tiles have it: the same gaps and line heights, so the rows of
         // Games home share one rhythm, review 3a.2.)
-        .gap(px(12.))
+        .gap(px(caption.gap(12.)))
         .rounded(px(R_L))
         .cursor_pointer()
         .on_click(cx.listener(move |r, _, _, cx| {
@@ -5079,7 +5123,8 @@ fn card(root: &Root, g: &Game, w: f32, cx: &mut Context<Root>) -> impl IntoEleme
         )
         .child(
             div()
-                .px(px(2.))
+                .px(px(caption.inset.max(2.)))
+                .pb(px(12. - caption.gap(12.)))
                 .flex()
                 .items_center()
                 .gap(px(10.))
@@ -5255,11 +5300,11 @@ fn want_access(r: &mut Root, link: &crate::link::Link, place: i64, cx: &mut Cont
     // (Asking: what was known stands meanwhile, and nothing asks again before this answer.)
     let kept = r.games.access.get(&key).and_then(|(v, _)| *v);
     r.games.access.insert(key.clone(), (kept, std::time::Instant::now() + std::time::Duration::from_secs(3600)));
-    let rx = link.call(Cmd::GameAccess { universe_id: universe as i64, id: first.to_string() });
+    let rx = link.typed::<bk_base::reply::GameAccess>(Cmd::GameAccess { universe_id: universe as i64, id: first.to_string() });
     cx.spawn(async move |this, cx| {
         let got = rx.await.ok().and_then(Result::ok);
         let _ = this.update(cx, |r, cx| {
-            let answer = got.map(|v| (int(&v, "price"), v.get("mustBuy").and_then(Value::as_bool)));
+            let answer = got.map(|v| (v.price, v.must_buy));
             r.games.access.insert(key, (answer.or(kept), std::time::Instant::now()));
             cx.notify();
         });
@@ -5318,7 +5363,7 @@ fn buy_access(r: &mut Root, place: i64, universe: i64, price: i64, account: Stri
         return;
     }
     cx.notify();
-    let rx = link.call(Cmd::GameBuy { universe_id: universe as i64, price: price as i64, id: account.to_string() });
+    let rx = link.typed::<()>(Cmd::GameBuy { universe_id: universe as i64, price: price as i64, id: account.to_string() });
     cx.spawn(async move |this, cx| {
         let got = rx.await.unwrap_or_else(|_| Err(String::new()));
         let _ = this.update(cx, |r, cx| {
@@ -6997,17 +7042,17 @@ fn social_media(root: &Root, universe: i64) -> Option<Div> {
         social.viewer == viewer && social.universe == universe && !social.links.is_empty()
     })?;
     let buttons = social.links.iter().enumerate().map(|(i, link)| {
-        let (label, mark) = match s(link, "type") {
+        let (label, mark) = match link.kind.as_deref().unwrap_or_default() {
             "Twitter" | "X" => ("X", "x"),
             "YouTube" | "Youtube" => ("YouTube", "play"),
             "Discord" => ("Discord", "discord"),
             "Facebook" => ("Facebook", "external"),
             "Twitch" => ("Twitch", "external"),
-            _ => (s(link, "title"), "external"),
+            _ => (link.title.as_deref().unwrap_or_default(), "external"),
         };
-        let url = s(link, "url").to_string();
+        let url = link.url.clone();
         Button::new(("gp-social", i), if label.is_empty() { root.tr("gp.openRobloxLink") } else { label.to_string() })
-            .icon(mark).small().tip(s(link, "title").to_string())
+            .icon(mark).small().tip(link.title.as_deref().unwrap_or_default().to_string())
             .on_click(move |_, _, cx| cx.open_url(&url))
     });
     Some(div().flex().flex_col().gap(px(12.))
@@ -7348,8 +7393,8 @@ fn news(root: &Root, feed: FeedGameDto, width: f32, cx: &mut Context<Root>) -> i
     // The game's sources (its Discord channels, its site…): with more than one, a row to show one of them alone.
     let sources: Vec<(String, String)> = feed.sources.iter().map(|v| (v.id.clone(), v.title.clone())).filter(|(i, _)| !i.is_empty()).collect();
     let source = root.games.source.clone().filter(|now| sources.len() > 1 && sources.iter().any(|(i, _)| i == now));
-    let mut list: Vec<&Value> = cards.iter().filter(|c| s(c, "game") == id).filter(|c| source.as_deref().is_none_or(|src| s(c, "src") == src)).collect();
-    list.sort_by(|a, b| b.get("at").and_then(Value::as_f64).unwrap_or(0.).total_cmp(&a.get("at").and_then(Value::as_f64).unwrap_or(0.)));
+    let mut list: Vec<_> = cards.iter().filter(|c| c.game == id && source.as_deref().is_none_or(|src| c.src == src)).collect();
+    list.sort_by_key(|c| std::cmp::Reverse(c.at));
     let mut tell = div().flex().flex_wrap().items_center().gap(px(16.)).child(alerts(root, &feed, cx));
     if sources.len() > 1 {
         let mut seg = div().flex().flex_wrap().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(RAISED));
@@ -7414,28 +7459,26 @@ fn news(root: &Root, feed: FeedGameDto, width: f32, cx: &mut Context<Root>) -> i
 const NEWS_ROWS: usize = 30;
 
 /// One message from the game's bot: who sent it and when, its title and words, its fields in columns, its picture.
-fn news_card(root: &Root, card: &Value, n: usize, before: f64, w: f32, cx: &mut Context<Root>) -> impl IntoElement {
-    let at = card.get("at").and_then(Value::as_f64).unwrap_or(0.);
+fn news_card(root: &Root, card: &bk_base::events::FeedCard, n: usize, before: f64, w: f32, cx: &mut Context<Root>) -> impl IntoElement {
+    let at = card.at as f64;
     let is_new = before.is_finite() && at > before;
-    let author = card.pointer("/author/name").and_then(Value::as_str).unwrap_or_default().to_string();
+    let author = card.author.as_ref().map(|a| a.name.clone()).unwrap_or_default();
     // (Pictures from Discord's own servers only: one from any host would tell it the viewer's IP.)
-    let face = card.pointer("/author/icon").and_then(Value::as_str).filter(|u| super::blocks::discord_media(u)).and_then(|u| images::pic_sq(u, 18., cx));
-    let title = plain(root, s(card, "title"));
+    let face = card.author.as_ref().and_then(|a| a.icon.as_deref()).filter(|u| super::blocks::discord_media(u)).and_then(|u| images::pic_sq(u, 18., cx));
+    let title = plain(root, card.title.as_str());
     // (A card with no id goes by its place in the list: two with the same element id would mix up their clicks.)
-    let card_id = Some(s(card, "id")).filter(|x| !x.is_empty()).map_or_else(|| format!("#{n}"), str::to_string);
-    let parts: Option<Vec<Value>> = card.get("blocks").and_then(Value::as_array).filter(|l| !l.is_empty()).cloned();
-    let blocks = parts.as_ref().map(|l| super::blocks::blocks(root, &card_id, l, &author, card.get("spoiler").and_then(Value::as_bool).unwrap_or(false), w - 34., cx));
-    let text = if blocks.is_some() { String::new() } else { plain(root, s(card, "text")) };
-    let until = card.get("until").and_then(Value::as_f64).map(|u| (u / 1000.) as i64).filter(|u| *u > crate::time::now_secs());
-    let picture = card.get("image").and_then(Value::as_str).filter(|u| super::blocks::discord_media(u) && parts.is_none()).and_then(|u| images::pic(u, cx));
-    let link = card.get("link").and_then(Value::as_str).filter(|u| u.starts_with("http")).map(str::to_string);
-    let fields: Vec<(Option<String>, String, String)> = card
-        .get("fields")
-        .and_then(Value::as_array)
+    let card_id = Some(card.id.as_str()).filter(|x| !x.is_empty()).map_or_else(|| format!("#{n}"), str::to_string);
+    let parts: Option<Vec<Value>> = card.blocks.as_ref().and_then(Value::as_array).filter(|l| !l.is_empty()).cloned();
+    let blocks = parts.as_ref().map(|l| super::blocks::blocks(root, &card_id, l, &author, card.spoiler, w - 34., cx));
+    let text = if blocks.is_some() { String::new() } else { plain(root, card.text.as_str()) };
+    let until = card.until.map(|u| u / 1000).filter(|u| *u > crate::time::now_secs());
+    let picture = card.image.as_deref().filter(|u| super::blocks::discord_media(u) && parts.is_none()).and_then(|u| images::pic(u, cx));
+    let link = card.link.as_deref().filter(|u| u.starts_with("http")).map(str::to_string);
+    let fields: Vec<(Option<String>, String, String)> = Some(&card.fields)
         .filter(|_| parts.is_none())
         .into_iter()
         .flatten()
-        .map(|f| (emoji_of(s(f, "name")), plain(root, s(f, "name")).trim().to_string(), plain(root, s(f, "value")).trim().to_string()))
+        .map(|f| (emoji_of(&f.name), plain(root, &f.name).trim().to_string(), plain(root, &f.value).trim().to_string()))
         .collect();
     let cols = if w > 560. { 3. } else { 2. };
     let field_w = ((w - 32. - 16. * (cols - 1.)) / cols).floor();

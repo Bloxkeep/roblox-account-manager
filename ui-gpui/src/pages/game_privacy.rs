@@ -100,8 +100,8 @@ pub fn before_launch(ids: &[String], place_input: &str) -> Option<(Vec<String>, 
 async fn signs(link: crate::link::Link, ids: Vec<String>) -> Vec<(String, Option<String>)> {
     let mut out = Vec::new();
     for id in ids {
-        let got = link.call(Cmd::RobloxSignIn { id: Some(id.to_string()) }).await.ok().and_then(Result::ok);
-        let cookie = got.filter(|v| s(v, "id") == id).map(|v| s(&v, "cookie").to_string()).filter(|c| !c.is_empty());
+        let got = link.typed::<bk_base::reply::RobloxSession>(Cmd::RobloxSignIn { id: Some(id.to_string()) }).await.ok().and_then(Result::ok);
+        let cookie = got.filter(|v| v.id.is_some_and(|a| a.to_string() == id)).and_then(|v| v.cookie).filter(|c| !c.is_empty());
         out.push((id, cookie));
     }
     out
@@ -367,7 +367,7 @@ fn read(r: &mut Root, place: i64, first: Option<String>, cx: &mut Context<Root>)
         let signs = signs(link, vec![id]).await;
         let cookie = signs.into_iter().next().and_then(|x| x.1);
         let got = match cookie {
-            Some(cookie) => roblox::run(move || roblox::visibility(&cookie)).await.unwrap_or_else(|_| Err(String::new())),
+            Some(cookie) => crate::requests::visibility(cookie).await.unwrap_or_else(|_| Err(String::new())),
             None => Err("signin".into()),
         };
         let _ = this.update(cx, |r, cx| {

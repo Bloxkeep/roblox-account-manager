@@ -87,9 +87,9 @@ fn open_edit(r: &mut Root, id: i64, account: String, name: String, window: &mut 
     r.owned.edit = Some(Edit { id, account: account.clone(), cookie: None, info: None, busy: false });
     r.ps_name.update(cx, |s, cx| s.set_value(name, window, cx));
     cx.notify();
-    let rx = link.call(Cmd::RobloxSignIn { id: Some(account.to_string()) });
+    let rx = link.typed::<bk_base::reply::RobloxSession>(Cmd::RobloxSignIn { id: Some(account.to_string()) });
     crate::ask::answer(rx, cx, move |r, got, cx| {
-        let cookie = got.ok().and_then(Result::ok).map(|v| s(&v, "cookie").to_string()).unwrap_or_default();
+        let cookie = got.ok().and_then(Result::ok).and_then(|v| v.cookie).unwrap_or_default();
         let unsigned = r.tr("ps.noSign");
         let Some(e) = r.owned.edit.as_mut().filter(|e| e.id == id) else { return };
         if cookie.is_empty() && !cfg!(feature = "shot") {
@@ -98,7 +98,7 @@ fn open_edit(r: &mut Root, id: i64, account: String, name: String, window: &mut 
             return;
         }
         e.cookie = Some(cookie.clone());
-        let rx = roblox::run(move || roblox::ps_details(&cookie, id));
+        let rx = crate::requests::ps_details(cookie, id);
         reply(rx, cx, move |r, got, cx| {
             if let Some(e) = r.owned.edit.as_mut().filter(|e| e.id == id) {
                 e.info = Some(got);
@@ -364,7 +364,7 @@ fn pictures(r: &mut Root, cx: &mut Context<Root>) {
         return;
     }
     r.owned.asked.extend(&ids);
-    let rx = roblox::run(move || roblox::icons(&ids));
+    let rx = crate::requests::icons(ids);
     cx.spawn(async move |this, cx| {
         let Ok(got) = rx.await else { return };
         let _ = this.update(cx, |r, cx| {

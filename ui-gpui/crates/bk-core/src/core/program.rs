@@ -29,6 +29,9 @@ use super::{
     window_icons,
 };
 
+/// The app and its offline suites run the same command futures, which can be large in debug builds.
+pub(crate) const CORE_STACK_BYTES: usize = 16 << 20;
+
 const ACTIVATE_EVENT: &str = r"Local\Bloxkeep.Activate";
 const QUIT_EVENT: &str = r"Local\Bloxkeep.Quit";
 const SINGLE_INSTANCE_MUTEX: &str = r"Local\Bloxkeep.SingleInstance";
@@ -284,7 +287,7 @@ pub fn main_core(args: &[String]) {
     // interface can ask anything (the C# constructor set them).
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<bool>();
-    let core = crate::threads::own_with_stack("core", 16 << 20, move || {
+    let core = crate::threads::own_with_stack("core", CORE_STACK_BYTES, move || {
         // COM for the window property stores (taskbar groups) and the shell calls made here; free-threaded, as this
         // thread pumps no messages.
         // SAFETY: once, first thing on this thread; it lives as long as the process.

@@ -9,6 +9,7 @@
 // `win_form::invoke`. Its events come back to the App with `rt::post`. "Is it disposed" is therefore known a moment late:
 // the core forgets the overlay when its closing reaches it (`overlay_gone`).
 use bk_base::page_msg::PanelAct;
+use bk_base::reply::{GamePick, MacroTemplates, MacroTrial};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
@@ -22,11 +23,11 @@ use futures::channel::oneshot;
 use serde_json::{Value, json};
 
 use super::App;
-use super::controller::{JsonKind, has, id_of, parse_guid, str_of};
+use super::controller::parse_guid;
 use super::launching::require_vault;
 use super::macros::{lk, short};
 use crate::core::base::{Cancel, Fail, Guid, Json, Res, Stamp, new_guid};
-use crate::core::macro_model::{Macro, MacroRect, MacroTrigger, macro_rules, macro_rules::page_json, macro_rules::page_json::Shape};
+use crate::core::macro_model::{Macro, MacroRect, MacroTrigger, macro_rules};
 use crate::core::macro_panel::{MacroOption, area_geometry, macro_options};
 use crate::core::macro_player::{self, IMacroDesk, MacroRun, RunRef};
 use crate::core::overlay_window::{Area, Mode, OverlayWindow};
@@ -453,7 +454,7 @@ impl App {
         }
     }
 
-    pub fn macro_templates_dto(&self) -> Res<Json> {
+    pub fn macro_templates_dto(&self) -> Res<MacroTemplates> {
         macro_templates::all()
     }
 
@@ -691,7 +692,7 @@ impl App {
 
     /// The page of a macro's panel: the macro (its settings with their values as shown), what it does now, the theme and
     /// the language.
-    pub fn panel_message(&self, id: Guid, pill: bool) -> Value {
+    pub fn panel_message(&self, id: Guid, pill: bool) -> bk_base::events::PanelView {
         let m = self.open_macro(id);
         let dto = m.as_ref().map(|m| {
             json!({
@@ -704,14 +705,11 @@ impl App {
                 "options": m.options.iter().map(panel_option).collect::<Vec<_>>(),
             })
         });
-        json!({
-            "macro": dto,
-            "now": m.as_ref().map(|m| self.panel_now(m).1),
-            "theme": themes::current().id,
-            "customTheme": App::custom_theme_dto(),
-            "language": l::language(),
-            "pill": pill,
-        })
+        bk_base::events::PanelView {
+            r#macro: dto.unwrap_or_default(),
+            now: m.as_ref().map(|m| self.panel_now(m).1).unwrap_or_default(),
+            theme: themes::current().id.to_string(), custom_theme: App::custom_theme_dto(), language: l::language(), pill,
+        }
     }
 
     // ───────────────────────── what the panel's page does ─────────────────────────
@@ -805,7 +803,7 @@ impl App {
                     log::note(&format!("Macro panel {}: main window brought to the front to edit the macro.", short(id)));
                     shell_form::with(|shell| shell.show_in_front("macro panel"));
                 }
-                self.emit("editMacro", json!({ "id": id, "step": step, "section": section }));
+                self.emit(CoreEvent::EditMacro { id, step, section });
             }
             _ => {}
         }
@@ -1134,16 +1132,16 @@ impl App {
             match purpose {
                 Purpose::Edit => {
                     *overlay.on_dot_moved.borrow_mut() = Some(Box::new(|step, x, y| {
-                        rt::post(move || App::with(|app| app.emit("onGameEdit", json!({ "step": step, "x": x, "y": y }))));
+                        rt::post(move || App::with(|app| app.emit(CoreEvent::OnGameEdit(GameEdit::Move { step, x, y }))));
                     }));
                     *overlay.on_area_changed.borrow_mut() = Some(Box::new(|area: &str, rect: MacroRect| {
                         let area = area.to_string();
                         rt::post(move || {
                             App::with(|app| {
-                                let rect = page_json::write(&rect, Shape::Rect);
+                                let rect = Region { x: rect.x, y: rect.y, w: rect.w, h: rect.h };
                                 match step_area_of(&area) {
-                                    Some((step, test)) => app.emit("onGameEdit", json!({ "region": step, "test": test, "rect": rect })),
-                                    None => app.emit("onGameEdit", json!({ "area": area, "rect": rect })),
+                                    Some((step, test)) => app.emit(CoreEvent::OnGameEdit(GameEdit::Region { region: step, test, rect })),
+                                    None => app.emit(CoreEvent::OnGameEdit(GameEdit::Area { area, rect })),
                                 }
                             })
                         });
@@ -1152,7 +1150,7 @@ impl App {
                         rt::post(move || {
                             App::with(|app| {
                                 app.overlay_done(serial);
-                                app.emit("onGameEdit", json!({ "done": true }));
+                                app.emit(CoreEvent::OnGameEdit(GameEdit::Done { done: true }));
                             })
                         });
                     }));
@@ -1222,16 +1220,15 @@ impl App {
 
     /// The editor's "Edit on game": the draft's points and areas over the account's window, the page told of each drag
     /// (onGameEdit) and calling again with the new draft; accountId null ends it.
-    pub fn edit_on_game_command(&self, a: &Value) -> Res<Value> {
+    pub fn edit_on_game_command(&self, account: Guid, id: Guid, draft: Option<&Value>) -> Res<Value> {
         require_vault(self)?;
-        let account = parse_guid(&str_of(a, "accountId")).unwrap_or(Guid::nil());
         if account.is_nil() {
             if matches!(self.panels.overlay_for.get(), Some((_, _, true))) {
                 self.close_overlay(false);
             }
             return Ok(Value::Null);
         }
-        let draft = if has(a, "macro", JsonKind::Object) { App::read_macro(&a["macro"])? } else { self.macro_by_id(id_of(a))? };
+        let draft = if let Some(draft) = draft { App::read_macro(draft)? } else { self.macro_by_id(id)? };
         let Some(window) = self.macro_desk_now().window(account) else {
             return Err(user(l::t("This account's Roblox isn't open.")));
         };
@@ -1258,16 +1255,13 @@ impl App {
 
     /// "Pick on game": the next click on the account's window (caught by the overlay, nothing reaches the game) gives its
     /// place and colour; Esc gives null.
-    pub async fn pick_on_game_command(self: &Rc<Self>, account_id: String) -> Res<Value> {
+    pub async fn pick_on_game_command(self: &Rc<Self>, account_id: String) -> Res<Option<GamePick>> {
         require_vault(self)?;
         let account = parse_guid(&account_id).unwrap_or(Guid::nil());
         if account.is_nil() {
             return Err(user(l::t("Choose the account whose game to pick on.")));
         }
-        Ok(match self.pick_on_game(account).await? {
-            Some((x, y, colour)) => json!({ "x": x, "y": y, "colour": colour }),
-            None => Value::Null,
-        })
+        Ok(self.pick_on_game(account).await?.map(|(x, y, colour)| GamePick { x, y, colour }))
     }
 
     pub async fn pick_on_game(self: &Rc<Self>, account: Guid) -> Res<Picked> {
@@ -1426,7 +1420,7 @@ impl App {
             let _ = tx.send(None);
         }
         if tell_page && matches!(was, Some((_, _, true))) {
-            self.emit("onGameEdit", json!({ "done": true }));
+            self.emit(CoreEvent::OnGameEdit(GameEdit::Done { done: true }));
         }
         if let Some((m, _, false)) = was
             && !m.is_nil()
@@ -1439,19 +1433,18 @@ impl App {
 
     /// The editor's "Try it": the macro as it is in the editor, once, on one account; "What it sees" follows it
     /// (macroSeen) until it ends, its last frame saying how.
-    pub fn macro_try_run_command(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub fn macro_try_run_command(self: &Rc<Self>, account: Guid, draft: &Value) -> Res<MacroTrial> {
         require_vault(self)?;
-        if !has(a, "macro", JsonKind::Object) {
+        if !draft.is_object() {
             return Err(user(l::t("That isn't a macro.")));
         }
-        let account = parse_guid(&str_of(a, "accountId")).unwrap_or(Guid::nil());
         if account.is_nil() {
             return Err(user(l::t("Choose the account to try it on.")));
         }
         if !self.controller.running.borrow().contains_key(&account) {
             return Err(user(l::t("This account's Roblox isn't open.")));
         }
-        let mut draft = App::read_macro(&a["macro"])?;
+        let mut draft = App::read_macro(draft)?;
         // Once, by hand, on this account: nothing of how it starts by itself.
         draft.hotkey = None;
         draft.enabled = false;
@@ -1491,7 +1484,7 @@ impl App {
         *self.panels.watch_macro.borrow_mut() = Some(draft);
         self.start_watch(account, draft_id, true);
         self.push_state();
-        Ok(json!({ "queued": queued, "macroId": draft_id }))
+        Ok(MacroTrial { queued, macro_id: draft_id })
     }
 
     /// How the try ended, in words; None while it goes on.
@@ -1525,14 +1518,10 @@ impl App {
 
     /// The editor's Watch panel: the page event macroSeen about 5 times a second, on the macro being edited (macro) or
     /// the saved one (macroId). accountId null (or empty) stops it.
-    pub fn macro_watch_command(self: &Rc<Self>, a: &Value) -> Res<Value> {
+    pub fn macro_watch_command(self: &Rc<Self>, account: Guid, macro_id: Guid, draft: Option<&Value>) -> Res<Value> {
         require_vault(self)?;
-        let account = parse_guid(&str_of(a, "accountId")).unwrap_or(Guid::nil());
-        let macro_id = parse_guid(&str_of(a, "macroId")).unwrap_or(Guid::nil());
-        let mut edited: Option<Macro> = None;
-        if !account.is_nil() && has(a, "macro", JsonKind::Object) {
-            edited = macro_rules::read(&a["macro"]).ok(); // half-edited: the saved one, if any
-        }
+        // A half-edited draft falls back to the saved macro, if any.
+        let edited = draft.filter(|_| !account.is_nil()).and_then(|m| macro_rules::read(m).ok());
         if account.is_nil() || (edited.is_none() && macro_id.is_nil()) {
             self.stop_watch();
             return Ok(Value::Null);
@@ -1590,10 +1579,7 @@ impl App {
         let (Some(window), Some(m)) = (window, m.clone()) else {
             if page {
                 let note = if m.is_none() { l::t("That macro isn't there any more.") } else { l::t("This account's Roblox isn't open.") };
-                self.emit(
-                    "macroSeen",
-                    json!({ "accountId": account, "image": Value::Null, "w": 0, "h": 0, "boxes": [], "numbers": [], "note": note }),
-                );
+                self.emit(CoreEvent::MacroSeen { account_id: account, image: None, w: 0, h: 0, boxes: vec![], numbers: vec![], note: Some(note) });
             }
             self.stop_watch();
             self.panels.try_run.set(None);
@@ -1653,18 +1639,10 @@ impl App {
             rt::blocking(move || jpeg_of(&macro_watch::scaled(&picture, 640))).await
         }?;
         let note = ended.clone().or_else(|| macro_watch::note(&m, &seen));
-        self.emit(
-            "macroSeen",
-            json!({
-                "accountId": account,
-                "image": format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg)),
-                "w": pw,
-                "h": ph,
-                "boxes": seen.boxes,
-                "numbers": seen.numbers,
-                "note": note,
-            }),
-        );
+        self.emit(CoreEvent::MacroSeen {
+            account_id: account, image: Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg))),
+            w: pw, h: ph, boxes: seen.boxes, numbers: seen.numbers, note,
+        });
         if ended.is_some() {
             self.stop_watch();
             self.panels.try_run.set(None);
@@ -1755,3 +1733,5 @@ fn jpeg_of(picture: &crate::core::win_kit::Picture) -> Res<Vec<u8>> {
     rgb.write_to(&mut out, image::ImageFormat::Jpeg).map_err(Fail::other)?;
     Ok(out.into_inner())
 }
+
+use bk_base::events::{CoreEvent, GameEdit, Region};

@@ -73,7 +73,7 @@ impl App {
                 crate::core::log::shown(kind, &format!("Roblox {} for account {}", r#type, super::launching::short(account)));
             }
             if toast {
-                self.emit("toast", serde_json::json!({ "text": text, "kind": kind }));
+                self.emit(CoreEvent::Toast { text: text.to_string(), kind: kind.to_string() });
             }
         } else if toast {
             self.toast(text, kind); // logs a warning or error itself
@@ -168,3 +168,5 @@ impl App {
         Ok(Value::Null)
     }
 }
+
+use bk_base::events::CoreEvent;

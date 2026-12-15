@@ -12,7 +12,7 @@ use super::accounts::BootProgress;
 use super::controller::{PENDING_TIMEOUT, PendingLaunch, REJOIN_DELAY, RejoinRequest, WAITING_REJOIN_KEPT, error_text};
 use super::launching::LATE_TIMEOUT;
 use super::persist::is_io_error;
-use super::state::STALE_PRESENCE;
+use super::state::{STALE_PRESENCE, State};
 use crate::core::base::{Fail, Res, Stamp};
 use crate::core::models::{EndedSession, OpenSession, WaitingRejoin};
 use crate::core::vault::{self, Vault};
@@ -38,7 +38,7 @@ fn file_name(path: &Path) -> String {
 }
 
 impl App {
-    pub async fn create_vault(self: &Rc<Self>, password: &str, name: &str) -> Res<Value> {
+    pub async fn create_vault(self: &Rc<Self>, password: &str, name: &str) -> Res<Box<State>> {
         if super::accounts::len16(password) < 6 {
             return Err(Fail::user(l::t("The master password needs at least 6 characters.")));
         }
@@ -64,16 +64,16 @@ impl App {
             log::note("Create vault: another create or unlock finished first; that vault stays open.");
             created.dispose();
             self.persist();
-            return Ok(self.build_state());
+            return Ok(Box::new(self.build_state_typed()));
         }
         self.backup.weak_password.set(backup::weak_password(password));
         vaults::use_entry(Some(&entry)); // the one written, whatever Back did meanwhile
         self.join_vault_list(&entry, Some(name)); // before it opens: its backup state is its own from the start
         self.on_unlocked(Arc::new(created));
-        Ok(self.build_state())
+        Ok(Box::new(self.build_state_typed()))
     }
 
-    pub async fn unlock(self: &Rc<Self>, password: &str) -> Res<Value> {
+    pub async fn unlock(self: &Rc<Self>, password: &str) -> Res<Box<State>> {
         if let Some(open) = self.vault_ref() {
             return self.unlock_screen(open, password).await;
         }
@@ -120,7 +120,7 @@ impl App {
                 if self.vault_ref().is_some() { "another unlock finished first" } else { "another vault was picked meanwhile" }
             ));
             vault.dispose();
-            return Ok(self.build_state());
+            return Ok(Box::new(self.build_state_typed()));
         }
         self.backup.weak_password.set(backup::weak_password(password));
         if let Some(opened) = vaults::current() {
@@ -132,7 +132,7 @@ impl App {
             }
         }
         self.on_unlocked(Arc::new(vault));
-        Ok(self.build_state())
+        Ok(Box::new(self.build_state_typed()))
     }
 
     pub fn on_unlocked(self: &Rc<Self>, vault: Arc<Vault>) {

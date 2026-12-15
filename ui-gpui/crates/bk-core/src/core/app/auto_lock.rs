@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::Value;
+use bk_base::state::State;
 
 use super::App;
 use crate::core::base::{Fail, Res, Stamp};
@@ -91,9 +91,9 @@ impl App {
     }
 
     /// The lock screen's password, checked against the open vault's key; the page gets everything again.
-    pub async fn unlock_screen(&self, open: Arc<Vault>, password: &str) -> Res<Value> {
+    pub async fn unlock_screen(&self, open: Arc<Vault>, password: &str) -> Res<Box<State>> {
         if !self.auto_lock.screen_locked.get() {
-            return Ok(self.build_state());
+            return Ok(Box::new(self.build_state_typed()));
         }
         if password.is_empty() {
             return Err(Fail::user(l::t("Enter your master password.")));
@@ -102,7 +102,7 @@ impl App {
         let right = rt::blocking(move || v.verify_password(&p)).await;
         // Locked for real (or unlocked by another try) meanwhile: that stands.
         if !self.is_vault(&open) || !self.auto_lock.screen_locked.get() {
-            return Ok(self.build_state());
+            return Ok(Box::new(self.build_state_typed()));
         }
         if !right {
             return Err(Fail::user(l::t("Wrong master password."))); // as the full unlock says it
@@ -112,6 +112,6 @@ impl App {
         self.backup.weak_password.set(backup::weak_password(password));
         *self.controller.last_metrics.borrow_mut() = None; // none went out while locked: the next check sends them again
         log::note("Unlocked the screen.");
-        Ok(self.build_state())
+        Ok(Box::new(self.build_state_typed()))
     }
 }

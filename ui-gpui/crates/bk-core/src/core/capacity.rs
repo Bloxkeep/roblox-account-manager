@@ -184,7 +184,7 @@ fn cpu_busy(kept: &mut Kept) -> Option<f64> {
 }
 
 /// For the page, with each metrics tick: { max, by, eachMb } or null. `cpu` and `gpu`: Roblox's windows' share now.
-pub fn tick(players: &[PlayerProcess], memory: &MemoryStatus, cpu: Option<i32>, gpu: Option<i32>, now_filetime: i64) -> serde_json::Value {
+pub fn tick(players: &[PlayerProcess], memory: &MemoryStatus, cpu: Option<i32>, gpu: Option<i32>, now_filetime: i64) -> Option<bk_base::events::Capacity> {
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     if !kept.read {
         kept.read = true;
@@ -248,7 +248,7 @@ pub fn tick(players: &[PlayerProcess], memory: &MemoryStatus, cpu: Option<i32>, 
     }
     let Some(each) = kept.each else {
         kept.loading = Some(loading);
-        return serde_json::Value::Null;
+        return None;
     };
     kept.loading = Some(loading);
     let now = Now {
@@ -302,8 +302,8 @@ pub fn tick(players: &[PlayerProcess], memory: &MemoryStatus, cpu: Option<i32>, 
                     busy.map_or("?".to_string(), |b| format!("{b:.0}"))
                 ));
             }
-            serde_json::json!({ "max": fit.max, "by": fit.by, "eachMb": (each.ram_mb / 10.).round() * 10. })
+            Some(bk_base::events::Capacity { max: fit.max, by: fit.by.into(), each_mb: (each.ram_mb / 10.).round() * 10. })
         }
-        None => serde_json::Value::Null,
+        None => None,
     }
 }

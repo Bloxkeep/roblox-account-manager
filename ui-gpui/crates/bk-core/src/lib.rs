@@ -6,3 +6,7 @@
 pub mod core;
 
 pub use bk_base::{clean_ram, countries, game_stats, history, i18n, images, lang, mesh, modstore, net, rbxm, recap_shape, roblox, roblox_codes, target, theme_table, threads, time, val};
+
+pub mod catalog;
+pub mod requests;
+pub mod friends_live;

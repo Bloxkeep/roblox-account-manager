@@ -45,8 +45,8 @@ fn why(r: &Root, row: &Value) -> String {
 async fn signs(link: crate::link::Link, ids: Vec<String>) -> Vec<(String, Option<String>)> {
     let mut out = Vec::new();
     for id in ids {
-        let got = link.call(Cmd::RobloxSignIn { id: Some(id.to_string()) }).await.ok().and_then(Result::ok);
-        let cookie = got.filter(|v| s(v, "id") == id).map(|v| s(&v, "cookie").to_string()).filter(|c| !c.is_empty());
+        let got = link.typed::<bk_base::reply::RobloxSession>(Cmd::RobloxSignIn { id: Some(id.to_string()) }).await.ok().and_then(Result::ok);
+        let cookie = got.filter(|v| v.id.is_some_and(|a| a.to_string() == id)).and_then(|v| v.cookie).filter(|c| !c.is_empty());
         out.push((id, cookie));
     }
     out

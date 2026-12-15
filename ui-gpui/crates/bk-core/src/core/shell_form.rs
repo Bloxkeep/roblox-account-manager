@@ -231,6 +231,64 @@ impl TrayIcon {
 
 // ───────── the shell ─────────
 
+/// A restore is a transition out of SIZE_MINIMIZED, whether or not Windows
+/// also sent WM_QUERYOPEN. The serial invalidates delayed work from older opens.
+#[derive(Default)]
+struct TaskbarRestore {
+    minimized: Cell<bool>,
+    serial: Cell<u64>,
+}
+
+impl TaskbarRestore {
+    fn size(&self, kind: u32) -> Option<u64> {
+        match kind {
+            SIZE_MINIMIZED => {
+                if !self.minimized.replace(true) {
+                    self.serial.set(self.serial.get().wrapping_add(1));
+                }
+                None
+            }
+            SIZE_RESTORED | SIZE_MAXIMIZED if self.minimized.replace(false) => Some(self.serial.get()),
+            _ => None,
+        }
+    }
+}
+
+/// A delayed first paint must not consume the entire entrance. Charge at most
+/// two 60 Hz frames per tick, then resume normal time on the next tick.
+fn fade_step(elapsed: f64, delta_ms: f64, duration: f64) -> f64 {
+    (elapsed + delta_ms.min(32.0)).min(duration)
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+
+    #[test]
+    fn each_taskbar_restore_starts_once_even_without_query_open() {
+        let state = TaskbarRestore::default();
+        assert_eq!(state.size(SIZE_RESTORED), None);
+        assert_eq!(state.size(SIZE_MAXIMIZED), None);
+        assert_eq!(state.size(SIZE_MINIMIZED), None);
+        assert_eq!(state.size(SIZE_MINIMIZED), None);
+        assert_eq!(state.size(SIZE_MAXSHOW), None);
+        let first = state.size(SIZE_MAXIMIZED).unwrap();
+        assert_eq!(state.size(SIZE_MAXIMIZED), None);
+        state.size(SIZE_MINIMIZED);
+        assert_ne!(first, state.serial.get());
+        assert_eq!(state.size(SIZE_RESTORED), Some(state.serial.get()));
+        assert_eq!(state.size(SIZE_RESTORED), None);
+    }
+
+    #[test]
+    fn delayed_first_tick_leaves_time_to_see_the_fade() {
+        let mut elapsed = fade_step(0.0, 475.0, 260.0);
+        assert_eq!(elapsed, 32.0);
+        for _ in 0..15 { elapsed = fade_step(elapsed, 16.0, 260.0); }
+        assert_eq!(elapsed, 260.0);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WindowState {
     Normal,
@@ -266,6 +324,7 @@ pub struct ShellForm {
     told_locked_after_update: Cell<bool>,
     /// How often the window was asked to the front, so a hide under way can tell it was overtaken.
     brought_to_front: Cell<i32>,
+    restore: TaskbarRestore,
     fading: Cell<bool>,
     opening: Cell<bool>,
     opacity: Cell<f64>,
@@ -532,6 +591,7 @@ impl ShellForm {
             show_quietly: Cell::new(show_quietly),
             told_locked_after_update: Cell::new(false),
             brought_to_front: Cell::new(0),
+            restore: TaskbarRestore::default(),
             fading: Cell::new(false),
             opening: Cell::new(false),
             opacity: Cell::new(1.0),
@@ -1125,9 +1185,25 @@ impl ShellForm {
                 Some(r)
             }
             WM_SIZE => {
-                // SAFETY: the interface resizes itself first.
+                // Consume the transition before forwarding: resizing GPUI can pump messages.
+                let kind = wparam as u32;
+                let restored = self.restore.size(kind).filter(|_| self.shown_once.get() && !self.closed.get());
+                if kind == SIZE_MINIMIZED {
+                    self.fading.set(false);
+                } else if restored.is_some() && self.opacity.get() != 0.0 {
+                    self.set_opacity(0.0);
+                }
+                // SAFETY: the interface resizes itself before the entrance starts.
                 let r = unsafe { DefSubclassProc(hwnd(self.handle), msg, wparam, lparam) };
                 self.on_resize();
+                if let Some(serial) = restored {
+                    let me = self.clone();
+                    win_form::spawn(async move {
+                        if me.restore.serial.get() == serial && !me.closed.get() {
+                            me.fade_in(260.0, true);
+                        }
+                    });
+                }
                 Some(r)
             }
             WM_EXITSIZEMOVE => {
@@ -1243,11 +1319,6 @@ impl ShellForm {
         let state = self.window_state();
         let last = self.last_state.get();
         if state != last {
-            // Back from the taskbar, still invisible (WM_QUERYOPEN): drawn now, then the fade.
-            if last == WindowState::Minimized && state != WindowState::Minimized && self.opacity.get() < 1.0 && !self.fading.get() {
-                let me = self.clone();
-                win_form::spawn(async move { me.fade_in(260.0, true) });
-            }
             let restored = last == WindowState::Maximized && state == WindowState::Normal;
             self.last_state.set(state);
             if restored {
@@ -1355,7 +1426,9 @@ impl ShellForm {
         let rise = rise && self.window_state() == WindowState::Normal;
         let home = win_form::bounds(self.handle).location();
         let drop = if rise { self.ldu(14) } else { 0 };
-        let clock = std::time::Instant::now();
+        let serial = self.restore.serial.get();
+        let clock = Cell::new(std::time::Instant::now());
+        let elapsed = Cell::new(0.0);
         let timer = Timer::new(1);
         self.fading.set(true);
         let me = Rc::downgrade(self);
@@ -1365,7 +1438,13 @@ impl ShellForm {
                 t.dispose();
                 return;
             };
-            let p = (clock.elapsed().as_secs_f64() * 1000.0 / ms).min(1.0);
+            if s.restore.serial.get() != serial {
+                t.dispose();
+                return;
+            }
+            let now = std::time::Instant::now();
+            elapsed.set(fade_step(elapsed.get(), now.duration_since(clock.replace(now)).as_secs_f64() * 1000.0, ms));
+            let p = elapsed.get() / ms;
             let e = 1.0 - (1.0 - p).powi(3);
             if s.closed.get() {
                 t.dispose();
@@ -1378,6 +1457,11 @@ impl ShellForm {
                     SetWindowPos(hwnd(s.handle), std::ptr::null_mut(), home.x, home.y + (drop as f64 * (1.0 - e)).round() as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
                 };
             }
+            // SetWindowPos can dispatch another minimize while this callback is running.
+            if serial != s.restore.serial.get() {
+                t.dispose();
+                return;
+            }
             s.set_opacity(if p >= 1.0 { 1.0 } else { e });
             if p >= 1.0 {
                 t.dispose();
@@ -1387,8 +1471,10 @@ impl ShellForm {
         let s2 = step.clone();
         timer.on_tick(move || s2());
         step();
-        if self.fading.get() {
+        if self.fading.get() && serial == self.restore.serial.get() {
             timer.start();
+        } else {
+            timer.dispose();
         }
     }
 

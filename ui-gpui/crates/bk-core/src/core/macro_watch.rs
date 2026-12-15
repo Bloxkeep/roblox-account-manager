@@ -18,26 +18,7 @@ const MAX_BOXES: usize = 32;
 const MAX_NUMBERS: usize = 12;
 const MAX_BLOBS: usize = 5;
 
-/// A box in fractions of the picture (0..1). Kind: area, target, marker, colour, image, text.
-/// (Sent to the page in its camelCase shape.)
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Box {
-    pub kind: String,
-    pub label: String,
-    pub colour: String,
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Number {
-    pub label: String,
-    pub value: f64,
-}
+pub use bk_base::events::{WatchBox as Box, WatchNumber as Number};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

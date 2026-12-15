@@ -101,13 +101,13 @@ fn work_out(root: &Root, full: bool) -> Vec<Game> {
         .iter()
         .flatten()
         .filter_map(|p| {
-            let place = p.get("place").and_then(Value::as_i64)?;
-            let name = clean(p.get("name").and_then(Value::as_str)?);
+            let place = p.place;
+            let name = clean(&p.name);
             if place <= 0 || name.is_empty() || now.iter().any(|g| g.place == place || bare(&g.name) == bare(&name)) {
                 return None;
             }
-            let last = p.get("last").and_then(Value::as_f64).unwrap_or(0.);
-            Some((last, Game { place, name, icon: None, accounts: Vec::new(), hours: p.get("hours").and_then(Value::as_f64).unwrap_or(0.), last }))
+            let last = p.last as f64;
+            Some((last, Game { place, name, icon: None, accounts: Vec::new(), hours: p.hours, last }))
         })
         .collect();
     recent.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -272,7 +272,7 @@ fn banner(place: i64, cx: &mut Context<Root>) -> Option<String> {
         return None;
     }
     let dir = images::kept_dir("banners");
-    let rx = crate::roblox::run(move || crate::roblox::place_banner(place, &dir));
+    let rx = crate::requests::place_banner(place, dir);
     cx.spawn(async move |this, cx| {
         if let Some(file) = rx.await.ok().flatten() {
             BANNERS.with(|b| b.borrow_mut().insert(place, Some(file.to_string_lossy().replace('\\', "/"))));
@@ -690,11 +690,11 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             }
         }
         if !patch.is_empty() {
-            r.ask(Cmd::SetSettings(patch), cx, |_, _| {});
+            r.ask_typed::<()>(Cmd::SetSettings(patch), cx, |_, _| {});
         }
         if sets & S_TRAY != 0 {
             used.push("tray");
-            r.ask(Cmd::SetCloseToTray { enabled: true }, cx, |_, _| {});
+            r.ask_typed::<()>(Cmd::SetCloseToTray { enabled: true }, cx, |_, _| {});
         }
         if sets & S_REJOIN != 0 {
             used.push("rejoin");
@@ -914,7 +914,7 @@ fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let patch = f.patch.clone();
     let go = Button::new("setup-go", root.tr("setup.go")).icon_end("chevronRight").primary().on_click(cx.listener(move |r, _, _, cx| {
         if !patch.is_empty() {
-            r.ask(Cmd::SetSettings(patch.clone()), cx, |_, _| {});
+            r.ask_typed::<()>(Cmd::SetSettings(patch.clone()), cx, |_, _| {});
         }
         #[cfg(feature = "core")]
         crate::core::log::note_file(&format!("First run: {target} account(s) at once, {}", if !patch.is_empty() { serde_json::to_string(&patch).unwrap_or_default() } else { "nothing to change".into() }));
@@ -1712,7 +1712,7 @@ pub fn see_all(id: &'static str, words: String, f: impl Fn(&ClickEvent, &mut Win
 
 /// A game as a wide picture on its own colour (its cover, else its icon on that colour, else its letter), with its
 /// icon, name and one fact under it. `windows`: its Roblox windows open now, said on the picture. The one `on` (the
-/// stage's) is ringed in yellow. Flat: no raised base under it.
+/// stage's) is ringed in yellow. Picture themes back the caption with the panel colour.
 #[allow(clippy::too_many_arguments)]
 pub fn cover_tile(id: (&'static str, usize), cover: Option<String>, icon_url: Option<String>, name: String, (sub, live): (String, bool), windows: usize, on: bool, w: f32, short: bool, clip: crate::pages::clips::TileClip, cx: &mut App) -> Hot {
     // (`short`: a low picture, cut to the middle of the game's own, for a small Home's two rows.)
@@ -1772,12 +1772,13 @@ pub fn cover_tile(id: (&'static str, usize), cover: Option<String>, icon_url: Op
                     .child(windows.to_string()),
             )
         });
-    hot(SharedString::from(format!("{}-{}", id.0, id.1)))
+    let caption = GameCaption::new();
+    caption.tile(SharedString::from(format!("{}-{}", id.0, id.1)), art_h, 0.)
         .w(px(w))
         .flex_none()
         .flex()
         .flex_col()
-        .gap(px(12.))
+        .gap(px(caption.gap(12.)))
         .cursor_pointer()
         .lift(3.)
         .child(art)
@@ -1788,6 +1789,8 @@ pub fn cover_tile(id: (&'static str, usize), cover: Option<String>, icon_url: Op
         .child(
             div()
                 .min_w_0()
+                .px(px(caption.inset))
+                .pb(px(12. - caption.gap(12.)))
                 .flex()
                 .flex_col()
                 .gap(px(2.))
@@ -1798,7 +1801,7 @@ pub fn cover_tile(id: (&'static str, usize), cover: Option<String>, icon_url: Op
                         .items_center()
                         .gap(px(7.))
                         .text_size(px(T_S))
-                        .text_color(if live { c(OK) } else { c(MUTED) })
+                        .text_color(if live { c(OK) } else { caption.secondary })
                         .when(live, |d| d.font_weight(FontWeight::SEMIBOLD).child(crate::kit::playing_bars(if id.0 == "game" { "tile-bars" } else { "tile-bars-cm" }, true, c(OK)).flex_none()))
                         .font_features(tnum())
                         .child(div().truncate().child(sub)),

@@ -88,7 +88,7 @@ pub struct Data {
     /// Job ID (Null: asked, no answer); whether an asking is on its way; the newest version seen; whether Roblox
     /// blocks the game where the account is, or asked to pause (no more asking then until the list is loaded again);
     /// the country picked (None: all).
-    facts: std::collections::HashMap<String, Value>,
+    facts: std::collections::HashMap<String, Option<bk_base::reply::ServerFact>>,
     facts_asking: bool,
     newest: i64,
     facts_blocked: bool,
@@ -125,7 +125,7 @@ fn begin_buy(r: &mut Root, place: i64, account: String, cx: &mut Context<Root>) 
     r.servers.create_private = false;
     r.servers.vip_error = None;
     r.servers.buy = Some(Buy { account, place, universe: 0, price: None, armed: false, busy: false });
-    let rx = crate::roblox::run(move || crate::roblox::ps_price(place));
+    let rx = crate::requests::ps_price(place);
     crate::ask::reply(rx, cx, move |r, got, cx| {
         if let Some(b) = r.servers.buy.as_mut().filter(|b| b.place == place) {
             match got {
@@ -156,9 +156,9 @@ fn buy(r: &mut Root, cx: &mut Context<Root>) {
     let (account, universe, place) = (b.account.clone(), b.universe, b.place);
     cx.notify();
     // The account's own sign-in (the one Roblox charges), as the app holds it.
-    let rx = link.call(Cmd::RobloxSignIn { id: Some(account.to_string()) });
+    let rx = link.typed::<bk_base::reply::RobloxSession>(Cmd::RobloxSignIn { id: Some(account.to_string()) });
     answer(rx, cx, move |r, got, cx| {
-        let cookie = got.ok().and_then(Result::ok).map(|v| s(&v, "cookie").to_string()).unwrap_or_default();
+        let cookie = got.ok().and_then(Result::ok).and_then(|v| v.cookie).unwrap_or_default();
         if cookie.is_empty() {
             if let Some(b) = r.servers.buy.as_mut().filter(|b| b.place == place) {
                 b.busy = false;
@@ -169,7 +169,7 @@ fn buy(r: &mut Root, cx: &mut Context<Root>) {
             return;
         }
         let name = if name.is_empty() { r.tr("ps.defaultName") } else { name };
-        let rx = crate::roblox::run(move || crate::roblox::ps_create(&cookie, universe, &name, price));
+        let rx = crate::requests::ps_create(cookie, universe, name, price);
         crate::ask::reply(rx, cx, move |r, got, cx| {
             match got {
                 Ok(()) => {
@@ -290,7 +290,7 @@ fn want_facts(r: &mut Root, cx: &mut Context<Root>) {
     let place = r.servers.place;
     let ids: Vec<String> = r.selected.iter().cloned().collect();
     r.servers.facts_asking = true;
-    let rx = link.call(Cmd::ServerFacts { place_id: place as i64, jobs: jobs.iter().map(|x| x.to_string()).collect(), ids: ids.iter().map(|x| x.to_string()).collect() });
+    let rx = link.typed::<bk_base::reply::ServerFacts>(Cmd::ServerFacts { place_id: place as i64, jobs: jobs.iter().map(|x| x.to_string()).collect(), ids: ids.iter().map(|x| x.to_string()).collect() });
     cx.spawn(async move |this, cx| {
         let answer = rx.await;
         let _ = this.update(cx, |r, cx| {
@@ -300,16 +300,16 @@ fn want_facts(r: &mut Root, cx: &mut Context<Root>) {
             r.servers.facts_asking = false;
             match answer {
                 Ok(Ok(v)) => {
-                    for f in v.get("facts").and_then(Value::as_array).into_iter().flatten() {
-                        r.servers.facts.insert(s(f, "jobId").to_string(), f.clone());
+                    for f in v.facts {
+                        r.servers.facts.insert(f.job_id.clone(), Some(f));
                     }
                     // (Asked once each: one that got no answer isn't asked again and again.)
                     for j in &jobs {
-                        r.servers.facts.entry(j.clone()).or_insert(Value::Null);
+                        r.servers.facts.entry(j.clone()).or_insert(None);
                     }
-                    r.servers.newest = r.servers.newest.max(v.get("newest").and_then(Value::as_i64).unwrap_or(0));
-                    r.servers.facts_blocked = v.get("blocked").and_then(Value::as_bool).unwrap_or(false);
-                    r.servers.facts_paused = v.get("stopped").and_then(Value::as_bool).unwrap_or(false);
+                    r.servers.newest = r.servers.newest.max(v.newest);
+                    r.servers.facts_blocked = v.blocked;
+                    r.servers.facts_paused = v.stopped;
                     want_facts(r, cx);
                 }
                 _ => r.servers.facts_paused = true,
@@ -338,7 +338,7 @@ fn want_faces(r: &mut Root, cx: &mut Context<Root>) {
     let place = r.servers.place;
     for chunk in want.chunks(100) {
         let chunk = chunk.to_vec();
-        let rx = crate::roblox::run(move || crate::roblox::token_faces(&chunk));
+        let rx = crate::requests::token_faces(chunk);
         cx.spawn(async move |this, cx| {
             let got = rx.await.unwrap_or_default();
             let _ = this.update(cx, |r, cx| {
@@ -747,7 +747,7 @@ fn open_vip_checkout(root: &mut Root, place: i64, id: String, cx: &mut Context<R
     root.servers.create_private = false;
     root.servers.vip_opening = true;
     root.servers.vip_error = None;
-    let rx = link.call(Cmd::OpenGameServers { place_id: place as i64, id: id.to_string() });
+    let rx = link.typed::<()>(Cmd::OpenGameServers { place_id: place as i64, id: id.to_string() });
     answer(rx, cx, move |r, reply, cx| {
         if r.servers.place != shown_place {
             return;
@@ -974,14 +974,14 @@ fn listed(root: &Root) -> Vec<&Value> {
     if sort == "fps" {
         rows.sort_by(|a, b| b.get("fps").and_then(Value::as_f64).unwrap_or(0.).total_cmp(&a.get("fps").and_then(Value::as_f64).unwrap_or(0.)));
     }
-    let fact = |v: &Value| sv.facts.get(s(v, "jobId")).filter(|f| f.is_object());
+    let fact = |v: &Value| sv.facts.get(s(v, "jobId")).and_then(Option::as_ref);
     if sort == "new" {
         // (A server whose start Roblox didn't say goes after those it did.)
-        rows.sort_by_key(|v| std::cmp::Reverse(fact(v).and_then(|f| f.get("started")).and_then(Value::as_i64).unwrap_or(0)));
+        rows.sort_by_key(|v| std::cmp::Reverse(fact(v).map(|f| f.started).unwrap_or(0)));
     }
     // The country picked: only its servers.
     if let Some(cc) = &sv.country {
-        rows.retain(|v| fact(v).is_some_and(|f| s(f, "cc") == cc));
+        rows.retain(|v| fact(v).is_some_and(|f| f.cc.as_deref().unwrap_or_default() == cc));
     }
     // Full servers can't be joined: they go last (the sort keeps the rest in order).
     rows.sort_by_key(|v| full(v));
@@ -1054,8 +1054,8 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
     }
     // The countries the servers loaded run in, most servers first: a chip each (its flag and name) to see only those.
     let mut lands: Vec<(String, usize)> = Vec::new();
-    for f in sv.facts.values().filter(|f| f.is_object()) {
-        let cc = s(f, "cc");
+    for f in sv.facts.values().flatten() {
+        let cc = f.cc.as_deref().unwrap_or_default();
         if cc.is_empty() {
             continue;
         }
@@ -1139,11 +1139,11 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                 let fps = v.get("fps").and_then(Value::as_f64).unwrap_or(0.);
                 let job = s(v, "jobId").to_string();
                 let here = friends_in(sv, &job);
-                let f = sv.facts.get(&job).filter(|f| f.is_object());
-                let cc = f.map(|f| s(f, "cc").to_string()).filter(|c| !c.is_empty());
-                let city = f.map(|f| s(f, "city").to_string()).unwrap_or_default();
-                let started = f.and_then(|f| f.get("started")).and_then(Value::as_i64).filter(|t| *t > 0);
-                let old = f.and_then(|f| f.get("version")).and_then(Value::as_i64).is_some_and(|n| n > 0 && sv.newest > n);
+                let f = sv.facts.get(&job).and_then(Option::as_ref);
+                let cc = f.map(|f| f.cc.as_deref().unwrap_or_default().to_string()).filter(|c| !c.is_empty());
+                let city = f.map(|f| f.city.as_deref().unwrap_or_default().to_string()).unwrap_or_default();
+                let started = f.map(|f| f.started).filter(|t| *t > 0);
+                let old = f.map(|f| f.version).is_some_and(|n| n > 0 && sv.newest > n);
                 let mut line: Vec<(String, Option<Hsla>)> = Vec::new();
                 if let Some(t) = started {
                     let secs = (crate::time::now_secs() * 1000 - t) / 1000;

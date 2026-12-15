@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use super::controller::{MB, PendingLaunch};
@@ -91,22 +91,19 @@ impl App {
 
     /// The mini window's page: the clients (empty while locked), every Roblox on the PC, whether "Close all" asks
     /// first, the theme and the language.
-    pub fn mini_message(&self) -> Value {
+    pub fn mini_message(&self) -> bk_base::events::MiniView {
+        use bk_base::events::{MiniView, MiniRow};
         let unlocked = self.unlocked();
-        let clients: Vec<Value> = if unlocked { self.running_clients() } else { Vec::new() }
-            .into_iter()
-            .map(|c| json!({ "id": c.id, "name": c.label, "game": c.game, "pid": c.pid, "ramMb": c.ram_mb, "state": c.state }))
-            .collect();
+        let clients = if unlocked { self.running_clients() } else { Vec::new() }
+            .into_iter().map(|c| MiniRow {
+                id: c.id.to_string(), name: c.label, game: c.game, pid: c.pid, ram_mb: c.ram_mb, state: c.state
+            }).collect();
         let ask_close_all = !prefs::lock().skip_confirm.contains("closeAll");
-        json!({
-            "unlocked": unlocked,
-            "clients": clients,
-            "robloxCount": if unlocked { self.roblox_count() } else { 0 },
-            "askCloseAll": ask_close_all,
-            "theme": themes::current().id,
-            "customTheme": App::custom_theme_dto(),
-            "language": l::language(),
-        })
+        MiniView {
+            unlocked, clients, roblox_count: if unlocked { self.roblox_count() } else { 0 },
+            ask_close_all,
+            theme: themes::current().id.to_string(), custom_theme: App::custom_theme_dto(), language: l::language()
+        }
     }
 
     /// The mini window's Show: the account's window brought forward in its turn.

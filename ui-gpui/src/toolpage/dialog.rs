@@ -3,7 +3,7 @@
 // presses the default button, Esc and ✕ cancel; the core keeps the answer. Its window is sized to it.
 use bk_base::page_msg::DialogAct;
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
+use bk_base::events::{DialogView, DialogChoice};
 
 use super::{Body, ToolPage};
 use crate::{kit::*, theme::*};
@@ -11,24 +11,22 @@ use crate::{kit::*, theme::*};
 const WIDTH: f32 = 460.;
 
 pub struct Dialog {
-    data: Value,
+    data: DialogView,
     remember: bool,
 }
 
 impl Dialog {
-    pub fn new(data: Value) -> Dialog {
+    pub fn new(data: DialogView) -> Dialog {
         Dialog { data, remember: false }
     }
-    fn choices(&self) -> Vec<Value> {
-        self.data.get("choices").and_then(Value::as_array).cloned().unwrap_or_default()
+    fn choices(&self) -> &[DialogChoice] {
+        &self.data.choices
     }
     fn def(&self) -> usize {
         let n = self.choices().len().max(1);
-        (self.data.get("def").and_then(Value::as_i64).unwrap_or(0).max(0) as usize).min(n - 1)
+        (self.data.def.max(0) as usize).min(n - 1)
     }
-    fn text(&self, k: &str) -> Option<String> {
-        self.data.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
-    }
+
 }
 
 fn pick(t: &ToolPage, index: usize) {
@@ -57,11 +55,11 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
     let Body::Dialog(d) = &t.body else { return div().into_any_element() };
     let link = t.link;
     let choices = d.choices();
-    let listed = choices.iter().any(|c| c.get("detail").and_then(Value::as_str).is_some_and(|s| !s.is_empty()));
-    let any_danger = choices.iter().any(|c| c.get("danger").and_then(Value::as_bool).unwrap_or(false));
-    let heading = d.text("heading");
-    let footnote = d.text("footnote");
-    let (mark, tone) = match d.data.get("kind").and_then(Value::as_str).unwrap_or("info") {
+    let listed = choices.iter().any(|c| c.detail.as_deref().is_some_and(|s| !s.is_empty()));
+    let any_danger = choices.iter().any(|c| c.danger);
+    let heading = d.data.heading.clone().filter(|v| !v.is_empty());
+    let footnote = d.data.footnote.clone().filter(|v| !v.is_empty());
+    let (mark, tone) = match d.data.kind.as_str() {
         "warning" => ("alert", WARN),
         "error" => ("x", BAD),
         _ => ("info", ONLINE),
@@ -97,7 +95,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
         .child(title)
         .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(dialog_x(t.t("common.close"), move |_, _, _| link.act(DialogAct::Cancel))));
 
-    let text = d.text("text").unwrap_or_default();
+    let text = d.data.text.clone();
     let mut body = div()
         .w_full()
         .px(px(24.))
@@ -122,7 +120,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
                         .child(text),
                 ),
         );
-    if let Some(r) = d.text("remember") {
+    if let Some(r) = d.data.remember.clone().filter(|v| !v.is_empty()) {
         body = body.child(div().mt(px(14.)).ml(px(46.)).flex().child(Check::new("dlg-remember", d.remember).label(r).on_toggle(cx.listener(|t, on: &bool, _, cx| {
             if let Body::Dialog(d) = &mut t.body {
                 d.remember = *on;
@@ -133,9 +131,9 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
     if listed {
         let mut list = div().mt(px(16.)).ml(px(46.)).flex().flex_col().gap(px(8.));
         for (i, ch) in choices.iter().enumerate() {
-            let danger = ch.get("danger").and_then(Value::as_bool).unwrap_or(false);
-            let words = ch.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
-            let detail = ch.get("detail").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+            let danger = ch.danger;
+            let words = ch.text.clone();
+            let detail = ch.detail.as_deref().filter(|s| !s.is_empty()).map(str::to_string);
             list = list.child(
                 div()
                     .id(("dlg-choice", i))
@@ -166,9 +164,9 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
         }
         // The main button right, as in the app's own dialogs: the first choice last.
         for (i, ch) in choices.iter().enumerate().rev() {
-            let danger = ch.get("danger").and_then(Value::as_bool).unwrap_or(false);
+            let danger = ch.danger;
             let filled = if any_danger { danger } else { i == 0 };
-            let b = Button::new(("dlg-btn", i), ch.get("text").and_then(Value::as_str).unwrap_or_default().to_string());
+            let b = Button::new(("dlg-btn", i), ch.text.clone());
             let b = if filled && danger { b.danger() } else if filled { b.primary() } else { b };
             f = f.child(b.on_click(cx.listener(move |t, _, _, _| pick(t, i))));
         }
