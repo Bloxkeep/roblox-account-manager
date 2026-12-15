@@ -150,11 +150,12 @@ impl GameCaption {
 
 /// A game's tile as one block: the game's picture to the block's edges at the top, its name and figures under it on
 /// the game's own colour (its picture's main colour, kept dark, so the words are white on every theme). `tone` is the
-/// picture's colour (images::tone); none yet: a neutral dark. The block's corners clip the picture.
+/// picture's colour (images::tone); none yet: a neutral dark. The block's corners clip the picture. Under the mouse its
+/// ground lightens and it stays in its place: raised, it stood out of its row's line as if it were another size.
 pub fn game_block(id: impl Into<ElementId>, tone: Option<u32>) -> Hot {
     let ground = game_ground(tone);
     let over = Hsla { l: ground.l + 0.05, ..ground };
-    hot(id).lift(2.).tones(ground, over).rounded(px(GAME_R)).overflow_hidden().text_color(GAME_INK)
+    hot(id).tones(ground, over).rounded(px(GAME_R)).overflow_hidden().text_color(GAME_INK)
 }
 
 pub const GAME_R: f32 = 12.;
