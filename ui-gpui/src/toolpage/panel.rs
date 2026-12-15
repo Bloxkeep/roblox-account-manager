@@ -71,6 +71,10 @@ pub struct Panel {
     pub natural: Rc<Cell<f32>>,
     /// Rows whose control is wider than 55 % of them: it goes under the label, at full width.
     stacked: Rc<RefCell<HashSet<String>>>,
+    /// Where the title row was pressed (drag_row), kept between frames as the mini window keeps it: made anew each frame,
+    /// the press on the title redrew the panel (it took the keyboard) and the move after it found no start, so the
+    /// panel never moved.
+    from: Rc<Cell<Option<Point<Pixels>>>>,
 }
 
 
@@ -100,6 +104,7 @@ impl Panel {
             hidden_rows: Rc::new(Cell::new(0.)),
             natural: Rc::new(Cell::new(0.)),
             stacked: Rc::new(RefCell::new(HashSet::new())),
+            from: Rc::new(Cell::new(None)),
         };
         p.data = data;
         p
@@ -710,7 +715,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
     let link = t.link;
     let name = p.data.r#macro.as_ref().map(|m| m.name.clone()).unwrap_or_default();
     let light = div().size(px(8.)).flex_none().rounded_full().bg(state_tone(&p.state(), p.editing()));
-    let from = Rc::new(Cell::new(None));
+    let from = p.from.clone();
 
     // Leaving it after a change hands the keyboard back to the game; coming back in keeps it here.
     let hover = cx.listener(|t, over: &bool, _, cx| {

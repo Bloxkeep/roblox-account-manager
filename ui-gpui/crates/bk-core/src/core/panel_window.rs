@@ -428,7 +428,15 @@ impl PanelWindow {
             self.layer_logged.set(Some((true, true)));
             to_app(&self.shared, |app, h| app.panel_shown(h));
         } else if self.tool.bounds().size() != size {
-            self.tool.set_size(size); // folded, unfolded, a tab with more rows: the top-left stays
+            // Folded, unfolded, a tab with more rows: the top-left stays, unless the new size would leave the screen.
+            // Placed while its page still said 2×2 (at the screen's right edge, as by_game puts it), the panel grew
+            // to its real size past that edge: 18 px of it on screen, nothing to drag it back by.
+            let at = self.tool.bounds().location();
+            let inside = ui::inside(Rect::at(at, size), win_form::screen_from_point(at).working_area, 8);
+            if inside != at {
+                self.tool.set_location(inside);
+            }
+            self.tool.set_size(size);
         }
     }
 
