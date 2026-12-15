@@ -2,6 +2,7 @@
 //! a backup) are added and saved under this vault's password; that file is only read (`vault::read_other`). Its decrypted
 //! contents stay in memory only while the preview is open, under a one-time token; the page gets names and states, never
 //! cookies or passwords. Dropped on cancel, lock, a new page, the import itself, or after ten minutes.
+use bk_base::reply::{ImportApplied, ImportPicked, ImportPreview, ImportRow};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use super::backup::same_path;
@@ -276,7 +277,7 @@ pub fn imported_preset_name(presets: &[LaunchPreset], name: &str) -> String {
 impl App {
     /// "Choose file…": returns the file's name, or null when cancelled (an earlier file and its preview stay). `locked`:
     /// it needs a password to open (a Roblox Account Manager file saved without one doesn't).
-    pub async fn vault_import_pick(&self, from: ImportFrom) -> Res<Value> {
+    pub async fn vault_import_pick(&self, from: ImportFrom) -> Res<Option<ImportPicked>> {
         let vault = self.require_vault_ref()?;
         let folder = if from == ImportFrom::Vault { prefs::lock().backup_folder.clone() } else { None };
         let initial = folder.filter(|f| Path::new(f).is_dir()).unwrap_or_else(user_profile);
@@ -287,7 +288,7 @@ impl App {
         };
         // On a worker thread, so the core keeps answering (the window's Quit, timers) while the dialog is open.
         let Some(chosen) = rt::blocking(move || ui::modal(|| open_file_dialog(owner, &title, &filter, &initial))).await else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
         let path = std::path::absolute(&chosen).map(|p: PathBuf| p.to_string_lossy().into_owned()).unwrap_or(chosen);
         if !self.is_vault(&vault) {
@@ -303,7 +304,7 @@ impl App {
         self.drop_vault_import(false);
         *self.vault_import.vault_import_path.borrow_mut() = Some(path.clone());
         self.vault_import.vault_import_from.set(from);
-        Ok(json!({ "name": file_name(&path), "wait": self.import_wait_seconds(&path), "locked": locked }))
+        Ok(Some(ImportPicked { name: file_name(&path), wait: self.import_wait_seconds(&path).max(0) as u64, locked }))
     }
 
     pub fn import_wait_seconds(&self, path: &str) -> i32 {
@@ -317,7 +318,7 @@ impl App {
 
     /// Opens the picked file with its own master password and lists its accounts, each new or already here. A wrong
     /// password is an answer, not an error, so the page can count down the wait after three.
-    pub async fn vault_import_open(self: &Rc<Self>, password: &str) -> Res<Value> {
+    pub async fn vault_import_open(self: &Rc<Self>, password: &str) -> Res<Option<ImportPreview>> {
         let vault = self.require_vault_ref()?;
         let picked = self.vault_import.vault_import_path.borrow().clone();
         let Some(path) = picked else {
@@ -339,7 +340,7 @@ impl App {
         }
         let wait = self.import_wait_seconds(&path);
         if wait > 0 {
-            return Ok(json!({ "status": "wrong", "wait": wait, "error": l::f("Too many wrong tries. Try again in {0} seconds.", &[&wait]) }));
+            return Ok(Some(ImportPreview { status: "wrong".into(), wait: Some(wait.max(0) as u64), error: Some(l::f("Too many wrong tries. Try again in {0} seconds.", &[&wait])), ..Default::default() }));
         }
         check_import_file(&path, &vault)?; // it may have been replaced since it was picked
         self.drop_vault_import(true);
@@ -356,7 +357,7 @@ impl App {
             log::note(&format!("Import from a vault file: refused ({status:?})."));
         }
         match status {
-            OtherStatus::WrongPassword => return Ok(self.import_wrong_try(&path, l::t("Wrong master password for this file."))),
+            OtherStatus::WrongPassword => return Ok(Some(self.import_wrong_try(&path, l::t("Wrong master password for this file.")))),
             OtherStatus::TooLarge => return Err(Fail::user(l::t("This file is too large to be a Bloxkeep data file."))),
             OtherStatus::NotAVault => return Err(Fail::user(l::t("This file is not a Bloxkeep data file (.rmv)."))),
             OtherStatus::Newer => return Err(Fail::user(l::t("This data file was made by a newer Bloxkeep. Update Bloxkeep to open it."))),
@@ -369,17 +370,17 @@ impl App {
     }
 
     /// A wrong password counted for the file; after three, each further try waits. An answer, not an error.
-    pub(super) fn import_wrong_try(&self, path: &str, error: String) -> Value {
+    pub(super) fn import_wrong_try(&self, path: &str, error: String) -> ImportPreview {
         let key = tries_key(path);
         let wrong = self.vault_import.vault_import_tries.borrow().get(&key).map(|t| t.0).unwrap_or(0) + 1;
         let next = if wrong >= VAULT_IMPORT_FREE_TRIES { Some(Stamp::utc_now().plus_secs(VAULT_IMPORT_WAIT.as_secs_f64())) } else { None };
         self.vault_import.vault_import_tries.borrow_mut().insert(key, (wrong, next));
-        json!({ "status": "wrong", "wait": self.import_wait_seconds(path), "error": error })
+        ImportPreview { status: "wrong".into(), wait: Some(self.import_wait_seconds(path).max(0) as u64), error: Some(error), ..Default::default() }
     }
 
     /// The opened accounts (a vault file's, Roblox Account Manager's, a pasted list's) kept under a new token for the
     /// import, and listed for the preview. `path`: the picked file's, None for a pasted list.
-    pub(super) async fn show_import(self: &Rc<Self>, vault: Arc<Vault>, data: VaultData, name: String, path: Option<String>) -> Res<Value> {
+    pub(super) async fn show_import(self: &Rc<Self>, vault: Arc<Vault>, data: VaultData, name: String, path: Option<String>) -> Res<Option<ImportPreview>> {
         // Pictures for the list: a short wait at most (offline, initials show instead); the load goes on after it.
         let loaded = Rc::new(Cell::new(false));
         {
@@ -400,7 +401,7 @@ impl App {
         // Another file picked while this one opened: its accounts aren't shown (or imported) under that one.
         if path.is_some() && *self.vault_import.vault_import_path.borrow() != path {
             log::note("Import from a vault file: another file was picked while it opened; dropped.");
-            return Ok(Value::Null);
+            return Ok(None);
         }
 
         let mut bytes = [0u8; 16];
@@ -409,24 +410,30 @@ impl App {
         let reply = {
             let here = vault.data();
             let avatars = self.controller.avatar_urls.borrow();
-            json!({
-                "status": "ok",
-                "token": token,
-                "name": name,
-                "presets": data.settings.presets.len(),
+            ImportPreview {
+                status: "ok".into(),
+                token: token.clone(),
+                name,
+                presets: data.settings.presets.len() as i64,
                 // Only what the list shows; "key" is the account's place in the file, which the import sends back.
-                "accounts": data.accounts.iter().enumerate().map(|(i, a)| json!({
-                    "key": i,
-                    "label": a.label(),
-                    "username": a.username,
-                    "realm": realm::normalize(Some(&a.realm)),
-                    "group": a.group,
-                    "hasPassword": !a.password.is_empty(),
-                    "cookieValid": a.cookie_valid,
-                    "exists": import_match(&here.accounts, a).is_some(),
-                    "avatarUrl": avatars.get(&a.user_id),
-                })).collect::<Vec<_>>(),
-            })
+                accounts: data
+                    .accounts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| ImportRow {
+                        key: i as i64,
+                        label: a.label().to_string(),
+                        username: a.username.clone(),
+                        realm: realm::normalize(Some(&a.realm)).to_string(),
+                        group: a.group.clone(),
+                        has_password: !a.password.is_empty(),
+                        cookie_valid: a.cookie_valid,
+                        exists: import_match(&here.accounts, a).is_some(),
+                        avatar_url: avatars.get(&a.user_id).cloned(),
+                    })
+                    .collect(),
+                ..Default::default()
+            }
         };
         *self.vault_import.vault_import.borrow_mut() = Some(VaultImportSession { token: token.clone(), owner: vault, data });
         let app = self.clone();
@@ -437,11 +444,11 @@ impl App {
                 app.drop_vault_import(false);
             }
         });
-        Ok(reply)
+        Ok(Some(reply))
     }
 
     /// The import command: the merge itself is `merge_import`; then saved, shown and checked.
-    pub fn vault_import_apply(self: &Rc<Self>, token: String, keys: Vec<i64>, presets: bool) -> Res<Value> {
+    pub fn vault_import_apply(self: &Rc<Self>, token: String, keys: Vec<i64>, presets: bool) -> Res<ImportApplied> {
         let vault = self.require_vault_ref()?;
         let usable = {
             let session = self.vault_import.vault_import.borrow();
@@ -487,13 +494,13 @@ impl App {
             let app = self.clone();
             rt::spawn(async move { app.check_imported(to_check).await });
         }
-        Ok(json!({
-            "added": result.added.len(),
-            "updated": result.updated.len(),
-            "presets": result.presets_added,
-            "presetsSkipped": result.presets_skipped,
-            "ids": result.added.iter().map(|x| x.id).collect::<Vec<_>>(),
-        }))
+        Ok(ImportApplied {
+            added: result.added.len() as i64,
+            updated: result.updated.len() as i64,
+            presets: result.presets_added as i64,
+            presets_skipped: result.presets_skipped as i64,
+            ids: result.added.iter().map(|x| x.id).collect(),
+        })
     }
 
     /// Forgets the opened file's contents and, unless `keep_path`, which file was picked. Rust's strings aren't wiped either;

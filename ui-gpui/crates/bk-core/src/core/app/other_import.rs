@@ -8,11 +8,12 @@
 //! - without one: the JSON wrapped with Windows' DPAPI for this PC, with its fixed entropy;
 //! - plain JSON, when its "NoEncryption" file is there.
 //! The JSON is a list of its accounts: SecurityToken (the cookie), Username, UserID, Password, Alias, Description, Group.
+use bk_base::reply::ImportPreview;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::App;
 use crate::core::base::{Cancel, Fail, Res, Stamp};
@@ -229,10 +230,10 @@ impl App {
     }
 
     /// Opens the picked Roblox Account Manager file (with its password when it has one) and shows its accounts.
-    pub(super) async fn ram_import_open(self: &Rc<Self>, vault: Arc<Vault>, path: String, password: &str) -> Res<Value> {
+    pub(super) async fn ram_import_open(self: &Rc<Self>, vault: Arc<Vault>, path: String, password: &str) -> Res<Option<ImportPreview>> {
         let wait = self.import_wait_seconds(&path);
         if wait > 0 {
-            return Ok(json!({ "status": "wrong", "wait": wait, "error": l::f("Too many wrong tries. Try again in {0} seconds.", &[&wait]) }));
+            return Ok(Some(ImportPreview { status: "wrong".into(), wait: Some(wait.max(0) as u64), error: Some(l::f("Too many wrong tries. Try again in {0} seconds.", &[&wait])), ..Default::default() }));
         }
         let (p, pw) = (path.clone(), password.to_string());
         let opened = rt::blocking(move || -> Res<Result<Vec<u8>, RamFail>> {
@@ -253,7 +254,7 @@ impl App {
         let json = match opened {
             Ok(json) => json,
             Err(RamFail::WrongPassword) if password.is_empty() => return Err(Fail::user(l::t("Enter Roblox Account Manager's password."))),
-            Err(RamFail::WrongPassword) => return Ok(self.import_wrong_try(&path, l::t("Wrong password for this file."))),
+            Err(RamFail::WrongPassword) => return Ok(Some(self.import_wrong_try(&path, l::t("Wrong password for this file.")))),
             Err(RamFail::OtherPc) => {
                 log::note("Import from Roblox Account Manager: Windows couldn't open its file (made on another PC).");
                 return Err(Fail::user(l::t(
@@ -278,7 +279,7 @@ impl App {
     /// A pasted list: each line's cookie is checked with Roblox (a few at once), and those Roblox takes are shown in the
     /// preview with the name Roblox gives. The reply also counts lines left out: no cookie, or one Roblox refused or
     /// couldn't be asked about.
-    pub async fn list_import_open(self: &Rc<Self>, text: &str) -> Res<Value> {
+    pub async fn list_import_open(self: &Rc<Self>, text: &str) -> Res<Option<ImportPreview>> {
         let vault = self.require_vault_ref()?;
         let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         if lines.is_empty() {
@@ -344,8 +345,8 @@ impl App {
         let data = VaultData { accounts, ..VaultData::default() };
         let mut reply = self.show_import(vault, data, l::t("Pasted list"), None).await?;
         // Lines not in the preview: no cookie, refused, not asked, or a cookie already on an earlier line.
-        if let Some(o) = reply.as_object_mut() {
-            o.insert("skipped".into(), json!(lines.len().saturating_sub(shown)));
+        if let Some(o) = reply.as_mut() {
+            o.skipped = Some(lines.len().saturating_sub(shown) as i64);
         }
         Ok(reply)
     }
@@ -354,6 +355,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const COOKIE: &str = "_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_ABCDEF0123";
 

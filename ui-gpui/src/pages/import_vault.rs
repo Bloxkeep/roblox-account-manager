@@ -9,6 +9,7 @@
 // password asked only when the file has one) and from a pasted list of cookies ("listImportOpen" { text }: one a line,
 // or username:password:cookie; the app checks each with Roblox and answers as "vaultImportOpen" does, with how many
 // lines it left out).
+use bk_base::reply::{FromReply, ImportApplied, ImportPicked, ImportPreview, ImportRow};
 use bk_base::cmd::Cmd;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -17,11 +18,8 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{prelude::*, *};
-use serde_json::Value;
 
 use crate::{kit::*, shell::Root, theme::*};
-use crate::val::s;
-use crate::val::flag;
 
 /// Where the accounts come from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,7 +51,7 @@ pub struct Data {
     /// Lines of the list left out of the preview.
     skipped: i64,
     file: String,
-    preview: Option<Value>,
+    preview: Option<ImportPreview>,
     ticked: HashSet<i64>,
     presets: bool,
     /// The password shown as it is.
@@ -67,12 +65,12 @@ pub struct Data {
     opened: u64,
 }
 
-fn accounts(r: &Root) -> Vec<Value> {
-    r.import.preview.as_ref().and_then(|p| p.get("accounts")).and_then(Value::as_array).cloned().unwrap_or_default()
+fn accounts(r: &Root) -> Vec<ImportRow> {
+    r.import.preview.as_ref().map(|p| p.accounts.clone()).unwrap_or_default()
 }
 
-fn key_of(a: &Value) -> i64 {
-    a.get("key").and_then(Value::as_i64).unwrap_or(-1)
+fn key_of(a: &ImportRow) -> i64 {
+    a.key
 }
 
 /// Seconds still to wait before the next try, when the app asked for a wait.
@@ -81,8 +79,8 @@ fn wait_left(r: &Root) -> Option<u64> {
 }
 
 /// Names hidden (Settings): the file's accounts too, by their first letter as the page's are (no numbers).
-fn shown_name(root: &Root, a: &Value) -> String {
-    let name = s(a, "label");
+fn shown_name(root: &Root, a: &ImportRow) -> String {
+    let name = a.label.as_str();
     if root.state.hide_names { crate::val::first_only(name) } else { name.to_string() }
 }
 
@@ -98,21 +96,21 @@ fn short_name(name: &str) -> String {
 }
 
 /// The accounts the search shows (every one while its box is empty).
-fn listed(root: &Root, cx: &App) -> Vec<Value> {
+fn listed(root: &Root, cx: &App) -> Vec<ImportRow> {
     let q = folded(root.iv_q.read(cx).value().trim());
     let hide = root.state.hide_names;
     accounts(root)
         .into_iter()
-        .filter(|a| q.is_empty() || folded(&shown_name(root, a)).contains(&q) || (!hide && folded(s(a, "username")).contains(&q)) || folded(s(a, "group")).contains(&q))
+        .filter(|a| q.is_empty() || folded(&shown_name(root, a)).contains(&q) || (!hide && folded(&a.username).contains(&q)) || folded(&a.group).contains(&q))
         .collect()
 }
 
-fn call(r: &mut Root, cmd: Cmd, window: &mut Window, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, Value, &mut Window, &mut Context<Root>) + 'static) {
+fn call<T: FromReply>(r: &mut Root, cmd: Cmd, window: &mut Window, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, T, &mut Window, &mut Context<Root>) + 'static) {
     let Some(link) = r.link.clone() else { return };
     r.import.busy = true;
     r.import.error = None;
     window.refresh();
-    let rx = link.call(cmd);
+    let rx = link.typed::<T>(cmd);
     // (An answer for a box closed and opened again since is the old box's: dropped.)
     let opened = r.import.opened;
     cx.spawn_in(window, async move |this, cx| {
@@ -139,22 +137,20 @@ fn call(r: &mut Root, cmd: Cmd, window: &mut Window, cx: &mut Context<Root>, don
 /// Choose file…: the app's file dialog; a file picked goes on to its password.
 fn pick(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let from = if r.import.kind == Kind::Ram { "ram" } else { "vault" };
-    call(r, Cmd::VaultImportPick { from: from.to_string() }, window, cx, |r, v, window, cx| {
+    call(r, Cmd::VaultImportPick { from: from.to_string() }, window, cx, |r, v: Option<ImportPicked>, window, cx| {
         // (The file dialog was cancelled: things stay as they were.)
-        if !v.is_object() {
-            return;
-        }
-        r.import.file = s(&v, "name").to_string();
+        let Some(v) = v else { return };
+        r.import.file = v.name.clone();
         r.import.preview = None;
         r.import.shown = false;
-        r.import.locked = v.get("locked").and_then(Value::as_bool).unwrap_or(true);
+        r.import.locked = v.locked;
         // A Roblox Account Manager file without a password opens at once.
         if !r.import.locked {
             r.import.step = 0;
             return open_file(r, String::new(), window, cx);
         }
         r.import.step = 1;
-        r.import.wait_until = v.get("wait").and_then(Value::as_u64).filter(|w| *w > 0).map(|w| Instant::now() + Duration::from_secs(w));
+        r.import.wait_until = Some(v.wait).filter(|w| *w > 0).map(|w| Instant::now() + Duration::from_secs(w));
         for e in [r.iv_pw.clone(), r.iv_q.clone()] {
             e.update(cx, |st, cx| st.set_value("", window, cx));
         }
@@ -201,12 +197,11 @@ pub fn next(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 return;
             }
             let presets = r.import.presets;
-            call(r, Cmd::VaultImportApply { token: (s(&p, "token")).to_string(), keys: keys.iter().map(|&x| x as i64).collect(), presets }, window, cx, |r, v, window, cx| {
+            call(r, Cmd::VaultImportApply { token: p.token.clone(), keys: keys.iter().map(|&x| x as i64).collect(), presets }, window, cx, |r, v: ImportApplied, window, cx| {
                 // (Done: the app has let go of the file itself.)
                 r.import.open = false;
                 window.close_dialog(cx);
-                let n = |k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0);
-                let (added, updated, presets, skipped) = (n("added"), n("updated"), n("presets"), n("presetsSkipped"));
+                let (added, updated, presets, skipped) = (v.added, v.updated, v.presets, v.presets_skipped);
                 let count = |key: &str, n: i64| r.i18n.tn(key, n, &[("n", &n.to_string())]);
                 let parts = if added > 0 && updated > 0 {
                     r.i18n.tv("iv.doneBoth", &[("n", &added.to_string()), ("u", &updated.to_string())])
@@ -226,7 +221,7 @@ pub fn next(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 let text = [parts.clone(), about.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
                 r.toast = Some(if text.is_empty() { (r.tr("iv.doneNone"), "info".into()) } else { (text, if skipped > 0 { "warn" } else { "ok" }.into()) });
                 // What came in is picked, ready to play.
-                let ids: HashSet<String> = v.get("ids").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+                let ids: HashSet<String> = v.ids.iter().map(|g| g.to_string()).collect();
                 if !ids.is_empty() {
                     r.selected = ids;
                 }
@@ -297,26 +292,24 @@ fn open_file(r: &mut Root, password: String, window: &mut Window, cx: &mut Conte
 }
 
 /// The app's answer to opening the file or checking the list: its accounts to tick, or why not.
-fn opened(r: &mut Root, v: Value, window: &mut Window, cx: &mut Context<Root>) {
+fn opened(r: &mut Root, v: Option<ImportPreview>, window: &mut Window, cx: &mut Context<Root>) {
     // (Another file picked meanwhile: the app dropped this one.)
-    if !v.is_object() {
-        return;
-    }
-    if s(&v, "status") != "ok" {
+    let Some(v) = v else { return };
+    if v.status != "ok" {
         // While each try waits the window says so itself, counting down, in place of the app's words.
-        let wait = v.get("wait").and_then(Value::as_u64).filter(|w| *w > 0);
+        let wait = v.wait.filter(|w| *w > 0);
         r.import.wait_until = wait.map(|w| Instant::now() + Duration::from_secs(w));
-        r.import.error = if wait.is_some() { None } else { Some(s(&v, "error").to_string()).filter(|e| !e.is_empty()) };
+        r.import.error = if wait.is_some() { None } else { v.error.clone().filter(|e| !e.is_empty()) };
         if r.import.step == 0 && r.import.kind == Kind::Ram {
             r.import.step = 1; // (a file that turned out to need its password after all)
         }
         return;
     }
     // What isn't here yet starts ticked.
-    r.import.ticked = v.get("accounts").and_then(Value::as_array).map(|l| l.iter().filter(|a| !flag(a, "exists")).map(key_of).collect()).unwrap_or_default();
-    r.import.skipped = v.get("skipped").and_then(Value::as_i64).unwrap_or(0);
+    r.import.ticked = v.accounts.iter().filter(|a| !a.exists).map(key_of).collect();
+    r.import.skipped = v.skipped.unwrap_or(0);
     if r.import.kind == Kind::List {
-        r.import.file = s(&v, "name").to_string();
+        r.import.file = v.name.clone();
     }
     r.import.preview = Some(v);
     r.import.presets = false;
@@ -412,7 +405,7 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
     window.open_dialog(cx, move |dialog, _, cx| {
         let Some(root) = this.upgrade() else { return dialog };
         // The faces of the file's accounts, where the file has their pictures (else their initials).
-        let urls: Vec<(i64, String)> = accounts(root.read(cx)).iter().map(|a| (key_of(a), s(a, "avatarUrl").to_string())).filter(|(_, u)| !u.is_empty()).collect();
+        let urls: Vec<(i64, String)> = accounts(root.read(cx)).iter().map(|a| (key_of(a), a.avatar_url.clone().unwrap_or_default())).filter(|(_, u)| !u.is_empty()).collect();
         let pics: std::collections::HashMap<i64, std::sync::Arc<Image>> = urls.into_iter().filter_map(|(k, u)| crate::images::pic(&u, cx).map(|p| (k, p))).collect();
         let r = root.read(cx);
         let f = &r.import;
@@ -547,7 +540,7 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                         body = body.child(field(&r.iv_q, Some("search")));
                     }
                     let (every, none) = (this.clone(), this.clone());
-                    let new_keys: Vec<i64> = list.iter().filter(|a| !flag(a, "exists")).map(key_of).collect();
+                    let new_keys: Vec<i64> = list.iter().filter(|a| !a.exists).map(key_of).collect();
                     let seen_keys: Vec<i64> = list.iter().map(key_of).collect();
                     let word = |id: &'static str, key: &str| focusable(div().id(id)).text_size(px(T_M)).text_color(c(TEXT_2)).underline().cursor_pointer().hover(|st| st.text_color(c(TEXT))).child(r.tr(key));
                     body = body.child(
@@ -568,24 +561,24 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                     let mut rows = div().flex().flex_col();
                     for (i, a) in list.iter().enumerate() {
                         let key = key_of(a);
-                        let exists = flag(a, "exists");
-                        let signed = a.get("cookieValid").and_then(Value::as_bool);
+                        let exists = a.exists;
+                        let signed = a.cookie_valid;
                         let hide = r.state.hide_names;
                         // The facts under the name, each in its own colour: who and where quiet, whether it is signed in
                         // green or pink (needs a sign-in), a saved password dimmer still (app.css .iv-row).
                         let mut facts: Vec<(String, Hsla)> = Vec::new();
-                        if !hide && !s(a, "username").is_empty() {
-                            facts.push((format!("@{}", s(a, "username")), c(MUTED)));
+                        if !hide && !a.username.is_empty() {
+                            facts.push((format!("@{}", a.username), c(MUTED)));
                         }
-                        if !s(a, "group").is_empty() {
-                            facts.push((s(a, "group").to_string(), c(MUTED)));
+                        if !a.group.is_empty() {
+                            facts.push((a.group.clone(), c(MUTED)));
                         }
                         facts.push(match signed {
                             Some(true) => (r.tr("iv.ckOk"), c(OK)),
                             Some(false) => (r.tr("iv.ckBad"), mix(c(BAD), c(WHITE), 0.3)),
                             None => (r.tr("iv.ckUnknown"), c(MUTED)),
                         });
-                        if flag(a, "hasPassword") {
+                        if a.has_password {
                             facts.push((r.tr("iv.pwSaved"), ca(MUTED, 0.7)));
                         }
                         // One line of text with a colour per part, so a line too long for the row ends in "…" instead
@@ -636,14 +629,14 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                                         .child(under),
                                 )
                                 // (Roblox VNG's: the amber tag, as the web page's .tag.vng.)
-                                .when(s(a, "realm") == "vng", |d| d.child(div().flex_none().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(WARN)).child("VNG")))
+                                .when(a.realm == "vng", |d| d.child(div().flex_none().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(WARN)).child("VNG")))
                                 .child(div().flex_none().text_size(px(T_S)).font_weight(FontWeight::MEDIUM).text_color(c(if exists { MUTED } else { OK })).child(r.tr(if exists { "iv.exists" } else { "iv.new" }))),
                         );
                     }
                     // (Taller than its box: it scrolls inside it, its scrollbar there all along.)
                     body = body.child(scroll_list("iv-list", &f.list_scroll, 300., rows));
                 }
-                let count = f.preview.as_ref().and_then(|p| p.get("presets")).and_then(Value::as_i64).unwrap_or(0);
+                let count = f.preview.as_ref().map_or(0, |p| p.presets);
                 if count > 0 {
                     let also = this.clone();
                     body = body.child(
@@ -672,7 +665,7 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                             ),
                     );
                 }
-                if all.iter().any(|a| flag(a, "exists")) {
+                if all.iter().any(|a| a.exists) {
                     body = body.child(fine("info", "iv.existsNote"));
                 }
                 // The list's lines left out: said, so the count doesn't read as all of them.

@@ -408,6 +408,9 @@ macro_rules! native_replies {
     )*}
 }
 native_replies!(bool, String, Guid,
+    reply::ImportPicked,
+    reply::ImportPreview,
+    reply::ImportApplied,
     reply::BrowserAdded,
     reply::QuickLoginShown,
     reply::QuickLoginState,

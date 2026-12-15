@@ -67,6 +67,9 @@ pub enum CommandReply {
     PlayHistory(crate::history::PlayHistory),
     CommunityInfo(CommunityInfo),
     SocialLinks(Vec<SocialLink>),
+    ImportPicked(ImportPicked),
+    ImportPreview(ImportPreview),
+    ImportApplied(ImportApplied),
     Json(serde_json::Value),
 }
 
@@ -538,6 +541,63 @@ impl std::fmt::Debug for RobloxSession {
     }
 }
 
+/// vaultImportPick: the file picked, whether it is locked, and the seconds to wait after wrong passwords.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImportPicked {
+    pub name: String,
+    pub wait: u64,
+    pub locked: bool,
+}
+
+/// vaultImportOpen and listImportOpen: the accounts of the file opened ("ok"), or a wrong password ("wrong": `error`,
+/// and `wait` seconds before the next try).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImportPreview {
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub token: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub presets: i64,
+    pub accounts: Vec<ImportRow>,
+    /// A pasted list's lines left out of the preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<i64>,
+}
+
+/// One account of the file, as its list shows it; `key` is its place in the file, sent back to import it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImportRow {
+    pub key: i64,
+    pub label: String,
+    pub username: String,
+    pub realm: String,
+    pub group: String,
+    pub has_password: bool,
+    pub cookie_valid: Option<bool>,
+    /// Already kept here: imported over the one kept.
+    pub exists: bool,
+    pub avatar_url: Option<String>,
+}
+
+/// vaultImportApply: how many accounts were added and updated, presets added and skipped, and the new accounts.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImportApplied {
+    pub added: i64,
+    pub updated: i64,
+    pub presets: i64,
+    pub presets_skipped: i64,
+    pub ids: Vec<Guid>,
+}
+
 pub trait FromReply: Sized + Send + 'static {
     fn from_reply(reply: CommandReply) -> Result<Self, String>;
 }
@@ -615,6 +675,9 @@ native! {
     PresenceSkipped: PresenceSkipped,
     ThemeExported: ThemeExported,
     RobloxSession: RobloxSession,
+    ImportPicked: ImportPicked,
+    ImportPreview: ImportPreview,
+    ImportApplied: ImportApplied,
 }
 
 #[cfg(test)]
