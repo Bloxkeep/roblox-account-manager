@@ -47,6 +47,8 @@ pub struct Data {
     party_busy: bool,
     letters: Option<Result<Vec<Letter>, String>>,
     notices: Option<Result<Vec<Notice>, String>>,
+    /// The notification whose button runs (its id).
+    notice_busy: Option<String>,
     deals: Option<Result<Vec<Deal>, String>>,
     /// The Robux tab's totals over the last month (roblox::robux_totals: Roblox's own names and numbers).
     totals: Option<Result<Vec<(String, i64)>, String>>,
@@ -1754,10 +1756,33 @@ fn notice(root: &Root, i: usize, n: &Notice, times: usize, cx: &mut Context<Root
     };
     // (Not acted on yet: its words in full ink; acted on: a step quieter, as Roblox's list has them.)
     let ink = if n.fresh { c(TEXT) } else { c(TEXT_2) };
+    // Its buttons as Roblox's list has them (two at most, under its words); a press on its words does what they do.
+    let busy = root.inbox.notice_busy.as_deref() == Some(n.id.as_str());
+    let (nid, sender) = (n.id.clone(), n.sender);
+    let buttons: Vec<AnyElement> = n
+        .buttons
+        .iter()
+        .take(2)
+        .enumerate()
+        .map(|(b, x)| {
+            let (nid, actions) = (nid.clone(), x.actions.clone());
+            let button = Button::new(SharedString::from(format!("in-nb-{i}-{b}")), x.label.clone()).small().disabled(busy || root.inbox.notice_busy.is_some());
+            let button = match x.style.as_str() {
+                "Primary" | "Growth" => button.primary(),
+                "Alert" => button.danger(),
+                _ => button,
+            };
+            button.on_click(cx.listener(move |r, _, _, cx| notice_press(r, nid.clone(), sender, actions.clone(), cx))).into_any_element()
+        })
+        .collect();
+    let tap = n.tap.clone();
+    let tappable = !tap.is_empty() && !n.id.is_empty();
     row(i)
+        .id(SharedString::from(format!("in-notice-{i}")))
         .flex()
         .items_center()
         .gap(px(12.))
+        .when(tappable, |d| d.cursor_pointer().on_click(cx.listener(move |r, _, _, cx| notice_press(r, nid.clone(), sender, tap.clone(), cx))))
         .child(mark)
         .child(
             div()
@@ -1768,10 +1793,67 @@ fn notice(root: &Root, i: usize, n: &Notice, times: usize, cx: &mut Context<Root
                 .gap(px(2.))
                 .when(!n.title.is_empty(), |d| d.child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(n.title.clone())))
                 .child(div().text_size(px(T_M)).text_color(ink).when(n.fresh && n.title.is_empty(), |d| d.font_weight(FontWeight::MEDIUM)).child(words))
-                .when(!n.body.is_empty(), |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(n.body.clone()))),
+                .when(!n.body.is_empty(), |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(n.body.clone())))
+                .when(!buttons.is_empty(), |d| d.child(div().pt(px(6.)).flex().gap(px(8.)).children(buttons))),
         )
         .when(times > 1, |d| d.child(times_pill(times)))
         .child(div().flex_none().w(px(90.)).text_right().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(day(&n.when)))
+}
+
+/// A notification's button pressed (or its words, for what they do): Roblox's steps run in order, then what they came
+/// to applied as roblox.com does (gone, a page opened, its new content or state shown).
+fn notice_press(r: &mut Root, id: String, sender: i64, actions: Vec<roblox::NoticeAction>, cx: &mut Context<Root>) {
+    let Some((account, _, cookie)) = crate::pages::friends::signed(r).filter(|s| !s.2.is_empty()) else { return };
+    if actions.is_empty() || r.inbox.notice_busy.is_some() {
+        return;
+    }
+    r.inbox.notice_busy = Some(id.clone());
+    cx.notify();
+    let ask = id.clone();
+    let rx = roblox::run(move || Ok::<_, String>(roblox::notice_act(&cookie, &ask, sender, &actions)));
+    reply(rx, cx, move |r, steps: Result<Vec<roblox::NoticeStep>, String>, cx| {
+        r.inbox.notice_busy = None;
+        let steps = steps.unwrap_or_default();
+        for step in steps {
+            match step {
+                roblox::NoticeStep::Dismiss => {
+                    if let Some(Ok(l)) = r.inbox.notices.as_mut() {
+                        l.retain(|n| n.id != id);
+                    }
+                }
+                roblox::NoticeStep::Open(url) => open_link(r, &account, &url, cx),
+                roblox::NoticeStep::Content(c) => {
+                    if let Some(n) = r.inbox.notices.as_mut().and_then(|l| l.as_mut().ok()).and_then(|l| l.iter_mut().find(|n| n.id == id)) {
+                        n.state = c.get("currentState").and_then(|s| s.as_str()).filter(|s| !s.is_empty()).unwrap_or(&n.state).to_string();
+                        n.content = c;
+                        n.fresh = false;
+                        roblox::notice_state(n);
+                    }
+                }
+                roblox::NoticeStep::State(s) => {
+                    if let Some(n) = r.inbox.notices.as_mut().and_then(|l| l.as_mut().ok()).and_then(|l| l.iter_mut().find(|n| n.id == id)) {
+                        n.state = s;
+                        n.fresh = false;
+                        roblox::notice_state(n);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    });
+}
+
+/// A roblox.com page a notification points at: a person's profile and the Inbox's messages in the app, the rest in
+/// the account's website window.
+fn open_link(r: &mut Root, account: &str, url: &str, cx: &mut Context<Root>) {
+    let tail = url.trim_start_matches("https://www.roblox.com");
+    if let Some(user) = tail.strip_prefix("/users/").and_then(|t| t.strip_suffix("/profile")).and_then(|u| u.parse::<i64>().ok()) {
+        crate::pages::profile::open_person(r, user, cx);
+    } else if tail.starts_with("/my/messages") {
+        r.inbox.tab = 1;
+    } else {
+        r.send(Cmd::OpenWebsite { page: url.to_string(), place_id: 0, id: account.to_string() });
+    }
 }
 
 /// How many times the same line came, as ×5: the × drawn as an icon at the number's size (the font's own × came out

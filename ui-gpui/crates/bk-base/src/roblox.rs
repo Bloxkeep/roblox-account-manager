@@ -5392,6 +5392,180 @@ pub struct Notice {
     pub pic: String,
     pub round: bool,
     pub fresh: bool,
+    /// A Sendr notification's id, its content (states by name) and the state shown, who sent it (clientEventsPayload's
+    /// sender_userid), and what the state offers: its buttons and what a press on its words does.
+    pub id: String,
+    pub content: Value,
+    pub state: String,
+    pub sender: i64,
+    pub buttons: Vec<NoticeButton>,
+    pub tap: Vec<NoticeAction>,
+}
+
+/// A button of a notification (visualItems' button): its words, Roblox's style for it ("Primary", "Secondary",
+/// "Alert", "Growth") and what it does, in order.
+#[derive(Clone, Debug, Default)]
+pub struct NoticeButton {
+    pub label: String,
+    pub style: String,
+    pub actions: Vec<NoticeAction>,
+}
+
+/// One step of what a notification's button does, as roblox.com runs them: "dismiss", "deeplink" (a roblox://
+/// address), "notificationAPI" (asked of Roblox, which answers the notification's new content), "clientTrigger"
+/// (roblox.com's own boxes: TrustedFriendsAcceptModal), with the state to show once it went through and the one to
+/// show when it didn't.
+#[derive(Clone, Debug, Default)]
+pub struct NoticeAction {
+    pub kind: String,
+    pub path: String,
+    pub next: String,
+    pub fallback: String,
+}
+
+/// What a step came to, for the page to apply in order (roblox.com's handleActions): the notification gone, an
+/// address to open, a new content, a state to show, or nothing more to do.
+#[derive(Clone, Debug)]
+pub enum NoticeStep {
+    Dismiss,
+    Open(String),
+    Content(Value),
+    State(String),
+}
+
+fn notice_actions(v: Option<&Value>) -> Vec<NoticeAction> {
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|a| NoticeAction { kind: text(a, "actionType"), path: text(a, "path"), next: text(a, "nextState"), fallback: text(a, "fallbackState") })
+        .collect()
+}
+
+/// Fills a Sendr notification's words, buttons and tap from its content's state shown (states[state].visualItems).
+pub fn notice_state(n: &mut Notice) {
+    let items = n.content.pointer(&format!("/states/{}/visualItems", n.state)).cloned();
+    let Some(items) = items else { return };
+    n.text = items.pointer("/textBody/0/label/text").and_then(Value::as_str).map(plain).unwrap_or_default();
+    n.title = items.pointer("/textBody/0/title/text").and_then(Value::as_str).map(plain).unwrap_or_default();
+    n.tap = notice_actions(items.pointer("/textBody/0/actions"));
+    n.buttons = items
+        .get("button")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|b| {
+            let label = b.pointer("/label/text").and_then(Value::as_str).map(plain).unwrap_or_default();
+            (!label.is_empty()).then(|| NoticeButton { label, style: text(b, "buttonStyle"), actions: notice_actions(b.get("actions")) })
+        })
+        .collect();
+}
+
+/// A roblox:// address as roblox.com's DeepLinkService opens it (CoreUtilities' route table): the roblox.com page it
+/// stands for. A game's details are its root place's page (asked of Roblox by its universe).
+pub fn deeplink_url(link: &str) -> Option<String> {
+    let rest = link.split_once("://").map(|x| x.1).unwrap_or(link);
+    let (route, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let path: Vec<&str> = route.split('/').filter(|p| !p.is_empty()).collect();
+    let params: HashMap<String, String> = query.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    if path.first() != Some(&"navigation") {
+        return None;
+    }
+    let page = *path.get(1)?;
+    let at = |p: &str| Some(format!("https://www.roblox.com{p}"));
+    let num = |k: &str| params.get(k).and_then(|v| v.parse::<i64>().ok()).filter(|n| *n > 0);
+    match page {
+        "home" => at("/home"),
+        "games" => at("/games"),
+        "catalog" => at("/catalog"),
+        "friends" => at("/users/friends"),
+        "gift_cards" => at("/giftcards"),
+        "notification_settings" => at("/my/account#!/notifications"),
+        "account_info" => at("/my/account#!/info"),
+        "privacy_settings" => at("/my/account#!/privacy"),
+        "parental_controls" => at("/my/account#!/parental-controls"),
+        "spending_settings" => at("/my/account#!/billing"),
+        "robux_settings" => at("/my/account#!/robux"),
+        "app_permissions_settings" => at("/my/account#!/app-permissions"),
+        "screentime_subsettings" => at("/my/account#!/privacy/Screentime"),
+        "blocked_users_subsettings" => at("/my/account#!/privacy/BlockedUsers"),
+        "communication_settings" => at("/my/account#!/privacy/Communication"),
+        "messages" => at("/my/messages/#!/inbox"),
+        "buy_robux" => at("/upgrades/robux"),
+        "plus_webview" => at("/plus"),
+        "item_details" => {
+            let kind = match params.get("itemType").map(String::as_str) {
+                Some("Asset") => "/catalog",
+                Some("Bundle") => "/bundles",
+                Some("Look") => "/looks",
+                _ => return None,
+            };
+            at(&format!("{kind}/{}", num("itemId")?))
+        }
+        "profile" | "profile_card" => match (num("userId"), num("groupId")) {
+            (Some(u), _) => at(&format!("/users/{u}/profile")),
+            (None, Some(g)) => at(&format!("/communities/{g}")),
+            _ => None,
+        },
+        "group" => at(&format!("/communities/{}", num("groupId")?)),
+        "game_details" => {
+            let universe = num("gameId")?;
+            let d = get(&format!("https://games.roblox.com/v1/games?universeIds={universe}"), None).ok()?;
+            let place = d.pointer("/data/0/rootPlaceId").and_then(Value::as_i64).filter(|p| *p > 0)?;
+            at(&format!("/games/{place}"))
+        }
+        _ => None,
+    }
+}
+
+/// Runs a notification's steps as roblox.com does, one after another, until one doesn't go through: what each came
+/// to, in order, for the page to apply.
+pub fn notice_act(cookie: &str, id: &str, sender: i64, actions: &[NoticeAction]) -> Vec<NoticeStep> {
+    let mut out = Vec::new();
+    for a in actions {
+        let went = match a.kind.as_str() {
+            "dismiss" => {
+                out.push(NoticeStep::Dismiss);
+                true
+            }
+            "deeplink" => {
+                if let Some(u) = deeplink_url(&a.path) {
+                    out.push(NoticeStep::Open(u));
+                } else {
+                    crate::net::note_worked(&format!("Roblox tab: a notification's link isn't one Bloxkeep opens ({}).", a.path.split('?').next().unwrap_or_default()));
+                }
+                true
+            }
+            // (The action's path goes in as Roblox gives it, as roblox.com's notificationActionUrl puts it; only an
+            // address's own characters are let through.)
+            "notificationAPI" if !a.path.is_empty() && a.path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.".contains(c)) => {
+                let url = format!("https://notifications.roblox.com/v2/stream-notifications/action/{}/{}", enc(id), a.path.trim_start_matches('/'));
+                match read_post(&url, &serde_json::json!({}), Some(cookie)) {
+                    Ok(d) => {
+                        if let Some(c) = d.get("content").filter(|c| c.is_object()) {
+                            out.push(NoticeStep::Content(c.clone()));
+                        }
+                        true
+                    }
+                    Err(_) => {
+                        if !a.fallback.is_empty() {
+                            out.push(NoticeStep::State(a.fallback.clone()));
+                        }
+                        false
+                    }
+                }
+            }
+            "clientTrigger" if a.path == "TrustedFriendsAcceptModal" && sender > 0 => trusted_act(cookie, sender, "accept-trusted-friend-request").is_ok(),
+            "clientTrigger" => false,
+            _ => true,
+        };
+        if !went {
+            break;
+        }
+        if !a.next.is_empty() {
+            out.push(NoticeStep::State(a.next.clone()));
+        }
+    }
+    out
 }
 
 /// The signed-in account's latest notifications: two pages of 20, as roblox.com asks for them (its notification stream's
@@ -5426,14 +5600,16 @@ pub fn notices(cookie: &str) -> Result<Vec<Notice>, String> {
             let kind = text(v, "notificationSourceType");
             let meta: Vec<&Value> = v.get("metadataCollection").and_then(Value::as_array).into_iter().flatten().collect();
             let first = meta.first().copied().cloned().unwrap_or_default();
-            let mut n = Notice { kind: kind.clone(), when: text(v, "eventDate"), fresh: v.get("isInteracted").and_then(Value::as_bool) == Some(false), ..Default::default() };
+            let mut n = Notice { kind: kind.clone(), when: text(v, "eventDate"), fresh: v.get("isInteracted").and_then(Value::as_bool) == Some(false), id: text(v, "id"), ..Default::default() };
             let mut pic: Option<(String, i64, String)> = None;
             let c = v.get("content").filter(|c| c.is_object());
             if let Some(c) = c {
                 let state = Some(text(c, "currentState")).filter(|s| !s.is_empty()).unwrap_or_else(|| "default".into());
                 let items = c.pointer(&format!("/states/{state}/visualItems"));
-                n.text = items.and_then(|i| i.pointer("/textBody/0/label/text")).and_then(Value::as_str).map(plain).unwrap_or_default();
-                n.title = items.and_then(|i| i.pointer("/textBody/0/title/text")).and_then(Value::as_str).map(plain).unwrap_or_default();
+                n.content = c.clone();
+                n.state = state.clone();
+                n.sender = c.pointer("/clientEventsPayload/sender_userid").map(|x| x.as_i64().or_else(|| x.as_str().and_then(|s| s.parse().ok())).unwrap_or(0)).unwrap_or(0);
+                notice_state(&mut n);
                 if let Some(t) = items.and_then(|i| i.pointer("/thumbnail/0")) {
                     let how = text(t, "idType");
                     let raw = t.get("id").map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).unwrap_or_default();
