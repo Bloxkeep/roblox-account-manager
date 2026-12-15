@@ -75,6 +75,8 @@ pub enum CommandReply {
     RegionsFound(RegionsFound),
     FriendServers(FriendServers),
     PrivateServers(PrivateServers),
+    GameDetails(GameDetails),
+    GameCodes(GameCodes),
     Json(serde_json::Value),
 }
 
@@ -741,6 +743,87 @@ pub struct PrivateServerRow {
     pub via_ids: Vec<String>,
 }
 
+/// One account's week in a game (gameDetails): minutes played, kicks (`kick_why` "AFK" for an idle kick) and other
+/// drops, "ingame" / "banned" / "" now, and when it last played when not in it now.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GameAccountRow {
+    pub id: crate::base::Guid,
+    pub name: String,
+    pub minutes: i32,
+    pub kicks: i32,
+    pub kick_why: Option<String>,
+    pub drops: i32,
+    pub now: String,
+    pub last_played: Option<crate::base::Stamp>,
+}
+
+/// gameDetails: a game's page on Roblox (0 / None for what Roblox didn't say), the accounts' week in it, and its
+/// players by hour (24, None where not known).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GameDetails {
+    pub place_id: i64,
+    pub universe: i64,
+    pub name: String,
+    pub creator: String,
+    pub genre: Option<String>,
+    pub genres: Vec<String>,
+    pub icon_url: Option<String>,
+    pub creator_group_id: Option<i64>,
+    pub creator_verified: bool,
+    pub root_place_id: i64,
+    pub description: Option<String>,
+    pub playing: i64,
+    pub visits: i64,
+    pub favorites: i64,
+    pub likes: Option<i32>,
+    pub created: Option<crate::base::Stamp>,
+    pub updated: Option<crate::base::Stamp>,
+    pub up_votes: i64,
+    pub down_votes: i64,
+    pub max_players: i64,
+    pub accounts: Vec<GameAccountRow>,
+    pub hours: Option<Vec<Option<i64>>>,
+}
+
+impl GameDetails {
+    /// How many like it, in %: Roblox's own figure, else from the votes (None with no votes).
+    pub fn liked(&self) -> Option<f64> {
+        self.likes.map(f64::from).or_else(|| {
+            let (up, down) = (self.up_votes.max(0) as f64, self.down_votes.max(0) as f64);
+            (up + down > 0.).then(|| 100. * up / (up + down))
+        })
+    }
+}
+
+/// A game's code: what it gives, whether it still works, when it was added (ISO, may be empty).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameCode {
+    pub code: String,
+    pub reward: String,
+    pub works: bool,
+    pub added: String,
+}
+
+/// Where a game's codes came from: the list's name and its page.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CodeSource {
+    pub name: String,
+    pub page: String,
+}
+
+/// gameCodes: the game's codes (working ones first, newest first), where they came from, and whether case matters.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GameCodes {
+    pub codes: Vec<GameCode>,
+    pub sources: Vec<CodeSource>,
+    pub case_sensitive: bool,
+}
+
 pub trait FromReply: Sized + Send + 'static {
     fn from_reply(reply: CommandReply) -> Result<Self, String>;
 }
@@ -818,6 +901,8 @@ native! {
     PresenceSkipped: PresenceSkipped,
     ThemeExported: ThemeExported,
     RobloxSession: RobloxSession,
+    GameCodes: GameCodes,
+    GameDetails: GameDetails,
     ServerPage: ServerPage,
     RegionsFound: RegionsFound,
     FriendServers: FriendServers,

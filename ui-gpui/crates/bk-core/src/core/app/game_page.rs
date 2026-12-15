@@ -128,7 +128,7 @@ impl App {
         Ok(links)
     }
 
-    pub async fn game_details(self: &Rc<Self>, place_id: i64) -> Res<Value> {
+    pub async fn game_details(self: &Rc<Self>, place_id: i64) -> Res<bk_base::reply::GameDetails> {
         self.vault(|_| ())?;
         if place_id <= 0 {
             return Err(Fail::user(l::t("Invalid Place ID.")));
@@ -152,20 +152,35 @@ impl App {
             Err(ex) if roblox_api::is_expected_error(&ex) => None,
             Err(ex) => return Err(ex),
         };
-        Ok(json!({
-            "placeId": place_id, "universe": universe, "name": details.name, "creator": details.creator, "genre": details.genre, "genres": details.genres, "iconUrl": icon,
-            "creatorGroupId": details.creator_group_id, "creatorVerified": details.creator_verified, "rootPlaceId": details.root_place_id,
-            "description": details.description, "playing": details.playing, "visits": details.visits, "favorites": details.favorites,
-            "likes": details.likes_percent, "created": details.created, "updated": details.updated,
-            "upVotes": details.up_votes, "downVotes": details.down_votes, "maxPlayers": details.max_players,
-            "accounts": self.game_accounts(place_id, universe, Stamp::utc_now())?,
-            "hours": game_hours::of(universe),
-        }))
+        Ok(bk_base::reply::GameDetails {
+            place_id,
+            universe,
+            name: details.name,
+            creator: details.creator,
+            genre: details.genre,
+            genres: details.genres,
+            icon_url: icon,
+            creator_group_id: details.creator_group_id,
+            creator_verified: details.creator_verified,
+            root_place_id: details.root_place_id,
+            description: details.description,
+            playing: details.playing,
+            visits: details.visits,
+            favorites: details.favorites,
+            likes: details.likes_percent,
+            created: details.created,
+            updated: details.updated,
+            up_votes: details.up_votes,
+            down_votes: details.down_votes,
+            max_players: details.max_players,
+            accounts: self.game_accounts(place_id, universe, Stamp::utc_now())?,
+            hours: game_hours::of(universe),
+        })
     }
 
     /// The accounts that played this game in the 7 days before `now` (any of its places), most played first: how long,
     /// kicks (by the game or for idling) and other drops, and whether it's in it now or banned from it.
-    pub fn game_accounts(&self, place_id: i64, universe: i64, now: Stamp) -> Res<Vec<Value>> {
+    pub fn game_accounts(&self, place_id: i64, universe: i64, now: Stamp) -> Res<Vec<bk_base::reply::GameAccountRow>> {
         let sessions: Vec<PlaySession> = self.vault(|d| d.play_sessions.clone())?;
         let known = |place: i64| self.known_game_of(place);
         let hide = prefs::lock().hide_names;
@@ -186,12 +201,16 @@ impl App {
                 } else {
                     ""
                 };
-                json!({
-                    "id": r.id, "name": name, "minutes": (r.seconds / 60.0).round_ties_even() as i32, "kicks": r.kicks,
-                    "kickWhy": if r.idle { Some("AFK") } else { None }, "drops": r.drops,
-                    "now": state,
-                    "lastPlayed": if r.now { None } else { Some(r.last) },
-                })
+                bk_base::reply::GameAccountRow {
+                    id: r.id,
+                    name,
+                    minutes: (r.seconds / 60.0).round_ties_even() as i32,
+                    kicks: r.kicks,
+                    kick_why: r.idle.then(|| "AFK".to_string()),
+                    drops: r.drops,
+                    now: state.to_string(),
+                    last_played: (!r.now).then_some(r.last),
+                }
             })
             .collect())
     }

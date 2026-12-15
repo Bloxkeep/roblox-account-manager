@@ -171,7 +171,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     );
     // In it now (1 h so far): added once unlocked, or the unlock ends it (no client of it is running here).
     let _ = app.vault_mut(|d| d.play_sessions.push(stay(&farm, PLACE, UNIVERSE, 1.0, 0.0, None, None)));
-    let rows = app.game_accounts(PLACE, UNIVERSE, now).unwrap_or_default();
+    let rows: Vec<Value> = app.game_accounts(PLACE, UNIVERSE, now).unwrap_or_default().iter().filter_map(|r| serde_json::to_value(r).ok()).collect();
     let row = |r: &Value| {
         format!(
             "{} {} k{} d{} {}",

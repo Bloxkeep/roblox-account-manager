@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use regex::Regex;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::core::base::{Cancel, Res};
 use crate::core::{log, prefs, wiki_net};
@@ -62,13 +62,14 @@ static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*[\(\[]?\s*(n
 
 /// The codes of the game named `name` (universe `universe`, place `place`): {codes: [{code, reward, works, added}],
 /// sources: [{name, page}], caseSensitive}; codes empty when neither place has the game.
-pub fn codes(name: &str, universe: i64, place: i64, ct: &Cancel) -> Res<Value> {
+pub fn codes(name: &str, universe: i64, place: i64, ct: &Cancel) -> Res<bk_base::reply::GameCodes> {
+    use bk_base::reply::{CodeSource, GameCode, GameCodes};
     let mut list: Vec<Code> = Vec::new();
-    let mut sources: Vec<Value> = Vec::new();
+    let mut sources: Vec<CodeSource> = Vec::new();
     let mut case = false;
     match den(name, universe) {
         Ok(Some((page, found, cased))) => {
-            sources.push(json!({ "name": "Roblox Den", "page": page }));
+            sources.push(CodeSource { name: "Roblox Den".into(), page });
             case = cased;
             list = found;
         }
@@ -84,7 +85,7 @@ pub fn codes(name: &str, universe: i64, place: i64, ct: &Cancel) -> Res<Value> {
                 }
             }
             if list.len() > before || sources.is_empty() {
-                sources.push(json!({ "name": wiki_name(&site), "page": page }));
+                sources.push(CodeSource { name: wiki_name(&site), page });
             }
         }
         Ok(None) => {}
@@ -92,11 +93,11 @@ pub fn codes(name: &str, universe: i64, place: i64, ct: &Cancel) -> Res<Value> {
     }
     // Working ones first, the newest first in each.
     list.sort_by(|a, b| b.works.cmp(&a.works).then(b.added.cmp(&a.added)));
-    Ok(json!({
-        "codes": list.iter().map(|c| json!({ "code": c.code, "reward": c.reward, "works": c.works, "added": c.added })).collect::<Vec<_>>(),
-        "sources": sources,
-        "caseSensitive": case,
-    }))
+    Ok(GameCodes {
+        codes: list.into_iter().map(|c| GameCode { code: c.code, reward: c.reward, works: c.works, added: c.added }).collect(),
+        sources,
+        case_sensitive: case,
+    })
 }
 
 /// "https://blox-fruits.fandom.com" → "Blox Fruits Wiki".

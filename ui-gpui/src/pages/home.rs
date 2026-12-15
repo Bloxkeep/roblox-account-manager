@@ -1316,7 +1316,7 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
     // how many like it, who made it (Steam's redesigned library hero, dribbble.com/shots/26698011: a short
     // description under the title).
     let details = root.games.details.get(&g.place);
-    let about = details.and_then(|d| d.get("description")).and_then(Value::as_str).and_then(blurb);
+    let about = details.and_then(|d| d.description.as_deref()).and_then(blurb);
     let stats = details.map(|d| hero_figures(root, d)).filter(|f| !f.is_empty());
     // The words' room, from the hero's left pad to where its banner starts: the name is given that width in so many
     // px, less its icon's. Left to shrink by itself it didn't: a name wider than the room ran on over the banner
@@ -1359,15 +1359,14 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
 
 /// A game's figures under its words on the hero: players now, the share that likes it, its maker. Each only when
 /// Roblox gave it.
-fn hero_figures(root: &Root, d: &Value) -> Vec<Div> {
-    let count = |k: &str| d.get(k).and_then(Value::as_i64).filter(|v| *v >= 0);
-    let liked = d.get("likes").and_then(Value::as_f64).filter(|v| *v > 0.).or_else(|| {
-        let (up, down) = (count("upVotes")? as f64, count("downVotes")? as f64);
+fn hero_figures(root: &Root, d: &bk_base::reply::GameDetails) -> Vec<Div> {
+    let liked = d.likes.map(f64::from).filter(|v| *v > 0.).or_else(|| {
+        let (up, down) = (d.up_votes.max(0) as f64, d.down_votes.max(0) as f64);
         (up + down > 0.).then(|| 100. * up / (up + down))
     });
-    let maker = d.get("creator").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let maker = Some(d.creator.trim()).filter(|s| !s.is_empty());
     let mut out = Vec::new();
-    if let Some(n) = count("playing").filter(|n| *n > 0) {
+    if let Some(n) = Some(d.playing).filter(|n| *n > 0) {
         out.push(hero_figure(root.tr("home.fig.playing"), crate::kit::thousands(n)));
     }
     if let Some(p) = liked {

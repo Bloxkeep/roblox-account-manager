@@ -6,6 +6,7 @@
 // wiki the bot names; the commands are the app's (wikiGames, feedCards, playedGames, gameLooks, gameDetails, wikiGame,
 // feedFollow, feedRead, feedSeen, wikiOpen, openGamePage, feedOpen, launch).
 use bk_base::cmd::Cmd;
+use bk_base::reply::GameDetails;
 use bk_base::state::{FeedGameDto, RadarDto};
 use std::collections::{HashMap, HashSet};
 
@@ -715,7 +716,7 @@ pub struct Data {
     pub wiki_games: Option<Vec<Value>>,
     pub wiki_failed: bool,
     pub cards: Option<Vec<bk_base::events::FeedCard>>,
-    pub details: HashMap<i64, Value>,
+    pub details: HashMap<i64, GameDetails>,
     pub prices: HashMap<String, Value>,
     asked_wiki: bool,
     /// When the list was last asked for again for a game the news brought that it lacked (by its id).
@@ -734,7 +735,7 @@ pub struct Data {
     pub strip: (i64, usize),
     /// Each game's codes (game_codes.rs: Roblox Den and its wiki), by place: None while asked. Whether every working
     /// one is shown (else the first few), and the expired ones.
-    pub codes: HashMap<i64, Option<Value>>,
+    pub codes: HashMap<i64, Option<bk_base::reply::GameCodes>>,
     pub codes_all: bool,
     pub codes_old: bool,
     social: Option<GameSocial>,
@@ -815,7 +816,7 @@ pub struct Data {
     pub recent_servers: HashMap<i64, Vec<Value>>,
     /// The country pick beside Play (region_button): each game's servers with their country (None while asked), its
     /// menu open, when it last closed, a Play waiting on the answer to take a server, and a line saying none was there.
-    pub regions: HashMap<i64, Option<Result<Value, String>>>,
+    pub regions: HashMap<i64, Option<Result<bk_base::reply::RegionsFound, String>>>,
     pub region_menu: bool,
     /// Each game's favourite and vote of the account looked through, by universe.
     pub mine: HashMap<i64, Mine>,
@@ -1043,19 +1044,15 @@ fn set_mine(r: &mut Root, place: i64, universe: i64, vote: Option<bool>, cx: &mu
     // The counts follow at once (and go back with the rest when Roblox refuses).
     let counts = move |r: &mut Root, back: bool| {
         let Some(d) = r.games.details.get_mut(&place) else { return };
-        let mut add = |key: &str, by: i64| {
-            if let Some(n) = d.get(key).and_then(Value::as_i64) {
-                d[key] = json!((n + if back { -by } else { by }).max(0));
-            }
-        };
+        let add = |n: &mut i64, by: i64| *n = (*n + if back { -by } else { by }).max(0);
         match vote {
-            None => add("favorites", if fav_to { 1 } else { -1 }),
+            None => add(&mut d.favorites, if fav_to { 1 } else { -1 }),
             Some(up) => {
                 if !again {
-                    add(if up { "upVotes" } else { "downVotes" }, 1);
+                    add(if up { &mut d.up_votes } else { &mut d.down_votes }, 1);
                 }
                 if let Some(was) = before.vote {
-                    add(if was { "upVotes" } else { "downVotes" }, -1);
+                    add(if was { &mut d.up_votes } else { &mut d.down_votes }, -1);
                 }
             }
         }
@@ -1446,26 +1443,22 @@ fn details_file(place: i64) -> std::path::PathBuf {
 }
 
 /// The details kept from last time, if any.
-fn details_kept(place: i64) -> Option<Value> {
-    let mut v: Value = crate::net::saved("Game details", &details_file(place))?;
+fn details_kept(place: i64) -> Option<GameDetails> {
+    let mut v: GameDetails = crate::net::saved("Game details", &details_file(place))?;
     // (The accounts' week on it is the vault's, asked fresh.)
-    v["accounts"] = json!([]);
+    v.accounts.clear();
     Some(v)
 }
 
 /// Keeps a game's details for the next start, without the accounts on it (they are the vault's, and named).
-fn keep_details(place: i64, v: &Value, cx: &mut Context<Root>) {
-    let mut kept = v.clone();
-    if let Some(o) = kept.as_object_mut() {
-        o.remove("accounts");
-    }
+fn keep_details(place: i64, v: &GameDetails, cx: &mut Context<Root>) {
+    let kept = GameDetails { accounts: Vec::new(), ..v.clone() };
     let path = details_file(place);
     cx.background_spawn(async move {
-        let r = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, kept.to_string()));
+        let r = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, serde_json::to_string(&kept).unwrap_or_default()));
         crate::net::wrote("Game details", &path, r);
         // (The game's kind, for Game stats' own finding.)
-        let genres: Vec<String> = kept["genres"].as_array().map(|a| a.iter().filter_map(|g| g.as_str().map(str::to_owned)).collect()).unwrap_or_default();
-        crate::game_stats::setup::note_genres(kept["universe"].as_i64().unwrap_or(0), &genres);
+        crate::game_stats::setup::note_genres(kept.universe, &kept.genres);
     })
     .detach();
 }
@@ -1481,13 +1474,13 @@ pub fn want_details(r: &mut Root, link: &crate::link::Link, place: i64, cx: &mut
         {
             r.games.details.insert(place, v);
         }
-        let rx = link.call(Cmd::GameDetails { place_id: place as i64 });
+        let rx = link.typed::<GameDetails>(Cmd::GameDetails { place_id: place });
         cx.spawn(async move |this, cx| {
-            let got = rx.await.ok().and_then(Result::ok).filter(|v| !v.is_null());
+            let got = rx.await.ok().and_then(Result::ok);
             let failed = got.is_none();
             let _ = this.update(cx, |r, cx| {
                 if let Some(v) = got {
-                    let universe = int(&v, "universe");
+                    let universe = v.universe;
                     keep_details(place, &v, cx);
                     r.games.details.insert(place, v);
                     settle_stays(r, place);
@@ -1660,10 +1653,10 @@ pub fn want(r: &mut Root, cx: &mut Context<Root>) {
         crate::pages::wiki::want(r, &site, &name, cx);
     }
     // (Its events once more here: the sign-in may come after the details did.)
-    if let Some(universe) = r.games.details.get(&place).map(|v| int(v, "universe")).filter(|_| place > 0) {
+    if let Some(universe) = r.games.details.get(&place).map(|v| v.universe).filter(|_| place > 0) {
         want_events(r, place, universe, cx);
         want_mine(r, universe, cx);
-        let name = r.games.details.get(&place).map(|v| s(v, "name").to_string()).unwrap_or_default();
+        let name = r.games.details.get(&place).map(|v| v.name.clone()).unwrap_or_default();
         want_codes(r, place, universe, name, cx);
         if r.games.tab == Tab::Overview {
             want_social(r, universe, &link, cx);
@@ -1989,14 +1982,11 @@ fn want_codes(r: &mut Root, place: i64, universe: i64, name: String, cx: &mut Co
     }
     let Some(link) = r.link.clone() else { return };
     r.games.codes.insert(place, None);
-    let rx = link.call(Cmd::GameCodes { name: name.to_string(), universe: universe as i64, place_id: place as i64 });
+    let rx = link.typed::<bk_base::reply::GameCodes>(Cmd::GameCodes { name, universe, place_id: place });
     cx.spawn(async move |this, cx| {
         let got = rx.await;
         let _ = this.update(cx, |r, cx| {
-            r.games.codes.insert(place, Some(match got {
-                Ok(Ok(v)) => v,
-                _ => json!({ "codes": [] }),
-            }));
+            r.games.codes.insert(place, Some(got.ok().and_then(Result::ok).unwrap_or_default()));
             cx.notify();
         });
     })
@@ -2072,25 +2062,24 @@ const CODES_FIRST: usize = 8;
 /// foot. None while asked or when no list has the game.
 fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
     let v = root.games.codes.get(&place)?.as_ref()?;
-    let list: Vec<&Value> = v.get("codes").and_then(Value::as_array).map(|l| l.iter().collect()).unwrap_or_default();
+    let list = &v.codes;
     if list.is_empty() {
         return None;
     }
-    let works = |c: &&Value| c.get("works").and_then(Value::as_bool).unwrap_or(false);
-    let live: Vec<&Value> = list.iter().copied().filter(works).collect();
-    let old: Vec<&Value> = list.iter().copied().filter(|c| !works(c)).collect();
+    let live: Vec<&bk_base::reply::GameCode> = list.iter().filter(|c| c.works).collect();
+    let old: Vec<&bk_base::reply::GameCode> = list.iter().filter(|c| !c.works).collect();
     let now = crate::time::now_secs();
     // A table (the chips and rewards apart read as two lists): the code, what it gives, when it was added, Copy; a line
     // between rows, the heads small above them, as the code sites' tables. The code's column as wide as the longest
     // code needs (about 8.4 px a letter), within reason.
-    let longest = list.iter().map(|c| s(c, "code").chars().count()).max().unwrap_or(8) as f32;
+    let longest = list.iter().map(|c| c.code.chars().count()).max().unwrap_or(8) as f32;
     let col = (longest * 8.4 + 70.).clamp(170., 340.);
     const ADDED: f32 = 120.;
     const COPY: f32 = 84.;
-    let row = |i: usize, code: &Value, on: bool, cx: &mut Context<Root>| {
-        let added = crate::time::iso_secs(s(code, "added"));
+    let row = |i: usize, code: &bk_base::reply::GameCode, on: bool, cx: &mut Context<Root>| {
+        let added = crate::time::iso_secs(&code.added);
         let new = on && added.is_some_and(|t| now - t < 7 * 86_400);
-        let copy = s(code, "code").to_string();
+        let copy = code.code.clone();
         div()
             .id((if on { "gc-live" } else { "gc-old" }, i))
             .flex()
@@ -2115,7 +2104,7 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
                         d.child(div().flex_none().h(px(20.)).px(px(7.)).flex().items_center().rounded(px(5.)).bg(ca(ONLINE, 0.16)).text_color(c(ONLINE)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child(root.tr("gc.new")))
                     }),
             )
-            .child(div().flex_1().min_w_0().text_size(px(T_M - 0.5)).line_height(px(20.)).text_color(if on { c(TEXT_2) } else { c(MUTED) }).child(s(code, "reward").to_string()))
+            .child(div().flex_1().min_w_0().text_size(px(T_M - 0.5)).line_height(px(20.)).text_color(if on { c(TEXT_2) } else { c(MUTED) }).child(code.reward.clone()))
             .child(div().w(px(ADDED)).flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(added.map(|t| crate::time::ago(now - t, &root.i18n)).unwrap_or_else(|| "—".into())))
             .child(
                 div().w(px(COPY)).flex_none().flex().justify_end().child(
@@ -2173,14 +2162,14 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
     }
     // Where they came from: each list, a click opens it.
     let mut foot = div().mt(px(10.)).flex().flex_wrap().items_center().gap_x(px(6.)).gap_y(px(4.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("gc.from"));
-    for (i, src) in v.get("sources").and_then(Value::as_array).into_iter().flatten().enumerate() {
-        let url = s(src, "page").to_string();
+    for (i, src) in v.sources.iter().enumerate() {
+        let url = src.page.clone();
         if i > 0 {
             foot = foot.child(crate::kit::sep());
         }
-        foot = foot.child(div().id(("gc-src", i)).cursor_pointer().text_color(c(TEXT_2)).hover(|d| d.text_color(c(TEXT))).child(s(src, "name").to_string()).on_click(move |_, _, cx| cx.open_url(&url)));
+        foot = foot.child(div().id(("gc-src", i)).cursor_pointer().text_color(c(TEXT_2)).hover(|d| d.text_color(c(TEXT))).child(src.name.clone()).on_click(move |_, _, cx| cx.open_url(&url)));
     }
-    if v.get("caseSensitive").and_then(Value::as_bool).unwrap_or(false) {
+    if v.case_sensitive {
         foot = foot.child(crate::kit::sep()).child(root.tr("gc.case"));
     }
     let count = root.i18n.tv("gc.count", &[("n", &live.len().to_string())]);
@@ -2478,8 +2467,8 @@ fn open_event(r: &mut Root, place: i64, id: String, window: &mut Window, cx: &mu
             let r = e.read(cx);
             let ev = r.games.events.get(&place)?.iter().find(|x| x.id == id)?.clone();
             let d = r.games.details.get(&place);
-            let host = d.map(|d| s(d, "creator").to_string()).filter(|h| !h.is_empty());
-            let verified = d.and_then(|d| d.get("creatorVerified")).and_then(Value::as_bool) == Some(true);
+            let host = d.map(|d| d.creator.clone()).filter(|h| !h.is_empty());
+            let verified = d.is_some_and(|d| d.creator_verified);
             let on = ev.start <= now;
             let link = format!("https://www.roblox.com/events/{}", ev.id);
             let copy_word = r.tr("gp.linkCopied");
@@ -2706,7 +2695,7 @@ pub fn set_play_history(r: &mut Root, raw: crate::history::PlayHistory) {
 fn settle_stays(r: &mut Root, place: i64) {
     let Some(raw) = &r.games.history else { return };
     let (sessions, known, now) = (&raw.sessions, &raw.games, raw.now);
-    let universe = r.games.details.get(&place).map(|d| int(d, "universe")).filter(|u| *u > 0)
+    let universe = r.games.details.get(&place).map(|d| d.universe).filter(|u| *u > 0)
         .unwrap_or_else(|| crate::history::universe_of(&sessions, &known, place));
     let bans = &raw.bans;
     let rows: Vec<Value> = crate::history::game_accounts(&sessions, &known, place, universe, now)
@@ -5152,12 +5141,12 @@ fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut Context<Root
     let own = game.and_then(|g| icon_of(root, g)).or_else(|| crate::pages::home::look(root, place, "icon").map(str::to_string)).or_else(|| crate::pages::home::look(root, place, "cover").map(str::to_string));
     set_game_tint(own.as_deref().and_then(|u| images::tone(u, cx)));
     let details = root.games.details.get(&place);
-    let name = details.map(|d| s(d, "name").to_string()).filter(|n| !n.is_empty()).map(|n| clean(&n)).unwrap_or_else(|| open.name.clone());
+    let name = details.map(|d| d.name.as_str()).filter(|n| !n.is_empty()).map(clean).unwrap_or_else(|| open.name.clone());
     let has_news = game.is_some_and(|g| g.news.is_some());
     let has_prices = game.is_some_and(|g| g.prices);
     let has_wiki = game.is_some_and(|g| g.wiki.is_some());
-    let working = |v: &Value| v.get("codes").and_then(Value::as_array).map(|l| l.iter().filter(|c| c.get("works").and_then(Value::as_bool).unwrap_or(false)).count());
-    let codes = root.games.codes.get(&place).and_then(Option::as_ref).filter(|v| v.get("codes").and_then(Value::as_array).is_some_and(|l| !l.is_empty()));
+    let working = |v: &bk_base::reply::GameCodes| Some(v.codes.iter().filter(|c| c.works).count());
+    let codes = root.games.codes.get(&place).and_then(Option::as_ref).filter(|v| !v.codes.is_empty());
     let tab = match root.games.tab {
         Tab::Codes if place > 0 => Tab::Codes,
         Tab::News if has_news => Tab::News,
@@ -5225,7 +5214,7 @@ fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut Context<Root
         Tab::Prices => prices(root, &open.id, inner, cx).into_any_element(),
         Tab::Passes => crate::pages::passes::view(root, width, cx),
         Tab::Badges => crate::pages::badges::view(root, width, cx),
-        Tab::Servers => div().flex().flex_col().gap(px(14.)).children(link_row(root, place, cx)).child(crate::pages::servers::view(root, details.map_or(0, |d| int(d, "rootPlaceId")), inner, cx)).into_any_element(),
+        Tab::Servers => div().flex().flex_col().gap(px(14.)).children(link_row(root, place, cx)).child(crate::pages::servers::view(root, details.map_or(0, |d| d.root_place_id), inner, cx)).into_any_element(),
         Tab::Wiki => crate::pages::wiki::view(root, inner, cx),
         Tab::Codes => codes_block(root, place, cx)
             .unwrap_or_else(|| {
@@ -5261,7 +5250,7 @@ fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut Context<Root
                 let focus = root.games.link_box.as_ref().map(|e| e.read(cx).focus_handle(cx));
                 crate::near::away_in(&root.games.page_scroll, "gm-hero", sig, keep, focus, || hero(root, all, game, details, &open, &name, place, width, cx).into_any_element())
             })
-            .children(details.and_then(|d| community_panel(root, int(d, "creatorGroupId"), cx))
+            .children(details.and_then(|d| community_panel(root, d.creator_group_id.unwrap_or(0), cx))
                 .map(|panel| div().px(px(PAGE_X)).child(panel)))
             .when_some(root.games.picking.as_ref().filter(|(g, _)| *g == open.id).map(|(_, p)| p.clone()), |d, ticked| {
                 d.child(div().px(px(PAGE_X)).child(join(root, place, ticked, inner, cx)))
@@ -5285,7 +5274,7 @@ fn first_player(root: &Root) -> Option<String> {
 /// details name the universe). An answer that it must is asked again after a while: bought on Roblox's page meanwhile,
 /// Play comes back.
 fn want_access(r: &mut Root, link: &crate::link::Link, place: i64, cx: &mut Context<Root>) {
-    let Some(universe) = r.games.details.get(&place).map(|d| int(d, "universe")).filter(|u| *u > 0) else { return };
+    let Some(universe) = r.games.details.get(&place).map(|d| d.universe).filter(|u| *u > 0) else { return };
     let Some(first) = first_player(r) else { return };
     let key = (place, first.clone());
     let fresh = match r.games.access.get(&key) {
@@ -5316,7 +5305,7 @@ fn want_access(r: &mut Root, link: &crate::link::Link, place: i64, cx: &mut Cont
 fn open_buy(r: &mut Root, place: i64, price: i64, account: String, window: &mut Window, cx: &mut Context<Root>) {
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::component::dialog::DialogEntrance;
-    let Some(universe) = r.games.details.get(&place).map(|d| int(d, "universe")).filter(|u| *u > 0) else { return };
+    let Some(universe) = r.games.details.get(&place).map(|d| d.universe).filter(|u| *u > 0) else { return };
     if window.has_active_dialog(cx) || r.games.buying.contains(&place) {
         return;
     }
@@ -5445,22 +5434,20 @@ pub(crate) fn flag(cc: &str, w: f32, cx: &mut App) -> AnyElement {
 /// Where a server of this game runs (country, city), when the country pick has found it.
 fn server_at(root: &Root, place: i64, job: &str) -> Option<(String, String)> {
     let v = root.games.regions.get(&place)?.as_ref()?.as_ref().ok()?;
-    let row = v.get("servers")?.as_array()?.iter().find(|s| s.get("jobId").and_then(Value::as_str) == Some(job))?;
-    Some((row.get("cc")?.as_str()?.to_string(), row.get("city").and_then(Value::as_str).unwrap_or_default().to_string()))
+    let row = v.servers.iter().find(|s| s.job_id == job)?;
+    Some((row.cc.clone()?, row.city.clone().unwrap_or_default()))
 }
 
 /// Play's server in a country: the fullest one there that still has room for the accounts picked.
 fn region_server(r: &Root, place: i64, cc: &str) -> Option<String> {
     let v = r.games.regions.get(&place)?.as_ref()?.as_ref().ok()?;
     let party = r.games.picking.as_ref().map(|(_, t)| t.len()).unwrap_or(1).max(1) as i64;
-    v.get("servers")?
-        .as_array()?
+    v.servers
         .iter()
-        .filter(|s| s.get("cc").and_then(Value::as_str) == Some(cc))
-        .filter(|s| int(s, "maxPlayers") - int(s, "playing") >= party)
-        .max_by_key(|s| int(s, "playing"))
-        .and_then(|s| s.get("jobId").and_then(Value::as_str))
-        .map(str::to_string)
+        .filter(|s| s.cc.as_deref() == Some(cc))
+        .filter(|s| s.max_players - s.playing >= party)
+        .max_by_key(|s| s.playing)
+        .map(|s| s.job_id.clone())
 }
 
 /// The open Play row of this game takes a server in the country picked, or says there is none with room.
@@ -5494,24 +5481,21 @@ pub fn load_regions(r: &mut Root, place: i64, cx: &mut Context<Root>) {
 fn ask_regions(r: &mut Root, place: i64, round: u32, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
     let ids: Vec<String> = r.games.picking.as_ref().map(|(_, t)| t.iter().cloned().collect()).unwrap_or_else(|| preselected_join_accounts(r).into_iter().collect());
-    let rx = link.call(Cmd::ServerRegions { place_id: place as i64, ids: ids.iter().map(|x| x.to_string()).collect(), ask: Some((if round == 0 { 8 } else { 16 }) as _) });
+    let rx = link.typed::<bk_base::reply::RegionsFound>(Cmd::ServerRegions { place_id: place, ids, ask: Some((if round == 0 { 8 } else { 16 }) as _) });
     answer(rx, cx, move |r, answer, cx| {
         // (A later round that failed keeps what the earlier ones found.)
         if round > 0 && !matches!(answer, Ok(Ok(_))) {
             if let Some(Some(Ok(v))) = r.games.regions.get_mut(&place) {
-                v["more"] = json!(0);
+                v.more = 0;
             }
             cx.notify();
             return;
         }
-        let more = matches!(&answer, Ok(Ok(v)) if int(v, "more") > 0 && v.get("busy").and_then(Value::as_bool) != Some(true));
+        let more = matches!(&answer, Ok(Ok(v)) if v.more > 0 && !v.busy);
         let got = match answer {
-            Ok(Ok(v)) if v.get("busy").and_then(Value::as_bool) == Some(true) => {
-                let n = v.get("retryIn").and_then(Value::as_i64).unwrap_or(20);
-                Err(r.i18n.tv("srv.wait", &[("n", &n.to_string())]))
-            }
+            Ok(Ok(v)) if v.busy => Err(r.i18n.tv("srv.wait", &[("n", &v.retry_in.unwrap_or(20).to_string())])),
             Ok(Ok(v)) => Ok(v),
-            Ok(Err(e)) => Err(e.to_string()),
+            Ok(Err(e)) => Err(e),
             Err(_) => Err(r.tr("srv.loadError")),
         };
         r.games.regions.insert(place, Some(got));
@@ -5568,7 +5552,7 @@ fn region_button(root: &Root, place: i64, cx: &mut Context<Root>) -> AnyElement 
             // (Asked again when it failed, and when Roblox cut the last asking short.)
             let again = match r.games.regions.get(&place) {
                 Some(None) => false,
-                Some(Some(Ok(v))) => v.get("stopped").and_then(Value::as_bool).unwrap_or(false),
+                Some(Some(Ok(v))) => v.stopped,
                 _ => true,
             };
             if r.games.region_menu && again {
@@ -5628,18 +5612,17 @@ fn region_button(root: &Root, place: i64, cx: &mut Context<Root>) -> AnyElement 
             )
         }
         Some(Some(Ok(v))) => {
-            let list: Vec<Value> = v.get("regions").and_then(Value::as_array).cloned().unwrap_or_default();
-            if v.get("blocked").and_then(Value::as_bool).unwrap_or(false) {
+            let list = &v.regions;
+            if v.blocked {
                 rows = rows.child(said(root.tr("rg.blocked")));
             } else if list.is_empty() {
                 rows = rows.child(said(root.tr("rg.none")));
             }
             for (i, g) in list.iter().enumerate() {
-                let cc = s(g, "cc").to_string();
-                let cities: Vec<String> = g.get("cities").and_then(Value::as_array).into_iter().flatten().filter_map(|c| c.as_str().map(str::to_string)).collect();
+                let cc = g.cc.clone();
                 let name = country(root, &cc);
                 // (A city named as its country, Singapore or Hong Kong, is said once.)
-                let cities: Vec<String> = cities.into_iter().filter(|c| *c != name && *c != country_en(&cc)).collect();
+                let cities: Vec<String> = g.cities.iter().filter(|c| **c != name && **c != country_en(&cc)).cloned().collect();
                 let words = if cities.is_empty() { name } else { format!("{name} ({})", cities.join(", ")) };
                 let on = chosen.as_deref() == Some(cc.as_str());
                 let to = cc.clone();
@@ -5647,7 +5630,7 @@ fn region_button(root: &Root, place: i64, cx: &mut Context<Root>) -> AnyElement 
                     menu_row(("rg-cc", i))
                         .child(flag(&cc, 20., cx))
                         .child(div().flex_1().min_w_0().truncate().when(on, |d| d.text_color(c(TEXT))).child(words))
-                        .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(root.i18n.tv("rg.servers", &[("n", &int(g, "servers").to_string())])))
+                        .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(root.i18n.tv("rg.servers", &[("n", &g.servers.to_string())])))
                         .when(on, |d| d.child(tick_mark(16.)))
                         .on_click(cx.listener(move |r, _, _, cx| {
                             pick(r, Some(to.clone()));
@@ -5655,14 +5638,13 @@ fn region_button(root: &Root, place: i64, cx: &mut Context<Root>) -> AnyElement 
                         })),
                 );
             }
-            if int(v, "more") > 0 {
+            if v.more > 0 {
                 rows = rows.child(said(root.tr("rg.findingMore")));
             }
-            let unknown = int(v, "unknown");
-            if unknown > 0 {
-                rows = rows.child(said(root.i18n.tv("rg.unknown", &[("n", &unknown.to_string())])));
+            if v.unknown > 0 {
+                rows = rows.child(said(root.i18n.tv("rg.unknown", &[("n", &v.unknown.to_string())])));
             }
-            if v.get("stopped").and_then(Value::as_bool).unwrap_or(false) {
+            if v.stopped {
                 rows = rows.child(said(root.tr("rg.limited")));
             }
         }
@@ -6034,7 +6016,7 @@ fn mine_in_now(root: &Root, place: i64) -> Vec<String> {
 /// 16:9, melting into the panel at the foot and the left; its icon, name and figures over the foot with Play at the
 /// right; under it Join friends, Last server and Copy link.
 #[allow(clippy::too_many_arguments)]
-fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>, open: &Open, name: &str, place: i64, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
+fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&GameDetails>, open: &Open, name: &str, place: i64, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
     let per = strip_per(width);
     // A panel of glass (a picture theme, Sunset) is no ground to melt into: a shade toward the panel's colour stood
     // there as a slab with a hard foot, and the name over a bright picture couldn't be read. There the pictures are
@@ -6045,7 +6027,7 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
     let strip_h = (pic_w * 9. / 16.).round();
     let badge = crate::pages::home::look(root, place, "icon").map(str::to_string)
         .or_else(|| game.and_then(|g| g.icon.clone()))
-        .or_else(|| details.map(|d| s(d, "iconUrl").to_string()).filter(|u| !u.is_empty()));
+        .or_else(|| details.and_then(|d| d.icon_url.clone()).filter(|u| !u.is_empty()));
     // While the pictures aren't there: the game's own colour from its icon, not a blank dark band.
     let ground = badge.as_deref().and_then(|u| images::tone(u, cx));
 
@@ -6145,8 +6127,8 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
                 }))
         }))
     });
-    let universe = details.map(|d| int(d, "universe")).unwrap_or(0);
-    let fav = details.and_then(|d| d.get("favorites").and_then(Value::as_i64).filter(|v| *v >= 0)).map(|n| {
+    let universe = details.map(|d| d.universe).unwrap_or(0);
+    let fav = details.map(|d| d.favorites).filter(|v| *v >= 0).map(|n| {
         let on = root.games.mine.get(&universe).is_some_and(|m| m.fav == Some(true));
         let tip: SharedString = root.tr(if on { "gp.unfavorite" } else { "gp.favorite" }).into();
         plate()
@@ -6168,11 +6150,11 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
     // Under the name, one line: who makes it, how many like it, how many play it, and yours in it.
     let mut facts: Vec<AnyElement> = Vec::new();
     if let Some(d) = details {
-        let creator = s(d, "creator");
+        let creator = d.creator.as_str();
         if !creator.is_empty() {
-            let group = int(d, "creatorGroupId");
+            let group = d.creator_group_id.unwrap_or(0);
             let author = div().flex().items_center().gap(px(5.)).text_color(c(FACE)).font_weight(FontWeight::SEMIBOLD).child(creator.to_string())
-                .when(d.get("creatorVerified").and_then(Value::as_bool) == Some(true), |row| {
+                .when(d.creator_verified, |row| {
                     let tip: SharedString = root.tr("gp.creatorVerified").into();
                     row.child(div().id("gm-creator-verified").flex_none().size(px(16.)).flex().items_center().justify_center()
                         .child(div().absolute().size(px(8.)).bg(c(WHITE)))
@@ -6191,15 +6173,10 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
                 author.into_any_element()
             });
         }
-        let (up, down) = (d.get("upVotes").and_then(Value::as_i64), d.get("downVotes").and_then(Value::as_i64));
-        let liked = d.get("likes").and_then(Value::as_f64).or_else(|| {
-            let (up, down) = (up? as f64, down? as f64);
-            (up + down > 0.).then(|| 100. * up / (up + down))
-        });
-        if let Some(pct) = liked {
+        if let Some(pct) = d.liked() {
             facts.push(div().flex().items_center().gap(px(5.)).text_color(c(OK)).font_weight(FontWeight::SEMIBOLD).child(icon("like", 15., c(OK))).child(format!("{pct:.0}%")).into_any_element());
         }
-        if let Some(n) = d.get("playing").and_then(Value::as_i64).filter(|n| *n >= 0) {
+        if let Some(n) = Some(d.playing).filter(|n| *n >= 0) {
             facts.push(div().child(root.i18n.tv("gp.nPlaying", &[("n", &short_count(n))])).into_any_element());
         }
     }
@@ -6254,7 +6231,7 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
             if !picking && let Some(cc) = region_pref() {
                 match r.games.regions.get(&place) {
                     // (Still finding the rest, none there yet: waits for them.)
-                    Some(Some(Ok(v))) if int(v, "more") > 0 && region_server(r, place, &cc).is_none() => r.games.region_play = Some(place),
+                    Some(Some(Ok(v))) if v.more > 0 && region_server(r, place, &cc).is_none() => r.games.region_play = Some(place),
                     Some(Some(Ok(_))) => region_apply(r, place, &cc),
                     Some(None) => r.games.region_play = Some(place),
                     _ => {
@@ -6325,8 +6302,8 @@ fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&Value>,
 
 /// Join friends, Last server and Copy link abreast under the game's head, each a block with its mark, its name and
 /// what it would do now under it.
-fn act_tiles(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &mut Context<Root>) -> Div {
-    let universe = details.map(|d| int(d, "universe")).unwrap_or(0);
+fn act_tiles(root: &Root, details: Option<&GameDetails>, place: i64, width: f32, cx: &mut Context<Root>) -> Div {
+    let universe = details.map(|d| d.universe).unwrap_or(0);
     let tile = |id: &'static str, lead: AnyElement, title: String, sub: String, end: &'static str, live: bool| {
         div()
             .id(id)
@@ -6517,7 +6494,7 @@ fn open_friends_here(r: &mut Root, place: i64, universe: i64, window: &mut Windo
             Some(e) => {
                 let r = e.read(cx);
                 // (Opened before the game's details came, the experience is read from them once they have.)
-                let universe = if universe > 0 { universe } else { r.games.details.get(&place).map(|d| int(d, "universe")).unwrap_or(0) };
+                let universe = if universe > 0 { universe } else { r.games.details.get(&place).map(|d| d.universe).unwrap_or(0) };
                 let people: Vec<roblox::Friend> = friends_here(r, place, universe).into_iter().cloned().collect();
                 let join_as = crate::pages::friends::looking_ref(r).1.map(|a| a.id.as_str().to_string()).filter(|id| !id.is_empty());
                 let title = r.i18n.tv("gp.friendsHereTitle", &[("n", &people.len().to_string())]);
@@ -6616,12 +6593,12 @@ fn ago_iso(root: &Root, iso: &str) -> Option<String> {
 /// The game's figures as four blocks abreast (two by two when narrow): its visits, who plays it now and the year it
 /// came out, each its mark over its value over its word; then the likes against the dislikes on a bar, each pressed
 /// for the account (lit when it has, as Roblox's page lights them).
-fn stat_tiles(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &mut Context<Root>) -> Option<Div> {
+fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64, width: f32, cx: &mut Context<Root>) -> Option<Div> {
     let d = details?;
     // (Four abreast, or two by two: never three and one alone on a line.)
     let cols = if width >= 860. { 4. } else { 2. };
     let tile_w = ((width - (GAP + 2.) * (cols - 1.)) / cols).floor();
-    let count = |key: &str| d.get(key).and_then(Value::as_i64).filter(|v| *v >= 0);
+    let count = |n: i64| Some(n).filter(|v| *v >= 0);
     let word = |t: String| div().max_w_full().truncate().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(t.to_uppercase());
     let tile = || div().w(px(tile_w)).flex_none().h(px(128.)).rounded(px(R_L)).bg(block_ground()).shadow(block_edge());
     let mut tiles: Vec<AnyElement> = Vec::new();
@@ -6640,24 +6617,21 @@ fn stat_tiles(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: 
                 .into_any_element(),
         )
     };
-    if let Some(n) = count("visits") {
+    if let Some(n) = count(d.visits) {
         figure("globe", short_count(n), root.tr("gp.visits"));
     }
-    if let Some(n) = count("playing") {
+    if let Some(n) = count(d.playing) {
         figure("users", short_count(n), root.tr("gp.playing"));
     }
-    if let Some(year) = d.get("created").and_then(Value::as_str).and_then(|t| t.get(0..4)).filter(|y| y.parse::<i32>().is_ok_and(|y| y > 2000)) {
-        figure("calendar", year.to_string(), root.tr("gp.created"));
+    if let Some(year) = d.created.map(|t| t.to_iso()).and_then(|t| t.get(0..4).map(str::to_string)).filter(|y| y.parse::<i32>().is_ok_and(|y| y > 2000)) {
+        figure("calendar", year, root.tr("gp.created"));
     }
 
-    let universe = int(d, "universe");
+    let universe = d.universe;
     let mine = root.games.mine.get(&universe).copied().unwrap_or_default();
     let no_vote = mine.no_vote;
-    let (up, down) = (count("upVotes"), count("downVotes"));
-    let liked = d.get("likes").and_then(Value::as_f64).or_else(|| {
-        let (up, down) = (up? as f64, down? as f64);
-        (up + down > 0.).then(|| 100. * up / (up + down))
-    });
+    let (up, down) = (count(d.up_votes), count(d.down_votes));
+    let liked = d.liked();
     if up.is_some() || down.is_some() || liked.is_some() {
         // Like and Dislike are the account's own, pressed here; greyed until it has played (Roblox's own rule).
         let press = |id: &'static str, mark: &'static str, n: Option<i64>, vote: bool, tone: u32, cx: &mut Context<Root>| {
@@ -6788,18 +6762,18 @@ fn day_of(root: &Root, iso: &str) -> Option<String> {
 
 /// The game's details, each its word over its value, two to a row (as Roblox's About lists them): who makes it, its genre, when it came
 /// out, players a server and its Place ID. Only what Roblox said.
-fn info(root: &Root, d: &Value, place: i64) -> Div {
+fn info(root: &Root, d: &GameDetails, place: i64) -> Div {
     let mut rows: Vec<(String, String)> = Vec::new();
-    for (key, value) in [("gp.creator", s(d, "creator").to_string()), ("gp.genre", s(d, "genre").to_string())] {
+    for (key, value) in [("gp.creator", d.creator.clone()), ("gp.genre", d.genre.clone().unwrap_or_default())] {
         if !value.is_empty() {
             rows.push((root.tr(key), value));
         }
     }
-    if let Some(day) = d.get("created").and_then(Value::as_str).and_then(|t| day_of(root, t)) {
+    if let Some(day) = d.created.and_then(|t| day_of(root, &t.to_iso())) {
         rows.push((root.tr("gp.created"), day));
     }
-    if int(d, "maxPlayers") > 0 {
-        rows.push((root.tr("gp.maxPlayers"), int(d, "maxPlayers").to_string()));
+    if d.max_players > 0 {
+        rows.push((root.tr("gp.maxPlayers"), d.max_players.to_string()));
     }
     if place > 0 {
         rows.push((root.tr("gp.placeId"), place.to_string()));
@@ -6841,9 +6815,8 @@ fn more_games(root: &Root, place: i64, width: f32, cx: &mut Context<Root>) -> Op
 }
 
 /// A game updated in the last day: Roblox may be shutting old servers down.
-fn fresh(root: &Root, d: &Value) -> Option<String> {
-    let iso = d.get("updated").and_then(Value::as_str)?;
-    let t = crate::time::iso_secs(iso)?;
+fn fresh(root: &Root, d: &GameDetails) -> Option<String> {
+    let t = crate::time::iso_secs(&d.updated?.to_iso())?;
     let age = crate::time::now_secs() - t;
     if !(0..24 * 3600).contains(&age) {
         return None;
@@ -6858,7 +6831,7 @@ fn fresh(root: &Root, d: &Value) -> Option<String> {
 /// "only has words"): the description's first line as a lead, the rest three lines high with Show more, a row of when
 /// it was updated, its genre and players a server, then chips: each code the description gives (click to copy, a thing
 /// Roblox's page doesn't do) and Roblox's genre and subgenre.
-fn about_block(root: &Root, d: &Value, place: i64, about: &str, cx: &mut Context<Root>) -> Div {
+fn about_block(root: &Root, d: &GameDetails, place: i64, about: &str, cx: &mut Context<Root>) -> Div {
     let open = root.games.about;
     let (lead, rest) = about_lead(about);
     // (Folded at three lines when longer; cut by hand: a clamp counts wrapped lines, not the description's own breaks.)
@@ -6872,12 +6845,12 @@ fn about_block(root: &Root, d: &Value, place: i64, about: &str, cx: &mut Context
         rest.clone()
     };
     let mut meta: Vec<(String, String)> = Vec::new();
-    if let Some(day) = d.get("updated").and_then(Value::as_str).and_then(|t| day_of(root, t)) {
+    if let Some(day) = d.updated.and_then(|t| day_of(root, &t.to_iso())) {
         meta.push((root.tr("gp.updatedOn"), day));
     }
-    let genres: Vec<String> = d.get("genres").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    let genres = d.genres.clone();
     // (With Roblox's genre chips below, the genre isn't said twice.)
-    let genre = Some(s(d, "genre").to_string()).filter(|g| genres.is_empty() && !g.is_empty() && g != "All");
+    let genre = d.genre.clone().filter(|g| genres.is_empty() && !g.is_empty() && g != "All");
     if let Some(g) = genre {
         meta.push((root.tr("gp.genre"), g));
     }
@@ -6888,9 +6861,7 @@ fn about_block(root: &Root, d: &Value, place: i64, about: &str, cx: &mut Context
         .codes
         .get(&place)
         .and_then(Option::as_ref)
-        .and_then(|v| v.get("codes"))
-        .and_then(Value::as_array)
-        .map(|l| l.iter().map(|c| s(c, "code").to_lowercase()).collect())
+        .map(|v| v.codes.iter().map(|c| c.code.to_lowercase()).collect())
         .unwrap_or_default();
     let codes: Vec<String> = about_codes(about).into_iter().filter(|c| !listed.contains(&c.to_lowercase())).collect();
     let mut chips = div().flex().flex_wrap().gap(px(8.));
@@ -7064,14 +7035,15 @@ fn social_media(root: &Root, universe: i64) -> Option<Div> {
 const YOURS_FIRST: usize = 8;
 
 /// Your accounts in it over 7 days, the hours it is quiet, and what it is.
-fn overview(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
+fn overview(root: &Root, details: Option<&GameDetails>, place: i64, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
     let accounts = root.games.stays.get(&place);
     if accounts.is_none() && details.is_none() {
         let key = if place > 0 { "news.connecting" } else { "gp.noneYet" };
         return div().pt(px(8.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr(key));
     }
     let accounts = accounts.map(Vec::as_slice).unwrap_or_default();
-    let d = details.unwrap_or(&Value::Null);
+    let none = GameDetails::default();
+    let d = details.unwrap_or(&none);
     // Each account a row of the block, lines between: its face, its name with how it is now under it, and at the right
     // its time in the game this week with its kicks and drops under it (the block stands in a narrow column beside
     // About).
@@ -7135,11 +7107,11 @@ fn overview(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &m
     }
 
     let hours: Option<Vec<Option<f64>>> = d
-        .get("hours")
-        .and_then(Value::as_array)
-        .map(|l| l.iter().map(Value::as_f64).collect::<Vec<_>>())
+        .hours
+        .as_ref()
+        .map(|l| l.iter().map(|h| h.map(|h| h as f64)).collect::<Vec<_>>())
         .filter(|l| l.len() == 24 && l.iter().filter(|h| h.is_some()).count() >= 12);
-    let about = s(d, "description").trim().to_string();
+    let about = d.description.as_deref().unwrap_or_default().trim().to_string();
     let words = (!about.is_empty()).then(|| about_block(root, d, place, &about, cx));
 
     // Its head: its name, and at the right how many of them are in it now (Show all, past the first few).
@@ -7184,10 +7156,10 @@ fn overview(root: &Root, details: Option<&Value>, place: i64, width: f32, cx: &m
         .flex()
         .flex_col()
         .gap(px(GAP + 2.))
-        .children(radar_strip(root, place, s(d, "name")))
+        .children(radar_strip(root, place, &d.name))
         .children(about)
         .children(events_block(root, place, main_w, cx).map(|e| crate::kit::arrive("gp-events", e)))
-        .children(social_media(root, int(d, "universe")).map(|e| surface().p(px(22.)).child(e)));
+        .children(social_media(root, d.universe).map(|e| surface().p(px(22.)).child(e)));
     let column = div().flex().flex_col().gap(px(GAP + 2.)).child(yours).child(side_panel);
     div()
         .flex()
