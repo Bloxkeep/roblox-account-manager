@@ -1373,20 +1373,6 @@ impl Root {
         if self.link.is_some() && self.opening_from.is_none() {
             self.opening_from = Some(std::time::Instant::now());
         }
-        // (The core's cover has a fallback of its own; past it the cover is gone whether or not the core said so.)
-        if self.cover_gone.is_none() && self.opening_from.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(COVER_FALLBACK_MS)) {
-            self.cover_gone = Some(std::time::Instant::now());
-        }
-        if self.cover_gone.is_some() && self.uncovered.is_none() {
-            let now = std::time::Instant::now();
-            if let Some(last) = self.opening_tick.replace(now) {
-                let dt = now.duration_since(last).as_secs_f32() * 1000.;
-                self.opening_gap = self.opening_gap.max(dt);
-                self.opening_played += dt.min(OPENING_STEP_MS);
-                self.opening_frames += 1;
-            }
-            window.request_animation_frame();
-        }
         if self.picture_at.is_none() && crate::scene::first_ready(cx) {
             self.picture_at = Some(std::time::Instant::now());
         }
@@ -2854,6 +2840,30 @@ impl Root {
         cx.notify();
         if let Some(list) = self.wn_waiting.take() {
             self.show_whats_new(list, cx);
+        }
+    }
+
+    /// The opening moved on by this frame (render: settle runs only when Root changes, not at each frame): from the
+    /// core's cover coming off, by the time since the last frame but at most OPENING_STEP_MS. Once it is whole, Root is
+    /// told, so settle brings the parts in.
+    fn advance_opening(&mut self, cx: &mut Context<Self>) {
+        // (The core's cover has a fallback of its own; past it the cover is gone whether or not the core said so.)
+        if self.cover_gone.is_none() && self.opening_from.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(COVER_FALLBACK_MS)) {
+            self.cover_gone = Some(std::time::Instant::now());
+        }
+        if self.cover_gone.is_none() || self.uncovered.is_some() {
+            return;
+        }
+        let was = self.opening_played;
+        let now = std::time::Instant::now();
+        if let Some(last) = self.opening_tick.replace(now) {
+            let dt = now.duration_since(last).as_secs_f32() * 1000.;
+            self.opening_gap = self.opening_gap.max(dt);
+            self.opening_played += dt.min(OPENING_STEP_MS);
+            self.opening_frames += 1;
+        }
+        if was < crate::entrance::ASSEMBLED_MS && self.opening_played >= crate::entrance::ASSEMBLED_MS {
+            cx.notify();
         }
     }
 
@@ -5139,6 +5149,7 @@ impl Render for Root {
     /// Drawn at every frame, most of which only move what motion.rs paints (a song's bars, a clip): only what the frame
     /// itself needs is worked out here; what follows from Root's data is worked out as it changes (`settle`).
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.advance_opening(cx);
         // BLOXKEEP_SHOT_EVENT=n (with BLOXKEEP_SHOT_GAMEPAGE and BLOXKEEP_SHOT_EVENTS): that event's page open once the list came.
         #[cfg(feature = "shot")]
         {
