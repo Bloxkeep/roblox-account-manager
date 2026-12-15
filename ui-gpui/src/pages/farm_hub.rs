@@ -1807,9 +1807,18 @@ pub fn load_hub(r: &mut Root, fresh: bool, cx: &mut Context<Root>) {
             {
                 let h = &mut r.farm_hub.hub;
                 h.list_busy = false;
+                // A setup of a game the games read don't have (shared since they were read): the games, with their
+                // pictures, are read again, once for this list.
+                let missing = match (&got, &h.games) {
+                    (Ok(rows), Some(Ok(games))) => rows.iter().any(|s| s.place > 0 && !games.iter().any(|(g, _)| g.place == s.place)),
+                    _ => false,
+                };
+                if missing && !h.games_busy {
+                    h.games = None;
+                }
                 h.list = Some((place, newest, got));
             }
-            // (Another game was picked meanwhile: that one's list.)
+            // (Another game was picked meanwhile: that one's list; games missing one: read again.)
             load_hub(r, false, cx);
             cx.notify();
         });
