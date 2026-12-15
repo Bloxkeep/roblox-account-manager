@@ -8,6 +8,7 @@
 // The other shelves are the account's whose tab is shown, as Roblox's inventory has them: accessories, clothing, body
 // parts, animations, emotes (the avatar editor's own groups, roblox::SHELVES) and badges, fifty at a time, newest
 // first. A thing opens its page on Roblox.
+use bk_base::reply::{OwnedServerRow, OwnedServers};
 use bk_base::cmd::Cmd;
 use std::{
     collections::HashMap,
@@ -15,9 +16,7 @@ use std::{
 };
 
 use gpui_kit::{prelude::*, *};
-use serde_json::{json, Value};
-use crate::val::s;
-use crate::val::{flag, int};
+use serde_json::json;
 use crate::ask::reply;
 
 use crate::{
@@ -38,7 +37,7 @@ const LOOK_GAP: Duration = Duration::from_secs(3);
 pub struct Data {
     /// What the app answered ({ servers, asked, failed }; None while the first answer is on its way), when, and
     /// whether an asking is under way.
-    got: Option<Result<Value, String>>,
+    got: Option<Result<OwnedServers, String>>,
     at: Option<Instant>,
     loading: bool,
     /// The ended ones are shown (else the running ones).
@@ -316,12 +315,12 @@ fn load(r: &mut Root, fresh: bool, cx: &mut Context<Root>) {
     // BLOXKEEP_SHOT_OWNED=file.json: a hidden shot's answer, since only signed-in accounts get one.
     #[cfg(feature = "shot")]
     if let Ok(path) = std::env::var("BLOXKEEP_SHOT_OWNED") {
-        r.owned.got = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).map(Ok);
+        r.owned.got = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<OwnedServers>(&t).ok()).map(Ok);
         r.owned.at = Some(Instant::now());
         // BLOXKEEP_SHOT_PS=1: the first server's settings open under it.
         if std::env::var("BLOXKEEP_SHOT_PS").is_ok() {
             let first = match &r.owned.got {
-                Some(Ok(v)) => v.get("servers").and_then(Value::as_array).and_then(|l| l.first()).map(|x| (int(x, "id"), s(x, "accountId").to_string())),
+                Some(Ok(v)) => v.servers.first().map(|x| (x.id, x.account_id.clone())),
                 _ => None,
             };
             if let Some((id, account)) = first {
@@ -333,7 +332,7 @@ fn load(r: &mut Root, fresh: bool, cx: &mut Context<Root>) {
     }
     let Some(link) = r.link.clone() else { return };
     r.owned.loading = true;
-    let rx = link.call(Cmd::OwnedServers { fresh });
+    let rx = link.typed::<OwnedServers>(Cmd::OwnedServers { fresh });
     cx.spawn(async move |this, cx| {
         let got = match rx.await {
             Ok(Ok(v)) => Ok(v),
@@ -357,7 +356,7 @@ fn load(r: &mut Root, fresh: bool, cx: &mut Context<Root>) {
 /// The pictures of the games not asked for yet.
 fn pictures(r: &mut Root, cx: &mut Context<Root>) {
     let Some(Ok(v)) = &r.owned.got else { return };
-    let mut ids: Vec<i64> = v.get("servers").and_then(Value::as_array).into_iter().flatten().map(|x| int(x, "universeId")).filter(|u| *u > 0 && !r.owned.asked.contains(u)).collect();
+    let mut ids: Vec<i64> = v.servers.iter().map(|x| x.universe_id).filter(|u| *u > 0 && !r.owned.asked.contains(u)).collect();
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
@@ -513,17 +512,17 @@ fn things(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
 /// The private servers of every account: what they come to, then each game with its servers.
 fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
     let o = &root.owned;
-    let all: Vec<Value> = match &o.got {
-        Some(Ok(v)) => v.get("servers").and_then(Value::as_array).cloned().unwrap_or_default(),
+    let all: Vec<OwnedServerRow> = match &o.got {
+        Some(Ok(v)) => v.servers.clone(),
         _ => Vec::new(),
     };
     let (asked, failed) = match &o.got {
-        Some(Ok(v)) => (int(v, "asked"), int(v, "failed")),
+        Some(Ok(v)) => (v.asked, v.failed),
         _ => (0, 0),
     };
-    let running: Vec<&Value> = all.iter().filter(|x| flag(x, "active")).collect();
-    let ended: Vec<&Value> = all.iter().filter(|x| !flag(x, "active")).collect();
-    let shown: &Vec<&Value> = if o.ended { &ended } else { &running };
+    let running: Vec<&OwnedServerRow> = all.iter().filter(|x| x.active).collect();
+    let ended: Vec<&OwnedServerRow> = all.iter().filter(|x| !x.active).collect();
+    let shown: &Vec<&OwnedServerRow> = if o.ended { &ended } else { &running };
     let half = |id: &'static str, key: &str, count: usize, which: bool| {
         segment(id, o.ended == which).h(px(28.)).px(px(12.)).gap(px(7.)).child(root.tr(key)).child(div().font_features(tnum()).opacity(0.6).child(count.to_string())).on_click(cx.listener(move |r, _, _, cx| {
             r.owned.ended = which;
@@ -532,10 +531,10 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
     };
     let halves = (!all.is_empty()).then(|| div().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(10.)).bg(c(INSET)).border_1().border_color(c(LINE)).child(half("own-on", "own.running", running.len(), false)).child(half("own-off", "own.ended", ended.len(), true)));
     // What they come to: how many renew, what that costs a month, and the next one due.
-    let renewing: Vec<&&Value> = running.iter().filter(|x| flag(x, "renews") && int(x, "price") > 0).collect();
-    let monthly: i64 = renewing.iter().map(|x| int(x, "price")).sum();
-    let next = renewing.iter().filter(|x| !s(x, "expires").is_empty()).min_by_key(|x| s(x, "expires").to_string());
-    let soon = running.iter().filter(|x| !flag(x, "renews") && days_to(s(x, "expires")).is_some_and(|d| (0..=7).contains(&d))).count();
+    let renewing: Vec<&&OwnedServerRow> = running.iter().filter(|x| x.renews && x.price > 0).collect();
+    let monthly: i64 = renewing.iter().map(|x| x.price).sum();
+    let next = renewing.iter().filter(|x| !x.expires.as_str().is_empty()).min_by_key(|x| x.expires.as_str().to_string());
+    let soon = running.iter().filter(|x| !x.renews && days_to(x.expires.as_str()).is_some_and(|d| (0..=7).contains(&d))).count();
     let summary = if o.ended {
         Some(figure(root.tr("own.ended"), div().font_features(tnum()).child(thousands(ended.len() as i64))))
     } else if running.is_empty() {
@@ -558,7 +557,7 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
                 line
             }))
             .child(figure(root.tr("own.f.month"), div().flex().items_center().gap(px(5.)).font_features(tnum()).child(icon("robux", 15., c(TEXT))).child(thousands(monthly))))
-            .when_some(next, |d, x| d.child(figure(root.tr("own.f.next"), div().flex().items_center().gap(px(8.)).child(day(s(x, "expires"))).child(div().text_color(c(MUTED)).font_weight(FontWeight::NORMAL).child(s(x, "game").to_string()))))))
+            .when_some(next, |d, x| d.child(figure(root.tr("own.f.next"), div().flex().items_center().gap(px(8.)).child(day(x.expires.as_str())).child(div().text_color(c(MUTED)).font_weight(FontWeight::NORMAL).child(x.game.as_str().to_string()))))))
     };
     let bar = (!all.is_empty()).then(|| surface().px(px(16.)).py(px(12.)).flex().flex_wrap().items_center().justify_between().gap(px(12.))
         .children(summary).children(halves));
@@ -571,9 +570,9 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
         Some(Ok(_)) if shown.is_empty() => note(root.tr(if o.ended { "own.noneEnded" } else { "own.noneRunning" }), false).into_any_element(),
         Some(Ok(_)) => {
             // Under each game, its servers (the list comes sorted by game).
-            let mut groups: Vec<(i64, Vec<&Value>)> = Vec::new();
+            let mut groups: Vec<(i64, Vec<&OwnedServerRow>)> = Vec::new();
             for x in shown.iter().copied() {
-                let u = int(x, "universeId");
+                let u = x.universe_id;
                 match groups.last_mut() {
                     Some((last, rows)) if *last == u => rows.push(x),
                     _ => groups.push((u, vec![x])),
@@ -586,7 +585,7 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
             let mut columns: Vec<(usize, Vec<AnyElement>)> = (0..cols).map(|_| (0, Vec::new())).collect();
             for (universe, rows) in groups {
                     let first = rows[0];
-                    let (place, game) = (int(first, "placeId"), s(first, "game").to_string());
+                    let (place, game) = (first.place_id, first.game.as_str().to_string());
                     let pic = o.icons.get(&universe).filter(|u| !u.is_empty()).and_then(|u| crate::images::pic_sq(u, 44., cx));
                     let (g2, count) = (game.clone(), rows.len());
                     let top = hot(("own-game", universe as usize))
@@ -622,27 +621,27 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
                     // (crate::near) while none is open.
                     let base = i;
                     i += count;
-                    let opened = rows.iter().any(|x| o.edit.as_ref().is_some_and(|e| e.id == int(x, "id") && e.account == s(x, "accountId")));
-                    let key = crate::near::sig((universe, count, rows.first().map(|x| int(x, "id"))));
+                    let opened = rows.iter().any(|x| o.edit.as_ref().is_some_and(|e| e.id == x.id && e.account == x.account_id.as_str()));
+                    let key = crate::near::sig((universe, count, rows.first().map(|x| x.id)));
                     let from = if opened { usize::MAX } else { crate::near::ROWS_FROM };
                     let lines = crate::near::measured_in(Some(&crate::scrolled::handle("owned-body")), from, crate::near::named("own-ps:", &universe.to_string()), count, key, 57., 0., |k| {
                         let x = rows[k];
                         let i = base + k + 1;
-                        let (price, renews, expires) = (int(x, "price"), flag(x, "renews"), s(x, "expires"));
+                        let (price, renews, expires) = (x.price, x.renews, x.expires.as_str());
                         let left = days_to(expires);
                         let cost = if price > 0 {
                             div().flex().flex_none().items_center().gap(px(4.)).font_features(tnum()).text_color(c(TEXT)).child(icon("robux", 12., c(TEXT))).child(thousands(price)).child(div().text_color(c(MUTED)).child(root.tr("own.aMonth")))
                         } else {
                             div().flex_none().text_color(c(OK)).child(root.tr("shop.free"))
                         };
-                        let (when, tone) = match (expires.is_empty(), flag(x, "active"), renews) {
+                        let (when, tone) = match (expires.is_empty(), x.active, renews) {
                             (true, _, _) => (root.tr("own.noEnd"), MUTED),
                             (_, false, _) => (root.i18n.tv("own.endedOn", &[("d", &day(expires))]), MUTED),
                             (_, true, true) => (root.i18n.tv("own.renewsOn", &[("d", &day(expires))]), MUTED),
                             (_, true, false) => (root.i18n.tv("own.endsOn", &[("d", &day(expires))]), if left.is_some_and(|d| d <= 7) { WARN } else { MUTED }),
                         };
-                        let name = s(x, "name");
-                        let (sid, owner_app, shown_name) = (int(x, "id"), s(x, "accountId").to_string(), name.to_string());
+                        let name = x.name.as_str();
+                        let (sid, owner_app, shown_name) = (x.id, x.account_id.as_str().to_string(), name.to_string());
                         let open = o.edit.as_ref().filter(|e| e.id == sid && e.account == owner_app);
                         let line = div()
                             .id(("own-ps", i as usize))
@@ -666,8 +665,8 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
                                     .flex()
                                     .flex_col()
                                     .gap(px(2.))
-                                    .child(div().text_color(c(TEXT)).truncate().child(if name.is_empty() { format!("#{}", int(x, "id")) } else { name.to_string() }))
-                                    .child(div().flex().items_center().gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(icon("user", 11., c(MUTED))).child(div().min_w_0().truncate().child(s(x, "account").to_string()))),
+                                    .child(div().text_color(c(TEXT)).truncate().child(if name.is_empty() { format!("#{}", x.id) } else { name.to_string() }))
+                                    .child(div().flex().items_center().gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(icon("user", 11., c(MUTED))).child(div().min_w_0().truncate().child(x.account.as_str().to_string()))),
                             )
                             .child(div().flex().flex_col().flex_none().items_end().gap(px(2.)).child(cost).child(div().text_size(px(T_S)).text_color(c(tone)).child(when)))
                             .child(icon(if open.is_some() { "chevronUp" } else { "chevronDown" }, 14., c(MUTED)));

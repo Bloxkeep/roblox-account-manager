@@ -70,6 +70,7 @@ pub enum CommandReply {
     ImportPicked(ImportPicked),
     ImportPreview(ImportPreview),
     ImportApplied(ImportApplied),
+    OwnedServers(OwnedServers),
     Json(serde_json::Value),
 }
 
@@ -598,6 +599,32 @@ pub struct ImportApplied {
     pub ids: Vec<Guid>,
 }
 
+/// ownedServers: the private servers the accounts own (`asked` accounts asked, `failed` of them failed).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnedServers {
+    pub asked: i64,
+    pub failed: i64,
+    pub servers: Vec<OwnedServerRow>,
+}
+
+/// One owned server, with the account that owns it (named as it reads now).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OwnedServerRow {
+    pub id: i64,
+    pub name: String,
+    pub place_id: i64,
+    pub universe_id: i64,
+    pub game: String,
+    pub active: bool,
+    pub price: i64,
+    pub expires: String,
+    pub renews: bool,
+    pub account: String,
+    pub account_id: String,
+}
+
 pub trait FromReply: Sized + Send + 'static {
     fn from_reply(reply: CommandReply) -> Result<Self, String>;
 }
@@ -675,6 +702,7 @@ native! {
     PresenceSkipped: PresenceSkipped,
     ThemeExported: ThemeExported,
     RobloxSession: RobloxSession,
+    OwnedServers: OwnedServers,
     ImportPicked: ImportPicked,
     ImportPreview: ImportPreview,
     ImportApplied: ImportApplied,

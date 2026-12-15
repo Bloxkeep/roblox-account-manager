@@ -1869,15 +1869,16 @@ fn picture(r: &mut Root, copy: bool, cx: &mut Context<Root>) {
     if let Some(x) = r.recap.as_mut() {
         x.busy = true;
     }
-    let rx = link.call(Cmd::RecapPicture(words));
+    // (Nothing back: the save was called off.)
+    let rx = link.typed::<Option<()>>(Cmd::RecapPicture(words));
     answer(rx, cx, move |r, got, cx| {
         let done_word = r.tr(if copy { "rc.copied" } else { "rc.saved" });
         let fail_word = r.tr("rc.pictureFailed");
         let Some(x) = r.recap.as_mut().filter(|x| x.seq == seq) else { return };
         x.busy = false;
         x.note = match got {
-            Ok(Ok(Value::Null)) => None,
-            Ok(Ok(_)) => Some((done_word, true, Instant::now())),
+            Ok(Ok(None)) => None,
+            Ok(Ok(Some(()))) => Some((done_word, true, Instant::now())),
             _ => Some((fail_word, false, Instant::now())),
         };
         cx.notify();

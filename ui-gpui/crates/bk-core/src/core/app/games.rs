@@ -1,4 +1,5 @@
 // AppController.Games.cs: the game box: what a link, Place ID or name stands for, and the games kept (recent, pinned, saved).
+use bk_base::reply::{OwnedServerRow, OwnedServers};
 use crate::threads::Hold;
 use std::{
     cell::{Cell, RefCell},
@@ -695,7 +696,7 @@ impl App {
     /// Every private server the app's accounts own, for the Roblox tab's "Private servers": Roblox lists them one
     /// account at a time (Inventory › Private Servers), so each account is asked with its own sign-in, six at a time,
     /// and the answers are put together by game. `fresh` reads again (the page's refresh).
-    pub async fn owned_servers(self: &Rc<Self>, fresh: bool) -> Res<Value> {
+    pub async fn owned_servers(self: &Rc<Self>, fresh: bool) -> Res<OwnedServers> {
         let vault = self.held_vault().ok_or_else(|| Fail::user(l::t("Bloxkeep is locked.")))?;
         if !fresh {
             if let Some((servers, asked, failed, at)) = &*self.games.owned_servers.borrow() {
@@ -775,24 +776,27 @@ impl App {
         Ok(self.owned_servers_dto(&found, asked, failed))
     }
 
-    pub fn owned_servers_dto(&self, servers: &[(OwnedServer, Guid)], asked: i32, failed: i32) -> Value {
-        json!({
-            "asked": asked,
-            "failed": failed,
-            "servers": servers.iter().map(|(s, account)| json!({
-                "id": s.id,
-                "name": s.name,
-                "placeId": s.place_id,
-                "universeId": s.universe_id,
-                "game": s.game,
-                "active": s.active,
-                "price": s.price,
-                "expires": s.expires,
-                "renews": s.renews,
-                "account": self.find_account(*account).map(|a| self.name_text(&a)).unwrap_or_default(),
-                "accountId": account.to_string(),
-            })).collect::<Vec<_>>(),
-        })
+    pub fn owned_servers_dto(&self, servers: &[(OwnedServer, Guid)], asked: i32, failed: i32) -> OwnedServers {
+        OwnedServers {
+            asked: i64::from(asked),
+            failed: i64::from(failed),
+            servers: servers
+                .iter()
+                .map(|(s, account)| OwnedServerRow {
+                    id: s.id,
+                    name: s.name.clone(),
+                    place_id: s.place_id,
+                    universe_id: s.universe_id,
+                    game: s.game.clone(),
+                    active: s.active,
+                    price: s.price,
+                    expires: s.expires.clone(),
+                    renews: s.renews,
+                    account: self.find_account(*account).map(|a| self.name_text(&a)).unwrap_or_default(),
+                    account_id: account.to_string(),
+                })
+                .collect(),
+        }
     }
 
     pub fn private_servers_dto(&self, servers: &[PrivateFound], asked: i32, failed: bool) -> Value {

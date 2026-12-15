@@ -408,6 +408,7 @@ macro_rules! native_replies {
     )*}
 }
 native_replies!(bool, String, Guid,
+    reply::OwnedServers,
     reply::ImportPicked,
     reply::ImportPreview,
     reply::ImportApplied,
