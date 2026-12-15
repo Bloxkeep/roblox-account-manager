@@ -4,8 +4,6 @@
 // the same way, from here.
 use std::sync::OnceLock;
 
-use serde_json::Value;
-
 use super::tests::Checks;
 use crate::game_stats::{Account, Kind};
 
@@ -17,7 +15,7 @@ pub struct Hooks {
     pub signed: fn(f64) -> String,
     pub total_now: fn(&[(i64, &Account)], &str, Kind) -> Option<f64>,
     /// pages::tabs::can_open_account and pages::games::rule_of.
-    pub can_open_account: fn(&Value) -> bool,
+    pub can_open_account: fn(&bk_base::state::AccountDto) -> bool,
     pub rule_of: fn(&str) -> &'static str,
     /// The blocks of tests/roblox_words.rs that read the interface's themes and pages (src/core_checks.rs).
     pub theme_page_checks: fn(&mut Checks),
@@ -65,7 +63,7 @@ pub fn total_now(rows: &[(i64, &Account)], name: &str, kind: Kind) -> Option<f64
     (hooks().total_now)(rows, name, kind)
 }
 
-pub fn can_open_account(a: &Value) -> bool {
+pub fn can_open_account(a: &bk_base::state::AccountDto) -> bool {
     (hooks().can_open_account)(a)
 }
 

@@ -144,7 +144,8 @@ pub enum Cmd {
     ExportMacro { id: String },
     ShowPanel { id: String },
     HidePanel { id: String },
-    SetOption { id: String, name: String, value: Value },
+    /// A macro setting's value; none when the call gave none.
+    SetOption { id: String, name: String, value: Option<crate::macro_doc::OptVal> },
     EditOnGame {
         account_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -647,7 +648,7 @@ impl Cmd {
             "exportMacro" => Cmd::ExportMacro { id: text(a, "id") },
             "showPanel" => Cmd::ShowPanel { id: text(a, "id") },
             "hidePanel" => Cmd::HidePanel { id: text(a, "id") },
-            "setOption" => Cmd::SetOption { id: text(a, "id"), name: text(a, "name"), value: raw(a, "value") },
+            "setOption" => Cmd::SetOption { id: text(a, "id"), name: text(a, "name"), value: field(a, "value").filter(|v| !v.is_null()).and_then(|v| serde_json::from_value(v.clone()).ok()) },
             "editOnGame" => Cmd::EditOnGame { account_id: opt_text(a, "accountId"), id: opt_text(a, "id"), draft: macro_draft(a) },
             "pickOnGame" => Cmd::PickOnGame { account_id: text(a, "accountId") },
             "macroTryRun" => Cmd::MacroTryRun { account_id: text(a, "accountId"), draft: raw(a, "macro").into() },

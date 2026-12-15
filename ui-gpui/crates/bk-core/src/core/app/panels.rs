@@ -239,8 +239,8 @@ fn step_area_of(name: &str) -> Option<(i32, bool)> {
 }
 
 /// The custom theme for a window's bar, None when it isn't on.
-fn custom_theme() -> Option<Value> {
-    serde_json::to_value(App::custom_theme_dto()).ok()
+fn custom_theme() -> Option<bk_base::state::LookDto> {
+    Some(App::custom_theme_dto())
 }
 
 /// GetForegroundWindow and the window questions the panels ask.
@@ -738,7 +738,7 @@ impl App {
                 self.hand_back(panel);
             }
             PanelAct::SetValue { value, .. } => {
-                self.set_option(id, name, &value, true)?;
+                self.set_option(id, name, &serde_json::to_value(value)?, true)?;
             }
             PanelAct::SetKey { key, .. } => {
                 let key = &Value::String(key);

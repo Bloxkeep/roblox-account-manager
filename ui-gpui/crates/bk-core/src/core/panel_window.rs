@@ -25,7 +25,6 @@ use std::{
 };
 
 use bk_base::page_msg::PageAct;
-use serde_json::Value;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongW, GetWindowThreadProcessId, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
 };
@@ -217,7 +216,7 @@ impl PanelHandle {
 
     /// The colour "Pick" with no game open: the panel steps aside (Suspended) while the screen is pictured, and comes back.
     /// `picked` runs on the core thread with the App.
-    pub fn pick_screen_colour(&self, custom_theme: Option<Value>, picked: impl Fn(&Rc<App>, String) + Send + Sync + 'static) {
+    pub fn pick_screen_colour(&self, custom_theme: Option<bk_base::state::LookDto>, picked: impl Fn(&Rc<App>, String) + Send + Sync + 'static) {
         let picked = Arc::new(picked);
         self.on_window(move |p| {
             let weak = Rc::downgrade(p);

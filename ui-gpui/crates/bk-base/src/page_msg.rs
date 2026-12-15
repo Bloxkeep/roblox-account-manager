@@ -3,7 +3,7 @@
 //! carrying `"what"`.
 
 use serde::Serialize;
-use serde_json::Value;
+use crate::macro_doc::OptVal;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "cmd", content = "args", rename_all = "camelCase")]
@@ -69,7 +69,7 @@ pub enum PanelAct {
     Stop,
     /// An option given a value (a number, a colour, on or off as 1 or 0).
     #[serde(rename = "set")]
-    SetValue { name: String, value: Value },
+    SetValue { name: String, value: OptVal },
     /// An option given a key.
     #[serde(rename = "set")]
     SetKey { name: String, key: String },
@@ -135,5 +135,9 @@ mod tests {
         let v = serde_json::to_value(PageMsg::Act(MiniAct::CloseAll { remember: true }.into())).unwrap();
         assert_eq!(v, json!({ "cmd": "act", "args": { "what": "closeAll", "remember": true } }));
         assert_eq!(serde_json::to_value(PageMsg::Drag).unwrap(), json!({ "cmd": "drag" }));
+        let v = serde_json::to_value(PageMsg::Act(PanelAct::SetValue { name: "on".into(), value: OptVal::One(1.into()) }.into())).unwrap();
+        assert_eq!(v, json!({ "cmd": "act", "args": { "what": "set", "name": "on", "value": 1 } }));
+        let v = serde_json::to_value(PageMsg::Act(PanelAct::SetValue { name: "z".into(), value: OptVal::List(vec!["A".into()]) }.into())).unwrap();
+        assert_eq!(v, json!({ "cmd": "act", "args": { "what": "set", "name": "z", "value": ["A"] } }));
     }
 }

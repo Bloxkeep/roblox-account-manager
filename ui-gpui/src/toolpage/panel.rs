@@ -15,7 +15,6 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use serde_json::json;
 
 use super::{Body, Link, ToolPage, drag_row, title_icon};
 use crate::{kit::*, theme::*};
@@ -216,7 +215,7 @@ impl Panel {
         let now: Vec<String> = choices.iter().filter(|c| l.ticked.contains(c)).cloned().collect();
         let before: Vec<String> = choices.iter().filter(|c| sent.contains(c)).cloned().collect();
         if now != before {
-            link.act(PanelAct::SetValue { name: l.name.clone(), value: json!(now) });
+            link.act(PanelAct::SetValue { name: l.name.clone(), value: OptVal::List(now) });
             self.dirty = true;
         }
     }
@@ -544,7 +543,7 @@ fn list_pick(t: &mut ToolPage, i: usize, cx: &mut Context<ToolPage>) {
         p.list = None;
         let now = options(&p.data).into_iter().find(|o| o.name == name).map(PanelOption::text).unwrap_or_default();
         if let Some(c) = choices.get(i).filter(|c| **c != now) {
-            link.act(PanelAct::SetValue { name: name.to_string(), value: json!(c) });
+            link.act(PanelAct::SetValue { name: name.to_string(), value: OptVal::One(c.as_str().into()) });
             p.dirty = true;
         }
     }
@@ -1121,7 +1120,7 @@ fn row(t: &ToolPage, p: &Panel, o: &PanelOption, first: bool, window: &mut Windo
             let n = name.clone();
             Switch::new(SharedString::from(format!("pn-sw-{name}")), on)
                 .on_toggle(cx.listener(move |t, v: &bool, _, cx| {
-                    link.act(PanelAct::SetValue { name: n.clone(), value: json!(if *v { 1 } else { 0 }) });
+                    link.act(PanelAct::SetValue { name: n.clone(), value: OptVal::One(i64::from(*v).into()) });
                     if let Some(p) = panel(t) {
                         p.dirty = true;
                     }

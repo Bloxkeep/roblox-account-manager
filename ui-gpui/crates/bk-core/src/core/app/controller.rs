@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use indexmap::IndexMap;
-use serde::Serialize;
 use serde_json::Value;
 
 use super::App;
@@ -394,11 +393,6 @@ impl<T: Reply> Reply for Res<T> {
         self.and_then(Reply::into_reply)
     }
 }
-impl<T: Serialize> Reply for Vec<T> {
-    fn into_reply(self) -> Res<CommandReply> {
-        Ok(CommandReply::Json(serde_json::to_value(self)?))
-    }
-}
 
 macro_rules! native_replies {
     ($($ty:ty),*) => {$(
@@ -459,7 +453,12 @@ native_replies!(bool, String, Guid,
     reply::AccountsChecked,
     reply::PresenceSkipped,
     reply::ThemeExported,
-    reply::RobloxSession);
+    reply::RobloxSession,
+    Vec<reply::GameRow>,
+    Vec<reply::SocialLink>,
+    Vec<bk_base::events::FeedCard>,
+    Vec<bk_base::state::ReleaseDto>,
+    Vec<reply::RecapMonth>);
 impl Reply for &str {
     fn into_reply(self) -> Res<CommandReply> { Ok(CommandReply::Text(self.to_owned())) }
 }
@@ -1135,7 +1134,7 @@ impl App {
             Cmd::HidePanel { id } => done(self.show_panel(guid(&id), false)),
             Cmd::SetOption { id, name, value } => {
                 // PORT: `default(JsonElement)` (no "value" given) is JSON null here.
-                done(self.set_option(guid(&id), &name, &value, false))
+                done(self.set_option(guid(&id), &name, &value.map(serde_json::to_value).transpose()?.unwrap_or(Value::Null), false))
             }
             Cmd::EditOnGame { account_id, id, draft } => {
                 done(self.edit_on_game_command(optional_guid(account_id.as_deref()), optional_guid(id.as_deref()), draft.map(serde_json::to_value).transpose()?.as_ref()))

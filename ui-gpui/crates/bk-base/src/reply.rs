@@ -79,6 +79,7 @@ pub enum CommandReply {
     GameCodes(GameCodes),
     RecapData(RecapData),
     PlayStats(PlayStats),
+    RecapMonths(Vec<RecapMonth>),
     Json(serde_json::Value),
 }
 
@@ -1197,6 +1198,7 @@ native! {
     RobloxSession: RobloxSession,
     PlayStats: PlayStats,
     RecapData: RecapData,
+    RecapMonths: Vec<RecapMonth>,
     GameCodes: GameCodes,
     GameDetails: GameDetails,
     ServerPage: ServerPage,

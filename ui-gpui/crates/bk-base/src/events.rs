@@ -269,7 +269,7 @@ pub struct OverlayView {
     pub areas: Vec<OverlayArea>,
     pub picture: Option<String>,
     pub theme: String,
-    pub custom_theme: Option<Value>,
+    pub custom_theme: Option<crate::state::LookDto>,
     pub language: String,
 }
 

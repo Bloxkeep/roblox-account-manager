@@ -21,15 +21,15 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         game_servers_url(2753915549).is_ok_and(|url| url == "https://www.roblox.com/games/2753915549#!/game-instances"), ());
     c.check("VIP checkout rejects an invalid place", game_servers_url(0).is_err(), ());
     // Native Roblox tabs can browse/launch with VNG without lending its cookie to roblox.com.
-    let native = json!({ "id": "vng-tab", "realm": "vng", "userId": 2003, "cookieValid": true });
+    let native = bk_base::state::AccountDto { id: "vng-tab".into(), realm: "vng".into(), user_id: 2003, cookie_valid: Some(true), ..Default::default() };
     c.check("VNG is available in the native Roblox tab picker", crate::core::ui_hooks::can_open_account(&native), ());
     let mut candidate = native.clone();
-    candidate["realm"] = json!("");
+    candidate.realm = String::new();
     c.check("global accounts remain available in the native tab picker", crate::core::ui_hooks::can_open_account(&candidate), ());
-    candidate["cookieValid"] = json!(false);
+    candidate.cookie_valid = Some(false);
     c.check("signed-out accounts are excluded from the native tab picker", !crate::core::ui_hooks::can_open_account(&candidate), ());
-    candidate["cookieValid"] = json!(true);
-    candidate["userId"] = json!(0);
+    candidate.cookie_valid = Some(true);
+    candidate.user_id = 0;
     c.check("unidentified accounts are excluded from the native tab picker", !crate::core::ui_hooks::can_open_account(&candidate), ());
     let mark = new_guid().simple().to_string()[..10].to_string();
     let seed = Vault::create(PASSWORD, None).expect("vault");

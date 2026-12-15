@@ -20,7 +20,6 @@ use std::{
 
 use base64::Engine;
 use bk_base::page_msg::{OverlayAct, PageAct};
-use serde_json::Value;
 use windows_sys::Win32::{
     Foundation::{POINT, RECT},
     Graphics::Gdi::ClientToScreen,
@@ -70,7 +69,7 @@ pub struct OverlayWindow {
     hidden_noted: Cell<bool>,
     pub kind: Mode,
     /// The custom theme's colours when that theme is on (AppController.CustomThemeDto), for the bar.
-    pub custom_theme: RefCell<Option<Value>>,
+    pub custom_theme: RefCell<Option<bk_base::state::LookDto>>,
     /// A dot let go: its step (0-based) and its new place (parts of the picture area).
     pub on_dot_moved: RefCell<Option<Box<dyn Fn(i32, f64, f64)>>>,
     /// An area let go: its name and its new place.
@@ -405,7 +404,6 @@ impl WebTool for OverlayWindow {
 pub mod screen_picker {
     use std::rc::Rc;
 
-    use serde_json::Value;
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, ReleaseDC, SRCCOPY,
         SelectObject,
@@ -460,7 +458,7 @@ pub mod screen_picker {
 
     /// The owner steps aside while the screen is pictured, then comes back. `suspend`: a panel's Suspended (a panel
     /// stepping aside is not shown again by the panels' tick meanwhile, nor its page let go); None for other windows.
-    pub fn pick(owner: Rc<dyn WebTool>, suspend: Option<Rc<dyn Fn(bool)>>, picked: impl Fn(&str) + 'static, custom_theme: Option<Value>) {
+    pub fn pick(owner: Rc<dyn WebTool>, suspend: Option<Rc<dyn Fn(bool)>>, picked: impl Fn(&str) + 'static, custom_theme: Option<bk_base::state::LookDto>) {
         win_form::spawn(async move {
             let was_shown = owner.tool().visible();
             let back = {
