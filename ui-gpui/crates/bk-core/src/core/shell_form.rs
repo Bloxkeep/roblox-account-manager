@@ -353,9 +353,82 @@ fn note_show(what: &str) {
     }
 }
 
+/// Stops the taskbar button's flash and marks it as the active one (ITaskbarList::ActivateTab), on a thread of its own
+/// with COM started for it. False when the taskbar's list could not be reached.
+fn tell_taskbar_active(h: isize) -> bool {
+    crate::threads::own("taskbar-tell", move || {
+            use windows::Win32::{
+                Foundation::HWND,
+                System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize},
+                UI::Shell::{ITaskbarList, TaskbarList},
+            };
+            use windows_sys::Win32::UI::WindowsAndMessaging::{FLASHW_STOP, FLASHWINFO, FlashWindowEx};
+            let flash = FLASHWINFO { cbSize: size_of::<FLASHWINFO>() as u32, hwnd: h as _, dwFlags: FLASHW_STOP, uCount: 0, dwTimeout: 0 };
+            // SAFETY: a FLASHWINFO of its own size for our window; COM started and ended on this thread around its one use.
+            unsafe {
+                FlashWindowEx(&flash);
+                let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+                let told = CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
+                    .is_ok_and(|list| list.HrInit().is_ok() && list.ActivateTab(HWND(h as _)).is_ok());
+                if started {
+                    CoUninitialize();
+                }
+                told
+            }
+    })
+    .ok()
+    .and_then(|t| t.join().ok())
+    .unwrap_or(false)
+}
+
+/// The window's first minute: each activation, minimise and restore said in error.log, with which window was in front
+/// then (its class: the taskbar is Shell_TrayWnd) and how long after the window was made. A click on the taskbar button that
+/// brings the window up instead of putting it down (after an update) shows here as "activated" where "minimised" was
+/// meant, or as a minimise undone at once.
+fn note_first_minute(msg: u32, wparam: WPARAM) {
+    const WM_ACTIVATE: u32 = 0x0006;
+    const WM_SIZE: u32 = 0x0005;
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static SAID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let since = START.get_or_init(std::time::Instant::now).elapsed();
+    if since > std::time::Duration::from_secs(60) {
+        return;
+    }
+    let what = match msg {
+        WM_ACTIVATE => match wparam & 0xFFFF {
+            0 => "deactivated".to_string(),
+            2 => "activated by a click".to_string(),
+            _ => "activated".to_string(),
+        },
+        WM_SIZE => match wparam {
+            1 => "minimised".to_string(),
+            2 => "maximised".to_string(),
+            0 => "restored".to_string(),
+            _ => return,
+        },
+        WM_SYSCOMMAND => match wparam & 0xFFF0 {
+            0xF020 => "asked to minimise".to_string(),
+            0xF120 => "asked to restore".to_string(),
+            _ => return,
+        },
+        _ => return,
+    };
+    if SAID.fetch_add(1, Ordering::SeqCst) >= 40 {
+        return;
+    }
+    let front = win_form::foreground_window();
+    let mut class = [0u16; 64];
+    // SAFETY: reads the class name of a window handle into a buffer of its size.
+    let n = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW(front as _, class.as_mut_ptr(), class.len() as i32) };
+    let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
+    log::note(&format!("Main window, first minute: {what} {} ms after the window was made; in front: {}", since.as_millis(), if front == 0 { "nothing".into() } else { class }));
+}
+
 unsafe extern "system" fn shell_proc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
     const WM_SHOWWINDOW: u32 = 0x0018;
     const WM_WINDOWPOSCHANGED: u32 = 0x0047;
+    note_first_minute(msg, wparam);
     if msg == WM_SHOWWINDOW {
         note_show(&format!("WM_SHOWWINDOW show={wparam} status={lparam}"));
     } else if msg == WM_WINDOWPOSCHANGED && lparam != 0 {
@@ -737,7 +810,15 @@ impl ShellForm {
             win_form::invoke(move || {
                 if win_form::foreground_window() != h && win_form::is_window(h) {
                     let ok = super::anti_afk::focus(h);
-                    log::note(&format!("Main window: opened behind another program, brought to the front: {}.", if ok { "done" } else { "Windows refused" }));
+                    // Windows flashed the taskbar button when it kept the window behind, and the taskbar still counted
+                    // the other program as the one in front: the first click on Bloxkeep's button only brought it up
+                    // again and the second put it down. The flash is stopped and the taskbar told this button is active.
+                    let told = ok && tell_taskbar_active(h);
+                    log::note(&format!(
+                        "Main window: opened behind another program, brought to the front: {}{}.",
+                        if ok { "done" } else { "Windows refused" },
+                        if told { ", the taskbar told" } else if ok { ", the taskbar could not be told" } else { "" }
+                    ));
                 }
             });
         } else {
