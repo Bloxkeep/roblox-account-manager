@@ -36,6 +36,10 @@ const SMALL_BELOW: u32 = 28;
 /// The mark for `dots` pixels a side, built on whole pixels (as small icons are hinted): the same two blocks and face,
 /// upright, each edge, eye and the smile's bar on a pixel line, so the yellow stays solid and the face dark. Laid out on
 /// a 14-step grid (the status bar's 14 px at 100 %) and scaled to `dots`, rounded.
+/// December's: the two blocks as the December logo has them (the back one a present, the face in a Santa hat), the
+/// window's and the taskbar's icon then. A little wider than MARK's square so the hat's pompom fits.
+const MARK_CHRISTMAS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="5 1.5 55 55"><g transform="rotate(-8 32 32)"><rect x="25" y="10" width="28" height="28" rx="6" fill="#2e8a57"/><rect x="46.5" y="10" width="3.6" height="28" fill="#e0362c"/><rect x="25" y="28.5" width="28" height="3.6" fill="#e0362c"/><rect x="12" y="20" width="32" height="32" rx="7" fill="#f5c933"/><rect x="19.5" y="30" width="4.2" height="6.5" rx="2.1" fill="#15181e"/><rect x="32.3" y="30" width="4.2" height="6.5" rx="2.1" fill="#15181e"/><path d="M20.5 41.5c4.6 4.2 10.4 4.2 15 0" fill="none" stroke="#15181e" stroke-width="2.6" stroke-linecap="round"/><path d="M14 22C14.5 11 23 5 33 5c8 0 14 4.5 17 12c-3.5-3-7-4-10-3.5c2 2 3 5 3 8.5z" fill="#e0362c"/><rect x="10" y="17.5" width="36" height="7.5" rx="3.75" fill="#f4f1ea"/><circle cx="50.5" cy="18.5" r="4.5" fill="#f4f1ea"/></g></svg>"##;
+
 fn small_mark(dots: u32, back: u32) -> String {
     let n = dots as f32;
     let u = n / 14.;
@@ -154,7 +158,13 @@ pub fn blocks(side: f32) -> impl IntoElement {
                     return Some(near);
                 }
             }
-            let svg = if dots < SMALL_BELOW { small_mark(dots, back) } else { String::from_utf8_lossy(MARK).replace("#3b4250", &format!("#{back:06x}")) };
+            let svg = if in_december() {
+                String::from_utf8_lossy(MARK_CHRISTMAS).into_owned()
+            } else if dots < SMALL_BELOW {
+                small_mark(dots, back)
+            } else {
+                String::from_utf8_lossy(MARK).replace("#3b4250", &format!("#{back:06x}"))
+            };
             let pic = crate::images::made("logo", draw(svg.as_bytes(), dots)?);
             MARKS.with(|d| {
                 let mut d = d.borrow_mut();

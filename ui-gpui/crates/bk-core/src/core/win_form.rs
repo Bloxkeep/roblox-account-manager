@@ -748,6 +748,12 @@ pub fn set_icon(h: isize, icon: isize) {
         // (The title bar's: the .ico's own small picture when this is the app's icon, not the big one shrunk.)
         let small = if super::ui::app_icon() == Some(icon) { super::ui::app_icon_small().unwrap_or(icon) } else { icon };
         SendMessageW(hwnd(h), WM_SETICON, ICON_SMALL as WPARAM, small);
+        // The window class's too: the interface's window class carries the program file's own icon, and the taskbar
+        // drew that on the button (the plain logo in December, while the window's own icon wore the Santa hat).
+        if super::ui::app_icon() == Some(icon) {
+            windows_sys::Win32::UI::WindowsAndMessaging::SetClassLongPtrW(hwnd(h), windows_sys::Win32::UI::WindowsAndMessaging::GCLP_HICON, icon);
+            windows_sys::Win32::UI::WindowsAndMessaging::SetClassLongPtrW(hwnd(h), windows_sys::Win32::UI::WindowsAndMessaging::GCLP_HICONSM, small);
+        }
     }
 }
 
