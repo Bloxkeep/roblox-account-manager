@@ -43,6 +43,8 @@ pub struct Data {
     pub form: Option<crate::pages::preset_form::Form>,
     /// The macro form, open in place of the list.
     pub macro_form: Option<crate::pages::macro_form::Form>,
+    /// The step kinds the macro form's Add step added lately, newest first (kept while the app runs, across forms).
+    pub recent_kinds: Vec<&'static str>,
     /// When the presets' game icons were last asked for (asked again 5 minutes on while one is still missing).
     asked_icons: Option<std::time::Instant>,
     /// The macro whose "…" menu is open, and the one a click outside just closed (so its own button doesn't reopen it).

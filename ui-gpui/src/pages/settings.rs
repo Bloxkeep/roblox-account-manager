@@ -139,6 +139,12 @@ pub struct Data {
     /// The last ID said to be wrong.
     pub dc_bad_id: String,
     pub dc_board_preview: bool,
+    /// Discord: the buttons whose command is on its way (Send test, Send summary, Show, New code, Save): pressed again
+    /// they do nothing until it answers. Which Show the link is shown for: the half-minute of an earlier Show mustn't
+    /// hide a later one early. The remote code's minutes are being counted down (the page drawn again every 15 s).
+    pub dc_busy: HashSet<&'static str>,
+    pub dc_shown_for: u64,
+    pub dc_ticking: std::cell::Cell<bool>,
     /// Anti-AFK's key list open under its row (Other key).
     pub afk_keys: bool,
     /// The rows that hold others (`fold`) opened.

@@ -4,7 +4,6 @@
 // pasted under its row, Remove asks under it, the summary's parts and accounts are ticked under theirs. The link itself
 // never comes to the window unless asked for (Show), and goes again after half a minute.
 use bk_base::cmd::{Cmd, DiscordEventSwitch, DiscordPatch, DiscordPingPick};
-use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -16,32 +15,21 @@ use crate::pages::preset_form::parse_time;
 const PING_MODES: [&str; 5] = ["none", "here", "everyone", "user", "role"];
 const PARTS: [&str; 5] = ["total", "accounts", "games", "sessions", "kicks"];
 
-thread_local! {
-    /// The buttons whose command is on its way (Send test, Send summary, Show, New code, Save): pressed again they do
-    /// nothing until it answers, as the old page's busy buttons did.
-    static BUSY: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
-    /// Which Show the link is shown for: the half-minute of an earlier Show mustn't hide a later one early.
-    static SHOWN_FOR: Cell<u64> = const { Cell::new(0) };
-    /// The remote code's minutes are being counted down (the page drawn again every 15 s while it shows).
-    static TICKING: Cell<bool> = const { Cell::new(false) };
-}
-
-fn busy(key: &str) -> bool {
-    BUSY.with(|b| b.borrow().contains(key))
+fn busy(root: &Root, key: &str) -> bool {
+    root.settings.dc_busy.contains(key)
 }
 
 /// `ask` for a button: it stays off until the app answers.
 fn ask_busy<T: bk_base::reply::FromReply>(r: &mut Root, key: &'static str, cmd: Cmd, cx: &mut Context<Root>, done: impl FnOnce(&mut Root, T) + 'static) {
     let Some(link) = r.link.clone() else { return };
-    if busy(key) {
+    if !r.settings.dc_busy.insert(key) {
         return;
     }
-    BUSY.with(|b| b.borrow_mut().insert(key));
     let rx = link.typed::<T>(cmd);
     cx.spawn(async move |this, cx| {
         let answer = rx.await;
-        BUSY.with(|b| b.borrow_mut().remove(key));
         let _ = this.update(cx, |r, cx| {
+            r.settings.dc_busy.remove(key);
             match answer {
                 Ok(Ok(v)) => done(r, v),
                 Ok(Err(e)) => r.toast = Some((e, "bad".into())),
@@ -323,17 +311,16 @@ fn save_link(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return;
     }
     let Some(link) = r.link.clone() else { return };
-    if busy("link") {
+    if !r.settings.dc_busy.insert("link") {
         return;
     }
-    BUSY.with(|b| b.borrow_mut().insert("link"));
     cx.notify();
     cx.spawn_in(window, async move |this, cx| {
         let answer = link.typed::<()>(Cmd::SetDiscordWebhook { url: url.to_string() }).await;
         if let Ok(Err(e)) = &answer {
             let e = e.clone();
-            BUSY.with(|b| b.borrow_mut().remove("link"));
             let _ = this.update(cx, |r, cx| {
+                r.settings.dc_busy.remove("link");
                 r.settings.dc_link_err = Some(e);
                 cx.notify();
             });
@@ -341,8 +328,10 @@ fn save_link(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         }
         // No answer (the app's pipe dropped): nothing is known saved, so the box stays as it is.
         if answer.is_err() {
-            BUSY.with(|b| b.borrow_mut().remove("link"));
-            let _ = this.update(cx, |_, cx| cx.notify());
+            let _ = this.update(cx, |r, cx| {
+                r.settings.dc_busy.remove("link");
+                cx.notify();
+            });
             return;
         }
         let mut on_failed = None;
@@ -351,8 +340,8 @@ fn save_link(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 on_failed = Some(e);
             }
         }
-        BUSY.with(|b| b.borrow_mut().remove("link"));
         let _ = this.update_in(cx, |r, window, cx| {
+            r.settings.dc_busy.remove("link");
             r.settings.dc_link = None;
             if let Some(bx) = r.settings.dc.as_ref() {
                 let e = bx.link.clone();
@@ -523,17 +512,15 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         let ctl = div()
             .child(Button::new("s-dc-paste", root.tr("dc.replace")).small().icon("link").on_click(cx.listener(|r, _, window, cx| open_link(r, false, window, cx))))
             .child(
-                Button::new("s-dc-reveal", root.tr(if showing { "dc.hide" } else { "dc.show" })).small().quiet().icon(if showing { "eyeOff" } else { "eye" }).disabled(busy("reveal")).on_click(cx.listener(move |r, _, _, cx| {
+                Button::new("s-dc-reveal", root.tr(if showing { "dc.hide" } else { "dc.show" })).small().quiet().icon(if showing { "eyeOff" } else { "eye" }).disabled(busy(root, "reveal")).on_click(cx.listener(move |r, _, _, cx| {
                     if showing {
                         r.settings.dc_shown = None;
                         cx.notify();
                         return;
                     }
                     let hint = dc(r).webhook_hint.as_str().to_string();
-                    let n = SHOWN_FOR.with(|f| {
-                        f.set(f.get() + 1);
-                        f.get()
-                    });
+                    r.settings.dc_shown_for += 1;
+                    let n = r.settings.dc_shown_for;
                     ask_busy::<String>(r, "reveal", Cmd::RevealDiscordWebhook, cx, move |r, v| {
                         let url = v;
                         r.settings.dc_shown = Some((url, hint));
@@ -541,10 +528,10 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                     // Shown for half a minute, then masked again (unless shown again since).
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(Duration::from_secs(30)).await;
-                        if SHOWN_FOR.with(Cell::get) != n {
-                            return;
-                        }
                         let _ = this.update(cx, |r, cx| {
+                            if r.settings.dc_shown_for != n {
+                                return;
+                            }
                             r.settings.dc_shown = None;
                             cx.notify();
                         });
@@ -569,7 +556,7 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         card.push(found(&root.tr("dc.webhookHelp"), note("info", root.tr("dc.webhookHelp"), MUTED)));
     }
     if pasting {
-        let saving = busy("link");
+        let saving = busy(root, "link");
         card.push(
             div()
                 .px(px(ROW_X))
@@ -616,7 +603,7 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .child(title_t(when).font_features(tnum()))
             .when(!err.is_empty(), |w| w.child(desc_t(err.to_string(), BAD)))
             .when(queued > 0, |w| w.child(desc_t(root.i18n.tv("dc.queued", &[("n", &queued.to_string())]), MUTED)));
-        let ctl = div().child(Button::new("s-dc-test", root.tr("dc.test")).small().icon("message").disabled(busy("test")).on_click(cx.listener(|r, _, _, cx| {
+        let ctl = div().child(Button::new("s-dc-test", root.tr("dc.test")).small().icon("message").disabled(busy(root, "test")).on_click(cx.listener(|r, _, _, cx| {
             ask_busy::<()>(r, "test", Cmd::DiscordTest, cx, |r, _| r.ok(r.tr("dc.testOk")));
         })));
         card.push(found(&root.tr("dc.test"), line(words, ctl).into_any_element()));
@@ -756,7 +743,7 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
     what.push(row(
         root.tr("dc.sendNow"),
         Some(root.tr("dc.sendNowDesc")),
-        Button::new("s-dc-now", root.tr("dc.sendNowBtn")).small().icon("message").disabled(busy("now")).on_click(cx.listener(|r, _, _, cx| {
+        Button::new("s-dc-now", root.tr("dc.sendNowBtn")).small().icon("message").disabled(busy(root, "now")).on_click(cx.listener(|r, _, _, cx| {
             ask_busy::<()>(r, "now", Cmd::DiscordSummaryNow, cx, |r, _| r.ok(r.tr("dc.sentOk")));
         })),
     ));
@@ -1118,12 +1105,14 @@ fn remote(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
                 .child(dsc(root.i18n.tv("dc.remoteUse", &[("pc", r.pc.as_str())]), MUTED));
         } else if !code.is_empty() && left > 0 {
             // The minutes left counted down: the page drawn again every 15 s while the code shows.
-            if !TICKING.with(Cell::get) && !super::finding() {
-                TICKING.with(|t| t.set(true));
+            if !root.settings.dc_ticking.get() && !super::finding() {
+                root.settings.dc_ticking.set(true);
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(15)).await;
-                    TICKING.with(|t| t.set(false));
-                    let _ = this.update(cx, |_, cx| cx.notify());
+                    let _ = this.update(cx, |r, cx| {
+                        r.settings.dc_ticking.set(false);
+                        cx.notify();
+                    });
                 })
                 .detach();
             }
@@ -1147,7 +1136,7 @@ fn remote(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
             .flex()
             .gap(px(6.))
             .when(connected && !linked, |d| {
-                d.child(Button::new("s-dc-remote-code", root.tr("dc.remoteNewCode")).small().disabled(busy("code")).on_click(cx.listener(|r, _, _, cx| ask_busy::<()>(r, "code", Cmd::RemoteCode, cx, |_, _| {}))))
+                d.child(Button::new("s-dc-remote-code", root.tr("dc.remoteNewCode")).small().disabled(busy(root, "code")).on_click(cx.listener(|r, _, _, cx| ask_busy::<()>(r, "code", Cmd::RemoteCode, cx, |_, _| {}))))
             })
             .when(!linked, |d| d.child(Button::new("s-dc-remote-add", root.tr("dc.remoteAdd")).small().quiet().on_click(cx.listener(|r, _, _, _| r.send(Cmd::OpenDiscordApp)))));
         rows.push(div().px(px(ROW_X)).py(px(14.)).flex().items_center().gap(px(24.)).child(lines).child(ctl).into_any_element());

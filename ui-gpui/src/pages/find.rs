@@ -280,7 +280,7 @@ fn all_variants(h: &Held) -> Vec<(String, u32)> {
 }
 
 pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
-    farm::watch(cx);
+    farm::watch(root, cx);
     let now = crate::time::now_secs();
     let all = game_stats::items::held();
     let k = known(root, &all);

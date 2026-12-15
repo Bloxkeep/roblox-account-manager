@@ -266,22 +266,12 @@ const MAX_TABS: usize = 6;
 /// The kinds Add step lists as used lately (MacroEditor.tsx's RECENT).
 const RECENT: usize = 5;
 
-thread_local! {
-    /// The kinds added lately, newest first (MacroEditor.tsx's store "macro.recentKinds"; here kept while the app runs).
-    static RECENT_KINDS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
-}
-
-fn remember(kind: &'static str) {
-    RECENT_KINDS.with(|l| {
-        let mut l = l.borrow_mut();
-        l.retain(|k| *k != kind);
-        l.insert(0, kind);
-        l.truncate(RECENT);
-    });
-}
-
-fn recent_kinds() -> Vec<&'static str> {
-    RECENT_KINDS.with(|l| l.borrow().clone())
+/// `kind` added by Add step: first in its recent list (`auto::Data::recent_kinds`).
+fn remember(r: &mut Root, kind: &'static str) {
+    let l = &mut r.auto.recent_kinds;
+    l.retain(|k| *k != kind);
+    l.insert(0, kind);
+    l.truncate(RECENT);
 }
 
 /// Other words a search finds a kind by (macros.ts's SYNONYMS).
@@ -1436,7 +1426,6 @@ impl Form {
             self.error = Some(too_many);
             return;
         }
-        remember(kind);
         // (If stuck's steps are the macro's last; it turns on starting again and the stuck watch.)
         let at = if kind == "recover" { self.steps().len() } else { self.add_at() };
         if kind == "recover" {
@@ -2080,7 +2069,11 @@ pub fn open(r: &mut Root, m: Option<MacroDoc>, window: &mut Window, cx: &mut Con
                 if let (Some(kind), Some(f)) = (first, r.auto.macro_form.as_mut()) {
                     f.error = None;
                     f.add(kind, too_many);
+                    let added = f.error.is_none();
                     fill(f, window, cx);
+                    if added {
+                        remember(r, kind);
+                    }
                     push_game(r);
                 }
                 cx.notify();
@@ -5592,7 +5585,19 @@ fn add_list(root: &Root, f: &Form, fit: &[&'static str], cx: &mut Context<Root>)
                     .gap(px(7.))
                     .child(icon(step_icon(kind), 14., c(TEXT_2)))
                     .child(t(&format!("macro.kind.{kind}")))
-                    .on_click(edit(cx, move |form| form.add(kind, too_many.clone()))),
+                    .on_click(cx.listener(move |r, _, window, cx| {
+                        if let Some(form) = r.auto.macro_form.as_mut() {
+                            form.error = None;
+                            form.add(kind, too_many.clone());
+                            let added = form.error.is_none();
+                            fill(form, window, cx);
+                            if added {
+                                remember(r, kind);
+                            }
+                        }
+                        push_game(r);
+                        cx.notify();
+                    })),
             );
         }
         line
@@ -5604,7 +5609,7 @@ fn add_list(root: &Root, f: &Form, fit: &[&'static str], cx: &mut Context<Root>)
         let found = step_matches(root, &q, fit);
         return if found.is_empty() { panel.child(small_note(t("macro.search.none"))) } else { panel.child(kinds(&found, cx)) };
     }
-    let recent: Vec<&'static str> = recent_kinds().into_iter().filter(|k| fit.contains(k)).collect();
+    let recent: Vec<&'static str> = root.auto.recent_kinds.iter().copied().filter(|k| fit.contains(k)).collect();
     if !recent.is_empty() {
         let line = kinds(&recent, cx);
         panel = panel.child(row(t("macro.recent"), line));

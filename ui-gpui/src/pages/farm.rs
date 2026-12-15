@@ -28,7 +28,6 @@ const BIG_N: usize = 96;
 thread_local! {
     /// Where the trend column was drawn (left, width): every row's is the same.
     static AREA: Cell<(f32, f32)> = const { Cell::new((0., 0.)) };
-    static WATCHING: Cell<bool> = const { Cell::new(false) };
     #[cfg(feature = "shot")]
     static SEEDED: Cell<bool> = const { Cell::new(false) };
 }
@@ -66,6 +65,10 @@ pub struct Data {
     /// stops sending for a moment, or sends as words, keeps its tile where it was, and a new one comes after the rest.
     /// Without them the tiles moved round as the stats came and went, and the whole block jumped.
     slots: std::cell::RefCell<std::collections::HashMap<String, Vec<(String, Kind)>>>,
+    /// The page's own scroll (a game's setup keeps the list's place while one number is open in its stead).
+    scroll: ScrollHandle,
+    /// The page is being redrawn as numbers come in (`watch`).
+    watching: Cell<bool>,
 }
 
 impl Default for Data {
@@ -90,6 +93,8 @@ impl Default for Data {
             split_open: None,
             split_closed: None,
             slots: Default::default(),
+            scroll: ScrollHandle::new(),
+            watching: Cell::new(false),
         }
     }
 }
@@ -284,19 +289,23 @@ impl Shapes {
 
 /// Redraws the page while it is shown (this one or Find items): when numbers or bags come in, and every 15 s for the
 /// "updated … ago" words.
-pub(crate) fn watch(cx: &mut Context<Root>) {
-    if WATCHING.with(Cell::get) {
+pub(crate) fn watch(root: &Root, cx: &mut Context<Root>) {
+    if root.farm.watching.replace(true) {
         return;
     }
-    WATCHING.with(|w| w.set(true));
     cx.spawn(async move |this, cx| {
         let mut seen = 0u64;
         let mut collector = (automatic::status(), automatic::seen());
         let mut ticks = 0u32;
         loop {
-            let shown = this.update(cx, |r, _| matches!(r.page, crate::pages::Page::Farm | crate::pages::Page::Find) && !r.locked());
+            let shown = this.update(cx, |r, _| {
+                let shown = matches!(r.page, crate::pages::Page::Farm | crate::pages::Page::Find) && !r.locked();
+                if !shown {
+                    r.farm.watching.set(false);
+                }
+                shown
+            });
             if !matches!(shown, Ok(true)) {
-                WATCHING.with(|w| w.set(false));
                 return;
             }
             let v = game_stats::version();
@@ -365,13 +374,9 @@ fn collector_state(root: &Root) -> AnyElement {
     }
 }
 
-thread_local! {
-    static SCROLL: ScrollHandle = ScrollHandle::new();
-}
-
 /// The page's own scroll (a game's setup keeps the list's place while one number is open in its stead).
-pub(crate) fn body_scroll() -> ScrollHandle {
-    SCROLL.with(Clone::clone)
+pub(crate) fn body_scroll(root: &Root) -> ScrollHandle {
+    root.farm.scroll.clone()
 }
 
 /// One stat as the game's page would show it under a way of putting it together: its total (None when it has none:
@@ -410,7 +415,7 @@ pub(crate) fn preview(root: &Root, rows: &[(i64, &Account)], name: &str, kind: K
 pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let this = cx.entity().downgrade();
     cx.defer(move |cx| {
-        let _ = this.update(cx, |_, cx| watch(cx));
+        let _ = this.update(cx, |r, cx| watch(r, cx));
     });
     #[cfg(feature = "shot")]
     if std::env::var("BLOXKEEP_SHOT_FARM").is_ok() && !SEEDED.with(Cell::get) {
@@ -428,7 +433,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 
     const SIDE_X: f32 = 28.;
     let side = width >= 860.;
-    let scroll = SCROLL.with(Clone::clone);
+    let scroll = root.farm.scroll.clone();
     game_stats::with(|store| {
         use crate::pages::farm_hub::{self as hub, View};
         let games = games(root, store);

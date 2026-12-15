@@ -897,7 +897,7 @@ pub fn editor(root: &Root, place: i64, game: &str, game_icon: Option<&str>, acco
         let back = Button::new("gs-cust-list", root.tr("gs.cust.backList")).icon("chevronLeft").quiet().on_click(cx.listener(|r, _, _, cx| {
             r.farm_hub.alone = false;
             if let Some(at) = r.farm_hub.list_at.take() {
-                crate::pages::farm::body_scroll().set_offset(at);
+                crate::pages::farm::body_scroll(r).set_offset(at);
             }
             cx.notify();
         }));
@@ -916,7 +916,7 @@ fn open_alone(r: &mut Root, two: bool) {
     if two || r.farm_hub.alone {
         return;
     }
-    let scroll = crate::pages::farm::body_scroll();
+    let scroll = crate::pages::farm::body_scroll(r);
     r.farm_hub.list_at = Some(scroll.offset());
     r.farm_hub.alone = true;
     scroll.set_offset(point(px(0.), px(0.)));
