@@ -373,12 +373,16 @@ async fn body(c: &mut Checks, r: &mut R) {
     c.check("a minute without a server: closed to rejoin", r.closing(), ());
     let said = r.told();
     c.check(
-        "…saying the server couldn't take it, and that another one is joined",
-        said.as_deref().is_some_and(|s| s.contains("couldn't get into that server (full or closed) — joining another one")),
+        "…saying the server couldn't take it, why, and that another one is joined",
+        said.as_deref().is_some_and(|s| s.contains("couldn't get into that server, joining another: no server took it within 60 s")),
         &said,
     );
-    let alert = r.alert_title("drop", "{0} couldn't get into that server (full or closed) — joining another one…", vec![r.label()], said.as_deref().unwrap_or(""));
-    c.check("Discord's alert says the same", alert.title == "Couldn't get into the server, joining another", &alert.title);
+    let alert = r.alert_title("drop", "{0} couldn't get into that server, joining another: {1}", vec![r.label(), "no server took it within 60 s".into()], said.as_deref().unwrap_or(""));
+    c.check(
+        "Discord's alert says the same, with why",
+        alert.title == "Couldn't get into the server, joining another" && alert.text.as_deref().is_some_and(|t| t.contains("60 s")),
+        format!("{} / {:?}", alert.title, alert.text),
+    );
 
     // Closing it makes Roblox leave the game first (seen on 0.743), and the client ends.
     r.line(now(), LEAVE);
@@ -605,7 +609,7 @@ async fn body(c: &mut Checks, r: &mut R) {
         !asked_early
             && party_asks.load(Ordering::SeqCst) == 1
             && r.closing()
-            && gone_said.as_deref() == Some(format!("{} couldn't get into that server (full or closed) — joining another one…", r.label()).as_str()),
+            && gone_said.as_deref() == Some(format!("{} couldn't get into that server, joining another: the server has closed", r.label()).as_str()),
         format!("{asked_early} {} {} {gone_said:?}", party_asks.load(Ordering::SeqCst), r.closing()),
     );
     r.clear_closing();
@@ -1955,18 +1959,18 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     let check_said = r.told();
     c.check(
         "…a minute without a server: not closed to try again, and why is said",
-        !r.closing() && check_said.as_deref().is_some_and(|s| s.contains("Roblox wants a check that it isn't a bot first")),
+        !r.closing() && check_said.as_deref().is_some_and(|s| s.contains("Roblox's human check")),
         &check_said,
     );
     let check_alert = r.alert_title(
         "drop",
-        "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so leave the window open. Bloxkeep will resume once Roblox allows the join.",
+        "{0} hit Roblox's human check: solve it in the Roblox window (or on Roblox's site or app). Bloxkeep rejoins by itself once Roblox lets it in.",
         vec![r.label()],
         check_said.as_deref().unwrap_or(""),
     );
     c.check(
-        "…Discord's alert says it: \"Waiting for manual Roblox verification\", with why",
-        check_alert.title == "Waiting for manual Roblox verification" && check_alert.text.as_deref().is_some_and(|t| t.contains("isn't a bot")),
+        "…Discord's alert says it: \"Roblox's human check: solve it to go on\", with what to do",
+        check_alert.title == "Roblox's human check: solve it to go on" && check_alert.text.as_deref().is_some_and(|t| t.contains("Roblox window")),
         format!("{} / {:?}", check_alert.title, check_alert.text),
     );
     r.tick().await;
@@ -1975,10 +1979,46 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     c.check("…its card says so (Roblox wants a bot check), not joining", app.phase(me).as_deref() == Some("challenged"), app.phase(me));
     let checked_end = app.ended_state(me);
     c.check(
-        "…closed by the person, not rejoined",
+        "…closed by the person, not rejoined into the check",
         !app.queue_rejoin(id, &checked_game, checked_end.as_ref(), End::Unasked) && r.queue_len() == 0,
         r.queue_len(),
     );
+    c.check(
+        "…its account waits for Roblox to let it in, to rejoin then",
+        app.rejoin.check_waits.borrow().get(&id).is_some_and(|w| w.target.place_id == 920587237),
+        app.rejoin.check_waits.borrow().len(),
+    );
+    // Its window gone (closed, or Roblox's 529 after the check), the account waits: still held, nothing opens; let in
+    // (the check solved, on a phone too), it goes back once and says so.
+    let held_run = r.take_running();
+    r.tick().await; // asks
+    r.tick().await; // reads: still held
+    c.check(
+        "…window gone, Roblox still holding the join: no window opened, still waiting",
+        r.queue_len() == 0 && app.rejoin.check_waits.borrow().contains_key(&id),
+        r.queue_len(),
+    );
+    set_reply(answer(200, Some(2), None));
+    if let Some(w) = app.rejoin.check_waits.borrow_mut().get_mut(&id)
+        && let Some(asked) = w.asked.as_mut()
+    {
+        asked.at = now().plus_secs(-61.0);
+    }
+    r.told();
+    r.tick().await; // asks again after its minute
+    r.tick().await; // reads: let in
+    let passed = r.told();
+    c.check(
+        "…let in once the check was solved: rejoined to its game once, and said",
+        r.queued_target().is_some_and(|t| t.place_id == 920587237)
+            && passed.as_deref().is_some_and(|s| s.contains("passed Roblox's human check"))
+            && !app.rejoin.check_waits.borrow().contains_key(&id),
+        (r.queue_len(), &passed),
+    );
+    r.clear_queue();
+    r.put_running(held_run);
+    set_reply(answer(403, None, None));
+    app.rejoin.check_waits.borrow_mut().clear();
     r.clear_queue();
     // A game started again in that window (Retry) is a new join: the check isn't held over.
     r.line(now(), LAUNCH);
@@ -2007,6 +2047,39 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     r.tick().await;
     r.tick().await;
     c.check("manual verification followed by admission reopens the held launch once", r.closing() && q() == 1, q());
+    r.clear_closing();
+    // In the game, the game's own teleport held for Roblox's human check: said at once, the window kept; dropped by
+    // Roblox (278) after it, not relaunched into the check.
+    r.new_window();
+    let in_game_run = r.run(game(920587237));
+    r.line(now(), LAUNCH);
+    r.line(now(), JOIN);
+    r.line(now(), "[FLog::Network] serverId: 128.116.53.33|51451");
+    r.poll(|s| s.status == "ingame").await;
+    r.line(
+        now(),
+        r#"Error [DFLog::HttpTraceError] HttpResponse(#77 0x1dbb2c53ff8) time:320.8ms (net:320.8ms timeInRetryQueue:0.0ms)status:403  bodySize:82 url:{ "https://gamejoin.roblox.com/v1/join-game" } ip:128.116.97.3 external:0 numberOfTimesRetried:0 challengedByGcs"#,
+    );
+    let begun = Instant::now();
+    while app.controller.logs.borrow().in_game_check_at(me).is_none() && begun.elapsed() < Duration::from_secs(15) {
+        app.controller.logs.borrow_mut().poll(&[me]);
+        rt::sleep(Duration::from_millis(200)).await;
+    }
+    r.told();
+    r.tick().await;
+    let in_game_said = r.told();
+    c.check(
+        "a teleport held for Roblox's human check inside the game: said at once, the window kept",
+        !r.closing() && in_game_said.as_deref().is_some_and(|s| s.contains("human check in the game")),
+        &in_game_said,
+    );
+    let in_game_end = app.ended_state(me);
+    c.check(
+        "…once it ends, not relaunched into the check: it waits for Roblox to let it in",
+        !app.queue_rejoin(id, &in_game_run, in_game_end.as_ref(), End::Unasked) && r.queue_len() == 0 && app.rejoin.check_waits.borrow().contains_key(&id),
+        r.queue_len(),
+    );
+    app.rejoin.check_waits.borrow_mut().clear();
     r.clear_closing();
     // The person starts a game in a window held as banned: the card no longer says the ban, and the window isn't held as banned.
     r.new_window();

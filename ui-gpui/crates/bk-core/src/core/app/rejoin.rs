@@ -67,9 +67,16 @@ pub struct RejoinState {
     last_verified_restart: RefCell<HashMap<Guid, Stamp>>,
     /// The answer that gave a client its place in a full game's line, shown until the new one.
     pub in_line: RefCell<HashMap<i32, JoinAnswer>>,
-    /// Launches refused (JoinAnswer::refused) or held for a bot check: not rejoined once they end. By reference, not
-    /// value: a launch's start time moves with a set-back clock.
+    /// Launches refused (JoinAnswer::refused): not rejoined once they end. By reference, not value: a launch's start
+    /// time moves with a set-back clock.
     pub join_refused: RefCell<Vec<Rc<PendingLaunch>>>,
+    /// Launches held for Roblox's human check (on the join, or on a join asked from inside the game). Not relaunched
+    /// into the check: once one ends, its account waits in `check_waits` until Roblox lets it in.
+    pub check_held: RefCell<Vec<Rc<PendingLaunch>>>,
+    /// Accounts whose window met Roblox's human check and ended before Roblox let them in: Roblox's join answer is
+    /// asked every CHECK_RECHECK, and the account rejoins once it is let in (the check solved in the window, on
+    /// Roblox's site or on a phone).
+    pub check_waits: RefCell<HashMap<Guid, CheckWait>>,
     /// A field, so the checks can answer for Roblox. None: roblox_api::get_playability.
     pub ask_playability: RefCell<Option<AskPlayability>>,
     /// A field, so the checks can answer for Roblox. None: roblox_api::join_check.
@@ -108,6 +115,18 @@ pub const STAY_RESETS_REJOINS: Duration = Duration::from_secs(10 * 60);
 pub const PLAYABILITY_LIMIT: Duration = Duration::from_secs(6);
 pub const JOIN_CHECK_RETRY: Duration = Duration::from_secs(30);
 pub const QUEUE_RECHECK: Duration = Duration::from_secs(60);
+/// How often Roblox's join answer is asked for an account waiting on its human check.
+pub const CHECK_RECHECK: Duration = Duration::from_secs(60);
+/// After this long, an account still held by the human check stops being asked about (said once).
+pub const CHECK_GIVE_UP: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// An account waiting on Roblox's human check after its window ended: where it goes back, and the last question.
+pub struct CheckWait {
+    pub target: GameTarget,
+    pub preset_id: Option<Guid>,
+    pub since: Stamp,
+    pub asked: Option<JoinCheck>,
+}
 pub const GAME_BAN_RECHECK_LIMIT: Duration = Duration::from_secs(6);
 pub const MEMORY_HOLD_RECHECK: Duration = Duration::from_secs(30);
 /// A rejoin held back by hold_for_roblox_update looks again this often; each account is told once.
@@ -444,6 +463,18 @@ impl App {
         if remove_launch(&mut self.rejoin.join_refused.borrow_mut(), launch) {
             return no("Roblox refused the join");
         }
+        // Held for Roblox's human check: a new window now would meet the check again. The account waits, and goes back
+        // once Roblox's join answer lets it in (tend_check_waits).
+        if remove_launch(&mut self.rejoin.check_held.borrow_mut(), launch) {
+            if let Some(account) = self.find_account(account_id)
+                && self.rejoin_on(&account, launch.preset_id)
+                && let Some(target) = rejoin_target(launch, last_log)
+            {
+                self.rejoin.check_waits.borrow_mut().insert(account_id, CheckWait { target, preset_id: launch.preset_id, since: Stamp::utc_now(), asked: None });
+                return no("held by Roblox's human check; rejoined once Roblox lets it in");
+            }
+            return no("held by Roblox's human check");
+        }
         let Some(found) = self.find_account(account_id) else {
             return no("account gone");
         };
@@ -517,6 +548,67 @@ impl App {
         serde_json::Value::Null
     }
 
+    /// Accounts held by Roblox's human check whose window ended: Roblox's join answer is asked every CHECK_RECHECK, and
+    /// one let in goes back to its game. Dropped when auto-rejoin is turned off, the account opens again some other way,
+    /// or after CHECK_GIVE_UP.
+    fn tend_check_waits(self: &Rc<Self>) {
+        let now = Stamp::utc_now();
+        let ids: Vec<Guid> = self.rejoin.check_waits.borrow().keys().copied().collect();
+        for id in ids {
+            let open = running(self).iter().any(|(a, _)| *a == id) || self.controller.rejoin_queue.borrow().iter().any(|r| r.account_id == id);
+            let account = self.find_account(id);
+            let (preset, since, target) = {
+                let waits = self.rejoin.check_waits.borrow();
+                let Some(w) = waits.get(&id) else { continue };
+                (w.preset_id, w.since, w.target.clone())
+            };
+            let keep = account.as_ref().is_some_and(|a| self.rejoin_on(a, preset) && !a.cookie.is_empty()) && !open;
+            if !keep {
+                self.rejoin.check_waits.borrow_mut().remove(&id);
+                log::note(&format!("Rejoin: account {} no longer waits for Roblox's human check (auto-rejoin off, opened again or gone).", short(id)));
+                continue;
+            }
+            let account = account.expect("checked above");
+            if now.secs_since(since) >= secs(CHECK_GIVE_UP) {
+                self.rejoin.check_waits.borrow_mut().remove(&id);
+                log::note(&format!("Rejoin: account {} still held by Roblox's human check after {} h; stopped asking.", short(id), CHECK_GIVE_UP.as_secs() / 3600));
+                let n = self.name(&account);
+                self.notify(&l::f("{0} is still held by Roblox's human check, so Bloxkeep stopped waiting. Solve it, then open the account again.", &[&n]), "warn", "drop", id, true, None);
+                continue;
+            }
+            let answer = self.rejoin.check_waits.borrow().get(&id).and_then(|w| w.asked.as_ref().map(|c| (c.answer.borrow().clone(), c.at)));
+            match answer {
+                // Asked, no answer yet.
+                Some((None, _)) => {}
+                Some((Some(Some(a)), _)) if verified_join(&a) => {
+                    self.rejoin.check_waits.borrow_mut().remove(&id);
+                    log::note(&format!("Rejoin: account {} passed Roblox's human check (its join is let in again); rejoining place {}.", short(id), target.place_id));
+                    self.controller.rejoin_queue.borrow_mut().retain(|r| r.account_id != id);
+                    self.controller.rejoin_queue.borrow_mut().push(RejoinRequest {
+                        account_id: id,
+                        target,
+                        due: now,
+                        network_retries: 0,
+                        preset_id: preset,
+                        restart: false,
+                        open_retries: 0,
+                    });
+                    let n = self.name(&account);
+                    self.notify(&l::f("{0} passed Roblox's human check, rejoining…", &[&n]), "info", "drop", id, true, None);
+                    self.push_state();
+                }
+                // Not let in yet (still the check, or no answer): asked again after CHECK_RECHECK.
+                Some((Some(_), at)) if now.secs_since(at) < secs(CHECK_RECHECK) => {}
+                _ => {
+                    let slot = self.spawn_check_join(account, target, "Waiting for Roblox's human check", Cancel::new());
+                    if let Some(w) = self.rejoin.check_waits.borrow_mut().get_mut(&id) {
+                        w.asked = Some(JoinCheck { answer: slot, at: now });
+                    }
+                }
+            }
+        }
+    }
+
     /// Acts on a kick or lost connection as soon as the client logs it, rather than after two presence checks, and on
     /// a game start that never got a server (GET_IN_TIMEOUT).
     pub fn rejoin_from_logs(self: &Rc<Self>) {
@@ -533,6 +625,10 @@ impl App {
         self.rejoin.in_line.borrow_mut().retain(|pid, _| alive.contains(pid));
         let launches: Vec<Rc<PendingLaunch>> = running(self).into_iter().map(|(_, r)| r.1).collect();
         self.rejoin.join_refused.borrow_mut().retain(|l| has_launch(&launches, l));
+        self.rejoin.check_held.borrow_mut().retain(|l| has_launch(&launches, l));
+        if vault_now(self).is_some() && !self.settling() {
+            self.tend_check_waits();
+        }
         if vault_now(self).is_none() || self.controller.running.borrow().is_empty() || self.settling() {
             return;
         }
@@ -550,6 +646,26 @@ impl App {
             if state.status == "ingame" {
                 self.rejoin.last_verified_restart.borrow_mut().remove(&id);
                 remove_launch(&mut self.rejoin.join_refused.borrow_mut(), &info.1);
+                // A join asked from inside the game (its teleport) held for Roblox's human check: said at once, while
+                // the window is still there to solve it in; if Roblox drops it, it isn't relaunched into the check.
+                if self.controller.logs.borrow().in_game_check_at(info.0).is_some() {
+                    if add_launch(&mut self.rejoin.check_held.borrow_mut(), &info.1) {
+                        log::note(&format!("Rejoin: window {} met Roblox's human check inside its game; held, not relaunched into it.", info.0));
+                        if let Some(held) = self.find_account(id) {
+                            let n = self.name(&held);
+                            self.notify(
+                                &l::f("{0} hit Roblox's human check in the game: solve it in the Roblox window. If Roblox drops it, Bloxkeep rejoins once Roblox lets it in.", &[&n]),
+                                "warn",
+                                "drop",
+                                held.id,
+                                true,
+                                None,
+                            );
+                        }
+                    }
+                } else {
+                    remove_launch(&mut self.rejoin.check_held.borrow_mut(), &info.1);
+                }
                 let marked = self.rejoin.hide_when_in.borrow_mut().remove(&id);
                 if marked && info.1.rejoin {
                     roblox_processes::hide_windows(&[info.0]);
@@ -576,7 +692,7 @@ impl App {
             // check for good. The window stays, why is said once, and it isn't rejoined once closed.
             let challenge_at = self.controller.logs.borrow().join_challenged_at(info.0);
             if stuck_joining && let Some(at) = challenge_at {
-                let newly_held = add_launch(&mut self.rejoin.join_refused.borrow_mut(), &info.1);
+                let newly_held = add_launch(&mut self.rejoin.check_held.borrow_mut(), &info.1);
                 if newly_held {
                     log::note(&format!("Rejoin: window {} held on Roblox's bot check; waiting for manual verification.", info.0));
                 }
@@ -587,7 +703,7 @@ impl App {
                     let n = self.name(&challenged);
                     self.notify(
                         &l::f(
-                            "{0} can't get into the game: Roblox wants a check that it isn't a bot first, so leave the window open. Bloxkeep will resume once Roblox allows the join.",
+                            "{0} hit Roblox's human check: solve it in the Roblox window (or on Roblox's site or app). Bloxkeep rejoins by itself once Roblox lets it in.",
                             &[&n],
                         ),
                         "warn",
@@ -614,7 +730,7 @@ impl App {
                         self.rejoin.verification.borrow_mut().remove(&info.0);
                         // Reopen the exact launch that was checked, including a requested server.
                         let asked = self.ask_close_with(Some(id), info.0, Cause::BotCheck, Then::Reopen(target), false, || {
-                            remove_launch(&mut self.rejoin.join_refused.borrow_mut(), &info.1);
+                            remove_launch(&mut self.rejoin.check_held.borrow_mut(), &info.1);
                         });
                         if asked.closing() {
                             self.rejoin.last_verified_restart.borrow_mut().insert(id, now);
@@ -819,11 +935,19 @@ impl App {
             }
             // Roblox's join answer for a window that never got in, when it said why (not "wait" or "go in"): the
             // window shows those words and code, so the alert says them too.
-            let not_in_why = (!dropped)
-                .then(|| self.rejoin.join_checks.borrow().get(&info.0).and_then(|c| c.answer.borrow().clone().flatten()))
-                .flatten()
+            let not_in_answer = (!dropped).then(|| self.rejoin.join_checks.borrow().get(&info.0).and_then(|c| c.answer.borrow().clone().flatten())).flatten();
+            let not_in_why = not_in_answer
+                .as_ref()
                 .filter(|a| !matches!(a.status, None | Some(0) | Some(1) | Some(2)) && !a.server_gone)
                 .map(|a| join_refusal_words(a.status, a.message.as_deref()));
+            // Why the server picked didn't take it, as Roblox's answer said: the alert names it.
+            let server_why = match &not_in_answer {
+                Some(a) if a.ended() => l::t("the server has closed"),
+                Some(a) if a.full() => l::t("the server is full"),
+                Some(a) if !matches!(a.status, None | Some(0) | Some(1) | Some(2)) => join_refusal_words(a.status, a.message.as_deref()),
+                _ if teleport_dead => l::t("its teleport never reached a server"),
+                _ => l::f("no server took it within {0} s", &[&GET_IN_TIMEOUT.as_secs()]),
+            };
             let why = if dropped {
                 DropWhy::Dropped
             } else if teleport_dead {
@@ -864,7 +988,7 @@ impl App {
                 let n = self.name(&account);
                 let text = if !dropped {
                     if target_job.is_some() {
-                        l::f("{0} couldn't get into that server (full or closed) — joining another one…", &[&n])
+                        l::f("{0} couldn't get into that server, joining another: {1}", &[&n, &server_why])
                     } else if let Some(said) = &not_in_why {
                         l::f("{0} couldn't get into the game, trying again: {1}", &[&n, said])
                     } else {
@@ -885,7 +1009,12 @@ impl App {
                 } else {
                     l::f("{0} dropped out of the game, reason unknown — restarting Roblox…", &[&n])
                 };
-                self.notify(&text, "info", "drop", account.id, true, None);
+                // Held by Roblox's human check: it was said at the check, and it goes back only once Roblox lets it in.
+                if has_launch(&self.rejoin.check_held.borrow(), &info.1) {
+                    log::note(&format!("Rejoin: account {} dropped while held by Roblox's human check; no rejoin until Roblox lets it in.", short(account.id)));
+                } else {
+                    self.notify(&text, "info", "drop", account.id, true, None);
+                }
             });
         }
     }

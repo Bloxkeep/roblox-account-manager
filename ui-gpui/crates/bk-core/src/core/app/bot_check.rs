@@ -51,6 +51,7 @@ impl App {
             let restart = app.restart_target(now.0, &now.1);
             let asked = app.ask_close_with(Some(id), now.0, Cause::BotCheck, Then::Reopen(restart), false, || {
                 app.rejoin.join_refused.borrow_mut().retain(|l| !Rc::ptr_eq(l, &now.1));
+                app.rejoin.check_held.borrow_mut().retain(|l| !Rc::ptr_eq(l, &now.1));
             });
             app.push_state();
             asked.closing()

@@ -237,6 +237,7 @@ impl App {
         let target = GameTarget::new(place_id, Some(job_id.to_string()), None, None);
         self.ask_close_with(Some(id), run.0, Cause::Hop, Then::Reopen(target), false, || {
             self.rejoin.join_refused.borrow_mut().retain(|l| !Rc::ptr_eq(l, &run.1));
+            self.rejoin.check_held.borrow_mut().retain(|l| !Rc::ptr_eq(l, &run.1));
         })
         .closing()
     }
@@ -261,6 +262,7 @@ impl App {
         self.ask_close_with(Some(id), run.0, Cause::RejoinNow, Then::Reopen(target), false, || {
             log::note(&format!("Rejoin from the remote page: window {} opens again ({}).", run.0, if same { "same server" } else { "where it was opened into" }));
             self.rejoin.join_refused.borrow_mut().retain(|l| !Rc::ptr_eq(l, &run.1));
+            self.rejoin.check_held.borrow_mut().retain(|l| !Rc::ptr_eq(l, &run.1));
         })
         .closing()
     }

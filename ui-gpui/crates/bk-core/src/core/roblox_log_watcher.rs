@@ -159,6 +159,9 @@ pub(crate) struct Tail {
     out_of_memory: Option<Stamp>,
     closed_in_order: Option<Stamp>,
     pub(crate) join_challenged: Option<Stamp>,
+    /// Roblox held a join asked from inside a game (the game's own teleport) for its human check: the window stays in
+    /// its old server or drops a few minutes later (code 278). Cleared at the next game start.
+    pub(crate) in_game_check: Option<Stamp>,
     /// Its sign-in ticket refused, with the status (see WEB_LOGIN_ERROR_MARK).
     pub(crate) sign_in_refused: Option<i32>,
     /// Roblox's updater was told to install in the background: this client goes on (see UPDATE_THREAD_MARK).
@@ -206,6 +209,7 @@ impl Tail {
             out_of_memory: None,
             closed_in_order: None,
             join_challenged: None,
+            in_game_check: None,
             sign_in_refused: None,
             background_update: false,
             update_hand_off: None,
@@ -432,6 +436,8 @@ const CHALLENGED_MARK: &str = "challengedByGcs";
 const WEB_LOGIN_ERROR_MARK: &str = "WebLogin HTTP error, statusCode:";
 const GAME_JOIN_MARK: &str = "gamejoin.";
 const JOIN_REQUEST_MARK: &str = "/v1/join-";
+// A Follow asks gamejoin's play-with-user; Roblox holds it for its human check the same way.
+const FOLLOW_REQUEST_MARK: &str = "/v1/play-with-user";
 // An outdated client starts Roblox's updater with its own launch link: "[FLog::UpdateController] Update thread: start
 // ""…\RobloxPlayerInstaller.exe" roblox-player:…". After "Update mode is chosen as BACKGROUND" it goes on into its game
 // and the updater opens nothing; without that line it quits a second or two later and the updater opens the updated
@@ -533,6 +539,11 @@ impl RobloxLogWatcher {
     /// Roblox held its join for a bot check (CHALLENGED_MARK); cleared once a game starts or a server is reached.
     pub fn join_challenged_at(&self, pid: i32) -> Option<Stamp> {
         self.tails.get(&pid).and_then(|t| t.join_challenged)
+    }
+
+    /// Roblox held a join asked from inside a game (a teleport) for its human check; cleared at the next game start.
+    pub fn in_game_check_at(&self, pid: i32) -> Option<Stamp> {
+        self.tails.get(&pid).and_then(|t| t.in_game_check)
     }
 
     /// The HTTP status Roblox's client got when it redeemed its sign-in ticket, when it refused it (WEB_LOGIN_ERROR_MARK).
@@ -1203,6 +1214,7 @@ pub(crate) fn apply(tail: &mut Tail, line: &str) {
         });
         tail.own_start = false;
         tail.join_challenged = None;
+        tail.in_game_check = None;
         tail.dropped_by_reason = false;
     }
     // The line itself: Roblox's client also has "launchUGCGameInternal: deferred download complete" and the like, no game start.
@@ -1217,6 +1229,7 @@ pub(crate) fn apply(tail: &mut Tail, line: &str) {
         let chosen = tail.state.as_ref().and_then(|s| s.chosen_place);
         tail.state = Some(ClientState { chosen_place: chosen, person_started: tail.own_start, ..ClientState::new("joining", None, None, None, time_of(line)) });
         tail.join_challenged = None;
+        tail.in_game_check = None;
         tail.dropped_by_reason = false;
     } else if line.contains(CONNECTED_MARK) {
         tail.connections += 1;
@@ -1361,11 +1374,20 @@ pub(crate) fn apply(tail: &mut Tail, line: &str) {
         }
     } else if line.contains(CHALLENGED_MARK)
         && line.contains(GAME_JOIN_MARK)
-        && line.contains(JOIN_REQUEST_MARK)
+        && (line.contains(JOIN_REQUEST_MARK) || line.contains(FOLLOW_REQUEST_MARK))
         && tail.state.as_ref().is_some_and(|s| s.status == "joining" && s.job_id.is_none())
     {
         if tail.join_challenged.is_none() {
             tail.join_challenged = Some(time_of(line));
+        }
+    } else if line.contains(CHALLENGED_MARK)
+        && line.contains(GAME_JOIN_MARK)
+        && (line.contains(JOIN_REQUEST_MARK) || line.contains(FOLLOW_REQUEST_MARK))
+        && tail.state.as_ref().is_some_and(|s| s.status == "ingame")
+    {
+        if tail.in_game_check.is_none() {
+            tail.in_game_check = Some(time_of(line));
+            log::write(&format!("Roblox's log: a join asked from inside the game was held for Roblox's human check at {}.", time_of(line).to_iso()));
         }
     } else if line.contains(BACKGROUND_UPDATE_MARK) {
         tail.background_update = true;

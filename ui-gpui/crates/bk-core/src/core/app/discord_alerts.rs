@@ -125,10 +125,17 @@ impl App {
                         "rejoinFail" if starts("{0} waits to join") => (self.dt("Waiting to join a player"), escaped_why(), webhook::YELLOW),
                         "rejoinFail" if starts("{0} waits to rejoin") => (self.dt("Waiting for memory to rejoin"), escaped_why(), webhook::YELLOW),
                         "drop" if starts("{0} isn't rejoined") => (self.dt("Disconnected, not rejoining"), escaped_why(), webhook::RED),
-                        "drop" if starts("{0} couldn't get into that server") => (self.dt("Couldn't get into the server, joining another"), None, webhook::YELLOW),
+                        "drop" if starts("{0} couldn't get into that server") => (self.dt("Couldn't get into the server, joining another"), escaped_why(), webhook::YELLOW),
                         "drop" if starts("{0} couldn't get into the game") => (self.dt("Couldn't get into the game, trying again"), escaped_why(), webhook::YELLOW),
                         "drop" if starts("{0} can't get into the game: Roblox wants a check") => {
                             (self.dt("Waiting for manual Roblox verification"), escaped_why(), webhook::RED)
+                        }
+                        "drop" if starts("{0} hit Roblox's human check") => {
+                            (self.dt("Roblox's human check: solve it to go on"), Some(self.dt("Solve it in the Roblox window, or on Roblox's site or app. Bloxkeep rejoins by itself once Roblox lets the account in.")), webhook::RED)
+                        }
+                        "drop" if starts("{0} passed Roblox's human check") => (self.dt("Human check passed, rejoining"), None, webhook::GREEN),
+                        "drop" if starts("{0} is still held by Roblox's human check") => {
+                            (self.dt("Still held by Roblox's human check"), Some(self.dt("Bloxkeep stopped waiting. Solve the check, then open the account again.")), webhook::RED)
                         }
                         "drop" if starts("{0} can't get into the game") => (self.dt("Roblox won't let it in, not trying again"), escaped_why(), webhook::RED),
                         "drop" => (self.dt("Disconnected, rejoining"), None, webhook::YELLOW),
