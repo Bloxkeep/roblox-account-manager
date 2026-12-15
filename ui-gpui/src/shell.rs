@@ -80,6 +80,48 @@ const START_WAIT: Duration = Duration::from_millis(1800);
 /// How long the start logo's ground takes to fade from over the theme's picture.
 const START_VEIL_MS: f32 = 320.;
 
+/// The colour the start logo stands on: the core's, ShellForm's cover's.
+fn start_ground() -> Hsla {
+    #[cfg(feature = "core")]
+    {
+        let g = bk_core::core::themes::current().background;
+        rgb((g.r as u32) << 16 | (g.g as u32) << 8 | g.b as u32).into()
+    }
+    #[cfg(not(feature = "core"))]
+    {
+        Hsla { a: 1., ..c(GROUND) }
+    }
+}
+
+/// How far under the window's middle the start logo stands (start_cover.rs DROP: the lock screen's middle, under the
+/// top bar).
+const START_DROP: f32 = TOP / 2.;
+
+/// The start logo's lift (logical px) and its width and height scale now, as the cover draws it.
+fn start_logo_pose() -> (f32, f32, f32) {
+    #[cfg(feature = "core")]
+    {
+        let (lift, sx, sy) = bk_core::core::start_cover::pose_now();
+        (lift as f32, sx as f32, sy as f32)
+    }
+    #[cfg(not(feature = "core"))]
+    {
+        (0., 1., 1.)
+    }
+}
+
+/// The start logo stands still between hops (the moment the page's logo may take over).
+fn start_logo_rests() -> bool {
+    #[cfg(feature = "core")]
+    {
+        bk_core::core::start_cover::resting_now()
+    }
+    #[cfg(not(feature = "core"))]
+    {
+        true
+    }
+}
+
 pub struct Root {
     pub link: Option<Link>,
     pub i18n: I18n,
@@ -1333,12 +1375,22 @@ impl Root {
                 cx.defer_in(window, move |r, window, cx| Self::shot_ask(r, which, window, cx));
             }
         }
-        // The cover over the window comes off once there's something to see (ShellForm.CoverOffAsync), and its answer
-        // comes once the logo is off: the parts come in then, where they are seen. (Not answered in 2.5 s, or no app
-        // to answer: they come in anyway.)
-        // (Asked once the theme's picture is drawn as well: taken off before it, the logo's ground gave way to the bare
-        // theme colour, and the picture came in over it in one frame half a second later. Its drawing asks for a new
-        // frame when done; a slow one isn't waited for past START_WAIT.)
+        // The window's start logo (ShellForm's cover, a child window) is drawn here too from the first frame, the same
+        // logo in the same pose on the same ground (start_layer): this window's picture lies over that child window as
+        // soon as it is drawn (a recording: the cover was gone 0.8 s before it was taken off, the bare ground left). So
+        // the core may take its cover off at once. The parts come in once the core's state is in, the theme's picture
+        // is drawn (taken off before it, the bare theme colour showed and the picture came in over it in one frame;
+        // its drawing asks for a frame when done, and a slow one isn't waited for past START_WAIT), and the logo stands
+        // still between hops: from there the logo goes on as the page's.
+        if !self.shown {
+            self.shown = true;
+            if let Some(link) = self.link.clone() {
+                cx.on_next_frame(window, move |_, _, cx| {
+                    let rx = link.typed::<()>(Cmd::PageShown);
+                    answer(rx, cx, |_, _, _| {});
+                });
+            }
+        }
         if self.state_at.is_none() && self.has_state() {
             self.state_at = Some(std::time::Instant::now());
             cx.spawn(async move |this, cx| {
@@ -1348,25 +1400,12 @@ impl Root {
             .detach();
         }
         let picture_ready = crate::scene::first_ready(cx) || self.state_at.is_some_and(|t| t.elapsed() >= START_WAIT);
-        if !self.shown && self.has_state() && picture_ready {
-            self.shown = true;
-            match self.link.clone() {
-                Some(link) => {
-                    cx.on_next_frame(window, move |_, _, cx| {
-                        let rx = link.typed::<()>(Cmd::PageShown);
-                        answer(rx, cx, |r, _, cx| {
-                            r.uncovered = Some(std::time::Instant::now());
-                            r.enter(cx)
-                        });
-                    });
-                    // (Started here, not on the next frame: a window never shown, as a hidden shot's, gets no frames.)
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(std::time::Duration::from_millis(2500)).await;
-                        let _ = this.update(cx, |r, cx| r.enter(cx));
-                    })
-                    .detach();
-                }
-                None => self.enter(cx),
+        if !self.entered && self.has_state() {
+            if self.link.is_none() {
+                self.enter(cx); // (no app, no start logo: a shot)
+            } else if picture_ready && start_logo_rests() {
+                self.uncovered = Some(std::time::Instant::now());
+                self.enter(cx);
             }
         }
         self.want_home_data(cx);
@@ -2807,21 +2846,41 @@ impl Root {
     /// app: the logo that stood on it stands on in the same place, the lock screen's (lock.rs opening), while the
     /// picture comes in round it.
     fn start_veil(&self, window: &mut Window) -> Option<AnyElement> {
+        let a = self.start_fading(window)?;
+        Some(div().absolute().inset_0().bg(start_ground()).opacity(a).into_any_element())
+    }
+
+    /// How much of the start logo's ground is left once the parts came in (1 → 0 over START_VEIL_MS); None before and
+    /// after.
+    fn start_fading(&self, window: &mut Window) -> Option<f32> {
         let k = self.uncovered?.elapsed().as_secs_f32() * 1000. / START_VEIL_MS;
         if k >= 1. {
             return None;
         }
         window.request_animation_frame();
-        let a = 1. - bezier(0., 0., 0.2, 1., k.clamp(0., 1.));
-        // (The very colour the start logo stood on: the core's, ShellForm's cover.)
-        #[cfg(feature = "core")]
-        let ground: Hsla = {
-            let g = bk_core::core::themes::current().background;
-            rgb((g.r as u32) << 16 | (g.g as u32) << 8 | g.b as u32).into()
+        Some(1. - bezier(0., 0., 0.2, 1., k.clamp(0., 1.)))
+    }
+
+    /// The window's start logo as ShellForm's cover draws it (start_cover.rs), over everything until the parts come in:
+    /// its ground and the logo hopping on it. Then the ground goes under the parts (start_veil) and the logo is the
+    /// lock screen's from there (in the same place, still, its own size); over any other page it fades out with the
+    /// ground.
+    fn start_layer(&self, window: &mut Window) -> Option<AnyElement> {
+        self.link.as_ref()?;
+        let (ground, logo) = match self.uncovered {
+            None => (true, 1.),
+            Some(_) if pages::lock::opening_plays(self) => return None,
+            Some(_) => (false, self.start_fading(window)?),
         };
-        #[cfg(not(feature = "core"))]
-        let ground = Hsla { a: 1., ..c(GROUND) };
-        Some(div().absolute().inset_0().bg(ground).opacity(a).into_any_element())
+        window.request_animation_frame();
+        let (lift, sx, sy) = start_logo_pose();
+        let view = window.viewport_size();
+        let (vw, vh) = (f32::from(view.width), f32::from(view.height));
+        let (w, h) = (72. * sx, 72. * sy);
+        // Standing on its bottom edge, as the cover's: a squash stays on the ground.
+        let bottom = (vh + 72.) / 2. + START_DROP - lift;
+        let pic = img(crate::crisp::logo(72. * 1.2, window)).absolute().left(px((vw - w) / 2.)).top(px(bottom - h)).w(px(w)).h(px(h)).object_fit(ObjectFit::Fill);
+        Some(div().absolute().inset_0().when(ground, |d| d.bg(start_ground())).child(div().absolute().inset_0().opacity(logo).child(pic)).into_any_element())
     }
 
     /// The openings count for kit::app_in, or None while the start logo still covers the window.
@@ -5213,6 +5272,8 @@ impl Render for Root {
             .child(crate::motion::layer())
             // (A theme coming in: the old look over everything, fading out.)
             .children(crate::scene::fade_layer(window, cx))
+            // (The window's start logo, over all of it until the parts come in.)
+            .children(self.start_layer(window))
     }
 }
 

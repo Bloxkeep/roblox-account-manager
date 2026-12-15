@@ -34,7 +34,27 @@ const REST_FROM: f64 = 0.88;
 /// How far under the window's middle the logo stands, in logical px: half the interface's top bar (ui-gpui theme.rs
 /// TOP, 52), as the lock screen's logo stands in the middle of the page under that bar. Centred on the whole window it
 /// stood 26 px above where that logo takes over, and jumped down as it did (measured on a recording).
-const DROP: f32 = 26.0;
+pub const DROP: f32 = 26.0;
+
+/// When the hops began (`start`), for the interface: it draws the same logo in the same pose from its first frame
+/// (`pose_now`), since its picture lies over this child window as soon as it is drawn.
+static HOPS_FROM: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+/// The start logo's lift (logical px), width and height scale now; standing still when it never hopped.
+pub fn pose_now() -> (f64, f64, f64) {
+    match *HOPS_FROM.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some(from) => StartCover::pose(from.elapsed().as_secs_f64() * 1000.0),
+        None => (0.0, 1.0, 1.0),
+    }
+}
+
+/// The start logo stands still between hops now (or never hopped).
+pub fn resting_now() -> bool {
+    match *HOPS_FROM.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some(from) => from.elapsed().as_secs_f64() * 1000.0 % HOP_MS / HOP_MS >= REST_FROM,
+        None => true,
+    }
+}
 
 pub struct StartCover {
     logo: Picture,
@@ -104,7 +124,9 @@ impl StartCover {
     /// The window is open: the hops begin.
     pub fn start(&self) {
         if self.clock.get().is_none() {
-            self.clock.set(Some(Instant::now()));
+            let now = Instant::now();
+            self.clock.set(Some(now));
+            *HOPS_FROM.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
         }
     }
 
