@@ -2194,6 +2194,75 @@ pub fn add_worn(cookie: &str, user: i64, asset: i64) -> Result<(), String> {
     worn(&said)
 }
 
+/// The signed-in account puts on every piece of a bundle it owns, as Roblox's avatar editor wears a bundle: the
+/// pieces of the bundle's own outfit (catalog bundle details name it; the outfit's details give each piece's kind),
+/// each in the place of the one of its kind (accessories beside those worn, ten at most), then the whole list set once.
+pub fn put_on_bundle(cookie: &str, user: i64, bundle: i64) -> Result<(), String> {
+    let d = get(&format!("https://catalog.roblox.com/v1/bundles/{bundle}/details"), Some(cookie))?;
+    let outfit = d
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|i| text(i, "type") == "UserOutfit")
+        .map(|i| int(i, "id"))
+        .filter(|id| *id > 0)
+        .ok_or("!notWearable")?;
+    let o = get(&format!("https://avatar.roblox.com/v1/outfits/{outfit}/details"), Some(cookie))?;
+    let pieces: Vec<(i64, i64, String)> = o
+        .get("assets")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let t = a.get("assetType")?;
+            Some((int(a, "id"), int(t, "id"), text(t, "name")))
+        })
+        .filter(|p| p.0 > 0 && p.1 > 0)
+        .collect();
+    if pieces.is_empty() {
+        crate::net::note_worked(&format!("Avatar: bundle {bundle}'s outfit gave no pieces"));
+        return Err("!notWearable".into());
+    }
+    let rules = get("https://avatar.roblox.com/v1/avatar-rules", None)?;
+    let most = |kind: i64| {
+        rules.get("wearableAssetTypes").and_then(Value::as_array).into_iter().flatten().find(|t| int(t, "id") == kind).map(|t| int(t, "maxNumber").max(1))
+    };
+    let a = get(&format!("https://avatar.roblox.com/v4/avatar/users/{user}"), Some(cookie))?;
+    // (No model in the answer: setting the list from nothing would take everything off.)
+    let mut items = items_of(a.get("avatarModel").filter(|m| m.is_object()).ok_or("Roblox")?);
+    for (asset, kind, name) in pieces {
+        if items.iter().any(|i| i.id == asset) {
+            continue;
+        }
+        let Some(most) = most(kind) else { continue };
+        let group: Option<&[i64]> = if ACCESSORY_KINDS.contains(&kind) {
+            Some(&ACCESSORY_KINDS)
+        } else if LAYERED_KINDS.contains(&kind) {
+            Some(&LAYERED_KINDS)
+        } else {
+            None
+        };
+        match group {
+            Some(g) => {
+                while items.iter().filter(|i| g.contains(&i.kind)).count() >= MOST_STACKED {
+                    let at = items.iter().position(|i| g.contains(&i.kind)).ok_or("Roblox")?;
+                    items.remove(at);
+                }
+            }
+            None => {
+                while items.iter().filter(|i| i.kind == kind).count() as i64 >= most {
+                    let at = items.iter().position(|i| i.kind == kind).ok_or("Roblox")?;
+                    items.remove(at);
+                }
+            }
+        }
+        items.push(Item { id: asset, kind, meta: layer(&name).map(|o| serde_json::json!({ "order": o, "version": 1 })), ..Default::default() });
+    }
+    let said = post("https://avatar.roblox.com/v2/avatar/set-wearing-assets", &serde_json::json!({ "assets": wear_list(&items) }), Some(cookie))?;
+    worn(&said).inspect_err(|_| crate::net::note_worked(&format!("Avatar: bundle {bundle} refused by set-wearing-assets: {}", said.to_string().chars().take(300).collect::<String>())))
+}
+
 /// Everything the signed-in account owns that can be worn (accessories, clothes, body parts, animations; 300 of each
 /// shelf at most), to find one by its name.
 pub fn owned_wearables(cookie: &str, user: i64) -> Result<Vec<Owned>, String> {

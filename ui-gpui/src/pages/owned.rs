@@ -55,6 +55,8 @@ pub struct Data {
     edit: Option<Edit>,
     /// When the page last asked for its list (a look after a while away reads it again).
     looked: Option<Instant>,
+    /// The bundle being put on.
+    wearing: Option<i64>,
 }
 
 /// A private server's settings: the server, the account that owns it and its sign-in (None while asked), what Roblox
@@ -448,6 +450,26 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     div().id("owned").relative().size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().flex().flex_col().child(top).child(crate::scrolled::body("owned-body", content))
 }
 
+/// The account shown puts on a bundle it owns, every piece of it.
+fn wear_bundle(r: &mut Root, bundle: i64, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = crate::pages::friends::signed(r) else { return };
+    if r.owned.wearing.is_some() {
+        return;
+    }
+    r.owned.wearing = Some(bundle);
+    cx.notify();
+    let rx = roblox::run(move || roblox::put_on_bundle(&cookie, user, bundle));
+    reply(rx, cx, move |r, done, cx| {
+        r.owned.wearing = None;
+        r.toast = Some(match done {
+            Ok(()) => (r.tr("inv.wearDone"), "ok".into()),
+            Err(why) if why == "!notWearable" => (r.tr("inv.wearNot"), "bad".into()),
+            Err(why) => (r.i18n.tv("rs.failed", &[("why", &why)]), "bad".into()),
+        });
+        cx.notify();
+    });
+}
+
 /// A shelf of the account whose tab is shown: its things as tiles, and More while Roblox has another page.
 fn things(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
     let o = &root.owned;
@@ -490,7 +512,16 @@ fn things(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
                     Some((src, key)) => d.child(fade_in(img(src).size(px(side)).object_fit(ObjectFit::Contain), &key)),
                     None => d.child(icon("image", 20., c(DIM))),
                 }))
-                .child(div().px(px(caption.inset)).when(caption.ground.is_some(), |d| d.pb(px(8.))).text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).line_clamp(2).child(t.name.clone()))
+                .child(div().px(px(caption.inset)).when(caption.ground.is_some() && kind != "bundle", |d| d.pb(px(8.))).text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).line_clamp(2).child(t.name.clone()))
+                // A bundle is worn whole from here, as Roblox's avatar editor does.
+                .when(kind == "bundle", |d| {
+                    d.child(div().px(px(caption.inset)).when(caption.ground.is_some(), |d| d.pb(px(8.))).child(
+                        Button::new(("inv-wear", i), root.tr("inv.wear")).small().quiet().disabled(o.wearing.is_some()).on_click(cx.listener(move |r, _, _, cx| {
+                            cx.stop_propagation();
+                            wear_bundle(r, id, cx);
+                        })),
+                    ))
+                })
                 .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: kind.to_string(), id: id.to_string() })))
                 .into_any_element()
         })

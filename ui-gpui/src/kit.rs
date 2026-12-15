@@ -148,6 +148,36 @@ impl GameCaption {
     }
 }
 
+/// A game's tile as one block: the game's picture to the block's edges at the top, its name and figures under it on
+/// the game's own colour (its picture's main colour, kept dark, so the words are white on every theme). `tone` is the
+/// picture's colour (images::tone); none yet: a neutral dark. The block's corners clip the picture.
+pub fn game_block(id: impl Into<ElementId>, tone: Option<u32>) -> Hot {
+    let ground = game_ground(tone);
+    let over = Hsla { l: ground.l + 0.05, ..ground };
+    hot(id).lift(2.).tones(ground, over).rounded(px(GAME_R)).overflow_hidden().text_color(GAME_INK)
+}
+
+pub const GAME_R: f32 = 12.;
+pub const GAME_INK: Hsla = Hsla { h: 0., s: 0., l: 1., a: 1. };
+/// The figures' words on a game block.
+pub const GAME_INK_2: Hsla = Hsla { h: 0., s: 0., l: 1., a: 0.78 };
+/// The words' room on a game block: from its sides, above the name, below the last line.
+pub const GAME_PAD_X: f32 = 11.;
+pub const GAME_PAD_TOP: f32 = 9.;
+pub const GAME_PAD_BOTTOM: f32 = 11.;
+
+/// A game block's ground: the picture's hue at a fixed dark lightness and a fixed colourfulness (a grey picture stays
+/// grey), so every game's block is as dark as the next.
+pub fn game_ground(tone: Option<u32>) -> Hsla {
+    match tone {
+        Some(t) => {
+            let h = c(t);
+            Hsla { h: h.h, s: if h.s < 0.08 { h.s } else { 0.45 }, l: 0.21, a: 1. }
+        }
+        None => Hsla { h: 0., s: 0., l: 0.18, a: 1. },
+    }
+}
+
 /// Anything else you point at and press (a row, a pill, a card, a menu's line): a div whose ground eases in under the
 /// mouse and deepens while pressed, a tab stop like every control. Styled and given children and clicks as a div is.
 #[derive(IntoElement)]

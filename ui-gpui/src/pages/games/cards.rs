@@ -865,7 +865,7 @@ pub(super) fn chart_row(root: &Root, wide: bool, sort: &roblox::Sort, title: Str
         (cols, w, w - 2. * TPAD)
     };
     // Name on one line under a wide picture, on up to two under a square one; then the figures.
-    let tile_h = art_h + 2. * TPAD + if wide { 8. + 18. + 4. + 15. } else { 8. + 36. + 4. + 15. };
+    let tile_h = art_h + 2. * TPAD + GAME_PAD_TOP + if wide { 18. } else { 36. } + 4. + 15. + GAME_PAD_BOTTOM;
     let got = root.games.rows.get(&sort.id);
     let list: &[roblox::Game] = match got {
         Some(Ok(l)) if l.is_empty() => return None,
@@ -948,18 +948,16 @@ pub(super) fn chart_tile(root: &Root, row: &str, i: usize, g: &roblox::Game, wid
     let votes = g.up + g.down;
     let (place, name) = (g.place, g.name.clone());
     let clip = crate::pages::clips::tile_clip(root, place, cx);
-    let caption = GameCaption::new();
-    let figure = |mark: &'static str, text: String| div().flex().items_center().gap(px(4.)).child(icon(mark, 12., caption.secondary)).child(text);
-    caption.tile(SharedString::from(format!("rxt-{row}-{i}-{place}")), art_h, TPAD)
-        .w(px(w))
-        .h(px(tile_h))
+    let figure = |mark: &'static str, text: String| div().flex().items_center().gap(px(4.)).child(icon(mark, 12., GAME_INK_2)).child(text);
+    // (The block stands where the tile's padding was, so rows keep their places and gaps.)
+    game_block(SharedString::from(format!("rxt-{row}-{i}-{place}")), tone)
+        .w(px(pic_w))
+        .h(px(tile_h - 2. * TPAD))
+        .m(px(TPAD))
         .flex_none()
-        .p(px(TPAD))
         .flex()
         .flex_col()
-        .rounded(px(R_L + 4.))
         .cursor_pointer()
-        .lift(2.)
         .on_click(cx.listener(move |r, _, _, cx| {
             open_place(r, place, &name);
             cx.notify();
@@ -972,25 +970,20 @@ pub(super) fn chart_tile(root: &Root, row: &str, i: usize, g: &roblox::Game, wid
                 .w_full()
                 .h(px(art_h))
                 .flex_none()
-                .rounded(px(R_L))
                 .overflow_hidden()
-                .bg(match tone {
-                    Some(t) => mix(c(t), c(PANEL), 0.55),
-                    None => c(RAISED_2),
-                })
                 .flex()
                 .items_center()
                 .justify_center()
                 .map(|d| match image {
-                    Some((p, k)) => d.child(fade_in(img(p).size_full().rounded(px(R_L)).object_fit(ObjectFit::Cover), &k)),
+                    Some((p, k)) => d.child(fade_in(img(p).size_full().object_fit(ObjectFit::Cover), &k)),
                     None => d.child(letter(&g.name, if wide { 34. } else { 30. })),
                 })
                 .children(clip.layer),
         )
         .child(
             div()
-                .mt(px(caption.gap(8.)))
-                .px(px(caption.inset))
+                .mt(px(GAME_PAD_TOP))
+                .px(px(GAME_PAD_X))
                 // (As tall as the name is, one line or two, and the figures right under it.)
                 .max_h(px(if wide { 18. } else { 36. }))
                 .flex_none()
@@ -1004,7 +997,7 @@ pub(super) fn chart_tile(root: &Root, row: &str, i: usize, g: &roblox::Game, wid
         .child(
             div()
                 .mt(px(4.))
-                .px(px(caption.inset))
+                .px(px(GAME_PAD_X))
                 .h(px(15.))
                 .flex_none()
                 .flex()
@@ -1012,7 +1005,7 @@ pub(super) fn chart_tile(root: &Root, row: &str, i: usize, g: &roblox::Game, wid
                 .gap(px(10.))
                 .text_size(px(T_S))
                 .line_height(px(15.))
-                .text_color(caption.secondary)
+                .text_color(GAME_INK_2)
                 .font_features(tnum())
                 .when(g.playing > 0, |d| d.child(figure("user", short_count(g.playing))))
                 .when(votes > 0, |d| d.child(figure("like", format!("{}%", (g.up * 100 + votes / 2) / votes)))),
@@ -1085,7 +1078,7 @@ pub(super) fn board_fit(width: f32) -> (usize, f32, f32, f32) {
     let cols = ((outer + TGAP) / (TILE + 2. * TPAD + TGAP)).floor().max(2.) as usize;
     let w = ((outer - TGAP * (cols as f32 - 1.)) / cols as f32).floor();
     let art_h = ((w - 2. * TPAD) * 9. / 16.).round();
-    (cols, w, art_h, art_h + 2. * TPAD + 46.)
+    (cols, w, art_h, art_h + 2. * TPAD + GAME_PAD_TOP + 18. + 3. + 15. + GAME_PAD_BOTTOM)
 }
 
 /// The leading game and the next four ranks set the pace of the chart. The rest use the search grid.
@@ -1269,17 +1262,14 @@ pub(super) fn tile(root: &Root, i: usize, g: &roblox::Game, ranked: bool, w: f32
     let votes = g.up + g.down;
     let (place, name) = (g.place, g.name.clone());
     let clip = crate::pages::clips::tile_clip(root, place, cx);
-    let caption = GameCaption::new();
-    caption.tile(SharedString::from(format!("rxg-{i}-{}", g.place)), art_h, TPAD)
-        .w(px(w))
-        .h(px(tile_h))
+    game_block(SharedString::from(format!("rxg-{i}-{}", g.place)), tone)
+        .w(px(w - 2. * TPAD))
+        .h(px(tile_h - 2. * TPAD))
+        .m(px(TPAD))
         .flex_none()
-        .p(px(TPAD))
         .flex()
         .flex_col()
-        .rounded(px(R_L + 4.))
         .cursor_pointer()
-        .lift(2.)
         .on_click(cx.listener(move |r, _, _, cx| {
             open_place(r, place, &name);
             cx.notify();
@@ -1292,17 +1282,12 @@ pub(super) fn tile(root: &Root, i: usize, g: &roblox::Game, ranked: bool, w: f32
                 .w_full()
                 .h(px(art_h))
                 .flex_none()
-                .rounded(px(R_L))
                 .overflow_hidden()
-                .bg(match tone {
-                    Some(t) => mix(c(t), c(PANEL), 0.55),
-                    None => c(RAISED_2),
-                })
                 .flex()
                 .items_center()
                 .justify_center()
                 .map(|d| match image {
-                    Some((p, k)) => d.child(fade_in(img(p).size_full().rounded(px(R_L)).object_fit(ObjectFit::Cover), &k)),
+                    Some((p, k)) => d.child(fade_in(img(p).size_full().object_fit(ObjectFit::Cover), &k)),
                     None => d.child(letter(&g.name, 34.)),
                 })
                 .children(clip.layer)
@@ -1329,18 +1314,18 @@ pub(super) fn tile(root: &Root, i: usize, g: &roblox::Game, ranked: bool, w: f32
                 })
                 .when(!ranked && g.playing > 0, |d| d.child(div().absolute().left(px(8.)).bottom(px(8.)).child(playing_pill(g.playing)))),
         )
-        .child(div().mt(px(caption.gap(8.))).px(px(caption.inset)).h(px(18.)).flex_none().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).line_height(px(18.)).truncate().child(clean(&g.name)))
+        .child(div().mt(px(GAME_PAD_TOP)).px(px(GAME_PAD_X)).h(px(18.)).flex_none().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).line_height(px(18.)).truncate().child(clean(&g.name)))
         .child(
             div()
                 .mt(px(3.))
-                .px(px(caption.inset))
+                .px(px(GAME_PAD_X))
                 .h(px(15.))
                 .flex_none()
                 .text_size(px(T_S))
                 .line_height(px(15.))
-                .text_color(caption.secondary)
+                .text_color(GAME_INK_2)
                 .font_features(tnum())
-                .when(ranked, |d| d.child(chart_stats(root, g, false).text_color(caption.secondary)))
+                .when(ranked, |d| d.child(chart_stats(root, g, false).text_color(GAME_INK_2)))
                 .when(!ranked && votes > 0, |d| d.child(root.i18n.tv("games.likesP", &[("n", &((g.up * 100 + votes / 2) / votes).to_string())]))),
         )
 }
