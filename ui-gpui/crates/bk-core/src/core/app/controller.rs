@@ -408,6 +408,10 @@ macro_rules! native_replies {
     )*}
 }
 native_replies!(bool, String, Guid,
+    reply::ServerPage,
+    reply::RegionsFound,
+    reply::FriendServers,
+    reply::PrivateServers,
     reply::OwnedServers,
     reply::ImportPicked,
     reply::ImportPreview,

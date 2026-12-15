@@ -10,6 +10,7 @@
 // itself (its "privateServers": each account asked with its own sign-in, the answers put together), each with who owns
 // it, how full it is, and a button for every account that can join it. Roblox's own page shows them one account at a
 // time. Joining is the app's launch, into the server by its access code.
+use bk_base::reply::{FriendInGame, FriendServers, PrivateServerRow, PrivateServers, ServerPage, ServerRow};
 use bk_base::cmd::Cmd;
 use std::time::{Duration, Instant};
 
@@ -37,13 +38,13 @@ pub struct Data {
     /// The game (its start place) the servers are of, what the app answered (None while the first answer is on its
     /// way), when, and whether an asking is under way.
     place: i64,
-    got: Option<Result<Value, String>>,
+    got: Option<Result<PrivateServers, String>>,
     at: Option<Instant>,
     loading: bool,
     /// Public servers: the rows so far and Roblox's mark for the next page; the order ("" and "most": fullest
     /// first, "fewest": emptiest first, both Roblox's; "ping", "fps": the rows here, sorted); whether the first page
     /// was asked for, whether a page is on its way, whether the last asking failed, and until when Roblox said to wait.
-    rows: Vec<Value>,
+    rows: Vec<ServerRow>,
     next: Option<String>,
     sort: &'static str,
     asked: bool,
@@ -52,7 +53,7 @@ pub struct Data {
     wait_until: Option<Instant>,
     /// Friends in this game: what the app answered ("friendServers": { friends, asked }; Err when it failed, None while
     /// the asking is on its way), when, and whether an asking is under way.
-    friends: Option<Result<Value, ()>>,
+    friends: Option<Result<FriendServers, ()>>,
     friends_at: Option<Instant>,
     friends_asking: bool,
     /// Roblox pushed that a friend came into this game or left it (read again, nothing the app kept answered), and
@@ -274,11 +275,8 @@ fn want_facts(r: &mut Root, cx: &mut Context<Root>) {
     let jobs: Vec<String> = page_rows(r)
         .into_iter()
         .chain(r.servers.rows.iter())
-        .filter(|v| {
-            let most = v.get("maxPlayers").and_then(Value::as_i64).unwrap_or(0);
-            most == 0 || v.get("playing").and_then(Value::as_i64).unwrap_or(0) < most
-        })
-        .map(|v| s(v, "jobId").to_string())
+        .filter(|v| v.max_players == 0 || v.playing < v.max_players)
+        .map(|v| v.job_id.clone())
         .filter(|j| !j.is_empty() && !r.servers.facts.contains_key(j) && seen.insert(j.clone()))
         // A few first, the cards in view: the answer comes once every server asked of is placed (40 took 5 to 6 s, and
         // no card showed where it was meanwhile); then more at a time.
@@ -325,7 +323,7 @@ fn want_facts(r: &mut Root, cx: &mut Context<Root>) {
 fn want_faces(r: &mut Root, cx: &mut Context<Root>) {
     let mut want: Vec<String> = Vec::new();
     for v in page_rows(r) {
-        for t in v.get("tokens").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+        for t in v.tokens.iter().map(String::as_str) {
             if !t.is_empty() && !r.servers.faces_asked.contains(t) && !want.iter().any(|w| w == t) {
                 want.push(t.to_string());
             }
@@ -357,8 +355,8 @@ const PLAYER_FACE: f32 = 24.;
 
 /// The players in a public server, as Roblox's own card shows them: their faces in a row, "+N" for the rest. Always
 /// the row's height, faces or not, so the cards stand level.
-fn players_row(sv: &Data, v: &Value, playing: i64, cx: &mut App) -> Div {
-    let tokens: Vec<&str> = v.get("tokens").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+fn players_row(sv: &Data, v: &ServerRow, playing: i64, cx: &mut App) -> Div {
+    let tokens: Vec<&str> = v.tokens.iter().map(String::as_str).collect();
     let rest = playing - tokens.len() as i64;
     div()
         .h(px(PLAYER_FACE))
@@ -395,7 +393,7 @@ fn load_public(r: &mut Root, more: bool, cx: &mut Context<Root>) {
         r.servers.next = None;
         r.servers.page = 0;
     }
-    let rx = link.call(Cmd::Servers { cursor: cursor.as_deref().map(str::to_string), fewest, place_id: place as i64 });
+    let rx = link.typed::<ServerPage>(Cmd::Servers { cursor: cursor.as_deref().map(str::to_string), fewest, place_id: place as i64 });
     cx.spawn(async move |this, cx| {
         let answer = rx.await;
         let _ = this.update(cx, |r, cx| {
@@ -405,9 +403,9 @@ fn load_public(r: &mut Root, more: bool, cx: &mut Context<Root>) {
             }
             r.servers.more = false;
             match answer {
-                Ok(Ok(v)) if v.get("busy").and_then(Value::as_bool) == Some(true) => {
+                Ok(Ok(v)) if v.busy => {
                     // (No wait given, or 0: 20 s, as Servers.tsx's `r.retryIn || 20`; 0 asked again every 400 ms.)
-                    let secs = v.get("retryIn").and_then(Value::as_u64).filter(|n| *n > 0).unwrap_or(20);
+                    let secs = v.retry_in.filter(|n| *n > 0).unwrap_or(20) as u64;
                     let until = Instant::now() + Duration::from_secs(secs);
                     r.servers.wait_until = Some(until);
                     r.servers.wait_more = more;
@@ -425,12 +423,12 @@ fn load_public(r: &mut Root, more: bool, cx: &mut Context<Root>) {
                 }
                 Ok(Ok(v)) => {
                     r.servers.wait_until = None;
-                    r.servers.left = v.get("left").and_then(Value::as_i64);
-                    let mut got = v.get("servers").and_then(Value::as_array).cloned().unwrap_or_default();
+                    r.servers.left = Some(v.left);
+                    let mut got = v.servers;
                     // (A page may repeat a server of the one before.)
-                    got.retain(|n| !r.servers.rows.iter().any(|o| o.get("jobId") == n.get("jobId")));
+                    got.retain(|n| !r.servers.rows.iter().any(|o| o.job_id == n.job_id));
                     r.servers.rows.extend(got);
-                    r.servers.next = v.get("next").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string);
+                    r.servers.next = v.next.filter(|n| !n.is_empty());
                     if !more {
                         r.servers.facts_paused = false;
                     }
@@ -514,7 +512,7 @@ pub fn want(r: &mut Root, place: i64, cx: &mut Context<Root>) {
     r.servers.loading = true;
     r.servers.private_ids = ids.clone();
     let fresh = std::mem::take(&mut r.servers.private_fresh);
-    let rx = link.call(Cmd::PrivateServers { fresh, place_id: place as i64, ids: ids.iter().map(|x| x.to_string()).collect() });
+    let rx = link.typed::<PrivateServers>(Cmd::PrivateServers { fresh, place_id: place as i64, ids: ids.iter().map(|x| x.to_string()).collect() });
     cx.spawn(async move |this, cx| {
         let got = match rx.await {
             Ok(Ok(v)) => Ok(v),
@@ -573,7 +571,7 @@ fn want_friends(r: &mut Root, place: i64, anew: bool, cx: &mut Context<Root>) {
     r.servers.friend_ids = ids.clone();
     let fresh = std::mem::take(&mut r.servers.friends_stale) || anew;
     let changed = std::mem::take(&mut r.servers.friends_changed);
-    let rx = link.call(Cmd::FriendServers { fresh, friends_changed: changed, place_id: place as i64, ids: ids.iter().map(|x| x.to_string()).collect() });
+    let rx = link.typed::<FriendServers>(Cmd::FriendServers { fresh, friends_changed: changed, place_id: place as i64, ids: ids.iter().map(|x| x.to_string()).collect() });
     cx.spawn(async move |this, cx| {
         let got = match rx.await {
             Ok(Ok(v)) => Ok(v),
@@ -602,7 +600,7 @@ pub fn friends_moved(r: &mut Root, places: &[crate::friends_live::Place]) {
         return;
     }
     let shown: Vec<i64> = match &r.servers.friends {
-        Some(Ok(v)) => v.get("friends").and_then(Value::as_array).map(|l| l.iter().filter_map(|f| f.get("userId").and_then(Value::as_i64)).collect()).unwrap_or_default(),
+        Some(Ok(v)) => v.friends.iter().map(|f| f.user_id).collect(),
         _ => Vec::new(),
     };
     if places.iter().any(|p| (p.kind == 2 && (p.place == place || p.root == place)) || shown.contains(&p.user)) {
@@ -629,7 +627,7 @@ pub fn feed_opened(r: &mut Root) {
 /// How many of the friends found are in this server.
 fn friends_in(sv: &Data, job: &str) -> usize {
     match &sv.friends {
-        Some(Ok(v)) => v.get("friends").and_then(Value::as_array).map_or(0, |l| l.iter().filter(|f| s(f, "jobId") == job).count()),
+        Some(Ok(v)) => v.friends.iter().filter(|f| f.job_id == job).count(),
         _ => 0,
     }
 }
@@ -676,9 +674,9 @@ fn friends(root: &Root, width: f32, cx: &mut Context<Root>) -> (Option<usize>, A
         Some(Err(())) => return (None, said(root.tr("srv.friendsError"), false).into_any_element()),
         Some(Ok(v)) => v,
     };
-    let list: Vec<Value> = answer.get("friends").and_then(Value::as_array).cloned().unwrap_or_default();
+    let list: Vec<FriendInGame> = answer.friends.clone();
     if list.is_empty() {
-        let asked = answer.get("asked").and_then(Value::as_i64).unwrap_or(0) > 0;
+        let asked = answer.asked > 0;
         return (Some(0), said(root.tr(if asked { "srv.friendsNone" } else { "srv.friendsNoAccount" }), false).into_any_element());
     }
     let (_, card_w) = grid_fit(width, 300., GRID_GAP);
@@ -686,15 +684,15 @@ fn friends(root: &Root, width: f32, cx: &mut Context<Root>) -> (Option<usize>, A
         .iter()
         .enumerate()
         .map(|(i, f)| {
-            let user = f.get("userId").and_then(Value::as_i64).unwrap_or(0);
-            let name = [s(f, "displayName"), s(f, "name")].into_iter().find(|n| !n.is_empty()).map_or_else(|| format!("#{user}"), str::to_string);
-            let handle = s(f, "name");
+            let user = f.user_id;
+            let name = [f.display_name.as_str(), f.name.as_str()].into_iter().find(|n| !n.is_empty()).map_or_else(|| format!("#{user}"), str::to_string);
+            let handle = f.name.as_str();
             // (@name and whose friend on lines of their own: on one line "friend of Main" was cut, review 3b.2.)
             let at = (!handle.is_empty()).then(|| format!("@{handle}"));
-            let whose = root.i18n.tv("srv.friendOf", &[("acc", s(f, "via"))]);
-            let job = s(f, "jobId").to_string();
+            let whose = root.i18n.tv("srv.friendOf", &[("acc", f.via.as_str())]);
+            let job = f.job_id.clone();
             // (Their own place, as the web page's f.placeId || placeId: a friend can be in one of the game's sub-places.)
-            let their_place = f.get("placeId").and_then(Value::as_i64).filter(|p| *p > 0);
+            let their_place = Some(f.place_id).filter(|p| *p > 0);
             let tip: SharedString = root.i18n.tv("srv.useFriendTip", &[("name", &name)]).into();
             block()
                     .w(px(card_w))
@@ -708,7 +706,7 @@ fn friends(root: &Root, width: f32, cx: &mut Context<Root>) -> (Option<usize>, A
                             Some(Ok(l)) => l.iter().find(|x| x.id == user).map(|x| x.face.clone()).unwrap_or_default(),
                             _ => String::new(),
                         };
-                        let url = Some(s(f, "avatarUrl")).filter(|u| !u.is_empty()).map(str::to_string).unwrap_or(known);
+                        let url = f.avatar_url.clone().filter(|u| !u.is_empty()).unwrap_or(known);
                         face_at(&url, &name, user, 44., cx)
                     })
                     .child(
@@ -888,7 +886,7 @@ fn recent(root: &Root, root_place: i64, width: f32, cx: &mut Context<Root>) -> O
 pub fn view(root: &Root, root_place: i64, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let (n_friends, friends_body) = friends(root, width, cx);
     let n_private = match &root.servers.got {
-        Some(Ok(v)) => v.get("servers").and_then(Value::as_array).map(Vec::len),
+        Some(Ok(v)) => Some(v.servers.len()),
         _ => None,
     };
     let place = if root_place > 0 { root_place } else { root.servers.place };
@@ -946,9 +944,8 @@ pub fn view(root: &Root, root_place: i64, width: f32, cx: &mut Context<Root>) ->
         .into_any_element()
 }
 
-fn full(v: &Value) -> bool {
-    let (n, most) = (v.get("playing").and_then(Value::as_i64).unwrap_or(0), v.get("maxPlayers").and_then(Value::as_i64).unwrap_or(0));
-    most > 0 && n >= most
+fn full(v: &ServerRow) -> bool {
+    v.full()
 }
 
 /// The accounts that would go in together (those picked that can play), and whether only servers with a seat for each
@@ -959,22 +956,22 @@ fn party_room(root: &Root) -> (i64, bool) {
 }
 
 /// The public servers loaded as they are listed: room for the party, the order picked, the country picked, full ones last.
-fn listed(root: &Root) -> Vec<&Value> {
+fn listed(root: &Root) -> Vec<&ServerRow> {
     let sv = &root.servers;
     let sort = if sv.sort.is_empty() { "most" } else { sv.sort };
     let (party, room) = party_room(root);
-    let mut rows: Vec<&Value> = sv
+    let mut rows: Vec<&ServerRow> = sv
         .rows
         .iter()
-        .filter(|v| !room || v.get("maxPlayers").and_then(Value::as_i64).unwrap_or(0) - v.get("playing").and_then(Value::as_i64).unwrap_or(0) >= party)
+        .filter(|v| !room || v.max_players - v.playing >= party)
         .collect();
     if sort == "ping" {
-        rows.sort_by_key(|v| v.get("ping").and_then(Value::as_i64).filter(|p| *p > 0).unwrap_or(i64::MAX));
+        rows.sort_by_key(|v| Some(v.ping).filter(|p| *p > 0).unwrap_or(i64::MAX));
     }
     if sort == "fps" {
-        rows.sort_by(|a, b| b.get("fps").and_then(Value::as_f64).unwrap_or(0.).total_cmp(&a.get("fps").and_then(Value::as_f64).unwrap_or(0.)));
+        rows.sort_by(|a, b| b.fps.total_cmp(&a.fps));
     }
-    let fact = |v: &Value| sv.facts.get(s(v, "jobId")).and_then(Option::as_ref);
+    let fact = |v: &ServerRow| sv.facts.get(v.job_id.as_str()).and_then(Option::as_ref);
     if sort == "new" {
         // (A server whose start Roblox didn't say goes after those it did.)
         rows.sort_by_key(|v| std::cmp::Reverse(fact(v).map(|f| f.started).unwrap_or(0)));
@@ -995,7 +992,7 @@ fn page_at(root: &Root, listed: usize) -> usize {
 }
 
 /// The servers of the page shown.
-fn page_rows(root: &Root) -> Vec<&Value> {
+fn page_rows(root: &Root) -> Vec<&ServerRow> {
     let rows = listed(root);
     let at = page_at(root, rows.len()) * PAGE;
     rows.into_iter().skip(at).take(PAGE).collect()
@@ -1099,7 +1096,7 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
         }
         row
     });
-    let open: Vec<String> = rows.iter().filter(|v| !full(v)).map(|v| s(v, "jobId").to_string()).filter(|j| !j.is_empty()).collect();
+    let open: Vec<String> = rows.iter().filter(|v| !full(v)).map(|v| v.job_id.clone()).filter(|j| !j.is_empty()).collect();
     let head = section_head(root.tr("srv.publicTitle"), (!rows.is_empty()).then_some(rows.len())).flex_wrap().gap(px(12.)).child(sorts).child(
         // A server with room, any of them.
         Button::new("srv-random", root.tr("srv.random")).icon("shuffle").small().disabled(open.is_empty()).on_click(cx.listener(move |r, _, _, cx| {
@@ -1128,16 +1125,16 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
         // Each server a card: how full it is, large, with its bar; the ping and frame rate under it; friends there; Join.
         // (Only the lines near the view are made once there are many: each More adds a page of Roblox's.)
         let (_, card_w) = grid_fit(width, 232., GRID_GAP);
-        let shown: Vec<&Value> = rows.iter().skip(page * PAGE).take(PAGE).copied().collect();
-        let key = crate::near::sig((page, rows.len(), shown.first().map(|v| s(v, "jobId").to_string())));
+        let shown: Vec<&ServerRow> = rows.iter().skip(page * PAGE).take(PAGE).copied().collect();
+        let key = crate::near::sig((page, rows.len(), shown.first().map(|v| v.job_id.clone())));
         let mut card = |i: usize| {
                 let v = shown[i];
                 let i = page * PAGE + i;
-                let (n, most) = (v.get("playing").and_then(Value::as_i64).unwrap_or(0), v.get("maxPlayers").and_then(Value::as_i64).unwrap_or(0));
+                let (n, most) = (v.playing, v.max_players);
                 let is_full = full(v);
-                let ping = v.get("ping").and_then(Value::as_i64).unwrap_or(0);
-                let fps = v.get("fps").and_then(Value::as_f64).unwrap_or(0.);
-                let job = s(v, "jobId").to_string();
+                let ping = v.ping;
+                let fps = v.fps;
+                let job = v.job_id.clone();
                 let here = friends_in(sv, &job);
                 let f = sv.facts.get(&job).and_then(Option::as_ref);
                 let cc = f.map(|f| f.cc.as_deref().unwrap_or_default().to_string()).filter(|c| !c.is_empty());
@@ -1251,16 +1248,16 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         Some(Err(why)) => return said(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]), false).into_any_element(),
         Some(Ok(v)) => v,
     };
-    let list = answer.get("servers").and_then(Value::as_array).cloned().unwrap_or_default();
+    let list = answer.servers.clone();
     if list.is_empty() {
-        let failed = answer.get("failed").and_then(Value::as_bool) == Some(true);
+        let failed = answer.failed;
         return said(root.tr(if failed { "ps.failed" } else { "ps.none" }), false).into_any_element();
     }
     // The accounts in use first (see in_use below). Their own servers lead, then the servers
     // they can join, then the other accounts' own servers (Roblox's order within each); then only the ones the search
     // words are found in: the name, the owner or an account that can join.
     let mine: std::collections::HashSet<i64> = root.accounts().iter().filter_map(|a| Some(a.user_id as i64)).filter(|u| *u > 0).collect();
-    let own = |v: &Value| v.get("ownerId").and_then(Value::as_i64).is_some_and(|o| mine.contains(&o));
+    let own = |v: &PrivateServerRow| mine.contains(&v.owner_id);
     // (The account whose Roblox tab is shown first: these servers are seen in it. Then the ones open in Roblox, then
     // the ones picked.)
     let tab_account = root.tabs.list.get(root.tabs.at).and_then(|t| t.account.clone());
@@ -1275,9 +1272,9 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     };
     let use_ids: std::collections::HashSet<String> = in_use.iter().map(|a| a.id.as_str().to_string()).collect();
     let use_users: std::collections::HashSet<i64> = in_use.iter().filter_map(|a| Some(a.user_id as i64)).filter(|u| *u > 0).collect();
-    let via_use = |v: &Value| v.get("viaIds").and_then(Value::as_array).is_some_and(|l| l.iter().filter_map(Value::as_str).any(|id| use_ids.contains(id)));
-    let rank = |v: &Value| {
-        if v.get("ownerId").and_then(Value::as_i64).is_some_and(|o| use_users.contains(&o)) {
+    let via_use = |v: &PrivateServerRow| v.via_ids.iter().any(|id| use_ids.contains(id));
+    let rank = |v: &PrivateServerRow| {
+        if use_users.contains(&v.owner_id) {
             0
         } else if via_use(v) {
             1
@@ -1291,18 +1288,15 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     list.sort_by_key(|v| rank(v));
     // On each card the accounts in use come first among those that can join.
     for v in &mut list {
-        let (Some(ids), Some(names)) = (v.get("viaIds").and_then(Value::as_array).cloned(), v.get("via").and_then(Value::as_array).cloned()) else { continue };
-        let mut pairs: Vec<(Value, Value)> = ids.into_iter().zip(names).collect();
-        pairs.sort_by_key(|(id, _)| !id.as_str().is_some_and(|id| use_ids.contains(id)));
-        let (ids, names): (Vec<Value>, Vec<Value>) = pairs.into_iter().unzip();
-        v["viaIds"] = Value::Array(ids);
-        v["via"] = Value::Array(names);
+        let mut pairs: Vec<(String, String)> = std::mem::take(&mut v.via_ids).into_iter().zip(std::mem::take(&mut v.via)).collect();
+        pairs.sort_by_key(|(id, _)| !use_ids.contains(id));
+        (v.via_ids, v.via) = pairs.into_iter().unzip();
     }
     let words = sv.search.as_ref().map(|e| crate::kit::input_text(e, cx).to_lowercase()).unwrap_or_default();
     if !words.is_empty() {
         list.retain(|v| {
-            let via = v.get("via").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-            [s(v, "name"), s(v, "owner"), s(v, "ownerName")].into_iter().chain(via).any(|t| t.to_lowercase().contains(&words))
+            let via = v.via.iter().map(String::as_str);
+            [v.name.as_str(), v.owner.as_str(), v.owner_name.as_str()].into_iter().chain(via).any(|t| t.to_lowercase().contains(&words))
         });
         if list.is_empty() {
             return said(root.tr("srv.privateNoMatch"), false).into_any_element();
@@ -1316,19 +1310,19 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .iter()
         .enumerate()
         .map(|(i, v)| {
-            let playing = v.get("playing").and_then(Value::as_i64).unwrap_or(0);
-            let most = v.get("maxPlayers").and_then(Value::as_i64).unwrap_or(0);
+            let playing = v.playing;
+            let most = v.max_players;
             let full = most > 0 && playing >= most;
-            let running = v.get("running").and_then(Value::as_bool).unwrap_or(false);
-            let server_id = v.get("id").and_then(Value::as_i64).unwrap_or(i as i64);
-            let code = s(v, "accessCode").to_string();
-            let owner_id = v.get("ownerId").and_then(Value::as_i64).unwrap_or(0);
+            let running = v.running;
+            let server_id = if v.id != 0 { v.id } else { i as i64 };
+            let code = v.access_code.clone();
+            let owner_id = v.owner_id;
             let is_own = own(v);
             // An own server's owner is one of the accounts: named as the app names it (hidden names stay hidden).
             let owner_account = if is_own { root.accounts().iter().find(|a| Some(a.user_id as i64) == Some(owner_id)).cloned() } else { None };
-            let owner = owner_account.as_ref().map_or_else(|| s(v, "owner").to_string(), |a| a.label.as_str().to_string());
-            let names: Vec<String> = v.get("via").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
-            let ids: Vec<String> = v.get("viaIds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+            let owner = owner_account.as_ref().map_or_else(|| v.owner.clone(), |a| a.label.as_str().to_string());
+            let names: Vec<String> = v.via.clone();
+            let ids: Vec<String> = v.via_ids.clone();
             let all = ids.len();
             let open = sv.priv_open.contains(&server_id) || all <= JOINS_SHOWN + 1;
             // A chip for each account that can join: its face and name, and it joins.
@@ -1411,13 +1405,13 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             } else {
                 tag(root.tr("srv.privEmpty"), MUTED, false)
             };
-            let face_url = owner_account.as_ref().map_or_else(|| s(v, "ownerPicture").to_string(), |a| a.avatar_url.as_deref().unwrap_or_default().to_string());
+            let face_url = owner_account.as_ref().map_or_else(|| v.owner_picture.clone(), |a| a.avatar_url.as_deref().unwrap_or_default().to_string());
             let owner_face = div()
                 .relative()
                 .flex_none()
                 .child(face_at(&face_url, &owner, owner_id, 44., cx))
                 .child(div().absolute().right(px(-3.)).bottom(px(-3.)).size(px(20.)).rounded_full().bg(c(GROUND)).flex().items_center().justify_center().child(icon("key", 11., c(FACE))));
-            let title = Some(s(v, "name")).filter(|n| !n.trim().is_empty()).map_or_else(|| root.tr("srv.privateUnnamed"), str::to_string);
+            let title = Some(v.name.as_str()).filter(|n| !n.trim().is_empty()).map_or_else(|| root.tr("srv.privateUnnamed"), str::to_string);
             block()
                 .w(px(card_w))
                 .p(px(14.))

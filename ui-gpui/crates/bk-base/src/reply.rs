@@ -71,6 +71,10 @@ pub enum CommandReply {
     ImportPreview(ImportPreview),
     ImportApplied(ImportApplied),
     OwnedServers(OwnedServers),
+    ServerPage(ServerPage),
+    RegionsFound(RegionsFound),
+    FriendServers(FriendServers),
+    PrivateServers(PrivateServers),
     Json(serde_json::Value),
 }
 
@@ -625,6 +629,118 @@ pub struct OwnedServerRow {
     pub account_id: String,
 }
 
+/// One public server of a game, as the server list gives it. `tokens`: Roblox's stand-ins for its players (their faces);
+/// `cc` and `city`: where it runs, once serverRegions has found it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ServerRow {
+    pub job_id: String,
+    pub playing: i64,
+    pub max_players: i64,
+    pub ping: i64,
+    pub fps: f64,
+    pub tokens: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cc: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+}
+
+impl ServerRow {
+    /// No seat left.
+    pub fn full(&self) -> bool {
+        self.max_players > 0 && self.playing >= self.max_players
+    }
+}
+
+/// servers: one page of a game's public servers and the mark for the next; `busy` when Roblox asked for a wait
+/// (`retry_in` seconds). `left`: server-list asks left before Roblox's limit.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ServerPage {
+    pub servers: Vec<ServerRow>,
+    pub next: Option<String>,
+    pub busy: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_in: Option<i64>,
+    pub left: i64,
+}
+
+/// A country the game's servers run in: its cities, how many servers and players there.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RegionCount {
+    pub cc: String,
+    pub cities: Vec<String>,
+    pub servers: i64,
+    pub players: i64,
+}
+
+/// serverRegions: the servers with where each runs, the countries, how many could not be placed, whether asking
+/// stopped (or Roblox blocks it here), and how many are still to ask about. `busy`: Roblox asked for a wait.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RegionsFound {
+    pub busy: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_in: Option<i64>,
+    pub servers: Vec<ServerRow>,
+    pub regions: Vec<RegionCount>,
+    pub unknown: i64,
+    pub stopped: bool,
+    pub blocked: bool,
+    pub more: i64,
+}
+
+/// friendServers: the accounts' friends in this game (`asked`: how many accounts were asked).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FriendServers {
+    pub asked: i64,
+    pub friends: Vec<FriendInGame>,
+}
+
+/// A friend in the game: their server and place, and the account they are a friend of (named as it reads now).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FriendInGame {
+    pub user_id: i64,
+    pub name: String,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+    pub job_id: String,
+    pub place_id: i64,
+    pub via: String,
+}
+
+/// privateServers: the game's private servers the accounts can join (`asked` accounts; `failed` when every one failed).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrivateServers {
+    pub asked: i64,
+    pub failed: bool,
+    pub servers: Vec<PrivateServerRow>,
+}
+
+/// One private server. `owner`: the owner's display name (or name); `running`: someone is in it now; `via` and
+/// `via_ids`: the accounts that can join it, names and ids side by side.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PrivateServerRow {
+    pub id: i64,
+    pub name: String,
+    pub owner: String,
+    pub owner_name: String,
+    pub owner_id: i64,
+    pub owner_picture: String,
+    pub running: bool,
+    pub access_code: String,
+    pub playing: i64,
+    pub max_players: i64,
+    pub via: Vec<String>,
+    pub via_ids: Vec<String>,
+}
+
 pub trait FromReply: Sized + Send + 'static {
     fn from_reply(reply: CommandReply) -> Result<Self, String>;
 }
@@ -702,6 +818,10 @@ native! {
     PresenceSkipped: PresenceSkipped,
     ThemeExported: ThemeExported,
     RobloxSession: RobloxSession,
+    ServerPage: ServerPage,
+    RegionsFound: RegionsFound,
+    FriendServers: FriendServers,
+    PrivateServers: PrivateServers,
     OwnedServers: OwnedServers,
     ImportPicked: ImportPicked,
     ImportPreview: ImportPreview,

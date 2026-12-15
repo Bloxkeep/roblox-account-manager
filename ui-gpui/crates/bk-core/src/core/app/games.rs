@@ -1,4 +1,5 @@
 // AppController.Games.cs: the game box: what a link, Place ID or name stands for, and the games kept (recent, pinned, saved).
+use bk_base::reply::{FriendInGame, FriendServers, PrivateServerRow, PrivateServers, RegionCount, RegionsFound, ServerPage, ServerRow};
 use bk_base::reply::{OwnedServerRow, OwnedServers};
 use crate::threads::Hold;
 use std::{
@@ -75,9 +76,22 @@ pub struct GamesState {
 /// How many players' faces a public server's card shows.
 pub const SERVER_FACES: usize = 6;
 
-pub fn server_json(s: &ServerInfo) -> Value {
+pub fn server_row(s: &ServerInfo) -> ServerRow {
     // (The card shows a few faces and "+N": more tokens would only be more pictures asked for.)
-    json!({ "jobId": s.job_id, "playing": s.playing, "maxPlayers": s.max_players, "ping": s.ping, "fps": s.fps, "tokens": s.player_tokens.iter().take(SERVER_FACES).collect::<Vec<_>>() })
+    ServerRow {
+        job_id: s.job_id.clone(),
+        playing: i64::from(s.playing),
+        max_players: i64::from(s.max_players),
+        ping: i64::from(s.ping),
+        fps: s.fps,
+        tokens: s.player_tokens.iter().take(SERVER_FACES).cloned().collect(),
+        cc: None,
+        city: None,
+    }
+}
+
+fn server_page(servers: &[ServerInfo], next: Option<String>) -> ServerPage {
+    ServerPage { servers: servers.iter().map(server_row).collect(), next, busy: false, retry_in: None, left: i64::from(roblox_api::server_list_left()) }
 }
 
 impl App {
@@ -251,14 +265,14 @@ impl App {
 
     /// A page of a game's public servers, kept a minute. left: how many more Roblox would give now (-1: unknown). When
     /// Roblox says to wait, busy with its seconds (retryIn); the window retries by itself then.
-    pub async fn servers(self: &Rc<Self>, place_id: i64, fewest_first: bool, cursor: Option<String>) -> Res<Value> {
+    pub async fn servers(self: &Rc<Self>, place_id: i64, fewest_first: bool, cursor: Option<String>) -> Res<ServerPage> {
         if place_id <= 0 {
             return Err(Fail::user(l::t("Invalid Place ID.")));
         }
         let key = (place_id, fewest_first, cursor.clone().unwrap_or_default());
         if let Some((servers, next, at)) = self.games.server_pages.borrow().get(&key) {
             if at.age_secs() < secs(SERVER_LIST_LIFETIME) {
-                return Ok(json!({ "servers": servers.iter().map(server_json).collect::<Vec<_>>(), "next": next, "busy": false, "left": roblox_api::server_list_left() }));
+                return Ok(server_page(servers, next.clone()));
             }
         }
         // (As a signed-in account when there is one: only then does Roblox give each server's players, for their faces.)
@@ -276,13 +290,13 @@ impl App {
                     }
                     pages.insert(key, (servers.clone(), next.clone(), Stamp::utc_now()));
                 }
-                Ok(json!({ "servers": servers.iter().map(server_json).collect::<Vec<_>>(), "next": next, "busy": false, "left": roblox_api::server_list_left() }))
+                Ok(server_page(&servers, next))
             }
             Err(ex) if ex.rate_limited() => {
                 // Roblox's Retry-After when it said, else 20 s (as the C#).
                 let retry_in = ex.retry_after().unwrap_or(Duration::from_secs(20)).as_secs_f64().ceil() as i32;
                 log::note(&format!("Servers: Roblox rate-limited the server list; the page waits {retry_in} s."));
-                Ok(json!({ "servers": [], "next": Value::Null, "busy": true, "retryIn": retry_in, "left": 0 }))
+                Ok(ServerPage { busy: true, retry_in: Some(i64::from(retry_in)), ..Default::default() })
             }
             Err(ex) => Err(ex),
         }
@@ -293,7 +307,7 @@ impl App {
     /// (the picked ones first), at most 60 servers, two at a time; a server found once is known for the run. `ask`: how
     /// many to ask about this time: the page asks a few, shows them, and asks for the rest ("more") while they show
     /// (every one of 60 was asked before the menu showed any).
-    pub async fn server_regions(self: &Rc<Self>, place_id: i64, preferred: &[Guid], ask: usize) -> Res<Value> {
+    pub async fn server_regions(self: &Rc<Self>, place_id: i64, preferred: &[Guid], ask: usize) -> Res<RegionsFound> {
         self.held_vault().ok_or_else(|| Fail::user(l::t("Bloxkeep is locked.")))?;
         if place_id <= 0 {
             return Err(Fail::user(l::t("Invalid Place ID.")));
@@ -306,29 +320,25 @@ impl App {
             return Err(Fail::user(l::t("Add an account first: Roblox says where a server is only to a signed-in account.")));
         };
         let first = self.servers(place_id, false, None).await?;
-        if first.get("busy").and_then(Value::as_bool) == Some(true) {
-            return Ok(json!({ "busy": true, "retryIn": first.get("retryIn").cloned().unwrap_or(json!(20)) }));
+        if first.busy {
+            return Ok(RegionsFound { busy: true, retry_in: Some(first.retry_in.unwrap_or(20)), ..Default::default() });
         }
-        let list = |v: &Value| v.get("servers").and_then(Value::as_array).cloned().unwrap_or_default();
-        let mut rows = list(&first);
-        if let Some(next) = first.get("next").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string)
+        let next = first.next.clone().filter(|n| !n.is_empty());
+        let mut rows = first.servers;
+        if let Some(next) = next
             && let Ok(more) = self.servers(place_id, false, Some(next)).await
         {
-            for r in list(&more) {
-                if !rows.iter().any(|o| o.get("jobId") == r.get("jobId")) {
+            for r in more.servers {
+                if !rows.iter().any(|o| o.job_id == r.job_id) {
                     rows.push(r);
                 }
             }
         }
         // A full server only answers "full" (gamejoin status 22) with no address, so it isn't asked.
-        let full = |r: &Value| {
-            let max = r.get("maxPlayers").and_then(Value::as_i64).unwrap_or(0);
-            max > 0 && r.get("playing").and_then(Value::as_i64).unwrap_or(0) >= max
-        };
         let pending: Vec<String> = rows
             .iter()
-            .filter(|r| !full(r))
-            .filter_map(|r| r.get("jobId").and_then(Value::as_str))
+            .filter(|r| !r.full())
+            .map(|r| r.job_id.as_str())
             .filter(|j| !j.is_empty())
             .take(60)
             .filter(|j| crate::core::server_regions::known(j).is_none() && !crate::core::server_regions::tried(j))
@@ -345,12 +355,12 @@ impl App {
         let mut regions: Vec<(String, Vec<String>, i64, i64)> = Vec::new();
         let mut unknown = 0;
         for row in rows.iter_mut() {
-            let job = row.get("jobId").and_then(Value::as_str).unwrap_or_default().to_string();
+            let job = row.job_id.clone();
             match crate::core::server_regions::known(&job) {
                 Some((cc, city)) => {
-                    let playing = row.get("playing").and_then(Value::as_i64).unwrap_or(0);
-                    row["cc"] = json!(cc);
-                    row["city"] = json!(city);
+                    let playing = row.playing;
+                    row.cc = Some(cc.clone());
+                    row.city = Some(city.clone());
                     match regions.iter_mut().find(|r| r.0 == cc) {
                         Some(r) => {
                             if !r.1.contains(&city) {
@@ -362,19 +372,21 @@ impl App {
                         None => regions.push((cc, vec![city], 1, playing)),
                     }
                 }
-                None if !full(row) && crate::core::server_regions::tried(&job) => unknown += 1,
+                None if !row.full() && crate::core::server_regions::tried(&job) => unknown += 1,
                 None => {}
             }
         }
         regions.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
-        Ok(json!({
-            "servers": rows,
-            "regions": regions.iter().map(|(cc, cities, n, players)| json!({ "cc": cc, "cities": cities, "servers": n, "players": players })).collect::<Vec<_>>(),
-            "unknown": if blocked { 0 } else { unknown },
-            "stopped": stopped.is_some() && !blocked,
-            "blocked": blocked,
-            "more": if stopped.is_some() { 0 } else { more },
-        }))
+        Ok(RegionsFound {
+            busy: false,
+            retry_in: None,
+            servers: rows,
+            regions: regions.into_iter().map(|(cc, cities, servers, players)| RegionCount { cc, cities, servers, players }).collect(),
+            unknown: if blocked { 0 } else { unknown },
+            stopped: stopped.is_some() && !blocked,
+            blocked,
+            more: if stopped.is_some() { 0 } else { more as i64 },
+        })
     }
 
     /// The Servers tab's servers (`jobs`, the ones on screen): each one's country and city, game version and start,
@@ -414,7 +426,7 @@ impl App {
     /// the server only when that friend's privacy lets them join. At most 3 accounts (selected first) to keep requests few.
     /// `fresh`: Roblox pushed that a friend came into or left the game (nothing kept is answered); `friends_changed`:
     /// that the accounts' friends changed (their lists are read again too).
-    pub async fn friend_servers(self: &Rc<Self>, place_id: i64, preferred: &[Guid], fresh: bool, friends_changed: bool) -> Res<Value> {
+    pub async fn friend_servers(self: &Rc<Self>, place_id: i64, preferred: &[Guid], fresh: bool, friends_changed: bool) -> Res<FriendServers> {
         let vault = self.held_vault().ok_or_else(|| Fail::user(l::t("Bloxkeep is locked.")))?;
         if place_id <= 0 {
             return Err(Fail::user(l::t("Invalid Place ID.")));
@@ -574,24 +586,27 @@ impl App {
     }
 
     /// The friends as the page gets them, with the account that saw each named as it reads now.
-    pub fn friend_servers_dto(&self, friends: &[FriendFound], asked: i32) -> Value {
-        json!({
-            "asked": asked,
-            "friends": friends.iter().map(|f| json!({
-                "userId": f.user_id,
-                "name": f.name,
-                "displayName": f.display_name,
-                "avatarUrl": f.avatar_url,
-                "jobId": f.job_id,
-                "placeId": f.place_id,
-                "via": self.find_account(f.via).map(|a| self.name_text(&a)).unwrap_or_default(),
-            })).collect::<Vec<_>>(),
-        })
+    pub fn friend_servers_dto(&self, friends: &[FriendFound], asked: i32) -> FriendServers {
+        FriendServers {
+            asked: i64::from(asked),
+            friends: friends
+                .iter()
+                .map(|f| FriendInGame {
+                    user_id: f.user_id,
+                    name: f.name.clone(),
+                    display_name: f.display_name.clone(),
+                    avatar_url: f.avatar_url.clone(),
+                    job_id: f.job_id.clone(),
+                    place_id: f.place_id,
+                    via: self.find_account(f.via).map(|a| self.name_text(&a)).unwrap_or_default(),
+                })
+                .collect(),
+        }
     }
 
     /// The game's private servers your accounts can join, for Browse servers. Roblox answers each account with its own
     /// list, so the selected accounts are asked (up to 6; none selected, 3 others), and each server lists who can join it.
-    pub async fn private_servers(self: &Rc<Self>, place_id: i64, selected: &[Guid], fresh: bool) -> Res<Value> {
+    pub async fn private_servers(self: &Rc<Self>, place_id: i64, selected: &[Guid], fresh: bool) -> Res<PrivateServers> {
         let vault = self.held_vault().ok_or_else(|| Fail::user(l::t("Bloxkeep is locked.")))?;
         if place_id <= 0 {
             return Err(Fail::user(l::t("Invalid Place ID.")));
@@ -799,27 +814,30 @@ impl App {
         }
     }
 
-    pub fn private_servers_dto(&self, servers: &[PrivateFound], asked: i32, failed: bool) -> Value {
-        json!({
-            "asked": asked,
-            "failed": failed,
-            "servers": servers.iter().map(|f| json!({
-                "id": f.server.id,
-                "name": f.server.name,
-                "owner": if !f.server.owner_display_name.is_empty() { &f.server.owner_display_name } else { &f.server.owner_name },
-                "ownerName": f.server.owner_name,
-                "ownerId": f.server.owner_id,
-                "ownerPicture": f.owner_picture,
-                // Someone is in it now (Roblox gives the running server's id).
-                "running": f.server.job_id.is_some() || f.server.playing > 0,
-                "accessCode": f.server.access_code,
-                "playing": f.server.playing,
-                "maxPlayers": f.server.max_players,
-                // Names and ids side by side (the page pairs them): an account gone from the vault drops from both.
-                "via": f.via.iter().filter_map(|id| self.find_account(*id)).map(|a| self.name_text(&a)).collect::<Vec<_>>(),
-                "viaIds": f.via.iter().filter(|id| self.find_account(**id).is_some()).map(|id| id.to_string()).collect::<Vec<_>>(),
-            })).collect::<Vec<_>>(),
-        })
+    pub fn private_servers_dto(&self, servers: &[PrivateFound], asked: i32, failed: bool) -> PrivateServers {
+        PrivateServers {
+            asked: i64::from(asked),
+            failed,
+            servers: servers
+                .iter()
+                .map(|f| PrivateServerRow {
+                    id: f.server.id,
+                    name: f.server.name.clone(),
+                    owner: if !f.server.owner_display_name.is_empty() { f.server.owner_display_name.clone() } else { f.server.owner_name.clone() },
+                    owner_name: f.server.owner_name.clone(),
+                    owner_id: f.server.owner_id,
+                    owner_picture: f.owner_picture.clone(),
+                    // Someone is in it now (Roblox gives the running server's id).
+                    running: f.server.job_id.is_some() || f.server.playing > 0,
+                    access_code: f.server.access_code.clone(),
+                    playing: i64::from(f.server.playing),
+                    max_players: i64::from(f.server.max_players),
+                    // Names and ids side by side (the page pairs them): an account gone from the vault drops from both.
+                    via: f.via.iter().filter_map(|id| self.find_account(*id)).map(|a| self.name_text(&a)).collect(),
+                    via_ids: f.via.iter().filter(|id| self.find_account(**id).is_some()).map(|id| id.to_string()).collect(),
+                })
+                .collect(),
+        }
     }
 
     pub async fn resolve_game(self: &Rc<Self>, input: &str) -> Res<Value> {
