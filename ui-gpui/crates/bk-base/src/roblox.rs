@@ -4872,6 +4872,112 @@ pub fn seen(cookie: &str, id: &str) -> Result<(), String> {
     post_ok(&format!("{CHAT}/mark-conversations"), &serde_json::json!({ "conversation_ids": [id] }), Some(cookie))
 }
 
+// ───────────────────────── party ─────────────────────────
+// Roblox's Party ("squads" inside Roblox) is not documented. These calls are the ones the Roblox app itself makes,
+// read from the app's scripts shipped with the player (ExtraContent/models/UniversalApp.rbxm, version-70bb79661b974de9):
+// the service "group-up/v1/" with "join-or-create-for-channel" (fields leaveExisting, squadLocation, partyAttemptId,
+// scheduledGroupUpId), "active-status", "invite" (invitedUserIds), "join", "leave", "reinvite"; a party belongs to a
+// chat (its "parent channel"), and its model has squadId, members, invitees, initiatorId, parentChannelId. The shape
+// of each answer is written to the log the first time it comes (its keys only, never its values).
+
+const PARTY: &str = "https://apis.roblox.com/group-up/v1";
+
+/// A party: its id, the chat it belongs to, who is in it, who was asked to it, and who started it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Party {
+    pub id: String,
+    pub channel: String,
+    pub members: Vec<i64>,
+    pub invited: Vec<i64>,
+    pub leader: i64,
+}
+
+/// The keys of an answer, nested ("squad.members[].userId"), never its values: how its shape is noted in the log.
+fn shape(v: &Value, at: &str, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                let here = if at.is_empty() { k.clone() } else { format!("{at}.{k}") };
+                out.push(here.clone());
+                shape(x, &here, out);
+            }
+        }
+        Value::Array(a) => {
+            if let Some(first) = a.first() {
+                shape(first, &format!("{at}[]"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn note_shape(what: &str, v: &Value) {
+    let mut keys = Vec::new();
+    shape(v, "", &mut keys);
+    keys.truncate(60);
+    crate::net::note_worked(&format!("Party: {what} answered with {}", keys.join(", ")));
+}
+
+/// The users of a list, given as numbers or as objects holding one (userId, user_id, id).
+fn user_ids(v: Option<&Value>) -> Vec<i64> {
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|x| {
+            x.as_i64()
+                .or_else(|| x.as_str().and_then(|s| s.parse().ok()))
+                .or_else(|| ["userId", "user_id", "id"].iter().find_map(|k| x.get(*k).and_then(|u| u.as_i64().or_else(|| u.as_str().and_then(|s| s.parse().ok())))))
+        })
+        .collect()
+}
+
+/// A party out of an answer: the object itself or the one under "squad".
+fn party_in(v: &Value) -> Option<Party> {
+    let s = ["squad", "activeSquad", "currentSquad"].iter().find_map(|k| v.get(*k).filter(|x| x.is_object())).unwrap_or(v);
+    let id = ["squadId", "id"].iter().find_map(|k| s.get(*k).map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string()))).filter(|x| !x.is_empty() && x != "null")?;
+    Some(Party {
+        id,
+        channel: s.get("parentChannelId").map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).unwrap_or_default(),
+        members: user_ids(s.get("members")),
+        invited: user_ids(s.get("invitees")),
+        leader: s.get("initiatorId").and_then(|x| x.as_i64().or_else(|| x.as_str().and_then(|t| t.parse().ok()))).unwrap_or(0),
+    })
+}
+
+/// The party the signed-in account is in now, if any.
+pub fn party_now(cookie: &str) -> Result<Option<Party>, String> {
+    let d = get(&format!("{PARTY}/active-status"), Some(cookie))?;
+    note_shape("active-status", &d);
+    Ok(party_in(&d))
+}
+
+/// Starts the party of a chat, or joins it when one is going (leaving any other party the account is in).
+pub fn party_start(cookie: &str, chat: &str) -> Result<Option<Party>, String> {
+    let d: Value = serde_json::from_str(&send_text("POST", &format!("{PARTY}/join-or-create-for-channel"), &serde_json::json!({ "channelId": chat, "leaveExisting": true }), Some(cookie))?).unwrap_or(Value::Null);
+    note_shape("join-or-create-for-channel", &d);
+    Ok(party_in(&d))
+}
+
+/// Asks people to the party.
+pub fn party_invite(cookie: &str, party: &str, people: &[i64]) -> Result<(), String> {
+    let d: Value = serde_json::from_str(&send_text("POST", &format!("{PARTY}/invite"), &serde_json::json!({ "squadId": party, "invitedUserIds": people }), Some(cookie))?).unwrap_or(Value::Null);
+    note_shape("invite", &d);
+    Ok(())
+}
+
+/// The scheduled parties the account signed up for: only read, its shape noted (the fields Roblox wants to make one
+/// are not known yet; they are the ones its list holds).
+pub fn party_planned(cookie: &str) -> Result<(), String> {
+    let d: Value = serde_json::from_str(&send_text("POST", &format!("{PARTY}/get-subscribed-scheduled-group-ups"), &serde_json::json!({}), Some(cookie))?).unwrap_or(Value::Null);
+    note_shape("get-subscribed-scheduled-group-ups", &d);
+    Ok(())
+}
+
+/// Leaves the party.
+pub fn party_leave(cookie: &str, party: &str) -> Result<(), String> {
+    post_ok(&format!("{PARTY}/leave"), &serde_json::json!({ "squadId": party }), Some(cookie))
+}
+
 /// A message in the account's inbox.
 #[derive(Clone, Debug, Default)]
 pub struct Letter {

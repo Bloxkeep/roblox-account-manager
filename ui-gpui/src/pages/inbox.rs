@@ -42,6 +42,9 @@ pub struct Data {
     renaming: bool,
     armed: Option<i64>,
     group_busy: bool,
+    /// The party the account is in (Roblox's Party, tied to a chat), as last read, and a party call under way.
+    party: Option<roblox::Party>,
+    party_busy: bool,
     letters: Option<Result<Vec<Letter>, String>>,
     notices: Option<Result<Vec<Notice>, String>>,
     deals: Option<Result<Vec<Deal>, String>>,
@@ -325,6 +328,7 @@ impl Data {
         self.reading = [false; 5];
         self.saying = false;
         self.group_busy = false;
+        self.party_busy = false;
         if let Some(m) = &mut self.making {
             m.busy = false;
         }
@@ -409,7 +413,10 @@ fn load(r: &mut Root, tab: usize, cx: &mut Context<Root>) {
         }};
     }
     match tab {
-        0 => read!(roblox::talks(&cookie, user), talks),
+        0 => {
+            read_party(r, cx);
+            read!(roblox::talks(&cookie, user), talks)
+        }
         // The messages read: the Inbox button counts what they hold unread, so its number is one to be found here.
         1 => {
             let rx = crate::requests::letters(cookie);
@@ -657,6 +664,77 @@ fn open_talk(r: &mut Root, id: String, cx: &mut Context<Root>) {
         .detach();
     }
     cx.notify();
+}
+
+/// The party the account is in now (a failure leaves the last one known).
+fn read_party(r: &mut Root, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r).filter(|s| !s.2.is_empty()) else { return };
+    let rx = roblox::run(move || {
+        let _ = roblox::party_planned(&cookie);
+        roblox::party_now(&cookie)
+    });
+    reply(rx, cx, move |r, got, cx| {
+        if r.inbox.of == user {
+            if let Ok(p) = got {
+                r.inbox.party = p;
+                cx.notify();
+            }
+        }
+    });
+}
+
+/// A party call for the open chat: start (or join) its party, ask the chat's people to it, or leave it.
+#[derive(Clone, Copy)]
+enum PartyMove {
+    Start,
+    Invite,
+    Leave,
+}
+
+fn party_move(r: &mut Root, what: PartyMove, cx: &mut Context<Root>) {
+    let (Some(chat), Some((_, user, cookie))) = (r.inbox.talk_at.clone(), friends::signed(r).filter(|s| !s.2.is_empty())) else { return };
+    if r.inbox.party_busy {
+        return;
+    }
+    let party = r.inbox.party.clone();
+    // The chat's people who aren't in the party or asked to it yet.
+    let people: Vec<i64> = match (&r.inbox.talks, &party) {
+        (Some(Ok(l)), Some(p)) => l.iter().find(|t| t.id == chat).map(|t| t.people.keys().copied().filter(|id| *id != user && !p.members.contains(id) && !p.invited.contains(id)).collect()).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    r.inbox.party_busy = true;
+    cx.notify();
+    let rx = roblox::run(move || -> Result<Option<roblox::Party>, String> {
+        match what {
+            PartyMove::Start => roblox::party_start(&cookie, &chat),
+            PartyMove::Invite => {
+                let p = party.ok_or_else(String::new)?;
+                roblox::party_invite(&cookie, &p.id, &people)?;
+                roblox::party_now(&cookie)
+            }
+            PartyMove::Leave => {
+                let p = party.ok_or_else(String::new)?;
+                roblox::party_leave(&cookie, &p.id).map(|()| None)
+            }
+        }
+    });
+    reply(rx, cx, move |r, got, cx| {
+        if r.inbox.of != user {
+            return;
+        }
+        r.inbox.party_busy = false;
+        match got {
+            Ok(p) => {
+                r.inbox.party = p;
+                // (An answer without the party in it: read what Roblox holds now.)
+                if matches!(what, PartyMove::Start) && r.inbox.party.is_none() {
+                    read_party(r, cx);
+                }
+            }
+            Err(why) => r.toast = Some((if why.is_empty() { "Roblox".into() } else { why }, "bad".into())),
+        }
+        cx.notify();
+    });
 }
 
 /// The open chat's lines, read (again); an answer for a chat no longer open is dropped.
@@ -1083,6 +1161,7 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
                         .gap(px(12.))
                         .child(round_face((!t.face.is_empty()).then(|| images::pic(&t.face, cx)).flatten(), &t.name, 36.))
                         .child(div().flex_1().min_w_0().text_size(px(T_GROUP)).font_weight(FontWeight::SEMIBOLD).truncate().child(t.name.clone()))
+                        .child(party_bar(root, t, cx))
                         .when(t.group, |d| {
                             d.child(
                                 IconButton::new("in-members", "users")
@@ -1118,6 +1197,25 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
         }
     };
     div().flex_1().min_h_0().px(px(PAGE_X)).pb(px(18.)).flex().gap(px(14.)).child(list).child(surface().flex_1().min_w_0().h_full().overflow_hidden().flex().flex_col().child(pane))
+}
+
+/// The open chat's party: Start party when the account is in none of this chat's, else how many are in it, Invite (the
+/// chat's people not in it or asked yet) and Leave.
+fn party_bar(root: &Root, t: &Talk, cx: &mut Context<Root>) -> Div {
+    let ib = &root.inbox;
+    let here = ib.party.as_ref().filter(|p| p.channel.is_empty() || p.channel == t.id);
+    let row = div().flex_none().flex().items_center().gap(px(8.)).when(ib.party_busy, |d| d.opacity(0.6));
+    match here {
+        None => row.child(Button::new("in-party-start", root.tr("party.start")).icon("users").small().disabled(ib.party_busy).on_click(cx.listener(|r, _, _, cx| party_move(r, PartyMove::Start, cx)))),
+        Some(p) => {
+            let others = t.people.keys().filter(|id| !p.members.contains(id) && !p.invited.contains(id)).count();
+            row.child(tint_pill(root.i18n.tv("party.in", &[("n", &p.members.len().max(1).to_string())]), OK))
+                .when(others > 0 && t.people.len() > 1, |d| {
+                    d.child(Button::new("in-party-invite", root.tr("party.invite")).icon("userPlus").small().disabled(ib.party_busy).on_click(cx.listener(|r, _, _, cx| party_move(r, PartyMove::Invite, cx))))
+                })
+                .child(Button::new("in-party-leave", root.tr("party.leave")).quiet().small().disabled(ib.party_busy).on_click(cx.listener(|r, _, _, cx| party_move(r, PartyMove::Leave, cx))))
+        }
+    }
 }
 
 /// The picker in the chat's place: friends to tick (found by name), and for a new group its name; then Create (two
