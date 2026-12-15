@@ -462,7 +462,13 @@ fn taskbar_click(h: HWND, msg: u32, wparam: WPARAM) -> Option<LRESULT> {
     static OPENED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     let just_opened = || OPENED_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1));
     let me = h as isize;
-    if msg == WM_SYSCOMMAND && wparam & 0xFFF0 == SC_RESTORE && !win_form::is_iconic(me) && !just_opened() && cursor_on_taskbar() {
+    // The taskbar's restore after it activated the minimised window, already opened as it was (maximised stays
+    // maximised): passed on, it made a maximised window its smaller size.
+    if msg == WM_SYSCOMMAND && wparam & 0xFFF0 == SC_RESTORE && !win_form::is_iconic(me) && just_opened() {
+        *OPENED_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        return Some(0);
+    }
+    if msg == WM_SYSCOMMAND && wparam & 0xFFF0 == SC_RESTORE && !win_form::is_iconic(me) && cursor_on_taskbar() {
         if win_form::foreground_window() == me {
             log::note("Main window: a click on its taskbar button came as restore while it was in front; put down instead.");
             // SAFETY: plain call on our window.
