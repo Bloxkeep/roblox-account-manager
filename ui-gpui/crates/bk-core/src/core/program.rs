@@ -278,6 +278,8 @@ pub fn main_core(args: &[String]) {
     CaptchaForm::cleanup_leftover_profiles();
     WebsiteTab::cleanup_leftovers();
     use_our_uninstaller();
+    // The copies the update watch and the uninstaller ran from in %TEMP% (each a whole copy of the program), once they are done.
+    crate::threads::run(super::uninstall::remove_old_copies);
     // Started again by an update in the background: what the last run handed over (also removed when not).
     let resume = relaunch::take(args);
     start_with_windows::keep_path_current();
@@ -401,9 +403,14 @@ pub(crate) fn wait_for_update_run(limit: Duration) {
 
 /// Before uninstalling: asks a running Bloxkeep to close and waits up to 10 s (of the hook's 30). Velopack already ends
 /// processes in the program folder; this covers one it couldn't see (running elevated): that one can't be asked either
-/// (no access), and the uninstall goes on without it.
-fn close_running_app() {
+/// (no access), and the uninstall goes on without it. Bloxkeep's uninstaller window (uninstall.rs) calls it too.
+pub fn close_running_app() {
     close_running_app_with(|| open_event(&instance_name(QUIT_EVENT)), || open_mutex(&instance_name(SINGLE_INSTANCE_MUTEX)));
+}
+
+/// A Bloxkeep runs (one started as administrator counts: its name is there, out of reach).
+pub fn app_running() -> bool {
+    !matches!(open_mutex(&instance_name(SINGLE_INSTANCE_MUTEX)), Opened::Missing)
 }
 
 pub fn close_running_app_with(open_quit: impl FnOnce() -> Opened, open_single: impl FnOnce() -> Opened) {
@@ -454,14 +461,15 @@ fn ask_to_delete_data(deadline: Instant) -> bool {
     picked == 1
 }
 
-/// Installed apps › Uninstall opens BloxkeepUninstall.exe rather than Velopack's bare one. Set at every start because an
-/// update rewrites the entry; nothing to do for the portable copy or a development build.
+/// Installed apps › Uninstall opens Bloxkeep's own uninstaller window (this program with --uninstall: uninstall.rs)
+/// rather than Velopack's bare one. Set at every start because an update rewrites the entry; nothing to do for the
+/// portable copy or a development build. (Until 1.1.11 it was BloxkeepUninstall.exe beside the app, a .NET program
+/// antivirus programs flagged; an entry still pointing at it, gone or quarantined, is pointed here.)
 fn use_our_uninstaller() {
     let Ok(exe) = std::env::current_exe() else { return };
     let Some(app_dir) = exe.parent() else { return };
-    let uninstaller = app_dir.join("BloxkeepUninstall.exe");
     let Some(root) = app_dir.parent() else { return };
-    if !uninstaller.exists() || !root.join("Update.exe").exists() {
+    if !root.join("Update.exe").exists() {
         return;
     }
     let key = match RegKey::open(Hive::CurrentUser, r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BloxkeepApp", true) {
@@ -490,7 +498,7 @@ fn use_our_uninstaller() {
             }
         }
     }
-    let command = format!("\"{}\"", uninstaller.display());
+    let command = format!("\"{}\" {}", exe.display(), super::uninstall::UNINSTALL_ARG);
     if key.get_string("UninstallString").as_deref() == Some(command.as_str()) {
         return;
     }

@@ -53,6 +53,9 @@ mod live;
 mod near;
 mod scrolled;
 mod shell;
+// Bloxkeep's uninstaller window and the "Updating Bloxkeep" window (Bloxkeep.exe --uninstall / --updating).
+#[cfg(feature = "core")]
+mod setup_window;
 mod shot;
 mod song;
 mod clean_ram;
@@ -88,6 +91,15 @@ fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some(clean_ram::SETUP_ARG) {
         std::process::exit(clean_ram::set_up_task());
+    }
+    // Installed apps › Uninstall, and the watch over an update's restart: their own window, nothing of the app (no
+    // single instance, no data folder touched before the person says so).
+    #[cfg(feature = "core")]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if core::uninstall::is_setup_run(&args) {
+            std::process::exit(setup_window::run(&args));
+        }
     }
     // (Where the heap goes, in error.log: always in the app, in a shot when asked.)
     #[cfg(feature = "core")]

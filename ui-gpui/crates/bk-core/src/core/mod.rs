@@ -92,6 +92,7 @@ pub mod totp;
 pub mod tool_page;
 pub mod tray_window;
 pub mod ui;
+pub mod uninstall;
 pub mod vault;
 pub mod vaults;
 pub mod web_tool_window;

@@ -75,16 +75,16 @@ if errorlevel 8 goto :fail
 
 rem The checks (ui-gpui\src\core\tests, each suite in its own process on throwaway data; the ones that need the
 rem network are left out): a failing one stops the build.
-echo [3/5] Checks and the uninstaller...
+echo [3/5] Checks...
 rem Through PowerShell's pipe: the app is a Windows program, so cmd would not show what it prints.
 powershell -NoProfile -Command "& .\artifacts\app\Bloxkeep.exe --core-suites --timeout=15 | Write-Host; exit $LASTEXITCODE"
 if errorlevel 1 goto :fail
-rem Bloxkeep's own installer and uninstaller windows (Installer\Setup\Setup.cs), compiled with the C# compiler that
-rem ships with Windows (.NET Framework 4.x), so they need nothing installed. Velopack does the work underneath them.
-rem The uninstaller travels inside the app; the app points Installed apps > Uninstall at it.
+rem Bloxkeep's own installer window (Installer\Setup\Setup.cs, step 5), compiled with the C# compiler that ships with
+rem Windows (.NET Framework 4.x), so it needs nothing installed. Velopack does the work underneath it. The uninstaller
+rem and the "Updating Bloxkeep" window are Bloxkeep.exe's own (--uninstall, --updating): no second program travels in
+rem the update package (the .NET BloxkeepUninstall.exe that did until 1.1.11 was flagged by antivirus programs).
 set CSC="%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /win32icon:RobloxManager\app.ico /win32manifest:Installer\Setup\app.manifest /resource:RobloxManager\app.ico,app.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll
 powershell -NoProfile -ExecutionPolicy Bypass -File Installer\Setup\info.ps1 %VERSION% || goto :fail
-%CSC% /out:artifacts\app\BloxkeepUninstall.exe Installer\Setup\Setup.cs artifacts\SetupInfo.cs || goto :fail
 
 if not "%REPO%"=="" (
   echo [4/5] Previous release, so updates only download what changed...

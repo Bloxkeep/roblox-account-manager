@@ -18,11 +18,11 @@ use super::{
 };
 use crate::core::{
     anti_afk, app_updater,
-    base::{Fail, Res, Stamp, new_guid},
+    base::{Fail, Res, Stamp},
     l, log, prefs,
     relaunch::{self, State},
     rt, ui,
-    vault::{self, Vault},
+    vault::Vault,
     whats_new,
 };
 
@@ -635,35 +635,20 @@ fn is_io_error(ex: &Fail) -> bool {
     matches!(ex, Fail::Other(m) if m.contains("(os error "))
 }
 
-/// The watch over the restart: the installer's program, run from a %TEMP% copy since the program folder is about to be
-/// replaced. It shows "Updating Bloxkeep to x" (unless quiet); if this process doesn't quit it goes away; if Bloxkeep
-/// isn't up again after a minute or so it removes the hand-over (the key) and starts Bloxkeep itself.
+/// The watch over the restart: this program again, run from a %TEMP% copy since the program folder is about to be
+/// replaced (uninstall.rs, setup_window.rs). It shows "Updating Bloxkeep to x" (unless quiet); if this process doesn't
+/// quit it goes away; if Bloxkeep isn't up again after a minute or so it removes the hand-over (the key) and starts
+/// Bloxkeep itself.
 fn watch_update(version: Option<&str>, show_window: bool) {
     let result = (|| -> std::io::Result<()> {
-        // AppContext.BaseDirectory, without its last separator.
         let app_dir = std::env::current_exe()?.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let source = app_dir.join("BloxkeepUninstall.exe");
-        let root = app_dir.parent().map(|p| p.to_path_buf());
-        let (true, Some(root)) = (source.is_file(), root) else {
-            log::note("Update: no watch over the restart, BloxkeepUninstall.exe not found beside the app.");
+        // (A development build has no install folder round it: nothing installs there, nothing to watch.)
+        let Some(root) = app_dir.parent().filter(|r| r.join("Update.exe").is_file()).map(|p| p.to_path_buf()) else {
+            log::note("Update: no watch over the restart, no Update.exe above the app.");
             return Ok(());
         };
-        let dir = std::env::temp_dir().join(format!("Bloxkeep-Updating-{}", &new_guid().simple().to_string()[..8]));
-        std::fs::create_dir_all(&dir)?;
-        let copy = dir.join("BloxkeepUpdating.exe");
-        std::fs::copy(&source, &copy)?;
-        let mut command = std::process::Command::new(&copy);
-        command.current_dir(&dir);
-        command.args(["--updating", version.unwrap_or(""), "--lang", &l::language(), "--wait-pid", &std::process::id().to_string()]);
-        command.arg("--app").arg(root.join("Bloxkeep.exe"));
-        command.arg("--data").arg(vault::data_dir());
-        if !show_window {
-            command.arg("--quiet");
-        }
-        command.spawn()?; // Process.Start(info)?.Dispose(): not waited for
-        Ok(())
+        crate::core::uninstall::start_update_watch(version, &l::language(), &root, !show_window)
     })();
-    // IOException or UnauthorizedAccessException or Win32Exception.
     if let Err(ex) = result {
         log::write(&ex);
     }

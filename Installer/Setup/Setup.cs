@@ -3,8 +3,9 @@
 //   Bloxkeep-Setup-Offline.exe   has Velopack's installer embedded: choose a folder (any drive) › progress › done.
 //   Bloxkeep-Setup.exe           the same window built with Installer\Web\Web.cs (/define:WEB): downloads the newest
 //                                Bloxkeep-Setup-Offline.exe while installing, so it never changes (see Web.cs).
-//   BloxkeepUninstall.exe        the same program without either, shipped inside the app (current\) and set as the
-//                                Installed apps uninstall command: confirm, optionally delete the accounts › progress › done.
+//   BloxkeepUninstall.exe        the same program without either: shipped inside the app until 1.1.11 as the Installed
+//                                apps uninstall command. Antivirus programs flagged it, so Bloxkeep.exe has that window
+//                                itself now (--uninstall, ui-gpui/src/setup_window.rs) and this build of it is unused.
 // Accounts and settings live apart from the program, in %LOCALAPPDATA%\Bloxkeep. build.bat compiles this with the
 // csc.exe that ships with Windows (.NET Framework 4.x, so C# 5): it runs on every Windows 10/11 as it is.
 //
@@ -49,31 +50,10 @@ namespace BloxkeepSetup
             T.Vi = PickVietnamese(Arg(args, "--lang"));
             bool silent = Has(args, "--silent");
             string shot = Arg(args, "--shot");
-            // Started by the app for "Restart to update": the "Updating Bloxkeep" window (run from a copy in %TEMP%).
-            string updating = Arg(args, "--updating");
-            bool uninstall = updating == null && (Has(args, "--uninstall") || !Ops.HasPayload);
-
-            // The watch over an update installed in the background: no window (see UpdateWatch).
-            if (updating != null && shot == null && Has(args, "--quiet"))
-            {
-                new UpdateWatch(args, updating).Run(null);
-                Ops.RemoveTempCopy();
-                return 0;
-            }
-
-            if (uninstall && shot == null && Arg(args, "--root") == null)
-            {
-                // Windows › Apps runs the uninstaller inside the program folder, which is about to be deleted: carry on
-                // from a copy in %TEMP%.
-                string root = Ops.RootOf(Path.GetDirectoryName(Application.ExecutablePath)) ?? Ops.ExistingInstall();
-                if (root == null)
-                {
-                    if (!silent)
-                        Message(T.S("Bloxkeep isn't installed on this PC.", "Máy này chưa cài Bloxkeep."));
-                    return 3;
-                }
-                return Ops.RelaunchFromTemp(root, args);
-            }
+            // The uninstaller is Bloxkeep.exe's own since 1.1.11 (--uninstall: its window, ui-gpui/src/setup_window.rs);
+            // asked to uninstall, this hands over to it (or, for an older install, to the BloxkeepUninstall.exe it has).
+            if (Has(args, "--uninstall") || !Ops.HasPayload)
+                return Ops.HandOverUninstall(args, silent);
 
             bool first;
             using (var only = new Mutex(true, @"Local\Bloxkeep.Setup", out first))
@@ -85,42 +65,9 @@ namespace BloxkeepSetup
                 {
                     AllowSetForegroundWindow(-1);
                     activate.Set();
-                    Ops.RemoveTempCopy();
                     return 1;
                 }
                 Activate = activate;
-                if (updating != null)
-                {
-                    var window = new SetupWindow(false, null, updating) { Watch = new UpdateWatch(args, updating) };
-                    if (shot != null)
-                        return window.SaveShot(shot, Arg(args, "--page"));
-                    Application.Run(window);
-                    Ops.RemoveTempCopy();
-                    return 0;
-                }
-                if (uninstall)
-                {
-                    string root = Arg(args, "--root") ?? @"D:\Bloxkeep";
-                    int code;
-                    if (shot != null)
-                        code = new SetupWindow(true, root).SaveShot(shot, Arg(args, "--page"));
-                    else if (silent)
-                    {
-                        bool told = Ops.CountsOnline;
-                        string age = Ops.InstallAge(), app = Ops.InstalledVersion(root);
-                        code = Ops.Uninstall(root, Has(args, "--delete-data"));
-                        if (code == 0 && told)
-                            Ops.SayRemoved(null, age, app);
-                    }
-                    else
-                    {
-                        var window = new SetupWindow(true, root);
-                        Application.Run(window);
-                        code = window.Result;
-                    }
-                    Ops.RemoveTempCopy();
-                    return code;
-                }
 
                 string target = Arg(args, "--installto");
                 if (target != null)
@@ -144,7 +91,7 @@ namespace BloxkeepSetup
                         return 5;
                     }
                 }
-                var form = new SetupWindow(false, null);
+                var form = new SetupWindow();
                 if (shot != null)
                     return form.SaveShot(shot, Arg(args, "--page"));
                 Application.Run(form);
@@ -158,7 +105,7 @@ namespace BloxkeepSetup
         [DllImport("user32.dll")]
         static extern bool AllowSetForegroundWindow(int processId);
 
-        static void Message(string text)
+        internal static void Message(string text)
         {
             Prompt.Ask(null, text, "OK", null);
         }
@@ -200,127 +147,6 @@ namespace BloxkeepSetup
         }
     }
 
-    /// <summary>
-    /// The watch over an update's restart (the app starts it as it quits: AppController.WatchUpdate). Waits for that
-    /// run to end, then for Bloxkeep to be up again. When it isn't in time (the install failed, the new version
-    /// crashed), it removes the vault key's hand-over, which mustn't wait on disk, and starts Bloxkeep itself.
-    /// </summary>
-    sealed class UpdateWatch
-    {
-        public const int Back = 0, Stayed = 1, NotBack = 2;
-        static readonly TimeSpan QuitWait = TimeSpan.FromSeconds(30), StartWait = TimeSpan.FromSeconds(30), InstallLimit = TimeSpan.FromMinutes(10);
-
-        readonly int _pid;
-        readonly string _app, _handOver, _version;
-        readonly bool _quiet;
-
-        public UpdateWatch(string[] args, string version)
-        {
-            int.TryParse(Program.Arg(args, "--wait-pid"), out _pid);
-            _app = Program.Arg(args, "--app");
-            string data = Program.Arg(args, "--data");
-            _handOver = data != null ? Path.Combine(data, "resume.bin") : null;
-            _version = version;
-            _quiet = Program.Has(args, "--quiet");
-        }
-
-        /// <summary>Back, Stayed (the old run didn't quit) or NotBack. <paramref name="slow"/> runs when it starts Bloxkeep itself.</summary>
-        public int Run(Action slow)
-        {
-            if (!OldRunEnded())
-                return Stayed;
-            // Velopack installs the update now and starts the new version.
-            if (WaitForApp(TimeSpan.FromSeconds(_quiet ? 90 : 60), true))
-                return Back;
-            if (_handOver != null)
-            {
-                try { File.Delete(_handOver); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-            if (slow != null)
-                slow();
-            if (_app == null || !File.Exists(_app))
-                return NotBack;
-            try
-            {
-                var info = new ProcessStartInfo(_app) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(_app) };
-                // In the background it comes back in the tray, saying it needs unlocking (the app's Relaunch.AfterUpdate).
-                if (_quiet)
-                    info.Arguments = "--after-update \"" + _version + "\"";
-                Process.Start(info).Dispose();
-            }
-            catch (System.ComponentModel.Win32Exception)
-            {
-                return NotBack;
-            }
-            return WaitForApp(StartWait, false) ? Back : NotBack;
-        }
-
-        bool OldRunEnded()
-        {
-            var clock = Stopwatch.StartNew();
-            if (_pid <= 0)
-            {
-                // Not told which run: Bloxkeep's single-instance name going away.
-                while (Ops.AppRunning())
-                {
-                    if (clock.Elapsed > QuitWait)
-                        return false;
-                    Thread.Sleep(150);
-                }
-                return true;
-            }
-            Process old;
-            try { old = Process.GetProcessById(_pid); }
-            catch (ArgumentException) { return true; } // gone already
-            using (old)
-            {
-                while (!old.WaitForExit(150))
-                {
-                    // Its close was refused: the app removes the hand-over at once and stays open.
-                    if ((_handOver != null && !File.Exists(_handOver)) || clock.Elapsed > QuitWait)
-                        return false;
-                }
-            }
-            return true;
-        }
-
-        /// <summary>Bloxkeep holds its single-instance name within <paramref name="wait"/> (longer while its install is still at work).</summary>
-        bool WaitForApp(TimeSpan wait, bool whileInstalling)
-        {
-            var clock = Stopwatch.StartNew();
-            while (true)
-            {
-                if (Ops.AppRunning())
-                {
-                    Thread.Sleep(700); // its window comes up meanwhile
-                    return true;
-                }
-                if (clock.Elapsed > wait && !(whileInstalling && clock.Elapsed < InstallLimit && Installing()))
-                    return false;
-                Thread.Sleep(250);
-            }
-        }
-
-        /// <summary>Velopack's Update.exe of this install still at work (a large update, a slow disk).</summary>
-        bool Installing()
-        {
-            if (_app == null)
-                return false;
-            string update = Path.Combine(Path.GetDirectoryName(_app), "Update.exe");
-            bool found = false;
-            foreach (Process p in Process.GetProcessesByName("Update"))
-            {
-                try { found |= string.Equals(p.MainModule.FileName, update, StringComparison.OrdinalIgnoreCase); }
-                catch (System.ComponentModel.Win32Exception) { }
-                catch (InvalidOperationException) { } // ended meanwhile
-                finally { p.Dispose(); }
-            }
-            return found;
-        }
-    }
-
     /// <summary>English and Vietnamese, like the app.</summary>
     static class T
     {
@@ -336,8 +162,6 @@ namespace BloxkeepSetup
         public static readonly string LocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         public static readonly string DefaultDir = Path.Combine(LocalAppData, "BloxkeepApp");
         public static readonly string VelopackLog = Path.Combine(LocalAppData, "velopack", "velopack.log");
-        /// <summary>Where Velopack's Update.exe writes how an update was installed.</summary>
-        public static readonly string UpdateLog = Path.Combine(LocalAppData, "velopack", "velopack_BloxkeepApp.log");
 
         /// <summary>Accounts and settings, as the app finds them: never inside the program folder, which uninstalling
         /// deletes whole.</summary>
@@ -362,224 +186,6 @@ namespace BloxkeepSetup
                 }
                 return Path.Combine(LocalAppData, "Bloxkeep");
             }
-        }
-
-        public static bool HasData { get { return File.Exists(Path.Combine(DataDir, "vault.rmv")); } }
-
-        /// <summary>
-        /// Settings › Bloxkeep › Add me to the online count, as the app saved it (on unless turned off): read before
-        /// uninstalling, which may delete prefs.json.
-        /// </summary>
-        public static bool CountsOnline
-        {
-            get
-            {
-                try
-                {
-                    string prefs = Path.Combine(DataDir, "prefs.json");
-                    return !File.Exists(prefs) || !System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(prefs), "\"countOnline\"\\s*:\\s*false");
-                }
-                catch (Exception)
-                {
-                    return false;
-                }
-            }
-        }
-
-        /// <summary>The id the app counts this PC under (AppController.OnlineIdForThisPc): Windows' id for the PC, hashed.</summary>
-        static string OnlineId()
-        {
-            try
-            {
-                using (var hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
-                using (var key = hive.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography"))
-                {
-                    string guid = key == null ? null : key.GetValue("MachineGuid") as string;
-                    if (string.IsNullOrEmpty(guid) || guid.Trim().Length == 0)
-                        return null;
-                    using (var sha = System.Security.Cryptography.SHA256.Create())
-                    {
-                        byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes("bloxkeep-online:" + guid.Trim().ToLowerInvariant()));
-                        var hex = new StringBuilder();
-                        for (int i = 0; i < 16; i++)
-                            hex.Append(hash[i].ToString("x2"));
-                        return hex.ToString();
-                    }
-                }
-            }
-            catch (Exception)
-            {
-                return null;
-            }
-        }
-
-        /// <summary>How long this PC has had Bloxkeep, as the app says it in its beats (AppController.InstallAge): "new"
-        /// under a day, "week" under a week, else "old", from when the data folder was made; null without one.</summary>
-        public static string InstallAge()
-        {
-            try
-            {
-                if (!Directory.Exists(DataDir))
-                    return null;
-                double days = (DateTime.UtcNow - Directory.GetCreationTimeUtc(DataDir)).TotalDays;
-                return days < 1 ? "new" : days < 7 ? "week" : "old";
-            }
-            catch (Exception)
-            {
-                return null;
-            }
-        }
-
-        /// <summary>The version installed in a folder, as Velopack wrote it (current\sq.version); null if unread.</summary>
-        public static string InstalledVersion(string root)
-        {
-            try
-            {
-                var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(root, @"current\sq.version")),
-                    "<version>([0-9A-Za-z.+-]{1,30})</version>");
-                return m.Success ? m.Groups[1].Value : null;
-            }
-            catch (Exception)
-            {
-                return null;
-            }
-        }
-
-        /// <summary>
-        /// Tells Bloxkeep's Discord bot this PC removed Bloxkeep, with the reason picked (or none), how long it had it and
-        /// the version removed (each null if unknown): it only counts how many of each per day. Only for someone who
-        /// counts online; a few seconds at most, nothing if offline.
-        /// </summary>
-        public static void SayRemoved(string why, string age, string app)
-        {
-            string id = OnlineId();
-            if (id == null)
-                return;
-            try
-            {
-                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
-                string url = Environment.GetEnvironmentVariable("BLOXKEEP_ONLINE_URL");
-                var request = (HttpWebRequest)WebRequest.Create(string.IsNullOrEmpty(url) ? "https://bloxkeep-bot.bloxkeep-app.workers.dev/online/ping" : url);
-                request.Method = "POST";
-                request.ContentType = "application/json";
-                request.Timeout = request.ReadWriteTimeout = 4000;
-                byte[] body = Encoding.UTF8.GetBytes("{\"id\":\"" + id + "\",\"gone\":true,\"removed\":true" + (why == null ? "" : ",\"why\":\"" + why + "\"")
-                    + (age == null ? "" : ",\"age\":\"" + age + "\"") + (app == null ? "" : ",\"app\":\"" + app + "\"") + "}");
-                request.ContentLength = body.Length;
-                using (var stream = request.GetRequestStream())
-                    stream.Write(body, 0, body.Length);
-                using (request.GetResponse()) { }
-            }
-            catch (Exception)
-            {
-                // Offline, or the bot not answering: not counted.
-            }
-        }
-
-        /// <summary>
-        /// The app's error log (the older part too), its last part, ready to send: Roblox cookies, Discord webhooks,
-        /// e-mail addresses, long tokens, this PC's user and machine names, and every word of an account's name, display
-        /// name, alias or id are blanked out. The names are known only by the marks the app keeps beside the vault
-        /// (name-marks.txt, a hash of each word), so without that file there is nothing to send; null then, or if unread.
-        /// </summary>
-        public static string ReadLog()
-        {
-            try
-            {
-                string marksFile = Path.Combine(DataDir, "name-marks.txt");
-                if (!File.Exists(marksFile))
-                    return null;
-                var marks = new HashSet<string>(File.ReadAllLines(marksFile), StringComparer.OrdinalIgnoreCase);
-                var text = new StringBuilder();
-                foreach (string name in new[] { "error.log.1", "error.log" })
-                {
-                    string file = Path.Combine(DataDir, name);
-                    if (!File.Exists(file))
-                        continue;
-                    using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                    using (var reader = new StreamReader(stream, Encoding.UTF8))
-                        text.Append(reader.ReadToEnd());
-                }
-                string log = text.ToString();
-                if (log.Trim().Length == 0)
-                    return null;
-                if (log.Length > 190000)
-                {
-                    log = log.Substring(log.Length - 190000);
-                    int line = log.IndexOf('\n');
-                    if (line >= 0)
-                        log = log.Substring(line + 1);
-                }
-                log = Regex.Replace(log, @"_\|WARNING:-DO-NOT-SHARE-THIS[^\s""']*", "[cookie]");
-                log = Regex.Replace(log, @"https?://(?:[a-z]+\.)?discord(?:app)?\.com/api/webhooks/\S+", "[webhook]", RegexOptions.IgnoreCase);
-                log = Regex.Replace(log, @"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[email]");
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                {
-                    log = Regex.Replace(log, @"[\p{L}\p{N}_]{3,}", delegate (Match m)
-                    {
-                        byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes("bloxkeep-name:" + m.Value.ToLowerInvariant()));
-                        var hex = new StringBuilder(64);
-                        foreach (byte b in hash)
-                            hex.Append(b.ToString("x2"));
-                        return marks.Contains(hex.ToString()) ? "[account]" : m.Value;
-                    });
-                }
-                foreach (string own in new[] { Environment.UserName, Environment.MachineName })
-                    if (!string.IsNullOrEmpty(own) && own.Length >= 3)
-                        log = Regex.Replace(log, Regex.Escape(own), own == Environment.UserName ? "[user]" : "[pc]", RegexOptions.IgnoreCase);
-                log = Regex.Replace(log, @"[A-Za-z0-9+/=_-]{60,}", "[token]");
-                return log;
-            }
-            catch (Exception)
-            {
-                return null;
-            }
-        }
-
-        /// <summary>Sends the error log (ReadLog) to Bloxkeep's bug reports, saying it came from an uninstall and why;
-        /// a few seconds at most, nothing if offline.</summary>
-        public static void SendLog(string why, string app, string log)
-        {
-            try
-            {
-                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
-                string url = Environment.GetEnvironmentVariable("BLOXKEEP_FEEDBACK_URL");
-                var request = (HttpWebRequest)WebRequest.Create(string.IsNullOrEmpty(url) ? "https://bloxkeep-feedback.bloxkeep-app.workers.dev/feedback" : url);
-                request.Method = "POST";
-                request.ContentType = "application/json";
-                request.Timeout = request.ReadWriteTimeout = 10000;
-                string text = "Bloxkeep was uninstalled (reason: " + (why ?? "none given") + "). Its error log, sent from the uninstaller.";
-                var json = new StringBuilder("{\"kind\":\"bug\",\"text\":").Append(Json(text));
-                if (app != null)
-                    json.Append(",\"app\":").Append(Json(app));
-                json.Append(",\"windows\":").Append(Json("Windows " + Environment.OSVersion.Version));
-                json.Append(",\"language\":").Append(Json(T.Vi ? "vi" : "en"));
-                json.Append(",\"log\":").Append(Json(log)).Append('}');
-                byte[] body = Encoding.UTF8.GetBytes(json.ToString());
-                request.ContentLength = body.Length;
-                using (var stream = request.GetRequestStream())
-                    stream.Write(body, 0, body.Length);
-                using (request.GetResponse()) { }
-            }
-            catch (Exception)
-            {
-                // Offline, or the service not answering: not sent.
-            }
-        }
-
-        static string Json(string s)
-        {
-            var b = new StringBuilder("\"");
-            foreach (char c in s)
-            {
-                if (c == '"' || c == '\\')
-                    b.Append('\\').Append(c);
-                else if (c < ' ')
-                    b.Append("\\u").Append(((int)c).ToString("x4"));
-                else
-                    b.Append(c);
-            }
-            return b.Append('"').ToString();
         }
 
 #if WEB
@@ -919,91 +525,52 @@ namespace BloxkeepSetup
             return total;
         }
 
-        /// <summary>Installed apps › Uninstall opens Bloxkeep's uninstaller window instead of Velopack's bare one (the app
-        /// sets this again at every start, in case an update rewrote it).</summary>
+        /// <summary>Installed apps › Uninstall opens Bloxkeep's uninstaller window (Bloxkeep.exe --uninstall, since
+        /// 1.1.11) instead of Velopack's bare one; the app sets this again at every start, in case an update rewrote it.
+        /// An older version has no such switch: it keeps the entry it sets itself.</summary>
         static void UseOurUninstaller(string root)
         {
-            string uninstaller = Path.Combine(root, "current", UninstallerName);
-            if (!File.Exists(uninstaller))
+            string app = Path.Combine(root, "current", "Bloxkeep.exe");
+            if (!File.Exists(app) || File.Exists(Path.Combine(root, "current", UninstallerName)))
                 return;
             using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey, true))
             {
                 if (k == null)
                     return;
-                k.SetValue("UninstallString", "\"" + uninstaller + "\"");
-                k.SetValue("QuietUninstallString", "\"" + uninstaller + "\" --silent");
+                k.SetValue("UninstallString", "\"" + app + "\" --uninstall");
+                k.SetValue("QuietUninstallString", "\"" + app + "\" --uninstall --silent");
             }
-        }
-
-        public static int RelaunchFromTemp(string root, string[] args)
-        {
-            string dir = Path.Combine(Path.GetTempPath(), "Bloxkeep-Uninstall-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            Directory.CreateDirectory(dir);
-            string copy = Path.Combine(dir, UninstallerName);
-            File.Copy(Application.ExecutablePath, copy);
-            string line = "--uninstall --root \"" + root + "\" --lang " + (T.Vi ? "vi" : "en");
-            if (Program.Has(args, "--silent"))
-                line += " --silent";
-            if (Program.Has(args, "--delete-data"))
-                line += " --delete-data";
-            Process.Start(new ProcessStartInfo(copy, line) { UseShellExecute = false, WorkingDirectory = dir }).Dispose();
-            return 0;
-        }
-
-        /// <summary>The copy in %TEMP% can't delete itself while it runs: a moment after it ends, cmd does.</summary>
-        public static void RemoveTempCopy()
-        {
-            string dir = Path.GetDirectoryName(Application.ExecutablePath);
-            string name = Path.GetFileName(dir);
-            if (!(name.StartsWith("Bloxkeep-Uninstall-", StringComparison.Ordinal) || name.StartsWith("Bloxkeep-Updating-", StringComparison.Ordinal))
-                || !Same(Path.GetDirectoryName(dir), Path.GetTempPath()))
-                return;
-            var info = new ProcessStartInfo("cmd.exe", "/C choice /C Y /N /D Y /T 3 >NUL & rmdir /s /q \"" + dir + "\"");
-            info.UseShellExecute = false;
-            info.CreateNoWindow = true;
-            info.WorkingDirectory = Path.GetTempPath();
-            Process.Start(info).Dispose();
         }
 
         /// <summary>
-        /// Closes Bloxkeep and has Velopack remove the program (folder, shortcuts, Installed apps entry). The app's own
-        /// uninstall step reads BLOXKEEP_UNINSTALL_DATA and deletes the accounts and settings too when asked.
+        /// Installed apps › Uninstall, or this program asked to uninstall: Bloxkeep.exe's own uninstaller (--uninstall)
+        /// does it, or the BloxkeepUninstall.exe an install from before 1.1.11 has (its Bloxkeep.exe doesn't know it).
         /// </summary>
-        public static int Uninstall(string root, bool deleteData)
+        public static int HandOverUninstall(string[] args, bool silent)
         {
-            CloseRunningApp();
-            RemoveStartupEntry();
-            var info = new ProcessStartInfo(Path.Combine(root, "Update.exe"), "--uninstall --silent");
-            info.UseShellExecute = false;
-            info.CreateNoWindow = true;
-            info.WorkingDirectory = Path.GetTempPath();
-            info.EnvironmentVariables["BLOXKEEP_UNINSTALL_DATA"] = deleteData ? "delete" : "keep";
-            int code;
-            using (Process p = Process.Start(info))
+            string root = Program.Arg(args, "--root") ?? RootOf(Path.GetDirectoryName(Application.ExecutablePath)) ?? ExistingInstall();
+            string current = root == null ? null : Path.Combine(root, "current");
+            string old = current == null ? null : Path.Combine(current, UninstallerName);
+            string app = current == null ? null : Path.Combine(current, "Bloxkeep.exe");
+            string line = (T.Vi ? "--lang vi" : "--lang en") + (silent ? " --silent" : "") + (Program.Has(args, "--delete-data") ? " --delete-data" : "");
+            string run = old != null && File.Exists(old) ? old : app != null && File.Exists(app) ? app : null;
+            if (run == null)
             {
-                if (!p.WaitForExit(180000))
-                    return -2;
-                code = p.ExitCode;
+                if (!silent)
+                    Program.Message(T.S("Bloxkeep isn't installed on this PC.", "Máy này chưa cài Bloxkeep."));
+                return 3;
             }
-            // Velopack removes the folder itself a few seconds after it ends.
-            for (int i = 0; i < 40 && Directory.Exists(root); i++)
-                Thread.Sleep(250);
-            return code;
-        }
-
-        /// <summary>Settings › Start with Windows' entry (the app's StartWithWindows): gone with the app.</summary>
-        static void RemoveStartupEntry()
-        {
+            if (run == app)
+                line = "--uninstall " + line;
             try
             {
-                using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
-                    if (run != null)
-                        run.DeleteValue("Bloxkeep", false);
-                using (var approved = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", true))
-                    if (approved != null)
-                        approved.DeleteValue("Bloxkeep", false);
+                Process.Start(new ProcessStartInfo(run, line) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() }).Dispose();
+                return 0;
             }
-            catch (Exception) { }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                return 5;
+            }
         }
     }
 
@@ -1257,22 +824,12 @@ namespace BloxkeepSetup
     sealed class SetupWindow : Form
     {
         public int Result = 1;
-        readonly bool _uninstall;
-        readonly string _root;
         readonly string _existing;
         readonly float _k;
         readonly Panel _body = new Panel();
         readonly Panel _footer = new Panel();
         string _page, _target, _error;
-        bool _deleteData, _openApp = true;
-        /// <summary>Whether this PC counts online (read before uninstalling); whether the removal was told already.</summary>
-        bool _countsOnline, _removalTold;
-        /// <summary>"broken" once "It didn't work" was picked, so closing before saying what still counts it.</summary>
-        string _why;
-        /// <summary>How long this PC had Bloxkeep and the version removed, read before uninstalling (which may delete both).</summary>
-        string _removedAge, _removedApp;
-        string _log;
-        bool _logSent;
+        bool _openApp = true;
         Bar _bar;
         Label _status, _sub;
         /// <summary>The web installer's Cancel, while it downloads.</summary>
@@ -1285,16 +842,8 @@ namespace BloxkeepSetup
         /// <summary>Drawn to a picture (--shot): nothing is watched or run.</summary>
         bool _shooting;
 
-        /// <summary>The version "Restart to update" is installing (the "Updating Bloxkeep" window), else null.</summary>
-        readonly string _updatingTo;
-        /// <summary>What that window watches.</summary>
-        public UpdateWatch Watch;
-
-        public SetupWindow(bool uninstall, string root, string updatingTo = null)
+        public SetupWindow()
         {
-            _uninstall = uninstall;
-            _root = root;
-            _updatingTo = updatingTo;
             // The screen's scale, read without creating the window: a window made this early ignores StartPosition
             // and opens in Windows' default corner.
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
@@ -1322,20 +871,9 @@ namespace BloxkeepSetup
             _body.BackColor = Theme.Bg;
             Controls.Add(_body);
             Controls.Add(_footer);
-            if (updatingTo != null)
-            {
-                // Only a moment on screen: no buttons, a smaller window.
-                _footer.Visible = false;
-                ClientSize = new Size(S(600), S(214));
-                ShowPage("updating");
-                return;
-            }
-            if (!uninstall)
-            {
-                _existing = Ops.ExistingInstall();
-                _target = _existing ?? Ops.DefaultDir;
-            }
-            ShowPage(uninstall ? "uninstall" : "choose");
+            _existing = Ops.ExistingInstall();
+            _target = _existing ?? Ops.DefaultDir;
+            ShowPage("choose");
         }
 
         int S(float px) { return (int)Math.Round(px * _k); }
@@ -1422,8 +960,6 @@ namespace BloxkeepSetup
                 Update();
                 Fade(true);
             }
-            if (_page == "updating" && !_shooting)
-                WatchForNewVersion();
             if (Program.Activate != null)
                 _activateWait = ThreadPool.RegisterWaitForSingleObject(Program.Activate, delegate
                 {
@@ -1444,7 +980,7 @@ namespace BloxkeepSetup
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             // Not while Velopack is busy: closing then would leave a half-done install.
-            if (_page == "installing" || _page == "removing")
+            if (_page == "installing")
             {
                 e.Cancel = true;
 #if WEB
@@ -1459,8 +995,6 @@ namespace BloxkeepSetup
             }
             else if (_activateWait != null)
                 _activateWait.Unregister(null);
-            if (!e.Cancel && _page == "removed")
-                SendLogOnce(_why);
             base.OnFormClosing(e);
             if (!e.Cancel && Visible && !_shooting && e.CloseReason != CloseReason.WindowsShutDown && e.CloseReason != CloseReason.TaskManagerClosing)
                 Fade(false);
@@ -1496,7 +1030,7 @@ namespace BloxkeepSetup
         void ShowPage(string page)
         {
             _page = page;
-            Text = _updatingTo != null ? "Bloxkeep" : _uninstall ? T.S("Uninstall Bloxkeep", "Gỡ cài đặt Bloxkeep") : T.S("Bloxkeep Setup", "Cài đặt Bloxkeep");
+            Text = T.S("Bloxkeep Setup", "Cài đặt Bloxkeep");
             SuspendLayout();
             foreach (Control c in new List<Control>(Ctrls(_body)))
                 c.Dispose();
@@ -1513,11 +1047,6 @@ namespace BloxkeepSetup
                 case "installing": Installing(); break;
                 case "installed": Installed(); break;
                 case "failed": Failed(); break;
-                case "uninstall": Confirm(); break;
-                case "removing": Removing(); break;
-                case "removed": Removed(); break;
-                case "updating": Updating(); break;
-                case "updateSlow": UpdateSlow(); break;
             }
             ResumeLayout();
         }
@@ -1834,7 +1363,7 @@ namespace BloxkeepSetup
 
         void Failed()
         {
-            Header("problem", _uninstall ? T.S("Bloxkeep wasn't removed", "Chưa gỡ được Bloxkeep") : T.S("Setup didn't finish", "Cài đặt chưa xong"), _uninstall ? _root : _target, true);
+            Header("problem", T.S("Setup didn't finish", "Cài đặt chưa xong"), _target, true);
             var text = Para(_error ?? "", S(112), Theme.Text);
             if (_logHelps)
             {
@@ -1849,245 +1378,8 @@ namespace BloxkeepSetup
                 Add(log);
                 Para(Ops.VelopackLog, log.Bottom + S(6), Theme.Muted);
             }
-            CancelButton = Button(T.S("Close", "Đóng"), _uninstall, delegate { Close(); });
-            if (!_uninstall)
-                Button(T.S("Try again", "Thử lại"), true, delegate { _error = null; _logHelps = true; ShowPage("choose"); });
-        }
-
-        // ---- uninstaller pages -----------------------------------------------------------------------------------
-
-        void Confirm()
-        {
-            Header("logo", T.S("Uninstall Bloxkeep", "Gỡ cài đặt Bloxkeep"), VersionLine, true);
-            var what = Para(string.Format(T.S("This removes Bloxkeep from {0}, with its shortcuts and its Installed apps entry.",
-                "Bloxkeep sẽ được gỡ khỏi {0}, cùng shortcut và mục trong Installed apps."), _root), S(108), Theme.Text);
-            CancelButton = Button(T.S("Cancel", "Hủy"), false, delegate { Close(); });
-            Btn go = null;
-            if (Directory.Exists(Ops.DataDir))
-            {
-                var delete = new Check { Text = T.S("Also delete my accounts and settings", "Xóa luôn tài khoản và cài đặt"), ForeColor = Theme.Text, Box = Theme.Danger, Bounds = new Rectangle(S(30), what.Bottom + S(18), S(500), S(28)) };
-                Add(delete);
-                var detail = Para("", delete.Bottom + S(4), Theme.Muted);
-                detail.Left = S(60);
-                detail.MaximumSize = new Size(ClientSize.Width - S(92), 0);
-                Action show = delegate
-                {
-                    detail.Text = delete.Checked
-                        ? string.Format(T.S("Deletes the vault with your saved accounts, your settings and logs in {0}. This can't be undone. Backups you saved in another folder stay.",
-                            "Xóa vault chứa các tài khoản đã lưu, cài đặt và nhật ký trong {0}. Không khôi phục lại được. Các bản sao lưu ở thư mục khác vẫn còn."), Ops.DataDir)
-                        : string.Format(T.S("Kept in {0}, so installing Bloxkeep again picks up where you left off.",
-                            "Được giữ trong {0}, cài lại Bloxkeep là dùng tiếp như cũ."), Ops.DataDir);
-                    detail.ForeColor = delete.Checked ? Theme.DangerText : Theme.Muted;
-                    if (go != null)
-                    {
-                        go.Text = delete.Checked ? T.S("Uninstall and delete", "Gỡ và xóa dữ liệu") : T.S("Uninstall", "Gỡ cài đặt");
-                        go.Width = Math.Max(S(104), TextRenderer.MeasureText(go.Text, go.Font).Width + S(36));
-                        if (delete.Checked)
-                            go.Colors(Theme.Danger, Theme.DangerHover, Color.White);
-                        else
-                            go.Colors(Theme.Accent, Theme.AccentHover, Theme.Ink);
-                        LayoutFooter();
-                    }
-                };
-                delete.Checked = _deleteData;
-                delete.Changed += delegate { _deleteData = delete.Checked; show(); };
-                go = Button(T.S("Uninstall", "Gỡ cài đặt"), true, delegate { Remove(); });
-                show();
-            }
-            else
-            {
-                Para(T.S("No accounts are saved on this PC.", "Máy này không có tài khoản nào được lưu."), what.Bottom + S(14), Theme.Muted);
-                go = Button(T.S("Uninstall", "Gỡ cài đặt"), true, delegate { Remove(); });
-            }
-            if (Ops.AppRunning() && !_shooting)
-                Para(T.S("Bloxkeep is running; it will be closed.", "Bloxkeep đang chạy; nó sẽ được đóng lại."), S(300) - S(28), Theme.Muted);
-        }
-
-        /// <summary>Lines the footer buttons up again after one changed width.</summary>
-        void LayoutFooter()
-        {
-            int right = ClientSize.Width - S(32);
-            var buttons = new List<Control>(Ctrls(_footer));
-            buttons.Sort(delegate (Control a, Control b) { return b.Left.CompareTo(a.Left); });
-            foreach (Control c in buttons)
-            {
-                c.Left = right - c.Width;
-                right = c.Left - S(10);
-            }
-        }
-
-        void Remove()
-        {
-            bool delete = _deleteData;
-            _countsOnline = Ops.CountsOnline;
-            _removedAge = Ops.InstallAge();
-            _removedApp = Ops.InstalledVersion(_root);
-            _log = _shooting ? null : Ops.ReadLog();
-            ShowPage("removing");
-            Work(delegate { return Ops.Uninstall(_root, delete); }, delegate (int code)
-            {
-                if (code == 0)
-                    ShowPage("removed");
-                else
-                {
-                    _error = string.Format(T.S("Uninstalling stopped with code {0}. The setup log below says why.",
-                        "Gỡ cài đặt dừng lại với mã {0}. Nhật ký cài đặt bên dưới ghi lý do."), code);
-                    ShowPage("failed");
-                }
-            });
-        }
-
-        void Removing()
-        {
-            Header("logo", T.S("Removing Bloxkeep", "Đang gỡ Bloxkeep"), _root, false);
-            _status = Para(_deleteData ? T.S("Removing the program and your data…", "Đang gỡ chương trình và xóa dữ liệu…") : T.S("Removing the program…", "Đang gỡ chương trình…"), S(118), Theme.Text);
-            _bar = new Bar { Bounds = new Rectangle(S(32), S(146), ClientSize.Width - S(64), S(8)), Value = -1 };
-            Add(_bar);
-        }
-
-        void Removed()
-        {
-            Header("ok", T.S("Bloxkeep was removed", "Đã gỡ Bloxkeep"), _root, true);
-            bool kept = Ops.HasData;
-            Para(kept
-                ? string.Format(T.S("Your accounts and settings are still in {0}, so installing Bloxkeep again picks up where you left off.",
-                    "Tài khoản và cài đặt vẫn còn trong {0}, cài lại Bloxkeep là dùng tiếp như cũ."), Ops.DataDir)
-                : _deleteData ? T.S("Your accounts and settings were deleted too.", "Tài khoản và cài đặt cũng đã được xóa.")
-                : T.S("Thanks for using Bloxkeep.", "Cảm ơn bạn đã dùng Bloxkeep."), S(112), Theme.Text);
-            Button(T.S("Close", "Đóng"), true, delegate { TellRemoved(_why); Result = 0; Close(); });
-            // The error log (names taken out) goes with the window closing, with the reason picked; said here, not asked.
-            if (_log != null || _shooting)
-                Para(T.S("Bloxkeep's error log (no account names) is sent to help fix what went wrong.",
-                    "Nhật ký lỗi của Bloxkeep (đã bỏ tên tài khoản) được gửi đi để sửa lỗi."), S(296), Theme.Muted);
-            // Why, if they like (only asked of someone who counts online): one click, then the window closes.
-            if (!_countsOnline && !_shooting)
-                return;
-            Label ask = Para(T.S("Why did you remove it? (optional)", "Vì sao bạn gỡ Bloxkeep? (không bắt buộc)"), S(184), Theme.Muted);
-            List<Control> first = null;
-            first = Reasons(new[]
-            {
-                new[] { "broken", T.S("It didn't work for me", "Không dùng được") },
-                new[] { "unneeded", T.S("I don't need it any more", "Không cần nữa") },
-                new[] { "hard", T.S("Too hard to use", "Khó dùng quá") },
-                new[] { "other", T.S("Something else", "Lý do khác") },
-            }, delegate(string why)
-            {
-                if (why != "broken")
-                {
-                    TellRemoved(why);
-                    Result = 0;
-                    Close();
-                    return;
-                }
-                // "It didn't work": what didn't, in one more click ("Something else" stays plain "broken").
-                _why = "broken";
-                foreach (Control c in first)
-                {
-                    _body.Controls.Remove(c);
-                    c.Dispose();
-                }
-                ask.Text = T.S("What didn't work?", "Phần nào không dùng được?");
-                Reasons(new[]
-                {
-                    new[] { "signin", T.S("Couldn't sign in", "Không đăng nhập được") },
-                    new[] { "launch", T.S("Roblox didn't open or join", "Roblox không mở, không vào game") },
-                    new[] { "antivirus", T.S("Antivirus blocked or deleted it", "Bị diệt virus chặn hoặc xoá") },
-                    new[] { "broken", T.S("Something else", "Lỗi khác") },
-                }, delegate(string what) { TellRemoved(what); Result = 0; Close(); });
-            });
-        }
-
-        /// <summary>A row of reasons under the question, wrapped to the window: a click picks one.</summary>
-        List<Control> Reasons(string[][] reasons, Action<string> pick)
-        {
-            var made = new List<Control>();
-            int x = S(32), y = S(212);
-            foreach (string[] reason in reasons)
-            {
-                string why = reason[0];
-                var b = new Btn(Theme.Field, Theme.FieldHover, Theme.Text) { Text = reason[1], Font = new Font("Segoe UI", 9.25f) };
-                b.Size = new Size(TextRenderer.MeasureText(b.Text, b.Font).Width + S(28), S(32));
-                if (x + b.Width > ClientSize.Width - S(32))
-                {
-                    x = S(32);
-                    y += S(40);
-                }
-                b.Location = new Point(x, y);
-                b.Click += delegate { pick(why); };
-                Add(b);
-                made.Add(b);
-                x += b.Width + S(8);
-            }
-            return made;
-        }
-
-        /// <summary>The removal told once, with its reason if one was picked (the window closing without one: none).</summary>
-        void TellRemoved(string why)
-        {
-            SendLogOnce(why);
-            if (_removalTold || !_countsOnline || _shooting)
-                return;
-            _removalTold = true;
-            Ops.SayRemoved(why, _removedAge, _removedApp);
-        }
-
-        /// <summary>The error log sent once (never from a screenshot run).</summary>
-        void SendLogOnce(string why)
-        {
-            if (_logSent || _log == null || _shooting)
-                return;
-            _logSent = true;
-            Ops.SendLog(why, _removedApp, _log);
-        }
-
-        // ---- "Restart to update" ----------------------------------------------------------------------------------
-
-        void Updating()
-        {
-            Header("logo", T.S("Updating Bloxkeep", "Đang cập nhật Bloxkeep"), string.Format(T.S("To version {0}", "Lên phiên bản {0}"), _updatingTo), false);
-            Para(T.S("Bloxkeep opens again by itself in a few seconds, as it was. Your Roblox windows keep running.",
-                "Bloxkeep sẽ tự mở lại sau vài giây, y như cũ. Các cửa sổ Roblox vẫn chạy bình thường."), S(106), Theme.Muted);
-            _bar = new Bar { Bounds = new Rectangle(S(32), S(166), ClientSize.Width - S(64), S(8)), Value = -1 };
-            Add(_bar);
-        }
-
-        void UpdateSlow()
-        {
-            _footer.Visible = true;
-            ClientSize = new Size(S(600), S(300));
-            Header("problem", T.S("Bloxkeep hasn't opened again yet", "Bloxkeep chưa mở lại"), string.Format(T.S("Version {0}", "Phiên bản {0}"), _updatingTo), false);
-            var text = Para(T.S("It's taking longer than usual, so it's being started again. If it still doesn't open, start it from the Start menu or the Desktop shortcut; your accounts are safe.",
-                "Lâu hơn bình thường nên Bloxkeep đang được mở lại. Nếu vẫn chưa mở, hãy mở từ Start menu hoặc shortcut trên Desktop; tài khoản của bạn vẫn an toàn."), S(106), Theme.Text);
-            var log = new LinkLabel { Text = T.S("Open the update log", "Mở nhật ký cập nhật"), AutoSize = true, LinkBehavior = LinkBehavior.HoverUnderline, Location = new Point(S(32), text.Bottom + S(12)) };
-            log.LinkColor = log.VisitedLinkColor = Theme.Accent;
-            log.ActiveLinkColor = Theme.AccentHover;
-            log.LinkClicked += delegate
-            {
-                try { Process.Start(new ProcessStartInfo("notepad.exe", "\"" + Ops.UpdateLog + "\"")).Dispose(); }
-                catch (System.ComponentModel.Win32Exception) { }
-            };
-            Add(log);
-            CancelButton = Button(T.S("Close", "Đóng"), true, delegate { Close(); });
-        }
-
-        /// <summary>
-        /// Closes the "Updating" window once the new version is up, or when the old run didn't quit after all (the
-        /// app says why). When it isn't up after a minute, says so while the watch starts it again.
-        /// </summary>
-        void WatchForNewVersion()
-        {
-            UpdateWatch watch = Watch ?? new UpdateWatch(new string[0], _updatingTo);
-            var worker = new Thread(delegate ()
-            {
-                int result = watch.Run(delegate { OnWindow(delegate { ShowPage("updateSlow"); }); });
-                OnWindow(delegate
-                {
-                    if (result != UpdateWatch.NotBack)
-                        Close();
-                });
-            });
-            worker.IsBackground = true;
-            worker.Start();
+            CancelButton = Button(T.S("Close", "Đóng"), false, delegate { Close(); });
+            Button(T.S("Try again", "Thử lại"), true, delegate { _error = null; _logHelps = true; ShowPage("choose"); });
         }
 
         void OnWindow(MethodInvoker action)
@@ -2140,11 +1432,6 @@ namespace BloxkeepSetup
             {
                 _target = Ops.ProgramFolderIn(@"D:\");
                 ShowPage("choose");
-            }
-            else if (page == "delete")
-            {
-                _deleteData = true;
-                ShowPage("uninstall");
             }
             else if (page != null)
             {
