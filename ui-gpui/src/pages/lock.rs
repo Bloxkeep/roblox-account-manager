@@ -34,17 +34,14 @@ pub struct Data {
 }
 
 // ───────────────────────── the opening ───────────────────────── Opening Bloxkeep, once a run, on the first password
-// screen: as the web page did it (app.js lockIntro, app.css .lock-intro;:, and: GPUI's, which only popped the logo out
-// on the card). The logo stands alone in the middle of the window and bounces there for a second: a squash, a hop that
-// grows it half again, a landing, a smaller hop. Then the card opens out around it from a logo-sized tile while the
-// logo flies up to its place on the card, shrinking back; the dots come up, and the lines step in under the logo one
-// after another. The same times and curves as the page's.
+// screen, where the window's opening leaves off (entrance.rs: bricks fallen into the logo, which has hopped and stands
+// still at BIG in the middle). Bricks fly out from behind it to the card's outline and melt into its edge as the card
+// fills in behind them; the logo flies up to its place on the card, shrinking back to its own size; the dots come up,
+// and the lines step in under the logo one after another.
 
-/// The bounce, then the rest.
-const BOUNCE_MS: f32 = 1000.;
-const OPENING_MS: f32 = BOUNCE_MS + 1500.;
-/// The logo's size during the bounce's second half and until it flies (the page's BIG).
-const BIG: f32 = 1.5;
+const OPENING_MS: f32 = 1700.;
+/// The logo's size as the window's opening leaves it (1 = its own 72 px).
+const BIG: f32 = crate::entrance::BIG / 72.;
 
 static OPENING_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static OPENING_FROM: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -73,8 +70,8 @@ fn opening_ms(root: &Root, window: &Window) -> Option<f32> {
     }
     #[cfg(not(feature = "shot"))]
     {
-        // Under the window's start logo the logo stands still where that one stands, its own size: the opening starts
-        // as the window is seen, not as it is first drawn unseen (it was half over by then, and came in mid-hop).
+        // Until the window's opening (entrance.rs) hands over, the logo stands where that one leaves it, at its size:
+        // this one starts from there, not as the page is first drawn unseen under it.
         if !root.entered {
             return Some(0.);
         }
@@ -95,61 +92,98 @@ pub fn opening_plays(root: &Root) -> bool {
     up(root) && mode(root) != Mode::Pick && root.lock.updating != Some(true) && !OPENING_OVER.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The bouncing logo at `t` of its second: how wide and tall (1 = its own size) and how far off the ground.
-fn bounce(t: f32) -> (f32, f32, f32) {
-    // (when, wide, tall, lift, and the curve to the next: 0 the first press, 1 up, 2 down)
-    const K: [(f32, f32, f32, f32, u8); 7] = [
-        (0., 1., 1., 0., 0),
-        (0.12, 1.12, 0.86, 0., 1),
-        (0.4, BIG * 0.94, BIG * 1.06, 54., 2),
-        (0.62, BIG * 1.16, BIG * 0.82, 0., 1),
-        (0.78, BIG * 0.98, BIG * 1.03, 16., 2),
-        (0.9, BIG * 1.05, BIG * 0.95, 0., 1),
-        (1., BIG, BIG, 0., 1),
-    ];
-    let t = t.clamp(0., 1.);
-    let i = K.iter().rposition(|k| k.0 <= t).unwrap_or(0).min(K.len() - 2);
-    let (a, b) = (K[i], K[i + 1]);
-    let x = ((t - a.0) / (b.0 - a.0)).clamp(0., 1.);
-    let e = match a.4 {
-        0 => bezier(0.3, 0., 0.6, 1., x),
-        1 => bezier(0.2, 0.7, 0.35, 1., x),
-        _ => bezier(0.6, 0., 0.85, 0.45, x),
-    };
-    let mix = |p: f32, q: f32| p + (q - p) * e;
-    (mix(a.1, b.1), mix(a.2, b.2), mix(a.3, b.3))
+fn out_back(t: f32) -> f32 {
+    let (c1, c3) = (1.7, 2.7);
+    1. + c3 * (t - 1.).powi(3) + c1 * (t - 1.).powi(2)
+}
+
+fn out_cubic(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
+}
+
+/// The bricks that make the card's outline, along its edge (a `w`×`h` box): where each lands, when it leaves the
+/// logo (round the logo, so they go out as a ring), and its colour (the logo's slates, a yellow one now and then).
+fn edge_bricks(w: f32, h: f32) -> Vec<(f32, f32, f32, u32)> {
+    const STEP: f32 = 38.;
+    let mut places = Vec::new();
+    let mut x = 24.;
+    while x <= w - 24. {
+        places.push((x, 0.));
+        places.push((x, h));
+        x += STEP;
+    }
+    let mut y = 24. + STEP;
+    while y <= h - 24. - STEP {
+        places.push((0., y));
+        places.push((w, y));
+        y += STEP;
+    }
+    places
+        .into_iter()
+        .enumerate()
+        .map(|(i, (x, y))| {
+            let ang = (y - h / 2.).atan2(x - w / 2.);
+            let at = (ang + std::f32::consts::PI) / std::f32::consts::TAU * 160. + (i % 3) as f32 * 12.;
+            let hex = if i % 5 == 0 { 0xf5c933 } else if i % 2 == 1 { 0x3b4250 } else { 0x4a5263 };
+            (x, y, at, hex)
+        })
+        .collect()
 }
 
 /// The lock screen at `ms` of the opening: `lines` are the card's lines under the logo.
 fn opening(layer: Div, lines: Vec<AnyElement>, sign: Div, ms: f32, window: &Window) -> AnyElement {
     const W: f32 = 456.;
-    const TILE: f32 = 112.;
     let h = CARD_H.with(|c| c.get());
-    let after = ms - BOUNCE_MS;
-    // The card: out from a logo-sized tile round the middle (.7 s on the soft spring, never past its size).
-    let open = spring_soft((after / 700.).clamp(0., 1.)).clamp(0., 1.);
-    // The logo: its way up to its place and back to its size (.8 s on the spring).
-    let fly = if after <= 0. { 0. } else { spring((after / 800.).clamp(0., 1.)) };
-    let (wide, tall, lift) = if after < 0. { bounce(ms / BOUNCE_MS) } else { (BIG + (1. - BIG) * fly, BIG + (1. - BIG) * fly, 0.) };
-    // (Its slot's middle is 76 px under the card's top; the card's middle is the window's.)
-    let away = (h / 2. - 76.) * (1. - fly) - lift;
-    let (lw, lh) = (72. * wide, 72. * tall);
+    // The logo: up to its place (a little past it, then back) and back to its own size, from .12 s for .7 s.
+    let fly = out_back(((ms - 120.) / 700.).clamp(0., 1.));
+    let size = BIG + (1. - BIG) * fly.clamp(0., 1.);
+    // (Its slot's middle is 76 px under the card's top; the card's middle is where the window's opening left it.)
+    let away = (h / 2. - 76.) * (1. - fly.min(1.05));
+    let lw = 72. * size;
     let logo = div().size(px(72.)).flex_none().relative().when(h > 0., |d| {
-        d.child(img(crate::crisp::logo(72. * BIG * 1.2, window)).absolute().left(px((72. - lw) / 2.)).top(px((72. - lh) / 2. + away)).w(px(lw)).h(px(lh)).object_fit(ObjectFit::Fill))
+        d.child(img(crate::crisp::logo(72. * BIG * 1.2, window)).absolute().left(px((72. - lw) / 2.)).top(px((72. - lw) / 2. + away)).w(px(lw)).h(px(lw)).object_fit(ObjectFit::Fill))
     });
-    let (cw, ch) = (TILE + (W - TILE) * open, TILE + (h - TILE).max(0.) * open);
-    let chrome = (after >= 0. && h > 0.).then(|| {
+    // The card fills in behind the bricks as they land (from .38 s for .42 s).
+    let fill = out_cubic(((ms - 380.) / 420.).clamp(0., 1.));
+    let chrome = (h > 0. && fill > 0.).then(|| {
         div()
             .absolute()
-            .left(px((W - cw) / 2.))
-            .top(px((h - ch) / 2.))
-            .w(px(cw))
-            .h(px(ch))
+            .left_0()
+            .top_0()
+            .w(px(W))
+            .h(px(h))
             .rounded(px(24.))
             .map(card_ground)
             .border_1()
             .border_color(ca(WHITE, 0.07))
-            .shadow(menu_shadow(0.8 * open))
+            .shadow(menu_shadow(0.8 * fill))
+            .opacity(fill)
+    });
+    // Its outline's bricks: out from behind the logo (.52 s each, a little past their place and back), then they
+    // shrink into the edge and go (from .65 s for .3 s).
+    let melt = ((ms - 650.) / 300.).clamp(0., 1.);
+    let edge = (h > 0. && melt < 1.).then(|| {
+        edge_bricks(W, h).into_iter().filter_map(move |(x, y, at, hex)| {
+            let k = (ms - at) / 520.;
+            if k <= 0. {
+                return None;
+            }
+            let p = out_back(k.clamp(0., 1.));
+            let (bx, by) = (W / 2. + (x - W / 2.) * p, h / 2. + (y - h / 2.) * p);
+            let side = 12. * (1. - melt * 0.7);
+            Some(
+                div()
+                    .absolute()
+                    .left(px(bx - side / 2.))
+                    .top(px(by - side / 2.))
+                    .size(px(side))
+                    .rounded(px(2.5))
+                    .bg(rgb(hex))
+                    .overflow_hidden()
+                    .opacity(1. - melt)
+                    .child(div().w_full().h(px(2.)).bg(ca(WHITE, 0.16))),
+            )
+        })
     });
     let mut card = div()
         .relative()
@@ -162,13 +196,14 @@ fn opening(layer: Div, lines: Vec<AnyElement>, sign: Div, ms: f32, window: &Wind
         .items_center()
         .child(canvas(|b, _, _| CARD_H.with(|c| c.set(f32::from(b.size.height))), |_, _, _, _| {}).absolute().inset_0())
         .children(chrome)
+        .children(edge.into_iter().flatten())
         .child(logo);
     for (i, line) in lines.into_iter().enumerate() {
-        // Each .6 s on the soft spring, the first .22 s after the card starts, the next every .05 s (six of them).
-        let e = spring_soft(((after - 220. - 50. * i.min(5) as f32) / 600.).clamp(0., 1.));
-        card = card.child(div().w_full().flex().flex_col().items_center().relative().top(px((1. - e) * 12.)).opacity(e.clamp(0., 1.)).child(line));
+        // Each .42 s, the first .56 s in, the next every .06 s (six of them).
+        let e = out_cubic(((ms - 560. - 60. * i.min(5) as f32) / 420.).clamp(0., 1.));
+        card = card.child(div().w_full().flex().flex_col().items_center().relative().top(px((1. - e) * 12.)).opacity(e).child(line));
     }
-    let late = ((after - 450.) / 500.).clamp(0., 1.);
+    let late = ((ms - 450.) / 500.).clamp(0., 1.);
     layer.child(middle(card)).child(sign.opacity(late)).into_any_element()
 }
 
@@ -653,8 +688,8 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
         Some(ms) => div()
             .size_full()
             .relative()
-            .child(div().absolute().top_0().left_0().size_full().opacity(((ms - BOUNCE_MS - 100.) / 600.).clamp(0., 1.)).child(dots()))
-            .when(!asking, |d| d.child(lang_switch(root, cx).opacity(((ms - BOUNCE_MS - 450.) / 500.).clamp(0., 1.)))),
+            .child(div().absolute().top_0().left_0().size_full().opacity(((ms - 100.) / 600.).clamp(0., 1.)).child(dots()))
+            .when(!asking, |d| d.child(lang_switch(root, cx).opacity(((ms - 450.) / 500.).clamp(0., 1.)))),
         None => div().size_full().relative().child(dots()).when(!asking, |d| d.child(lang_switch(root, cx))),
     };
     let v = vaults(root);

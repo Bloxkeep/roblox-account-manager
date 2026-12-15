@@ -21,6 +21,7 @@ mod calendar;
 mod core_checks;
 mod crisp;
 mod duo_icons;
+mod entrance;
 mod frame;
 mod friends_live;
 #[cfg(feature = "core")]

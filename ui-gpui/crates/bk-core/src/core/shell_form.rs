@@ -1267,12 +1267,10 @@ impl ShellForm {
         }
     }
 
-    /// At start, the logo in the window until the interface's loading screen is drawn. The interface can be slow to
-    /// start on a slow PC or after an update, so the fallback is long.
+    /// At start, the theme's ground in the window until the interface draws its first frame (its opening starts there).
+    /// The interface can be slow to start on a slow PC or after an update, so the fallback is long.
     fn show_start_cover(&self) {
-        let size = self.ldu(72);
-        let Some(logo) = ui::app_icon_picture(size) else { return };
-        let cover = StartCover::new(logo, size as f32 / 72.0, themes::current().background);
+        let cover = StartCover::new(themes::current().background);
         // PORT: a child window over the interface's; GPUI's DirectComposition content may draw above child windows.
         if cover.attach(self.handle).is_err() {
             cover.dispose();
@@ -1288,13 +1286,8 @@ impl ShellForm {
         self.cover_timer.start();
     }
 
-    /// The interface is drawn: its cover comes off, the start logo's between two hops (StartCover::at_rest) and
-    /// once the window is solid. The interface's answer waits for it, so its own logo starts where this one stood.
+    /// The interface is drawn: its cover comes off once the window is solid.
     async fn cover_off(self: Rc<Self>) {
-        let cover = self.cover.borrow().clone();
-        if let Some(start) = cover {
-            start.at_rest().await;
-        }
         while (self.fading.get() || self.opening.get()) && !self.closed.get() {
             win_form::delay(15).await;
         }
@@ -1367,17 +1360,14 @@ impl ShellForm {
     }
 
     /// The window's entrance on start: a stand-in drawn as the window will look grows in from the middle
-    /// (window_opening), then the window, waiting invisible above it, fades in over it in a moment and the stand-in goes;
-    /// then the start logo begins to hop. A plain fade when there is nothing to stand in for (no start logo, minimised)
+    /// (window_opening), then the window, waiting invisible above it, fades in over it in a moment and the stand-in goes.
+    /// A plain fade when there is nothing to stand in for (no start logo, minimised)
     /// or the stand-in can't be made.
     async fn open_window(self: Rc<Self>) {
         let start = self.cover.borrow().clone();
         let frame = roblox_processes::seen_frame(self.handle).filter(|f| f.width > 0 && f.height > 0);
-        let (Some(start), Some(frame), false) = (start.clone(), frame, self.window_state() == WindowState::Minimized) else {
+        let (Some(_), Some(frame), false) = (start, frame, self.window_state() == WindowState::Minimized) else {
             self.fade_in(260.0, true);
-            if let Some(s) = start {
-                s.start();
-            }
             return;
         };
         self.opening.set(true);
@@ -1388,10 +1378,8 @@ impl ShellForm {
         let round = self.window_state() == WindowState::Normal && ui::windows_build() >= 22000;
         let theme = themes::current();
         let argb = |c: themes::Color| 0xFF00_0000 | (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32;
-        let draw = {
-            let start = start.clone();
-            move |g: &mut super::win_kit::Picture, area: Rect| start.draw_logo(g, area)
-        };
+        // (The stand-in is the window's ground alone, as the cover is: the opening is the interface's.)
+        let draw = |_: &mut super::win_kit::Picture, _: Rect| {};
         let plate = WindowOpening::plate(frame.size(), client, argb(theme.background), argb(theme.line), if round { self.ldu(8) } else { 0 }, &draw);
         match WindowOpening::new(frame, plate) {
             Ok(mut stand_in) => {
@@ -1408,7 +1396,6 @@ impl ShellForm {
             }
         }
         self.opening.set(false);
-        start.start();
     }
 
     /// The window opening: it fades in while rising the last few pixels into its place (unless maximised), a quarter

@@ -14,10 +14,15 @@ const LOGO: &[u8] = include_bytes!("../assets/logo.svg");
 /// (bk-core ui.rs app-christmas.ico), so the start's logo and the window's are one picture.
 const LOGO_CHRISTMAS: &[u8] = include_bytes!("../assets/logo-christmas.svg");
 
+/// It is December by this PC's clock (looked at once a run): the logo in its Santa hat.
+pub fn in_december() -> bool {
+    static IN_DECEMBER: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| bk_base::base::Stamp::now().local().month == 12);
+    *IN_DECEMBER
+}
+
 /// The logo for this month: December's or the usual one.
 fn logo_file() -> &'static [u8] {
-    static IN_DECEMBER: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| bk_base::base::Stamp::now().local().month == 12);
-    if *IN_DECEMBER { LOGO_CHRISTMAS } else { LOGO }
+    if in_december() { LOGO_CHRISTMAS } else { LOGO }
 }
 /// The logo's two blocks alone, without the app icon's dark tile round them, filling the square: what the rail shows.
 /// On the rail's own dark ground the tile was a box in a box, and it left the face 24 px of the 48 (at 150 %): eyes

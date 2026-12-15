@@ -74,13 +74,11 @@ pub struct AccountList(std::rc::Rc<Vec<AccountDto>>);
 /// column; the same rest notifies nothing.
 pub struct AppState(std::rc::Rc<CoreState>);
 
-/// The longest the start logo waits for the theme's picture once the core's state is in (a big blurred scene took 1.4 s
-/// whole on a 2560 px screen; its half-size first copy is what is waited for).
-const START_WAIT: Duration = Duration::from_millis(1800);
-/// How long the start logo's ground takes to fade from over the theme's picture.
+/// How long the start's ground takes to fade from over the theme's picture once it is drawn.
 const START_VEIL_MS: f32 = 320.;
 
-/// The colour the start logo stands on: the core's, ShellForm's cover's.
+/// The colour the opening's bricks fall on: the core's, ShellForm's cover's (the window's ground before this window's
+/// first frame).
 fn start_ground() -> Hsla {
     #[cfg(feature = "core")]
     {
@@ -90,35 +88,6 @@ fn start_ground() -> Hsla {
     #[cfg(not(feature = "core"))]
     {
         Hsla { a: 1., ..c(GROUND) }
-    }
-}
-
-/// How far under the window's middle the start logo stands (start_cover.rs DROP: the lock screen's middle, under the
-/// top bar).
-const START_DROP: f32 = TOP / 2.;
-
-/// The start logo's lift (logical px) and its width and height scale now, as the cover draws it.
-fn start_logo_pose() -> (f32, f32, f32) {
-    #[cfg(feature = "core")]
-    {
-        let (lift, sx, sy) = bk_core::core::start_cover::pose_now();
-        (lift as f32, sx as f32, sy as f32)
-    }
-    #[cfg(not(feature = "core"))]
-    {
-        (0., 1., 1.)
-    }
-}
-
-/// The start logo stands still between hops (the moment the page's logo may take over).
-fn start_logo_rests() -> bool {
-    #[cfg(feature = "core")]
-    {
-        bk_core::core::start_cover::resting_now()
-    }
-    #[cfg(not(feature = "core"))]
-    {
-        true
     }
 }
 
@@ -196,11 +165,11 @@ pub struct Root {
     pub entered: bool,
     /// When the parts' entrance last began (at start once entered, at each unlock).
     entered_at: Option<std::time::Instant>,
-    /// When the core's state first came: the start logo is taken off once the theme's picture is drawn too, or after
-    /// START_WAIT from this.
-    state_at: Option<std::time::Instant>,
-    /// When the window's start logo came off: its ground, laid over the theme's picture, fades out from then
-    /// (start_veil), so the picture comes in round the logo instead of replacing the logo's ground in one frame.
+    /// The window's first frame: the opening (entrance.rs) runs from it.
+    opening_from: Option<std::time::Instant>,
+    /// When the theme's picture was first on screen: the opening's ground fades from over it then (start_veil).
+    picture_at: Option<std::time::Instant>,
+    /// When the parts came in after the opening: the logo is the lock screen's from then, or fades out over other pages.
     uncovered: Option<std::time::Instant>,
     /// What's new, held until the parts have come in (show_whats_new).
     wn_waiting: Option<Vec<bk_base::state::ReleaseDto>>,
@@ -830,7 +799,8 @@ impl Root {
             intro: 0,
             entered: false,
             entered_at: None,
-            state_at: None,
+            opening_from: None,
+            picture_at: None,
             uncovered: None,
             wn_waiting: None,
             nav: 0,
@@ -1375,13 +1345,17 @@ impl Root {
                 cx.defer_in(window, move |r, window, cx| Self::shot_ask(r, which, window, cx));
             }
         }
-        // The window's start logo (ShellForm's cover, a child window) is drawn here too from the first frame, the same
-        // logo in the same pose on the same ground (start_layer): this window's picture lies over that child window as
-        // soon as it is drawn (a recording: the cover was gone 0.8 s before it was taken off, the bare ground left). So
-        // the core may take its cover off at once. The parts come in once the core's state is in, the theme's picture
-        // is drawn (taken off before it, the bare theme colour showed and the picture came in over it in one frame;
-        // its drawing asks for a frame when done, and a slow one isn't waited for past START_WAIT), and the logo stands
-        // still between hops: from there the logo goes on as the page's.
+        // The opening is this window's from its first frame (start_layer, entrance.rs): bricks fall onto the ground the
+        // core's cover showed and stack into the logo. This window's picture lies over that cover as soon as it is
+        // drawn, so the core may take it off at once. The theme's picture comes in under the bricks once it is drawn
+        // (start_veil); the parts come in once the core's state is in and the logo is whole and has hopped, and from
+        // there the logo goes on as the lock screen's.
+        if self.link.is_some() && self.opening_from.is_none() {
+            self.opening_from = Some(std::time::Instant::now());
+        }
+        if self.picture_at.is_none() && crate::scene::first_ready(cx) {
+            self.picture_at = Some(std::time::Instant::now());
+        }
         if !self.shown {
             self.shown = true;
             if let Some(link) = self.link.clone() {
@@ -1391,19 +1365,10 @@ impl Root {
                 });
             }
         }
-        if self.state_at.is_none() && self.has_state() {
-            self.state_at = Some(std::time::Instant::now());
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(START_WAIT).await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
-        }
-        let picture_ready = crate::scene::first_ready(cx) || self.state_at.is_some_and(|t| t.elapsed() >= START_WAIT);
         if !self.entered && self.has_state() {
             if self.link.is_none() {
-                self.enter(cx); // (no app, no start logo: a shot)
-            } else if picture_ready && start_logo_rests() {
+                self.enter(cx); // (no app, no opening: a shot)
+            } else if self.opening_ms() >= crate::entrance::ASSEMBLED_MS {
                 self.uncovered = Some(std::time::Instant::now());
                 self.enter(cx);
             }
@@ -2842,45 +2807,47 @@ impl Root {
         }
     }
 
-    /// The window's start logo's ground over the theme, fading out once the logo is off (`uncovered`), under all of the
-    /// app: the logo that stood on it stands on in the same place, the lock screen's (lock.rs opening), while the
-    /// picture comes in round it.
+    /// How far into the opening this frame is, in ms (0 without one).
+    fn opening_ms(&self) -> f32 {
+        self.opening_from.map(|t| t.elapsed().as_secs_f32() * 1000.).unwrap_or(0.)
+    }
+
+    /// The ground the opening's bricks fall on, under all of the app, over the theme's picture until it is drawn, then
+    /// fading out from over it.
     fn start_veil(&self, window: &mut Window) -> Option<AnyElement> {
-        let a = self.start_fading(window)?;
+        self.opening_from?;
+        let a = match self.picture_at {
+            None => 1.,
+            Some(at) => {
+                let k = at.elapsed().as_secs_f32() * 1000. / START_VEIL_MS;
+                if k >= 1. {
+                    return None;
+                }
+                window.request_animation_frame();
+                1. - bezier(0., 0., 0.2, 1., k.clamp(0., 1.))
+            }
+        };
         Some(div().absolute().inset_0().bg(start_ground()).opacity(a).into_any_element())
     }
 
-    /// How much of the start logo's ground is left once the parts came in (1 → 0 over START_VEIL_MS); None before and
-    /// after.
-    fn start_fading(&self, window: &mut Window) -> Option<f32> {
-        let k = self.uncovered?.elapsed().as_secs_f32() * 1000. / START_VEIL_MS;
-        if k >= 1. {
-            return None;
-        }
-        window.request_animation_frame();
-        Some(1. - bezier(0., 0., 0.2, 1., k.clamp(0., 1.)))
-    }
-
-    /// The window's start logo as ShellForm's cover draws it (start_cover.rs), over everything until the parts come in:
-    /// its ground and the logo hopping on it. Then the ground goes under the parts (start_veil) and the logo is the
-    /// lock screen's from there (in the same place, still, its own size); over any other page it fades out with the
-    /// ground.
+    /// The opening (entrance.rs) over everything until the parts come in. Then the logo is the lock screen's (in the
+    /// same place, at the same size); past no password (after an update, a vault left open) it goes up to the rail's
+    /// logo as the parts come in, or fades where it stands with no rail to go to.
     fn start_layer(&self, window: &mut Window) -> Option<AnyElement> {
-        self.link.as_ref()?;
-        let (ground, logo) = match self.uncovered {
-            None => (true, 1.),
-            Some(_) if pages::lock::opening_plays(self) => return None,
-            Some(_) => (false, self.start_fading(window)?),
-        };
-        window.request_animation_frame();
-        let (lift, sx, sy) = start_logo_pose();
-        let view = window.viewport_size();
-        let (vw, vh) = (f32::from(view.width), f32::from(view.height));
-        let (w, h) = (72. * sx, 72. * sy);
-        // Standing on its bottom edge, as the cover's: a squash stays on the ground.
-        let bottom = (vh + 72.) / 2. + START_DROP - lift;
-        let pic = img(crate::crisp::logo(72. * 1.2, window)).absolute().left(px((vw - w) / 2.)).top(px(bottom - h)).w(px(w)).h(px(h)).object_fit(ObjectFit::Fill);
-        Some(div().absolute().inset_0().when(ground, |d| d.bg(start_ground())).child(div().absolute().inset_0().opacity(logo).child(pic)).into_any_element())
+        self.opening_from?;
+        match self.uncovered {
+            None => Some(crate::entrance::layer(self.opening_ms(), 1., window)),
+            Some(_) if pages::lock::opening_plays(self) => None,
+            Some(at) => {
+                let k = at.elapsed().as_secs_f32() * 1000. / crate::entrance::LEAVE_MS;
+                if k >= 1. {
+                    return None;
+                }
+                // (The rail's logo: 34 px in the middle of the rail's top, TOP high.)
+                let rail = !self.frame.locked && !self.frame.lost && self.recap.is_none();
+                Some(crate::entrance::leave(k, rail.then_some((RAIL / 2., TOP / 2., 34.)), window))
+            }
+        }
     }
 
     /// The openings count for kit::app_in, or None while the start logo still covers the window.
