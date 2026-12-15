@@ -74,6 +74,11 @@ pub struct AccountList(std::rc::Rc<Vec<AccountDto>>);
 /// column; the same rest notifies nothing.
 pub struct AppState(std::rc::Rc<CoreState>);
 
+/// The most a frame moves the opening on, in ms (a frame at 20 a second): a longer wait between frames is a busy start,
+/// not time the opening was seen.
+const OPENING_STEP_MS: f32 = 50.;
+/// The core's own fallback for its cover (shell_form::show_start_cover).
+const COVER_FALLBACK_MS: u64 = 15_000;
 /// How long the start's ground takes to fade from over the theme's picture once it is drawn.
 const START_VEIL_MS: f32 = 320.;
 
@@ -165,8 +170,18 @@ pub struct Root {
     pub entered: bool,
     /// When the parts' entrance last began (at start once entered, at each unlock).
     entered_at: Option<std::time::Instant>,
-    /// The window's first frame: the opening (entrance.rs) runs from it.
+    /// The window's first frame.
     opening_from: Option<std::time::Instant>,
+    /// When the core took its cover (the theme's ground, a window of its own over this one) off: the opening
+    /// (entrance.rs) runs from then, as before that nothing of it is seen.
+    cover_gone: Option<std::time::Instant>,
+    /// How far the opening has played, in ms: it moves on by the frames drawn, at most OPENING_STEP_MS a frame, so a
+    /// start busy for seconds (after an update) holds it where it is instead of playing it unseen; the last frame's
+    /// time, the longest wait between two, and the frames drawn (said in error.log as the parts come in).
+    opening_played: f32,
+    opening_tick: Option<std::time::Instant>,
+    opening_gap: f32,
+    opening_frames: u32,
     /// When the theme's picture was first on screen: the opening's ground fades from over it then (start_veil).
     picture_at: Option<std::time::Instant>,
     /// When the parts came in after the opening: the logo is the lock screen's from then, or fades out over other pages.
@@ -800,6 +815,11 @@ impl Root {
             entered: false,
             entered_at: None,
             opening_from: None,
+            cover_gone: None,
+            opening_played: 0.,
+            opening_tick: None,
+            opening_gap: 0.,
+            opening_frames: 0,
             picture_at: None,
             uncovered: None,
             wn_waiting: None,
@@ -1353,15 +1373,35 @@ impl Root {
         if self.link.is_some() && self.opening_from.is_none() {
             self.opening_from = Some(std::time::Instant::now());
         }
+        // (The core's cover has a fallback of its own; past it the cover is gone whether or not the core said so.)
+        if self.cover_gone.is_none() && self.opening_from.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(COVER_FALLBACK_MS)) {
+            self.cover_gone = Some(std::time::Instant::now());
+        }
+        if self.cover_gone.is_some() && self.uncovered.is_none() {
+            let now = std::time::Instant::now();
+            if let Some(last) = self.opening_tick.replace(now) {
+                let dt = now.duration_since(last).as_secs_f32() * 1000.;
+                self.opening_gap = self.opening_gap.max(dt);
+                self.opening_played += dt.min(OPENING_STEP_MS);
+                self.opening_frames += 1;
+            }
+            window.request_animation_frame();
+        }
         if self.picture_at.is_none() && crate::scene::first_ready(cx) {
             self.picture_at = Some(std::time::Instant::now());
         }
         if !self.shown {
             self.shown = true;
             if let Some(link) = self.link.clone() {
+                // Answered once the core's cover is off: the opening starts there.
                 cx.on_next_frame(window, move |_, _, cx| {
                     let rx = link.typed::<()>(Cmd::PageShown);
-                    answer(rx, cx, |_, _, _| {});
+                    answer(rx, cx, |r, _, cx| {
+                        if r.cover_gone.is_none() {
+                            r.cover_gone = Some(std::time::Instant::now());
+                        }
+                        cx.notify();
+                    });
                 });
             }
         }
@@ -1370,6 +1410,16 @@ impl Root {
                 self.enter(cx); // (no app, no opening: a shot)
             } else if self.opening_ms() >= crate::entrance::ASSEMBLED_MS {
                 self.uncovered = Some(std::time::Instant::now());
+                #[cfg(feature = "core")]
+                if let (Some(first), Some(gone)) = (self.opening_from, self.cover_gone) {
+                    crate::core::log::note_file(&format!(
+                        "Start: the cover came off {} ms after the window's first frame; the opening was drawn in {} frames over {} ms, the longest wait between two {} ms.",
+                        gone.duration_since(first).as_millis(),
+                        self.opening_frames,
+                        gone.elapsed().as_millis(),
+                        self.opening_gap.round()
+                    ));
+                }
                 self.enter(cx);
             }
         }
@@ -2809,7 +2859,7 @@ impl Root {
 
     /// How far into the opening this frame is, in ms (0 without one).
     fn opening_ms(&self) -> f32 {
-        self.opening_from.map(|t| t.elapsed().as_secs_f32() * 1000.).unwrap_or(0.)
+        self.opening_played
     }
 
     /// The ground the opening's bricks fall on, under all of the app, over the theme's picture until it is drawn, then
