@@ -260,7 +260,7 @@ pub(crate) fn total_now(rows: &[(i64, &Account)], name: &str, kind: Kind) -> Opt
 
 /// A stat over the accounts now, put together as `agg` says, from the accounts that have it.
 pub(crate) fn total_with(rows: &[(i64, &Account)], name: &str, kind: Kind, agg: Agg) -> Option<f64> {
-    let vals: Vec<f64> = rows.iter().filter_map(|(_, a)| a.stat(name).filter(|s| s.numeric()).map(|s| s.value)).collect();
+    let vals: Vec<f64> = rows.iter().filter_map(|(_, a)| a.stat(name).filter(|s| s.numeric()).map(|s| s.live())).collect();
     game_stats::combine(&vals, agg, kind)
 }
 
@@ -287,8 +287,9 @@ impl Shapes {
     }
 }
 
-/// Redraws the page while it is shown (this one or Find items): when numbers or bags come in, and every 15 s for the
-/// "updated … ago" words.
+/// Redraws the page while it is shown (this one or Find items): when numbers or bags come in, each second a game's
+/// timer turns (on the turn, `game_stats::next_turn`), and every 15 s for the "updated … ago" words. Numbers coming in
+/// are looked for every 200 ms.
 pub(crate) fn watch(root: &Root, cx: &mut Context<Root>) {
     if root.farm.watching.replace(true) {
         return;
@@ -296,7 +297,8 @@ pub(crate) fn watch(root: &Root, cx: &mut Context<Root>) {
     cx.spawn(async move |this, cx| {
         let mut seen = 0u64;
         let mut collector = (automatic::status(), automatic::seen());
-        let mut ticks = 0u32;
+        let mut quiet = std::time::Instant::now();
+        let mut turn: Option<std::time::Instant> = None;
         loop {
             let shown = this.update(cx, |r, _| {
                 let shown = matches!(r.page, crate::pages::Page::Farm | crate::pages::Page::Find) && !r.locked();
@@ -310,13 +312,18 @@ pub(crate) fn watch(root: &Root, cx: &mut Context<Root>) {
             }
             let v = game_stats::version();
             let next_collector = (automatic::status(), automatic::seen());
-            ticks += 1;
-            if v != seen || next_collector != collector || ticks % 15 == 0 {
+            let now = std::time::Instant::now();
+            let turned = turn.is_some_and(|t| now >= t);
+            if v != seen || next_collector != collector || turned || now - quiet >= Duration::from_secs(15) {
                 seen = v;
                 collector = next_collector;
+                quiet = now;
                 let _ = this.update(cx, |_, cx| cx.notify());
+                turn = game_stats::next_turn();
             }
-            cx.background_executor().timer(Duration::from_secs(1)).await;
+            // (To the next turn of a timer when it comes before the next look; a few ms after it, so the second has turned.)
+            let wait = turn.map_or(Duration::from_millis(200), |t| (t + Duration::from_millis(8)).saturating_duration_since(std::time::Instant::now()).min(Duration::from_millis(200)));
+            cx.background_executor().timer(wait).await;
         }
     })
     .detach();
@@ -399,7 +406,7 @@ pub(crate) fn preview(root: &Root, rows: &[(i64, &Account)], name: &str, kind: K
                 None => a.name.clone(),
             };
             let st = a.stat(name);
-            let said = st.map(|s| if s.kind == Kind::Text || kind == Kind::Text { s.text.clone() } else { as_kind(s.value, kind, s.max) });
+            let said = st.map(|s| if s.kind == Kind::Text || kind == Kind::Text { s.text.clone() } else { as_kind(s.live(), kind, s.max) });
             (st.filter(|s| s.numeric()).map_or(f64::MIN, |s| s.value), who, said)
         })
         .collect();
@@ -1677,7 +1684,7 @@ fn shown_of<'a>(root: &Root, store: &game_stats::Store, hide: bool, now: i64, us
 fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(String, Kind)], span: i64, now: i64, w: f32, session_word: &str, missing: &str, cx: &mut Context<Root>) -> Div {
     let st = who.a.stat(trend);
     let have = st.is_some();
-    let words = st.map(|s| if s.kind == Kind::Text { s.text.clone() } else { as_kind(s.value, s.kind, s.max) }).unwrap_or_else(|| "—".into());
+    let words = st.map(|s| if s.kind == Kind::Text { s.text.clone() } else { as_kind(s.live(), s.kind, s.max) }).unwrap_or_else(|| "—".into());
     let gain = st.and_then(|s| s.session_gain());
     let line: Vec<Option<f64>> = match st.filter(|s| s.numeric()) {
         Some(s) => (0..LINE_N).map(|i| s.at(now - span + span * i as i64 / (LINE_N as i64 - 1))).collect(),
@@ -1687,7 +1694,7 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
     let mut more = div().pt(px(12.)).border_t_1().border_color(c(LINE)).flex().items_center().gap(px(16.)).overflow_hidden();
     for (name, _) in extras.iter().take(3) {
         let Some(s) = who.a.stat(name) else { continue };
-        let said = if s.kind == Kind::Text { s.text.clone() } else { as_kind(s.value, s.kind, s.max) };
+        let said = if s.kind == Kind::Text { s.text.clone() } else { as_kind(s.live(), s.kind, s.max) };
         more = more.child(
             div()
                 .flex()
@@ -1942,7 +1949,7 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
                     Some(s) if s.kind == Kind::Text => (s.text.clone(), TEXT_2),
                     Some(s) => match at_t.filter(|_| on) {
                         Some(t) => (s.at(t).map(|v| as_kind(v, s.kind, s.max)).unwrap_or_else(|| "—".into()), FACE),
-                        None => (as_kind(s.value, s.kind, s.max), TEXT),
+                        None => (as_kind(s.live(), s.kind, s.max), TEXT),
                     },
                 };
                 // (Beside the picked stat, how much it moved this play session: the stolen, the hatched, the earned.)

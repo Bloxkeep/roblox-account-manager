@@ -135,11 +135,80 @@ pub struct Stat {
     /// When a report last held it (seconds since 1970; 0 not yet this run).
     #[serde(skip)]
     pub seen: i64,
+    /// A time left kept running between reports (`live`).
+    #[serde(skip)]
+    pub clock: Option<Clock>,
+}
+
+/// A game's timer as shown between reports. Reports come about every 1.2-1.5 s (the collector reads, then waits a
+/// second), so the timer drawn from them alone sat on one second for two reports and then skipped one. Once two reports
+/// show it moving a second a second, it runs by itself from when a report first showed its value, one second at a
+/// time, and a report only sets it again when it is more than a second off (the game reset it, paused it, or the run
+/// drifted).
+#[derive(Clone, Copy, Debug)]
+pub struct Clock {
+    base: f64,
+    /// -1 running down, 1 up, 0 standing.
+    dir: f64,
+    from: std::time::Instant,
+    raw: f64,
+    raw_at: std::time::Instant,
+}
+
+/// How long it runs on after the last report that held its value: reports stopping (the game closed, the collector
+/// stopped) stop it soon after.
+const CLOCK_ON: f64 = 3.;
+
+impl Clock {
+    fn new(value: f64, now: std::time::Instant) -> Clock {
+        Clock { base: value, dir: 0., from: now, raw: value, raw_at: now }
+    }
+
+    /// Whole seconds it has run at `now`.
+    fn ran(&self, now: std::time::Instant) -> f64 {
+        let most = (self.raw_at - self.from).as_secs_f64() + CLOCK_ON;
+        now.saturating_duration_since(self.from).as_secs_f64().min(most).floor()
+    }
+
+    pub fn at(&self, now: std::time::Instant) -> f64 {
+        let v = self.base + self.dir * self.ran(now);
+        if self.dir < 0. { v.max(0.) } else { v }
+    }
+
+    /// When it next turns a second, while it runs.
+    pub fn next_turn(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        let since = now.saturating_duration_since(self.from).as_secs_f64();
+        let most = (self.raw_at - self.from).as_secs_f64() + CLOCK_ON;
+        (self.dir != 0. && since < most && self.at(now) > 0.).then(|| self.from + std::time::Duration::from_secs_f64(since.floor() + 1.))
+    }
+
+    /// A report's value come in at `now`.
+    fn heard(self, value: f64, now: std::time::Instant) -> Clock {
+        if value == self.raw {
+            return self;
+        }
+        let dt = (now - self.raw_at).as_secs_f64();
+        let dv = value - self.raw;
+        // (Moving as a clock does: about as many seconds as passed, one way.)
+        let dir = if dv.abs() <= dt + 1.5 { dv.signum() } else { 0. };
+        if dir != 0. && dir == self.dir && (self.at(now) - value).abs() <= 1. {
+            return Clock { raw: value, raw_at: now, ..self };
+        }
+        Clock { base: value, dir, from: now, raw: value, raw_at: now }
+    }
 }
 
 impl Stat {
     pub fn numeric(&self) -> bool {
         self.kind != Kind::Text
+    }
+
+    /// Its value to show now: a time left as it runs between reports (`Clock`), anything else as last sent.
+    pub fn live(&self) -> f64 {
+        match self.clock.filter(|_| self.kind == Kind::Time) {
+            Some(c) => c.at(std::time::Instant::now()),
+            None => self.value,
+        }
     }
 
     /// Its value at `t`: the last point at or before it; None before the first.
@@ -681,6 +750,12 @@ pub fn with<R>(f: impl FnOnce(&Store) -> R) -> R {
     f(&STORE.hold())
 }
 
+/// When the next running timer (`Clock`) turns a second, if one runs: a page showing them is drawn then.
+pub fn next_turn() -> Option<std::time::Instant> {
+    let now = std::time::Instant::now();
+    with(|s| s.games.values().flat_map(|g| g.values()).flat_map(|a| a.stats.iter()).filter_map(|st| st.clock.and_then(|c| c.next_turn(now))).min())
+}
+
 /// Starts listening, once a run. A port someone else holds is tried again every half minute.
 pub fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {
@@ -969,6 +1044,12 @@ fn record(st: &mut Store, user: i64, stats: &serde_json::Map<String, Value>, v: 
         let value = number.unwrap_or(0.);
         s.text.clear();
         s.value = value;
+        if kind == Kind::Time {
+            let at = std::time::Instant::now();
+            s.clock = Some(s.clock.map_or_else(|| Clock::new(value, at), |c| c.heard(value, at)));
+        } else {
+            s.clock = None;
+        }
         if settling {
             s.start = Some(value);
         } else {
@@ -1540,6 +1621,45 @@ pub fn seed_demo(users: &[(i64, String)], place: i64) {
 mod tests {
     use super::*;
 
+    /// A game's timer running down a second a second, read every 1.3 s (the collector's pace): shown between reports,
+    /// it turns one second at a time, never stands for two reports nor skips, and stays within a second of the game's.
+    #[test]
+    fn timer_runs_between_reports() {
+        for phase in [0.0, 0.3, 0.55, 0.9] {
+            for pace in [1.15, 1.3, 1.45] {
+                let t0 = std::time::Instant::now();
+                let at = |t: f64| t0 + std::time::Duration::from_secs_f64(t);
+                let game = |t: f64| (300. - (t + phase).floor()).max(0.);
+                let mut clock: Option<Clock> = None;
+                let mut next_report = 0.0;
+                let mut last_shown: Option<f64> = None;
+                let mut last_change = 0.0;
+                let mut t = 0.0;
+                while t < 60. {
+                    if t >= next_report {
+                        let v = game(t);
+                        clock = Some(clock.map_or_else(|| Clock::new(v, at(t)), |c| c.heard(v, at(t))));
+                        next_report += pace;
+                    }
+                    let shown = clock.unwrap().at(at(t));
+                    if t > 4. {
+                        assert!((shown - game(t)).abs() <= 1., "phase {phase} pace {pace} t {t}: shown {shown}, game {}", game(t));
+                        if let Some(l) = last_shown {
+                            assert!(l - shown == 0. || l - shown == 1., "phase {phase} pace {pace} t {t}: {l} to {shown}");
+                            if l != shown {
+                                assert!(t - last_change > 0.6 || last_change == 0.0, "phase {phase} pace {pace} t {t}: turned {:.2} s after the last", t - last_change);
+                                assert!(t - last_change < 1.4 || last_change == 0.0, "phase {phase} pace {pace} t {t}: stood {:.2} s", t - last_change);
+                                last_change = t;
+                            }
+                        }
+                        last_shown = Some(shown);
+                    }
+                    t += 0.01;
+                }
+            }
+        }
+    }
+
     fn stat(name: &str, place: i64, points: &[(i64, f64)]) -> Stat {
         Stat { name: name.into(), place, value: points.last().map(|p| p.1).unwrap_or(0.), points: points.to_vec(), ..Default::default() }
     }
@@ -1758,7 +1878,7 @@ mod tests {
 
     #[test]
     fn spending_is_not_a_loss() {
-        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, icon_rect: None, place: 0, start: None, max: 0., points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new(), seen: 0 };
+        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 22.4, text: String::new(), best: 26.6, icon: 0, icon_rect: None, place: 0, start: None, max: 0., points: vec![(0, 26.0), (600, 26.6), (1200, 22.3), (1800, 22.4), (3600, 23.0)], recent: VecDeque::new(), seen: 0, clock: None };
         let (up, down) = stat.flows(0, 3600).unwrap();
         assert!((up - 1.3).abs() < 1e-9 && (down - 4.3).abs() < 1e-9, "{up} {down}");
         assert_eq!(stat.flows(4000, 5000), None);
@@ -1779,7 +1899,7 @@ mod tests {
         let shown = |t: i64| ((1e9 + 111. * t as f64) / 1e5).floor() * 1e5;
         let mut points: Vec<(i64, f64)> = (0..=3000).step_by(60).map(|t| (t, shown(t))).collect();
         points.extend((7200..=10_800).step_by(60).map(|t| (t, shown(t))));
-        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, icon_rect: None, place: 0, start: None, max: 0., points, recent: VecDeque::new(), seen: 0 };
+        let stat = Stat { name: "Money".into(), path: String::new(), kind: Kind::Currency, value: 0., text: String::new(), best: 0., icon: 0, icon_rect: None, place: 0, start: None, max: 0., points, recent: VecDeque::new(), seen: 0, clock: None };
         let per_sec = stat.per_hour(10_800).unwrap() / 3600.;
         assert!((per_sec - 111.).abs() < 10., "{per_sec}");
     }
