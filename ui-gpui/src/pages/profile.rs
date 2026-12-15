@@ -227,6 +227,12 @@ struct ClubMore {
     allies: Option<Option<Result<(Vec<ClubHit>, i64), String>>>,
     /// The signed account's role there and what it may do, for that account.
     perms: Option<(i64, Option<Result<Option<ClubPerms>, String>>)>,
+    /// Managing it, for an account whose role may: the join requests (asked once), the people a change is on its way
+    /// for (0: the shout), the member whose menu (role, kick) is open and the one Kick was pressed for once.
+    requests: Option<Option<Result<Vec<Friend>, String>>>,
+    busy: std::collections::HashSet<i64>,
+    member_menu: Option<i64>,
+    kick_armed: Option<i64>,
 }
 
 /// An account's standing in a community as Roblox's community page shows it to that account: "join", "pending",

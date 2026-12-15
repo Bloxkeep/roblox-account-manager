@@ -258,6 +258,8 @@ pub struct Root {
     pub shop_sell: Entity<InputState>,
     /// Roblox settings: the account's password now and the new one (hidden as typed).
     pub rs_pw_now: Entity<InputState>,
+    /// A community's new shout (profile/own.rs: Manage).
+    pub club_shout: Entity<InputState>,
     pub rs_pw_new: Entity<InputState>,
     /// Roblox settings: the social links being edited (Facebook, X, YouTube, Twitch).
     pub rs_links: [Entity<InputState>; 4],
@@ -671,6 +673,7 @@ impl Root {
         let rs_name = mk("rs.nameHint", window, cx);
         let shop_sell = mk("shop.sellPrice", window, cx);
         let rs_pw_now = mk("rs.pwNow", window, cx);
+        let club_shout = mk("club.shoutHint", window, cx);
         let rs_pw_new = mk("rs.pwNew", window, cx);
         for b in [&rs_pw_now, &rs_pw_new] {
             b.update(cx, |s, cx| s.set_masked(true, window, cx));
@@ -882,6 +885,7 @@ impl Root {
             rs_name,
             shop_sell,
             rs_pw_now,
+            club_shout,
             rs_pw_new,
             rs_links,
             ps_name,

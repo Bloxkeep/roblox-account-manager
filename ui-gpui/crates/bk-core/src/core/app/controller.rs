@@ -1181,7 +1181,7 @@ impl App {
             // (page "game": on a game's own roblox.com page, `placeId`: to buy a paid-access game as Roblox sells it.)
             Cmd::OpenWebsite { page, place_id, id } => {
                 let game = (page.clone() == "game" && place_id > 0).then(|| format!("https://www.roblox.com/games/{}", place_id));
-                let url = if page == "settings" { Some(super::website::SETTINGS_URL) } else { game.as_deref() };
+                let url = if page == "settings" { Some(super::website::SETTINGS_URL) } else { game.as_deref().or_else(|| super::website::page_url(&page)) };
                 done(self.open_website(guid(&id), url))
             }
             Cmd::OpenAppeal { id } => done(self.open_website(guid(&id), Some(super::website::APPEAL_URL))),

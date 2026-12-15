@@ -773,6 +773,17 @@ pub struct Data {
     pub sorts: Option<Result<Vec<roblox::Sort>, String>>,
     asked_sorts: bool,
     pub sort_at: Option<String>,
+    /// The charts' filters as Roblox gives them (device, country: None while asked), what is picked in each (Roblox's
+    /// option ids; empty: Roblox's own pick), the genre picked (none: every genre; picked here, from the genres the
+    /// charts' games carry), the filter whose menu is open, and a count bumped at each pick so a chart asked before it
+    /// isn't shown after.
+    pub chart_filters: Option<Vec<roblox::ChartFilter>>,
+    asked_filters: bool,
+    pub chart_device: String,
+    pub chart_country: String,
+    pub chart_genre: Option<String>,
+    pub chart_menu: Option<&'static str>,
+    filter_gen: u64,
     pub rows: HashMap<String, Result<Vec<roblox::Game>, String>>,
     asked_rows: HashSet<String>,
     /// Each chart row's page (the arrows): the first game shown, the way it last went (-1 back, 1 on) and which step
@@ -2778,6 +2789,29 @@ impl Data {
     }
 }
 
+/// A pick in the charts' filters: a device or country asks every chart again for it (what was shown goes); a genre
+/// only narrows what came.
+pub(crate) fn pick_chart_filter(r: &mut Root, kind: &'static str, value: Option<String>, cx: &mut Context<Root>) {
+    r.games.chart_menu = None;
+    match kind {
+        "genre" => r.games.chart_genre = value,
+        "device" | "country" => {
+            let value = value.unwrap_or_default();
+            let slot = if kind == "device" { &mut r.games.chart_device } else { &mut r.games.chart_country };
+            if *slot != value {
+                *slot = value;
+                r.games.filter_gen += 1;
+                r.games.rows.clear();
+                r.games.asked_rows.clear();
+                r.games.row_at.clear();
+                r.games.retries.retain(|k, _| !k.starts_with("row:"));
+            }
+        }
+        _ => {}
+    }
+    cx.notify();
+}
+
 /// Roblox's charts: a sign-in from the app first, then the rows, then the row shown, then the icons of what's shown.
 /// The active Roblox account's Continue and Recommended for you rows share one request.
 fn want_home_games(r: &mut Root, cx: &mut Context<Root>) {
@@ -2857,6 +2891,13 @@ fn want_roblox(r: &mut Root, _link: &crate::link::Link, cx: &mut Context<Root>) 
         })
         .detach();
     }
+    if !r.games.asked_filters {
+        r.games.asked_filters = true;
+        crate::ask::answer(crate::catalog::chart_filters(), cx, |r, got, cx| {
+            r.games.chart_filters = Some(got.ok().and_then(Result::ok).unwrap_or_default());
+            cx.notify();
+        });
+    }
     // Every chart is a row of its own now (rows that step sideways, as Roblox's charts page has them), so
     // each is asked; the first dozen.
     let every: Vec<roblox::Sort> = match &r.games.sorts {
@@ -2866,12 +2907,13 @@ fn want_roblox(r: &mut Root, _link: &crate::link::Link, cx: &mut Context<Root>) 
     for sort in every {
         if r.games.asked_rows.insert(sort.id.clone()) {
             let id = sort.id.clone();
-            let rx = crate::catalog::chart(sort);
+            let fgen = r.games.filter_gen;
+            let rx = crate::catalog::chart(sort, r.games.chart_device.clone(), r.games.chart_country.clone());
             cx.spawn(async move |this, cx| {
                 let got = rx.await.unwrap_or_else(|_| Err(String::new()));
                 let failed = got.is_err();
                 let _ = this.update(cx, |r, cx| {
-                    if r.games.sign_gen == sign {
+                    if r.games.sign_gen == sign && r.games.filter_gen == fgen {
                         r.games.rows.insert(id.clone(), got);
                         if !failed {
                             r.games.retries.remove(&format!("row:{id}"));
@@ -2882,7 +2924,7 @@ fn want_roblox(r: &mut Root, _link: &crate::link::Link, cx: &mut Context<Root>) 
                 if failed {
                     cx.background_executor().timer(RETRY).await;
                     let _ = this.update(cx, |r, cx| {
-                        if r.games.sign_gen == sign && may_retry(r, format!("row:{id}")) {
+                        if r.games.sign_gen == sign && r.games.filter_gen == fgen && may_retry(r, format!("row:{id}")) {
                             r.games.asked_rows.remove(&id);
                             cx.notify();
                         }

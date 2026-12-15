@@ -483,6 +483,7 @@ pub(super) fn club_more(r: &mut Root, cx: &mut Context<Root>) {
         }
         store_page(r, cx);
     }
+    ask_requests(r, cx);
     if want_allies {
         if let Some(v) = r.profile.club.as_mut() {
             v.more.allies = Some(None);
@@ -1231,6 +1232,7 @@ pub(super) fn club_about(root: &Root, view: &ClubView, club: &Club, inner: f32, 
         out.push(club_members(root, &view.more, club, inner, cx));
     }
     out.extend(club_role(root, &view.more, inner).map(|e| crate::kit::arrive("pf-club-role", e).into_any_element()));
+    out.extend(club_manage(root, &view.more, cx).map(|e| crate::kit::arrive("pf-club-manage", e).into_any_element()));
 
     let mine: AnyElement = match &view.mine {
         None => div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("av.reading")).into_any_element(),
@@ -1471,7 +1473,11 @@ pub(super) fn club_members(root: &Root, more: &ClubMore, club: &Club, inner: f32
                     let user = f.id;
                     let face = (!f.face.is_empty()).then(|| images::pic_sq(&f.face, 48., cx)).flatten();
                     let initial = f.display.chars().next().unwrap_or('?').to_uppercase().to_string();
+                    // (Its menu for an account that may manage members; not on the account itself.)
+                    let menu = (friends::signed(root).is_some_and(|s| s.1 != user)).then(|| member_menu(root, more, club, user, cx)).flatten();
                     hot(("club-member", n))
+                        .relative()
+                        .children(menu)
                         .w(px(FACE_W))
                         .py(px(8.))
                         .flex()
@@ -1514,6 +1520,261 @@ pub(super) fn club_members(root: &Root, more: &ClubMore, club: &Club, inner: f32
             })))
     });
     club_block().child(head).child(body).children(pager).into_any_element()
+}
+
+/// Whether the account's role there may do `what` (a name of CLUB_PERMS).
+fn may(p: &ClubPerms, what: &str) -> bool {
+    p.parts.iter().any(|(_, l)| l.iter().any(|(n, on)| *n == what && *on))
+}
+
+/// The account's role and permissions in the community shown, when read and it is in it.
+fn my_perms(more: &ClubMore) -> Option<&ClubPerms> {
+    match &more.perms {
+        Some((_, Some(Ok(Some(p))))) => Some(p),
+        _ => None,
+    }
+}
+
+/// The join requests, asked once the account's role is known to let members in.
+fn ask_requests(r: &mut Root, cx: &mut Context<Root>) {
+    let Some((_, _, cookie)) = friends::signed(r).filter(|s| !s.2.is_empty()) else { return };
+    let Some(v) = r.profile.club.as_mut() else { return };
+    if v.more.tab != 0 || v.more.requests.is_some() || !my_perms(&v.more).is_some_and(|p| may(p, "inviteMembers")) {
+        return;
+    }
+    v.more.requests = Some(None);
+    let (id, ask) = (v.id, v.ask);
+    let rx = crate::roblox::run(move || crate::roblox::club_requests(id, &cookie));
+    reply(rx, cx, move |r, got, cx| {
+        if let Some(v) = r.profile.club.as_mut().filter(|c| c.ask == ask) {
+            v.more.requests = Some(Some(got));
+            cx.notify();
+        }
+    });
+}
+
+/// A change to the community made as the account shown (a request answered, a role, a kick, the shout): `user` busy
+/// while it goes, and what came of it said, `done` run on it going through.
+fn club_change(r: &mut Root, user: i64, work: impl FnOnce(i64, &str) -> Result<(), String> + Send + 'static, ok: &'static str, done: impl FnOnce(&mut Root, &mut Context<Root>) + 'static, cx: &mut Context<Root>) {
+    let Some((_, _, cookie)) = friends::signed(r).filter(|s| !s.2.is_empty()) else { return };
+    let Some(v) = r.profile.club.as_mut() else { return };
+    if !v.more.busy.insert(user) {
+        return;
+    }
+    let (id, ask) = (v.id, v.ask);
+    cx.notify();
+    let rx = crate::roblox::run(move || work(id, &cookie));
+    reply(rx, cx, move |r, got, cx| {
+        if let Some(v) = r.profile.club.as_mut().filter(|c| c.ask == ask) {
+            v.more.busy.remove(&user);
+        }
+        r.toast = Some(match got {
+            Ok(()) => {
+                done(r, cx);
+                (r.tr(ok), "ok".into())
+            }
+            Err(why) => (r.i18n.tv("rs.failed", &[("why", crate::net::why_words(&r.i18n, &why).as_str())]), "bad".into()),
+        });
+        cx.notify();
+    });
+}
+
+/// A join request let in or turned down: it leaves the list.
+fn answer_request(r: &mut Root, user: i64, yes: bool, cx: &mut Context<Root>) {
+    let gone = move |r: &mut Root, _: &mut Context<Root>| {
+        if let Some(Some(Some(Ok(l)))) = r.profile.club.as_mut().map(|v| v.more.requests.as_mut()) {
+            l.retain(|f| f.id != user);
+        }
+    };
+    club_change(r, user, move |g, c| crate::roblox::club_request_answer(g, user, yes, c), if yes { "club.accepted" } else { "club.declined" }, gone, cx);
+}
+
+/// A member moved to another role, or taken out: the members shown are asked again.
+fn member_change(r: &mut Root, user: i64, role: Option<i64>, cx: &mut Context<Root>) {
+    if let Some(v) = r.profile.club.as_mut() {
+        v.more.member_menu = None;
+        v.more.kick_armed = None;
+    }
+    let again = |r: &mut Root, cx: &mut Context<Root>| ask_members(r, String::new(), 0, cx);
+    match role {
+        Some(role) => club_change(r, user, move |g, c| crate::roblox::club_set_role(g, user, role, c), "club.rankDone", again, cx),
+        None => club_change(r, user, move |g, c| crate::roblox::club_kick(g, user, c), "club.kickDone", again, cx),
+    }
+}
+
+/// The shout typed posted: it stands on the page at once, the box empties.
+fn post_shout(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    let words = input_text(&r.club_shout, cx).trim().to_string();
+    if words.is_empty() || r.profile.club.as_ref().is_none_or(|v| v.more.busy.contains(&0)) {
+        return;
+    }
+    r.club_shout.update(cx, |s, cx| s.set_value("", window, cx));
+    let said = words.clone();
+    let shown = move |r: &mut Root, _: &mut Context<Root>| {
+        if let Some(Ok(c)) = r.profile.club.as_mut().and_then(|v| v.got.as_mut()) {
+            c.shout = said;
+        }
+    };
+    club_change(r, 0, move |g, c| crate::roblox::club_shout(g, &words, c), "club.posted", shown, cx);
+}
+
+/// Manage, for an account whose role may: a new shout, and the join requests with Accept and Decline. Nothing when its
+/// role may do neither.
+pub(super) fn club_manage(root: &Root, more: &ClubMore, cx: &mut Context<Root>) -> Option<AnyElement> {
+    let p = my_perms(more)?;
+    let (shout, let_in) = (may(p, "postToStatus"), may(p, "inviteMembers"));
+    if !shout && !let_in {
+        return None;
+    }
+    let mut block = club_block().gap(px(16.));
+    if shout {
+        let busy = more.busy.contains(&0);
+        let empty = input_text(&root.club_shout, cx).trim().is_empty();
+        block = block.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(club_title(root.tr("club.shoutTitle")))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(div().flex_1().min_w_0().child(field(&root.club_shout, Some("message")).h(px(36.))))
+                        .child(Button::new("club-shout-post", root.tr("club.post")).primary().small().disabled(busy || empty).on_click(cx.listener(|r, _, window, cx| post_shout(r, window, cx)))),
+                ),
+        );
+    }
+    if let_in {
+        let list: AnyElement = match more.requests.as_ref().and_then(|g| g.as_ref()) {
+            None => div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("av.reading")).into_any_element(),
+            Some(Err(why)) => div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("club.requestsFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
+            Some(Ok(l)) if l.is_empty() => div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("club.requestsNone")).into_any_element(),
+            Some(Ok(l)) => div()
+                .flex()
+                .flex_col()
+                .children(l.iter().enumerate().map(|(n, f)| {
+                    let user = f.id;
+                    let busy = more.busy.contains(&user);
+                    let face = (!f.face.is_empty()).then(|| images::pic_sq(&f.face, 32., cx)).flatten();
+                    div()
+                        .py(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .when(n > 0, |d| d.border_t_1().border_color(c(LINE)))
+                        .child(div().size(px(32.)).flex_none().rounded_full().overflow_hidden().bg(c(RAISED_2)).when_some(face, |d, pic| d.child(img(pic).size_full())))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).child(f.display.clone()))
+                                .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(format!("@{}", f.name))),
+                        )
+                        .child(Button::new(("club-req-no", n), root.tr("club.decline")).small().disabled(busy).on_click(cx.listener(move |r, _, _, cx| answer_request(r, user, false, cx))))
+                        .child(Button::new(("club-req-yes", n), root.tr("club.accept")).primary().small().disabled(busy).on_click(cx.listener(move |r, _, _, cx| answer_request(r, user, true, cx))))
+                }))
+                .into_any_element(),
+        };
+        let count = more.requests.as_ref().and_then(|g| g.as_ref()).and_then(|g| g.as_ref().ok()).map(Vec::len).filter(|n| *n > 0);
+        block = block.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().flex().items_center().gap(px(8.)).child(club_title(root.tr("club.requests"))).when_some(count, |d, n| d.child(badge(n.to_string(), Tone::Muted))))
+                .child(list),
+        );
+    }
+    Some(block.into_any_element())
+}
+
+/// A member's menu (for an account whose role may change ranks or take members out): the roles under the account's
+/// own to move them to, then Kick, which asks for a second press.
+fn member_menu(root: &Root, more: &ClubMore, club: &Club, user: i64, cx: &mut Context<Root>) -> Option<AnyElement> {
+    let p = my_perms(more)?;
+    let (rank, kick) = (may(p, "changeRank"), may(p, "removeMembers"));
+    if !rank && !kick {
+        return None;
+    }
+    let open = more.member_menu == Some(user);
+    let busy = more.busy.contains(&user);
+    let button = IconButton::new(("club-mem-more", user as u64), "more").size(24.).disabled(busy).on_click(cx.listener(move |r, _, _, cx| {
+        cx.stop_propagation();
+        if let Some(v) = r.profile.club.as_mut() {
+            v.more.member_menu = if v.more.member_menu == Some(user) { None } else { Some(user) };
+            v.more.kick_armed = None;
+        }
+        cx.notify();
+    }));
+    let mut d = div().absolute().top(px(2.)).right(px(2.)).child(button);
+    let key = format!("club-mem-pop-{user}");
+    if crate::pages::accounts::pop_alive(&key, open) {
+        let mut rows = div().id(SharedString::from(format!("club-mem-list-{user}"))).max_h(px(300.)).overflow_y_scroll().flex().flex_col();
+        if rank {
+            rows = rows.child(div().px(px(8.)).pt(px(4.)).pb(px(6.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("club.setRank")));
+            for (i, x) in club.roles.iter().filter(|x| x.rank > 0 && x.rank < p.rank).enumerate() {
+                let (on, role) = (x.id == more.role, x.id);
+                rows = rows.child(
+                    menu_row((SharedString::from(format!("club-mem-role-{user}")), i))
+                        .flex_none()
+                        .text_color(if on { c(TEXT) } else { c(TEXT_2) })
+                        .child(div().min_w_0().flex_1().truncate().child(x.name.clone()))
+                        .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
+                        .on_click(cx.listener(move |r, _, _, cx| {
+                            cx.stop_propagation();
+                            if !on {
+                                member_change(r, user, Some(role), cx);
+                            }
+                        })),
+                );
+            }
+        }
+        if kick {
+            let armed = more.kick_armed == Some(user);
+            rows = rows.child(
+                menu_row(SharedString::from(format!("club-mem-kick-{user}")))
+                    .flex_none()
+                    .when(rank, |d| d.mt(px(4.)).border_t_1().border_color(c(LINE)))
+                    .text_color(c(BAD))
+                    .child(icon("x", 14., c(BAD)))
+                    .child(div().min_w_0().flex_1().truncate().child(root.tr(if armed { "club.kickSure" } else { "club.kick" })))
+                    .on_click(cx.listener(move |r, _, _, cx| {
+                        cx.stop_propagation();
+                        let armed = r.profile.club.as_ref().is_some_and(|v| v.more.kick_armed == Some(user));
+                        if armed {
+                            member_change(r, user, None, cx);
+                        } else if let Some(v) = r.profile.club.as_mut() {
+                            v.more.kick_armed = Some(user);
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        let panel = div()
+            .id(SharedString::from(format!("club-mem-box-{user}")))
+            .occlude()
+            .w(px(220.))
+            .p(px(6.))
+            .rounded(px(R_M))
+            .bg(c(RAISED))
+            .border_1()
+            .border_color(c(LINE))
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
+                if let Some(v) = r.profile.club.as_mut().filter(|v| v.more.member_menu == Some(user)) {
+                    v.more.member_menu = None;
+                    v.more.kick_armed = None;
+                    cx.notify();
+                }
+            }))
+            .child(rows);
+        d = d.child(popup(PopAt::BelowRight(28.), key, open, panel));
+    }
+    Some(d.into_any_element())
 }
 
 /// Your Role & Permissions: the signed account's role in the community, then each of its permissions there in columns

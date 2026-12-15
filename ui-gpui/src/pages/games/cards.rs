@@ -700,10 +700,16 @@ pub(super) fn charts(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElem
         let key = format!("rx.{}", s.id);
         if root.i18n.has(&key) { root.tr(&key) } else { s.name.clone() }
     };
-    let pills = chart_pills(root, sorts, width, cx);
+    // The charts to pick at the left, Roblox's filters (device, country) and the genre at the right; a narrow window
+    // puts the filters on a line of their own.
+    let filters_w = if width >= 980. { 380. } else { 0. };
+    let pills = div().flex().flex_wrap().items_center().gap(px(8.)).child(chart_pills(root, sorts, width - filters_w, cx)).child(div().flex_1()).child(chart_filters(root, width, cx));
     // One chart picked in the filter: it alone, every game of it, as before the rows (its leader big).
     if let Some(picked) = root.games.sort_at.as_ref().and_then(|id| sorts.iter().find(|s| s.id == *id)) {
-        let got = root.games.rows.get(&picked.id).cloned();
+        let got = root.games.rows.get(&picked.id).map(|g| g.clone().map(|l| genre_cut(root, &l).into_owned()));
+        if matches!(&got, Some(Ok(l)) if l.is_empty()) && root.games.chart_genre.is_some() {
+            return div().flex().flex_col().gap(px(12.)).child(section_head(root.tr("games.charts"), None)).child(pills).child(div().h(px(120.)).flex().child(empty_note(root.tr("chart.genreNone")))).into_any_element();
+        }
         return roblox_section(root, root.tr("games.charts"), Some(pills), Some(label(picked)), got.as_ref(), width, cx);
     }
     // Re-activation redraws the page. Preserve measured space for distant charts without
@@ -715,8 +721,8 @@ pub(super) fn charts(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElem
         .enumerate()
         .filter_map(|(k, s)| {
             let state = match root.games.rows.get(&s.id) {
-                Some(Ok(games)) if games.is_empty() => return None,
-                Some(Ok(games)) => Some(Ok(games.len())),
+                Some(Ok(games)) if genre_cut(root, games).is_empty() => return None,
+                Some(Ok(games)) => Some(Ok(genre_cut(root, games).len())),
                 Some(Err(_)) => Some(Err(())),
                 None => None,
             };
@@ -728,6 +734,9 @@ pub(super) fn charts(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElem
             Some(crate::kit::arrive(("g-chart", k), row).into_any_element())
         })
         .collect();
+    if rows.is_empty() && root.games.chart_genre.is_some() && sorts.iter().take(CHART_ROWS).any(|s| matches!(root.games.rows.get(&s.id), Some(Ok(_)))) {
+        return div().flex().flex_col().gap(px(12.)).child(section_head(root.tr("games.charts"), None)).child(pills).child(div().h(px(120.)).flex().child(empty_note(root.tr("chart.genreNone")))).into_any_element();
+    }
     if rows.is_empty() {
         // (Every row empty with no account to ask with: Roblox's rule, the line with Add account.)
         if matches!(root.games.chart_signed_in, Some(false)) && let Some(first) = root.games.rows.get(&sorts[0].id).cloned() {
@@ -742,6 +751,117 @@ pub(super) fn charts(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElem
         .child(pills)
         .child(div().mt(px(8.)).flex().flex_col().gap(px(28.)).children(rows))
         .into_any_element()
+}
+
+/// A chart's games of the genre picked in the charts' filters (all of them when none is).
+pub(super) fn genre_cut<'a>(root: &Root, list: &'a [roblox::Game]) -> std::borrow::Cow<'a, [roblox::Game]> {
+    match root.games.chart_genre.as_deref() {
+        None => std::borrow::Cow::Borrowed(list),
+        Some(g) => std::borrow::Cow::Owned(list.iter().filter(|x| x.genre == g).cloned().collect()),
+    }
+}
+
+/// The charts' filters at the right of the charts: Device and Location as Roblox's Charts page has them (its options,
+/// asked of Roblox), then Genre (the genres the charts shown carry, the most common first). Each a menu.
+fn chart_filters(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
+    let filters = root.games.chart_filters.clone().unwrap_or_default();
+    let mut bar = div().flex().flex_none().items_center().gap(px(6.));
+    for f in &filters {
+        let kind: &'static str = match f.kind.as_str() {
+            "device" => "device",
+            "country" => "country",
+            _ => continue,
+        };
+        let now = if kind == "device" { &root.games.chart_device } else { &root.games.chart_country };
+        let now = if now.is_empty() { f.picked.clone() } else { now.clone() };
+        let name = |id: &str, roblox: &str| -> String {
+            if kind == "country" {
+                if id == "all" { root.tr("chart.allPlaces") } else { super::one_game::country(root, id) }
+            } else {
+                let key = format!("chart.dev.{id}");
+                if root.i18n.has(&key) { root.tr(&key) } else { roblox.to_string() }
+            }
+        };
+        let mut options: Vec<(Option<String>, String)> = f.options.iter().map(|(id, n)| (Some(id.clone()), name(id, n))).collect();
+        // (Countries by their name in the app's language, All first.)
+        if kind == "country" {
+            options.sort_by(|a, b| (a.0.as_deref() != Some("all")).cmp(&(b.0.as_deref() != Some("all"))).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+        }
+        let shown = options.iter().find(|o| o.0.as_deref() == Some(now.as_str())).map(|o| o.1.clone()).unwrap_or_else(|| now.clone());
+        let mark = if kind == "device" { "monitor" } else { "globe" };
+        bar = bar.child(filter_menu(root, kind, mark, shown, Some(now), options, width, cx));
+    }
+    // Genre: what the charts that came carry, the most common first.
+    let mut count: Vec<(String, usize)> = Vec::new();
+    for list in root.games.rows.values().filter_map(|g| g.as_ref().ok()) {
+        for g in list.iter().filter(|g| !g.genre.is_empty()) {
+            match count.iter_mut().find(|(n, _)| *n == g.genre) {
+                Some(c) => c.1 += 1,
+                None => count.push((g.genre.clone(), 1)),
+            }
+        }
+    }
+    if let Some(g) = &root.games.chart_genre && !count.iter().any(|(n, _)| n == g) {
+        count.push((g.clone(), 0));
+    }
+    count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    if !count.is_empty() {
+        let genre = |g: &str| {
+            let key = format!("chart.genre.{}", g.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>());
+            if root.i18n.has(&key) { root.tr(&key) } else { g.to_string() }
+        };
+        let mut options: Vec<(Option<String>, String)> = vec![(None, root.tr("chart.allGenres"))];
+        options.extend(count.iter().map(|(g, _)| (Some(g.clone()), genre(g))));
+        let shown = root.games.chart_genre.as_deref().map(genre).unwrap_or_else(|| root.tr("chart.allGenres"));
+        bar = bar.child(filter_menu(root, "genre", "tag", shown, root.games.chart_genre.clone(), options, width, cx));
+    }
+    bar
+}
+
+/// One of the charts' filters: a tool with what is picked, its menu of options under it (a long one scrolls).
+#[allow(clippy::too_many_arguments)]
+fn filter_menu(root: &Root, kind: &'static str, mark: &'static str, shown: String, picked: Option<String>, options: Vec<(Option<String>, String)>, width: f32, cx: &mut Context<Root>) -> Div {
+    let open = root.games.chart_menu == Some(kind);
+    let mut d = div().relative().flex_none().child(
+        tool(SharedString::from(format!("rx-f-{kind}")), Some(mark), open).child(div().max_w(px(150.)).truncate().child(shown)).child(tool_chev()).on_click(cx.listener(move |r, _, _, cx| {
+            r.games.chart_menu = if r.games.chart_menu == Some(kind) { None } else { Some(kind) };
+            cx.notify();
+        })),
+    );
+    let key = format!("rx-f-pop-{kind}");
+    if crate::pages::accounts::pop_alive(&key, open) {
+        let mut rows = div().id(SharedString::from(format!("rx-f-list-{kind}"))).max_h(px(340.)).overflow_y_scroll().flex().flex_col();
+        for (i, (value, label)) in options.into_iter().enumerate() {
+            let on = value == picked;
+            rows = rows.child(
+                menu_row((SharedString::from(format!("rx-f-row-{kind}")), i))
+                    .flex_none()
+                    .text_color(if on { c(TEXT) } else { c(TEXT_2) })
+                    .child(div().min_w_0().flex_1().truncate().child(label))
+                    .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
+                    .on_click(cx.listener(move |r, _, _, cx| super::pick_chart_filter(r, kind, value.clone(), cx))),
+            );
+        }
+        let panel = div()
+            .id(SharedString::from(format!("rx-f-box-{kind}")))
+            .occlude()
+            .w(px(240f32.min((width - 14.).max(165.))))
+            .p(px(6.))
+            .rounded(px(R_M))
+            .bg(c(RAISED))
+            .border_1()
+            .border_color(c(LINE))
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
+                if r.games.chart_menu == Some(kind) {
+                    r.games.chart_menu = None;
+                    cx.notify();
+                }
+            }))
+            .child(rows);
+        d = d.child(popup(PopAt::BelowRight(TOOL_H + 4.), key, open, panel));
+    }
+    d
 }
 
 /// The charts' filter: All (every chart, a row each), then the charts that fit, the rest under More.
@@ -867,11 +987,14 @@ pub(super) fn chart_row(root: &Root, wide: bool, sort: &roblox::Sort, title: Str
     // Name on one line under a wide picture, on up to two under a square one; then the figures.
     let tile_h = art_h + 2. * TPAD + GAME_PAD_TOP + if wide { 18. } else { 36. } + 4. + 15. + GAME_PAD_BOTTOM;
     let got = root.games.rows.get(&sort.id);
-    let list: &[roblox::Game] = match got {
-        Some(Ok(l)) if l.is_empty() => return None,
-        Some(Ok(l)) => &l[..l.len().min(120)],
-        _ => &[],
+    let cut = match got {
+        Some(Ok(l)) => genre_cut(root, l),
+        _ => std::borrow::Cow::Borrowed(&[][..]),
     };
+    if matches!(got, Some(Ok(_))) && cut.is_empty() {
+        return None;
+    }
+    let list: &[roblox::Game] = &cut[..cut.len().min(120)];
     let (at, dir, step) = root.games.row_at.get(&sort.id).copied().unwrap_or((0, 0., 0));
     // (The window grew since: the last page stays full.)
     let at = at.min(list.len().saturating_sub(cols));

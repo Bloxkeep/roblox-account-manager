@@ -42,10 +42,13 @@ pub fn chart_account() -> Receiver<bool> {
 pub fn charts() -> Query<Vec<Sort>> {
     with_session(None, |cookie| roblox::sorts(cookie.as_deref()))
 }
-pub fn chart(sort: Sort) -> Query<Vec<Game>> {
+pub fn chart(sort: Sort, device: String, country: String) -> Query<Vec<Game>> {
     with_session(None, move |cookie| {
-        roblox::sort_games(cookie.as_deref(), &sort)
+        roblox::sort_games(cookie.as_deref(), &sort, &device, &country)
     })
+}
+pub fn chart_filters() -> Query<Vec<roblox::ChartFilter>> {
+    roblox::run(roblox::chart_filters)
 }
 pub fn search(query: String) -> Query<Vec<Game>> {
     roblox::run(move || roblox::search(&query))

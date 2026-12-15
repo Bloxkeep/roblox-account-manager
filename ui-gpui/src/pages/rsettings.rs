@@ -1532,9 +1532,33 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
         Part::Privacy => inner.child(privacy).child(section(root.tr("rs.morePrivacy"), more_card(root, busy, cx))).child(section(root.tr("rs.maturity"), maturity)).child(section(root.tr("blk.title"), blocked_card(root, cx))),
         Part::Places => inner.child(places_card(root, cx)),
         Part::Trades => inner.child(trades),
-        Part::More => inner.child(more),
+        Part::More => inner.child(more).child(section(root.tr("rs.web"), web_pages(root, viewer, cx))),
     };
     crate::scrolled::body("rs-body", inner)
+}
+
+/// Roblox's own pages for what it does only there (buying Robux, Premium, redeeming a gift card or promo code, a
+/// parent's controls…), each opened in the account's website window, signed in as it.
+fn web_pages(root: &Root, viewer: Option<&crate::shell::AccountDto>, cx: &mut Context<Root>) -> Div {
+    const PAGES: [(&str, &str); 9] = [
+        ("robux", "robux"),
+        ("premium", "robloxPlus"),
+        ("redeem", "gift"),
+        ("subscriptions", "calendar"),
+        ("billing", "tag"),
+        ("parental", "users"),
+        ("notifications", "bell"),
+        ("appPermissions", "key"),
+        ("info", "user"),
+    ];
+    let id = viewer.map(|a| a.id.clone()).unwrap_or_default();
+    surface().flex().flex_col().children(PAGES.iter().enumerate().map(|(i, (page, mark))| {
+        let (id, page) = (id.clone(), page.to_string());
+        let open = Button::new(("rs-web-page", i), root.tr("rs.open")).icon("external").small().on_click(cx.listener(move |r, _, _, _| {
+            r.send(Cmd::OpenWebsite { page: page.clone(), place_id: 0, id: id.clone() })
+        }));
+        place_row(i, mark, root.tr(&format!("rs.web.{}", PAGES[i].0)), (root.tr(&format!("rs.web.{}Sub", PAGES[i].0)), None), Some(open.into_any_element()))
+    }))
 }
 
 /// A place's row: its mark, what it is over where and when (the place cut short when long, never the time), and what

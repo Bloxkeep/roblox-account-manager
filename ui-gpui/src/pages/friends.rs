@@ -93,6 +93,10 @@ pub struct Data {
     /// People Roblox suggests to the account looked through (its Roblox id, and the list: None while asked).
     pub suggest: Option<(i64, Option<Result<Vec<Friend>, String>>)>,
     pub acts: HashMap<i64, Act>,
+    /// The account's Trusted Connections and who asks it to be one (Roblox user ids), for that account (None while
+    /// asked), and the friends a Trusted Connection move is on its way for.
+    pub trusted: Option<(i64, Option<(std::collections::HashSet<i64>, std::collections::HashSet<i64>)>)>,
+    pub trust_busy: std::collections::HashSet<i64>,
     /// The friend whose card's menu is open, and the one whose Unfriend waits for its second click.
     pub card_menu: Option<i64>,
     /// The card whose menu was open last: still built, so it can close as it opened (kit::pop).
@@ -454,6 +458,65 @@ pub fn looking_ref(root: &Root) -> (Vec<&AccountDto>, Option<&AccountDto>) {
 pub fn want(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
     want_sign(r, link, cx);
     want_list(r, cx);
+    want_trusted(r, cx);
+}
+
+/// The account's Trusted Connections, asked once for it.
+fn want_trusted(r: &mut Root, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = signed(r).filter(|s| !s.2.is_empty()) else { return };
+    if r.friends.trusted.as_ref().is_some_and(|t| t.0 == user) {
+        return;
+    }
+    r.friends.trusted = Some((user, None));
+    let rx = crate::roblox::run(move || crate::roblox::trusted(&cookie, user));
+    reply(rx, cx, move |r, got, cx| {
+        if let Some(t) = r.friends.trusted.as_mut().filter(|t| t.0 == user) {
+            let (on, asks) = got.unwrap_or_default();
+            t.1 = Some((on.into_iter().collect(), asks.into_iter().collect()));
+            cx.notify();
+        }
+    });
+}
+
+/// A Trusted Connection move with a friend (Roblox's own names, roblox::trusted_act); what came of it said, and the
+/// lists changed to match.
+fn trust_act(r: &mut Root, friend: i64, what: &'static str, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = signed(r).filter(|s| !s.2.is_empty()) else { return };
+    r.friends.card_menu = None;
+    if !r.friends.trust_busy.insert(friend) {
+        return;
+    }
+    cx.notify();
+    let rx = crate::roblox::run(move || crate::roblox::trusted_act(&cookie, friend, what));
+    reply(rx, cx, move |r, got, cx| {
+        r.friends.trust_busy.remove(&friend);
+        let ok = got.is_ok();
+        if ok && let Some((_, Some((on, asks)))) = r.friends.trusted.as_mut().filter(|t| t.0 == user) {
+            asks.remove(&friend);
+            match what {
+                "accept-trusted-friend-request" => {
+                    on.insert(friend);
+                }
+                "remove-trusted-friend" => {
+                    on.remove(&friend);
+                }
+                _ => {}
+            }
+        }
+        r.toast = Some(match got {
+            Ok(()) => (
+                r.tr(match what {
+                    "send-trusted-friend-request" => "fr.trustedSent",
+                    "accept-trusted-friend-request" => "fr.trustedOn",
+                    "ignore-trusted-friend-request" => "fr.trustedIgnored",
+                    _ => "fr.trustedOff",
+                }),
+                "ok".into(),
+            ),
+            Err(why) => (r.i18n.tv("rs.failed", &[("why", crate::net::why_words(&r.i18n, &why).as_str())]), "bad".into()),
+        });
+        cx.notify();
+    });
 }
 
 /// The friends' list (the Friends tab, Inbox's group picker, Games' faces). Nothing is asked on a timer: Roblox's live
@@ -1735,6 +1798,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
                 r.friends.card_menu = None;
                 r.friends.menu_tags = false;
             }, cx))
+            .children(trust_rows(root, user, key, cx))
             .child(div().h(px(1.)).mx(px(6.)).my(px(4.)).bg(c(LINE)))
             .child(row("fr-m-unfriend").text_color(c(if sure { BAD } else { TEXT_2 })).child(icon("x", 14., c(if sure { BAD } else { MUTED }))).child(root.tr(if sure { "fr.sure" } else { "fr.unfriend" })).on_click(
                 cx.listener(move |r, _, _, cx| {
@@ -1751,6 +1815,40 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
         more = more.child(popup(PopAt::BelowRight(34.), format!("fr-card-pop-{user}"), root.friends.card_menu == Some(user), menu));
     }
     with.child(more)
+}
+
+/// A friend's Trusted Connection rows in its card's menu: Accept and Ignore when they ask the account to be one, else
+/// Remove when they are one, else Add (Roblox sends them a request). Nothing until the list is read.
+fn trust_rows(root: &Root, user: i64, key: usize, cx: &mut Context<Root>) -> Vec<AnyElement> {
+    let Some((_, Some((on, asks)))) = root.friends.trusted.as_ref().filter(|t| signed(root).is_some_and(|s| s.1 == t.0)) else { return Vec::new() };
+    let busy = root.friends.trust_busy.contains(&user);
+    let row = |id: &'static str, label: String, what: &'static str| -> AnyElement {
+        hot((id, key))
+            .h(px(32.))
+            .px(px(10.))
+            .rounded(px(R_S))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .text_size(px(T_M))
+            .text_color(c(TEXT_2))
+            .when(!busy, |d| d.cursor_pointer())
+            .child(icon("shieldCheck", 14., c(MUTED)))
+            .child(div().min_w_0().flex_1().truncate().child(label))
+            .on_click(cx.listener(move |r, _, _, cx| {
+                if !r.friends.trust_busy.contains(&user) {
+                    trust_act(r, user, what, cx);
+                }
+            }))
+            .into_any_element()
+    };
+    if asks.contains(&user) {
+        vec![row("fr-m-trust-yes", root.tr("fr.trustedAccept"), "accept-trusted-friend-request"), row("fr-m-trust-no", root.tr("fr.trustedIgnore"), "ignore-trusted-friend-request")]
+    } else if on.contains(&user) {
+        vec![row("fr-m-trust-off", root.tr("fr.trustedRemove"), "remove-trusted-friend")]
+    } else {
+        vec![row("fr-m-trust-add", root.tr("fr.trustedAdd"), "send-trusted-friend-request")]
+    }
 }
 
 /// A group's head with no picture (Requests, Online, Offline): its title and count set as a game's head sets its name,

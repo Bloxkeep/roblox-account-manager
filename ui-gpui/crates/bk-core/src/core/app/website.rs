@@ -30,6 +30,23 @@ use crate::core::{
 pub const APPEAL_URL: &str = "https://www.roblox.com/report-appeals";
 pub const SETTINGS_URL: &str = "https://www.roblox.com/my/account";
 
+/// Roblox's own pages for what it does only there (paying, redeeming, a parent's consent), by the name the app asks
+/// with: the addresses Roblox's own app opens (its player's strings; /promocodes now lands on /redeem).
+pub fn page_url(page: &str) -> Option<&'static str> {
+    Some(match page {
+        "robux" => "https://www.roblox.com/upgrades/robux",
+        "premium" => "https://www.roblox.com/premium/membership",
+        "redeem" => "https://www.roblox.com/redeem",
+        "subscriptions" => "https://www.roblox.com/my/account#!/subscriptions",
+        "billing" => "https://www.roblox.com/my/account#!/billing",
+        "parental" => "https://www.roblox.com/my/account#!/parental-controls",
+        "notifications" => "https://www.roblox.com/my/account#!/notifications",
+        "appPermissions" => "https://www.roblox.com/my/account#!/app-permissions",
+        "info" => "https://www.roblox.com/my/account#!/info",
+        _ => return None,
+    })
+}
+
 pub(crate) fn game_servers_url(place: i64) -> Res<String> {
     if place <= 0 {
         return Err(Fail::user(l::t("Invalid Place ID.")));

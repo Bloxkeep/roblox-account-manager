@@ -27,6 +27,40 @@ pub struct Game {
     pub playing: i64,
     pub up: i64,
     pub down: i64,
+    /// Roblox's own genre for it (genreL1: Action, Simulation…), as the charts give it; empty where not said.
+    pub genre: String,
+}
+
+/// One of the charts' filters as Roblox's Charts page has them (get-sorts' "Filters": device, country), its options
+/// (Roblox's id, Roblox's name) and the one Roblox picks by itself.
+#[derive(Clone, Debug)]
+pub struct ChartFilter {
+    pub kind: String,
+    pub options: Vec<(String, String)>,
+    pub picked: String,
+}
+
+/// The charts' filters, asked as roblox.com/charts asks before anyone picks one.
+pub fn chart_filters() -> Result<Vec<ChartFilter>, String> {
+    let d = get(&format!("https://apis.roblox.com/explore-api/v1/get-sorts?sessionId={}&device=computer&country=all", session()), None)?;
+    Ok(d.get("sorts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|s| s.get("contentType").and_then(Value::as_str) == Some("Filters"))
+        .flat_map(|s| s.get("filters").and_then(Value::as_array).cloned().unwrap_or_default())
+        .filter_map(|f| {
+            let kind = f.get("filterType").and_then(Value::as_str)?.to_string();
+            let options: Vec<(String, String)> = f
+                .get("filterOptions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|o| Some((o.get("optionId").and_then(Value::as_str)?.to_string(), o.get("optionDisplayName").and_then(Value::as_str).unwrap_or_default().to_string())))
+                .collect();
+            (!options.is_empty()).then(|| ChartFilter { kind, picked: f.get("selectedOptionId").and_then(Value::as_str).unwrap_or_default().to_string(), options })
+        })
+        .collect())
 }
 
 /// A row of the charts (Top Trending, Up-and-Coming…), with what get-sort-content needs to fill it.
@@ -271,6 +305,7 @@ fn game_of(v: &Value) -> Option<Game> {
         playing: int(v, "playerCount"),
         up: int(v, "totalUpVotes"),
         down: int(v, "totalDownVotes"),
+        genre: v.get("genreL1").and_then(Value::as_str).unwrap_or_default().trim().to_string(),
     })
 }
 
@@ -313,15 +348,18 @@ pub fn sorts(cookie: Option<&str>) -> Result<Vec<Sort>, String> {
     Ok(out)
 }
 
-/// A row's games, all of them (the games get-sorts carries are only its first few).
-pub fn sort_games(cookie: Option<&str>, sort: &Sort) -> Result<Vec<Game>, String> {
+/// A row's games, all of them (the games get-sorts carries are only its first few), for the device and country picked
+/// in the charts' filters (Roblox's option ids; it ranks Top Trending, Up-and-Coming and Top Revisited by them).
+pub fn sort_games(cookie: Option<&str>, sort: &Sort, device: &str, country: &str) -> Result<Vec<Game>, String> {
     #[cfg(feature = "shot")]
     if let Some(f) = fixture() {
         return Ok(f.1.get(&sort.id).cloned().unwrap_or_default());
     }
     let s = session();
+    let id = |v: &str, or: &'static str| if v.is_empty() || !v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') { or.to_string() } else { v.to_string() };
+    let (device, country) = (id(device, "computer"), id(country, "all"));
     let mut url = format!(
-        "https://apis.roblox.com/explore-api/v1/get-sort-content?sessionId={s}&discoverPageSessionInfo={s}&sortId={}&age=all&country=all&device=computer&page=chartsPage&position=1&cpuCores=8&maxResolution=1920x1080",
+        "https://apis.roblox.com/explore-api/v1/get-sort-content?sessionId={s}&discoverPageSessionInfo={s}&sortId={}&age=all&country={country}&device={device}&page=chartsPage&position=1&cpuCores=8&maxResolution=1920x1080",
         enc(&sort.id)
     );
     if let Some(t) = sort.target {
@@ -418,7 +456,7 @@ pub fn home_games(cookie: &str) -> Result<HomeGames, String> {
         for v in g.get("data").and_then(Value::as_array).into_iter().flatten() {
             let (universe, place, name) = (int(v, "id"), int(v, "rootPlaceId"), text_of(v, "name"));
             if place > 0 && !name.is_empty() {
-                by.insert(universe, Game { universe, place, name, playing: int(v, "playing"), up: 0, down: 0 });
+                by.insert(universe, Game { universe, place, name, playing: int(v, "playing"), up: 0, down: 0, genre: String::new() });
             }
         }
     }
@@ -3570,6 +3608,84 @@ pub fn club_perms(group: i64, cookie: &str) -> Result<Option<ClubPerms>, String>
         .filter(|(_, l)| !l.is_empty())
         .collect();
     Ok(Some(ClubPerms { role: text(role, "name"), rank: int(role, "rank"), parts }))
+}
+
+/// The account's Trusted Connections (friends it trusts: Roblox's own list, friends/find with FindTrustedFriends) and
+/// who asks it to be one (the trusted-friends requests' senders), each as Roblox user ids.
+pub fn trusted(cookie: &str, user: i64) -> Result<(Vec<i64>, Vec<i64>), String> {
+    let mut ids: Vec<i64> = Vec::new();
+    let mut cursor = String::new();
+    for _ in 0..8 {
+        let mut url = format!("https://friends.roblox.com/v1/users/{user}/friends/find?findFriendsType=1&limit=50");
+        if !cursor.is_empty() {
+            url += &format!("&cursor={}", enc(&cursor));
+        }
+        let d = get(&url, Some(cookie))?;
+        ids.extend(d.get("PageItems").and_then(Value::as_array).into_iter().flatten().map(|v| int(v, "id")).filter(|i| *i > 0));
+        cursor = text(&d, "NextCursor");
+        if cursor.is_empty() || d.get("HasMore").and_then(Value::as_bool) == Some(false) {
+            break;
+        }
+    }
+    // (The requests are only asked of the account itself; a refusal leaves the list without them.)
+    let asks = get("https://friends.roblox.com/v1/my/trusted-friends/requests?limit=50", Some(cookie))
+        .map(|d| d.get("data").and_then(Value::as_array).into_iter().flatten().map(|v| int(v, "senderId")).filter(|i| *i > 0).collect())
+        .unwrap_or_default();
+    Ok((ids, asks))
+}
+
+/// A Trusted Connection move with a friend, as Roblox's own app names them: "send-trusted-friend-request",
+/// "accept-trusted-friend-request", "ignore-trusted-friend-request" or "remove-trusted-friend".
+pub fn trusted_act(cookie: &str, user: i64, what: &str) -> Result<(), String> {
+    if !matches!(what, "send-trusted-friend-request" | "accept-trusted-friend-request" | "ignore-trusted-friend-request" | "remove-trusted-friend") {
+        return Err("Invalid".into());
+    }
+    send_text("POST", &format!("https://friends.roblox.com/v1/users/{user}/{what}"), &serde_json::json!({}), Some(cookie)).map(|_| ())
+}
+
+/// A community's join requests (Roblox's Requests: its newest first, up to 25), as people with their faces. Only for an
+/// account whose role may let members in.
+pub fn club_requests(group: i64, cookie: &str) -> Result<Vec<Friend>, String> {
+    let d = get(&format!("https://groups.roblox.com/v1/groups/{group}/join-requests?limit=25&sortOrder=Desc"), Some(cookie))?;
+    let mut list: Vec<Friend> = d
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.get("requester"))
+        .filter(|u| int(u, "userId") > 0)
+        .map(|u| {
+            let name = text(u, "username");
+            let display = text(u, "displayName");
+            Friend { id: int(u, "userId"), display: if display.is_empty() { name.clone() } else { display }, name, ..Default::default() }
+        })
+        .collect();
+    let ids: Vec<i64> = list.iter().map(|f| f.id).collect();
+    let mut got = faces(&ids);
+    for f in &mut list {
+        f.face = got.remove(&f.id).unwrap_or_default();
+    }
+    Ok(list)
+}
+
+/// Lets a join request in (`yes`) or turns it down.
+pub fn club_request_answer(group: i64, user: i64, yes: bool, cookie: &str) -> Result<(), String> {
+    send_said(if yes { "POST" } else { "DELETE" }, &format!("https://groups.roblox.com/v1/groups/{group}/join-requests/users/{user}"), &serde_json::json!({}), cookie).map(|_| ())
+}
+
+/// Posts the community's shout (Roblox filters it; an empty one clears it).
+pub fn club_shout(group: i64, message: &str, cookie: &str) -> Result<(), String> {
+    send_said("PATCH", &format!("https://groups.roblox.com/v1/groups/{group}/status"), &serde_json::json!({ "message": message }), cookie).map(|_| ())
+}
+
+/// Moves a member to another role of the community (its role id).
+pub fn club_set_role(group: i64, user: i64, role: i64, cookie: &str) -> Result<(), String> {
+    send_said("PATCH", &format!("https://groups.roblox.com/v1/groups/{group}/users/{user}"), &serde_json::json!({ "roleId": role }), cookie).map(|_| ())
+}
+
+/// Takes a member out of the community.
+pub fn club_kick(group: i64, user: i64, cookie: &str) -> Result<(), String> {
+    send_said("DELETE", &format!("https://groups.roblox.com/v1/groups/{group}/users/{user}"), &serde_json::json!({}), cookie).map(|_| ())
 }
 
 /// The communities a user is in, with their rank's name there and their icons (Roblox shows anyone's).
