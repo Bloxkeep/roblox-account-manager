@@ -1,0 +1,1410 @@
+// ───────────────────────── Marketplace ─────────────────────────
+use super::*;
+
+/// The front shelf when nothing was asked yet.
+/// The song round the picture, behind it, in the ring's box.
+pub(super) fn pulse_box(b: crate::beat::Beat, hex: u32, power: f32, banner_h: f32, avatar_size: f32, grow: f32, at: (f32, f32)) -> AnyElement {
+    let room = avatar_size * 0.6;
+    div()
+        .absolute()
+        .left(px(22. - room + at.0))
+        .top(px(banner_h - avatar_size * 0.60 - room + at.1))
+        .size(px(avatar_size + room * 2.))
+        .child(deco::pulse_ring(b, hex, power, (avatar_size + grow) / 2.))
+        .into_any_element()
+}
+
+/// A ring's part (behind the picture or over it) in a box round the picture, roomy enough for what flies round it.
+pub(super) fn ring_box(id: &'static str, banner_h: f32, avatar_size: f32, front: bool, at: (f32, f32)) -> AnyElement {
+    let room = avatar_size * 0.6;
+    div()
+        .absolute()
+        .left(px(22. - room + at.0))
+        .top(px(banner_h - avatar_size * 0.60 - room + at.1))
+        .size(px(avatar_size + room * 2.))
+        .child(deco::ring(id, avatar_size / 2., front))
+        .into_any_element()
+}
+
+/// The decorations' button on the banner and its panel (a user's approved mock-up): the banner's theme (each one
+/// playing in its tile), the ring round the picture, and following the season. A theme picked brings its ring; a pick
+/// by hand stops following the season.
+pub(super) fn deco_button(root: &Root, user: i64, open: bool, framed: Option<String>, cx: &mut Context<Root>) -> AnyElement {
+    let picked = deco::pick(user);
+    // (Wearing a Roblox frame and never having picked: the Roblox one is what shows.)
+    let ring_now = if picked.ring == "none" && framed.is_some() && !deco::chosen(user) { "roblox" } else { picked.ring };
+    let title = |key: &str| div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).mb(px(8.)).child(root.tr(key));
+    let line = || div().h(px(1.)).bg(c(LINE)).my(px(12.));
+    let themes: Vec<AnyElement> = deco::THEMES.iter().enumerate().map(|(i, &(id, ring))| {
+        let on = picked.theme == id && !picked.season;
+        div()
+            .id(("pf-deco-theme", i))
+            .w(px(100.))
+            .p(px(4.))
+            .pb(px(6.))
+            .rounded(px(R_M))
+            .border_1()
+            .border_color(if on { c(FACE) } else { ca(FACE, 0.) })
+            .bg(if on { ca(FACE, 0.08) } else { ca(WHITE, 0.04) })
+            .hover(|d| d.bg(ca(WHITE, 0.08)))
+            .cursor_pointer()
+            .child(div().relative().w_full().h(px(50.)).rounded(px(R_S)).overflow_hidden().bg(rgb(0x221d29)).child(deco::theme(format!("pf-deco-mini-{id}"), id, 0.36)))
+            .child(div().mt(px(6.)).mx(px(2.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).truncate().child(root.tr(&format!("pf.deco.t.{id}"))))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                deco::keep(user, deco::Pick { theme: id, ring, season: false });
+                cx.notify();
+            }))
+            .into_any_element()
+    }).collect();
+    // (Roblox's frame is offered only to an account that wears one: its own picture with the frame in it.)
+    let rings: Vec<AnyElement> = deco::RINGS.iter().enumerate().filter(|(_, id)| **id != "roblox" || framed.is_some()).map(|(i, &id)| {
+        let on = ring_now == id && !picked.season;
+        let tile = match (&framed, id) {
+            (Some(u), "roblox") => div().relative().size(px(46.)).children(images::pic_pair(u, 46., 46., cx).map(|(src, _)| img(src).size_full().rounded_full().object_fit(ObjectFit::Cover))),
+            _ => div().relative().size(px(46.)).child(deco::ring_tile(id)),
+        };
+        div()
+            .id(("pf-deco-ring", i))
+            .w(px(56.))
+            .py(px(5.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .rounded(px(R_M))
+            .border_1()
+            .border_color(if on { c(FACE) } else { ca(FACE, 0.) })
+            .bg(if on { ca(FACE, 0.08) } else { ca(WHITE, 0.) })
+            .hover(|d| d.bg(ca(WHITE, 0.06)))
+            .cursor_pointer()
+            .child(tile)
+            .child(div().text_size(px(11.)).text_color(c(if on { TEXT } else { MUTED })).truncate().child(root.tr(&format!("pf.deco.r.{id}"))))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                deco::keep(user, deco::Pick { ring: id, season: false, ..deco::pick(user) });
+                cx.notify();
+            }))
+            .into_any_element()
+    }).collect();
+    let menu = div()
+        .id("pf-deco-menu")
+        .occlude()
+        .w(px(560.))
+        .px(px(16.))
+        .pt(px(14.))
+        .pb(px(16.))
+        .rounded(px(R_PANEL))
+        .bg(c(RAISED_2))
+        .border_1()
+        .border_color(ca(WHITE, 0.1))
+        .shadow_lg()
+        .on_mouse_down_out(cx.listener(|r, _, _, cx| {
+            if r.profile.deco_open {
+                r.profile.deco_open = false;
+                r.profile.deco_closed = Some(std::time::Instant::now());
+                cx.notify();
+            }
+        }))
+        .child(title("pf.deco.themes"))
+        .child(div().flex().flex_wrap().gap(px(7.)).children(themes))
+        .child(line())
+        .child(title("pf.deco.rings"))
+        .child(div().flex().flex_wrap().gap(px(2.)).children(rings))
+        .child(line())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_size(px(T_M)).child(root.tr("pf.deco.season")))
+                        .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("pf.deco.seasonSub"))),
+                )
+                .child(Switch::new("pf-deco-season", picked.season).on_toggle(move |on, _, cx| {
+                    deco::keep(user, deco::Pick { season: *on, ..deco::pick(user) });
+                    cx.refresh_windows();
+                })),
+        )
+        .child(line())
+        // Moving with the song: off, or how strongly.
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_size(px(T_M)).child(root.tr("pf.deco.pulse")))
+                        .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("pf.deco.pulseSub"))),
+                )
+                .child(deco::PULSES.iter().fold(Segmented::new("pf-deco-pulse", deco::pulse(user)), |s, &v| s.item(v, root.tr(&format!("pf.deco.pulse.{v}"))))
+                    .on_select(move |v, _, cx| {
+                        deco::keep_pulse(user, v);
+                        cx.refresh_windows();
+                    })),
+        );
+    div()
+        .relative()
+        .child(IconButton::new("pf-deco", "palette").glass().on(open).tip(root.tr("pf.deco.tip")).on_click(cx.listener(|r, _, _, cx| {
+            // (The click outside that shut it was this one.)
+            if r.profile.deco_closed.is_some_and(|t| t.elapsed().as_millis() < 300) {
+                return;
+            }
+            r.profile.deco_open = !r.profile.deco_open;
+            cx.notify();
+        })))
+        .child(popup(PopAt::BelowRight(40.), "pf-deco-pop", open, menu))
+        .into_any_element()
+}
+
+/// Their thought bubble's words (kept in Bloxkeep, never sent to Roblox).
+pub(super) fn bubble_of(user: i64) -> String {
+    #[cfg(feature = "shot")]
+    if let Ok(t) = std::env::var("BLOXKEEP_SHOT_BUBBLE") {
+        return t;
+    }
+    crate::prefs::get(&format!("profileBubble:{user}")).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+pub(super) fn edit_bubble(r: &mut Root, user: i64, window: &mut Window, cx: &mut Context<Root>) {
+    r.profile.bubble_edit = true;
+    let text = bubble_of(user);
+    r.pf_bubble.update(cx, |s, cx| {
+        s.set_value(text, window, cx);
+        s.focus(window, cx);
+    });
+    cx.notify();
+}
+
+/// Enter in the bubble's box (or its tick): kept; empty words take the bubble away.
+pub fn save_bubble(r: &mut Root, cx: &mut Context<Root>) {
+    if !r.profile.bubble_edit {
+        return;
+    }
+    let user = r.profile.of;
+    let text: String = r.pf_bubble.read(cx).value().trim().chars().take(90).collect();
+    crate::prefs::set(&format!("profileBubble:{user}"), if text.is_empty() { serde_json::Value::Null } else { json!(text) });
+    r.profile.bubble_edit = false;
+    cx.notify();
+}
+
+thread_local! {
+    /// Banner pictures as uploaded, by id: their file once fetched (None while it comes, or when it can't be had).
+    pub(super) static UPLOADED: std::cell::RefCell<std::collections::HashMap<i64, Option<String>>> = Default::default();
+    /// When each was first drawn, for the smaller one under it to go once it has faded in.
+    pub(super) static SHARP_SINCE: std::cell::RefCell<std::collections::HashMap<i64, std::time::Instant>> = Default::default();
+}
+
+/// A banner picture as it was uploaded (1024×576, roblox::uploaded_picture) once it is on this PC, asked for the
+/// first time it is wanted; None meanwhile (the 768×432 one shows) or when Roblox names none.
+pub(super) fn uploaded(asset: i64, cx: &mut Context<Root>) -> Option<String> {
+    if asset <= 0 {
+        return None;
+    }
+    if let Some(known) = UPLOADED.with(|u| u.borrow().get(&asset).cloned()) {
+        return known;
+    }
+    UPLOADED.with(|u| u.borrow_mut().insert(asset, None));
+    let dir = images::kept_dir("banners");
+    let rx = crate::requests::uploaded_picture(asset, dir);
+    cx.spawn(async move |this, cx| {
+        if let Some(file) = rx.await.ok().flatten() {
+            UPLOADED.with(|u| u.borrow_mut().insert(asset, Some(file.to_string_lossy().replace('\\', "/"))));
+            let _ = this.update(cx, |_, cx| cx.notify());
+        }
+    })
+    .detach();
+    None
+}
+
+/// The thought bubble over their picture, two small rounds trailing down to it; its box while it is written.
+pub(super) fn bubble(root: &Root, user: i64, own: bool, banner_h: f32, avatar_size: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
+    let editing = own && root.profile.bubble_edit;
+    let text = bubble_of(user);
+    if !own || (!editing && text.is_empty()) {
+        return None;
+    }
+    let dot = |size: f32| div().absolute().size(px(size)).rounded_full().bg(c(RAISED)).border_1().border_color(c(LINE));
+    let pill = div()
+        .id("pf-bubble-text")
+        .max_w(px(320.))
+        .px(px(16.))
+        .py(px(9.))
+        .rounded(px(20.))
+        .bg(c(RAISED))
+        .border_1()
+        .border_color(c(LINE))
+        .text_size(px(T_M))
+        .line_height(px(19.))
+        .text_color(c(TEXT))
+        .text_center();
+    let pill = if editing {
+        pill.w(px(300.)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(gpui_kit::component::input::Input::new(&root.pf_bubble).appearance(false).px_0())).child(
+            IconButton::new("pf-bubble-save", "check").size(24.).tip(root.tr("pf.bubble.save")).on_click(cx.listener(|r, _, _, cx| save_bubble(r, cx))),
+        )
+    } else {
+        pill.cursor_pointer().child(text).on_click(cx.listener(move |r, _, window, cx| edit_bubble(r, user, window, cx)))
+    };
+    Some(
+        div()
+            .absolute()
+            .left(px(22. + avatar_size * 0.82))
+            .top(px((banner_h - avatar_size * 0.60 - 66.).max(8.)))
+            .child(div().relative().child(pill).child(dot(10.).left(px(8.)).bottom(px(-13.))).child(dot(6.).left(px(-1.)).bottom(px(-22.))))
+            .into_any_element(),
+    )
+}
+
+pub fn want_shop(r: &mut Root, cx: &mut Context<Root>) {
+    // An open thing: who owns it and the buyer's Robux, asked for the account whose tab is shown (again for another).
+    if let Some(item) = &r.profile.item {
+        if let Some((_, user, cookie)) = friends::signed(r).filter(|s| s.1 != item.me) {
+            ask_item(r, user, cookie, cx);
+        }
+    }
+    if r.profile.free {
+        if r.profile.free_at.is_none_or(|t| t.elapsed() >= FREE_FRESH) && !r.profile.free_reading {
+            read_free(r, cx);
+        }
+        return;
+    }
+    if r.profile.deals {
+        if r.profile.deal_at.is_none_or(|t| t.elapsed() >= DEALS_FRESH) && !r.profile.deal_reading {
+            read_deals(r, cx);
+        }
+        return;
+    }
+    if r.profile.asked.is_none() && !r.profile.reading {
+        r.profile.asked = Some(String::new());
+        // BLOXKEEP_SHOT_SHOP_FIND="wings": a hidden shot's Marketplace starts on that search.
+        #[cfg(feature = "shot")]
+        if let Ok(q) = std::env::var("BLOXKEEP_SHOT_SHOP_FIND") {
+            r.profile.asked = Some(q);
+        }
+        page(r, cx);
+    }
+}
+
+/// The name the app shows for the account whose tab is shown (the one a purchase is for).
+pub fn buyer(root: &Root) -> String {
+    friends::signed(root)
+        .and_then(|s| root.accounts().iter().find(|a| Some(a.id.as_str()) == Some(s.0.as_str())).cloned())
+        .and_then(|a| [a.label.as_str(), a.alias.as_str(), a.display_name.as_str(), a.username.as_str()].into_iter().find(|n| !n.is_empty()).map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// The app's accounts with a Roblox id, each with the name the app shows for it.
+pub fn named(r: &Root) -> Vec<(i64, String)> {
+    r.accounts()
+        .iter()
+        .filter_map(|a| {
+            let user = Some(a.user_id as i64).filter(|u| *u > 0)?;
+            let name = [a.label.as_str(), a.alias.as_str(), a.display_name.as_str(), a.username.as_str()].into_iter().find(|n| !n.is_empty()).unwrap_or_default().to_string();
+            Some((user, name))
+        })
+        .collect()
+}
+
+/// Opens a thing's page in the catalog's place, and asks what its maker sells it for.
+pub(super) fn open_item(r: &mut Root, ware: Ware, cx: &mut Context<Root>) {
+    let (id, collectible) = (ware.id, ware.collectible.clone());
+    // (An old kind has no offer to ask for: it opens on roblox.com.)
+    let offer = collectible.is_empty().then(|| Err(String::new()));
+    r.profile.item = Some(ItemView { ware, offer, me: 0, robux: None, owners: None, mine: None, armed: false, busy: false, done: None, tried: None, trying: false, on_me: false, watched: crate::itemwatch::watching(id), resale: None });
+    // Its price history, when it is resold (a Limited): Roblox's own, for the chart under the card.
+    if !r.profile.item.as_ref().is_some_and(|i| i.ware.bundle) {
+        let c2 = collectible.clone();
+        let rx = crate::requests::resale(id, c2);
+        reply(rx, cx, move |r, got, cx| {
+            if let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id && !i.ware.bundle) {
+                i.resale = Some(got);
+                cx.notify();
+            }
+        });
+    } else if let Some(i) = r.profile.item.as_mut() {
+        i.resale = Some(Ok(None));
+    }
+    if collectible.is_empty() {
+        return;
+    }
+    let rx = crate::requests::offer(collectible);
+    reply(rx, cx, move |r, got, cx| {
+        if let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id) {
+            i.offer = Some(got);
+            cx.notify();
+        }
+    });
+}
+
+/// For the thing shown and the account whose tab is shown: that account's Robux, and which accounts own the thing.
+pub(super) fn ask_item(r: &mut Root, user: i64, cookie: String, cx: &mut Context<Root>) {
+    let users: Vec<i64> = named(r).into_iter().map(|a| a.0).collect();
+    let pf = &mut r.profile;
+    let Some(item) = pf.item.as_mut() else { return };
+    item.me = user;
+    item.robux = None;
+    item.mine = None;
+    item.armed = false;
+    let (id, bundle) = (item.ware.id, item.ware.bundle);
+    // (A purchase of it for this account still under way keeps Buy away until its answer comes.)
+    item.busy = pf.buying.contains(&(user, id, bundle));
+    let kind = if bundle { "Bundle" } else { "Asset" };
+    // First this account's Robux and whether it owns it (Buy waits for these only), then every account's.
+    let mine_cookie = cookie.clone();
+    let quick = roblox::run(move || (roblox::robux(&mine_cookie, user), roblox::owns(kind, id, user, &mine_cookie)));
+    cx.spawn(async move |this, cx| {
+        // (No answer at all: left unknown, so Buy stays off; taking it as "not owned" could buy a second copy.)
+        let Ok((robux, mine)) = quick.await else { return };
+        let _ = this.update(cx, |r, cx| {
+            let pf = &mut r.profile;
+            if let Some(i) = pf.item.as_mut().filter(|i| i.ware.id == id && i.me == user) {
+                i.robux = robux;
+                // Roblox didn't say (and not bought here): left unknown, Buy stays off.
+                i.mine = if pf.bought.contains(&(user, id, bundle)) { Some(true) } else { mine };
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+    let rx = crate::requests::owners(kind.into(), id, users, Some((user, cookie)));
+    cx.spawn(async move |this, cx| {
+        let Ok(owners) = rx.await else { return };
+        let _ = this.update(cx, |r, cx| {
+            let pf = &mut r.profile;
+            if let Some(i) = pf.item.as_mut().filter(|i| i.ware.id == id && i.me == user) {
+                let mut owners = owners;
+                // (What this account bought already, though Roblox may not say so yet.)
+                if pf.bought.contains(&(user, id, bundle)) && !owners.contains(&user) {
+                    owners.push(user);
+                }
+                i.owners = Some(owners);
+                // BLOXKEEP_SHOT_ITEM=armed: a hidden shot shows the page as after the first Buy click.
+                #[cfg(feature = "shot")]
+                if std::env::var("BLOXKEEP_SHOT_ITEM").as_deref() == Ok("armed") {
+                    i.armed = true;
+                }
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+/// The second click: the thing is bought for the account whose tab is shown, at the price on the page.
+pub(super) fn buy(r: &mut Root, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r) else { return };
+    let pf = &mut r.profile;
+    let Some(item) = pf.item.as_mut() else { return };
+    let Some(Ok(offer)) = &item.offer else { return };
+    let (id, bundle) = (item.ware.id, item.ware.bundle);
+    if item.busy || !item.armed || item.me != user || !offer.open || pf.buying.contains(&(user, id, bundle)) {
+        return;
+    }
+    let (collectible, price) = (item.ware.collectible.clone(), offer.price);
+    item.busy = true;
+    item.armed = false;
+    item.done = None;
+    pf.buying.push((user, id, bundle));
+    let rx = crate::requests::buy(cookie, user, collectible, price);
+    cx.spawn(async move |this, cx| {
+        let done = rx.await.unwrap_or_else(|_| Err(String::new()));
+        let _ = this.update(cx, |r, cx| {
+            // Kept whatever is shown now, so it holds when this thing is shown again.
+            crate::pages::games::stale_corner(r);
+            let pf = &mut r.profile;
+            pf.buying.retain(|b| *b != (user, id, bundle));
+            if done.is_ok() && !pf.bought.contains(&(user, id, bundle)) {
+                pf.bought.push((user, id, bundle));
+            }
+            // (Shown for another account by now: that one's Buy is its own.)
+            if let Some(i) = pf.item.as_mut().filter(|i| i.ware.id == id && i.ware.bundle == bundle && i.me == user) {
+                i.busy = false;
+                if done.is_ok() {
+                    i.robux = i.robux.map(|r| r - price);
+                    i.mine = Some(true);
+                    if !i.owners.as_ref().is_some_and(|l| l.contains(&user)) {
+                        i.owners.get_or_insert_with(Vec::new).push(user);
+                    }
+                }
+                i.done = Some(done);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// A thing's page: its picture and what it is, its maker's price, Buy (a first click arms it and says whose Robux, a
+/// second buys), and the app's accounts that own it already.
+/// Try on: the account shown, wearing the thing open, drawn by Roblox (nothing is changed on the account).
+pub(super) fn try_on(r: &mut Root, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r) else { return };
+    let Some(item) = r.profile.item.as_mut().filter(|i| !i.ware.bundle && !i.trying) else { return };
+    // (Asked once per thing and account: shown again from what came.)
+    if matches!(item.tried, Some(Ok(_))) && item.me == user {
+        item.on_me = !item.on_me;
+        return;
+    }
+    let id = item.ware.id;
+    item.trying = true;
+    item.on_me = true;
+    item.tried = None;
+    let rx = crate::requests::try_on(cookie, id);
+    reply(rx, cx, move |r, got, cx| {
+        if let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id) {
+            i.trying = false;
+            i.tried = Some(got);
+            cx.notify();
+        }
+    });
+}
+
+pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Context<Root>) -> AnyElement {
+    let w = &view.ware;
+    let (id, kind) = (w.id, if w.bundle { "bundle" } else { "asset" });
+    let back = div().flex_none().px(px(PAGE_X)).pb(px(14.)).flex().child(Button::new("item-back", root.tr("nav.shop")).icon("chevronLeft").small().on_click(cx.listener(|r, _, _, cx| {
+        r.profile.item = None;
+        cx.notify();
+    })));
+    let signed = friends::signed(root);
+    let accounts = named(root);
+    let me = signed.as_ref().map(|s| s.1).unwrap_or(0);
+    let my_name = buyer(root);
+    let said = |colour: u32, text: String| div().text_size(px(T_M)).text_color(c(colour)).child(text);
+    let on_roblox = || Button::new("item-open", root.tr("shop.open")).icon("external").on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: kind.to_string(), id: id.to_string() })));
+
+    let price_of = |p: i64| {
+        if p == 0 {
+            div().text_size(px(T_STAGE)).font_weight(FontWeight::BOLD).text_color(c(OK)).child(root.tr("shop.free"))
+        } else {
+            div().flex().items_center().gap(px(7.)).child(icon("robux", 18., c(TEXT))).child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(p)))
+        }
+    };
+    let buying: Div = match &view.offer {
+        None => div().child(said(MUTED, root.tr("av.reading"))),
+        Some(Ok(o)) if o.open => {
+            let price = o.price;
+            let owned = me > 0 && (view.mine == Some(true) || view.owners.as_ref().is_some_and(|l| l.contains(&me)));
+            let short = view.robux.is_some_and(|r| r < price);
+            let act: Div = if signed.is_none() {
+                // What is missing, and the way to it: an account signed in is added here (the app's own Add account).
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(10.))
+                    .child(said(MUTED, root.tr("shop.needAccount")))
+                    .child(Button::new("item-add-acc", root.tr("acc.add")).icon("plus").primary().on_click(cx.listener(|r, _, _, cx| r.add_account(cx))))
+            } else if matches!(view.done, Some(Ok(()))) {
+                div().child(said(OK, root.tr("shop.bought")))
+            } else if owned {
+                div().child(said(OK, root.tr("shop.have")))
+            } else if view.busy {
+                div().flex().child(Button::new("item-buying", root.tr("shop.buying")).primary().disabled(true))
+            } else if short {
+                div().child(said(WARN, root.i18n.tv("shop.short", &[("n", &thousands(view.robux.unwrap_or(0)))])))
+            } else if view.armed {
+                let whose = if price == 0 { root.i18n.tv("shop.chargeFree", &[("who", &my_name)]) } else { root.i18n.tv("shop.charge", &[("n", &thousands(price)), ("who", &my_name)]) };
+                let after = view.robux.filter(|_| price > 0).map(|r| root.i18n.tv("shop.after", &[("n", &thousands(r - price))]));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(div().flex().flex_col().gap(px(2.)).child(said(TEXT, whose)).children(after.map(|a| said(MUTED, a))))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(Button::new("item-confirm", root.tr("shop.confirm")).primary().on_click(cx.listener(|r, _, _, cx| {
+                                buy(r, cx);
+                                cx.notify();
+                            })))
+                            .child(Button::new("item-cancel", root.tr("gp.cancel")).on_click(cx.listener(|r, _, _, cx| {
+                                if let Some(i) = r.profile.item.as_mut() {
+                                    i.armed = false;
+                                }
+                                cx.notify();
+                            }))),
+                    )
+            } else {
+                // (Armed only once the account's Robux and what it owns are known: nothing is bought blind.)
+                div().flex().child(Button::new("item-buy", root.tr(if price == 0 { "shop.get" } else { "shop.buy" })).primary().disabled(view.me != me || view.mine.is_none()).on_click(cx.listener(|r, _, _, cx| {
+                    if let Some(i) = r.profile.item.as_mut() {
+                        i.armed = true;
+                        i.done = None;
+                    }
+                    cx.notify();
+                })))
+            };
+            let failed = match &view.done {
+                Some(Err(why)) => Some(match why.as_str() {
+                    "price" => root.tr("shop.moved"),
+                    "off" => root.tr("shop.closed"),
+                    why => root.i18n.tv("shop.refused", &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+                }),
+                _ => None,
+            };
+            div().flex().flex_col().gap(px(14.)).child(price_of(price)).child(act).children(failed.map(|f| said(WARN, f)))
+        }
+        // Off sale, sold only inside a game, resold by owners, or an old kind: Roblox's own page has what there is.
+        Some(_) => div().flex().flex_col().gap(px(12.)).items_start().child(said(MUTED, root.tr("shop.notHere"))).child(on_roblox()),
+    };
+
+    // (On the account, once tried: Roblox's drawing of it wearing the thing, in the thing's place.)
+    let worn = view.tried.as_ref().and_then(|t| t.as_ref().ok()).filter(|_| view.on_me).cloned();
+    let shown = worn.clone().unwrap_or_else(|| w.pic.clone());
+    let pic = (!shown.is_empty()).then(|| images::pic_pair(&shown, 260., 260., cx)).flatten();
+    let lost = !shown.is_empty() && images::failed(&shown, cx);
+    let watch_btn = (!w.bundle).then(|| {
+        let ware = w.clone();
+        Button::new("item-watch", root.tr(if view.watched { "watch.on" } else { "watch.add" }))
+            .icon("bell")
+            .small()
+            .when(view.watched, |b| b.tint())
+            .on_click(cx.listener(move |r, _, _, cx| {
+                match crate::itemwatch::toggle(ware.id, &ware.name, &ware.pic, &ware.maker, &ware.collectible) {
+                    Ok(on) => {
+                        if let Some(i) = r.profile.item.as_mut() {
+                            i.watched = on;
+                        }
+                        r.profile.watch = crate::itemwatch::list();
+                        r.toast = Some((r.tr(if on { "watch.added" } else { "watch.removed" }), "ok".into()));
+                    }
+                    Err(why) => r.toast = Some((if why == "full" { r.i18n.tv("watch.full", &[("n", &crate::itemwatch::MOST.to_string())]) } else { why }, "bad".into())),
+                }
+                cx.notify();
+            }))
+    });
+    let try_row = (!w.bundle).then(|| {
+        let why = view.tried.as_ref().and_then(|t| t.as_ref().err()).filter(|_| !view.trying).map(|_| root.tr("shop.tryFailed"));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .children(watch_btn)
+            .when(signed.is_some(), |d| d.child(
+                Button::new("item-try", root.tr(if view.trying { "shop.trying" } else if worn.is_some() { "shop.tryOff" } else { "shop.try" }))
+                    .icon("user")
+                    .small()
+                    .disabled(view.trying)
+                    .on_click(cx.listener(|r, _, _, cx| {
+                        try_on(r, cx);
+                        cx.notify();
+                    })),
+            ))
+            .children(why.map(|t| div().text_size(px(T_S)).text_color(c(WARN)).child(t)))
+    });
+    // At the right of a wide card, what it is in facts (as a profile's header has them): its kind, its maker, its
+    // Roblox ID, and which of the accounts have it. Without them the right 60 % of the card stood empty (review 3f.2).
+    let facts_side = (inner >= 1000.).then(|| {
+        let mut known: Vec<(String, String)> = vec![(root.tr("shop.f.kind"), root.tr(if w.bundle { "shop.f.bundle" } else { "shop.f.item" }))];
+        if !w.maker.is_empty() {
+            known.push((root.tr("shop.f.maker"), w.maker.clone()));
+        }
+        known.push((root.tr("pf.id"), w.id.to_string()));
+        if let Some(l) = view.owners.as_ref() {
+            known.push((root.tr("shop.f.owners"), l.iter().filter(|u| accounts.iter().any(|a| a.0 == **u)).count().to_string()));
+        }
+        div()
+            .w(px(320.))
+            .flex_none()
+            .self_stretch()
+            .pl(px(28.))
+            .border_l_1()
+            .border_color(c(LINE))
+            .flex()
+            .flex_wrap()
+            .content_center()
+            .gap_x(px(20.))
+            .gap_y(px(18.))
+            .children(known.into_iter().map(|(name, value)| {
+                div()
+                    .w(px(130.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(name))
+                    .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).truncate().child(value))
+            }))
+    });
+    let card = surface()
+        .p(px(18.))
+        .flex()
+        .items_start()
+        .gap(px(22.))
+        // (The thing on a lit square with its hairline, as its tile in the Marketplace is: on the card's own ground it
+        // had no edge, review 3f.2.)
+        .child(div().size(px(280.)).flex_none().rounded(px(R_L)).bg(c(RAISED)).border_1().border_color(c(LINE)).overflow_hidden().flex().items_center().justify_center().map(|d| match pic {
+                Some((src, key)) => d.child(fade_in(img(src).size(px(260.)).object_fit(ObjectFit::Contain), &key)),
+                None if lost => d.gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(icon("image", 13., c(MUTED))).child(root.tr("news.noPicture")),
+                None => d.child(icon("image", 28., c(DIM))),
+            }))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(div().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).child(w.name.clone())).child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(w.maker.clone())))
+                .child(buying)
+                .children(try_row)
+                .when(!w.about.is_empty(), |d| d.child(div().max_h(px(100.)).overflow_hidden().text_size(px(T_M)).text_color(c(TEXT_2)).line_height(px(20.)).child(w.about.clone()))),
+        )
+        .children(facts_side)
+        .when(matches!(&view.offer, Some(Ok(o)) if o.open), |d| d.child(IconButton::new("item-ext", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: kind.to_string(), id: id.to_string() })))));
+
+    let have: AnyElement = match &view.owners {
+        None if signed.is_none() => div().into_any_element(),
+        None => said(MUTED, root.tr("av.reading")).into_any_element(),
+        Some(l) if l.is_empty() => said(MUTED, root.tr("shop.ownersNone")).into_any_element(),
+        Some(l) => div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .children(l.iter().filter_map(|user| accounts.iter().find(|a| a.0 == *user)).map(|(_, name)| {
+                div().h(px(TOOL_H)).px(px(12.)).flex().items_center().gap(px(6.)).rounded(px(R_M)).bg(ca(OK, 0.12)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(OK)).child(icon("check", 13., c(OK))).child(name.clone())
+            }))
+            .into_any_element(),
+    };
+
+    // More of what the Marketplace was showing when this was picked (two rows of it), so the next thing is one press
+    // away and the page isn't an island.
+    let (cols, tile_w) = ware_fit(inner);
+    let more: Vec<AnyElement> = match &root.profile.wares {
+        Some(Ok(l)) => l.iter().filter(|x| !(x.id == w.id && x.bundle == w.bundle)).take(cols as usize * 2).enumerate().map(|(n, x)| ware_tile(root, "item-more", n, x, tile_w, cx)).collect(),
+        _ => Vec::new(),
+    };
+
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(back)
+        .child(
+            crate::scrolled::body("item-body", 
+                div()
+                    .px(px(PAGE_X))
+                    .pb(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(SECTION_GAP))
+                    .child(card)
+                    .when_some(view.resale.as_ref().and_then(|r| r.as_ref().ok()).and_then(Option::as_ref), |d, sales| d.child(crate::pages::price_chart::view(root, sales, inner, cx)))
+                    .when(signed.is_some(), |d| d.child(div().flex().flex_col().gap(px(12.)).child(section_head(root.tr("shop.owners"), None)).child(have)))
+                    .when(!more.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(12.))
+                                .child(section_head(root.tr("shop.more"), None))
+                                .child(div().mx(px(-6.)).flex().flex_wrap().gap(px(SGAP)).children(more)),
+                        )
+                    }),
+            ),
+        )
+        .into_any_element()
+}
+
+/// Limited deals' list, read (roblox::limited_deals); once it is in, the page is drawn again when it has got old, which
+/// reads it again if Limited deals is still what is shown.
+pub(super) fn read_deals(r: &mut Root, cx: &mut Context<Root>) {
+    r.profile.deal_reading = true;
+    let rx = roblox::run(|| roblox::limited_deals(DEAL_LEAST));
+    cx.spawn(async move |this, cx| {
+        let got = rx.await.unwrap_or_else(|_| Err(String::new()));
+        let _ = this.update(cx, |r, cx| {
+            let p = &mut r.profile;
+            p.deal_reading = false;
+            p.deal_at = Some(std::time::Instant::now());
+            match got {
+                Ok(list) => p.deal_list = Some(Ok(list)),
+                // A later read that fails leaves what is shown.
+                Err(e) if !matches!(p.deal_list, Some(Ok(_))) => p.deal_list = Some(Err(e)),
+                Err(_) => {}
+            }
+            cx.notify();
+        });
+        cx.background_executor().timer(DEALS_FRESH + std::time::Duration::from_millis(200)).await;
+        let _ = this.update(cx, |r, cx| {
+            if r.profile.deals && r.page == crate::pages::Page::Games && r.games.view == crate::pages::games::View::Shop {
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+/// New free's list, read (roblox::free_new); and once it is in, the page is drawn again when the list has got old, which
+/// reads it again if New free is still what is shown (nothing is read while it isn't).
+pub(super) fn read_free(r: &mut Root, cx: &mut Context<Root>) {
+    r.profile.free_reading = true;
+    let rx = roblox::run(roblox::free_new);
+    cx.spawn(async move |this, cx| {
+        let got = rx.await.unwrap_or_else(|_| Err(String::new()));
+        let _ = this.update(cx, |r, cx| {
+            let p = &mut r.profile;
+            p.free_reading = false;
+            p.free_at = Some(std::time::Instant::now());
+            match got {
+                Ok(list) => {
+                    match &mut p.free_known {
+                        Some(known) => {
+                            for f in &list {
+                                if known.insert(f.id) {
+                                    p.free_fresh.insert(f.id);
+                                }
+                            }
+                        }
+                        None => p.free_known = Some(list.iter().map(|f| f.id).collect()),
+                    }
+                    // What came since the first read leads, then the most left: a real giveaway (many of a thing)
+                    // over the one-of-a-kind things that fill Roblox's own order.
+                    let mut list = list;
+                    list.sort_by_key(|f| (!p.free_fresh.contains(&f.id), std::cmp::Reverse(f.left)));
+                    #[cfg(feature = "shot")]
+                    crate::near::shot_many(&mut list);
+                    p.frees = Some(Ok(list));
+                    // BLOXKEEP_SHOT_FREE_OPEN=1: a hidden shot opens the first one's game, as its button does.
+                    #[cfg(feature = "shot")]
+                    if std::env::var("BLOXKEEP_SHOT_FREE_OPEN").is_ok() {
+                        let first = match &r.profile.frees {
+                            Some(Ok(l)) => l.iter().find(|f| f.place > 0).map(|f| (f.place, f.game.clone())),
+                            _ => None,
+                        };
+                        if let Some((place, game)) = first {
+                            open_game(r, place, &game);
+                        }
+                    }
+                }
+                // A later read that fails leaves what is shown.
+                Err(e) if !matches!(p.frees, Some(Ok(_))) => p.frees = Some(Err(e)),
+                Err(_) => {}
+            }
+            cx.notify();
+        });
+        cx.background_executor().timer(FREE_FRESH + std::time::Duration::from_millis(200)).await;
+        let _ = this.update(cx, |r, cx| {
+            if r.profile.free && r.page == crate::pages::Page::Games && r.games.view == crate::pages::games::View::Shop {
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+/// The search box's words (Enter), or the front shelf again when it was emptied.
+pub fn shop_find(r: &mut Root, cx: &mut Context<Root>) {
+    let q = r.shop_search.read(cx).value().trim().to_string();
+    // (The same words again after a failed read ask again.)
+    if r.profile.asked.as_deref() == Some(q.as_str()) && !matches!(r.profile.wares, Some(Err(_))) {
+        return;
+    }
+    r.profile.asked = Some(q);
+    r.profile.wares = None;
+    r.profile.wares_at = 0;
+    r.profile.next.clear();
+    r.profile.reading = false;
+    page(r, cx);
+    cx.notify();
+}
+
+/// The kinds of thing the Marketplace can be narrowed to (roblox.com's catalog's own): the word, and how the search
+/// says it.
+pub(super) const CATS: [(&str, &str); 5] = [
+    ("shop.all", "&Category=1"),
+    ("shop.cat.clothing", "&Category=3"),
+    ("shop.cat.accessories", "&Category=11"),
+    ("shop.cat.animations", "&Category=12"),
+    ("shop.cat.limiteds", "&Category=1&SalesTypeFilter=2"),
+];
+/// The orders: the word, and how the search says it. The first is Roblox's own: the best sellers on the front shelf,
+/// the best match for words.
+pub(super) const SORTS: [(&str, &str); 4] = [("shop.sort.top", ""), ("shop.sort.fav", "&SortType=1"), ("shop.sort.new", "&SortType=3"), ("shop.sort.low", "&SortType=4&MinPrice=1")];
+
+/// The filters as the search says them, for words asked (or none).
+pub(super) fn filters(cat: usize, sort: usize, words: bool) -> String {
+    let by = match SORTS.get(sort).map(|s| s.1) {
+        Some("") | None if !words => "&SortType=2",
+        Some(s) => s,
+        None => "",
+    };
+    format!("{}{by}", CATS.get(cat).map(|c| c.1).unwrap_or("&Category=1"))
+}
+
+/// The Marketplace narrowed or ordered another way: what it holds goes, and its first page is read again.
+pub(super) fn refilter(r: &mut Root, cat: usize, sort: usize, cx: &mut Context<Root>) {
+    r.profile.free = false;
+    r.profile.watch_view = false;
+    r.profile.deals = false;
+    if r.profile.cat == cat && r.profile.sort == sort {
+        return;
+    }
+    r.profile.cat = cat;
+    r.profile.sort = sort;
+    r.profile.wares = None;
+    r.profile.wares_at = 0;
+    r.profile.next.clear();
+    r.profile.reading = false;
+    if r.profile.asked.is_none() {
+        r.profile.asked = Some(String::new());
+    }
+    page(r, cx);
+}
+
+/// The next page of what is asked (its first, when nothing is held yet).
+pub(super) fn page(r: &mut Root, cx: &mut Context<Root>) {
+    let Some(q) = r.profile.asked.clone() else { return };
+    let cursor = if r.profile.wares.is_some() { r.profile.next.clone() } else { String::new() };
+    r.profile.reading = true;
+    let ask = q.clone();
+    let ticket = crate::pages::avatar::ticket();
+    r.profile.page_ask = ticket;
+    let (cat, sort) = (r.profile.cat, r.profile.sort);
+    let by = filters(cat, sort, !q.is_empty());
+    let rx = crate::requests::catalog(ask, cursor, by);
+    reply(rx, cx, move |r, got, cx| {
+        // A page for words, or filters, no longer asked is dropped; so is one overtaken by a newer ask (the same
+        // words asked again after others: their first page would come twice).
+        if r.profile.asked.as_deref() != Some(q.as_str()) || (r.profile.cat, r.profile.sort) != (cat, sort) || r.profile.page_ask != ticket {
+            return;
+        }
+        r.profile.reading = false;
+        match (got, &mut r.profile.wares) {
+            (Ok((more, next)), Some(Ok(have))) => {
+                have.extend(more);
+                r.profile.next = next;
+            }
+            (Ok((first, next)), _) => {
+                // BLOXKEEP_SHOT_ITEM=1: a hidden shot opens the first thing that has a price (the first of
+                // all when none has).
+                #[cfg(feature = "shot")]
+                // (BLOXKEEP_SHOT_ITEM=<asset id>: that one, e.g. 1365767, a Limited with a price history.)
+                #[cfg(feature = "shot")]
+                let picked = std::env::var("BLOXKEEP_SHOT_ITEM").ok().and_then(|v| v.parse::<i64>().ok()).filter(|id| *id > 1);
+                #[cfg(feature = "shot")]
+                let shown = picked.map(|id| Ware { id, name: "Valkyrie Helm".into(), maker: "Roblox".into(), ..Default::default() }).or_else(|| std::env::var("BLOXKEEP_SHOT_ITEM").ok().and_then(|_| first.iter().find(|w| w.price.is_some_and(|p| p > 0) && !w.collectible.is_empty()).or(first.iter().find(|w| !w.collectible.is_empty())).cloned()));
+                #[cfg(feature = "shot")]
+                let mut first = first;
+                #[cfg(feature = "shot")]
+                crate::near::shot_many(&mut first);
+                r.profile.wares = Some(Ok(first));
+                r.profile.next = next;
+                #[cfg(feature = "shot")]
+                if let Some(w) = shown {
+                    open_item(r, w, cx);
+                }
+            }
+            // A later page that fails leaves what is shown; More asks for it again.
+            (Err(_), Some(Ok(_))) => {}
+            (Err(e), _) => r.profile.wares = Some(Err(e)),
+        }
+        cx.notify();
+    });
+}
+
+/// How the Marketplace's tiles fit a width: how many a row, and a tile's width (with its padding).
+pub(super) fn ware_fit(inner: f32) -> (f32, f32) {
+    let cols = ((inner + 12. + SGAP) / (TILE + 12. + SGAP)).floor().max(1.);
+    (cols, ((inner + 12. - SGAP * (cols - 1.)) / cols).floor())
+}
+
+/// A thing of a profile's Collections, as the Marketplace's tile: a press opens its page in the Marketplace.
+pub(super) fn collected_tile(root: &Root, n: usize, w: &Ware, tile_w: f32, cx: &mut Context<Root>) -> AnyElement {
+    let ware = w.clone();
+    let price = match w.price {
+        None => div().text_color(c(MUTED)).child(root.tr("shop.off")),
+        Some(0) => div().text_color(c(OK)).child(root.tr("shop.free")),
+        Some(r) => div().flex().items_center().gap(px(5.)).text_color(c(TEXT)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(r)),
+    };
+    hot(("pf-col", n))
+        .w(px(tile_w))
+        .p(px(6.))
+        .cursor_pointer()
+        .rounded(px(R_L + 4.))
+        .lift(2.)
+        .flex()
+        .flex_col()
+        .on_click(cx.listener(move |r, _, _, cx| {
+            r.games.view = crate::pages::games::View::Shop;
+            open_item(r, ware.clone(), cx);
+            cx.notify();
+        }))
+        .child(crate::pages::avatar::tile_zoomed(tile_w - 14., &w.pic, w.name.clone(), false, Some(root.tr("news.noPicture").into()), 1., cx).flex_1().child(div().px(px(2.)).pb(px(4.)).text_size(px(T_M)).font_weight(FontWeight::MEDIUM).child(price)))
+        .into_any_element()
+}
+
+/// A thing on sale as a tile: its picture, name and price. A press opens its page here.
+pub(super) fn ware_tile(root: &Root, key: &'static str, n: usize, w: &Ware, tile_w: f32, cx: &mut Context<Root>) -> AnyElement {
+    let ware = w.clone();
+    let price = match w.price {
+        None => div().text_color(c(MUTED)).child(root.tr("shop.off")),
+        Some(0) => div().text_color(c(OK)).child(root.tr("shop.free")),
+        Some(r) => div().flex().items_center().gap(px(5.)).text_color(c(TEXT)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(r)),
+    };
+    // (Its own padding is the ground that comes up under the mouse; the focus ring takes a pixel each side.)
+    hot((key, n))
+        .w(px(tile_w))
+        .p(px(6.))
+        .cursor_pointer()
+        .rounded(px(R_L + 4.))
+        .lift(2.)
+        // (A column, so the tile stands as tall as its row's tallest and the prices line up under one-line names.)
+        .flex()
+        .flex_col()
+        .on_click(cx.listener(move |r, _, _, cx| {
+            open_item(r, ware.clone(), cx);
+            cx.notify();
+        }))
+        .child(crate::pages::avatar::tile_zoomed(tile_w - 14., &w.pic, w.name.clone(), false, Some(root.tr("news.noPicture").into()), if w.bundle { 1.3 } else { 1. }, cx).flex_1().child(div().px(px(2.)).pb(px(4.)).text_size(px(T_M)).font_weight(FontWeight::MEDIUM).child(price)))
+        .into_any_element()
+}
+
+pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
+    let pf = &root.profile;
+    let inner = width - 2. * (PAGE_X);
+    let (cols, tile_w) = ware_fit(inner);
+    let shell = div().id("shop").relative().size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().flex().flex_col();
+    let header = div()
+        .flex_none()
+        .px(px(PAGE_X))
+        .pt(px(18.))
+        .pb(px(18.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(crate::pages::games::brand(root))
+        .relative().child(crate::pages::games::island(root, cx))
+        .child(div().flex_1())
+        .when(!pf.free && !pf.deals && pf.item.is_none(), |d| d.child(div().w(px(if width < 900. { 220. } else { 300. })).min_w(px(140.)).flex_shrink(1.).child(field(&root.shop_search, Some("search")))));
+    // Under it: the whole catalog, or the free limiteds in stock.
+    // The kinds of thing as the page's filters (the one shown the yellow block), then, past a hairline, New free (a list
+    // of its own); the order at the right, a quiet tool that opens its short list.
+    let sort = pf.sort;
+    let kinds = div()
+        .flex_none()
+        .px(px(PAGE_X))
+        .pb(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.))
+                .children(CATS.iter().enumerate().map(|(i, (key, _))| {
+                    let on = !pf.free && !pf.watch_view && !pf.deals && pf.cat == i;
+                    chip(("shop-cat", i), on).h(px(TOOL_H)).px(px(12.)).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
+                        refilter(r, i, sort, cx);
+                        cx.notify();
+                    }))
+                }))
+                .child(tool_rule())
+                .child(chip("shop-kind-free", pf.free).h(px(TOOL_H)).px(px(12.)).child(icon("tag", 15., c(if pf.free { INK } else { MUTED }))).child(root.tr("shop.freeNew")).on_click(cx.listener(|r, _, _, cx| {
+                    r.profile.free = true;
+                    r.profile.watch_view = false;
+                    r.profile.deals = false;
+                    cx.notify();
+                })))
+                .child(chip("shop-kind-deals", pf.deals).h(px(TOOL_H)).px(px(12.)).child(icon("activity", 15., c(if pf.deals { INK } else { MUTED }))).child(root.tr("shop.deals")).on_click(cx.listener(|r, _, _, cx| {
+                    r.profile.deals = true;
+                    r.profile.free = false;
+                    r.profile.watch_view = false;
+                    cx.notify();
+                })))
+                .child({
+                    let on = pf.watch_view;
+                    let fresh = pf.watch.iter().any(|w| w.fresh);
+                    chip("shop-kind-watch", on)
+                        .h(px(TOOL_H))
+                        .px(px(12.))
+                        .child(icon("bell", 15., c(if on { INK } else { MUTED })))
+                        .child(root.tr("watch.title"))
+                        .when(!pf.watch.is_empty(), |d| d.child(chip_count(pf.watch.len(), on)))
+                        .when(fresh && !on, |d| d.child(div().size(px(7.)).rounded_full().bg(c(OK))))
+                        .on_click(cx.listener(|r, _, _, cx| {
+                            r.profile.watch_view = true;
+                            r.profile.free = false;
+                            r.profile.deals = false;
+                            r.profile.watch = crate::itemwatch::list();
+                            crate::itemwatch::seen();
+                            cx.notify();
+                        }))
+                }),
+        )
+        .when(!pf.free && !pf.watch_view && !pf.deals, |d| d.child(sort_drop(root, cx)));
+    if let Some(view) = &pf.item {
+        return shell.child(header).child(item_page(root, view, inner, cx));
+    }
+    if pf.free {
+        return shell.child(header).child(kinds).child(frees(root, tile_w, cx));
+    }
+    if pf.watch_view {
+        return shell.child(header).child(kinds).child(watch_list(root, inner, cx));
+    }
+    if pf.deals {
+        return shell.child(header).child(kinds).child(deals(root, tile_w, cx));
+    }
+
+    // BLOXKEEP_SHOT_WAITING=1: a hidden shot keeps the Marketplace as it is while its first page is on its way.
+    #[cfg(feature = "shot")]
+    let held = std::env::var("BLOXKEEP_SHOT_WAITING").is_ok();
+    #[cfg(not(feature = "shot"))]
+    let held = false;
+    let body: AnyElement = match &pf.wares {
+        _ if held => div().flex_1().px(px(PAGE_X)).child(waiting_tiles(cols as usize * 2, tile_w - 12., 14.)).into_any_element(),
+        None => div().flex_1().px(px(PAGE_X)).child(waiting_tiles(cols as usize * 2, tile_w - 12., 14.)).into_any_element(),
+        Some(Err(why)) => empty_note(root.i18n.tv("shop.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
+        Some(Ok(l)) if l.is_empty() => empty_note(root.tr("shop.none")).into_any_element(),
+        Some(Ok(all)) => {
+            // A page of them at a time (crate::pages::pager): only its tiles made, its pictures asked for.
+            const PER: usize = crate::pages::LIST_PAGE;
+            let at = crate::pages::page_in(pf.wares_at, all.len(), PER, pf.reading);
+            let off = at * PER;
+            let l = &all[off.min(all.len())..(off + PER).min(all.len())];
+            let key = crate::near::sig((at, all.len(), l.first().map(|w| w.id)));
+            let tiles = if l.is_empty() {
+                waiting_tiles(cols as usize * 2, tile_w - 12., 14.)
+            } else {
+                crate::near::tiles_in(Some(&crate::scrolled::handle("shop-body")), "shop-wares", l.len(), tile_w, SGAP, key, false, tile_w + 80., |n| ware_tile(root, "shop-ware", off + n, &l[n], tile_w, cx)).into_any_element()
+            };
+            let pager = crate::pages::pager(root, "shop-page", at, PER, all.len(), !pf.next.is_empty(), pf.reading, |r, to, cx| {
+                r.profile.wares_at = to;
+                let have = r.profile.wares.as_ref().and_then(|w| w.as_ref().ok()).map_or(0, Vec::len);
+                if !r.profile.reading && crate::pages::page_wants_more(to, have, PER, !r.profile.next.is_empty()) {
+                    page(r, cx);
+                }
+                crate::scrolled::handle("shop-body").set_offset(point(px(0.), px(0.)));
+                cx.notify();
+            }, cx);
+            crate::scrolled::body("shop-body", 
+                    div().px(px(PAGE_X)).pt(px(4.)).pb(px(24.)).flex().flex_col().gap(px(18.)).child(div().mx(px(-6.)).child(tiles)).children(pager),
+                )
+                .into_any_element()
+        }
+    };
+    shell.child(header).child(kinds).child(body)
+}
+
+/// The Marketplace's order: "Sort: Best selling ▾", its short list under it (the one in use ticked).
+pub(super) fn sort_drop(root: &Root, cx: &mut Context<Root>) -> Div {
+    let pf = &root.profile;
+    let open = pf.sort_open;
+    let words = pf.asked.as_deref().is_some_and(|q| !q.is_empty());
+    // (Roblox's own order is the best match for words, the best sellers without.)
+    let name_of = |i: usize| if i == 0 && words { root.tr("shop.sort.match") } else { root.tr(SORTS[i].0) };
+    let button = tool("shop-sort", Some("sort"), open).child(tool_words(Some(root.tr("shop.sort")), name_of(pf.sort.min(SORTS.len() - 1)))).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
+        // A click outside the open list closed it just now: this click on its own button only closes it.
+        let just = r.profile.sort_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
+        r.profile.sort_closed = None;
+        r.profile.sort_open = !just && !r.profile.sort_open;
+        cx.notify();
+    }));
+    let mut menu = div()
+        .id("shop-sort-menu")
+        .occlude()
+        .min_w(px(200.))
+        .p(px(4.))
+        .rounded(px(R_M))
+        .bg(c(RAISED))
+        .border_1()
+        .border_color(c(LINE))
+        .flex()
+        .flex_col()
+        .on_mouse_down_out(cx.listener(|r, _, _, cx| {
+            if r.profile.sort_open {
+                r.profile.sort_open = false;
+                r.profile.sort_closed = Some(std::time::Instant::now());
+                cx.notify();
+            }
+        }));
+    for i in 0..SORTS.len() {
+        let on = pf.sort == i;
+        let cat = pf.cat;
+        menu = menu.child(
+            menu_row(("shop-sort-row", i))
+                .text_color(if on { c(TEXT) } else { c(TEXT_2) })
+                .child(div().min_w_0().flex_1().whitespace_nowrap().child(name_of(i)))
+                .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
+                .on_click(cx.listener(move |r, _, _, cx| {
+                    r.profile.sort_open = false;
+                    refilter(r, cat, i, cx);
+                    cx.notify();
+                })),
+        );
+    }
+    div().relative().flex_none().child(button).child(popup(PopAt::BelowRight(TOOL_H + 4.), "shop-sort-pop", open, menu))
+}
+
+/// The game that gives a free thing, opened on its page here (Games' own view), where it is started with the accounts
+/// wanted.
+pub(super) fn open_game(r: &mut Root, place: i64, game: &str) {
+    crate::pages::games::open_place_from(r, place, game);
+}
+
+/// Limited deals' tiles, as Rolimons' Deals page shows them: the thing, its price now, how much below its RAP (or Value)
+/// that is, and the RAP (or Value) itself; above them, which of the two the deal is counted against, and whose figures
+/// they are. The tile opens the thing's page here (to buy it).
+pub(super) fn deals(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElement {
+    let pf = &root.profile;
+    let by_value = pf.deal_value;
+    let all = match &pf.deal_list {
+        None => return div().flex_1().px(px(PAGE_X)).child(waiting_tiles(14, tile_w - 12., 14.)).into_any_element(),
+        Some(Err(why)) => return empty_note(root.i18n.tv("shop.dealsFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
+        Some(Ok(l)) => l,
+    };
+    let mut list: Vec<&LimitedDeal> = all.iter().filter(|d| d.off(by_value) >= DEAL_LEAST).collect();
+    list.sort_by_key(|d| std::cmp::Reverse(d.off(by_value)));
+    let bar = div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .pb(px(12.))
+        .child(div().pr(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("shop.dealsBy")))
+        .child(chip("deals-rap", !by_value).h(px(TOOL_H)).px(px(12.)).child("RAP").on_click(cx.listener(|r, _, _, cx| {
+            r.profile.deal_value = false;
+            cx.notify();
+        })))
+        .child(chip("deals-value", by_value).h(px(TOOL_H)).px(px(12.)).child(root.tr("shop.dealsValue")).on_click(cx.listener(|r, _, _, cx| {
+            r.profile.deal_value = true;
+            cx.notify();
+        })))
+        .child(div().flex_1())
+        .child(div().text_size(px(T_S)).text_color(c(DIM)).child(root.tr("shop.dealsFrom")));
+    if list.is_empty() {
+        return div().flex_1().flex().flex_col().child(div().px(px(PAGE_X)).child(bar)).child(empty_note(root.tr("shop.dealsNone"))).into_any_element();
+    }
+    let key = crate::near::sig((list.len(), list.first().map(|d| d.ware.id), by_value));
+    let tile = |n: usize| {
+        let d = list[n];
+        let ware = d.ware.clone();
+        let price = d.ware.price.unwrap_or(0);
+        let base = if by_value { d.value } else { d.rap };
+        let off = d.off(by_value);
+        let worth = root.i18n.tv(if by_value { "shop.dealsValueN" } else { "shop.dealsRapN" }, &[("n", &thousands(base))]);
+        hot(("deal", n))
+            .w(px(tile_w))
+            .p(px(6.))
+            .cursor_pointer()
+            .rounded(px(R_L + 4.))
+            .lift(2.)
+            .flex()
+            .flex_col()
+            .on_click(cx.listener(move |r, _, _, cx| {
+                open_item(r, ware.clone(), cx);
+                cx.notify();
+            }))
+            .child(
+                crate::pages::avatar::tile_zoomed(tile_w - 14., &d.ware.pic, d.ware.name.clone(), false, Some(root.tr("news.noPicture").into()), if d.ware.bundle { 1.3 } else { 1. }, cx)
+                    .relative()
+                    .flex_1()
+                    .child(
+                        div()
+                            .px(px(2.))
+                            .pb(px(4.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().flex().items_center().gap(px(5.)).text_size(px(T_M)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(c(TEXT)).child(icon("robux", 13., c(TEXT))).child(thousands(price)))
+                            .child(div().text_size(px(T_S)).font_features(tnum()).text_color(c(MUTED)).truncate().child(worth)),
+                    )
+                    .child(div().absolute().top(px(8.)).left(px(8.)).px(px(7.)).h(px(20.)).flex().items_center().rounded(px(6.)).bg(c(OK)).text_color(c(INK)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(format!("−{off}%"))),
+            )
+            .into_any_element()
+    };
+    let tiles = crate::near::tiles_in(Some(&crate::scrolled::handle("deals-body")), "deal-tiles", list.len(), tile_w, SGAP, key, false, tile_w + 70., tile);
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(div().flex_none().px(px(PAGE_X)).child(bar))
+        .child(crate::scrolled::body("deals-body", div().px(px(PAGE_X - 6.)).pt(px(4.)).pb(px(24.)).child(tiles)))
+        .into_any_element()
+}
+
+/// New free's tiles: the thing, how many are left, the game that gives it, and Open game (the game's page here) or,
+/// for one its Marketplace page gives too, Open on Roblox. The tile itself opens its page on roblox.com.
+pub(super) fn frees(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElement {
+    let pf = &root.profile;
+    let list = match &pf.frees {
+        None => return div().flex_1().px(px(PAGE_X)).child(waiting_tiles(14, tile_w - 12., 14.)).into_any_element(),
+        Some(Err(why)) => return empty_note(root.i18n.tv("shop.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
+        Some(Ok(l)) if l.is_empty() => return empty_note(root.tr("shop.freeNone")).into_any_element(),
+        Some(Ok(l)) => l,
+    };
+    let key = crate::near::sig((list.len(), list.first().map(|f| f.id)));
+    let tile = |n: usize| {
+            let f = &list[n];
+            let id = f.id;
+            let few = f.left * 4 <= f.total || f.left <= 2;
+            let left = root.i18n.tv("shop.left", &[("n", &thousands(f.left)), ("m", &thousands(f.total))]);
+            // Its Marketplace page gives it too, or Roblox names no game for it: its page on roblox.com.
+            let act = if f.shop || (f.known && f.place == 0) {
+                Button::new(("free-shop", n), root.tr("shop.open")).small().on_click(cx.listener(move |r, _, _, cx| {
+                    cx.stop_propagation();
+                    r.send(Cmd::OpenRobloxPage { kind: "asset".into(), id: id.to_string() });
+                }))
+            } else {
+                let (place, game) = (f.place, f.game.clone());
+                Button::new(("free-game", n), root.tr("shop.openGame")).small().disabled(place == 0).on_click(cx.listener(move |r, _, _, cx| {
+                    cx.stop_propagation();
+                    open_game(r, place, &game);
+                    cx.notify();
+                }))
+            };
+            hot(("free", n))
+                .w(px(tile_w))
+                .p(px(6.))
+                .cursor_pointer()
+                .rounded(px(R_L + 4.))
+                .flex()
+                .flex_col()
+                .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: "asset".into(), id: id.to_string() })))
+                .child(
+                    tile_said(tile_w - 14., &f.pic, f.name.clone(), false, Some(root.tr("news.noPicture").into()), cx)
+                        .flex_1()
+                        .child(
+                            div()
+                                .px(px(2.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(div().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(c(if few { WARN } else { TEXT })).child(left))
+                                .child(div().h(px(18.)).text_size(px(T_S)).text_color(c(MUTED)).truncate().child(f.game.clone())),
+                        )
+                        .child(div().pt(px(8.)).pb(px(4.)).flex().child(act))
+                        .when(pf.free_fresh.contains(&id), |d| {
+                            d.child(div().absolute().top(px(8.)).left(px(8.)).px(px(7.)).h(px(20.)).flex().items_center().rounded(px(6.)).bg(c(FACE)).text_color(c(INK)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(root.tr("shop.new")))
+                        }),
+                )
+                .into_any_element()
+        };
+    let tiles = crate::near::tiles_in(Some(&crate::scrolled::handle("free-body")), "free-tiles", list.len(), tile_w, SGAP, key, false, tile_w + 90., tile);
+    crate::scrolled::body("free-body", div().px(px(PAGE_X - 6.)).pt(px(4.)).pb(px(24.)).child(tiles))
+        .into_any_element()
+}
+
+/// A change to a watched thing in words: "Cheaper: 120 → 90 R$".
+pub fn change_words(root: &Root, ch: &crate::itemwatch::Change) -> String {
+    let n = |x: i64| thousands(x);
+    match ch.kind.as_str() {
+        "sale" if ch.to == 0 => root.tr("watch.c.saleFree"),
+        "sale" => root.i18n.tv("watch.c.sale", &[("to", &n(ch.to))]),
+        "off" => root.tr("watch.c.off"),
+        "price" => root.i18n.tv("watch.c.price", &[("from", &n(ch.from)), ("to", &n(ch.to))]),
+        "resale" if ch.from == 0 => root.i18n.tv("watch.c.resaleNew", &[("to", &n(ch.to))]),
+        "resale" => root.i18n.tv("watch.c.resale", &[("from", &n(ch.from)), ("to", &n(ch.to))]),
+        "stock" => root.i18n.tv("watch.c.stock", &[("to", &n(ch.to))]),
+        _ => String::new(),
+    }
+}
+
+/// Marketplace › Watching: each thing with its numbers now, its last change, and how many of the accounts here have the
+/// Robux for it (the thing Roblox's own page can't say: it only knows the one signed in).
+pub(super) fn watch_list(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
+    let list = &root.profile.watch;
+    if list.is_empty() {
+        return div()
+            .flex_1()
+            .px(px(PAGE_X))
+            .py(px(60.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .child(icon("bell", 26., c(DIM)))
+            .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(root.tr("watch.empty")))
+            .child(div().max_w(px(420.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("watch.emptySub")))
+            .into_any_element();
+    }
+    let robux: Vec<i64> = root.accounts().iter().filter_map(|a| a.robux.map(i64::from)).collect();
+    let now = crate::time::now_secs();
+    let rows = list.iter().enumerate().map(|(i, w)| {
+        let pic = (!w.pic.is_empty()).then(|| images::pic_pair(&w.pic, 56., 56., cx)).flatten();
+        let cost = match (w.price.filter(|_| w.sale), w.resale) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let state = match cost {
+            Some(0) => div().text_color(c(OK)).child(root.tr("shop.free")),
+            Some(p) => div().flex().items_center().gap(px(5.)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(p)),
+            None => div().text_color(c(MUTED)).child(root.tr("shop.off")),
+        };
+        let can = cost.filter(|p| *p > 0).map(|p| robux.iter().filter(|r| **r >= p).count());
+        let last = w.log.first().map(|ch| format!("{}, {}", change_words(root, ch), crate::time::ago(now - ch.at, &root.i18n)));
+        let ware = Ware { id: w.id, bundle: false, name: w.name.clone(), maker: w.maker.clone(), price: w.price, pic: w.pic.clone(), about: String::new(), collectible: w.collectible.clone() };
+        let id = w.id;
+        hot(("watch-row", i))
+            .px(px(12.))
+            .py(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .rounded(px(R_L))
+            .tones(c(RAISED), c(RAISED_2))
+            .border_1()
+            .border_color(if w.fresh { ca(OK, 0.5) } else { c(LINE) })
+            .cursor_pointer()
+            .child(div().size(px(56.)).flex_none().rounded(px(R_M)).bg(c(INSET)).overflow_hidden().flex().items_center().justify_center().map(|d| match pic {
+                Some((p, k)) => d.child(fade_in(img(p).size_full().object_fit(ObjectFit::Contain), &k)),
+                None => d.child(icon("image", 18., c(DIM))),
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(w.name.clone()))
+                    .child(div().text_size(px(T_S)).text_color(if w.fresh { c(OK) } else { c(MUTED) }).truncate().child(last.unwrap_or_else(|| root.tr("watch.noChange")))),
+            )
+            .children(w.left.map(|n| div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(root.i18n.tv("watch.left", &[("n", &thousands(n))]))))
+            .children(can.filter(|_| !robux.is_empty()).map(|n| {
+                div().flex_none().text_size(px(T_S)).text_color(if n > 0 { c(TEXT_2) } else { c(MUTED) }).child(if n > 0 { root.i18n.tv("watch.canPay", &[("n", &n.to_string())]) } else { root.tr("watch.nonePay") })
+            }))
+            .child(div().flex_none().w(px(90.)).flex().justify_end().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(state))
+            .child(IconButton::new(("watch-x", i), "x").size(28.).tip(root.tr("watch.stop")).on_click(cx.listener(move |r, _, _, cx| {
+                cx.stop_propagation();
+                if let Ok(false) = crate::itemwatch::toggle(id, "", "", "", "") {
+                    r.profile.watch = crate::itemwatch::list();
+                }
+                cx.notify();
+            })))
+            .on_click(cx.listener(move |r, _, _, cx| {
+                open_item(r, ware.clone(), cx);
+                cx.notify();
+            }))
+    });
+    let _ = inner;
+    crate::scrolled::body(
+        "watch-body",
+        div()
+            .px(px(PAGE_X))
+            .pt(px(4.))
+            .pb(px(24.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(rows)
+            .child(div().pt(px(8.)).text_size(px(T_S)).text_color(c(DIM)).child(root.i18n.tv("watch.how", &[("n", &(crate::itemwatch::EVERY.as_secs() / 60).to_string())]))),
+    )
+    .into_any_element()
+}
