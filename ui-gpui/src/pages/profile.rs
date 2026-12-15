@@ -78,6 +78,13 @@ pub struct Data {
     sort: usize,
     sort_open: bool,
     sort_closed: Option<std::time::Instant>,
+    /// Filters past the kind and the order, as applied (the boxes hold what is typed): the price from and to, in Robux,
+    /// and the maker's name; their list open, and when a click outside closed it.
+    price_from: Option<i64>,
+    price_to: Option<i64>,
+    maker: String,
+    fil_open: bool,
+    fil_closed: Option<std::time::Instant>,
     /// New free, shown in place of the catalog: the free limiteds in stock (None while the first read runs), when
     /// they were read, whether a read is under way, the ones seen on the first read (None before it) and the ones
     /// that came after it, which carry a New mark.
@@ -171,6 +178,9 @@ struct ItemView {
     watched: bool,
     /// A resold thing's sales by day (None while asked; Ok(None): it isn't resold), for its price chart.
     resale: Option<Result<Option<roblox::Resale>, String>>,
+    /// The copies its owners offer, cheapest first (None while asked), and the one whose Buy waits for a second click.
+    sellers: Option<Result<Vec<roblox::ResaleOffer>, String>>,
+    armed_copy: Option<usize>,
 }
 
 /// The community shown: its id and name (known before it loads), its page (None while it loads), and which of the

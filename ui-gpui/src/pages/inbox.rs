@@ -48,6 +48,8 @@ pub struct Data {
     letters: Option<Result<Vec<Letter>, String>>,
     notices: Option<Result<Vec<Notice>, String>>,
     deals: Option<Result<Vec<Deal>, String>>,
+    /// The Robux tab's totals over the last month (roblox::robux_totals: Roblox's own names and numbers).
+    totals: Option<Result<Vec<(String, i64)>, String>>,
     /// The tabs being read, and the message open.
     reading: [bool; 5],
     open: Option<i64>,
@@ -457,7 +459,17 @@ fn load(r: &mut Root, tab: usize, cx: &mut Context<Root>) {
                 }
             });
         }
-        3 => read!(roblox::deals(&cookie, user), deals),
+        3 => {
+            let c = cookie.clone();
+            let rx = roblox::run(move || roblox::robux_totals(&c, user, "Month"));
+            reply(rx, cx, move |r, got, cx| {
+                if r.inbox.of == user {
+                    r.inbox.totals = Some(got);
+                    cx.notify();
+                }
+            });
+            read!(roblox::deals(&cookie, user), deals)
+        }
         _ => {
             // (An answer for a list no longer shown is dropped.)
             let list = r.inbox.trade_list.min(roblox::TRADES.len() - 1);
@@ -1044,7 +1056,11 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                             _ => rows.push((d, 1)),
                         }
                     }
-                    Ok(Some(rows.into_iter().enumerate().map(|(i, (d, k))| deal(root, i, d, k).into_any_element()).collect()))
+                    let mut out: Vec<AnyElement> = rows.into_iter().enumerate().map(|(i, (d, k))| deal(root, i, d, k).into_any_element()).collect();
+                    if let Some(sum) = robux_summary(root) {
+                        out.insert(0, sum);
+                    }
+                    Ok(Some(out))
                 }
             },
             _ => Err(trades(root, cx)),
@@ -1755,6 +1771,70 @@ fn times_pill(times: usize) -> Div {
         .text_color(c(TEXT_2))
         .child(icon("x", 11., c(TEXT_2)))
         .child(times.to_string())
+}
+
+/// The month's Robux as roblox.com's Transactions › Summary has it: what came in, what went out and what is pending, then
+/// each kind that isn't zero. Only Roblox's names known here are shown (the rest are in error.log once).
+fn robux_summary(root: &Root) -> Option<AnyElement> {
+    let Some(Ok(t)) = &root.inbox.totals else { return None };
+    let get = |k: &str| t.iter().find(|(n, _)| n == k).map(|x| x.1);
+    const PARTS: [(&str, &str); 10] = [
+        ("salesTotal", "rbx.sales"),
+        ("purchasesTotal", "rbx.purchases"),
+        ("currencyPurchasesTotal", "rbx.bought"),
+        ("premiumStipendsTotal", "rbx.stipend"),
+        ("tradeSystemEarningsTotal", "rbx.tradeIn"),
+        ("tradeSystemCostsTotal", "rbx.tradeOut"),
+        ("groupPayoutsTotal", "rbx.payouts"),
+        ("affiliateSalesTotal", "rbx.commission"),
+        ("premiumPayoutsTotal", "rbx.premiumPay"),
+        ("developerExchangeTotal", "rbx.devex"),
+    ];
+    let figure = |label: String, n: i64, tone: u32| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(label))
+            .child(div().flex().items_center().gap(px(6.)).child(icon("robux", 15., c(tone))).child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(tone)).child(thousands(n))))
+    };
+    let head: Vec<Div> = [("incomingRobuxTotal", "rbx.in", OK), ("outgoingRobuxTotal", "rbx.out", TEXT), ("pendingRobuxTotal", "rbx.pending", WARN)]
+        .iter()
+        .filter_map(|(k, w, tone)| get(k).map(|n| figure(root.tr(w), n, *tone)))
+        .collect();
+    let parts: Vec<Div> = PARTS
+        .iter()
+        .filter_map(|(k, w)| get(k).filter(|n| *n != 0).map(|n| (w, n)))
+        .map(|(w, n)| {
+            div()
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(R_M))
+                .bg(c(RAISED_2))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(T_S))
+                .child(div().text_color(c(MUTED)).child(root.tr(w)))
+                .child(div().font_features(tnum()).text_color(c(TEXT)).child(thousands(n)))
+        })
+        .collect();
+    if head.is_empty() && parts.is_empty() {
+        return None;
+    }
+    Some(
+        surface()
+            .mb(px(10.))
+            .px(px(18.))
+            .py(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("rbx.month")))
+            .child(div().flex().flex_wrap().gap(px(32.)).children(head))
+            .when(!parts.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(6.)).children(parts)))
+            .into_any_element(),
+    )
 }
 
 fn deal(root: &Root, i: usize, d: &Deal, times: usize) -> impl IntoElement {

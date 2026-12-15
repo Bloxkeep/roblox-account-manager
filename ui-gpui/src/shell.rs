@@ -248,6 +248,12 @@ pub struct Root {
     pub profile: pages::profile::Data,
     pub collection: pages::collection::Data,
     pub shop_search: Entity<InputState>,
+    /// Marketplace › Filters: the price from and to, and the maker's name (applied with Apply or Enter).
+    pub shop_min: Entity<InputState>,
+    pub shop_max: Entity<InputState>,
+    pub shop_maker: Entity<InputState>,
+    /// Roblox settings: the new display name being typed.
+    pub rs_name: Entity<InputState>,
     /// A private server's name: the one being bought (pages/servers.rs) or renamed (pages/owned.rs).
     pub ps_name: Entity<InputState>,
     /// Inbox (inside Games): that account's messages, notifications and Robux lines.
@@ -644,6 +650,18 @@ impl Root {
             _ => {}
         })
         .detach();
+        let shop_min = mk("shop.priceFrom", window, cx);
+        let shop_max = mk("shop.priceTo", window, cx);
+        let shop_maker = mk("shop.makerHint", window, cx);
+        for b in [&shop_min, &shop_max, &shop_maker] {
+            cx.subscribe(b, |r: &mut Root, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::PressEnter { .. }) {
+                    pages::profile::apply_filters(r, cx);
+                }
+            })
+            .detach();
+        }
+        let rs_name = mk("rs.nameHint", window, cx);
         let ps_name = mk("ps.namePlaceholder", window, cx);
         let label_box = mk("tag.name", window, cx);
         cx.subscribe(&label_box, |r: &mut Root, _, e: &InputEvent, cx| {
@@ -844,6 +862,10 @@ impl Root {
             profile: Default::default(),
             collection: Default::default(),
             shop_search,
+            shop_min,
+            shop_max,
+            shop_maker,
+            rs_name,
             ps_name,
             inbox: Default::default(),
             rset: Default::default(),

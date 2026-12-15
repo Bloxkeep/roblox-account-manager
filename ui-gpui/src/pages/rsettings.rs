@@ -76,6 +76,11 @@ pub struct Data {
     /// Roblox didn't answer who sees the account (the Privacy card says so instead of "Reading" for good).
     /// Why the visibility read failed (Roblox's code, or the network's words), shown as it is.
     vis_failed: Option<String>,
+    /// Who may chat with the account, party with it and see its inventory (roblox::MORE_PRIVACY), None while read.
+    more: Option<Result<Vec<(String, roblox::Choice)>, String>>,
+    /// The display name being changed, and the change on its way.
+    naming: bool,
+    name_busy: bool,
     /// Account status, as Roblox's own page has it: nothing against it (Ok None), a ban or a warning, or the read
     /// failed. It was only behind the card's ⋮ menu, where a user never found it.
     held: Option<Result<Option<roblox::Held>, String>>,
@@ -187,6 +192,14 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
             r.rset.age = age.ok();
             r.rset.pin = pin.ok();
             r.rset.pin_at = Some(std::time::Instant::now());
+            cx.notify();
+        }
+    });
+    let c6 = cookie.clone();
+    let rx = roblox::run(move || roblox::privacy_more(&c6));
+    reply(rx, cx, move |r, got, cx| {
+        if r.rset.of == user {
+            r.rset.more = Some(got);
             cx.notify();
         }
     });
@@ -522,6 +535,98 @@ fn set_vis(r: &mut Root, online: bool, v: String, cx: &mut Context<Root>) {
     });
 }
 
+/// One of the MORE_PRIVACY settings set to Roblox's `v`: shown at once, put back when Roblox refuses.
+fn set_more(r: &mut Root, key: String, v: String, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r) else { return };
+    if r.rset.saving.is_some() {
+        return;
+    }
+    let Some(Ok(list)) = r.rset.more.as_mut() else { return };
+    let Some((_, slot)) = list.iter_mut().find(|(k, _)| *k == key) else { return };
+    let before = std::mem::replace(&mut slot.now, v.clone());
+    r.rset.saving = Some("privacy");
+    let k2 = key.clone();
+    let rx = roblox::run(move || roblox::set_privacy(&cookie, &k2, &v));
+    reply(rx, cx, move |r, done, cx| {
+        if r.rset.of != user {
+            return;
+        }
+        r.rset.saving = None;
+        if let Err(why) = done {
+            if let Some(Ok(list)) = r.rset.more.as_mut() {
+                if let Some((_, slot)) = list.iter_mut().find(|(k, _)| *k == key) {
+                    slot.now = before;
+                }
+            }
+            r.toast = Some((r.i18n.tv("rs.failed", &[("why", if why.is_empty() { "Roblox" } else { &why })]), "bad".into()));
+        }
+        cx.notify();
+    });
+}
+
+/// The display name typed sent to Roblox, which checks it (and how long since the last change) itself.
+fn save_name(r: &mut Root, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r) else { return };
+    let name = r.rs_name.read(cx).value().trim().to_string();
+    if name.is_empty() || r.rset.name_busy {
+        return;
+    }
+    r.rset.name_busy = true;
+    cx.notify();
+    let rx = roblox::run(move || roblox::set_display_name(&cookie, user, &name));
+    reply(rx, cx, move |r, done, cx| {
+        if r.rset.of != user {
+            return;
+        }
+        r.rset.name_busy = false;
+        match done {
+            Ok(()) => {
+                r.rset.naming = false;
+                r.toast = Some((r.tr("rs.nameDone"), "ok".into()));
+            }
+            Err(why) => r.toast = Some((r.i18n.tv("rs.failed", &[("why", if why.is_empty() { "Roblox" } else { &why })]), "bad".into())),
+        }
+        cx.notify();
+    });
+}
+
+/// Who may chat with the account, party with it and see its inventory: each with the choices Roblox offers it.
+fn more_card(root: &Root, busy: bool, cx: &mut Context<Root>) -> Div {
+    let note = |text: String| div().px(px(20.)).py(px(18.)).text_size(px(T_M)).text_color(c(MUTED)).child(text);
+    let card = surface().overflow_hidden().flex().flex_col();
+    let list = match &root.rset.more {
+        None => return card.child(note(root.tr("vis.reading"))),
+        Some(Err(why)) => return card.child(note(root.i18n.tv("rs.visFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]))),
+        Some(Ok(l)) if l.is_empty() => return card.child(note(root.tr("rs.visNone"))),
+        Some(Ok(l)) => l,
+    };
+    card.children(list.iter().filter(|(_, ch)| !ch.options.is_empty()).enumerate().map(|(i, (key, ch))| {
+        let mut seg = Segmented::new(("rs-more", i), ch.now.clone());
+        for v in &ch.options {
+            seg = seg.item(v.clone(), vis_word(root, v));
+        }
+        let this = cx.entity().downgrade();
+        let k = key.clone();
+        let seg = seg.on_select(move |v, _, cx| {
+            if busy {
+                return;
+            }
+            let (k, v) = (k.clone(), v.to_string());
+            let _ = this.update(cx, |r, cx| set_more(r, k, v, cx));
+        });
+        div()
+            .px(px(20.))
+            .pt(px(16.))
+            .pb(px(18.))
+            .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(title(root.tr(&format!("rs.p.{key}")), None))
+            .child(div().flex().flex_wrap().child(seg))
+    }))
+}
+
 /// Content maturity set to Roblox's `level`: shown at once, put back when Roblox refuses. A level that needs an age
 /// check or a parent first isn't sent: what it needs is said under the levels, with Roblox's own page.
 fn set_maturity(r: &mut Root, level: String, cx: &mut Context<Root>) {
@@ -801,6 +906,39 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                 .into_any_element(),
         ));
     }
+    // The display name: shown, and changed here (Roblox decides whether the name may be used, and when).
+    let shown_name = viewer.map(|a| a.display_name.clone()).unwrap_or_default();
+    let hidden = root.hides_names();
+    rows.push((
+        root.tr("rs.displayName"),
+        if rs.naming {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().w(px(220.)).child(field(&root.rs_name, None)))
+                .child(Button::new("rs-name-save", root.tr("rs.save")).primary().small().disabled(rs.name_busy).on_click(cx.listener(|r, _, _, cx| save_name(r, cx))))
+                .child(Button::new("rs-name-no", root.tr("gp.cancel")).quiet().small().on_click(cx.listener(|r, _, _, cx| {
+                    r.rset.naming = false;
+                    cx.notify();
+                })))
+                .into_any_element()
+        } else {
+            let fill = if hidden { String::new() } else { shown_name.clone() };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(if hidden { badge(root.tr("rs.hidden"), Tone::Muted).into_any_element() } else if shown_name.is_empty() { dash() } else { words(shown_name.clone()) })
+                .child(Button::new("rs-name-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(move |r, _, window, cx| {
+                    r.rset.naming = true;
+                    let n = fill.clone();
+                    r.rs_name.update(cx, |s, cx| s.set_value(n, window, cx));
+                    cx.notify();
+                })))
+                .into_any_element()
+        },
+    ));
     rows.push((root.tr("rs.country"), s.country.clone().map(words).unwrap_or_else(dash)));
     // Voice chat: on, off (why), or locked: how long is left and when it ends, or for good.
     rows.push((
@@ -924,7 +1062,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
     let mut inner = div().px(px(PAGE_X)).pt(px(12.)).pb(px(32.)).w_full().flex().flex_col().gap(px(SECTION_GAP)).child(part_head(root, part)).children(pin_bar);
     inner = match part {
         Part::Account => inner.child(account).child(section(root.tr("rs.vio"), violations_card(root, cx))).child(section(root.tr("rs.about"), about)),
-        Part::Privacy => inner.child(privacy).child(section(root.tr("rs.maturity"), maturity)).child(section(root.tr("blk.title"), blocked_card(root, cx))),
+        Part::Privacy => inner.child(privacy).child(section(root.tr("rs.morePrivacy"), more_card(root, busy, cx))).child(section(root.tr("rs.maturity"), maturity)).child(section(root.tr("blk.title"), blocked_card(root, cx))),
         Part::Places => inner.child(places_card(root, cx)),
         Part::Trades => inner.child(trades),
         Part::More => inner.child(more),

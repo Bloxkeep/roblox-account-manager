@@ -320,7 +320,7 @@ pub(super) fn open_item(r: &mut Root, ware: Ware, cx: &mut Context<Root>) {
     let (id, collectible) = (ware.id, ware.collectible.clone());
     // (An old kind has no offer to ask for: it opens on roblox.com.)
     let offer = collectible.is_empty().then(|| Err(String::new()));
-    r.profile.item = Some(ItemView { ware, offer, me: 0, robux: None, owners: None, mine: None, armed: false, busy: false, done: None, tried: None, trying: false, on_me: false, watched: crate::itemwatch::watching(id), resale: None });
+    r.profile.item = Some(ItemView { ware, offer, me: 0, robux: None, owners: None, mine: None, armed: false, busy: false, done: None, tried: None, trying: false, on_me: false, watched: crate::itemwatch::watching(id), resale: None, sellers: None, armed_copy: None });
     // Its price history, when it is resold (a Limited): Roblox's own, for the chart under the card.
     if !r.profile.item.as_ref().is_some_and(|i| i.ware.bundle) {
         let c2 = collectible.clone();
@@ -337,6 +337,15 @@ pub(super) fn open_item(r: &mut Root, ware: Ware, cx: &mut Context<Root>) {
     if collectible.is_empty() {
         return;
     }
+    // The copies resold by their owners (a Limited): bought here too, from the cheapest.
+    let c3 = collectible.clone();
+    let rx = roblox::run(move || roblox::resellers(&c3));
+    reply(rx, cx, move |r, got, cx| {
+        if let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id) {
+            i.sellers = Some(got);
+            cx.notify();
+        }
+    });
     let rx = crate::requests::offer(collectible);
     reply(rx, cx, move |r, got, cx| {
         if let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id) {
@@ -557,6 +566,11 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
             div().flex().flex_col().gap(px(14.)).child(price_of(price)).child(act).children(failed.map(|f| said(WARN, f)))
         }
         // Off sale, sold only inside a game, resold by owners, or an old kind: Roblox's own page has what there is.
+        // Resold by its owners: their copies, bought here.
+        Some(_) if matches!(&view.sellers, Some(Ok(l)) if !l.is_empty()) => match &view.sellers {
+            Some(Ok(l)) => resale_panel(root, view, l, cx),
+            _ => div(),
+        },
         Some(_) => div().flex().flex_col().gap(px(12.)).items_start().child(said(MUTED, root.tr("shop.notHere"))).child(on_roblox()),
     };
 
@@ -834,14 +848,72 @@ pub(super) const CATS: [(&str, &str); 5] = [
 /// the best match for words.
 pub(super) const SORTS: [(&str, &str); 4] = [("shop.sort.top", ""), ("shop.sort.fav", "&SortType=1"), ("shop.sort.new", "&SortType=3"), ("shop.sort.low", "&SortType=4&MinPrice=1")];
 
-/// The filters as the search says them, for words asked (or none).
-pub(super) fn filters(cat: usize, sort: usize, words: bool) -> String {
+/// The filters as the search says them, for words asked (or none), with the price and maker filters (`extra`).
+pub(super) fn filters(cat: usize, sort: usize, words: bool, extra: &str) -> String {
     let by = match SORTS.get(sort).map(|s| s.1) {
         Some("") | None if !words => "&SortType=2",
         Some(s) => s,
         None => "",
     };
-    format!("{}{by}", CATS.get(cat).map(|c| c.1).unwrap_or("&Category=1"))
+    // (A price from of its own replaces the lowest-price order's MinPrice=1.)
+    let by = if extra.contains("MinPrice") { by.replace("&MinPrice=1", "") } else { by.to_string() };
+    format!("{}{by}{extra}", CATS.get(cat).map(|c| c.1).unwrap_or("&Category=1"))
+}
+
+/// The price and maker filters as the catalog's search takes them (MinPrice, MaxPrice, CreatorName: the names its search
+/// answers to, as roblox.com's catalog filters send them).
+pub(super) fn extra_of(pf: &super::Data) -> String {
+    let mut s = String::new();
+    if let Some(n) = pf.price_from {
+        s += &format!("&MinPrice={n}");
+    }
+    if let Some(n) = pf.price_to {
+        s += &format!("&MaxPrice={n}");
+    }
+    if !pf.maker.is_empty() {
+        s += &format!("&CreatorName={}", percent_encoding::utf8_percent_encode(&pf.maker, percent_encoding::NON_ALPHANUMERIC));
+    }
+    s
+}
+
+/// How many of the price and maker filters are on.
+fn filters_on(pf: &super::Data) -> usize {
+    pf.price_from.is_some() as usize + pf.price_to.is_some() as usize + !pf.maker.is_empty() as usize
+}
+
+/// The filters' boxes taken in (a price that isn't a number is no filter), and the first page read again.
+pub fn apply_filters(r: &mut Root, cx: &mut Context<Root>) {
+    let num = |s: String| s.chars().filter(char::is_ascii_digit).collect::<String>().parse::<i64>().ok();
+    let from = num(r.shop_min.read(cx).value().to_string());
+    let to = num(r.shop_max.read(cx).value().to_string());
+    let maker = r.shop_maker.read(cx).value().trim().to_string();
+    let pf = &mut r.profile;
+    pf.fil_open = false;
+    if (pf.price_from, pf.price_to, pf.maker.as_str()) == (from, to, maker.as_str()) {
+        cx.notify();
+        return;
+    }
+    (pf.price_from, pf.price_to, pf.maker) = (from, to, maker);
+    pf.free = false;
+    pf.watch_view = false;
+    pf.deals = false;
+    pf.wares = None;
+    pf.wares_at = 0;
+    pf.next.clear();
+    pf.reading = false;
+    if pf.asked.is_none() {
+        pf.asked = Some(String::new());
+    }
+    page(r, cx);
+    cx.notify();
+}
+
+/// Every price and maker filter off: the boxes emptied, the first page read again.
+fn clear_filters(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    for b in [r.shop_min.clone(), r.shop_max.clone(), r.shop_maker.clone()] {
+        b.update(cx, |s, cx| s.set_value("", window, cx));
+    }
+    apply_filters(r, cx);
 }
 
 /// The Marketplace narrowed or ordered another way: what it holds goes, and its first page is read again.
@@ -873,12 +945,13 @@ pub(super) fn page(r: &mut Root, cx: &mut Context<Root>) {
     let ticket = crate::pages::avatar::ticket();
     r.profile.page_ask = ticket;
     let (cat, sort) = (r.profile.cat, r.profile.sort);
-    let by = filters(cat, sort, !q.is_empty());
+    let extra = extra_of(&r.profile);
+    let by = filters(cat, sort, !q.is_empty(), &extra);
     let rx = crate::requests::catalog(ask, cursor, by);
     reply(rx, cx, move |r, got, cx| {
         // A page for words, or filters, no longer asked is dropped; so is one overtaken by a newer ask (the same
         // words asked again after others: their first page would come twice).
-        if r.profile.asked.as_deref() != Some(q.as_str()) || (r.profile.cat, r.profile.sort) != (cat, sort) || r.profile.page_ask != ticket {
+        if r.profile.asked.as_deref() != Some(q.as_str()) || (r.profile.cat, r.profile.sort) != (cat, sort) || extra_of(&r.profile) != extra || r.profile.page_ask != ticket {
             return;
         }
         r.profile.reading = false;
@@ -1048,7 +1121,7 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                         }))
                 }),
         )
-        .when(!pf.free && !pf.watch_view && !pf.deals, |d| d.child(sort_drop(root, cx)));
+        .when(!pf.free && !pf.watch_view && !pf.deals, |d| d.child(filter_drop(root, cx)).child(sort_drop(root, cx)));
     if let Some(view) = &pf.item {
         return shell.child(header).child(item_page(root, view, inner, cx));
     }
@@ -1150,6 +1223,185 @@ pub(super) fn sort_drop(root: &Root, cx: &mut Context<Root>) -> Div {
         );
     }
     div().relative().flex_none().child(button).child(popup(PopAt::BelowRight(TOOL_H + 4.), "shop-sort-pop", open, menu))
+}
+
+/// Filters: the price from and to (Robux) and the maker's name, as roblox.com's catalog has them; Apply (or Enter in a
+/// box) reads the first page again, Clear takes them all off. The tool says how many are on.
+pub(super) fn filter_drop(root: &Root, cx: &mut Context<Root>) -> Div {
+    let pf = &root.profile;
+    let open = pf.fil_open;
+    let on = filters_on(pf);
+    let value = if on == 0 { root.tr("shop.fil.none") } else { root.i18n.tv("shop.fil.on", &[("n", &on.to_string())]) };
+    let button = tool("shop-fil", Some("sliders"), open).child(tool_words(Some(root.tr("shop.fil")), value)).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
+        let just = r.profile.fil_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
+        r.profile.fil_closed = None;
+        r.profile.fil_open = !just && !r.profile.fil_open;
+        cx.notify();
+    }));
+    let label = |key: &str| div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(key));
+    let menu = div()
+        .id("shop-fil-menu")
+        .occlude()
+        .w(px(300.))
+        .p(px(14.))
+        .rounded(px(R_M))
+        .bg(c(RAISED))
+        .border_1()
+        .border_color(c(LINE))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .on_mouse_down_out(cx.listener(|r, _, _, cx| {
+            if r.profile.fil_open {
+                r.profile.fil_open = false;
+                r.profile.fil_closed = Some(std::time::Instant::now());
+                cx.notify();
+            }
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(label("shop.fil.price"))
+                .child(div().flex().items_center().gap(px(8.)).child(div().flex_1().child(field(&root.shop_min, Some("robux")))).child(div().flex_1().child(field(&root.shop_max, Some("robux"))))),
+        )
+        .child(div().flex().flex_col().gap(px(6.)).child(label("shop.fil.maker")).child(field(&root.shop_maker, Some("user"))))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(Button::new("shop-fil-clear", root.tr("shop.fil.clear")).quiet().small().disabled(on == 0).on_click(cx.listener(|r, _, window, cx| clear_filters(r, window, cx))))
+                .child(Button::new("shop-fil-apply", root.tr("shop.fil.apply")).primary().small().on_click(cx.listener(|r, _, _, cx| apply_filters(r, cx)))),
+        );
+    div().relative().flex_none().child(button).child(popup(PopAt::BelowRight(TOOL_H + 4.), "shop-fil-pop", open, menu))
+}
+
+/// Buys copy `k` of the resold ones (its second click): the account shown pays its owner's price.
+pub(super) fn buy_copy(r: &mut Root, k: usize, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r) else { return };
+    let pf = &mut r.profile;
+    let Some(item) = pf.item.as_mut() else { return };
+    let Some(Ok(list)) = &item.sellers else { return };
+    let Some(copy) = list.get(k).cloned() else { return };
+    let (id, bundle) = (item.ware.id, item.ware.bundle);
+    if item.busy || item.armed_copy != Some(k) || item.me != user || pf.buying.contains(&(user, id, bundle)) {
+        return;
+    }
+    let collectible = item.ware.collectible.clone();
+    item.busy = true;
+    item.armed_copy = None;
+    item.done = None;
+    pf.buying.push((user, id, bundle));
+    let price = copy.price;
+    let rx = roblox::run(move || roblox::buy_resale(&cookie, user, &collectible, &copy));
+    reply(rx, cx, move |r, done, cx| {
+        crate::pages::games::stale_corner(r);
+        let pf = &mut r.profile;
+        pf.buying.retain(|b| *b != (user, id, bundle));
+        if done.is_ok() && !pf.bought.contains(&(user, id, bundle)) {
+            pf.bought.push((user, id, bundle));
+        }
+        if let Some(i) = pf.item.as_mut().filter(|i| i.ware.id == id && i.me == user) {
+            i.busy = false;
+            if done.is_ok() {
+                i.robux = i.robux.map(|r| r - price);
+                i.mine = Some(true);
+                if !i.owners.as_ref().is_some_and(|l| l.contains(&user)) {
+                    i.owners.get_or_insert_with(Vec::new).push(user);
+                }
+                // (The copy bought is gone from the list: read again.)
+                i.sellers = None;
+            }
+            i.done = Some(done);
+        }
+        if let Some(i) = r.profile.item.as_ref().filter(|i| i.ware.id == id && i.sellers.is_none()) {
+            let c3 = i.ware.collectible.clone();
+            let rx = roblox::run(move || roblox::resellers(&c3));
+            reply(rx, cx, move |r, got, cx| {
+                if let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id) {
+                    i.sellers = Some(got);
+                    cx.notify();
+                }
+            });
+        }
+        cx.notify();
+    });
+}
+
+/// The copies on resale, cheapest five: each copy's price, its number and its owner, and Buy (a first click arms it and
+/// says whose Robux, a second buys). Bought with the account shown, as the maker's Buy is.
+fn resale_panel(root: &Root, view: &ItemView, list: &[roblox::ResaleOffer], cx: &mut Context<Root>) -> Div {
+    let signed = friends::signed(root);
+    let me = signed.as_ref().map(|s| s.1).unwrap_or(0);
+    let my_name = buyer(root);
+    let said = |colour: u32, text: String| div().text_size(px(T_M)).text_color(c(colour)).child(text);
+    let rows = list.iter().take(5).enumerate().map(|(k, o)| {
+        let short = view.robux.is_some_and(|r| r < o.price);
+        let act: AnyElement = if signed.is_none() {
+            div().into_any_element()
+        } else if view.busy {
+            Button::new(("copy-buy", k), root.tr("shop.buying")).small().primary().disabled(true).into_any_element()
+        } else if view.armed_copy == Some(k) {
+            div()
+                .flex()
+                .gap(px(6.))
+                .child(Button::new(("copy-confirm", k), root.tr("shop.confirm")).small().primary().on_click(cx.listener(move |r, _, _, cx| {
+                    buy_copy(r, k, cx);
+                    cx.notify();
+                })))
+                .child(Button::new(("copy-cancel", k), root.tr("gp.cancel")).small().quiet().on_click(cx.listener(|r, _, _, cx| {
+                    if let Some(i) = r.profile.item.as_mut() {
+                        i.armed_copy = None;
+                    }
+                    cx.notify();
+                })))
+                .into_any_element()
+        } else {
+            Button::new(("copy-buy", k), root.tr("shop.buy"))
+                .small()
+                .disabled(short || view.me != me || view.mine.is_none())
+                .on_click(cx.listener(move |r, _, _, cx| {
+                    if let Some(i) = r.profile.item.as_mut() {
+                        i.armed_copy = Some(k);
+                        i.done = None;
+                    }
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        div()
+            .py(px(9.))
+            .when(k > 0, |d| d.border_t_1().border_color(c(LINE)))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(div().w(px(96.)).flex_none().flex().items_center().gap(px(5.)).child(icon("robux", 14., c(TEXT))).child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(thousands(o.price))))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(div().truncate().text_size(px(T_M)).child(o.seller.clone())).when(o.serial > 0, |d| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(format!("#{}", thousands(o.serial))))))
+            .child(act)
+    });
+    let armed = view.armed_copy.and_then(|k| list.get(k)).map(|o| {
+        let after = view.robux.map(|r| root.i18n.tv("shop.after", &[("n", &thousands(r - o.price))]));
+        div().flex().flex_col().gap(px(2.)).child(said(TEXT, root.i18n.tv("shop.charge", &[("n", &thousands(o.price)), ("who", &my_name)]))).children(after.map(|a| said(MUTED, a)))
+    });
+    let failed = match &view.done {
+        Some(Err(why)) if why == "gone" => Some(root.tr("shop.copyGone")),
+        Some(Err(why)) => Some(root.i18n.tv("shop.refused", &[("why", crate::net::why_words(&root.i18n, why).as_str())])),
+        _ => None,
+    };
+    let short = list.first().is_some_and(|o| view.robux.is_some_and(|r| r < o.price));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("shop.resale")))
+        .child(div().flex().flex_col().children(rows))
+        .children(armed)
+        .when(signed.is_none(), |d| d.child(said(MUTED, root.tr("shop.needAccount"))))
+        .when(matches!(view.done, Some(Ok(()))), |d| d.child(said(OK, root.tr("shop.bought"))))
+        .when(short, |d| d.child(said(WARN, root.i18n.tv("shop.short", &[("n", &thousands(view.robux.unwrap_or(0)))]))))
+        .children(failed.map(|f| said(WARN, f)))
 }
 
 /// The game that gives a free thing, opened on its page here (Games' own view), where it is started with the accounts

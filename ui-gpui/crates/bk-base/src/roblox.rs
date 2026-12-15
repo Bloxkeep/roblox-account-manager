@@ -1174,6 +1174,25 @@ fn send_text_once(method: &'static str, url: &str, body: &Value, cookie: Option<
     }
 }
 
+/// A write whose refusal comes back as Roblox's own words (its errors[0].message: "Display name is not appropriate",
+/// "You can only change it once a week"…), for a change the person typed; written to error.log as every refusal is.
+fn send_said(method: &'static str, url: &str, body: &Value, cookie: &str) -> Result<String, String> {
+    let url = &*routed(url, Some(cookie));
+    let configure = |req: &mut HttpRequest| plumb(req, Some(cookie));
+    match web::send_with_csrf(method, url, cookie, Some(&body.to_string()), Some(&configure), &Cancel::new(), realm_of(Some(cookie))) {
+        Ok(r) if r.status < 400 => read_text(&r),
+        Ok(r) => {
+            let code = refused(url, r.status, &r);
+            let said = serde_json::from_slice::<Value>(&r.body)
+                .ok()
+                .and_then(|v| v.pointer("/errors/0/message").and_then(Value::as_str).map(str::to_string))
+                .filter(|m| !m.trim().is_empty());
+            Err(said.unwrap_or(code))
+        }
+        Err(e) => Err(crate::net::unreachable("Roblox tab", url, &failed_words(e))),
+    }
+}
+
 /// How long a 429 says to wait: its x-ratelimit-reset or Retry-After, in seconds.
 fn rate_reset(r: &HttpResponse) -> Option<std::time::Duration> {
     ["x-ratelimit-reset", "Retry-After"]
@@ -3880,6 +3899,68 @@ pub fn offer(collectible: &str) -> Result<Offer, String> {
     Ok(Offer { price: int(v, "price"), open, product, seller: int(v, "creatorId"), seller_kind: text(v, "creatorType") })
 }
 
+/// One copy of a Limited offered by its owner (marketplace-sales v1 resellers, as Roblox's app lists them: its
+/// collectibleItemInstanceId and collectibleProductId, the seller, the price and the copy's number).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ResaleOffer {
+    pub price: i64,
+    pub seller: String,
+    pub seller_id: i64,
+    seller_kind: String,
+    pub serial: i64,
+    instance: String,
+    product: String,
+}
+
+/// The cheapest copies on resale, cheapest first (no sign-in needed, as Roblox's item page reads them).
+pub fn resellers(collectible: &str) -> Result<Vec<ResaleOffer>, String> {
+    let d = get(&format!("https://apis.roblox.com/marketplace-sales/v1/item/{}/resellers?limit=10", enc(collectible)), None)?;
+    let mut list: Vec<ResaleOffer> = d
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|v| ResaleOffer {
+            price: int(v, "price"),
+            seller: v.get("seller").map(|x| text(x, "name")).unwrap_or_default(),
+            seller_id: v.get("seller").map(|x| int(x, "sellerId")).unwrap_or(0),
+            seller_kind: v.get("seller").map(|x| text(x, "sellerType")).unwrap_or_default(),
+            serial: int(v, "serialNumber"),
+            instance: text(v, "collectibleItemInstanceId"),
+            product: text(v, "collectibleProductId"),
+        })
+        .filter(|o| o.price > 0 && !o.instance.is_empty() && !o.product.is_empty())
+        .collect();
+    list.sort_by_key(|o| o.price);
+    Ok(list)
+}
+
+/// The signed-in account buys that copy from its owner, at the price shown. The list is read again first: a copy
+/// already sold or offered at another price ("gone") stops it here, and Roblox holds it to the price itself (the same
+/// purchase-resale call and fields its app sends). Asked once.
+pub fn buy_resale(cookie: &str, user: i64, collectible: &str, offer: &ResaleOffer) -> Result<(), String> {
+    if !resellers(collectible)?.iter().any(|o| o == offer) {
+        return Err("gone".into());
+    }
+    let body = serde_json::json!({
+        "collectibleItemId": collectible,
+        "collectibleItemInstanceId": offer.instance,
+        "collectibleProductId": offer.product,
+        "expectedCurrency": 1,
+        "expectedPrice": offer.price,
+        "expectedPurchaserId": user.to_string(),
+        "expectedPurchaserType": "User",
+        "expectedSellerId": offer.seller_id,
+        "expectedSellerType": offer.seller_kind,
+        "idempotencyKey": session(),
+    });
+    let d = post(&format!("https://apis.roblox.com/marketplace-sales/v1/item/{collectible}/purchase-resale"), &body, Some(cookie))?;
+    if d.get("purchased").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    Err(["errorMessage", "purchaseResult"].iter().map(|k| text(&d, k)).find(|t| !t.is_empty()).unwrap_or_else(|| "Roblox".into()))
+}
+
 /// The signed-in account buys a thing from its maker at the price it was shown. The offer is read again first: a sale
 /// that closed ("off") or a price that moved ("price") stops it here, and Roblox holds the purchase to the same price
 /// itself. Asked once: nothing here sends it a second time.
@@ -5249,6 +5330,16 @@ pub fn trade_act(cookie: &str, id: i64, accept: bool) -> Result<(), String> {
     post_ok(&format!("https://trades.roblox.com/v1/trades/{id}/{}", if accept { "accept" } else { "decline" }), &serde_json::json!({}), Some(cookie))
 }
 
+/// The signed-in account's Robux over a time (Day, Week, Month, Year), as roblox.com's Transactions › Summary reads it
+/// (economy v2 transaction-totals, transactionType=summary): each total Roblox gives, by its own name (salesTotal,
+/// pendingRobuxTotal…). Its names are noted in error.log the first time.
+pub fn robux_totals(cookie: &str, user: i64, frame: &str) -> Result<Vec<(String, i64)>, String> {
+    let d = ask(&format!("https://economy.roblox.com/v2/users/{user}/transaction-totals?timeFrame={frame}&transactionType=summary"), cookie, "totals")?;
+    let list: Vec<(String, i64)> = d.as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_i64()?))).collect();
+    crate::net::note_worked(&format!("Robux summary: Roblox gave {}.", list.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")));
+    Ok(list)
+}
+
 /// The signed-in account's latest Robux lines: purchases, sales, Robux bought and Premium's, newest first. A kind
 /// Roblox doesn't answer for is left out; none answered is the error.
 pub fn deals(cookie: &str, user: i64) -> Result<Vec<Deal>, String> {
@@ -5410,6 +5501,58 @@ pub fn visibility_full(d: &Value) -> (Option<Choice>, Option<Choice>) {
         (!now.is_empty() || !options.is_empty()).then_some(Choice { now, options })
     };
     (one("whoCanSeeMyOnlineStatus"), one("whoCanJoinMeInExperiences"))
+}
+
+/// The privacy settings past online status and joining, in Roblox's own names (its app's code shipped with the player,
+/// version-70bb79661b974de9: user-settings' whoCan… keys): who may chat with the account, start a party with it (one on
+/// one, or as a group), and see its inventory.
+pub const MORE_PRIVACY: [&str; 4] = ["whoCanChatWithMe", "whoCanOneOnOnePartyWithMe", "whoCanGroupPartyWithMe", "whoCanSeeMyInventory"];
+
+/// One of settings-and-options' settings: its value now and the choices it offers this account (one needing a parent
+/// or an age check left out: it can't be set from here).
+pub fn choice_in(d: &Value, key: &str) -> Option<Choice> {
+    let v = d.get(key)?;
+    let now = v.get("currentValue").and_then(Value::as_str).unwrap_or_default().to_string();
+    let options: Vec<String> = v
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|o| !matches!(o.get("requirement").and_then(Value::as_str), Some("ParentalConsent" | "ParentConsentInherited" | "ContentAgeRestrictionVerification")))
+        .filter_map(|o| o.pointer("/option/optionValue").or(o.get("optionValue")).and_then(Value::as_str).map(str::to_string))
+        .collect();
+    (!now.is_empty() || !options.is_empty()).then_some(Choice { now, options })
+}
+
+/// The account's MORE_PRIVACY settings Roblox has for it, each with its choices.
+pub fn privacy_more(cookie: &str) -> Result<Vec<(String, Choice)>, String> {
+    #[cfg(feature = "shot")]
+    if std::env::var("BLOXKEEP_SHOT_RSET").is_ok() {
+        let c = |now: &str| Choice { now: now.into(), options: ["AllUsers", "Friends", "NoOne"].iter().map(|s| s.to_string()).collect() };
+        return Ok(MORE_PRIVACY.iter().map(|k| (k.to_string(), c("Friends"))).collect());
+    }
+    let d = get(&format!("{USER_SETTINGS}/settings-and-options"), Some(cookie))?;
+    let list: Vec<(String, Choice)> = MORE_PRIVACY.iter().filter_map(|k| choice_in(&d, k).map(|c| (k.to_string(), c))).collect();
+    crate::net::note_worked(&format!(
+        "Roblox tab: more privacy settings read ({} of {}: {}).",
+        list.len(),
+        MORE_PRIVACY.len(),
+        list.iter().map(|(k, c)| format!("{k} {}", c.options.join("/"))).collect::<Vec<_>>().join("; ")
+    ));
+    Ok(list)
+}
+
+/// Sets one of them, in Roblox's word for the choice.
+pub fn set_privacy(cookie: &str, key: &str, value: &str) -> Result<(), String> {
+    let mut body = serde_json::Map::new();
+    body.insert(key.to_string(), value.into());
+    send_said("POST", USER_SETTINGS, &Value::Object(body), cookie).map(|_| ())
+}
+
+/// The account's display name changed (Roblox's users API, as its app's profile editor sends it: newDisplayName). Roblox
+/// checks the name and how long since the last change itself; its refusal comes back in its own words.
+pub fn set_display_name(cookie: &str, user: i64, name: &str) -> Result<(), String> {
+    send_said("PATCH", &format!("https://users.roblox.com/v1/users/{user}/display-names"), &serde_json::json!({ "newDisplayName": name }), cookie).map(|_| ())
 }
 
 /// The plain user-settings answer: the same two, with the choices every account has.
