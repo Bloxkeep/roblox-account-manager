@@ -124,7 +124,9 @@ impl WindowsDispatcher {
         let location = runnable.metadata().location;
         let spawned = runnable.metadata().spawned;
         gpui::profiler::update_running_task(spawned, location);
+        let started = std::time::Instant::now();
         runnable.run();
+        gpui::note_task_ran(location, started.elapsed());
         gpui::profiler::save_task_timing();
     }
 }

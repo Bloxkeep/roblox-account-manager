@@ -131,6 +131,7 @@ fn watch_still(cx: &mut App) {
             }
             waiting.retain(|id, _| windows.iter().any(|(w, _, _, _)| w == id));
             brought_back();
+            hitches(cx);
         }
     })
     .detach();
@@ -160,6 +161,51 @@ fn brought_back() {
             write(&format!("Bloxkeep's window brought to the front ({how}) has shown no frame for {so_far} ms (its message waited {queued} ms).{}", still_detail()));
         }
     }
+}
+
+/// The UI thread's hitches (gpui_kit::take_hitches: a task holding it 33 ms or more, or a frame that slow to draw), said
+/// only while Bloxkeep's window is on screen and in front, where a hitch is felt: each as one line, with the page shown,
+/// at most HITCH_LINES in ten minutes (then how many more there were, once).
+fn hitches(cx: &mut gpui_kit::AsyncApp) {
+    const HITCH_LINES: usize = 40;
+    thread_local!(static SAID: std::cell::Cell<(Instant, usize, usize)> = std::cell::Cell::new((Instant::now(), 0, 0)));
+    let list = gpui_kit::take_hitches();
+    if list.is_empty() {
+        return;
+    }
+    let shown = cx.update(|cx| {
+        cx.windows().into_iter().find_map(|w| {
+            w.update(cx, |view, window, cx| {
+                let page = view.downcast::<crate::shell::Root>().ok().map(|r| format!("{:?}", r.read(cx).page)).unwrap_or_else(|| "a tool window".into());
+                (crate::motion::is_main(window) && window.is_visible() && window.is_window_active()).then_some(page)
+            })
+            .ok()
+            .flatten()
+        })
+    });
+    let Some(page) = shown else { return };
+    let (mut since, mut said, mut more) = SAID.get();
+    if since.elapsed() >= Duration::from_secs(600) {
+        if more > 0 {
+            write(&format!("Hitches: {more} more in those ten minutes, not written."));
+        }
+        (since, said, more) = (Instant::now(), 0, 0);
+    }
+    for h in list {
+        if said >= HITCH_LINES {
+            more += 1;
+            continue;
+        }
+        said += 1;
+        write(&match h {
+            gpui_kit::Hitch::Task { ms, at } => format!("Hitch on {page}: one task held the UI thread {ms} ms (spawned at {}:{}).", short_path(at.file()), at.line()),
+            gpui_kit::Hitch::Frame { ms, pictures, picture_bytes, letters, tiles_ms } => format!(
+                "Hitch on {page}: a frame took {ms} ms to draw; in it {pictures} new pictures to the graphics card ({:.1} MB) and {letters} new letters, making and sending them {tiles_ms} ms.",
+                picture_bytes as f64 / 1_048_576.
+            ),
+        });
+    }
+    SAID.set((since, said, more));
 }
 
 /// What a picture standing still has to do with: how long since Windows last handed any window its paint, whether a paint

@@ -1190,20 +1190,17 @@ impl ShellForm {
                 let restored = self.restore.size(kind).filter(|_| self.shown_once.get() && !self.closed.get());
                 if kind == SIZE_MINIMIZED {
                     self.fading.set(false);
-                } else if restored.is_some() && self.opacity.get() != 0.0 {
-                    self.set_opacity(0.0);
+                } else if restored.is_some() && self.opacity.get() != 1.0 {
+                    // Back from minimised (the taskbar, Alt+Tab): there at once and solid, as any app comes back; the
+                    // screen still holds its last frame. It went invisible and faded in over 260 ms, rising 14 px: the
+                    // window behind showed through it, and it came a beat late (a recording: nothing for 80 ms after
+                    // the click, then see-through for 170 ms more).
+                    self.fading.set(false);
+                    self.set_opacity(1.0);
                 }
                 // SAFETY: the interface resizes itself before the entrance starts.
                 let r = unsafe { DefSubclassProc(hwnd(self.handle), msg, wparam, lparam) };
                 self.on_resize();
-                if let Some(serial) = restored {
-                    let me = self.clone();
-                    win_form::spawn(async move {
-                        if me.restore.serial.get() == serial && !me.closed.get() {
-                            me.fade_in(260.0, true);
-                        }
-                    });
-                }
                 Some(r)
             }
             WM_EXITSIZEMOVE => {

@@ -1446,6 +1446,7 @@ impl WindowsWindowInner {
             |(at, source)| (Some(at), source),
         );
         let drawing = std::time::Instant::now();
+        gpui::note_frame_start();
         request_frame(RequestFrameOptions {
             require_presentation: false,
             force_render,

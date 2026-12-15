@@ -1654,6 +1654,7 @@ fn paint_clock_ms() -> u64 {
 /// Bloxkeep: a window's paint message is being handled now.
 #[doc(hidden)]
 pub fn note_painted() {
+    ON_UI_THREAD.set(true);
     LAST_PAINT_MS.store(paint_clock_ms(), std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -1693,9 +1694,89 @@ pub fn note_brought_back(how: &'static str, queued_ms: u32) {
     }
 }
 
-/// Bloxkeep: a window's frame was drawn now, taking `frame`: finishes a bringing-back that waited on it.
+// Bloxkeep: the UI thread's hitches, for error.log (ui-gpui/src/frame_tally.rs): a task that held the thread HITCH or
+// more (where it was spawned), and a frame that took that long to draw, with what went to the graphics card meanwhile
+// (new pictures and letters: made and uploaded inside the frame).
+const HITCH: std::time::Duration = std::time::Duration::from_millis(33);
+thread_local!(static ON_UI_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+static HITCHES: std::sync::Mutex<Vec<Hitch>> = std::sync::Mutex::new(Vec::new());
+static NEW_PICTURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static NEW_PICTURE_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static NEW_LETTERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static NEW_TILE_MICROS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local!(static FRAME_START: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) });
+
+/// Bloxkeep: one hitch of the UI thread.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub enum Hitch {
+    /// A task held the thread `ms`; where it was spawned.
+    Task { ms: u64, at: &'static std::panic::Location<'static> },
+    /// A frame took `ms` to draw; of it, new pictures sent to the graphics card (how many, their bytes), new letters, and
+    /// the time making and sending those took.
+    Frame { ms: u64, pictures: u64, picture_bytes: u64, letters: u64, tiles_ms: u64 },
+}
+
+fn push_hitch(h: Hitch) {
+    let mut list = HITCHES.lock().unwrap_or_else(|e| e.into_inner());
+    if list.len() < 200 {
+        list.push(h);
+    }
+}
+
+fn tile_counts() -> [u64; 4] {
+    use std::sync::atomic::Ordering::Relaxed;
+    [NEW_PICTURES.load(Relaxed), NEW_PICTURE_BYTES.load(Relaxed), NEW_LETTERS.load(Relaxed), NEW_TILE_MICROS.load(Relaxed)]
+}
+
+/// Bloxkeep: a task ran on some thread for `took`; one on the UI thread that held it HITCH or more is kept.
+#[doc(hidden)]
+pub fn note_task_ran(at: &'static std::panic::Location<'static>, took: std::time::Duration) {
+    if took >= HITCH && ON_UI_THREAD.get() {
+        push_hitch(Hitch::Task { ms: took.as_millis() as u64, at });
+    }
+}
+
+/// Bloxkeep: a new tile was put on the graphics card (a picture, or a letter or icon), its making and sending taking
+/// `took`.
+#[doc(hidden)]
+pub fn note_new_tile(picture: bool, bytes: usize, took: std::time::Duration) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if picture {
+        NEW_PICTURES.fetch_add(1, Relaxed);
+        NEW_PICTURE_BYTES.fetch_add(bytes as u64, Relaxed);
+    } else {
+        NEW_LETTERS.fetch_add(1, Relaxed);
+    }
+    NEW_TILE_MICROS.fetch_add(took.as_micros() as u64, Relaxed);
+}
+
+/// Bloxkeep: a window's frame starts drawing now.
+#[doc(hidden)]
+pub fn note_frame_start() {
+    FRAME_START.set(tile_counts());
+}
+
+/// Bloxkeep: the UI thread's hitches since the last call.
+#[doc(hidden)]
+pub fn take_hitches() -> Vec<Hitch> {
+    std::mem::take(&mut *HITCHES.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Bloxkeep: a window's frame was drawn now, taking `frame`: finishes a bringing-back that waited on it, and a slow
+/// one is kept as a hitch.
 #[doc(hidden)]
 pub fn note_frame_drawn(frame: std::time::Duration) {
+    if frame >= HITCH {
+        let (a, b) = (FRAME_START.get(), tile_counts());
+        push_hitch(Hitch::Frame {
+            ms: frame.as_millis() as u64,
+            pictures: b[0] - a[0],
+            picture_bytes: b[1] - a[1],
+            letters: b[2] - a[2],
+            tiles_ms: (b[3] - a[3]) / 1000,
+        });
+    }
     let Some(b) = BACK.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     BACK_SEEN.lock().unwrap_or_else(|e| e.into_inner()).push(BroughtBack {
         how: b.how,

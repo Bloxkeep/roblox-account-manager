@@ -1991,6 +1991,7 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
             Entry::Occupied(entry) => Ok(Some(*entry.get())),
             Entry::Vacant(entry) => {
                 profiling::scope!("new tile");
+                let started = std::time::Instant::now();
                 let Some((size, bytes)) = build()? else {
                     return Ok(None);
                 };
@@ -1998,6 +1999,7 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
                 let tile =
                     self.backend
                         .insert(entry.key().texture_kind(), is_image, size, &bytes)?;
+                crate::note_new_tile(is_image, bytes.len(), started.elapsed());
                 entry.insert(tile);
                 Ok(Some(tile))
             }
