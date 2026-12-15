@@ -262,19 +262,47 @@ pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
     for (i, e) in entries.iter().take(HOME_ROWS as usize).enumerate() {
         let at = e.at.unix_secs();
         let tone = entry_tone(e);
-        let when = if local_day(at) == today { crate::time::ago(now - at, &root.i18n) } else { format!("{}, {}", day_heading(root, local_day(at), today), clock_at(root, at)) };
+        let (when, under) = if local_day(at) == today { (crate::time::ago(now - at, &root.i18n), clock_at(root, at)) } else { (day_heading(root, local_day(at), today), clock_at(root, at)) };
+        let name = e.account.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "Bloxkeep".into());
         list = list.child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(12.))
                 .px(px(8.))
-                .min_h(px(38.))
+                .py(px(9.))
                 .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
                 .child(div().size(px(7.)).flex_none().rounded_full().bg(tone))
-                .child(who(root, e, 150., cx))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(c(TEXT_2)).child(e.text.clone()))
-                .child(div().flex_none().text_size(px(T_S)).font_features(tnum()).text_color(c(MUTED)).child(when)),
+                .child(entry_picture(root, e, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_baseline()
+                                .gap(px(8.))
+                                .min_w_0()
+                                .child(div().flex_none().max_w(px(180.)).truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
+                                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(c(TEXT_2)).child(e.text.clone())),
+                        )
+                        .children(entry_details(root, e)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap(px(3.))
+                        .font_features(tnum())
+                        .child(div().text_size(px(T_S)).text_color(c(TEXT_2)).child(when))
+                        .child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(under)),
+                ),
         );
     }
     Some(
@@ -648,6 +676,57 @@ fn who(root: &Root, e: &bk_base::reply::ActivityRow, w: f32, cx: &mut App) -> Di
         None => div().size(px(FACE)).flex_none().rounded_full().bg(ca(WHITE, 0.06)).flex().items_center().justify_center().child(icon("user", 12., c(MUTED))),
     };
     cell.child(pic).child(div().min_w_0().truncate().child(account.to_string()))
+}
+
+/// An activity line's picture: the game's icon with the account's face on its corner; with no game, the account's
+/// face alone (Bloxkeep's mark for a line about no account).
+fn entry_picture(root: &Root, e: &bk_base::reply::ActivityRow, cx: &mut App) -> Div {
+    const SIZE: f32 = 40.;
+    const FACE: f32 = 20.;
+    let acc = e.account_id.as_deref().filter(|x| !x.is_empty()).and_then(|id| root.accounts().iter().find(|a| a.id.as_str() == id));
+    let face = |size: f32, cx: &mut App| match acc {
+        Some(a) => face_of(a, size, cx),
+        None if e.account.as_deref().is_some_and(|n| !n.is_empty()) => div().size(px(size)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("user", (size * 0.6).round(), c(MUTED))),
+        None => div().size(px(size)).flex_none().flex().items_center().justify_center().child(crate::crisp::mark(size)),
+    };
+    let base = div().size(px(SIZE)).flex_none().relative();
+    if e.game.is_none() && e.icon_url.is_none() {
+        return base.flex().items_center().justify_center().child(face(28., cx));
+    }
+    base.child(game_pic(e.icon_url.as_deref().unwrap_or_default(), SIZE, "play", cx))
+        .when(acc.is_some() || e.account.as_deref().is_some_and(|n| !n.is_empty()), |d| {
+            d.child(div().absolute().right(px(-5.)).bottom(px(-5.)).p(px(2.)).rounded_full().bg(block_ground()).child(face(FACE, cx)))
+        })
+}
+
+/// What else an activity line knows, as small labels under its sentence: how long the stay it began or ended lasted
+/// (or has lasted, still going), how many servers it went through, the preset whose window it was, and Roblox's code in
+/// words for a drop. None when it knows nothing more.
+fn entry_details(root: &Root, e: &bk_base::reply::ActivityRow) -> Option<Div> {
+    let tag = |name: &'static str, text: String, tone: Option<u32>| {
+        let (ground, fore) = match tone {
+            Some(t) => (ca(t, 0.14), c(t)),
+            None => (ca(WHITE, 0.06), c(TEXT_2)),
+        };
+        div().h(px(20.)).px(px(7.)).flex().flex_none().items_center().gap(px(5.)).rounded(px(6.)).bg(ground).text_color(fore).text_size(px(T_XS)).font_features(tnum())
+            .child(icon(name, 12., fore))
+            .child(div().max_w(px(220.)).truncate().child(text))
+    };
+    let mut tags: Vec<Div> = Vec::new();
+    if let Some(secs) = e.played_secs {
+        let t = played(root, secs);
+        tags.push(if e.playing { tag("play", root.i18n.tv("activity.playingFor", &[("t", &t)]), Some(OK)) } else { tag("clock", root.i18n.tv("activity.played", &[("t", &t)]), None) });
+    }
+    if e.servers > 1 {
+        tags.push(tag("server", root.i18n.tv("activity.servers", &[("n", &e.servers.to_string())]), None));
+    }
+    if let Some(p) = e.preset.clone() {
+        tags.push(tag("layers", p, None));
+    }
+    if let Some(r) = e.reason.clone() {
+        tags.push(tag("alert", r, Some(WARN)));
+    }
+    (!tags.is_empty()).then(|| div().flex().flex_wrap().gap(px(6.)).children(tags))
 }
 
 /// An account's picture; a deleted account's is a plain figure (its old picture may be someone else's by now).
@@ -2092,7 +2171,7 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
                 )
                 .child(who(root, e, 140., cx))
-                .child(div().flex_1().min_w_0().py(px(6.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(e.text.clone())),
+                .child(div().flex_1().min_w_0().py(px(6.)).flex().flex_col().gap(px(4.)).child(div().text_size(px(T_M)).text_color(c(TEXT_2)).child(e.text.clone())).children(entry_details(root, e))),
         );
         list.into_any_element()
     };

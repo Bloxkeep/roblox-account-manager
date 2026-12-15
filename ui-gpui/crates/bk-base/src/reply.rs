@@ -250,6 +250,25 @@ pub struct ActivityRow {
     pub account_id: Option<String>,
     pub account: Option<String>,
     pub text: String,
+    /// The game it was about, with its icon, when it was about one.
+    #[serde(default)]
+    pub game: Option<String>,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    /// The stay it began or ended: how long it lasted (or has lasted so far, while `playing`), in seconds.
+    #[serde(default)]
+    pub played_secs: Option<i64>,
+    #[serde(default)]
+    pub playing: bool,
+    /// How many servers that stay went through (a hop or a teleport adds one).
+    #[serde(default)]
+    pub servers: u32,
+    /// The preset whose window it was.
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// Roblox's code in plain words, for a drop.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 

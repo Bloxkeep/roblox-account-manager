@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::core::app::App;
 use crate::core::app::controller::PendingLaunch;
+use crate::core::app::stats::same_stay;
 use crate::core::base::{Fail, Guid, Res, Stamp};
 use crate::core::models::{Account, ActivityEntry, ActivityName, VaultData};
 use crate::core::roblox_log_watcher::ClientState;
@@ -426,7 +427,8 @@ impl App {
         }
         let names = self.activity_names();
         let hide = prefs::lock().hide_names;
-        let (all, accounts) = self.vault(|d| (d.activity.clone(), d.accounts.clone()))?;
+        let (all, accounts, stays, presets) =
+            self.vault(|d| (d.activity.clone(), d.accounts.clone(), d.play_sessions.clone(), d.settings.presets.iter().map(|p| (p.id, p.name.clone())).collect::<Vec<_>>()))?;
         // GroupBy keeps the order each account first appears in.
         let mut groups: Vec<(Guid, Vec<&ActivityEntry>)> = Vec::new();
         for e in all.iter() {
@@ -453,10 +455,35 @@ impl App {
         use bk_base::reply::{ActivityPage, ActivityAccount, ActivityRow};
         Ok(ActivityPage {
             total: shown.len(),
-            entries: page.iter().map(|e| ActivityRow {
-                at: e.at, kind: e.kind.clone(), group: activity_group(&e.kind).into(), tone: activity_tone(e),
-                account_id: e.account_id.map(|id| id.to_string()), account: self.activity_account(e),
-                text: self.activity_sentence(e, &names),
+            entries: page.iter().map(|e| {
+                let stay = stay_of(e, &stays);
+                let now = Stamp::utc_now();
+                let playing = stay.is_some_and(|s| s.ended_at.is_none() && self.stats.playing.borrow().get(&s.account_id).is_some_and(|o| same_stay(o, s)));
+                let played = stay.map(|s| {
+                    let end = s.ended_at.or(if playing { Some(now) } else { s.last_seen_at }).unwrap_or(s.started_at);
+                    (end.unix_secs() - s.started_at.unix_secs()).max(0)
+                });
+                let place = e.place_id.or(stay.map(|s| s.place_id)).filter(|p| *p > 0);
+                let known = place.and_then(|p| self.known_game(p));
+                let game = e.game_name.clone().or_else(|| known.as_ref().map(|g| g.name.clone())).or_else(|| stay.map(|s| s.game_name.clone())).filter(|n| !n.is_empty());
+                let universe = known.as_ref().map(|g| g.universe_id).filter(|u| *u > 0).or(stay.map(|s| s.universe_id).filter(|u| *u > 0));
+                let icon_url = known
+                    .as_ref()
+                    .and_then(|g| g.icon_url.clone())
+                    .or_else(|| universe.and_then(|u| self.game_picker.icon_by_universe.borrow().get(&u).cloned()))
+                    .filter(|u| !u.is_empty());
+                ActivityRow {
+                    at: e.at, kind: e.kind.clone(), group: activity_group(&e.kind).into(), tone: activity_tone(e),
+                    account_id: e.account_id.map(|id| id.to_string()), account: self.activity_account(e),
+                    text: self.activity_sentence(e, &names),
+                    game,
+                    icon_url,
+                    played_secs: played.filter(|s| *s >= 60 || playing),
+                    playing,
+                    servers: stay.map_or(0, |s| s.servers.len() as u32),
+                    preset: stay.and_then(|s| s.preset_id).and_then(|id| presets.iter().find(|p| p.0 == id)).map(|p| p.1.clone()).filter(|n| !n.is_empty()),
+                    reason: e.code.filter(|_| e.kind == "disconnected").map(kick_reason),
+                }
             }).collect(),
             accounts: named.into_iter().map(|(id, label, _)| ActivityAccount { id: id.to_string(), label }).collect(),
         })
@@ -703,5 +730,20 @@ impl App {
             return Err(Fail::user(l::f("Couldn't save the file: {0}", &[&crate::core::app::controller::error_text(&fail)])));
         }
         Ok(json!(shown.len()))
+    }
+}
+
+/// The stay an activity line is about: the one it began (a join, or an open that led to one within a few minutes) or
+/// ended (a leave, a drop, a sign-out, the window closing). None for lines about no game.
+fn stay_of<'a>(e: &ActivityEntry, stays: &'a [crate::core::models::PlaySession]) -> Option<&'a crate::core::models::PlaySession> {
+    let account = e.account_id?;
+    let at = e.at.unix_secs();
+    let mine = stays.iter().rev().filter(|s| s.account_id == account && e.place_id.is_none_or(|p| p == s.place_id || s.servers.iter().any(|v| v.place_id == p)));
+    match e.kind.as_str() {
+        "joined" => mine.clone().find(|s| s.started_at == e.at).or_else(|| mine.clone().find(|s| (s.started_at.unix_secs() - at).abs() <= 5)),
+        "opened" | "rejoined" | "reopened" => mine.clone().filter(|s| (0..=300).contains(&(s.started_at.unix_secs() - at))).last(),
+        "left" | "disconnected" | "signedOut" => mine.clone().find(|s| s.ended_at == Some(e.at)).or_else(|| mine.clone().find(|s| s.ended_at.is_some_and(|x| (x.unix_secs() - at).abs() <= 5))),
+        "closed" | "closedByRoblox" | "restarted" => mine.clone().find(|s| s.ended_at.is_some_and(|x| (0..=120).contains(&(at - x.unix_secs())))),
+        _ => None,
     }
 }
