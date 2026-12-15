@@ -10,6 +10,15 @@ use std::{cell::RefCell, collections::HashMap, sync::Arc};
 use gpui_kit::*;
 
 const LOGO: &[u8] = include_bytes!("../assets/logo.svg");
+/// December's logo: the face in a Santa hat on a snowy night, as the window's and the tray's icon have it then
+/// (bk-core ui.rs app-christmas.ico), so the start's logo and the window's are one picture.
+const LOGO_CHRISTMAS: &[u8] = include_bytes!("../assets/logo-christmas.svg");
+
+/// The logo for this month: December's or the usual one.
+fn logo_file() -> &'static [u8] {
+    static IN_DECEMBER: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| bk_base::base::Stamp::now().local().month == 12);
+    if *IN_DECEMBER { LOGO_CHRISTMAS } else { LOGO }
+}
 /// The logo's two blocks alone, without the app icon's dark tile round them, filling the square: what the rail shows.
 /// On the rail's own dark ground the tile was a box in a box, and it left the face 24 px of the 48 (at 150 %): eyes
 /// and smile a few pixels each, tilted, read as bent. Here the face is half as large again.
@@ -106,7 +115,7 @@ fn picture(dots: u32) -> Option<Arc<RenderImage>> {
             return Some(near);
         }
     }
-    let pic = crate::images::made("logo", draw(LOGO, dots)?);
+    let pic = crate::images::made("logo", draw(logo_file(), dots)?);
     DRAWN.with(|d| {
         let mut d = d.borrow_mut();
         if d.len() < MAX_KEPT || d.contains_key(&dots) {

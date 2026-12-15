@@ -73,6 +73,11 @@ fn opening_ms(root: &Root, window: &Window) -> Option<f32> {
     }
     #[cfg(not(feature = "shot"))]
     {
+        // Under the window's start logo the logo stands still where that one stands, its own size: the opening starts
+        // as the window is seen, not as it is first drawn unseen (it was half over by then, and came in mid-hop).
+        if !root.entered {
+            return Some(0.);
+        }
         let ms = OPENING_FROM.get_or_init(std::time::Instant::now).elapsed().as_secs_f32() * 1000.;
         if ms >= OPENING_MS {
             OPENING_OVER.store(true, Relaxed);
@@ -82,6 +87,12 @@ fn opening_ms(root: &Root, window: &Window) -> Option<f32> {
         window.request_animation_frame();
         Some(ms)
     }
+}
+
+/// The opening plays on this screen now (or is about to, under the window's start logo): it brings in everything on it
+/// itself, so the page isn't faded in as well (kit::app_in).
+pub fn opening_plays(root: &Root) -> bool {
+    up(root) && mode(root) != Mode::Pick && root.lock.updating != Some(true) && !OPENING_OVER.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The bouncing logo at `t` of its second: how wide and tall (1 = its own size) and how far off the ground.
@@ -898,7 +909,8 @@ fn finish(root: &Root, layer: Div, lines: Vec<AnyElement>, intro: Option<f32>, w
     let mut box_ = if root.lock.opened.get() {
         card().child(img(crate::crisp::logo(72., window)).size(px(72.)))
     } else {
-        card().child(pop_out("lock-logo", 72., |s| img("logo.svg").size(px(s)).into_any_element()))
+        let logo = crate::crisp::logo(72. * 1.2, window);
+        card().child(pop_out("lock-logo", 72., move |s| img(logo.clone()).size(px(s)).into_any_element()))
     };
     for (i, line) in lines.into_iter().enumerate() {
         let line = div().w_full().flex().flex_col().items_center().child(line);

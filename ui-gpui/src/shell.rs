@@ -74,6 +74,12 @@ pub struct AccountList(std::rc::Rc<Vec<AccountDto>>);
 /// column; the same rest notifies nothing.
 pub struct AppState(std::rc::Rc<CoreState>);
 
+/// The longest the start logo waits for the theme's picture once the core's state is in (a big blurred scene took 1.4 s
+/// whole on a 2560 px screen; its half-size first copy is what is waited for).
+const START_WAIT: Duration = Duration::from_millis(1800);
+/// How long the start logo's ground takes to fade from over the theme's picture.
+const START_VEIL_MS: f32 = 320.;
+
 pub struct Root {
     pub link: Option<Link>,
     pub i18n: I18n,
@@ -148,6 +154,12 @@ pub struct Root {
     pub entered: bool,
     /// When the parts' entrance last began (at start once entered, at each unlock).
     entered_at: Option<std::time::Instant>,
+    /// When the core's state first came: the start logo is taken off once the theme's picture is drawn too, or after
+    /// START_WAIT from this.
+    state_at: Option<std::time::Instant>,
+    /// When the window's start logo came off: its ground, laid over the theme's picture, fades out from then
+    /// (start_veil), so the picture comes in round the logo instead of replacing the logo's ground in one frame.
+    uncovered: Option<std::time::Instant>,
     /// What's new, held until the parts have come in (show_whats_new).
     wn_waiting: Option<Vec<bk_base::state::ReleaseDto>>,
     /// Counts the page changes (go, Back, Forward): what was asked "for this page" (Ctrl+L's bar) is stale after one.
@@ -776,6 +788,8 @@ impl Root {
             intro: 0,
             entered: false,
             entered_at: None,
+            state_at: None,
+            uncovered: None,
             wn_waiting: None,
             nav: 0,
             state_gen: 0,
@@ -1322,13 +1336,28 @@ impl Root {
         // The cover over the window comes off once there's something to see (ShellForm.CoverOffAsync), and its answer
         // comes once the logo is off: the parts come in then, where they are seen. (Not answered in 2.5 s, or no app
         // to answer: they come in anyway.)
-        if !self.shown && self.has_state() {
+        // (Asked once the theme's picture is drawn as well: taken off before it, the logo's ground gave way to the bare
+        // theme colour, and the picture came in over it in one frame half a second later. Its drawing asks for a new
+        // frame when done; a slow one isn't waited for past START_WAIT.)
+        if self.state_at.is_none() && self.has_state() {
+            self.state_at = Some(std::time::Instant::now());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(START_WAIT).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        let picture_ready = crate::scene::first_ready(cx) || self.state_at.is_some_and(|t| t.elapsed() >= START_WAIT);
+        if !self.shown && self.has_state() && picture_ready {
             self.shown = true;
             match self.link.clone() {
                 Some(link) => {
                     cx.on_next_frame(window, move |_, _, cx| {
                         let rx = link.typed::<()>(Cmd::PageShown);
-                        answer(rx, cx, |r, _, cx| r.enter(cx));
+                        answer(rx, cx, |r, _, cx| {
+                            r.uncovered = Some(std::time::Instant::now());
+                            r.enter(cx)
+                        });
                     });
                     // (Started here, not on the next frame: a window never shown, as a hidden shot's, gets no frames.)
                     cx.spawn(async move |this, cx| {
@@ -2772,6 +2801,27 @@ impl Root {
         if let Some(list) = self.wn_waiting.take() {
             self.show_whats_new(list, cx);
         }
+    }
+
+    /// The window's start logo's ground over the theme, fading out once the logo is off (`uncovered`), under all of the
+    /// app: the logo that stood on it stands on in the same place, the lock screen's (lock.rs opening), while the
+    /// picture comes in round it.
+    fn start_veil(&self, window: &mut Window) -> Option<AnyElement> {
+        let k = self.uncovered?.elapsed().as_secs_f32() * 1000. / START_VEIL_MS;
+        if k >= 1. {
+            return None;
+        }
+        window.request_animation_frame();
+        let a = 1. - bezier(0., 0., 0.2, 1., k.clamp(0., 1.));
+        // (The very colour the start logo stood on: the core's, ShellForm's cover.)
+        #[cfg(feature = "core")]
+        let ground: Hsla = {
+            let g = bk_core::core::themes::current().background;
+            rgb((g.r as u32) << 16 | (g.g as u32) << 8 | g.b as u32).into()
+        };
+        #[cfg(not(feature = "core"))]
+        let ground = Hsla { a: 1., ..c(GROUND) };
+        Some(div().absolute().inset_0().bg(ground).opacity(a).into_any_element())
     }
 
     /// The openings count for kit::app_in, or None while the start logo still covers the window.
@@ -5150,6 +5200,7 @@ impl Render for Root {
             .bg(c(GROUND))
             // A picture theme: its scene under everything (scene.rs).
             .children(crate::scene::layer(window, cx))
+            .children(self.start_veil(window))
             .font(crate::theme::ui_font())
             .text_color(c(TEXT))
             .text_size(px(T_M))
@@ -5517,7 +5568,7 @@ impl Root {
                     // (Glass blocks know they are on the page, the picture behind them, by these two marks.)
                     .child(crate::scene::on_page(true))
                     .children(frost)
-                    .child(app_in("app-in-page", self.intro_seen(), true, step_in(self.shown_key(), self.step_from, body)))
+                    .child(app_in_or_not("app-in-page", self.intro_seen(), true, !pages::lock::opening_plays(self), step_in(self.shown_key(), self.step_from, body)))
                     .children(slid)
                     .child(crate::scene::on_page(false)),
             )

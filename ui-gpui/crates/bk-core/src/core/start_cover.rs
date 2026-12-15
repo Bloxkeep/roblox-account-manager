@@ -31,6 +31,10 @@ const HOP_MS: f64 = 760.0;
 /// still: the moments it may come off.
 const HOP: [(f64, f64, f64, f64); 7] = [(0.0, 0.0, 1.0, 1.0), (0.12, 0.0, 1.1, 0.88), (0.4, 18.0, 0.95, 1.06), (0.62, 0.0, 1.08, 0.92), (0.76, 4.0, 0.99, 1.01), (0.88, 0.0, 1.0, 1.0), (1.0, 0.0, 1.0, 1.0)];
 const REST_FROM: f64 = 0.88;
+/// How far under the window's middle the logo stands, in logical px: half the interface's top bar (ui-gpui theme.rs
+/// TOP, 52), as the lock screen's logo stands in the middle of the page under that bar. Centred on the whole window it
+/// stood 26 px above where that logo takes over, and jumped down as it did (measured on a recording).
+const DROP: f32 = 26.0;
 
 pub struct StartCover {
     logo: Picture,
@@ -147,7 +151,7 @@ impl StartCover {
         let (lw, lh) = (self.logo.width as f32, self.logo.height as f32);
         // The widest squash (1.1) and the tallest stretch (1.06) at the highest lift (18), with a margin.
         let half_w = lw * 0.6 + 4.0;
-        let bottom = (size.height as f32 + lh) / 2.0 + 4.0;
+        let bottom = (size.height as f32 + lh) / 2.0 + DROP * self.unit + 4.0;
         let top = bottom - lh * 1.1 - 18.0 * self.unit - 8.0;
         let r = RECT {
             left: (size.width as f32 / 2.0 - half_w).floor() as i32,
@@ -192,7 +196,7 @@ impl StartCover {
         let w = (self.logo.width as f64 * sx) as f32;
         let h = (self.logo.height as f64 * sy) as f32;
         // Centred as the still logo was, standing on its bottom edge: a squash stays on the ground.
-        let bottom = area.top() as f32 + (area.height + self.logo.height) as f32 / 2.0 - (lift * self.unit as f64) as f32;
+        let bottom = area.top() as f32 + (area.height + self.logo.height) as f32 / 2.0 + DROP * self.unit - (lift * self.unit as f64) as f32;
         let left = area.left() as f32 + (area.width as f32 - w) / 2.0;
         draw_scaled(g, &self.logo, left, bottom - h, w, h);
     }

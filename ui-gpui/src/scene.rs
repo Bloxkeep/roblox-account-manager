@@ -560,6 +560,17 @@ fn picture(key: Key, b: &Backdrop, window: &mut Window, cx: &mut Context<Root>) 
     same_file
 }
 
+/// The theme's picture is on screen (at any size), or there is none to wait for: a plain theme, a video, one that
+/// couldn't be drawn. The start logo stays up until then (shell.rs).
+pub fn first_ready(cx: &mut Context<Root>) -> bool {
+    let Some(b) = crate::theme::backdrop() else { return true };
+    if b.file.is_empty() || b.video.is_some() {
+        return true;
+    }
+    let s = cx.default_global::<Scene>();
+    s.shown.is_some() || s.failed.is_some()
+}
+
 /// How long a picture drawn ahead is kept unpicked.
 const WARM_KEEP: std::time::Duration = std::time::Duration::from_secs(20);
 

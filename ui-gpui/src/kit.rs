@@ -1655,11 +1655,17 @@ pub const ENTER_MS: f32 = 333.;
 /// `intro` (Root::intro) counts the openings, so it plays at each and not on every draw; None: not yet (the window's
 /// start logo still covers it), drawn unseen. `fill`: the box fills its place, else it keeps its own height (the bars).
 pub fn app_in(scope: &'static str, intro: Option<u32>, fill: bool, el: impl IntoElement) -> AnyElement {
+    app_in_or_not(scope, intro, fill, true, el)
+}
+
+/// `app_in`, or, with `fade` false, there at once when it comes in: a part that brings in what is on it itself (the
+/// lock screen's opening). The same element either way, so a fade wanted again later doesn't start over.
+pub fn app_in_or_not(scope: &'static str, intro: Option<u32>, fill: bool, fade: bool, el: impl IntoElement) -> AnyElement {
     let d = div().relative().map(|d| if fill { d.size_full() } else { d.flex_none() }).child(el);
     match intro {
         None => d.opacity(0.).into_any_element(),
         Some(n) => d
-            .with_animation(ElementId::NamedInteger(scope.into(), n as u64), after(0., ENTER_MS, |t| bezier(0., 0., 0., 1., t)), |d, t| d.opacity(t.clamp(0., 1.)))
+            .with_animation(ElementId::NamedInteger(scope.into(), n as u64), after(0., ENTER_MS, |t| bezier(0., 0., 0., 1., t)), move |d, t| d.opacity(if fade { t.clamp(0., 1.) } else { 1. }))
             .into_any_element(),
     }
 }
