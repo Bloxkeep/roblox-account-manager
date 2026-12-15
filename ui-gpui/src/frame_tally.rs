@@ -130,9 +130,35 @@ fn watch_still(cx: &mut App) {
                 }
             }
             waiting.retain(|id, _| windows.iter().any(|(w, _, _, _)| w == id));
+            brought_back();
         }
     })
     .detach();
+}
+
+/// The window brought to the front (taskbar click, Alt+Tab, the tray) and slow to show: said when it took BACK_SLOW or
+/// more from Windows' message to the first frame drawn after, split into the wait behind the busy app and the time to
+/// that frame (with how long drawing it took). One still waiting after 2 s is said once too, with where this thread is.
+fn brought_back() {
+    const BACK_SLOW: u64 = 150;
+    thread_local!(static TOLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    let (seen, waiting) = gpui_kit::take_brought_back();
+    for b in seen {
+        let whole = b.queued_ms as u64 + b.to_frame_ms;
+        if whole >= BACK_SLOW || TOLD.get() {
+            write(&format!(
+                "Bloxkeep's window brought to the front ({}) took {whole} ms to show: its message waited {} ms behind the busy app, then the first frame came {} ms after (drawing it {} ms).",
+                b.how, b.queued_ms, b.to_frame_ms, b.frame_ms
+            ));
+        }
+        TOLD.set(false);
+    }
+    if let Some((how, queued, so_far)) = waiting {
+        if so_far >= 2000 && !TOLD.get() {
+            TOLD.set(true);
+            write(&format!("Bloxkeep's window brought to the front ({how}) has shown no frame for {so_far} ms (its message waited {queued} ms).{}", still_detail()));
+        }
+    }
 }
 
 /// What a picture standing still has to do with: how long since Windows last handed any window its paint, whether a paint

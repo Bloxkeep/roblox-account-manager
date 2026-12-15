@@ -1657,6 +1657,62 @@ pub fn note_painted() {
     LAST_PAINT_MS.store(paint_clock_ms(), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Bloxkeep: a window brought back to the front (taskbar click, Alt+Tab, the tray): its WM_ACTIVATE, or WM_SIZE out of
+/// minimised. Kept from when its message was handled until the window's next frame is drawn, then put with what was seen
+/// (how long the message had waited in the queue behind the busy app, how long until that frame was done, and how long
+/// drawing it took) for `take_brought_back`.
+struct Back {
+    how: &'static str,
+    queued_ms: u32,
+    handled: std::time::Instant,
+}
+static BACK: std::sync::Mutex<Option<Back>> = std::sync::Mutex::new(None);
+static BACK_SEEN: std::sync::Mutex<Vec<BroughtBack>> = std::sync::Mutex::new(Vec::new());
+
+/// Bloxkeep: one window brought back to the front, measured to its first frame drawn after (all in ms).
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct BroughtBack {
+    /// "restored" (out of minimised) or "activated".
+    pub how: &'static str,
+    /// How long the message waited in the queue before the app handled it (the app busy with something else).
+    pub queued_ms: u32,
+    /// From the message handled to the first frame drawn after it, that frame included.
+    pub to_frame_ms: u64,
+    /// Drawing that frame.
+    pub frame_ms: u64,
+}
+
+/// Bloxkeep: a window is being brought back to the front now; its message waited `queued_ms` in the queue. A restore
+/// followed by its own activation counts once, from the first.
+#[doc(hidden)]
+pub fn note_brought_back(how: &'static str, queued_ms: u32) {
+    let mut back = BACK.lock().unwrap_or_else(|e| e.into_inner());
+    if back.as_ref().is_none_or(|b| b.handled.elapsed() > std::time::Duration::from_secs(2)) {
+        *back = Some(Back { how, queued_ms, handled: std::time::Instant::now() });
+    }
+}
+
+/// Bloxkeep: a window's frame was drawn now, taking `frame`: finishes a bringing-back that waited on it.
+#[doc(hidden)]
+pub fn note_frame_drawn(frame: std::time::Duration) {
+    let Some(b) = BACK.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    BACK_SEEN.lock().unwrap_or_else(|e| e.into_inner()).push(BroughtBack {
+        how: b.how,
+        queued_ms: b.queued_ms,
+        to_frame_ms: b.handled.elapsed().as_millis() as u64,
+        frame_ms: frame.as_millis() as u64,
+    });
+}
+
+/// Bloxkeep: the windows brought back since the last call, and one still waiting for its frame (with how long so far).
+#[doc(hidden)]
+pub fn take_brought_back() -> (Vec<BroughtBack>, Option<(&'static str, u32, u64)>) {
+    let seen = std::mem::take(&mut *BACK_SEEN.lock().unwrap_or_else(|e| e.into_inner()));
+    let waiting = BACK.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|b| (b.how, b.queued_ms, b.handled.elapsed().as_millis() as u64));
+    (seen, waiting)
+}
+
 /// Bloxkeep: how long ago a window's paint message was last handled, in ms.
 #[doc(hidden)]
 pub fn ms_since_paint() -> u64 {

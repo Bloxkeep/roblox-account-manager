@@ -79,6 +79,15 @@ impl Drop for DrawWindowGuard<'_> {
     }
 }
 
+/// Bloxkeep: how long the message being handled waited in this thread's queue (Windows' time it was posted, to now).
+fn message_wait_ms() -> u32 {
+    // SAFETY: both read this thread's own message state and the system clock only.
+    unsafe {
+        windows::Win32::System::SystemInformation::GetTickCount()
+            .wrapping_sub(windows::Win32::UI::WindowsAndMessaging::GetMessageTime() as u32)
+    }
+}
+
 impl WindowsWindowInner {
     pub(crate) fn handle_msg(
         self: &Rc<Self>,
@@ -253,6 +262,7 @@ impl WindowsWindowInner {
         let scale_factor = self.state.scale_factor.get();
         let mut should_resize_renderer = false;
         if let Some(restore_from_minimized) = self.state.restore_from_minimized.take() {
+            gpui::note_brought_back("restored", message_wait_ms());
             self.state
                 .callbacks
                 .request_frame
@@ -832,6 +842,7 @@ impl WindowsWindowInner {
         // (especially the Alt key) because Windows doesn't always send key-up events to
         // windows that have lost focus.
         if activated {
+            gpui::note_brought_back("activated", message_wait_ms());
             this.state.last_reported_modifiers.set(None);
             this.state.last_reported_capslock.set(None);
 
@@ -1434,12 +1445,14 @@ impl WindowsWindowInner {
             (None, FrameRequestSource::NativeCallback),
             |(at, source)| (Some(at), source),
         );
+        let drawing = std::time::Instant::now();
         request_frame(RequestFrameOptions {
             require_presentation: false,
             force_render,
             signal_at,
             signal_source,
         });
+        gpui::note_frame_drawn(drawing.elapsed());
 
         self.state.callbacks.request_frame.set(Some(request_frame));
         self.update_ime_enabled(handle);
