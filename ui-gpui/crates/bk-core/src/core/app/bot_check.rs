@@ -3,8 +3,9 @@
 //! roblox.com does), hands the answer to Roblox and asks the join again carrying it; if let in, the held window reopens.
 //! error.log notes each step by kind and field names only, so an unhandled kind shows what it was.
 //! (AppController.BotCheck.cs)
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+use futures::StreamExt;
 use serde_json::Value;
 
 use super::{
@@ -12,14 +13,38 @@ use super::{
     launching::{require_vault, run_of, same_vault},
 };
 use crate::core::{
-    base::{Cancel, Fail, Guid, Res},
+    base::{Cancel, Fail, Guid, Res, Stamp},
     close_plan::{Cause, Then},
-    forms::captcha_form::CaptchaForm,
+    forms::captcha_form::{AutoSolve, CaptchaForm},
     l, log,
     models::Account,
     roblox_api::{self, JoinChallenge},
     rt,
 };
+
+/// Checks opened by themselves for one account within an hour; past that the next one waits for the person (a solve
+/// reopens the window, and a window held again would otherwise go round for good).
+const AUTO_PER_HOUR: usize = 3;
+
+#[derive(Default)]
+pub struct BotCheckState {
+    /// When each account's checks were opened by themselves (Auto-solve captcha), for AUTO_PER_HOUR.
+    pub auto_runs: RefCell<HashMap<Guid, Vec<Stamp>>>,
+}
+
+
+/// Fresh checks asked in a row when Roblox forgot the one being solved (its window took too long); past that it stops.
+const MAX_FRESH_CHECKS: usize = 3;
+
+/// What became of a check.
+enum Checked {
+    /// Its answer, as the check's metadata.
+    Answer(String),
+    /// Its window closed unsolved.
+    Closed,
+    /// Roblox no longer knew it when the answer was sent (404 "session not found"): a fresh one can be asked for.
+    Forgotten,
+}
 
 /// The check's whole metadata plus captchaToken: sent back with only unifiedCaptchaId, captchaToken and actionType, Roblox
 /// answered 403 "an internal error occurred" (2026-10-27).
@@ -57,24 +82,45 @@ impl App {
             asked.closing()
         };
 
-        let (cookie, account_realm, job) = (account.cookie.clone(), account.realm.clone(), target.job_id.clone());
-        let first = rt::blocking(move || roblox_api::join_check(&cookie, place, job.as_deref(), &account_realm, &Cancel::new(), None)).await?;
-        let Some(challenge) = first.challenge.clone() else {
-            log::note(&format!(
-                "Bot check asked about: no check now (http {}, status {}).",
-                first.http,
-                first.status.map(|s| s.to_string()).unwrap_or_default()
-            ));
-            if reopen(self) {
-                self.toast(&l::f("Roblox no longer asks {0} for a check. Opening its window again…", &[&self.name(&account)]), "ok");
+        // Other accounts' check windows first, and only then the join asked: a check asked while it waited in line
+        // could be gone (Roblox forgets one about a minute after asking) by the time its window opened.
+        let turns = self.accounts.captcha_turns.clone();
+        let turn = turns.take().await;
+        // The window it was for closed while it waited: nothing to answer for.
+        if !same_vault(self, &vault) || run_of(self, id).is_none_or(|now| now.0 != run.0) {
+            return Ok(Value::Null);
+        }
+        // A check Roblox forgot while its window was open (the person came back to it late) is asked for afresh and
+        // shown again, for the person: the hold isn't pressed by itself a second time.
+        let mut fresh = 0;
+        let (challenge, answer) = loop {
+            let (cookie, account_realm, job) = (account.cookie.clone(), account.realm.clone(), target.job_id.clone());
+            let first = rt::blocking(move || roblox_api::join_check(&cookie, place, job.as_deref(), &account_realm, &Cancel::new(), None)).await?;
+            let Some(challenge) = first.challenge.clone() else {
+                log::note(&format!(
+                    "Bot check asked about: no check now (http {}, status {}).",
+                    first.http,
+                    first.status.map(|s| s.to_string()).unwrap_or_default()
+                ));
+                if reopen(self) {
+                    self.toast(&l::f("Roblox no longer asks {0} for a check. Opening its window again…", &[&self.name(&account)]), "ok");
+                }
+                return Ok(Value::Null);
+            };
+            match self.check_answer(&account, &challenge, true, fresh > 0).await? {
+                Checked::Answer(answer) => break (challenge, answer),
+                Checked::Closed => return Ok(Value::Null),
+                Checked::Forgotten if fresh < MAX_FRESH_CHECKS && same_vault(self, &vault) && run_of(self, id).is_some_and(|now| now.0 == run.0) => {
+                    fresh += 1;
+                    log::note(&format!("Bot check: Roblox no longer knew the check its window was solving; a fresh one asked ({fresh} of {MAX_FRESH_CHECKS})."));
+                }
+                Checked::Forgotten => {
+                    log::note("Bot check: Roblox forgot the check again; left as it is (its Bot check button asks again).");
+                    return Ok(Value::Null);
+                }
             }
-            return Ok(Value::Null);
         };
-
-        let answer = self.answer_check(&account, &challenge).await?;
-        let Some(answer) = answer else {
-            return Ok(Value::Null);
-        };
+        drop(turn);
         if !same_vault(self, &vault) {
             return Ok(Value::Null);
         }
@@ -113,8 +159,18 @@ impl App {
     }
 
     /// A check's answer as its metadata (proof of work computed, a puzzle in Bloxkeep's own window); None when the window
-    /// was closed unsolved. A join's and a friend request's checks alike.
-    pub async fn answer_check(self: &Rc<Self>, account: &Account, challenge: &JoinChallenge) -> Res<Option<String>> {
+    /// was closed unsolved. A join's and a friend request's checks alike. `turn_held`: the caller holds the captcha
+    /// window turn (`captcha_turns`); else a window waits for it.
+    pub async fn answer_check(self: &Rc<Self>, account: &Account, challenge: &JoinChallenge, turn_held: bool) -> Res<Option<String>> {
+        Ok(match self.check_answer(account, challenge, turn_held, false).await? {
+            Checked::Answer(answer) => Some(answer),
+            Checked::Closed | Checked::Forgotten => None,
+        })
+    }
+
+    /// The same, telling a closed window from one Roblox forgot the check of. `again`: a fresh check after one
+    /// Roblox forgot (the person is solving it): the hold isn't pressed by itself, and its news isn't sent again.
+    async fn check_answer(self: &Rc<Self>, account: &Account, challenge: &JoinChallenge, turn_held: bool, again: bool) -> Res<Checked> {
         let unknown = |kind: &str| {
             Fail::user(l::f(
                 "Roblox asked {0} for a kind of check Bloxkeep can't show yet ({1}). It was noted, to be added.",
@@ -126,13 +182,30 @@ impl App {
                 let session = challenge.meta("sessionId").unwrap_or_default();
                 let account_realm = account.realm.clone();
                 let token = rt::blocking(move || roblox_api::proof_of_work_token(&account_realm, &session, &Cancel::new())).await?;
-                Ok(Some(challenge.meta_with("redemptionToken", &token)?))
+                self.tell_check(account.id, &l::f("{0}: Roblox asked for a bot check (proof of work); Bloxkeep worked it out by itself.", &[&self.name(account)]), "captchaProof");
+                Ok(Checked::Answer(challenge.meta_with("redemptionToken", &token)?))
             }
             "captchav2" if challenge.meta("challengeId").is_some_and(|s| !s.is_empty()) => {
                 let human = challenge.meta("challengeId").unwrap_or_default();
-                match self.show_captcha(CaptchaForm::human(&account.realm, &human)).await {
-                    Some(redemption) => Ok(Some(challenge.meta_with("redemptionToken", &redemption)?)),
-                    None => Ok(None),
+                let auto_solve = !again && self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
+                let mut form = CaptchaForm::human(&account.realm, &human, auto_solve).for_account(&self.name(account).to_string());
+                if auto_solve {
+                    // Told as it happens: a failed hold leaves the window open, waiting for the person.
+                    let mut news = form.auto_outcomes();
+                    let (app, id) = (self.clone(), account.id);
+                    rt::spawn(async move {
+                        while let Some(outcome) = news.next().await {
+                            app.tell_hold(id, outcome);
+                        }
+                    });
+                } else if !again {
+                    self.tell_check(account.id, &l::f("{0}: Roblox asked for a bot check (press and hold). It's waiting for you in Bloxkeep.", &[&self.name(account)]), "captchaHold");
+                }
+                let Some(form) = self.show_captcha_form(form, turn_held).await else { return Ok(Checked::Closed) };
+                match form.token() {
+                    Some(redemption) => Ok(Checked::Answer(challenge.meta_with("redemptionToken", &redemption)?)),
+                    None if form.expired() => Ok(Checked::Forgotten),
+                    None => Ok(Checked::Closed),
                 }
             }
             "captcha"
@@ -141,14 +214,17 @@ impl App {
             {
                 let blob = challenge.meta("dataExchangeBlob").unwrap_or_default();
                 let action_type = challenge.meta("actionType").unwrap_or_else(|| "Generic".to_string());
-                self.arkose_answer(account, challenge, &blob, &action_type).await
+                Ok(match self.arkose_answer(account, challenge, &blob, &action_type, turn_held).await? {
+                    Some(answer) => Checked::Answer(answer),
+                    None => Checked::Closed,
+                })
             }
             other => Err(unknown(other)),
         }
     }
 
     /// The puzzle kind of check, in Bloxkeep's captcha window; None when it was closed unsolved.
-    async fn arkose_answer(self: &Rc<Self>, account: &Account, challenge: &JoinChallenge, blob: &str, action_type: &str) -> Res<Option<String>> {
+    async fn arkose_answer(self: &Rc<Self>, account: &Account, challenge: &JoinChallenge, blob: &str, action_type: &str, turn_held: bool) -> Res<Option<String>> {
         let (account_realm, action) = (account.realm.clone(), action_type.to_string());
         let key = rt::blocking(move || roblox_api::get_captcha_key(&account_realm, &action, &Cancel::new())).await?;
         let Some(key) = key else {
@@ -157,9 +233,77 @@ impl App {
                 &[&self.name(account), &action_type],
             )));
         };
-        match self.show_captcha(CaptchaForm::arkose(&account.realm, &key, blob)).await {
+        self.tell_check(account.id, &l::f("{0}: Roblox asked for a bot check (Arkose puzzle). It's waiting for you in Bloxkeep.", &[&self.name(account)]), "captchaPuzzle");
+        match self.show_captcha(CaptchaForm::arkose(&account.realm, &key, blob).for_account(&self.name(account).to_string()), turn_held).await {
             Some(token) => Ok(Some(captcha_answer(challenge, &token)?)),
             None => Ok(None),
+        }
+    }
+
+    /// Settings' "Auto-solve captcha": a window just held on a bot check gets it opened by itself, as its "Bot check"
+    /// button would (proof of work worked out, press-and-hold pressed, an Arkose puzzle left open for the person).
+    /// False when it wasn't (no such account, or past the hourly limit: left for the person).
+    pub fn solve_bot_check_by_itself(self: &Rc<Self>, id: Guid) -> bool {
+        let Some(account) = self.find_account(id) else { return false };
+        let now = Stamp::utc_now();
+        let recent = {
+            let mut runs = self.bot_check.auto_runs.borrow_mut();
+            let list = runs.entry(id).or_default();
+            list.retain(|at| *at <= now && now.secs_since(*at) < 3600.0);
+            let recent = list.len();
+            if recent < AUTO_PER_HOUR {
+                list.push(now);
+            }
+            recent
+        };
+        if recent >= AUTO_PER_HOUR {
+            log::note("Bot check: held again past the hourly limit; left for the person.");
+            self.tell_check(
+                id,
+                &l::f("{0}: Bloxkeep already opened {1} bot checks for it this hour. The next one waits for you.", &[&self.name(&account), &AUTO_PER_HOUR]),
+                "captchaError",
+            );
+            return false;
+        }
+        log::note("Bot check: opened by itself (Auto-solve captcha).");
+        let app = self.clone();
+        rt::spawn(async move {
+            if let Err(fail) = app.solve_bot_check(id).await {
+                let text = super::controller::error_text(&fail);
+                app.tell_check(id, &text, "captchaError");
+            }
+        });
+        true
+    }
+
+    /// A bot check's news: in Statistics › Activity (no toast), and on Discord whenever it is set up, whatever its
+    /// event switches say (discord.rs). `text` is the sentence L.F just made.
+    fn tell_check(&self, account: Guid, text: &str, type_: &str) {
+        let kind = if matches!(type_, "captchaSolved" | "captchaProof") { "ok" } else { "warn" };
+        self.note_notified(text, kind, type_, account);
+        self.notify_discord(text, type_, account);
+        log::note(&format!("Bot check: told {type_}."));
+    }
+
+    /// How pressing the press-and-hold for the person went.
+    fn tell_hold(&self, account: Guid, outcome: AutoSolve) {
+        let Some(found) = self.find_account(account) else { return };
+        let name = self.name(&found);
+        match outcome {
+            AutoSolve::Started => {
+                self.tell_check(account, &l::f("{0}: Roblox asked for a bot check (press and hold); Bloxkeep is pressing it.", &[&name]), "captchaAuto")
+            }
+            AutoSolve::Solved => self.tell_check(account, &l::f("{0}: Bloxkeep solved the press-and-hold check.", &[&name]), "captchaSolved"),
+            AutoSolve::Failed => self.tell_check(
+                account,
+                &l::f("{0}: Bloxkeep couldn't solve the press-and-hold check. It's waiting for you in Bloxkeep.", &[&name]),
+                "captchaFailed",
+            ),
+            AutoSolve::NoResult => self.tell_check(
+                account,
+                &l::f("{0}: Bloxkeep got no answer pressing the press-and-hold check. It's waiting for you in Bloxkeep.", &[&name]),
+                "captchaFailed",
+            ),
         }
     }
 }

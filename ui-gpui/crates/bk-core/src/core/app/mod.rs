@@ -97,6 +97,7 @@ pub struct App {
     pub anti_afk: anti_afk::AntiAfkState,
     pub auto_lock: auto_lock::AutoLockState,
     pub backup: backup::BackupState,
+    pub bot_check: bot_check::BotCheckState,
     pub close_desk: close_desk::CloseDesk,
     pub cores: cores::CoresState,
     pub discord: discord::DiscordState,

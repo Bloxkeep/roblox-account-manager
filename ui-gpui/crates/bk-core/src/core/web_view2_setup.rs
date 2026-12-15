@@ -20,6 +20,16 @@ pub fn environment_options() -> Option<CoreWebView2EnvironmentOptions> {
     if prefs::lock().safe_rendering { Some(options(SAFE_RENDERING_ARGS)) } else { None }
 }
 
+/// A window covered by others is taken by Chromium for a hidden page: its frames stop, and HUMAN's press-and-hold
+/// button, which fills frame by frame, never fills while the window sits behind other apps.
+const KEEP_DRAWING_ARGS: &str =
+    "--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling";
+
+/// The captcha windows' browser (a profile of their own): drawing on while covered, plus environment_options' switches.
+pub fn captcha_options() -> CoreWebView2EnvironmentOptions {
+    if prefs::lock().safe_rendering { options(&format!("{KEEP_DRAWING_ARGS} {SAFE_RENDERING_ARGS}")) } else { options(KEEP_DRAWING_ARGS) }
+}
+
 /// The main window shows only Bloxkeep's page, so the browser's own background fetching and component updates
 /// are left out there; the sign-in, captcha and roblox.com windows keep a full browser.
 /// Its disk cache is capped at 32 MB: the pages come from the app itself, so a bigger one only fills the disk.

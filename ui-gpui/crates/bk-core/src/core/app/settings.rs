@@ -202,6 +202,9 @@ impl App {
             if let Some(anti_afk) = p.anti_afk {
                 s.anti_afk = anti_afk;
             }
+            if let Some(auto_solve) = p.auto_solve_captcha {
+                s.auto_solve_captcha = auto_solve;
+            }
             if let Some(m) = p.anti_afk_minutes {
                 s.anti_afk_minutes = m.clamp(5, 18) as i32;
             }

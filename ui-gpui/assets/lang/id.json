@@ -3765,6 +3765,8 @@
   "set.about.updates": "Pembaruan, aplikasi, bantuan, dan privasi.",
   "set.antiAfk": "Anti-AFK",
   "set.antiAfkDesc": "Tetap di game saat kamu pergi. Tidak saat PC terkunci.",
+  "set.autoSolveCaptcha": "Selesaikan captcha otomatis",
+  "set.autoSolveCaptchaDesc": "Menekan lama pemeriksaan Roblox untukmu.",
   "set.antiAfkEvery": "Tekan setiap",
   "set.antiAfkEveryDesc": "Berapa lama jendela tanpa input sebelum anti-AFK menekan untuknya. Tetap menekan saat kamu memakai PC, di jeda 2 detik saat mengetik. Beberapa game menendang lebih cepat dari 20 menit Roblox: pilih waktu lebih pendek untuknya.",
   "set.antiAfkJump": "Spasi (lompat)",

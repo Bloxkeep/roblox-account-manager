@@ -1110,6 +1110,8 @@ pub struct SettingsPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anti_afk: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_solve_captcha: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub anti_afk_minutes: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anti_afk_key: Option<String>,
@@ -1199,6 +1201,7 @@ impl SettingsPatch {
             launch_via: opt_text(a, "launchVia"),
             memory_warnings: opt_yes(a, "memoryWarnings"),
             anti_afk: opt_yes(a, "antiAfk"),
+            auto_solve_captcha: opt_yes(a, "autoSolveCaptcha"),
             anti_afk_minutes: opt_whole(a, "antiAfkMinutes"),
             anti_afk_key: opt_text(a, "antiAfkKey"),
             roblox_config: opt_rc(a, "robloxConfig"),

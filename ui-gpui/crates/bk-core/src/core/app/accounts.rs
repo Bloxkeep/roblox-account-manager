@@ -14,7 +14,7 @@ use super::App;
 use super::controller::error_text;
 use crate::core::base::{Cancel, Fail, Guid, Res, Stamp};
 use crate::core::forms::browser_login_form::BrowserLoginForm;
-use crate::core::forms::captcha_form::CaptchaForm;
+use crate::core::forms::captcha_form::{CaptchaForm, CaptchaTurns};
 use crate::core::models::Account;
 use crate::core::roblox_api::{
     self, CaptchaPrompt, HumanCaptchaPrompt, LoginResult, QuickLoginCode, QuickLoginStatus, RobloxApiException, TwoStepPrompt, realm,
@@ -63,6 +63,8 @@ pub struct AccountsState {
     /// down when the screen locks or the vault closes: they'd stay over the lock screen, and the browser one could still save an
     /// account into the locked vault.
     pub sign_in_windows: RefCell<Vec<SignInWindow>>,
+    /// One captcha window at a time; the others wait in line (see CaptchaTurns).
+    pub captcha_turns: Rc<CaptchaTurns>,
     /// The code on screen in the Quick Login window; one at a time.
     pub quick_login: RefCell<Option<Rc<QuickLoginCode>>>,
     pub quick_login_finishing: Cell<bool>,
@@ -614,7 +616,14 @@ impl App {
         }
         let human = self.accounts.human_captcha.borrow().clone();
         if let Some(human) = human {
-            let form = Rc::new(CaptchaForm::human(&human.realm, &human.captcha_challenge_id));
+            let turns = self.accounts.captcha_turns.clone();
+            let _turn = turns.take().await;
+            let same = matches!(&*self.accounts.human_captcha.borrow(), Some(h) if Rc::ptr_eq(h, &human));
+            if generation != self.accounts.login_generation.get() || self.vault_ref().is_none() || !same {
+                return Ok(None);
+            }
+            let auto_solve = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
+            let form = Rc::new(CaptchaForm::human(&human.realm, &human.captcha_challenge_id, auto_solve).for_account(&human.username));
             self.show_sign_in_window(SignInWindow::Captcha(form.clone())).await;
             let redemption = form.token();
             // Cancelled, locked or the page gone while the puzzle was open: nothing more goes to Roblox.
@@ -646,7 +655,7 @@ impl App {
         if generation != self.accounts.login_generation.get() {
             return Ok(None);
         }
-        let token = self.show_captcha(CaptchaForm::arkose(&prompt.realm, &key, &prompt.blob)).await;
+        let token = self.show_captcha(CaptchaForm::arkose(&prompt.realm, &key, &prompt.blob).for_account(&prompt.username), false).await;
         let same = matches!(&*self.accounts.captcha.borrow(), Some(c) if Rc::ptr_eq(c, &prompt));
         if generation != self.accounts.login_generation.get() || self.vault_ref().is_none() || !same {
             return Ok(None);
@@ -662,11 +671,23 @@ impl App {
         self.handle_login(result, &prompt.realm, generation).await
     }
 
-    /// What the solved puzzle handed back, or None when the window was closed first.
-    pub async fn show_captcha(&self, form: CaptchaForm) -> Option<String> {
+    /// What the solved puzzle handed back, or None when the window was closed first (or the vault closed while it
+    /// waited its turn). `turn_held`: the caller already took the window turn (`captcha_turns`), else it is taken here.
+    pub async fn show_captcha(&self, form: CaptchaForm, turn_held: bool) -> Option<String> {
+        self.show_captcha_form(form, turn_held).await.and_then(|f| f.token())
+    }
+
+    /// The same, handing back the window's form once it closed (its token, whether Roblox had forgotten the puzzle);
+    /// None when it was never shown (the vault closed while it waited its turn).
+    pub async fn show_captcha_form(&self, form: CaptchaForm, turn_held: bool) -> Option<Rc<CaptchaForm>> {
+        let turns = self.accounts.captcha_turns.clone();
+        let _turn = if turn_held { None } else { Some(turns.take().await) };
+        if self.vault_ref().is_none() {
+            return None;
+        }
         let form = Rc::new(form);
         self.show_sign_in_window(SignInWindow::Captcha(form.clone())).await;
-        form.token()
+        Some(form)
     }
 
     pub async fn login_two_step(self: &Rc<Self>, method: &str, code: &str) -> Res<Option<LoginState>> {

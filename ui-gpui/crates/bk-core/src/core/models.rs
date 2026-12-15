@@ -216,6 +216,10 @@ pub struct AppSettings {
     pub split_cores: bool,
     /// Off until the user opts in: it briefly brings Roblox windows to the front while the PC is idle.
     pub anti_afk: bool,
+    /// Off until the user opts in: presses Roblox's press-and-hold check (HUMAN Security's "captchav2") by itself,
+    /// in Bloxkeep's own captcha window, without taking the real mouse. A failed hold is left for the person to
+    /// retry, never retried by itself.
+    pub auto_solve_captcha: bool,
     /// Minutes without input before anti-AFK presses for a window (5 to 18): then, even while the PC is in use, in a pause.
     /// Roblox kicks at 20; some games sooner (a Pet Simulator 99 player's, 2026-11-20, about 15).
     pub anti_afk_minutes: i32,
@@ -292,6 +296,7 @@ impl Default for AppSettings {
             restart_above_mb: 0,
             split_cores: false,
             anti_afk: false,
+            auto_solve_captcha: false,
             anti_afk_minutes: 12,
             anti_afk_key: "F15".into(),
             hop_above_players: 0,

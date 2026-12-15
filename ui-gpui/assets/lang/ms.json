@@ -1749,6 +1749,8 @@
   "t.rcOff": "Tetapan Roblox dimatikan untuk {n} akaun.",
   "set.antiAfk": "Anti-AFK",
   "set.antiAfkDesc": "Kekal dalam permainan semasa anda tiada. Tidak semasa PC dikunci.",
+  "set.autoSolveCaptcha": "Selesaikan captcha secara automatik",
+  "set.autoSolveCaptchaDesc": "Tekan dan tahan semakan Roblox untuk anda.",
   "set.hop": "Tinggalkan pelayan yang sesak",
   "set.hopOff": "Mati",
   "set.hopN": "Lebih daripada {n} pemain lain",

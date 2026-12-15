@@ -3694,6 +3694,8 @@
   "set.about.updates": "Güncellemeler, uygulamanın kendisi, yardım ve gizlilik.",
   "set.antiAfk": "Anti-AFK",
   "set.antiAfkDesc": "Uzaktayken oyunda kal. Bilgisayar kilitliyken çalışmaz.",
+  "set.autoSolveCaptcha": "Captcha'yı otomatik çöz",
+  "set.autoSolveCaptchaDesc": "Roblox'un basılı tutma doğrulamasını senin için tutar.",
   "set.antiAfkEvery": "Basma aralığı",
   "set.antiAfkEveryDesc": "Bir pencere Anti-AFK onun yerine basmadan önce ne kadar girdisiz kalır. Sen bilgisayarı kullanırken de, yazmadaki 2 saniyelik bir arada basar. Bazı oyunlar Roblox'un 20 dakikasından önce atar: onlar için daha kısa bir süre seç.",
   "set.antiAfkJump": "Boşluk (zıpla)",

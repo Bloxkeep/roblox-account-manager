@@ -1,7 +1,7 @@
 // CaptchaForm.cs: the captcha Roblox put in front of a password sign-in (or a join), shown as roblox.com would.
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     io::Read,
     path::PathBuf,
     rc::Rc,
@@ -12,16 +12,102 @@ use std::{
 use futures::channel::oneshot;
 use regex::Regex;
 use serde_json::{Value, json};
-use webview2_com::{Microsoft::Web::WebView2::Win32::*, NewWindowRequestedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler};
+use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, Microsoft::Web::WebView2::Win32::*, NewWindowRequestedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler};
 use windows::core::{HSTRING, Interface};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::Input::KeyboardAndMouse::EnableWindow,
     UI::WindowsAndMessaging::{
-        DestroyWindow, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_SIZE,
+        DestroyWindow, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_SIZE,
         WS_CLIPCHILDREN, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW,
     },
 };
+
+/// What became of pressing the press-and-hold for the person, told to whoever opened the window as it happens (the
+/// window stays open on a failure, so that can't wait for it to close).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoSolve {
+    /// Its turn came and the hold started.
+    Started,
+    /// HUMAN took the hold and Roblox gave its answer.
+    Solved,
+    /// HUMAN refused the hold, or Roblox asked again after it: left for the person.
+    Failed,
+    /// No button to press, or no answer within 20 s: left for the person.
+    NoResult,
+}
+
+/// One captcha window at a time, whatever asked for it (a join's bot check, a friend request's, a sign-in's puzzle):
+/// the person sees whose it is instead of a pile of windows over one another, and the windows share one browser
+/// profile (HUMAN's cookies too), so two holds at once could write over each other's. The others wait their turn, in
+/// the order they asked. Kept by the core (its thread only).
+#[derive(Default)]
+pub struct CaptchaTurns {
+    busy: Cell<bool>,
+    waiting: RefCell<VecDeque<oneshot::Sender<()>>>,
+}
+
+/// The turn to show a captcha window; given on to the next in line when dropped.
+pub struct CaptchaTurn(Rc<CaptchaTurns>);
+
+impl CaptchaTurns {
+    /// Waits for the windows asked for before this one to close.
+    pub async fn take(self: &Rc<Self>) -> CaptchaTurn {
+        if !self.busy.replace(true) {
+            return CaptchaTurn(self.clone());
+        }
+        let (tx, rx) = oneshot::channel();
+        self.waiting.borrow_mut().push_back(tx);
+        log::note(&format!("Captcha window: another one is open; this one waits its turn ({} in line).", self.waiting.borrow().len()));
+        let mut line = InLine { rx: Some(rx), turns: self.clone() };
+        if let Some(rx) = line.rx.as_mut() {
+            let _ = rx.await;
+        }
+        line.rx = None;
+        CaptchaTurn(self.clone())
+    }
+
+    fn pass_on(&self) {
+        loop {
+            let next = self.waiting.borrow_mut().pop_front();
+            match next {
+                // One that stopped waiting is skipped.
+                Some(tx) => {
+                    if tx.send(()).is_ok() {
+                        return;
+                    }
+                }
+                None => {
+                    self.busy.set(false);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+impl Drop for CaptchaTurn {
+    fn drop(&mut self) {
+        self.0.pass_on();
+    }
+}
+
+/// A place in line; handed the turn but gone before taking it (its task dropped), it gives it on.
+struct InLine {
+    rx: Option<oneshot::Receiver<()>>,
+    turns: Rc<CaptchaTurns>,
+}
+
+impl Drop for InLine {
+    fn drop(&mut self) {
+        if let Some(mut rx) = self.rx.take()
+            && matches!(rx.try_recv(), Ok(Some(())))
+        {
+            self.turns.pass_on();
+        }
+    }
+}
 
 use super::chrome_view::host::{self, DialogResult, Invoker, Timer, WebHost};
 use crate::core::{
@@ -59,11 +145,18 @@ pub struct CaptchaForm {
     site: String,
     page: String,
     relay_human: bool,
+    /// Settings' "Auto-solve captcha", read by the caller: presses the press-and-hold for the person. Always false
+    /// for Arkose's puzzle, which this doesn't attempt.
+    auto_solve: bool,
+    /// Where `AutoSolve` news goes (`auto_outcomes`); None: told to no one.
+    outcomes: Option<futures::channel::mpsc::UnboundedSender<AutoSolve>>,
     /// From opening the window to the puzzle being ready, and to it being solved: written to the log.
     clock: Instant,
     window: Arc<Mutex<Slot>>,
     /// Never shown (the checks).
     unseen: bool,
+    /// The window's title: whose puzzle it is, when an account asked for it.
+    title: String,
 }
 
 #[derive(Default)]
@@ -79,7 +172,32 @@ struct Slot {
 
 impl CaptchaForm {
     fn new(site: &str, page: String, relay_human: bool) -> CaptchaForm {
-        CaptchaForm { site: site.to_string(), page, relay_human, clock: Instant::now(), window: Arc::new(Mutex::new(Slot::default())), unseen: false }
+        CaptchaForm {
+            site: site.to_string(),
+            page,
+            relay_human,
+            auto_solve: false,
+            outcomes: None,
+            clock: Instant::now(),
+            window: Arc::new(Mutex::new(Slot::default())),
+            unseen: false,
+            title: l::t("Solve the puzzle"),
+        }
+    }
+
+    /// The account the puzzle is for, in the window's title (several accounts' checks come one after another).
+    pub fn for_account(mut self, name: &str) -> CaptchaForm {
+        if !name.trim().is_empty() {
+            self.title = format!("{} — {}", l::t("Solve the puzzle"), name.trim());
+        }
+        self
+    }
+
+    /// What becomes of pressing the press-and-hold for the person, as it happens. Ask before `show_dialog`.
+    pub fn auto_outcomes(&mut self) -> futures::channel::mpsc::UnboundedReceiver<AutoSolve> {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        self.outcomes = Some(tx);
+        rx
     }
 
     /// The hidden window lifetime test needs a stable page. A dummy session on the
@@ -101,9 +219,12 @@ impl CaptchaForm {
         CaptchaForm::new(realm::website(realm), arkose_page(public_key, blob), false)
     }
 
-    /// HUMAN's press-and-hold, for the "captchav2" challenge with this id.
-    pub fn human(realm: &str, captcha_challenge_id: &str) -> CaptchaForm {
-        CaptchaForm::new(realm::website(realm), human_page(&realm::api(realm, "apis"), captcha_challenge_id), true)
+    /// HUMAN's press-and-hold, for the "captchav2" challenge with this id. `auto_solve`: Settings' "Auto-solve
+    /// captcha" — press it for the person instead of waiting for them.
+    pub fn human(realm: &str, captcha_challenge_id: &str, auto_solve: bool) -> CaptchaForm {
+        let mut form = CaptchaForm::new(realm::website(realm), human_page(&realm::api(realm, "apis"), captcha_challenge_id), true);
+        form.auto_solve = auto_solve;
+        form
     }
 
     /// Token: set once the puzzle is solved.
@@ -118,8 +239,22 @@ impl CaptchaForm {
 
     /// ShowDialog(owner): over the owner (disabled meanwhile) until solved (Ok) or closed (Cancel).
     pub async fn show_dialog(&self, owner: isize) -> DialogResult {
+        // Closed before its turn came (the screen locked while it waited): never shown.
+        if self.window.lock().unwrap_or_else(|e| e.into_inner()).close_asked {
+            return DialogResult::Cancel;
+        }
         let (done_tx, done_rx) = oneshot::channel::<()>();
-        let spec = Spec { site: self.site.clone(), page: self.page.clone(), relay_human: self.relay_human, clock: self.clock, slot: self.window.clone(), unseen: self.unseen };
+        let spec = Spec {
+            title: self.title.clone(),
+            site: self.site.clone(),
+            page: self.page.clone(),
+            relay_human: self.relay_human,
+            auto_solve: self.auto_solve,
+            outcomes: self.outcomes.clone(),
+            clock: self.clock,
+            slot: self.window.clone(),
+            unseen: self.unseen,
+        };
         log::note(if self.relay_human { "Captcha window: opening (press and hold)." } else { "Captcha window: opening (puzzle)." });
         if !host::start_thread("captcha window", move || CaptchaWindow::open(owner, spec, done_tx)) {
             log::note("Captcha window: its thread couldn't start.");
@@ -157,9 +292,12 @@ impl CaptchaForm {
 }
 
 struct Spec {
+    title: String,
     site: String,
     page: String,
     relay_human: bool,
+    auto_solve: bool,
+    outcomes: Option<futures::channel::mpsc::UnboundedSender<AutoSolve>>,
     clock: Instant,
     slot: Arc<Mutex<Slot>>,
     unseen: bool,
@@ -181,6 +319,15 @@ struct CaptchaWindow {
     closing: Cell<bool>,
     clock: Instant,
     ready_noted: Cell<bool>,
+    solve_trigger: RefCell<Option<oneshot::Sender<(i32, i32)>>>,
+    hold_done: Cell<Option<bool>>,
+    /// The button's middle as the page last told it, in the page's own (CSS) pixels; it moves when the window is resized.
+    button_at: Cell<Option<(i32, i32)>>,
+    /// The page's size in the same pixels, told with it.
+    page_size: Cell<(i32, i32)>,
+    /// The hold pressed for the person: 0 none, 1 holding, 2 taken by HUMAN and waiting on Roblox's answer.
+    auto_state: Cell<u8>,
+    outcomes: Option<futures::channel::mpsc::UnboundedSender<AutoSolve>>,
     slot: Arc<Mutex<Slot>>,
     done: RefCell<Option<oneshot::Sender<()>>>,
 }
@@ -189,7 +336,7 @@ impl CaptchaWindow {
     fn open(owner: isize, spec: Spec, done: oneshot::Sender<()>) {
         let background = themes::current().background;
         let style = (WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN) & !(WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
-        let hwnd = host::create_window(host::CLASS_FORM, &l::t("Solve the puzzle"), style, 0, owner, Rect::default());
+        let hwnd = host::create_window(host::CLASS_FORM, &spec.title, style, 0, owner, Rect::default());
         if hwnd == 0 {
             log::note("Captcha window: Windows didn't make the window.");
             let _ = done.send(());
@@ -217,6 +364,12 @@ impl CaptchaWindow {
             closing: Cell::new(false),
             clock: spec.clock,
             ready_noted: Cell::new(false),
+            solve_trigger: RefCell::new(None),
+            hold_done: Cell::new(None),
+            button_at: Cell::new(None),
+            page_size: Cell::new((0, 0)),
+            auto_state: Cell::new(0),
+            outcomes: spec.outcomes,
             slot: spec.slot,
             done: RefCell::new(Some(done)),
         });
@@ -250,6 +403,12 @@ impl CaptchaWindow {
         {
             let me = me.clone();
             host::spawn(async move { me.open_page().await });
+        }
+        if spec.auto_solve {
+            let (tx, rx) = oneshot::channel::<(i32, i32)>();
+            *me.solve_trigger.borrow_mut() = Some(tx);
+            let me2 = me.clone();
+            host::spawn(async move { me2.auto_solve_human(rx).await });
         }
         if owner != 0 {
             // SAFETY: plain call; the owner is enabled again when this window closes.
@@ -305,7 +464,7 @@ impl CaptchaWindow {
         web.set_bounds(Rect::new(0, 0, s.width, s.height));
         *self.web.borrow_mut() = Some(web.clone());
         let result: host::WinResult<()> = async {
-            let env = host::environment(&dir.to_string_lossy(), web_view2_setup::environment_options().map(Into::into)).await?;
+            let env = host::environment(&dir.to_string_lossy(), Some(web_view2_setup::captcha_options().into())).await?;
             let core = web.ensure(&env, None).await?;
             if self.closing.get() || web.is_disposed() {
                 return Ok(());
@@ -495,8 +654,39 @@ impl CaptchaWindow {
                 s.result = Some(DialogResult::Ok);
             }
             log::note(&format!("Captcha solved after {secs:.1} s"));
+            // Told here, not by the hold's task: the window closes now and its thread may not run that task again.
+            if self.auto_state.replace(0) == 2 {
+                self.tell(AutoSolve::Solved);
+            }
             host::close(self.hwnd);
+        } else if let (Some(at), true) = (o.get("buttonAt"), self.relay_human) {
+            let x = at.get("x").and_then(Value::as_i64).unwrap_or(0) as i32;
+            let y = at.get("y").and_then(Value::as_i64).unwrap_or(0) as i32;
+            let w = at.get("w").and_then(Value::as_i64).unwrap_or(0) as i32;
+            let h = at.get("h").and_then(Value::as_i64).unwrap_or(0) as i32;
+            self.button_at.set(Some((x, y)));
+            self.page_size.set((w, h));
+            if let Some(tx) = self.solve_trigger.borrow_mut().take() {
+                let _ = tx.send((x, y));
+            }
+        } else if let Some(ok) = o.get("holdResult").and_then(Value::as_bool) {
+            self.hold_done.set(Some(ok));
+            if self.auto_state.get() == 1 {
+                self.auto_state.set(if ok { 2 } else { 0 });
+                if !ok {
+                    self.tell(AutoSolve::Failed);
+                }
+            }
+        } else if o.contains_key("puzzle") {
+            // A new press-and-hold after one HUMAN took: Roblox wasn't satisfied.
+            if self.auto_state.replace(0) == 2 {
+                log::note("Captcha: Roblox asked for the hold again after it was taken; left for the person.");
+                self.tell(AutoSolve::Failed);
+            }
         } else if let Some(error) = o.get("error") {
+            if self.auto_state.replace(0) != 0 {
+                self.tell(AutoSolve::Failed);
+            }
             self.slow.stop();
             let error = error.as_str().unwrap_or("");
             log::note(&format!("Captcha error: {error}"));
@@ -533,6 +723,302 @@ impl CaptchaWindow {
             let _ = done.send(());
         }
     }
+
+    fn tell(&self, outcome: AutoSolve) {
+        if let Some(tx) = &self.outcomes {
+            let _ = tx.unbounded_send(outcome);
+        }
+    }
+
+    /// Moves in on the button along a curved path, holds it until its fill spans it, lets go, and waits for the page's
+    /// own `_pxOnCaptchaSuccess` callback. Never retries on failure: a human takes over from the page's own "try again"
+    /// button instead, so a run of automated attempts never becomes its own tell.
+    async fn auto_solve_human(self: Rc<Self>, rx: oneshot::Receiver<(i32, i32)>) {
+        // The button showed. With no button within 60 s (the page never got that far), nothing is pressed.
+        let first = futures::future::select(rx, Box::pin(captcha_sleep(60_000))).await;
+        let futures::future::Either::Left((Ok(_), _)) = first else {
+            if !self.closing.get() {
+                log::note("Captcha: no button to press within 60 s; left for the person.");
+                self.tell(AutoSolve::NoResult);
+            }
+            return;
+        };
+        let mut rng = CaptchaRng::new(self.hwnd as u64 ^ (self.clock.elapsed().as_nanos() as u64));
+        // A person sees the button before reaching for it.
+        captcha_sleep(700 + rng.next_range(0, 1100) as u32).await;
+        if self.closing.get() {
+            return;
+        }
+        // Where the button is now (the window may have been resized meanwhile).
+        let Some((cx, cy)) = self.button_at.get() else { return };
+        let Some(core) = self.web.borrow().as_ref().and_then(|w| w.core()) else {
+            log::note("Captcha: the page's browser wasn't there to press in; left for the person.");
+            self.tell(AutoSolve::NoResult);
+            return;
+        };
+        let (w, h) = self.page_size.get();
+        // HUMAN's own button (role=button, in a frame and closed parts the page can't reach), found as DevTools sees it.
+        let found = human_button(&core).await;
+        let (cx, cy, spans_before) = match found {
+            Some(b) => {
+                log::note(&format!(
+                    "Captcha: HUMAN's button found, {:.0}×{:.0} at {:.0},{:.0}, {} of its parts span it.",
+                    b.w, b.h, b.x, b.y, b.spans
+                ));
+                ((b.x + b.w / 2.0) as i32, (b.y + b.h / 2.0) as i32, Some(b.spans))
+            }
+            None => {
+                log::note("Captcha: HUMAN's button not found through DevTools; pressing the middle of its box.");
+                (cx, cy, None)
+            }
+        };
+        // Where it presses and in what, so a press that lands wrong shows in error.log (no account in it).
+        log::note(&format!("Captcha: pressing the press-and-hold for the person at {cx},{cy} on a {w}×{h} page."));
+        self.tell(AutoSolve::Started);
+        let mouse = |kind: &str, x: f64, y: f64, held: bool| page_mouse(&core, kind, x, y, held);
+
+        // Approach from a random point nearby along a curve, like a hand reaching for the button
+        // rather than a cursor teleporting onto it.
+        let angle = rng.next_f64() * std::f64::consts::TAU;
+        let radius = 90.0 + rng.next_f64() * 90.0;
+        let sx = (cx as f64 + angle.cos() * radius).clamp(20.0, (w - 20).max(21) as f64);
+        let sy = (cy as f64 + angle.sin() * radius).clamp(20.0, (h - 20).max(21) as f64);
+        let c1x = sx + (cx as f64 - sx) * 0.3 + rng.next_range(-30, 30) as f64;
+        let c1y = sy + (cy as f64 - sy) * 0.3 + rng.next_range(-30, 30) as f64;
+        let c2x = sx + (cx as f64 - sx) * 0.7 + rng.next_range(-30, 30) as f64;
+        let c2y = sy + (cy as f64 - sy) * 0.7 + rng.next_range(-30, 30) as f64;
+        let steps = 18 + rng.next_range(0, 8);
+        for i in 1..=steps {
+            if self.closing.get() { return; }
+            let e = ease_in_out(i as f64 / steps as f64);
+            let (x, y) = cubic_bezier(sx, sy, c1x, c1y, c2x, c2y, cx as f64, cy as f64, e);
+            mouse("mouseMoved", x, y, false);
+            captcha_sleep(8 + rng.next_range(0, 10) as u32).await;
+        }
+        if self.closing.get() { return; }
+
+        // Press slightly off the exact centre, like a real click, then hold.
+        let px = cx + rng.next_range(-5, 5);
+        let py = cy + rng.next_range(-5, 5);
+        self.hold_done.set(None);
+        self.auto_state.set(1);
+        captcha_sleep(200 + rng.next_range(0, 200) as u32).await;
+        mouse("mousePressed", px as f64, py as f64, true);
+
+        // HUMAN scores the hold when it is let go: hold until the button's fill spans it, then let go after a short
+        // beat. With the fill out of sight, a person's few seconds; never past 15 s.
+        let unseen_hold = Duration::from_millis(4000 + rng.next_range(0, 4000) as u64);
+        let (mut hx, mut hy) = (px as f64, py as f64);
+        let held = Instant::now();
+        let why = loop {
+            // A hand's small tremor while it holds.
+            captcha_sleep(80 + rng.next_range(0, 170) as u32).await;
+            if self.closing.get() {
+                return;
+            }
+            if self.hold_done.get().is_some() {
+                break "HUMAN answered while held";
+            }
+            match spans_before {
+                // The fill is the part that grows to the button's width: one more part spanning it is a full button.
+                Some(before) => {
+                    if let Some(now) = human_button(&core).await
+                        && now.spans > before
+                    {
+                        captcha_sleep(200 + rng.next_range(0, 400) as u32).await;
+                        break "the button filled";
+                    }
+                }
+                None if held.elapsed() >= unseen_hold => break "the fill can't be seen, a person's few seconds",
+                None => {}
+            }
+            if held.elapsed() >= Duration::from_secs(15) {
+                break "the button not full 15 s in";
+            }
+            hx = (hx + rng.next_f64() * 3.0 - 1.5).clamp(px as f64 - 6.0, px as f64 + 6.0);
+            hy = (hy + rng.next_f64() * 2.0 - 1.0).clamp(py as f64 - 4.0, py as f64 + 4.0);
+            mouse("mouseMoved", hx, hy, true);
+        };
+        mouse("mouseReleased", hx, hy, false);
+        log::note(&format!("Captcha: let go after {:.1} s ({why}).", held.elapsed().as_secs_f32()));
+
+        // HUMAN's answer comes after the release.
+        let released = Instant::now();
+        let ok = loop {
+            if self.closing.get() {
+                return;
+            }
+            if let Some(ok) = self.hold_done.take() {
+                break Some(ok);
+            }
+            if released.elapsed() >= Duration::from_secs(10) {
+                break None;
+            }
+            captcha_sleep(150).await;
+        };
+        match ok {
+            Some(true) => {
+                log::note(&format!("Captcha: hold taken {:.1} s after letting go.", released.elapsed().as_secs_f32()));
+                // Roblox's answer: the window closes on a solve, `auto_state` drops to 0 on a refusal.
+                let asked = Instant::now();
+                while !self.closing.get() && self.auto_state.get() == 2 && asked.elapsed() < Duration::from_secs(15) {
+                    captcha_sleep(200).await;
+                }
+                if !self.closing.get() && self.auto_state.replace(0) == 2 {
+                    log::note("Captcha: no answer from Roblox 15 s after the hold; left for the person.");
+                    self.tell(AutoSolve::NoResult);
+                }
+            }
+            // Told as Failed when the answer came (see holdResult).
+            Some(false) => log::note("Captcha: hold refused; left for the person."),
+            None => {
+                self.auto_state.set(0);
+                log::note("Captcha: no answer from HUMAN 10 s after letting go; left for the person.");
+                self.tell(AutoSolve::NoResult);
+            }
+        }
+    }
+}
+
+/// HUMAN's press-and-hold button as DevTools sees it, in the page's CSS pixels, and how many of its parts span it.
+struct HumanButton {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    spans: usize,
+}
+
+/// One DevTools call into the page, answered as JSON.
+async fn devtools(core: &ICoreWebView2, method: &str, params: Value) -> Option<Value> {
+    let (tx, rx) = oneshot::channel::<Option<Value>>();
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, answer| {
+        let _ = tx.send(result.ok().and_then(|()| serde_json::from_str(&answer).ok()));
+        Ok(())
+    }));
+    // SAFETY: a COM call on the thread that made the WebView; the answer comes through the handler.
+    unsafe { core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &handler) }.ok()?;
+    rx.await.ok().flatten()
+}
+
+/// The content box of a DevTools node, or None when it has none worth pressing (hidden decoys have none).
+async fn node_box(core: &ICoreWebView2, node: i64) -> Option<(f64, f64, f64, f64)> {
+    let model = devtools(core, "DOM.getBoxModel", json!({ "nodeId": node })).await?;
+    let q: Vec<f64> = model["model"]["content"].as_array()?.iter().filter_map(Value::as_f64).collect();
+    let (w, h) = (q.get(2)? - q.first()?, q.get(5)? - q.get(1)?);
+    (w >= 4.0 && h >= 4.0).then_some((q[0], q[1], w, h))
+}
+
+/// The role=button inside #px-captcha, through frames and closed shadow roots (DOM.getDocument with pierce), as the
+/// public press-and-hold solvers find it.
+async fn human_button(core: &ICoreWebView2) -> Option<HumanButton> {
+    let doc = devtools(core, "DOM.getDocument", json!({ "depth": -1, "pierce": true })).await?;
+    let mut found = Vec::new();
+    let mut stack: Vec<(&Value, bool)> = vec![(&doc["root"], false)];
+    while let Some((node, inside)) = stack.pop() {
+        let attrs: Vec<&str> = node["attributes"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        let attr = |name: &str| attrs.chunks(2).find(|p| p[0] == name).and_then(|p| p.get(1).copied());
+        let inside = inside || attr("id") == Some("px-captcha");
+        if inside && attr("role") == Some("button") {
+            if let Some(id) = node["nodeId"].as_i64() {
+                found.push(id);
+            }
+        }
+        let mut kids: Vec<&Value> = Vec::new();
+        for key in ["shadowRoots", "children"] {
+            if let Some(list) = node[key].as_array() {
+                kids.extend(list.iter());
+            }
+        }
+        if node["contentDocument"].is_object() {
+            kids.push(&node["contentDocument"]);
+        }
+        stack.extend(kids.into_iter().rev().map(|k| (k, inside)));
+    }
+    for id in found {
+        let Some((x, y, w, h)) = node_box(core, id).await else { continue };
+        let parts = devtools(core, "DOM.querySelectorAll", json!({ "nodeId": id, "selector": "div" })).await;
+        let mut spans = 0;
+        for part in parts.as_ref().and_then(|p| p["nodeIds"].as_array()).into_iter().flatten().filter_map(Value::as_i64) {
+            if let Some((_, _, pw, _)) = node_box(core, part).await
+                && pw >= w - 1.0
+            {
+                spans += 1;
+            }
+        }
+        return Some(HumanButton { x, y, w, h, spans });
+    }
+    None
+}
+
+/// One mouse step into the page through WebView2's own DevTools door (Input.dispatchMouseEvent), in the page's CSS
+/// pixels. Window messages posted to the browser's input window reached the page as hover only (no pointerdown,
+/// the pointer snapped back to where the real cursor was); this goes in as real input, without the system mouse or
+/// the window's focus.
+fn page_mouse(core: &ICoreWebView2, kind: &str, x: f64, y: f64, held: bool) {
+    let mut params = json!({
+        "type": kind,
+        "x": x,
+        "y": y,
+        "button": if kind == "mouseMoved" && !held { "none" } else { "left" },
+        "buttons": if held { 1 } else { 0 },
+        "clickCount": if kind == "mouseMoved" { 0 } else { 1 },
+        "pointerType": "mouse",
+    });
+    // A pressed mouse button reads as pressure 0.5 to a page; without force a DevTools press reads 0.
+    if held {
+        params["force"] = json!(0.5);
+    }
+    let params = params.to_string();
+    let kind = kind.to_string();
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, _answer| {
+        if let Err(e) = result {
+            log::note(&format!("Captcha: the browser refused a {kind} ({e})."));
+        }
+        Ok(())
+    }));
+    // SAFETY: a COM call on the thread that made the WebView; the answer comes through the handler.
+    if let Err(e) = unsafe { core.CallDevToolsProtocolMethod(&HSTRING::from("Input.dispatchMouseEvent"), &HSTRING::from(params), &handler) } {
+        log::note(&format!("Captcha: couldn't send a mouse step to the page ({e})."));
+    }
+}
+
+struct CaptchaRng(u64);
+
+impl CaptchaRng {
+    fn new(seed: u64) -> Self {
+        CaptchaRng(seed ^ 0x9e37_79b9_7f4a_7c15)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0
+    }
+
+    fn next_f64(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn next_range(&mut self, lo: i32, hi: i32) -> i32 {
+        lo + (self.next_f64() * (hi - lo + 1) as f64) as i32
+    }
+}
+
+fn ease_in_out(t: f64) -> f64 {
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
+}
+
+fn cubic_bezier(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, t: f64) -> (f64, f64) {
+    let mt = 1.0 - t;
+    let x = mt * mt * mt * x0 + 3.0 * mt * mt * t * x1 + 3.0 * mt * t * t * x2 + t * t * t * x3;
+    let y = mt * mt * mt * y0 + 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t * y3;
+    (x, y)
+}
+
+async fn captcha_sleep(ms: u32) {
+    let (tx, rx) = oneshot::channel::<()>();
+    host::once(ms, move || { let _ = tx.send(()); });
+    let _ = rx.await;
 }
 
 /// The relay's request, as HttpClient sent it: the page's headers but Host and Content-Length, its body (with its
@@ -814,14 +1300,45 @@ const HUMAN: &str = r#"<!doctype html>
       translation: { default: { btn: %%PRESS%% } },
       context: { failed: { color: 'transparent', fontSize: '0px' } },
     } };
-    window[b.appId + '_asyncInit'] = px => px.Events.on('captcha', ev => log('press-and-hold ' + ev));
+    window[b.appId + '_asyncInit'] = px => px.Events.on('captcha', ev => {
+      log('press-and-hold ' + ev);
+    });
     window._pxOnCaptchaSuccess = ok => {
+      post({ holdResult: !!ok });
       if (ok) { text.textContent = %%CHECKING%%; attempt(); }
       else { text.textContent = %%FAILED%%; again.hidden = false; }
     };
     text.textContent = %%HOLD%%;
     post({ ready: true });
-    loadScript('captcha-v2-block-script', b.blockScript).then(ok => { if (!ok) post({ error: 'block script failed to load' }); });
+    post({ puzzle: true });
+    loadScript('captcha-v2-block-script', b.blockScript).then(ok => {
+      if (!ok) { post({ error: 'block script failed to load' }); return; }
+      // HUMAN draws its button in #px-captcha (a button, or a frame holding one); its middle is where a hand would
+      // press. Told again whenever it moves (the window resized, moved to another screen), so the press lands on it.
+      const box = document.getElementById('px-captcha');
+      // The rect of what to press, in this page's pixels (the core finds HUMAN's own button through DevTools; this only says it showed).
+      const pressRect = () => {
+        const e = [...box.querySelectorAll('button, iframe, [role=button]')]
+          .find(e => { const r = e.getBoundingClientRect(); return r.width >= 20 && r.height >= 20; }) || box;
+        const r = e.getBoundingClientRect();
+        return { left: r.left, top: r.top, width: r.width, height: r.height, what: e === box ? 'box' : e.tagName.toLowerCase() };
+      };
+      let last = '';
+      const report = () => {
+        const r = pressRect();
+        if (r.width < 20 || r.height < 20) return;
+        const at = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), w: innerWidth, h: innerHeight };
+        const key = at.x + ',' + at.y + ' ' + r.what;
+        if (key !== last) {
+          last = key;
+          post({ buttonAt: at });
+        }
+      };
+      new ResizeObserver(report).observe(box);
+      new MutationObserver(report).observe(box, { childList: true, subtree: true });
+      window.addEventListener('resize', report);
+      report();
+    });
   }
 
   async function attempt() {

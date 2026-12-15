@@ -693,10 +693,16 @@ impl App {
             let challenge_at = self.controller.logs.borrow().join_challenged_at(info.0);
             if stuck_joining && let Some(at) = challenge_at {
                 let newly_held = add_launch(&mut self.rejoin.check_held.borrow_mut(), &info.1);
+                let mut solving = false;
                 if newly_held {
                     log::note(&format!("Rejoin: window {} held on Roblox's bot check; waiting for manual verification.", info.0));
+                    if self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false) {
+                        solving = self.solve_bot_check_by_itself(id);
+                    }
                 }
+                // Opened by itself: its own news says so (and the window reopens once solved), so not "left open".
                 if newly_held
+                    && !solving
                     && let Some(challenged) = self.find_account(id)
                     && self.rejoin_on(&challenged, info.1.preset_id)
                 {

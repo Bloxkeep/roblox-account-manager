@@ -3830,6 +3830,8 @@
   "set.about.updates": "Mises à jour, l’appli, l’aide et la confidentialité.",
   "set.antiAfk": "Anti-AFK",
   "set.antiAfkDesc": "Restez en jeu pendant votre absence. Pas quand le PC est verrouillé.",
+  "set.autoSolveCaptcha": "Résoudre le captcha automatiquement",
+  "set.autoSolveCaptchaDesc": "Maintient pour vous la vérification « appuyer longuement » de Roblox.",
   "set.antiAfkEvery": "Appuyer toutes les",
   "set.antiAfkEveryDesc": "Durée sans action sur une fenêtre avant que l’anti-AFK appuie pour elle. Il appuie même quand vous utilisez le PC, pendant une pause de 2 secondes dans la frappe. Certains jeux expulsent avant les 20 minutes de Roblox : choisissez un délai plus court pour eux.",
   "set.antiAfkJump": "Espace (sauter)",

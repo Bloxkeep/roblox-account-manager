@@ -481,6 +481,12 @@ fn row_below(title: impl Into<SharedString>, desc: Option<String>, ctl: impl Int
     row(title, desc, ctl)
 }
 
+/// A plain row in a card with folds: its control keeps the folds' chevron column empty, so every control in the card
+/// ends at the same edge (one pushed to the card's edge read as out of line).
+fn row_by_folds(title: impl Into<SharedString>, desc: Option<String>, ctl: impl IntoElement) -> AnyElement {
+    row(title, desc, div().flex().items_center().gap(px(10.)).child(ctl).child(div().size(px(28.)).flex_none()))
+}
+
 /// A line of its own in a card: a note, a path, a question.
 fn note(icon_name: &'static str, text: String, tone: u32) -> AnyElement {
     div()
@@ -1528,6 +1534,11 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let keep = vec![
         fold(root, cx, "anti-afk", root.tr("set.antiAfk"), Some(root.tr("set.antiAfkDesc")), Some(afk_sw), afk_kids),
         fold(root, cx, "rejoin", root.tr("set.rejoin"), Some(root.tr("set.rejoinDesc")), Some(rejoin_ctl.into_any_element()), rejoin_kids),
+        row_by_folds(
+            root.tr("set.autoSolveCaptcha"),
+            Some(root.tr("set.autoSolveCaptchaDesc")),
+            switch("s-auto-solve-captcha", st.auto_solve_captcha, cx, |r, on, cx| set(r, SettingsPatch { auto_solve_captcha: Some(on), ..Default::default() }, cx)),
+        ),
     ];
     let heavy = st.restart_above_mb as i64;
     let mut heavies: Vec<(i64, String, bool)> = vec![(0, root.tr("set.heavyOff"), false)];
@@ -1623,11 +1634,11 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let mut main = vec![fold(root, cx, "notify", root.tr("set.notify"), Some(root.tr("set.notifyDesc")), Some(notify_sw), kinds)];
     let phone_sw = switch("s-phone", phone_on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetPhone { topic: None, enabled: Some(on) }, cx, |_, _| {})).into_any_element();
     if phone_rows.is_empty() {
-        main.push(row(root.tr("set.phoneOn"), Some(root.tr("set.phoneDesc")), phone_sw));
+        main.push(row_by_folds(root.tr("set.phoneOn"), Some(root.tr("set.phoneDesc")), phone_sw));
     } else {
         main.push(fold(root, cx, "phone", root.tr("set.phoneOn"), Some(root.tr("set.phoneDesc")), Some(phone_sw), phone_rows));
     }
-    main.push(row(
+    main.push(row_by_folds(
         root.tr("set.daily"),
         Some(daily_desc),
         switch("s-daily", daily, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetDailySignInCheck { enabled: on }, cx, |_, _| {})),
@@ -1779,7 +1790,7 @@ fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         Some(root.tr("set.g.security")),
         vec![
             fold(root, cx, "password", root.tr("set.master"), None, None, pw_form),
-            row_below(
+            row_by_folds(
                 root.tr("set.autoLock"),
                 Some(root.tr("set.autoLockDesc")),
                 chips(root, cx, "s-autolock", AUTO_LOCK.iter().map(|n| (*n, words(*n), false)).collect(), &lock, |r, v, cx| set(r, SettingsPatch { auto_lock_minutes: Some((v) as i64), ..Default::default() }, cx)),
@@ -1975,7 +1986,7 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         switch("s-betaupd", u.beta, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetBetaUpdates { enabled: on }, cx, |_, _| {})).disabled(!supported),
     )];
     let auto_row = fold(root, cx, "auto-update", root.tr("upd.auto"), None, Some(auto_sw), beta);
-    let upd = vec![row(format!("Bloxkeep {}", u.current.as_str()), Some(text), ctl), auto_row];
+    let upd = vec![row_by_folds(format!("Bloxkeep {}", u.current.as_str()), Some(text), ctl), auto_row];
 
     let keys = &root.state.hotkeys;
     let keys_on = keys.on;

@@ -542,14 +542,23 @@ impl App {
             self.discord.summaries_due.borrow_mut().insert(account, now.plus_secs(DISCORD_AFTER_STOP.as_secs_f64()));
         }
         // A macro's alert (its alert step, or onFail "alert") is what the person asked Discord for: no switch of its own.
-        let kind: Option<String> = if type_ == "macro" { Some("macro".into()) } else { notify_kind(type_).map(str::to_string) };
+        // Nor a bot check's news (which kind, and how pressing the press-and-hold went): always sent, never held back
+        // as a repeat, since someone away from the PC has no other way to know an account is stuck on one.
+        let captcha = type_.starts_with("captcha");
+        let kind: Option<String> = if type_ == "macro" {
+            Some("macro".into())
+        } else if captcha {
+            Some("captcha".into())
+        } else {
+            notify_kind(type_).map(str::to_string)
+        };
         let Some(kind) = kind else { return };
-        if kind != "macro" && !d.events.contains(&kind) {
+        if kind != "macro" && !captcha && !d.events.contains(&kind) {
             return;
         }
         let key = format!("{type_}:{account}");
         // A time ahead of now (the clock was set back) doesn't hold the event back.
-        if let Some(last) = self.discord.notified.borrow().get(&key).copied() {
+        if !captcha && let Some(last) = self.discord.notified.borrow().get(&key).copied() {
             if last <= now && now.secs_since(last) < NOTIFY_REPEAT.as_secs_f64() {
                 return;
             }
@@ -565,13 +574,15 @@ impl App {
             self.discord.batch_due.set(now.plus_secs(DISCORD_BATCH.as_secs_f64()));
         }
         // A game's ban goes at once (a user wants it told right away), with whatever is waiting already.
-        if type_ == "gameBan" {
+        // A bot check too: an account waits on it.
+        if type_ == "gameBan" || captcha {
             self.discord.batch_due.set(now);
         }
         // A ban goes with the sign-in events (their switch and ping) under a title of its own.
         let alert = self.alert_for(type_, account, made.as_ref(), &discord_text, now);
         let event_kind = if type_ == "banned" { type_.to_string() } else { kind.clone() };
-        let ping = ping_for(&d, &kind);
+        // A bot check pings as a sign-in to renew does: both wait on the person.
+        let ping = ping_for(&d, if captcha { "signin" } else { &kind });
         let route = self.route_for(preset);
         self.discord.events.borrow_mut().push((event_kind, alert, ping, route));
     }
@@ -612,6 +623,7 @@ impl App {
             "banned" => self.dt("Account banned"),
             "ram" => self.dt("Low RAM"),
             "macro" => self.dt("Macro alert"),
+            "captcha" => self.dt("Bot check"),
             _ => self.dt("Launch problem"),
         }
     }

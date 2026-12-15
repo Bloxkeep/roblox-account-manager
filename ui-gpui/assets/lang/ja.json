@@ -3688,6 +3688,8 @@
   "set.about.updates": "アップデート、アプリ本体、ヘルプ、プライバシー。",
   "set.antiAfk": "放置防止",
   "set.antiAfkDesc": "離席中もゲームに留まります。PCのロック中は除きます。",
+  "set.autoSolveCaptcha": "キャプチャを自動で解く",
+  "set.autoSolveCaptchaDesc": "Robloxの長押し認証を代わりに押し続けます。",
   "set.antiAfkEvery": "押す間隔",
   "set.antiAfkEveryDesc": "ウィンドウに入力がない状態がこの時間続くと、放置防止が代わりに押します。PCを使っている間も、入力が2秒止まったすきに押します。Robloxの20分より早くキックするゲームでは、短めにしてください。",
   "set.antiAfkJump": "Space(ジャンプ)",

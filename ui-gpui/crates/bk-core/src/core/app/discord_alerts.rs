@@ -153,6 +153,21 @@ impl App {
                     return self.account_alert(AlertSubject { reason: None, ..who }, self.dt("Macro alert"), Some(webhook::escape(Some(&text[..]))), webhook::YELLOW, now, true);
                 }
             }
+            "captchaPuzzle" | "captchaHold" | "captchaAuto" | "captchaSolved" | "captchaFailed" | "captchaProof" | "captchaError" => {
+                if let Some(who) = self.subject_of(subject, now) {
+                    let waiting = || Some(self.dt("It's waiting for you in Bloxkeep."));
+                    let (title, description, color) = match type_ {
+                        "captchaError" => (self.dt("Bot check didn't go through"), Some(webhook::escape(Some(&text[..]))), webhook::RED),
+                        "captchaPuzzle" => (self.dt("Bot check: Arkose puzzle"), waiting(), webhook::RED),
+                        "captchaHold" => (self.dt("Bot check: press and hold"), waiting(), webhook::YELLOW),
+                        "captchaAuto" => (self.dt("Bot check: press and hold"), Some(self.dt("Bloxkeep is pressing it by itself.")), webhook::BLUE),
+                        "captchaSolved" => (self.dt("Press and hold solved"), Some(self.dt("Bloxkeep solved the bot check by itself.")), webhook::GREEN),
+                        "captchaFailed" => (self.dt("Press and hold not solved"), waiting(), webhook::RED),
+                        _ => (self.dt("Bot check: proof of work"), Some(self.dt("Bloxkeep worked it out by itself.")), webhook::GREEN),
+                    };
+                    return self.account_alert(AlertSubject { reason: None, ..who }, title, description, color, now, true);
+                }
+            }
             "gameBan" => {
                 if let Some(who) = self.subject_of(subject, now) {
                     // The game's words are the description: no "Reason" field saying "Kicked by the game" with them again.

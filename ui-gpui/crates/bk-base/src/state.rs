@@ -834,6 +834,7 @@ pub struct SettingsDto {
     pub anti_afk: bool,
     pub anti_afk_minutes: i32,
     pub anti_afk_key: String,
+    pub auto_solve_captcha: bool,
     pub roblox_config: RobloxConfigDto,
     pub recent_games: Vec<SavedGameDto>,
     pub pinned_games: Vec<SavedGameDto>,

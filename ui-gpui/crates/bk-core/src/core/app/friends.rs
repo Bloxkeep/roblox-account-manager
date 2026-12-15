@@ -219,7 +219,7 @@ impl App {
 
     /// A check solved and handed to Roblox, to carry on the request asked again; None when closed unsolved.
     pub async fn pass_check(self: &Rc<Self>, account: &Account, check: &JoinChallenge) -> Res<Option<JoinChallenge>> {
-        let Some(answer) = self.answer_check(account, check).await? else { return Ok(None) };
+        let Some(answer) = self.answer_check(account, check, false).await? else { return Ok(None) };
         let solved = JoinChallenge { metadata_json: answer, ..check.clone() };
         let (account_realm, cookie, sent) = (account.realm.clone(), account.cookie.clone(), solved.clone());
         match rt::blocking(move || roblox_api::continue_challenge(&account_realm, &cookie, &sent, &Cancel::new())).await {

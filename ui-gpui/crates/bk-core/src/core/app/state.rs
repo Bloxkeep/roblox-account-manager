@@ -584,6 +584,7 @@ impl App {
             anti_afk: s.anti_afk,
             anti_afk_minutes: s.anti_afk_minutes,
             anti_afk_key: s.anti_afk_key.clone(),
+            auto_solve_captcha: s.auto_solve_captcha,
             roblox_config: RobloxConfigDto { mode: c.mode.clone(), graphics: c.graphics, fps: c.fps, volume: c.volume },
             recent_games: s.recent_games.iter().map(|g| self.saved_game_dto(g)).collect::<Vec<_>>(),
             pinned_games: s.pinned_games.iter().map(|g| self.saved_game_dto(g)).collect::<Vec<_>>(),
