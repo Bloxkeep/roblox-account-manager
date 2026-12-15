@@ -989,8 +989,10 @@ fn title(text: String, sub: Option<String>) -> Div {
 
 /// A row of the account card: what, and its value (words, or a state word), a hairline above all but the first.
 fn row(i: usize, what: String, value: AnyElement) -> Div {
+    // At least a line's height, taller when its value is (2-step's two ways, a box being edited, recovery codes).
     div()
-        .h(px(52.))
+        .min_h(px(52.))
+        .py(px(8.))
         .px(px(20.))
         .flex()
         .items_center()

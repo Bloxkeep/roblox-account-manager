@@ -1618,7 +1618,13 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
     };
     // Offline: the card sits on the page ground, faded.
     let dim = is_friend && f.kind == 0 && root.friends.card_menu != Some(user);
-    let base = div()
+    // Its ground is a block's (kit::block_of): with glass on the blocks, the frosted picture. The theme's plain PANEL or
+    // RAISED was see-through on a picture theme, and the whole card faded for an offline friend: the sharp picture (its
+    // trees, flowers and water lines) showed through the words as if drawn over them. Offline then fades only the face
+    // and the words, never the glass.
+    let glass = crate::theme::glass_blocks();
+    let fade = dim && glass;
+    let base = crate::kit::block_of(R_L, c(if dim { PANEL } else { RAISED }))
         .w(px(w))
         .min_h(px(FRIEND_H))
         .py(px(10.))
@@ -1627,12 +1633,8 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
         .flex()
         .items_center()
         .gap(px(12.))
-        .rounded(px(R_L))
-        .bg(c(if dim { PANEL } else { RAISED }))
-        .border_1()
-        .border_color(c(LINE))
         // (A card with its menu open stays whole: the menu would fade with it.)
-        .when(dim, |d| d.opacity(0.7))
+        .when(dim && !glass, |d| d.opacity(0.7))
         // The face in a ring of where they are (green in a game, blue online), the web page's .avatar; their first
         // letter on a colour of their own while Roblox gives no picture.
         // (A click on the face opens their profile, on every card: the request cards' lone person icon at the right
@@ -1646,6 +1648,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
                 .rounded_full()
                 .p(px(2.))
                 .bg(ring)
+                .when(fade, |d| d.opacity(0.7))
                 .cursor_pointer()
                 .hover(|d| d.opacity(0.85))
                 .tooltip({
@@ -1677,6 +1680,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
                 .flex()
                 .flex_col()
                 .gap(px(2.))
+                .when(fade, |d| d.opacity(0.7))
                 .child({
                     // (Labels as their colour dots after the name, their names on hover: a pill took the name's room on
                     // a card this narrow; the chips over the list say which colour is which.)

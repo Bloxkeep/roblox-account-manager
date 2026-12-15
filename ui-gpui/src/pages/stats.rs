@@ -263,7 +263,7 @@ pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
         let at = e.at.unix_secs();
         let tone = entry_tone(e);
         let (when, under) = if local_day(at) == today { (crate::time::ago(now - at, &root.i18n), clock_at(root, at)) } else { (day_heading(root, local_day(at), today), clock_at(root, at)) };
-        let name = e.account.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "Bloxkeep".into());
+        let name = e.account.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| if about_roblox(e) { "Roblox".into() } else { "Bloxkeep".into() });
         list = list.child(
             div()
                 .flex()
@@ -660,6 +660,20 @@ fn name_of(root: &Root, a: &StatsAccount) -> String {
     shown.filter(|n| !n.is_empty()).unwrap_or_else(|| root.tr("stats.deleted"))
 }
 
+/// A line about Roblox itself (its client updated): Roblox's icon and name, not Bloxkeep's.
+fn about_roblox(e: &bk_base::reply::ActivityRow) -> bool {
+    e.kind == "robloxUpdated"
+}
+
+/// Roblox's own icon, `size` across (its client's, as Settings' launcher list shows it).
+fn roblox_mark(size: f32) -> Div {
+    let pic = crate::launcher_icons::of("roblox", "", "");
+    div().size(px(size)).flex_none().flex().items_center().justify_center().map(|d| match pic {
+        Some(p) => d.child(img(p).size(px(size)).rounded(px((size * 0.22).round()))),
+        None => d.child(icon("roblox", (size * 0.8).round(), c(TEXT))),
+    })
+}
+
 /// Who an activity line is about, `w` wide: the account's face and name; for a line about no account (an update, a
 /// backup, the vault) Bloxkeep's own mark and name; an account no longer in the vault gets a plain face. No line
 /// stands without one.
@@ -667,6 +681,9 @@ fn who(root: &Root, e: &bk_base::reply::ActivityRow, w: f32, cx: &mut App) -> Di
     const FACE: f32 = 20.;
     let account = e.account.as_deref().unwrap_or_default();
     let cell = div().w(px(w)).flex_none().flex().items_center().gap(px(8.)).min_w_0().text_size(px(T_M)).font_weight(FontWeight::MEDIUM);
+    if account.is_empty() && about_roblox(e) {
+        return cell.text_color(c(MUTED)).child(roblox_mark(FACE)).child("Roblox");
+    }
     if account.is_empty() {
         return cell.text_color(c(MUTED)).child(crate::crisp::mark(FACE)).child("Bloxkeep");
     }
@@ -687,6 +704,7 @@ fn entry_picture(root: &Root, e: &bk_base::reply::ActivityRow, cx: &mut App) -> 
     let face = |size: f32, cx: &mut App| match acc {
         Some(a) => face_of(a, size, cx),
         None if e.account.as_deref().is_some_and(|n| !n.is_empty()) => div().size(px(size)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("user", (size * 0.6).round(), c(MUTED))),
+        None if about_roblox(e) => roblox_mark(size),
         None => div().size(px(size)).flex_none().flex().items_center().justify_center().child(crate::crisp::mark(size)),
     };
     let base = div().size(px(SIZE)).flex_none().relative();
