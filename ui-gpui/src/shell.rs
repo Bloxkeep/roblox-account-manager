@@ -5612,13 +5612,14 @@ impl Root {
         // (Glass on the blocks only: nothing frosted behind the panels and the rail, each block is its own glass.)
         let frost = if crate::theme::glass_blocks() { None } else { crate::scene::frost(0., window, cx) };
         let intro = self.intro_seen();
+        let frost = frost.map(|f| ground_in("ground-in-rail", intro, true, f));
         parts::begin(me, &self.live).children(frost).child(app_in("app-in-rail", intro, true, self.rail(window, cx))).child(parts::end()).into_any_element()
     }
 
     /// The top bar (parts::TopPart), with its glass when the frame made one.
     fn top_part(&mut self, me: EntityId, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let f = self.frame;
-        let glass = self.top_glass.take();
+        let glass = self.top_glass.take().map(|g| ground_in("ground-in-top", self.intro_seen(), true, g));
         parts::begin(me, &self.live).children(glass).child(app_in("app-in-top", self.intro_seen(), false, self.top(f.with_side, f.locked || f.lost, cx))).child(parts::end()).into_any_element()
     }
 
@@ -5682,6 +5683,7 @@ impl Root {
         };
         let strip = if f.with_side || self.locked() || self.lost { None } else { self.drop_strip(cx) };
         let frost = if f.locked || crate::theme::glass_blocks() { None } else { crate::scene::frost(R_PANEL, window, cx) };
+        let frost = frost.map(|g| ground_in("ground-in-page", self.intro_seen(), !pages::lock::opening_plays(self), g));
         parts::begin(me, &self.live)
             .flex()
             .flex_col()
@@ -5715,6 +5717,7 @@ impl Root {
     /// The accounts' column beside Home (parts::SidePart). With glass on the blocks only it is one of the blocks.
     fn side_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let frost = if crate::theme::glass_blocks() { Some(crate::kit::glass_pane(R_PANEL)) } else { crate::scene::frost(R_PANEL, window, cx) };
+        let frost = frost.map(|g| ground_in("ground-in-side", self.intro_seen(), true, g));
         parts::begin(me, &self.live)
             .child(crate::scene::on_page(true))
             .children(frost)

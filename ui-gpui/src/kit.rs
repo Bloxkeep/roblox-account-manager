@@ -1735,6 +1735,19 @@ pub fn app_in_or_not(scope: &'static str, intro: Option<u32>, fill: bool, fade: 
     }
 }
 
+/// A part's own ground (its frosted picture, its glass) as the app opens: unseen until the part's words come in, then
+/// in the same fade (`app_in`; `fade` false: there at once, as `app_in_or_not`). Left out of it, the empty panels
+/// stood under the opening's bricks before anything was on them.
+pub fn ground_in(scope: &'static str, intro: Option<u32>, fade: bool, el: AnyElement) -> AnyElement {
+    let d = div().absolute().inset_0().child(el);
+    match intro {
+        None => d.opacity(0.).into_any_element(),
+        Some(n) => d
+            .with_animation(ElementId::NamedInteger(scope.into(), n as u64), after(0., ENTER_MS, |t| bezier(0., 0., 0., 1., t)), move |d, t| d.opacity(if fade { t.clamp(0., 1.) } else { 1. }))
+            .into_any_element(),
+    }
+}
+
 /// A block that comes into a column after the rest is drawn (Home's Recap banner, once its month is worked out): it
 /// opens from nothing to its height, fading in as it does, and the `gap` after it opens with it, so what lies below
 /// slides down instead of jumping (it pushed Home's games down in one frame). `most`: the most it is high. Plays the
