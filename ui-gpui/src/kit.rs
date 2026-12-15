@@ -2595,6 +2595,53 @@ pub fn small_note(text: String) -> Div {
 }
 
 /// A whole number with its thousands marked: 1.234 in Vietnamese, 1,234 in English.
+/// A number that changes while it is watched (a game's stats as reports come in): each digit in the room of the font's
+/// widest one at `size` and `weight`, centred in it, so the number keeps its width and its other digits their places as
+/// it counts. The app's font has no tabular figures (its "tnum" changes nothing), so 1s and 8s made the number grow and
+/// shrink with every report and everything beside it moved. Words without a digit, or long ones, stay plain text.
+pub fn steady_number(text: impl Into<SharedString>, size: f32, weight: FontWeight, cx: &App) -> AnyElement {
+    let text: SharedString = text.into();
+    if !text.chars().any(|ch| ch.is_ascii_digit()) || text.chars().count() > 24 {
+        return div().min_w_0().truncate().child(text).into_any_element();
+    }
+    let digit_w = digit_room(size, weight, cx);
+    let mut row = div().flex().flex_none().items_baseline().whitespace_nowrap();
+    let mut run = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            if !run.is_empty() {
+                row = row.child(div().flex_none().child(std::mem::take(&mut run)));
+            }
+            row = row.child(div().flex_none().w(px(digit_w)).flex().justify_center().child(ch.to_string()));
+        } else {
+            run.push(ch);
+        }
+    }
+    if !run.is_empty() {
+        row = row.child(div().flex_none().child(run));
+    }
+    row.into_any_element()
+}
+
+/// The widest digit's advance in the app's font at `size` and `weight`, measured once for each.
+fn digit_room(size: f32, weight: FontWeight, cx: &App) -> f32 {
+    thread_local! {
+        static ROOM: std::cell::RefCell<Vec<((u32, u32), f32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let key = (size.to_bits(), weight.0.to_bits());
+    if let Some(w) = ROOM.with(|r| r.borrow().iter().find(|(k, _)| *k == key).map(|(_, w)| *w)) {
+        return w;
+    }
+    let ts = cx.text_system();
+    let mut f = gpui_kit::font(FONT);
+    f.weight = weight;
+    let id = ts.resolve_font(&f);
+    let w = ('0'..='9').filter_map(|d| ts.advance(id, px(size), d).ok()).map(|a| f32::from(a.width)).fold(0f32, f32::max);
+    let w = if w > 0. { w } else { size * 0.62 };
+    ROOM.with(|r| r.borrow_mut().push((key, w)));
+    w
+}
+
 pub fn thousands(n: i64) -> String {
     crate::lang::cur().thousands(n)
 }

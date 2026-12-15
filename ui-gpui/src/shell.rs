@@ -261,6 +261,7 @@ pub struct Root {
     /// A community's new shout (profile/own.rs: Manage).
     pub club_shout: Entity<InputState>,
     pub rs_pw_new: Entity<InputState>,
+    pub rs_mail_new: Entity<InputState>,
     /// Roblox settings: the social links being edited (Facebook, X, YouTube, Twitch).
     pub rs_links: [Entity<InputState>; 4],
     /// A private server's name: the one being bought (pages/servers.rs) or renamed (pages/owned.rs).
@@ -675,6 +676,7 @@ impl Root {
         let rs_pw_now = mk("rs.pwNow", window, cx);
         let club_shout = mk("club.shoutHint", window, cx);
         let rs_pw_new = mk("rs.pwNew", window, cx);
+        let rs_mail_new = mk("rs.mailNew", window, cx);
         for b in [&rs_pw_now, &rs_pw_new] {
             b.update(cx, |s, cx| s.set_masked(true, window, cx));
         }
@@ -887,6 +889,7 @@ impl Root {
             rs_pw_now,
             club_shout,
             rs_pw_new,
+            rs_mail_new,
             rs_links,
             ps_name,
             inbox: Default::default(),

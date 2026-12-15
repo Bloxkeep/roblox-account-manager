@@ -1338,7 +1338,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                         .gap_x(px(8.))
                         .gap_y(px(4.))
                         // (The number whole: its change goes under it when the tile is narrow.)
-                        .child(div().flex_none().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(tile.text.clone()))
+                        .child(div().flex_none().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(steady_number(tile.text.clone(), 24., FontWeight::BOLD, cx)))
                         .when_some(tile.change, |d, (words, tone)| d.child(change_badge(words, tone))),
                 )
                 .child(div().mt(px(5.)).truncate().text_size(px(T_S)).font_features(tnum()).text_color(c(if tile.sub_bad { BAD } else { MUTED })).child(tile.sub))
@@ -1762,7 +1762,7 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().truncate().text_size(px(28.)).line_height(px(32.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(words))
+                        .child(div().min_w_0().overflow_hidden().text_size(px(28.)).line_height(px(32.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(steady_number(words, 28., FontWeight::BOLD, cx)))
                         .child(div().truncate().text_size(px(11.)).text_color(c(MUTED)).child(game_stats::label(trend))),
                 )
                 // (This session's change, said as such: the tiles above count the span picked, not the session.)
@@ -1954,7 +1954,7 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
                         .justify_end()
                         .gap(px(8.))
                         .when_some(gain, |d, g| d.child(change_badge(signed(g), if g > 0. { OK } else { BAD })))
-                        .child(div().min_w_0().truncate().text_size(px(if on { 14. } else { T_M })).line_height(px(18.)).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).font_features(tnum()).text_color(c(tone)).child(words)),
+                        .child(div().min_w_0().overflow_hidden().text_size(px(if on { 14. } else { T_M })).line_height(px(18.)).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(c(tone)).child(steady_number(words, if on { 14. } else { T_M }, if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }, cx))),
                 );
             }
             if trend_w > 0. {

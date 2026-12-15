@@ -1181,7 +1181,7 @@ fn list_pane(root: &Root, k: &Ctx, chosen: Option<&str>, suggested: &[setup::See
                     .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(crate::game_stats::label(&name)))
                     .child(div().truncate().text_size(px(T_S)).text_color(if seen_now && !k.same_name(x) { c(MUTED) } else { c(WARN) }).child(row_note(root, k, x))),
             )
-            .child(div().max_w(px(130.)).flex_none().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(if seen_now { c(TEXT) } else { c(DIM) }).child(value))
+            .child(div().max_w(px(130.)).flex_none().overflow_hidden().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(if seen_now { c(TEXT) } else { c(DIM) }).child(crate::kit::steady_number(value, T_M, FontWeight::SEMIBOLD, cx)))
             .child(icon("chevronRight", 14., c(DIM)))
             .on_mouse_move(cx.listener(move |r, ev: &MouseMoveEvent, _, cx| {
                 let Some(d) = r.farm_hub.drag.as_mut() else { return };
@@ -1384,7 +1384,7 @@ fn props(root: &Root, k: &Ctx, x: &setup::Seen, w: f32, cx: &mut Context<Root>) 
         .flex_col()
         .gap(px(6.))
         .child(div().flex().items_center().gap(px(8.)).child(k.look.mark(&name, 18., cx)).child(div().min_w_0().truncate().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(crate::game_stats::label(&name))))
-        .child(div().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(if pv.total.is_some() { c(TEXT) } else { c(DIM) }).child(pv.total.clone().unwrap_or_else(|| "—".into())))
+        .child(div().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).text_color(if pv.total.is_some() { c(TEXT) } else { c(DIM) }).child(crate::kit::steady_number(pv.total.clone().unwrap_or_else(|| "—".into()), 24., FontWeight::BOLD, cx)))
         .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(of_n));
     const EACH_N: usize = 6;
     let mut each = div().flex().flex_col();

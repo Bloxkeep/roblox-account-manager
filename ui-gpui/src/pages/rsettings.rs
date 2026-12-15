@@ -94,6 +94,9 @@ pub struct Data {
     /// Password change: the boxes open, a change on its way.
     pw_edit: bool,
     pw_busy: bool,
+    /// Email change: the boxes open, a change on its way.
+    mail_edit: bool,
+    mail_busy: bool,
     /// 2-step ways on Roblox (mediaType, on), None while read; a change on its way; the way whose Turn off waits for a
     /// second click; a change waiting for the password to be typed (none kept in Bloxkeep): (mediaType, on); and the
     /// recovery codes Roblox gave when the authenticator was turned on, shown once.
@@ -660,6 +663,43 @@ fn save_password(r: &mut Root, cx: &mut Context<Root>) {
     );
 }
 
+/// The address typed made the account's email on Roblox (with the password typed, else the one kept in Bloxkeep); it
+/// shows as not verified until the link Roblox sends there is opened.
+fn save_email(r: &mut Root, cx: &mut Context<Root>) {
+    let new = r.rs_mail_new.read(cx).value().trim().to_string();
+    if new.is_empty() || r.rset.mail_busy {
+        return;
+    }
+    r.rset.mail_busy = true;
+    cx.notify();
+    with_password(
+        r,
+        move |r, now, cx| {
+            let Some((_, user, cookie)) = friends::signed(r) else { return };
+            let n2 = new.clone();
+            let rx = roblox::run(move || roblox::change_email(&cookie, &now, &n2));
+            reply(rx, cx, move |r, done, cx| {
+                r.rset.mail_busy = false;
+                if r.rset.of != user {
+                    return;
+                }
+                match done {
+                    Ok(()) => {
+                        if let Some(Ok(s)) = r.rset.got.as_mut() {
+                            s.email = Some((new, false));
+                        }
+                        r.rset.mail_edit = false;
+                        r.toast = Some((r.tr("rs.mailDone"), "ok".into()));
+                    }
+                    Err(why) => said_err(r, why),
+                }
+                cx.notify();
+            });
+        },
+        cx,
+    );
+}
+
 /// A 2-step change with the account's password: the authenticator turned on (Roblox's key read by the app for its code
 /// now, then kept in Bloxkeep so the codes fill in at sign-in; the recovery codes shown once), or a way turned off,
 /// or email turned on.
@@ -1133,20 +1173,62 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                 .into_any_element(),
         },
     ));
+    // Email: what Roblox has, and Change (the new address and the password, filled from Bloxkeep when kept there).
+    let kept_pw = viewer.is_some_and(|a| a.has_password);
+    let mail_now = match &s.email {
+        // (Names hidden: an email names its owner as a name does.)
+        Some((mail, _)) if !mail.is_empty() && root.hides_names() => badge(root.tr("rs.hidden"), Tone::Muted).into_any_element(),
+        Some((mail, ok)) if !mail.is_empty() => div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(10.))
+            .child(words(mail.clone()))
+            .child(badge(root.tr(if *ok { "rs.verified" } else { "rs.unverified" }), if *ok { Tone::Ok } else { Tone::Warn }))
+            .into_any_element(),
+        Some(_) => badge(root.tr("rs.none"), Tone::Muted).into_any_element(),
+        None => dash(),
+    };
     rows.push((
         root.tr("rs.email"),
-        match &s.email {
-            // (Names hidden: an email names its owner as a name does.)
-            Some((mail, _)) if !mail.is_empty() && root.hides_names() => badge(root.tr("rs.hidden"), Tone::Muted).into_any_element(),
-            Some((mail, ok)) if !mail.is_empty() => div()
+        if rs.mail_edit {
+            div()
                 .flex()
+                .flex_col()
+                .gap(px(8.))
+                .w(px(320.))
+                .child(field(&root.rs_mail_new, Some("message")))
+                .when(!kept_pw, |d| d.child(field(&root.rs_pw_now, Some("lock"))))
+                .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(if kept_pw { "rs.mailKept" } else { "rs.mailNote" })))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(Button::new("rs-mail-save", root.tr("rs.save")).primary().small().disabled(rs.mail_busy).on_click(cx.listener(|r, _, _, cx| save_email(r, cx))))
+                        .child(Button::new("rs-mail-no", root.tr("gp.cancel")).quiet().small().on_click(cx.listener(|r, _, _, cx| {
+                            r.rset.mail_edit = false;
+                            cx.notify();
+                        }))),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .min_w_0()
                 .items_center()
                 .gap(px(10.))
-                .child(words(mail.clone()))
-                .child(badge(root.tr(if *ok { "rs.verified" } else { "rs.unverified" }), if *ok { Tone::Ok } else { Tone::Warn }))
-                .into_any_element(),
-            Some(_) => badge(root.tr("rs.none"), Tone::Muted).into_any_element(),
-            None => dash(),
+                .child(mail_now)
+                .when(s.email.is_some(), |d| {
+                    d.child(Button::new("rs-mail-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(|r, _, window, cx| {
+                        r.rset.mail_edit = true;
+                        r.rset.pw_edit = false;
+                        for b in [r.rs_mail_new.clone(), r.rs_pw_now.clone()] {
+                            b.update(cx, |s, cx| s.set_value("", window, cx));
+                        }
+                        cx.notify();
+                    })))
+                })
+                .into_any_element()
         },
     ));
     rows.push((
@@ -1270,7 +1352,6 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
         rows.push((root.tr("rs.rlang"), div().relative().flex().child(button).child(popup(PopAt::BelowRight(TOOL_H + 4.), "rs-rlang-pop", open, menu)).into_any_element()));
     }
     // Password: Change (the one now, filled from Bloxkeep when kept there, and the new one); saved in Bloxkeep too.
-    let kept_pw = viewer.is_some_and(|a| a.has_password);
     rows.push((
         root.tr("rs.pw"),
         if rs.pw_edit {
@@ -1301,6 +1382,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                 .child(badge(root.tr(if kept_pw { "rs.pwSaved" } else { "rs.pwNotSaved" }), Tone::Muted))
                 .child(Button::new("rs-pw-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(|r, _, window, cx| {
                     r.rset.pw_edit = true;
+                    r.rset.mail_edit = false;
                     for b in [r.rs_pw_now.clone(), r.rs_pw_new.clone()] {
                         b.update(cx, |s, cx| s.set_value("", window, cx));
                     }

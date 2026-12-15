@@ -6104,6 +6104,12 @@ pub fn change_password(cookie: &str, current: &str, new: &str) -> Result<(), Str
     send_said("POST", "https://auth.roblox.com/v2/user/passwords/change", &serde_json::json!({ "currentPassword": current, "newPassword": new }), cookie).map(|_| ())
 }
 
+/// The account's email changed (accountsettings v1 email, as Roblox's API reference has it: the password and the new
+/// address; Roblox then sends a link to the new address to verify it). Roblox checks both and says what is wrong.
+pub fn change_email(cookie: &str, password: &str, email: &str) -> Result<(), String> {
+    send_said("POST", "https://accountsettings.roblox.com/v1/email", &serde_json::json!({ "password": password, "emailAddress": email }), cookie).map(|_| ())
+}
+
 /// The 2-step ways Roblox has on for the account (twostepverification v1 configuration: methods[], mediaType Email 0,
 /// SMS 1, Authenticator 2, RecoveryCode 3, SecurityKey 4, CrossDevice 5, Password 6, Passkey 7), as (mediaType, on).
 pub fn two_step(cookie: &str, user: i64) -> Result<Vec<(i64, bool)>, String> {
