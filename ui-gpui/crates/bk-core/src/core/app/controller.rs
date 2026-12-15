@@ -408,6 +408,8 @@ macro_rules! native_replies {
     )*}
 }
 native_replies!(bool, String, Guid,
+    reply::PlayStats,
+    reply::RecapData,
     reply::GameCodes,
     reply::GameDetails,
     reply::ServerPage,

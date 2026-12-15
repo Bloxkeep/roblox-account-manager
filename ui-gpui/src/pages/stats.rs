@@ -10,11 +10,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{prelude::*, *};
 use gpui_kit::component::input::{InputEvent, InputState};
-use serde_json::{Value, json};
+use bk_base::reply::{PlayStats, StatsAccount};
+use serde_json::json;
 
 use crate::{images, kit::*, shell::Root, theme::*};
-use crate::val::s;
-use crate::val::arr;
 use crate::time::{civil, day_long, day_short, dm, weekday};
 use crate::ask::answer;
 
@@ -30,7 +29,6 @@ pub enum Tab {
 const PERIODS: [i64; 3] = [1, 7, 30];
 const GROUPS: [&str; 5] = ["play", "drops", "schedule", "signin", "updates"];
 const PAGE: i64 = 100;
-const NO_PRESET: &str = "00000000-0000-0000-0000-000000000000";
 const REFRESH: Duration = Duration::from_secs(30);
 /// Home shows this many of the newest events.
 const HOME_ROWS: i64 = 6;
@@ -40,7 +38,7 @@ pub struct Data {
     pub days: i64,
     /// One game's figures only (picked on the games' boxes), by its key.
     pub game: Option<String>,
-    pub data: Option<Value>,
+    pub data: Option<PlayStats>,
     failed: bool,
     seq: u64,
     /// 7 and 30 days: the account whose own timeline is open under the cards.
@@ -167,11 +165,9 @@ impl Default for Data {
     }
 }
 
-fn int(v: &Value, k: &str) -> i64 {
-    v.get(k).and_then(Value::as_f64).map(|x| x.round() as i64).unwrap_or(0)
-}
-fn secs(v: &Value, k: &str) -> i64 {
-    crate::time::iso_secs(s(v, k)).unwrap_or(0)
+/// A moment of the figures in seconds since 1970 (0 when not given).
+fn secs(at: Option<bk_base::base::Stamp>) -> i64 {
+    at.map_or(0, |t| t.unix_secs())
 }
 
 // ───────────────────────── asking the app ─────────────────────────
@@ -304,13 +300,13 @@ fn load_stats(r: &mut Root, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
     r.stats.seq += 1;
     let mine = r.stats.seq;
-    let rx = link.call(Cmd::PlayStats { game: r.stats.game.as_deref().map(str::to_string), days: r.stats.days as i64 });
+    let rx = link.typed::<PlayStats>(Cmd::PlayStats { game: r.stats.game.as_deref().map(str::to_string), days: r.stats.days as i64 });
     answer(rx, cx, move |r, got, cx| {
         if r.stats.seq != mine {
             return;
         }
         match got {
-            Ok(Ok(v)) if v.is_object() => {
+            Ok(Ok(v)) => {
                 r.stats.data = Some(v);
                 r.stats.failed = false;
                 // BLOXKEEP_SHOT_SCROLL=900: a shot of the page scrolled down that far, once there is something to scroll.
@@ -496,7 +492,7 @@ pub fn stats(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let st = &root.stats;
     let on_stats = st.tab == Tab::Stats;
     let data = st.data.as_ref();
-    let never = data.is_some_and(|d| int(d, "sessions") == 0 && !d.get("recorded").and_then(Value::as_bool).unwrap_or(false));
+    let never = data.is_some_and(|d| d.sessions == 0 && !d.recorded);
 
     let switch = Segmented::new(
         "st-tab",
@@ -629,10 +625,10 @@ fn empty(icon_name: &'static str, title: String, text: Option<String>) -> Div {
 }
 
 /// An account's name as the page shows it: names hidden, the list's own "Account N"; a deleted account its old name.
-fn name_of(root: &Root, a: &Value) -> String {
+fn name_of(root: &Root, a: &StatsAccount) -> String {
     let hide = root.state.hide_names;
-    let id = s(a, "id");
-    let shown = if hide { root.accounts().iter().find(|x| x.id.as_str() == id).map(|x| x.label.as_str().to_string()) } else { Some(s(a, "label").to_string()) };
+    let id = a.id.to_string();
+    let shown = if hide { root.accounts().iter().find(|x| x.id.as_str() == id).map(|x| x.label.as_str().to_string()) } else { a.label.clone() };
     shown.filter(|n| !n.is_empty()).unwrap_or_else(|| root.tr("stats.deleted"))
 }
 
@@ -655,10 +651,10 @@ fn who(root: &Root, e: &bk_base::reply::ActivityRow, w: f32, cx: &mut App) -> Di
 }
 
 /// An account's picture; a deleted account's is a plain figure (its old picture may be someone else's by now).
-fn face(a: &Value, size: f32, cx: &mut App) -> Div {
-    let deleted = a.get("deleted").and_then(Value::as_bool).unwrap_or(false);
-    let name = ["label", "alias", "displayName", "username"].iter().map(|k| s(a, k)).find(|n| !n.is_empty()).unwrap_or_default();
-    face_parts(deleted, s(a, "avatarUrl"), || crate::pages::accounts::letter(name, s(a, "id")), size, cx)
+fn face(a: &StatsAccount, size: f32, cx: &mut App) -> Div {
+    let name = [a.label.as_deref(), a.username.as_deref()].into_iter().flatten().find(|n| !n.is_empty()).unwrap_or_default();
+    let id = a.id.to_string();
+    face_parts(a.deleted, a.avatar_url.as_deref().unwrap_or_default(), || crate::pages::accounts::letter(name, &id), size, cx)
 }
 
 /// `face` for one of the app's accounts.
@@ -734,8 +730,8 @@ fn figures(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         }
         return waiting_figures(w);
     };
-    if int(d, "sessions") == 0 {
-        let recorded = d.get("recorded").and_then(Value::as_bool).unwrap_or(false);
+    if d.sessions == 0 {
+        let recorded = d.recorded;
         let e = if recorded { empty("clock", root.tr("stats.emptyPeriod"), None) } else { empty("clock", root.tr("stats.emptyTitle"), Some(root.tr("stats.emptyText"))) };
         if st.game.is_some() {
             return e.child(div().mt(px(8.)).child(Button::new("st-all", root.tr("stats.allGames")).on_click(cx.listener(|r, _, _, cx| pick_game(r, None, cx)))));
@@ -778,7 +774,7 @@ fn figures(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             }))))
         });
     }
-    let hourly = d.get("hourly").and_then(Value::as_bool).unwrap_or(false);
+    let hourly = d.hourly;
     let mut page = div().flex().flex_col().gap(px(GRID_GAP)).child(tiles(root, d, w));
     let drops = drops(root, d, cx);
     if hourly {
@@ -810,7 +806,7 @@ fn figures(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                 )
                 .child(timeline(root, d, None, w - 42., cx)),
         );
-        if !arr(d, "heat").is_empty() {
+        if d.heat.as_ref().is_some_and(|h| !h.is_empty()) {
             page = page.child(heat(root, d, w));
         }
         page = page.children(drops);
@@ -1011,10 +1007,10 @@ fn pick_game(r: &mut Root, key: Option<String>, cx: &mut Context<Root>) {
 }
 
 /// Play time, accounts played, drops, the longest stay; the first and third with the change from the period before.
-fn tiles(root: &Root, d: &Value, w: f32) -> Div {
-    let hourly = d.get("hourly").and_then(Value::as_bool).unwrap_or(false);
-    let period = if hourly { 1 } else { Some(int(d, "days")).filter(|n| *n > 0).unwrap_or(arr(d, "buckets").len() as i64) };
-    let prev = d.get("previous").filter(|p| p.is_object());
+fn tiles(root: &Root, d: &PlayStats, w: f32) -> Div {
+    let hourly = d.hourly;
+    let period = if hourly { 1 } else { Some(d.days as i64).filter(|n| *n > 0).unwrap_or(d.buckets.len() as i64) };
+    let prev = d.previous.as_ref();
     let change = |now: i64, before: Option<i64>, more_is_good: bool| -> Option<Div> {
         let before = before.filter(|b| *b > 0)?;
         let pct = ((now - before) as f64 / before as f64 * 100.).round() as i64;
@@ -1036,10 +1032,10 @@ fn tiles(root: &Root, d: &Value, w: f32) -> Div {
         })
     };
     let all = root.accounts().len() as i64;
-    let played_n = arr(d, "accounts").iter().filter(|a| int(a, "seconds") > 0 && !a.get("deleted").and_then(Value::as_bool).unwrap_or(false)).count() as i64;
-    let longest = d.get("longest").filter(|l| l.is_object());
-    let total = int(d, "totalSeconds");
-    let kicks = int(d, "kicks");
+    let played_n = d.accounts.iter().filter(|a| a.seconds > 0 && !a.deleted).count() as i64;
+    let longest = d.longest.as_ref();
+    let total = d.total_seconds;
+    let kicks = d.kicks as i64;
     // The period's play time leads (twice as wide, its figure at title size); the others follow, their figures smaller,
     // what they compare with muted under them.
     let tile = |hero: bool, label: String, value: Div, sub: Option<Div>, aside: Option<Div>| {
@@ -1069,8 +1065,7 @@ fn tiles(root: &Root, d: &Value, w: f32) -> Div {
     // bright, so the width says something (review 6.3). Over a day, a bar per hour (none brighter); over 30 days, the bars
     // thinner.
     let spark = {
-        let b = arr(d, "buckets");
-        let mut sec: Vec<i64> = b.iter().map(|x| int(x, "seconds")).collect();
+        let mut sec: Vec<i64> = d.buckets.iter().map(|x| x.seconds).collect();
         // Today's hours still to come are not drawn (they read as hours with no play).
         if hourly {
             while sec.last() == Some(&0) {
@@ -1089,13 +1084,13 @@ fn tiles(root: &Root, d: &Value, w: f32) -> Div {
         })
     };
     let long_sub = longest.map(|l| {
-        let id = s(l, "account");
+        let id = l.account.to_string();
         let who = root.accounts().iter().find(|a| a.id.as_str() == id);
         let hide = root.state.hide_names;
-        let name = if hide { who.map(|a| a.label.as_str().to_string()) } else { Some(s(l, "label").to_string()) }
+        let name = if hide { who.map(|a| a.label.as_str().to_string()) } else { l.label.clone() }
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| root.tr("stats.deleted"));
-        let text = [name, s(l, "game").to_string()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
+        let text = [name, l.game.clone().unwrap_or_default()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
         div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(text)
     });
     div()
@@ -1103,7 +1098,7 @@ fn tiles(root: &Root, d: &Value, w: f32) -> Div {
         .flex_wrap()
         .gap(px(GRID_GAP))
         .when(w < 700., |d| d.flex_col())
-        .child(tile(true, root.tr("stats.total"), div().child(played(root, total)), change(total, prev.map(|p| int(p, "totalSeconds")), true), spark))
+        .child(tile(true, root.tr("stats.total"), div().child(played(root, total)), change(total, prev.map(|p| p.total_seconds), true), spark))
         .child(
             div()
                 .when(w >= 700., |d| d.flex_basis(px(0.)).flex_grow(3.))
@@ -1130,47 +1125,46 @@ fn tiles(root: &Root, d: &Value, w: f32) -> Div {
             }),
             None,
         ))
-        .child(tile(false, root.tr("stats.kicks"), div().child(thousands(kicks)), change(kicks, prev.map(|p| int(p, "kicks")), false), None))
-        .child(tile(false, root.tr("stats.longest"), div().child(longest.map(|l| played(root, int(l, "seconds"))).unwrap_or("—".into())), long_sub, None)),
+        .child(tile(false, root.tr("stats.kicks"), div().child(thousands(kicks)), change(kicks, prev.map(|p| p.kicks as i64), false), None))
+        .child(tile(false, root.tr("stats.longest"), div().child(longest.map(|l| played(root, l.seconds)).unwrap_or("—".into())), long_sub, None)),
         )
 }
 
 /// Each account's stays from the period's start up to now (two hours at least), each in its game's colour with its icon
 /// (its name too where it fits), a red end where one dropped. Today every account's; `only` one account's.
-fn timeline(root: &Root, d: &Value, only: Option<&str>, w: f32, cx: &mut Context<Root>) -> Div {
-    let hourly = d.get("hourly").and_then(Value::as_bool).unwrap_or(false);
-    let since = secs(d, "since");
+fn timeline(root: &Root, d: &PlayStats, only: Option<&str>, w: f32, cx: &mut Context<Root>) -> Div {
+    let hourly = d.hourly;
+    let since = secs(d.since);
     let now = crate::time::now_secs();
     let span = (now - since).max(2 * 3600) as f32;
     let at = |t: i64| ((t - since) as f32 / span).clamp(0., 1.);
     let name_w = if only.is_some() { 0. } else { 150. };
     let track_w = (w - name_w - if only.is_some() { 0. } else { 12. }).max(100.);
-    let accounts = arr(d, "accounts");
-    let icons = d.get("icons");
+    let accounts = &d.accounts;
+    let icons = &d.icons;
     let mut rows = div().flex().flex_col().gap(px(8.));
     let mut any_drop = false;
-    for (k, row) in arr(d, "timeline").iter().enumerate() {
-        let id = s(row, "id");
-        if only.is_some_and(|o| o != id) {
+    for (k, row) in d.timeline.iter().enumerate() {
+        if only.is_some_and(|o| o != row.id.to_string()) {
             continue;
         }
-        let Some(a) = accounts.iter().find(|x| s(x, "id") == id) else { continue };
+        let Some(a) = accounts.iter().find(|x| x.id == row.id) else { continue };
         let mut track = div().relative().h(px(24.)).w(px(track_w)).rounded(px(6.)).bg(ca(WHITE, 0.04));
         // Where stays dropped: drawn over every stay once they are all down, as the stay after a drop (a rejoin a
         // minute later) starts where it ended and would cover a mark drawn inside the one that dropped.
         let mut drop_at: Vec<f32> = Vec::new();
-        for (i, seg) in arr(row, "segments").iter().enumerate() {
-            let (from, to) = (secs(seg, "from"), secs(seg, "to"));
+        for (i, seg) in row.segments.iter().enumerate() {
+            let (from, to) = (secs(seg.from), secs(seg.to));
             let (x0, x1) = (at(from), at(to));
             let seg_w = ((x1 - x0) * track_w).max(3.);
-            let key = s(seg, "game");
-            let dropped = !s(seg, "reason").is_empty();
+            let key = seg.game.as_str();
+            let dropped = seg.reason.as_deref().is_some_and(|r| !r.is_empty());
             any_drop |= dropped;
-            let pic = icons.and_then(|m| m.get(key)).and_then(Value::as_str).filter(|_| seg_w >= 26.).and_then(|u| images::pic(u, cx));
-            let name = s(seg, "name").to_string();
+            let pic = icons.get(key).filter(|_| seg_w >= 26.).and_then(|u| images::pic(u, cx));
+            let name = seg.name.clone().unwrap_or_default();
             let mut tip = vec![name.clone(), format!("{} – {}", stay_clock(root, hourly, from), stay_clock(root, hourly, to)), played(root, to - from)];
             if dropped {
-                tip.push(root.tr(&format!("stats.why.{}", s(seg, "reason"))));
+                tip.push(root.tr(&format!("stats.why.{}", seg.reason.as_deref().unwrap_or_default())));
             }
             let tip: SharedString = tip.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ").into();
             track = track.child(
@@ -1221,7 +1215,7 @@ fn timeline(root: &Root, d: &Value, only: Option<&str>, w: f32, cx: &mut Context
         );
     }
     // The hours (today) or days under the tracks.
-    let buckets = arr(d, "buckets");
+    let buckets = &d.buckets;
     let hours = span / 3600.;
     let every = if hourly {
         if hours <= 6. { 1 } else if hours <= 12. { 2 } else if hours <= 18. { 3 } else { 6 }
@@ -1232,7 +1226,7 @@ fn timeline(root: &Root, d: &Value, only: Option<&str>, w: f32, cx: &mut Context
     };
     let mut axis = div().relative().h(px(16.)).w(px(track_w)).ml(px(if only.is_some() { 0. } else { name_w + 12. }));
     for (i, b) in buckets.iter().enumerate() {
-        let start = secs(b, "start");
+        let start = secs(b.start);
         let n = if hourly { i } else { buckets.len() - 1 - i };
         if n % every != 0 || at(start) > 0.95 {
             continue;
@@ -1279,18 +1273,17 @@ struct Ring {
 /// Today: a ring per account (the most played outside), its stays as arcs in their game's colour, a red notch where one
 /// dropped, the hand at now. The middle says today's play time and the windows open now; an account pointed at in the
 /// list beside it says its own, and the other rings step back.
-fn clock(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div {
-    let since = secs(d, "since");
+fn clock(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> Div {
+    let since = secs(d.since);
     let turn = |t: i64| ((t - since) as f32 / 86400.).clamp(0., 1.);
-    let accounts = arr(d, "accounts");
-    let all_rows = arr(d, "timeline");
-    let shown: Vec<&Value> = all_rows.iter().filter(|r| accounts.iter().any(|a| s(a, "id") == s(r, "id"))).take(MAX_RINGS).collect();
+    let accounts = &d.accounts;
+    let shown: Vec<&bk_base::reply::StatsTimelineRow> = d.timeline.iter().filter(|r| accounts.iter().any(|a| a.id == r.id)).take(MAX_RINGS).collect();
     let n = shown.len().max(1) as f32;
     let band = 16_f32.min((R_OUT - R_IN) / n);
     let stroke = (band - if n > 12. { 1. } else { 2. }).max(2.);
     let now = turn(crate::time::now_secs());
     let active = root.stats.active.clone();
-    let icons = d.get("icons");
+    let icons = &d.icons;
     let k = DIAL / 400.;
 
     let mut rings = Vec::new();
@@ -1299,15 +1292,15 @@ fn clock(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div {
     let mut any_drop = false;
     for (i, row) in shown.iter().enumerate() {
         let r = R_OUT - band * i as f32 - band / 2.;
-        let dim = active.as_deref().is_some_and(|a| a != s(row, "id"));
+        let dim = active.as_deref().is_some_and(|a| a != row.id.to_string());
         let mut stays = Vec::new();
-        for seg in arr(row, "segments") {
-            let key = s(seg, "game");
-            let (a0, a1) = (turn(secs(seg, "from")), turn(secs(seg, "to")));
-            let dropped = !s(seg, "reason").is_empty();
+        for seg in &row.segments {
+            let key = seg.game.as_str();
+            let (a0, a1) = (turn(secs(seg.from)), turn(secs(seg.to)));
+            let dropped = seg.reason.as_deref().is_some_and(|r| !r.is_empty());
             any_drop |= dropped;
             if !games.iter().any(|(g, _)| g == key) {
-                games.push((key.to_string(), s(seg, "name").to_string()));
+                games.push((key.to_string(), seg.name.clone().unwrap_or_default()));
             }
             stays.push((a0, a1, game_color(key), dropped));
             // Its game's icon at the stay's start, where the arc is long and wide enough: a little over the arc's width
@@ -1315,7 +1308,7 @@ fn clock(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div {
             // the arc under it.
             let size = (stroke + 6.).min(20.);
             if stroke >= 8. && a1 - a0 > 0.05 {
-                if let Some(p) = icons.and_then(|m| m.get(key)).and_then(Value::as_str).and_then(|u| images::pic(u, cx)) {
+                if let Some(p) = icons.get(key).and_then(|u| images::pic(u, cx)) {
                     let (x, y) = dial_point(r, a0 + 0.025_f32.min((a1 - a0) / 2.));
                     marks.push(
                         img(p)
@@ -1416,7 +1409,7 @@ fn clock(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div {
                 .child(hour_mark(root, h)),
         );
     }
-    let focus = active.as_deref().and_then(|id| accounts.iter().find(|a| s(a, "id") == id));
+    let focus = active.as_deref().and_then(|id| accounts.iter().find(|a| a.id.to_string() == id));
     let windows = root.metrics(cx).roblox_count as i64;
     let middle_small = match focus {
         Some(a) => name_of(root, a),
@@ -1432,7 +1425,7 @@ fn clock(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div {
             .items_center()
             .justify_center()
             .gap(px(4.))
-            .child(div().text_size(px(T_FIG)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(played(root, focus.map_or(int(d, "totalSeconds"), |a| int(a, "seconds")))))
+            .child(div().text_size(px(T_FIG)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(played(root, focus.map_or(d.total_seconds, |a| a.seconds))))
             // As wide as the space inside the rings (the inner ring's width left "now" alone on a second line, review
             // 6.1); wrapped onto a second line rather than cut only when that is still too narrow.
             .child(div().max_w(px((inner_edge.max(R_IN) * 2. - 20.) * k)).text_center().line_height(px(16.)).line_clamp(2).text_size(px(T_S)).text_color(c(MUTED)).child(middle_small)),
@@ -1441,9 +1434,9 @@ fn clock(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div {
     // Beside it: the accounts with their drops and time, the games' key under them.
     let mut list = div().flex().flex_col().gap(px(2.));
     for (i, row) in shown.iter().enumerate() {
-        let id = s(row, "id").to_string();
-        let Some(a) = accounts.iter().find(|x| s(x, "id") == id) else { continue };
-        let kicks = int(a, "kicks");
+        let id = row.id.to_string();
+        let Some(a) = accounts.iter().find(|x| x.id == row.id) else { continue };
+        let kicks = a.kicks as i64;
         let on = active.as_deref() == Some(id.as_str());
         let kicks_tip: SharedString = root.i18n.tn("stats.kicksN", kicks, &[]).into();
         list = list.child(
@@ -1485,7 +1478,7 @@ fn clock(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div {
                             .tooltip(move |_, cx| cx.new(|_| Tip(kicks_tip.clone())).into()),
                     )
                 })
-                .child(div().flex_none().text_size(px(T_M)).text_color(c(TEXT_2)).font_features(tnum()).child(played(root, int(a, "seconds")))),
+                .child(div().flex_none().text_size(px(T_M)).text_color(c(TEXT_2)).font_features(tnum()).child(played(root, a.seconds))),
         );
     }
     let mut key = div().flex().flex_wrap().gap_x(px(14.)).gap_y(px(6.)).text_size(px(T_S)).text_color(c(TEXT_2));
@@ -1496,7 +1489,7 @@ fn clock(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div {
     if any_drop {
         key = key.child(div().flex().items_center().gap(px(6.)).child(div().w(px(3.)).h(px(10.)).rounded(px(1.)).bg(c(BAD))).child(root.tr("stats.kicks")));
     }
-    let more = all_rows.len().saturating_sub(shown.len());
+    let more = d.timeline.len().saturating_sub(shown.len());
     let wide = w >= DIAL + 300.;
     // Beside the dial it runs the dial's height: the accounts from its top, the games' key at its foot (centred, a
     // short list left the card's lower right empty, review 6.1).
@@ -1524,22 +1517,22 @@ fn stay_clock(root: &Root, hourly: bool, at: i64) -> String {
 
 /// The average play time a day over the period: from the first day played when the period starts before the records
 /// do, else over all its days.
-fn avg_day(d: &Value) -> i64 {
-    let sec: Vec<i64> = arr(d, "buckets").iter().map(|b| int(b, "seconds")).collect();
+fn avg_day(d: &PlayStats) -> i64 {
+    let sec: Vec<i64> = d.buckets.iter().map(|b| b.seconds).collect();
     let n = sec.len();
-    let first = if d.get("previous").is_some_and(Value::is_null) { sec.iter().position(|x| *x > 0) } else { Some(0) };
+    let first = if d.previous.is_none() { sec.iter().position(|x| *x > 0) } else { Some(0) };
     let counted = match first {
         Some(f) => n - f,
         None => n,
     };
-    int(d, "totalSeconds") / counted.max(1) as i64
+    d.total_seconds / counted.max(1) as i64
 }
 
 /// 7 and 30 days by hour: a row a day (today last), a cell an hour, the brighter the more windows ran in it.
-fn heat(root: &Root, d: &Value, w: f32) -> Div {
-    let heat = arr(d, "heat");
-    let most = heat.iter().flat_map(|r| r.as_array().into_iter().flatten()).filter_map(Value::as_f64).fold(0.01_f64, f64::max);
-    let first_day = local_day(secs(d, "since"));
+fn heat(root: &Root, d: &PlayStats, w: f32) -> Div {
+    let heat: &[Vec<f64>] = d.heat.as_deref().unwrap_or_default();
+    let most = heat.iter().flatten().copied().fold(0.01_f64, f64::max);
+    let first_day = local_day(secs(d.since));
     let last = heat.len().saturating_sub(1);
     let many = heat.len() > 10;
     let level = |v: f64| if v <= 0. { 0 } else { ((v / most * 4.).ceil() as usize).min(4) };
@@ -1576,8 +1569,8 @@ fn heat(root: &Root, d: &Value, w: f32) -> Div {
                 .child(if shown { day_text.clone() } else { SharedString::default() }),
         );
         let mut cells = div().flex().gap(px(2.)).w(px(cells_w));
-        for (h, v) in row.as_array().into_iter().flatten().enumerate() {
-            let v = v.as_f64().unwrap_or(0.);
+        for (h, v) in row.iter().enumerate() {
+            let v = *v;
             let (words, day, marks) = (tip_words.clone(), day_text.clone(), marks.clone());
             cells = cells.child(
                 div()
@@ -1605,26 +1598,21 @@ fn heat(root: &Root, d: &Value, w: f32) -> Div {
 }
 
 /// The time disconnects cost, by why they happened.
-fn drops(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
-    let losses = arr(d, "losses");
+fn drops(root: &Root, d: &PlayStats, cx: &mut Context<Root>) -> Option<Div> {
+    let losses = &d.losses;
     if losses.is_empty() {
         return None;
     }
-    let total: i64 = losses.iter().map(|l| int(l, "seconds")).sum();
-    let accounts = arr(d, "accounts");
+    let total: i64 = losses.iter().map(|l| l.seconds).sum();
+    let accounts = &d.accounts;
     let mut list = div().flex().flex_col();
     for (i, l) in losses.iter().enumerate() {
-        let names: Vec<String> = arr(l, "accounts")
-            .iter()
-            .filter_map(Value::as_str)
-            .filter_map(|id| accounts.iter().find(|a| s(a, "id") == id))
-            .map(|a| name_of(root, a))
-            .collect();
-        let times = int(l, "times");
+        let names: Vec<String> = l.accounts.iter().filter_map(|id| accounts.iter().find(|a| a.id == *id)).map(|a| name_of(root, a)).collect();
+        let times = l.times as i64;
         // What would have prevented it, when it is off: Anti-AFK for idling, Auto-rejoin for the rest (StatsView.tsx).
-        let fix = match s(l, "kind") {
+        let fix = match l.kind.as_str() {
             "idle" if !root.state.settings.as_ref().map(|x| &x.anti_afk).copied().unwrap_or(false) => Some("stats.do.antiAfk"),
-            "other" if arr(l, "accounts").iter().filter_map(Value::as_str).any(|id| root.accounts().iter().any(|a| a.id.as_str() == id && !a.auto_rejoin)) => Some("stats.do.rejoin"),
+            "other" if l.accounts.iter().map(|id| id.to_string()).any(|id| root.accounts().iter().any(|a| a.id.as_str() == id && !a.auto_rejoin)) => Some("stats.do.rejoin"),
             _ => None,
         };
         let detail = [root.i18n.tn("stats.timesN", times, &[("n", &thousands(times))]), names.join(", ")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
@@ -1635,7 +1623,7 @@ fn drops(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
                 .gap(px(12.))
                 .py(px(12.))
                 .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
-                .child(div().size(px(8.)).flex_none().rounded_full().bg(c(if s(l, "kind") == "idle" { WARN } else { BAD })))
+                .child(div().size(px(8.)).flex_none().rounded_full().bg(c(if l.kind == "idle" { WARN } else { BAD })))
                 .child(
                     div()
                         .flex_1()
@@ -1643,10 +1631,10 @@ fn drops(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.tr(&format!("stats.why.{}", s(l, "kind")))))
+                        .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.tr(&format!("stats.why.{}", l.kind))))
                         .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(detail)),
                 )
-                .child(div().flex_none().text_size(px(T_M)).text_color(c(TEXT_2)).child(root.i18n.tv("stats.lost", &[("t", &played(root, int(l, "seconds")))])))
+                .child(div().flex_none().text_size(px(T_M)).text_color(c(TEXT_2)).child(root.i18n.tv("stats.lost", &[("t", &played(root, l.seconds))])))
                 .when_some(fix, |d, key| {
                     d.child(Button::new(("sd-fix", i), root.tr(key)).small().on_click(cx.listener(|r, _, _, cx| {
                         r.settings.part = crate::pages::settings::Part::Perf;
@@ -1678,19 +1666,19 @@ fn drops(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
 /// The top games as rows (a box map left a few games as big empty boxes with a tiny icon): each its icon, name, time
 /// and share, and a bar of its share in its colour; `cols` side by side on a wide page. A click counts only that game
 /// in every figure on the page; the row again, or the chip by the title, counts all again.
-fn game_list(root: &Root, d: &Value, cols: u16, cx: &mut Context<Root>) -> Div {
-    let games: Vec<&Value> = arr(d, "games").iter().filter(|g| int(g, "seconds") > 0).collect();
-    let total = d.get("gamesSeconds").and_then(Value::as_i64).unwrap_or(int(d, "totalSeconds")).max(1);
-    let most = games.iter().map(|g| int(g, "seconds")).max().unwrap_or(1).max(1);
+fn game_list(root: &Root, d: &PlayStats, cols: u16, cx: &mut Context<Root>) -> Div {
+    let games: Vec<&bk_base::reply::StatsGame> = d.games.iter().filter(|g| g.seconds > 0).collect();
+    let total = d.games_seconds.max(1);
+    let most = games.iter().map(|g| g.seconds).max().unwrap_or(1).max(1);
     let picked = root.stats.game.clone();
     let mut list = if cols > 1 { div().grid().grid_cols(cols).gap_x(px(24.)).gap_y(px(4.)) } else { div().flex().flex_col().gap(px(4.)) };
     for (i, g) in games.iter().take(6 * cols as usize).enumerate() {
-        let key = s(g, "key").to_string();
-        let share = (int(g, "seconds") as f64 / total as f64 * 100.).round() as i64;
+        let key = g.key.clone();
+        let share = (g.seconds as f64 / total as f64 * 100.).round() as i64;
         let on = picked.as_deref() == Some(key.as_str());
-        let pic = Some(s(g, "iconUrl")).filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 32., cx));
+        let pic = g.icon_url.as_deref().filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 32., cx));
         let next = if on { None } else { Some(key.clone()) };
-        let part = int(g, "seconds") as f32 / most as f32;
+        let part = g.seconds as f32 / most as f32;
         list = list.child(
             hot(("gl", i))
                 .relative()
@@ -1723,8 +1711,8 @@ fn game_list(root: &Root, d: &Value, cols: u16, cx: &mut Context<Root>) -> Div {
                                 .flex()
                                 .items_baseline()
                                 .gap(px(10.))
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(s(g, "name").to_string()))
-                                .child(div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(format!("{}, {} %", played(root, int(g, "seconds")), thousands(share)))),
+                                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(g.name.clone()))
+                                .child(div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(format!("{}, {} %", played(root, g.seconds), thousands(share)))),
                         )
                         .child(div().h(px(4.)).rounded_full().bg(c(RAISED_2)).child(grow_bar(i, part, game_color(&key)))),
                 )
@@ -1733,7 +1721,7 @@ fn game_list(root: &Root, d: &Value, cols: u16, cx: &mut Context<Root>) -> Div {
         );
     }
     let chip = picked.as_ref().map(|k| {
-        let name = arr(d, "games").iter().find(|g| s(g, "key") == k).map(|g| s(g, "name").to_string()).unwrap_or("…".into());
+        let name = d.games.iter().find(|g| g.key == *k).map(|g| g.name.clone()).unwrap_or("…".into());
         Button::new("gl-chip", root.i18n.tv("stats.onlyGame", &[("game", &name)])).icon_end("x").small().tint().on_click(cx.listener(|r, _, _, cx| pick_game(r, None, cx)))
     });
     card().child(section_head(root.tr("stats.topGames"), Some(games.len())).children(chip)).child(list)
@@ -1744,11 +1732,11 @@ fn grow_bar(i: usize, part: f32, col: Hsla) -> impl IntoElement {
     div().h_full().rounded_full().bg(col).with_spring(("gl-bar", i), SpringAnimation::new(EASE).to(part.clamp(0., 1.)), |d, v| d.w(relative(v.clamp(0., 1.))))
 }
 
-fn account_cards(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div {
+fn account_cards(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> Div {
     let tn = |k: &str, n: i64| root.i18n.tn(k, n, &[]);
-    let hourly = d.get("hourly").and_then(Value::as_bool).unwrap_or(false);
-    let accounts = arr(d, "accounts");
-    let most = accounts.iter().flat_map(|a| arr(a, "buckets").iter().filter_map(Value::as_f64)).fold(1_f64, f64::max);
+    let hourly = d.hourly;
+    let accounts = &d.accounts;
+    let most = accounts.iter().flat_map(|a| a.buckets.iter().flatten().map(|v| *v as f64)).fold(1_f64, f64::max);
     let inner = w - 42.;
     // As many a row as fit at 230 px, but no more than there are accounts: a few share the row out (up to 460 px each)
     // instead of leaving its right half empty.
@@ -1757,19 +1745,19 @@ fn account_cards(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div 
     let open = root.stats.open.clone();
     let mut grid = div().flex().flex_wrap().gap(px(10.));
     for (i, a) in accounts.iter().enumerate() {
-        let id = s(a, "id").to_string();
-        let can = !hourly && arr(d, "timeline").iter().any(|r| s(r, "id") == id);
+        let id = a.id.to_string();
+        let can = !hourly && d.timeline.iter().any(|r| r.id == a.id);
         let on = can && open.as_deref() == Some(id.as_str());
         let label = name_of(root, a);
-        let deleted = a.get("deleted").and_then(Value::as_bool).unwrap_or(false);
+        let deleted = a.deleted;
         let mut bars = div().h(px(34.)).flex().items_end().gap(px(2.));
-        for v in arr(a, "buckets").iter().filter_map(Value::as_f64) {
+        for v in a.buckets.iter().flatten().map(|v| *v as f64) {
             let h = if v > 0. { (v / most * 34.).max(3.) } else { 0. };
             bars = bars.child(div().flex_1().h(px(h as f32)).rounded_t(px(2.)).bg(c(ACCENT)));
         }
-        let top = a.get("topGame").filter(|g| g.is_object());
-        let kicks = int(a, "kicks");
-        let streak = int(a, "streak");
+        let top = a.top_game.as_ref();
+        let kicks = a.kicks as i64;
+        let streak = a.streak as i64;
         let streak_tip: SharedString = root.tr("stats.streakTip").into();
         let body = div()
             .id(("sa", i))
@@ -1792,7 +1780,7 @@ fn account_cards(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div 
                     .when(deleted && label != root.tr("stats.deleted"), |d| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("stats.deletedTag"))))
                     .when(can, |d| d.child(icon(if on { "chevronUp" } else { "chevronDown" }, 14., c(MUTED)))),
             )
-            .child(div().text_size(px(T_FIG)).font_weight(FontWeight::BOLD).font_features(tnum()).child(played(root, int(a, "seconds"))))
+            .child(div().text_size(px(T_FIG)).font_weight(FontWeight::BOLD).font_features(tnum()).child(played(root, a.seconds)))
             .child(bars)
             .child(
                 div()
@@ -1809,8 +1797,8 @@ fn account_cards(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div 
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .child(div().size(px(8.)).flex_none().rounded_full().bg(game_color(s(g, "key"))))
-                                .child(div().min_w_0().truncate().text_color(c(TEXT_2)).child(s(g, "name").to_string())),
+                                .child(div().size(px(8.)).flex_none().rounded_full().bg(game_color(&g.key)))
+                                .child(div().min_w_0().truncate().text_color(c(TEXT_2)).child(g.name.clone())),
                         )
                     })
                     .when(top.is_none(), |d| d.child(div().flex_1()))
@@ -1845,27 +1833,27 @@ fn account_cards(root: &Root, d: &Value, w: f32, cx: &mut Context<Root>) -> Div 
             body.into_any_element()
         });
     }
-    let below = open.filter(|id| !hourly && arr(d, "timeline").iter().any(|r| s(r, "id") == id)).map(|id| {
+    let below = open.filter(|id| !hourly && d.timeline.iter().any(|r| r.id.to_string() == *id)).map(|id| {
         surface().p(px(14.)).child(timeline(root, d, Some(&id), inner - 28., cx))
     });
     card().child(card_title(root.tr("stats.byAccount"))).child(grid).children(below)
 }
 
 /// Play time by preset (and what wasn't opened from one), each with its accounts, drops and share.
-fn by_preset(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
-    let presets = arr(d, "presets");
+fn by_preset(root: &Root, d: &PlayStats, cx: &mut Context<Root>) -> Option<Div> {
+    let presets = &d.presets;
     if presets.is_empty() {
         return None;
     }
-    let total = int(d, "totalSeconds").max(1);
+    let total = d.total_seconds.max(1);
     let mut list = div().flex().flex_col().gap(px(4.));
     for (i, p) in presets.iter().enumerate() {
-        let own = s(p, "id") != NO_PRESET;
-        let name = if own { s(p, "name").to_string() } else { root.tr("stats.noPreset") };
-        let kicks = int(p, "kicks");
-        let share = (int(p, "seconds") as f64 / total as f64 * 100.).round() as i64;
+        let own = !p.id.is_nil();
+        let name = if own { p.name.clone() } else { root.tr("stats.noPreset") };
+        let kicks = p.kicks as i64;
+        let share = (p.seconds as f64 / total as f64 * 100.).round() as i64;
         let detail = [
-            root.i18n.tn("stats.accountsN", int(p, "accounts"), &[]),
+            root.i18n.tn("stats.accountsN", p.accounts, &[]),
             if kicks > 0 { root.i18n.tn("stats.kicksN", kicks, &[]) } else { String::new() },
             format!("{} %", thousands(share)),
         ]
@@ -1884,7 +1872,7 @@ fn by_preset(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
                 .py(px(8.))
                 .rounded(px(R_M))
                 .hover(|d| d.bg(ca(WHITE, 0.045)))
-                .child(if own { game_pic(s(p, "iconUrl"), 34., "layers", cx) } else { game_pic("", 34., "user", cx) })
+                .child(if own { game_pic(p.icon_url.as_deref().unwrap_or_default(), 34., "layers", cx) } else { game_pic("", 34., "user", cx) })
                 .child(
                     div()
                         .flex_1()
@@ -1895,11 +1883,11 @@ fn by_preset(root: &Root, d: &Value, cx: &mut Context<Root>) -> Option<Div> {
                         .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(name))
                         .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(detail)),
                 )
-                .child(div().flex_none().text_size(px(T_M)).font_features(tnum()).text_color(c(TEXT_2)).child(played(root, int(p, "seconds"))))
+                .child(div().flex_none().text_size(px(T_M)).font_features(tnum()).text_color(c(TEXT_2)).child(played(root, p.seconds)))
                 .when_some(tip, |d, t| d.tooltip(move |_, cx| cx.new(|_| Tip(t.clone())).into())),
         );
     }
-    let only_none = presets.iter().all(|p| s(p, "id") == NO_PRESET);
+    let only_none = presets.iter().all(|p| p.id.is_nil());
     Some(
         card()
             .child(card_title(root.tr("stats.byPreset")))
@@ -1980,7 +1968,7 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
             let lead = match who {
                 Some(Some(a)) => face_of(a, 22., cx),
                 // (An account deleted since: a plain face.)
-                Some(None) => face(&json!({ "deleted": true }), 22., cx),
+                Some(None) => face(&StatsAccount { deleted: true, ..Default::default() }, 22., cx),
                 None => div().size(px(22.)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("users", 12., c(TEXT_2))),
             };
             let (id, this) = (id.clone(), this.clone());

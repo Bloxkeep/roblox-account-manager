@@ -77,6 +77,8 @@ pub enum CommandReply {
     PrivateServers(PrivateServers),
     GameDetails(GameDetails),
     GameCodes(GameCodes),
+    RecapData(RecapData),
+    PlayStats(PlayStats),
     Json(serde_json::Value),
 }
 
@@ -824,6 +826,287 @@ pub struct GameCodes {
     pub case_sensitive: bool,
 }
 
+/// A month with play to look back on ("2026-11"); `done` once it has ended.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecapMonth {
+    pub key: String,
+    pub year: i32,
+    pub month: u32,
+    pub done: bool,
+}
+
+/// A game an account played most in the month, and how long.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RecapTopGame {
+    pub key: String,
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub seconds: i64,
+}
+
+/// An account and its time: a game's top player, a new game's first, a streak's or a stay's own.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecapWho {
+    pub id: Guid,
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<i64>,
+}
+
+/// An account's month: hours, longest stay, top game, drops, days played through, night hours; `daily` (seconds each
+/// day) for the first few accounts only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RecapAccount {
+    pub id: Guid,
+    pub label: Option<String>,
+    pub deleted: bool,
+    pub user_id: Option<i64>,
+    pub avatar_url: Option<String>,
+    pub seconds: i64,
+    pub longest_seconds: i64,
+    pub top_game: Option<RecapTopGame>,
+    pub drops: i32,
+    pub full_days: i32,
+    pub night_seconds: i64,
+    pub daily: Option<Vec<i64>>,
+}
+
+/// A game's month: its hours and who played it most. A new game's also says on which day and by whom it came.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RecapGame {
+    pub key: String,
+    pub place_id: i64,
+    pub universe_id: i64,
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub seconds: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_account: Option<RecapWho>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_day: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_account: Option<RecapWho>,
+}
+
+/// The month before, to compare with.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RecapBefore {
+    pub month: String,
+    pub month_number: u32,
+    pub total_seconds: i64,
+    pub night_seconds: i64,
+}
+
+/// The most accounts playing at once, and when that was first reached.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecapPeak {
+    pub accounts: i64,
+    pub at: Option<crate::base::Stamp>,
+}
+
+/// A kind of drop (play_losses) and how many times.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecapDropKind {
+    pub kind: String,
+    pub times: i32,
+}
+
+/// The longest run of days one account played through.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RecapStreak {
+    pub days: i32,
+    pub account: Option<Guid>,
+    pub label: Option<String>,
+    pub last_day: Option<String>,
+}
+
+/// The day with the most play ("2026-11-05").
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecapDay {
+    pub day: Option<String>,
+    pub seconds: i64,
+}
+
+/// The longest stay (a month's, a period's): how long, whose, in which game.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LongestStay {
+    pub seconds: i64,
+    pub account: Guid,
+    pub label: Option<String>,
+    pub game: Option<String>,
+}
+
+/// recap: one local month's figures (stays counted for their part inside it), and the months there are.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RecapData {
+    pub month: String,
+    pub year: i32,
+    pub month_number: u32,
+    pub done: bool,
+    pub from: Option<crate::base::Stamp>,
+    pub to: Option<crate::base::Stamp>,
+    pub days_in_month: i64,
+    pub total_seconds: i64,
+    pub account_count: i64,
+    pub accounts: Vec<RecapAccount>,
+    pub game_count: i64,
+    pub games: Vec<RecapGame>,
+    pub peak: RecapPeak,
+    pub night_seconds: i64,
+    pub before: Option<RecapBefore>,
+    pub new_games: Vec<RecapGame>,
+    pub drops: i32,
+    pub drop_kinds: Vec<RecapDropKind>,
+    pub rejoins: i64,
+    pub days_played: i64,
+    pub play_streak: i64,
+    pub full_days: i64,
+    /// Each day of the month: some account played it through.
+    pub full_day_list: Vec<bool>,
+    pub daily_seconds: Vec<i64>,
+    /// Each hour of the day (0 = midnight to 1, local), every day and account together.
+    pub hour_seconds: Vec<i64>,
+    pub full_streak: RecapStreak,
+    pub busiest_day: Option<RecapDay>,
+    pub longest: Option<LongestStay>,
+    pub months: Vec<RecapMonth>,
+}
+
+/// An account's most played game in the period.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StatsTopGame {
+    pub key: String,
+    pub name: String,
+    pub icon_url: Option<String>,
+}
+
+/// An account's period: time, stays, kicks, top game, its play per bucket, and its days in a row played through.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StatsAccount {
+    pub id: Guid,
+    pub label: Option<String>,
+    pub deleted: bool,
+    pub username: Option<String>,
+    pub avatar_url: Option<String>,
+    pub seconds: i64,
+    pub sessions: i32,
+    pub kicks: i32,
+    pub top_game: Option<StatsTopGame>,
+    pub buckets: Option<Vec<i64>>,
+    pub streak: i32,
+}
+
+/// A stay on the timeline: when, which game (its key and name), and the drop that ended it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatsSegment {
+    pub from: Option<crate::base::Stamp>,
+    pub to: Option<crate::base::Stamp>,
+    pub game: String,
+    pub name: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// One account's row on the timeline.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatsTimelineRow {
+    pub id: Guid,
+    pub segments: Vec<StatsSegment>,
+}
+
+/// A kind of drop in the period: how many, the time lost, the accounts it hit.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatsLoss {
+    pub kind: String,
+    pub times: i32,
+    pub seconds: i64,
+    pub accounts: Vec<Guid>,
+}
+
+/// A game's period.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StatsGame {
+    pub key: String,
+    pub place_id: i64,
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub seconds: i64,
+    pub sessions: i32,
+}
+
+/// An hour's or a day's play.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatsBucket {
+    pub start: Option<crate::base::Stamp>,
+    pub seconds: i64,
+}
+
+/// A preset's period (the nil id: windows opened otherwise).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StatsPreset {
+    pub id: Guid,
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub seconds: i64,
+    pub sessions: i32,
+    pub kicks: i32,
+    pub accounts: i64,
+}
+
+/// The period before, as far into it as this one has gone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StatsPrevious {
+    pub total_seconds: i64,
+    pub kicks: i32,
+}
+
+/// playStats: today (by hour) or the last 7 or 30 days (by day), in local time. `heat`: 7 and 30 days, hours of play
+/// in each hour of each day. `icons`: every game's icon by its key.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlayStats {
+    pub days: i32,
+    pub hourly: bool,
+    pub since: Option<crate::base::Stamp>,
+    pub previous: Option<StatsPrevious>,
+    pub icons: std::collections::BTreeMap<String, String>,
+    pub ends: Option<crate::base::Stamp>,
+    pub recorded: bool,
+    pub total_seconds: i64,
+    /// Every game's, for the map's shares while one game is picked (the total is then that game's).
+    pub games_seconds: i64,
+    pub sessions: i32,
+    pub kicks: i32,
+    pub accounts: Vec<StatsAccount>,
+    pub timeline: Vec<StatsTimelineRow>,
+    pub losses: Vec<StatsLoss>,
+    pub games: Vec<StatsGame>,
+    pub buckets: Vec<StatsBucket>,
+    pub heat: Option<Vec<Vec<f64>>>,
+    pub presets: Vec<StatsPreset>,
+    pub longest: Option<LongestStay>,
+}
+
 pub trait FromReply: Sized + Send + 'static {
     fn from_reply(reply: CommandReply) -> Result<Self, String>;
 }
@@ -901,6 +1184,8 @@ native! {
     PresenceSkipped: PresenceSkipped,
     ThemeExported: ThemeExported,
     RobloxSession: RobloxSession,
+    PlayStats: PlayStats,
+    RecapData: RecapData,
     GameCodes: GameCodes,
     GameDetails: GameDetails,
     ServerPage: ServerPage,

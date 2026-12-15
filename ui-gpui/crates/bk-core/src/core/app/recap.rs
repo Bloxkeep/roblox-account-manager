@@ -2,6 +2,7 @@
 //! (90 days of them, so the last three months can be looked back on) and the month's tally of rejoins.
 
 use bk_base::cmd::RecapPictureAsk;
+use bk_base::reply::{RecapAccount, RecapBefore, RecapData, RecapDay, RecapDropKind, RecapGame, RecapMonth, RecapPeak, LongestStay, RecapStreak, RecapTopGame, RecapWho};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -85,7 +86,7 @@ fn by_seconds(a: f64, b: f64) -> std::cmp::Ordering {
 impl App {
     /// The months with play to look back on, newest first: the month now (still going) and those before it that
     /// the vault still holds stays of.
-    pub fn recap_months(&self) -> Res<Vec<Value>> {
+    pub fn recap_months(&self) -> Res<Vec<RecapMonth>> {
         let sessions = self.vault(|d| d.play_sessions.clone())?;
         let now = Stamp::utc_now();
         let c = now.local();
@@ -96,7 +97,7 @@ impl App {
             let (ny, nm) = next_month(y, m);
             let to = month_start(ny, nm).to_utc();
             if sessions.iter().any(|s| clip(s, from, to, now).is_some()) {
-                out.push(json!({ "key": month_key(y, m), "year": y, "month": m, "done": i > 0 }));
+                out.push(RecapMonth { key: month_key(y, m), year: y, month: m, done: i > 0 });
             }
             (y, m) = prev_month(y, m);
         }
@@ -105,12 +106,12 @@ impl App {
 
     /// The month's Recap with the games' names and icons looked up first. `month`: "2026-11"; None for the last
     /// month that ended with play in it, or this one when none did.
-    pub async fn recap_async(self: &Rc<Self>, month: Option<String>) -> Res<Value> {
+    pub async fn recap_async(self: &Rc<Self>, month: Option<String>) -> Res<RecapData> {
         let months = self.recap_months()?;
         let key = month
             .and_then(|k| parse_month(&k).map(|(y, m)| month_key(y, m)))
             .or_else(|| {
-                months.iter().find(|m| m["done"] == true).or(months.first()).and_then(|m| m["key"].as_str().map(str::to_string))
+                months.iter().find(|m| m.done).or(months.first()).map(|m| m.key.clone())
             })
             .unwrap_or_else(|| {
                 let c = Stamp::utc_now().local();
@@ -119,7 +120,7 @@ impl App {
         let (year, month) = parse_month(&key).unwrap_or((2000, 1));
         self.load_play_icons(month_start(year, month).to_utc()).await?;
         let mut out = self.recap(year, month)?;
-        out["months"] = Value::Array(months);
+        out.months = months;
         Ok(out)
     }
 
@@ -143,7 +144,7 @@ impl App {
     }
 
     /// The figures of one local month (stays counted for their part inside it, one still going up to now).
-    pub fn recap(&self, year: i32, month: u32) -> Res<Value> {
+    pub fn recap(&self, year: i32, month: u32) -> Res<RecapData> {
         let key = month_key(year, month);
         let (sessions, rejoin_tally, rejoin_events) = self.vault(|d| {
             let events: Vec<Stamp> = d.activity.iter().filter(|e| e.kind == "rejoined").map(|e| e.at).collect();
@@ -314,7 +315,7 @@ impl App {
                     }
                 }
                 let prev_night = prev_heat.iter().map(|d| d[..NIGHT_END_HOUR].iter().sum::<f64>()).sum::<f64>() * 3600.0;
-                (prev_total > 0.0).then(|| json!({ "month": month_key(py, pm), "monthNumber": pm, "totalSeconds": prev_total as i64, "nightSeconds": prev_night as i64 }))
+                (prev_total > 0.0).then(|| RecapBefore { month: month_key(py, pm), month_number: pm, total_seconds: prev_total as i64, night_seconds: prev_night as i64 })
             })
             .flatten();
         // The month's new games: none of their stays before it, while the vault holds play from well before it.
@@ -333,21 +334,22 @@ impl App {
         };
         let mut new_games: Vec<(&String, &(i64, i64, String, f64))> = by_game.iter().filter(|(k, g)| !played_before.contains(*k) && g.3 >= 3600.0).collect();
         new_games.sort_by(|a, b| by_seconds(a.1.3, b.1.3));
-        let new_games: Vec<Value> = new_games
+        let new_games: Vec<RecapGame> = new_games
             .into_iter()
             .take(MAX_NEW_GAMES)
             .map(|(key, g)| {
                 let (at, who) = first_seen.get(key).copied().unwrap_or((from, Guid::default()));
-                json!({
-                    "key": key,
-                    "placeId": g.0,
-                    "universeId": g.1,
-                    "name": game_name_of(key),
-                    "iconUrl": self.icon_of(g.0, g.1),
-                    "seconds": g.3 as i64,
-                    "firstDay": ((at.secs_since(from) / 86400.0).floor() as i64 + 1).max(1),
-                    "firstAccount": json!({ "id": who, "label": label_of(who) }),
-                })
+                RecapGame {
+                    key: key.clone(),
+                    place_id: g.0,
+                    universe_id: g.1,
+                    name: game_name_of(key),
+                    icon_url: self.icon_of(g.0, g.1),
+                    seconds: g.3 as i64,
+                    top_account: None,
+                    first_day: Some(((at.secs_since(from) / 86400.0).floor() as i64 + 1).max(1)),
+                    first_account: Some(RecapWho { id: who, label: label_of(who), seconds: None }),
+                }
             })
             .collect();
 
@@ -357,7 +359,7 @@ impl App {
         let mut accounts_sorted: Vec<(&Guid, &(f64, f64, Option<String>))> = by_account.iter().collect();
         accounts_sorted.sort_by(|a, b| by_seconds(a.1.0, b.1.0));
         let avatar_urls = self.controller.avatar_urls.borrow().clone();
-        let accounts: Vec<Value> = accounts_sorted
+        let accounts: Vec<RecapAccount> = accounts_sorted
             .iter()
             .enumerate()
             .map(|(rank, (id, v))| {
@@ -366,31 +368,31 @@ impl App {
                 own.sort_by(|a, b| by_seconds(a.1, b.1));
                 let top = own.first().map(|(key, seconds)| {
                     let g = &by_game[*key];
-                    json!({ "key": key, "name": game_name_of(key), "iconUrl": self.icon_of(g.0, g.1), "seconds": *seconds as i64 })
+                    RecapTopGame { key: (*key).clone(), name: game_name_of(key), icon_url: self.icon_of(g.0, g.1), seconds: *seconds as i64 }
                 });
-                json!({
-                    "id": id,
-                    "label": label_of(**id),
-                    "deleted": account.is_none(),
-                    "userId": account.as_ref().map(|a| a.user_id),
-                    "avatarUrl": account.as_ref().and_then(|a| avatar_urls.get(&a.user_id).cloned()),
-                    "seconds": v.0 as i64,
-                    "longestSeconds": v.1 as i64,
-                    "topGame": top,
-                    "drops": drops_of.get(*id).copied().unwrap_or(0),
-                    "fullDays": full_of.get(*id).copied().unwrap_or(0),
-                    "nightSeconds": account_heat.get(*id).map_or(0, |days| (days.iter().map(|d| d[..NIGHT_END_HOUR].iter().sum::<f64>()).sum::<f64>() * 3600.0) as i64),
+                RecapAccount {
+                    id: **id,
+                    label: label_of(**id),
+                    deleted: account.is_none(),
+                    user_id: account.as_ref().map(|a| a.user_id),
+                    avatar_url: account.as_ref().and_then(|a| avatar_urls.get(&a.user_id).cloned()),
+                    seconds: v.0 as i64,
+                    longest_seconds: v.1 as i64,
+                    top_game: top,
+                    drops: drops_of.get(*id).copied().unwrap_or(0),
+                    full_days: full_of.get(*id).copied().unwrap_or(0),
+                    night_seconds: account_heat.get(*id).map_or(0, |days| (days.iter().map(|d| d[..NIGHT_END_HOUR].iter().sum::<f64>()).sum::<f64>() * 3600.0) as i64),
                     // Seconds played each day of the month (the first few accounts only).
-                    "daily": (rank < RACE_ACCOUNTS).then(|| {
-                        account_heat.get(*id).map(|days| days.iter().map(|d| (d.iter().sum::<f64>() * 3600.0) as i64).collect::<Vec<i64>>())
-                    }).flatten(),
-                })
+                    daily: (rank < RACE_ACCOUNTS)
+                        .then(|| account_heat.get(*id).map(|days| days.iter().map(|d| (d.iter().sum::<f64>() * 3600.0) as i64).collect::<Vec<i64>>()))
+                        .flatten(),
+                }
             })
             .collect();
 
         let mut games_sorted: Vec<(&String, &(i64, i64, String, f64))> = by_game.iter().collect();
         games_sorted.sort_by(|a, b| by_seconds(a.1.3, b.1.3));
-        let games: Vec<Value> = games_sorted
+        let games: Vec<RecapGame> = games_sorted
             .iter()
             .take(MAX_GAMES)
             .map(|(key, g)| {
@@ -398,15 +400,17 @@ impl App {
                     .keys()
                     .filter_map(|id| account_games.get(&(*id, (*key).clone())).map(|s| (*id, *s)))
                     .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                json!({
-                    "key": key,
-                    "placeId": g.0,
-                    "universeId": g.1,
-                    "name": game_name_of(key),
-                    "iconUrl": self.icon_of(g.0, g.1),
-                    "seconds": g.3 as i64,
-                    "topAccount": top.map(|(id, seconds)| json!({ "id": id, "label": label_of(id), "seconds": seconds as i64 })),
-                })
+                RecapGame {
+                    key: (*key).clone(),
+                    place_id: g.0,
+                    universe_id: g.1,
+                    name: game_name_of(key),
+                    icon_url: self.icon_of(g.0, g.1),
+                    seconds: g.3 as i64,
+                    top_account: top.map(|(id, seconds)| RecapWho { id, label: label_of(id), seconds: Some(seconds as i64) }),
+                    first_day: None,
+                    first_account: None,
+                }
             })
             .collect();
 
@@ -417,50 +421,44 @@ impl App {
                 format!("{:04}-{:02}-{:02}", c.year, c.month, c.day)
             })
         };
-        Ok(json!({
-            "month": key,
-            "year": year,
-            "monthNumber": month,
-            "done": done,
-            "from": from,
-            "to": to,
-            "daysInMonth": days_in_month,
-            "totalSeconds": total as i64,
-            "accountCount": by_account.len(),
-            "accounts": accounts,
-            "gameCount": by_game.len(),
-            "games": games,
-            "peak": { "accounts": peak, "at": peak_at },
-            "nightSeconds": night as i64,
-            "before": before,
-            "newGames": new_games,
-            "drops": drops,
-            "dropKinds": losses.iter().map(|l| json!({ "kind": l.kind, "times": l.times })).collect::<Vec<_>>(),
-            "rejoins": rejoins,
-            "daysPlayed": days_played,
-            "playStreak": play_streak,
-            "fullDays": full_days.len(),
-            // Each day of the month: some account played it through.
-            "fullDayList": (0..days_in_month).map(|i| full_days.contains(&i)).collect::<Vec<bool>>(),
-            "dailySeconds": heat.iter().map(|d| (d.iter().sum::<f64>() * 3600.0) as i64).collect::<Vec<i64>>(),
-            // Each hour of the day (0 = midnight to 1, local), every day and account together: the Recap's clock.
-            "hourSeconds": (0..24).map(|h| (heat.iter().map(|d| d[h]).sum::<f64>() * 3600.0) as i64).collect::<Vec<i64>>(),
-            "fullStreak": {
-                "days": full_streak.0,
-                "account": full_streak.1,
-                "label": full_streak.1.and_then(label_of),
-                "lastDay": day_of(full_streak.2),
-            },
-            "busiestDay": busiest.map(|(i, hours)| json!({ "day": day_of(i as i32), "seconds": (hours * 3600.0) as i64 })),
-            "longest": match longest {
-                (seconds, Some(s)) => json!({
-                    "seconds": seconds as i64,
-                    "account": s.account_id,
-                    "label": label_of(s.account_id),
-                    "game": if !s.game_name.is_empty() { Some(s.game_name.clone()) } else { self.known_game(s.place_id).map(|g| g.name) },
+        Ok(RecapData {
+            month: key,
+            year,
+            month_number: month,
+            done,
+            from: Some(from),
+            to: Some(to),
+            days_in_month: days_in_month as i64,
+            total_seconds: total as i64,
+            account_count: by_account.len() as i64,
+            accounts,
+            game_count: by_game.len() as i64,
+            games,
+            peak: RecapPeak { accounts: peak as i64, at: peak_at },
+            night_seconds: night as i64,
+            before,
+            new_games,
+            drops,
+            drop_kinds: losses.iter().map(|l| RecapDropKind { kind: l.kind.clone(), times: l.times }).collect(),
+            rejoins,
+            days_played: days_played as i64,
+            play_streak: play_streak as i64,
+            full_days: full_days.len() as i64,
+            full_day_list: (0..days_in_month).map(|i| full_days.contains(&i)).collect(),
+            daily_seconds: heat.iter().map(|d| (d.iter().sum::<f64>() * 3600.0) as i64).collect(),
+            hour_seconds: (0..24).map(|h| (heat.iter().map(|d| d[h]).sum::<f64>() * 3600.0) as i64).collect(),
+            full_streak: RecapStreak { days: full_streak.0, account: full_streak.1, label: full_streak.1.and_then(label_of), last_day: day_of(full_streak.2) },
+            busiest_day: busiest.map(|(i, hours)| RecapDay { day: day_of(i as i32), seconds: (hours * 3600.0) as i64 }),
+            longest: match longest {
+                (seconds, Some(s)) => Some(LongestStay {
+                    seconds: seconds as i64,
+                    account: s.account_id,
+                    label: label_of(s.account_id),
+                    game: if !s.game_name.is_empty() { Some(s.game_name.clone()) } else { self.known_game(s.place_id).map(|g| g.name) },
                 }),
-                _ => Value::Null,
+                _ => None,
             },
-        }))
+            months: Vec::new(),
+        })
     }
 }

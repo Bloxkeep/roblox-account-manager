@@ -14,11 +14,11 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{prelude::*, *};
-use serde_json::{Value, json};
+use bk_base::reply::{RecapAccount, RecapData, RecapGame};
+use serde_json::json;
 
 use crate::ask::answer;
 use crate::recap_shape as shape;
-use crate::val::{arr, int, s};
 use crate::video::Video;
 use crate::{images, kit::*, shell::Root, theme::*};
 
@@ -83,7 +83,7 @@ fn page_len(kind: Page) -> f32 {
 }
 
 pub struct Recap {
-    data: Option<Value>,
+    data: Option<RecapData>,
     failed: bool,
     month: Option<String>,
     /// The month's pages, settled as soon as the figures are in (the game's wide picture comes in behind them; its
@@ -205,17 +205,17 @@ pub fn open(r: &mut Root, month: Option<String>, window: &mut Window, cx: &mut C
         seq,
     }));
     let asked = Instant::now();
-    let rx = link.call(Cmd::Recap { month: month.as_deref().map(str::to_string) });
+    let rx = link.typed::<RecapData>(Cmd::Recap { month: month.as_deref().map(str::to_string) });
     answer(rx, cx, move |r, got, cx| {
         bk_base::hooks::note_file(&format!("Recap: the month's figures came in {} ms.", asked.elapsed().as_millis()));
         let Some(x) = r.recap.as_mut().filter(|x| x.seq == seq) else { return };
         match got {
-            Ok(Ok(mut v)) if v.is_object() => {
+            Ok(Ok(mut v)) => {
                 set_gone_aside(&mut v);
-                if v["done"] == true {
-                    banner_done(&mut r.recap_home, s(&v, "month"));
+                if v.done {
+                    banner_done(&mut r.recap_home, &v.month);
                 }
-                x.month = Some(s(&v, "month").to_string());
+                x.month = Some(v.month.clone());
                 if x.song.is_none() {
                     x.song = Song::open();
                     x.started = Instant::now();
@@ -243,7 +243,7 @@ pub fn close(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 /// The accounts' busts and the top game's wide picture, asked once the figures are here.
 fn want_pictures(r: &mut Root, seq: u64, cx: &mut Context<Root>) {
     let Some(data) = r.recap.as_ref().and_then(|x| x.data.clone()) else { return };
-    let people: Vec<(String, i64)> = arr(&data, "accounts").iter().filter(|a| int(a, "userId") > 0).take(24).map(|a| (s(a, "id").to_string(), int(a, "userId"))).collect();
+    let people: Vec<(String, i64)> = data.accounts.iter().filter_map(|a| Some((a.id.to_string(), a.user_id.filter(|u| *u > 0)?))).take(24).collect();
     if !people.is_empty() {
         let rx = crate::roblox::run(move || {
             let ids: Vec<i64> = people.iter().map(|p| p.1).collect();
@@ -258,7 +258,7 @@ fn want_pictures(r: &mut Root, seq: u64, cx: &mut Context<Root>) {
             }
         });
     }
-    let games = arr(&data, "games").to_vec();
+    let games = data.games.clone();
     if games.is_empty() {
         return;
     }
@@ -271,39 +271,38 @@ fn want_pictures(r: &mut Root, seq: u64, cx: &mut Context<Root>) {
 }
 
 /// The game played most's wide picture (Roblox's 768×432).
-fn top_cover(games: &[Value]) -> Option<String> {
+fn top_cover(games: &[RecapGame]) -> Option<String> {
     let g = games.first()?;
-    let u = int(g, "universeId");
-    let u = if u > 0 { Some(u) } else { crate::roblox::universe_of(int(g, "placeId")) };
+    let u = if g.universe_id > 0 { Some(g.universe_id) } else { crate::roblox::universe_of(g.place_id) };
     u.and_then(|u| crate::roblox::covers(&[u], "768x432").remove(&u))
 }
 
 /// The month's pages, in their order: what it has to tell and nothing it hasn't (one account alone has no squad, a
 /// month without drops no drops).
-fn pages_of(d: &Value) -> Vec<Page> {
+fn pages_of(d: &RecapData) -> Vec<Page> {
     let mut v = vec![Page::Intro, Page::Total];
-    if d.get("before").is_some_and(|b| int(b, "totalSeconds") > 0) {
+    if d.before.as_ref().is_some_and(|b| b.total_seconds > 0) {
         v.push(Page::Compare);
     }
-    if arr(d, "dailySeconds").iter().filter(|s| s.as_i64().unwrap_or(0) > 0).count() >= 2 {
+    if d.daily_seconds.iter().filter(|s| **s > 0).count() >= 2 {
         v.push(Page::Busiest);
     }
-    if !arr(d, "games").is_empty() {
+    if !d.games.is_empty() {
         v.push(Page::Game);
     }
-    if arr(d, "accounts").len() >= 2 {
+    if d.accounts.len() >= 2 {
         v.push(Page::Squad);
     }
-    if arr(d, "hourSeconds").len() == 24 {
+    if d.hour_seconds.len() == 24 {
         v.push(Page::Clock);
     }
-    if int(d, "drops") > 0 {
+    if d.drops > 0 {
         v.push(Page::Drops);
     }
-    if int(d, "rejoins") > 0 {
+    if d.rejoins > 0 {
         v.push(Page::Rejoin);
     }
-    if int(d, "daysPlayed") >= 1 && !arr(d, "dailySeconds").is_empty() {
+    if d.days_played >= 1 && !d.daily_seconds.is_empty() {
         v.push(Page::Days);
     }
     v.push(Page::Persona);
@@ -338,8 +337,8 @@ fn mute(r: &mut Root, cx: &mut Context<Root>) {
     cx.notify();
 }
 
-fn empty(data: &Value) -> bool {
-    int(data, "totalSeconds") <= 0
+fn empty(data: &RecapData) -> bool {
+    data.total_seconds <= 0
 }
 
 // ───────────────────────────── the scenes' look ─────────────────────────────
@@ -455,23 +454,23 @@ fn is_night(hour: usize) -> bool {
 
 /// The share (0 to 100) of the month's play between 22 h and 6 h; from its play before 6 h when the hours of the day
 /// aren't known.
-fn night_share(d: &Value) -> f32 {
-    let hours: Vec<i64> = arr(d, "hourSeconds").iter().map(|v| v.as_i64().unwrap_or(0)).collect();
-    let total = int(d, "totalSeconds").max(1) as f32;
+fn night_share(d: &RecapData) -> f32 {
+    let hours = &d.hour_seconds;
+    let total = d.total_seconds.max(1) as f32;
     if hours.len() == 24 {
         hours.iter().enumerate().filter(|(h, _)| is_night(*h)).map(|(_, s)| *s).sum::<i64>() as f32 / total * 100.
     } else {
-        int(d, "nightSeconds") as f32 / total * 100.
+        d.night_seconds as f32 / total * 100.
     }
 }
 
 /// Weekend days' play against weekdays', on average (None without both).
-fn weekend_ratio(d: &Value) -> Option<f32> {
-    let daily = arr(d, "dailySeconds");
-    let first = crate::time::days_from_civil(int(d, "year"), int(d, "monthNumber"), 1);
+fn weekend_ratio(d: &RecapData) -> Option<f32> {
+    let daily = &d.daily_seconds;
+    let first = crate::time::days_from_civil(d.year as i64, d.month_number as i64, 1);
     let (mut we, mut wd, mut n_we, mut n_wd) = (0., 0., 0., 0.);
     for (i, v) in daily.iter().enumerate() {
-        let s = v.as_f64().unwrap_or(0.) as f32;
+        let s = *v as f32;
         if matches!(crate::time::weekday(first + i as i64), 0 | 6) {
             we += s;
             n_we += 1.;
@@ -484,18 +483,18 @@ fn weekend_ratio(d: &Value) -> Option<f32> {
 }
 
 /// The month's player type: its words' key and its mark ("moon" is drawn as a crescent; the others are icons).
-fn persona(d: &Value) -> (&'static str, &'static str) {
-    let total = int(d, "totalSeconds").max(1) as f32;
-    let top_share = arr(d, "games").first().map_or(0., |g| int(g, "seconds") as f32 / total);
+fn persona(d: &RecapData) -> (&'static str, &'static str) {
+    let total = d.total_seconds.max(1) as f32;
+    let top_share = d.games.first().map_or(0., |g| g.seconds as f32 / total);
     if night_share(d) >= 35. {
         ("rc.s.p.night", "moon")
-    } else if d.pointer("/fullStreak/days").and_then(Value::as_i64).unwrap_or(0) >= 7 {
+    } else if d.full_streak.days >= 7 {
         ("rc.s.p.nonstop", "clock")
-    } else if arr(d, "accounts").len() >= 4 {
+    } else if d.accounts.len() >= 4 {
         ("rc.s.p.squad", "users")
     } else if top_share >= 0.7 {
         ("rc.s.p.loyal", "starFill")
-    } else if int(d, "gameCount") >= 6 {
+    } else if d.game_count >= 6 {
         ("rc.s.p.explorer", "globe")
     } else {
         ("rc.s.p.steady", "gamepad")
@@ -523,8 +522,8 @@ fn mark(name: &str, size: f32, cut: u32) -> Div {
 }
 
 /// The account that played most: its face (Roblox's head and shoulders, else its avatar).
-fn face_url(x: &Recap, a: &Value) -> String {
-    x.busts.get(s(a, "id")).cloned().unwrap_or_else(|| s(a, "avatarUrl").to_string())
+fn face_url(x: &Recap, a: &RecapAccount) -> String {
+    x.busts.get(&a.id.to_string()).cloned().unwrap_or_else(|| a.avatar_url.clone().unwrap_or_default())
 }
 
 /// A face on a light tile, `size` across.
@@ -628,14 +627,10 @@ fn floaters(kind: Page, ground: u32, t: f32, w: f32, h: f32) -> Vec<Div> {
 
 /// Accounts since taken out of Bloxkeep stand on no page (they have no Roblox picture any more): set aside under
 /// "gone", the month's figures keeping their hours and count. All of them kept when none is left.
-fn set_gone_aside(v: &mut Value) {
-    let Some(list) = v.get("accounts").and_then(Value::as_array).cloned() else { return };
-    let (gone, kept): (Vec<Value>, Vec<Value>) = list.into_iter().partition(|a| a.get("deleted").and_then(Value::as_bool) == Some(true));
-    if kept.is_empty() || gone.is_empty() {
-        return;
+fn set_gone_aside(v: &mut RecapData) {
+    if v.accounts.iter().any(|a| !a.deleted) {
+        v.accounts.retain(|a| !a.deleted);
     }
-    v["accounts"] = Value::Array(kept);
-    v["gone"] = Value::Array(gone);
 }
 
 // ───────────────────────────── motion ─────────────────────────────
@@ -921,8 +916,8 @@ fn top(r: &Root, now: Instant, ink: u32, cx: &mut Context<Root>) -> Div {
 }
 
 /// "November 2026" ("Tháng 11 2026").
-fn month_title(d: &Value) -> String {
-    format!("{} {}", month_cap(int(d, "monthNumber")), int(d, "year"))
+fn month_title(d: &RecapData) -> String {
+    format!("{} {}", month_cap(d.month_number as i64), d.year)
 }
 
 fn loading(r: &Root, t: f32) -> AnyElement {
@@ -946,7 +941,7 @@ fn message(r: &Root, key: &str, t: f32) -> AnyElement {
         .into_any_element()
 }
 
-fn page_of(r: &Root, d: &Value, page: usize, t: f32, w: f32, h: f32, window: &Window, cx: &mut Context<Root>) -> AnyElement {
+fn page_of(r: &Root, d: &RecapData, page: usize, t: f32, w: f32, h: f32, window: &Window, cx: &mut Context<Root>) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
     let u = unit(w, h);
     match kind(x, page) {
@@ -966,7 +961,7 @@ fn page_of(r: &Root, d: &Value, page: usize, t: f32, w: f32, h: f32, window: &Wi
 }
 
 // 1. Recap and the month, the Bloxkeep blocks floating round it (a video made for it).
-fn intro(r: &Root, d: &Value, t: f32, u: f32, window: &Window) -> AnyElement {
+fn intro(r: &Root, d: &RecapData, t: f32, u: f32, window: &Window) -> AnyElement {
     let logo = (92. * u).round();
     let chip = slab(pal::FACE, pal::FACE_BASE, 18. * u, 8. * u, div().px(px(28. * u)).py(px(4. * u)).child(words(month_title(d), 50. * u, FontWeight::BOLD, c(pal::INK)).whitespace_nowrap()));
     div()
@@ -984,17 +979,17 @@ fn intro(r: &Root, d: &Value, t: f32, u: f32, window: &Window) -> AnyElement {
 }
 
 // 2. The month's hours, huge on yellow; how many days straight that is on a dark tag beside them.
-fn total(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
+fn total(r: &Root, d: &RecapData, t: f32, w: f32, u: f32) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
     let land = on_beat(x, 1.2);
-    let secs = int(d, "totalSeconds");
+    let secs = d.total_seconds;
     let (hrs, mins) = (secs / 3600, secs % 3600 / 60);
     let figure = num(hrs);
     let left_w = w * 0.5;
     let size = (210. * u).min(left_w / (figure.chars().count() as f32 * 0.62 + 1.1));
     let ink = c(pal::INK);
     let days = secs / 86_400;
-    let played = int(d, "daysPlayed").max(1);
+    let played = d.days_played.max(1);
     let (line1, line2) = if days >= 1 {
         (r.i18n.tv("rc.s.total.days", &[("n", &num(days))]), r.tr("rc.s.total.nonstop"))
     } else {
@@ -1025,7 +1020,7 @@ fn total(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(6. * u))
-                .child(rise(words(r.i18n.tv("rc.s.total.lead", &[("month", &month_cap(int(d, "monthNumber")))]), 30. * u, FontWeight::BOLD, ink), t, 0.15))
+                .child(rise(words(r.i18n.tv("rc.s.total.lead", &[("month", &month_cap(d.month_number as i64))]), 30. * u, FontWeight::BOLD, ink), t, 0.15))
                 .child(
                     div()
                         .flex()
@@ -1042,15 +1037,15 @@ fn total(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
 }
 
 // 3. Against the month before: two bars, the change on a tag over this month's, and the hours more or less.
-fn compare(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
+fn compare(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
-    let before = d.get("before").cloned().unwrap_or(Value::Null);
-    let (now, prev) = (int(d, "totalSeconds"), int(&before, "totalSeconds").max(1));
+    let before = d.before.clone().unwrap_or_default();
+    let (now, prev) = (d.total_seconds, before.total_seconds.max(1));
     let ch = (now - prev) as f32 / prev as f32 * 100.;
-    let prev_name = month_cap(int(&before, "monthNumber"));
+    let prev_name = month_cap(before.month_number as i64);
     let head = if ch >= 3. { "rc.s.cmp.more" } else if ch <= -3. { "rc.s.cmp.less" } else { "rc.s.cmp.same" };
     let diff = hours(now) - hours(prev);
-    let weeks = int(d, "daysInMonth").max(28) as f32 / 7.;
+    let weeks = d.days_in_month.max(28) as f32 / 7.;
     let weekly = (diff.abs() as f32 / weeks).round() as i64;
     let land = on_beat(x, 0.9);
     let b = beat();
@@ -1107,7 +1102,7 @@ fn compare(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
         .items_end()
         .gap(px(40. * u))
         .child(bar(prev, land, pal::RAISED2, pal::RAISED2, pal::TEXT, prev_name.clone(), None))
-        .child(bar(now, land + b, pal::FACE, pal::FACE_BASE, pal::INK, month_cap(int(d, "monthNumber")), Some(div().opacity(part(t, land + b * 2., 0.3)).child(pill))));
+        .child(bar(now, land + b, pal::FACE, pal::FACE_BASE, pal::INK, month_cap(d.month_number as i64), Some(div().opacity(part(t, land + b * 2., 0.3)).child(pill))));
     frame(w, u)
         .items_center()
         .gap(px(40. * u))
@@ -1127,9 +1122,9 @@ fn compare(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
 }
 
 // 4. The busiest day: a bar a day, the highest green with its hours on a tag.
-fn busiest(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
+fn busiest(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
-    let daily: Vec<i64> = arr(d, "dailySeconds").iter().map(|v| v.as_i64().unwrap_or(0)).collect();
+    let daily: Vec<i64> = d.daily_seconds.clone();
     let n = daily.len().max(1);
     let (peak, most) = daily.iter().enumerate().max_by_key(|(_, v)| **v).map(|(i, v)| (i, *v)).unwrap_or((0, 1));
     let most_f = most.max(1) as f32;
@@ -1189,12 +1184,12 @@ fn busiest(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
 }
 
 // 5. The game of the month: its name, its wide picture, its hours and share, the next four under them.
-fn game(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32, cx: &mut Context<Root>) -> AnyElement {
+fn game(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32, cx: &mut Context<Root>) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
-    let games = arr(d, "games");
+    let games = &d.games;
     let Some(topg) = games.first() else { return message(r, "rc.empty", t) };
-    let total = int(d, "totalSeconds").max(1);
-    let share = (int(topg, "seconds") as f32 / total as f32 * 100.).round() as i64;
+    let total = d.total_seconds.max(1);
+    let share = (topg.seconds as f32 / total as f32 * 100.).round() as i64;
     let land = on_beat(x, 0.9);
     let b = beat();
     let side = (w * 0.07).max(40.);
@@ -1203,27 +1198,27 @@ fn game(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32, cx: &mut Context<Ro
     let picture = x.cover.as_deref().and_then(|url| images::pic_at(url, col, pic_h, cx));
     let art = div().w(px(col)).h(px(pic_h)).rounded(px(22. * u)).overflow_hidden().bg(c(pal::RAISED)).map(|el| match picture {
         Some(p) => el.child(img(p).size_full().object_fit(ObjectFit::Cover)),
-        None => el.flex().items_center().justify_center().child(cover(s(topg, "iconUrl"), pic_h * 0.7, 24. * u, cx)),
+        None => el.flex().items_center().justify_center().child(cover(topg.icon_url.as_deref().unwrap_or_default(), pic_h * 0.7, 24. * u, cx)),
     });
     let rows = games.iter().skip(1).take(4).enumerate().map(|(i, g)| {
-        let who = g.pointer("/topAccount/label").and_then(Value::as_str).unwrap_or_default().to_string();
+        let who = g.top_account.as_ref().and_then(|a| a.label.clone()).unwrap_or_default();
         rise(
             div()
                 .flex()
                 .items_center()
                 .gap(px(14. * u))
                 .child(div().w(px(18. * u)).child(words((i + 2).to_string(), 18. * u, FontWeight::BOLD, c(pal::MUTED))))
-                .child(cover(s(g, "iconUrl"), 50. * u, 12. * u, cx))
+                .child(cover(g.icon_url.as_deref().unwrap_or_default(), 50. * u, 12. * u, cx))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(words(s(g, "name").to_string(), 19. * u, FontWeight::BOLD, c(pal::TEXT)).truncate())
+                        .child(words(g.name.clone(), 19. * u, FontWeight::BOLD, c(pal::TEXT)).truncate())
                         .when(!who.is_empty(), |el| el.child(words(r.i18n.tv("rc.game.top", &[("name", &who)]), 14. * u, FontWeight::MEDIUM, c(pal::MUTED)).truncate())),
                 )
-                .child(words(r.i18n.tv("rc.hoursShort", &[("n", &num(hours(int(g, "seconds"))))]), 20. * u, FontWeight::BOLD, c(pal::TEXT)).whitespace_nowrap()),
+                .child(words(r.i18n.tv("rc.hoursShort", &[("n", &num(hours(g.seconds)))]), 20. * u, FontWeight::BOLD, c(pal::TEXT)).whitespace_nowrap()),
             t,
             land + b * (2. + i as f32 * 0.5),
         )
@@ -1239,7 +1234,7 @@ fn game(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32, cx: &mut Context<Ro
                 .flex_col()
                 .gap(px(10. * u))
                 .child(rise(words(r.tr("rc.s.game.kicker"), 20. * u, FontWeight::BOLD, c(pal::FACE)), t, 0.1))
-                .child(rise(words(s(topg, "name").to_string(), 46. * u, FontWeight::BOLD, c(pal::TEXT)).max_h(px(46. * u * 2.4)).overflow_hidden(), t, 0.3))
+                .child(rise(words(topg.name.clone(), 46. * u, FontWeight::BOLD, c(pal::TEXT)).max_h(px(46. * u * 2.4)).overflow_hidden(), t, 0.3))
                 .child(div().pt(px(8. * u)).child(rise(art, t, 0.55))),
         )
         .child(
@@ -1249,7 +1244,7 @@ fn game(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32, cx: &mut Context<Ro
                 .flex()
                 .flex_col()
                 .gap(px(14. * u))
-                .child(big(&r.i18n.tv("rc.game.hours", &[("n", &num(hours(int(topg, "seconds"))))]), t, land, 68. * u, 5, pal::FACE))
+                .child(big(&r.i18n.tv("rc.game.hours", &[("n", &num(hours(topg.seconds)))]), t, land, 68. * u, 5, pal::FACE))
                 .child(rise(words(r.i18n.tv("rc.s.game.share", &[("p", &num(share))]), 20. * u, FontWeight::MEDIUM, c(pal::TEXT2)), t, land + 0.3))
                 .child(div().pt(px(12. * u)).flex().flex_col().gap(px(12. * u)).children(rows)),
         )
@@ -1257,16 +1252,16 @@ fn game(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32, cx: &mut Context<Ro
 }
 
 // 6. The squad: each account on a card, its face, name, game and hours; the one that played most is the MVP.
-fn squad(r: &Root, d: &Value, t: f32, w: f32, u: f32, cx: &mut Context<Root>) -> AnyElement {
+fn squad(r: &Root, d: &RecapData, t: f32, w: f32, u: f32, cx: &mut Context<Root>) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
-    let accounts = arr(d, "accounts");
+    let accounts = &d.accounts;
     let shown = accounts.len().min(5);
-    let all = (r.accounts().len()).max(int(d, "accountCount") as usize);
+    let all = (r.accounts().len()).max(d.account_count as usize);
     let land = on_beat(x, 0.6);
     let b = beat();
     let card_w = (w * 0.42).min(560. * u);
     let cards = accounts.iter().take(shown).enumerate().map(|(i, a)| {
-        let game = a.pointer("/topGame/name").and_then(Value::as_str).unwrap_or_default().to_string();
+        let game = a.top_game.as_ref().map(|g| g.name.clone()).unwrap_or_default();
         let row = div()
             .px(px(16. * u))
             .py(px(12. * u))
@@ -1280,10 +1275,10 @@ fn squad(r: &Root, d: &Value, t: f32, w: f32, u: f32, cx: &mut Context<Root>) ->
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(words(s(a, "label").to_string(), 20. * u, FontWeight::BOLD, c(pal::INK)).truncate())
+                    .child(words(a.label.clone().unwrap_or_default(), 20. * u, FontWeight::BOLD, c(pal::INK)).truncate())
                     .when(!game.is_empty(), |el| el.child(words(r.i18n.tv("rc.s.squad.most", &[("game", &game)]), 14. * u, FontWeight::MEDIUM, ca(pal::INK, 0.6)).truncate())),
             )
-            .child(words(r.i18n.tv("rc.hoursShort", &[("n", &num(hours(int(a, "seconds"))))]), 24. * u, FontWeight::BOLD, c(pal::INK)).whitespace_nowrap());
+            .child(words(r.i18n.tv("rc.hoursShort", &[("n", &num(hours(a.seconds)))]), 24. * u, FontWeight::BOLD, c(pal::INK)).whitespace_nowrap());
         let card = div().relative().w(px(card_w)).child(slab(pal::IVORY, pal::BLUE_BASE, 18. * u, 6. * u, row)).when(i == 0, |el| {
             el.child(div().absolute().top(px(-12. * u)).right(px(18. * u)).child(slab(pal::FACE, pal::FACE_BASE, 8. * u, 3. * u, div().px(px(10. * u)).py(px(2. * u)).child(words(r.tr("rc.s.mvp"), 14. * u, FontWeight::BOLD, c(pal::INK))))))
         });
@@ -1316,9 +1311,9 @@ fn squad(r: &Root, d: &Value, t: f32, w: f32, u: f32, cx: &mut Context<Root>) ->
 }
 
 // 7. The hours of the day as a clock face: a bar an hour round it, as long as the month's play in that hour.
-fn clock(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
+fn clock(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
-    let hours_of: Vec<f32> = arr(d, "hourSeconds").iter().map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
+    let hours_of: Vec<f32> = d.hour_seconds.iter().map(|v| *v as f32).collect();
     let most = hours_of.iter().copied().fold(0., f32::max).max(1.);
     let peak = hours_of.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal)).map_or(0, |p| p.0);
     let head = match peak {
@@ -1409,15 +1404,15 @@ fn clock(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
 }
 
 // 8. Drops: how many times Roblox put an account out, by why, and that Bloxkeep brought them back.
-fn drops(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
+fn drops(r: &Root, d: &RecapData, t: f32, w: f32, u: f32) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
     let land = on_beat(x, 0.9);
     let b = beat();
-    let kinds = arr(d, "dropKinds");
-    let most = kinds.iter().map(|k| int(k, "times")).max().unwrap_or(1).max(1) as f32;
+    let kinds = &d.drop_kinds;
+    let most = kinds.iter().map(|k| k.times as i64).max().unwrap_or(1).max(1) as f32;
     let rows = kinds.iter().take(4).enumerate().map(|(i, k)| {
         let at = land + b * (1. + i as f32 * 0.5);
-        let n = int(k, "times");
+        let n = k.times as i64;
         let fill = n as f32 / most * ease_out(part(t, at + 0.3, 0.8));
         let row = div()
             .px(px(18. * u))
@@ -1429,13 +1424,13 @@ fn drops(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(words(r.tr(&format!("stats.why.{}", s(k, "kind"))), 16. * u, FontWeight::SEMIBOLD, c(pal::INK)).truncate()))
+                    .child(div().flex_1().min_w_0().child(words(r.tr(&format!("stats.why.{}", k.kind)), 16. * u, FontWeight::SEMIBOLD, c(pal::INK)).truncate()))
                     .child(words(num(n), 20. * u, FontWeight::BOLD, c(pal::INK))),
             )
             .child(div().h(px(8. * u)).rounded_full().bg(c(0xe6e1d8)).flex().child(div().h_full().rounded_full().w(relative(fill)).bg(c(pal::RED))));
         slide(div().w(px((w * 0.3).min(440. * u))).child(slab(pal::IVORY, pal::IVORY_BASE, 14. * u, 5. * u, row)), t, at, 70. * u)
     });
-    let rejoins = int(d, "rejoins");
+    let rejoins = d.rejoins;
     let tag = (rejoins > 0).then(|| {
         slab(
             pal::INK,
@@ -1456,7 +1451,7 @@ fn drops(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
                 .flex_col()
                 .gap(px(6. * u))
                 .child(rise(words(r.tr("rc.s.drops.kicker"), 20. * u, FontWeight::BOLD, ca(pal::INK, 0.62)), t, 0.1))
-                .child(big(&num(int(d, "drops")), t, land, 170. * u, 31, pal::INK))
+                .child(big(&num(d.drops as i64), t, land, 170. * u, 31, pal::INK))
                 .child(rise(words(r.tr("rc.s.drops.unit"), 30. * u, FontWeight::BOLD, c(pal::INK)), t, land + 0.2))
                 .children(tag.map(|tg| div().pt(px(22. * u)).child(slide(tg, t, land + b * 4., -50. * u)))),
         )
@@ -1465,11 +1460,11 @@ fn drops(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
 }
 
 // 9. Rejoins: the times Bloxkeep put an account back in its game by itself.
-fn rejoin(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
+fn rejoin(r: &Root, d: &RecapData, t: f32, w: f32, u: f32) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
     let land = on_beat(x, 0.8);
-    let n = int(d, "rejoins");
-    let drops_n = int(d, "drops");
+    let n = d.rejoins;
+    let drops_n = d.drops as i64;
     let tile = (200. * u).min(w * 0.22);
     let turn = ease_out(part(t, 0.2, 1.4)) * std::f32::consts::TAU + (t * 0.6).sin() * 0.12;
     let icon_tile = slab(
@@ -1498,13 +1493,13 @@ fn rejoin(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
 }
 
 // 10. The days played: the month as a calendar, each day as green as its play.
-fn days(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
+fn days(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
     let land = on_beat(x, 0.6);
-    let daily: Vec<i64> = arr(d, "dailySeconds").iter().map(|v| v.as_i64().unwrap_or(0)).collect();
+    let daily: Vec<i64> = d.daily_seconds.clone();
     let dim = daily.len().max(28);
     let most = daily.iter().copied().max().unwrap_or(1).max(1) as f32;
-    let first = crate::time::days_from_civil(int(d, "year"), int(d, "monthNumber"), 1);
+    let first = crate::time::days_from_civil(d.year as i64, d.month_number as i64, 1);
     // Weeks from Monday, as the app's calendars.
     let lead = (crate::time::weekday(first) + 6) % 7;
     let weeks = (lead as usize + dim).div_ceil(7);
@@ -1533,7 +1528,7 @@ fn days(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
             })
         }))
     }));
-    let streak = int(d, "playStreak");
+    let streak = d.play_streak;
     frame(w, u)
         .items_center()
         .gap(px(48. * u))
@@ -1544,8 +1539,8 @@ fn days(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(8. * u))
-                .child(big(&r.i18n.tv("rc.s.cal.days", &[("n", &num(int(d, "daysPlayed")))]), t, land, 110. * u, 51, pal::GREEN))
-                .child(rise(words(r.i18n.tv("rc.s.cal.of", &[("n", &num(int(d, "daysInMonth")))]), 24. * u, FontWeight::BOLD, c(pal::TEXT)), t, land + 0.3))
+                .child(big(&r.i18n.tv("rc.s.cal.days", &[("n", &num(d.days_played))]), t, land, 110. * u, 51, pal::GREEN))
+                .child(rise(words(r.i18n.tv("rc.s.cal.of", &[("n", &num(d.days_in_month))]), 24. * u, FontWeight::BOLD, c(pal::TEXT)), t, land + 0.3))
                 .when(streak >= 2, |el| el.child(rise(words(r.i18n.tv("rc.s.cal.streak", &[("n", &num(streak))]), 18. * u, FontWeight::MEDIUM, c(pal::MUTED)), t, land + 0.6))),
         )
         .child(div().flex_none().flex().flex_col().gap(px(10. * u)).child(names).child(grid))
@@ -1553,7 +1548,7 @@ fn days(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
 }
 
 // 11. The player type: a dark card with its mark and its name, three facts on tags beside it.
-fn persona_page(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
+fn persona_page(r: &Root, d: &RecapData, t: f32, w: f32, u: f32) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
     let (key, mark_name) = persona(d);
     let name = r.tr(key);
@@ -1590,26 +1585,26 @@ fn persona_page(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
                     .when(!two.is_empty(), |el| el.child(words(two, 60. * u, FontWeight::BOLD, c(pal::TEXT)))),
             ),
     );
-    let total = int(d, "totalSeconds").max(1);
+    let total = d.total_seconds.max(1);
     let mut chips: Vec<String> = Vec::new();
     let night = night_share(d).round() as i64;
     if night >= 10 {
         chips.push(r.i18n.tv("rc.s.chip.night", &[("p", &num(night))]));
     }
-    let accounts = arr(d, "accounts");
+    let accounts = &d.accounts;
     if accounts.len() >= 2 {
-        chips.push(r.i18n.tv("rc.s.chip.mvp", &[("name", s(&accounts[0], "label")), ("n", &num(hours(int(&accounts[0], "seconds"))))]));
-    } else if let Some(l) = d.get("longest").filter(|l| l.is_object()) {
-        chips.push(r.i18n.tv("rc.race.longest", &[("t", &crate::time::span(int(l, "seconds")))]));
+        chips.push(r.i18n.tv("rc.s.chip.mvp", &[("name", accounts[0].label.as_deref().unwrap_or_default()), ("n", &num(hours(accounts[0].seconds)))]));
+    } else if let Some(l) = &d.longest {
+        chips.push(r.i18n.tv("rc.race.longest", &[("t", &crate::time::span(l.seconds))]));
     }
     if let Some(k) = weekend_ratio(d).filter(|k| *k >= 1.3) {
         chips.push(r.i18n.tv("rc.s.chip.weekend", &[("x", &dec1(k))]));
     }
-    if chips.len() < 3 && int(d, "gameCount") > 1 {
-        chips.push(r.i18n.tv("rc.s.chip.games", &[("n", &num(int(d, "gameCount")))]));
+    if chips.len() < 3 && d.game_count > 1 {
+        chips.push(r.i18n.tv("rc.s.chip.games", &[("n", &num(d.game_count))]));
     }
     if chips.len() < 3 && total >= 3600 {
-        chips.push(r.i18n.tv("rc.s.chip.days", &[("n", &num(int(d, "daysPlayed")))]));
+        chips.push(r.i18n.tv("rc.s.chip.days", &[("n", &num(d.days_played))]));
     }
     let tags = chips.into_iter().take(3).enumerate().map(|(i, text)| {
         slide(
@@ -1637,37 +1632,37 @@ fn persona_page(r: &Root, d: &Value, t: f32, w: f32, u: f32) -> AnyElement {
 
 /// The player card's words and pictures, in the language shown: the same for the page and for the picture
 /// (core/recap_card.rs).
-fn card_spec(r: &Root, x: &Recap, d: &Value) -> RecapCard {
-    let accounts = arr(d, "accounts");
+fn card_spec(r: &Root, x: &Recap, d: &RecapData) -> RecapCard {
+    let accounts = &d.accounts;
     let top = accounts.first();
     let solo = accounts.len() == 1;
-    let all = (r.accounts().len()).max(int(d, "accountCount") as usize);
+    let all = (r.accounts().len()).max(d.account_count as usize);
     let (key, mark_name) = persona(d);
-    let games = arr(d, "games");
+    let games = &d.games;
     let mut stats = Vec::new();
     if let Some(g) = games.first() {
-        stats.push(RecapStat { value: r.i18n.tv("rc.hoursShort", &[("n", &num(hours(int(g, "seconds"))))]), label: s(g, "name").to_string() });
+        stats.push(RecapStat { value: r.i18n.tv("rc.hoursShort", &[("n", &num(hours(g.seconds)))]), label: g.name.clone() });
     }
-    stats.push(RecapStat { value: num(int(d, "daysPlayed")), label: r.tr("rc.s.stat.days") });
-    if int(d, "rejoins") > 0 {
-        stats.push(RecapStat { value: num(int(d, "rejoins")), label: r.tr("rc.s.stat.rejoins") });
+    stats.push(RecapStat { value: num(d.days_played), label: r.tr("rc.s.stat.days") });
+    if d.rejoins > 0 {
+        stats.push(RecapStat { value: num(d.rejoins), label: r.tr("rc.s.stat.rejoins") });
     } else {
-        stats.push(RecapStat { value: num(int(d, "gameCount")), label: r.tr("rc.s.stat.games") });
+        stats.push(RecapStat { value: num(d.game_count), label: r.tr("rc.s.stat.games") });
     }
     RecapCard {
         brand: "BLOXKEEP".into(),
         title: format!("{}: {}", r.tr("rc.title"), month_title(d)),
-        art: x.cover.clone().unwrap_or_else(|| games.first().map(|g| s(g, "iconUrl").to_string()).unwrap_or_default()),
+        art: x.cover.clone().unwrap_or_else(|| games.first().and_then(|g| g.icon_url.clone()).unwrap_or_default()),
         face: top.map(|a| face_url(x, a)).unwrap_or_default(),
-        name: top.map(|a| s(a, "label").to_string()).unwrap_or_default(),
+        name: top.and_then(|a| a.label.clone()).unwrap_or_default(),
         sub: if solo {
-            r.i18n.tv("rc.intro.solo", &[("n", &num(int(d, "daysPlayed"))), ("of", &num(int(d, "daysInMonth")))])
+            r.i18n.tv("rc.intro.solo", &[("n", &num(d.days_played)), ("of", &num(d.days_in_month))])
         } else {
             r.i18n.tv("rc.s.squad.sub", &[("n", &num(accounts.len() as i64)), ("of", &num(all as i64))])
         },
         persona: r.tr(key),
         mark: mark_name.to_string(),
-        big: r.i18n.tv("rc.game.hours", &[("n", &num(hours(int(d, "totalSeconds"))))]),
+        big: r.i18n.tv("rc.game.hours", &[("n", &num(hours(d.total_seconds)))]),
         stats,
     }
 }
@@ -1774,7 +1769,7 @@ fn card_view(spec: &RecapCard, k: f32, t: f32, window: &Window, cx: &mut App) ->
 }
 
 // 12. The player card to keep: it flips up over the rays (a video made for it), Save, Copy and Watch again beside it.
-fn share(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32, window: &Window, cx: &mut Context<Root>) -> AnyElement {
+fn share(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32, window: &Window, cx: &mut Context<Root>) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
     let spec = card_spec(r, x, d);
     let side = 280. * u.min(1.2);
@@ -1795,10 +1790,10 @@ fn share(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32, window: &Window, c
             .child(div().text_size(px(T_H * u.min(1.2))).font_weight(FontWeight::BOLD).text_color(c(if main { pal::INK } else { pal::TEXT })).child(text));
         hot(id).w_full().rounded(px(16.)).child(if main { slab(pal::FACE, pal::FACE_BASE, 16., 5., inside) } else { slab(pal::RAISED, pal::PANEL, 16., 5., inside) })
     };
-    let months = arr(d, "months").to_vec();
-    let this = s(d, "month").to_string();
-    let switch = div().flex().flex_wrap().gap(px(8.)).children(months.iter().filter(|m| m["done"] == true || s(m, "key") == this).map(|m| {
-        let key = s(m, "key").to_string();
+    let months = d.months.clone();
+    let this = d.month.clone();
+    let switch = div().flex().flex_wrap().gap(px(8.)).children(months.iter().filter(|m| m.done || m.key == this).map(|m| {
+        let key = m.key.clone();
         let on = key == this;
         div()
             .id(SharedString::from(format!("rc-month-{key}")))
@@ -1810,7 +1805,7 @@ fn share(r: &Root, d: &Value, t: f32, w: f32, h: f32, u: f32, window: &Window, c
             .text_size(px(T_M))
             .font_weight(FontWeight::BOLD)
             .text_color(c(if on { pal::INK } else { pal::TEXT2 }))
-            .child(month_cap(int(m, "month")))
+            .child(month_cap(m.month as i64))
             .on_click(cx.listener(move |r, _, window, cx| {
             cx.stop_propagation();
             if !on {
@@ -1861,7 +1856,7 @@ fn picture(r: &mut Root, copy: bool, cx: &mut Context<Root>) {
     let seq = x.seq;
     let words = RecapPictureAsk {
         card: card_spec(r, x, &d),
-        file: format!("Bloxkeep-Recap-{}.png", s(&d, "month")),
+        file: format!("Bloxkeep-Recap-{}.png", d.month),
         copy,
         save_title: r.tr("rc.save"),
         filter: r.tr("rc.pngFile"),
@@ -1940,23 +1935,23 @@ pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
     if crate::prefs::get(DONE_PREF).and_then(|v| v.as_str().map(str::to_string)).as_deref() == Some(key.as_str()) && !shot {
         return;
     }
-    let rx = link.call(Cmd::Recap { month: Some(key.to_string()) });
+    let rx = link.typed::<RecapData>(Cmd::Recap { month: Some(key.to_string()) });
     answer(rx, cx, move |r, got, cx| {
         let Ok(Ok(v)) = got else { return };
-        if s(&v, "month") != key || v["done"] != true || empty(&v) {
+        if v.month != key || !v.done || empty(&v) {
             return;
         }
         {
             r.recap_home.banner = Some(Banner {
                 month: key.clone(),
                 number: lm as i64,
-                accounts: int(&v, "accountCount"),
-                hours: hours(int(&v, "totalSeconds")),
+                accounts: v.account_count,
+                hours: hours(v.total_seconds),
                 faces: Vec::new(),
             })
         };
         cx.notify();
-        let users: Vec<i64> = arr(&v, "accounts").iter().map(|a| int(a, "userId")).filter(|u| *u > 0).take(4).collect();
+        let users: Vec<i64> = v.accounts.iter().filter_map(|a| a.user_id).filter(|u| *u > 0).take(4).collect();
         if users.is_empty() {
             return;
         }

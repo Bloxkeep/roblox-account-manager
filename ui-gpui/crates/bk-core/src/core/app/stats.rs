@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use bk_base::reply::{LongestStay, PlayStats, StatsAccount, StatsBucket, StatsGame, StatsLoss, StatsPrevious, StatsPreset, StatsSegment, StatsTimelineRow, StatsTopGame};
 use indexmap::IndexMap;
-use serde_json::{Value, json};
 
 use crate::core::app::App;
 use crate::core::base::{Cancel, Guid, Res, Stamp};
@@ -380,7 +380,7 @@ impl App {
 
     /// `play_stats` for the page. Games in the period that no other view loaded have no icon yet: those
     /// are asked for first, one request per 100 games.
-    pub async fn play_stats_async(self: &Rc<Self>, days: i32, game: Option<String>) -> Res<Value> {
+    pub async fn play_stats_async(self: &Rc<Self>, days: i32, game: Option<String>) -> Res<PlayStats> {
         let now = Stamp::utc_now();
         // A day more than the period: today's figures start at local midnight, up to a day before now.
         let since = now.plus_secs(-((if days == 7 || days == 30 { days } else { 1 }) as f64 + 1.0) * 86400.0);
@@ -486,7 +486,7 @@ impl App {
     /// `until`: the period ends here (UTC) instead of now: a Discord summary sent late covers its own day.
     /// `last24_hours`: one day is the 24 hours before the end rather than the calendar day (a Discord summary).
     /// `game`: only this game's stays (its key, as the page has it: u + universe id, or p + place id).
-    pub fn play_stats(&self, days: i32, only: Option<&HashSet<Guid>>, until: Option<Stamp>, last24_hours: bool, game: Option<&str>) -> Res<Value> {
+    pub fn play_stats(&self, days: i32, only: Option<&HashSet<Guid>>, until: Option<Stamp>, last24_hours: bool, game: Option<&str>) -> Res<PlayStats> {
         let sessions = self.vault(|d| d.play_sessions.clone())?;
         let days = if days == 7 || days == 30 { days } else { 1 };
         let hourly = days == 1;
@@ -548,7 +548,7 @@ impl App {
         let mut by_preset: IndexMap<Guid, (f64, i32, i32, HashSet<Guid>)> = IndexMap::new();
         let mut no_preset: (f64, i32, i32, HashSet<Guid>) = (0.0, 0, 0, HashSet::new());
         let mut longest: (f64, Option<PlaySession>) = (0.0, None);
-        let mut segments: HashMap<Guid, Vec<Value>> = HashMap::new();
+        let mut segments: HashMap<Guid, Vec<StatsSegment>> = HashMap::new();
         // 7 and 30 days: windows running in each hour of each day (hours of play in it), for the page's hour map.
         let first_day = local_day(now, 1 - days as i64);
         let mut heat: Option<Vec<Vec<f64>>> = if hourly { None } else { Some((0..days).map(|_| vec![0.0; 24]).collect()) };
@@ -611,13 +611,13 @@ impl App {
             *account_games.entry((s.account_id, key.clone())).or_insert(0.0) += seconds;
             if seconds > 0.0 {
                 let name = if !s.game_name.is_empty() { Some(s.game_name.clone()) } else { self.known_game(s.place_id).map(|g| g.name) };
-                segments.entry(s.account_id).or_default().push(json!({
-                    "from": from.to_utc(),
-                    "to": end.to_utc(),
-                    "game": key,
-                    "name": name,
-                    "reason": if kicked { Some(crate::core::play_losses::kind_of(s.reason_code)) } else { None },
-                }));
+                segments.entry(s.account_id).or_default().push(StatsSegment {
+                    from: Some(from.to_utc()),
+                    to: Some(end.to_utc()),
+                    game: key.clone(),
+                    name,
+                    reason: kicked.then(|| crate::core::play_losses::kind_of(s.reason_code).to_string()),
+                });
             }
             if let Some(heat) = heat.as_mut() {
                 if seconds > 0.0 {
@@ -648,20 +648,17 @@ impl App {
             }
         };
         let game_icon_of = |key: &str| -> Option<String> { self.icon_of(by_game[key].0, by_game[key].1) };
-        let top_game_of = |account: Guid| -> Value {
+        let top_game_of = |account: Guid| -> Option<StatsTopGame> {
             let mut own: Vec<(&String, f64)> = account_games.iter().filter(|e| e.0.0 == account).map(|e| (&e.0.1, *e.1)).collect();
             own.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-            match own.first() {
-                Some((key, _)) => json!({ "key": key, "name": game_name_of(key), "iconUrl": game_icon_of(key) }),
-                None => Value::Null,
-            }
+            own.first().map(|(key, _)| StatsTopGame { key: (*key).clone(), name: game_name_of(key), icon_url: game_icon_of(key) })
         };
 
         // The period before, as far into it as this one has gone (today against yesterday up to this time), when the
         // records reach back that far.
         let previous_since = since.plus_secs(-(if hourly { 1.0 } else { days as f64 }) * 86400.0);
         let previous_end = previous_since.plus_secs(now.secs_since(since));
-        let mut previous = Value::Null;
+        let mut previous = None;
         let counted: Vec<PlaySession> = sessions.iter().filter(|s| counted_fn(s)).cloned().collect();
         let streaks = full_day_streaks(&sessions, now);
         if counted.iter().map(|s| s.started_at).min().is_some_and(|first| first <= previous_since) {
@@ -680,114 +677,113 @@ impl App {
                     previous_kicks += 1;
                 }
             }
-            previous = json!({ "totalSeconds": previous_seconds as i64, "kicks": previous_kicks });
+            previous = Some(StatsPrevious { total_seconds: previous_seconds as i64, kicks: previous_kicks });
         }
 
         let mut accounts_sorted: Vec<(&Guid, &(f64, i32, i32, Option<String>))> = by_account.iter().collect();
         accounts_sorted.sort_by(|a, b| b.1.0.partial_cmp(&a.1.0).unwrap_or(std::cmp::Ordering::Equal));
         let avatar_urls = self.controller.avatar_urls.borrow().clone();
-        let accounts: Vec<Value> = accounts_sorted
+        let accounts: Vec<StatsAccount> = accounts_sorted
             .iter()
             .map(|(id, v)| {
                 let account = self.find_account(**id);
-                json!({
-                    "id": id,
-                    "label": account.as_ref().map(|a| a.label()).or_else(|| v.3.clone()),
-                    "deleted": account.is_none(),
-                    "username": account.as_ref().map(|a| a.username.clone()),
-                    "avatarUrl": account.as_ref().and_then(|a| avatar_urls.get(&a.user_id).cloned()),
-                    "seconds": v.0 as i64,
-                    "sessions": v.1,
-                    "kicks": v.2,
-                    "topGame": top_game_of(**id),
-                    "buckets": account_buckets.get(*id).map(|own| own.iter().map(|x| *x as i64).collect::<Vec<i64>>()),
-                    "streak": streaks.get(*id).copied().unwrap_or(0),
-                })
+                StatsAccount {
+                    id: **id,
+                    label: account.as_ref().map(|a| a.label()).or_else(|| v.3.clone()),
+                    deleted: account.is_none(),
+                    username: account.as_ref().map(|a| a.username.clone()),
+                    avatar_url: account.as_ref().and_then(|a| avatar_urls.get(&a.user_id).cloned()),
+                    seconds: v.0 as i64,
+                    sessions: v.1,
+                    kicks: v.2,
+                    top_game: top_game_of(**id),
+                    buckets: account_buckets.get(*id).map(|own| own.iter().map(|x| *x as i64).collect()),
+                    streak: streaks.get(*id).copied().unwrap_or(0),
+                }
             })
             .collect();
-        let timeline: Vec<Value> = accounts_sorted
+        let timeline: Vec<StatsTimelineRow> = accounts_sorted
             .iter()
             .filter(|a| segments.contains_key(a.0))
             .take(MAX_TIMELINE_ACCOUNTS)
-            .map(|(id, _)| json!({ "id": id, "segments": segments[&**id] }))
+            .map(|(id, _)| StatsTimelineRow { id: **id, segments: segments[&**id].clone() })
             .collect();
-        let losses: Vec<Value> = crate::core::play_losses::of(&counted, since, now)
+        let losses: Vec<StatsLoss> = crate::core::play_losses::of(&counted, since, now)
             .into_iter()
-            .map(|loss| json!({ "kind": loss.kind, "times": loss.times, "seconds": loss.seconds, "accounts": loss.accounts }))
+            .map(|loss| StatsLoss { kind: loss.kind, times: loss.times, seconds: loss.seconds, accounts: loss.accounts })
             .collect();
         let mut games_sorted: Vec<(&String, &(i64, i64, String, f64, i32))> = by_game.iter().collect();
         games_sorted.sort_by(|a, b| b.1.3.partial_cmp(&a.1.3).unwrap_or(std::cmp::Ordering::Equal));
-        let games: Vec<Value> = games_sorted
+        let games: Vec<StatsGame> = games_sorted
             .iter()
             .take(MAX_TOP_GAMES)
-            .map(|(key, g)| {
-                json!({
-                    "key": key,
-                    "placeId": g.0,
-                    "name": game_name_of(key),
-                    "iconUrl": self.icon_of(g.0, g.1),
-                    "seconds": g.3 as i64,
-                    "sessions": g.4,
-                })
-            })
+            .map(|(key, g)| StatsGame { key: (*key).clone(), place_id: g.0, name: game_name_of(key), icon_url: self.icon_of(g.0, g.1), seconds: g.3 as i64, sessions: g.4 })
             .collect();
-        let mut icons = serde_json::Map::new();
+        let mut icons = std::collections::BTreeMap::new();
         for key in by_game.keys() {
             if let Some(url) = game_icon_of(key) {
-                icons.insert(key.clone(), Value::String(url));
+                icons.insert(key.clone(), url);
             }
         }
         let mut presets_sorted: Vec<(&Guid, &(f64, i32, i32, HashSet<Guid>))> = by_preset.iter().collect();
         presets_sorted.sort_by(|a, b| b.1.0.partial_cmp(&a.1.0).unwrap_or(std::cmp::Ordering::Equal));
-        let mut presets: Vec<Value> = presets_sorted
+        let mut presets: Vec<StatsPreset> = presets_sorted
             .iter()
             .filter_map(|(id, p)| {
                 let preset = self.preset_for(Some(**id))?;
-                Some(json!({
-                    "id": id, "name": preset.name,
-                    "iconUrl": App::preset_place_id(&preset).and_then(|place| self.icon_of(place, 0)),
-                    "seconds": p.0 as i64, "sessions": p.1, "kicks": p.2, "accounts": p.3.len(),
-                }))
+                Some(StatsPreset {
+                    id: **id,
+                    icon_url: App::preset_place_id(&preset).and_then(|place| self.icon_of(place, 0)),
+                    name: preset.name,
+                    seconds: p.0 as i64,
+                    sessions: p.1,
+                    kicks: p.2,
+                    accounts: p.3.len() as i64,
+                })
             })
             .collect();
         if no_preset.1 > 0 {
-            presets.push(json!({
-                "id": Guid::nil(), "name": "", "iconUrl": Value::Null, "seconds": no_preset.0 as i64, "sessions": no_preset.1,
-                "kicks": no_preset.2, "accounts": no_preset.3.len(),
-            }));
+            presets.push(StatsPreset {
+                id: Guid::nil(),
+                name: String::new(),
+                icon_url: None,
+                seconds: no_preset.0 as i64,
+                sessions: no_preset.1,
+                kicks: no_preset.2,
+                accounts: no_preset.3.len() as i64,
+            });
         }
         let longest = match longest {
-            (seconds, Some(stay)) => json!({
-                "seconds": seconds as i64,
-                "account": stay.account_id,
-                "label": self.find_account(stay.account_id).map(|a| a.label()).or(stay.account_label.clone()),
-                "game": if !stay.game_name.is_empty() { Some(stay.game_name.clone()) } else { self.known_game(stay.place_id).map(|g| g.name) },
+            (seconds, Some(stay)) => Some(LongestStay {
+                seconds: seconds as i64,
+                account: stay.account_id,
+                label: self.find_account(stay.account_id).map(|a| a.label()).or(stay.account_label.clone()),
+                game: if !stay.game_name.is_empty() { Some(stay.game_name.clone()) } else { self.known_game(stay.place_id).map(|g| g.name) },
             }),
-            _ => Value::Null,
+            _ => None,
         };
         let ends = if rolling { now } else { local_day(now, 1).to_utc() };
-        Ok(json!({
-            "days": days,
-            "hourly": hourly,
-            "since": since.to_utc(),
-            "previous": previous,
-            "icons": icons,
-            "ends": ends.to_utc(),
-            "recorded": !sessions.is_empty(),
-            "totalSeconds": total as i64,
-            // Every game's, for the map's shares while one game is picked (the total is then that game's).
-            "gamesSeconds": by_game.values().map(|g| g.3).sum::<f64>() as i64,
-            "sessions": session_count,
-            "kicks": kicks,
-            "accounts": accounts,
-            "timeline": timeline,
-            "losses": losses,
-            "games": games,
-            "buckets": starts.iter().enumerate().map(|(i, start)| json!({ "start": start.to_utc(), "seconds": bucket_seconds[i] as i64 })).collect::<Vec<_>>(),
-            "heat": heat.map(|h| h.iter().map(|day| day.iter().map(|x| (x * 100.0).round() / 100.0).collect::<Vec<f64>>()).collect::<Vec<_>>()),
-            "presets": presets,
-            "longest": longest,
-        }))
+        Ok(PlayStats {
+            days,
+            hourly,
+            since: Some(since.to_utc()),
+            previous,
+            icons,
+            ends: Some(ends.to_utc()),
+            recorded: !sessions.is_empty(),
+            total_seconds: total as i64,
+            games_seconds: by_game.values().map(|g| g.3).sum::<f64>() as i64,
+            sessions: session_count,
+            kicks,
+            accounts,
+            timeline,
+            losses,
+            games,
+            buckets: starts.iter().enumerate().map(|(i, start)| StatsBucket { start: Some(start.to_utc()), seconds: bucket_seconds[i] as i64 }).collect(),
+            heat: heat.map(|h| h.iter().map(|day| day.iter().map(|x| (x * 100.0).round() / 100.0).collect()).collect()),
+            presets,
+            longest,
+        })
     }
 }
 
