@@ -81,6 +81,27 @@ pub struct Data {
     /// The display name being changed, and the change on its way.
     naming: bool,
     name_busy: bool,
+    /// Social links (None while read), whether they are being edited, and a save on its way.
+    links: Option<Result<roblox::Links, String>>,
+    links_edit: bool,
+    links_busy: bool,
+    /// Roblox's own look for the account and the looks offered; its language and the languages offered (code, name);
+    /// the language list open, and when a click outside closed it.
+    rtheme: Option<(String, Vec<String>)>,
+    rlang: Option<(String, Vec<(String, String)>)>,
+    lang_open: bool,
+    lang_closed: Option<std::time::Instant>,
+    /// Password change: the boxes open, a change on its way.
+    pw_edit: bool,
+    pw_busy: bool,
+    /// 2-step ways on Roblox (mediaType, on), None while read; a change on its way; the way whose Turn off waits for a
+    /// second click; a change waiting for the password to be typed (none kept in Bloxkeep): (mediaType, on); and the
+    /// recovery codes Roblox gave when the authenticator was turned on, shown once.
+    twostep: Option<Result<Vec<(i64, bool)>, String>>,
+    ts_busy: bool,
+    ts_arm: Option<i64>,
+    ts_need: Option<(i64, bool)>,
+    codes: Option<Vec<String>>,
     /// Account status, as Roblox's own page has it: nothing against it (Ok None), a ban or a warning, or the read
     /// failed. It was only behind the card's ⋮ menu, where a user never found it.
     held: Option<Result<Option<roblox::Held>, String>>,
@@ -192,6 +213,18 @@ fn load(r: &mut Root, cx: &mut Context<Root>) {
             r.rset.age = age.ok();
             r.rset.pin = pin.ok();
             r.rset.pin_at = Some(std::time::Instant::now());
+            cx.notify();
+        }
+    });
+    let c7 = cookie.clone();
+    let rx = roblox::run(move || ((roblox::links(&c7), roblox::roblox_theme(&c7, user)), (roblox::roblox_language(&c7), roblox::two_step(&c7, user))));
+    crate::ask::answer(rx, cx, move |r, got, cx| {
+        let Ok(((links, theme), (lang, twostep))) = got else { return };
+        if r.rset.of == user {
+            r.rset.twostep = Some(twostep);
+            r.rset.links = Some(links);
+            r.rset.rtheme = theme.ok();
+            r.rset.rlang = lang.ok();
             cx.notify();
         }
     });
@@ -557,6 +590,243 @@ fn set_more(r: &mut Root, key: String, v: String, cx: &mut Context<Root>) {
                 if let Some((_, slot)) = list.iter_mut().find(|(k, _)| *k == key) {
                     slot.now = before;
                 }
+            }
+            r.toast = Some((r.i18n.tv("rs.failed", &[("why", if why.is_empty() { "Roblox" } else { &why })]), "bad".into()));
+        }
+        cx.notify();
+    });
+}
+
+/// The account's password: the one typed in the box, else the one kept in Bloxkeep (neither: empty, and Roblox says so).
+fn with_password(r: &mut Root, then: impl FnOnce(&mut Root, String, &mut Context<Root>) + 'static, cx: &mut Context<Root>) {
+    let typed = r.rs_pw_now.read(cx).value().to_string();
+    let Some((id, _, _)) = friends::signed(r) else { return };
+    let kept = r.accounts().iter().any(|a| a.id == id && a.has_password);
+    match r.link.clone() {
+        Some(link) if typed.is_empty() && kept => {
+            let rx = link.typed::<String>(Cmd::Reveal { field: "password".into(), id });
+            cx.spawn(async move |this, cx| {
+                let pw = rx.await.ok().and_then(Result::ok).unwrap_or_default();
+                let _ = this.update(cx, |r, cx| then(r, pw, cx));
+            })
+            .detach();
+        }
+        _ => then(r, typed, cx),
+    }
+}
+
+/// Bloxkeep's record of the account given a new password or authenticator key (its group and note kept as they are).
+fn keep_secret(r: &mut Root, password: Option<String>, key: Option<String>) {
+    let Some((id, _, _)) = friends::signed(r) else { return };
+    let Some(a) = r.accounts().iter().find(|a| a.id == id).cloned() else { return };
+    r.send(Cmd::UpdateAccount { id, authenticator: key, cookie: None, alias: None, group: a.group, note: a.note, password });
+}
+
+fn said_err(r: &mut Root, why: String) {
+    r.toast = Some((r.i18n.tv("rs.failed", &[("why", if why.is_empty() { "Roblox" } else { &why })]), "bad".into()));
+}
+
+/// The password typed changed on Roblox, then kept in Bloxkeep (the next sign-in uses the new one).
+fn save_password(r: &mut Root, cx: &mut Context<Root>) {
+    let new = r.rs_pw_new.read(cx).value().to_string();
+    if new.is_empty() || r.rset.pw_busy {
+        return;
+    }
+    r.rset.pw_busy = true;
+    cx.notify();
+    with_password(
+        r,
+        move |r, now, cx| {
+            let Some((_, user, cookie)) = friends::signed(r) else { return };
+            let n2 = new.clone();
+            let rx = roblox::run(move || roblox::change_password(&cookie, &now, &n2));
+            reply(rx, cx, move |r, done, cx| {
+                r.rset.pw_busy = false;
+                if r.rset.of != user {
+                    return;
+                }
+                match done {
+                    Ok(()) => {
+                        keep_secret(r, Some(new), None);
+                        r.rset.pw_edit = false;
+                        r.toast = Some((r.tr("rs.pwDone"), "ok".into()));
+                    }
+                    Err(why) => said_err(r, why),
+                }
+                cx.notify();
+            });
+        },
+        cx,
+    );
+}
+
+/// A 2-step change with the account's password: the authenticator turned on (Roblox's key read by the app for its code
+/// now, then kept in Bloxkeep so the codes fill in at sign-in; the recovery codes shown once), or a way turned off,
+/// or email turned on.
+fn two_step_move(r: &mut Root, kind: i64, on: bool, cx: &mut Context<Root>) {
+    if r.rset.ts_busy {
+        return;
+    }
+    let Some((id, _, _)) = friends::signed(r) else { return };
+    let kept = r.accounts().iter().any(|a| a.id == id && a.has_password);
+    if !kept && r.rs_pw_now.read(cx).value().is_empty() {
+        r.rset.ts_need = Some((kind, on));
+        r.rset.ts_arm = None;
+        cx.notify();
+        return;
+    }
+    r.rset.ts_busy = true;
+    r.rset.ts_arm = None;
+    cx.notify();
+    with_password(
+        r,
+        move |r, pw, cx| {
+            let Some((_, user, cookie)) = friends::signed(r) else { return };
+            let link = r.link.clone();
+            cx.spawn(async move |this, cx| {
+                let got: Result<(Option<String>, Vec<String>), String> = if kind == 2 && on {
+                    let (c, p) = (cookie.clone(), pw.clone());
+                    match roblox::run(move || roblox::authenticator_start(&c, user, &p)).await {
+                        Ok(Ok((token, key))) => {
+                            let code = match &link {
+                                Some(l) => l.typed::<bk_base::reply::TotpNow>(Cmd::TotpCheck { key: key.clone() }).await.ok().and_then(Result::ok).and_then(|v| v.code),
+                                None => None,
+                            };
+                            match code {
+                                Some(code) => {
+                                    let (c, p) = (cookie.clone(), pw.clone());
+                                    match roblox::run(move || roblox::authenticator_finish(&c, user, &token, &code, &p)).await {
+                                        Ok(r) => r.map(|codes| (Some(key), codes)),
+                                        Err(_) => Err("Roblox".into()),
+                                    }
+                                }
+                                None => Err("Roblox".into()),
+                            }
+                        }
+                        Ok(Err(e)) => Err(e),
+                        Err(_) => Err("Roblox".into()),
+                    }
+                } else {
+                    match roblox::run(move || roblox::two_step_set(&cookie, user, kind, on, &pw)).await {
+                        Ok(r) => r.map(|_| (None, Vec::new())),
+                        Err(_) => Err("Roblox".into()),
+                    }
+                };
+                let _ = this.update(cx, |r, cx| two_step_done(r, user, kind, on, got, cx));
+            })
+            .detach();
+        },
+        cx,
+    );
+}
+
+fn two_step_done(r: &mut Root, user: i64, kind: i64, on: bool, got: Result<(Option<String>, Vec<String>), String>, cx: &mut Context<Root>) {
+    r.rset.ts_busy = false;
+    if r.rset.of != user {
+        return;
+    }
+    match got {
+        Ok((key, codes)) => {
+            if let Some(Ok(list)) = r.rset.twostep.as_mut() {
+                match list.iter_mut().find(|m| m.0 == kind) {
+                    Some(m) => m.1 = on,
+                    None => list.push((kind, on)),
+                }
+            }
+            // The key Roblox gave kept with the account (turned off: the kept one taken away).
+            match key {
+                Some(k) => keep_secret(r, None, Some(k)),
+                None if kind == 2 && !on => keep_secret(r, None, Some(String::new())),
+                None => {}
+            }
+            if !codes.is_empty() {
+                r.rset.codes = Some(codes);
+            }
+            r.rset.ts_need = None;
+            r.toast = Some((r.tr(if on { "rs.tsOnDone" } else { "rs.tsOffDone" }), "ok".into()));
+        }
+        Err(why) => said_err(r, why),
+    }
+    cx.notify();
+}
+
+/// The social links typed sent to Roblox (each box as it is: an empty one takes that link off).
+fn save_links(r: &mut Root, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r) else { return };
+    let Some(Ok(old)) = r.rset.links.clone() else { return };
+    if r.rset.links_busy {
+        return;
+    }
+    let v = |i: usize| r.rs_links[i].read(cx).value().trim().to_string();
+    let mut new = old;
+    (new.facebook, new.twitter, new.youtube, new.twitch) = (v(0), v(1), v(2), v(3));
+    r.rset.links_busy = true;
+    cx.notify();
+    let n2 = new.clone();
+    let rx = roblox::run(move || roblox::set_links(&cookie, &n2));
+    reply(rx, cx, move |r, done, cx| {
+        if r.rset.of != user {
+            return;
+        }
+        r.rset.links_busy = false;
+        match done {
+            Ok(()) => {
+                r.rset.links = Some(Ok(new));
+                r.rset.links_edit = false;
+                r.toast = Some((r.tr("rs.linksDone"), "ok".into()));
+            }
+            Err(why) => r.toast = Some((r.i18n.tv("rs.failed", &[("why", if why.is_empty() { "Roblox" } else { &why })]), "bad".into())),
+        }
+        cx.notify();
+    });
+}
+
+/// Roblox's own look set to `kind`: shown at once, put back when Roblox refuses.
+fn set_rtheme(r: &mut Root, kind: String, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r) else { return };
+    let Some((now, _)) = r.rset.rtheme.as_mut() else { return };
+    if *now == kind || r.rset.saving.is_some() {
+        return;
+    }
+    let before = std::mem::replace(now, kind.clone());
+    r.rset.saving = Some("rtheme");
+    let rx = roblox::run(move || roblox::set_roblox_theme(&cookie, user, &kind));
+    reply(rx, cx, move |r, done, cx| {
+        if r.rset.of != user {
+            return;
+        }
+        r.rset.saving = None;
+        if let Err(why) = done {
+            if let Some((now, _)) = r.rset.rtheme.as_mut() {
+                *now = before;
+            }
+            r.toast = Some((r.i18n.tv("rs.failed", &[("why", if why.is_empty() { "Roblox" } else { &why })]), "bad".into()));
+        }
+        cx.notify();
+    });
+}
+
+/// Roblox's language for the account set to `code`, the same way.
+fn set_rlang(r: &mut Root, code: String, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r) else { return };
+    r.rset.lang_open = false;
+    let Some((now, _)) = r.rset.rlang.as_mut() else { return };
+    if *now == code || r.rset.saving.is_some() {
+        cx.notify();
+        return;
+    }
+    let before = std::mem::replace(now, code.clone());
+    r.rset.saving = Some("rlang");
+    cx.notify();
+    let rx = roblox::run(move || roblox::set_roblox_language(&cookie, &code));
+    reply(rx, cx, move |r, done, cx| {
+        if r.rset.of != user {
+            return;
+        }
+        r.rset.saving = None;
+        if let Err(why) = done {
+            if let Some((now, _)) = r.rset.rlang.as_mut() {
+                *now = before;
             }
             r.toast = Some((r.i18n.tv("rs.failed", &[("why", if why.is_empty() { "Roblox" } else { &why })]), "bad".into()));
         }
@@ -940,6 +1210,203 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
         },
     ));
     rows.push((root.tr("rs.country"), s.country.clone().map(words).unwrap_or_else(dash)));
+    // Roblox's own look (Light, Dark…) and language, as its Settings › Account info has them.
+    if let Some((now, kinds)) = rs.rtheme.as_ref().filter(|t| !t.1.is_empty()) {
+        let mut seg = Segmented::new("rs-rtheme", now.clone());
+        for k in kinds {
+            let key = format!("rs.rtheme.{k}");
+            let label = if root.i18n.has(&key) { root.tr(&key) } else { k.clone() };
+            seg = seg.item(k.clone(), label);
+        }
+        let this = cx.entity().downgrade();
+        let seg = seg.on_select(move |v, _, cx| {
+            let v = v.to_string();
+            let _ = this.update(cx, |r, cx| set_rtheme(r, v, cx));
+        });
+        rows.push((root.tr("rs.rtheme"), div().flex().child(seg).into_any_element()));
+    }
+    if let Some((now, langs)) = rs.rlang.as_ref().filter(|l| !l.1.is_empty()) {
+        let open = rs.lang_open;
+        let name = langs.iter().find(|l| l.0 == *now).map(|l| l.1.clone()).unwrap_or_else(|| now.clone());
+        let button = tool("rs-rlang", Some("globe"), open).child(tool_words(None, name)).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
+            let just = r.rset.lang_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
+            r.rset.lang_closed = None;
+            r.rset.lang_open = !just && !r.rset.lang_open;
+            cx.notify();
+        }));
+        let mut menu = div()
+            .id("rs-rlang-menu")
+            .occlude()
+            .min_w(px(220.))
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .p(px(4.))
+            .rounded(px(R_M))
+            .bg(c(RAISED))
+            .border_1()
+            .border_color(c(LINE))
+            .flex()
+            .flex_col()
+            .on_mouse_down_out(cx.listener(|r, _, _, cx| {
+                if r.rset.lang_open {
+                    r.rset.lang_open = false;
+                    r.rset.lang_closed = Some(std::time::Instant::now());
+                    cx.notify();
+                }
+            }));
+        for (i, (code, label)) in langs.iter().enumerate() {
+            let on = code == now;
+            let code = code.clone();
+            menu = menu.child(
+                menu_row(("rs-rlang-row", i))
+                    .text_color(if on { c(TEXT) } else { c(TEXT_2) })
+                    .child(div().min_w_0().flex_1().whitespace_nowrap().child(label.clone()))
+                    .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
+                    .on_click(cx.listener(move |r, _, _, cx| set_rlang(r, code.clone(), cx))),
+            );
+        }
+        rows.push((root.tr("rs.rlang"), div().relative().flex().child(button).child(popup(PopAt::BelowRight(TOOL_H + 4.), "rs-rlang-pop", open, menu)).into_any_element()));
+    }
+    // Password: Change (the one now, filled from Bloxkeep when kept there, and the new one); saved in Bloxkeep too.
+    let kept_pw = viewer.is_some_and(|a| a.has_password);
+    rows.push((
+        root.tr("rs.pw"),
+        if rs.pw_edit {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .w(px(320.))
+                .when(!kept_pw, |d| d.child(field(&root.rs_pw_now, Some("lock"))))
+                .child(field(&root.rs_pw_new, Some("lock")))
+                .when(kept_pw, |d| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("rs.pwKept"))))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(Button::new("rs-pw-save", root.tr("rs.save")).primary().small().disabled(rs.pw_busy).on_click(cx.listener(|r, _, _, cx| save_password(r, cx))))
+                        .child(Button::new("rs-pw-no", root.tr("gp.cancel")).quiet().small().on_click(cx.listener(|r, _, _, cx| {
+                            r.rset.pw_edit = false;
+                            cx.notify();
+                        }))),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(badge(root.tr(if kept_pw { "rs.pwSaved" } else { "rs.pwNotSaved" }), Tone::Muted))
+                .child(Button::new("rs-pw-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(|r, _, window, cx| {
+                    r.rset.pw_edit = true;
+                    for b in [r.rs_pw_now.clone(), r.rs_pw_new.clone()] {
+                        b.update(cx, |s, cx| s.set_value("", window, cx));
+                    }
+                    cx.notify();
+                })))
+                .into_any_element()
+        },
+    ));
+    // 2-step: the authenticator and email, each on or off, with Turn on / Turn off (a second click to turn off).
+    if let Some(Ok(ways)) = &rs.twostep {
+        let busy_ts = rs.ts_busy;
+        let way = |kind: i64, key: &'static str| {
+            let on = ways.iter().any(|m| m.0 == kind && m.1);
+            let act: AnyElement = if rs.ts_arm == Some(kind) {
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(Button::new(("ts-off-go", kind as u64), root.tr("rs.tsOff")).small().primary().disabled(busy_ts).on_click(cx.listener(move |r, _, _, cx| two_step_move(r, kind, false, cx))))
+                    .child(Button::new(("ts-off-no", kind as u64), root.tr("gp.cancel")).small().quiet().on_click(cx.listener(|r, _, _, cx| {
+                        r.rset.ts_arm = None;
+                        cx.notify();
+                    })))
+                    .into_any_element()
+            } else if on {
+                Button::new(("ts-off", kind as u64), root.tr("rs.tsOff")).small().quiet().disabled(busy_ts).on_click(cx.listener(move |r, _, _, cx| {
+                    r.rset.ts_arm = Some(kind);
+                    cx.notify();
+                })).into_any_element()
+            } else {
+                Button::new(("ts-on", kind as u64), root.tr("rs.tsOn")).small().disabled(busy_ts).on_click(cx.listener(move |r, _, _, cx| two_step_move(r, kind, true, cx))).into_any_element()
+            };
+            div().flex().items_center().gap(px(10.)).child(div().w(px(130.)).text_size(px(T_M)).child(root.tr(key))).child(badge(root.tr(if on { "rs.tsIsOn" } else { "rs.tsIsOff" }), if on { Tone::Ok } else { Tone::Muted })).child(act)
+        };
+        let mut col = div().flex().flex_col().gap(px(8.)).child(way(2, "rs.tsApp")).child(way(0, "rs.tsEmail"));
+        if let Some((kind, on)) = rs.ts_need {
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().w(px(220.)).child(field(&root.rs_pw_now, Some("lock"))))
+                    .child(Button::new("ts-need-go", root.tr("rs.tsGo")).small().primary().disabled(busy_ts).on_click(cx.listener(move |r, _, _, cx| two_step_move(r, kind, on, cx)))),
+            );
+        }
+        if let Some(codes) = &rs.codes {
+            let all = codes.join("\n");
+            col = col.child(
+                div()
+                    .p(px(12.))
+                    .rounded(px(R_M))
+                    .bg(c(RAISED_2))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.tr("rs.tsCodes")))
+                    .child(div().font_family("Consolas").text_size(px(T_M)).flex().flex_wrap().gap_x(px(16.)).gap_y(px(4.)).children(codes.iter().map(|k| div().child(k.clone()))))
+                    .child(div().flex().gap(px(8.)).child(Button::new("ts-codes-copy", root.tr("gp.copy")).small().icon("copy").on_click(cx.listener(move |r, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(all.clone()));
+                        r.toast = Some((r.tr("t.copied"), "ok".into()));
+                        cx.notify();
+                    }))).child(Button::new("ts-codes-hide", root.tr("rs.tsCodesDone")).small().quiet().on_click(cx.listener(|r, _, _, cx| {
+                        r.rset.codes = None;
+                        cx.notify();
+                    })))),
+            );
+        }
+        rows.push((root.tr("rs.ts"), col.into_any_element()));
+    }
+    // Social links on the profile: the ones set, and Change (a box for each; an empty box takes that link off).
+    if let Some(Ok(l)) = &rs.links {
+        let set: Vec<(&str, &String)> = [("rs.lk.facebook", &l.facebook), ("rs.lk.twitter", &l.twitter), ("rs.lk.youtube", &l.youtube), ("rs.lk.twitch", &l.twitch)].into_iter().filter(|(_, v)| !v.is_empty()).collect();
+        let value = if rs.links_edit {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .w(px(320.))
+                .children((0..4).map(|i| field(&root.rs_links[i], None)))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(Button::new("rs-links-save", root.tr("rs.save")).primary().small().disabled(rs.links_busy).on_click(cx.listener(|r, _, _, cx| save_links(r, cx))))
+                        .child(Button::new("rs-links-no", root.tr("gp.cancel")).quiet().small().on_click(cx.listener(|r, _, _, cx| {
+                            r.rset.links_edit = false;
+                            cx.notify();
+                        }))),
+                )
+                .into_any_element()
+        } else {
+            let fill = [l.facebook.clone(), l.twitter.clone(), l.youtube.clone(), l.twitch.clone()];
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(if set.is_empty() { div().text_color(c(MUTED)).child(root.tr("rs.linksNone")).into_any_element() } else { words(set.iter().map(|(k, _)| root.tr(k)).collect::<Vec<_>>().join(", ")) })
+                .child(Button::new("rs-links-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(move |r, _, window, cx| {
+                    r.rset.links_edit = true;
+                    for (i, v) in fill.iter().enumerate() {
+                        let v = v.clone();
+                        r.rs_links[i].update(cx, |s, cx| s.set_value(v, window, cx));
+                    }
+                    cx.notify();
+                })))
+                .into_any_element()
+        };
+        rows.push((root.tr("rs.links"), value));
+    }
     // Voice chat: on, off (why), or locked: how long is left and when it ends, or for good.
     rows.push((
         root.tr("rs.voice"),

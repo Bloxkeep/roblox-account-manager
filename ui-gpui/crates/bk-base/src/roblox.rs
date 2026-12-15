@@ -5556,7 +5556,7 @@ pub fn visibility_full(d: &Value) -> (Option<Choice>, Option<Choice>) {
 /// The privacy settings past online status and joining, in Roblox's own names (its app's code shipped with the player,
 /// version-70bb79661b974de9: user-settings' whoCan… keys): who may chat with the account, start a party with it (one on
 /// one, or as a group), and see its inventory.
-pub const MORE_PRIVACY: [&str; 4] = ["whoCanChatWithMe", "whoCanOneOnOnePartyWithMe", "whoCanGroupPartyWithMe", "whoCanSeeMyInventory"];
+pub const MORE_PRIVACY: [&str; 5] = ["whoCanChatWithMe", "whoCanOneOnOnePartyWithMe", "whoCanGroupPartyWithMe", "whoCanSeeMyInventory", "whoCanSeeMySocialNetworks"];
 
 /// One of settings-and-options' settings: its value now and the choices it offers this account (one needing a parent
 /// or an age check left out: it can't be set from here).
@@ -5601,6 +5601,139 @@ pub fn set_privacy(cookie: &str, key: &str, value: &str) -> Result<(), String> {
 pub fn set_privacies(cookie: &str, pairs: &[(String, String)]) -> Result<(), String> {
     let body: serde_json::Map<String, Value> = pairs.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect();
     send_said("POST", USER_SETTINGS, &Value::Object(body), cookie).map(|_| ())
+}
+
+/// The account's social links on its profile (accountinformation v1 promotion-channels, as Roblox's settings page
+/// reads and saves them), and who sees them (kept as it is when saved: set with the privacy settings).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Links {
+    pub facebook: String,
+    pub twitter: String,
+    pub youtube: String,
+    pub twitch: String,
+    seen_by: String,
+}
+
+pub fn links(cookie: &str) -> Result<Links, String> {
+    let d = get("https://accountinformation.roblox.com/v1/promotion-channels", Some(cookie))?;
+    Ok(Links { facebook: text(&d, "facebook"), twitter: text(&d, "twitter"), youtube: text(&d, "youtube"), twitch: text(&d, "twitch"), seen_by: text(&d, "promotionChannelsVisibilityPrivacy") })
+}
+
+/// Saves them; Roblox checks each link itself and says which one it won't take.
+pub fn set_links(cookie: &str, l: &Links) -> Result<(), String> {
+    let mut body = serde_json::json!({ "facebook": l.facebook, "twitter": l.twitter, "youtube": l.youtube, "twitch": l.twitch });
+    if !l.seen_by.is_empty() {
+        body["promotionChannelsVisibilityPrivacy"] = l.seen_by.clone().into();
+    }
+    send_said("POST", "https://accountinformation.roblox.com/v1/promotion-channels", &body, cookie).map(|_| ())
+}
+
+/// Roblox's own look for the account (accountsettings v1 themes: Light, Dark…) and the looks it offers.
+pub fn roblox_theme(cookie: &str, user: i64) -> Result<(String, Vec<String>), String> {
+    let now = get(&format!("https://accountsettings.roblox.com/v1/themes/User/{user}"), Some(cookie))?;
+    let kinds = get("https://accountsettings.roblox.com/v1/themes/types", Some(cookie))?;
+    let list: Vec<String> = kinds.get("data").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    Ok((text(&now, "themeType"), list))
+}
+
+pub fn set_roblox_theme(cookie: &str, user: i64, kind: &str) -> Result<(), String> {
+    send_said("PATCH", &format!("https://accountsettings.roblox.com/v1/themes/User/{user}"), &serde_json::json!({ "themeType": kind }), cookie).map(|_| ())
+}
+
+/// The language Roblox shows the account in (locale v1 user-locale), and every language Roblox offers, each by its
+/// code and its own name (supported-locales, in Roblox's order).
+pub fn roblox_language(cookie: &str) -> Result<(String, Vec<(String, String)>), String> {
+    let now = get("https://locale.roblox.com/v1/locales/user-locale", Some(cookie))?;
+    let all = get("https://locale.roblox.com/v1/locales/supported-locales", Some(cookie))?;
+    let list = all
+        .get("supportedLocales")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            let code = text(v, "locale");
+            let name = [text(v, "nativeName"), text(v, "name")].into_iter().find(|t| !t.is_empty()).unwrap_or_else(|| code.clone());
+            (!code.is_empty()).then_some((code, name))
+        })
+        .collect();
+    Ok((now.get("supportedLocale").map(|l| text(l, "locale")).unwrap_or_default(), list))
+}
+
+pub fn set_roblox_language(cookie: &str, code: &str) -> Result<(), String> {
+    send_said("POST", "https://locale.roblox.com/v1/locales/set-user-supported-locale", &serde_json::json!({ "supportedLocaleCode": code }), cookie).map(|_| ())
+}
+
+/// The account's password changed (auth v2 user/passwords/change, as Roblox's settings page sends it). Roblox checks
+/// the current one and the new one itself and says what is wrong in its own words.
+pub fn change_password(cookie: &str, current: &str, new: &str) -> Result<(), String> {
+    send_said("POST", "https://auth.roblox.com/v2/user/passwords/change", &serde_json::json!({ "currentPassword": current, "newPassword": new }), cookie).map(|_| ())
+}
+
+/// The 2-step ways Roblox has on for the account (twostepverification v1 configuration: methods[], mediaType Email 0,
+/// SMS 1, Authenticator 2, RecoveryCode 3, SecurityKey 4, CrossDevice 5, Password 6, Passkey 7), as (mediaType, on).
+pub fn two_step(cookie: &str, user: i64) -> Result<Vec<(i64, bool)>, String> {
+    const NAMES: [&str; 8] = ["Email", "SMS", "Authenticator", "RecoveryCode", "SecurityKey", "CrossDevice", "Password", "Passkey"];
+    let d = get(&format!("https://twostepverification.roblox.com/v1/users/{user}/configuration"), Some(cookie))?;
+    Ok(d.get("methods")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let kind = match m.get("mediaType") {
+                Some(Value::Number(n)) => n.as_i64()?,
+                Some(Value::String(s)) => NAMES.iter().position(|n| n == s)? as i64,
+                _ => return None,
+            };
+            Some((kind, m.get("enabled").and_then(Value::as_bool) == Some(true)))
+        })
+        .collect())
+}
+
+/// Starts turning on 2-step with an authenticator: Roblox's setup token and the key for the authenticator.
+pub fn authenticator_start(cookie: &str, user: i64, password: &str) -> Result<(String, String), String> {
+    let d = send_said("POST", &format!("https://twostepverification.roblox.com/v1/users/{user}/configuration/authenticator/enable"), &serde_json::json!({ "password": password }), cookie)?;
+    let d: Value = serde_json::from_str(&d).unwrap_or_default();
+    let (token, key) = (text(&d, "setupToken"), text(&d, "manualEntryKey"));
+    if token.is_empty() || key.is_empty() {
+        return Err("Roblox".into());
+    }
+    Ok((token, key))
+}
+
+/// Finishes it with the authenticator's code now; Roblox's recovery codes come back (when it makes new ones).
+pub fn authenticator_finish(cookie: &str, user: i64, token: &str, code: &str, password: &str) -> Result<Vec<String>, String> {
+    let d = send_said("POST", &format!("https://twostepverification.roblox.com/v1/users/{user}/configuration/authenticator/enable-verify"), &serde_json::json!({ "setupToken": token, "code": code, "password": password }), cookie)?;
+    let d: Value = serde_json::from_str(&d).unwrap_or_default();
+    Ok(d.get("recoveryCodes").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect())
+}
+
+/// A 2-step way turned off (Authenticator 2) or Email (0) turned on or off, with the account's password.
+pub fn two_step_set(cookie: &str, user: i64, kind: i64, on: bool, password: &str) -> Result<(), String> {
+    let way = match kind {
+        0 => "email",
+        2 if !on => "authenticator",
+        _ => return Err("Roblox".into()),
+    };
+    let what = if on { "enable" } else { "disable" };
+    send_said("POST", &format!("https://twostepverification.roblox.com/v1/users/{user}/configuration/{way}/{what}"), &serde_json::json!({ "password": password }), cookie).map(|_| ())
+}
+
+/// People Roblox suggests the account befriends (friends v1 friends/recommendations, as Roblox's app's Add friends
+/// asks it), with names and faces; its answer's names are noted in error.log the first time.
+pub fn friend_suggestions(cookie: &str, user: i64) -> Result<Vec<Friend>, String> {
+    let d = get(&format!("https://friends.roblox.com/v1/users/{user}/friends/recommendations"), Some(cookie))?;
+    let mut keys = Vec::new();
+    shape(&d, "", &mut keys);
+    keys.truncate(30);
+    crate::net::note_worked(&format!("Friends: suggestions answered with {}", keys.join(", ")));
+    let list = d.get("data").or(d.get("recommendations")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let ids: Vec<i64> = list
+        .iter()
+        .filter_map(|v| v.as_i64().or_else(|| ["id", "userId", "recommendedUserId", "targetUserId"].iter().map(|k| int(v, k)).find(|n| *n > 0)))
+        .filter(|n| *n > 0 && *n != user)
+        .take(24)
+        .collect();
+    Ok(dress(ids.into_iter().map(|id| Friend { id, ..Default::default() }).collect()))
 }
 
 /// The account's display name changed (Roblox's users API, as its app's profile editor sends it: newDisplayName). Roblox

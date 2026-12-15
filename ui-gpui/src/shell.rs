@@ -256,6 +256,11 @@ pub struct Root {
     pub rs_name: Entity<InputState>,
     /// A Limited's page: the price a copy of the account's own is put on sale at.
     pub shop_sell: Entity<InputState>,
+    /// Roblox settings: the account's password now and the new one (hidden as typed).
+    pub rs_pw_now: Entity<InputState>,
+    pub rs_pw_new: Entity<InputState>,
+    /// Roblox settings: the social links being edited (Facebook, X, YouTube, Twitch).
+    pub rs_links: [Entity<InputState>; 4],
     /// A private server's name: the one being bought (pages/servers.rs) or renamed (pages/owned.rs).
     pub ps_name: Entity<InputState>,
     /// Inbox (inside Games): that account's messages, notifications and Robux lines.
@@ -665,6 +670,12 @@ impl Root {
         }
         let rs_name = mk("rs.nameHint", window, cx);
         let shop_sell = mk("shop.sellPrice", window, cx);
+        let rs_pw_now = mk("rs.pwNow", window, cx);
+        let rs_pw_new = mk("rs.pwNew", window, cx);
+        for b in [&rs_pw_now, &rs_pw_new] {
+            b.update(cx, |s, cx| s.set_masked(true, window, cx));
+        }
+        let rs_links = [mk("rs.lk.facebook", window, cx), mk("rs.lk.twitter", window, cx), mk("rs.lk.youtube", window, cx), mk("rs.lk.twitch", window, cx)];
         let ps_name = mk("ps.namePlaceholder", window, cx);
         let label_box = mk("tag.name", window, cx);
         cx.subscribe(&label_box, |r: &mut Root, _, e: &InputEvent, cx| {
@@ -870,6 +881,9 @@ impl Root {
             shop_maker,
             rs_name,
             shop_sell,
+            rs_pw_now,
+            rs_pw_new,
+            rs_links,
             ps_name,
             inbox: Default::default(),
             rset: Default::default(),

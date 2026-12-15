@@ -90,6 +90,8 @@ pub struct Data {
     /// Add friend: open, and the name asked with Roblox's answer (None while it runs).
     pub adding: bool,
     pub found: Option<(String, Option<Result<Vec<Friend>, String>>)>,
+    /// People Roblox suggests to the account looked through (its Roblox id, and the list: None while asked).
+    pub suggest: Option<(i64, Option<Result<Vec<Friend>, String>>)>,
     pub acts: HashMap<i64, Act>,
     /// The friend whose card's menu is open, and the one whose Unfriend waits for its second click.
     pub card_menu: Option<i64>,
@@ -1088,6 +1090,22 @@ pub fn find(r: &mut Root, cx: &mut Context<Root>) {
     });
 }
 
+/// People Roblox suggests to the account looked through, asked once for each account.
+fn read_suggestions(r: &mut Root, cx: &mut Context<Root>) {
+    let Some(Some((_, user, cookie))) = r.friends.sign.clone() else { return };
+    if r.friends.suggest.as_ref().is_some_and(|s| s.0 == user) {
+        return;
+    }
+    r.friends.suggest = Some((user, None));
+    let rx = roblox::run(move || roblox::friend_suggestions(&cookie, user));
+    reply(rx, cx, move |r, got, cx| {
+        if r.friends.suggest.as_ref().is_some_and(|s| s.0 == user) {
+            r.friends.suggest = Some((user, Some(got)));
+            cx.notify();
+        }
+    });
+}
+
 /// A move for the account looked through, asked of the app: "request", "accept", "decline" or "unfriend" that Roblox
 /// user. Done, the lists are asked again (an accepted request is a friend now).
 fn act(r: &mut Root, user: i64, what: &'static str, cx: &mut Context<Root>) {
@@ -1332,7 +1350,15 @@ fn add(root: &Root, friends: &[Friend], inner: f32, cx: &mut Context<Root>) -> i
         })));
     let mut panel = surface().p(px(18.)).flex().flex_col().gap(px(14.)).child(top);
     match &fr.found {
-        None => {}
+        // Nothing typed: the people Roblox suggests (when it suggests some).
+        None => {
+            if let Some((_, Some(Ok(l)))) = fr.suggest.as_ref().filter(|s| matches!(&s.1, Some(Ok(l)) if !l.is_empty())) {
+                let inside = inner - 38.;
+                let (_, w) = grid_fit(inside, CARD_W, GRID_GAP);
+                let cards: Vec<AnyElement> = l.iter().map(|f| card(root, f, w, Kind::Found(friends.iter().any(|x| x.id == f.id)), cx).into_any_element()).collect();
+                panel = panel.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("fr.suggest"))).child(grid(GRID_GAP).children(cards));
+            }
+        }
         Some((_, None)) => panel = panel.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("games.searching"))),
         Some((_, Some(Err(why)))) => {
             panel = panel.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("fr.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])))
@@ -1382,6 +1408,7 @@ fn header(root: &Root, list: &[Friend], viewer: Option<&AccountDto>, cx: &mut Co
                     d.child(Button::new("fr-add", root.tr("fr.add")).icon("userPlus").on_click(cx.listener(|r, _, window, cx| {
                         r.friends.adding = !r.friends.adding;
                         if r.friends.adding {
+                            read_suggestions(r, cx);
                             let h = r.friend_search.read(cx).focus_handle(cx);
                             window.focus(&h, cx);
                         }
