@@ -425,10 +425,71 @@ fn note_first_minute(msg: u32, wparam: WPARAM) {
     log::note(&format!("Main window, first minute: {what} {} ms after the window was made; in front: {}", since.as_millis(), if front == 0 { "nothing".into() } else { class }));
 }
 
+/// True when the mouse is on the taskbar (any screen's): the click that sent a window command came from its button.
+fn cursor_on_taskbar() -> bool {
+    use windows_sys::Win32::{
+        Foundation::POINT,
+        UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, WindowFromPoint},
+    };
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: plain calls; the class name is read into a buffer of its size.
+    unsafe {
+        if GetCursorPos(&mut at) == 0 {
+            return false;
+        }
+        let under = WindowFromPoint(at);
+        if under.is_null() {
+            return false;
+        }
+        let root = GetAncestor(under, GA_ROOT);
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(if root.is_null() { under } else { root }, class.as_mut_ptr(), class.len() as i32);
+        let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
+        class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd"
+    }
+}
+
+/// A click on the taskbar button does what the person meant, whatever the taskbar sent. The taskbar sent "restore"
+/// to this window while it was in front and not minimised (the window went from maximised to its smaller size instead
+/// of down, and a normal one stayed), and only activated it while minimised (it came forward still minimised). Some:
+/// handled here, the rest goes on.
+fn taskbar_click(h: HWND, msg: u32, wparam: WPARAM) -> Option<LRESULT> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    const WM_ACTIVATE: u32 = 0x0006;
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    const SC_RESTORE: usize = 0xF120;
+    // Opened here on the activation: the taskbar's own restore that may follow is that same click, not a second one.
+    static OPENED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let just_opened = || OPENED_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1));
+    let me = h as isize;
+    if msg == WM_SYSCOMMAND && wparam & 0xFFF0 == SC_RESTORE && !win_form::is_iconic(me) && !just_opened() && cursor_on_taskbar() {
+        if win_form::foreground_window() == me {
+            log::note("Main window: a click on its taskbar button came as restore while it was in front; put down instead.");
+            // SAFETY: plain call on our window.
+            unsafe { ShowWindow(h, SW_MINIMIZE) };
+        } else {
+            log::note("Main window: a click on its taskbar button came as restore while it was behind; brought forward as it was.");
+            // SAFETY: plain call on our window.
+            unsafe { SetForegroundWindow(h) };
+        }
+        return Some(0);
+    }
+    if msg == WM_ACTIVATE && wparam & 0xFFFF != 0 && win_form::is_iconic(me) && cursor_on_taskbar() {
+        log::note("Main window: a click on its taskbar button only activated it while minimised; opened.");
+        *OPENED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        // SAFETY: plain call on our window; the activation goes on as Windows meant it.
+        unsafe { ShowWindow(h, SW_RESTORE) };
+    }
+    None
+}
+
 unsafe extern "system" fn shell_proc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
     const WM_SHOWWINDOW: u32 = 0x0018;
     const WM_WINDOWPOSCHANGED: u32 = 0x0047;
     note_first_minute(msg, wparam);
+    if let Some(r) = taskbar_click(h, msg, wparam) {
+        return r;
+    }
     if msg == WM_SHOWWINDOW {
         note_show(&format!("WM_SHOWWINDOW show={wparam} status={lparam}"));
     } else if msg == WM_WINDOWPOSCHANGED && lparam != 0 {

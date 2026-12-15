@@ -119,6 +119,8 @@ impl App {
                     let (title, description, color) = match type_ {
                         "drop" if starts("{0} lost connection") => (self.dt("Lost connection, restarting Roblox"), None, webhook::YELLOW),
                         "drop" if starts("{0} dropped out of the game, reason unknown") => (self.dt("Disconnected, reason unknown"), None, webhook::YELLOW),
+                        "drop" if starts("{0} was closed to rejoin") => (self.dt("Closed by Bloxkeep to rejoin"), escaped_why(), webhook::YELLOW),
+                        "drop" if starts("{0} was disconnected (") => (self.dt("Disconnected, rejoining"), Some(webhook::escape(Some(&capital(&arg(1))[..]))).filter(|w| !w.is_empty()), webhook::YELLOW),
                         "drop" if starts("{0} was kicked by the game") => (self.dt("Kicked by the game, rejoining"), escaped_why(), webhook::YELLOW),
                         "drop" if starts("{0}'s server shut down") => (self.dt("Server shut down, joining another"), None, webhook::YELLOW),
                         "drop" if starts("{0} ran out of memory") => (self.dt("Crashed for want of memory, rejoining"), None, webhook::YELLOW),

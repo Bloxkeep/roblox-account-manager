@@ -716,6 +716,8 @@ impl App {
                 }
             } else if r.phase.as_deref() == Some("waiting") {
                 self.dt("Waiting for a server")
+            } else if r.phase.as_deref() == Some("challenged") {
+                self.dt("Held by Roblox's human check")
             } else if r.phase.as_deref() == Some("joinFailed") {
                 self.dt("Didn't get into the game")
             } else if r.status != "disconnected" {

@@ -1877,6 +1877,11 @@ impl App {
                         || Stamp::utc_now().secs_since(info.1.started_at.get()) < secs(DISCONNECT_GRACE)
                         || self.game_ban_of(a, Some(rejoin_place(&info.1, log_of(self, info.0).as_ref()))).is_some()
                         || presence.as_ref().is_none_or(|p| p.r#type == 2 || p.r#type == 4)
+                        // Held on Roblox's human check: out of a game because it waits there, and closing it threw the
+                        // check away with the window.
+                        || has_launch(&self.rejoin.check_held.borrow(), &info.1)
+                        || self.controller.logs.borrow().join_challenged_at(info.0).is_some()
+                        || self.controller.logs.borrow().in_game_check_at(info.0).is_some()
                 }
             };
             if leave_alone {
@@ -1906,7 +1911,15 @@ impl App {
                 });
                 self.note_drop_lines(account.id, info.0, if moving { "a teleport under way too long while Roblox says out of a game, closed to rejoin" } else { "no disconnect logged while Roblox says out of a game, closed to rejoin" });
                 let n = self.name(&account);
-                self.notify(&l::f("{0} dropped out of the game, reason unknown — restarting Roblox…", &[&n]), "info", "drop", account.id, true, None);
+                // Said as what Bloxkeep saw: the close is its own, on Roblox's status and the log.
+                let text = if stuck_in_game && moving {
+                    l::f("{0} was closed to rejoin: a teleport ran over {1} s while Roblox said it was out of a game", &[&n, &(secs(TELEPORT_GIVE_UP) as i64).to_string()])
+                } else if stuck_in_game {
+                    l::f("{0} was closed to rejoin: its log said in a game, but Roblox said it was out of one {1} times", &[&n, &STUCK_IN_GAME_STRIKES.to_string()])
+                } else {
+                    l::f("{0} was closed to rejoin: Roblox said it was out of a game twice, and its log said nothing", &[&n])
+                };
+                self.notify(&text, "info", "drop", account.id, true, None);
             });
         }
     }
