@@ -1909,9 +1909,8 @@ pub struct Data {
 /// Recap told as the video tells it: a month put away on the old pages is offered once more.)
 const DONE_PREF: &str = "recapSeen";
 
-/// The first week of a month, once a run: when last month had play and its Recap wasn't watched or put away from its
-/// banner, its banner on Home. (Watching it from Statistics leaves the banner be: only the banner's own Watch or close
-/// puts it away.)
+/// The first week of a month, once a run: when last month had play and its banner wasn't closed, its banner on Home.
+/// Watching the Recap (from the banner or from Statistics) leaves the banner be: only its close puts it away.
 pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
     if r.recap_home.asked || r.locked() || !r.has_state() {
         return;
@@ -2002,10 +2001,7 @@ pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElemen
         .text_color(c(pal::FACE))
         .child(icon("play", 16., c(pal::FACE)))
         .child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).child(r.tr("rc.readyOpen")))
-        .on_click(cx.listener(move |r, _, window, cx| {
-            banner_done(&mut r.recap_home, &watch_month);
-            open(r, Some(watch_month.clone()), window, cx);
-        }));
+        .on_click(cx.listener(move |r, _, window, cx| open(r, Some(watch_month.clone()), window, cx)));
     let close_month = month.clone();
     let shut = hot("home-recap-close")
         .size(px(32.))
