@@ -1348,7 +1348,7 @@ impl ShellForm {
         let asked = std::time::Instant::now();
         let (fading, opening) = (self.fading.get(), self.opening.get());
         while (self.fading.get() || self.opening.get()) && !self.closed.get() {
-            win_form::delay(15).await;
+            win_form::delay_posted(15).await;
         }
         let waited = asked.elapsed().as_millis();
         if waited >= 200 {
@@ -1445,7 +1445,7 @@ impl ShellForm {
                 stand_in.grow(self.handle);
                 self.fade_in(140.0, false);
                 while self.fading.get() && !self.closed.get() {
-                    win_form::delay(15).await;
+                    win_form::delay_posted(15).await;
                 }
                 drop(stand_in);
             }
@@ -1475,27 +1475,19 @@ impl ShellForm {
         let serial = self.restore.serial.get();
         let clock = Cell::new(std::time::Instant::now());
         let elapsed = Cell::new(0.0);
-        let timer = Timer::new(1);
         self.fading.set(true);
-        let me = Rc::downgrade(self);
-        let t = timer.clone();
-        let step = Rc::new(move || {
-            let Some(s) = me.upgrade() else {
-                t.dispose();
-                return;
-            };
+        // One step; false once the fade is over (done, closed, or minimised meanwhile).
+        let step = move |s: &Rc<Self>| -> bool {
             if s.restore.serial.get() != serial {
-                t.dispose();
-                return;
+                return false;
             }
             let now = std::time::Instant::now();
             elapsed.set(fade_step(elapsed.get(), now.duration_since(clock.replace(now)).as_secs_f64() * 1000.0, ms));
             let p = elapsed.get() / ms;
             let e = 1.0 - (1.0 - p).powi(3);
             if s.closed.get() {
-                t.dispose();
                 s.fading.set(false);
-                return;
+                return false;
             }
             if drop > 0 && s.window_state() == WindowState::Normal {
                 // SAFETY: plain call on our window.
@@ -1503,25 +1495,31 @@ impl ShellForm {
                     SetWindowPos(hwnd(s.handle), std::ptr::null_mut(), home.x, home.y + (drop as f64 * (1.0 - e)).round() as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
                 };
             }
-            // SetWindowPos can dispatch another minimize while this callback is running.
+            // SetWindowPos can dispatch another minimize while this step is running.
             if serial != s.restore.serial.get() {
-                t.dispose();
-                return;
+                return false;
             }
             s.set_opacity(if p >= 1.0 { 1.0 } else { e });
             if p >= 1.0 {
-                t.dispose();
                 s.fading.set(false);
+                return false;
+            }
+            true
+        };
+        if !step(self) {
+            return;
+        }
+        // Stepped by posted wakes, not a WM_TIMER timer: those starve while the interface draws (delay_posted).
+        let me = Rc::downgrade(self);
+        win_form::spawn(async move {
+            loop {
+                win_form::delay_posted(8).await;
+                let Some(s) = me.upgrade() else { return };
+                if !step(&s) {
+                    return;
+                }
             }
         });
-        let s2 = step.clone();
-        timer.on_tick(move || s2());
-        step();
-        if self.fading.get() && serial == self.restore.serial.get() {
-            timer.start();
-        } else {
-            timer.dispose();
-        }
     }
 
     /// No saved place (a first start, or a lost screen): maximised on the screen with the mouse, its restored size fitted. On a 1366×768 or 1080p laptop

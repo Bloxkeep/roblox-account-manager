@@ -219,6 +219,18 @@ fn poll_task(id: u64) {
     }
 }
 
+/// A delay on the windows thread that ends with a posted message rather than WM_TIMER. Windows makes WM_TIMER only
+/// when nothing else waits in the queue, so while the interface draws frame after frame (its opening at start) a timer
+/// came a second or more late: the window's 140 ms fade-in took 4 to 18 s, its start cover held over it all along.
+/// For short steps of something seen (an entrance); a plain `delay` elsewhere.
+pub async fn delay_posted(ms: u32) {
+    let (done, wait) = futures::channel::oneshot::channel::<()>();
+    crate::threads::after(std::time::Duration::from_millis(ms as u64), move || {
+        let _ = done.send(());
+    });
+    let _ = wait.await;
+}
+
 /// Task.Delay on the windows thread. A delay dropped before its time (it lost a race: `wait_for`) kills its timer.
 pub async fn delay(ms: u32) {
     struct Pending(usize);
