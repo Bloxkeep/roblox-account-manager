@@ -126,6 +126,10 @@ pub struct CheckWait {
     pub preset_id: Option<Guid>,
     pub since: Stamp,
     pub asked: Option<JoinCheck>,
+    /// Auto-solve captcha is answering its check now (bot_check.rs solve_waiting_check), and whether it was opened
+    /// for this wait already (once: one it couldn't pass is left for the person).
+    pub solving: bool,
+    pub auto_tried: bool,
 }
 pub const GAME_BAN_RECHECK_LIMIT: Duration = Duration::from_secs(6);
 pub const MEMORY_HOLD_RECHECK: Duration = Duration::from_secs(30);
@@ -470,7 +474,7 @@ impl App {
                 && self.rejoin_on(&account, launch.preset_id)
                 && let Some(target) = rejoin_target(launch, last_log)
             {
-                self.rejoin.check_waits.borrow_mut().insert(account_id, CheckWait { target, preset_id: launch.preset_id, since: Stamp::utc_now(), asked: None });
+                self.rejoin.check_waits.borrow_mut().insert(account_id, CheckWait { target, preset_id: launch.preset_id, since: Stamp::utc_now(), asked: None, solving: false, auto_tried: false });
                 return no("held by Roblox's human check; rejoined once Roblox lets it in");
             }
             return no("held by Roblox's human check");
@@ -596,6 +600,20 @@ impl App {
                     let n = self.name(&account);
                     self.notify(&l::f("{0} passed Roblox's human check, rejoining…", &[&n]), "info", "drop", id, true, None);
                     self.push_state();
+                }
+                // Still the check, and Auto-solve captcha on: answered by itself (the hourly limit holds), then looked
+                // at again.
+                Some((Some(Some(a)), _))
+                    if a.challenge.is_some()
+                        && !self.rejoin.check_waits.borrow().get(&id).is_some_and(|w| w.solving)
+                        && self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false)
+                        && !self.rejoin.check_waits.borrow().get(&id).is_some_and(|w| w.auto_tried) =>
+                {
+                    let opened = self.solve_waiting_check(id, target);
+                    if let Some(w) = self.rejoin.check_waits.borrow_mut().get_mut(&id) {
+                        w.solving = opened;
+                        w.auto_tried = true;
+                    }
                 }
                 // Not let in yet (still the check, or no answer): asked again after CHECK_RECHECK.
                 Some((Some(_), at)) if now.secs_since(at) < secs(CHECK_RECHECK) => {}

@@ -129,21 +129,7 @@ impl App {
         // renewed meanwhile is the one the answer goes with.
         let Some(account) = self.find_account(id) else { return Ok(Value::Null) };
 
-        // challenge/continue refused a join's check (2026-10-27) with 403 "an internal error occurred", whatever the
-        // answer's shape: then the join is asked again carrying the answer, as that request's retry.
-        let solved = JoinChallenge { metadata_json: answer, ..challenge.clone() };
-        let (account_realm, cookie, sent) = (account.realm.clone(), account.cookie.clone(), solved.clone());
-        let passed = match rt::blocking(move || roblox_api::continue_challenge(&account_realm, &cookie, &sent, &Cancel::new())).await {
-            Ok(passed) => passed,
-            Err(ex @ Fail::Roblox { .. }) if !ex.server_error() && !ex.rate_limited() => {
-                let _ = ex;
-                log::note("Bot check: continue refused; asking the join again carrying the answer.");
-                solved
-            }
-            Err(ex) => return Err(ex),
-        };
-        let (cookie, account_realm, job) = (account.cookie.clone(), account.realm.clone(), target.job_id.clone());
-        let again = rt::blocking(move || roblox_api::join_check(&cookie, place, job.as_deref(), &account_realm, &Cancel::new(), Some(&passed))).await?;
+        let again = join_with_answer(&account, &challenge, answer, place, target.job_id.clone()).await?;
         log::note(&format!(
             "Bot check answered: the join asked again got http {}, status {}{}.",
             again.http,
@@ -245,6 +231,86 @@ impl App {
     /// button would (proof of work worked out, press-and-hold pressed, an Arkose puzzle left open for the person).
     /// False when it wasn't (no such account, or past the hourly limit: left for the person).
     pub fn solve_bot_check_by_itself(self: &Rc<Self>, id: Guid) -> bool {
+        if !self.auto_turn(id) {
+            return false;
+        }
+        log::note("Bot check: opened by itself (Auto-solve captcha).");
+        let app = self.clone();
+        rt::spawn(async move {
+            if let Err(fail) = app.solve_bot_check(id).await {
+                let text = super::controller::error_text(&fail);
+                app.tell_check(id, &text, "captchaError");
+            }
+        });
+        true
+    }
+
+    /// Auto-solve captcha for an account whose window is gone while its rejoin waits on Roblox's human check (rejoin.rs
+    /// check_waits: a check met in the game, then dropped). Its join's check is asked for afresh and answered as the
+    /// "Bot check" button's would be; once Roblox lets the join in, the waiting rejoin goes at its next look. False
+    /// when it wasn't opened (past the hourly limit: left for the person).
+    pub fn solve_waiting_check(self: &Rc<Self>, id: Guid, target: crate::core::game_target::GameTarget) -> bool {
+        if !self.auto_turn(id) {
+            return false;
+        }
+        log::note("Bot check: a rejoin waiting on it opened it by itself (Auto-solve captcha).");
+        let app = self.clone();
+        rt::spawn(async move {
+            let passed = match app.answer_waiting_check(id, &target).await {
+                Ok(passed) => passed,
+                Err(fail) => {
+                    app.tell_check(id, &super::controller::error_text(&fail), "captchaError");
+                    false
+                }
+            };
+            if let Some(w) = app.rejoin.check_waits.borrow_mut().get_mut(&id) {
+                w.solving = false;
+                // (Let in: asked again at the next look, not a minute later.)
+                if passed {
+                    w.asked = None;
+                }
+            }
+        });
+        true
+    }
+
+    async fn answer_waiting_check(self: &Rc<Self>, id: Guid, target: &crate::core::game_target::GameTarget) -> Res<bool> {
+        let vault = require_vault(self)?;
+        let turns = self.accounts.captcha_turns.clone();
+        let turn = turns.take().await;
+        let Some(account) = self.find_account(id) else { return Ok(false) };
+        let (cookie, realm, job, place) = (account.cookie.clone(), account.realm.clone(), target.job_id.clone(), target.place_id);
+        let first = rt::blocking(move || roblox_api::join_check(&cookie, place, job.as_deref(), &realm, &Cancel::new(), None)).await?;
+        let Some(challenge) = first.challenge.clone() else {
+            log::note("Bot check: Roblox no longer asks this rejoin for a check.");
+            return Ok(true);
+        };
+        let answer = match self.check_answer(&account, &challenge, true, false).await? {
+            Checked::Answer(answer) => answer,
+            Checked::Closed | Checked::Forgotten => return Ok(false),
+        };
+        drop(turn);
+        if !same_vault(self, &vault) {
+            return Ok(false);
+        }
+        let Some(account) = self.find_account(id) else { return Ok(false) };
+        let again = join_with_answer(&account, &challenge, answer, place, target.job_id.clone()).await?;
+        let passed = again.challenge.is_none() && again.http != 403;
+        log::note(&format!(
+            "Bot check answered for a waiting rejoin: the join asked again got http {}, status {}{}.",
+            again.http,
+            again.status.map(|s| s.to_string()).unwrap_or_default(),
+            if passed { "" } else { ", held again" }
+        ));
+        if !passed {
+            return Err(Fail::user(l::f("The check was solved, but Roblox still won't let {0} join.", &[&self.name(&account)])));
+        }
+        Ok(true)
+    }
+
+    /// Whether Auto-solve may open one more check for the account this hour (and that one is counted); past
+    /// AUTO_PER_HOUR the person is told it waits for them.
+    fn auto_turn(&self, id: Guid) -> bool {
         let Some(account) = self.find_account(id) else { return false };
         let now = Stamp::utc_now();
         let recent = {
@@ -266,14 +332,6 @@ impl App {
             );
             return false;
         }
-        log::note("Bot check: opened by itself (Auto-solve captcha).");
-        let app = self.clone();
-        rt::spawn(async move {
-            if let Err(fail) = app.solve_bot_check(id).await {
-                let text = super::controller::error_text(&fail);
-                app.tell_check(id, &text, "captchaError");
-            }
-        });
         true
     }
 
@@ -307,4 +365,23 @@ impl App {
             ),
         }
     }
+}
+
+/// A join asked again carrying a check's answer. challenge/continue refused a join's check (2026-10-27) with 403 "an
+/// internal error occurred", whatever the answer's shape: then the join is asked again carrying the answer, as that
+/// request's retry.
+async fn join_with_answer(account: &Account, challenge: &JoinChallenge, answer: String, place: i64, job: Option<String>) -> Res<roblox_api::JoinAnswer> {
+    let solved = JoinChallenge { metadata_json: answer, ..challenge.clone() };
+    let (account_realm, cookie, sent) = (account.realm.clone(), account.cookie.clone(), solved.clone());
+    let passed = match rt::blocking(move || roblox_api::continue_challenge(&account_realm, &cookie, &sent, &Cancel::new())).await {
+        Ok(passed) => passed,
+        Err(ex @ Fail::Roblox { .. }) if !ex.server_error() && !ex.rate_limited() => {
+            let _ = ex;
+            log::note("Bot check: continue refused; asking the join again carrying the answer.");
+            solved
+        }
+        Err(ex) => return Err(ex),
+    };
+    let (cookie, account_realm) = (account.cookie.clone(), account.realm.clone());
+    rt::blocking(move || roblox_api::join_check(&cookie, place, job.as_deref(), &account_realm, &Cancel::new(), Some(&passed))).await
 }
