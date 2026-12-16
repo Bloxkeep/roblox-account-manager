@@ -19,7 +19,8 @@
         "Limiteds: put an account's copies on sale, change their price or take them off sale, and buy a Limited from its owners (the five cheapest, in two clicks). Marketplace filters by price and maker, or shows Limiteds only.",
         "Party: start Roblox's Party from a chat (or join the one going), invite the chat's people and leave it.",
         "Emoji picker in the profile's thought bubble, chats, About me, community shouts and game notes: groups, search, recently used and skin tone.",
-        "Activity shows each visit with the game's picture and the account's face, how long it lasted and how many servers it went through."
+        "Activity shows each visit with the game's picture and the account's face, how long it lasted and how many servers it went through.",
+        "Quick search (Ctrl+K) finds people on Roblox by name and opens their profile."
       ],
       "vi": [
         "Chỉ số game: số liệu của từng game (tiền, cấp, vật phẩm…) cho mọi tài khoản, có biểu đồ, bảng xếp hạng và số kiếm được mỗi lượt chơi. Bloxkeep cảnh báo trước rằng việc đọc Roblox có thể khiến tài khoản bị ban.",
@@ -37,7 +38,8 @@
         "Limited: đăng bán bản của tài khoản, đổi giá hoặc gỡ bán, và mua Limited từ người đang giữ (5 bản rẻ nhất, hai lần bấm). Marketplace lọc theo giá, theo người làm, hoặc chỉ hiện Limited.",
         "Party: bắt đầu Party của Roblox ngay trong một cuộc chat (hoặc vào Party đang có), mời mọi người trong chat và rời Party.",
         "Bảng emoji ở bong bóng suy nghĩ của hồ sơ, ô chat, Giới thiệu, thông báo của cộng đồng và ghi chú game: có nhóm, tìm kiếm, emoji dùng gần đây và màu da.",
-        "Hoạt động hiện từng lần vào game với ảnh game và mặt tài khoản, chơi bao lâu và qua bao nhiêu server."
+        "Hoạt động hiện từng lần vào game với ảnh game và mặt tài khoản, chơi bao lâu và qua bao nhiêu server.",
+        "Tìm nhanh (Ctrl+K) tìm được người trên Roblox theo tên và mở hồ sơ của họ."
       ]
     },
     "improved": {
@@ -57,7 +59,9 @@
         "Game tiles in the Roblox tab are one block: the picture to its edges, the name on the game's own colour.",
         "Game stats: numbers hold still as they count, timers tick each second, and a game's 3D pets and models show as pictures.",
         "Roblox's human check is said at once, and the window joins again as soon as Roblox lets it in.",
-        "The window comes back from minimised at once, and Recap's banner on Home stays until you close it."
+        "The window comes back from minimised at once, and Recap's banner on Home stays until you close it.",
+        "The update box follows the download as it goes, lists what's new in the version, and can skip a version.",
+        "The Winter theme is a snowy birch wood."
       ],
       "vi": [
         "Bạn bè, server, túi đồ và hồ sơ cập nhật trực tiếp từ Roblox thay vì chờ theo giờ, nên bạn bè vào game là hiện ngay.",
@@ -75,7 +79,9 @@
         "Ô game trong tab Roblox là một khối liền: ảnh tràn viền, tên game nằm trên màu riêng của game.",
         "Chỉ số game: con số đứng yên khi đếm, đồng hồ chạy từng giây, pet và mô hình 3D của game hiện thành ảnh.",
         "Roblox bắt xác minh là báo ngay, và cửa sổ vào lại game ngay khi Roblox cho qua.",
-        "Cửa sổ hiện lại ngay khi mở từ thu nhỏ, banner Recap ở Trang chủ ở lại tới khi bạn đóng."
+        "Cửa sổ hiện lại ngay khi mở từ thu nhỏ, banner Recap ở Trang chủ ở lại tới khi bạn đóng.",
+        "Hộp cập nhật hiện tiến độ tải, liệt kê điểm mới của bản đó và cho bỏ qua một bản.",
+        "Theme Mùa đông giờ là rừng bạch dương phủ tuyết."
       ]
     },
     "fixed": {
@@ -94,7 +100,9 @@
         "The Roblox tab's lists come back after Roblox says too many requests.",
         "A click on Bloxkeep's taskbar button minimises or brings up the window every time.",
         "Antivirus no longer stops the update: the uninstaller it flagged is gone, and an update your antivirus stops is said as that, not as being offline.",
-        "The macro panel drags by its title and stays on screen as it grows; account settings rows no longer spill over."
+        "The macro panel drags by its title and stays on screen as it grows; account settings rows no longer spill over.",
+        "Microsoft Store Roblox: closing one window while another stays open no longer stops the next one from opening.",
+        "A friend's time in a game counts from when they went in; a time Bloxkeep can't know isn't shown."
       ],
       "vi": [
         "Roblox không còn sập ngay khi mở (lỗi 1400) sau khi Bloxkeep tắt bản Roblox ở khay hệ thống.",
@@ -111,7 +119,9 @@
         "Danh sách trong tab Roblox tự hiện lại sau khi Roblox báo quá nhiều yêu cầu.",
         "Bấm nút Bloxkeep trên thanh tác vụ luôn thu nhỏ hoặc mở lại cửa sổ, không còn lệch nhịp.",
         "Phần mềm diệt virus không còn chặn bản cập nhật: trình gỡ cài đặt từng bị nhận nhầm đã được bỏ, và cập nhật bị chặn sẽ báo đúng là bị chặn chứ không báo mất mạng.",
-        "Bảng macro kéo được bằng thanh tiêu đề và không bị tràn ra ngoài màn hình khi to lên; các hàng trong cài đặt tài khoản không còn bị tràn."
+        "Bảng macro kéo được bằng thanh tiêu đề và không bị tràn ra ngoài màn hình khi to lên; các hàng trong cài đặt tài khoản không còn bị tràn.",
+        "Roblox bản Microsoft Store: đóng một cửa sổ khi cửa sổ khác còn mở không còn chặn cửa sổ tiếp theo.",
+        "Thời gian bạn bè chơi một game được tính từ lúc họ vào; khi Bloxkeep không biết được thì không hiện."
       ]
     }
   },
