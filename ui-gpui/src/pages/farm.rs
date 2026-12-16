@@ -171,7 +171,12 @@ pub(crate) struct Game {
     /// Not tracked (game_stats::set_tracked).
     pub(crate) muted: bool,
     pub(crate) hidden: bool,
+    /// Where an account plays it now, for a game no report has come from yet (0 for the others).
+    pub(crate) place: i64,
 }
+
+/// No accounts heard from: a game played now that nothing has been read from yet.
+static NO_ACCOUNTS: std::collections::BTreeMap<i64, Account> = std::collections::BTreeMap::new();
 
 /// Opens a game's page on an account's bag (Find items' "Open bag").
 pub(crate) fn open_bag(r: &mut Root, key: &str, user: i64) {
@@ -201,7 +206,24 @@ pub(crate) fn games(root: &Root, store: &game_stats::Store) -> Vec<Game> {
             .iter()
             .filter(|(user, x)| x.place > 0 && root.accounts().iter().any(|v| user_of(v) == **user && acc::in_game(v) && store.same_game(acc::game_place(v), x.place)))
             .count();
-        out.push(Game { key: key.clone(), name, icon: ours.and_then(acc::game_icon).or_else(|| (!a.icon.is_empty()).then(|| a.icon.clone())), accounts: accounts.len(), playing, muted: store.muted.contains(key), hidden: store.hidden.contains(key) });
+        out.push(Game { key: key.clone(), name, icon: ours.and_then(acc::game_icon).or_else(|| (!a.icon.is_empty()).then(|| a.icon.clone())), accounts: accounts.len(), playing, muted: store.muted.contains(key), hidden: store.hidden.contains(key), place: 0 });
+    }
+    // A game an account of the vault plays now is on the list from the start, before anything is read from it (a game
+    // whose numbers can't be read had no place on it at all: there was nothing to turn tracking on or off for).
+    for v in root.accounts().iter().filter(|v| acc::in_game(v)) {
+        let Some(place) = acc::game_place(v).filter(|p| *p > 0) else { continue };
+        let heard = store.games.values().any(|accounts| accounts.values().any(|x| store.same_game(Some(place), x.place)));
+        if heard {
+            continue;
+        }
+        if let Some(g) = out.iter_mut().find(|g| g.place > 0 && store.same_game(Some(place), g.place)) {
+            g.accounts += 1;
+            g.playing += 1;
+            continue;
+        }
+        let key = game_stats::game_key(place, "");
+        let name = acc::game_name(v).unwrap_or_else(|| root.i18n.tv("gs.place", &[("id", &place.to_string())]));
+        out.push(Game { muted: store.muted.contains(&key), hidden: store.hidden.contains(&key), key, name, icon: acc::game_icon(v), accounts: 1, playing: 1, place });
     }
     out
 }
@@ -461,9 +483,10 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             (_, None) => empty(root, cx).into_any_element(),
             (v, Some(picked)) => {
                 let game = games.iter().find(|g| g.key == *picked).expect("picked is one of them");
-                let place = page_place(&store.games[picked]);
+                let accounts = store.games.get(picked).unwrap_or(&NO_ACCOUNTS);
+                let place = Some(page_place(accounts)).filter(|p| *p > 0).unwrap_or(game.place);
                 if v == View::Edit && place > 0 {
-                    let rows: Vec<(i64, &Account)> = store.games[picked].iter().map(|(u, a)| (*u, a)).collect();
+                    let rows: Vec<(i64, &Account)> = accounts.iter().map(|(u, a)| (*u, a)).collect();
                     hub::editor(root, place, &game.name, game.icon.as_deref(), &rows, main_w, cx).into_any_element()
                 } else {
                     stats_page(root, store, game, place, main_w, cx).into_any_element()
@@ -563,7 +586,7 @@ fn page_place<'a>(accounts: impl IntoIterator<Item = (&'a i64, &'a Account)>) ->
 /// A game's page: its picture and name with its setup's buttons, then its numbers.
 fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w: f32, cx: &mut Context<Root>) -> Div {
     let picked = game.key.clone();
-    let rows: Vec<(i64, &Account)> = store.games[&picked].iter().map(|(u, a)| (*u, a)).collect();
+    let rows: Vec<(i64, &Account)> = store.games.get(&picked).unwrap_or(&NO_ACCOUNTS).iter().map(|(u, a)| (*u, a)).collect();
     // In the order the game's setup lists them (Customize), the ones it doesn't list after, as they came.
     let names = {
         let mut slots = root.farm.slots.borrow_mut();
