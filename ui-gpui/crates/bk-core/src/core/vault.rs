@@ -177,8 +177,6 @@ pub fn delete_caches() {
         .iter()
         .flat_map(|n| if own_folder { vec![cache_dir().join(n), data_dir().join(n)] } else { vec![cache_dir().join(n)] })
         .collect();
-    // The captcha windows that press the hold by themselves (captcha_form.rs: one profile each).
-    dirs.push(cache_dir().join("captcha-solving"));
     // The pictures the window keeps (images.rs) and their addresses (roblox.rs).
     dirs.push(cache_dir().join("pictures"));
     let _ = fs::remove_file(cache_dir().join("picture-addresses.json"));

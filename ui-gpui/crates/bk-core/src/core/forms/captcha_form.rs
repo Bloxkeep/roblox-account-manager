@@ -280,59 +280,6 @@ impl CaptchaForm {
         }
     }
 
-    /// The profile of a window that presses the hold by itself: one of its own, so several such windows run at once
-    /// (one hold's HUMAN cookies never written over by another's). Kept between windows, as the shared one is.
-    fn solving_profile(slot: usize) -> PathBuf {
-        let dir = vault::cache_folder("captcha-solving").join(slot.to_string());
-        Self::seed_solving_profile(&dir);
-        dir
-    }
-
-    /// A new solving profile starts as a copy of the shared one's site data (its cookies with the key that opens them,
-    /// local storage, the preferences), not empty: HUMAN knows that browser from earlier checks, and one it has never
-    /// seen is trusted less (an empty profile's first hold ran 10 s and was refused where the shared one's ran 3-6 s and
-    /// passed). Caches aren't copied; a file the shared profile's open window holds is left out.
-    fn seed_solving_profile(dir: &std::path::Path) {
-        let to = dir.join("EBWebView");
-        if to.join("Local State").exists() {
-            return;
-        }
-        let from = Self::profile_dir().join("EBWebView");
-        if !from.join("Local State").exists() {
-            log::note("Captcha: no shared profile to start a solving profile from; it starts empty.");
-            return;
-        }
-        const PARTS: [&str; 8] = [
-            "Local State",
-            "Default/Preferences",
-            "Default/Network/Cookies",
-            "Default/Network/Network Persistent State",
-            "Default/Network/TransportSecurity",
-            "Default/Local Storage",
-            "Default/Session Storage",
-            "Default/IndexedDB",
-        ];
-        let (mut copied, mut missed) = (0, Vec::new());
-        for part in PARTS {
-            let (src, dst) = (from.join(part), to.join(part));
-            if !src.exists() {
-                continue;
-            }
-            match copy_part(&src, &dst) {
-                Ok(()) => copied += 1,
-                Err(e) => missed.push(format!("{part} ({e})")),
-            }
-        }
-        if missed.is_empty() {
-            log::note(&format!("Captcha: solving profile started from the shared one ({copied} parts)."));
-        } else {
-            log::note(&format!(
-                "Captcha: solving profile started from the shared one ({copied} parts); left out: {}.",
-                missed.join(", ")
-            ));
-        }
-    }
-
     /// How long ago this profile was first used (its Local State made), as a log words.
     fn profile_age(dir: &std::path::Path) -> String {
         let made = std::fs::metadata(dir.join("EBWebView").join("Local State")).and_then(|m| m.created());
@@ -346,61 +293,14 @@ impl CaptchaForm {
 
     /// Removes the per-window profiles older versions made in %TEMP%.
     pub fn cleanup_leftover_profiles() {
+        // The one-per-window solving profiles some 1.1.11 alphas kept in the cache: every window uses the shared one.
+        let _ = std::fs::remove_dir_all(vault::cache_dir().join("captcha-solving"));
         let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
         for entry in entries.flatten() {
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
             if is_dir && entry.file_name().to_string_lossy().starts_with(PROFILE_PREFIX) {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
-        }
-    }
-}
-
-/// Copies a file, or a folder with all it holds, making the folders above it.
-fn copy_part(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
-    if src.is_dir() {
-        std::fs::create_dir_all(dst)?;
-        for entry in std::fs::read_dir(src)? {
-            let entry = entry?;
-            // A store's lock file is made anew by the browser that opens it (and an open one can't be read).
-            if entry.file_name() == "LOCK" {
-                continue;
-            }
-            copy_part(&entry.path(), &dst.join(entry.file_name()))?;
-        }
-        Ok(())
-    } else {
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(src, dst).map(|_| ())
-    }
-}
-
-/// Which solving profiles are in use, by number (`CaptchaForm::solving_profile`).
-static SOLVING_IN_USE: Mutex<Vec<bool>> = Mutex::new(Vec::new());
-
-/// A solving profile held by one window, free again once the window is gone.
-struct SolvingProfile(usize);
-
-impl SolvingProfile {
-    /// The lowest one not in use.
-    fn take() -> SolvingProfile {
-        let mut used = SOLVING_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
-        let slot = used.iter().position(|u| !u).unwrap_or(used.len());
-        if slot == used.len() {
-            used.push(true);
-        } else {
-            used[slot] = true;
-        }
-        SolvingProfile(slot)
-    }
-}
-
-impl Drop for SolvingProfile {
-    fn drop(&mut self) {
-        if let Some(u) = SOLVING_IN_USE.lock().unwrap_or_else(|e| e.into_inner()).get_mut(self.0) {
-            *u = false;
         }
     }
 }
@@ -430,9 +330,6 @@ struct CaptchaWindow {
     unknown_paths: RefCell<HashSet<String>>,
     web: RefCell<Option<Rc<WebHost>>>,
     profile_dir: RefCell<Option<PathBuf>>,
-    /// Pressing the hold by itself: a profile of its own (`solving`) instead of the shared one.
-    own_profile: bool,
-    solving: RefCell<Option<SolvingProfile>>,
     closing: Cell<bool>,
     clock: Instant,
     ready_noted: Cell<bool>,
@@ -482,8 +379,6 @@ impl CaptchaWindow {
             unknown_paths: RefCell::new(HashSet::new()),
             web: RefCell::new(None),
             profile_dir: RefCell::new(None),
-            own_profile: spec.auto_solve,
-            solving: RefCell::new(None),
             closing: Cell::new(false),
             clock: spec.clock,
             ready_noted: Cell::new(false),
@@ -585,15 +480,11 @@ impl CaptchaWindow {
     }
 
     async fn open_page(self: Rc<Self>) {
-        let dir = if self.own_profile {
-            let profile = SolvingProfile::take();
-            let dir = CaptchaForm::solving_profile(profile.0);
-            log::note(&format!("Captcha window: pressing by itself, in solving profile {}.", profile.0));
-            *self.solving.borrow_mut() = Some(profile);
-            dir
-        } else {
-            CaptchaForm::profile_dir()
-        };
+        // One check window at a time, all in the shared profile: the browser HUMAN knows from the checks people solved.
+        let dir = CaptchaForm::profile_dir();
+        if self.auto_running.get() {
+            log::note("Captcha window: pressing by itself, in the shared profile.");
+        }
         *self.profile_dir.borrow_mut() = Some(dir.clone());
         let web = WebHost::new(self.hwnd, self.background);
         let s = host::client_size(self.hwnd);
@@ -862,7 +753,6 @@ impl CaptchaWindow {
         if let Some(web) = self.web.borrow_mut().take() {
             web.dispose();
         }
-        self.solving.borrow_mut().take();
         if let Some(done) = self.done.borrow_mut().take() {
             let _ = done.send(());
         }
