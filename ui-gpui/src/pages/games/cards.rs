@@ -102,7 +102,7 @@ pub(super) fn grid(root: &Root, all: &[Game], width: f32, cx: &mut Context<Root>
     if query.is_empty() {
         // (Each comes when Roblox answers for it: kit::arrive brings in one that comes after the page.)
         use crate::kit::arrive;
-        body = body.children(radar_all(root).map(|e| arrive("g-radar", e))).children(friends_strip(root, inner, cx)).children(keep_playing(root, inner, cx).map(|e| arrive("g-keep", e)));
+        body = body.children(radar_all(root, cx).map(|e| arrive("g-radar", e))).children(friends_strip(root, inner, cx)).children(keep_playing(root, inner, cx).map(|e| arrive("g-keep", e)));
         body = body.children(recommended(root, inner, cx).map(|e| arrive("g-recommended", e))).child(charts(root, inner, cx));
         if !yours.is_empty() {
             body = body.child(section(root, root.tr("games.mine"), "games-mine", &yours, card_w, cx));
@@ -1527,9 +1527,48 @@ pub(super) fn radar_strip(root: &Root, place: i64, name: &str) -> Option<Div> {
     radar_lines(root, radar(root, place, name), false).map(|d| d.px(px(0.)).py(px(0.)).bg(gpui::transparent_black()).border_0())
 }
 
-/// All of them over the games' list, each with its game's name (GamesView.tsx's RadarStrip).
-pub(super) fn radar_all(root: &Root) -> Option<Div> {
-    radar_lines(root, radar_all_lines(root).to_vec(), true)
+/// All of them over the games' list: a small card for each, side by side, its game's picture and name over what
+/// happened (a bar across the page held one line of words and a stretch of nothing).
+pub(super) fn radar_all(root: &Root, cx: &mut App) -> Option<Div> {
+    let lines = radar_all_lines(root);
+    if lines.is_empty() {
+        return None;
+    }
+    let known = super::list(root);
+    let mut row = div().flex().flex_wrap().gap(px(10.));
+    for r in lines {
+        let name = r.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| root.tr("cm.aGame"));
+        let place = r.place.unwrap_or(0);
+        let pic = known.iter().find(|g| same(g.place, &g.name, place, &name)).and_then(|g| g.icon.clone());
+        let what = root.i18n.tv(&format!("cm.radar.{}", r.why), &[("n", &r.pcs.to_string()), ("m", &r.minutes.to_string())]);
+        row = row.child(
+            glass_ground(div().max_w(px(460.)).min_w_0().pl(px(8.)).pr(px(14.)).py(px(8.)).rounded(px(R_L + 2.)), R_L + 1.)
+                .border_1()
+                .border_color(ca(WARN, 0.3))
+                .flex()
+                .items_center()
+                .gap(px(11.))
+                .child(game_icon(pic, &name, 38., cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().truncate().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(clean(&name)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(icon("alert", 13., c(WARN)).flex_none())
+                                .child(div().min_w_0().truncate().text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).child(what)),
+                        ),
+                ),
+        );
+    }
+    Some(row)
 }
 
 pub(super) fn radar_lines(root: &Root, lines: Vec<RadarDto>, named: bool) -> Option<Div> {
