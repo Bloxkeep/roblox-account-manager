@@ -212,9 +212,6 @@ pub fn open(r: &mut Root, month: Option<String>, window: &mut Window, cx: &mut C
         match got {
             Ok(Ok(mut v)) => {
                 set_gone_aside(&mut v);
-                if v.done {
-                    banner_done(&mut r.recap_home, &v.month);
-                }
                 x.month = Some(v.month.clone());
                 if x.song.is_none() {
                     x.song = Song::open();
@@ -1912,8 +1909,9 @@ pub struct Data {
 /// Recap told as the video tells it: a month put away on the old pages is offered once more.)
 const DONE_PREF: &str = "recapSeen";
 
-/// The first week of a month, once a run: when last month had play and its Recap wasn't watched or put away, its banner
-/// on Home.
+/// The first week of a month, once a run: when last month had play and its Recap wasn't watched or put away from its
+/// banner, its banner on Home. (Watching it from Statistics leaves the banner be: only the banner's own Watch or close
+/// puts it away.)
 pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
     if r.recap_home.asked || r.locked() || !r.has_state() {
         return;
