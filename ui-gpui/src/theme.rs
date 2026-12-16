@@ -189,6 +189,9 @@ pub struct Palette {
     tint: Hsla,
     pub dark: bool,
     pub backdrop: Option<Backdrop>,
+    /// Its quiet and coloured words were made to read on the glass the picture gives (`fit_glass`); a theme without a
+    /// picture is fitted as it is built.
+    fitted: bool,
 }
 
 impl Palette {
@@ -221,7 +224,10 @@ impl Palette {
                 }
             }
         }
-        Palette { slots, tint: rgb(WHITE).into(), dark: true, backdrop: None }
+        let under_panel = over(slots[1], slots[0]);
+        let grounds = [under_panel, over(slots[2], under_panel)];
+        fit_words(&mut slots, &grounds);
+        Palette { slots, tint: rgb(WHITE).into(), dark: true, backdrop: None, fitted: true }
     }
 
     /// A colour of this palette (for a theme's preview tile, drawn in its own colours).
@@ -422,7 +428,106 @@ fn build(dark: bool, w: &[(u32, f32); web::N], tint: u32, picture: Option<(Strin
             s[i] = value;
         }
     }
-    Palette { slots: s, tint: rgb(tint).into(), dark, backdrop }
+    // Quiet and coloured words that read where they stand: on a theme without a picture its panels and raised blocks
+    // are known now; on a picture theme the glass is known once the picture is drawn (`fit_glass`).
+    let fitted = backdrop.is_none();
+    if fitted {
+        let under_panel = over(s[1], s[0]);
+        let grounds = [under_panel, over(s[2], under_panel)];
+        fit_words(&mut s, &grounds);
+    }
+    Palette { slots: s, tint: rgb(tint).into(), dark, backdrop, fitted }
+}
+
+/// `h` moved in lightness, its hue and strength kept, just far enough from every one of `on` to read `min`:1 on it
+/// (WCAG), the way that gets there (darker on a light ground); as it is when it already reads.
+fn readable(h: Hsla, on: &[Hsla], min: f32) -> Hsla {
+    let worst = |x: Hsla| on.iter().map(|g| contrast(x, *g)).fold(f32::MAX, f32::min);
+    if worst(h) >= min {
+        return h;
+    }
+    let ground_light = on.iter().map(|g| lightness(Hsla { a: 1., ..*g })).sum::<f32>() / on.len().max(1) as f32 > 50.;
+    let mut best = h;
+    for darker in [ground_light, !ground_light] {
+        let mut x = Hsla { a: 1., ..h };
+        for _ in 0..100 {
+            x.l = (x.l + if darker { -0.01 } else { 0.01 }).clamp(0., 1.);
+            if worst(x) >= min {
+                return Hsla { a: h.a, ..x };
+            }
+            if worst(x) > worst(best) {
+                best = Hsla { a: h.a, ..x };
+            }
+            if x.l <= 0. || x.l >= 1. {
+                break;
+            }
+        }
+    }
+    best
+}
+
+/// The theme's second words (an icon button's icon, a quiet label) and its coloured words (Needs sign-in, a Sign in
+/// button, VNG, Online) made to read on the grounds they stand on: 4.5:1, the quiet ones 3:1. Taken as the web theme
+/// gave them, a third of the picture themes had an orange or a grey that sank into their glass (the owner's
+/// screenshot, 2026-12-16: Sign in, the star, the pencil and ⋮ all but gone on a light misty theme). A coloured
+/// button's words stand on its own faint tint (Kind::Tint, Kind::Danger), so the warning and danger colours read on that.
+fn fit_words(s: &mut [Hsla; 21], on: &[Hsla]) {
+    for (i, min) in [(5, 4.5), (6, 3.), (12, 4.5), (14, 4.5)] {
+        s[i] = readable(s[i], on, min);
+    }
+    // (Its tint is of the colour itself: moved, the ground under it moves a little too, so it is fitted again.)
+    for (i, tint) in [(13, 0.16), (15, 0.12)] {
+        for _ in 0..4 {
+            let tinted: Vec<Hsla> = on.iter().flat_map(|g| [*g, over(Hsla { a: tint, ..s[i] }, *g)]).collect();
+            s[i] = readable(s[i], &tinted, 4.52);
+        }
+    }
+}
+
+/// The picture theme's glass is known (scene.rs: the picture drawn, `ground` what a block's glass shows at its worst):
+/// its quiet and coloured words fitted to it, once per theme shown.
+pub fn fit_glass(ground: Hsla, cx: &mut gpui_kit::App) {
+    let done = PAL.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.fitted || p.backdrop.is_none() {
+            return false;
+        }
+        let mut s = p.slots;
+        let grounds = [ground, over(s[2], ground)];
+        fit_words(&mut s, &grounds);
+        p.slots = s;
+        p.fitted = true;
+        true
+    });
+    if done {
+        dress(cx);
+        cx.refresh_windows();
+    }
+}
+
+#[cfg(test)]
+impl Palette {
+    /// `fit_glass` on this palette, for the test of every theme (scene.rs).
+    pub fn fit_for_test(&mut self, ground: Hsla) {
+        let mut s = self.slots;
+        let grounds = [ground, over(s[2], ground)];
+        fit_words(&mut s, &grounds);
+        self.slots = s;
+    }
+}
+
+/// Whether the theme shown still waits for `fit_glass`.
+pub fn wants_fit() -> bool {
+    PAL.with(|p| {
+        let p = p.borrow();
+        !p.fitted && p.backdrop.is_some()
+    })
+}
+
+/// The panels' own see-through fill, whatever glass the blocks show (`c(PANEL)` is clear with glass on the blocks
+/// only).
+pub fn panel_pane() -> Hsla {
+    PAL.with(|p| p.borrow().slots[1])
 }
 
 /// Bloxkeep's own picture themes (assets/scenes/scene-<id>.svg), glass as the web page's sceneries are: the page

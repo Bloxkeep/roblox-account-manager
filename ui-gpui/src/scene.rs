@@ -100,6 +100,10 @@ pub fn layer(window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> 
         crate::wallpaper_engine::seen(key.w, key.h);
     }
     let pic =if b.file.is_empty() { None } else { picture(key, &b, window, cx) };
+    // Its quiet and coloured words fitted to the glass this picture gives, once it is drawn (theme::fit_glass).
+    if crate::theme::wants_fit() && let Some(g) = glass_ground(&b, cx) {
+        crate::theme::fit_glass(g, cx);
+    }
     // A video behind the page: its player kept while this video is the theme's, started the first time it is drawn.
     let clip = match &b.video {
         Some(name) => {
@@ -477,6 +481,20 @@ fn reading_veil(b: &crate::theme::Backdrop, pane: Hsla, cx: &App) -> Option<Hsla
     Some(Hsla { a: veil, ..ground })
 }
 
+/// What a block's glass shows where the picture under it is at its worst for the theme's words (its darkest under
+/// dark words, its lightest under light ones): the frosted picture, the theme's wash, the reading veil and the panel's
+/// own fill. None until this picture is drawn.
+fn glass_ground(b: &crate::theme::Backdrop, cx: &App) -> Option<Hsla> {
+    use crate::theme::over;
+    let s = cx.try_global::<Scene>()?;
+    s.shown.as_ref().filter(|(k, _, _)| k.file == b.file)?;
+    let e = s.extremes?;
+    let picture = grey_of(if crate::theme::light() { e[0] } else { e[1] });
+    let pane = crate::theme::panel_pane();
+    let veil = reading_veil(b, pane, cx).unwrap_or(Hsla::transparent_black());
+    Some(Hsla { a: 1., ..over(pane, over(veil, over(b.wash, picture))) })
+}
+
 /// `frost` for a piece built without the window at hand (kit::surface): the frosted picture is looked for as it is
 /// painted, the theme's wash and the block's own pane laid over it. `pane(true)` is that pane, asked for as it is
 /// painted (a pressable block's brightens under the mouse); `pane(false)` the block's plain ground, all that is
@@ -847,4 +865,63 @@ fn frosted(pic: &image::RgbaImage, sigma: u32, sat: f32) -> image::RgbaImage {
         }
     }
     small
+}
+
+#[cfg(test)]
+mod words_on_glass {
+    use super::{draw, extremes, frosted, grey_of};
+    use gpui_kit::Hsla;
+    use crate::theme::{BAD, MUTED, OK, ONLINE, TEXT, TEXT_2, WARN, contrast, over};
+
+    /// Every theme's quiet and coloured words on its glass, before and after `theme::fit_words`: each picture drawn as
+    /// the window draws it (1600 px, frosted), its glass where the picture is at its worst. Run with --nocapture.
+    #[test]
+    fn every_theme_reads() {
+        let mut fails = (0, 0);
+        for id in crate::theme::all_ids() {
+            let p = crate::theme::palette_of(id);
+            let ground = match &p.backdrop {
+                None => over(p.get(crate::theme::RAISED), Hsla { a: 1., ..over(p.get(crate::theme::PANEL), p.get(crate::theme::GROUND)) }),
+                Some(b) if b.video.is_none() && !b.file.is_empty() => {
+                    let Some(bytes) = crate::theme::scene_bytes(&b.file) else { continue };
+                    let Some((pic, split)) = draw(bytes, &b.file, true, 1600, 1000, b.blur.round() as u32, b.under.to_rgb(), b.veil.map(|v| v.to_rgb())) else { continue };
+                    let pic = match split {
+                        Some(parts) => parts.whole(&pic),
+                        None => pic,
+                    };
+                    let e = match b.frost {
+                        Some((r, sat)) => extremes(&frosted(&pic, r.round().max(1.) as u32, sat)),
+                        None => extremes(&pic),
+                    };
+                    let picture = grey_of(if !p.dark { e[0] } else { e[1] });
+                    let pane = p.get(crate::theme::PANEL);
+                    let ground = Hsla { a: 1., ..b.wash };
+                    let reads = |veil: f32| {
+                        let under = over(pane, over(Hsla { a: veil, ..ground }, over(b.wash, picture)));
+                        contrast(p.get(TEXT), under) >= 4.5 && contrast(Hsla { a: 1., ..p.get(MUTED) }, under) >= 3.
+                    };
+                    let mut veil = 0.72;
+                    while veil < 0.9 && !reads(veil) {
+                        veil += 0.04;
+                    }
+                    Hsla { a: 1., ..over(pane, over(Hsla { a: veil, ..ground }, over(b.wash, picture))) }
+                }
+                _ => continue,
+            };
+            let row = |s: &crate::theme::Palette| {
+                [TEXT_2, OK, ONLINE].iter().map(|h| contrast(s.get(*h), ground)).chain([(WARN, 0.16), (BAD, 0.12)].iter().map(|(h, t)| contrast(s.get(*h), over(Hsla { a: *t, ..s.get(*h) }, ground)))).collect::<Vec<f32>>()
+            };
+            let before = row(&p);
+            let mut q = p.clone();
+            q.fit_for_test(ground);
+            let after = row(&q);
+            let bad = |v: &[f32]| v.iter().filter(|c| **c < 4.45).count();
+            fails.0 += bad(&before);
+            fails.1 += bad(&after);
+            let f = |v: &[f32]| v.iter().map(|c| format!("{c:>5.2}")).collect::<Vec<_>>().join(" ");
+            println!("{id:<18} {} before [{}]  after [{}]", if p.dark { "dark " } else { "light" }, f(&before), f(&after));
+        }
+        println!("under 4.5 (text2 ok online warn bad): before {} after {}", fails.0, fails.1);
+        assert_eq!(fails.1, 0);
+    }
 }
