@@ -1011,9 +1011,10 @@ impl CaptchaWindow {
         captcha_sleep(200 + rng.next_range(0, 200) as u32).await;
         mouse("mousePressed", px as f64, py as f64, true);
 
-        // HUMAN scores the hold when it is let go: hold until the button's fill spans it, then let go after a short
-        // beat. With the fill out of sight, a person's few seconds; never past 15 s.
+        // HUMAN scores the hold when it is let go: hold until the button's fill spans it, then a few seconds more.
+        // With the fill out of sight, a person's few seconds; a fill not full 15 s in is let go.
         let unseen_hold = Duration::from_millis(4000 + rng.next_range(0, 4000) as u64);
+        let after_full = Duration::from_millis(2500 + rng.next_range(0, 2500) as u64);
         let (mut hx, mut hy) = (px as f64, py as f64);
         let held = Instant::now();
         let (mut fill_began, mut filled_at): (Option<Instant>, Option<Instant>) = (None, None);
@@ -1033,17 +1034,20 @@ impl CaptchaWindow {
                         if fill_began.is_none() && (now.partial > base_partial + 4.0 || now.spans > before) {
                             fill_began = Some(Instant::now());
                         }
-                        if now.spans > before {
+                        if now.spans > before && filled_at.is_none() {
                             filled_at = Some(Instant::now());
-                            captcha_sleep(200 + rng.next_range(0, 400) as u32).await;
-                            break "the button filled";
                         }
+                    }
+                    // A person's hold that passed a long fill went on about 4.7 s past the full button, where the
+                    // machine's refused ones let go within half a second: hold on a few seconds more, still trembling.
+                    if filled_at.is_some_and(|t| t.elapsed() >= after_full) {
+                        break "the button filled, held on a little";
                     }
                 }
                 None if held.elapsed() >= unseen_hold => break "the fill can't be seen, a person's few seconds",
                 None => {}
             }
-            if held.elapsed() >= Duration::from_secs(15) {
+            if filled_at.is_none() && held.elapsed() >= Duration::from_secs(15) {
                 break "the button not full 15 s in";
             }
             hx = (hx + rng.next_f64() * 3.0 - 1.5).clamp(px as f64 - 6.0, px as f64 + 6.0);
