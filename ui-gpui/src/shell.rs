@@ -1441,9 +1441,9 @@ impl Root {
             self.shown = true;
             if let Some(link) = self.link.clone() {
                 // Answered once the core's cover is off: the opening starts there.
-                let this = cx.entity().downgrade();
-                cx.on_next_frame(window, move |_, _, cx| {
-                    let _ = this.update(cx, |r, _| r.cover_asked = Some(std::time::Instant::now()));
+                // (The callback is given Root itself: updating it again from in there panicked.)
+                cx.on_next_frame(window, move |r, _, cx| {
+                    r.cover_asked = Some(std::time::Instant::now());
                     let rx = link.typed::<()>(Cmd::PageShown);
                     answer(rx, cx, |r, _, cx| {
                         if r.cover_gone.is_none() {
