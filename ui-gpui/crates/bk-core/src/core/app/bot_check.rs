@@ -58,7 +58,11 @@ impl App {
         let vault = require_vault(self)?;
         let account = self.account(id)?;
         let run = run_of(self, id);
-        let held = run.as_ref().filter(|r| r.1.target.is_some() && self.controller.logs.borrow().join_challenged_at(r.0).is_some());
+        // Held at its join, or met the check inside its game (a teleport the game asked for).
+        let held = run.as_ref().filter(|r| {
+            let logs = self.controller.logs.borrow();
+            r.1.target.is_some() && (logs.join_challenged_at(r.0).is_some() || logs.in_game_check_at(r.0).is_some())
+        });
         let Some(run) = held.cloned() else {
             return Err(Fail::user(l::f("{0} isn't held by a bot check right now.", &[&self.name(&account)])));
         };

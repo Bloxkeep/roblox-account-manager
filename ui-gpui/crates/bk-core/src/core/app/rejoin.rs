@@ -669,7 +669,10 @@ impl App {
                 if self.controller.logs.borrow().in_game_check_at(info.0).is_some() {
                     if add_launch(&mut self.rejoin.check_held.borrow_mut(), &info.1) {
                         log::note(&format!("Rejoin: window {} met Roblox's human check inside its game; held, not relaunched into it.", info.0));
-                        if let Some(held) = self.find_account(id) {
+                        // Auto-solve captcha: answered by itself as at a join, and once let in the window opens again
+                        // into its game (the one held on the check goes nowhere meanwhile). Its own news says so.
+                        let solving = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false) && self.solve_bot_check_by_itself(id);
+                        if !solving && let Some(held) = self.find_account(id) {
                             let n = self.name(&held);
                             self.notify(
                                 &l::f("{0} hit Roblox's human check in the game: solve it in the Roblox window. If Roblox drops it, Bloxkeep rejoins once Roblox lets it in.", &[&n]),
