@@ -1495,9 +1495,10 @@ impl App {
         let result = match run {
             Err(ex) if roblox_api::is_expected_error(&ex) => {
                 if !self.accounts.avatars_failing.get() {
-                    log::note(&format!("Avatars: {} not loaded ({}); initials show until the next try.", missing.len(), App::log_kind_of(&ex)));
+                    log::note(&format!("Avatars: {} not loaded ({}); initials show until the next try, in a minute.", missing.len(), App::log_kind_of(&ex)));
                 }
                 self.accounts.avatars_failing.set(true);
+                self.retry_avatars(missing);
                 Ok(())
             }
             other => other,
@@ -1508,6 +1509,20 @@ impl App {
             self.advance_boot(true);
         }
         result
+    }
+
+    /// The faces that failed to load are asked for again in a minute, while the same vault is open (until they come:
+    /// each failed try sets the next). Asked only once, a refusal at the start left the letters until the app was
+    /// opened again.
+    fn retry_avatars(self: &Rc<Self>, user_ids: Vec<i64>) {
+        let Some(asked_in) = self.vault_ref() else { return };
+        let app = self.clone();
+        rt::spawn(async move {
+            rt::sleep(Duration::from_secs(60)).await;
+            if app.is_vault(&asked_in) {
+                crate::core::log::background("load avatars", app.load_avatars(user_ids).await);
+            }
+        });
     }
 
     /// Moves the loading screen to the first step still running: status (30 → 80 %), avatars (80 → 100 %), done.

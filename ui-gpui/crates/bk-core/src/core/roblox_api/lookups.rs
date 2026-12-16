@@ -85,7 +85,13 @@ pub fn get_headshot_urls(user_ids: impl IntoIterator<Item = i64>, ct: &Cancel) -
     let mut result = HashMap::new();
     for chunk in chunks(user_ids, 100) {
         let url = format!("https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={}&size=150x150&format=Png&isCircular=false", joined(&chunk, ","));
-        let Some(doc) = get_json(&url, ct, None)? else { continue };
+        // (A refusal, busy or a limit reached, is a failure the caller logs and asks again after: taken as "no
+        // pictures", the faces stayed letters until the app was opened again.)
+        let res = send(&request("GET", &url, None, false, realm::GLOBAL), ct)?;
+        if !res.is_success() {
+            return Err(refused("Avatars", res.status, &res.text(), false));
+        }
+        let doc = parse_json(&res.text())?;
         for item in as_array(get_prop(&doc, "data")?)? {
             if get_str(get_prop(item, "state")?)?.as_deref() == Some("Completed")
                 && let Some(url) = get_str(get_prop(item, "imageUrl")?)?
