@@ -1149,11 +1149,14 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                 if old {
                     line.push((root.tr("srv.old"), Some(c(WARN))));
                 }
+                // (How the players run on a line of its own under its age: with a three-figure ping the three facts
+                // wrapped one to a line and the frame rate stood out of the card's two lines.)
+                let mut speed: Vec<(String, Option<Hsla>)> = Vec::new();
                 if ping > 0 {
-                    line.push((root.i18n.tv("srv.ping", &[("ms", &ping.to_string())]), None));
+                    speed.push((root.i18n.tv("srv.ping", &[("ms", &ping.to_string())]), None));
                 }
                 if fps > 0. {
-                    line.push((root.i18n.tv("srv.fpsVal", &[("fps", &(fps.round() as i64).to_string())]), None));
+                    speed.push((root.i18n.tv("srv.fpsVal", &[("fps", &(fps.round() as i64).to_string())]), None));
                 }
                 let join = job.clone();
                 block()
@@ -1208,12 +1211,24 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                                 .flex()
                                 .items_center()
                                 .gap(px(10.))
-                                .child(if line.is_empty() {
+                                .child(if line.is_empty() && speed.is_empty() {
                                     div().flex_1().min_w_0().truncate().text_size(px(T_S)).text_color(c(DIM)).font_features(tnum()).child(job.chars().take(8).collect::<String>()).into_any_element()
                                 } else {
                                     // What the ping and the frame rate are (Servers.tsx's titles): the players', not yours.
                                     let tip: SharedString = [(ping > 0).then(|| root.tr("srv.pingTip")), (fps > 0.).then(|| root.tr("srv.fpsTip"))].into_iter().flatten().collect::<Vec<_>>().join("\n").into();
-                                    div().id(("srv-facts", i)).flex_1().min_w_0().child(facts(line).text_size(px(T_S))).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()).into_any_element()
+                                    div()
+                                        .id(("srv-facts", i))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .when(!line.is_empty(), |d| d.child(facts(line).text_size(px(T_S))))
+                                        .when(!speed.is_empty(), |d| {
+                                            // (Closer than the dotted facts, never wrapping: "207 ms" and "60 FPS" fit the room beside Copy and Join.)
+                                            d.child(div().flex().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).children(speed.into_iter().map(|(t, _)| div().flex_none().child(t))))
+                                        })
+                                        .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()).into_any_element()
                                 })
                                 .child(copy_button(root, ("srv-copy", i), &job, cx))
                                 .child(Button::new(("srv-join", i), root.tr("srv.join")).icon("play").small().disabled(is_full || job.is_empty()).tip(if is_full { root.tr("srv.full") } else { String::new() }).on_click(cx.listener(move |r, _, _, cx| {

@@ -85,12 +85,18 @@ pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut C
         Tab::Wiki => crate::pages::wiki::view(root, inner, cx),
         Tab::Codes => codes_block(root, place, cx)
             .unwrap_or_else(|| {
+                // (A block with the tab's mark, like the page's other empty blocks: a lone line under a head stood on the
+                // theme's picture with nothing around it.)
                 let asked = root.games.codes.get(&place).is_some_and(Option::is_some);
-                div()
+                surface()
+                    .px(px(22.))
+                    .py(px(34.))
                     .flex()
                     .flex_col()
-                    .child(heading(root.tr("gc.title"), None))
-                    .child(div().mt(px(10.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr(if asked { "gc.none" } else { "gc.finding" })))
+                    .items_center()
+                    .gap(px(10.))
+                    .child(icon("gift", 26., c(DIM)))
+                    .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr(if asked { "gc.none" } else { "gc.finding" })))
             })
             .into_any_element(),
     };
@@ -1631,8 +1637,9 @@ pub(super) fn day_of(root: &Root, iso: &str) -> Option<String> {
 /// out, players a server and its Place ID. Only what Roblox said.
 pub(super) fn info(root: &Root, d: &GameDetails, place: i64) -> Div {
     let mut rows: Vec<(String, String)> = Vec::new();
+    // (Roblox says "All" for a game it has no genre for: not a genre, not shown.)
     for (key, value) in [("gp.creator", d.creator.clone()), ("gp.genre", d.genre.clone().unwrap_or_default())] {
-        if !value.is_empty() {
+        if !value.is_empty() && !(key == "gp.genre" && value == "All") {
             rows.push((root.tr(key), value));
         }
     }
@@ -2011,21 +2018,26 @@ pub(super) fn overview(root: &Root, details: Option<&GameDetails>, place: i64, w
         Some(h) => quiet(root, &h).into_any_element(),
         None => div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gp.quietNotYet")).into_any_element(),
     });
-    // (Its details and quiet hours one block under yours.)
-    let side_panel = surface().p(px(22.)).flex().flex_col().gap(px(30.)).child(info(root, d, place)).child(hush);
-    // Wide: what it is (About), its events and links in the main column; your accounts in it, its details and quiet
-    // hours in a column beside. (Its pictures are at the page's top.)
+    // Wide: what it is (About), its events and links in the main column; your accounts in it and its details in a
+    // column beside. (Its pictures are at the page's top.)
     let beside = width >= 1100.;
     let side = 400.;
     let main_w = if beside { width - side - GAP - 2. } else { width };
     let about = words.map(|w| surface().p(px(22.)).child(w));
+    let events = events_block(root, place, main_w, cx);
+    // The quiet hours go where there is room: under About when the game has no events (beside a short About they made
+    // the column beside run on far past it, a bare hole of the theme's picture left between), else under its details.
+    let hush_main = beside && events.is_none();
+    let side_panel = surface().p(px(22.)).flex().flex_col().gap(px(30.)).child(info(root, d, place));
+    let (side_panel, hush_main) = if hush_main { (side_panel, Some(surface().p(px(22.)).child(hush))) } else { (side_panel.child(hush), None) };
     let main = div()
         .flex()
         .flex_col()
         .gap(px(GAP + 2.))
         .children(radar_strip(root, place, &d.name))
         .children(about)
-        .children(events_block(root, place, main_w, cx).map(|e| crate::kit::arrive("gp-events", e)))
+        .children(hush_main)
+        .children(events.map(|e| crate::kit::arrive("gp-events", e)))
         .children(social_media(root, d.universe).map(|e| surface().p(px(22.)).child(e)));
     let column = div().flex().flex_col().gap(px(GAP + 2.)).child(yours).child(side_panel);
     div()

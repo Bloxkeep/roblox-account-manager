@@ -6,7 +6,7 @@ use gpui_kit::{prelude::*, *};
 use crate::shell::AccountDto;
 
 use super::{
-    day_line, day_strip, dot_of, edit_button, game_icon, game_name, handle_of, last_line, note_of, opened_of, small_line, tags_of, want_strips,
+    day_line, day_strip, dot_of, edit_button, handle_of, last_line, note_of, opened_of, small_line, tags_of, want_strips,
     action, avatar, banned, foreign, id_of, is_kicked, is_local, label, launching, line_of, menu, more_button, no_pick, old_build, old_tag, on_right, pid_el, ram_mb, mb_text, rejoin_on, robux_el,
     robux_of, signed_out, tag, toggle, up_of,
 };
@@ -28,21 +28,26 @@ struct Cols {
     gap: f32,
     /// The list is cut into a part a group: a line says no group (its part's head does).
     sectioned: bool,
-    /// About how wide the status is left (what a playing line's game picture is sized by).
+    /// How wide the status is: its own column beside the game's, or all the room left when the game's has none.
     status: f32,
+    /// The game's column (the game it is in, else the last one it played) and its width: what is left after the
+    /// status, when that is enough for a picture and a few words.
+    game: Option<f32>,
 }
 
 /// Keep the status and row actions visible as the pane narrows. Secondary details are still available per account.
 fn cols_of(shown: &[&AccountDto], width: f32, sectioned: bool) -> Cols {
     let longest = shown.iter().map(|a| a.group.as_str().chars().count()).max().unwrap_or(0);
-    let (name, button, gap) = ((width * 0.24).clamp(112., 230.), (width * 0.14).clamp(88., 132.), if width < 880. { 10. } else { 14. });
+    let (name, button, gap) = ((width * 0.2).clamp(112., 200.), (width * 0.14).clamp(88., 132.), if width < 880. { 10. } else { 14. });
     // (About a letter's width each, the tag's sides, at most a short word's room: a longer one is cut with "…".)
     let group = if longest > 0 && !sectioned { (longest as f32 * 7.2 + 16.).min(130.) } else { 0. };
     // The columns beside the name, the status and the button, least needed first: the FPS limit, the PID, the rejoin mark, the
     // memory, the group, the Robux. Each is given up, in that order, until the status has room for its words: a width
     // of its own decided each before, and at about 900 px they all stood while the status read "Pla…" (the shots of
     // every size, 2026-11-18).
-    const STATUS: f32 = 220.;
+    const STATUS: f32 = 180.;
+    // (The game's column is given up last of all, before the status: it needs its picture and a few words.)
+    const GAME: f32 = 150.;
     let mut on = [
         shown.iter().any(|a| super::fps_limit(a).is_some()),
         shown.iter().any(|a| is_local(a) && super::pid_of(a).is_some()),
@@ -50,19 +55,25 @@ fn cols_of(shown: &[&AccountDto], width: f32, sectioned: bool) -> Cols {
         shown.iter().any(|a| is_local(a)),
         group > 0.,
         shown.iter().any(|a| robux_of(a).is_some()),
+        true,
     ];
-    let takes = [FPS_W, 84., 26., 78., group, 92.];
+    let takes = [FPS_W, 84., 26., 78., group, 92., GAME];
     // (The line's sides, the tick, the face, the name, the button and ⋮, with the gaps between them.)
     let fixed = 20. + 30. + 46. + name + button + 40. + gap * 5.;
-    let left = |on: &[bool; 6]| width - fixed - on.iter().zip(takes).filter(|(o, _)| **o).map(|(_, w)| w + gap).sum::<f32>();
+    let left = |on: &[bool; 7]| width - fixed - on.iter().zip(takes).filter(|(o, _)| **o).map(|(_, w)| w + gap).sum::<f32>();
     for i in 0..on.len() {
         if left(&on) >= STATUS {
             break;
         }
         on[i] = false;
     }
-    let status = left(&on).max(0.);
-    Cols { fps: on[0], pid: on[1], rejoin: on[2], ram: on[3], group: if on[4] { group } else { 0. }, robux: on[5], name, button, gap, sectioned, status }
+    let free = left(&on).max(0.);
+    // (With the game's column, the status keeps its own width and the game takes the rest.)
+    // (The status a good part of the two, up to a long state's words; the game the rest.)
+    let both = free + GAME;
+    let status = (both * 0.42).clamp(STATUS, 270.).min(free);
+    let (status, game) = if on[6] { (status, Some(both - status)) } else { (free, None) };
+    Cols { fps: on[0], pid: on[1], rejoin: on[2], ram: on[3], group: if on[4] { group } else { 0. }, robux: on[5], name, button, gap, sectioned, status, game }
 }
 
 /// The accounts as a list. With groups among them, a part a group: its head (folds it; its name, how many; select all
@@ -222,11 +233,20 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
     let main = action(root, a, "row", cx);
     let key = SharedString::from(format!("row-{id}"));
     let stuck = is_kicked(a) || super::held(a);
-    // Playing: the game's picture at the status's right end, the line's whole height (a band between its hairlines:
-    // melting at the top and foot too, it read as a smudge), melting leftward under the words and a little at its
-    // right. Only where the status has room for it beside its words.
-    let art_w = (cols.status * 0.6).min(300.).floor();
+    // Playing: the game's picture at the right end of the game's column (or of the status, with no game column), the
+    // line's whole height (a band between its hairlines: melting at the top and foot too, it read as a smudge),
+    // melting leftward under the words and a little at its right. Only where there is room for it beside the words.
+    let shown = cols.game.map(|_| super::shown_game(root, a));
+    // (With the game in a column of its own, the status says the state alone: the game isn't said twice.)
+    let line = match shown.as_ref() {
+        Some(Some(g)) if g.now => super::state_word(root, a),
+        _ => line,
+    };
+    let art_w = (cols.game.unwrap_or(cols.status) * 0.6).min(300.).floor();
     let art = (art_w >= 120.).then(|| super::playing_cover(root, a)).flatten().and_then(|u| super::banner_el(&u, art_w, ROW_H, super::banner_fade(80, 8, 0, 0, 62), cx));
+    let game_col = shown.map(|g| super::game_cell(root, g.as_ref(), 26., cx));
+    // (The picture lies behind the game's column when there is one, else behind the status.)
+    let (art_status, art_game) = if cols.game.is_some() { (None, art) } else { (art, None) };
     // (A line inside the surface doesn't rise: it would leave its hairlines behind. Its ground eases in instead.)
     hot(key.clone())
         .group(key.clone())
@@ -301,6 +321,9 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
                 // The name keeps its room and the @username gives way first: both shrinking, a long username cut the
                 // name to one letter ("C…" on a user's real list).
                 .child(div().flex_shrink_0().max_w(px(cols.name)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(label(a)))
+                // Main and VNG beside the name (in the status they cut its words short); the @username gives way first.
+                .when(!compact_group && a.is_main, |d| d.child(div().flex_none().child(tag(root.tr("card.main"), TEXT_2))))
+                .when(!compact_group && a.realm.as_str() == "vng", |d| d.child(div().flex_none().child(tag("VNG", ONLINE))))
                 .when(!compact_group && !a.username.as_str().is_empty(), |d| d.child(div().min_w_0().flex_shrink(1.).truncate().text_size(px(T_S)).text_color(c(MUTED)).child(format!("@{}", a.username.as_str()))))
                 .when(compact_group, |d| d.child(div().flex().min_w_0().items_center().gap(px(5.))
                     .child(div().flex_none().child(icon("users", 11., c(MUTED))))
@@ -308,7 +331,7 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
         )
         .child(
             div()
-                .flex_1()
+                .map(|d| if cols.game.is_some() { d.w(px(cols.status)).flex_none() } else { d.flex_1().children(art_status.map(|p| p.top_0().right_0())) })
                 .min_w_0()
                 .h_full()
                 .relative()
@@ -316,7 +339,6 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
                 .items_center()
                 .gap(px(8.))
                 .text_size(px(T_M))
-                .children(art.map(|p| p.top_0().right_0()))
                 // (Every line's dot and words start at the same place: nothing stands before them but the red pill
                 // that takes their place; the tags come after the time.)
                 .when(pill, |d| d.child(badge(line.clone(), Tone::Bad)))
@@ -327,9 +349,13 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
                 })
                 .when_some(up, |d, t| d.child(div().flex_none().text_color(c(MUTED)).font_features(tnum()).child(t)))
                 .when(old_build(a), |d| d.child(old_tag(root, a, cx)))
-                .when(a.is_main, |d| d.child(tag(root.tr("card.main"), TEXT_2)))
-                .when(a.realm.as_str() == "vng", |d| d.child(tag("VNG", ONLINE))),
+                .when(compact_group && a.is_main, |d| d.child(tag(root.tr("card.main"), TEXT_2)))
+                .when(compact_group && a.realm.as_str() == "vng", |d| d.child(tag("VNG", ONLINE))),
         )
+        // The game: the one it is in, else the last it played (its picture melting behind it while it plays).
+        .when_some(game_col, |d, g| {
+            d.child(div().flex_1().min_w_0().h_full().relative().flex().items_center().children(art_game.map(|p| p.top_0().right_0())).child(g.relative()))
+        })
         // (The Robux mark at the column's left in every line, the number after it: right-aligned, the mark moved
         // with the number's length.)
         .when(cols.robux, |d| d.child(div().w(px(92.)).flex_none().flex().children(robux)))
@@ -368,8 +394,9 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
     let (line, tone) = line_of(root, a);
     let line_said = line.clone();
     let robux = robux_of(a).map(|r| robux_el(root, &id, r));
-    let game = game_name(a);
-    let pic = game_icon(a).and_then(|u| crate::images::pic_sq(&u, 40., cx));
+    let shown = super::shown_game(root, a);
+    let line = if shown.as_ref().is_some_and(|g| g.now) { super::state_word(root, a) } else { line };
+    let game = game_block(root, a, shown.as_ref(), cx);
     let up = up_of(a);
     let ram = local.then(|| ram_mb(root, a, cx)).flatten().map(|m| mb_text(m));
     let pid = local.then(|| pid_el(root, a, cx)).flatten();
@@ -379,11 +406,6 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
     let main = action(root, a, "detail", cx);
     let fact = |mark: &'static str, text: String| small_line(mark, text).h(px(22.)).text_size(px(T_M)).text_color(c(TEXT_2));
     let hair = || div().h(px(1.)).flex_none().bg(c(LINE));
-    // Playing: the game's wide picture across the top, whole (its own 16:9 at the block's width), melting down into the
-    // block; the face stands on its foot, the name beside it where it has all but gone.
-    let (art_w, art_h) = (DETAIL_W, (DETAIL_W * 9. / 16.).floor());
-    let art = super::playing_cover(root, a).and_then(|u| super::banner_el(&u, art_w, art_h, super::banner_fade(0, 0, 0, 52, 84), cx));
-    let behind = art.is_some();
     crate::kit::block_of(R_L + 2., c(RAISED))
         .w(px(DETAIL_W))
         .flex_none()
@@ -392,9 +414,6 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
         .flex()
         .flex_col()
         .gap(px(14.))
-        .children(art.map(|p| div().absolute().inset_0().rounded(px(R_L + 2.)).overflow_hidden().child(p.top_0().left_0())))
-        // (The room above the face: the picture's height but the part the face stands on, the padding and the gap.)
-        .when(behind, |d| d.child(div().flex_none().h(px(art_h - 18. - 40. - 14.))))
         // Who: the face large, the number and name, @username, Robux.
         .child(
             div()
@@ -431,19 +450,7 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
                 .child(div().size(px(8.)).flex_none().rounded_full().bg(c(dot_of(a))))
                 .child(div().min_w_0().flex_1().text_color(c(if tone == OK || tone == ONLINE || tone == MUTED { TEXT } else { tone })).child(line)),
         )
-        .when_some(game, |d, g| {
-            d.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(match pic {
-                        Some(p) => img(p).size(px(40.)).flex_none().rounded(px(R_S)).into_any_element(),
-                        None => div().size(px(40.)).flex_none().rounded(px(R_S)).bg(c(INSET)).flex().items_center().justify_center().child(icon("gamepad", 18., c(MUTED))).into_any_element(),
-                    })
-                    .child(div().min_w_0().flex_1().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).child(g)),
-            )
-        })
+        .child(game)
         // Its facts, a line each.
         .child(hair())
         .child(
@@ -479,5 +486,70 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().children(main.filter(|_| !foreign(a)).map(no_pick)))
                 .child(edit_button(root, a, "detail", 34., cx)),
+        )
+}
+
+/// The detail's game: what it is in now (or joining), else the last game it played, with the game's wide picture when
+/// Roblox has one and when it was played; for one that never played, a quiet empty box.
+fn game_block(root: &Root, a: &AccountDto, g: Option<&super::ShownGame>, cx: &mut Context<Root>) -> Div {
+    let head = |key: &str| div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(DIM)).child(root.tr(key).to_uppercase());
+    let Some(g) = g else {
+        return div().flex().flex_col().gap(px(8.)).child(head("acc.lastGame")).child(
+            div()
+                .p(px(14.))
+                .rounded(px(R_M))
+                .border_1()
+                .border_color(c(LINE))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(div().size(px(40.)).flex_none().rounded(px(R_S)).bg(c(INSET)).flex().items_center().justify_center().child(icon("gamepad", 18., c(MUTED))))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(root.tr("news.noneTitle")))
+                        .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("acc.noGamesSub"))),
+                ),
+        );
+    };
+    let joining = g.now && (super::launching(a) || super::rejoin_wait(a).is_some() || (is_local(a) && super::conn(a) == "joining"));
+    let key = if joining { "acc.joining" } else if g.now { "acc.nowPlaying" } else { "acc.lastGame" };
+    // (Its wide picture: the playing one goes away while dropped or held, as everywhere; the last game's is its own.)
+    let wide = if g.now { super::playing_cover(root, a) } else { super::cover_of(root, Some(g.place)) };
+    let (w, h) = (DETAIL_W - 36., ((DETAIL_W - 36.) * 9. / 19.).floor());
+    let cover = wide.and_then(|u| crate::images::pic(&u, cx));
+    let size = if cover.is_some() { 40. } else { 56. };
+    let pic = g.icon.as_deref().and_then(|u| crate::images::pic_sq(u, size, cx));
+    let when = (!g.now && g.last > 0).then(|| root.i18n.tv("gp.mineLast", &[("t", &crate::time::ago(crate::time::now_secs() - g.last / 1000, &root.i18n))]));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(head(key))
+        .children(cover.map(|p| img(p).w(px(w)).h(px(h)).flex_none().rounded(px(R_M)).object_fit(ObjectFit::Cover)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(match pic {
+                    Some(p) => img(p).size(px(size)).flex_none().rounded(px(R_S + 2.)).into_any_element(),
+                    None => div().size(px(size)).flex_none().rounded(px(R_S + 2.)).bg(c(INSET)).flex().items_center().justify_center().child(icon("gamepad", (size * 0.45).round(), c(MUTED))).into_any_element(),
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        // (A long name takes a second line before it is cut.)
+                        .child(div().text_size(px(T_L)).line_height(px(21.)).font_weight(FontWeight::SEMIBOLD).line_clamp(2).child(g.name.clone()))
+                        .children(when.map(|t| div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(t))),
+                ),
         )
 }

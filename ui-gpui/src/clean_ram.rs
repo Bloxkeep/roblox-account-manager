@@ -425,13 +425,12 @@ fn areas_part(r: &Root, this: &WeakEntity<Root>) -> Div {
     part
 }
 
-/// Mem Reduct's page at the left (where the idea is from), the clean at the right.
+/// The clean, at the right.
 fn foot(r: &Root, this: &WeakEntity<Root>) -> Div {
     let busy = running();
     let me = this.clone();
     dialog_foot()
-        .justify_between()
-        .child(Button::new("ram-mr", r.tr("ram.fromMemReduct")).icon("external").small().quiet().tip(r.tr("ram.memReductTip")).on_click(|_, _, cx| cx.open_url(MEM_REDUCT)))
+        .justify_end()
         .child(
             Button::new("ram-clean", r.tr(if busy { "ram.cleaning" } else { "ram.cleanNow" }))
                 .icon("shield")

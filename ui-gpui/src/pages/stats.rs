@@ -231,7 +231,8 @@ pub fn want_home(r: &mut Root, cx: &mut Context<Root>) {
     r.stats.home_at = Some(Instant::now());
     r.stats.home_seq += 1;
     let mine = r.stats.home_seq;
-    let rx = link.typed::<bk_base::reply::ActivityPage>(Cmd::Activity { account: None, group: None, limit: HOME_ROWS as i64, offset: 0 });
+    // (Several times the lines shown: a visit comes as several (opened, joined, closed), and Home shows it once.)
+    let rx = link.typed::<bk_base::reply::ActivityPage>(Cmd::Activity { account: None, group: None, limit: HOME_ROWS as i64 * 6, offset: 0 });
     cx.spawn(async move |this, cx| {
         let got = rx.await;
         let _ = this.update(cx, |r, cx| {
@@ -248,18 +249,50 @@ pub fn want_home(r: &mut Root, cx: &mut Context<Root>) {
     .detach();
 }
 
-/// Home's foot: the newest events, a line each (when, who, what), and "See all" to Statistics' Activity. Nothing
-/// while there are none: Home ended in an empty half under the presets.
+/// Home's foot: the newest stays and events, a line each (when, who, what), and "See all" to Statistics' Activity;
+/// a quiet empty box while there are none.
 pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
     let log = root.stats.home_log.as_ref()?;
-    let entries = &log.entries;
-    if entries.is_empty() {
-        return None;
+    // One line a visit: an account's lines about one game close together (opened, joined, a bot check solved, a planned
+    // restart, closed) are one; the newest says it, with the game, its picture and the time played that any of them
+    // knew.
+    const VISIT: i64 = 30 * 60;
+    let mut visits: Vec<(bk_base::reply::ActivityRow, i64)> = Vec::new();
+    for e in &log.entries {
+        let at = e.at.unix_secs();
+        let same = |v: &(bk_base::reply::ActivityRow, i64)| {
+            e.account_id.is_some()
+                && v.0.account_id == e.account_id
+                && v.1 - at <= VISIT
+                && (e.game.is_none() || v.0.game.is_none() || v.0.game == e.game)
+        };
+        match visits.iter_mut().find(|v| same(v)) {
+            Some(v) => {
+                v.1 = at;
+                if v.0.game.is_none() {
+                    v.0.game = e.game.clone();
+                }
+                if v.0.icon_url.is_none() {
+                    v.0.icon_url = e.icon_url.clone();
+                }
+                if v.0.played_secs.is_none() {
+                    v.0.played_secs = e.played_secs;
+                    v.0.playing |= e.playing;
+                }
+            }
+            None => visits.push((e.clone(), at)),
+        }
     }
+    let entries: Vec<&bk_base::reply::ActivityRow> = visits.iter().map(|v| &v.0).take(HOME_ROWS as usize).collect();
     let now = crate::time::now_secs();
     let today = local_day(now);
     let mut list = div().flex().flex_col();
-    for (i, e) in entries.iter().take(HOME_ROWS as usize).enumerate() {
+    if entries.is_empty() {
+        list = list.child(
+            div().h(px(96.)).flex().flex_col().items_center().justify_center().gap(px(8.)).child(icon("history", 20., c(MUTED))).child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("home.recentNone"))),
+        );
+    }
+    for (i, e) in entries.iter().copied().enumerate() {
         let at = e.at.unix_secs();
         let tone = entry_tone(e);
         let (when, under) = if local_day(at) == today { (crate::time::ago(now - at, &root.i18n), clock_at(root, at)) } else { (day_heading(root, local_day(at), today), clock_at(root, at)) };
@@ -287,8 +320,8 @@ pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                                 .items_baseline()
                                 .gap(px(8.))
                                 .min_w_0()
-                                .child(div().flex_none().max_w(px(180.)).truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(c(TEXT_2)).child(e.text.clone())),
+                                .child(div().flex_none().max_w(px(200.)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
+                                .child(div().flex_1().min_w_0().truncate().text_size(px(T_L)).text_color(c(TEXT_2)).child(e.text.clone())),
                         )
                         .children(entry_details(root, e)),
                 )
@@ -1731,7 +1764,8 @@ fn drops(root: &Root, d: &PlayStats, cx: &mut Context<Root>) -> Option<Div> {
                         .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.tr(&format!("stats.why.{}", l.kind))))
                         .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(detail)),
                 )
-                .child(div().flex_none().text_size(px(T_M)).text_color(c(TEXT_2)).child(root.i18n.tv("stats.lost", &[("t", &played(root, l.seconds))])))
+                // (Under a minute lost says nothing: "≈ 0 min lost".)
+                .when(l.seconds >= 60, |d| d.child(div().flex_none().text_size(px(T_M)).text_color(c(TEXT_2)).child(root.i18n.tv("stats.lost", &[("t", &played(root, l.seconds))]))))
                 .when_some(fix, |d, key| {
                     d.child(Button::new(("sd-fix", i), root.tr(key)).small().on_click(cx.listener(|r, _, _, cx| {
                         r.settings.part = crate::pages::settings::Part::Perf;

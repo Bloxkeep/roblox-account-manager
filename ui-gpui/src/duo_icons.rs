@@ -1,7 +1,8 @@
 //! The names of Bloxkeep's own two-layer icons (assets/icons/duo). Written by dev/make_icons.py: not edited by hand.
-pub const DUO: [&str; 73] = [
+pub const DUO: [&str; 74] = [
     "activity",
     "alert",
+    "backpack",
     "bell",
     "book",
     "bookmark",

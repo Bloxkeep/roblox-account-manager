@@ -172,7 +172,7 @@ fn edit_panel(root: &Root, e: &Edit, cx: &mut Context<Root>) -> Div {
     };
     let row = |label: String, body: AnyElement| div().flex().items_center().gap(px(10.)).min_h(px(32.)).child(div().w(px(96.)).flex_none().text_color(c(MUTED)).child(label)).child(div().flex_1().min_w_0().flex().items_center().gap(px(8.)).child(body));
     let link = info.link.clone();
-    let renew_note = if info.expires.is_empty() {
+    let renew_note = if info.expires.is_empty() || days_to(&info.expires).is_some_and(|d| d > 365 * 20) {
         String::new()
     } else {
         root.i18n.tv(if info.renews { "own.renewsOn" } else { "own.endsOn" }, &[("d", &day(&info.expires))])
@@ -670,7 +670,9 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
                         } else {
                             div().flex_none().text_color(c(OK)).child(root.tr("shop.free"))
                         };
-                        let (when, tone) = match (expires.is_empty(), x.active, renews) {
+                        // A free server's end Roblox writes a century ahead ("Ends 23 Nov 2120"): that's no end.
+                        let endless = expires.is_empty() || left.is_some_and(|d| d > 365 * 20);
+                        let (when, tone) = match (endless, x.active, renews) {
                             (true, _, _) => (root.tr("own.noEnd"), MUTED),
                             (_, false, _) => (root.i18n.tv("own.endedOn", &[("d", &day(expires))]), MUTED),
                             (_, true, true) => (root.i18n.tv("own.renewsOn", &[("d", &day(expires))]), MUTED),

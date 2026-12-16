@@ -285,13 +285,10 @@ fn row(root: &Root, i: usize, b: &Badge, accounts: &[(i64, String)], wide: bool,
         .child(div().flex().items_center().gap(px(8.)).child(div().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(b.name.clone())).when(me_has, |d| d.child(badge(root.tr("bd.have"), Tone::Ok))))
         .when(!b.about.is_empty(), |d| d.child(div().text_size(px(T_M)).line_height(px(19.)).line_clamp(2).text_color(c(TEXT_2)).child(b.about.clone())))
         .child(div().pt(px(4.)).flex().flex_wrap().gap(px(6.)).children(owners).when(nobody, |d| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("bd.nobody")))));
-    div()
+    // The page's block, as every other list's: a bare panel colour let a picture theme's scene show through the numbers.
+    crate::kit::block()
         .w_full()
         .p(px(14.))
-        .rounded(px(R_L))
-        .bg(c(PANEL))
-        .border_1()
-        .border_color(c(LINE))
         .flex()
         .flex_wrap()
         .items_center()

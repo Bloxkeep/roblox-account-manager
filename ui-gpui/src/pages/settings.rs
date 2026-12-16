@@ -138,7 +138,6 @@ pub struct Data {
     pub dc_ping: Option<(String, String)>,
     /// The last ID said to be wrong.
     pub dc_bad_id: String,
-    pub dc_board_preview: bool,
     /// Discord: the buttons whose command is on its way (Send test, Send summary, Show, New code, Save): pressed again
     /// they do nothing until it answers. Which Show the link is shown for: the half-minute of an earlier Show mustn't
     /// hide a later one early. The remote code's minutes are being counted down (the page drawn again every 15 s).
@@ -425,6 +424,15 @@ fn fold(root: &Root, cx: &mut Context<Root>, key: &'static str, title: String, d
         }
         cx.notify();
     };
+    // The chevron sits after the name, not at the card's edge: there it pushed the fold's control 38 px in from every
+    // other control on the page (rows in other cards end at the edge), and the rows beside the folds kept an empty
+    // chevron's room to line up with them.
+    let name = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(div().text_size(px(T_L)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title))
+        .child(div().flex_none().child(icon(if open { "chevronUp" } else { "chevronDown" }, 16., c(MUTED))));
     let head = div()
         .px(px(ROW_X))
         .py(px(12.))
@@ -432,7 +440,7 @@ fn fold(root: &Root, cx: &mut Context<Root>, key: &'static str, title: String, d
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_x(px(24.))
+        .gap_x(px(32.))
         .gap_y(px(10.))
         .child(
             div()
@@ -440,30 +448,14 @@ fn fold(root: &Root, cx: &mut Context<Root>, key: &'static str, title: String, d
                 .flex_1()
                 .min_w(px(220.))
                 .cursor_pointer()
-                .child(row_words(title, desc))
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(name)
+                .when_some(desc, |d, t| d.child(div().text_size(px(T_M)).line_height(px(19.)).text_color(c(TEXT_2)).child(t)))
                 .on_click(cx.listener(move |r, _, _, cx| flip(r, cx))),
         )
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(10.))
-                .children(ctl)
-                .child(
-                    hot(SharedString::from(format!("fold-chev-{key}")))
-                        .size(px(28.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .child(icon(if open { "chevronUp" } else { "chevronDown" }, 16., c(MUTED)))
-                        .on_click(cx.listener(move |r, _, _, cx| flip(r, cx))),
-                ),
-        )
+        .child(div().flex_none().flex().items_center().justify_end().gap(px(8.)).children(ctl))
         .into_any_element();
     let head = found(&words, head);
     if !open && !finding() {
@@ -481,10 +473,9 @@ fn row_below(title: impl Into<SharedString>, desc: Option<String>, ctl: impl Int
     row(title, desc, ctl)
 }
 
-/// A plain row in a card with folds: its control keeps the folds' chevron column empty, so every control in the card
-/// ends at the same edge (one pushed to the card's edge read as out of line).
+/// A plain row in a card with folds: the same as any row now that a fold's chevron sits after its name.
 fn row_by_folds(title: impl Into<SharedString>, desc: Option<String>, ctl: impl IntoElement) -> AnyElement {
-    row(title, desc, div().flex().items_center().gap(px(10.)).child(ctl).child(div().size(px(28.)).flex_none()))
+    row(title, desc, ctl)
 }
 
 /// A line of its own in a card: a note, a path, a question.
@@ -1990,14 +1981,13 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
 
     let keys = &root.state.hotkeys;
     let keys_on = keys.on;
-    let mut chips_line = div().flex().flex_wrap().gap(px(10.)).text_size(px(T_S)).text_color(c(MUTED));
+    // A key and what it does, two to a line, each with its whole combination: run on in one line ("Ctrl + Alt + H Hide
+    // all M Minimize all…") the keys and the words read as one string.
+    let mut chips_line = div().grid().grid_cols(2).gap_x(px(24.)).gap_y(px(6.)).text_size(px(T_S)).text_color(c(TEXT_2));
     let kbd = |k: &str| div().px(px(5.)).py(px(1.)).rounded(px(4.)).bg(ca(WHITE, 0.08)).text_color(c(TEXT_2)).child(k.to_string());
-    for (i, (k, key)) in HOTKEYS.iter().enumerate() {
-        let mut one = div().flex().items_center().gap(px(3.));
-        if i == 0 {
-            one = one.child(kbd("Ctrl")).child("+").child(kbd("Alt")).child("+");
-        }
-        chips_line = chips_line.child(one.child(kbd(k)).child(div().ml(px(3.)).child(root.tr(key))));
+    for (k, key) in HOTKEYS.iter() {
+        let combo = div().w(px(112.)).flex_none().flex().items_center().gap(px(3.)).text_color(c(MUTED)).child(kbd("Ctrl")).child("+").child(kbd("Alt")).child("+").child(kbd(k));
+        chips_line = chips_line.child(div().flex().items_center().gap(px(8.)).min_w_0().child(combo).child(div().min_w_0().truncate().child(root.tr(key))));
     }
     let taken: Vec<String> = keys.taken.clone();
     // One the keyboard types a character with (AltGr is Ctrl+Alt) is said too, when its hook was refused.

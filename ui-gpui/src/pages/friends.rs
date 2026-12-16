@@ -58,6 +58,8 @@ pub struct Data {
     pub list: Option<Result<Vec<Friend>, String>>,
     /// The requests waiting for that account (left empty when Roblox doesn't give them: the friends still show).
     pub requests: Vec<Friend>,
+    /// Every request shown, not the first line of them.
+    pub requests_all: bool,
     /// What changed among the friends, as this PC has kept it (roblox.rs), newest first.
     pub shifts: Vec<roblox::Shift>,
     loading: bool,
@@ -1297,8 +1299,24 @@ pub fn friends(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
                         .into_any_element()
                 };
                 if !fr.requests.is_empty() && fr.filter == Filter::All && fr.label_filter.is_none() {
-                    let cards: Vec<AnyElement> = fr.requests.iter().map(|f| card(root, f, card_w, Kind::Request, cx).into_any_element()).collect();
-                    blocks.push(block(text_head(root.tr("fr.requests"), fr.requests.len(), None).into_any_element(), cards));
+                    // One line of them, then Show all: 23 requests filled the first screen before any friend.
+                    let n = fr.requests.len();
+                    let first = if fr.requests_all { n } else { cols.max(1) };
+                    let cards: Vec<AnyElement> = fr.requests.iter().take(first).map(|f| card(root, f, card_w, Kind::Request, cx).into_any_element()).collect();
+                    let head = div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(text_head(root.tr("fr.requests"), n, None).flex_1())
+                        .when(n > cols.max(1), |d| {
+                            let words = if fr.requests_all { root.tr("gp.less") } else { root.i18n.tv("gc.all", &[("n", &n.to_string())]) };
+                            d.child(Button::new("fr-req-all", words).small().quiet().on_click(cx.listener(|r, _, _, cx| {
+                                r.friends.requests_all = !r.friends.requests_all;
+                                cx.notify();
+                            })))
+                        });
+                    blocks.push(block(head.into_any_element(), cards));
                 }
                 let mut any = false;
                 // Friends in a game stand by game, a group each (as Accounts lays out its windows), the fullest first:
@@ -1714,10 +1732,11 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
                         .text_color(c(MUTED))
                         .when_some(mark, |d, col| d.child(div().size(px(7.)).flex_none().rounded_full().bg(c(col))))
                         .when_some(game_pic, |d, p| d.child(img(p).size(px(14.)).flex_none().rounded(px(3.))))
-                        .child(div().min_w_0().truncate().child(line))
-                        // A request: how long ago it was sent, after the @name and never cut.
+                        // A request: how long ago it was sent, after the @name and never cut. The comma ends the
+                        // @name's own text (as a piece of its own it stood the row's gap away: "@name , 6 days ago").
+                        .child(div().min_w_0().truncate().child(if matches!(kind, Kind::Request) && f.sent > 0 { format!("{line},") } else { line.to_string() }))
                         .when(matches!(kind, Kind::Request) && f.sent > 0, |d| {
-                            d.child(div().flex_none().child(format!(", {}", crate::time::ago_far(crate::time::now_secs() - f.sent, &root.i18n))))
+                            d.child(div().flex_none().child(crate::time::ago_far(crate::time::now_secs() - f.sent, &root.i18n)))
                         }),
                 )
                 .when(request_buttons, |d| {

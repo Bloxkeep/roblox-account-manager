@@ -860,15 +860,12 @@ fn jump(r: &mut Root, at: usize) {
 }
 
 // ---- Drawing ----
-// The Wiki part of a game is drawn as a wiki is, not in the app's panels (the old page's app.css ".ws", read again
-// later: it was not, it had become the app's own
-// chips and blocks): a sheet of its own in the game's colour, its name and search on a head bar, its parts as words
-// with a rule under the one shown, serif headings over a rule, links in the game's colour, tables with a line on
-// every side of every cell, an item as an article with its box of facts.
+// The Wiki part of a game is drawn in the app's own block (its glass, letters and chips): its name, page count, links
+// and search on a head row, its parts as chips, headings in the app's bold letters, tables with a line on every side of
+// every cell, an item as an article with its box of facts.
 
-/// The sheet's colours (.ws's --ws-bg, --ws-box, --ws-head, --ws-line, --ws-text, --ws-dim, --ws-link and the game's
-/// own --gt): the old page's on a dark theme; the theme's own grounds, the game's colour mixed in the same shares, on a
-/// light one, where the old dark sheet's words (the theme's) would not read.
+/// The Wiki's colours: the block's ground, boxes and heads as thin panes over it, the theme's words; links in the
+/// game's colour, the app's own colour for a bar's fill or an infobox's title.
 pub(crate) struct Ws {
     pub bg: Hsla,
     pub boxed: Hsla,
@@ -877,7 +874,7 @@ pub(crate) struct Ws {
     pub text: Hsla,
     pub dim: Hsla,
     pub link: Hsla,
-    /// The game's own colour, for the rule under the part shown, a bar's fill, an infobox's title.
+    /// The app's own colour, for a bar's fill and an infobox's title.
     pub own: Hsla,
 }
 
@@ -885,18 +882,10 @@ pub(crate) fn ws() -> Ws {
     let hex = |h: u32| -> Hsla { rgb(h).into() };
     let dark = crate::theme::lightness(c(PANEL)) < 50.;
     let game = game_tint().map(|t| Hsla { a: 1., ..t });
-    let g = game.unwrap_or(hex(0x6b7280));
-    let solid = |col: u32| Hsla { a: 1., ..c(col) };
     let link = if dark { mix(hex(0xffffff), game.unwrap_or(hex(0x7aa2f7)), 0.6) } else { mix(hex(0x000000), game.unwrap_or(hex(0x2f5fd0)), 0.7) };
-    if dark {
-        Ws { bg: mix(hex(0x15171c), g, 0.07), boxed: mix(hex(0x1d2027), g, 0.10), head: mix(hex(0x262a33), g, 0.16), line: hex(0x3a3f4b), text: hex(0xe6e7ea), dim: hex(0xa3a8b3), link, own: game.unwrap_or(link) }
-    } else {
-        Ws { bg: mix(solid(PANEL), g, 0.07), boxed: mix(solid(RAISED), g, 0.10), head: mix(solid(RAISED_2), g, 0.16), line: solid(LINE), text: c(TEXT), dim: c(MUTED), link, own: game.unwrap_or(link) }
-    }
+    let (boxed, head, line) = if dark { (ca(WHITE, 0.06), ca(WHITE, 0.10), ca(WHITE, 0.10)) } else { (ca(SHADE, 0.04), ca(SHADE, 0.07), ca(SHADE, 0.12)) };
+    Ws { bg: block_ground(), boxed, head, line, text: c(TEXT), dim: c(MUTED), link, own: c(FACE) }
 }
-
-/// The sheet's headings' letters (--ws-serif: Cambria, Georgia, Times New Roman).
-const SERIF: &str = "Cambria";
 
 /// A box on the sheet (.ws-changed-item, .ws-odds, a table's ground): the sheet's own, never the app's block.
 fn boxed() -> Div {
@@ -915,20 +904,22 @@ fn note(text: String) -> Div {
     div().py(px(28.)).text_size(px(T_M)).text_color(ws().dim).child(text)
 }
 
-/// .ws-h1: 30 px serif, not bold, over a rule.
+/// A page's title: the app's own letters, bold.
 fn h1(text: impl Into<SharedString>) -> Div {
-    div().w_full().pb(px(4.)).border_b_1().border_color(ws().line).font_family(SERIF).text_size(px(30.)).font_weight(FontWeight::NORMAL).line_height(px(38.)).child(text.into())
+    div().w_full().text_size(px(26.)).font_weight(FontWeight::BOLD).line_height(px(34.)).child(text.into())
 }
 
-/// .ws-h2: 22 px serif over a rule; what it leaves unsaid under it, as .ws-tagline.
+/// A part's heading, what it leaves unsaid beside it in quieter words.
 fn h2(text: String, sub: Option<String>) -> Div {
     let k = ws();
     div()
         .pt(px(8.))
         .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(div().w_full().pb(px(3.)).border_b_1().border_color(k.line).font_family(SERIF).text_size(px(22.)).font_weight(FontWeight::NORMAL).line_height(px(29.)).child(text))
+        .flex_wrap()
+        .items_baseline()
+        .gap_x(px(10.))
+        .gap_y(px(2.))
+        .child(div().text_size(px(17.)).font_weight(FontWeight::BOLD).line_height(px(24.)).child(text))
         .when_some(sub, |d, s| d.child(div().text_size(px(T_M)).text_color(k.dim).child(s)))
 }
 
@@ -937,12 +928,9 @@ fn link_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Statefu
     focusable(div().id(id)).cursor_pointer().text_color(ws().link).hover(|st| st.underline()).child(text.into())
 }
 
-/// A page's picture, made at the box's pixels; a page the wiki gives no picture gets its first letter on a colour of
-/// its own (the same every time, from its name) rather than a grey slab.
-fn pic_box(url: Option<&String>, letter: &str, w: f32, h: f32, cx: &mut App) -> Div {
+/// A page's picture, made at the box's pixels; a page the wiki gives no picture gets a wiki page's mark, quiet.
+fn pic_box(url: Option<&String>, _name: &str, w: f32, h: f32, cx: &mut App) -> Div {
     let p = url.and_then(|u| images::pic_at(u, w, h, cx));
-    let hue = letter.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619)) % 360;
-    let first: String = letter.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
     div()
         .w(px(w))
         .h(px(h))
@@ -952,14 +940,10 @@ fn pic_box(url: Option<&String>, letter: &str, w: f32, h: f32, cx: &mut App) -> 
         .flex()
         .items_center()
         .justify_center()
-        .font_weight(FontWeight::BOLD)
+        .bg(ws().boxed)
         .map(|d| match p {
-            Some(p) => d.bg(c(RAISED_2)).child(img(p).size_full().object_fit(ObjectFit::Contain)),
-            None => d
-                .bg(hsla(hue as f32 / 360., 0.32, 0.26, 1.))
-                .text_color(hsla(hue as f32 / 360., 0.5, 0.78, 1.))
-                .text_size(px((w.min(h) * 0.42).clamp(10., 40.)))
-                .child(first),
+            Some(p) => d.child(img(p).size_full().object_fit(ObjectFit::Contain)),
+            None => d.child(icon("book", (w.min(h) * 0.3).clamp(11., 30.).round(), c(DIM))),
         })
 }
 
@@ -1013,7 +997,8 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             Some(p) => d.child(div().h(px(24.)).max_w(px(140.)).child(img(p).h(px(24.)).object_fit(ObjectFit::Contain))),
             None => d.child(icon("book", 16., ws().link)),
         })
-        .child(div().font_family(SERIF).text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().max_w(px(320.)).hover(|st| st.underline()).child(about.name.clone()))
+        .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).truncate().max_w(px(320.)).hover(|st| st.underline()).child(about.name.clone()))
+        .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("wiki.articles", &[("n", &n_text(about.articles))])))
         .on_click(cx.listener(|r, _, _, cx| {
             home(r);
             cx.notify();
@@ -1049,27 +1034,27 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         find = find.child(float(PopAt::BelowLeft(40.), 1, menu));
     }
     let k = ws();
-    let top_bar = div().flex().items_center().gap(px(16.)).px(px(20.)).py(px(10.)).bg(k.head).border_b_1().border_color(k.line).child(face).child(div().flex_1()).child(find);
+    let main = about.main_page.clone();
+    let open_site = site.clone();
+    let tools = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .child(Button::new("wk-main", root.tr("wiki.mainPage")).icon("home").quiet().small().on_click(cx.listener(move |r, _, _, cx| {
+            go(r, View::Page { title: main.clone(), table: None });
+            cx.notify();
+        })))
+        .child(Button::new("wk-open-site", root.tr("wiki.openPage")).icon("external").quiet().small().on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: open_site.to_string() }))));
+    let top_bar = div().flex().items_center().gap(px(12.)).px(px(20.)).pt(px(14.)).pb(px(10.)).child(face).child(div().flex_1()).child(tools).child(find);
 
     // Its parts: home, its biggest kinds, saved (.ws-nav: words in the link colour; the one shown bold, in the
     // sheet's text colour, over a 2 px rule in the game's own).
     let part = |id: ElementId, on: bool, mark: Option<&'static str>, label: String| {
-        focusable(div().id(id))
-            .relative()
-            .pt(px(9.))
-            .pb(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .when(on, |d| d.child(div().absolute().left_0().right_0().bottom(px(-1.)).h(px(2.)).bg(k.own)))
-            .text_size(px(13.5))
-            .text_color(if on { k.text } else { k.link })
-            .when(on, |d| d.font_weight(FontWeight::BOLD))
-            .when(!on, |d| d.cursor_pointer().hover(|st| st.underline()))
-            .when_some(mark, |d, m| d.child(icon(m, 13., if on { k.text } else { k.link })))
-            .child(label)
+        let ink = if on { crate::theme::on_text() } else { c(TEXT_2) };
+        crate::kit::chip(id, on).when_some(mark, |d, m| d.child(icon(m, 14., ink))).child(label)
     };
-    let mut nav = div().flex().flex_wrap().items_center().gap_x(px(18.)).gap_y(px(2.)).px(px(20.)).border_b_1().border_color(k.line);
+    let mut nav = div().flex().flex_wrap().items_center().gap(px(6.)).px(px(20.)).pb(px(4.));
     nav = nav.child(part("wk-nav-home".into(), now == View::Home, Some("home"), root.tr("wiki.home")).on_click(cx.listener(|r, _, _, cx| {
         home(r);
         cx.notify();
@@ -1090,21 +1075,16 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     })));
 
     let body: AnyElement = match &now {
-        View::Home => home_view(root, &about, kinds.as_deref(), width, cx).into_any_element(),
+        View::Home => home_view(root, kinds.as_deref(), width, cx).into_any_element(),
         View::Saved => saved_view(root, &saved, width, cx).into_any_element(),
         View::Search(q) => search_view(root, q, width, cx).into_any_element(),
         View::Table(t) => table_view(root, t, width, cx),
         View::Page { title, table } => article_view(root, &about, title, table.as_deref(), width, cx),
     };
-    div()
+    crate::kit::surface()
         .mt(px(4.))
         .flex()
         .flex_col()
-        .rounded(px(6.))
-        .bg(k.bg)
-        .border_1()
-        .border_color(k.line)
-        .overflow_hidden()
         .text_color(k.text)
         .child(top_bar)
         .child(nav)
@@ -1150,27 +1130,10 @@ fn title_list(prefix: &'static str, titles: &[String], width: f32, cx: &mut Cont
     }))
 }
 
-fn home_view(root: &Root, about: &About, kinds: Option<&[Kind]>, width: f32, cx: &mut Context<Root>) -> Div {
+fn home_view(root: &Root, kinds: Option<&[Kind]>, width: f32, cx: &mut Context<Root>) -> Div {
     let w = &root.wiki;
     let site = w.site.clone();
-    let main = about.main_page.clone();
-    let open_site = site.clone();
-    let tag = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.))
-        .text_size(px(T_M))
-        .text_color(c(MUTED))
-        .child(root.i18n.tv("wiki.articles", &[("n", &n_text(about.articles))]))
-        .child(crate::kit::sep())
-        .child(link_text("wk-main", root.tr("wiki.mainPage")).on_click(cx.listener(move |r, _, _, cx| {
-            go(r, View::Page { title: main.clone(), table: None });
-            cx.notify();
-        })))
-        .child(crate::kit::sep())
-        .child(link_text("wk-open-site", root.tr("wiki.openPage")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: open_site.to_string() }))));
-    let mut body = div().flex().flex_col().gap(px(14.)).child(div().flex().flex_col().gap(px(6.)).child(h1(about.name.clone())).child(tag));
+    let mut body = div().flex().flex_col().gap(px(14.));
 
     // New on the wiki: pages added as pictures in a row, numbers changed, pages edited most as a ranking.
     if let Some(f) = w.fresh.get(&site).filter(|f| !f.added.is_empty() || !f.hot.is_empty()) {
@@ -1191,18 +1154,9 @@ fn home_view(root: &Root, about: &About, kinds: Option<&[Kind]>, width: f32, cx:
                         .flex_col()
                         .gap(px(4.))
                         .cursor_pointer()
-                        .child(div().w(px(card_w)).h(px(104.)).rounded(px(8.)).border_1().border_color(ws().line).bg(ws().boxed).overflow_hidden().child(pic_box(p.pic.as_ref(), &p.title, card_w - 2., 102., cx)))
+                        .child(div().w(px(card_w)).h(px(104.)).rounded(px(R_M)).overflow_hidden().child(pic_box(p.pic.as_ref(), &p.title, card_w, 104., cx)))
                         .child(div().text_size(px(13.)).line_height(px(17.)).font_weight(FontWeight::BOLD).line_clamp(2).child(shown))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.))
-                                .text_size(px(11.5))
-                                .text_color(ws().dim)
-                                .child(div().px(px(5.)).rounded(px(3.)).bg(Hsla { a: 0.3, ..ws().own }).text_color(ws().text).font_weight(FontWeight::BOLD).child(root.tr("wiki.freshNewOne")))
-                                .child(crate::time::ago(crate::time::now_secs() - p.at, &root.i18n)),
-                        )
+                        .child(div().text_size(px(T_S)).text_color(ws().dim).child(crate::time::ago(crate::time::now_secs() - p.at, &root.i18n)))
                         .on_click(cx.listener(move |r, _, _, cx| {
                             go(r, View::Page { title: title.clone(), table: None });
                             cx.notify();
@@ -1582,7 +1536,7 @@ fn table_view(root: &Root, template: &str, width: f32, cx: &mut Context<Root>) -
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(div().flex().flex_wrap().items_center().gap(px(16.)).child(div().flex().flex_col().gap(px(2.)).child(div().font_family(SERIF).text_size(px(30.)).font_weight(FontWeight::NORMAL).line_height(px(38.)).child(name)).child(tag)).child(div().flex_1()).child(tools));
+        .child(div().flex().flex_wrap().items_center().gap(px(16.)).child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(30.)).font_weight(FontWeight::NORMAL).line_height(px(38.)).child(name)).child(tag)).child(div().flex_1()).child(tools));
 
     if w.filtering {
         let mut panel = boxed().p(px(14.)).flex().flex_col().gap(px(10.));
@@ -2137,7 +2091,7 @@ fn infobox_card(root: &Root, b: &Infobox, cx: &mut Context<Root>) -> Div {
     if let Some(t) = &b.title {
         // (--gt-ink: dark words on a light game colour, light on a dark one.)
         let ink: Hsla = if crate::theme::lightness(k.own) > 58. { rgb(0x15171c).into() } else { rgb(0xffffff).into() };
-        card = card.child(div().px(px(10.)).py(px(7.)).bg(k.own).text_color(ink).font_family(SERIF).text_size(px(16.)).line_height(px(21.)).font_weight(FontWeight::BOLD).text_center().child(t.clone()));
+        card = card.child(div().px(px(10.)).py(px(7.)).bg(k.own).text_color(ink).text_size(px(16.)).line_height(px(21.)).font_weight(FontWeight::BOLD).text_center().child(t.clone()));
     }
     if let Some(p) = p {
         card = card.child(div().h(px(204.)).p(px(12.)).bg(k.bg).border_b_1().border_color(k.line).flex().items_center().justify_center().child(img(p).size_full().object_fit(ObjectFit::Contain)));

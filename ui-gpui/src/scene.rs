@@ -488,13 +488,12 @@ pub fn carries_words(cx: &App) -> bool {
 /// What glass lays over the frosted picture besides the theme's wash and its own `pane`, so the theme's words read on
 /// it: more of the theme's ground, only as much as it takes for 4.5:1 against the picture's worst part (its lightest
 /// under light words, its darkest under dark ones). A theme made thin (the custom one at 0 % fade, over a sunlit
-/// wallpaper) left a block as a tenth of white on the bare picture; a dark picture needs nothing more and keeps its
-/// look (Sunset).
+/// wallpaper) left a block as a tenth of white on the bare picture.
 fn reading_veil(b: &crate::theme::Backdrop, pane: Hsla, cx: &App) -> Option<Hsla> {
     use crate::theme::{MUTED, TEXT, c, contrast, over};
-    let e = cx.try_global::<Scene>()?.extremes?;
-    let picture = grey_of(if crate::theme::light() { e[0] } else { e[1] });
     let ground = Hsla { a: 1., ..b.wash };
+    let Some(e) = cx.try_global::<Scene>().and_then(|s| s.extremes) else { return Some(Hsla { a: 0.72, ..ground }) };
+    let picture = grey_of(if crate::theme::light() { e[0] } else { e[1] });
     // The words at 4.5:1, and the quiet ones (a chart's hours, a figure's label) at 3:1 at least: held to the words
     // alone, a block lying over Sunset's sun kept its title while the hours under its chart were gone (the shots of
     // every theme and size, 2026-11-18).
@@ -502,10 +501,10 @@ fn reading_veil(b: &crate::theme::Backdrop, pane: Hsla, cx: &App) -> Option<Hsla
         let under = over(pane, over(Hsla { a: veil, ..ground }, over(b.wash, picture)));
         contrast(c(TEXT), under) >= 4.5 && contrast(Hsla { a: 1., ..c(MUTED) }, under) >= 3.
     };
-    if reads(0.) {
-        return None;
-    }
-    let mut veil = 0.04;
+    // The glass is mostly the theme's own ground: a panel's rows, faces and game pictures read as on a solid surface,
+    // the picture only a tint through it. More where the words need it.
+    const SOLID: f32 = 0.72;
+    let mut veil = SOLID;
     while veil < 0.9 && !reads(veil) {
         veil += 0.04;
     }

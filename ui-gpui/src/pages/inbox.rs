@@ -50,6 +50,8 @@ pub struct Data {
     /// The notification whose button runs (its id).
     notice_busy: Option<String>,
     deals: Option<Result<Vec<Deal>, String>>,
+    /// The Robux tab's list: 0 all, 1 spent, 2 earned, 3 pending.
+    deal_filter: u8,
     /// The Robux tab's totals over the last month (roblox::robux_totals: Roblox's own names and numbers).
     totals: Option<Result<Vec<(String, i64)>, String>>,
     /// The tabs being read, and the message open.
@@ -1042,7 +1044,19 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                             _ => rows.push((n, 1)),
                         }
                     }
-                    Ok(Some(rows.into_iter().enumerate().map(|(i, (n, k))| notice(root, i, n, k, cx).into_any_element()).collect()))
+                    // This week's apart from the older ones, as a phone's notification list has them.
+                    let week_ago = crate::time::now_secs() - 7 * 86400;
+                    let mut out: Vec<AnyElement> = Vec::new();
+                    let mut was: Option<bool> = None;
+                    for (i, (n, k)) in rows.into_iter().enumerate() {
+                        let recent = crate::time::iso_secs(&n.when).is_some_and(|t| t >= week_ago);
+                        if was != Some(recent) {
+                            was = Some(recent);
+                            out.push(list_head(root.tr(if recent { "in.thisWeek" } else { "in.earlier" }), None).into_any_element());
+                        }
+                        out.push(notice(root, i, n, k, cx).into_any_element());
+                    }
+                    Ok(Some(out))
                 }
             },
             3 => match &ib.deals {
@@ -1051,16 +1065,36 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                 Some(Ok(l)) if l.is_empty() => Err(empty_note(root.tr("in.noDeals")).into_any_element()),
                 Some(Ok(l)) => {
                     // The same purchase or sale several times on one day is one row: how many times, and what they come to.
+                    let f = root.inbox.deal_filter;
                     let mut rows: Vec<(&Deal, usize)> = Vec::new();
-                    for d in l {
+                    for d in l.iter().filter(|d| match f {
+                        1 => d.amount < 0 && !d.pending,
+                        2 => d.amount > 0 && !d.pending,
+                        3 => d.pending,
+                        _ => true,
+                    }) {
                         match rows.last_mut() {
                             Some((last, k)) if last.what == d.what && last.who == d.who && last.amount == d.amount && last.pending == d.pending && day(&last.when) == day(&d.when) => *k += 1,
                             _ => rows.push((d, 1)),
                         }
                     }
-                    let mut out: Vec<AnyElement> = rows.into_iter().enumerate().map(|(i, (d, k))| deal(root, i, d, k).into_any_element()).collect();
-                    if let Some(sum) = robux_summary(root) {
-                        out.insert(0, sum);
+                    let mut out: Vec<AnyElement> = vec![robux_summary(root, l, cx)];
+                    if rows.is_empty() {
+                        out.push(div().px(px(18.)).py(px(28.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("in.noneHere")).into_any_element());
+                    }
+                    // A year at a time, what it came to at its right.
+                    let mut i = 0;
+                    while i < rows.len() {
+                        let y = local_ymd(&rows[i].0.when).map(|x| x.0);
+                        let end = rows[i..].iter().position(|(d, _)| local_ymd(&d.when).map(|x| x.0) != y).map_or(rows.len(), |n| i + n);
+                        let sum: i64 = rows[i..end].iter().filter(|(d, _)| !d.pending).map(|(d, k)| d.amount * *k as i64).sum();
+                        if let Some(y) = y {
+                            out.push(list_head(y.to_string(), Some((with_sign(sum), if sum < 0 { BAD } else if sum > 0 { OK } else { MUTED }))).into_any_element());
+                        }
+                        for (j, (d, k)) in rows[i..end].iter().enumerate() {
+                            out.push(deal(root, i + j, d, *k).into_any_element());
+                        }
+                        i = end;
                     }
                     Ok(Some(out))
                 }
@@ -1432,10 +1466,13 @@ fn trades(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let kinds = div().flex().flex_wrap().items_center().gap(px(4.)).children((0..roblox::TRADES.len()).map(|i| {
         chip(("in-trades", i), list == i).h(px(TOOL_H)).px(px(12.)).cursor_pointer().child(root.tr(&format!("in.tr.{i}"))).on_click(cx.listener(move |r, _, _, cx| pick_trades(r, i, cx)))
     }));
+    // (A word with no rows stands on the tabs' block, as the other tabs' lists do: on the bare picture "No trades"
+    // fell on the sun and couldn't be read.)
+    let note = |t: String| div().px(px(PAGE_X)).pt(px(4.)).child(surface().w_full().py(px(28.)).child(empty_note(t))).into_any_element();
     let body: AnyElement = match &ib.trades {
-        None => empty_note(root.tr("in.loading")).into_any_element(),
-        Some(Err(why)) => empty_note(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
-        Some(Ok(l)) if l.is_empty() => empty_note(root.tr("in.noTrades")).into_any_element(),
+        None => note(root.tr("in.loading")),
+        Some(Err(why)) => note(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])),
+        Some(Ok(l)) if l.is_empty() => note(root.tr("in.noTrades")),
         Some(Ok(l)) => {
             let rows: Vec<AnyElement> = l.iter().enumerate().map(|(i, t)| trade(root, i, t, list, cx).into_any_element()).collect();
             crate::scrolled::body("in-trades-body", div().px(px(PAGE_X)).pt(px(4.)).pb(px(24.)).flex().flex_col().gap(px(GRID_GAP)).children(rows))
@@ -1640,13 +1677,60 @@ fn round_face(pic: Option<std::sync::Arc<Image>>, name: &str, size: f32) -> Div 
     })
 }
 
-/// Messages, as mail is read: the list on the left, the one picked in full on the right. Until one is picked the
-/// newest is shown there (so the pane isn't an empty box); it is marked read only when it is picked.
+/// A date's day in this PC's time: (year, month, day) out of Roblox's ISO time.
+fn local_ymd(iso: &str) -> Option<(i64, i64, i64)> {
+    crate::time::iso_secs(iso).map(|t| crate::time::civil((t + crate::time::utc_offset_secs()).div_euclid(86400)))
+}
+
+/// A day without its year (the list says the year above it): "November 16", "16 tháng 11".
+fn short_day(iso: &str) -> String {
+    local_ymd(iso).map(|(_, m, d)| crate::lang::cur().day_month(d, m)).unwrap_or_else(|| day(iso))
+}
+
+/// A sum with its sign: +1,200, −75.
+fn with_sign(n: i64) -> String {
+    match n {
+        0 => "0".into(),
+        n if n > 0 => format!("+{}", thousands(n)),
+        n => format!("\u{2212}{}", thousands(-n)),
+    }
+}
+
+/// A list's group name (a year, This week), what the group comes to at its right.
+fn list_head(title: String, right: Option<(String, u32)>) -> Div {
+    div()
+        .px(px(18.))
+        .pt(px(14.))
+        .pb(px(6.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .text_size(px(T_S))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(div().text_color(c(MUTED)).child(title))
+        .when_some(right, |d, (t, tone)| d.child(div().font_features(tnum()).text_color(c(tone)).child(t)))
+}
+
+/// Messages, as mail is read: the list on the left on its own block (on the bare picture the rows stood on the trees
+/// and flowers), a year at a time; the one picked in full on the right. Until one is picked the newest is shown there
+/// (so the pane isn't an empty box); it is marked read only when it is picked.
 fn letters(root: &Root, list: &[Letter], cx: &mut Context<Root>) -> impl IntoElement {
     let ib = &root.inbox;
     let shown = ib.open.and_then(|id| list.iter().find(|m| m.id == id)).or(list.first());
     let at = shown.map(|m| m.id);
-    let rows = div().id("in-letters").w(px(420.)).flex_none().h_full().overflow_y_scroll().flex().flex_col().gap(px(2.)).children(list.iter().enumerate().map(|(i, m)| letter(root, i, m, at == Some(m.id), cx).into_any_element()).collect::<Vec<_>>());
+    let mut items: Vec<AnyElement> = Vec::new();
+    let mut year = None;
+    for (i, m) in list.iter().enumerate() {
+        let y = local_ymd(&m.when).map(|x| x.0);
+        if y != year {
+            year = y;
+            if let Some(y) = y {
+                items.push(div().px(px(10.)).pt(px(if items.is_empty() { 6. } else { 14. })).pb(px(4.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(y.to_string()).into_any_element());
+            }
+        }
+        items.push(letter(root, i, m, at == Some(m.id), cx).into_any_element());
+    }
+    let rows = surface().w(px(420.)).flex_none().h_full().overflow_hidden().child(div().id("in-letters").size_full().overflow_y_scroll().p(px(6.)).flex().flex_col().gap(px(2.)).children(items));
     let pane: AnyElement = match shown {
         None => div().into_any_element(),
         Some(m) => {
@@ -1677,24 +1761,73 @@ fn letters(root: &Root, list: &[Letter], cx: &mut Context<Root>) -> impl IntoEle
                                 .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(format!("{}, {}", m.from, day(&m.when)))),
                         ),
                 )
-                .child(
-                    crate::scrolled::body("in-letter-body", 
-                        div().px(px(22.)).py(px(18.)).max_w(px(760.)).text_size(px(T_M)).text_color(c(TEXT_2)).line_height(px(22.)).children(m.body.lines().map(|l| div().min_h(px(22.)).child(l.to_string()))),
-                    ),
-                )
+                .child(crate::scrolled::body("in-letter-body", div().px(px(22.)).py(px(18.)).max_w(px(760.)).text_size(px(T_M)).text_color(c(TEXT_2)).line_height(px(22.)).children(m.body.lines().enumerate().map(|(k, l)| body_line(k, l, cx)))))
                 .into_any_element()
         }
     };
     div().flex_1().min_h_0().px(px(PAGE_X)).pb(px(18.)).flex().gap(px(14.)).child(rows).child(surface().flex_1().min_w_0().h_full().overflow_hidden().child(pane))
 }
 
-/// A message in the list: who it is from (a face), when, its subject and how it begins. Unread: a dot, the name bold.
+/// A line of a message: its words, and each web address in it as a button that opens it (an address in the words
+/// broke mid-word at the line's end and couldn't be opened).
+fn body_line(k: usize, line: &str, cx: &mut Context<Root>) -> AnyElement {
+    let mut words: Vec<String> = Vec::new();
+    let mut links: Vec<String> = Vec::new();
+    for w in line.split_whitespace() {
+        if w.starts_with("https://") || w.starts_with("http://") {
+            links.push(w.trim_end_matches(['.', ',', ')', ';']).to_string());
+        } else {
+            words.push(w.to_string());
+        }
+    }
+    let text = words.join(" ");
+    div()
+        .min_h(px(22.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .when(!text.is_empty(), |d| d.child(text))
+        .children(links.into_iter().enumerate().map(|(j, url)| {
+            let shown = url.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").trim_end_matches('/').to_string();
+            div().flex().child(
+                hot(SharedString::from(format!("in-url-{k}-{j}")))
+                    .h(px(34.))
+                    .max_w_full()
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .rounded(px(R_M))
+                    .tones(c(RAISED_2), tinted(RAISED_2, WHITE, 0.06))
+                    .cursor_pointer()
+                    .text_color(c(TEXT))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(icon("link", 14., c(TEXT_2)))
+                    .child(div().min_w_0().truncate().child(shown))
+                    .child(icon("external", 13., c(MUTED)))
+                    .on_click(cx.listener(move |r, _, _, cx| {
+                        if url.contains("roblox.com") {
+                            if let Some((account, _, _)) = friends::signed(r) {
+                                open_link(r, &account, &url, cx);
+                            }
+                        } else {
+                            r.send(Cmd::WikiOpen { url: url.clone() });
+                        }
+                    })),
+            )
+        }))
+        .into_any_element()
+}
+
+/// A message in the list: who it is from (a face), its subject and when, how it begins. Unread: a dot, the subject
+/// bold. (Who sent it is said only when it isn't Roblox, which sends nearly all of them.)
 fn letter(_root: &Root, i: usize, m: &Letter, on: bool, cx: &mut Context<Root>) -> impl IntoElement {
     let id = m.id;
-    let first = m.body.lines().next().unwrap_or_default().to_string();
+    let first = m.body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_string();
+    let first = if m.from.eq_ignore_ascii_case("roblox") || m.from.is_empty() { first } else { format!("{}: {first}", m.from) };
     let face = (!m.face.is_empty()).then(|| images::pic(&m.face, cx)).flatten();
     hot(("in-letter", i))
-        .h(px(78.))
+        .h(px(62.))
         .flex_none()
         .px(px(10.))
         .flex()
@@ -1702,25 +1835,24 @@ fn letter(_root: &Root, i: usize, m: &Letter, on: bool, cx: &mut Context<Root>) 
         .gap(px(12.))
         .rounded(px(R_M))
         .cursor_pointer()
-        .map(|d| if on { d.tones(ca(WHITE, 0.07), ca(WHITE, 0.09)) } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.05)) })
+        .map(|d| if on { d.tones(ca(WHITE, 0.08), ca(WHITE, 0.10)) } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.05)) })
         .on_click(cx.listener(move |r, _, _, cx| open(r, id, cx)))
-        .child(round_face(face, &m.from, 42.))
+        .child(round_face(face, &m.from, 40.))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(3.))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(if m.read { FontWeight::MEDIUM } else { FontWeight::SEMIBOLD }).text_color(c(TEXT)).child(m.from.clone()))
-                        .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(day(&m.when))),
+                        .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(if m.read { FontWeight::MEDIUM } else { FontWeight::BOLD }).text_color(c(TEXT)).child(m.subject.clone()))
+                        .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(short_day(&m.when))),
                 )
-                .child(div().truncate().text_size(px(T_M)).text_color(c(if m.read { TEXT_2 } else { TEXT })).child(m.subject.clone()))
                 .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(first)),
         )
         .when(!m.read, |d| d.child(div().size(px(8.)).flex_none().rounded_full().bg(c(FACE))))
@@ -1754,35 +1886,56 @@ fn notice(root: &Root, i: usize, n: &Notice, times: usize, cx: &mut Context<Root
             c(TEXT_2),
         )),
     };
-    // (Not acted on yet: its words in full ink; acted on: a step quieter, as Roblox's list has them.)
+    // (Not acted on yet: a dot and its words in full ink; acted on: a step quieter, as Roblox's list has them.)
     let ink = if n.fresh { c(TEXT) } else { c(TEXT_2) };
-    // Its buttons as Roblox's list has them (two at most, under its words); a press on its words does what they do.
+    // Roblox's buttons, sorted out: Dismiss is the × that shows under the mouse; a button that only opens a page
+    // ("Read") is what a press on the row does; the rest (Join, Accept…) stay, quiet. Every row's orange Read and
+    // Dismiss read as a wall of buttons.
+    let dismiss = n.buttons.iter().find(|b| roblox::notice_dismisses(b)).map(|b| b.actions.clone());
+    // (No tap of its own: the first button that opens something is what a press on the row does.)
+    let tap = if !n.tap.is_empty() { n.tap.clone() } else { n.buttons.iter().find(|b| !roblox::notice_dismisses(b) && !roblox::notice_joins(b)).map(|b| b.actions.clone()).unwrap_or_default() };
     let busy = root.inbox.notice_busy.as_deref() == Some(n.id.as_str());
     let (nid, sender) = (n.id.clone(), n.sender);
     let buttons: Vec<AnyElement> = n
         .buttons
         .iter()
-        .take(2)
         .enumerate()
+        // (A button doing what the row's press does is that press: Roblox's View, Open and Visit.)
+        .filter(|(_, b)| !roblox::notice_dismisses(b) && b.actions.iter().map(|a| (&a.kind, &a.path)).ne(tap.iter().map(|a| (&a.kind, &a.path))))
+        .take(2)
         .map(|(b, x)| {
             let (nid, actions) = (nid.clone(), x.actions.clone());
             let button = Button::new(SharedString::from(format!("in-nb-{i}-{b}")), x.label.clone()).small().disabled(busy || root.inbox.notice_busy.is_some());
             let button = match x.style.as_str() {
-                "Primary" | "Growth" => button.primary(),
                 "Alert" => button.danger(),
+                _ if roblox::notice_joins(x) => button.icon("userGo"),
                 _ => button,
             };
             button.on_click(cx.listener(move |r, _, _, cx| notice_press(r, nid.clone(), sender, actions.clone(), cx))).into_any_element()
         })
         .collect();
-    let tap = n.tap.clone();
     let tappable = !tap.is_empty() && !n.id.is_empty();
-    row(i)
-        .id(SharedString::from(format!("in-notice-{i}")))
+    let group: SharedString = format!("in-n-{i}").into();
+    let x = dismiss.filter(|_| !n.id.is_empty()).map(|actions| {
+        let nid = nid.clone();
+        div().opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).child(IconButton::new(("in-n-x", i), "x").size(28.).tip(root.tr("in.dismiss")).on_click(cx.listener(move |r, _, _, cx| {
+            cx.stop_propagation();
+            notice_press(r, nid.clone(), sender, actions.clone(), cx)
+        })))
+    });
+    hot(("in-notice", i))
+        .group(group.clone())
+        .mx(px(6.))
+        .pl(px(12.))
+        .pr(px(10.))
+        .py(px(10.))
         .flex()
         .items_center()
         .gap(px(12.))
+        .rounded(px(R_M))
+        .tones(ca(WHITE, 0.), ca(WHITE, 0.06))
         .when(tappable, |d| d.cursor_pointer().on_click(cx.listener(move |r, _, _, cx| notice_press(r, nid.clone(), sender, tap.clone(), cx))))
+        .child(div().size(px(7.)).flex_none().rounded_full().when(n.fresh, |d| d.bg(c(FACE))))
         .child(mark)
         .child(
             div()
@@ -1791,13 +1944,22 @@ fn notice(root: &Root, i: usize, n: &Notice, times: usize, cx: &mut Context<Root
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .when(!n.title.is_empty(), |d| d.child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(n.title.clone())))
-                .child(div().text_size(px(T_M)).text_color(ink).when(n.fresh && n.title.is_empty(), |d| d.font_weight(FontWeight::MEDIUM)).child(words))
-                .when(!n.body.is_empty(), |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(n.body.clone())))
-                .when(!buttons.is_empty(), |d| d.child(div().pt(px(6.)).flex().gap(px(8.)).children(buttons))),
+                .when(!n.title.is_empty(), |d| d.child(div().text_size(px(T_M)).font_weight(if n.fresh { FontWeight::BOLD } else { FontWeight::SEMIBOLD }).text_color(ink).child(n.title.clone())))
+                .child(div().text_size(px(if n.title.is_empty() { T_M } else { T_S })).text_color(if n.title.is_empty() { ink } else { c(MUTED) }).when(n.fresh && n.title.is_empty(), |d| d.font_weight(FontWeight::SEMIBOLD)).child(words))
+                .when(!n.body.is_empty(), |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(n.body.clone()))),
         )
+        .when(!buttons.is_empty(), |d| d.child(div().flex_none().flex().items_center().gap(px(8.)).children(buttons)))
         .when(times > 1, |d| d.child(times_pill(times)))
-        .child(div().flex_none().w(px(90.)).text_right().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(day(&n.when)))
+        .child(
+            div()
+                .flex_none()
+                .w(px(96.))
+                .text_right()
+                .text_size(px(T_S))
+                .text_color(c(MUTED))
+                .child(crate::time::iso_secs(&n.when).map(|t| crate::time::ago_far(crate::time::now_secs() - t, &root.i18n)).unwrap_or_else(|| day(&n.when))),
+        )
+        .child(div().w(px(28.)).flex_none().children(x))
 }
 
 /// A notification's button pressed (or its words, for what they do): Roblox's steps run in order, then what they came
@@ -1822,6 +1984,9 @@ fn notice_press(r: &mut Root, id: String, sender: i64, actions: Vec<roblox::Noti
                     }
                 }
                 roblox::NoticeStep::Open(url) => open_link(r, &account, &url, cx),
+                roblox::NoticeStep::Join(place) => {
+                    r.launch(Cmd::Launch { ids: vec![account.clone()], app_only: false, force: false, place_input: place.to_string(), job_id: String::new() }, false, cx);
+                }
                 roblox::NoticeStep::Content(c) => {
                     if let Some(n) = r.inbox.notices.as_mut().and_then(|l| l.as_mut().ok()).and_then(|l| l.iter_mut().find(|n| n.id == id)) {
                         n.state = c.get("currentState").and_then(|s| s.as_str()).filter(|s| !s.is_empty()).unwrap_or(&n.state).to_string();
@@ -1876,11 +2041,15 @@ fn times_pill(times: usize) -> Div {
         .child(times.to_string())
 }
 
-/// The month's Robux as roblox.com's Transactions › Summary has it: what came in, what went out and what is pending, then
-/// each kind that isn't zero. Only Roblox's names known here are shown (the rest are in error.log once).
-fn robux_summary(root: &Root) -> Option<AnyElement> {
-    let Some(Ok(t)) = &root.inbox.totals else { return None };
-    let get = |k: &str| t.iter().find(|(n, _)| n == k).map(|x| x.1);
+/// The Robux tab's head: the balance, and the last 30 days as roblox.com's Transactions › Summary has them (in, out,
+/// pending, then each kind that isn't zero); a month with none said in words, with the last spend. Then the list's
+/// filter.
+fn robux_summary(root: &Root, list: &[Deal], cx: &mut Context<Root>) -> AnyElement {
+    let totals = match &root.inbox.totals {
+        Some(Ok(t)) => Some(t),
+        _ => None,
+    };
+    let get = |k: &str| totals.and_then(|t| t.iter().find(|(n, _)| n == k).map(|x| x.1));
     const PARTS: [(&str, &str); 10] = [
         ("salesTotal", "rbx.sales"),
         ("purchasesTotal", "rbx.purchases"),
@@ -1893,18 +2062,36 @@ fn robux_summary(root: &Root) -> Option<AnyElement> {
         ("premiumPayoutsTotal", "rbx.premiumPay"),
         ("developerExchangeTotal", "rbx.devex"),
     ];
-    let figure = |label: String, n: i64, tone: u32| {
+    let tile = |label: String, n: Option<i64>, tone: u32| {
         div()
+            .flex_1()
+            .min_w(px(150.))
+            .px(px(16.))
+            .py(px(14.))
+            .rounded(px(R_M))
+            .bg(c(INSET))
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(px(6.))
             .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(label))
-            .child(div().flex().items_center().gap(px(6.)).child(icon("robux", 15., c(tone))).child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(tone)).child(thousands(n))))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(icon("robux", 18., c(tone)))
+                    .child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(tone)).child(n.map(thousands).unwrap_or_else(|| "–".into()))),
+            )
     };
-    let head: Vec<Div> = [("incomingRobuxTotal", "rbx.in", OK), ("outgoingRobuxTotal", "rbx.out", TEXT), ("pendingRobuxTotal", "rbx.pending", WARN)]
-        .iter()
-        .filter_map(|(k, w, tone)| get(k).map(|n| figure(root.tr(w), n, *tone)))
-        .collect();
+    let (came, went, pending) = (get("incomingRobuxTotal"), get("outgoingRobuxTotal"), get("pendingRobuxTotal"));
+    let quiet = totals.is_some() && came.unwrap_or(0) == 0 && went.unwrap_or(0) == 0 && pending.unwrap_or(0) == 0;
+    let note = quiet.then(|| {
+        let last = list.iter().find(|d| d.amount < 0 && !d.pending).and_then(|d| local_ymd(&d.when)).map(|(y, m, d)| crate::lang::cur().date_long(d, m, y));
+        match last {
+            Some(t) => format!("{} {}", root.tr("rbx.quiet"), root.i18n.tv("rbx.lastSpend", &[("d", &t)])),
+            None => root.tr("rbx.quiet"),
+        }
+    });
     let parts: Vec<Div> = PARTS
         .iter()
         .filter_map(|(k, w)| get(k).filter(|n| *n != 0).map(|n| (w, n)))
@@ -1922,56 +2109,96 @@ fn robux_summary(root: &Root) -> Option<AnyElement> {
                 .child(div().font_features(tnum()).text_color(c(TEXT)).child(thousands(n)))
         })
         .collect();
-    if head.is_empty() && parts.is_empty() {
-        return None;
+    let f = root.inbox.deal_filter;
+    let filters = div().flex().flex_wrap().items_center().gap(px(4.)).children(["rbx.all", "rbx.spent", "rbx.earned", "rbx.pending"].into_iter().enumerate().map(|(k, w)| {
+        let on = f as usize == k;
+        chip(("in-rbx-f", k), on).h(px(TOOL_H)).px(px(12.)).cursor_pointer().child(root.tr(w)).on_click(cx.listener(move |r, _, _, cx| {
+            r.inbox.deal_filter = k as u8;
+            cx.notify();
+        }))
+    }));
+    div()
+        .px(px(18.))
+        .pt(px(16.))
+        .pb(px(6.))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.tr("rbx.month")))
+                .when_some(note, |d, t| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(t))),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(12.))
+                .child(tile(root.tr("rbx.balance"), root.games.corner.robux, TEXT))
+                .child(tile(root.tr("rbx.in"), came, OK))
+                .child(tile(root.tr("rbx.out"), went, BAD))
+                .child(tile(root.tr("rbx.pending"), pending, WARN)),
+        )
+        .when(!parts.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(6.)).children(parts)))
+        .child(div().pt(px(4.)).child(filters))
+        .into_any_element()
+}
+
+/// What a deal was, as a mark: a server, an avatar item, something bought in a game, Robux bought, Premium's Robux.
+fn deal_mark(d: &Deal) -> &'static str {
+    match (d.kind.as_str(), d.sort.as_str()) {
+        (_, "PrivateServer") => "server",
+        (_, "Asset" | "Bundle") => "tag",
+        (_, "DeveloperProduct" | "GamePass") => "gamepad",
+        ("PremiumStipend", _) => "robloxPlus",
+        ("CurrencyPurchase", _) => "plus",
+        _ => "robux",
     }
-    Some(
-        surface()
-            .mb(px(10.))
-            .px(px(18.))
-            .py(px(14.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("rbx.month")))
-            .child(div().flex().flex_wrap().gap(px(32.)).children(head))
-            .when(!parts.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(6.)).children(parts)))
-            .into_any_element(),
-    )
 }
 
 fn deal(root: &Root, i: usize, d: &Deal, times: usize) -> impl IntoElement {
     let sum = d.amount * times as i64;
-    let amount = format!("{}{}", if sum > 0 { "+" } else { "" }, thousands(sum));
-    let income = d.amount > 0;
-    row(i)
+    let tone = if d.pending { MUTED } else if sum > 0 { OK } else if sum < 0 { BAD } else { TEXT };
+    div()
+        .h(px(52.))
+        .px(px(18.))
+        .border_t_1()
+        .border_color(c(LINE))
         .flex()
         .items_center()
-        .gap(px(12.))
-        .child(div().size(px(36.)).flex_none().rounded_full().bg(if income { ca(OK, 0.14) } else { ca(WHITE, 0.05) }).flex().items_center().justify_center().child(icon("robux", 16., c(if income { OK } else { TEXT_2 }))))
+        .gap(px(14.))
+        .child(div().size(px(30.)).flex_none().rounded(px(R_S)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon(deal_mark(d), 15., c(TEXT_2))))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(div().truncate().text_size(px(T_M)).text_color(c(TEXT)).child(d.what.clone()))
-                .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(if d.who.is_empty() { day(&d.when) } else { format!("{}, {}", d.who, day(&d.when)) })),
+                .items_baseline()
+                .gap(px(10.))
+                .child(div().flex_shrink_0().max_w(relative(0.7)).truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(d.what.clone()))
+                .child(div().min_w_0().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(d.who.clone())),
         )
         .when(times > 1, |x| x.child(times_pill(times)))
         .when(d.pending, |x| x.child(badge(root.tr("in.pending"), Tone::Muted)))
+        .child(div().flex_none().w(px(110.)).text_size(px(T_S)).text_color(c(MUTED)).child(short_day(&d.when)))
         .child(
             div()
                 .flex_none()
+                .w(px(100.))
                 .flex()
                 .items_center()
-                .gap(px(5.))
+                .justify_end()
+                .gap(px(6.))
                 .text_size(px(T_M))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .font_features(tnum())
-                .text_color(c(if d.amount > 0 { OK } else { TEXT }))
-                .child(icon("robux", 13., c(if d.amount > 0 { OK } else { TEXT })))
-                .child(amount),
+                .text_color(c(tone))
+                .child(icon("robux", 14., c(tone)))
+                .child(with_sign(sum)),
         )
 }

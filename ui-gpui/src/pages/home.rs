@@ -1213,9 +1213,37 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
         }
     }
 
+    // The acts, a step bigger on the hero. Where their words don't all fit the words' room, the last, then the one
+    // before it, become a round button of their icon alone (their words their tip); the main one keeps its words.
+    let room = (width - 48. - hero_words_end(width, hero_h(root, width))).max(160.);
+    let windows_w = root.i18n.tn("home.windowsN", n, &[]);
+    let rejoin_w = (!dropped.is_empty()).then(|| root.i18n.tv("ui.rejoinN", &[("n", &dropped.len().to_string())]));
+    let put_w = root.tr(if running { "home.addMore" } else { "home.pickAccounts" });
+    let game_w = root.tr("home.gamePage");
+    let (bare_put, bare_game) = if compact {
+        (false, false)
+    } else {
+        let mut widths: Vec<f32> = Vec::new();
+        if running {
+            widths.push(hero_w(cx, &windows_w));
+        }
+        if let Some(r) = rejoin_w.as_deref() {
+            widths.push(hero_w(cx, r));
+        }
+        let (put, game) = (hero_w(cx, &put_w), hero_w(cx, &game_w));
+        let fits = |ws: &[f32], put: f32, game: f32| ws.iter().sum::<f32>() + put + game + 8. * (ws.len() + 1) as f32 <= room;
+        if fits(&widths, put, game) {
+            (false, false)
+        } else if fits(&widths, put, 48.) || !running {
+            (false, true)
+        } else {
+            (true, true)
+        }
+    };
+    let size = |b: Button| if compact { b.big() } else { b.hero() };
     let mut acts = div().when(!compact, |d| d.mt(px(6.))).flex().flex_wrap().gap(px(8.));
     if running {
-        acts = acts.child(Button::new("stage-windows", root.i18n.tn("home.windowsN", n, &[])).icon("screens").primary().big().pill().on_click(
+        acts = acts.child(size(Button::new("stage-windows", windows_w)).icon("screens").primary().pill().on_click(
             cx.listener(|r, _, _, cx| {
                 // Their windows: Accounts' windows view.
                 crate::pages::accounts::set_win_view(r, true);
@@ -1224,35 +1252,36 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
             }),
         ));
     }
-    if !dropped.is_empty() {
-        let label = root.i18n.tv("ui.rejoinN", &[("n", &dropped.len().to_string())]);
-        acts = acts.child(Button::new("stage-rejoin", label).icon("refresh").tint().big().pill().on_click(cx.listener(move |r, _, _, cx| r.rejoin(&dropped.iter().map(|a| AccountDto::clone(a)).collect::<Vec<_>>(), cx))));
+    if let Some(label) = rejoin_w {
+        acts = acts.child(size(Button::new("stage-rejoin", label)).icon("refresh").tint().pill().on_click(cx.listener(move |r, _, _, cx| r.rejoin(&dropped.iter().map(|a| AccountDto::clone(a)).collect::<Vec<_>>(), cx))));
     }
     // The game into the Play box on Accounts, to pick who plays it (Home.tsx's put-game): "Add accounts" while it runs.
     let place = g.place;
     acts = acts.child(
-        Button::new("stage-put", root.tr(if running { "home.addMore" } else { "home.pickAccounts" }))
+        size(Button::new("stage-put", if bare_put { String::new() } else { put_w.clone() }))
             .icon(if running { "userPlus" } else { "play" })
             .map(|b| if running { b.smoke() } else { b.primary() })
-            .big()
+            .when(bare_put, |b| b.tip(put_w.clone()))
             .pill()
             .on_click(cx.listener(move |r, _, window, cx| crate::pages::accounts::put_game(r, place, window, cx))),
     );
     // Its page in Games: Roblox's figures, your accounts in it, the quiet hours, its news.
     let (place, name) = (g.place, g.name.clone());
-    acts = acts.child(Button::new("stage-game", root.tr("home.gamePage")).icon("info").smoke().big().pill().on_click(cx.listener(move |r, _, _, cx| {
+    acts = acts.child(size(Button::new("stage-game", if bare_game { String::new() } else { game_w.clone() })).icon("info").smoke().when(bare_game, |b| b.tip(game_w.clone())).pill().on_click(cx.listener(move |r, _, _, cx| {
         crate::pages::games::open_place(r, place, &name);
         cx.notify();
     })));
 
-    // Who is in it, faces overlapping (six at most, then "+N").
+    // Who is in it, faces overlapping (four at most, then a "+N" chip).
     let who = running.then(|| {
-        let more = g.accounts.len().saturating_sub(6);
+        let more = g.accounts.len().saturating_sub(4);
         div()
             .flex()
             .items_center()
-            .children(g.accounts.iter().take(6).enumerate().map(|(i, a)| div().when(i > 0, |d| d.ml(px(-8.))).child(crate::pages::accounts::stacked(a, 30., RAISED, cx))))
-            .when(more > 0, |d| d.child(div().ml(px(8.)).text_size(px(T_S)).text_color(on_picture(0.86)).font_features(tnum()).child(format!("+{more}"))))
+            .children(g.accounts.iter().take(4).enumerate().map(|(i, a)| div().when(i > 0, |d| d.ml(px(-8.))).child(crate::pages::accounts::stacked(a, 30., RAISED, cx))))
+            .when(more > 0, |d| {
+                d.child(div().ml(px(-8.)).h(px(30.)).px(px(9.)).flex().items_center().rounded_full().bg(c(RAISED_2)).border_2().border_color(c(RAISED)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).font_features(tnum()).child(format!("+{more}")))
+            })
     });
     let clip = crate::pages::clips::tile_clip(root, g.place, cx);
     if compact {
@@ -1317,12 +1346,11 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
     // description under the title).
     let details = root.games.details.get(&g.place);
     let about = details.and_then(|d| d.description.as_deref()).and_then(blurb);
-    let stats = details.map(|d| hero_figures(root, d)).filter(|f| !f.is_empty());
+    let stats = details.map(|d| hero_figures(root, d, room, cx)).filter(|f| !f.is_empty());
     // The words' room, from the hero's left pad to where its banner starts: the name is given that width in so many
     // px, less its icon's. Left to shrink by itself it didn't: a name wider than the room ran on over the banner
     // ("Throw Food For Animals", a user's main screen; the wider second screen had the room). A long
     // name takes a second line before it is cut.
-    let room = (width - 48. - hero_words_end(width, hero_h)).max(160.);
     let lead = if badge.is_some() { 76. } else { 0. };
     let name_el = match crate::pages::games::logo_img(root, g.place, &g.name, 110., room.min(460.), cx) {
         // (The game's own logo in place of its name in words, when its wiki has one.)
@@ -1337,7 +1365,7 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
             // (Smaller in a narrow room: at 48 px two lines of name, the faces and two rows of buttons stood taller
             // than the hero, whose top line was cut off; "Piece Online" was wider than the room besides.)
             .child({
-                let (size, line) = if room - lead < 380. { (36., 42.) } else { (48., 54.) };
+                let (size, line) = if room - lead < 380. { (28., 34.) } else { (T_TITLE + 4., T_TITLE + 10.) };
                 div().min_w_0().w_full().max_w(px((room - lead).clamp(120., 640.))).text_size(px(size)).line_height(px(line)).font_weight(FontWeight::BOLD).line_clamp(2).child(game_name(g.name.clone(), icon_url.as_deref(), cx))
             }),
     };
@@ -1352,40 +1380,52 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
                 .child(name_el)
                 .child(div().flex().flex_wrap().items_center().gap(px(12.)).children(who).child(fact_line(bits)))
                 .when_some(about, |d, a| d.child(div().max_w(px(room.min(460.))).text_size(px(T_M)).line_height(px(21.)).text_color(on_picture(0.72)).line_clamp(2).child(a)))
-                .when_some(stats, |d, s| d.child(div().flex().gap(px(28.)).children(s)))
+                .when_some(stats, |d, s| d.child(div().flex().items_end().gap(px(32.)).children(s)))
                 .child(acts.mt(px(4.))),
         ))
 }
 
 /// A game's figures under its words on the hero: players now, the share that likes it, its maker. Each only when
 /// Roblox gave it.
-fn hero_figures(root: &Root, d: &bk_base::reply::GameDetails) -> Vec<Div> {
+fn hero_figures(root: &Root, d: &bk_base::reply::GameDetails, room: f32, cx: &App) -> Vec<Div> {
     let liked = d.likes.map(f64::from).filter(|v| *v > 0.).or_else(|| {
         let (up, down) = (d.up_votes.max(0) as f64, d.down_votes.max(0) as f64);
         (up + down > 0.).then(|| 100. * up / (up + down))
     });
     let maker = Some(d.creator.trim()).filter(|s| !s.is_empty());
     let mut out = Vec::new();
+    // (The maker's name is cut to what the numbers leave of the words' room, its own word under it at least.)
+    let mut used = 0.;
     if let Some(n) = Some(d.playing).filter(|n| *n > 0) {
-        out.push(hero_figure(root.tr("home.fig.playing"), crate::kit::thousands(n)));
+        let v = crate::kit::thousands(n);
+        used += text_w(cx, &v, FIG, true).max(text_w(cx, &root.tr("home.fig.playing"), T_S, false)) + 32.;
+        out.push(hero_figure(root.tr("home.fig.playing"), v, FIG));
     }
     if let Some(p) = liked {
-        out.push(hero_figure(root.tr("home.fig.liked"), format!("{}%", p.round() as i64)));
+        let v = format!("{}%", p.round() as i64);
+        used += text_w(cx, &v, FIG, true).max(text_w(cx, &root.tr("home.fig.liked"), T_S, false)) + 32.;
+        out.push(hero_figure(root.tr("home.fig.liked"), v, FIG));
     }
     if let Some(m) = maker {
-        out.push(hero_figure(root.tr("gp.creator"), m.to_string()).min_w_0().max_w(px(220.)));
+        let left = (room.min(640.) - used).max(text_w(cx, &root.tr("gp.creator"), T_S, false));
+        out.push(hero_figure(root.tr("gp.creator"), m.to_string(), T_GROUP).min_w_0().max_w(px(left)));
     }
     out
 }
 
-/// A figure on the hero: the number at the size of the facts, its word small and faint under it.
-fn hero_figure(label: String, value: String) -> Div {
+/// A figure's number on the hero.
+const FIG: f32 = 28.;
+
+/// A figure on the hero: the number large, its word small and faint under it. The figures sit on one baseline: a
+/// smaller value (the maker's name) is pushed down to it.
+fn hero_figure(label: String, value: String, size: f32) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(1.))
-        .child(div().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(on_picture(1.)).child(value))
-        .child(div().text_size(px(T_XS)).font_weight(FontWeight::MEDIUM).text_color(on_picture(0.55)).child(label))
+        .justify_end()
+        .gap(px(2.))
+        .child(div().truncate().text_size(px(size)).line_height(px(size + 6.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(on_picture(1.)).child(value))
+        .child(div().truncate().text_size(px(T_S)).font_weight(FontWeight::MEDIUM).text_color(on_picture(0.6)).child(label))
 }
 
 /// The first words of a game's description on Roblox, fit for one line or two on the hero: its first paragraph after

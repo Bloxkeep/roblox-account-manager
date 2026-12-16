@@ -555,6 +555,85 @@ pub(crate) fn game_icon(a: &AccountDto) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The game an account's line, card and detail show: the one it is in (or opening, or rejoining) now, else the last
+/// one it played (the play history's 90 days).
+#[derive(Clone)]
+pub(crate) struct ShownGame {
+    pub place: i64,
+    pub name: String,
+    pub icon: Option<String>,
+    /// In it (or on its way into it) now.
+    pub now: bool,
+    /// When its last stay ended (ms since 1970), for a game played before.
+    pub last: i64,
+}
+
+thread_local! {
+    /// Each account's last game from the play history, worked out once a history (`played_ver`).
+    static LAST_GAMES: std::cell::RefCell<Option<(u64, std::rc::Rc<std::collections::HashMap<String, LastGame>>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// An account's last game in the play history: its place, its name, and when that stay began and ended (ms).
+pub(crate) type LastGame = (i64, String, i64, i64);
+
+/// Each account's last game in the play history.
+pub(crate) fn last_games(root: &Root) -> std::rc::Rc<std::collections::HashMap<String, LastGame>> {
+    let ver = root.played_ver;
+    if let Some(kept) = LAST_GAMES.with(|l| l.borrow().as_ref().filter(|(v, _)| *v == ver).map(|(_, m)| m.clone())) {
+        return kept;
+    }
+    let mut out: std::collections::HashMap<String, LastGame> = std::collections::HashMap::new();
+    if let Some(raw) = root.games.history.as_ref() {
+        for s in raw.sessions.iter().filter(|s| s.place > 0 && !s.account.is_empty()) {
+            if out.get(&s.account).is_some_and(|(_, _, at, _)| *at >= s.start) {
+                continue;
+            }
+            let name = Some(crate::pages::home::clean(&s.game)).filter(|n| !n.is_empty())
+                .or_else(|| raw.games.get(&s.place).map(|k| crate::pages::home::clean(&k.name)).filter(|n| !n.is_empty()));
+            if let Some(name) = name {
+                out.insert(s.account.clone(), (s.place, name, s.start, s.end.or(s.seen).unwrap_or(s.start)));
+            }
+        }
+    }
+    let out = std::rc::Rc::new(out);
+    LAST_GAMES.with(|l| *l.borrow_mut() = Some((ver, out.clone())));
+    out
+}
+
+pub(crate) fn shown_game(root: &Root, a: &AccountDto) -> Option<ShownGame> {
+    let look_icon = |place: i64| crate::pages::home::look(root, place, "icon").map(str::to_string);
+    if !in_menu(a) && let Some(name) = game_name(a) {
+        let place = game_place(a).unwrap_or(0);
+        return Some(ShownGame { place, icon: game_icon(a).or_else(|| look_icon(place)), name, now: true, last: 0 });
+    }
+    if let Some(g) = rejoin_wait(a).and_then(|r| r.game.as_ref()).filter(|g| !g.name.is_empty()) {
+        let place = if g.start_place_id > 0 { g.start_place_id } else { g.place_id };
+        let icon = g.icon_url.clone().filter(|u| !u.is_empty()).or_else(|| look_icon(place));
+        return Some(ShownGame { place, name: crate::pages::home::clean(&g.name), icon, now: true, last: 0 });
+    }
+    let (place, name, _, last) = last_games(root).get(&id_of(a)).cloned()?;
+    Some(ShownGame { place, icon: look_icon(place), name, now: false, last })
+}
+
+/// A game's icon and name on one line (an account's line and card): the game it is in, in full colour, or the last
+/// one it played, quieter; "No games yet" for one that never played.
+pub(crate) fn game_cell(root: &Root, g: Option<&ShownGame>, size: f32, cx: &mut App) -> Div {
+    let Some(g) = g else {
+        return div().min_w_0().flex().items_center().text_size(px(T_M)).text_color(c(DIM)).child(div().min_w_0().truncate().child(root.tr("news.noneTitle")));
+    };
+    let pic = g.icon.as_deref().and_then(|u| crate::images::pic_sq(u, size, cx));
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(match pic {
+            Some(p) => img(p).size(px(size)).flex_none().rounded(px((size * 0.26).round())).into_any_element(),
+            None => div().size(px(size)).flex_none().rounded(px((size * 0.26).round())).bg(c(INSET)).flex().items_center().justify_center().child(icon("gamepad", (size * 0.55).round(), c(MUTED))).into_any_element(),
+        })
+        .child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(if g.now { FontWeight::MEDIUM } else { FontWeight::NORMAL }).text_color(c(if g.now { TEXT } else { TEXT_2 })).child(g.name.clone()))
+}
+
 fn phase(a: &AccountDto) -> &str {
     a.session.as_ref().and_then(|s| s.phase.as_deref()).unwrap_or_default()
 }
@@ -703,6 +782,16 @@ pub fn state_of(root: &Root, a: &AccountDto) -> (String, u32, bool) {
     }
 }
 
+/// What it does now without the game it is in or going to (said beside it by a line's game column, a card's game
+/// line and the detail's game block).
+pub(crate) fn state_word(root: &Root, a: &AccountDto) -> String {
+    let (state, _, _) = state_of(root, a);
+    match rejoin_wait(a).and_then(|r| r.game.as_ref()).map(|g| g.name.as_str()).filter(|g| !g.is_empty()) {
+        Some(g) => state.strip_suffix(&format!(", {}", crate::pages::home::clean(g))).map(str::to_string).unwrap_or(state),
+        None => state,
+    }
+}
+
 /// What it does now with the game after it, as one line (a card's, a list row's); a window here whose game Roblox
 /// hasn't named yet says it is loading it.
 fn line_of(root: &Root, a: &AccountDto) -> (String, u32) {
@@ -845,7 +934,8 @@ fn action(root: &Root, a: &AccountDto, at: &str, cx: &mut Context<Root>) -> Opti
     } else if is_local(a) || launching(a) {
         Button::new(key, root.tr("card.close")).icon("power").on_click(cx.listener(move |r, _, _, cx| close(r, vec![id.clone()], false, cx)))
     } else if rejoin_wait(a).is_some() {
-        Button::new(key, root.tr("rj.cancel")).icon("x").tip(root.tr("rj.cancelTip")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::CancelRejoin { id: id.to_string() })))
+        // (A line's button is narrow: "Cancel"; the card and the detail say what it cancels.)
+        Button::new(key, root.tr(if at == "row" { "common.cancel" } else { "rj.cancel" })).icon("x").tip(root.tr("rj.cancelTip")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::CancelRejoin { id: id.to_string() })))
     } else if banned(a) {
         // Play skips it, so its button is Roblox's appeal page, signed in as it.
         Button::new(key, root.tr("card.appeal")).icon("external").tip(root.tr("card.appealTip")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenAppeal { id: id.to_string() })))

@@ -521,13 +521,19 @@ fn picture(url: &str, cx: &mut Context<Root>) -> Option<std::sync::Arc<Image>> {
 }
 
 fn gallery(root: &Root, id: &str, items: &[Value], w: f32, cx: &mut Context<Root>) -> AnyElement {
-    let one = items.len() == 1;
+    // A picture that can't be had (offline, gone) is left out: a post's words stand without it, where a bar saying it
+    // didn't load stood in for every one of them.
+    let kept: Vec<(usize, &Value)> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.get("video").and_then(Value::as_bool).unwrap_or(false) || media(s(m, "url")).is_some_and(|u| !images::failed(&u, cx)))
+        .take(10)
+        .collect();
+    let one = kept.len() == 1;
     let cols = if one { 1. } else { 2. };
     let tile_w = ((w - 6. * (cols - 1.)) / cols).floor();
-    let tiles: Vec<AnyElement> = items
-        .iter()
-        .take(10)
-        .enumerate()
+    let tiles: Vec<AnyElement> = kept
+        .into_iter()
         .map(|(i, m)| {
             let key = format!("{id}:g{i}");
             let h = if one {
@@ -538,29 +544,9 @@ fn gallery(root: &Root, id: &str, items: &[Value], w: f32, cx: &mut Context<Root
             };
             let url = s(m, "url").to_string();
             let video = m.get("video").and_then(Value::as_bool).unwrap_or(false);
-            // A picture that can't be had (offline, gone) keeps no empty slab: a quiet line says so.
-            let lost = !video && media(&url).is_none_or(|u| images::failed(&u, cx));
             let frame = div().w(px(tile_w)).h(px(h)).rounded(px(R_M)).overflow_hidden().bg(c(RAISED));
             if m.get("spoiler").and_then(Value::as_bool).unwrap_or(false) && !shown(&key) {
                 return frame.child(hidden(root, format!("{id}-g{i}"), key, h, cx)).into_any_element();
-            }
-            if lost {
-                return div()
-                    .w(px(tile_w))
-                    .h(px(36.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(R_M))
-                    .bg(c(RAISED))
-                    .border_1()
-                    .border_color(c(LINE))
-                    .text_size(px(T_S))
-                    .text_color(c(MUTED))
-                    .child(icon("image", 13., c(MUTED)))
-                    .child(div().min_w_0().truncate().child(root.tr("news.noPicture")))
-                    .into_any_element();
             }
             if video {
                 // A video plays in Discord or the browser: here a box that opens it.

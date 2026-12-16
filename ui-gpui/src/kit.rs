@@ -439,6 +439,8 @@ pub struct Button {
     lead: Option<AnyElement>,
     small: bool,
     big: bool,
+    /// The hero's acts: taller than `big`, their words larger.
+    hero: bool,
     pill: bool,
     wide: bool,
     disabled: bool,
@@ -457,6 +459,7 @@ impl Button {
             lead: None,
             small: false,
             big: false,
+            hero: false,
             pill: false,
             wide: false,
             disabled: false,
@@ -522,6 +525,13 @@ impl Button {
         self.big = true;
         self
     }
+    /// The acts on Home's hero, a step over `big`. With no words (`hero_w` found no room for them) a round button of
+    /// its icon alone, its words its tip.
+    pub fn hero(mut self) -> Self {
+        self.big = true;
+        self.hero = true;
+        self
+    }
     pub fn disabled(mut self, d: bool) -> Self {
         self.disabled = d;
         self
@@ -547,15 +557,17 @@ impl RenderOnce for Button {
             Kind::Smoke => ((hsla(0., 0., 0., 0.22), hsla(0., 0., 0., 0.34)), (ca(WHITE, 0.1), ca(WHITE, 0.18)), on_picture(1.)),
         };
         // (app.css .btn: 38 high, .sm 30, .big 48; the big one here is 44, on a picture.)
-        let h = if self.small { 30. } else if self.big { 44. } else { 38. };
+        let h = if self.small { 30. } else if self.hero { 48. } else if self.big { 44. } else { 38. };
+        let bare = self.label.is_empty() && self.icon.is_some();
         let block = matches!(self.kind, Kind::Primary);
         let key = self.id.clone();
-        let size = if self.small { 14. } else { 16. };
+        let size = if self.small { 14. } else if self.hero { 18. } else { 16. };
         let radius = if self.small { R_S } else { R_M };
         let mut b = focusable(div().id(self.id))
             .relative()
             .h(px(h))
-            .px(px(if self.small { 10. } else if self.big { 20. } else { 14. }))
+            .px(px(if bare { 0. } else if self.small { 10. } else if self.hero { 24. } else if self.big { 20. } else { 14. }))
+            .when(bare, |d| d.w(px(h)))
             .flex_none()
             .when(self.wide, |d| d.flex_1().min_w_0())
             .flex()
@@ -564,7 +576,7 @@ impl RenderOnce for Button {
             .gap(px(if self.small { 6. } else { 8. }))
             .map(|d| if self.pill { d.rounded_full() } else { d.rounded(px(radius + 1.)) })
             .text_color(fg)
-            .text_size(px(if self.big { T_H } else if self.small { T_S } else { T_M }))
+            .text_size(px(if self.hero { T_SEC } else if self.big { T_H } else if self.small { T_S } else { T_M }))
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
             .child(ground(radius, self.pill, bg, edge, over && live, down && live, 1.6))
@@ -593,6 +605,25 @@ impl RenderOnce for Button {
         let _ = (block, key);
         b.into_any_element()
     }
+}
+
+/// How wide a `Button::hero` is with `label` (its padding, its icon and the gap, its words).
+pub fn hero_w(cx: &App, label: &str) -> f32 {
+    48. + 18. + 8. + text_w(cx, label, T_SEC, true)
+}
+
+/// How wide `s` is drawn in the page's font at `size`.
+pub fn text_w(cx: &App, s: &str, size: f32, bold: bool) -> f32 {
+    if s.is_empty() {
+        return 0.;
+    }
+    let mut f = gpui_kit::font(FONT);
+    if bold {
+        f.weight = FontWeight::BOLD;
+    }
+    let ts = cx.text_system();
+    let id = ts.resolve_font(&f);
+    s.chars().map(|ch| f32::from(ts.layout_width(id, px(size), ch))).sum::<f32>().ceil()
 }
 
 /// A square (or round) button with an icon only; `tip` says what it does, under the mouse.

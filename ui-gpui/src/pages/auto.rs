@@ -738,6 +738,8 @@ fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], b
     } else {
         root.tr("ps.noGame")
     };
+    // (A preset named after its game says the game once.)
+    let game = if game.trim().eq_ignore_ascii_case(p.name.trim()) { String::new() } else { game };
     let accounts: Vec<&AccountDto> = p.account_ids.iter().filter_map(|x| by_id.get(x.as_str()).copied()).collect();
 
     // What it sets: the server, the wait between accounts, the options it sets differently (app.js's presetOptionsText).
@@ -786,12 +788,8 @@ fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], b
     if let Some(sc) = sc.filter(|_| has_time) {
         let at = schedule_text(root, sc);
         // (Off: said as Home says it, the time it would run beside it.)
-        if sc_on {
-            when.push((at, Some(c(TEXT_2))));
-        } else {
-            when.push((root.tr("pv.schOff"), None));
-            when.push((at, None));
-        }
+        // (Off: the time alone, quieter; the switch at the row's right says it is off.)
+        when.push((at, if sc_on { Some(c(TEXT_2)) } else { None }));
         if sc_on && sc.date.is_empty() {
             if let Some(t) = next_text(root, p) {
                 when.push((t, None));
@@ -848,7 +846,7 @@ fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], b
     // (an empty place in the column read as a missing switch, review 4.3).
     let sch_add = (!has_time).then(|| {
         let p = p.clone();
-        IconButton::new(("pv-sch-add", i), "calendar").size(30.).tip(root.tr("pv.schAdd")).on_click(cx.listener(move |r, _, window, cx| {
+        Button::new(("pv-sch-add", i), root.tr("pv.schAdd")).icon("calendar").small().quiet().on_click(cx.listener(move |r, _, window, cx| {
             r.auto.confirm = None;
             crate::pages::preset_form::open(r, Some(p.clone()), window, cx);
         }))
@@ -885,43 +883,9 @@ fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], b
         }))
     };
 
-    let edit = {
-        let p = p.clone();
-        IconButton::new(("pv-edit", i), "edit").size(30.).tip(root.tr("ps.edit")).on_click(cx.listener(move |r, _, window, cx| {
-            r.auto.confirm = None;
-            crate::pages::preset_form::open(r, Some(p.clone()), window, cx);
-        }))
-    };
-    let dup = {
-        let (pid, was_on) = (id.clone(), sc_on);
-        IconButton::new(("pv-dup", i), "copy").size(30.).tip(root.tr("pv.duplicate")).on_click(cx.listener(move |r, _, _, cx| {
-            r.ask_once("duplicatePreset", Cmd::DuplicatePreset { id: pid.to_string() }, cx, move |r, _| r.ok(r.tr(if was_on { "pv.duplicatedOff" } else { "pv.duplicated" })))
-        }))
-    };
-    let del = {
-        let pid = id.clone();
-        delete_button(root, "pv-del", i, cx, root.tr("ps.deleteTitle"), root.i18n.tv("ps.deleteQ", &[("name", &p.name)]), Some("deletePreset"), move |r, cx| r.ask_once("deletePreset", Cmd::DeletePreset { id: pid.to_string() }, cx, |r, _| r.ok(r.tr("ps.deleted"))))
-    };
-    // Up and Down, beside the grip (PresetsView.tsx's move): a place within its section, without dragging.
-    // (Only among the rows of its own section: the sections are by state, a move across them would show nothing.)
+    // Edit, Duplicate, its place and Delete in its "…": eight buttons a row read as a toolbar repeated down the page.
     let mates: Vec<String> = presets_of(root).iter().filter(|q| preset_group(q) == group).map(|q| q.id.clone()).filter(|x| ids.contains(x)).collect();
-    let moves = (mates.len() > 1).then(|| {
-        let at = mates.iter().position(|x| *x == id).unwrap_or(0);
-        let step = |key: &'static str, glyph: &'static str, to: Option<usize>, cx: &mut Context<Root>| {
-            let (pid, other) = (id.clone(), to.and_then(|j| mates.get(j)).cloned());
-            IconButton::new((key, i), glyph).size(30.).tip(root.tr(if key == "pv-up" { "lo.up" } else { "lo.down" })).disabled(other.is_none()).on_click(cx.listener(move |r, _, _, cx| {
-                let Some(other) = other.clone() else { return };
-                swap_presets(r, &pid, &other, cx);
-            }))
-        };
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .child(step("pv-up", "chevronUp", at.checked_sub(1), cx))
-            .child(step("pv-down", "chevronDown", Some(at + 1).filter(|j| *j < mates.len()), cx))
-    });
+    let menu = preset_menu(root, p, i, &mates, cx);
     let held = root.auto.drag.as_ref().is_some_and(|d| !d.macros && d.id == id);
     let handle = (mates.len() > 1).then(|| {
         let (pid, all) = (id.clone(), ids.to_vec());
@@ -953,21 +917,131 @@ fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], b
                         .min_w_0()
                         // (The name keeps its room, the game gives way first.)
                         .child(div().flex_shrink_0().max_w(relative(1.)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
-                        .child(div().flex_shrink(1.).min_w_0().truncate().text_size(px(T_M)).text_color(c(MUTED)).child(game)),
+                        .when(!game.is_empty(), |d| d.child(div().flex_shrink(1.).min_w_0().truncate().text_size(px(T_M)).text_color(c(MUTED)).child(game))),
                 )
-                .child(line)
-                // What it sets, whole: under the rest, wrapping onto a second line rather than cut (the Presets list
-                // lost "Anti-AFK o…" at the side).
-                .when(!said_summary, |d| d.child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(summary)))
+                // When it runs and what it sets on one line, wrapping rather than cut (the Presets list lost
+                // "Anti-AFK o…" at the side).
+                .child(div().flex().flex_wrap().items_center().gap_x(px(14.)).gap_y(px(2.)).child(line).when(!said_summary, |d| d.child(div().text_size(px(T_S)).line_height(px(18.)).text_color(c(MUTED)).child(summary))))
                 .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
         )
         .when(!narrow, |d| d.child(div().flex_none().w(px(128.)).flex().justify_start().child(faces)))
         // (The faces start at one x in every row: right-aligned, a row of one face and a row of four began apart.)
-        .child(div().flex_none().w(px(44.)).flex().justify_end().children(sch).children(sch_add))
+        .child(div().flex_none().w(px(150.)).flex().justify_end().children(sch).children(sch_add))
         .child(div().flex_none().w(px(84.)).flex().justify_end().child(run))
-        // (Its room kept when it has none, so Run and the rest stay in one column down the sections.)
-        .child(moves.unwrap_or_else(|| div().flex_none().w(px(62.))))
-        .child(div().flex_none().flex().items_center().gap(px(2.)).child(edit).child(dup).child(del))
+        .child(menu)
+}
+
+/// A preset's "…": Edit, Duplicate, its place among its section's rows, Delete (as a macro's has them).
+fn preset_menu(root: &Root, p: &PresetDto, i: usize, mates: &[String], cx: &mut Context<Root>) -> Div {
+    let id = p.id.clone();
+    let open = root.auto.menu.as_deref() == Some(id.as_str());
+    let button = {
+        let pid = id.clone();
+        IconButton::new(("pv-more", i), "more").size(32.).selected(open).tip(root.tr("macro.moreActs")).on_click(cx.listener(move |r, _, _, cx| {
+            let just = r.auto.menu_closed.as_ref().is_some_and(|(k, at)| *k == pid && at.elapsed().as_millis() < 300);
+            r.auto.menu_closed = None;
+            r.auto.menu = if just || r.auto.menu.as_deref() == Some(pid.as_str()) { None } else { Some(pid.clone()) };
+            cx.notify();
+        }))
+    };
+    let wrap = div().relative().flex_none().child(button);
+    if !open {
+        return wrap;
+    }
+    let mut items: Vec<Option<(&'static str, String, bool, bool, MenuAct)>> = Vec::new();
+    {
+        let whole = p.clone();
+        items.push(Some(("edit", root.tr("ps.edit"), false, false, Box::new(move |r, window, cx| crate::pages::preset_form::open(r, Some(whole.clone()), window, cx)))));
+    }
+    {
+        let (pid, was_on) = (id.clone(), scheduled(p));
+        items.push(Some((
+            "copy",
+            root.tr("pv.duplicate"),
+            false,
+            false,
+            Box::new(move |r, _, cx| r.ask_once("duplicatePreset", Cmd::DuplicatePreset { id: pid.to_string() }, cx, move |r, _| r.ok(r.tr(if was_on { "pv.duplicatedOff" } else { "pv.duplicated" })))),
+        )));
+    }
+    if mates.len() > 1 {
+        items.push(None);
+        let at = mates.iter().position(|x| *x == id).unwrap_or(0);
+        for (to, mark, key) in [(at.checked_sub(1), "chevronUp", "lo.up"), (Some(at + 1).filter(|j| *j < mates.len()), "chevronDown", "lo.down")] {
+            let (pid, other) = (id.clone(), to.and_then(|j| mates.get(j)).cloned());
+            items.push(Some((
+                mark,
+                root.tr(key),
+                other.is_none(),
+                false,
+                Box::new(move |r, _, cx| {
+                    if let Some(other) = other.clone() {
+                        swap_presets(r, &pid, &other, cx);
+                    }
+                }),
+            )));
+        }
+    }
+    items.push(None);
+    {
+        let pid = id.clone();
+        let (title, text) = (root.tr("ps.deleteTitle"), root.i18n.tv("ps.deleteQ", &[("name", &p.name)]));
+        items.push(Some((
+            "trash",
+            root.tr("ps.delete"),
+            false,
+            true,
+            Box::new(move |r, window, cx| {
+                let pid = pid.clone();
+                let yes = r.tr("ps.delete");
+                r.confirm(title.clone(), text.clone(), yes, true, Some("deletePreset"), window, cx, move |r, cx| r.ask_once("deletePreset", Cmd::DeletePreset { id: pid.to_string() }, cx, |r, _| r.ok(r.tr("ps.deleted"))));
+            }),
+        )));
+    }
+    wrap.child(popup(PopAt::BelowRight(36.), SharedString::from(format!("pv-pop-{id}")), open, menu_list(id, "pv-menu", i, items, cx)))
+}
+
+/// A row's "…" list: its lines (None: a hairline between groups), closed by a click outside it.
+fn menu_list(id: String, key: &'static str, i: usize, items: Vec<Option<(&'static str, String, bool, bool, MenuAct)>>, cx: &mut Context<Root>) -> Stateful<Div> {
+    let mut menu = div()
+        .id((key, i))
+        .occlude()
+        .min_w(px(200.))
+        .p(px(4.))
+        .rounded(px(R_M))
+        .bg(c(RAISED))
+        .border_1()
+        .border_color(c(LINE))
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
+            if r.auto.menu.as_deref() == Some(id.as_str()) {
+                r.auto.menu = None;
+                r.auto.menu_closed = Some((id.clone(), std::time::Instant::now()));
+                cx.notify();
+            }
+        }));
+    for (k, item) in items.into_iter().enumerate() {
+        let Some((mark, label, off, danger, act)) = item else {
+            menu = menu.child(div().my(px(4.)).mx(px(6.)).h(px(1.)).bg(c(LINE)));
+            continue;
+        };
+        let tone = if danger { c(BAD) } else if off { c(DIM) } else { c(TEXT_2) };
+        let row = menu_row(SharedString::from(format!("{key}-i-{i}-{k}"))).text_color(tone).child(icon(mark, 15., tone)).child(div().flex_1().whitespace_nowrap().child(label));
+        menu = menu.child(if off {
+            row.cursor_default().hover(|d| d.text_color(c(DIM))).into_any_element()
+        } else {
+            row.when(danger, |d| d.hover(|d| d.text_color(c(BAD))))
+                .on_click(cx.listener(move |r, _, window, cx| {
+                    r.auto.menu = None;
+                    r.auto.confirm = None;
+                    act(r, window, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
+    }
+    menu
 }
 
 /// Two presets change places in the whole order.
@@ -1469,49 +1543,7 @@ fn more_menu(root: &Root, m: &MacroDoc, i: usize, count: usize, stopped_at: Opti
             }),
         )));
     }
-    let mut menu = div()
-        .id(("mc-menu", i))
-        .occlude()
-        .min_w(px(200.))
-        .p(px(4.))
-        .rounded(px(R_M))
-        .bg(c(RAISED))
-        .border_1()
-        .border_color(c(LINE))
-        .shadow_lg()
-        .flex()
-        .flex_col()
-        .on_mouse_down_out({
-            let mid = id.clone();
-            cx.listener(move |r, _, _, cx| {
-                if r.auto.menu.as_deref() == Some(mid.as_str()) {
-                    r.auto.menu = None;
-                    r.auto.menu_closed = Some((mid.clone(), std::time::Instant::now()));
-                    cx.notify();
-                }
-            })
-        });
-    for (k, item) in items.into_iter().enumerate() {
-        let Some((mark, label, off, danger, act)) = item else {
-            menu = menu.child(div().my(px(4.)).mx(px(6.)).h(px(1.)).bg(c(LINE)));
-            continue;
-        };
-        let tone = if danger { c(BAD) } else if off { c(DIM) } else { c(TEXT_2) };
-        let row = menu_row(("mc-menu-i", i * 32 + k)).text_color(tone).child(icon(mark, 15., tone)).child(div().flex_1().whitespace_nowrap().child(label));
-        menu = menu.child(if off {
-            row.cursor_default().hover(|d| d.text_color(c(DIM))).into_any_element()
-        } else {
-            row.when(danger, |d| d.hover(|d| d.text_color(c(BAD))))
-                .on_click(cx.listener(move |r, _, window, cx| {
-                    r.auto.menu = None;
-                    r.auto.confirm = None;
-                    act(r, window, cx);
-                    cx.notify();
-                }))
-                .into_any_element()
-        });
-    }
-    wrap.child(popup(PopAt::BelowRight(36.), SharedString::from(format!("mc-pop-{id}")), open, menu))
+    wrap.child(popup(PopAt::BelowRight(36.), SharedString::from(format!("mc-pop-{id}")), open, menu_list(id.clone(), "mc-menu", i, items, cx)))
 }
 
 /// A macro at a glance, as a track: its steps in order on one line, a key's own label, the others their mark, joined by

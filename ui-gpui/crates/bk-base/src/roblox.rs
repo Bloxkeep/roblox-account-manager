@@ -5429,6 +5429,8 @@ pub struct NoticeAction {
 pub enum NoticeStep {
     Dismiss,
     Open(String),
+    /// Join a game: its place (Roblox's "roblox://placeId=…" deep link, a game update's Join).
+    Join(i64),
     Content(Value),
     State(String),
 }
@@ -5458,6 +5460,23 @@ pub fn notice_state(n: &mut Notice) {
             (!label.is_empty()).then(|| NoticeButton { label, style: text(b, "buttonStyle"), actions: notice_actions(b.get("actions")) })
         })
         .collect();
+}
+
+/// The place a "roblox://placeId=…" deep link joins (a game update's Join), when it is one.
+pub fn deeplink_place(link: &str) -> Option<i64> {
+    let rest = link.split_once("://").map(|x| x.1).unwrap_or(link);
+    let at = rest.find("placeId=")? + "placeId=".len();
+    rest[at..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok().filter(|p: &i64| *p > 0)
+}
+
+/// What a notification's button does, sorted as the Inbox shows it: one that ends by taking the notification away
+/// (Roblox's "…IgnoreAction > dismiss", "RevokeAction > dismiss") is its ×; one that joins a game is Join.
+pub fn notice_dismisses(b: &NoticeButton) -> bool {
+    b.actions.last().is_some_and(|a| a.kind == "dismiss")
+}
+
+pub fn notice_joins(b: &NoticeButton) -> bool {
+    b.actions.iter().any(|a| a.kind == "deeplink" && deeplink_place(&a.path).is_some())
 }
 
 /// A roblox:// address as roblox.com's DeepLinkService opens it (CoreUtilities' route table): the roblox.com page it
@@ -5528,7 +5547,9 @@ pub fn notice_act(cookie: &str, id: &str, sender: i64, actions: &[NoticeAction])
                 true
             }
             "deeplink" => {
-                if let Some(u) = deeplink_url(&a.path) {
+                if let Some(place) = deeplink_place(&a.path) {
+                    out.push(NoticeStep::Join(place));
+                } else if let Some(u) = deeplink_url(&a.path) {
                     out.push(NoticeStep::Open(u));
                 } else {
                     crate::net::note_worked(&format!("Roblox tab: a notification's link isn't one Bloxkeep opens ({}).", a.path.split('?').next().unwrap_or_default()));
@@ -5610,6 +5631,15 @@ pub fn notices(cookie: &str) -> Result<Vec<Notice>, String> {
                 n.state = state.clone();
                 n.sender = c.pointer("/clientEventsPayload/sender_userid").map(|x| x.as_i64().or_else(|| x.as_str().and_then(|s| s.parse().ok())).unwrap_or(0)).unwrap_or(0);
                 notice_state(&mut n);
+                // What each button and the row's tap do, by kind and route only (no ids), once per kind seen: the
+                // Inbox sorts buttons by what they do, and this is what Roblox really sends.
+                let say = |a: &[NoticeAction]| a.iter().map(|x| format!("{}:{}", x.kind, x.path.split(['?', '/']).filter(|p| !p.is_empty() && !p.chars().all(|c| c.is_ascii_digit() || c == '-')).take(3).collect::<Vec<_>>().join("/"))).collect::<Vec<_>>().join(" > ");
+                for b in &n.buttons {
+                    crate::net::note_worked(&format!("Roblox tab: a {kind} notification's button ({}): {}", b.style, say(&b.actions)));
+                }
+                if !n.tap.is_empty() {
+                    crate::net::note_worked(&format!("Roblox tab: a {kind} notification's tap: {}", say(&n.tap)));
+                }
                 if let Some(t) = items.and_then(|i| i.pointer("/thumbnail/0")) {
                     let how = text(t, "idType");
                     let raw = t.get("id").map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).unwrap_or_default();
@@ -5690,6 +5720,10 @@ pub struct Deal {
     pub amount: i64,
     pub when: String,
     pub pending: bool,
+    /// Roblox's transaction type ("Purchase", "Sale", "CurrencyPurchase", "PremiumStipend") and what was bought
+    /// (details.type: "Asset", "PrivateServer", "DeveloperProduct", "GamePass"…; empty when Roblox names none).
+    pub kind: String,
+    pub sort: String,
 }
 
 /// A trade in one of the account's lists: who it is with, when it was made and when it lapses, and Roblox's word for
@@ -5843,6 +5877,8 @@ pub fn deals(cookie: &str, user: i64) -> Result<Vec<Deal>, String> {
                         amount: v.pointer("/currency/amount").and_then(Value::as_i64).unwrap_or(0),
                         when: text(v, "created"),
                         pending: v.get("isPending").and_then(Value::as_bool).unwrap_or(false),
+                        kind: kind.to_string(),
+                        sort: v.get("details").map(|x| text(x, "type")).unwrap_or_default(),
                     }
                 }));
             }

@@ -222,7 +222,7 @@ pub(super) fn card_lines(root: &Root, a: &AccountDto) -> usize {
 /// A card's height with `lines` extra lines of facts: its padding, the face's row, the state's line and the extra
 /// lines, today's strip, the foot.
 pub(super) fn card_h(lines: usize) -> f32 {
-    18. + 44. + 12. + 20. + lines as f32 * 20. + 12. + 12. + 14. + 1. + 12. + 30. + 14.
+    18. + 44. + 12. + 20. + 2. + 24. + lines as f32 * 20. + 12. + 12. + 14. + 1. + 12. + 30. + 14.
 }
 
 /// `lines`: the most lines of facts a card in its grid has, so all of them are one height.
@@ -241,7 +241,11 @@ pub(super) fn card(root: &Root, a: &AccountDto, w: f32, lines: usize, cx: &mut C
     // (accounts in the same game read as one group at a glance; every card was the same grey).
     let playing = game_icon(a);
     let (ground, ground_hot, line_col, line_hot) = toned(if rich() { playing.as_deref().and_then(|u| crate::images::tone(u, cx)) } else { None });
-    let game_pic = if rich() { playing.as_deref().and_then(|u| crate::images::pic_sq(u, 18., cx)) } else { None };
+    // The game it is in, else the last it played, on a line of its own under the state (the state says the state
+    // alone then: the game isn't said twice).
+    let shown = shown_game(root, a);
+    let line = if shown.as_ref().is_some_and(|g| g.now) { state_word(root, a) } else { line };
+    let game_line = game_cell(root, shown.as_ref(), 22., cx);
     // Playing: the game's wide picture behind the card's right, melting leftward into the card and down before its
     // foot (the buttons stand on the card's own ground). As tall as the part above the foot's hairline, its own 16:9
     // where the card is wide enough, cut from its middle where it isn't.
@@ -287,7 +291,8 @@ pub(super) fn card(root: &Root, a: &AccountDto, w: f32, lines: usize, cx: &mut C
             cx.notify();
         }))
         .on_mouse_down(MouseButton::Right, on_right(a, cx))
-        // The face, the name with its tags and Robux, @username under it.
+        // The face, the name alone on its line (tags beside it cut a short name to a few letters), then its tags,
+        // Robux and @username.
         .child(
             div()
                 .h(px(44.))
@@ -302,18 +307,18 @@ pub(super) fn card(root: &Root, a: &AccountDto, w: f32, lines: usize, cx: &mut C
                         .flex()
                         .flex_col()
                         .gap(px(2.))
+                        .child(div().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(label(a)))
                         .child(
                             div()
+                                .h(px(20.))
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                // (The name keeps a few letters at least; its tags give way before it does.)
-                                .child(div().min_w(px(64.)).flex_shrink(1.).text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(label(a)))
                                 .children(tags)
-                                .child(div().flex_1())
-                                .children(robux.map(|r| div().flex_none().child(r))),
-                        )
-                        .when_some(under, |d, u| d.child(div().min_w_0().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(u))),
+                                .children(robux.map(|r| div().flex_none().child(r)))
+                                // (@username in the room left, cut first.)
+                                .when_some(under, |d, u| d.child(div().min_w_0().flex_shrink(1.).truncate().text_size(px(T_S)).text_color(c(MUTED)).child(u))),
+                        ),
                 )
                 .when(on, |d| d.child(tick_mark(22.))),
         )
@@ -334,9 +339,9 @@ pub(super) fn card(root: &Root, a: &AccountDto, w: f32, lines: usize, cx: &mut C
                         .gap(px(8.))
                         .text_size(px(T_M))
                         .child(div().size(px(7.)).flex_none().rounded_full().bg(c(dot_of(a))))
-                        .when_some(game_pic, |d, p| d.child(img(p).size(px(18.)).flex_none().rounded(px(5.))))
                         .child(div().min_w_0().truncate().text_color(c(if tone == TEXT_2 || tone == OK || tone == ONLINE || tone == MUTED { TEXT_2 } else { tone })).child(line)),
                 )
+                .child(div().h(px(24.)).mt(px(2.)).flex().items_center().child(game_line))
                 .when_some(opened, |d, t| d.child(last_line(root, a, t)))
                 .when_some(note, |d, n| d.child(small_line("message", n)))
                 // Today, at the foot of the facts (the room a card with fewer lines keeps is above it, not a gap).

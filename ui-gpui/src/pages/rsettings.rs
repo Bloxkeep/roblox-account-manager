@@ -480,7 +480,10 @@ fn device_mark(s: &roblox::Session) -> &'static str {
 
 /// Where, roughly (Roblox's city, region, country), or that Roblox doesn't know.
 fn place(root: &Root, s: &roblox::Session) -> String {
-    if s.place.is_empty() { root.tr("rs.unknownPlace") } else { s.place.join(", ") }
+    // (Roblox gives a city and its province even when they share a name: "Da Nang, Da Nang, Vietnam".)
+    let mut parts: Vec<&str> = s.place.iter().map(String::as_str).collect();
+    parts.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    if parts.is_empty() { root.tr("rs.unknownPlace") } else { parts.join(", ") }
 }
 
 /// The About words in the box, saved; the box then holds them as Roblox kept them.
@@ -1674,8 +1677,10 @@ fn place_row(i: usize, mark: &'static str, what: String, sub: (String, Option<St
                         .line_height(px(18.))
                         .text_color(c(MUTED))
                         .font_features(tnum())
-                        .child(div().min_w_0().truncate().child(at))
-                        .when_some(when, |d, w| d.child(div().flex_none().whitespace_nowrap().child(format!(", {w}")))),
+                        // The comma ends the place's own text: as a piece of its own it stood a space away from the
+                        // place ("Vietnam , Yesterday").
+                        .child(div().min_w_0().truncate().child(if when.is_some() { format!("{at},") } else { at }))
+                        .when_some(when, |d, w| d.child(div().flex_none().pl(px(4.)).whitespace_nowrap().child(w))),
                 ),
         )
         .children(end.map(|e| div().flex_none().flex().items_center().gap(px(10.)).child(e)))

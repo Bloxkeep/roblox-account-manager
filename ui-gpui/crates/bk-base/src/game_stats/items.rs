@@ -272,6 +272,11 @@ pub fn splits(things: &[Thing]) -> Vec<Split> {
         let common = carriers * 2 >= total;
         if let Some(ranks) = graded.get(attribute) {
             // (The game's grade: every value, rarest first, however many.)
+            // (Where the game ranks some of its values, one it doesn't rank is not a grade of its: Steal An Egg's
+            // pets all carry Rarity "Amount", which its rarity table has no place for, beside Common and Uncommon.)
+            if ranks.values().any(|r| *r > f64::MIN) {
+                named.retain(|(v, _)| ranks.get(v.as_str()).is_some_and(|r| *r > f64::MIN));
+            }
             if named.len() >= 2 {
                 let rank = |v: &str| ranks.get(v).copied().unwrap_or(f64::MIN);
                 // (Of one rank, the fewer first: the rarer.)
@@ -592,10 +597,30 @@ fn group_names<'a>(things: impl Iterator<Item = &'a Thing>, by: Option<&str>) ->
     out.into_iter().map(|(g, (_, name))| (g, name)).collect()
 }
 
+/// A grade's word as it is shown: one the game writes all small ("legendary") starts with a capital, as the others do.
+fn grade_shown(word: String) -> String {
+    if word.chars().any(char::is_uppercase) {
+        return word;
+    }
+    let mut ch = word.chars();
+    ch.next().map(|f| f.to_uppercase().chain(ch).collect()).unwrap_or(word)
+}
+
+/// A thing's kind as it is shown: a game's own key for it ("can_haste": small words joined by "_") as words.
+pub fn kind_shown(kind: &str) -> String {
+    if kind.contains('_') && !kind.contains(' ') && !kind.chars().any(char::is_uppercase) {
+        grade_shown(screen_words(kind))
+    } else {
+        kind.to_owned()
+    }
+}
+
 fn held_in(bags: &BTreeMap<String, BTreeMap<i64, Bag>>, pictures: &BTreeMap<String, BTreeMap<String, i64>>) -> Vec<Held> {
     let mut out = Vec::new();
     for (game, users) in bags {
         let by = group_attribute(users.values().flat_map(|b| b.things.iter()));
+        // (The grade attributes the game gives a rank somewhere: an unranked value of theirs is no grade, see `splits`.)
+        let ranked: BTreeSet<&str> = users.values().flat_map(|b| b.things.iter()).filter_map(|t| t.grade.as_ref().filter(|g| g.rank.is_some()).map(|g| g.attribute.as_str())).collect();
         let mut kinds: BTreeMap<String, Held> = BTreeMap::new();
         for (user, bag) in users {
             for t in &bag.things {
@@ -611,7 +636,7 @@ fn held_in(bags: &BTreeMap<String, BTreeMap<i64, Bag>>, pictures: &BTreeMap<Stri
                     h.icon = t.icon;
                 }
                 if h.grade.is_none() {
-                    h.grade = t.grade.as_ref().and_then(|g| Some((grade_word(t.attributes.get(&g.attribute)?)?, g.rank)));
+                    h.grade = t.grade.as_ref().filter(|g| g.rank.is_some() || !ranked.contains(g.attribute.as_str())).and_then(|g| Some((grade_shown(grade_word(t.attributes.get(&g.attribute)?)?), g.rank)));
                 }
                 h.count += 1;
                 if h.owners.last().map(|o| o.user) != Some(*user) {

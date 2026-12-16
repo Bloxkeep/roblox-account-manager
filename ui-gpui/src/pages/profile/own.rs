@@ -1163,11 +1163,12 @@ pub(super) fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Conte
         .enumerate()
         .map(|(i, (key, count))| {
             let on = more.tab as usize == i;
-            // (The game page's tabs: the one shown a yellow ring on a faint yellow ground.)
-            let base = hot(("club-tab", i)).h(px(TOOL_H)).px(px(12.)).flex().flex_none().items_center().gap(px(8.)).rounded(px(R_M)).border_1().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
-            let base = if on { base.tones(ca(FACE, 0.10), ca(FACE, 0.14)).edge(c(FACE), c(FACE)).text_color(c(TEXT)) } else { base.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).edge(ca(WHITE, 0.), ca(WHITE, 0.)).text_color(c(TEXT_2)) };
-            base.child(root.tr(key))
-                .when_some(count.filter(|n| *n > 0), |d, n| d.child(div().font_features(tnum()).opacity(0.6).child(thousands(n as i64))))
+            // The app's chip, the one shown filled yellow as every other row of tabs (a ring was a look of its own).
+            crate::kit::chip(("club-tab", i), on)
+                .h(px(TOOL_H))
+                .px(px(12.))
+                .child(root.tr(key))
+                .when_some(count.filter(|n| *n > 0), |d, n| d.child(crate::kit::chip_count(n, on)))
                 .on_click(cx.listener(move |r, _, _, cx| club_tab(r, i as u8, cx)))
         }),
     );

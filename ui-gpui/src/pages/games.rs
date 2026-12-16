@@ -93,6 +93,10 @@ thread_local! {
     /// Where each view's pill stood in the capsule as it was last drawn (its left from the capsule's, its width):
     /// the yellow under the chosen one goes there.
     static VIEW_SPOTS: std::cell::RefCell<Vec<(f32, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The capsule's width with its widest name out and nothing open beside it (NaN before it is first made): it
+    /// stands where that width would be centred, so its left and the pills before the chosen one keep their places
+    /// whichever view is chosen, and what grows (a longer name, the moment) grows to the right.
+    static STEADY_W: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::NAN) };
     /// The yellow's own spring (left, width, their speeds, when last stepped): kept here, as the capsule is drawn anew
     /// by each view's header.
     static SLIDE: std::cell::Cell<Option<(f32, f32, f32, f32, std::time::Instant)>> = const { std::cell::Cell::new(None) };
@@ -214,7 +218,7 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
         (View::Communities, "shield", "nav.communities", 0, OK, false),
         (View::Shop, "tag", "nav.shop", 0, OK, fresh),
         (View::Inbox, "message", "nav.inbox", unread, FACE, false),
-        (View::Servers, "bookmark", "inv.title", 0, OK, false),
+        (View::Servers, "backpack", "inv.title", 0, OK, false),
         (View::Mods, "layers", "nav.mods", 0, OK, false),
         (View::Settings, "sliders", "nav.settings", 0, OK, false),
     ];
@@ -230,6 +234,11 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     let names: Vec<SharedString> = items.iter().map(|it| root.tr(it.2).into()).collect();
     let (open, name_w, opening) = pills_open(chosen, &names.iter().map(|n| n.chars().count()).collect::<Vec<_>>());
     let all_out = open.get(chosen).is_some_and(|o| *o > 0.999);
+    // (A pill shut: its padding and icon, and its count beside them; open: the wider padding, the icon, the gap and the
+    // name, its count gone.)
+    let shut: Vec<f32> = items.iter().map(|it| 36. + if it.3 > 0 { 6. + (if it.3 > 99 { 3 } else { it.3.to_string().len() }) as f32 * 9. + 2. } else { 0. }).collect();
+    let widest = (0..items.len()).map(|j| 50. + name_w.get(j).copied().unwrap_or(150.) - shut[j]).fold(0., f32::max);
+    STEADY_W.set(8. + 2. * (items.len() - 1) as f32 + shut.iter().sum::<f32>() + widest);
     let spots = VIEW_SPOTS.with(|s| s.borrow().clone());
     let (at, moving) = match spots.get(chosen) {
         Some(&to) => {
@@ -608,7 +617,16 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
 pub fn beside_island(width: f32) -> f32 {
     let island = island_width().unwrap_or(410.);
     PAGE_ISLAND_W.set(island);
-    ((width - island) / 2. - 12.).max(0.)
+    let left = island_left(width, island);
+    (left.min(width - left - island) - 12.).max(0.)
+}
+
+/// Where the capsule `island` wide starts in a row `width` wide: where its steady width (STEADY_W) is centred, moved
+/// left only as far as it must to stay in the row.
+fn island_left(width: f32, island: f32) -> f32 {
+    let steady = STEADY_W.get();
+    let steady = if steady.is_nan() { island } else { steady };
+    ((width - steady) / 2.).min(width - island).max(0.)
 }
 
 /// The capsule's width as it was last drawn.
@@ -702,8 +720,11 @@ pub fn island_over(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                     .h(row.size.height)
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .child(views(root, cx)),
+                    .map(|d| {
+                        let v = views(root, cx);
+                        let w = f32::from(row.size.width);
+                        d.pl(px(island_left(w, island_width().unwrap_or(STEADY_W.get())))).child(v)
+                    }),
             )
             .into_any_element(),
     )
@@ -2072,7 +2093,7 @@ fn heads_again(root: &Root, col: f32, added: f32, copy: f32) -> Div {
         .h(px(36.))
         .child(head(root.tr("gc.colCode")).w(px(col)).flex_none())
         .child(head(root.tr("gc.colReward")).flex_1().min_w_0())
-        .child(head(root.tr("gc.colAdded")).w(px(added)).flex_none())
+        .when(added > 0., |d| d.child(head(root.tr("gc.colAdded")).w(px(added)).flex_none()))
         .child(div().w(px(copy)).flex_none())
 }
 
@@ -2096,7 +2117,9 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
     // code needs (about 8.4 px a letter), within reason.
     let longest = list.iter().map(|c| c.code.chars().count()).max().unwrap_or(8) as f32;
     let col = (longest * 8.4 + 70.).clamp(170., 340.);
-    const ADDED: f32 = 120.;
+    // When it was added, a column only when a list gives a date for one (none does for most games: a column of dashes).
+    let dated = list.iter().any(|c| crate::time::iso_secs(&c.added).is_some());
+    let added_w: f32 = if dated { 120. } else { 0. };
     const COPY: f32 = 84.;
     let row = |i: usize, code: &bk_base::reply::GameCode, on: bool, cx: &mut Context<Root>| {
         let added = crate::time::iso_secs(&code.added);
@@ -2127,7 +2150,7 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
                     }),
             )
             .child(div().flex_1().min_w_0().text_size(px(T_M - 0.5)).line_height(px(20.)).text_color(if on { c(TEXT_2) } else { c(MUTED) }).child(code.reward.clone()))
-            .child(div().w(px(ADDED)).flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(added.map(|t| crate::time::ago(now - t, &root.i18n)).unwrap_or_else(|| "—".into())))
+            .when(dated, |d| d.child(div().w(px(added_w)).flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(added.map(|t| crate::time::ago(now - t, &root.i18n)).unwrap_or_else(|| "—".into()))))
             .child(
                 div().w(px(COPY)).flex_none().flex().justify_end().child(
                     Button::new(SharedString::from(format!("gc-copy-{}-{i}", if on { "l" } else { "o" })), root.tr("gp.copy"))
@@ -2142,7 +2165,7 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
             )
     };
     let shown = if root.games.codes_all { live.len() } else { live.len().min(CODES_FIRST) };
-    let mut rows = crate::kit::block().flex().flex_col().overflow_hidden().child(heads_again(root, col, ADDED, COPY));
+    let mut rows = crate::kit::block().flex().flex_col().overflow_hidden().child(heads_again(root, col, added_w, COPY));
     for (i, code) in live.iter().take(shown).enumerate() {
         rows = rows.child(row(i, code, true, cx));
     }
@@ -2176,7 +2199,7 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
         let open = root.games.codes_old;
         more = more.child(link("gc-old", root.i18n.tv(if open { "gc.hideOld" } else { "gc.showOld" }, &[("n", &old.len().to_string())]), open, cx, |r| r.games.codes_old = !r.games.codes_old));
     }
-    let mut olds = crate::kit::block().flex().flex_col().overflow_hidden().child(heads_again(root, col, ADDED, COPY));
+    let mut olds = crate::kit::block().flex().flex_col().overflow_hidden().child(heads_again(root, col, added_w, COPY));
     if root.games.codes_old {
         for (i, code) in old.iter().enumerate() {
             olds = olds.child(row(i, code, false, cx));

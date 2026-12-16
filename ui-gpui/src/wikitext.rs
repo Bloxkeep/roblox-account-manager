@@ -188,12 +188,17 @@ static NUMBER: LazyLock<Regex> = LazyLock::new(|| re(r"-?\d[\d,]*(?:\.\d+)?"));
 static EXP: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\de[+-]?\d"));
 static PICTURE_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)image|file|gif|caption|music"));
 
-/// A number in a line: "1,200", "9.5", "-30". Written as 1e+420 (a joke edit) it isn't one.
+/// A number in a line: "1,200", "9.5", "-30". Written as 1e+420 (a joke edit) it isn't one, nor is a run of 16 or more
+/// digits ("-2738498792873449837%", typed over a drop chance): no box's number is that long, so the line is left out.
 fn numbers_of(s: &str) -> Vec<f64> {
     if EXP.is_match(s) {
         return Vec::new();
     }
-    NUMBER.find_iter(s).filter_map(|m| m.as_str().replace(',', "").parse().ok()).collect()
+    let found: Vec<f64> = NUMBER.find_iter(s).filter_map(|m| m.as_str().replace(',', "").parse().ok()).collect();
+    if found.iter().any(|n: &f64| n.abs() >= 1e15) {
+        return Vec::new();
+    }
+    found
 }
 
 /// The lines of a page's box whose numbers changed between two versions of the page (drop chance 1% → 5%, range 10 →

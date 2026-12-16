@@ -2727,6 +2727,8 @@ impl Root {
         let mut places: Vec<i64> = home_games.iter().map(|g| g.place).collect();
         // (Every account in a game, here or elsewhere: its card and line show that game's picture.)
         places.extend(self.accounts().iter().filter_map(crate::pages::accounts::game_place));
+        // (And the last game each account played: its line, card and detail show it while it isn't open.)
+        places.extend(crate::pages::accounts::last_games(self).values().map(|g| g.0));
         places.extend(
             self.state.community.iter().flat_map(|c| &c.data.games).filter_map(|g| g.place),
         );
@@ -2763,6 +2765,8 @@ impl Root {
                     r.played = Some(crate::history::recently_played(&raw.sessions, &raw.games, raw.now));
                     r.played_ver = r.played_ver.wrapping_add(1);
                     pages::games::set_play_history(r, raw);
+                    let places: Vec<i64> = crate::pages::accounts::last_games(r).values().map(|g| g.0).collect();
+                    r.want_looks(places, cx);
                 }
                 cx.notify();
             });
@@ -3974,7 +3978,9 @@ impl Root {
             ]))
     }
 
-    fn side(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `ground`: the frosted picture under the column's panel (laid inside it, so it is as tall as the panel is).
+    /// `lifted`: slid in over the page (a narrow window), with a shadow round the panel.
+    fn side(&self, ground: Option<AnyElement>, lifted: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let all = self.accounts_in(cx);
         // The Accounts page's search (no accents, "@name", user ID, real names while hidden).
         let query = self.acc_search.read(cx).value().to_string();
@@ -3983,6 +3989,13 @@ impl Root {
         // (A row's height before one is measured: a name and its line under it.)
         const ROW_GUESS: f32 = 51.;
         let mut list = div().flex().flex_col().px(px(8.)).pb(px(12.));
+        // Whether every group with all its rows fits the column's height (the window's, less the bars over and under
+        // it, the column's head and its search): a group's head 40 px, a row about ROW_GUESS.
+        let fits_all = {
+            let parts = [&groups.check, &groups.fine, &groups.menu, &groups.idle];
+            let need: f32 = parts.iter().filter(|r| !r.is_empty()).map(|r| 40. + r.len() as f32 * ROW_GUESS).sum();
+            need <= self.window_h.get() - 240.
+        };
         for (key, rows) in [("ui.grp.check", &groups.check), ("ui.grp.playing", &groups.fine), ("act.menuHere", &groups.menu), ("ui.grp.idle", &groups.idle)] {
             if rows.is_empty() {
                 continue;
@@ -4009,6 +4022,13 @@ impl Root {
                 let dropped_here = look && groups.dropped.binary_search(&i).is_ok();
                 account_row(&all[i], dropped_here, self, cx).into_any_element()
             };
+            // Without a search, a group shows its first few (more of those playing) and "+N more", which opens the
+            // Accounts page: the column is a glance at who needs what, the page lists them all.
+            // Only when they don't all fit the column: with room to spare, "+2 more" under a half-empty column hid two
+            // for nothing.
+            let cap = if !query.is_empty() || fits_all { usize::MAX } else if key == "ui.grp.playing" { 6 } else { 3 };
+            let rows: &[usize] = if rows.len() > cap.saturating_add(1) { &rows[..cap] } else { rows };
+            let more = groups_len(&groups, key) - rows.len();
             // A long group makes only the rows in view (crate::near): with 1,000 accounts the column made and laid
             // out every row each time it was drawn, and painted them all at every frame of the window.
             let n = rows.len();
@@ -4021,12 +4041,42 @@ impl Root {
                     list = list.child(row(i, cx));
                 }
             }
+            if more > 0 {
+                list = list.child(
+                    hover_only(SharedString::from(format!("side-more-{key}")))
+                        .h(px(34.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(R_M))
+                        .tones(ca(WHITE, 0.), ca(WHITE, 0.045))
+                        .cursor_pointer()
+                        .text_size(px(T_S))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c(FACE))
+                        .child(self.i18n.tv("home.moreN", &[("n", &more.to_string())]))
+                        .child(icon("chevronRight", 13., c(FACE)))
+                        .on_click(cx.listener(|r, _, _, cx| {
+                            r.go(Page::Accounts);
+                            cx.notify();
+                        })),
+                );
+            }
         }
-        let panel = panel()
-            .flex_1()
+        // As tall as its rows, down to the window's foot at most (the list scrolls then): a column always as tall as
+        // the window stood half empty under a few accounts. The frosted picture and the panel's fill lie inside it, so
+        // they end where it does.
+        let panel = div()
+            .relative()
+            .flex_shrink(1.)
             .min_h_0()
             .flex()
             .flex_col()
+            .rounded(px(R_PANEL))
+            .when(lifted, |d| d.shadow_lg().occlude())
+            .children(ground)
+            .child(panel().absolute().inset_0())
             // The column says what it holds, how many, and how to add one; the counts of who plays are on the cards.
             .child(
                 div().pl(px(18.)).pr(px(10.)).pt(px(12.)).pb(px(10.)).child(
@@ -4036,7 +4086,7 @@ impl Root {
             )
             .when(!all.is_empty(), |d| d.child(div().px(px(12.)).child(field(&self.acc_search, Some("search")))))
             .child(
-                div().id("side-list").flex_1().overflow_y_scroll().track_scroll(&scroll).child(if !groups.any {
+                div().id("side-list").flex_shrink(1.).min_h_0().overflow_y_scroll().track_scroll(&scroll).child(if !groups.any {
                     div()
                         .p(px(18.))
                         .text_size(px(T_M))
@@ -4998,6 +5048,16 @@ struct SideGroups {
 
 /// The column's groups, kept until a state comes or the search changes: drawn again (a hover, a song's bars, a scroll)
 /// it doesn't walk every account anew.
+/// How many accounts a group of the column holds, by its words' key.
+fn groups_len(g: &SideGroups, key: &str) -> usize {
+    match key {
+        "ui.grp.check" => g.check.len(),
+        "ui.grp.playing" => g.fine.len(),
+        "act.menuHere" => g.menu.len(),
+        _ => g.idle.len(),
+    }
+}
+
 fn side_groups(all: &[AccountDto], query: &str, state: u64) -> std::rc::Rc<SideGroups> {
     thread_local! {
         static KEPT: std::cell::RefCell<Option<(u64, String, std::rc::Rc<SideGroups>)>> = const { std::cell::RefCell::new(None) };
@@ -5082,19 +5142,18 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
     let game = game.map(|g| crate::pages::home::clean(&g));
     // Playing: for how long (it counts up); not open: when it last was.
     let now = crate::time::now_secs();
-    let when = if running {
-        a.since().map(|t| crate::time::clock(now - t))
-    } else if matches!(presence, "online" | "ingame" | "studio") {
-        // Online on Roblox now: "Yesterday" beside "Online" read as a contradiction (it was when Bloxkeep last opened it).
-        None
-    } else {
-        // When Roblox last saw it online, as the Accounts page says; else when Bloxkeep last opened it.
-        a.presence.as_ref()
-            .and_then(|p| p.last_online)
-            .map(|t| t.unix_secs())
-            .or_else(|| a.last_used.map(|t| t.unix_secs()))
-            .map(|t| crate::time::ago(now - t, &root.i18n))
-    };
+    let when = if running { a.since().map(|t| crate::time::clock(now - t)) } else { None };
+    // Not open and not online: when Roblox last saw it online, as the Accounts page says; else when Bloxkeep last
+    // opened it, as its line under the name ("Opened 3 days ago": a bare time at the row's end read as a timer).
+    let last = (!running && !matches!(presence, "online" | "ingame" | "studio")).then(|| {
+        match a.presence.as_ref().and_then(|p| p.last_online).map(|t| t.unix_secs()) {
+            Some(t) => root.i18n.tv("act.lastOnline", &[("t", &crate::time::ago(now - t, &root.i18n))]),
+            None => match a.last_used.map(|t| t.unix_secs()) {
+                Some(t) => root.i18n.tv("card.opened", &[("t", &crate::time::ago(now - t, &root.i18n))]),
+                None => root.tr("card.never"),
+            },
+        }
+    });
     // Every row has its second line (a row without one stood shorter, review 1.2): the game here, else the game Roblox
     // says it plays elsewhere, else online, offline or never opened.
     let game = game.or_else(|| {
@@ -5105,7 +5164,7 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
             _ => None,
         }
     });
-    let game = game.or_else(|| Some(root.tr(if a.last_used.is_some() { "chip.offline" } else { "card.never" })));
+    let game = game.or(last);
     let (sub, sub_col) = match trouble {
         // (One account: the card's words, not the filter chip's: Spanish and Portuguese say the chip's in the plural.)
         Some(k) => (Some(root.tr(if k == "chip.banned" { "card.banned" } else { "card.expired" })), c(if k == "chip.banned" { MUTED } else { BAD })),
@@ -5122,7 +5181,8 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
     } else if trouble == Some("chip.invalid") {
         let vng = a.realm == "vng";
         let (who, user) = (name.to_string(), a.username.clone());
-        Some(Button::new(SharedString::from(format!("relogin-{id}")), root.tr("card.relogin")).small().tint().on_click(cx.listener(move |r: &mut Root, _, window, cx| crate::pages::quick::open_for(r, vng, who.clone(), user.clone(), window, cx))).into_any_element())
+        // (Its icon alone: the red line under the name says what is wrong, and a long name keeps its room.)
+        Some(IconButton::new(SharedString::from(format!("relogin-{id}")), "logIn").size(30.).filled().tip(root.tr("card.relogin")).on_click(cx.listener(move |r: &mut Root, _, window, cx| crate::pages::quick::open_for(r, vng, who.clone(), user.clone(), window, cx))).into_any_element())
     } else {
         None
     };
@@ -5658,10 +5718,7 @@ impl Root {
                 .top_0()
                 .right_0()
                 .bottom_0()
-                .occlude()
-                .rounded(px(R_PANEL))
-                .shadow_lg()
-                .child(self.side(cx))
+                .child(self.side(None, true, cx))
                 .on_mouse_down_out(cx.listener(|r, _, _, cx| {
                     r.side_open = false;
                     r.side_shut = Some(std::time::Instant::now());
@@ -5738,8 +5795,7 @@ impl Root {
         let frost = frost.map(|g| ground_in("ground-in-side", self.intro_seen(), true, g));
         parts::begin(me, &self.live)
             .child(crate::scene::on_page(true))
-            .children(frost)
-            .child(app_in("app-in-side", self.intro_seen(), true, self.side(cx)))
+            .child(app_in("app-in-side", self.intro_seen(), true, self.side(frost, false, cx)))
             .child(crate::scene::on_page(false))
             .child(parts::end())
             .into_any_element()

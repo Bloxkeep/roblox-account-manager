@@ -6,7 +6,7 @@ use super::*;
 #[derive(Default)]
 pub struct Corner {
     pub(super) of: i64,
-    pub(super) robux: Option<i64>,
+    pub(crate) robux: Option<i64>,
     pub(crate) unread: (i64, i64),
     /// How many of the messages Roblox counts unread the inbox found nowhere (past what it reads, or not shown by
     /// Roblox in any of its tabs): left out of the count, as the inbox's messages were read last.

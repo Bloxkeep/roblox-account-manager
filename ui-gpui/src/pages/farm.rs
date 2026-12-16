@@ -1248,7 +1248,10 @@ fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: A
     // One sample so far (no change to show yet): said, rather than a change from nothing.
     let one = rows.iter().filter_map(|(_, a)| a.stat(name)).all(|s| s.points.len() <= 1);
     let money = kind == Kind::Currency;
-    let change = start.filter(|_| !one).map(|s| {
+    // (Nothing moved over the span: said in words, not a grey "0" on money and "0.0%" on the rest, over "from" the
+    // same number.)
+    let still = !one && start.is_some_and(|s| (value - s).abs() < 1e-9);
+    let change = start.filter(|_| !one && !still).map(|s| {
         let d = value - s;
         let tone = if d > 0. { OK } else if d < 0. { BAD } else { MUTED };
         // Money moves by amounts (earned and spent); other numbers by how much of themselves.
@@ -1267,6 +1270,8 @@ fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: A
     let rate: Option<f64> = (!rates.is_empty()).then(|| rates.iter().sum::<f64>() / if agg == Agg::Avg { rates.len() as f64 } else { 1. });
     let sub = match (rate, start) {
         _ if one => root.tr("gs.oneSample"),
+        (Some(r), _) if r.abs() > 1e-9 || !still => rate_words(root, per, r),
+        _ if still => root.tr("stats.noChange"),
         (Some(r), _) => rate_words(root, per, r),
         (None, Some(s)) => root.i18n.tv("gs.since", &[("n", &short(s))]),
         _ => String::new(),
@@ -1507,13 +1512,15 @@ fn badge(words: String, tone: u32) -> Div {
 }
 
 /// A row's state: quiet too long (its script stopped), playing and for how long, or not playing. With the collector
-/// tracking, an account it no longer reads has left the game (its Roblox closed): not playing, not quiet.
-fn state_pill(root: &Root, vault: Option<&crate::shell::AccountDto>, user: i64, place: i64, at: i64, now: i64) -> Div {
+/// tracking, an account it no longer reads has left the game (its Roblox closed): not playing, not quiet. `vault`: the
+/// account as it plays here (None when it plays elsewhere or not at all); `ours`: whether it is in the vault at all (one
+/// that isn't can't be seen playing, so its numbers going quiet is all there is to go by).
+fn state_pill(root: &Root, vault: Option<&crate::shell::AccountDto>, ours: bool, user: i64, place: i64, at: i64, now: i64) -> Div {
     let playing = vault.is_some_and(acc::in_game);
     let collector = automatic::status() == automatic::Status::Running;
     // (Read in this game: the same account's numbers from another game say nothing of this row.)
     let read = !collector || automatic::seen().iter().any(|s| s.user == user && (place <= 0 || s.place == place) && s.error.is_none() && s.sent_at.is_some_and(|t| now - t <= 90));
-    if now - at > SILENT && (playing || (vault.is_none() && read)) {
+    if now - at > SILENT && (playing || (!ours && read)) {
         return badge(root.i18n.tv("gs.silent", &[("t", &crate::time::span(now - at))]), WARN);
     }
     if let Some(a) = vault.filter(|a| acc::in_game(a)) {
@@ -1673,15 +1680,16 @@ fn shown_of<'a>(root: &Root, store: &game_stats::Store, hide: bool, now: i64, us
         Some(v) => acc::face(v, face_size, c(RAISED), cx).into_any_element(),
         None => div().size(px(face_size)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("user", face_size / 2., c(MUTED))).into_any_element(),
     };
-    let state = state_pill(root, playing_here.or(vault.filter(|_| a.place <= 0)), user, a.place, a.at, now);
+    let state = state_pill(root, playing_here.or(vault.filter(|_| a.place <= 0)), vault.is_some(), user, a.place, a.at, now);
     let updated = format!("{} {}", root.tr("gs.updated"), crate::time::ago(now - a.at, &root.i18n));
     Shown { a, name, face, state, updated }
 }
 
 /// One of the first three (the picked stat's leaders), as a card: its rank, who, the stat's own mark beside its number,
-/// how much it moved this session, its line over the span, and up to three more of its numbers with their marks.
+/// how much it moved this session, its line over the span beside the number (or, when it stood still, words saying
+/// so), and up to three more of its numbers under their names and marks, in the same places on every card.
 #[allow(clippy::too_many_arguments)]
-fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(String, Kind)], span: i64, now: i64, w: f32, session_word: &str, missing: &str, cx: &mut Context<Root>) -> Div {
+fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(String, Kind)], span: i64, now: i64, w: f32, session_word: &str, missing: &str, still: &str, cx: &mut Context<Root>) -> Div {
     let st = who.a.stat(trend);
     let have = st.is_some();
     let words = st.map(|s| if s.kind == Kind::Text { s.text.clone() } else { as_kind(s.live(), s.kind, s.max) }).unwrap_or_else(|| "—".into());
@@ -1690,19 +1698,24 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
         Some(s) => (0..LINE_N).map(|i| s.at(now - span + span * i as i64 / (LINE_N as i64 - 1))).collect(),
         None => Vec::new(),
     };
+    // (A line that never moves is a flat rule saying nothing: the words say it instead.)
+    let moved = {
+        let mut seen = line.iter().flatten();
+        seen.next().is_some_and(|f| seen.any(|v| (v - f).abs() > 1e-9))
+    };
     let first = rank == 1;
-    let mut more = div().pt(px(12.)).border_t_1().border_color(c(LINE)).flex().items_center().gap(px(16.)).overflow_hidden();
+    let mut more = div().pt(px(12.)).border_t_1().border_color(c(LINE)).flex().gap(px(12.)).overflow_hidden();
     for (name, _) in extras.iter().take(3) {
-        let Some(s) = who.a.stat(name) else { continue };
-        let said = if s.kind == Kind::Text { s.text.clone() } else { as_kind(s.live(), s.kind, s.max) };
+        let said = who.a.stat(name).map(|s| if s.kind == Kind::Text { s.text.clone() } else { as_kind(s.live(), s.kind, s.max) }).unwrap_or_else(|| "—".into());
         more = more.child(
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .child(stat_mark(pics, name, 16., false, cx))
-                .child(div().text_size(px(T_S)).font_features(tnum()).text_color(c(TEXT_2)).child(said)),
+                .flex_col()
+                .gap(px(4.))
+                .child(div().flex().items_center().gap(px(6.)).child(stat_mark(pics, name, 15., false, cx)).child(div().min_w_0().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(game_stats::label(name))))
+                .child(div().truncate().text_size(px(T_H)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(said)),
         );
     }
     div()
@@ -1772,6 +1785,11 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
                         .child(div().min_w_0().overflow_hidden().text_size(px(28.)).line_height(px(32.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(steady_number(words, 28., FontWeight::BOLD, cx)))
                         .child(div().truncate().text_size(px(11.)).text_color(c(MUTED)).child(game_stats::label(trend))),
                 )
+                .map(|d| if moved {
+                    d.child(div().w(px(110.)).h(px(34.)).flex_none().child(line_canvas(line, None, false)))
+                } else {
+                    d.child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(still.to_owned()))
+                })
                 // (This session's change, said as such: the tiles above count the span picked, not the session.)
                 .when_some(gain, |d, g| d.child(
                     div().flex().flex_col().items_end().gap(px(3.)).flex_none()
@@ -1779,10 +1797,9 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
                         .child(div().text_size(px(11.)).text_color(c(MUTED)).child(session_word.to_owned())),
                 )),
         ))
-        .when(have, |d| d.child(div().h(px(44.)).child(line_canvas(line, None, false))))
         // (Cards of a row are one height: their other numbers line up at the foot.)
         .child(div().flex_1())
-        .child(more)
+        .when(!extras.is_empty(), |d| d.child(more))
 }
 
 /// The accounts, ranked by the picked stat: the first three as cards (a podium), the others as rows under them: rank,
@@ -1867,10 +1884,11 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
         let per_row = (1..=3).rev().find(|n| (inner - GAP * (*n as f32 - 1.)) / *n as f32 >= LEAST).unwrap_or(1).min(cards.max(1));
         let card_w = ((inner - GAP * (per_row as f32 - 1.)) / per_row as f32).floor();
         let mut podium = div().px(px(PAD)).pb(px(PAD)).flex().flex_wrap().gap(px(GAP));
+        let still = root.i18n.tv("gs.stillIn", &[("span", &root.tr(SPANS.iter().find(|(s, _)| *s == span).map(|(_, k)| *k).unwrap_or("gs.d1")))]);
         for (i, (user, a)) in shown.iter().take(cards).enumerate() {
             let one = shown_of(root, store, hide, now, *user, a, 40., cx);
             let missing = root.i18n.tv("gs.notReadYet", &[("name", &game_stats::label(trend_name))]);
-            podium = podium.child(leader_card(pics, i + 1, one, trend_name, &extras, span, now, card_w, &root.tr("gs.thisSession"), &missing, cx));
+            podium = podium.child(leader_card(pics, i + 1, one, trend_name, &extras, span, now, card_w, &root.tr("gs.thisSession"), &missing, &still, cx));
         }
         block = block.child(podium);
     }

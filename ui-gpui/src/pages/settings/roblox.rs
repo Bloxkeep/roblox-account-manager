@@ -204,7 +204,13 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 // (Up to date: the badge says it already, so the line under it says what that was checked against.)
                 .child(div().text_size(px(T_M)).line_height(px(18.)).text_color(c(MUTED)).child({
                     let said = if up_to_date == Some(true) && !updating && !own { root.tr("set.rbx.same") } else { rv_text };
-                    if source.is_empty() { said } else { format!("{}, {} {source}", said.trim_end_matches('.'), root.tr("set.rbx.source")) }
+                    // Its own sentence each: run on with a comma it read "…opens on it, Installed by Bloxkeep". Bloxkeep's
+                    // own builds say who installs them already.
+                    if source.is_empty() || own {
+                        said
+                    } else {
+                        format!("{}. {} {source}.", said.trim_end_matches('.'), root.tr("set.rbx.source"))
+                    }
                 })),
         )
         .when(can_update, |d| {
@@ -325,9 +331,11 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         } else {
             String::new()
         };
-        let check = watch_word(root, h.check.as_deref().unwrap_or_default(), h.worked, "rw.h");
+        // Said once, where it changes: the same "worked here" and the same installer on every row read as noise.
+        let same_check = older.is_some_and(|o| o.check == h.check && o.worked == h.worked);
+        let check = if i > 0 && same_check { None } else { watch_word(root, h.check.as_deref().unwrap_or_default(), h.worked, "rw.h") };
         let mut sub = when_text(root, &h.at.to_iso());
-        if !h.source.is_empty() {
+        if !h.source.is_empty() && older.is_none_or(|o| o.source != h.source) {
             sub = format!("{sub}, {}", h.source);
         }
         if !note_word.is_empty() {
@@ -746,7 +754,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
     if picking {
         rows.push(main_picker(root, cx));
     }
-    group(Some(root.tr("rc.title")), rows)
+    group(Some(root.tr("rcfg.title")), rows)
 }
 
 /// Custom's RAM and CPU rows: the RAM limit, Save RAM, the played window first, the CPU limit, the CPU limit for all

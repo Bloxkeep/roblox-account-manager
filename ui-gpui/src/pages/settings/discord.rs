@@ -610,12 +610,6 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     }
     out.push(group(None, card));
 
-    // ── how messages will look, once there is a link to send them to: right under the connection, above the tabs,
-    // as the old page had it (it was hidden in the Messages tab).
-    if has_hook && !super::finding() {
-        out.push(preview(root, cx));
-    }
-
     // ── the tabs: one kind of thing at a time
     let tab = root.settings.dc_tab;
     let tab = if tab.is_empty() { "summary" } else { tab };
@@ -646,13 +640,35 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         out.extend(control_tab(root, cx));
         return out;
     }
-    match tab {
-        "alerts" => out.extend(alerts_tab(root, cx)),
-        "messages" => out.extend(messages_tab(root, bx, cx)),
-        "control" => out.extend(control_tab(root, cx)),
-        _ => out.extend(summary_tab(root, bx, cx)),
-    }
+    let rows = match tab {
+        "alerts" => alerts_tab(root, cx),
+        "messages" => messages_tab(root, bx, cx),
+        "control" => control_tab(root, cx),
+        _ => summary_tab(root, bx, cx),
+    };
+    // The tab's settings on the left, how its message will look on the right (the tabs right under the connection,
+    // so they stand in one place whichever is open: a preview above them moved them with its height). Control sends
+    // no message of its own: its rows take the width. Narrow, the preview goes under the rows.
+    let kind = match tab {
+        "alerts" => Some(Kind::Alert),
+        "messages" => Some(Kind::Board),
+        "control" => None,
+        _ => Some(Kind::Summary),
+    };
+    let left = div().flex_1().min_w(px(460.)).flex().flex_col().gap(px(SECTION_GAP)).children(rows);
+    out.push(match kind.filter(|_| has_hook) {
+        Some(k) => div().w_full().flex().flex_wrap().items_start().gap(px(16.)).child(left).child(div().w(px(440.)).flex_grow(0.001).child(preview(root, k, cx))),
+        None => left,
+    });
     out
+}
+
+/// Which sample the preview shows: the open tab's message.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Summary,
+    Alert,
+    Board,
 }
 
 /// The play-time summary: when it goes, what it covers, who it pings.
@@ -917,19 +933,35 @@ fn dc_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
 
 /// How the page's choices come out in Discord, with made-up accounts: an alert or the status message, in the words
 /// the app sends, as a card (colour by meaning) or plain text.
-fn preview(root: &Root, cx: &mut Context<Root>) -> Div {
+fn preview(root: &Root, kind: Kind, cx: &mut Context<Root>) -> Div {
     let d = dc(root);
     let lang = d.language.as_str();
     let lang = if crate::lang::by_code(lang).is_some() { crate::lang::known(lang) } else { root.i18n.lang };
     let w = |k: &str| root.i18n.t_in(lang, &format!("dcv.{k}"));
     let hide = d.hide_names;
     let who = |n: i64| if hide { root.i18n.t_in(lang, "hide.account").replace("{n}", &n.to_string()) } else { format!("Player_0{n}") };
-    let board = root.settings.dc_board_preview;
+    let board = kind == Kind::Board;
     let plain = d.style.as_str() == "plain";
     let minutes = Some(d.board.minutes as i64).filter(|m| *m > 0).unwrap_or(5);
     // (name, lines, the first line a link)
     type Field = (String, Vec<String>, bool);
-    let (author, title, bar, text, small, fields, footer): (String, String, Hsla, Vec<String>, String, Vec<Field>, String) = if !board {
+    let (author, title, bar, text, small, fields, footer): (String, String, Hsla, Vec<String>, String, Vec<Field>, String) = if kind == Kind::Summary {
+        (
+            String::new(),
+            w("sumTitle"),
+            hsla(0.6, 0.5, 0.58, 1.),
+            vec![],
+            String::new(),
+            vec![
+                (w("playTime"), vec![w("sumPlayed")], false),
+                (w("sessions"), vec!["9".into()], false),
+                (w("drops"), vec!["1".into()], false),
+                (w("accounts"), vec![w("sumAccounts")], false),
+                (w("topGames"), vec![format!("Obby  {}", w("long")), format!("Tycoon  {}", w("sumSecond")), format!("Simulator  {}", w("short"))], false),
+            ],
+            w("sumFoot"),
+        )
+    } else if !board {
         (
             who(1),
             w("alertTitle"),
@@ -953,7 +985,7 @@ fn preview(root: &Root, cx: &mut Context<Root>) -> Div {
             w("boardFoot").replace("{n}", &minutes.to_string()),
         )
     };
-    let ping = d.pings.get("drop").map_or("none", String::as_str);
+    let ping = d.pings.get(if kind == Kind::Summary { "summary" } else { "drop" }).map_or("none", String::as_str);
     let mention = if board { None } else {
         match ping.split(':').next().unwrap_or("none") {
             "here" => Some("@here"),
@@ -1028,24 +1060,12 @@ fn preview(root: &Root, cx: &mut Context<Root>) -> Div {
             )
             .into_any_element()
     };
-    let this = cx.entity().downgrade();
-    let kinds = Segmented::new("s-dc-preview", if board { "board" } else { "alert" })
-        .item("alert", root.tr("dc.events"))
-        .item("board", root.tr("dc.board"))
-        .on_select(move |v, _, cx| {
-            let board = v.as_ref() == "board";
-            let _ = this.update(cx, |r, cx| {
-                r.settings.dc_board_preview = board;
-                cx.notify();
-            });
-        });
     let card = div()
         .px(px(16.))
         .py(px(14.))
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(div().flex().child(kinds))
         .child(
             div()
                 .p(px(14.))
