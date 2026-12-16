@@ -1936,7 +1936,8 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     );
     r.clear_closing();
     // Roblox holds the join for its check that the account isn't a bot: the window stays, why is said once, and it isn't
-    // rejoined once closed.
+    // rejoined once closed. (With Auto-solve captcha off, as a person may turn it: on, the bot-check suite's.)
+    let _ = r.app.vault_mut(|d| d.settings.auto_solve_captcha = false);
     r.new_window();
     let checked_game = r.run(game(920587237));
     set_reply(answer(403, None, None));

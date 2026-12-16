@@ -96,7 +96,7 @@ impl App {
             return Ok(Value::Null);
         }
         // A check Roblox forgot while its window was open (the person came back to it late) is asked for afresh and
-        // shown again, for the person: the hold isn't pressed by itself a second time.
+        // shown again, and pressed by itself again with Auto-solve captcha on (MAX_FRESH_CHECKS ends a run of them).
         let mut fresh = 0;
         let (challenge, answer) = loop {
             let (cookie, account_realm, job) = (account.cookie.clone(), account.realm.clone(), target.job_id.clone());
@@ -160,7 +160,7 @@ impl App {
     }
 
     /// The same, telling a closed window from one Roblox forgot the check of. `again`: a fresh check after one
-    /// Roblox forgot (the person is solving it): the hold isn't pressed by itself, and its news isn't sent again.
+    /// Roblox forgot: its news isn't sent again.
     async fn check_answer(self: &Rc<Self>, account: &Account, challenge: &JoinChallenge, turn_held: bool, again: bool) -> Res<Checked> {
         let unknown = |kind: &str| {
             Fail::user(l::f(
@@ -178,7 +178,7 @@ impl App {
             }
             "captchav2" if challenge.meta("challengeId").is_some_and(|s| !s.is_empty()) => {
                 let human = challenge.meta("challengeId").unwrap_or_default();
-                let auto_solve = !again && self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
+                let auto_solve = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
                 let mut form = CaptchaForm::human(&account.realm, &human, auto_solve).for_account(&self.name(account).to_string());
                 if auto_solve {
                     // Told as it happens: a failed hold leaves the window open, waiting for the person.

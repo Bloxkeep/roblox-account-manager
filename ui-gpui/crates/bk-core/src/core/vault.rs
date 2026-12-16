@@ -750,9 +750,14 @@ fn decrypt(file: &[u8], key: &[u8]) -> Res<Option<VaultData>> {
             serde_json::from_value(value).map_err(|_| newer())?
         }
     };
-    let data = data.unwrap_or_default();
+    let mut data = data.unwrap_or_default();
     if data.version > SUPPORTED_VERSION {
         return Err(newer());
+    }
+    // Auto-solve captcha became on by default: a vault from before, off as it then was, is turned on once.
+    if !data.settings.auto_solve_default_on {
+        data.settings.auto_solve_default_on = true;
+        data.settings.auto_solve_captcha = true;
     }
     Ok(Some(data))
 }
