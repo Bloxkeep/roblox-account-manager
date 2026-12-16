@@ -372,27 +372,39 @@ fn tracking_controls(root: &Root, cx: &mut Context<Root>) -> Div {
             }
             cx.notify();
         })))
-        .children(running.then(|| collector_state(root)))
+        .children(running.then(|| collector_state(root, None)))
 }
 
 /// What tracking is doing, from what the collector last said: looking for Roblox, receiving, nothing new for a
-/// while, or not able to read a game (its reason in the tip). "Receiving" only once a report was taken.
-fn collector_state(root: &Root) -> AnyElement {
+/// while, or not able to read a game (its reason in the tip). "Receiving" only once a report was taken. On a game's
+/// page (`game`: the store and its place) only the Roblox windows in that game count: another game that couldn't be
+/// read said "Can't read" on every game's page.
+fn collector_state(root: &Root, game: Option<(&game_stats::Store, i64)>) -> AnyElement {
     let now = crate::time::now_secs();
-    let seen = automatic::seen();
+    let mut seen = automatic::seen();
+    let mine = game.filter(|(_, place)| *place > 0);
+    if let Some((store, place)) = mine {
+        seen.retain(|s| s.place == place || store.same_game(Some(s.place), place));
+    }
     // (A window whose last read failed isn't receiving, whatever it sent before it.)
     let fresh = seen.iter().filter(|s| s.error.is_none() && s.sent_at.is_some_and(|t| now - t <= 90)).count();
     let last = seen.iter().filter_map(|s| s.sent_at).max();
     let failing = seen.iter().find(|s| s.error.is_some());
+    // (The collector's word for a game that keeps none of its numbers where they can be read: not "yet".)
+    let none_there = failing.and_then(|s| s.error.as_deref()).is_some_and(|e| e.starts_with("No readable"));
     let (words, tone) = if fresh > 0 {
         (root.i18n.tv("gs.receiving", &[("n", &fresh.to_string())]), OK)
     } else if let Some(t) = last {
         (root.i18n.tv("gs.noNewSince", &[("t", &crate::time::ago(now - t, &root.i18n))]), WARN)
+    } else if none_there {
+        (root.tr("gs.noNumbers"), WARN)
     } else if failing.is_some() {
         (root.tr("gs.cantRead"), WARN)
     } else if !seen.is_empty() {
         // (Roblox found; its game being read for the first time.)
         (root.tr("gs.readingGame"), MUTED)
+    } else if mine.is_some() {
+        (root.tr("gs.notOpen"), MUTED)
     } else {
         (root.tr("gs.lookingRoblox"), MUTED)
     };
@@ -651,7 +663,7 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
             return page.child(bag_view(root, &rows, &bags, universe, &game.name, w, cx));
         }
     }
-    page = page.child(toolbar(root, &picked, span_i, muted, cx));
+    page = page.child(toolbar(root, store, place, &picked, span_i, muted, cx));
     if muted {
         page = page.child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.tr("gs.notTrackedNote")));
     }
@@ -974,7 +986,7 @@ fn empty(root: &Root, cx: &mut Context<Root>) -> Div {
 
 /// The row under the head (Umami's Filter … Last 24 hours row): tracking this game and what the collector is doing at
 /// the left; starting or stopping it, the script and the span at the right.
-fn toolbar(root: &Root, picked: &str, span_i: usize, muted: bool, cx: &mut Context<Root>) -> Div {
+fn toolbar(root: &Root, store: &game_stats::Store, place: i64, picked: &str, span_i: usize, muted: bool, cx: &mut Context<Root>) -> Div {
     use automatic::Status;
     let running = automatic::status() == Status::Running;
     let track = if running {
@@ -1021,7 +1033,7 @@ fn toolbar(root: &Root, picked: &str, span_i: usize, muted: bool, cx: &mut Conte
             }))
             .child(div().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).child(root.tr("gs.trackGame"))),
         )
-        .children(running.then(|| div().ml(px(8.)).min_w_0().child(collector_state(root))))
+        .children(running.then(|| div().ml(px(8.)).min_w_0().child(collector_state(root, Some((store, place))))))
         .child(div().flex_1())
         .child(
             div()
