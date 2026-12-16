@@ -527,7 +527,9 @@ impl App {
         }
         let build = self.roblox_updates.client_builds.borrow().get(&pid).cloned().flatten();
         let latest = self.updates.latest_roblox.borrow().clone();
-        roblox_installs::is_behind(build.as_ref(), latest.as_ref())
+        // (A build Roblox lists but hasn't given this PC yet is newer than nothing here: closing and reopening opens
+        // the same build again. The version card counts it up to date the same way, roblox_version_dto.)
+        roblox_installs::is_behind(build.as_ref(), latest.as_ref()) && !latest.as_ref().is_some_and(|l| self.live_not_here(l))
     }
 
     /// In a game, and auto-rejoin's path would open it again (see restart_due_clients).
