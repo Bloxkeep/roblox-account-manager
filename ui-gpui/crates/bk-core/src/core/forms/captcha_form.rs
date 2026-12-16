@@ -154,6 +154,14 @@ const SPOOF_SCRIPT: &str = r#"(() => {
       try { delete window[k]; } catch {}
     }
   }
+  const origHasFocus = document.hasFocus.bind(document);
+  document.hasFocus = () => origHasFocus() || true;
+  if (!navigator.getBattery) {
+    navigator.getBattery = () => Promise.resolve({
+      charging: true, chargingTime: 0, dischargingTime: Infinity, level: 1,
+      addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; }
+    });
+  }
   if (window.chrome && window.chrome.webview) {
     const wv = window.chrome.webview;
     delete window.chrome.webview;
@@ -979,8 +987,9 @@ impl CaptchaWindow {
         }
         let mouse = |kind: &str, x: f64, y: f64, held: bool| page_mouse(&core, kind, x, y, held);
 
-        // A few idle mouse moves on the page before heading for the button: the sensor watches from the moment it loads,
-        // and a cursor that only appears when the button does is a sign of a script.
+        // Idle behavior before heading for the button: the sensor watches from the moment it loads, and a cursor that
+        // only appears when the button does is a sign of a script. Mouse moves, a small scroll, and a stray keypress
+        // give it the kind of input a person leaves while reading a page.
         let mut idle_x = rng.next_f64() * w.max(1) as f64;
         let mut idle_y = rng.next_f64() * h.max(1) as f64;
         for _ in 0..(3 + rng.next_range(0, 4)) {
@@ -992,6 +1001,16 @@ impl CaptchaWindow {
             mouse("mouseMoved", idle_x, idle_y, false);
             captcha_sleep(40 + rng.next_range(0, 80) as u32).await;
         }
+        // A small scroll, as if reading the page.
+        devtools(&core, "Input.dispatchMouseEvent", json!({
+            "type": "mouseWheel", "x": idle_x, "y": idle_y, "deltaX": 0, "deltaY": 60 + rng.next_range(0, 80) as i32,
+            "pointerType": "mouse"
+        })).await;
+        captcha_sleep(200 + rng.next_range(0, 300) as u32).await;
+        // A stray Tab press: the sensor sees diverse input types.
+        devtools(&core, "Input.dispatchKeyEvent", json!({ "type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9 })).await;
+        captcha_sleep(50 + rng.next_range(0, 60) as u32).await;
+        devtools(&core, "Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9 })).await;
         captcha_sleep(100 + rng.next_range(0, 300) as u32).await;
 
         // Approach from a random point nearby along a curve, like a hand reaching for the button
