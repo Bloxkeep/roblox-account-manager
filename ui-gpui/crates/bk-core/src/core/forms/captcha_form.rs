@@ -128,16 +128,38 @@ const SLOW_AFTER: Duration = Duration::from_secs(20);
 const SPOOF_SCRIPT: &str = r#"(() => {
   const origUA = navigator.userAgent;
   const cleanUA = origUA.replace(/ Edg\/[\d.]+/g, '');
+  // Lie through Function.prototype.toString: a mock function shows "function ... { [native code] }" like the real native
+  // one would. HUMAN and other sensors inspect .toString() on anything they think is suspicious.
+  const origToString = Function.prototype.toString;
+  const nativeStr = origToString.call(Object.getPrototypeOf(() => {}).toString).replace('toString', '%NAME%');
+  const nativeFakes = new WeakSet();
+  const asNative = (fn, name) => {
+    nativeFakes.add(fn);
+    try { Object.defineProperty(fn, 'name', { value: name }); } catch {}
+    return fn;
+  };
+  Function.prototype.toString = asNative(function toString() {
+    if (nativeFakes.has(this)) return nativeStr.replace('%NAME%', this.name || '');
+    return origToString.call(this);
+  }, 'toString');
   // Delete from the prototype so `'webdriver' in navigator` reads false, not just the getter returning undefined.
   try { delete Object.getPrototypeOf(navigator).webdriver; } catch {}
   try { delete Navigator.prototype.webdriver; } catch {}
-  Object.defineProperty(navigator, 'userAgent', { get: () => cleanUA });
-  Object.defineProperty(navigator, 'appVersion', { get: () => cleanUA.slice(8) });
-  Object.defineProperty(navigator, 'vendor', { get: () => 'Google Inc.' });
+  Object.defineProperty(navigator, 'userAgent', { get: asNative(function get() { return cleanUA; }, 'get userAgent') });
+  Object.defineProperty(navigator, 'appVersion', { get: asNative(function get() { return cleanUA.slice(8); }, 'get appVersion') });
+  Object.defineProperty(navigator, 'vendor', { get: asNative(function get() { return 'Google Inc.'; }, 'get vendor') });
   if (!window.chrome) window.chrome = {};
-  if (!window.chrome.runtime) window.chrome.runtime = { connect() {}, sendMessage() {} };
-  if (!window.chrome.loadTimes) window.chrome.loadTimes = () => ({});
-  if (!window.chrome.csi) window.chrome.csi = () => ({ startE: Date.now(), onloadT: Date.now(), pageT: 300, tran: 15 });
+  // chrome.runtime.sendMessage in a real page (no extension) throws TypeError: a mock that silently returns undefined is
+  // a signal; match the real shape.
+  if (!window.chrome.runtime) {
+    window.chrome.runtime = {
+      connect: asNative(function connect() { throw new TypeError("Error in invocation of runtime.connect(optional string extensionId, optional object connectInfo): chrome.runtime.connect() called from a webpage must specify an Extension ID (string) for its first argument."); }, 'connect'),
+      sendMessage: asNative(function sendMessage() { throw new TypeError("Error in invocation of runtime.sendMessage(optional string extensionId, any message, optional object options, optional function callback): chrome.runtime.sendMessage() called from a webpage must specify an Extension ID (string) for its first argument."); }, 'sendMessage'),
+      id: undefined,
+    };
+  }
+  if (!window.chrome.loadTimes) window.chrome.loadTimes = asNative(function loadTimes() { return {}; }, 'loadTimes');
+  if (!window.chrome.csi) window.chrome.csi = asNative(function csi() { return { startE: Date.now(), onloadT: Date.now(), pageT: 300, tran: 15 }; }, 'csi');
   const names = ['PDF Viewer', 'Chrome PDF Viewer', 'Chromium PDF Viewer', 'Microsoft Edge PDF Viewer', 'WebKit built-in PDF'];
   Object.defineProperty(navigator, 'plugins', {
     get: () => {
@@ -168,6 +190,17 @@ const SPOOF_SCRIPT: &str = r#"(() => {
     const wv = window.chrome.webview;
     delete window.chrome.webview;
     Object.defineProperty(window.chrome, 'webview', { value: wv, enumerable: false, configurable: false });
+  }
+  // WebRTC local-IP leak: a real browser gives candidate strings with the PC's private IP (192.168.x.x / 10.x.x.x), which
+  // the sensor cross-checks with the public IP. From a VPN or datacenter the mismatch is a tell; filter them out.
+  if (window.RTCPeerConnection) {
+    const origGather = RTCPeerConnection.prototype.setLocalDescription;
+    RTCPeerConnection.prototype.setLocalDescription = asNative(function setLocalDescription(desc, ...rest) {
+      if (desc && typeof desc.sdp === 'string') {
+        desc.sdp = desc.sdp.replace(/^a=candidate:.*(?:host|srflx|prflx).*(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|fe80:|fc00:|fd[0-9a-f]{2}:).*\r?\n/gm, '');
+      }
+      return origGather.call(this, desc, ...rest);
+    }, 'setLocalDescription');
   }
 })();"#;
 
@@ -270,9 +303,11 @@ impl CaptchaForm {
 
     /// A fingerprint test: opens the given URL (bot.sannysoft.com, creepjs, nowsecure.nl…) in the captcha window, with
     /// the spoof script and UA override the real HUMAN flow uses, so the page shows exactly what a HUMAN sensor would
-    /// see. No Roblox relay, no auto-solve: closed by the person.
+    /// see. No Roblox relay, no auto-solve: closed by the person. The served page redirects into the URL so the spoof
+    /// (installed for every navigation) applies to it just as it would to a HUMAN page.
     pub fn spoof_check(url: &str) -> CaptchaForm {
-        let mut form = CaptchaForm::new(url, url.to_string(), false);
+        let redirect = format!("<!doctype html><title>Loading…</title><script>location.replace({});</script>", serde_json::to_string(url).unwrap_or_else(|_| "'about:blank'".into()));
+        let mut form = CaptchaForm::new(url, redirect, false);
         form.title = format!("Fingerprint check — {url}");
         form
     }
@@ -602,8 +637,64 @@ impl CaptchaWindow {
             // Mask WebView2's fingerprint for every captcha page: HUMAN and Arkose both score the browser before showing
             // their puzzle, and the --captcha-spoof-check tool runs through the same path.
             devtools(&core, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": SPOOF_SCRIPT })).await;
-            let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-            devtools(&core, "Emulation.setUserAgentOverride", json!({ "userAgent": ua, "platform": "Win32" })).await;
+            // Read WebView2's actual Chromium version from the environment, so the spoofed UA matches what feature
+            // detection would turn up (Chrome 131 spoofed on a Chrome 159 build is caught: some APIs only 159 has show up).
+            // SAFETY: plain COM call; env.BrowserVersionString returns an HSTRING we drop at the end of this block.
+            let full = unsafe { host::text(|p| env.BrowserVersionString(p)) };
+            let full = full.split(' ').next().unwrap_or(&full).to_string();
+            let major = full.split('.').next().unwrap_or("131").to_string();
+            let ua = format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{full} Safari/537.36");
+            devtools(&core, "Emulation.setUserAgentOverride", json!({
+                "userAgent": ua,
+                "platform": "Win32",
+                "userAgentMetadata": {
+                    "brands": [
+                        { "brand": "Google Chrome", "version": major },
+                        { "brand": "Chromium", "version": major },
+                        { "brand": "Not_A Brand", "version": "24" }
+                    ],
+                    "fullVersionList": [
+                        { "brand": "Google Chrome", "version": full },
+                        { "brand": "Chromium", "version": full },
+                        { "brand": "Not_A Brand", "version": "24.0.0.0" }
+                    ],
+                    "fullVersion": full,
+                    "platform": "Windows",
+                    "platformVersion": "15.0.0",
+                    "architecture": "x86",
+                    "bitness": "64",
+                    "model": "",
+                    "mobile": false,
+                    "wow64": false
+                }
+            })).await;
+            // navigator.userAgentData: CDP Emulation may leave WebView2's own brand in it ("Microsoft Edge WebView2"),
+            // and site-side BrowserScan reads brands directly — override here with the spoofed version.
+            let brands_js = format!(
+                "[{{brand:'Google Chrome',version:'{major}'}},{{brand:'Chromium',version:'{major}'}},{{brand:'Not_A Brand',version:'24'}}]"
+            );
+            let fvl_js = format!(
+                "[{{brand:'Google Chrome',version:'{full}'}},{{brand:'Chromium',version:'{full}'}},{{brand:'Not_A Brand',version:'24.0.0.0'}}]"
+            );
+            let uad_script = format!(
+                r#"(() => {{
+                  const brands = {brands_js};
+                  const fvl = {fvl_js};
+                  const data = {{
+                    brands, mobile: false, platform: 'Windows',
+                    toJSON() {{ return {{ brands, mobile: false, platform: 'Windows' }}; }},
+                    getHighEntropyValues(hints) {{
+                      return Promise.resolve({{
+                        architecture: 'x86', bitness: '64', brands, fullVersionList: fvl,
+                        mobile: false, model: '', platform: 'Windows', platformVersion: '15.0.0',
+                        uaFullVersion: '{full}', wow64: false
+                      }});
+                    }}
+                  }};
+                  Object.defineProperty(navigator, 'userAgentData', {{ get: () => data }});
+                }})();"#
+            );
+            devtools(&core, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": uad_script })).await;
             // SAFETY: plain COM calls on the window thread.
             unsafe {
                 self.slow.start();
@@ -1024,35 +1115,57 @@ impl CaptchaWindow {
         devtools(&core, "Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9 })).await;
         captcha_sleep(100 + rng.next_range(0, 300) as u32).await;
 
-        // Approach from a random point nearby along a curve, like a hand reaching for the button
-        // rather than a cursor teleporting onto it.
+        // Approach from a random point nearby along a curve, like a hand reaching for the button rather than a cursor
+        // teleporting onto it. Right-handed by default (70 % of users): the bezier is biased to swing in from upper-left
+        // with a slight rightward hook.
+        let righty = rng.next_f64() < 0.7;
         let angle = rng.next_f64() * std::f64::consts::TAU;
         let radius = 90.0 + rng.next_f64() * 90.0;
         let sx = (cx as f64 + angle.cos() * radius).clamp(20.0, (w - 20).max(21) as f64);
         let sy = (cy as f64 + angle.sin() * radius).clamp(20.0, (h - 20).max(21) as f64);
-        let c1x = sx + (cx as f64 - sx) * 0.3 + rng.next_range(-30, 30) as f64;
-        let c1y = sy + (cy as f64 - sy) * 0.3 + rng.next_range(-30, 30) as f64;
-        let c2x = sx + (cx as f64 - sx) * 0.7 + rng.next_range(-30, 30) as f64;
-        let c2y = sy + (cy as f64 - sy) * 0.7 + rng.next_range(-30, 30) as f64;
-        let steps = 18 + rng.next_range(0, 8);
+        let hook = if righty { 1.0 } else { -1.0 };
+        let c1x = sx + (cx as f64 - sx) * 0.3 + rng.gaussian() * 18.0 + hook * 10.0;
+        let c1y = sy + (cy as f64 - sy) * 0.3 + rng.gaussian() * 14.0;
+        let c2x = sx + (cx as f64 - sx) * 0.7 + rng.gaussian() * 20.0 - hook * 8.0;
+        let c2y = sy + (cy as f64 - sy) * 0.7 + rng.gaussian() * 16.0;
+        let steps = 20 + rng.next_range(0, 10);
         for i in 1..=steps {
             if self.closing.get() { return None; }
             let e = ease_in_out(i as f64 / steps as f64);
             let (bx, by) = cubic_bezier(sx, sy, c1x, c1y, c2x, c2y, cx as f64, cy as f64, e);
-            let jx = bx + (rng.next_f64() - 0.5) * 1.4;
-            let jy = by + (rng.next_f64() - 0.5) * 1.0;
+            let jx = bx + rng.gaussian() * 0.6;
+            let jy = by + rng.gaussian() * 0.5;
             mouse("mouseMoved", jx, jy, false);
-            let delay = if rng.next_range(0, 8) == 0 { 25 + rng.next_range(0, 20) as u32 } else { 5 + rng.next_range(0, 17) as u32 };
+            // Variable timing peaks around 10 ms, tails out to 30-50 ms occasionally (mid-course corrections).
+            let base = (8.0 + rng.gaussian().abs() * 6.0).min(30.0) as u32;
+            let delay = if rng.next_range(0, 10) == 0 { base + 15 + rng.next_range(0, 25) as u32 } else { base };
             captcha_sleep(delay).await;
+        }
+        // Overshoot + correction (60 % of attempts): a hand often shoots a few pixels past the target, catches it, drifts
+        // back. The sensor sees two direction changes and a deceleration, like a real arm.
+        if rng.next_f64() < 0.6 {
+            let osx = cx as f64 + rng.gaussian() * 5.0;
+            let osy = cy as f64 + rng.gaussian() * 4.0;
+            mouse("mouseMoved", osx, osy, false);
+            captcha_sleep(30 + rng.next_range(0, 50) as u32).await;
+            // Short correction back toward centre.
+            for _ in 0..(2 + rng.next_range(0, 3)) {
+                let bx = cx as f64 + rng.gaussian() * 1.5;
+                let by = cy as f64 + rng.gaussian() * 1.2;
+                mouse("mouseMoved", bx, by, false);
+                captcha_sleep(15 + rng.next_range(0, 20) as u32).await;
+            }
         }
         if self.closing.get() { return None; }
 
+        // Pre-click micro-stop: a short pause just before pressing, as the hand settles on the target.
+        captcha_sleep(80 + rng.next_range(0, 160) as u32).await;
         // Press slightly off the exact centre, like a real click, then hold.
         let px = cx + rng.next_range(-5, 5);
         let py = cy + rng.next_range(-5, 5);
         self.hold_done.set(None);
         self.auto_state.set(1);
-        captcha_sleep(200 + rng.next_range(0, 200) as u32).await;
+        captcha_sleep(80 + rng.next_range(0, 160) as u32).await;
         mouse("mousePressed", px as f64, py as f64, true);
 
         // HUMAN scores the hold when it is let go: hold until the button's fill spans it, then a few seconds more.
@@ -1094,9 +1207,15 @@ impl CaptchaWindow {
             if filled_at.is_none() && held.elapsed() >= Duration::from_secs(15) {
                 break "the button not full 15 s in";
             }
-            hx = (hx + (rng.next_f64() - 0.5) * 1.6).clamp(px as f64 - 3.0, px as f64 + 3.0);
-            hy = (hy + (rng.next_f64() - 0.5) * 1.2).clamp(py as f64 - 2.5, py as f64 + 2.5);
-            mouse("mouseMoved", hx, hy, true);
+            // Variable dwell: 30 % of ticks hold completely still (hand resting), the rest tremor Gaussian ±1 px toward
+            // the press point rather than wandering off (a real grip pulls back to centre).
+            if rng.next_f64() > 0.3 {
+                let pull_x = (px as f64 - hx) * 0.15;
+                let pull_y = (py as f64 - hy) * 0.15;
+                hx = (hx + pull_x + rng.gaussian() * 0.7).clamp(px as f64 - 3.0, px as f64 + 3.0);
+                hy = (hy + pull_y + rng.gaussian() * 0.5).clamp(py as f64 - 2.5, py as f64 + 2.5);
+                mouse("mouseMoved", hx, hy, true);
+            }
         };
         mouse("mouseReleased", hx, hy, false);
         // A hand lifting drifts the cursor a few pixels.
@@ -1224,9 +1343,12 @@ fn page_mouse(core: &ICoreWebView2, kind: &str, x: f64, y: f64, held: bool) {
         "pointerType": "mouse",
     });
     // A pressed mouse button reads as pressure ~0.5 to a page; without force a DevTools press reads 0.
-    // A fixed 0.5 every time is a signal: real values vary with the hand's grip.
+    // Real values vary with the grip and the surface — two sine waves at different phases widen the range (~0.35-0.70)
+    // without any truly random noise (the same cursor position always reads the same pressure, like a real sensor).
     if held {
-        params["force"] = json!(0.45 + (x * 7.0 + y * 3.0).sin().abs() * 0.1);
+        let a = (x * 7.0 + y * 3.0).sin();
+        let b = (x * 2.3 - y * 5.7).sin();
+        params["force"] = json!(0.5 + a * 0.12 + b * 0.08);
     }
     let params = params.to_string();
     let kind = kind.to_string();
@@ -1260,6 +1382,13 @@ impl CaptchaRng {
 
     fn next_range(&mut self, lo: i32, hi: i32) -> i32 {
         lo + (self.next_f64() * (hi - lo + 1) as f64) as i32
+    }
+
+    /// Standard-normal (mean 0, stdev 1) via Box-Muller: a hand's tremor is bell-shaped, not uniform.
+    fn gaussian(&mut self) -> f64 {
+        let u1 = (self.next_f64()).max(f64::MIN_POSITIVE);
+        let u2 = self.next_f64();
+        (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
     }
 }
 
