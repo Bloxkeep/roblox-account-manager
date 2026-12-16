@@ -5,7 +5,7 @@
     "new": {
       "en": [
         "Game stats: each game's numbers (money, level, items and more) for every account, with charts, a ranking and what each session earned. Bloxkeep warns first that reading Roblox can get an account banned.",
-        "Game stats has an Inventory tab: an account's saved bag with the game's own pictures and rarities, sorted the way the game sorts it.",
+        "Game stats has an Inventory tab: an account's saved bag with the game's own pictures and rarities, sorted the way the game sorts it. A game that keeps no readable bag is read from its own bag and heroes screens once you open them in the game.",
         "Customize a game's stats: pick the numbers, rename them, choose how accounts add up, and share your setup in the Community or take someone else's.",
         "Find items: search every account's saved bag at once and see who holds an item and how many, as a list, a grid or a graph grouped the way the game groups its things.",
         "Recap: your month on Roblox as a short animated story with your accounts' avatars.",
@@ -14,7 +14,7 @@
         "Profiles show the Roblox avatar background, the full-body avatar and the Roblox Plus profile frame.",
         "11 new themes painted by David Revoy and Raghukamath, with small moving parts.",
         "Discord: /pc stats shows a game's numbers as a card, and live:True keeps it updated in your DMs.",
-        "Auto-solve captcha (Settings, off by default): Bloxkeep holds Roblox's press-and-hold check for you, for several accounts at once. It may not always work: when it doesn't, solve it yourself.",
+        "Auto-solve captcha (Settings, off by default): Bloxkeep holds Roblox's press-and-hold check for you, for several accounts at once, also when the check comes up in the middle of a game. It may not always work: when it doesn't, solve it yourself.",
         "Roblox settings: change an account's password (Bloxkeep keeps the new one), turn on 2-step with an authenticator in one click (its codes then fill in by themselves), and open Roblox's own pages (Robux, Premium, gift cards, billing, parental controls) in the account's window.",
         "Limiteds: put an account's copies on sale, change their price or take them off sale, and buy a Limited from its owners (the five cheapest, in two clicks). Marketplace filters by price and maker, or shows Limiteds only.",
         "Party: start Roblox's Party from a chat (or join the one going), invite the chat's people and leave it.",
@@ -23,7 +23,7 @@
       ],
       "vi": [
         "Chỉ số game: số liệu của từng game (tiền, cấp, vật phẩm…) cho mọi tài khoản, có biểu đồ, bảng xếp hạng và số kiếm được mỗi lượt chơi. Bloxkeep cảnh báo trước rằng việc đọc Roblox có thể khiến tài khoản bị ban.",
-        "Chỉ số game có thêm tab Túi đồ: túi đã lưu của tài khoản, có ảnh và độ hiếm của chính game, xếp theo cách game xếp.",
+        "Chỉ số game có thêm tab Túi đồ: túi đã lưu của tài khoản, có ảnh và độ hiếm của chính game, xếp theo cách game xếp. Game không lưu túi đọc được thì Bloxkeep đọc từ màn hình túi đồ và nhân vật của game khi bạn mở chúng trong game.",
         "Tuỳ chỉnh chỉ số của game: chọn số, đổi tên, chọn cách cộng giữa các tài khoản, chia sẻ cài đặt lên Cộng đồng hoặc lấy cài đặt của người khác.",
         "Tìm đồ: tìm trong túi đã lưu của mọi tài khoản cùng lúc, xem ai giữ món đồ và bao nhiêu, dạng danh sách, lưới hoặc sơ đồ chia nhóm theo cách game chia.",
         "Recap: tháng chơi Roblox của bạn thành một câu chuyện ngắn có hình động, với avatar các tài khoản.",
@@ -32,7 +32,7 @@
         "Hồ sơ hiện nền avatar Roblox, avatar toàn thân và khung hồ sơ Roblox Plus.",
         "11 theme mới do David Revoy và Raghukamath vẽ, có chi tiết chuyển động.",
         "Discord: /pc stats hiện số liệu của game dạng thẻ, live:True giữ thẻ tự cập nhật trong tin nhắn riêng.",
-        "Tự giải captcha (Cài đặt, mặc định tắt): Bloxkeep tự bấm giữ khi Roblox bắt xác minh, nhiều tài khoản cùng lúc. Có thể không phải lúc nào cũng được: khi đó bạn tự giải.",
+        "Tự giải captcha (Cài đặt, mặc định tắt): Bloxkeep tự bấm giữ khi Roblox bắt xác minh, nhiều tài khoản cùng lúc, kể cả khi đang chơi giữa game. Có thể không phải lúc nào cũng được: khi đó bạn tự giải.",
         "Cài đặt Roblox: đổi mật khẩu tài khoản (Bloxkeep giữ luôn mật khẩu mới), bật xác minh 2 bước bằng ứng dụng xác thực chỉ với một lần bấm (mã tự điền sau đó), và mở các trang của chính Roblox (Robux, Premium, thẻ quà tặng, thanh toán, kiểm soát của phụ huynh) trong cửa sổ của tài khoản.",
         "Limited: đăng bán bản của tài khoản, đổi giá hoặc gỡ bán, và mua Limited từ người đang giữ (5 bản rẻ nhất, hai lần bấm). Marketplace lọc theo giá, theo người làm, hoặc chỉ hiện Limited.",
         "Party: bắt đầu Party của Roblox ngay trong một cuộc chat (hoặc vào Party đang có), mời mọi người trong chat và rời Party.",
