@@ -1345,8 +1345,14 @@ impl ShellForm {
 
     /// The interface is drawn: its cover comes off once the window is solid.
     async fn cover_off(self: Rc<Self>) {
+        let asked = std::time::Instant::now();
+        let (fading, opening) = (self.fading.get(), self.opening.get());
         while (self.fading.get() || self.opening.get()) && !self.closed.get() {
             win_form::delay(15).await;
+        }
+        let waited = asked.elapsed().as_millis();
+        if waited >= 200 {
+            log::note(&format!("Start: the cover waited {waited} ms for the window's own entrance (fading {fading}, growing {opening}) before it came off."));
         }
         self.remove_cover();
     }

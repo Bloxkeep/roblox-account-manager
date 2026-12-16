@@ -181,6 +181,8 @@ pub struct Root {
     opening_played: f32,
     opening_tick: Option<std::time::Instant>,
     opening_gap: f32,
+    /// When the core was asked to take its cover off (the next frame after the first), for the start's log line.
+    cover_asked: Option<std::time::Instant>,
     opening_frames: u32,
     /// When the theme's picture was first on screen: the opening's ground fades from over it then (start_veil).
     picture_at: Option<std::time::Instant>,
@@ -865,6 +867,7 @@ impl Root {
             opening_played: 0.,
             opening_tick: None,
             opening_gap: 0.,
+            cover_asked: None,
             opening_frames: 0,
             picture_at: None,
             uncovered: None,
@@ -1438,7 +1441,9 @@ impl Root {
             self.shown = true;
             if let Some(link) = self.link.clone() {
                 // Answered once the core's cover is off: the opening starts there.
+                let this = cx.entity().downgrade();
                 cx.on_next_frame(window, move |_, _, cx| {
+                    let _ = this.update(cx, |r, _| r.cover_asked = Some(std::time::Instant::now()));
                     let rx = link.typed::<()>(Cmd::PageShown);
                     answer(rx, cx, |r, _, cx| {
                         if r.cover_gone.is_none() {
@@ -1456,8 +1461,12 @@ impl Root {
                 self.uncovered = Some(std::time::Instant::now());
                 #[cfg(feature = "core")]
                 if let (Some(first), Some(gone)) = (self.opening_from, self.cover_gone) {
+                    let asked = match self.cover_asked {
+                        Some(at) => format!("asked of the core {} ms after it", at.saturating_duration_since(first).as_millis()),
+                        None => "never asked of the core (no second frame)".into(),
+                    };
                     crate::core::log::note_file(&format!(
-                        "Start: the cover came off {} ms after the window's first frame; the opening was drawn in {} frames over {} ms, the longest wait between two {} ms.",
+                        "Start: the cover came off {} ms after the window's first frame ({asked}); the opening was drawn in {} frames over {} ms, the longest wait between two {} ms.",
                         gone.duration_since(first).as_millis(),
                         self.opening_frames,
                         gone.elapsed().as_millis(),
