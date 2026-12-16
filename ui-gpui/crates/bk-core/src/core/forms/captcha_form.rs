@@ -123,6 +123,35 @@ const PROFILE_PREFIX: &str = "Bloxkeep-captcha-";
 /// A blocked connection hangs instead of failing, so don't wait for the puzzle forever.
 const SLOW_AFTER: Duration = Duration::from_secs(20);
 
+/// Runs before any page script (via CDP Page.addScriptToEvaluateOnNewDocument): makes WebView2 look like Chrome to the
+/// HUMAN sensor, which fingerprints the browser environment before and during the hold.
+const SPOOF_SCRIPT: &str = r#"(() => {
+  const origUA = navigator.userAgent;
+  const cleanUA = origUA.replace(/ Edg\/[\d.]+/g, '');
+  Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+  Object.defineProperty(navigator, 'userAgent', { get: () => cleanUA });
+  Object.defineProperty(navigator, 'appVersion', { get: () => cleanUA.slice(8) });
+  Object.defineProperty(navigator, 'vendor', { get: () => 'Google Inc.' });
+  if (!window.chrome) window.chrome = {};
+  if (!window.chrome.runtime) window.chrome.runtime = { connect() {}, sendMessage() {} };
+  if (!window.chrome.loadTimes) window.chrome.loadTimes = () => ({});
+  if (!window.chrome.csi) window.chrome.csi = () => ({ startE: Date.now(), onloadT: Date.now(), pageT: 300, tran: 15 });
+  const names = ['PDF Viewer', 'Chrome PDF Viewer', 'Chromium PDF Viewer', 'Microsoft Edge PDF Viewer', 'WebKit built-in PDF'];
+  Object.defineProperty(navigator, 'plugins', {
+    get: () => {
+      const a = names.map(n => ({ name: n, filename: 'internal-pdf-viewer', description: 'Portable Document Format', length: 1 }));
+      a.item = i => a[i]; a.namedItem = n => a.find(x => x.name === n); a.refresh = () => {};
+      return a;
+    }
+  });
+  try { Object.defineProperty(Notification, 'permission', { get: () => 'default' }); } catch {}
+  if (window.chrome && window.chrome.webview) {
+    const wv = window.chrome.webview;
+    delete window.chrome.webview;
+    Object.defineProperty(window.chrome, 'webview', { value: wv, enumerable: false, configurable: false });
+  }
+})();"#;
+
 /// The relay to HUMAN's hosts: no cookies of its own, any compression undone, 20 s at most.
 static RELAY: LazyLock<ureq::Agent> = LazyLock::new(|| crate::net::builder().timeout(Duration::from_secs(20)).build());
 // PORT: HttpClient's AutomaticDecompression = All; ureq 2 undoes gzip (its default feature) but not brotli or deflate.
@@ -341,6 +370,8 @@ struct CaptchaWindow {
     page_size: Cell<(i32, i32)>,
     /// The hold pressed for the person: 0 none, 1 holding, 2 taken by HUMAN and waiting on Roblox's answer.
     auto_state: Cell<u8>,
+    /// Refused holds Auto-solve still presses again (one).
+    retries_left: Cell<u8>,
     /// The hold-pressing task is still at work (the person's hold is timed only once it is done).
     auto_running: Cell<bool>,
     /// Counts the buttons HUMAN drew, so a timing of the person's hold stops when a new button replaces its own.
@@ -387,6 +418,7 @@ impl CaptchaWindow {
             button_at: Cell::new(None),
             page_size: Cell::new((0, 0)),
             auto_state: Cell::new(0),
+            retries_left: Cell::new(1),
             auto_running: Cell::new(spec.auto_solve),
             person_watch: Cell::new(0),
             outcomes: spec.outcomes,
@@ -538,6 +570,14 @@ impl CaptchaWindow {
                     })),
                     &mut token,
                 )?;
+            }
+            if self.relay_human {
+                devtools(&core, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": SPOOF_SCRIPT })).await;
+                let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+                devtools(&core, "Emulation.setUserAgentOverride", json!({ "userAgent": ua, "platform": "Win32" })).await;
+            }
+            // SAFETY: plain COM calls on the window thread.
+            unsafe {
                 self.slow.start();
                 core.Navigate(&HSTRING::from(self.page_url.as_str()))?;
                 log::note("Captcha window: its browser is up, the puzzle page asked for.");
@@ -707,7 +747,8 @@ impl CaptchaWindow {
             self.hold_done.set(Some(ok));
             if self.auto_state.get() == 1 {
                 self.auto_state.set(if ok { 2 } else { 0 });
-                if !ok {
+                // A first refusal is pressed once more (auto_solve_human): told only when the person takes over.
+                if !ok && self.retries_left.get() == 0 {
                     self.tell(AutoSolve::Failed);
                 }
             }
@@ -823,8 +864,8 @@ impl CaptchaWindow {
     }
 
     /// Moves in on the button along a curved path, holds it until its fill spans it, lets go, and waits for the page's
-    /// own `_pxOnCaptchaSuccess` callback. Never retries on failure: a human takes over from the page's own "try again"
-    /// button instead, so a run of automated attempts never becomes its own tell.
+    /// own `_pxOnCaptchaSuccess` callback. A refused hold is pressed once more on the button HUMAN draws next (a person
+    /// who was refused passed on that next one); refused again, the person takes over.
     async fn auto_solve_human(self: Rc<Self>, rx: oneshot::Receiver<(i32, i32)>) {
         // The button showed. With no button within 60 s (the page never got that far), nothing is pressed.
         let first = futures::future::select(rx, Box::pin(captcha_sleep(60_000))).await;
@@ -836,17 +877,71 @@ impl CaptchaWindow {
             return;
         };
         let mut rng = CaptchaRng::new(self.hwnd as u64 ^ (self.clock.elapsed().as_nanos() as u64));
+        let mut first_press = true;
+        loop {
+            // HUMAN's buttons drawn so far: a refusal is followed by a new one.
+            let drawn = self.person_watch.get();
+            let Some(ok) = self.press_hold(&mut rng, first_press).await else { return };
+            first_press = false;
+            match ok {
+                Some(true) => {
+                    // Roblox's answer: the window closes on a solve, `auto_state` drops to 0 on a refusal.
+                    let asked = Instant::now();
+                    while !self.closing.get() && self.auto_state.get() == 2 && asked.elapsed() < Duration::from_secs(15) {
+                        captcha_sleep(200).await;
+                    }
+                    if !self.closing.get() && self.auto_state.replace(0) == 2 {
+                        log::note("Captcha: no answer from Roblox 15 s after the hold; left for the person.");
+                        self.tell(AutoSolve::NoResult);
+                    }
+                }
+                Some(false) if self.retries_left.get() > 0 => {
+                    self.retries_left.set(0);
+                    log::note("Captcha: hold refused; pressing once more on the button HUMAN draws next.");
+                    // HUMAN draws its button again a few seconds after a refusal.
+                    let asked = Instant::now();
+                    while self.person_watch.get() == drawn {
+                        if self.closing.get() {
+                            return;
+                        }
+                        if asked.elapsed() >= Duration::from_secs(15) {
+                            log::note("Captcha: no new button 15 s after the refusal; left for the person.");
+                            self.tell(AutoSolve::Failed);
+                            return;
+                        }
+                        captcha_sleep(200).await;
+                    }
+                    // A person reads "That didn't work" before reaching for it again.
+                    captcha_sleep(800 + rng.next_range(0, 1200) as u32).await;
+                    continue;
+                }
+                // Told as Failed when the answer came (see holdResult).
+                Some(false) => log::note("Captcha: hold refused again; left for the person."),
+                None => {
+                    self.auto_state.set(0);
+                    log::note("Captcha: no answer from HUMAN 10 s after letting go; left for the person.");
+                    self.tell(AutoSolve::NoResult);
+                }
+            }
+            return;
+        }
+    }
+
+    /// One press of HUMAN's button: reaches for it, holds it until its fill spans it and a little more, lets go, and
+    /// waits up to 10 s for HUMAN's answer (`None` inside: no answer). `None`: nothing pressed or the window closed.
+    /// `first`: the first press tells the core the hold is being pressed by itself.
+    async fn press_hold(&self, rng: &mut CaptchaRng, first: bool) -> Option<Option<bool>> {
         // A person sees the button before reaching for it.
         captcha_sleep(700 + rng.next_range(0, 1100) as u32).await;
         if self.closing.get() {
-            return;
+            return None;
         }
         // Where the button is now (the window may have been resized meanwhile).
-        let Some((cx, cy)) = self.button_at.get() else { return };
+        let Some((cx, cy)) = self.button_at.get() else { return None };
         let Some(core) = self.web.borrow().as_ref().and_then(|w| w.core()) else {
             log::note("Captcha: the page's browser wasn't there to press in; left for the person.");
             self.tell(AutoSolve::NoResult);
-            return;
+            return None;
         };
         let (w, h) = self.page_size.get();
         // HUMAN's own button (role=button, in a frame and closed parts the page can't reach), found as DevTools sees it.
@@ -870,7 +965,9 @@ impl CaptchaWindow {
         // What HUMAN may weigh on this side, so refusals can be set beside passes: the window's state, the profile's age.
         let profile = self.profile_dir.borrow().as_ref().map(|d| CaptchaForm::profile_age(d)).unwrap_or_else(|| "no profile".into());
         log::note(&format!("Captcha: pressing in {}; profile {profile}.", self.window_state()));
-        self.tell(AutoSolve::Started);
+        if first {
+            self.tell(AutoSolve::Started);
+        }
         let mouse = |kind: &str, x: f64, y: f64, held: bool| page_mouse(&core, kind, x, y, held);
 
         // Approach from a random point nearby along a curve, like a hand reaching for the button
@@ -885,13 +982,16 @@ impl CaptchaWindow {
         let c2y = sy + (cy as f64 - sy) * 0.7 + rng.next_range(-30, 30) as f64;
         let steps = 18 + rng.next_range(0, 8);
         for i in 1..=steps {
-            if self.closing.get() { return; }
+            if self.closing.get() { return None; }
             let e = ease_in_out(i as f64 / steps as f64);
-            let (x, y) = cubic_bezier(sx, sy, c1x, c1y, c2x, c2y, cx as f64, cy as f64, e);
-            mouse("mouseMoved", x, y, false);
-            captcha_sleep(8 + rng.next_range(0, 10) as u32).await;
+            let (bx, by) = cubic_bezier(sx, sy, c1x, c1y, c2x, c2y, cx as f64, cy as f64, e);
+            let jx = bx + (rng.next_f64() - 0.5) * 1.4;
+            let jy = by + (rng.next_f64() - 0.5) * 1.0;
+            mouse("mouseMoved", jx, jy, false);
+            let delay = if rng.next_range(0, 8) == 0 { 25 + rng.next_range(0, 20) as u32 } else { 5 + rng.next_range(0, 17) as u32 };
+            captcha_sleep(delay).await;
         }
-        if self.closing.get() { return; }
+        if self.closing.get() { return None; }
 
         // Press slightly off the exact centre, like a real click, then hold.
         let px = cx + rng.next_range(-5, 5);
@@ -912,7 +1012,7 @@ impl CaptchaWindow {
             // A hand's small tremor while it holds.
             captcha_sleep(80 + rng.next_range(0, 170) as u32).await;
             if self.closing.get() {
-                return;
+                return None;
             }
             if self.hold_done.get().is_some() {
                 break "HUMAN answered while held";
@@ -940,8 +1040,8 @@ impl CaptchaWindow {
             if filled_at.is_none() && held.elapsed() >= Duration::from_secs(15) {
                 break "the button not full 15 s in";
             }
-            hx = (hx + rng.next_f64() * 3.0 - 1.5).clamp(px as f64 - 6.0, px as f64 + 6.0);
-            hy = (hy + rng.next_f64() * 2.0 - 1.0).clamp(py as f64 - 4.0, py as f64 + 4.0);
+            hx = (hx + (rng.next_f64() - 0.5) * 1.6).clamp(px as f64 - 3.0, px as f64 + 3.0);
+            hy = (hy + (rng.next_f64() - 0.5) * 1.2).clamp(py as f64 - 2.5, py as f64 + 2.5);
             mouse("mouseMoved", hx, hy, true);
         };
         mouse("mouseReleased", hx, hy, false);
@@ -958,7 +1058,7 @@ impl CaptchaWindow {
         let released = Instant::now();
         let ok = loop {
             if self.closing.get() {
-                return;
+                return None;
             }
             if let Some(ok) = self.hold_done.take() {
                 break Some(ok);
@@ -968,27 +1068,10 @@ impl CaptchaWindow {
             }
             captcha_sleep(150).await;
         };
-        match ok {
-            Some(true) => {
-                log::note(&format!("Captcha: hold taken {:.1} s after letting go.", released.elapsed().as_secs_f32()));
-                // Roblox's answer: the window closes on a solve, `auto_state` drops to 0 on a refusal.
-                let asked = Instant::now();
-                while !self.closing.get() && self.auto_state.get() == 2 && asked.elapsed() < Duration::from_secs(15) {
-                    captcha_sleep(200).await;
-                }
-                if !self.closing.get() && self.auto_state.replace(0) == 2 {
-                    log::note("Captcha: no answer from Roblox 15 s after the hold; left for the person.");
-                    self.tell(AutoSolve::NoResult);
-                }
-            }
-            // Told as Failed when the answer came (see holdResult).
-            Some(false) => log::note("Captcha: hold refused; left for the person."),
-            None => {
-                self.auto_state.set(0);
-                log::note("Captcha: no answer from HUMAN 10 s after letting go; left for the person.");
-                self.tell(AutoSolve::NoResult);
-            }
+        if ok == Some(true) {
+            log::note(&format!("Captcha: hold taken {:.1} s after letting go.", released.elapsed().as_secs_f32()));
         }
+        Some(ok)
     }
 }
 
