@@ -6,11 +6,12 @@
 use gpui_kit::*;
 
 use super::{Cv, H, W, scenes_a};
-use crate::scene::{Layers, Part};
+use crate::scene::{Layers, Look, Part};
 
 /// The water's rows, in device pixels: a row of one pixel, its own slide, reads as water; two are as good and half the
-/// work.
+/// work. A pond seen from above, whose bands are a dozen rows at the least, takes three.
 const ROW: f32 = 2.;
+const ROW_ABOVE: f32 = 3.;
 
 /// The water, its light and what stands in front of it.
 pub(super) fn under(c: &mut Cv, l: Option<&Layers>, id: &str, t: f32) {
@@ -78,6 +79,24 @@ pub(crate) fn ripple(v: f32, t: f32, high: f32, swell: f32) -> f32 {
     near * (0.6 * wave(16., 1.9, 0.) + 0.4 * wave(6.5, 2.7, 0.7)) + shimmer
 }
 
+/// How far the water's row at picture `y`, `v` of the way down its `high` picture px, is slid at `t`, as it is seen.
+pub(crate) fn slide(look: Look, y: f32, v: f32, t: f32, high: f32, swell: f32) -> f32 {
+    match look {
+        Look::Shore => ripple(v, t, high, swell),
+        Look::Above { slant } => waver(y, v, t, swell, slant),
+    }
+}
+
+/// A pond seen from above: its surface wavers, and what lies under it (stones, weed, the sky and trees it gives back)
+/// sways a pixel or two side to side in bands that run along, a few overlapping swells. Seen at a `slant`, the swells
+/// nearer us (`v` toward 1) are longer and higher, as on a lake.
+pub(crate) fn waver(y: f32, v: f32, t: f32, swell: f32, slant: f32) -> f32 {
+    use std::f32::consts::TAU;
+    let near = 1. + slant * 1.2 * (v - 0.5);
+    let band = |l: f32, speed: f32, at: f32| (TAU * y / (l * near) - speed * t + at).sin();
+    swell * near * (1.1 * band(46., 1.3, 0.) + 0.7 * band(19., -2.1, 0.8) + 0.4 * band(97., 0.7, 2.3))
+}
+
 fn water(c: &mut Cv, l: &Layers, t: f32) {
     let part = &l.water;
     let sf = c.p.w.scale_factor();
@@ -86,10 +105,10 @@ fn water(c: &mut Cv, l: &Layers, t: f32) {
     let to_pic = |y: f32| (y / sf - f32::from(c.p.o.y) - c.f.oy) / c.f.s;
     let mut y = top;
     while y < foot {
-        let next = (y + ROW).min(foot);
+        let next = (y + if matches!(l.look, Look::Above { .. }) { ROW_ABOVE } else { ROW }).min(foot);
         let v = ((to_pic((y + next) / 2.) - part.at[1]) / part.at[3]).clamp(0., 1.);
         let row = Bounds::new(point(all.origin.x, px(y / sf)), size(all.size.width, px((next - y) / sf)));
-        let _ = c.p.w.paint_image(row, place(c, &part.at, ripple(v, t, part.at[3], l.swell)), Corners::default(), part.pic.clone(), 0, false);
+        let _ = c.p.w.paint_image(row, place(c, &part.at, slide(l.look, part.at[1] + v * part.at[3], v, t, part.at[3], l.swell)), Corners::default(), part.pic.clone(), 0, false);
         y = next;
     }
 }

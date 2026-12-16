@@ -19,6 +19,16 @@ use resvg::{
 /// A box of the picture, in its own 1600 × 1000 space: x, y, width, height.
 pub type Rect = [f32; 4];
 
+/// How a picture's water is seen, which sets how it ripples (live/water.rs).
+#[derive(Clone, Copy)]
+pub enum Look {
+    /// Across, from its shore: waves come toward us, small and many far off, long near.
+    Shore,
+    /// From above, a pond's surface wavering over what is under it; `slant` 0 straight down, 1 looking down at a slant
+    /// (the waves longer and higher toward us).
+    Above { slant: f32 },
+}
+
 /// A picture drawn split: its file, and its water.
 struct Water {
     file: &'static str,
@@ -30,15 +40,21 @@ struct Water {
     deep: Option<([f32; 3], f32)>,
     /// How high its waves are, 1 for a lake seen from its shore: less for water far off or sheltered.
     swell: f32,
+    look: Look,
 }
 
 /// A lake whose deep colour is that of its nearest rows.
 const fn lake(file: &'static str, at: Rect, swell: f32) -> Water {
-    Water { file, at, deep: None, swell }
+    Water { file, at, deep: None, swell, look: Look::Shore }
 }
 
-const WATER: [Water; 14] = [
-    Water { file: "scene-sunset.svg", at: [440., 730., 820., 232.], deep: Some(([42., 28., 82.], 0.34)), swell: 1. },
+/// A pond seen from above: the whole picture is its water, none of it deeper looking than the rest.
+const fn pond(file: &'static str, swell: f32, slant: f32) -> Water {
+    Water { file, at: [0., 0., 1600., 1000.], deep: Some(([0., 0., 0.], 0.)), swell, look: Look::Above { slant } }
+}
+
+const WATER: [Water; 16] = [
+    Water { file: "scene-sunset.svg", at: [440., 730., 820., 232.], deep: Some(([42., 28., 82.], 0.34)), swell: 1., look: Look::Shore },
     lake("scene-aurora.svg", [0., 620., 1600., 380.], 0.8),
     lake("scene-city.svg", [0., 800., 1600., 200.], 0.6),
     lake("scene-dalat.svg", [0., 635., 1600., 365.], 0.8),
@@ -52,6 +68,8 @@ const WATER: [Water; 14] = [
     lake("scene-skylanterns.svg", [0., 660., 1600., 340.], 0.8),
     lake("scene-summer.svg", [0., 550., 1600., 200.], 0.8),
     lake("scene-valentine.svg", [0., 620., 1600., 380.], 0.9),
+    pond("scene-koipond.svg", 1.1, 0.),
+    pond("scene-waterlilies.svg", 1.3, 1.),
 ];
 
 /// The grass's tiles (picture px): wide, as the wind changes slowly across; as low as this where the plants bend most,
@@ -78,8 +96,9 @@ pub struct Part {
 
 pub struct Layers {
     pub water: Part,
-    /// How high its waves are (`Water`).
+    /// How high its waves are, and how it is seen (`Water`).
     pub swell: f32,
+    pub look: Look,
     pub front: Part,
     pub sway: Option<Part>,
     pub ground: Option<Part>,
@@ -127,9 +146,10 @@ pub(super) struct Raw {
     front: Cut,
     sway: Option<Cut>,
     ground: Option<Cut>,
-    /// Its deep colour and swell (`Water`).
+    /// Its deep colour, swell and look (`Water`).
     deep: Option<([f32; 3], f32)>,
     swell: f32,
+    look: Look,
     /// The whole picture's scale and where its corner lies (pixels).
     s: f32,
     dx: f32,
@@ -170,6 +190,7 @@ pub(super) fn paint(tree: &Tree, file: &str, s: f32, dx: f32, dy: f32, w: u32, h
         ground: ground.and_then(|g| cut(pixels(of(g)?), &|i, _| i == g)),
         deep: water.deep,
         swell: water.swell,
+        look: water.look,
         s,
         dx,
         dy,
@@ -180,6 +201,7 @@ pub(super) fn paint(tree: &Tree, file: &str, s: f32, dx: f32, dy: f32, w: u32, h
 pub(super) struct Px {
     water: (image::RgbaImage, Rect),
     swell: f32,
+    look: Look,
     front: (image::RgbaImage, Rect),
     sway: Option<(image::RgbaImage, Rect, (i32, i32))>,
     ground: Option<(image::RgbaImage, Rect)>,
@@ -255,6 +277,7 @@ impl Raw {
         Px {
             water: (water, self.rect(&self.water)),
             swell: self.swell,
+            look: self.look,
             front: (lifted(&self.front), self.rect(&self.front)),
             sway,
             ground: self.ground.as_ref().map(|g| (lifted(g), self.rect(g))),
@@ -342,6 +365,7 @@ impl Px {
         Layers {
             water: Part { pic: make(self.water.0, "theme water"), at: self.water.1 },
             swell: self.swell,
+            look: self.look,
             front: Part { pic: make(self.front.0, "theme front"), at: self.front.1 },
             sway: self.sway.map(|(p, at, _)| Part { pic: make(p, "theme grass"), at }),
             ground: self.ground.map(|(p, at)| Part { pic: make(p, "theme ground"), at }),
@@ -405,7 +429,7 @@ mod tests {
                 let (wx, wy) = at(&p.water.1);
                 for y in 0..p.water.0.height() {
                     let v = ((y as f32 + 1.) / s / p.water.1[3]).clamp(0., 1.);
-                    let d = (crate::live::water::ripple(v, t, p.water.1[3], p.swell) * s).round() as i32;
+                    let d = (crate::live::water::slide(p.look, p.water.1[1] + y as f32 / s, v, t, p.water.1[3], p.swell) * s).round() as i32;
                     for x in 0..p.water.0.width() {
                         let sx = x as i32 - d;
                         if sx >= 0 && (sx as u32) < p.water.0.width() {

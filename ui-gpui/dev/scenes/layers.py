@@ -1,7 +1,7 @@
 # Marks the parts of a redrawn picture that move on their own (scene/parts.rs, live/water.rs): everything standing in
-# front of the water in <g id="front">, and the film grain over everything as id="grain". A picture whose grass sways
-# also gets the grass and flowers that bend in the wind in <g id="sway"> and the near ground that hides their roots in
-# <g id="ground">. The water itself is what is left under them.
+# front of the water (or floating on it) in <g id="front">, and the film grain over everything, if it has one, as
+# id="grain". A picture whose grass sways also gets the grass and flowers that bend in the wind in <g id="sway"> and
+# the near ground that hides their roots in <g id="ground">. The water itself is what is left under them.
 # Run once per picture:
 #   python dev/scenes/layers.py dalat scenes/scene-dalat.svg
 import re, sys
@@ -24,6 +24,8 @@ PARTS = {
     "skylanterns": dict(front=650),
     "summer": dict(front=292),
     "valentine": dict(front=267),
+    "koipond": dict(front=164),
+    "waterlilies": dict(front=1992),
 }
 
 GRAIN = r'<rect width="1600" height="1000" filter="url\(#grain\)"[^>]*/>'
@@ -59,19 +61,18 @@ def main(name, path):
         if n != 1:
             sys.exit(f"{path}: painted glints not found")
     grain = re.search(GRAIN, s)
-    if not grain:
-        sys.exit(f"{path}: grain not found")
     at = lambda k: children(s)[p[k]] if isinstance(p[k], int) else s.index(p[k])
     cuts = [("front", at("front"))] + [(k, at(k)) for k in ("sway", "ground") if k in p]
-    ends = [c for _, c in cuts[1:]] + [grain.start()]
+    end = grain.start() if grain else s.rindex("</svg>")
+    ends = [c for _, c in cuts[1:]] + [end]
     assert all(a < b for (_, a), b in zip(cuts, ends)), "parts out of order"
     out, last = [], 0
     for (k, a), b in zip(cuts, ends):
         out += [s[last:a], f'<g id="{k}">', s[a:b], "</g>"]
         last = b
-    out += [f'<g id="grain">{grain.group(0)}</g>', s[grain.end():]]
+    out += [f'<g id="grain">{grain.group(0)}</g>', s[grain.end():]] if grain else [s[end:]]
     open(path, "w", encoding="utf-8", newline="").write("".join(out))
-    print(name, "split:", ", ".join(k for k, _ in cuts), "+ grain")
+    print(name, "split:", ", ".join(k for k, _ in cuts), "+ grain" if grain else "")
 
 
 if __name__ == "__main__":

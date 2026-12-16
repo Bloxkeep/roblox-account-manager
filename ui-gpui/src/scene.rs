@@ -11,7 +11,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{shell::Root, theme::Backdrop};
 
 mod parts;
-pub use parts::{Layers, Part, tall};
+pub use parts::{Layers, Look, Part, tall};
 
 /// What a picture is drawn for: the file, its pixels, the blur (device px), the veil over it, and the frosted copy's blur
 /// (device px, 0: none) and saturate (%). `whole`: the window's backdrop, drawn in the picture's own shape to cover
