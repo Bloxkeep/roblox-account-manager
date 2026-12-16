@@ -381,11 +381,12 @@ fn tracking_controls(root: &Root, cx: &mut Context<Root>) -> Div {
 /// read said "Can't read" on every game's page.
 fn collector_state(root: &Root, game: Option<(&game_stats::Store, i64)>) -> AnyElement {
     let now = crate::time::now_secs();
-    let mut seen = automatic::seen();
     let mine = game.filter(|(_, place)| *place > 0);
-    if let Some((store, place)) = mine {
-        seen.retain(|s| s.place == place || store.same_game(Some(s.place), place));
-    }
+    let seen = match mine {
+        Some((store, place)) => seen_in(root, store, place),
+        None => automatic::seen(),
+    };
+    let playing = mine.is_some_and(|(store, place)| !players_in(root, store, place).is_empty());
     // (A window whose last read failed isn't receiving, whatever it sent before it.)
     let fresh = seen.iter().filter(|s| s.error.is_none() && s.sent_at.is_some_and(|t| now - t <= 90)).count();
     let last = seen.iter().filter_map(|s| s.sent_at).max();
@@ -400,7 +401,7 @@ fn collector_state(root: &Root, game: Option<(&game_stats::Store, i64)>) -> AnyE
         (root.tr("gs.noNumbers"), WARN)
     } else if failing.is_some() {
         (root.tr("gs.cantRead"), WARN)
-    } else if !seen.is_empty() {
+    } else if !seen.is_empty() || playing {
         // (Roblox found; its game being read for the first time.)
         (root.tr("gs.readingGame"), MUTED)
     } else if mine.is_some() {
@@ -413,6 +414,35 @@ fn collector_state(root: &Root, game: Option<(&game_stats::Store, i64)>) -> AnyE
         Some(why) => div().id("gs-collector").min_w_0().child(said).tooltip(move |_, cx| cx.new(|_| Tip(why.clone().into())).into()).into_any_element(),
         None => said.into_any_element(),
     }
+}
+
+/// The Roblox user ids of the vault's accounts in a game now.
+fn players_in(root: &Root, store: &game_stats::Store, place: i64) -> Vec<i64> {
+    root.accounts().iter().filter(|v| acc::in_game(v) && store.same_game(acc::game_place(v), place)).map(user_of).collect()
+}
+
+/// What the collector says of the Roblox windows in a game: by the place it read, or by the account (a window it
+/// couldn't read may come without its place).
+fn seen_in(root: &Root, store: &game_stats::Store, place: i64) -> Vec<automatic::Seen> {
+    let players = players_in(root, store, place);
+    let mut seen = automatic::seen();
+    seen.retain(|s| s.place == place || store.same_game(Some(s.place), place) || (s.place <= 0 && players.contains(&s.user)));
+    seen
+}
+
+/// A game's page with nothing read from it: why, in place of an empty table.
+fn nothing_read(root: &Root, store: &game_stats::Store, place: i64) -> Div {
+    let none_there = place > 0 && seen_in(root, store, place).iter().any(|s| s.error.as_deref().is_some_and(|e| e.starts_with("No readable")));
+    let (title, text) = if none_there { ("gs.noNumbersTitle", "gs.noNumbersText") } else { ("gs.nothingYetTitle", "gs.nothingYetText") };
+    div()
+        .pt(px(56.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(8.))
+        .child(div().mb(px(6.)).child(mark_chip("trendUp", if none_there { WARN } else { FACE }, 48.)))
+        .child(div().text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).child(root.tr(title)))
+        .child(div().max_w(px(480.)).text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).text_center().child(root.tr(text)))
 }
 
 /// The page's own scroll (a game's setup keeps the list's place while one number is open in its stead).
@@ -666,6 +696,9 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     page = page.child(toolbar(root, store, place, &picked, span_i, muted, cx));
     if muted {
         page = page.child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.tr("gs.notTrackedNote")));
+    }
+    if rows.is_empty() && !muted {
+        return page.child(nothing_read(root, store, place));
     }
     if has_text {
         let profile = game_stats::items::with_bags(&picked, |bags| profile_values(&rows, &names, &shapes, bags));
