@@ -1428,16 +1428,12 @@ impl ShellForm {
             return;
         };
         self.opening.set(true);
-        let origin = win_form::client_origin(self.handle);
-        let csize = win_form::client_size(self.handle);
-        let client = Rect::new(origin.x - frame.x, origin.y - frame.y, csize.width, csize.height);
         // Windows 11 rounds a window that isn't maximised and draws its hairline.
         let round = self.window_state() == WindowState::Normal && ui::windows_build() >= 22000;
         let theme = themes::current();
         let argb = |c: themes::Color| 0xFF00_0000 | (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32;
         // (The stand-in is the window's ground alone, as the cover is: the opening is the interface's.)
-        let draw = |_: &mut super::win_kit::Picture, _: Rect| {};
-        let plate = WindowOpening::plate(frame.size(), client, argb(theme.background), argb(theme.line), if round { self.ldu(8) } else { 0 }, &draw);
+        let plate = WindowOpening::plate(frame.size(), argb(theme.background), argb(theme.line), if round { self.ldu(8) } else { 0 });
         match WindowOpening::new(frame, plate) {
             Ok(mut stand_in) => {
                 stand_in.grow(self.handle);

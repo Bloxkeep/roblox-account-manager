@@ -21,23 +21,33 @@ use windows_sys::Win32::{
 
 use super::{
     base::{Fail, Res},
-    win_kit::{Picture, Rect, Size, hwnd, wide},
+    win_kit::{Rect, Size, hwnd, wide},
 };
 
 pub const GROW_MS: f64 = 420.0;
 const FROM: f64 = 0.86;
 
 pub struct WindowOpening {
-    plate: Picture,
+    plate: Plate,
     /// The window's frame with room around it for the overshoot (which was cut off at the window's edges).
     frame: Rect,
     dc: isize,
     dib: isize,
     old: isize,
     bits: *mut u32,
-    /// Drawn here, then copied into the surface Windows shows.
-    canvas: Picture,
     handle: isize,
+}
+
+/// The window as it will look at full size: its size, colour, and rounded corners and hairline when `radius` is above
+/// 0 (colours premultiplied). Only that: each size of the opening is drawn from it straight into the surface Windows
+/// shows (`frame`). It was a picture the window's size, scaled each frame into a second as big before being copied
+/// there: some 30 MB held while a big window came up (error.log's heap holders at start).
+#[derive(Clone, Copy)]
+pub struct Plate {
+    size: Size,
+    back: [f64; 4],
+    line: [f64; 4],
+    radius: f64,
 }
 
 unsafe extern "system" fn opening_proc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -48,7 +58,7 @@ unsafe extern "system" fn opening_proc(h: HWND, msg: u32, wparam: WPARAM, lparam
 impl WindowOpening {
     /// `frame`: where the window shows on screen, without its unseen borders (device pixels).
     /// `plate`: the window as it will look at full size (`plate`).
-    pub fn new(frame: Rect, plate: Picture) -> Res<WindowOpening> {
+    pub fn new(frame: Rect, plate: Plate) -> Res<WindowOpening> {
         let frame = frame.inflated((frame.width as f64 * 0.01).ceil() as i32 + 2, (frame.height as f64 * 0.01).ceil() as i32 + 2);
         // SAFETY: a 32-bit top-down DIB section in a memory DC, and a layered popup window; all freed in Drop.
         unsafe {
@@ -128,44 +138,15 @@ impl WindowOpening {
                 dib: dib as isize,
                 old: old as isize,
                 bits: bits as *mut u32,
-                canvas: Picture::new(frame.width, frame.height),
                 handle: handle as isize,
             })
         }
     }
 
-    /// The window as it will look: its colour, rounded corners and hairline (when `radius` is above 0), and what
-    /// `draw_client` puts in the client area (relative to the frame). Colours are 0xAARRGGBB, not premultiplied.
-    /// PORT: GDI+'s anti-aliased FillPath/DrawPath are drawn here by each pixel's distance to the rounded edge.
-    pub fn plate(size: Size, client: Rect, back: u32, line: u32, radius: i32, draw_client: &dyn Fn(&mut Picture, Rect)) -> Picture {
-        let mut plate = Picture::new(size.width, size.height);
-        // Rounded(new RectangleF(.5f, .5f, size.Width - 1, size.Height - 1), radius).
-        let (rx, ry, rw, rh) = (0.5f64, 0.5f64, (size.width - 1) as f64, (size.height - 1) as f64);
-        let (hx, hy) = (rw / 2.0, rh / 2.0);
-        let (cx, cy) = (rx + hx, ry + hy);
-        let rad = if radius <= 0 { 0.0 } else { (radius as f64).min(hx).min(hy) };
-        let back = premul(back);
-        let line = premul(line);
-        for y in 0..size.height {
-            for x in 0..size.width {
-                // The distance from the pixel's middle to the rounded rectangle's edge (below 0 inside).
-                let (px, py) = (x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
-                let (qx, qy) = (px.abs() - (hx - rad), py.abs() - (hy - rad));
-                let d = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - rad;
-                let fill = (0.5 - d).clamp(0.0, 1.0);
-                let mut out = [back[0] * fill, back[1] * fill, back[2] * fill, back[3] * fill];
-                if radius > 0 {
-                    let stroke = (1.0 - d.abs()).clamp(0.0, 1.0);
-                    let la = line[3] * stroke;
-                    for k in 0..4 {
-                        out[k] = line[k] * stroke + out[k] * (1.0 - la);
-                    }
-                }
-                plate.set(x, y, pack(out));
-            }
-        }
-        draw_client(&mut plate, client);
-        plate
+    /// The window as it will look: `size`, its colour, and its rounded corners and hairline (when `radius` is above
+    /// 0). Colours are 0xAARRGGBB, not premultiplied.
+    pub fn plate(size: Size, back: u32, line: u32, radius: i32) -> Plate {
+        Plate { size, back: premul(back), line: premul(line), radius: radius.max(0) as f64 }
     }
 
     /// Size (1 = full) and opacity (0–1) at `ms` into the opening.
@@ -178,25 +159,49 @@ impl WindowOpening {
         (FROM + (1.0 - FROM) * back, 1.0 - (1.0 - fade).powi(3))
     }
 
-    /// Draws the plate at `scale` around the middle of `target` (CompositingMode.SourceCopy over a cleared canvas,
-    /// bilinear, pixels offset by half).
-    pub fn frame(canvas: &mut Picture, plate: &Picture, target: Size, scale: f64) {
+    /// Draws the plate at `scale` around the middle of `target` into `canvas` (`target`'s pixels, top down, cleared
+    /// first). PORT: GDI+'s anti-aliased FillPath/DrawPath, drawn by each pixel's distance to the rounded edge of the
+    /// plate as scaled (it was the plate's picture scaled, bilinear: the same rectangle, its hairline as sharp).
+    pub fn frame(canvas: &mut [u32], target: Size, plate: &Plate, scale: f64) {
         canvas.fill(0);
-        let w = plate.width as f64 * scale;
-        let h = plate.height as f64 * scale;
-        let (left, top) = ((target.width as f64 - w) / 2.0, (target.height as f64 - h) / 2.0);
+        let (pw, ph) = (plate.size.width as f64, plate.size.height as f64);
+        let (w, h) = (pw * scale, ph * scale);
         if w <= 0.0 || h <= 0.0 {
             return;
         }
+        let (left, top) = ((target.width as f64 - w) / 2.0, (target.height as f64 - h) / 2.0);
+        // Rounded(new RectangleF(.5f, .5f, size.Width - 1, size.Height - 1), radius), scaled.
+        let (hx, hy) = ((pw - 1.0) * scale / 2.0, (ph - 1.0) * scale / 2.0);
+        let (cx, cy) = (left + 0.5 * scale + hx, top + 0.5 * scale + hy);
+        let rad = (plate.radius * scale).min(hx).min(hy);
+        let round = plate.radius > 0.0;
+        let inside = pack(plate.back);
         let x0 = left.floor().max(0.0) as i32;
-        let x1 = ((left + w).ceil() as i32).min(canvas.width);
+        let x1 = ((left + w).ceil() as i32).min(target.width);
         let y0 = top.floor().max(0.0) as i32;
-        let y1 = ((top + h).ceil() as i32).min(canvas.height);
+        let y1 = ((top + h).ceil() as i32).min(target.height);
         for y in y0..y1 {
-            let v = (y as f64 + 0.5 - top) / h * plate.height as f64 - 0.5;
+            let qy = (y as f64 + 0.5 - cy).abs() - (hy - rad);
+            let row = &mut canvas[(y * target.width) as usize..((y + 1) * target.width) as usize];
             for x in x0..x1 {
-                let u = (x as f64 + 0.5 - left) / w * plate.width as f64 - 0.5;
-                canvas.set(x, y, bilinear(plate, u, v));
+                let qx = (x as f64 + 0.5 - cx).abs() - (hx - rad);
+                // The distance from the pixel's middle to the rounded rectangle's edge (below 0 inside).
+                let d = if qx <= 0.0 && qy <= 0.0 { qx.max(qy) - rad } else { (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - rad };
+                if d <= -1.0 {
+                    row[x as usize] = inside;
+                    continue;
+                }
+                let fill = (0.5 - d).clamp(0.0, 1.0);
+                let back = plate.back;
+                let mut out = [back[0] * fill, back[1] * fill, back[2] * fill, back[3] * fill];
+                if round {
+                    let stroke = (1.0 - d.abs()).clamp(0.0, 1.0);
+                    let la = plate.line[3] * stroke;
+                    for k in 0..4 {
+                        out[k] = plate.line[k] * stroke + out[k] * (1.0 - la);
+                    }
+                }
+                row[x as usize] = pack(out);
             }
         }
     }
@@ -211,11 +216,9 @@ impl WindowOpening {
         loop {
             let ms = clock.elapsed().as_secs_f64() * 1000.0;
             let (scale, alpha) = WindowOpening::pose(ms);
-            WindowOpening::frame(&mut self.canvas, &self.plate, self.frame.size(), scale);
-            // SAFETY: the DIB section holds frame.width × frame.height pixels, as the canvas does.
-            unsafe {
-                std::ptr::copy_nonoverlapping(self.canvas.pixels.as_ptr(), self.bits, self.canvas.pixels.len());
-            }
+            // SAFETY: the DIB section holds frame.width × frame.height pixels, top down, ours until Drop.
+            let canvas = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.frame.width * self.frame.height) as usize) };
+            WindowOpening::frame(canvas, self.frame.size(), &self.plate, scale);
             self.show((alpha * 255.0).round() as u8);
             if !shown {
                 const SW_SHOWNOACTIVATE: i32 = 4;
@@ -280,23 +283,3 @@ fn pack(c: [f64; 4]) -> u32 {
     (b(c[3]) << 24) | (b(c[0]) << 16) | (b(c[1]) << 8) | b(c[2])
 }
 
-/// The plate at a point between pixels: the four around it weighed by distance, transparent outside.
-fn bilinear(plate: &Picture, u: f64, v: f64) -> u32 {
-    let (x0, y0) = (u.floor() as i32, v.floor() as i32);
-    let (fx, fy) = (u - x0 as f64, v - y0 as f64);
-    let at = |x: i32, y: i32| -> [f64; 4] {
-        if x < 0 || y < 0 || x >= plate.width || y >= plate.height {
-            return [0.0; 4];
-        }
-        let p = plate.get(x, y);
-        [((p >> 16) & 0xFF) as f64, ((p >> 8) & 0xFF) as f64, (p & 0xFF) as f64, ((p >> 24) & 0xFF) as f64]
-    };
-    let (a, b, c, d) = (at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1));
-    let mut out = [0f64; 4];
-    for k in 0..4 {
-        let top = a[k] * (1.0 - fx) + b[k] * fx;
-        let bottom = c[k] * (1.0 - fx) + d[k] * fx;
-        out[k] = (top * (1.0 - fy) + bottom * fy) / 255.0;
-    }
-    pack(out)
-}
