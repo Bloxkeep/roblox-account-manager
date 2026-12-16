@@ -5544,7 +5544,7 @@ impl Live {
 fn shot_live(r: &Root, kind: &str) -> pages::games::Live {
     let join = pages::games::LiveAct::Join { acc: String::new(), place: 2753915549, job: "x".into(), user: 1, name: "minh".into() };
     let (icon, tone, title, sub, act, busy) = match kind {
-        "friend" => ("users", OK, "Minh".to_string(), r.i18n.tv("live.inGame", &[("game", "Blox Fruits")]), Some(join), false),
+        "friend" => ("users", OK, "Minh".to_string(), r.i18n.tv("live.inGame", &[("game", std::env::var("BLOXKEEP_SHOT_LIVE_GAME").as_deref().unwrap_or("Blox Fruits"))]), Some(join), false),
         "item" => ("tag", OK, "Valkyrie Helm".to_string(), "1,200 \u{2192} 950 R$".to_string(), Some(pages::games::LiveAct::Watching), false),
         "done" => ("check", OK, "Skybox Collection".to_string(), r.i18n.tv("mods.added", &[("n", "54")]), Some(pages::games::LiveAct::Mods), false),
         _ => ("layers", TEXT_2, "Skybox Collection".to_string(), r.tr("live.installing"), None, true),

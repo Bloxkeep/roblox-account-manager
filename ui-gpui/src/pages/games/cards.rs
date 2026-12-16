@@ -63,7 +63,7 @@ pub(super) fn grid(root: &Root, all: &[Game], width: f32, cx: &mut Context<Root>
         .child(
             div()
                 // (In a window that isn't small the capsule stands in the header's middle: the box ends before it.)
-                .w(px(if narrow { 220. } else { beside_island(inner).clamp(150., 280.) }))
+                .w(px(if narrow { 220. } else { beside_island(inner).clamp(super::SEARCH_LEAST, super::SEARCH_MOST) }))
                 .min_w(px(150.))
                 .flex_shrink(1.)
                 .child(field(&root.game_search, Some("search"))),

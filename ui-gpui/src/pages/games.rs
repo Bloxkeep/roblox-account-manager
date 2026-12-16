@@ -184,6 +184,10 @@ thread_local! {
     /// The capsule's moment as drawn: the one shown (kept after it ends, to close with), its own width as last laid
     /// out, and the box's width on its spring (width, speed, when last stepped).
     static LIVE_BOX: std::cell::RefCell<LiveBox> = const { std::cell::RefCell::new(LiveBox { shown: None, own: 0., w: 0., v: 0., at: None }) };
+    /// What the moment adds to the capsule's width for the page beside it (`island_width`): opening, its whole width
+    /// at once (the page makes room before it has grown into it); closing, the width still shown (the page takes the
+    /// room back once it is gone). And whether it is still moving.
+    static LIVE_ROOM: std::cell::Cell<(f32, bool)> = const { std::cell::Cell::new((0., false)) };
 }
 
 struct LiveBox {
@@ -295,10 +299,11 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
             }
             // A page laid out by the capsule's width (`beside_island`) is drawn again once it stands still at another
             // width: the capsule moves in a part of its own, not the page's.
+            let live_moving = LIVE_ROOM.get().1;
             if !moving
                 && !moved
                 && let Some(w) = island_width()
-                && (w - PAGE_ISLAND_W.get()).abs() > 0.5
+                && (w > PAGE_ISLAND_W.get() + 0.5 || (!live_moving && (w - PAGE_ISLAND_W.get()).abs() > 0.5))
             {
                 crate::shell::parts::page_next_frame(window);
             }
@@ -448,6 +453,14 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
     // past its words), the last moment still in it as it closes; a new one in place of another changes width from
     // where it stands. Its own width comes from its last layout (nothing yet: it opens from 0).
     let open = root.games.live.as_ref().filter(|l| l.busy || l.at.elapsed() < LIVE_FOR || (cfg!(feature = "shot") && std::env::var_os("BLOXKEEP_SHOT_LIVE_SHUT").is_none())).cloned();
+    // The room the row leaves it: the capsule moved as far left as it goes (island_left), less what stands at its right
+    // (the search box at its least). In a small window the capsule stands in the row's line and takes its own room.
+    let room = {
+        let (row, steady) = (ROW_W.get(), STEADY_W.get());
+        if row.is_nan() || steady.is_nan() { f32::INFINITY } else { row - crate::theme::PAGE_X - SEARCH_LEAST - BESIDE_GAP - LEFT_LEAST - steady }
+    };
+    // (Too little for a face, a few letters and its button: not shown.)
+    let open = open.filter(|_| room >= 120.);
     let now = std::time::Instant::now();
     let (l, w, own, moving) = LIVE_BOX.with(|b| {
         let mut b = b.borrow_mut();
@@ -459,11 +472,18 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
         let to = if opening { b.own } else { 0. };
         let (mut w, mut v) = (b.w, b.v);
         // (Still being laid out the first time: kept shut a frame, then it opens to what it measured.)
-        let moving = spring_step(&mut w, &mut v, to, 220., 30., dt) || (opening && b.own == 0.);
+        #[allow(unused_mut)]
+        let mut moving = spring_step(&mut w, &mut v, to, 220., 30., dt) || (opening && b.own == 0.);
+        // (A shot draws a few frames only: it shows the moment where the spring ends.)
+        #[cfg(feature = "shot")]
+        if b.own > 0. {
+            (w, v, moving) = (to, 0., false);
+        }
         (b.w, b.v, b.at) = (w, v, moving.then_some(now));
         if !opening && !moving {
             b.shown = None;
         }
+        LIVE_ROOM.set((if opening { b.own.max(w) } else { w }, moving));
         b.shown.clone().map(|l| (l, w, b.own, moving))
     })?;
     let l = &l;
@@ -497,9 +517,11 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
         .whitespace_nowrap()
         .text_size(px(T_M))
         // (One size for both: the smaller second half sat lower than the name and looked unfinished.)
-        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(l.title.clone()))
+        .child(div().min_w_0().flex_shrink_0().max_w(px(160.)).truncate().font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(l.title.clone()))
         .child(div().min_w_0().max_w(px(240.)).truncate().text_color(c(MUTED)).child(l.sub.clone()));
     let mut part = hot("rbx-live")
+        // (The hairline before it takes 13 of the room.)
+        .when(room.is_finite(), |d| d.max_w(px(room - 13.)))
         .h(px(32.))
         .pl(px(4.))
         .pr(px(if join { 3. } else { 12. }))
@@ -611,28 +633,41 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
     )
 }
 
-/// The room a header `width` wide has at each side of the capsule in its middle (as it was last drawn; about 410 px
-/// before that): what stands there is given no more, or the capsule lay over it (the search box in a window about
-/// 1100 px wide, the shots of 2026-11-18).
-pub fn beside_island(width: f32) -> f32 {
+/// The room a header `inner` wide (inside its edges, PAGE_X each side) has at the capsule's right, less the gap
+/// before what stands there: Games' search box is given no more, or the capsule lay over it (the shots of 2026-11-18).
+pub fn beside_island(inner: f32) -> f32 {
     let island = island_width().unwrap_or(410.);
     PAGE_ISLAND_W.set(island);
-    let left = island_left(width, island);
-    (left.min(width - left - island) - 12.).max(0.)
+    let row = inner + 2. * crate::theme::PAGE_X;
+    (row - crate::theme::PAGE_X - island_left(row, island) - island - BESIDE_GAP).max(0.)
 }
 
-/// Where the capsule `island` wide starts in a row `width` wide: where its steady width (STEADY_W) is centred, moved
-/// left only as far as it must to stay in the row.
+/// Where the capsule `island` wide starts in a header row `width` wide (its edges included): its steady width
+/// (STEADY_W) centred while there is room; a wider one (an open moment) moves left so the search box keeps all its
+/// width, but no further than the Roblox wordmark (`brand`) and a gap.
 fn island_left(width: f32, island: f32) -> f32 {
     let steady = STEADY_W.get();
     let steady = if steady.is_nan() { island } else { steady };
-    ((width - steady) / 2.).min(width - island).max(0.)
+    let centred = (width - steady) / 2.;
+    let keeps_search = width - crate::theme::PAGE_X - SEARCH_MOST - BESIDE_GAP - island;
+    centred.min(keeps_search).max(LEFT_LEAST).min((width - island).max(0.)).max(0.)
 }
+
+/// The furthest left the capsule starts: the page's edge, the wordmark (22 high) and a gap.
+const LEFT_LEAST: f32 = crate::theme::PAGE_X + 22. * 5.14 + 24.;
+/// Games' search box at its widest (cards.rs).
+pub const SEARCH_MOST: f32 = 280.;
 
 /// The capsule's width as it was last drawn.
 fn island_width() -> Option<f32> {
-    VIEW_SPOTS.with(|s| s.borrow().last().map(|l| l.0 + l.1 + 8.))
+    let (live, _) = LIVE_ROOM.get();
+    VIEW_SPOTS.with(|s| s.borrow().last().map(|l| l.0 + l.1 + 8. + live))
 }
+
+/// What a header row keeps at the capsule's right for its own: Games' search box at its least (cards.rs) and the gap
+/// before it. The moment grows no further: past it, the capsule lay over the search box.
+pub const SEARCH_LEAST: f32 = 150.;
+const BESIDE_GAP: f32 = 12.;
 
 /// Where the capsule stands over a wide page, in the window: its header's row, what of the window the page shows
 /// there, and how faded the page is drawn there (it steps in on a fade, `step_in`, and the app comes in on one).
@@ -652,6 +687,8 @@ thread_local! {
     static FRAME_AT: std::cell::Cell<Point<Pixels>> = const { std::cell::Cell::new(Point { x: Pixels::ZERO, y: Pixels::ZERO }) };
     /// The capsule's width the page last drawn was laid out by (`beside_island`), NaN when it used none.
     static PAGE_ISLAND_W: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::NAN) };
+    /// The width of the header row the capsule is drawn over (NaN: in the row's line, in a small window).
+    static ROW_W: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::NAN) };
 }
 
 /// The capsule over a header row, in its middle: the row must be `.relative()`.
@@ -665,6 +702,7 @@ pub fn island(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     // the search box and the buttons at the right (860 px wide, 2026-11-15). It takes its room in the row there, so it
     // is the page's own.
     if root.narrow.get() {
+        ROW_W.set(f32::NAN);
         return div().flex_none().child(views(root, cx));
     }
     div().absolute().inset_0().child(canvas(|row, window, _| SLOT.set(Some(Slot { row, mask: window.content_mask().bounds, opacity: window.element_opacity() })), |_, _, _, _| {}).size_full())
@@ -721,8 +759,10 @@ pub fn island_over(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                     .flex()
                     .items_center()
                     .map(|d| {
-                        let v = views(root, cx);
+                        // (The row's width first: the moment sizes itself by it.)
                         let w = f32::from(row.size.width);
+                        ROW_W.set(w);
+                        let v = views(root, cx);
                         d.pl(px(island_left(w, island_width().unwrap_or(STEADY_W.get())))).child(v)
                     }),
             )
