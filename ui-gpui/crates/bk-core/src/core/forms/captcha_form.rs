@@ -145,6 +145,15 @@ const SPOOF_SCRIPT: &str = r#"(() => {
     }
   });
   try { Object.defineProperty(Notification, 'permission', { get: () => 'default' }); } catch {}
+  if (!navigator.connection) {
+    Object.defineProperty(navigator, 'connection', { get: () => ({ effectiveType: '4g', rtt: 50, downlink: 10, saveData: false }) });
+  }
+  if (!navigator.deviceMemory) Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 });
+  for (const k of Object.getOwnPropertyNames(window)) {
+    if (/^(cdc_|__webdriver_|calledSelenium|_phantom|__nightmare|_selenium|domAutomation|domAutomationController)/.test(k)) {
+      try { delete window[k]; } catch {}
+    }
+  }
   if (window.chrome && window.chrome.webview) {
     const wv = window.chrome.webview;
     delete window.chrome.webview;
@@ -970,6 +979,21 @@ impl CaptchaWindow {
         }
         let mouse = |kind: &str, x: f64, y: f64, held: bool| page_mouse(&core, kind, x, y, held);
 
+        // A few idle mouse moves on the page before heading for the button: the sensor watches from the moment it loads,
+        // and a cursor that only appears when the button does is a sign of a script.
+        let mut idle_x = rng.next_f64() * w.max(1) as f64;
+        let mut idle_y = rng.next_f64() * h.max(1) as f64;
+        for _ in 0..(3 + rng.next_range(0, 4)) {
+            if self.closing.get() { return None; }
+            let dx = (rng.next_f64() - 0.5) * 60.0;
+            let dy = (rng.next_f64() - 0.5) * 40.0;
+            idle_x = (idle_x + dx).clamp(10.0, (w - 10).max(11) as f64);
+            idle_y = (idle_y + dy).clamp(10.0, (h - 10).max(11) as f64);
+            mouse("mouseMoved", idle_x, idle_y, false);
+            captcha_sleep(40 + rng.next_range(0, 80) as u32).await;
+        }
+        captcha_sleep(100 + rng.next_range(0, 300) as u32).await;
+
         // Approach from a random point nearby along a curve, like a hand reaching for the button
         // rather than a cursor teleporting onto it.
         let angle = rng.next_f64() * std::f64::consts::TAU;
@@ -1045,6 +1069,13 @@ impl CaptchaWindow {
             mouse("mouseMoved", hx, hy, true);
         };
         mouse("mouseReleased", hx, hy, false);
+        // A hand lifting drifts the cursor a few pixels.
+        for _ in 0..(2 + rng.next_range(0, 3)) {
+            captcha_sleep(15 + rng.next_range(0, 25) as u32).await;
+            hx += (rng.next_f64() - 0.5) * 4.0;
+            hy += (rng.next_f64() - 0.3) * 3.0;
+            mouse("mouseMoved", hx, hy, false);
+        }
         let since = |t: Option<Instant>| t.map(|t| format!("{:.1} s", t.duration_since(held).as_secs_f32())).unwrap_or_else(|| "not seen".into());
         log::note(&format!(
             "Captcha: let go after {:.1} s ({why}); the fill began {} into the hold and spanned the button {} in; let go {} after that.",
@@ -1162,9 +1193,10 @@ fn page_mouse(core: &ICoreWebView2, kind: &str, x: f64, y: f64, held: bool) {
         "clickCount": if kind == "mouseMoved" { 0 } else { 1 },
         "pointerType": "mouse",
     });
-    // A pressed mouse button reads as pressure 0.5 to a page; without force a DevTools press reads 0.
+    // A pressed mouse button reads as pressure ~0.5 to a page; without force a DevTools press reads 0.
+    // A fixed 0.5 every time is a signal: real values vary with the hand's grip.
     if held {
-        params["force"] = json!(0.5);
+        params["force"] = json!(0.45 + (x * 7.0 + y * 3.0).sin().abs() * 0.1);
     }
     let params = params.to_string();
     let kind = kind.to_string();
