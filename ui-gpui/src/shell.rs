@@ -2924,8 +2924,13 @@ impl Root {
             self.opening_played += dt.min(OPENING_STEP_MS);
             self.opening_frames += 1;
         }
+        // (Told after this frame: a notify while Root itself is being drawn is lost, and the app came in only when
+        // something else changed Root, the logo standing alone for up to 14 s.)
         if was < crate::entrance::ASSEMBLED_MS && self.opening_played >= crate::entrance::ASSEMBLED_MS {
-            cx.notify();
+            let this = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            });
         }
     }
 
