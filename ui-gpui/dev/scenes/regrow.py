@@ -18,9 +18,10 @@ SCENES = {
     "snow": dict(sun=(384, 220), shadow="#9fb3d6", snow="#f4f7fc", ground="#eef2f9", length=0.45, shade="#7f95c2",
                  alpha=0.55, kinds=["spruce", "bare", "fir", "spruce", "bare", "fir", "spruce", "fir", "fir", "spruce"]),
     # Dalat: no old shadow; each tree starts at its trunk rect (one of these fills), all lit from the left.
-    # (Mostly broadleaves since 2026-12-16: a shore of pines read as a pine forest. One fir is left.)
+    # (Broadleaves: a shore of pines read as a pine forest. The last tree, at the right hill's very edge, stood off it
+    # over the water and is taken away: None.)
     "dalat": dict(sun=(480, 260), trunks=("#163832", "#1f4a40"), snow=None, ground="#173a34", length=0.35,
-                  shade="#08201c", alpha=0.4, kinds=["oak", "canopy", "umbrella", "oval", "birch", "oak", "poplar", "fir"],
+                  shade="#08201c", alpha=0.4, kinds=["oak", "canopy", "umbrella", "oval", "birch", "oak", "poplar", None],
                   lower={"oak": 0.58, "canopy": 0.55, "umbrella": 0.6, "oval": 0.72}),
 }
 
@@ -65,6 +66,9 @@ def run(name, path):
         base = y0 + h - 4
         H = base - top
         kind = cfg["kinds"][i % len(cfg["kinds"])]
+        if kind is None:
+            edits.append((sh.start(), end, ""))
+            continue
         if kind in ("bare", "birch"):
             H *= 0.8                               # a broadleaf in winter stands lower than the spruces
         H *= cfg.get("lower", {}).get(kind, 1.0)   # a broad crown at a pine's height dwarfed the shore
