@@ -225,6 +225,8 @@ pub(crate) fn games(root: &Root, store: &game_stats::Store) -> Vec<Game> {
         let name = acc::game_name(v).unwrap_or_else(|| root.i18n.tv("gs.place", &[("id", &place.to_string())]));
         out.push(Game { muted: store.muted.contains(&key), hidden: store.hidden.contains(&key), key, name, icon: acc::game_icon(v), accounts: 1, playing: 1, place });
     }
+    // The games being tracked now (an account playing them, tracking on) at the top; the rest keep their order.
+    out.sort_by_key(|g| !(g.playing > 0 && !g.muted));
     out
 }
 
