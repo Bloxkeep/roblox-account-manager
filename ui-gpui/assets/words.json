@@ -628,6 +628,7 @@
     "activity.played": "Played {t}",
     "activity.playingFor": "Playing for {t}",
     "activity.servers": "{n} servers",
+    "activity.servers1": "{n} server",
     "dur.hour": "{h} h {m} min",
     "nav.stats": "Statistics",
     "stats.title": "Statistics",

@@ -769,7 +769,7 @@ fn entry_details(root: &Root, e: &bk_base::reply::ActivityRow) -> Option<Div> {
         tags.push(if e.playing { tag("play", root.i18n.tv("activity.playingFor", &[("t", &t)]), Some(OK)) } else { tag("clock", root.i18n.tv("activity.played", &[("t", &t)]), None) });
     }
     if e.servers > 1 {
-        tags.push(tag("server", root.i18n.tv("activity.servers", &[("n", &e.servers.to_string())]), None));
+        tags.push(tag("server", root.i18n.tn("activity.servers", e.servers as i64, &[("n", &e.servers.to_string())]), None));
     }
     if let Some(p) = e.preset.clone() {
         tags.push(tag("layers", p, None));

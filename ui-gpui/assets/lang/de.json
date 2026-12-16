@@ -1244,6 +1244,7 @@
   "activity.played": "{t} gespielt",
   "activity.playingFor": "Spielt seit {t}",
   "activity.servers": "{n} Server",
+  "activity.servers1": "{n} Server",
   "empty.text": "Wähle, wie du dich anmeldest. Das machst du nur einmal pro Konto.",
   "empty.title": "Noch keine Konten",
   "err.draw": "Etwas wurde nicht angezeigt.",

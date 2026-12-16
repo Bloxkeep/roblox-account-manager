@@ -1257,6 +1257,7 @@
   "activity.played": "Jogou {t}",
   "activity.playingFor": "Jogando há {t}",
   "activity.servers": "{n} servidores",
+  "activity.servers1": "{n} servidor",
   "empty.text": "Escolha como entrar. Isso é feito só uma vez por conta.",
   "empty.title": "Nenhuma conta ainda",
   "err.draw": "Algo não carregou.",

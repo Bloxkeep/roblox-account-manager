@@ -1257,6 +1257,7 @@
   "activity.played": "A joué {t}",
   "activity.playingFor": "Joue depuis {t}",
   "activity.servers": "{n} serveurs",
+  "activity.servers1": "{n} serveur",
   "empty.text": "Choisissez comment vous connecter. Une seule fois par compte.",
   "empty.title": "Aucun compte pour l’instant",
   "err.draw": "Un élément ne s’est pas affiché.",
