@@ -128,7 +128,9 @@ const SLOW_AFTER: Duration = Duration::from_secs(20);
 const SPOOF_SCRIPT: &str = r#"(() => {
   const origUA = navigator.userAgent;
   const cleanUA = origUA.replace(/ Edg\/[\d.]+/g, '');
-  Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+  // Delete from the prototype so `'webdriver' in navigator` reads false, not just the getter returning undefined.
+  try { delete Object.getPrototypeOf(navigator).webdriver; } catch {}
+  try { delete Navigator.prototype.webdriver; } catch {}
   Object.defineProperty(navigator, 'userAgent', { get: () => cleanUA });
   Object.defineProperty(navigator, 'appVersion', { get: () => cleanUA.slice(8) });
   Object.defineProperty(navigator, 'vendor', { get: () => 'Google Inc.' });
@@ -264,6 +266,15 @@ impl CaptchaForm {
     /// Arkose Labs' FunCaptcha, on the site of the realm whose key it is (as the press-and-hold is).
     pub fn arkose(realm: &str, public_key: &str, blob: &str) -> CaptchaForm {
         CaptchaForm::new(realm::website(realm), arkose_page(public_key, blob), false)
+    }
+
+    /// A fingerprint test: opens the given URL (bot.sannysoft.com, creepjs, nowsecure.nl…) in the captcha window, with
+    /// the spoof script and UA override the real HUMAN flow uses, so the page shows exactly what a HUMAN sensor would
+    /// see. No Roblox relay, no auto-solve: closed by the person.
+    pub fn spoof_check(url: &str) -> CaptchaForm {
+        let mut form = CaptchaForm::new(url, url.to_string(), false);
+        form.title = format!("Fingerprint check — {url}");
+        form
     }
 
     /// HUMAN's press-and-hold, for the "captchav2" challenge with this id. `auto_solve`: Settings' "Auto-solve
@@ -588,11 +599,11 @@ impl CaptchaWindow {
                     &mut token,
                 )?;
             }
-            if self.relay_human {
-                devtools(&core, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": SPOOF_SCRIPT })).await;
-                let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-                devtools(&core, "Emulation.setUserAgentOverride", json!({ "userAgent": ua, "platform": "Win32" })).await;
-            }
+            // Mask WebView2's fingerprint for every captcha page: HUMAN and Arkose both score the browser before showing
+            // their puzzle, and the --captcha-spoof-check tool runs through the same path.
+            devtools(&core, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": SPOOF_SCRIPT })).await;
+            let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+            devtools(&core, "Emulation.setUserAgentOverride", json!({ "userAgent": ua, "platform": "Win32" })).await;
             // SAFETY: plain COM calls on the window thread.
             unsafe {
                 self.slow.start();

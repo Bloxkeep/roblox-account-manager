@@ -179,6 +179,15 @@ fn main() {
         video::clip_window_check(file, arg("--seconds").and_then(|s| s.parse().ok()).unwrap_or(30));
         return;
     }
+    // --captcha-spoof-check [URL]: opens the captcha window at a fingerprinting test page (bot.sannysoft.com by default,
+    // creepjs, nowsecure.nl…) with the HUMAN spoof active, so the person can see what the sensor would see.
+    #[cfg(feature = "core")]
+    if std::env::args().any(|a| a == "--captcha-spoof-check") {
+        let url = arg("--captcha-spoof-check").unwrap_or_else(|| "https://bot.sannysoft.com".into());
+        let form = core::forms::captcha_form::CaptchaForm::spoof_check(&url);
+        futures::executor::block_on(form.show_dialog(0));
+        return;
+    }
     // --clip-check FILE [--seconds N]: a game clip decoded as a tile plays it, to measure (video.rs).
     #[cfg(any(feature = "core", feature = "shot"))]
     if let Some(file) = arg("--clip-check") {
