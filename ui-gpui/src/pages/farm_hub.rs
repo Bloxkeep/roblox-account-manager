@@ -346,7 +346,8 @@ fn warn_ban(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     }
     #[cfg(not(feature = "shot"))]
     {
-        if r.page != crate::pages::Page::Farm || r.farm_hub.warned || r.locked() {
+        // (Not while the app is still coming in: a dialog over the start's opening. Said once it is over.)
+        if r.page != crate::pages::Page::Farm || r.farm_hub.warned || r.locked() || !r.entered {
             return;
         }
         r.farm_hub.warned = true;
