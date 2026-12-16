@@ -1,0 +1,100 @@
+//! A picture drawn split (scene/parts.rs): over its still, each frame, the water cut into rows each slid its own way
+//! (ripples coming toward us break the reflections up, more the nearer they are), the light on the water, what stands
+//! in front of the water laid back over the rows, the grass and flowers bent by the wind, and the ground over their
+//! roots. A picture not split (still being drawn, or blurred) gets only the light on its water.
+use gpui_kit::*;
+
+use super::{Cv, H, W, scenes_a};
+use crate::scene::{Layers, Part};
+
+/// The water's rows, in device pixels: a row of one pixel, its own slide, reads as water; two are as good and half the
+/// work.
+const ROW: f32 = 2.;
+
+pub(super) fn paint(c: &mut Cv, l: Option<&Layers>, id: &str, t: f32) {
+    if let Some(l) = l {
+        water(c, &l.water, t);
+    }
+    if let Some(light) = scenes_a::on_water(id) {
+        let (o, f) = (c.p.o, c.f);
+        c.p.o = point(o.x + px(f.ox), o.y + px(f.oy));
+        light(c.p, t, W * f.s, H * f.s, f.s);
+        c.p.o = o;
+    }
+    if let Some(l) = l {
+        lay(c, &l.front, &l.front.at, 0.);
+        grass(c, l, t);
+        if let Some(g) = &l.ground {
+            lay(c, g, &g.at, 0.);
+        }
+    }
+}
+
+/// Where a box of the picture is in the window.
+fn place(c: &Cv, r: &[f32; 4], dx: f32) -> Bounds<Pixels> {
+    let f = c.f;
+    c.p.bx(f.ox + (r[0] + dx) * f.s, f.oy + r[1] * f.s, r[2] * f.s, r[3] * f.s)
+}
+
+/// The part of `part` inside the box `r` of the picture, its picture moved `dx` picture px across.
+fn lay(c: &mut Cv, part: &Part, r: &[f32; 4], dx: f32) {
+    let (shown, whole) = (place(c, r, 0.), place(c, &part.at, dx));
+    let _ = c.p.w.paint_image(shown, whole, Corners::default(), part.pic.clone(), 0, false);
+}
+
+/// How far the water's row `v` of the way from the far shore (0) to us (1) is slid at `t` (picture px).
+///
+/// Ripples run toward us in rows level with the shore, each wave as long on the water wherever it is: seen in
+/// perspective, a wave near us spans many rows and far away less than one. A wave of length `l` (picture px where
+/// the water meets us) has gone `K / l` turns by row `v`, K = 2π·H·(1+C)² and the way down counted as
+/// 1/C − 1/(v+C) (the integral of one over a wavelength shrinking as (v+C)² toward the far shore). Where a wave gets
+/// shorter than a row or two it stops being a wave and is let go (`fade`); what is left there is a slow shimmer, each
+/// row swinging on its own a pixel or so, as far water does.
+pub(crate) fn ripple(v: f32, t: f32) -> f32 {
+    const C: f32 = 0.08;
+    /// The water's height from the far shore to us (picture px), as the parts cut it.
+    const H: f32 = 232.;
+    let down = 1. / C - 1. / (v + C);
+    let turns = |l: f32| std::f32::consts::TAU * H * (1. + C) * (1. + C) / l;
+    // How fast a wave of length `l` turns from one row to the next at `v` (radians a picture px): past one, rows
+    // sample it at random; gone by about one and a half.
+    let fade = |l: f32| (1.6 - turns(l) / ((v + C) * (v + C) * H)).clamp(0., 1.);
+    let wave = |l: f32, speed: f32, at: f32| fade(l) * (turns(l) * down - speed * t + at).sin();
+    // Calmer and rougher bands, long, coming in with the waves.
+    let rough = 0.5 + 0.5 * wave(70., 0.6, 0.).max(-1.);
+    let near = 7. * v.powf(1.3) * (0.35 + 0.65 * rough);
+    let shimmer = 0.9 * v.powf(0.6) * (turns(2.5) * down - 1.1 * t).sin();
+    near * (0.6 * wave(16., 1.9, 0.) + 0.4 * wave(6.5, 2.7, 0.7)) + shimmer
+}
+
+fn water(c: &mut Cv, part: &Part, t: f32) {
+    let sf = c.p.w.scale_factor();
+    let all = place(c, &part.at, 0.);
+    let (top, foot) = ((f32::from(all.origin.y) * sf).round(), (f32::from(all.origin.y + all.size.height) * sf).round());
+    let to_pic = |y: f32| (y / sf - f32::from(c.p.o.y) - c.f.oy) / c.f.s;
+    let mut y = top;
+    while y < foot {
+        let next = (y + ROW).min(foot);
+        let v = ((to_pic((y + next) / 2.) - part.at[1]) / part.at[3]).clamp(0., 1.);
+        let row = Bounds::new(point(all.origin.x, px(y / sf)), size(all.size.width, px((next - y) / sf)));
+        let _ = c.p.w.paint_image(row, place(c, &part.at, ripple(v, t)), Corners::default(), part.pic.clone(), 0, false);
+        y = next;
+    }
+}
+
+/// How far the plants at `x`, `above` picture px over their ground, are bent at `t` (picture px). The wind comes from
+/// the left, as the clouds go: gusts run across the field left to right and lean everything on their way, and the
+/// stems flutter less in between. Bending grows faster than height, as a stem's tip swings most.
+pub(crate) fn bend(x: f32, above: f32, t: f32) -> f32 {
+    let gust = 0.5 + 0.5 * (t * 0.55 - x * 0.0045).sin();
+    let flutter = 0.6 * (t * 2.1 + x * 0.013).sin() + 0.4 * (t * 3.4 + x * 0.009 + 1.1).sin();
+    // (At most REACH: 7 + 2.2.)
+    crate::scene::tall(above) * (7. * gust * gust + 2.2 * flutter)
+}
+
+fn grass(c: &mut Cv, l: &Layers, t: f32) {
+    for r in &l.tiles {
+        let (x, y) = (r[0] + r[2] / 2., r[1] + r[3] / 2.);
+        lay(c, &l.sway, r, bend(x, l.root(x) - y, t));
+    }
+}

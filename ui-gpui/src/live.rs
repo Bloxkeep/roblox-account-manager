@@ -21,6 +21,7 @@ mod scenes_d;
 mod scenes_e;
 mod scenes_f;
 mod scenes_g;
+pub(crate) mod water;
 
 const W: f32 = 1600.;
 const H: f32 = 1000.;
@@ -317,7 +318,7 @@ pub fn stop() {
 pub fn layer(id: &'static str) -> AnyElement {
     canvas(
         |_, _, _| {},
-        move |bounds: Bounds<Pixels>, _, window, _| {
+        move |bounds: Bounds<Pixels>, _, window, cx| {
             let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             let s = (bw / W).max(bh / H);
             let fit = Fit { s, ox: (bw - W * s) / 2., oy: (bh - H * s) / 2. };
@@ -337,6 +338,8 @@ pub fn layer(id: &'static str) -> AnyElement {
                 }
             });
             let run = running(window);
+            // (A picture drawn split: its water, light, grass and ground drawn here: water.rs.)
+            let parts = crate::scene::layers(cx);
             LIVE.with(|l| {
                 let mut l = l.borrow_mut();
                 if l.as_ref().is_none_or(|l| l.id != id) {
@@ -354,6 +357,7 @@ pub fn layer(id: &'static str) -> AnyElement {
                     let mut pen = Pen { w: win, o: bounds.origin };
                     let mut c = Cv { p: &mut pen, f: fit };
                     live.fx.frame(&mut c, live.t, dt, &pointer);
+                    water::paint(&mut c, parts.as_deref(), id, live.t);
                 });
             });
         },

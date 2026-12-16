@@ -71,10 +71,10 @@ fn stratus(p: &mut Pen, x: f32, y: f32, l: f32, k: f32, body: u32, rim: u32, a: 
 // ───────────────────────── Sunset ─────────────────────────
 
 const SU_SUN: (f32, f32) = (0.57, 0.60);
+/// The far shore: where the lake's water begins.
 const SU_SEA: f32 = 0.73;
 
 fn sunset(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
-    let (sx, sea) = (w * SU_SUN.0, hgt * SU_SEA);
     twinkles(p, t, w, hgt * 0.3, 26, 7, k, 0xf6f2e4, 0.7);
     for i in 0..5u32 {
         let fi = i as f32;
@@ -85,7 +85,37 @@ fn sunset(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
         stratus(p, x, y, l, k, mix(0x5c2c5e, 0xa85068, warm), mix(0xc87080, 0xf5a87c, warm), 0.75);
     }
     super::scenes::birds(p, t * 0.5, w * 0.30, hgt * 0.36, 4, 8. * k, 0x2a1536, 0.7, 21);
-    glints(p, t, 46, w * 0.40, w * 0.70, sea + 8. * k, hgt * 0.93, sx, 120. * k, k, 0xffe0b0, 0.75, 100);
+}
+
+/// What lights a picture's water, drawn over its moving rows (water.rs), or over the still water.
+pub(super) fn on_water(id: &str) -> Option<super::scenes::Move> {
+    match id {
+        "sunset" => Some(sunset_light),
+        _ => None,
+    }
+}
+
+/// The low sun's glitter on the lake: specks catching it for a moment each, in a path under the sun that widens toward
+/// us, crowded far away and fewer near. Each lights up, fades and comes back elsewhere; far ones short and thin,
+/// near ones longer (seen across the water, each speck is a ripple's lit face, wider than tall).
+fn sunset_light(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
+    // The water from the far shore (picture y 730) to the nearest seen (958).
+    let (sx, far, near) = (w * SU_SUN.0, hgt * SU_SEA, hgt * 0.958);
+    for i in 0..90u32 {
+        let fi = i as f32;
+        let life = 0.45 + 0.9 * h(i + 700);
+        let u = t / life + h(i + 701);
+        let (round, ph) = (u.floor() as u32, u.fract());
+        let r = |n: u32| h(i.wrapping_mul(131).wrapping_add(round.wrapping_mul(7919)).wrapping_add(n));
+        let v = r(3).powf(1.7);
+        let y = far + (near - far) * v;
+        let half = (12. + 150. * v) * k;
+        let x = sx + (r(5) + r(7) - 1.) * half;
+        let middle = 1. - ((x - sx) / half).abs();
+        let a = (ph * PI).sin().powi(2) * (0.35 + 0.65 * middle) * (0.55 + 0.45 * (fi * 1.7 + t * 0.3).sin().abs());
+        let len = (1.6 + 10. * v) * (0.5 + r(9)) * k;
+        p.pill(x, y, len, (0.9 + 1.1 * v) * k, if r(11) < 0.3 { 0xfff6e2 } else { 0xffdcae }, 0.9 * a);
+    }
 }
 
 // ───────────────────────── Aurora ─────────────────────────

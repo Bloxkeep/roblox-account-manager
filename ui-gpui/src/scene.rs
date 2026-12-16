@@ -10,6 +10,9 @@ use gpui_kit::{prelude::*, *};
 
 use crate::{shell::Root, theme::Backdrop};
 
+mod parts;
+pub use parts::{Layers, Part, tall};
+
 /// What a picture is drawn for: the file, its pixels, the blur (device px), the veil over it, and the frosted copy's blur
 /// (device px, 0: none) and saturate (%). `whole`: the window's backdrop, drawn in the picture's own shape to cover
 /// `w`×`h` and cut by the window as it shows it; else cut to `w`×`h` exactly (a theme's tile).
@@ -62,6 +65,9 @@ struct Scene {
     keep_pixels: bool,
     /// A picture of the theme was wanted again where its pixels weren't, once (see `lost`).
     lost_once: bool,
+    /// The parts that move on their own (parts.rs) of the pictures drawn split, by the picture drawn without them:
+    /// kept while that picture is shown or drawn ahead, let go with it (`sweep_layers`).
+    layers: Vec<(gpui_kit::ImageId, Arc<Layers>)>,
 }
 
 impl Global for Scene {}
@@ -69,6 +75,7 @@ impl Global for Scene {}
 /// The window's background layers for the theme in use, under everything else: the picture's colour, the picture, and
 /// the theme's wash over it. None on a theme without a picture (the root's own ground shows).
 pub fn layer(window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> {
+    sweep_layers(window, cx);
     // (A picture drawn ahead and not picked: let go, it is the size of the window's own.)
     let s = cx.default_global::<Scene>();
     if s.warm.is_some() && s.warm_at.is_some_and(|t| t.elapsed() >= WARM_KEEP) {
@@ -177,7 +184,8 @@ pub fn layer(window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> 
 pub fn lost(ids: &[gpui_kit::ImageId], cx: &mut App) {
     let Some(s) = cx.try_global::<Scene>() else { return };
     let mine = |p: &Arc<RenderImage>| ids.contains(&p.id);
-    let backdrop = s.shown.as_ref().is_some_and(|(_, p, f)| mine(p) || f.as_ref().is_some_and(mine));
+    let split_lost = |p: &Arc<RenderImage>| s.layers.iter().any(|(id, l)| *id == p.id && l.images().any(mine));
+    let backdrop = s.shown.as_ref().is_some_and(|(_, p, f)| mine(p) || f.as_ref().is_some_and(mine) || split_lost(p));
     let tiles: Vec<Key> = s.thumbs.iter().filter(|(_, p)| p.as_ref().is_some_and(mine)).map(|(k, _)| k.clone()).collect();
     if !backdrop && tiles.is_empty() {
         return;
@@ -204,6 +212,29 @@ pub fn lost(ids: &[gpui_kit::ImageId], cx: &mut App) {
     }
     for p in gone {
         cx.drop_image(p, None);
+    }
+}
+
+/// The moving parts of the picture behind the window, when it was drawn split (parts.rs).
+pub fn layers(cx: &App) -> Option<Arc<Layers>> {
+    let s = cx.try_global::<Scene>()?;
+    let (_, p, _) = s.shown.as_ref()?;
+    s.layers.iter().find(|(id, _)| *id == p.id).map(|(_, l)| l.clone())
+}
+
+/// Lets go of the moving parts whose picture is neither shown nor drawn ahead any more.
+fn sweep_layers(window: &mut Window, cx: &mut Context<Root>) {
+    let s = cx.default_global::<Scene>();
+    if s.layers.is_empty() {
+        return;
+    }
+    let live = |id: &gpui_kit::ImageId| s.shown.as_ref().is_some_and(|(_, p, _)| p.id == *id) || s.warm.as_ref().is_some_and(|(_, p, ..)| p.id == *id);
+    let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut s.layers).into_iter().partition(|(id, _)| live(id));
+    s.layers = kept;
+    for (_, l) in gone {
+        for p in l.images() {
+            cx.drop_image(p.clone(), Some(window));
+        }
     }
 }
 
@@ -569,10 +600,14 @@ fn picture(key: Key, b: &Backdrop, window: &mut Window, cx: &mut Context<Root>) 
                 s.drawing = None;
                 // (Kept even when another size is wanted by now: it shows, stretched, until that one is drawn.)
                 let old = match drawn {
-                    Some((p, f, extremes)) => {
+                    Some((p, f, extremes, layers)) => {
                         s.failed = None;
                         s.extremes = extremes;
-                        s.shown.replace((key, Arc::new(p), f.map(Arc::new)))
+                        let p = Arc::new(p);
+                        if let Some(l) = layers {
+                            s.layers.push((p.id, Arc::new(l)));
+                        }
+                        s.shown.replace((key, p, f.map(Arc::new)))
                     }
                     None => {
                         crate::net::note_failed("Theme picture", &key.file, "couldn't be read or drawn");
@@ -628,9 +663,13 @@ pub fn warm(id: &str, window: &mut Window, cx: &mut Context<Root>) {
         let _ = this.update_in(cx, |_, window, cx| {
             let s = cx.default_global::<Scene>();
             s.warming = None;
-            let Some((p, f, extremes)) = drawn else { return };
+            let Some((p, f, extremes, layers)) = drawn else { return };
             s.warm_at = Some(std::time::Instant::now());
-            if let Some((_, old, frosted, _)) = s.warm.replace((key, Arc::new(p), f.map(Arc::new), extremes)) {
+            let p = Arc::new(p);
+            if let Some(l) = layers {
+                s.layers.push((p.id, Arc::new(l)));
+            }
+            if let Some((_, old, frosted, _)) = s.warm.replace((key, p, f.map(Arc::new), extremes)) {
                 cx.drop_image(old, Some(window));
                 if let Some(f) = frosted {
                     cx.drop_image(f, Some(window));
@@ -665,7 +704,7 @@ pub fn thumb(file: &str, under: Hsla, veil: Option<Hsla>, w: u32, h: u32, cx: &m
     cx.default_global::<Scene>().thumbs.insert(key.clone(), None);
     let task = draw_task(key.clone(), under, veil, cx);
     cx.spawn(async move |this, cx| {
-        let drawn = task.await.map(|(p, _, _)| p);
+        let drawn = task.await.map(|(p, ..)| p);
         let _ = this.update(cx, |_, cx| {
             if let (Some(p), Some(slot)) = (drawn, cx.default_global::<Scene>().thumbs.get_mut(&key)) {
                 *slot = Some(Arc::new(p));
@@ -684,7 +723,7 @@ fn pack(h: Hsla) -> u32 {
 }
 
 /// The picture drawn on the background executor: the file read (a user's picture from disk) and drawn there.
-fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) -> Task<Option<(RenderImage, Option<RenderImage>, Option<[f32; 7]>)>> {
+fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) -> Task<Option<(RenderImage, Option<RenderImage>, Option<[f32; 7]>, Option<Layers>)>> {
     let user = if crate::theme::scene_bytes(&key.file).is_none() { crate::images::user(&key.file) } else { None };
     let (under, veil) = (under.to_rgb(), veil.map(|v| v.to_rgb()));
     let keep = cx.default_global::<Scene>().keep_pixels;
@@ -699,8 +738,12 @@ fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) 
             Some(b) => b.into(),
             None => std::fs::read(user?).ok()?.into(),
         };
-        let pic = draw(&bytes, key.file.to_ascii_lowercase().ends_with(".svg"), key.whole, key.w, key.h, key.blur, under, veil)?;
-        let frosted = (key.frost > 0).then(|| frosted(&pic, key.frost, key.sat as f32 / 100.));
+        let (pic, split) = draw(&bytes, &key.file, key.whole, key.w, key.h, key.blur, under, veil)?;
+        // (A picture drawn split is frosted whole: the glass shows its grass too.)
+        let frosted = (key.frost > 0).then(|| match &split {
+            Some(parts) => frosted(&parts.whole(&pic), key.frost, key.sat as f32 / 100.),
+            None => frosted(&pic, key.frost, key.sat as f32 / 100.),
+        });
         let extremes = frosted.as_ref().map(extremes);
         // (A slow one is said: the fade waits for it, and a pick that waits long is felt.)
         #[cfg(feature = "core")]
@@ -712,6 +755,7 @@ fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) 
             done(RenderImage::new(vec![image::Frame::new(pic)]), if keep { "theme picture (kept)" } else { "theme picture" }),
             frosted.map(|f| done(RenderImage::new(vec![image::Frame::new(f)]), if keep { "theme frost (kept)" } else { "theme frost" })),
             extremes,
+            split.map(|parts| parts.into_layers(|p, what| Arc::new(done(RenderImage::new(vec![image::Frame::new(p)]), what)))),
         ))
     })
 }
@@ -723,7 +767,11 @@ fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) 
 /// shows it (each side at most 1.6 times the window's: a very wide or tall picture is cut that far, in its middle).
 /// Cut to the window's exact size, every size had a picture framed its own way, and a window changing size showed
 /// the old one stretched and then jumped to the new one.
-fn draw(bytes: &[u8], svg: bool, whole: bool, w: u32, h: u32, blur: u32, under: Rgba, veil: Option<Rgba>) -> Option<image::RgbaImage> {
+///
+/// A picture with parts that move on their own (parts.rs), drawn whole and sharp, comes without them, and they with it.
+fn draw(bytes: &[u8], file: &str, whole: bool, w: u32, h: u32, blur: u32, under: Rgba, veil: Option<Rgba>) -> Option<(image::RgbaImage, Option<parts::Px>)> {
+    let svg = file.to_ascii_lowercase().ends_with(".svg");
+    let mut split = None;
     // The size drawn: `w`×`h`, or the whole picture's at the scale `s` that covers them.
     let drawn = |sw: f32, sh: f32, s: f32| -> (u32, u32) {
         if !whole {
@@ -739,7 +787,16 @@ fn draw(bytes: &[u8], svg: bool, whole: bool, w: u32, h: u32, blur: u32, under: 
         let (w, h) = drawn(size.width(), size.height(), s);
         let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
         let (dx, dy) = ((w as f32 - size.width() * s) / 2., (h as f32 - size.height() * s) / 2.);
-        paint_svg(tree.root(), resvg::tiny_skia::Transform::from_row(s, 0., 0., s, dx, dy), &mut pixmap);
+        let apart = whole && blur == 0 && parts::splits(file, &tree);
+        let t = resvg::tiny_skia::Transform::from_row(s, 0., 0., s, dx, dy);
+        for node in tree.root().children() {
+            if !(apart && parts::moves_alone(node)) {
+                paint_node(node, t, &mut pixmap);
+            }
+        }
+        if apart {
+            split = parts::paint(&tree, file, s, dx, dy, w, h);
+        }
         // tiny-skia's pixels are premultiplied: back to straight alpha.
         let mut dots = pixmap.take();
         for p in dots.chunks_exact_mut(4) {
@@ -785,7 +842,8 @@ fn draw(bytes: &[u8], svg: bool, whole: bool, w: u32, h: u32, blur: u32, under: 
         // Blue first, as GPUI keeps them.
         *p = image::Rgba([px[2].round() as u8, px[1].round() as u8, px[0].round() as u8, 255]);
     }
-    Some(pic)
+    let split = split.map(|raw| raw.finish(&pic, (ur, ug, ub), veil));
+    Some((pic, split))
 }
 
 /// The SVG drawn as resvg::render draws it, but a group under a strong blur drawn small and stretched to size. resvg
@@ -794,28 +852,33 @@ fn draw(bytes: &[u8], svg: bool, whole: bool, w: u32, h: u32, blur: u32, under: 
 /// blur that strong has no detail a smaller copy loses; what is sharp (Space's stars) is still drawn at full size, in
 /// its place in the order.
 fn paint_svg(group: &resvg::usvg::Group, t: resvg::tiny_skia::Transform, pixmap: &mut resvg::tiny_skia::Pixmap) {
-    use resvg::{tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform}, usvg::Node};
     for node in group.children() {
-        // (resvg::render_node places a node by its box, moved there first: moved back, it lands where render puts it.)
-        let Some(b) = node.abs_layer_bounding_box() else { continue };
-        let back = |t: Transform| t.pre_translate(b.x(), b.y());
-        if let Node::Group(g) = node {
-            // A group drawn as its children are (no opacity, clip, mask, filter, blend): its blurred ones looked at.
-            if g.filters().is_empty() && g.opacity().get() >= 1. && g.clip_path().is_none() && g.mask().is_none() && g.blend_mode() == resvg::usvg::BlendMode::Normal && !g.isolate() && blurs_inside(g) {
-                paint_svg(g, t.pre_concat(g.transform()), pixmap);
-                continue;
-            }
-            if let Some(f) = blur_shrink(g, t) {
-                let Some(mut small) = Pixmap::new(pixmap.width().div_ceil(f), pixmap.height().div_ceil(f)) else { continue };
-                let k = 1. / f as f32;
-                resvg::render_node(node, back(Transform::from_scale(k, k).pre_concat(t)), &mut small.as_mut());
-                let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
-                pixmap.draw_pixmap(0, 0, small.as_ref(), &paint, Transform::from_scale(f as f32, f as f32), None);
-                continue;
-            }
-        }
-        resvg::render_node(node, back(t), &mut pixmap.as_mut());
+        paint_node(node, t, pixmap);
     }
+}
+
+/// One node of the SVG, as `paint_svg` draws each.
+fn paint_node(node: &resvg::usvg::Node, t: resvg::tiny_skia::Transform, pixmap: &mut resvg::tiny_skia::Pixmap) {
+    use resvg::{tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform}, usvg::Node};
+    // (resvg::render_node places a node by its box, moved there first: moved back, it lands where render puts it.)
+    let Some(b) = node.abs_layer_bounding_box() else { return };
+    let back = |t: Transform| t.pre_translate(b.x(), b.y());
+    if let Node::Group(g) = node {
+        // A group drawn as its children are (no opacity, clip, mask, filter, blend): its blurred ones looked at.
+        if g.filters().is_empty() && g.opacity().get() >= 1. && g.clip_path().is_none() && g.mask().is_none() && g.blend_mode() == resvg::usvg::BlendMode::Normal && !g.isolate() && blurs_inside(g) {
+            paint_svg(g, t.pre_concat(g.transform()), pixmap);
+            return;
+        }
+        if let Some(f) = blur_shrink(g, t) {
+            let Some(mut small) = Pixmap::new(pixmap.width().div_ceil(f), pixmap.height().div_ceil(f)) else { return };
+            let k = 1. / f as f32;
+            resvg::render_node(node, back(Transform::from_scale(k, k).pre_concat(t)), &mut small.as_mut());
+            let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
+            pixmap.draw_pixmap(0, 0, small.as_ref(), &paint, Transform::from_scale(f as f32, f as f32), None);
+            return;
+        }
+    }
+    resvg::render_node(node, back(t), &mut pixmap.as_mut());
 }
 
 /// Whether a group under `g` has a filter.
