@@ -1,9 +1,11 @@
-// ───────────────────────── Emoji for the thought bubble ─────────────────────────
-// The picker under the bubble's box while it is written (a user's approved mock-up, emoji-mart's layout): the groups'
-// tabs along its top, a search box, the emoji in rows of nine under each group's name (Recently used first), and at
-// its foot the emoji under the mouse with its name, and the skin tone. A pick goes in where the box's cursor stands.
+// ───────────────────────── Emoji for a text box ─────────────────────────
+// The picker beside a text box (the profile's thought bubble, a chat's message box), as the approved mock-up has it
+// (emoji-mart's layout): the groups' tabs along its top, a search box, the emoji in rows of nine under each group's
+// name (Recently used first), and at its foot the emoji under the mouse with its name, and the skin tone. A pick goes
+// in where the box's cursor stands. One picker for the app: open at one box at a time.
 use super::*;
 use crate::emoji_data::{EMOJI, GROUPS, TONES};
+use gpui_kit::component::input::{InputState, TextareaState};
 
 const COLS: usize = 9;
 const CELL: f32 = 36.;
@@ -17,8 +19,30 @@ const TAB_ICONS: [&str; 9] = ["clock", "smile", "leaf", "food", "gamepad", "car"
 /// The skin tone button's colours: none (the yellow emoji), then light to dark.
 const TONE_COLOURS: [u32; 6] = [0xfbbf24, 0xf7dcb4, 0xe0bb95, 0xbf8f68, 0x9b643d, 0x594539];
 
+/// The box a pick goes into: one line, or several (About me).
+#[derive(Clone)]
+pub(crate) enum Target {
+    Line(Entity<InputState>),
+    Area(Entity<TextareaState>),
+}
+
+impl From<&Entity<InputState>> for Target {
+    fn from(e: &Entity<InputState>) -> Self {
+        Target::Line(e.clone())
+    }
+}
+
+impl From<&Entity<TextareaState>> for Target {
+    fn from(e: &Entity<TextareaState>) -> Self {
+        Target::Area(e.clone())
+    }
+}
+
 pub struct Picker {
     pub(super) open: bool,
+    /// Which box it is open at (its button's and its hanging's name for it), and that box.
+    place: &'static str,
+    target: Option<Target>,
     /// When a click outside last shut it (so the click on its button that shut it doesn't open it again).
     closed: Option<std::time::Instant>,
     /// The emoji under the mouse (as it goes in, tone and all) and its name.
@@ -36,6 +60,18 @@ impl Default for Picker {
             open: std::env::var("BLOXKEEP_SHOT_EMOJI").is_ok(),
             #[cfg(not(feature = "shot"))]
             open: false,
+            // (BLOXKEEP_SHOT_EMOJI=chat, about, shout or note: open at that box.)
+            #[cfg(feature = "shot")]
+            place: match std::env::var("BLOXKEEP_SHOT_EMOJI").as_deref() {
+                Ok("chat") => "chat",
+                Ok("about") => "about",
+                Ok("shout") => "shout",
+                Ok("note") => "note",
+                _ => "bubble",
+            },
+            #[cfg(not(feature = "shot"))]
+            place: "bubble",
+            target: None,
             closed: None,
             hover: None,
             tones_open: false,
@@ -114,12 +150,18 @@ fn rows(root: &Root, find: &str) -> (Vec<Row>, [Option<usize>; 9]) {
     (rows, starts)
 }
 
-/// A pick: in where the bubble's cursor stands, the box keeping the typing; first in Recently used.
+/// A pick: in where the box's cursor stands, the box keeping the typing; first in Recently used.
 fn pick(r: &mut Root, e: String, window: &mut Window, cx: &mut Context<Root>) {
-    r.pf_bubble.update(cx, |s, cx| {
-        s.focus(window, cx);
-        s.insert(e.clone(), window, cx);
-    });
+    match r.profile.emoji.target.clone().unwrap_or_else(|| Target::Line(r.pf_bubble.clone())) {
+        Target::Line(t) => t.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.insert(e.clone(), window, cx);
+        }),
+        Target::Area(t) => t.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.insert(e.clone(), window, cx);
+        }),
+    }
     let mut kept = recent();
     kept.retain(|x| *x != e);
     kept.insert(0, e);
@@ -142,20 +184,23 @@ pub fn pick_first(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     }
 }
 
-pub(super) fn close(r: &mut Root) {
+pub(crate) fn close(r: &mut Root) {
     r.profile.emoji.open = false;
     r.profile.emoji.tones_open = false;
 }
 
-/// The smile button in the bubble's box.
-pub(super) fn button(root: &Root, cx: &mut Context<Root>) -> AnyElement {
-    let open = root.profile.emoji.open;
+/// The smile button in a text box (`place` names the box; `input` is it).
+pub(crate) fn button(root: &Root, place: &'static str, input: impl Into<Target>, cx: &mut Context<Root>) -> AnyElement {
+    let open = root.profile.emoji.open && root.profile.emoji.place == place;
+    let input: Target = input.into();
     div()
-        .child(IconButton::new("pf-bubble-emoji", "smile").size(24.).on(open).tip(root.tr("pf.emoji.tip")).on_click(cx.listener(|r, _, window, cx| {
+        .child(IconButton::new(SharedString::from(format!("emoji-{place}")), "smile").size(24.).on(open).tip(root.tr("pf.emoji.tip")).on_click(cx.listener(move |r, _, window, cx| {
             if r.profile.emoji.closed.is_some_and(|t| t.elapsed().as_millis() < 300) {
                 return;
             }
-            r.profile.emoji.open = !r.profile.emoji.open;
+            r.profile.emoji.open = !(r.profile.emoji.open && r.profile.emoji.place == place);
+            r.profile.emoji.place = place;
+            r.profile.emoji.target = Some(input.clone());
             r.profile.emoji.tones_open = false;
             if r.profile.emoji.open {
                 r.pf_emoji_find.update(cx, |s, cx| s.set_value("", window, cx));
@@ -166,10 +211,17 @@ pub(super) fn button(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .into_any_element()
 }
 
-/// The picker, hanging `top` under the top of the box it is put in (the bubble's), lined up with its right edge.
-pub(super) fn hanging(root: &Root, top: f32, cx: &mut Context<Root>) -> AnyElement {
-    let open = root.profile.emoji.open;
-    popup(PopAt::BelowRight(top), "pf-emoji-pop", open, if open { panel(root, cx) } else { div().into_any_element() }).into_any_element()
+/// The smile button with its picker hung from it (opening above it when `above`: a box at the window's foot), lined up
+/// with the button's right edge. (Hung from the button, not the box: a box flush with its panel's clipped edge hid it.)
+pub(crate) fn corner(root: &Root, place: &'static str, input: impl Into<Target>, above: bool, cx: &mut Context<Root>) -> AnyElement {
+    let at = if above { PopAt::AboveRight(32.) } else { PopAt::BelowRight(32.) };
+    div().relative().flex_none().child(button(root, place, input, cx)).child(hanging(root, place, at, cx)).into_any_element()
+}
+
+/// The picker for the box `place` names, at `at` of the box it is put in (that box `.relative()`).
+pub(crate) fn hanging(root: &Root, place: &'static str, at: PopAt, cx: &mut Context<Root>) -> AnyElement {
+    let open = root.profile.emoji.open && root.profile.emoji.place == place;
+    popup(at, SharedString::from(format!("emoji-pop-{place}")), open, if open { panel(root, cx) } else { div().into_any_element() }).into_any_element()
 }
 
 fn panel(root: &Root, cx: &mut Context<Root>) -> AnyElement {

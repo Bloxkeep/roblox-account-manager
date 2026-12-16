@@ -1756,7 +1756,7 @@
   "set.antiAfk": "Anti-AFK",
   "set.antiAfkDesc": "Manatili sa laro habang wala ka. Hindi habang naka-lock ang PC.",
   "set.autoSolveCaptcha": "Awtomatikong lutasin ang captcha",
-  "set.autoSolveCaptchaDesc": "Pinipindot nang matagal ang pagsusuri ng Roblox para sa iyo.",
+  "set.autoSolveCaptchaDesc": "Pinipindot nang matagal ang pagsusuri ng Roblox para sa iyo. Maaaring hindi ito laging gumana: kung hindi, ikaw na ang sumagot.",
   "set.hop": "Umalis sa siksikang server",
   "set.hopOff": "Off",
   "set.hopN": "Higit sa {n} ibang player",

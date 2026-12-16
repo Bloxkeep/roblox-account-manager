@@ -777,6 +777,7 @@ pub fn say(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         return;
     }
     r.inbox.saying = true;
+    crate::pages::profile::emoji::close(r);
     cx.notify();
     let (ask, said) = (id.clone(), words.clone());
     let rx = crate::requests::say(cookie, ask, said);
@@ -1241,7 +1242,16 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
                                 .flex()
                                 .flex_col()
                                 .child(crate::scrolled::body("in-lines", div().px(px(18.)).py(px(14.)).flex().flex_col().gap(px(8.)).children(bubbles)))
-                                .child(div().flex_none().p(px(12.)).border_t_1().border_color(c(LINE)).when(ib.saying, |d| d.opacity(0.6)).child(field(&root.chat_box, Some("message")).h(px(40.)).px(px(14.)))),
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .p(px(12.))
+                                        .border_t_1()
+                                        .border_color(c(LINE))
+                                        .when(ib.saying, |d| d.opacity(0.6))
+                                        // (The picker opens above: the box is at the window's foot.)
+                                        .child(field(&root.chat_box, Some("message")).h(px(40.)).pl(px(14.)).pr(px(6.)).child(crate::pages::profile::emoji::corner(root, "chat", &root.chat_box, true, cx))),
+                                ),
                         )
                         .when(t.group && ib.members, |d| d.child(members(root, t, cx))),
                 )

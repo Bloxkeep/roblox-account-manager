@@ -252,7 +252,7 @@ pub(super) fn bubble(root: &Root, user: i64, own: bool, banner_h: f32, avatar_si
         .text_color(c(TEXT))
         .text_center();
     let pill = if editing {
-        pill.w(px(300.)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(gpui_kit::component::input::Input::new(&root.pf_bubble).appearance(false).px_0())).child(super::emoji::button(root, cx)).child(
+        pill.w(px(300.)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(gpui_kit::component::input::Input::new(&root.pf_bubble).appearance(false).px_0())).child(super::emoji::button(root, "bubble", &root.pf_bubble, cx)).child(
             IconButton::new("pf-bubble-save", "check").size(24.).tip(root.tr("pf.bubble.save")).on_click(cx.listener(|r, _, _, cx| save_bubble(r, cx))),
         )
     } else {
@@ -263,7 +263,7 @@ pub(super) fn bubble(root: &Root, user: i64, own: bool, banner_h: f32, avatar_si
             .absolute()
             .left(px(22. + avatar_size * 0.82))
             .top(px((banner_h - avatar_size * 0.60 - 66.).max(8.)))
-            .child(div().relative().child(pill).child(dot(10.).left(px(8.)).bottom(px(-13.))).child(dot(6.).left(px(-1.)).bottom(px(-22.))).when(editing, |d| d.child(super::emoji::hanging(root, 48., cx))))
+            .child(div().relative().child(pill).child(dot(10.).left(px(8.)).bottom(px(-13.))).child(dot(6.).left(px(-1.)).bottom(px(-22.))).when(editing, |d| d.child(super::emoji::hanging(root, "bubble", PopAt::BelowRight(48.), cx))))
             .into_any_element(),
     )
 }

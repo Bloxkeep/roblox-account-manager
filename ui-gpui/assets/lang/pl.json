@@ -3963,7 +3963,7 @@
   "set.antiAfk": "Anty-AFK",
   "set.antiAfkDesc": "Pozostań w grze, gdy Cię nie ma. Nie działa, gdy komputer jest zablokowany.",
   "set.autoSolveCaptcha": "Rozwiązuj captcha automatycznie",
-  "set.autoSolveCaptchaDesc": "Przytrzymuje za Ciebie weryfikację Roblox.",
+  "set.autoSolveCaptchaDesc": "Przytrzymuje za Ciebie weryfikację Roblox. Może nie zawsze działać: wtedy rozwiąż ją sam.",
   "set.antiAfkEvery": "Naciskaj co",
   "set.antiAfkEveryDesc": "Ile czasu okno może być bez sterowania, zanim anty-AFK naciśnie za nie klawisz. Naciska nawet wtedy, gdy używasz komputera, w 2-sekundowej przerwie w pisaniu. Niektóre gry wyrzucają szybciej niż Roblox (po 20 minutach): wybierz dla nich krótszy czas.",
   "set.antiAfkJump": "Spacja (skok)",

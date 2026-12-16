@@ -31,7 +31,7 @@ use crate::ask::{answer, reply};
 
 mod own;
 mod market;
-mod emoji;
+pub(crate) mod emoji;
 pub use emoji::pick_first as emoji_pick_first;
 pub(crate) use own::*;
 pub(crate) use market::*;

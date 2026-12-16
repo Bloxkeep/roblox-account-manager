@@ -3788,7 +3788,7 @@
   "set.antiAfk": "Anti-AFK",
   "set.antiAfkDesc": "Bleib im Spiel, während du weg bist. Nicht bei gesperrtem PC.",
   "set.autoSolveCaptcha": "Captcha automatisch lösen",
-  "set.autoSolveCaptchaDesc": "Hält die Gedrückt-halten-Prüfung von Roblox für dich.",
+  "set.autoSolveCaptchaDesc": "Hält die Gedrückt-halten-Prüfung von Roblox für dich. Das klappt nicht immer: dann löse sie selbst.",
   "set.antiAfkEvery": "Drücken alle",
   "set.antiAfkEveryDesc": "Wie lange ein Fenster ohne Eingabe bleibt, bevor Anti-AFK für es drückt. Es drückt auch, während du den PC nutzt, in einer 2-Sekunden-Tipppause. Manche Spiele kicken früher als Roblox’ 20 Minuten: Wähl für sie eine kürzere Zeit.",
   "set.antiAfkJump": "Leertaste (springen)",

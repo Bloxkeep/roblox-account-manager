@@ -1577,7 +1577,18 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
         .overflow_hidden()
         .flex()
         .flex_col()
-        .child(div().px(px(20.)).pt(px(16.)).pb(px(18.)).flex().flex_col().gap(px(14.)).child(title(root.tr("rs.bio"), Some(root.tr("rs.aboutSub")))).child(crate::kit::text_area(&root.rset_about)))
+        .child(div().px(px(20.)).pt(px(16.)).pb(px(18.)).flex().flex_col().gap(px(14.)).child(title(root.tr("rs.bio"), Some(root.tr("rs.aboutSub")))).child(
+                div()
+                    .relative()
+                    .child(crate::kit::text_area(&root.rset_about).pr(px(40.)))
+                    .child(
+                        div()
+                            .absolute()
+                            .right(px(6.))
+                            .bottom(px(6.))
+                            .child(crate::pages::profile::emoji::corner(root, "about", &root.rset_about, false, cx)),
+                    ),
+            ))
         .when(changed || said.is_some(), |d| {
             d.child(
                 div()

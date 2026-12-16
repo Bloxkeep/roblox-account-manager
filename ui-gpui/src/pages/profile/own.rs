@@ -1642,7 +1642,7 @@ pub(super) fn club_manage(root: &Root, more: &ClubMore, cx: &mut Context<Root>) 
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(div().flex_1().min_w_0().child(field(&root.club_shout, Some("message")).h(px(36.))))
+                        .child(div().flex_1().min_w_0().child(field(&root.club_shout, Some("message")).h(px(36.)).pr(px(6.)).child(super::emoji::corner(root, "shout", &root.club_shout, false, cx))))
                         .child(Button::new("club-shout-post", root.tr("club.post")).primary().small().disabled(busy || empty).on_click(cx.listener(|r, _, window, cx| post_shout(r, window, cx)))),
                 ),
         );

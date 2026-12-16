@@ -496,7 +496,7 @@ fn note_line(root: &Root, user: i64, g: &Game, cx: &mut Context<Root>) -> AnyEle
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().min_w_0().child(field(&root.gc_note, None)))
+            .child(div().flex_1().min_w_0().child(field(&root.gc_note, None).pr(px(6.)).child(crate::pages::profile::emoji::corner(root, "note", &root.gc_note, false, cx))))
             .child(Button::new("gc-note-save", root.tr("common.done")).small().primary().on_click(cx.listener(|r, _, _, cx| save_note(r, cx))))
             .into_any_element();
     }

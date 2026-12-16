@@ -3531,7 +3531,7 @@
   "set.antiAfk": "Anti-AFK",
   "set.antiAfkDesc": "자리를 비워도 게임에 남아 있어요. PC가 잠겨 있을 때는 제외.",
   "set.autoSolveCaptcha": "캡차 자동 해결",
-  "set.autoSolveCaptchaDesc": "Roblox의 길게 누르기 인증을 대신 눌러요.",
+  "set.autoSolveCaptchaDesc": "Roblox의 길게 누르기 인증을 대신 눌러요. 항상 되지는 않을 수 있어요. 안 되면 직접 풀어 주세요.",
   "set.antiAfkEvery": "누르는 간격",
   "set.antiAfkEveryDesc": "창에 입력이 없을 때 Anti-AFK가 대신 누르기까지의 시간이에요. PC를 쓰는 중에도 타이핑이 2초 멈추면 눌러요. Roblox의 20분보다 빨리 추방하는 게임도 있으니 그런 게임엔 더 짧게 고르세요.",
   "set.antiAfkJump": "Space(점프)",
