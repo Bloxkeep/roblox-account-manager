@@ -31,6 +31,8 @@ use crate::ask::{answer, reply};
 
 mod own;
 mod market;
+mod emoji;
+pub use emoji::pick_first as emoji_pick_first;
 pub(crate) use own::*;
 pub(crate) use market::*;
 
@@ -60,6 +62,8 @@ pub struct Data {
     /// that shut it doesn't open it again).
     pub(super) deco_open: bool,
     pub(super) deco_closed: Option<std::time::Instant>,
+    /// The emoji picker under the bubble's box while it is written.
+    pub(super) emoji: emoji::Picker,
     /// The tickets (avatar::ticket) of the profile's read and the Marketplace's page under way: an answer with
     /// another is old.
     load_ask: u64,

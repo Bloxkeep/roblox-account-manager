@@ -195,6 +195,7 @@ pub fn save_bubble(r: &mut Root, cx: &mut Context<Root>) {
     let text: String = r.pf_bubble.read(cx).value().trim().chars().take(90).collect();
     crate::prefs::set(&format!("profileBubble:{user}"), if text.is_empty() { serde_json::Value::Null } else { json!(text) });
     r.profile.bubble_edit = false;
+    super::emoji::close(r);
     cx.notify();
 }
 
@@ -230,6 +231,8 @@ pub(super) fn uploaded(asset: i64, cx: &mut Context<Root>) -> Option<String> {
 /// The thought bubble over their picture, two small rounds trailing down to it; its box while it is written.
 pub(super) fn bubble(root: &Root, user: i64, own: bool, banner_h: f32, avatar_size: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
     let editing = own && root.profile.bubble_edit;
+    #[cfg(feature = "shot")]
+    let editing = editing || (own && std::env::var("BLOXKEEP_SHOT_EMOJI").is_ok());
     let text = bubble_of(user);
     if !own || (!editing && text.is_empty()) {
         return None;
@@ -249,7 +252,7 @@ pub(super) fn bubble(root: &Root, user: i64, own: bool, banner_h: f32, avatar_si
         .text_color(c(TEXT))
         .text_center();
     let pill = if editing {
-        pill.w(px(300.)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(gpui_kit::component::input::Input::new(&root.pf_bubble).appearance(false).px_0())).child(
+        pill.w(px(300.)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(gpui_kit::component::input::Input::new(&root.pf_bubble).appearance(false).px_0())).child(super::emoji::button(root, cx)).child(
             IconButton::new("pf-bubble-save", "check").size(24.).tip(root.tr("pf.bubble.save")).on_click(cx.listener(|r, _, _, cx| save_bubble(r, cx))),
         )
     } else {
@@ -260,7 +263,7 @@ pub(super) fn bubble(root: &Root, user: i64, own: bool, banner_h: f32, avatar_si
             .absolute()
             .left(px(22. + avatar_size * 0.82))
             .top(px((banner_h - avatar_size * 0.60 - 66.).max(8.)))
-            .child(div().relative().child(pill).child(dot(10.).left(px(8.)).bottom(px(-13.))).child(dot(6.).left(px(-1.)).bottom(px(-22.))))
+            .child(div().relative().child(pill).child(dot(10.).left(px(8.)).bottom(px(-13.))).child(dot(6.).left(px(-1.)).bottom(px(-22.))).when(editing, |d| d.child(super::emoji::hanging(root, 48., cx))))
             .into_any_element(),
     )
 }

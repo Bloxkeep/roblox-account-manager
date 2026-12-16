@@ -21,6 +21,7 @@ mod calendar;
 mod core_checks;
 mod crisp;
 mod duo_icons;
+mod emoji_data;
 mod entrance;
 mod frame;
 mod friends_live;

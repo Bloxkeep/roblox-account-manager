@@ -345,6 +345,8 @@ pub struct Root {
     pub sv_code: Entity<InputState>,
     /// The profile's thought bubble, as it is written (pages/profile.rs).
     pub pf_bubble: Entity<InputState>,
+    /// The search box of the bubble's emoji picker (pages/profile/emoji.rs).
+    pub pf_emoji_find: Entity<InputState>,
     /// Sign in with your phone: the code on show and how it goes.
     pub quick: pages::quick::Data,
     /// Add account's sign-in screen: its state, and its boxes (username, password, 2-step code).
@@ -570,6 +572,13 @@ impl Root {
         .detach();
         let sv_code = mk("sv.codeHint", window, cx);
         let pf_bubble = mk("pf.bubble.ph", window, cx);
+        let pf_emoji_find = mk("pf.emoji.find", window, cx);
+        cx.subscribe_in(&pf_emoji_find, window, |r: &mut Root, _, ev: &InputEvent, window, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) {
+                pages::profile::emoji_pick_first(r, window, cx);
+            }
+        })
+        .detach();
         cx.subscribe_in(&pf_bubble, window, |r: &mut Root, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
                 pages::profile::save_bubble(r, cx);
@@ -942,6 +951,7 @@ impl Root {
             gc_note,
             sv_code,
             pf_bubble,
+            pf_emoji_find,
             quick: Default::default(),
             pwl: Default::default(),
             pl_user,
@@ -1417,7 +1427,8 @@ impl Root {
         // drawn, so the core may take it off at once. The theme's picture comes in under the bricks once it is drawn
         // (start_veil); the parts come in once the core's state is in and the logo is whole and has hopped, and from
         // there the logo goes on as the lock screen's.
-        if self.link.is_some() && self.opening_from.is_none() {
+        // (Not in a hidden shot: its window gets no frames to play it on, so the parts never came in.)
+        if self.link.is_some() && self.opening_from.is_none() && !cfg!(feature = "shot") {
             self.opening_from = Some(std::time::Instant::now());
         }
         if self.picture_at.is_none() && crate::scene::first_ready(cx) {
@@ -1439,7 +1450,7 @@ impl Root {
             }
         }
         if !self.entered && self.has_state() {
-            if self.link.is_none() {
+            if self.link.is_none() || cfg!(feature = "shot") {
                 self.enter(cx); // (no app, no opening: a shot)
             } else if self.opening_ms() >= crate::entrance::ASSEMBLED_MS {
                 self.uncovered = Some(std::time::Instant::now());
