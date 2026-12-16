@@ -356,8 +356,9 @@ pub fn layer(id: &'static str) -> AnyElement {
                 window.with_content_mask(Some(ContentMask { bounds }), |win| {
                     let mut pen = Pen { w: win, o: bounds.origin };
                     let mut c = Cv { p: &mut pen, f: fit };
+                    water::under(&mut c, parts.as_deref(), id, live.t);
                     live.fx.frame(&mut c, live.t, dt, &pointer);
-                    water::paint(&mut c, parts.as_deref(), id, live.t);
+                    water::over(&mut c, parts.as_deref(), live.t);
                 });
             });
         },
