@@ -1734,13 +1734,13 @@ impl Root {
                 self.send(Cmd::SeenWhatsNew);
             }
         }
-        // An update downloaded (or a package put into the packages folder) and waiting: offered once per version, unless
+        // An update downloading, downloaded (or a package put into the packages folder) and waiting: offered once per version, unless
         // Later was picked for it. A quiet fix installs by itself and isn't offered, one put there by hand is.
         if !self.locked() {
             let u = &self.state.update;
             let version = u.version.as_deref().unwrap_or_default().to_string();
             let later = crate::prefs::get("updPopupLater").and_then(|v| v.as_str().map(String::from));
-            if Some(u.status.as_str()) == Some("ready")
+            if matches!(u.status.as_str(), "ready" | "downloading")
                 && (!u.quiet || u.staged)
                 && !version.is_empty()
                 && later.as_deref() != Some(version.as_str())
@@ -4341,12 +4341,17 @@ impl Root {
                         .h(px(14.))
                         .px(px(BAR_CHIP_PAD))
                         .rounded(px(3.))
-                        .bg(c(chip_tone))
+                        // (A soft tint with the name in its colour: full-strength tags pulled the eye off the figures.)
+                        .bg({
+                            let mut t = c(chip_tone);
+                            t.a = 0.2;
+                            t
+                        })
                         .flex()
                         .items_center()
                         .text_size(px(BAR_CHIP))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(c(BAR_CHIP_TEXT))
+                        .text_color(c(chip_tone))
                         .child(name.to_uppercase()),
                 )
                 .child(
@@ -4359,7 +4364,7 @@ impl Root {
                         .text_color(tone)
                         .child(div().flex_none().text_size(px(BAR_FIGURE)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(capsule::roll(
                             id,
-                            if pct >= 100 { "100".into() } else { format!("{:02}", pct.max(0)) },
+                            pct.clamp(0, 100).to_string(),
                             17.,
                             window,
                             cx,

@@ -711,6 +711,7 @@
     "pal.cat.game": "Game",
     "pal.cat.account": "Account",
     "pal.cat.setting": "Settings",
+    "pal.cat.person": "People on Roblox",
     "pal.cat.panel": "Panel",
     "pal.recent": "Recent game · put it in the game box",
     "pal.pinned": "Pinned game · put it in the game box",
@@ -3318,7 +3319,7 @@
     "set.about.roblox": "The Roblox on this PC, and keeping it up to date.",
     "set.about.perf": "Keeping accounts in game, and Roblox light on RAM and CPU.",
     "mon.remote.title": "Watch remotely (Preview)",
-    "mon.remote.hint": "Create a private link through Cloudflare for up to 2 hours. Anyone with the link can see the Roblox windows you can watch. First use downloads the video tools.",
+    "mon.remote.hint": "A private link for 2 hours: anyone with it can watch your Roblox windows.",
     "mon.remote.start": "Start live (1080p)",
     "mon.remote.compat": "Compatibility mode (540p)",
     "mon.remote.preparing": "Preparing the video tools…",
@@ -5129,7 +5130,15 @@
     "macro.e.fps1": "Check once a second",
     "macro.feat.full1": "A macro can have up to 1 feature.",
     "iv.tooMany1": "Too many wrong tries. Try again in 1 second.",
-    "stats.heatTip1": "{d}, {h}: 1 window on average"
+    "stats.heatTip1": "{d}, {h}: 1 window on average",
+    "upd.pillDownloading": "Downloading",
+    "upd.pillDownloaded": "Downloaded",
+    "upd.youHave": "You have {v}",
+    "upd.dlPct": "Downloading… {p}%",
+    "upd.mbOf": "{a} of {b} MB",
+    "upd.readyShort": "Ready to install",
+    "upd.closesHint": "Bloxkeep closes for a few seconds, Roblox keeps running",
+    "upd.skip": "Skip this version"
   },
   "vi": {
     "lang.name": "Tiếng Việt",
@@ -5835,6 +5844,7 @@
     "pal.cat.game": "Game",
     "pal.cat.account": "Tài khoản",
     "pal.cat.setting": "Cài đặt",
+    "pal.cat.person": "Người trên Roblox",
     "pal.cat.panel": "Bảng điều khiển",
     "pal.recent": "Game gần đây · đưa vào ô game",
     "pal.pinned": "Game đã ghim · đưa vào ô game",
@@ -8434,7 +8444,7 @@
     "set.about.roblox": "Bản Roblox trên máy và việc cập nhật.",
     "set.about.perf": "Giữ tài khoản trong game, Roblox nhẹ RAM và CPU.",
     "mon.remote.title": "Xem từ xa (Thử nghiệm)",
-    "mon.remote.hint": "Tạo link riêng qua Cloudflare có hiệu lực tối đa 2 giờ. Ai có link đều có thể xem các cửa sổ Roblox trên PC này. Lần đầu sẽ tải công cụ phát video.",
+    "mon.remote.hint": "Link riêng trong 2 giờ: ai có link đều xem được các cửa sổ Roblox của bạn.",
     "mon.remote.start": "Bật livestream (1080p)",
     "mon.remote.compat": "Chế độ tương thích (540p)",
     "mon.remote.preparing": "Đang chuẩn bị công cụ phát video…",
@@ -10180,6 +10190,14 @@
     "gs.banText": "Để hiện chỉ số trong game, Bloxkeep đọc Roblox khi nó đang chạy. Luật của Roblox không cho phép chương trình đọc client của nó, và hệ thống chống gian lận có thể coi việc này là gian lận. Tài khoản có thể bị ban vì vậy, trong một game hoặc trên cả Roblox. Chỉ dùng với tài khoản bạn chấp nhận mất.",
     "gs.banOk": "Tôi hiểu",
     "gs.banAgain": "Không hiện lại",
-    "gs.textOthers": "+{n} khác ở tài khoản khác"
+    "gs.textOthers": "+{n} khác ở tài khoản khác",
+    "upd.pillDownloading": "Đang tải",
+    "upd.pillDownloaded": "Đã tải xong",
+    "upd.youHave": "Bạn đang dùng {v}",
+    "upd.dlPct": "Đang tải… {p}%",
+    "upd.mbOf": "{a} / {b} MB",
+    "upd.readyShort": "Sẵn sàng cài",
+    "upd.closesHint": "Bloxkeep tắt vài giây, Roblox vẫn chạy",
+    "upd.skip": "Bỏ qua bản này"
   }
 }

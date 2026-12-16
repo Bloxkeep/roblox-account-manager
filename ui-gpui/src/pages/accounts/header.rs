@@ -391,6 +391,7 @@ pub(super) type MenuLine = Option<(&'static str, String, bool, Option<DropAct>)>
 /// toolbar's lists, so one of them is open at a time.
 pub(super) fn icon_menu(root: &Root, key: &'static str, button: IconButton, width: f32, lines: Vec<MenuLine>, cx: &mut Context<Root>) -> Div {
     let open = root.acc_drop == Some(key);
+    let button = if open { button.no_tip() } else { button };
     let mut wrap = div().relative().flex_none().child(button.selected(open).on_click(cx.listener(move |r, _, _, cx| {
         let just = r.acc_drop_closed.is_some_and(|(k, at)| k == key && at.elapsed().as_millis() < 300);
         r.acc_drop_closed = None;
@@ -433,7 +434,7 @@ pub(super) fn icon_menu(root: &Root, key: &'static str, button: IconButton, widt
                 None => row.opacity(0.45).cursor_default(),
             });
         }
-        wrap = wrap.child(popup(PopAt::BelowRight(42.), SharedString::from(format!("{key}-pop")), open, menu));
+        wrap = wrap.child(popup(PopAt::BelowRight(48.), SharedString::from(format!("{key}-pop")), open, menu));
     }
     wrap
 }

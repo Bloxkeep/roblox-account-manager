@@ -141,6 +141,13 @@
   let screenLock = params.has('autolock') ? { minutes: +params.get('autolock') || 15 } : null;
   let locked = params.has('locked') || params.has('new') || !!screenLock;
   // ?lockupdatein=1500: the same update found 1.5 s after the lock screen came up (someone may be typing by then).
+  const UPDATE_NOTES = [
+  '#### New', '- **Game stats**: each game\'s numbers for every account, with charts and a ranking', '- **Recap**: your month on Roblox as a short animated story', '- **Find items**: search every account\'s bag at once',
+  '', '#### Improved', '- **Live friends**: a friend joining a game shows at once', '- **Pages load in shape**: no more "Loading..."',
+  '', '#### Fixed', '- **Roblox error 1400**: no longer crashes at start', '- **Taskbar click**: one click puts the window down',
+  '', '**Tiếng Việt**', '', '#### Mới', '- **Chỉ số game**: số liệu từng game cho mọi tài khoản, có biểu đồ và bảng xếp hạng', '- **Recap**: tháng chơi Roblox của bạn thành một câu chuyện ngắn',
+  '', '#### Cải thiện', '- **Bạn bè trực tiếp**: bạn vào game là thấy ngay', '- **Trang tải có hình**: hết chữ "Loading..."',
+  '', '#### Đã sửa', '- **Lỗi Roblox 1400**: không còn văng lúc mở', '- **Bấm thanh tác vụ**: một lần là thu nhỏ'].join('\n');
   let lockUpdate = params.get('lockupdate');
   let lockUpdateGo = null;
   let language = params.get('lang') || 'en';
@@ -544,8 +551,11 @@
     // screen gives it its place (AppController.UpdateOffersAtLock).
     update: lockUpdate !== null
       ? { supported: true, current: params.get('ver') || '1.0.0', status: lockUpdate === 'ready' ? 'ready' : 'downloading', version: params.get('next') || '1.0.1', quiet: false, progress: +lockUpdate || 0, error: null, auto: true, beta: betaUpdates, checkedAt: minsAgo(0) }
-      : { supported: true, current: params.get('ver') || '1.0.0', status: params.has('update') ? 'ready' : 'upToDate', version: params.has('update') ? (params.get('update') === 'quiet' ? '1.0.1-alpha.1' : params.get('next') || '1.0.1') : null,
-        quiet: params.get('update') === 'quiet', progress: 0, error: null, auto: true, beta: betaUpdates, checkedAt: minsAgo(23) },
+      : { supported: true, current: params.get('ver') || '1.0.0', status: params.has('update') ? (params.has('updpct') ? 'downloading' : 'ready') : 'upToDate',
+        // ?updpct=45: the download at 45 %; the notes as an update package carries them (release-notes.ps1).
+        size: params.has('update') ? 28940000 : 0,
+        notes: params.has('update') ? UPDATE_NOTES : '', version: params.has('update') ? (params.get('update') === 'quiet' ? '1.0.1-alpha.1' : params.get('next') || '1.0.1') : null,
+        quiet: params.get('update') === 'quiet', progress: +(params.get('updpct') || 0), error: null, auto: true, beta: betaUpdates, checkedAt: minsAgo(23) },
     lockUpdate: locked && !screenLock && lockUpdate !== null ? { go: lockUpdateGo } : null,
     countOnline,
     boardName,

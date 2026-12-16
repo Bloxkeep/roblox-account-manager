@@ -645,6 +645,17 @@ pub struct IconButton {
 }
 
 impl IconButton {
+    /// No tip while `open` (its menu is open: the tip would sit over the menu).
+    pub fn when_open_no_tip(self, open: bool) -> Self {
+        if open { self.no_tip() } else { self }
+    }
+
+    /// No tip (while its menu is open: the tip would sit over the menu).
+    pub fn no_tip(mut self) -> Self {
+        self.tip = None;
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>, icon: &'static str) -> Self {
         Self {
             id: id.into(),

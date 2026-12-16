@@ -583,6 +583,14 @@ impl Round {
             // Unseen first, so neither its coming up nor a click at that moment shows. Not lent when it didn't answer:
             // brought up then, it would show.
             if !set_ex_style(h, s.ex_style | WS_EX_LAYERED | if how.click_through { WS_EX_TRANSPARENT } else { 0 }) {
+                // (The style may still land: its way back queued behind it, or the window would stay unseen.)
+                let old = s.ex_style;
+                super::window_calls::after(h, move || {
+                    // SAFETY: plain call; only the extended style is written back.
+                    unsafe {
+                        SetWindowLongW(hwnd(h), GWL_EXSTYLE, old);
+                    }
+                });
                 return None;
             }
             set_layered_attributes(h, 0, HIDDEN_ALPHA, LWA_ALPHA);
@@ -883,7 +891,16 @@ fn code(error: Option<u32>) -> String {
 fn seen_again(s: &Snapshot) {
     const OURS: i32 = WS_EX_LAYERED | WS_EX_TRANSPARENT;
     let h = s.window;
-    set_ex_style(h, (get_ex_style(h) & !OURS) | (s.ex_style & OURS));
+    let back = (get_ex_style(h) & !OURS) | (s.ex_style & OURS);
+    // (Refused while the window is busy with an earlier call, or late: queued behind it, never dropped.)
+    if !set_ex_style(h, back) {
+        super::window_calls::after(h, move || {
+            // SAFETY: plain call; only the extended style is written.
+            unsafe {
+                SetWindowLongW(hwnd(h), GWL_EXSTYLE, back);
+            }
+        });
+    }
     if let Some((key, alpha, flags)) = s.layered {
         set_layered_attributes(h, key, alpha, flags);
     }

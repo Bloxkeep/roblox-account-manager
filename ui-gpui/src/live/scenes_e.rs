@@ -313,20 +313,8 @@ fn halloween(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
 
 // ───────────────────────── Winter lake ─────────────────────────
 
+/// The birch wood in snow: only snow falling (no sky shows between the trunks for clouds to cross, and no water to glint).
 fn winter(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
-    for i in 0..2u32 {
-        let fi = i as f32;
-        let x = (h(i + 5) * w + t * (6. + 3. * fi) * k).rem_euclid(w + 700. * k) - 350. * k;
-        super::scenes::cloud_soft(p, x, hgt * (0.14 + 0.1 * fi), (40. + 14. * fi) * k, 0xffffff, 0.6);
-    }
-    let lake = hgt * 0.68;
-    for i in 0..28u32 {
-        let fi = i as f32;
-        let y = lake + 8. * k + (hgt * 0.2) * h(i + 200).powf(1.4);
-        let x = w * 0.62 + (h(i + 210) - 0.5) * (160. * k + (y - lake) * 1.6);
-        let a = (t * (0.7 + h(i + 220)) + fi * 2.3).sin().max(0.) * 0.7;
-        p.pill(x, y, (8. + 18. * h(i + 230)) * k, 2. * k, 0xffffff, a);
-    }
     for i in 0..70u32 {
         let fi = i as f32;
         let (mut x, y) = fall(i, t, w, hgt, (26. + 20. * h(i + 3)) * k, 0.25, 20. * k);

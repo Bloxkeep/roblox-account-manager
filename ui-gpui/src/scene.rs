@@ -715,6 +715,12 @@ pub fn thumb(file: &str, under: Hsla, veil: Option<Hsla>, w: u32, h: u32, cx: &m
     None
 }
 
+/// A theme picture `thumb` drew already, read without asking for one (from a box's builder, which has no Context<Root>).
+pub fn thumb_kept(file: &str, veil: Option<Hsla>, w: u32, h: u32, cx: &App) -> Option<Arc<RenderImage>> {
+    let key = Key { file: file.to_string(), whole: false, w, h, blur: 0, veil: veil.map(pack), frost: 0, sat: 100 };
+    cx.try_global::<Scene>()?.thumbs.get(&key).cloned().flatten()
+}
+
 fn pack(h: Hsla) -> u32 {
     let c = h.to_rgb();
     let b = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;

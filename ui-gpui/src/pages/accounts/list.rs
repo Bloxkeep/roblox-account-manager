@@ -51,7 +51,8 @@ fn cols_of(shown: &[&AccountDto], width: f32, sectioned: bool) -> Cols {
     let mut on = [
         shown.iter().any(|a| super::fps_limit(a).is_some()),
         shown.iter().any(|a| is_local(a) && super::pid_of(a).is_some()),
-        shown.iter().any(|a| rejoin_on(a)),
+        // (No rejoin mark column: the same repeat mark in every line said nothing the status and the details don't.)
+        false,
         shown.iter().any(|a| is_local(a)),
         group > 0.,
         shown.iter().any(|a| robux_of(a).is_some()),
@@ -466,7 +467,15 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
                 .when_some(today, |d, t| d.child(fact("calendar", t)))
                 .when_some(note, |d, n| d.child(fact("message", n))),
         )
-        .child(day_strip(root, &id))
+        // Today's strip with its hours under it (alone, a thin line with nothing to read it by).
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(day_strip(root, &id))
+                .child(div().flex().justify_between().text_size(px(T_XS)).text_color(c(DIM)).font_features(tnum()).children(["0", "6", "12", "18", "24"].map(|h| div().child(h)))),
+        )
         // Its game collection (Discord's row on a small profile: the name and a few pictures); a press opens its
         // profile in the Roblox tab, where the collection is.
         .children(Some(a.user_id as i64).filter(|u| *u > 0).and_then(|user| {

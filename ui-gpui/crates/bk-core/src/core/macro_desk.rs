@@ -789,9 +789,14 @@ impl<T: Clone> Default for HeldInputs<T> {
 
 /// A Roblox window's extended style. SetWindowLong sends WM_STYLECHANGING/WM_STYLECHANGED and waits for them: on a
 /// thread of its own (window_calls), so a window slow to answer doesn't hold this one.
+/// Not answered in time (or the window still busy with an earlier one): queued behind it (window_calls::after), so a
+/// way back never lands before what it undoes (a see-through, click-through window left so for good).
 fn set_ex_style(window: isize, style: i32) {
-    super::window_calls::wait(window, "style", move || {
-        // SAFETY: plain call; only the extended style is written.
-        unsafe { SetWindowLongW(hwnd(window), GWL_EXSTYLE, style) };
-    });
+    // SAFETY (both): plain call; only the extended style is written.
+    let set = move || unsafe {
+        SetWindowLongW(hwnd(window), GWL_EXSTYLE, style);
+    };
+    if super::window_calls::wait(window, "style", set).is_none() {
+        super::window_calls::after(window, set);
+    }
 }

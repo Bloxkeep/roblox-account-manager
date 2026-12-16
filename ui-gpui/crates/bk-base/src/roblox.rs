@@ -1260,7 +1260,8 @@ pub struct Friend {
     /// seen them in most. Roblox shows neither.
     pub seen: i64,
     pub usual: String,
-    /// In a game: since when this PC has seen them in it (0: not in one). Roblox doesn't say when they joined.
+    /// In a game: since when they are in it, as this PC saw them go in (0: not in one, or already in it when first seen:
+    /// Roblox doesn't say when they joined).
     pub since: i64,
     /// A friend request: when it was sent (unix seconds, 0: not known).
     pub sent: i64,
@@ -1324,6 +1325,35 @@ pub fn token_faces(tokens: &[String]) -> HashMap<String, String> {
         }
     }
     out
+}
+
+/// A person found by name on Roblox (Quick search): id, @name, display name, face.
+#[derive(Clone, Debug, Default)]
+pub struct Person {
+    pub id: i64,
+    pub name: String,
+    pub display: String,
+    pub face: String,
+}
+
+/// Roblox's people search (its site's search box, users.roblox.com/v1/users/search), the first 10, with their faces.
+pub fn search_people(keyword: &str) -> Result<Vec<Person>, String> {
+    let k: String = url::form_urlencoded::byte_serialize(keyword.trim().as_bytes()).collect();
+    let d = get(&format!("https://users.roblox.com/v1/users/search?keyword={k}&limit=10"), None)?;
+    let mut out: Vec<Person> = d
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|v| Person { id: int(v, "id"), name: text(v, "name"), display: text(v, "displayName"), face: String::new() })
+        .filter(|p| p.id > 0)
+        .collect();
+    let ids: Vec<i64> = out.iter().map(|p| p.id).collect();
+    let pics = faces(&ids);
+    for p in &mut out {
+        p.face = pics.get(&p.id).cloned().unwrap_or_default();
+    }
+    Ok(out)
 }
 
 /// The square faces of users, 100 a call.
@@ -2470,6 +2500,10 @@ const SHIFTS: usize = 100;
 ///
 /// Each read also notes who is online and in which game, so a friend carries when this PC last saw them online and the
 /// game it has seen them in most (a game counts once in five minutes, however often the list is read).
+/// How close the read before must be (seconds) for a friend found in a game to have gone in since: their time in it is
+/// then off by at most this much.
+const JOIN_WATCH: i64 = 300;
+
 pub fn friend_shifts(user: i64, now: &mut [Friend]) -> Vec<Shift> {
     let dir = kept("friends-history");
     let path = dir.join(format!("{user}.json"));
@@ -2483,6 +2517,9 @@ pub fn friend_shifts(user: i64, now: &mut [Friend]) -> Vec<Shift> {
     let mut missing: serde_json::Map<String, Value> = old.as_ref().and_then(|o| o.get("missing")).and_then(Value::as_object).cloned().unwrap_or_default();
     let mut shifts: Vec<Value> = old.as_ref().and_then(|o| o.get("shifts")).and_then(Value::as_array).cloned().unwrap_or_default();
     let mut seen: serde_json::Map<String, Value> = old.as_ref().and_then(|o| o.get("seen")).and_then(Value::as_object).cloned().unwrap_or_default();
+    // The read before this one was close enough that a friend found in a game now went in between: their time counts
+    // from here. One already in it at a first read (or after a long gap) went in at a moment Roblox doesn't say, so no time.
+    let watched = old.as_ref().and_then(|o| o.get("read")).and_then(Value::as_i64).is_some_and(|r| at - r <= JOIN_WATCH);
     for f in now.iter_mut() {
         let key = f.id.to_string();
         let mut rec = seen.get(&key).filter(|r| r.is_object()).cloned().unwrap_or_else(|| serde_json::json!({}));
@@ -2505,13 +2542,15 @@ pub fn friend_shifts(user: i64, now: &mut [Friend]) -> Vec<Shift> {
             if int(&rec, "u") != game_key || at - int(&rec, "uat") > 3600 || int(&rec, "since") == 0 {
                 rec["u"] = serde_json::json!(game_key);
                 rec["since"] = serde_json::json!(at);
+                rec["joined"] = serde_json::json!(watched);
             }
             rec["uat"] = serde_json::json!(at);
-            f.since = int(&rec, "since");
+            f.since = if rec["joined"].as_bool() == Some(true) { int(&rec, "since") } else { 0 };
         } else if let Some(o) = rec.as_object_mut() {
             o.remove("u");
             o.remove("uat");
             o.remove("since");
+            o.remove("joined");
         }
         f.seen = int(&rec, "at");
         f.usual = rec.get("g").and_then(Value::as_object).into_iter().flatten().max_by_key(|(_, n)| n.as_i64().unwrap_or(0)).map(|(g, _)| g.clone()).unwrap_or_default();
@@ -2553,7 +2592,7 @@ pub fn friend_shifts(user: i64, now: &mut [Friend]) -> Vec<Shift> {
     let _ = std::fs::create_dir_all(&dir);
     // Written beside it and moved over it: a crash (or the PC going off) mid-write never leaves half a file.
     let tmp = dir.join(format!("{user}.json.tmp"));
-    if std::fs::write(&tmp, serde_json::json!({ "known": known, "missing": missing, "shifts": fresh, "seen": seen }).to_string()).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+    if std::fs::write(&tmp, serde_json::json!({ "known": known, "missing": missing, "shifts": fresh, "seen": seen, "read": at }).to_string()).is_ok() && std::fs::rename(&tmp, &path).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     // The whole list as read, shown at once the next time the account's friends are looked at (kept_friends) while

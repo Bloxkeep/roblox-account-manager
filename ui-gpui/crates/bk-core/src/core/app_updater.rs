@@ -48,6 +48,9 @@ pub(crate) struct State {
     /// idle, checking, downloading, ready, upToDate or error.
     pub(crate) status: String,
     new_version: Option<String>,
+    /// The found update's release notes (Markdown) and size in bytes, from its feed entry.
+    notes: String,
+    size: u64,
     progress: i32,
     offline: Option<bool>,
     /// The last check failed on GitHub's hourly limit for this network (GithubSource::why).
@@ -102,6 +105,8 @@ impl AppUpdater {
                 reported_progress: -1,
                 status: "idle".into(),
                 new_version: None,
+                notes: String::new(),
+                size: 0,
                 progress: 0,
                 offline: None,
                 limited: false,
@@ -119,6 +124,8 @@ impl AppUpdater {
             {
                 let mut s = guard(&updater.state);
                 s.new_version = Some(pending.Version.clone());
+                s.notes = pending.NotesMarkdown.clone();
+                s.size = pending.Size;
                 s.ready = Some(pending);
                 s.status = "ready".into();
                 s.staged = true;
@@ -240,6 +247,8 @@ impl AppUpdater {
             {
                 let mut s = guard(&self.state);
                 s.new_version = Some(version.clone());
+                s.notes = update.TargetFullRelease.NotesMarkdown.clone();
+                s.size = update.TargetFullRelease.Size;
                 s.progress = 0;
                 s.reported_progress = -1;
             }
@@ -334,6 +343,8 @@ impl AppUpdater {
             }
             log::note(&format!("Update: {} found in the packages folder, ready to install.", pending.Version));
             s.new_version = Some(pending.Version.clone());
+            s.notes = pending.NotesMarkdown.clone();
+            s.size = pending.Size;
             s.ready = Some(pending);
             s.staged = true;
         }
@@ -427,9 +438,9 @@ impl AppUpdater {
     }
 
     pub fn dto(&self) -> bk_base::state::UpdateDto {
-        let (status, new_version, progress, checked_at, staged) = {
+        let (status, new_version, progress, checked_at, staged, notes, size) = {
             let s = guard(&self.state);
-            (s.status.clone(), s.new_version.clone(), s.progress, s.checked_at, s.staged)
+            (s.status.clone(), s.new_version.clone(), s.progress, s.checked_at, s.staged, s.notes.clone(), s.size)
         };
         let (check_updates, beta_updates) = {
             let p = prefs::lock();
@@ -451,6 +462,8 @@ impl AppUpdater {
             auto: check_updates,
             beta: beta_updates,
             checked_at: checked_at.map(round_trip),
+            notes,
+            size,
         }
     }
 }

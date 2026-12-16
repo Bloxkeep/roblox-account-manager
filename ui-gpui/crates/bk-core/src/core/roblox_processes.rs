@@ -209,6 +209,9 @@ static CREATED: LazyLock<Mutex<HashMap<i32, i64>>> = LazyLock::new(|| Mutex::new
 /// From one system-wide snapshot: no handle to Roblox is opened, and one snapshot answers a whole process check.
 pub fn get_players() -> Vec<PlayerProcess> {
     let players = snapshot().unwrap_or_else(snapshot_by_name);
+    if !STORE_WATCH.load(std::sync::atomic::Ordering::Relaxed) && players.iter().any(|p| is_store_player(p.pid, p.created)) {
+        watch_store_trays();
+    }
     let mut created = CREATED.lock().unwrap_or_else(|e| e.into_inner());
     created.clear();
     for p in &players {
@@ -1645,6 +1648,72 @@ pub fn is_tray_copy(pid: i32, created: i64) -> bool {
     let tray = line.to_lowercase().contains("--launch-to-tray");
     TRAY_COPIES.lock().unwrap_or_else(|e| e.into_inner()).insert((pid, created), tray);
     tray
+}
+
+/// The Store edition (roblox_installs::is_store_client) by pid and start time; a pid whose command line couldn't be
+/// read yet is asked again.
+static STORE_PIDS: LazyLock<Mutex<HashMap<(i32, i64), bool>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static STORE_WATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn is_store_player(pid: i32, created: i64) -> bool {
+    if let Some(&k) = STORE_PIDS.lock().unwrap_or_else(|e| e.into_inner()).get(&(pid, created)) {
+        return k;
+    }
+    let Some(path) = launch_path(pid, 0) else { return false };
+    let store = super::roblox_installs::is_store_client(&path);
+    let mut known = STORE_PIDS.lock().unwrap_or_else(|e| e.into_inner());
+    if known.len() > 200 {
+        known.clear();
+    }
+    known.insert((pid, created), store);
+    store
+}
+
+/// The Store edition's notification-area copy ("--launch-to-tray", left when one of its windows closes while another
+/// stays open) takes every later start and does nothing with it; ended later, its stale record makes every start
+/// crash (1400) until all Roblox is closed. Ended within its first tens of milliseconds it writes no record and the
+/// next start opens its window (proven on Store 2.750, twice: a manual start and an auto-rejoin). So while the Store
+/// edition runs, its processes are looked at every 20 ms and a new tray copy is ended at once when another Store
+/// window is open. Stops a minute after the last Store Roblox is gone.
+fn watch_store_trays() {
+    if STORE_WATCH.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    crate::threads::run(|| {
+        let mut judged: HashSet<(i32, i64)> = HashSet::new();
+        let mut idle = 0u32;
+        loop {
+            let players = snapshot().unwrap_or_else(snapshot_by_name);
+            let store: Vec<(i32, i64)> = players.iter().filter(|p| is_store_player(p.pid, p.created)).map(|p| (p.pid, p.created)).collect();
+            if store.is_empty() {
+                idle += 1;
+                if idle >= 60 {
+                    STORE_WATCH.store(false, std::sync::atomic::Ordering::Relaxed);
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                continue;
+            }
+            idle = 0;
+            judged.retain(|k| store.contains(k));
+            for &(pid, created) in &store {
+                if judged.contains(&(pid, created)) {
+                    continue;
+                }
+                // (Unread yet, the process still starting: asked again in 20 ms.)
+                let Some(line) = command_line_of(pid, 0) else { continue };
+                judged.insert((pid, created));
+                // (Only one just born (proven at 26–36 ms; slower not measured): one that has run a while has written its record, and ending it then is the
+                // crash this avoids; the start time unknown, it is left alone.)
+                let young = created != 0 && Stamp::utc_now().secs_since(filetime_to_stamp(created)) < 0.2;
+                if young && line.to_lowercase().contains("--launch-to-tray") && store.len() > 1 {
+                    kill(pid);
+                    log::note(&format!("Roblox (Microsoft Store) pid={pid}: its notification-area copy ended as it started, so the next start opens its window."));
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
 }
 
 const UPDATER_PROCESS_NAME: &str = "RobloxPlayerInstaller";

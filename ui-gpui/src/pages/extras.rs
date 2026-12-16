@@ -377,54 +377,205 @@ fn wn_clip(rel: &str, vi: bool) -> Option<String> {
     rel.strip_suffix(".webp").and_then(|stem| wn_picture(&format!("{stem}.mp4"), vi))
 }
 
-/// "A new version is ready": what happens (Bloxkeep closes a few seconds, then opens again), Later or Update now.
-/// Later (or the ×) keeps it from coming back for that version; it still installs at a quiet moment by itself.
+/// The update box (the mockup "Cập nhật trong app", B+): the theme's picture across its head with Bloxkeep's logo, the
+/// version and where it stands (downloading or downloaded, the version you have); the download's bar with its share and
+/// megabytes; the new version's notes as the package carries them, two of each group (New, Improved, Fixed) as tiles;
+/// then Skip this version, Later and Restart to update (held back until the download is whole). Opened as the download
+/// starts and follows it live. Later closes it for now; Skip this version keeps it from coming back for that version
+/// (it still installs at a quiet moment by itself).
 pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut Context<Root>) {
+    const W: f32 = 560.;
+    const HEAD: f32 = 132.;
     let this = cx.weak_entity();
-    let (small, title, text, later, now) = (
-        format!("Bloxkeep {version}"),
-        r.tr("upd.popTitle"),
-        r.tr("upd.popBody"),
-        r.tr("upd.later"),
-        r.tr("upd.now"),
-    );
-    window.open_dialog(cx, move |dialog, _, _| {
-        let v = version.clone();
+    // The theme's picture for the head, drawn ahead (it comes in on a later drawing once made).
+    let scale = window.scale_factor();
+    let (pw, ph) = ((W * scale).round() as u32, (HEAD * scale).round() as u32);
+    if let Some(b) = crate::theme::backdrop().filter(|b| !b.file.is_empty() && b.video.is_none()) {
+        let _ = crate::scene::thumb(&b.file, b.under, b.veil, pw, ph, cx);
+    }
+    let words = [
+        "upd.pillDownloading",
+        "upd.pillDownloaded",
+        "upd.youHave",
+        "upd.dlPct",
+        "upd.mbOf",
+        "upd.readyShort",
+        "upd.closesHint",
+        "upd.skip",
+        "upd.later",
+        "upd.restart",
+        "upd.popBody",
+        "wn.kind.new",
+        "wn.kind.improved",
+        "wn.kind.fixed",
+    ]
+    .map(|k| r.tr(k));
+    let vi = r.i18n.vietnamese;
+    window.open_dialog(cx, move |dialog, window, cx| {
+        let [pill_dl, pill_done, you_have, dl_pct, mb_of, ready_short, closes, skip, later, restart, fallback, k_new, k_imp, k_fix] = words.clone();
+        let u = this.upgrade().map(|root| root.read(cx).state.update.clone()).unwrap_or_default();
+        let ready = u.status == "ready";
+        let v = u.version.clone().filter(|v| !v.is_empty()).unwrap_or_else(|| version.clone());
+        let skip_v = v.clone();
         let put_off = move |_: &ClickEvent, w: &mut Window, cx: &mut App| {
-            crate::prefs::set("updPopupLater", json!(v.clone()));
+            crate::prefs::set("updPopupLater", json!(skip_v.clone()));
             w.close_dialog(cx);
         };
-        let put_off_x = put_off.clone();
+        let close = |_: &ClickEvent, w: &mut Window, cx: &mut App| w.close_dialog(cx);
         let go = this.clone();
+
+        // Head: the theme's picture (its ground colour without one), a shade for the words, the logo and the version.
+        let back = crate::theme::backdrop();
+        let pic = back
+            .as_ref()
+            .filter(|b| !b.file.is_empty() && b.video.is_none())
+            .and_then(|b| crate::scene::thumb_kept(&b.file, b.veil, pw, ph, cx));
+        let under = back.as_ref().map_or_else(|| c(RAISED), |b| b.under);
+        let pill = |text: String, bg: Hsla, fg: Hsla| div().px(px(8.)).py(px(2.)).rounded(px(999.)).bg(bg).text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(text);
+        let state_pill = if ready {
+            pill(pill_done, rgba_(0x34d399, 0.22), rgb_(0xa7f3d0))
+        } else {
+            pill(pill_dl, rgba_(0x000000, 0.32), c(TEXT))
+        };
         let head = div()
+            .relative()
             .w_full()
-            .flex()
-            .items_start()
-            .justify_between()
-            .pl(px(24.))
-            .pr(px(14.))
-            .pt(px(20.))
-            .child(div().size(px(40.)).rounded(px(10.)).bg(c(RAISED)).flex().items_center().justify_center().child(icon("download", 20., c(FACE))))
-            .child(dialog_x(later.clone(), put_off_x));
-        let body = div()
+            .h(px(HEAD))
+            .bg(under)
+            .overflow_hidden()
+            .children(pic.map(|p| img(ImageSource::Render(p)).absolute().inset_0().size_full()))
+            .child(div().absolute().inset_0().bg(rgba_(0x1e0a23, 0.42)))
+            .child(div().absolute().top(px(12.)).right(px(12.)).child(dialog_x(later.clone(), close)))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(24.))
+                    .bottom(px(20.))
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(img(crate::crisp::logo(60., window)).size(px(60.)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(div().text_size(px(24.)).line_height(px(28.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(format!("Bloxkeep {v}")))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(state_pill)
+                                    .child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).child(you_have.replace("{v}", &u.current))),
+                            ),
+                    ),
+            );
+
+        // The download: its share and megabytes, or that it is whole and what installing does.
+        let pct = if ready { 100 } else { u.progress.clamp(0, 100) };
+        let (left, right) = if ready {
+            (ready_short, closes)
+        } else {
+            let mb = |b: f64| format!("{:.1}", b / 1_048_576.);
+            let of = if u.size > 0 {
+                mb_of.replace("{a}", &mb(u.size as f64 * pct as f64 / 100.)).replace("{b}", &mb(u.size as f64))
+            } else {
+                String::new()
+            };
+            (dl_pct.replace("{p}", &pct.to_string()), of)
+        };
+        let bar = div()
+            .px(px(24.))
+            .py(px(16.))
             .flex()
             .flex_col()
-            .child(div().text_size(px(T_S)).text_color(c(MUTED)).mb(px(4.)).child(small.clone()))
-            .child(div().text_size(px(19.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).mb(px(8.)).child(title.clone()))
-            .child(div().text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT_2)).child(text.clone()));
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(c(LINE))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(12.))
+                    .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(left))
+                    .child(div().ml_auto().text_size(px(T_S)).text_color(c(MUTED)).child(right)),
+            )
+            .child(
+                div()
+                    .h(px(6.))
+                    .w_full()
+                    .rounded(px(3.))
+                    .bg({
+                        let mut t = c(TEXT);
+                        t.a = 0.12;
+                        t
+                    })
+                    .relative()
+                    .child(div().absolute().left_0().top_0().h(px(6.)).w(px((W - 48.) * pct as f32 / 100.)).rounded(px(3.)).bg(c(FACE))),
+            );
+
+        // The notes: two of each group, as tiles.
+        let groups = notes_groups(&u.notes, vi);
+        let kinds = [("new", k_new, 0x34d399u32, 0xa7f3d0u32, "star"), ("improved", k_imp, 0x60a5fa, 0xbfdbfe, "trendUp"), ("fixed", k_fix, 0xfbbf24, 0xfde68a, "wrench")];
+        let mut list = div().px(px(24.)).pt(px(18.)).pb(px(20.)).flex().flex_col().gap(px(14.));
+        let mut any = false;
+        for (kind, label, tone, soft, glyph) in kinds {
+            let items: Vec<&(String, String)> = groups.iter().filter(|(k, _)| *k == kind).flat_map(|(_, l)| l.iter()).take(2).collect();
+            if items.is_empty() {
+                continue;
+            }
+            any = true;
+            let tiles = items.into_iter().map(|(title, rest)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .p(px(10.))
+                    .rounded(px(14.))
+                    .bg(rgba_(0xffffff, 0.05))
+                    .min_w_0()
+                    .child(div().size(px(34.)).flex_none().rounded(px(10.)).bg(rgba_(tone, 0.15)).flex().items_center().justify_center().child(icon(glyph, 18., rgb_(tone))))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(div().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).truncate().child(title.clone()))
+                            .children((!rest.is_empty()).then(|| div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).truncate().child(rest.clone()))),
+                    )
+            });
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .child(div().px(px(8.)).py(px(1.)).rounded(px(6.)).bg(rgba_(tone, 0.15)).text_size(px(T_XS)).line_height(px(16.)).font_weight(FontWeight::BOLD).text_color(rgb_(soft)).child(label.to_uppercase())),
+                    )
+                    .child(div().grid().grid_cols(2).gap(px(8.)).children(tiles)),
+            );
+        }
+        if !any {
+            list = list.child(div().text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT_2)).child(fallback));
+        }
+
         dialog
             .close_button(false)
             .p_0()
             .gap_0()
-            .title(head)
-            .w(px(440.))
+            .w(px(W))
             .centered()
             .entrance(DialogEntrance::FadeSlide)
-            .child(dialog_body(body))
+            .child(div().flex().flex_col().rounded_t(px(R_HERO)).overflow_hidden().child(head).child(bar).child(list))
             .footer(
                 dialog_foot()
-                    .child(Button::new("upd-later", later.clone()).on_click(put_off))
-                    .child(Button::new("upd-now", now.clone()).icon("refresh").primary().on_click(move |_, w, cx| {
+                    .child(Button::new("upd-skip", skip).quiet().on_click(put_off))
+                    .child(div().flex_1())
+                    .child(Button::new("upd-later", later).on_click(close))
+                    .child(Button::new("upd-now", restart).icon("refresh").primary().disabled(!ready).on_click(move |_, w, cx| {
                         w.close_dialog(cx);
                         let _ = go.update(cx, |r, cx| {
                             r.ask_typed::<()>(Cmd::ApplyUpdate, cx, |_, _| {});
@@ -433,6 +584,47 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
                     })),
             )
     });
+}
+
+/// The notes the update package carries (release-notes.ps1's Markdown) as (group, [(title, words)]), in the app's
+/// language: English before "**Tiếng Việt**", Vietnamese after. A line's "**Title**: words" splits there; a line
+/// without a title is its own title. Lines before any group heading count as new.
+fn notes_groups(md: &str, vi: bool) -> Vec<(&'static str, Vec<(String, String)>)> {
+    let part = match md.split_once("**Tiếng Việt**") {
+        Some((en, v)) => if vi { v } else { en },
+        None => md,
+    };
+    let mut out: Vec<(&'static str, Vec<(String, String)>)> = vec![("new", vec![])];
+    for line in part.lines().map(str::trim) {
+        if let Some(head) = line.strip_prefix("#### ") {
+            let kind = match head.trim() {
+                "New" | "Mới" => "new",
+                "Improved" | "Cải thiện" => "improved",
+                "Fixed" | "Đã sửa" => "fixed",
+                _ => "removed",
+            };
+            out.push((kind, vec![]));
+        } else if let Some(item) = line.strip_prefix("- ") {
+            let pair = match item.strip_prefix("**").and_then(|t| t.split_once("**:")) {
+                Some((title, rest)) => (title.trim().to_string(), rest.trim().to_string()),
+                None => (item.trim().to_string(), String::new()),
+            };
+            if let Some(last) = out.last_mut() {
+                last.1.push(pair);
+            }
+        }
+    }
+    out
+}
+
+fn rgb_(hex: u32) -> Hsla {
+    rgb(hex).into()
+}
+
+fn rgba_(hex: u32, a: f32) -> Hsla {
+    let mut h: Hsla = rgb(hex).into();
+    h.a = a;
+    h
 }
 
 pub fn whats_new(r: &mut Root, releases: Vec<ReleaseDto>, window: &mut Window, cx: &mut Context<Root>) {

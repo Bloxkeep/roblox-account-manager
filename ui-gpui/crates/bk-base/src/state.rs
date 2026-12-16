@@ -343,6 +343,10 @@ pub struct UpdateDto {
     pub auto: bool,
     pub beta: bool,
     pub checked_at: Option<String>,
+    /// The update found: its release notes as the package carries them (release-notes.ps1's Markdown: English, then
+    /// "**Tiếng Việt**" and Vietnamese; "#### New"/"Improved"/"Fixed" groups of "- **Title**: words"), and its size in bytes.
+    pub notes: String,
+    pub size: u64,
 }
 
 /// An update found before the unlock, which the lock screen gives its place to; `go`: its answer (None: not yet).

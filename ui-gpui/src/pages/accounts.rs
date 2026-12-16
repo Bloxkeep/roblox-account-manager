@@ -958,7 +958,7 @@ fn more_button(root: &Root, a: &AccountDto, at: &str, size: f32, cx: &mut Contex
     let id = id_of(a);
     let open = menu::open_here(&id, true, cx);
     let key = SharedString::from(format!("{at}-more-{id}"));
-    no_pick(IconButton::new(key, "more").size(size).on(open).tip(root.tr("card.moreTip")).on_click(cx.listener(move |_, _, _, cx| {
+    no_pick(IconButton::new(key, "more").size(size).on(open).tip(root.tr("card.moreTip")).when_open_no_tip(open).on_click(cx.listener(move |_, _, _, cx| {
         menu::open_button(id.clone(), cx);
         cx.notify();
     })))
@@ -1414,7 +1414,7 @@ pub fn accounts(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEle
                     .flex_col()
                     .items_center()
                     .gap(px(12.))
-                    .child(div().size(px(44.)).rounded(px(R_M)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("screens", 20., c(MUTED))))
+                    .child(div().size(px(44.)).rounded(px(R_M)).bg(over(c(RAISED_2), c(PANEL))).flex().items_center().justify_center().child(icon("screens", 20., c(MUTED))))
                     .child(div().text_size(px(T_L)).text_color(c(TEXT_2)).child(root.tr("mon.empty"))),
             ),
         };
@@ -1424,10 +1424,13 @@ pub fn accounts(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEle
             // Wide enough: the account clicked last in full beside the list (a list and its detail, as launchers lay
             // out a list of things to pick), else the first one picked, else the first one.
             if width >= 1300. {
+                // (While some are picked the detail is one of them: the last one clicked only when it is among them, else
+                // a filter's list showed the detail of a line not picked beside the picked one.)
+                let picked = |a: &&AccountDto| root.selected.is_empty() || root.selected.contains(a.id.as_str());
                 let focus = root
                     .acc_anchor
                     .as_deref()
-                    .and_then(|id| own.iter().copied().find(|a| a.id.as_str() == id))
+                    .and_then(|id| own.iter().copied().filter(picked).find(|a| a.id.as_str() == id))
                     .or_else(|| own.iter().copied().find(|a| root.selected.contains(a.id.as_str())))
                     .unwrap_or(own[0]);
                 body = body.child(

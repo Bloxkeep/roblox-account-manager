@@ -50,10 +50,12 @@ enum Kind {
     Game,
     Account,
     Setting,
+    /// People on Roblox found by name (its own people search), listed as they come.
+    Person,
 }
 
 impl Kind {
-    const ALL: [Kind; 7] = [Kind::Action, Kind::Tab, Kind::Preset, Kind::Panel, Kind::Game, Kind::Account, Kind::Setting];
+    const ALL: [Kind; 8] = [Kind::Action, Kind::Tab, Kind::Preset, Kind::Panel, Kind::Game, Kind::Account, Kind::Setting, Kind::Person];
     fn heading(self) -> &'static str {
         match self {
             Kind::Action => "pal.cat.action",
@@ -63,6 +65,7 @@ impl Kind {
             Kind::Game => "pal.cat.game",
             Kind::Account => "pal.cat.account",
             Kind::Setting => "pal.cat.setting",
+            Kind::Person => "pal.cat.person",
         }
     }
 
@@ -76,11 +79,13 @@ impl Kind {
             Kind::Game => "gamepad",
             Kind::Account => "users",
             Kind::Setting => "sliders",
+            Kind::Person => "user",
         }
     }
 }
 
 /// A row's picture: an icon, a game's icon (the gamepad while it doesn't load), or an account's face.
+#[derive(Clone)]
 enum Lead {
     Icon(&'static str),
     Pic(String),
@@ -120,6 +125,7 @@ enum Run {
     Play(String),
     Edit(String),
     Settings(Part),
+    Person(i64),
 }
 
 struct Entry {
@@ -146,6 +152,10 @@ pub struct Data {
     _input: Option<Entity<InputState>>,
     _typed: Option<Subscription>,
     entries: Rc<Vec<Entry>>,
+    /// The entries the app has of itself (people found on Roblox are added after them), and the words people were last
+    /// asked for.
+    base: Rc<Vec<Entry>>,
+    people_for: String,
     /// The entries listed now (best first, by kind when several kinds match), how many more matched, whether several
     /// kinds are listed (each under its heading), the highlighted row, and where the mouse was last.
     rows: Rc<Vec<usize>>,
@@ -493,6 +503,7 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
         Run::Panel(id, up) => r.send(if up { Cmd::HidePanel { id } } else { Cmd::ShowPanel { id } }),
         Run::Preset(id) => r.launch(Cmd::RunPreset { force: false, id: id.to_string() }, false, cx),
         // A game put in the bar's game box (no server), as the recent games do.
+        Run::Person(user) => crate::pages::profile::open_person(r, user, cx),
         Run::Game(place) => {
             r.go(Page::Accounts);
             pages::accounts::clear_job(window, cx);
@@ -554,6 +565,52 @@ fn step(r: &mut Root, by: i32, page: bool) {
 // ───────────────────────── the box ─────────────────────────
 
 /// Opens it (Ctrl+K). Not over another dialog, and not while locked.
+/// People on Roblox by the words typed (three letters or more), asked once the typing rests (0.4 s): listed under the
+/// app's own entries, each opening its profile. Words typed since have the say.
+fn ask_people(r: &mut Root, q: String, cx: &mut Context<Root>) {
+    if q.chars().count() < 3 || q == r.palette.people_for {
+        if q.chars().count() < 3 && r.palette.entries.len() != r.palette.base.len() {
+            r.palette.entries = r.palette.base.clone();
+            r.palette.people_for.clear();
+            requery(&mut r.palette, &q);
+        }
+        return;
+    }
+    let seq = r.palette.seq;
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+        let still = |r: &Root, cx: &App| r.palette.open && r.palette.seq == seq && r.palette._input.as_ref().is_some_and(|i| i.read(cx).value().trim() == q);
+        if !this.update(cx, |r, cx| still(r, cx)).unwrap_or(false) {
+            return;
+        }
+        let words = q.clone();
+        let Ok(Ok(found)) = bk_base::roblox::run(move || bk_base::roblox::search_people(&words)).await else { return };
+        let _ = this.update(cx, |r, cx| {
+            if !still(r, cx) {
+                return;
+            }
+            let hint_of = |p: &bk_base::roblox::Person| format!("@{}", p.name);
+            let mut all: Vec<Entry> = Vec::new();
+            let base = r.palette.base.clone();
+            for e in base.iter() {
+                all.push(Entry { kind: e.kind, text: e.text.clone(), hint: e.hint.clone(), lead: e.lead.clone(), run: e.run.clone(), alts: e.alts.clone(), text_f: e.text_f.clone(), hint_f: e.hint_f.clone(), keys_f: e.keys_f.clone() });
+            }
+            for p in &found {
+                let lead = if p.face.is_empty() { Lead::Icon("user") } else { Lead::Pic(p.face.clone()) };
+                let text = if p.display.is_empty() { p.name.clone() } else { p.display.clone() };
+                all.push(entry(Kind::Person, lead, text, hint_of(p), &[&p.name, &q], Run::Person(p.id)));
+            }
+            r.palette.entries = Rc::new(all);
+            r.palette.people_for = q.clone();
+            let keep = r.palette.index;
+            requery(&mut r.palette, &q);
+            r.palette.index = keep.min(r.palette.rows.len().saturating_sub(1));
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
 pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     // Ctrl+K again closes it (app.js).
     if r.palette.open {
@@ -571,13 +628,14 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         if matches!(ev, InputEvent::Change) {
             let q = e.read(cx).value().to_string();
             requery(&mut r.palette, &q);
+            ask_people(r, q.trim().to_string(), cx);
             cx.notify();
         }
     });
     let seq = r.palette.seq.wrapping_add(1);
     let set_words = crate::pages::settings::part_words(r, cx);
     let entries = Rc::new(build(r, &set_words, cx));
-    r.palette = Data { open: true, seq, _input: Some(input.clone()), _typed: Some(typed), entries, ..Default::default() };
+    r.palette = Data { open: true, seq, _input: Some(input.clone()), _typed: Some(typed), base: entries.clone(), entries, ..Default::default() };
     requery(&mut r.palette, "");
     // BLOXKEEP_SHOT_PAL="farm": a shot's palette with those words typed.
     #[cfg(feature = "shot")]
