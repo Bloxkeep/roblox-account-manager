@@ -752,10 +752,12 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
         }
     }
     piles.sort_by(|a, b| b.held.cmp(&a.held).then((b.listed > 0).cmp(&(a.listed > 0))).then(b.count.cmp(&a.count)).then_with(|| a.first.name.cmp(&b.first.name)));
-    let urls = game_stats::icons(&piles.iter().map(|p| p.first.icon).filter(|i| *i != 0).collect::<Vec<_>>());
+    // (A picture that is one part of a sheet is cut to that part.)
+    let pic_of = |t: &game_stats::items::Thing| (t.icon, t.icon_rect.map(|r| r.map(|v| v.max(0.) as u32)));
+    let urls = game_stats::icon_urls(&piles.iter().map(|p| pic_of(p.first)).filter(|(i, _)| *i != 0).collect::<Vec<_>>());
     // Things the game gave no picture Roblox shows (none, or a private one): the picture everyone shares, by name.
     // (A picture of the game's that failed to load counts as none.)
-    let bare: Vec<&str> = piles.iter().filter(|p| urls.get(&p.first.icon).is_none_or(|u| images::failed(u, cx))).map(|p| p.first.name.as_str()).collect();
+    let bare: Vec<&str> = piles.iter().filter(|p| urls.get(&pic_of(p.first)).is_none_or(|u| images::failed(u, cx))).map(|p| p.first.name.as_str()).collect();
     let shared = game_stats::shared_pics::pictures(universe, game_name, &bare);
 
     let mut out = div().flex().flex_col().gap(px(16.));
@@ -892,7 +894,7 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
         .enumerate()
         .map(|(i, p)| {
             // (The game's picture, else the shared one, skipping one that failed to load; till one is in, a stand-in.)
-            let pic = [urls.get(&p.first.icon), shared.get(&p.first.name)].into_iter().flatten().find(|u| !images::failed(u, cx)).and_then(|u| images::pic_pair(u, side, side, cx));
+            let pic = [urls.get(&pic_of(p.first)), shared.get(&p.first.name)].into_iter().flatten().find(|u| !images::failed(u, cx)).and_then(|u| images::pic_pair(u, side, side, cx));
             let mut sub: Vec<AnyElement> = Vec::new();
             if p.count > 1 {
                 sub.push(div().flex_none().font_features(tnum()).child(format!("×{}", crate::kit::thousands(p.count as i64))).into_any_element());

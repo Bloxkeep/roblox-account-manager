@@ -31,6 +31,9 @@ pub struct Thing {
     pub equipped: bool,
     #[serde(default, skip_serializing_if = "super::is_zero")]
     pub icon: i64,
+    /// The part of the picture shown (x, y, width, height in its pixels) when the game shows one part of a sheet.
+    #[serde(default, rename = "iconRect", skip_serializing_if = "Option::is_none")]
+    pub icon_rect: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub attributes: Map<String, Value>,
     /// The game's own screens that list it among a few (Steal An Egg's "ActivePets": the pets out working).
@@ -682,7 +685,7 @@ pub fn seed_demo(key: &str, users: &[i64]) {
     let grades = [("Secret", 8.), ("Mythic", 6.), ("Legendary", 5.), ("Mythic", 6.), ("Eternal", 9.), ("Divine", 10.)];
     let marks = ["", "Golden ", "Rainbow ", "Scrambled "];
     for (k, user) in users.iter().enumerate() {
-        let mut things = vec![Thing { name: "Butterfly Net".into(), equipped: true, icon: 131116540264095, attributes: Map::new(), screens: Vec::new(), grade: None }];
+        let mut things = vec![Thing { name: "Butterfly Net".into(), equipped: true, icon: 131116540264095, icon_rect: None, attributes: Map::new(), screens: Vec::new(), grade: None }];
         for i in 0..(14 + k * 5) {
             let (pet, icon) = pets[(i * 7 + k) % pets.len()];
             let mark = marks[(i + k) % marks.len()];
@@ -694,7 +697,7 @@ pub fn seed_demo(key: &str, users: &[i64]) {
             attributes.insert("Rarity".into(), Value::from(grade));
             let screens = if i % 3 == 0 { vec!["ActivePets".to_owned()] } else { Vec::new() };
             let grade = Some(Grade { attribute: "Rarity".into(), rank: Some(rank) });
-            things.push(Thing { name: format!("{mark}{pet}"), equipped: false, icon: if i % 5 == 4 { 0 } else { icon }, attributes, screens, grade });
+            things.push(Thing { name: format!("{mark}{pet}"), equipped: false, icon: if i % 5 == 4 { 0 } else { icon }, icon_rect: None, attributes, screens, grade });
         }
         let now = crate::time::now_secs();
         let mut start = counts(&things);
