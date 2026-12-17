@@ -54,6 +54,15 @@ pub const RINGS: [&str; 27] = [
     "sun", "aurora", "neon", "electric", "fireflies", "fire", "glitch",
 ];
 
+/// The rooms: a still picture of a room behind the profile, in the banner's place (scenes/room-<id>.svg). "roblox" is
+/// the avatar background they put on in Roblox (Roblox's, seen everywhere): offered only to an account that has one.
+pub const ROOMS: [&str; 8] = ["none", "roblox", "closet", "bedroom", "gaming", "library", "cafe", "greenhouse"];
+
+/// A room's picture file.
+pub fn room_file(id: &str) -> String {
+    format!("room-{id}.svg")
+}
+
 /// How strongly the profile moves with its song: off, or light to strong (kept per account; medium until set).
 pub const PULSES: [&str; 4] = ["off", "light", "medium", "strong"];
 
@@ -79,11 +88,12 @@ pub fn power(pulse: &str) -> f32 {
     }
 }
 
-/// What the account picked: the theme, the ring, and whether the season picks for it on its days.
+/// What the account picked: the theme, the ring, the room, and whether the season picks for it on its days.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Pick {
     pub theme: &'static str,
     pub ring: &'static str,
+    pub room: &'static str,
     pub season: bool,
 }
 
@@ -97,15 +107,17 @@ pub fn pick(user: i64) -> Pick {
         let mut it = v.split('|');
         let theme = known(&THEMES.map(|t| t.0), it.next()).unwrap_or("none");
         let ring = known(&RINGS, it.next()).unwrap_or("none");
-        return Pick { theme, ring, season: false };
+        let room = known(&ROOMS, it.next()).unwrap_or("none");
+        return Pick { theme, ring, room, season: false };
     }
     let kept = crate::prefs::get(&format!("profileDeco:{user}"));
     // (Before the panel there was one ring, on or off: on is the classic one.)
     let old_ring = crate::prefs::get(&format!("profileRing:{user}")).and_then(|v| v.as_bool()).unwrap_or(false);
-    let Some(kept) = kept else { return Pick { theme: "none", ring: if old_ring { "classic" } else { "none" }, season: false } };
+    let Some(kept) = kept else { return Pick { theme: "none", ring: if old_ring { "classic" } else { "none" }, room: "none", season: false } };
     Pick {
         theme: known(&THEMES.map(|t| t.0), kept.get("theme").and_then(|v| v.as_str())).unwrap_or("none"),
         ring: known(&RINGS, kept.get("ring").and_then(|v| v.as_str())).unwrap_or("none"),
+        room: known(&ROOMS, kept.get("room").and_then(|v| v.as_str())).unwrap_or("none"),
         season: kept.get("season").and_then(|v| v.as_bool()).unwrap_or(false),
     }
 }
@@ -120,7 +132,7 @@ pub fn chosen(user: i64) -> bool {
 }
 
 pub fn keep(user: i64, p: Pick) {
-    crate::prefs::set(&format!("profileDeco:{user}"), json!({ "theme": p.theme, "ring": p.ring, "season": p.season }));
+    crate::prefs::set(&format!("profileDeco:{user}"), json!({ "theme": p.theme, "ring": p.ring, "room": p.room, "season": p.season }));
 }
 
 /// The theme and ring shown: the season's on its days when they follow it, else theirs.
@@ -877,6 +889,31 @@ fn ring_part(id: &str, p: &mut Pen, t: f32, r: f32, front: bool) {
     }
 }
 
+/// When a still tile stands: a moment into the theme or the ring, when their things are out.
+const STILL_AT: f32 = 6.;
+
+/// The theme standing still in a box (a picker's tile not under the mouse): painted once with the page, not anew at each
+/// frame, and the same each time (its things laid from a fixed seed).
+pub fn theme_still(theme: &'static str, k: f32) -> AnyElement {
+    canvas(|_, _, _| (), move |bounds, _, window, _| {
+        if theme == "none" {
+            return;
+        }
+        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let k = if k > 0. { k } else { (h / 290.).clamp(0.55, 1.2) };
+        let was = SEED.with(|s| s.replace(0x2545_F491_4F6C_DD1D));
+        let mut sim = init(theme, w, h, k, STILL_AT);
+        window.with_content_mask(Some(ContentMask { bounds }), |win| {
+            let mut pen = Pen { w: win, o: bounds.origin };
+            draw(theme, &mut sim, &mut pen, STILL_AT, 0., w, h, k);
+        });
+        SEED.with(|s| s.set(was));
+    })
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
 /// A ring's part round a picture `r` in radius, laid over a box centred on the picture (any size: nothing is cut).
 pub fn ring(id: &'static str, r: f32, front: bool) -> AnyElement {
     crate::motion::here(move |bounds, _, window, _| {
@@ -904,6 +941,21 @@ pub fn ring_tile(id: &'static str) -> AnyElement {
         pen.dot(0., 0., r, 0x4a4352, 1.);
         ring_part(id, &mut pen, t, r, true);
         crate::kit::looping()
+    })
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+/// The picker's small round standing still (not under the mouse): painted once with the page.
+pub fn ring_tile_still(id: &'static str) -> AnyElement {
+    canvas(|_, _, _| (), move |bounds, _, window, _| {
+        let mid = bounds.center();
+        let r = f32::from(bounds.size.width) / 3.4;
+        let mut pen = Pen { w: window, o: mid };
+        ring_part(id, &mut pen, STILL_AT, r, false);
+        pen.dot(0., 0., r, 0x4a4352, 1.);
+        ring_part(id, &mut pen, STILL_AT, r, true);
     })
     .absolute()
     .inset_0()

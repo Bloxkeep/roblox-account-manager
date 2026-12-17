@@ -1,0 +1,418 @@
+// ───────────────────────── Closet ─────────────────────────
+// The account's own look in Bloxkeep, laid out as Roblox's Closet: what they wear on the left (the picture in its
+// room, the theme playing over it, the ring round it), the borders, decorations and rooms to pick from on the right,
+// a tab each, with a search. Roblox's own (the profile frame and the avatar background they wear on Roblox) are told
+// apart from Bloxkeep's: Roblox's are seen by everyone, everywhere; Bloxkeep's are kept in Bloxkeep (pages/deco.rs) and
+// seen in Bloxkeep only. Each tile says whose it is, and a filter lists one or the other. Bloxkeep only shows the Roblox
+// ones the account wears: it doesn't put them on in Roblox. Shown in the profile's place until Back.
+//
+// Only what is picked and the tile under the mouse move: the other tiles stand still, painted once with the page,
+// so a tab of twenty moving themes doesn't draw twenty of them at every frame. The rooms are drawn small for their
+// tiles, and the picked one once at one size for the card and the banner (not again at each width of the window).
+use super::*;
+
+const TABS: [&str; 3] = ["pf.closet.borders", "pf.closet.decorations", "pf.closet.rooms"];
+/// A room tile's picture, in device pixels (drawn at this size whatever the tile's, shown to cover it).
+const ROOM_TILE: (u32, u32) = (320, 180);
+/// The picked room's picture, for the card here and the profile's banner.
+pub(super) const ROOM_BIG: (u32, u32) = (1920, 720);
+const GAP: f32 = 12.;
+
+/// Opens the Closet on tab `tab`, the search emptied.
+pub(super) fn open_closet(r: &mut Root, tab: u8, cx: &mut Context<Root>) {
+    r.profile.closet = Some(tab);
+    r.profile.closet_hover = None;
+    crate::kit::empty_field(&r.pf_closet_q, cx);
+    cx.notify();
+}
+
+/// The Closet's tab when it is shown (BLOXKEEP_SHOT_CLOSET=<tab> for a shot of it).
+pub(super) fn closet_tab(root: &Root) -> Option<u8> {
+    #[cfg(feature = "shot")]
+    if let Ok(t) = std::env::var("BLOXKEEP_SHOT_CLOSET") {
+        return root.profile.closet.or(Some(t.parse().unwrap_or(0)));
+    }
+    root.profile.closet
+}
+
+/// The picked room's picture (None for none, and until it is drawn); "roblox" is their Roblox avatar background.
+pub(super) fn room_picture(room: &str, backdrop: &str, w: f32, h: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
+    if room == "none" {
+        return None;
+    }
+    if room == "roblox" {
+        let (src, key) = (!backdrop.is_empty()).then(|| images::pic_pair(backdrop, w, h, cx)).flatten()?;
+        return Some(div().absolute().inset_0().child(fade_in(img(src).size_full().object_fit(ObjectFit::Cover), &key)).into_any_element());
+    }
+    let pic = crate::scene::thumb(&deco::room_file(room), c(RAISED_2), None, ROOM_BIG.0, ROOM_BIG.1, cx)?;
+    Some(img(ImageSource::Render(pic)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).into_any_element())
+}
+
+/// The ring worn now: the Roblox frame when they wear one and never picked.
+fn ring_now(user: i64, framed: bool) -> &'static str {
+    let picked = deco::pick(user);
+    if picked.ring == "none" && framed && !deco::chosen(user) { "roblox" } else { picked.ring }
+}
+
+pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &mut Context<Root>) -> AnyElement {
+    let tab = closet_tab(root).unwrap_or(0).min(2);
+    let inner = width - 2. * PAGE_X;
+    let stacked = inner < 820.;
+    let card_w = if stacked { inner.min(420.) } else { (inner * 0.3).clamp(300., 400.) };
+    let right_w = if stacked { inner } else { inner - card_w - 28. };
+    let words = root.pf_closet_q.read(cx).value().trim().to_lowercase();
+    let framed = !p.framed.is_empty();
+    let from = root.profile.closet_from;
+    // (Whose a thing is: Roblox's are the frame and the background they wear on Roblox.)
+    let shown_from = |roblox: bool| from == 0 || (from == 1) == roblox;
+
+    let head = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).child(root.tr("pf.closet")))
+        .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("pf.closet.sub")));
+
+    // The tabs, Roblox's: words on the line, the picked one bright and underlined.
+    let tabs = div().flex().items_end().gap(px(28.)).border_b_1().border_color(c(LINE)).children(TABS.iter().enumerate().map(|(i, key)| {
+        let on = tab as usize == i;
+        focusable(div().id(("pf-closet-tab", i)))
+            .relative()
+            .pb(px(10.))
+            .text_size(px(T_H))
+            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+            .text_color(c(if on { TEXT } else { MUTED }))
+            .cursor_pointer()
+            .hover(|d| d.text_color(c(TEXT)))
+            .child(root.tr(key))
+            .when(on, |d| d.child(div().absolute().left_0().right_0().bottom(px(-1.)).h(px(2.)).rounded(px(1.)).bg(c(FACE))))
+            .on_click(cx.listener(move |r, _, _, cx| {
+                r.profile.closet = Some(i as u8);
+                r.profile.closet_hover = None;
+                cx.notify();
+            }))
+    }));
+    // Whose things: all, Roblox's or Bloxkeep's (Roblox's chips, in Bloxkeep's look).
+    let chips = div().flex().items_center().gap(px(6.)).children([root.tr("pf.closet.all"), "Roblox".into(), "Bloxkeep".into()].into_iter().enumerate().map(|(i, label)| {
+        crate::kit::chip(("pf-closet-from", i), from as usize == i).child(label).on_click(cx.listener(move |r, _, _, cx| {
+            r.profile.closet_from = i as u8;
+            r.profile.closet_hover = None;
+            cx.notify();
+        }))
+    }));
+    let search = div().flex().items_center().gap(px(12.)).child(chips).child(div().flex_1()).child(div().w(px((right_w - 300.).clamp(180., 300.))).child(field(&root.pf_closet_q, Some("search"))));
+
+    let cols = ((right_w + GAP) / (150. + GAP)).floor().max(2.);
+    let tile_w = ((right_w - GAP * (cols - 1.)) / cols).floor();
+    let hover = root.profile.closet_hover.filter(|h| h.0 == tab).map(|h| h.1);
+    let found = |name: &str| words.is_empty() || name.to_lowercase().contains(&words);
+
+    let mut grid: Vec<AnyElement> = Vec::new();
+    match tab {
+        0 => {
+            let now = ring_now(user, framed);
+            for (i, &id) in deco::RINGS.iter().enumerate() {
+                if (id == "roblox" && !framed) || !shown_from(id == "roblox") {
+                    continue;
+                }
+                let name = root.tr(&format!("pf.deco.r.{id}"));
+                if !found(&name) {
+                    continue;
+                }
+                let on = now == id;
+                let moving = on || hover == Some(i);
+                let side = (tile_w * 0.5).min(76.);
+                let pic = match id {
+                    "roblox" => div().size(px(side)).children(images::pic_pair(&p.framed, side, side, cx).map(|(src, _)| img(src).size_full().rounded_full().object_fit(ObjectFit::Cover))).into_any_element(),
+                    _ => div().relative().size(px(side)).child(if moving { deco::ring_tile(id) } else { deco::ring_tile_still(id) }).into_any_element(),
+                };
+                grid.push(tile(tab, i, tile_w, on, id == "roblox", name, div().size_full().flex().items_center().justify_center().child(pic), cx, move |user| {
+                    deco::keep(user, deco::Pick { ring: id, season: false, ..deco::pick(user) });
+                }, user));
+            }
+        }
+        1 => {
+            let picked = deco::pick(user);
+            for (i, &(id, _)) in deco::THEMES.iter().enumerate() {
+                let name = root.tr(&format!("pf.deco.t.{id}"));
+                if !found(&name) || !shown_from(false) {
+                    continue;
+                }
+                let on = picked.theme == id && !picked.season;
+                let moving = on || hover == Some(i);
+                let pic = div().relative().size_full().bg(rgb(0x221d29)).child(if moving { deco::theme(format!("pf-closet-t-{id}"), id, 0.4) } else { deco::theme_still(id, 0.4) });
+                grid.push(tile(tab, i, tile_w, on, false, name, pic, cx, move |user| {
+                    deco::keep(user, deco::Pick { theme: id, season: false, ..deco::pick(user) });
+                }, user));
+            }
+        }
+        _ => {
+            let picked = deco::pick(user);
+            for (i, &id) in deco::ROOMS.iter().enumerate() {
+                let name = root.tr(&format!("pf.room.{id}"));
+                if (id == "roblox" && p.backdrop.is_empty()) || !found(&name) || !shown_from(id == "roblox") {
+                    continue;
+                }
+                let on = picked.room == id;
+                let backdrop = (id == "roblox").then(|| images::pic_pair(&p.backdrop, tile_w, tile_w * 0.58, cx)).flatten();
+                let pic = (id != "none" && id != "roblox").then(|| crate::scene::thumb(&deco::room_file(id), c(RAISED_2), None, ROOM_TILE.0, ROOM_TILE.1, cx)).flatten();
+                let pic = div().relative().size_full().bg(c(RAISED_2)).flex().items_center().justify_center()
+                    .when(id == "none", |d| d.child(icon("x", 22., c(MUTED))))
+                    .when_some(pic, |d, p| d.child(img(ImageSource::Render(p)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
+                    .when_some(backdrop, |d, (src, _)| d.child(img(src).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)));
+                grid.push(tile(tab, i, tile_w, on, id == "roblox", name, pic, cx, move |user| {
+                    deco::keep(user, deco::Pick { room: id, ..deco::pick(user) });
+                }, user));
+            }
+        }
+    }
+    let grid: AnyElement = if grid.is_empty() {
+        div().h(px(160.)).flex().child(empty_note(root.tr("pf.closet.nothing"))).into_any_element()
+    } else {
+        div().flex().flex_wrap().gap(px(GAP)).children(grid).into_any_element()
+    };
+
+    let right = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(18.))
+        .child(tabs)
+        .child(search)
+        .child(grid)
+        .when(tab == 1, |d| d.child(deco_rows(root, user, cx)));
+
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(crate::scrolled::body(
+            "pf-closet-body",
+            div()
+                .px(px(PAGE_X))
+                .pb(px(24.))
+                .flex()
+                .flex_col()
+                .gap(px(20.))
+                .child(head)
+                .child(
+                    div()
+                        .flex()
+                        .when(stacked, |d| d.flex_col())
+                        .items_start()
+                        .gap(px(28.))
+                        .child(card(root, p, user, card_w, cx))
+                        .child(right),
+                ),
+        ))
+        .into_any_element()
+}
+
+/// Whose a thing is, on its tile's picture: Roblox's (seen everywhere) or Bloxkeep's (seen in Bloxkeep only).
+fn whose(roblox: bool) -> AnyElement {
+    div()
+        .absolute()
+        .left(px(6.))
+        .top(px(6.))
+        .h(px(20.))
+        .px(px(7.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded(px(6.))
+        .bg(hsla(0., 0., 0., 0.62))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(hsla(0., 0., 1., 0.92))
+        .when(roblox, |d| d.child(icon("roblox", 11., hsla(0., 0., 1., 0.92))))
+        .child(if roblox { "Roblox".to_string() } else { "Bloxkeep".to_string() })
+        .into_any_element()
+}
+
+/// One thing to pick: its picture (whose it is in its corner) over its name, ringed when picked; the mouse on it sets
+/// it moving.
+#[allow(clippy::too_many_arguments)]
+fn tile(tab: u8, i: usize, w: f32, on: bool, roblox: bool, name: String, pic: impl IntoElement, cx: &mut Context<Root>, pick: impl Fn(i64) + 'static, user: i64) -> AnyElement {
+    focusable(div().id(("pf-closet-tile", tab as usize * 100 + i)))
+        .w(px(w))
+        .p(px(5.))
+        .pb(px(8.))
+        .flex()
+        .flex_col()
+        .gap(px(7.))
+        .rounded(px(R_M))
+        .border_1()
+        .border_color(if on { c(FACE) } else { ca(WHITE, 0.) })
+        .bg(if on { ca(FACE, 0.08) } else { ca(WHITE, 0.04) })
+        .hover(|d| d.bg(ca(WHITE, 0.08)))
+        .cursor_pointer()
+        .child(div().relative().w_full().h(px(((w - 10.) * 0.58).round())).rounded(px(R_S)).overflow_hidden().child(pic).when(i > 0, |d| d.child(whose(roblox))))
+        .child(div().px(px(3.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(if on { TEXT } else { TEXT_2 })).truncate().child(name))
+        .on_hover(cx.listener(move |r, over: &bool, _, cx| {
+            let me = Some((tab, i));
+            if *over && r.profile.closet_hover != me {
+                r.profile.closet_hover = me;
+                cx.notify();
+            } else if !*over && r.profile.closet_hover == me {
+                r.profile.closet_hover = None;
+                cx.notify();
+            }
+        }))
+        .on_click(cx.listener(move |_, _, _, cx| {
+            pick(user);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+/// Following the season, and moving with the song (the Decorations tab's foot).
+fn deco_rows(root: &Root, user: i64, cx: &mut Context<Root>) -> AnyElement {
+    let picked = deco::pick(user);
+    let row = |title: &str, sub: &str| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().text_size(px(T_M)).child(root.tr(title)))
+            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(sub)))
+    };
+    surface()
+        .rounded(px(R_L))
+        .px(px(16.))
+        .py(px(4.))
+        .flex()
+        .flex_col()
+        .child(
+            div().py(px(12.)).flex().items_center().gap(px(12.)).child(row("pf.deco.season", "pf.deco.seasonSub")).child(Switch::new("pf-closet-season", picked.season).on_toggle(move |on, _, cx| {
+                deco::keep(user, deco::Pick { season: *on, ..deco::pick(user) });
+                cx.refresh_windows();
+            })),
+        )
+        .child(div().h(px(1.)).bg(c(LINE)))
+        .child(
+            div().py(px(12.)).flex().items_center().gap(px(12.)).child(row("pf.deco.pulse", "pf.deco.pulseSub")).child(
+                deco::PULSES.iter().fold(Segmented::new("pf-closet-pulse", deco::pulse(user)), |s, &v| s.item(v, root.tr(&format!("pf.deco.pulse.{v}")))).on_select(move |v, _, cx| {
+                    deco::keep_pulse(user, v);
+                    cx.refresh_windows();
+                }),
+            ),
+        )
+        .into_any_element()
+}
+
+/// What they wear: their picture in its room, the theme over it and the ring round it, their name, and the three
+/// picks (each opens its tab).
+fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> AnyElement {
+    let (theme, _) = deco::shown(user);
+    let picked = deco::pick(user);
+    let ring = ring_now(user, !p.framed.is_empty());
+    let top_h = (w * 0.78).round();
+    let av = (top_h * 0.5).round();
+    let room = av * 0.6;
+    let (cx0, cy0) = (w / 2., top_h * 0.5);
+    let ring_drawn = if ring == "roblox" { "none" } else { ring };
+    let face_src = if ring == "roblox" { &p.framed } else { &p.face };
+    let face = [face_src, &p.body].into_iter().find(|u| !u.is_empty()).and_then(|u| images::pic_pair(u, av, av, cx));
+    let ring_box = |front: bool| div().absolute().left(px(cx0 - av / 2. - room)).top(px(cy0 - av / 2. - room)).size(px(av + room * 2.)).child(deco::ring(ring_drawn, av / 2., front));
+    let name = if root.hides_names() { crate::val::first_only(&p.display) } else { p.display.clone() };
+
+    let worn = |i: usize, label: &str, value: String, pic: AnyElement, tab: u8, roblox: Option<bool>, cx: &mut Context<Root>| {
+        focusable(div().id(("pf-closet-worn", i)))
+            .p(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .rounded(px(R_M))
+            .bg(ca(WHITE, 0.04))
+            .hover(|d| d.bg(ca(WHITE, 0.08)))
+            .cursor_pointer()
+            .child(div().relative().size(px(40.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).child(pic))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(label)))
+                    .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(value))
+                    .when_some(roblox, |d, roblox| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(root.tr(if roblox { "pf.closet.everyone" } else { "pf.closet.onlyHere" })))),
+            )
+            .on_click(cx.listener(move |r, _, _, cx| {
+                r.profile.closet = Some(tab);
+                r.profile.closet_hover = None;
+                cx.notify();
+            }))
+    };
+    let small_room = (picked.room != "none" && picked.room != "roblox").then(|| crate::scene::thumb(&deco::room_file(picked.room), c(RAISED_2), None, ROOM_TILE.0, ROOM_TILE.1, cx)).flatten();
+    let big_room = room_picture(picked.room, &p.backdrop, w, top_h, cx);
+    let small_backdrop = (picked.room == "roblox" && !p.backdrop.is_empty()).then(|| images::pic_pair(&p.backdrop, 40., 40., cx)).flatten();
+    let ring_pic = match ring {
+        "roblox" => div().size_full().children(images::pic_pair(&p.framed, 40., 40., cx).map(|(src, _)| img(src).size_full().rounded_full().object_fit(ObjectFit::Cover))).into_any_element(),
+        _ => deco::ring_tile_still(ring),
+    };
+
+    surface()
+        .w(px(w))
+        .flex_none()
+        .rounded(px(R_HERO))
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(top_h))
+                .overflow_hidden()
+                .bg(c(RAISED_2))
+                .children(big_room)
+                .when(theme != "none", |d| d.child(deco::theme("pf-closet-card", theme, 0.)))
+                .when(ring_drawn != "none", |d| d.child(ring_box(false)))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(cx0 - av / 2.))
+                        .top(px(cy0 - av / 2.))
+                        .size(px(av))
+                        .rounded_full()
+                        .when(ring != "roblox", |d| d.border_4().border_color(c(RAISED)))
+                        .bg(c(RAISED_2))
+                        .overflow_hidden()
+                        .when_some(face, |d, (src, key)| d.child(fade_in(img(src).size_full().rounded_full().object_fit(ObjectFit::Cover), &key))),
+                )
+                .when(ring_drawn != "none", |d| d.child(ring_box(true))),
+        )
+        .child(div().pt(px(16.)).pb(px(18.)).px(px(16.)).text_center().text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD).truncate().child(name))
+        .child(
+            div()
+                .border_t_1()
+                .border_color(c(LINE))
+                .px(px(16.))
+                .pt(px(14.))
+                .pb(px(16.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("pf.closet.wear")))
+                .child(worn(0, "pf.closet.frame", root.tr(&format!("pf.deco.r.{ring}")), ring_pic, 0, (ring != "none").then_some(ring == "roblox"), cx))
+                .child(worn(1, "pf.closet.deco", root.tr(&format!("pf.deco.t.{theme}")), div().size_full().bg(rgb(0x221d29)).child(deco::theme_still(theme, 0.2)).into_any_element(), 1, (theme != "none").then_some(false), cx))
+                .child(worn(
+                    2,
+                    "pf.closet.room",
+                    root.tr(&format!("pf.room.{}", picked.room)),
+                    div().size_full().flex().items_center().justify_center()
+                        .when(picked.room == "none", |d| d.child(icon("x", 16., c(MUTED))))
+                        .when_some(small_room, |d, p| d.child(img(ImageSource::Render(p)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
+                        .when_some(small_backdrop, |d, (src, _)| d.child(img(src).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
+                        .into_any_element(),
+                    2,
+                    (picked.room != "none").then_some(picked.room == "roblox"),
+                    cx,
+                )),
+        )
+        .into_any_element()
+}

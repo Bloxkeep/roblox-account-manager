@@ -126,7 +126,7 @@ fn one_thread_maker() {
     }
 }
 
-/// The theme pictures (scenes/*.svg and assets/scenes/*.svg) gzipped into OUT_DIR/scenes under their own
+/// The theme pictures (scenes/*.svg and assets/scenes/*.svg) and the profile's rooms (scenes/room-*.svg) gzipped into OUT_DIR/scenes under their own
 /// names, for theme_table.rs and theme.rs to build in: about a ninth of their size, the same pictures (usvg reads a
 /// gzipped SVG as it is, by its first two bytes).
 fn pack_scenes() {
@@ -138,7 +138,7 @@ fn pack_scenes() {
         let Ok(list) = std::fs::read_dir(dir) else { continue };
         for entry in list.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !(name.starts_with("scene-") && name.ends_with(".svg")) {
+            if !((name.starts_with("scene-") || name.starts_with("room-")) && name.ends_with(".svg")) {
                 continue;
             }
             println!("cargo:rerun-if-changed={dir}/{name}");
