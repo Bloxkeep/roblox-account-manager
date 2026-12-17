@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WORKER = path.join(HERE, '..', 'worker');
+// The live bot is the Rust one (../rust, built into ../rust/build by worker-build); BOT_WORKER picks another folder.
+const WORKER = process.env.BOT_WORKER || path.join(HERE, '..', 'rust');
 const WRANGLER = path.join(HERE, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 const PERSIST = path.join(process.env.TEMP || HERE, 'bks'); // short: see gateway.mjs
 const GW = 8790, REST = 8791, DEV = 8788, G = '900', OWNER = '111', BOT = '222';
@@ -46,7 +47,8 @@ const message = (channel, author, roles = [], bot = false) =>
 let next = 1000;
 const id = () => String(next++);
 const guild = { id: G, owner_id: OWNER, features: [], icon: null };
-const roles = [{ id: G, name: '@everyone', position: 0, permissions: '0' }];
+// @everyone as Discord makes it: its members may ping @everyone and @here (1 << 17), among the rest.
+const roles = [{ id: G, name: '@everyone', position: 0, permissions: String((1n << 17n) | (1n << 10n) | (1n << 11n)) }];
 const channels = [
   { id: 't1', name: 'Kênh Chat', type: 4, parent_id: null }, { id: 'c1', name: 'chung', type: 0, parent_id: 't1' },
   { id: 't2', name: 'Kênh đàm thoại', type: 4, parent_id: null }, { id: 'v1', name: 'Chung', type: 2, parent_id: 't2' },
@@ -71,6 +73,7 @@ const rest = http.createServer((req, res) => {
       if (m === 'POST') { roles.forEach(r => { if (r.id !== G) r.position++; }); roles.push(x = { id: id(), position: 1, ...body }); return send(200, x); }
       if (m === 'PATCH') { body.forEach(p => { roles.find(r => r.id === p.id).position = p.position; }); return send(200, roles); }
     }
+    if ((x = new RegExp(`^/guilds/${G}/roles/(\\d+)$`).exec(u)) && m === 'PATCH') { Object.assign(roles.find(r => r.id === x[1]), body); return send(200, roles.find(r => r.id === x[1])); }
     if ((x = new RegExp(`^/guilds/${G}/members/(\\d+)/roles/(\\d+)$`).exec(u)) && m === 'PUT') { memberRoles.push([x[1], x[2]]); return send(204); }
     if (u === `/guilds/${G}/channels`) {
       if (m === 'GET') return send(200, channels);
@@ -188,6 +191,11 @@ try {
     && rulesText.includes('#bot-commands') && !/exploit/i.test(rulesText), rulesText);
   check('…the welcome post points Vietnamese speakers to #general-vn', messages[named('welcome').id][0].embeds[0].description.includes(`<#${named('general-vn').id}>`));
   check('…and quick questions to the bot in #ask-bloxkeep', messages[named('welcome').id][0].embeds[0].description.includes(`<#${named('ask-bloxkeep').id}>`));
+  check('@everyone may no longer ping @everyone or @here, and keeps its other rights', (BigInt(roles.find(r => r.id === G).permissions) & (1n << 17n)) === 0n
+    && (BigInt(roles.find(r => r.id === G).permissions) & (1n << 11n)) !== 0n, roles.find(r => r.id === G).permissions);
+  check('#bloxkeep-updates for new Bloxkeep versions, in Info, read-only; #roblox-updates no longer says it has them', named('bloxkeep-updates', 5)?.parent_id === cat('Info')
+    && named('bloxkeep-updates').permission_overwrites.some(o => o.id === G && BigInt(o.deny) & (1n << 11n)) && !/Bloxkeep/.test(named('roblox-updates').topic));
+  check('…the welcome post points to it', messages[named('welcome').id][0].embeds[0].description.includes(`<#${named('bloxkeep-updates').id}>`));
   check('the board in #roblox-updates, pinned', messages[named('roblox-updates').id]?.some(p => p.embeds?.[0]?.title === 'Roblox and Bloxkeep now') && calls.some(c => c.m === 'PUT' && c.u.startsWith(`/channels/${named('roblox-updates').id}/pins/`)));
 
   // Again, one role's emoji taken off by hand and the count channel renamed by the bot since: nothing new.

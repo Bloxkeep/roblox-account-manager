@@ -113,14 +113,25 @@ impl G {
             c["looked"] = js::n(js::now());
             self.kv().put("countChannel", &c).await?;
         }
-        // The bot's own news in #roblox-updates, pinging @Roblox updates, and its board there, pinned.
+        // The bot's own news: Roblox builds and outages in #roblox-updates, pinging @Roblox updates, with its board there,
+        // pinned; new Bloxkeep versions in #bloxkeep-updates (in #roblox-updates when there is none).
         let updates = js::get(&result, "updates").clone();
+        let releases = js::get(&result, "releases").clone();
         if js::truthy(&updates) {
             let sql = self.sql();
+            let apart = js::truthy(&releases) && releases != updates;
             sql.exec(
-                "INSERT OR REPLACE INTO subs (guild, channel, role, roblox, outages, bloxkeep, locale) VALUES (?, ?, ?, 1, 1, 1, ?)",
-                &[guild.clone(), updates.clone(), js::get(&result, "pings").clone(), "en-US".into()],
+                "INSERT OR REPLACE INTO subs (guild, channel, role, roblox, outages, bloxkeep, locale) VALUES (?, ?, ?, 1, 1, ?, ?)",
+                &[guild.clone(), updates.clone(), js::get(&result, "pings").clone(), Value::from(i64::from(!apart)), "en-US".into()],
             )?;
+            if apart {
+                sql.exec("UPDATE subs SET bloxkeep = 0 WHERE guild = ? AND channel != ?", &[guild.clone(), releases.clone()])?;
+                sql.exec(
+                    "INSERT INTO subs (guild, channel, role, roblox, outages, bloxkeep, locale) VALUES (?, ?, NULL, 0, 0, 1, ?) ON CONFLICT (guild, channel) DO UPDATE SET bloxkeep = 1",
+                    &[guild.clone(), releases.clone(), "en-US".into()],
+                )?;
+                sql.exec("DELETE FROM subs WHERE guild = ? AND roblox = 0 AND outages = 0 AND bloxkeep = 0", &[guild.clone()])?;
+            }
             if sql.exec("SELECT guild FROM boards WHERE guild = ? AND kind = 'status'", &[guild.clone()])?.is_empty() {
                 let snap = self.snapshot().await?;
                 let board = self.board_body("status", lang(Some("en-US")), &snap).await?;

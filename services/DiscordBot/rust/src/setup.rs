@@ -25,6 +25,7 @@ const SEND: u64 = b(11);
 const MANAGE_MESSAGES: u64 = b(13);
 const EMBED: u64 = b(14);
 const HISTORY: u64 = b(16);
+const MENTION_EVERYONE: u64 = b(17);
 const MANAGE_NICKNAMES: u64 = b(27);
 const MANAGE_THREADS: u64 = b(34);
 const PUBLIC_THREADS: u64 = b(35);
@@ -240,6 +241,17 @@ pub async fn setup_server(env: &Env, guild_id: &str, bot: &str, runner: Option<&
         ]),
     )
     .await?;
+    // Members may not ping the whole server: @everyone, @here and every role ping are for Admin and Moderator alone
+    // (Discord gives @everyone that right in a new server).
+    if let Some(all) = roles.iter().find(|r| id(r) == everyone).cloned() {
+        let perms: u64 = js::string(js::get(&all, "permissions")).parse().unwrap_or(0);
+        if perms & MENTION_EVERYONE != 0 {
+            let to = (perms & !MENTION_EVERYONE).to_string();
+            if run.step("@everyone pings", run.call("PATCH", &format!("{g}/roles/{everyone}"), Some(obj(vec![("permissions", Value::String(to))])))).await.is_some() {
+                run.made.borrow_mut().push("@everyone may not ping @everyone or @here".into());
+            }
+        }
+    }
     let pings = role(&run, &g, &mut roles, "Roblox updates", "🔔", obj(vec![("permissions", Value::String("0".into())), ("color", Value::from(0xF5C933)), ("mentionable", Value::Bool(true))])).await?;
     let position = |r: &Value| match js::get(r, "position") {
         Value::Null => 1.0,
@@ -433,12 +445,29 @@ pub async fn setup_server(env: &Env, guild_id: &str, bot: &str, runner: Option<&
                 NEWS,
                 Some(&info),
                 obj(vec![
-                    ("topic", Value::String("Roblox builds coming and live, outages, new Bloxkeep versions. Follow it from your own server too.".into())),
+                    ("topic", Value::String("Roblox builds coming and live, and outages. Follow it from your own server too.".into())),
                     ("permission_overwrites", ro()),
                 ]),
             ),
         )
         .await;
+    // New Bloxkeep versions have their own channel: one named so by hand (with an emoji before it, say) stays where it is.
+    let found_releases = channels
+        .borrow()
+        .iter()
+        .find(|x| matches!(js::get(x, "type").as_i64(), Some(TEXT) | Some(NEWS)) && js::get(x, "name").as_str().unwrap_or("").contains("bloxkeep-updates"))
+        .map(id);
+    let made_releases = found_releases.is_none();
+    let releases_id = match found_releases {
+        Some(r) => Some(r),
+        None => {
+            run.step(
+                "#bloxkeep-updates",
+                channel(&run, &g, &channels, "bloxkeep-updates", NEWS, Some(&info), obj(vec![("topic", Value::String("New Bloxkeep versions: what each one adds and fixes.".into())), ("permission_overwrites", ro())])),
+            )
+            .await
+        }
+    };
     let forum = |name: &'static str, topic: &'static str, tags: &'static [&'static str]| {
         let channels = &channels;
         let run = &run;
@@ -474,7 +503,13 @@ pub async fn setup_server(env: &Env, guild_id: &str, bot: &str, runner: Option<&
     third.extend(community_voices);
     let groups: Vec<Vec<Option<String>>> = vec![
         vec![Some(info_id.clone()), Some(community_id.clone()), Some(support_id.clone()), Some(staff_id.clone())],
-        vec![Some(trap_id.clone()), Some(welcome_id.clone()), Some(rules_id.clone()), announcements_id.clone(), updates_id.clone()],
+        {
+            let mut info = vec![Some(trap_id.clone()), Some(welcome_id.clone()), Some(rules_id.clone()), announcements_id.clone(), updates_id.clone()];
+            if made_releases {
+                info.push(releases_id.clone());
+            }
+            info
+        },
         third,
         vec![help_id.clone(), bugs_id.clone(), ideas_id.clone()],
         vec![Some(mod_chat_id.clone()), Some(mod_log_id.clone())],
@@ -615,6 +650,7 @@ pub async fn setup_server(env: &Env, guild_id: &str, bot: &str, runner: Option<&
         format!("**Quick question?** Ask the bot in {}, no ping needed.", at(&Some(ask_id.clone()), &format!("#{CHAT_NAME}"))),
         format!("**Need help?** Post in {}. **Found a bug?** {}. **An idea?** {}.", at(&help_id, "#help"), at(&bugs_id, "#bug-reports"), at(&ideas_id, "#ideas")),
         format!("**Roblox updates:** {} says when a Roblox build is coming, and whether Multi-Roblox still works on it.", at(&updates_id, "#roblox-updates")),
+        format!("**New Bloxkeep versions** come in {}.", at(&releases_id, "#bloxkeep-updates")),
         format!("-# English in every channel; Vietnamese in {}.", at(&Some(general_vn_id.clone()), "#general-vn")),
     ]
     .join("\n\n");
@@ -626,6 +662,7 @@ pub async fn setup_server(env: &Env, guild_id: &str, bot: &str, runner: Option<&
         ("made", Value::Array(made.into_iter().map(Value::String).collect())),
         ("failed", Value::Array(failed.into_iter().map(Value::String).collect())),
         ("updates", updates_id.map(Value::String).unwrap_or(Value::Null)),
+        ("releases", releases_id.map(Value::String).unwrap_or(Value::Null)),
         ("pings", js::get(&pings, "id").clone()),
         ("modLog", Value::String(mod_log_id.clone())),
         ("count", count.map(|c| obj(vec![("id", js::get(&c, "id").clone()), ("name", js::get(&c, "name").clone())])).unwrap_or(Value::Null)),
