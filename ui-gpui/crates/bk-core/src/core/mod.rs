@@ -71,6 +71,7 @@ pub mod roblox_cookie_jar;
 pub mod roblox_setup;
 pub mod roblox_sound;
 pub mod roblox_usage;
+pub mod roblox_site;
 pub mod server_regions;
 pub mod game_codes;
 pub mod roblox_watch;

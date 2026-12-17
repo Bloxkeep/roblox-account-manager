@@ -1696,6 +1696,13 @@ impl App {
         // meanwhile, or the main account / Apply to / FPS cap changed, goes with this window.
         let Some(now_account) = self.find_account(account.id) else { return Err(Fail::user(l::t("Account not found."))) };
         let account = &now_account;
+        // Roblox holding its joins for the human check: solved in Bloxkeep's window before Roblox opens, which then goes
+        // straight in (bot_check.rs check_before_start).
+        if let Some(t) = target.as_ref() {
+            self.check_before_start(account, t, ct).await?;
+        }
+        let Some(now_account) = self.find_account(account.id) else { return Err(Fail::user(l::t("Account not found."))) };
+        let account = &now_account;
         // The sign-in ticket last, after every wait above: one fetched first sat through a Roblox update (RoALT gets its
         // ticket right before starting the client, too).
         let ticket = {

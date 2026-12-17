@@ -141,7 +141,7 @@ impl RobloxHomeSession {
         let (mut cmd, alias) = self.create_start_info(client)?;
         // (Under the desktop's process, as roblox_launcher's start: its own app in Task Manager, not inside Bloxkeep.)
         let exe = Path::new(&alias).join("RobloxPlayerBeta.exe").to_string_lossy().into_owned();
-        if let Some(started) = crate::core::win_kit::start_beside_shell(&exe, &[], &alias) {
+        if let Some(started) = crate::core::win_kit::start_beside_shell(&exe, &[], &alias, &crate::core::roblox_site::webview_env().into_iter().collect::<Vec<_>>()) {
             return match started {
                 Ok((pid, created)) => {
                     self.client_paths.insert((pid as i32, created), true);

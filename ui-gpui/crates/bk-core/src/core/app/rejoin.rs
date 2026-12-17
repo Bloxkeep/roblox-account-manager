@@ -91,6 +91,9 @@ pub struct RejoinState {
     /// Accounts whose window was hidden when their client ended: the window their rejoin opens is hidden too.
     pub hide_when_in: RefCell<HashSet<Guid>>,
     pub ran_out_of_memory: RefCell<HashSet<Guid>>,
+    /// Accounts whose window was closed only to open again once its bot check passed, before any server took it
+    /// (close_desk.rs close_ended): nothing of it is left on Roblox's side to wait out, so it opens again at once.
+    pub reopen_at_once: RefCell<HashSet<Guid>>,
     /// When each account's window last went wrong at sign-in: its ticket refused (sign_in_refused), or signed in as
     /// another account (check_signed_in_as). See sign_in_again.
     pub sign_in_refused: RefCell<HashMap<Guid, Stamp>>,
@@ -303,6 +306,7 @@ impl App {
     /// True when auto-rejoin (or a reopen Bloxkeep closed it for: a restart, a server switch) will bring the client back.
     pub(crate) fn queue_rejoin(&self, account_id: Guid, launch: &Rc<PendingLaunch>, last_log: Option<&ClientState>, end: End) -> bool {
         let out_of_memory = self.rejoin.ran_out_of_memory.borrow_mut().remove(&account_id);
+        let at_once = self.rejoin.reopen_at_once.borrow_mut().remove(&account_id); // read once, kept by no later end
         let restarting = match &end {
             End::Reopen(target) => Some(target.clone()),
             _ => None,
@@ -316,16 +320,22 @@ impl App {
         if let Some(restart_target) = restarting {
             // Not a drop: not counted, and goes ahead whatever auto-rejoin says.
             let place = restart_target.place_id;
+            let wait = if at_once { Duration::ZERO } else { REJOIN_DELAY };
             self.controller.rejoin_queue.borrow_mut().push(RejoinRequest {
                 account_id,
                 target: restart_target,
-                due: Stamp::utc_now().plus_secs(secs(REJOIN_DELAY)),
+                due: Stamp::utc_now().plus_secs(secs(wait)),
                 network_retries: 0,
                 preset_id: launch.preset_id,
                 restart: true,
                 open_retries: 0,
             });
-            log::note(&format!("Rejoin: account {} reopens in {} s (a restart), place {place}.", short(account_id), REJOIN_DELAY.as_secs()));
+            log::note(&format!(
+                "Rejoin: account {} reopens in {} s (a restart{}), place {place}.",
+                short(account_id),
+                wait.as_secs(),
+                if at_once { ", its bot check passed before it got into a server" } else { "" }
+            ));
             return true;
         }
         let in_a_row = self.controller.rejoins_in_a_row.borrow().get(&account_id).copied().unwrap_or(0);
@@ -671,7 +681,10 @@ impl App {
                         log::note(&format!("Rejoin: window {} met Roblox's human check inside its game; held, not relaunched into it.", info.0));
                         // Auto-solve captcha: answered by itself as at a join, and once let in the window opens again
                         // into its game (the one held on the check goes nowhere meanwhile). Its own news says so.
-                        let solving = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false) && self.solve_bot_check_by_itself(id);
+                        // Not where Roblox's own page shows it (roblox_site.rs): solved in the window, it goes on.
+                        let solving = crate::core::roblox_site::reachable() != Some(true)
+                            && self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false)
+                            && self.solve_bot_check_by_itself(id);
                         if !solving && let Some(held) = self.find_account(id) {
                             let n = self.name(&held);
                             self.notify(
@@ -715,9 +728,18 @@ impl App {
             if stuck_joining && let Some(at) = challenge_at {
                 let newly_held = add_launch(&mut self.rejoin.check_held.borrow_mut(), &info.1);
                 let mut solving = false;
+                // Roblox's own Security page loads on this PC (roblox_site.rs): the check is solved there, in the
+                // Roblox window, which then goes straight in, so Bloxkeep never closes it to open it again (nor asks its
+                // join every minute below, which only served that reopen). Only where that page stays blank (Vietnam)
+                // does Bloxkeep solve it in its own window and open the held window again.
+                let page_loads = crate::core::roblox_site::reachable() == Some(true);
                 if newly_held {
-                    log::note(&format!("Rejoin: window {} held on Roblox's bot check; waiting for manual verification.", info.0));
-                    if self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false) {
+                    log::note(&format!(
+                        "Rejoin: window {} held on Roblox's bot check; waiting for manual verification{}.",
+                        info.0,
+                        if page_loads { " in the Roblox window (Roblox's site opens on this PC)" } else { "" }
+                    ));
+                    if !page_loads && self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false) {
                         solving = self.solve_bot_check_by_itself(id);
                     }
                 }
@@ -740,7 +762,7 @@ impl App {
                         None,
                     );
                 }
-                if let Some(account) = self.find_account(id).filter(|a| self.unlocked()
+                if let Some(account) = self.find_account(id).filter(|a| !page_loads && self.unlocked()
                     && self.rejoin_on(a, info.1.preset_id) && !a.cookie.is_empty())
                     && let Some(target) = info.1.target.clone()
                     && self.game_ban_of(&account, Some(target.place_id)).is_none()
@@ -1238,7 +1260,7 @@ impl App {
         }
     }
 
-    async fn ask_join_once(self: &Rc<Self>, account: &Account, target: &GameTarget, ct: &Cancel) -> Res<JoinAnswer> {
+    pub(crate) async fn ask_join_once(self: &Rc<Self>, account: &Account, target: &GameTarget, ct: &Cancel) -> Res<JoinAnswer> {
         let ask = self.rejoin.ask_join.borrow().clone();
         let (a, t, c) = (account.clone(), target.clone(), ct.clone());
         rt::blocking(move || match ask {

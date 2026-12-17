@@ -429,6 +429,14 @@ impl App {
     pub fn close_ended(&self, id: Guid, pid: i32, log: Option<&ClientState>) -> End {
         let record = self.close_desk.closing.borrow_mut().remove(&pid);
         let end = close_plan::ended(record.as_ref(), &EndFacts { banned_by_game: log.is_some_and(|l| l.banned_by_game) });
+        // Closed to open again once its bot check passed, held at its join before any server took it: no session of
+        // it on Roblox's side to wait out (one checked inside its game had a server, and waits as any restart).
+        if record.as_ref().is_some_and(|r| matches!(r.cause, Cause::BotCheck))
+            && matches!(end, End::Reopen(_))
+            && log.is_none_or(|l| l.job_id.is_none() && l.status != "ingame")
+        {
+            self.rejoin.reopen_at_once.borrow_mut().insert(id);
+        }
         if matches!(end, End::Closed { .. }) {
             self.close_desk.stop_moving(id);
         }

@@ -66,6 +66,11 @@ impl App {
         let Some(run) = held.cloned() else {
             return Err(Fail::user(l::f("{0} isn't held by a bot check right now.", &[&self.name(&account)])));
         };
+        // Roblox's own Security page loads on this PC (roblox_site.rs): the check is solved in the Roblox window, which
+        // then goes on by itself. Solved here, that window would have to be closed and opened again.
+        if crate::core::roblox_site::reachable() == Some(true) {
+            return Err(Fail::user(l::f("Solve {0}'s check in its Roblox window: Roblox shows it there, and the window goes on once it's solved.", &[&self.name(&account)])));
+        }
         let target = run.1.target.clone().expect("checked above");
         let place = self.controller.logs.borrow().state_of(run.0).and_then(|s| s.place_id).unwrap_or(target.place_id);
 
@@ -278,6 +283,46 @@ impl App {
         true
     }
 
+    /// Roblox holding this account's joins for its human check, asked before its window opens (launching.rs
+    /// start_session). In Vietnam Roblox's own Security page stays blank (www.roblox.com can't be reached there: its name
+    /// resolves to 127.0.0.1, its address doesn't answer), and a check solved afterwards in Bloxkeep's window never
+    /// reaches the window held on that page, which then had to be closed and opened again. Solved first in Bloxkeep's
+    /// window, Roblox opens and goes straight in (a window opened right after a solve went in unasked, 2026-12-16).
+    /// A join that couldn't be asked opens as before. Err: the check's window closed unsolved, or Roblox still refused.
+    pub async fn check_before_start(self: &Rc<Self>, account: &Account, target: &crate::core::game_target::GameTarget, ct: &Cancel) -> Res<()> {
+        // Where Roblox's check page loads, and through which addresses: known before Roblox starts (roblox_launcher.rs
+        // gives them to its window), asked now the first time.
+        rt::blocking(crate::core::roblox_site::settled).await;
+        if target.place_id <= 0 {
+            return Ok(());
+        }
+        let asked = self.ask_join_once(account, target, ct).await;
+        ct.check()?;
+        let first = match asked {
+            Ok(first) => first,
+            Err(ex) => {
+                log::note(&format!("Roblox start: account's join couldn't be asked ahead ({ex}); its window opens as it is."));
+                return Ok(());
+            }
+        };
+        let Some(challenge) = first.challenge.as_ref() else { return Ok(()) };
+        let auto = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
+        // (Past the hourly limit of checks opened by themselves: the window opens held, as before, and waits for the person.)
+        if auto && !self.auto_turn(account.id) {
+            return Ok(());
+        }
+        log::note(&format!(
+            "Roblox start: Roblox holds the join for its human check (type '{}'); solved in Bloxkeep's window before Roblox opens.",
+            challenge.r#type
+        ));
+        self.progress(Some(&l::t("Roblox wants a bot check first…")));
+        if !self.answer_waiting_check(account.id, target).await? {
+            return Err(Fail::user(l::f("{0}: the bot check was closed unsolved, so Roblox wasn't opened.", &[&self.name(account)])));
+        }
+        log::note("Roblox start: the check passed; Roblox opens.");
+        Ok(())
+    }
+
     async fn answer_waiting_check(self: &Rc<Self>, id: Guid, target: &crate::core::game_target::GameTarget) -> Res<bool> {
         let vault = require_vault(self)?;
         let turns = self.accounts.captcha_turns.clone();
@@ -286,7 +331,7 @@ impl App {
         let (cookie, realm, job, place) = (account.cookie.clone(), account.realm.clone(), target.job_id.clone(), target.place_id);
         let first = rt::blocking(move || roblox_api::join_check(&cookie, place, job.as_deref(), &realm, &Cancel::new(), None)).await?;
         let Some(challenge) = first.challenge.clone() else {
-            log::note("Bot check: Roblox no longer asks this rejoin for a check.");
+            log::note("Bot check: Roblox no longer asks this join for a check.");
             return Ok(true);
         };
         let answer = match self.check_answer(&account, &challenge, true, false).await? {
@@ -301,7 +346,7 @@ impl App {
         let again = join_with_answer(&account, &challenge, answer, place, target.job_id.clone()).await?;
         let passed = again.challenge.is_none() && again.http != 403;
         log::note(&format!(
-            "Bot check answered for a waiting rejoin: the join asked again got http {}, status {}{}.",
+            "Bot check answered for a join waiting on it: the join asked again got http {}, status {}{}.",
             again.http,
             again.status.map(|s| s.to_string()).unwrap_or_default(),
             if passed { "" } else { ", held again" }

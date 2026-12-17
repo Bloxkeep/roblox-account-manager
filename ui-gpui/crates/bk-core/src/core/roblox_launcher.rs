@@ -527,11 +527,15 @@ fn start(exe: &str, args: &[&str]) -> Res<()> {
     let dir = dir_name(exe).unwrap_or_default();
     // (Under the desktop's process, not Bloxkeep's: in Task Manager a Roblox window is its own app, its memory not
     // counted as Bloxkeep's. See start_beside_shell.)
-    if let Some(started) = crate::core::win_kit::start_beside_shell(exe, args, &dir) {
+    // Where this network blocks the names Roblox's check page loads from, its WebView2 is told their real addresses
+    // (roblox_site.rs), so a bot check shows in the window and is solved there.
+    let env: Vec<(&str, String)> = crate::core::roblox_site::webview_env().into_iter().collect();
+    if let Some(started) = crate::core::win_kit::start_beside_shell(exe, args, &dir, &env) {
         return started.map(drop).map_err(|e| fail_of("Win32Exception", e));
     }
     let mut cmd = Command::new(exe);
     cmd.args(args).current_dir(dir);
+    cmd.envs(env.iter().map(|(k, v)| (*k, v.as_str())));
     // The child is not waited for; dropping it leaves it running.
     cmd.spawn().map(drop).map_err(|e| fail_of("Win32Exception", e))
 }

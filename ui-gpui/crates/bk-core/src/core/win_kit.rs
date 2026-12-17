@@ -505,9 +505,9 @@ pub fn local_app_data() -> std::path::PathBuf {
 /// Bloxkeep: Task Manager groups a program under the app that started it and counts its memory there, so every Roblox
 /// window Bloxkeep opened showed inside Bloxkeep (2 GB "Bloxkeep" while a window loaded its game). Started this way it
 /// is an app of its own, as when the person opens Roblox. Bloxkeep's own environment; the rights are Explorer's (the
-/// same person's, not raised). Its pid and creation time; None when there is no shell to start it under (then the
-/// caller starts it itself).
-pub fn start_beside_shell(exe: &str, args: &[&str], dir: &str) -> Option<std::io::Result<(u32, i64)>> {
+/// same person's, not raised), with `env`'s variables added (replacing any of the same name). Its pid and creation
+/// time; None when there is no shell to start it under (then the caller starts it itself).
+pub fn start_beside_shell(exe: &str, args: &[&str], dir: &str, env: &[(&str, String)]) -> Option<std::io::Result<(u32, i64)>> {
     use windows_sys::Win32::{
         Foundation::FILETIME,
         System::Threading::{
@@ -542,6 +542,23 @@ pub fn start_beside_shell(exe: &str, args: &[&str], dir: &str) -> Option<std::io
         out.push('"');
         out
     };
+    // Bloxkeep's own environment with `env` over it, as CreateProcessW's block: NAME=value, each ending in a 0, the
+    // block in another 0, names sorted as Windows keeps them.
+    let block: Option<Vec<u16>> = (!env.is_empty()).then(|| {
+        let mut vars: Vec<(String, String)> = std::env::vars_os()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
+            .filter(|(k, _)| !env.iter().any(|(n, _)| n.eq_ignore_ascii_case(k)))
+            .collect();
+        vars.extend(env.iter().map(|(n, v)| (n.to_string(), v.clone())));
+        vars.sort_by_key(|(k, _)| k.to_uppercase());
+        let mut out: Vec<u16> = Vec::new();
+        for (k, v) in vars {
+            out.extend(format!("{k}={v}").encode_utf16());
+            out.push(0);
+        }
+        out.push(0);
+        out
+    });
     let mut line = format!("\"{exe}\"");
     for a in args {
         line.push(' ');
@@ -584,8 +601,8 @@ pub fn start_beside_shell(exe: &str, args: &[&str], dir: &str) -> Option<std::io
                     std::ptr::null(),
                     std::ptr::null(),
                     0,
-                    EXTENDED_STARTUPINFO_PRESENT,
-                    std::ptr::null(),
+                    EXTENDED_STARTUPINFO_PRESENT | if block.is_some() { windows_sys::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT } else { 0 },
+                    block.as_ref().map_or(std::ptr::null(), |b| b.as_ptr().cast()),
                     if dir.is_empty() { std::ptr::null() } else { cwd.as_ptr() },
                     &si.StartupInfo,
                     &mut pi,
