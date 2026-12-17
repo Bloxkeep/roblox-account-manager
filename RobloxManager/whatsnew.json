@@ -1,5 +1,487 @@
 [
   {
+    "version": "1.1.11",
+    "date": "2026-12-16",
+    "new": {
+      "en": [
+        "Game stats: each game's numbers (money, level, items and more) for every account, with charts, a ranking and what each session earned. Bloxkeep warns first that reading Roblox can get an account banned.",
+        "Game stats has an Inventory tab: an account's saved bag with the game's own pictures and rarities, sorted the way the game sorts it. A game that keeps no readable bag is read from its own bag and heroes screens once you open them in the game.",
+        "Customize a game's stats: pick the numbers, rename them, choose how accounts add up, and share your setup in the Community or take someone else's.",
+        "Find items: search every account's saved bag at once and see who holds an item and how many, as a list, a grid or a graph grouped the way the game groups its things.",
+        "Recap: your month on Roblox as a short animated story with your accounts' avatars.",
+        "Bloxkeep keeps its own copy of Roblox's newest build, so windows open on the current build without waiting for Roblox's updater.",
+        "Corestrap in the launch options.",
+        "Profiles show the Roblox avatar background, the full-body avatar and the Roblox Plus profile frame.",
+        "11 new themes painted by David Revoy and Raghukamath, with small moving parts.",
+        "Discord: /pc stats shows a game's numbers as a card, and live:True keeps it updated in your DMs.",
+        "Auto-solve captcha (Settings, on by default): Bloxkeep holds Roblox's press-and-hold check for you wherever it comes up (sign-in, joining a game, friend requests), for several accounts at once, also when the check comes up in the middle of a game. It may not always work: when it doesn't, solve it yourself.",
+        "Roblox settings: change an account's password (Bloxkeep keeps the new one), turn on 2-step with an authenticator in one click (its codes then fill in by themselves), and open Roblox's own pages (Robux, Premium, gift cards, billing, parental controls) in the account's window.",
+        "Limiteds: put an account's copies on sale, change their price or take them off sale, and buy a Limited from its owners (the five cheapest, in two clicks). Marketplace filters by price and maker, or shows Limiteds only.",
+        "Party: start Roblox's Party from a chat (or join the one going), invite the chat's people and leave it.",
+        "Emoji picker in the profile's thought bubble, chats, About me, community shouts and game notes: groups, search, recently used and skin tone.",
+        "Activity shows each visit with the game's picture and the account's face, how long it lasted and how many servers it went through.",
+        "Quick search (Ctrl+K) finds people on Roblox by name and opens their profile."
+      ],
+      "vi": [
+        "Chỉ số game: số liệu của từng game (tiền, cấp, vật phẩm…) cho mọi tài khoản, có biểu đồ, bảng xếp hạng và số kiếm được mỗi lượt chơi. Bloxkeep cảnh báo trước rằng việc đọc Roblox có thể khiến tài khoản bị ban.",
+        "Chỉ số game có thêm tab Túi đồ: túi đã lưu của tài khoản, có ảnh và độ hiếm của chính game, xếp theo cách game xếp. Game không lưu túi đọc được thì Bloxkeep đọc từ màn hình túi đồ và nhân vật của game khi bạn mở chúng trong game.",
+        "Tuỳ chỉnh chỉ số của game: chọn số, đổi tên, chọn cách cộng giữa các tài khoản, chia sẻ cài đặt lên Cộng đồng hoặc lấy cài đặt của người khác.",
+        "Tìm đồ: tìm trong túi đã lưu của mọi tài khoản cùng lúc, xem ai giữ món đồ và bao nhiêu, dạng danh sách, lưới hoặc sơ đồ chia nhóm theo cách game chia.",
+        "Recap: tháng chơi Roblox của bạn thành một câu chuyện ngắn có hình động, với avatar các tài khoản.",
+        "Bloxkeep giữ bản Roblox mới nhất của riêng mình, nên cửa sổ mở đúng bản hiện tại mà không phải chờ trình cập nhật của Roblox.",
+        "Thêm Corestrap vào lựa chọn trình mở Roblox.",
+        "Hồ sơ hiện nền avatar Roblox, avatar toàn thân và khung hồ sơ Roblox Plus.",
+        "11 theme mới do David Revoy và Raghukamath vẽ, có chi tiết chuyển động.",
+        "Discord: /pc stats hiện số liệu của game dạng thẻ, live:True giữ thẻ tự cập nhật trong tin nhắn riêng.",
+        "Tự giải captcha (Cài đặt, mặc định bật): Bloxkeep tự bấm giữ ở mọi chỗ Roblox bắt xác minh (đăng nhập, vào game, kết bạn), nhiều tài khoản cùng lúc, kể cả khi đang chơi giữa game. Có thể không phải lúc nào cũng được: khi đó bạn tự giải.",
+        "Cài đặt Roblox: đổi mật khẩu tài khoản (Bloxkeep giữ luôn mật khẩu mới), bật xác minh 2 bước bằng ứng dụng xác thực chỉ với một lần bấm (mã tự điền sau đó), và mở các trang của chính Roblox (Robux, Premium, thẻ quà tặng, thanh toán, kiểm soát của phụ huynh) trong cửa sổ của tài khoản.",
+        "Limited: đăng bán bản của tài khoản, đổi giá hoặc gỡ bán, và mua Limited từ người đang giữ (5 bản rẻ nhất, hai lần bấm). Marketplace lọc theo giá, theo người làm, hoặc chỉ hiện Limited.",
+        "Party: bắt đầu Party của Roblox ngay trong một cuộc chat (hoặc vào Party đang có), mời mọi người trong chat và rời Party.",
+        "Bảng emoji ở bong bóng suy nghĩ của hồ sơ, ô chat, Giới thiệu, thông báo của cộng đồng và ghi chú game: có nhóm, tìm kiếm, emoji dùng gần đây và màu da.",
+        "Hoạt động hiện từng lần vào game với ảnh game và mặt tài khoản, chơi bao lâu và qua bao nhiêu server.",
+        "Tìm nhanh (Ctrl+K) tìm được người trên Roblox theo tên và mở hồ sơ của họ."
+      ]
+    },
+    "improved": {
+      "en": [
+        "Friends, servers, inventory and profiles update live from Roblox instead of on a timer, so a friend joining a game shows at once.",
+        "Pages show their shape while they load instead of \"Loading...\", and opening Roblox tab pages no longer hitches.",
+        "Opening several windows waits until there is enough free RAM for the next one to load.",
+        "A kick from a game rejoins the game, not the same server.",
+        "A Roblox window that closes on its own says why.",
+        "Themes redrawn: trees standing on the ground, shadows from each scene's light, water reflections. Keep at dusk is gone; it moves to Sunset.",
+        "Songs play without an extra icon in the tray.",
+        "Accounts show the game each account is in, or else the last one it played, with its picture.",
+        "Inbox: notifications look and work like roblox.com's (each with its picture, their buttons do what Roblox's do) and split into This week and Earlier; Messages read like mail; the Robux tab shows your balance, the last 30 days and spent and earned lists by year.",
+        "Presets take one line each, with their actions in a “…” menu; friend requests show one row and Show all.",
+        "Every theme with water now ripples; Sunset's lake moves and its grass sways; each theme has its own foreground (Da Lat's fence and hydrangeas, Ha Long's rocks and junks and more).",
+        "Words read clearly on every theme's picture.",
+        "Game tiles in the Roblox tab are one block: the picture to its edges, the name on the game's own colour.",
+        "Game stats: numbers hold still as they count, timers tick each second, and a game's 3D pets and models show as pictures.",
+        "Roblox's human check is said at once, and the window joins again as soon as Roblox lets it in.",
+        "The window comes back from minimised at once, and Recap's banner on Home stays until you close it.",
+        "The update box follows the download as it goes, lists what's new in the version, and can skip a version.",
+        "The Winter theme is a snowy birch wood."
+      ],
+      "vi": [
+        "Bạn bè, server, túi đồ và hồ sơ cập nhật trực tiếp từ Roblox thay vì chờ theo giờ, nên bạn bè vào game là hiện ngay.",
+        "Trang đang tải hiện khung của nó thay vì \"Đang tải...\", mở các trang trong tab Roblox không còn giật.",
+        "Mở nhiều cửa sổ một lúc sẽ chờ đủ RAM trống cho cửa sổ tiếp theo tải xong.",
+        "Bị kick khỏi game thì vào lại game đó, không vào lại đúng server cũ.",
+        "Cửa sổ Roblox tự tắt sẽ nói lý do.",
+        "Vẽ lại các theme: cây đứng trên mặt đất, bóng đổ theo nguồn sáng của từng cảnh, phản chiếu trên mặt nước. Bỏ theme Keep at dusk, ai đang dùng sẽ chuyển sang Sunset.",
+        "Phát nhạc không còn thêm một biểu tượng ở khay hệ thống.",
+        "Tài khoản hiện game đang chơi, nếu không thì game chơi gần nhất, kèm ảnh game.",
+        "Hộp thư: thông báo trông và hoạt động như trên roblox.com (có ảnh, nút bấm làm đúng như của Roblox), chia thành Tuần này và Trước đó; Tin nhắn đọc như hộp thư email; tab Robux hiện số dư, tổng kết 30 ngày qua và danh sách đã tiêu, đã nhận theo năm.",
+        "Mỗi Preset gọn trên một dòng, các thao tác nằm trong menu “…”; lời mời kết bạn hiện một hàng và nút Xem tất cả.",
+        "Mọi theme có mặt nước đều gợn sóng; hồ của Sunset chuyển động và cỏ đung đưa theo gió; mỗi theme có tiền cảnh riêng (hàng rào và cẩm tú cầu ở Đà Lạt, đá và thuyền buồm ở Hạ Long…).",
+        "Chữ đọc rõ trên ảnh của mọi theme.",
+        "Ô game trong tab Roblox là một khối liền: ảnh tràn viền, tên game nằm trên màu riêng của game.",
+        "Chỉ số game: con số đứng yên khi đếm, đồng hồ chạy từng giây, pet và mô hình 3D của game hiện thành ảnh.",
+        "Roblox bắt xác minh là báo ngay, và cửa sổ vào lại game ngay khi Roblox cho qua.",
+        "Cửa sổ hiện lại ngay khi mở từ thu nhỏ, banner Recap ở Trang chủ ở lại tới khi bạn đóng.",
+        "Hộp cập nhật hiện tiến độ tải, liệt kê điểm mới của bản đó và cho bỏ qua một bản.",
+        "Theme Mùa đông giờ là rừng bạch dương phủ tuyết."
+      ]
+    },
+    "fixed": {
+      "en": [
+        "Roblox no longer crashes at start (error 1400) after Bloxkeep closed Roblox's tray copy.",
+        "A new window no longer joins as the account opened before it (error 273).",
+        "Roblox's shared sign-in no longer blocks every account.",
+        "An up-to-date Roblox is no longer called an old build.",
+        "Anti-AFK: a slow Roblox no longer jumps over your app, and other apps can come over Roblox again after a long AFK.",
+        "Clean RAM asks for administrator rights once, and uninstalling Bloxkeep removes its task.",
+        "A game ban is told only from Roblox's own ban record.",
+        "Shutting Windows down no longer ends Bloxkeep with a crash.",
+        "The press-and-hold check no longer runs out before it is solved.",
+        "A Roblox window left click-through takes clicks again.",
+        "With a RAM limit, a window you switch to and away from is no longer emptied each time.",
+        "The Roblox tab's lists come back after Roblox says too many requests.",
+        "A click on Bloxkeep's taskbar button minimises or brings up the window every time.",
+        "Antivirus no longer stops the update: the uninstaller it flagged is gone, and an update your antivirus stops is said as that, not as being offline.",
+        "The macro panel drags by its title and stays on screen as it grows; account settings rows no longer spill over.",
+        "Microsoft Store Roblox: closing one window while another stays open no longer stops the next one from opening.",
+        "A friend's time in a game counts from when they went in; a time Bloxkeep can't know isn't shown."
+      ],
+      "vi": [
+        "Roblox không còn sập ngay khi mở (lỗi 1400) sau khi Bloxkeep tắt bản Roblox ở khay hệ thống.",
+        "Cửa sổ mới không còn vào bằng tài khoản mở trước đó (lỗi 273).",
+        "Đăng nhập dùng chung của Roblox không còn chặn mọi tài khoản.",
+        "Roblox đã cập nhật không còn bị gọi là bản cũ.",
+        "Anti-AFK: Roblox chạy chậm không còn nhảy lên trên ứng dụng của bạn, và ứng dụng khác lại lên được trên Roblox sau khi AFK lâu.",
+        "Dọn RAM chỉ hỏi quyền quản trị một lần, gỡ Bloxkeep thì xoá luôn tác vụ của nó.",
+        "Chỉ báo bị ban khỏi game khi có bản ghi ban của chính Roblox.",
+        "Tắt máy không còn làm Bloxkeep sập.",
+        "Kiểm tra nhấn giữ không còn hết giờ trước khi giải xong.",
+        "Cửa sổ Roblox bị để xuyên chuột lại bấm được.",
+        "Khi giới hạn RAM, cửa sổ chuyển qua chuyển lại không còn bị xả mỗi lần.",
+        "Danh sách trong tab Roblox tự hiện lại sau khi Roblox báo quá nhiều yêu cầu.",
+        "Bấm nút Bloxkeep trên thanh tác vụ luôn thu nhỏ hoặc mở lại cửa sổ, không còn lệch nhịp.",
+        "Phần mềm diệt virus không còn chặn bản cập nhật: trình gỡ cài đặt từng bị nhận nhầm đã được bỏ, và cập nhật bị chặn sẽ báo đúng là bị chặn chứ không báo mất mạng.",
+        "Bảng macro kéo được bằng thanh tiêu đề và không bị tràn ra ngoài màn hình khi to lên; các hàng trong cài đặt tài khoản không còn bị tràn.",
+        "Roblox bản Microsoft Store: đóng một cửa sổ khi cửa sổ khác còn mở không còn chặn cửa sổ tiếp theo.",
+        "Thời gian bạn bè chơi một game được tính từ lúc họ vào; khi Bloxkeep không biết được thì không hiện."
+      ]
+    }
+  },
+  {
+    "version": "1.1.10",
+    "date": "2026-11-30",
+    "new": {
+      "en": [
+        "Public servers show the faces of the players in them, as on Roblox.",
+        "A game's page shows which of your friends are playing it.",
+        "Bloxkeep finds and opens Roblox installed from the Microsoft Store; with no Roblox on the PC, it installs Roblox for you.",
+        "Drag or click the time bar in the music card to move through the song."
+      ],
+      "vi": [
+        "Server công khai hiện mặt những người chơi trong đó, giống Roblox.",
+        "Trang game hiện những bạn bè đang chơi game đó.",
+        "Bloxkeep tìm và mở được Roblox cài từ Microsoft Store; máy chưa có Roblox thì Bloxkeep tự cài Roblox cho bạn.",
+        "Kéo hoặc bấm vào thanh thời gian trong thẻ nhạc để tua bài."
+      ]
+    },
+    "improved": {
+      "en": [
+        "A game's page has a new top: its picture beside the title, description, Play and the game's figures.",
+        "Long lists go page by page instead of Load more: public servers, the Marketplace, avatar items, a community's store, game news and prices, and activity.",
+        "The song in the status bar shows its album cover with a ring for how far it has played.",
+        "Server countries show up sooner.",
+        "Scrolling stays smooth while Bloxkeep isn't the window in front."
+      ],
+      "vi": [
+        "Phần đầu trang game mới: ảnh game nằm cạnh tên, mô tả, nút Chơi và các số liệu của game.",
+        "Danh sách dài chia theo trang thay cho Tải thêm: server công khai, Cửa hàng, đồ avatar, cửa hàng của cộng đồng, tin tức và bảng giá game, nhật ký hoạt động.",
+        "Bài hát ở thanh trạng thái hiện ảnh bìa album và một vòng cho biết bài đã phát tới đâu.",
+        "Quốc gia của server hiện nhanh hơn.",
+        "Cuộn trang vẫn mượt khi Bloxkeep không phải cửa sổ đang ở trước."
+      ]
+    },
+    "fixed": {
+      "en": [
+        "Bloxkeep's window could stop drawing after it was minimised, closed to the tray and opened again.",
+        "The status bar could keep showing the previous song after the music changed.",
+        "Closing a box with × could also click what was under it."
+      ],
+      "vi": [
+        "Cửa sổ Bloxkeep có lúc đứng hình sau khi thu nhỏ, đóng xuống khay rồi mở lại.",
+        "Thanh trạng thái có lúc vẫn hiện bài cũ sau khi đã đổi nhạc.",
+        "Bấm × để đóng một hộp có lúc bấm luôn vào thứ nằm bên dưới."
+      ]
+    }
+  },
+  {
+    "version": "1.1.9",
+    "date": "2026-11-30",
+    "new": {
+      "en": [
+        "Games that need paid access show their price, and you can buy them right in Bloxkeep.",
+        "Profile picture in the Avatar tab: pose your headshot with an emote you own and set the camera for the headshot and the full body picture.",
+        "Add an item to your avatar by its name or ID; wear up to 10 accessories and 10 layered clothing items at once."
+      ],
+      "vi": [
+        "Game cần trả phí để vào hiện giá, và bạn mua được ngay trong Bloxkeep.",
+        "Ảnh đại diện trong tab Avatar: tạo dáng cho ảnh chân dung bằng emote bạn có, chỉnh góc máy cho ảnh chân dung và ảnh toàn thân.",
+        "Thêm đồ cho avatar bằng tên hoặc ID; mặc cùng lúc tới 10 phụ kiện và 10 quần áo nhiều lớp."
+      ]
+    },
+    "improved": {
+      "en": [
+        "The Avatar tab uses much less CPU.",
+        "The tab bar on the Roblox tab slides smoothly between tabs.",
+        "Your account's face in the sidebar updates after you change its avatar.",
+        "The sidebar shows the same online and in-game status as Roblox.",
+        "Roblox's Updated Agreements notice shows in the Roblox tab.",
+        "The Home picture sits on a card when panels are see-through."
+      ],
+      "vi": [
+        "Tab Avatar tốn ít CPU hơn nhiều.",
+        "Thanh tab trong tab Roblox trượt mượt khi chuyển tab.",
+        "Ảnh tài khoản ở thanh bên đổi theo sau khi bạn đổi avatar.",
+        "Thanh bên hiện trạng thái online và đang chơi giống Roblox.",
+        "Thông báo Điều khoản cập nhật của Roblox hiện trong tab Roblox.",
+        "Ảnh ở Trang chủ nằm trên một thẻ khi các bảng trong suốt."
+      ]
+    },
+    "fixed": {
+      "en": [
+        "Bloxkeep could freeze while a Roblox window was slow to answer or closing."
+      ],
+      "vi": [
+        "Bloxkeep có lúc bị đơ khi cửa sổ Roblox phản hồi chậm hoặc đang đóng."
+      ]
+    }
+  },
+  {
+    "version": "1.1.8",
+    "date": "2026-11-28",
+    "new": {
+      "en": [
+        "A window asks to update when a new version is ready.",
+        "Rejoin the same server: a window that drops goes back to the server it was in.",
+        "Mute background windows: only the Roblox window you play makes sound.",
+        "Limited deals in the Marketplace: Limiteds selling below their RAP or Value.",
+        "Several accounts can join a community at once.",
+        "Private servers show their owner, how full they are and which of your accounts can join; the account you are using comes first.",
+        "Search private servers, and clear the recent servers list."
+      ],
+      "vi": [
+        "Có cửa sổ hỏi cập nhật khi bản mới sẵn sàng.",
+        "Vào lại đúng server cũ: cửa sổ bị văng sẽ vào lại server vừa chơi.",
+        "Tắt tiếng cửa sổ nền: chỉ cửa sổ Roblox bạn đang chơi có tiếng.",
+        "Limited giá hời trong Cửa hàng: các Limited đang bán dưới RAP hoặc Value.",
+        "Nhiều tài khoản có thể cùng tham gia một cộng đồng.",
+        "Server riêng hiện chủ server, số người trong đó và tài khoản nào vào được; tài khoản bạn đang dùng hiện lên đầu.",
+        "Tìm server riêng, và xóa danh sách server gần đây."
+      ]
+    },
+    "improved": {
+      "en": [
+        "Settings are grouped more clearly: Roblox windows, Effects, Security and Less used.",
+        "The song card takes the music app's colour when the album cover is black and white.",
+        "Activity in Statistics is coloured by what happened.",
+        "A game opened from the Marketplace or a profile goes Back there.",
+        "Presets no longer have their own Light AFK: Settings' Roblox mode covers it.",
+        "Animations use less CPU."
+      ],
+      "vi": [
+        "Cài đặt được chia nhóm rõ hơn: Cửa sổ Roblox, Hiệu ứng, Bảo mật và Ít dùng.",
+        "Thẻ bài hát lấy màu của app nhạc khi ảnh bìa đen trắng.",
+        "Hoạt động trong Thống kê có màu theo việc đã xảy ra.",
+        "Game mở từ Cửa hàng hoặc hồ sơ bấm Quay lại sẽ về đúng chỗ đó.",
+        "Preset không còn AFK nhẹ riêng: chế độ Roblox trong Cài đặt đã lo việc này.",
+        "Hiệu ứng chuyển động tốn ít CPU hơn."
+      ]
+    },
+    "fixed": {
+      "en": [
+        "Joining a community said \"Roblox requires verification\"; the check now opens in Bloxkeep.",
+        "A preset card on Home could show no picture.",
+        "A profile's game hours counted every open window as more play time.",
+        "The ⋮ menu on an account could close and open again on a click.",
+        "Messaging an account with chat turned off now says why it can't."
+      ],
+      "vi": [
+        "Tham gia cộng đồng báo \"Roblox yêu cầu xác minh\"; giờ bước xác minh mở ngay trong Bloxkeep.",
+        "Thẻ preset ở Trang chủ có lúc không có ảnh.",
+        "Số giờ chơi trên hồ sơ cộng dồn mỗi cửa sổ đang mở thành thêm giờ chơi.",
+        "Menu ⋮ của tài khoản có lúc bấm vào thì đóng rồi mở lại.",
+        "Nhắn tin cho tài khoản đã tắt chat giờ báo rõ lý do."
+      ]
+    }
+  },
+  {
+    "version": "1.1.7",
+    "date": "2026-11-27",
+    "improved": {
+      "en": [
+        "The RAM limit empties a window's memory instead of capping it; minimized windows are emptied at once, then every 30 s.",
+        "Clean RAM's recommended level is worked out for your PC.",
+        "Play with a game set also sends the accounts already open.",
+        "In Task Manager, Clean RAM sits under Bloxkeep, and Roblox's memory is no longer counted as Bloxkeep's.",
+        "Account pictures come back on the taskbar within seconds.",
+        "The status bar's numbers no longer push things around as they change.",
+        "Communities wait and try again when Roblox is busy."
+      ],
+      "vi": [
+        "Giới hạn RAM dọn bộ nhớ của cửa sổ thay vì chặn trần; cửa sổ thu nhỏ được dọn ngay, rồi 30 giây một lần.",
+        "Mức Dọn RAM đề xuất được tính theo máy của bạn.",
+        "Bấm Chơi khi đã chọn game cũng đưa các tài khoản đang mở vào game.",
+        "Trong Task Manager, Dọn RAM nằm dưới Bloxkeep, RAM của Roblox không còn tính vào Bloxkeep.",
+        "Ảnh tài khoản trên thanh taskbar hiện lại sau vài giây.",
+        "Số trên thanh trạng thái không còn đẩy các thứ xung quanh khi thay đổi.",
+        "Cộng đồng tự đợi và thử lại khi Roblox đang bận."
+      ]
+    },
+    "fixed": {
+      "en": [
+        "Bloxkeep's own memory could climb past 1 GB.",
+        "A window held by the CPU limit could freeze for seconds.",
+        "Communities sometimes said \"Couldn't load the community (Roblox 429)\"."
+      ],
+      "vi": [
+        "RAM của chính Bloxkeep có lúc tăng quá 1 GB.",
+        "Cửa sổ bị giới hạn CPU có lúc đứng hình vài giây.",
+        "Cộng đồng đôi khi báo \"Không tải được cộng đồng (Roblox 429)\"."
+      ]
+    }
+  },
+  {
+    "version": "1.1.6",
+    "date": "2026-11-27",
+    "new": {
+      "en": [
+        "When uninstalling, you can send the error log (account names taken out).",
+        "A CPU limit for resting Roblox windows.",
+        "The RAM and CPU limits can cover open windows too.",
+        "Clean RAM can run on a timer."
+      ],
+      "vi": [
+        "Khi gỡ cài đặt, có thể gửi nhật ký lỗi (đã bỏ tên tài khoản).",
+        "Giới hạn CPU cho cửa sổ Roblox đang nghỉ.",
+        "Giới hạn RAM và CPU áp được cả cho cửa sổ đang mở.",
+        "Dọn RAM tự chạy theo giờ."
+      ]
+    },
+    "improved": {
+      "en": [
+        "Updates still arrive on a network where GitHub's hourly limit is used up.",
+        "When opening many accounts, each waits until the one before it is in its game.",
+        "Windows minimize once the game has loaded.",
+        "Anti-AFK reads Roblox's own idle signal.",
+        "The RAM limit starts sooner after joining.",
+        "Rejoin tries again when Roblox keeps closing as it starts.",
+        "Close, switch server and rejoin are more reliable."
+      ],
+      "vi": [
+        "Vẫn nhận được bản cập nhật khi mạng đã hết lượt GitHub trong giờ.",
+        "Mở nhiều tài khoản: mỗi tài khoản đợi tài khoản trước vào game xong.",
+        "Cửa sổ thu nhỏ sau khi game đã tải xong.",
+        "Chống AFK đọc tín hiệu treo máy của chính Roblox.",
+        "Giới hạn RAM bắt đầu sớm hơn sau khi vào game.",
+        "Vào lại tự thử tiếp khi Roblox cứ tắt lúc mở.",
+        "Đóng, đổi server và vào lại ổn định hơn."
+      ]
+    },
+    "fixed": {
+      "en": [
+        "Roblox sometimes closed a window saying the account joined from another device.",
+        "Private servers: some were missing and accounts showed several times.",
+        "The power button sat against the edge of the status bar.",
+        "A banned account held up the others.",
+        "Game code rewards showed HTML tags.",
+        "Communities' list had no scroll bar."
+      ],
+      "vi": [
+        "Roblox đôi khi đóng cửa sổ, báo tài khoản đã vào từ thiết bị khác.",
+        "Server riêng: thiếu server, tên tài khoản bị lặp.",
+        "Nút tắt dính sát mép thanh trạng thái.",
+        "Một tài khoản bị khóa làm kẹt các tài khoản khác.",
+        "Phần thưởng của code game hiện ra thẻ HTML.",
+        "Danh sách Cộng đồng không có thanh cuộn."
+      ]
+    }
+  },
+  {
+    "version": "1.1.5",
+    "date": "2026-11-25",
+    "highlights": [
+      {
+        "icon": "globe",
+        "go": "settings:appearance:language",
+        "en": [
+          "14 new languages",
+          "Bloxkeep now speaks Spanish, French, German, Russian, Japanese, Korean, Thai and more. Change it in Settings › Appearance › Language.",
+          "Change language"
+        ],
+        "vi": [
+          "Thêm 14 ngôn ngữ",
+          "Bloxkeep giờ có tiếng Tây Ban Nha, Pháp, Đức, Nga, Nhật, Hàn, Thái và nhiều thứ tiếng khác. Đổi trong Cài đặt › Giao diện › Ngôn ngữ.",
+          "Đổi ngôn ngữ"
+        ]
+      },
+      {
+        "icon": "music",
+        "en": [
+          "Move with the music",
+          "Your picture and banner pulse with the beat of the song playing. Plus 5 new banner themes and 6 new rings."
+        ],
+        "vi": [
+          "Hồ sơ nhún theo nhạc",
+          "Ảnh đại diện và banner nhún theo nhịp bài đang phát. Có thêm 5 theme banner và 6 viền mới."
+        ]
+      },
+      {
+        "icon": "memory",
+        "en": [
+          "A new Clean RAM",
+          "See the RAM in use and how much each clean frees, and let it clean on its own."
+        ],
+        "vi": [
+          "Dọn RAM mới",
+          "Xem RAM đang dùng, mỗi lần dọn được bao nhiêu, và để nó tự dọn."
+        ]
+      }
+    ],
+    "new": {
+      "en": [
+        "Paste a list of cookies to add many accounts at once.",
+        "Import accounts from Roblox Account Manager.",
+        "See an account's violations and appeal them in Bloxkeep.",
+        "Set a Roblox account's content maturity.",
+        "Search communities across Roblox, with their members and unlisted games.",
+        "VNG accounts get the full Roblox tab.",
+        "The profile song can play a whole playlist.",
+        "Adjust your avatar's accessories, as on Roblox.",
+        "Search the Console.",
+        "Pick how Roblox windows open and whether they minimize after joining, for each Preset too.",
+        "Control your PC from your phone in Watch remotely: rejoin, switch server, close, clean RAM or open a Preset.",
+        "See the servers you were in lately on a game's Servers tab, and join them again.",
+        "Copy a server's Job ID.",
+        "Profile badges for account age, hours played and games played."
+      ],
+      "vi": [
+        "Dán danh sách cookie để thêm nhiều tài khoản một lần.",
+        "Nhập tài khoản từ Roblox Account Manager.",
+        "Xem vi phạm của tài khoản và gửi kháng nghị ngay trong Bloxkeep.",
+        "Chỉnh mức độ nội dung cho tài khoản Roblox.",
+        "Tìm cộng đồng trên toàn Roblox, xem thành viên và game chưa công khai.",
+        "Tài khoản VNG dùng được đầy đủ tab Roblox.",
+        "Nhạc hồ sơ phát được cả danh sách bài.",
+        "Chỉnh phụ kiện cho avatar như trên Roblox.",
+        "Tìm kiếm trong Console.",
+        "Chọn kiểu mở cửa sổ Roblox và có thu nhỏ sau khi vào game không, mỗi Preset chỉnh riêng được.",
+        "Ra lệnh từ điện thoại khi Xem từ xa: vào lại, đổi server, đóng, dọn RAM hoặc mở Preset.",
+        "Xem các server đã vào gần đây ở tab Server của game và vào lại.",
+        "Sao chép Job ID của server.",
+        "Huy hiệu hồ sơ theo tuổi tài khoản, số giờ chơi và số game đã chơi."
+      ]
+    },
+    "improved": {
+      "en": [
+        "Long lists scroll more smoothly and use less RAM.",
+        "The mouse wheel scrolls smoothly, as in a browser.",
+        "The 3D avatar's lighting and moves look more like Roblox.",
+        "A new look for the status bar.",
+        "Online accounts show Roblox's blue dot.",
+        "The profile catches the beat more accurately.",
+        "Watch remotely comes in all 16 languages."
+      ],
+      "vi": [
+        "Danh sách dài cuộn mượt hơn và tốn ít RAM hơn.",
+        "Lăn chuột cuộn mượt như trên trình duyệt.",
+        "Avatar 3D có ánh sáng và động tác giống Roblox hơn.",
+        "Thanh trạng thái đổi kiểu mới.",
+        "Tài khoản đang online có chấm xanh như trên Roblox.",
+        "Hồ sơ bắt nhịp nhạc chính xác hơn.",
+        "Xem từ xa có đủ 16 ngôn ngữ."
+      ]
+    },
+    "fixed": {
+      "en": [
+        "Windows with a RAM limit froze or dropped when changing servers.",
+        "Error 211 was sometimes shown as a ban.",
+        "Arrange after opening missed some windows.",
+        "Minimized windows opened full screen after a rejoin.",
+        "Columns in the accounts list didn't line up.",
+        "Hovering some rows reacted slowly.",
+        "Game clips covered the sound button.",
+        "CPU and RAM numbers on the status bar shifted as they changed."
+      ],
+      "vi": [
+        "Cửa sổ có giới hạn RAM bị đơ hoặc văng khi đổi server.",
+        "Lỗi 211 đôi khi bị báo nhầm là bị ban.",
+        "Sắp xếp sau khi mở bỏ sót cửa sổ.",
+        "Cửa sổ đang thu nhỏ bị phóng to sau khi vào lại game.",
+        "Các cột trong danh sách tài khoản bị lệch.",
+        "Rê chuột lên một số dòng phản hồi chậm.",
+        "Clip game che mất nút âm thanh.",
+        "Số CPU và RAM trên thanh trạng thái bị xê dịch khi đổi."
+      ]
+    }
+  },
+  {
     "version": "1.1.4",
     "date": "2026-11-22",
     "new": {
