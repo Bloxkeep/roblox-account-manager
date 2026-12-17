@@ -137,13 +137,11 @@ fn placed(paint: Paint) -> impl IntoElement {
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, cx| {
                 // (In another window, still. Covered (a dialog's dimmed backdrop over it): drawn here, where what
-                // covers it dims it, standing as it was when covered, as the app is kept until the cover goes.)
-                if MAIN.with(|m| m.get()) != Some(window.window_handle().window_id()) {
+                // covers it dims it, standing still until the cover goes. Not on the running clock: drawn only when
+                // something else made its part over (the mouse moving on the dialog), the status bar's song title
+                // jumped ahead in steps behind the update box.)
+                if MAIN.with(|m| m.get()) != Some(window.window_handle().window_id()) || covered(window, hitbox.id, bounds.center()) {
                     paint(bounds, None, window, cx);
-                    return;
-                }
-                if covered(window, hitbox.id, bounds.center()) {
-                    paint(bounds, now(cx), window, cx);
                     return;
                 }
                 let owner = crate::shell::parts::owner(window);
