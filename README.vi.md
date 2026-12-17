@@ -137,7 +137,7 @@ Gõ `/multi` cho bot để biết Multi-Roblox có chạy trên bản Roblox hi�
 
 - **Chỉ nằm trên máy bạn**, trong `%LOCALAPPDATA%\Bloxkeep` (bản portable: thư mục `data` ngay cạnh app).
 - **Được mã hóa** bằng AES-256-GCM, khóa tạo từ mật khẩu chủ (PBKDF2-HMAC-SHA256, 600.000 vòng). Mật khẩu chủ không bao giờ được lưu.
-- **Mật khẩu và cookie chỉ gửi tới Roblox.** Bloxkeep không thu thập dữ liệu sử dụng. Ngoài Roblox, app chỉ liên lạc với GitHub (cập nhật), bên cung cấp captcha của Roblox (chỉ trong cửa sổ giải đố), và bot của Bloxkeep để đếm số người đang dùng, tắt được (một mã tạo từ máy này, không lần ngược ra được, phiên bản, ngôn ngữ, các game tài khoản của bạn đang ở, số cửa sổ đang chạy và vì sao một tài khoản bị văng; không bao giờ gửi tài khoản). Còn lại là thứ bạn tự chọn gửi: góp ý, webhook Discord của bạn, thư mục sao lưu. Danh sách đầy đủ: [chính sách quyền riêng tư](PRIVACY.md) (tiếng Anh).
+- **Mật khẩu và cookie chỉ gửi tới Roblox.** Bloxkeep không thu thập dữ liệu sử dụng. Ngoài Roblox, app chỉ liên lạc với GitHub (cập nhật), bên cung cấp captcha của Roblox (chỉ trong cửa sổ giải đố), và bot của Bloxkeep để đếm số người đang dùng, tắt được (một mã tạo từ máy này, không lần ngược ra được, phiên bản, ngôn ngữ, các game tài khoản của bạn đang ở, số cửa sổ đang chạy và vì sao một tài khoản bị văng; không bao giờ gửi tài khoản), và khi bạn dùng Chỉ số game, để chia sẻ cài đặt trong Cộng đồng và lấy ảnh vật phẩm (cũng không bao giờ gửi tài khoản). Còn lại là thứ bạn tự chọn gửi: góp ý, webhook Discord của bạn, thư mục sao lưu. Danh sách đầy đủ: [chính sách quyền riêng tư](PRIVACY.md) (tiếng Anh).
 - **Khóa app** là xóa mọi cookie và mật khẩu đã giải mã khỏi bộ nhớ. Thứ bí mật bạn sao chép sẽ bị xóa khỏi clipboard sau 30 giây.
 
 > [!WARNING]
