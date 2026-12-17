@@ -529,7 +529,9 @@ fn start(exe: &str, args: &[&str]) -> Res<()> {
     // counted as Bloxkeep's. See start_beside_shell.)
     // Where this network blocks the names Roblox's check page loads from, its WebView2 is told their real addresses
     // (roblox_site.rs), so a bot check shows in the window and is solved there.
-    let env: Vec<(&str, String)> = crate::core::roblox_site::webview_env().into_iter().collect();
+    // A pending debug port (set right before launch) is included for in-window auto-solve through CDP.
+    let debug_port = crate::core::roblox_site::take_pending_debug_port();
+    let env: Vec<(&str, String)> = crate::core::roblox_site::webview_env_with(debug_port).into_iter().collect();
     if let Some(started) = crate::core::win_kit::start_beside_shell(exe, args, &dir, &env) {
         return started.map(drop).map_err(|e| fail_of("Win32Exception", e));
     }

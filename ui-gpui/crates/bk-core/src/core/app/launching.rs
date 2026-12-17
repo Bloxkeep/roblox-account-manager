@@ -1386,6 +1386,10 @@ impl App {
                     self.note_ended_here(launch.account_id, t.and_then(|t| t.job_id.clone()), t.map(|t| t.place_id), now);
                 } else {
                     self.controller.running.borrow_mut().insert(launch.account_id, (pid, launch.clone()));
+                    let dp = launch.debug_port.get();
+                    if dp != 0 {
+                        crate::core::roblox_site::set_debug_port(pid, dp);
+                    }
                     self.persist_soon(); // the open clients on disk (see persist)
                     let main = roblox_processes::main_window(pid);
                     // A box in place of a game window (an error at start): what it says.
@@ -1778,6 +1782,11 @@ impl App {
         let client = kept_client.as_deref().or(mod_client.as_deref()).or(own_client.as_deref());
         let start_from = client.map(str::to_string).or_else(|| roblox_installs::client_for(&launch_via, &custom));
         self.clean_sign_in(account.id, start_from.as_deref(), &mut tray_copies, ct).await?;
+        let auto_solve_captcha = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
+        let debug_port = if auto_solve_captcha { crate::core::roblox_site::pick_debug_port() } else { 0 };
+        if debug_port != 0 {
+            crate::core::roblox_site::set_pending_debug_port(debug_port);
+        }
         let tracker = roblox_launcher::launch(&ticket, target.as_ref(), &launch_via, &custom, client)?;
         log::note(&format!(
             "Roblox start: account {} via {launch_via}{}, {}{}{}, {} Roblox already running.",
@@ -1821,6 +1830,7 @@ impl App {
             fps_limit: own.as_ref().map(|o| o.fps).unwrap_or(0),
             tray_copies,
             handed_to_tray: std::cell::Cell::new(false),
+            debug_port: std::cell::Cell::new(debug_port),
         });
         self.controller.pending.borrow_mut().push(launch);
         self.note_activity(

@@ -741,7 +741,7 @@ impl App {
                         else { "waiting for manual verification" }
                     ));
                     if auto_solve {
-                        solving = self.solve_bot_check_by_itself(id);
+                        solving = self.solve_bot_check_in_window_or_itself(id, info.0);
                     }
                 }
                 // Opened by itself: its own news says so (and the window reopens once solved), so not "left open".

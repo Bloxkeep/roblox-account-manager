@@ -392,6 +392,7 @@ impl App {
                 continue;
             }
             self.controller.running.borrow_mut().shift_remove(&id);
+            crate::core::roblox_site::remove_debug_port(info.0);
             self.persist_soon(); // the open clients on disk (see persist)
             // Its exit code, from the handle held while it ran; the handle goes whatever follows.
             let exit = roblox_exit::take(info.0);
@@ -1159,6 +1160,7 @@ impl App {
                 home_screen: false,
                 tray_copies: Vec::new(),
                 handed_to_tray: Cell::new(false),
+                debug_port: Cell::new(0),
             });
             super::launching::note_window(p.pid, &launch, "external", Stamp::utc_now());
             self.controller.running.borrow_mut().insert(account_id, (p.pid, launch));

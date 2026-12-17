@@ -250,6 +250,36 @@ impl App {
         true
     }
 
+    /// As `solve_bot_check_by_itself`, but tries in-window solve first (pressing the button inside Roblox's own WebView2
+    /// through CDP), falling back to Bloxkeep's own solve window when the challenge page isn't reachable or the press fails.
+    pub fn solve_bot_check_in_window_or_itself(self: &Rc<Self>, id: Guid, pid: i32) -> bool {
+        if !self.auto_turn(id) {
+            return false;
+        }
+        log::note("Bot check: trying in-window solve (Auto-solve captcha).");
+        let app = self.clone();
+        rt::spawn(async move {
+            let in_window = rt::blocking(move || crate::core::in_window_solve::try_solve(pid)).await;
+            match in_window {
+                Ok(true) => {
+                    log::note("Bot check: solved in Roblox's own window.");
+                }
+                other => {
+                    if let Ok(false) = other {
+                        log::note("Bot check: no challenge page in the window; opening Bloxkeep's solve window.");
+                    } else if let Err(ref e) = other {
+                        log::note(&format!("Bot check: in-window solve failed ({e}); opening Bloxkeep's solve window."));
+                    }
+                    if let Err(fail) = app.solve_bot_check(id).await {
+                        let text = super::controller::error_text(&fail);
+                        app.tell_check(id, &text, "captchaError");
+                    }
+                }
+            }
+        });
+        true
+    }
+
     /// Auto-solve captcha for an account whose window is gone while its rejoin waits on Roblox's human check (rejoin.rs
     /// check_waits: a check met in the game, then dropped). Its join's check is asked for afresh and answered as the
     /// "Bot check" button's would be; once Roblox lets the join in, the waiting rejoin goes at its next look. False

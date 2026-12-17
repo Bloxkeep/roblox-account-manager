@@ -9,6 +9,7 @@
 //! started with WebView2's own variable telling its pages to use those addresses (`webview_env`). Asked once, then
 //! again after an hour in the background.
 use std::{
+    cell::Cell,
     io,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     sync::{LazyLock, Mutex},
@@ -63,12 +64,27 @@ pub fn settled() -> Option<bool> {
 /// The variable a Roblox window is started with where its check page loads only through looked-up addresses:
 /// WebView2's switches, mapping each blocked name to its real address (Chromium's --host-resolver-rules).
 pub fn webview_env() -> Option<(&'static str, String)> {
-    let a = current(false)?;
-    if !a.loads || a.rules.is_empty() {
+    webview_env_with(None)
+}
+
+/// As `webview_env`, with an optional `--remote-debugging-port=N` for in-window auto-solve (CDP).
+pub fn webview_env_with(debug_port: Option<u16>) -> Option<(&'static str, String)> {
+    let a = current(false);
+    let rules = a.as_ref().filter(|a| a.loads && !a.rules.is_empty());
+    let has_rules = rules.is_some();
+    let has_port = debug_port.is_some();
+    if !has_rules && !has_port {
         return None;
     }
-    let maps: Vec<String> = a.rules.iter().map(|(name, ip)| format!("MAP {name} {ip}")).collect();
-    Some((WEBVIEW_ARGS_VAR, format!("--host-resolver-rules=\"{}\"", maps.join(","))))
+    let mut parts = Vec::new();
+    if let Some(a) = rules {
+        let maps: Vec<String> = a.rules.iter().map(|(name, ip)| format!("MAP {name} {ip}")).collect();
+        parts.push(format!("--host-resolver-rules=\"{}\"", maps.join(",")));
+    }
+    if let Some(port) = debug_port {
+        parts.push(format!("--remote-debugging-port={port}"));
+    }
+    Some((WEBVIEW_ARGS_VAR, parts.join(" ")))
 }
 
 /// The checks' own answer, kept for the next hour (nothing is asked meanwhile): Some(loads) as if asked, None to know
@@ -167,6 +183,67 @@ fn ask_now() -> Answer {
 }
 
 static DOH: LazyLock<ureq::Agent> = LazyLock::new(|| crate::net::builder().timeout(Duration::from_secs(6)).build());
+
+// ───────── debug port for in-window auto-solve (CDP) ─────────
+
+/// Per-PID debug port: Roblox's WebView2 listens here for CDP connections.
+static DEBUG_PORTS: Mutex<Vec<(i32, u16)>> = Mutex::new(Vec::new());
+
+thread_local! {
+    /// The debug port for the next `roblox_launcher::start()` call on this thread. Set right before
+    /// `roblox_launcher::launch()`, taken inside `start()`. Thread-local so concurrent launches on
+    /// different worker threads don't mix up their ports; on the core thread (single-threaded async),
+    /// no `.await` between set and take so no other task interleaves.
+    static PENDING_DEBUG_PORT: Cell<u16> = const { Cell::new(0) };
+}
+
+/// A free TCP port on 127.0.0.1, for `--remote-debugging-port`.
+pub fn pick_debug_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("bind :0")
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// Set the debug port the next `start()` on THIS thread will include in the WebView2 switches.
+pub fn set_pending_debug_port(port: u16) {
+    PENDING_DEBUG_PORT.with(|c| c.set(port));
+}
+
+/// Take the pending debug port (called by `start()` on the same thread); 0 → None.
+pub(crate) fn take_pending_debug_port() -> Option<u16> {
+    PENDING_DEBUG_PORT.with(|c| {
+        let p = c.get();
+        c.set(0);
+        (p != 0).then_some(p)
+    })
+}
+
+/// Store a PID's debug port (called when the PID is discovered after launch).
+pub fn set_debug_port(pid: i32, port: u16) {
+    let mut v = DEBUG_PORTS.lock().unwrap_or_else(|p| p.into_inner());
+    v.retain(|(p, _)| *p != pid);
+    v.push((pid, port));
+}
+
+/// The debug port of a running PID, for connecting to its WebView2 through CDP.
+pub fn debug_port_of(pid: i32) -> Option<u16> {
+    DEBUG_PORTS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .find(|(p, _)| *p == pid)
+        .map(|(_, port)| *port)
+}
+
+/// Drop a PID's debug port (called when the process ends).
+pub fn remove_debug_port(pid: i32) {
+    DEBUG_PORTS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .retain(|(p, _)| *p != pid);
+}
 
 /// A name's first IPv4 address over DNS-over-HTTPS (Cloudflare's, then Google's), by their JSON form.
 fn doh(name: &str) -> Option<IpAddr> {

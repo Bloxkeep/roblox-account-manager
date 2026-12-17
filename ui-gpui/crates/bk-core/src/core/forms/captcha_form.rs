@@ -125,7 +125,7 @@ const SLOW_AFTER: Duration = Duration::from_secs(20);
 
 /// Runs before any page script (via CDP Page.addScriptToEvaluateOnNewDocument): makes WebView2 look like Chrome to the
 /// HUMAN sensor, which fingerprints the browser environment before and during the hold.
-const SPOOF_SCRIPT: &str = r#"(() => {
+pub(crate) const SPOOF_SCRIPT: &str = r#"(() => {
   const origUA = navigator.userAgent;
   const cleanUA = origUA.replace(/ Edg\/[\d.]+/g, '');
   // Lie through Function.prototype.toString: a mock function shows "function ... { [native code] }" like the real native
@@ -1364,10 +1364,10 @@ fn page_mouse(core: &ICoreWebView2, kind: &str, x: f64, y: f64, held: bool) {
     }
 }
 
-struct CaptchaRng(u64);
+pub(crate) struct CaptchaRng(u64);
 
 impl CaptchaRng {
-    fn new(seed: u64) -> Self {
+    pub(crate) fn new(seed: u64) -> Self {
         CaptchaRng(seed ^ 0x9e37_79b9_7f4a_7c15)
     }
 
@@ -1376,7 +1376,7 @@ impl CaptchaRng {
         self.0
     }
 
-    fn next_f64(&mut self) -> f64 {
+    pub(crate) fn next_f64(&mut self) -> f64 {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 
@@ -1385,18 +1385,18 @@ impl CaptchaRng {
     }
 
     /// Standard-normal (mean 0, stdev 1) via Box-Muller: a hand's tremor is bell-shaped, not uniform.
-    fn gaussian(&mut self) -> f64 {
+    pub(crate) fn gaussian(&mut self) -> f64 {
         let u1 = (self.next_f64()).max(f64::MIN_POSITIVE);
         let u2 = self.next_f64();
         (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
     }
 }
 
-fn ease_in_out(t: f64) -> f64 {
+pub(crate) fn ease_in_out(t: f64) -> f64 {
     if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
 }
 
-fn cubic_bezier(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, t: f64) -> (f64, f64) {
+pub(crate) fn cubic_bezier(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, t: f64) -> (f64, f64) {
     let mt = 1.0 - t;
     let x = mt * mt * mt * x0 + 3.0 * mt * mt * t * x1 + 3.0 * mt * t * t * x2 + t * t * t * x3;
     let y = mt * mt * mt * y0 + 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t * y3;

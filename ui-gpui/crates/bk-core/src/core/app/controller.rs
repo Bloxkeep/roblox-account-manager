@@ -59,6 +59,9 @@ pub struct PendingLaunch {
     pub tray_copies: Vec<i32>,
     /// Its client's log said it handed the start to a tray copy (said once; its window is waited for).
     pub handed_to_tray: Cell<bool>,
+    /// The CDP debug port for in-window auto-solve (0: not set). Stored when the PID is discovered,
+    /// then moved to `roblox_site::DEBUG_PORTS`.
+    pub debug_port: Cell<u16>,
 }
 
 impl PendingLaunch {
@@ -76,6 +79,7 @@ impl PendingLaunch {
             home_screen: false,
             tray_copies: Vec::new(),
             handed_to_tray: Cell::new(false),
+            debug_port: Cell::new(0),
         }
     }
 }
