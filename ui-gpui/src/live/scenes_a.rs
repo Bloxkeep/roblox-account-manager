@@ -74,8 +74,8 @@ const SU_SUN: (f32, f32) = (0.57, 0.60);
 /// The far shore: where the lake's water begins.
 const SU_SEA: f32 = 0.73;
 
+/// The sun still stands on the ridge, so the sky is too bright for stars: only clouds and birds move in it.
 fn sunset(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
-    twinkles(p, t, w, hgt * 0.3, 26, 7, k, 0xf6f2e4, 0.7);
     for i in 0..5u32 {
         let fi = i as f32;
         let l = (150. + 150. * h(i + 60)) * k;
@@ -296,7 +296,8 @@ fn win_seed(u: f32) -> u32 {
 
 fn city(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let sea = hgt * CI_SEA;
-    twinkles(p, t, w, hgt * 0.4, 18, 61, k, 0xf6f2e4, 0.6);
+    // Under a full moon and the city's glow only the brightest few stars show, high up.
+    twinkles(p, t, w, hgt * 0.16, 5, 61, k, 0xf6f2e4, 0.5);
     // Windows: a few of the lit ones go dark for a while, a few dark ones light up.
     for li in [1u32, 2] {
         for (x, y, cw, ch, u) in ci_windows(w, hgt, k, li) {
@@ -389,7 +390,8 @@ fn space(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
 const MO_E: (f32, f32, f32) = (0.72, 0.26, 92.);
 
 fn moon(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
-    twinkles(p, t, w, hgt * 0.6, 50, 91, k, 0xf6f2e4, 0.8);
+    // The ground is in full sun, so the eye catches only a handful of the brightest stars.
+    twinkles(p, t, w, hgt * 0.3, 6, 91, k, 0xf6f2e4, 0.5);
     let (ex, ey, er) = (w * MO_E.0, hgt * MO_E.1, MO_E.2 * k);
     // Weather on earth: a few cloud streaks sliding east, fading at the rim and into the night side.
     for i in 0..6u32 {
