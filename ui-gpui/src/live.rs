@@ -538,13 +538,23 @@ impl Effect for Koi {
             }).collect();
             c.stroke(&veins, 1.5, false, 0xbeebbe, 0.3);
             if bloom {
-                for (petals, rad, colour) in [(8, s * 0.42, 0xf4a8bf), (6, s * 0.3, 0xfbd6df), (5, s * 0.16, 0xffe9a8)] {
+                // a water lily: rings of pointed petals, the outer ones deeper pink, a gold heart of stamens
+                let spin = i as f32 + t * 0.05;
+                for (petals, len, wid, colour, turn) in [(11, 0.56, 0.11, 0xec93b0, 0.), (9, 0.43, 0.095, 0xf6bfd0, 0.35), (7, 0.3, 0.075, 0xfde6ee, 0.7)] {
                     let list: Vec<Vec<Pt>> = (0..petals).map(|k| {
-                        let b = k as f32 * TAU / petals as f32 + t * 0.05;
-                        ell(x + b.cos() * rad * 0.6, y + b.sin() * rad * 0.6, rad * 0.55, rad * 0.28, b, 16)
+                        let b = spin + turn + k as f32 * TAU / petals as f32;
+                        let (u, v) = (b.cos(), b.sin());
+                        let at = |r: f32, side: f32| (x + u * r * s - v * side * s, y + v * r * s + u * side * s);
+                        let (base, tip) = (at(0.05, 0.), at(0.05 + len, 0.));
+                        let mut out = vec![base];
+                        quad(&mut out, base, at(0.05 + len * 0.45, wid * 1.6), tip, 5);
+                        quad(&mut out, tip, at(0.05 + len * 0.45, -wid * 1.6), base, 5);
+                        out
                     }).collect();
                     c.fill(&list, colour, 1.);
                 }
+                c.dot(x, y, s * 0.1, 0xe8b02e, 1.);
+                c.dot(x - s * 0.025, y - s * 0.025, s * 0.055, 0xffdc6e, 1.);
             }
         }
     }
