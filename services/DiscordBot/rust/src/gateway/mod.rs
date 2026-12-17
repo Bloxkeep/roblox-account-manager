@@ -389,9 +389,13 @@ impl G {
         // Each server's verification (/verify): the role whoever solves the captcha gets, and the button's message.
         sql.exec("CREATE TABLE IF NOT EXISTS verify (guild TEXT PRIMARY KEY, channel TEXT NOT NULL, role TEXT NOT NULL, message TEXT)", &[])?;
         // The Bloxkeep apps open now (online.rs): each one's id, until when it counts as online (its next beat is due well
-        // before), its version and language. Kept on disk only so that a restart doesn't make everyone vanish until their
-        // next beat; a row goes once it's stale.
-        sql.exec("CREATE TABLE IF NOT EXISTS online (id TEXT PRIMARY KEY, until INTEGER NOT NULL, app TEXT NOT NULL, lang TEXT NOT NULL)", &[])?;
+        // before), its version and language, and what it said it plays (`state`: its games, accounts, board name, theme,
+        // Watch remotely: online.rs KEPT). Kept on disk only so that a restart doesn't make everyone vanish, or their games
+        // and themes go blank, until their next beat (minutes apart once many are online); a row goes once it's stale.
+        sql.exec("CREATE TABLE IF NOT EXISTS online (id TEXT PRIMARY KEY, until INTEGER NOT NULL, app TEXT NOT NULL, lang TEXT NOT NULL, state TEXT)", &[])?;
+        if !sql.exec("PRAGMA table_info(online)", &[])?.iter().any(|c| js::get(c, "name").as_str() == Some("state")) {
+            sql.exec("ALTER TABLE online ADD COLUMN state TEXT", &[])?;
+        }
         // The most online at once on each day (Vietnam time), and when.
         sql.exec("CREATE TABLE IF NOT EXISTS peaks (day TEXT PRIMARY KEY, peak INTEGER NOT NULL, at INTEGER NOT NULL)", &[])?;
         // How many different PCs had Bloxkeep open on each day (Vietnam time). The day's list holds each one's id scrambled
@@ -436,7 +440,15 @@ impl G {
         let day_key = kv.get("dayKey").await?; // { day, key }
         let mut here = Map::new();
         for r in sql.exec("SELECT * FROM online", &[])? {
-            here.insert(js::string(js::get(&r, "id")), obj(vec![("until", js::get(&r, "until").clone()), ("app", js::get(&r, "app").clone()), ("lang", js::get(&r, "lang").clone())]));
+            let mut h = obj(vec![("until", js::get(&r, "until").clone()), ("app", js::get(&r, "app").clone()), ("lang", js::get(&r, "lang").clone())]);
+            if let Some(Value::Object(kept)) = js::get(&r, "state").as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()) {
+                for k in crate::online::KEPT {
+                    if let Some(v) = kept.get(*k) {
+                        h[*k] = v.clone();
+                    }
+                }
+            }
+            here.insert(js::string(js::get(&r, "id")), h);
         }
         // What the apps play (online.rs community_of): their drops of the last minutes in memory alone; the names of the
         // games (Roblox universes) kept, read from Roblox once each.

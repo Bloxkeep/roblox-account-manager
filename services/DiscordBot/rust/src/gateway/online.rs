@@ -22,6 +22,12 @@ pub fn game_name(raw: &str) -> String {
     }
 }
 
+/** What of a PC's last beat the online table keeps (online.rs KEPT), as text for its `state` column. */
+fn kept_state(h: Option<&Value>) -> String {
+    let h = h.unwrap_or(&js::NULL);
+    Value::Object(crate::online::KEPT.iter().map(|k| (k.to_string(), js::get(h, k).clone())).collect()).to_string()
+}
+
 /** {...c} without `ranked`. */
 fn without_ranked(c: &Value) -> Value {
     let mut c = c.clone();
@@ -126,8 +132,8 @@ impl G {
             h["until"] = js::n(until);
         }
         sql.exec(
-            "INSERT INTO online (id, until, app, lang) VALUES (?, ?, ?, ?)\n      ON CONFLICT (id) DO UPDATE SET until = excluded.until, app = excluded.app, lang = excluded.lang",
-            &[id.clone().into(), js::n(until), js::get(b, "app").clone(), js::get(b, "lang").clone()],
+            "INSERT INTO online (id, until, app, lang, state) VALUES (?, ?, ?, ?, ?)\n      ON CONFLICT (id) DO UPDATE SET until = excluded.until, app = excluded.app, lang = excluded.lang, state = excluded.state",
+            &[id.clone().into(), js::n(until), js::get(b, "app").clone(), js::get(b, "lang").clone(), kept_state(self.m.borrow().here.get(&id)).into()],
         )?;
         self.note_peak(count, now)?;
         let c = self.community(now);

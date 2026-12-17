@@ -19,6 +19,9 @@ pub const BEAT_BUDGET: f64 = 40_000.0;
 pub const MAX_BEAT_SECONDS: f64 = 6.0 * 3600.0;
 /** Online until one and a half gaps and a minute after a beat: one that comes late, or once tried again, still counts. */
 pub const GRACE: f64 = 1.5;
+/** What of a PC's beat the online table keeps beside its id (gateway/mod.rs), so a restart brings back what it plays:
+ *  gone with the row once the PC stops counting as open. */
+pub const KEPT: &[&str] = &["games", "alts", "name", "theme", "watching", "since"];
 pub const GRACE_SLACK_SECONDS: f64 = 60.0;
 
 /** Seconds between beats with this many online: a minute up to about 27 online, then further apart. */
