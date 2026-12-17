@@ -6,7 +6,7 @@
  },
  "style": "smooth",
  "art": "sumi-e: bold wet black ink stroke with dry-brush streaks, splatter and tapered ends; black silhouette with a white rim, one vermilion scarf",
- "notes": "One idea: a giant ink slash cuts across the whole card (fill sprite: slash_in 3 frames reveals the stroke from the top right in 0.28 s, slash_live 2 frames is the settled stroke with shimmering dry-brush edges) and a swordsman's silhouette (about 65% of the card height) stands in it. He draws and cuts in the intro (man_slash, 8 frames at 8 fps = 1 s; the cut lands at frame 3, 0.375 s, when slash_in starts) and then idles (man_idle, 6 frames, scarf flutter). scale 0.01 = hidden. No rotation used (lean poses are baked in the frames). Man stands at x 0.8 with the slash shifted to x 0.74 so the stroke passes behind him and clear of the middle UI panel.",
+ "notes": "Banner version. Intermittent: each play the swordsman (about 65% of the banner height, centre x 0.5) draws and cuts, a bold ink slash appears behind him across the banner, he stands a moment, then he and the stroke fade away. Rest 5.8 s.",
  "sprites": {
   "slash_in": {
    "file": "slash_in.png",
@@ -36,35 +36,35 @@
    "keys": [
     [
      0,
-     0.74,
+     0.5,
      0.5,
      0.01,
      0
     ],
     [
-     0.374,
-     0.74,
+     0.49,
+     0.5,
      0.5,
      0.01,
      0
     ],
     [
-     0.375,
-     0.74,
+     0.5,
+     0.5,
      0.5,
      1,
      0
     ],
     [
-     0.65,
-     0.74,
+     0.78,
+     0.5,
      0.5,
      1,
      0
     ]
    ],
    "loop": false,
-   "opacity": 0.9,
+   "opacity": 0.95,
    "z": 1
   },
   {
@@ -73,35 +73,36 @@
    "keys": [
     [
      0,
-     0.74,
+     0.5,
      0.5,
      0.01,
      0
     ],
     [
-     0.649,
-     0.74,
+     0.779,
+     0.5,
      0.5,
      0.01,
      0
     ],
     [
-     0.65,
-     0.74,
+     0.78,
+     0.5,
      0.5,
      1,
      0
     ],
     [
-     2.4,
-     0.74,
+     2.9,
+     0.5,
      0.5,
      1,
      0
     ]
    ],
    "loop": false,
-   "opacity": 0.9,
+   "fade": true,
+   "opacity": 0.95,
    "z": 1
   },
   {
@@ -112,14 +113,28 @@
    "keys": [
     [
      0,
-     0.8,
+     0.5,
+     0.62,
+     0.01,
+     0
+    ],
+    [
+     0.09,
+     0.5,
+     0.62,
+     0.01,
+     0
+    ],
+    [
+     0.1,
+     0.5,
      0.62,
      1,
      0
     ],
     [
-     1.0,
-     0.8,
+     1.1,
+     0.5,
      0.62,
      1,
      0
@@ -136,60 +151,151 @@
    "keys": [
     [
      0,
-     0.8,
+     0.5,
      0.62,
      0.01,
      0
     ],
     [
-     0.999,
-     0.8,
+     1.099,
+     0.5,
      0.62,
      0.01,
      0
     ],
     [
-     1.0,
-     0.8,
+     1.1,
+     0.5,
      0.62,
      1,
      0
     ],
     [
-     2.4,
-     0.8,
+     2.9,
+     0.5,
      0.62,
      1,
      0
     ]
    ],
    "loop": false,
+   "fade": true,
    "z": 5
   }
  ],
  "loop": [
+  {
+   "sprite": "slash_in",
+   "fill": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     0.49,
+     0.5,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     0.5,
+     0.5,
+     0.5,
+     1,
+     0
+    ],
+    [
+     0.78,
+     0.5,
+     0.5,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "opacity": 0.95,
+   "z": 1
+  },
   {
    "sprite": "slash_live",
    "fill": true,
    "keys": [
     [
      0,
-     0.74,
+     0.5,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     0.779,
+     0.5,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     0.78,
+     0.5,
      0.5,
      1,
      0
     ],
     [
-     6,
-     0.74,
+     3.0,
+     0.5,
      0.5,
      1,
      0
     ]
    ],
-   "loop": true,
-   "opacity": 0.9,
+   "loop": false,
+   "fade": true,
+   "opacity": 0.95,
    "z": 1
+  },
+  {
+   "sprite": "man_slash",
+   "size": [
+    0.8
+   ],
+   "keys": [
+    [
+     0,
+     0.5,
+     0.62,
+     0.01,
+     0
+    ],
+    [
+     0.09,
+     0.5,
+     0.62,
+     0.01,
+     0
+    ],
+    [
+     0.1,
+     0.5,
+     0.62,
+     1,
+     0
+    ],
+    [
+     1.1,
+     0.5,
+     0.62,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
   },
   {
    "sprite": "man_idle",
@@ -199,21 +305,37 @@
    "keys": [
     [
      0,
-     0.8,
+     0.5,
+     0.62,
+     0.01,
+     0
+    ],
+    [
+     1.099,
+     0.5,
+     0.62,
+     0.01,
+     0
+    ],
+    [
+     1.1,
+     0.5,
      0.62,
      1,
      0
     ],
     [
-     6,
-     0.8,
+     3.0,
+     0.5,
      0.62,
      1,
      0
     ]
    ],
-   "loop": true,
+   "loop": false,
+   "fade": true,
    "z": 5
   }
- ]
+ ],
+ "rest": 5.8
 }

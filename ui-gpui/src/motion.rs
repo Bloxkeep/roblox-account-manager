@@ -141,7 +141,7 @@ pub fn here_every(step: Duration, paint: impl Fn(Bounds<Pixels>, bool, &mut Wind
 }
 
 /// The next frame of `window` asked for after `step` (once per window and step, however many ask).
-fn ask_after(window: &Window, step: Duration, cx: &mut App) {
+pub fn ask_after(window: &Window, step: Duration, cx: &mut App) {
     let handle = window.window_handle();
     let key = (handle.window_id(), step.as_micros() as u64);
     if ASKED_AFTER.with(|a| a.borrow().contains(&key)) {

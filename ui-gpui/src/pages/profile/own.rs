@@ -2387,6 +2387,8 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
             .when(!tiles.is_empty(), |d| d.child(div().absolute().inset_0().flex().justify_end().gap(px(2.)).children(tiles)))
             .children(room_pic.map(shaken))
             .when(deco_theme != "none" && !crate::effect::is_effect(deco_theme), |d| d.child(deco::theme("pf-deco-banner", deco_theme, 0., !on_room)))
+            // (An effect plays in the banner, over its pictures, under the picture of the face; the mouse goes through it.)
+            .when(crate::effect::is_effect(deco_theme), |d| d.child(crate::effect::view_in("pf-effect-banner", deco_theme, true, R_HERO, None)))
             .when_some(beat_now, |d, (b, hex, power)| d.child(deco::pulse_banner(b, hex, power, (22. + avatar_size / 2. + sx, banner_h - avatar_size * 0.1 + sy), (avatar_size + grow) / 2.)))
             .when(beat_now.is_some(), |d| d.child(deco::clock("pf-deco-clock")))
             .when(own, |d| d.child(div().absolute().right(px(12.)).top(px(12.)).flex().gap(px(6.))
@@ -2437,9 +2439,7 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
                 .when(flash > 0.01, |d| d.child(div().absolute().inset_0().rounded_full().bg(hsla(0., 0., 1., flash)))),
         )
         .when(deco_ring != "none", |d| d.child(ring_box(deco_ring, banner_h, avatar_size, true, (sx, sy))))
-        .children(bubble(root, user, own, banner_h, avatar_size, cx))
-        // (An effect plays over the whole card, on top of it all; the mouse goes through it.)
-        .when(crate::effect::is_effect(deco_theme), |d| d.child(crate::effect::view("pf-effect-card", deco_theme, true)));
+        .children(bubble(root, user, own, banner_h, avatar_size, cx));
 
     let groups: Vec<AnyElement> = p
         .groups

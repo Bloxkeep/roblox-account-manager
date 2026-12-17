@@ -27,21 +27,21 @@
     [
      0,
      0.5,
-     0.9,
+     0.95,
      1,
      0
     ],
     [
-     1.6,
+     1.5,
      0.5,
-     0.42,
+     0.44,
      1,
      0
     ],
     [
      2.6,
      0.5,
-     0.42,
+     0.44,
      1,
      0
     ]
@@ -51,34 +51,34 @@
    "sprite": "ship",
    "z": 3,
    "size": [
-    0.5
+    0.72
    ],
    "keys": [
     [
      0,
      0.5,
-     1.5,
+     1.4,
      1,
      0
     ],
     [
-     1.7,
+     1.6,
      0.5,
-     0.43,
+     0.32,
      1,
      0
     ],
     [
-     2.1,
+     2.0,
      0.5,
-     0.4,
+     0.3,
      1,
      0
     ],
     [
      2.6,
      0.5,
-     0.43,
+     0.32,
      1,
      0
     ]
@@ -92,7 +92,7 @@
     [
      0,
      0.5,
-     1.0,
+     1.1,
      1,
      0
     ],
@@ -124,21 +124,21 @@
     [
      0,
      0.5,
-     0.42,
+     0.44,
      1,
      0
     ],
     [
      3,
      0.5,
-     0.4,
+     0.43,
      1,
      0
     ],
     [
      6,
      0.5,
-     0.42,
+     0.44,
      1,
      0
     ]
@@ -148,28 +148,28 @@
    "sprite": "ship",
    "z": 3,
    "size": [
-    0.5
+    0.72
    ],
    "loop": true,
    "keys": [
     [
      0,
      0.5,
-     0.43,
+     0.32,
      1,
      0
     ],
     [
      3,
      0.5,
-     0.41,
+     0.3,
      1,
      0
     ],
     [
      6,
      0.5,
-     0.43,
+     0.32,
      1,
      0
     ]
@@ -205,5 +205,5 @@
    ]
   }
  ],
- "notes": "One idea: a big pirate ship (50% of the card height) pushes up through the bottom of the card while breaking waves roll along the full width (two `fill` layers of the same wave strip, back and front). The ship's 6 frames pitch in the swell; the wave strip's 4 frames scroll by one quarter of the wave period each, so it loops cleanly."
+ "notes": "Persistent. The sea's wave line sits at the middle of its picture, so it stays in the banner at every width; a big pirate ship (78% of the banner height) rises through the waves and then pitches calmly in the swell while the waves roll along the full width."
 }

@@ -99,6 +99,22 @@ pub struct Effect {
     intro: Vec<Layer>,
     looped: Vec<Layer>,
     intro_end: f32,
+    /// How long one play of the loop lasts, and the rest before each play (nothing shows then). A rest of 0: the
+    /// loop runs on without a break.
+    play: f32,
+    rest: f32,
+}
+
+impl Effect {
+    /// Where the loop stands at `t` (past the intro): Ok(seconds into this play), or Err(seconds left of a rest).
+    fn after_intro(&self, t: f32) -> Result<f32, f32> {
+        let lt = t - self.intro_end;
+        if self.rest <= 0. {
+            return Ok(lt);
+        }
+        let c = lt % (self.rest + self.play);
+        if c < self.rest { Err(self.rest - c) } else { Ok(c - self.rest) }
+    }
 }
 
 #[derive(Default)]
@@ -244,7 +260,10 @@ fn read(files: &'static [(&'static str, &'static [u8])]) -> Option<Effect> {
     let (mut intro, mut looped) = (intro, looped);
     intro.sort_by_key(|l| l.z);
     looped.sort_by_key(|l| l.z);
-    Some(Effect { sprites, intro, looped, intro_end })
+    let num = |k: &str| json.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
+    let rest = num("rest").unwrap_or(0.).clamp(0., 60.);
+    let play = num("play").unwrap_or_else(|| end(&looped)).max(0.2);
+    Some(Effect { sprites, intro, looped, intro_end, play, rest })
 }
 
 /// A number in 0..1 from three numbers (splitmix64): a layer's particle, its cycle, and which of its choices.
@@ -260,10 +279,16 @@ fn between(r: f32, range: [f32; 2]) -> f32 {
 }
 
 /// The effect for a box: `t` seconds since it began.
-fn paint(e: &Effect, t: f32, layer_seed: u64, bounds: Bounds<Pixels>, window: &mut Window) {
+/// `bounds`: the box the effect is laid out in; `clip`: the part of it that shows.
+fn paint(e: &Effect, t: f32, layer_seed: u64, bounds: Bounds<Pixels>, clip: Bounds<Pixels>, window: &mut Window) {
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-    let (set, at) = if t < e.intro_end { (&e.intro, t) } else { (&e.looped, t - e.intro_end) };
+    let (set, at) = if t < e.intro_end { (&e.intro, t) } else {
+        match e.after_intro(t) {
+            Ok(at) => (&e.looped, at),
+            Err(_) => return,
+        }
+    };
     for (li, l) in set.iter().enumerate() {
         let Some(sp) = e.sprites.get(&l.sprite) else { continue };
         let seed = layer_seed ^ ((li as u64 + 1) << 20);
@@ -280,7 +305,7 @@ fn paint(e: &Effect, t: f32, layer_seed: u64, bounds: Bounds<Pixels>, window: &m
             let cover = (1f32).max(w / h * sp.fh as f32 / sp.fw as f32);
             let share = if l.fill { cover } else { l.size.map_or(sp.nat_h, |s| s[0]) } * lerp(3);
             let frame = (at * sp.fps) as usize % sp.frames.len();
-            put(window, sp, frame, false, (ox + lerp(1) * w, oy + lerp(2) * h), share * h, alpha, bounds);
+            put(window, sp, frame, false, (ox + lerp(1) * w, oy + lerp(2) * h), share * h, alpha, clip);
             continue;
         }
         for i in 0..l.count {
@@ -343,7 +368,7 @@ fn paint(e: &Effect, t: f32, layer_seed: u64, bounds: Bounds<Pixels>, window: &m
             }
             let alpha = l.opacity * if l.fade { (u / 0.15).min((1. - u) / 0.25).clamp(0., 1.) } else { 1. };
             let frame = ((age + phase) * sp.fps) as usize % sp.frames.len();
-            put(window, sp, frame, flip, (ox + x * w, oy + y * h), share * scale * h, alpha, bounds);
+            put(window, sp, frame, flip, (ox + x * w, oy + y * h), share * scale * h, alpha, clip);
         }
     }
 }
@@ -359,6 +384,23 @@ fn put(window: &mut Window, sp: &Sprite, frame: usize, flip: bool, c: (f32, f32)
     window.with_element_opacity(Some(alpha), |win| {
         let _ = win.paint_image(clip, b, Corners::default(), pic.clone(), 0, false);
     });
+}
+
+/// How many times as wide as high the profile's banner usually is: a box of another shape shows an effect as such a
+/// banner would.
+pub const BANNER_WIDE: f32 = 4.5;
+
+#[cfg(feature = "shot")]
+fn paint_at(e: &Effect, t: f32, seed: u64, bounds: Bounds<Pixels>, wide: Option<f32>, round: f32, window: &mut Window) {
+    let place = match wide {
+        Some(ratio) => {
+            let w = (bounds.size.height * ratio).max(bounds.size.width);
+            Bounds::new(point(bounds.center().x - w / 2., bounds.origin.y), size(w, bounds.size.height))
+        }
+        None => bounds,
+    };
+    let radii = Corners { top_left: px(round), top_right: px(round), bottom_right: px(0.), bottom_left: px(0.) };
+    window.with_rounded_content_mask(Some(ContentMask { bounds }), radii, |win| paint(e, t, seed, place, bounds, win));
 }
 
 /// The effect's still (thumb.png), as the picker shows it: no sprites are read for it.
@@ -388,6 +430,12 @@ fn sweep(window: &mut Window, cx: &mut App) {
 /// The effect `id` drawn over the box it is given (the whole of it, from its top left). `moving`: it plays; else it
 /// stands still part-way through its intro. Nothing is drawn until it is read.
 pub fn view(key: &str, id: &'static str, moving: bool) -> AnyElement {
+    view_in(key, id, moving, 0., None)
+}
+
+/// As `view`, its top corners rounded `round`. `wide`: the effect is laid out as for a banner that many times as
+/// wide as it is high, the middle of it showing (a box of another shape shows the effect as the banner would).
+pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Option<f32>) -> AnyElement {
     if !moving {
         if let Some(still) = thumb(id) {
             return still;
@@ -401,6 +449,13 @@ pub fn view(key: &str, id: &'static str, moving: bool) -> AnyElement {
             DRAWN.with(|d| d.borrow_mut().insert(id, std::time::Instant::now()));
             sweep(window, cx);
             let clock = if moving { crate::motion::clock(cx) } else { None };
+            // (A shot stands an effect at a set moment: the middle of its intro, or of a play of its loop.)
+            #[cfg(feature = "shot")]
+            let clock = match std::env::var("BLOXKEEP_SHOT_FX").as_deref() {
+                Ok("intro") => return { paint_at(&e, e.intro_end * 0.6, seed, bounds, wide, round, window); false },
+                Ok("loop") => return { paint_at(&e, e.intro_end + e.rest + e.play * 0.5, seed, bounds, wide, round, window); false },
+                _ => clock,
+            };
             let t = match clock {
                 Some(now) => {
                     let began = BEGAN.with(|b| *b.borrow_mut().entry(key.clone()).or_insert(now));
@@ -411,7 +466,22 @@ pub fn view(key: &str, id: &'static str, moving: bool) -> AnyElement {
                     STILL_AT.min(e.intro_end.max(0.01))
                 }
             };
-            window.with_content_mask(Some(ContentMask { bounds }), |win| paint(&e, t, seed, bounds, win));
+            let place = match wide {
+                Some(ratio) => {
+                    let w = (bounds.size.height * ratio).max(bounds.size.width);
+                    Bounds::new(point(bounds.center().x - w / 2., bounds.origin.y), size(w, bounds.size.height))
+                }
+                None => bounds,
+            };
+            let radii = Corners { top_left: px(round), top_right: px(round), bottom_right: px(0.), bottom_left: px(0.) };
+            window.with_rounded_content_mask(Some(ContentMask { bounds }), radii, |win| paint(&e, t, seed, place, bounds, win));
+            // (Resting between plays: nothing to draw until the next one, so no frame is asked for until then.)
+            if clock.is_some() && t >= e.intro_end {
+                if let Err(left) = e.after_intro(t) {
+                    crate::motion::ask_after(window, std::time::Duration::from_millis(((left * 20.).ceil() * 50.) as u64), cx);
+                    return false;
+                }
+            }
             clock.is_some()
         })
         .absolute()

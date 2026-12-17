@@ -419,7 +419,8 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
                 .overflow_hidden()
                 .bg(c(RAISED_2))
                 .children(big_room)
-                .when(theme != "none", |d| d.child(deco::theme("pf-closet-card", theme, 0., !on_room)))
+                .when(theme != "none" && !crate::effect::is_effect(theme), |d| d.child(deco::theme("pf-closet-card", theme, 0., !on_room)))
+                .when(crate::effect::is_effect(theme), |d| d.child(crate::effect::view_in("pf-closet-card", theme, true, R_HERO, Some(crate::effect::BANNER_WIDE))))
                 .when(ring_drawn != "none", |d| d.child(ring_box(false)))
                 .child(
                     div()
