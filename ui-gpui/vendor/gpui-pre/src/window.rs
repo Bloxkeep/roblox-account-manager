@@ -1252,6 +1252,10 @@ impl Frame {
 }
 
 const MAX_INACTIVE_IMAGE_ATLAS_BYTES: usize = 64 * 1024 * 1024;
+/// (Bloxkeep) How often text and icons no frame has shown are looked for, and how much of them may stay
+/// (`AtlasState::sweep_unseen`): a page's own text takes a few MB, so only sizes left behind by moving words go.
+const ATLAS_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+const KEEP_TEXT_ATLAS_BYTES: usize = 16 * 1024 * 1024;
 
 struct ResidentImageTile {
     texture_id: AtlasTextureId,
@@ -1482,6 +1486,8 @@ pub struct Window {
     is_minimizable: bool,
     sprite_atlas: Arc<dyn PlatformAtlas>,
     image_atlas_cache: WindowImageAtlasCache,
+    /// (Bloxkeep) When text and icons not shown were last looked for (`sweep_text_atlas`).
+    atlas_swept: std::time::Instant,
     last_atlas_scale_factor: f32,
     text_system: Rc<WindowTextSystem>,
     text_rendering_mode: Rc<Cell<TextRenderingMode>>,
@@ -3097,6 +3103,7 @@ impl Window {
             is_minimizable,
             sprite_atlas,
             image_atlas_cache: WindowImageAtlasCache::new(MAX_INACTIVE_IMAGE_ATLAS_BYTES),
+            atlas_swept: std::time::Instant::now(),
             last_atlas_scale_factor: scale_factor,
             text_system,
             text_rendering_mode: cx.text_rendering_mode.clone(),
@@ -4769,6 +4776,10 @@ impl Window {
             self.sprite_atlas.as_ref(),
             &self.rendered_frame.painted_images,
         );
+        if self.atlas_swept.elapsed() >= ATLAS_SWEEP_EVERY {
+            self.atlas_swept = std::time::Instant::now();
+            self.sweep_text_atlas();
+        }
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
@@ -6771,6 +6782,29 @@ impl Window {
         );
 
         Ok(())
+    }
+
+    /// (Bloxkeep) Text and icons the frame on screen doesn't draw let go past `KEEP_TEXT_ATLAS_BYTES`
+    /// (`AtlasState::sweep_unseen`), with the glyphs' measured bounds. The frame just drawn holds every sprite on
+    /// screen, kept views' replayed ones too: a tile it doesn't draw is drawn by nothing, and is made again if asked.
+    fn sweep_text_atlas(&mut self) {
+        let scene = &self.rendered_frame.scene;
+        let mut on_screen = FxHashSet::default();
+        on_screen.extend(scene.monochrome_sprites.iter().map(|s| (s.tile.texture_id, s.tile.tile_id.0)));
+        on_screen.extend(scene.subpixel_sprites.iter().map(|s| (s.tile.texture_id, s.tile.tile_id.0)));
+        on_screen.extend(scene.polychrome_sprites.iter().map(|s| (s.tile.texture_id, s.tile.tile_id.0)));
+        // (A shot's BLOXKEEP_SHOT_TEXT_KEEP=0: everything not on screen let go, to see nothing goes missing.)
+        #[cfg(any(test, feature = "test-support"))]
+        let keep = std::env::var("BLOXKEEP_SHOT_TEXT_KEEP").ok().and_then(|v| v.parse().ok()).unwrap_or(KEEP_TEXT_ATLAS_BYTES);
+        #[cfg(not(any(test, feature = "test-support")))]
+        let keep = KEEP_TEXT_ATLAS_BYTES;
+        let (glyphs, freed) = self.sprite_atlas.sweep_unseen(&on_screen, keep);
+        if !glyphs.is_empty() {
+            self.text_system.forget_raster_bounds(&glyphs);
+        }
+        if freed > 0 {
+            crate::note_text_atlas_swept(freed);
+        }
     }
 
     pub(crate) fn reap_dropped_images(&mut self) {

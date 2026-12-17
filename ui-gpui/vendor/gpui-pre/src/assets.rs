@@ -326,26 +326,47 @@ pub fn held_pictures(top: usize) -> HeldPictures {
     HeldPictures { images: held.len(), holding, bytes, biggest: all }
 }
 
-/// (Bloxkeep) The graphics card's picture atlas: textures made and their bytes, kept by the platform's atlas.
-static ATLAS: parking_lot::Mutex<(usize, usize)> = parking_lot::Mutex::new((0, 0));
+/// (Bloxkeep) The graphics card's picture atlas: textures made and their bytes, kept by the platform's atlas; [0] all,
+/// [1] those holding pictures (the rest hold text and icons).
+static ATLAS: parking_lot::Mutex<[(usize, usize); 2]> = parking_lot::Mutex::new([(0, 0); 2]);
 
-/// (Bloxkeep) An atlas texture of `bytes` made (`made`) or let go.
+/// (Bloxkeep) An atlas texture of `bytes` made (`made`) or let go; `picture`: one holding pictures, not text or icons.
 #[doc(hidden)]
-pub fn note_atlas_texture(bytes: usize, made: bool) {
+pub fn note_atlas_texture(bytes: usize, made: bool, picture: bool) {
     let mut a = ATLAS.lock();
-    if made {
-        a.0 += 1;
-        a.1 += bytes;
-    } else {
-        a.0 = a.0.saturating_sub(1);
-        a.1 = a.1.saturating_sub(bytes);
+    for i in if picture { 0..2 } else { 0..1 } {
+        if made {
+            a[i].0 += 1;
+            a[i].1 += bytes;
+        } else {
+            a[i].0 = a[i].0.saturating_sub(1);
+            a[i].1 = a[i].1.saturating_sub(bytes);
+        }
     }
 }
 
-/// (Bloxkeep) The atlas textures alive now and their bytes (on the graphics card, every window's).
+/// (Bloxkeep) Text and icons let go from the atlases since the start (Window::sweep_text_atlas): times, bytes.
+static TEXT_SWEPT: parking_lot::Mutex<(usize, usize)> = parking_lot::Mutex::new((0, 0));
+
 #[doc(hidden)]
-pub fn atlas_textures() -> (usize, usize) {
-    *ATLAS.lock()
+pub fn note_text_atlas_swept(bytes: usize) {
+    let mut t = TEXT_SWEPT.lock();
+    t.0 += 1;
+    t.1 += bytes;
+}
+
+/// (Bloxkeep) How many times text and icons were let go from the atlases since the start, and their bytes.
+#[doc(hidden)]
+pub fn text_atlas_swept() -> (usize, usize) {
+    *TEXT_SWEPT.lock()
+}
+
+/// (Bloxkeep) The atlas textures alive now and their bytes (on the graphics card, every window's): all, and of them
+/// those holding pictures.
+#[doc(hidden)]
+pub fn atlas_textures() -> ((usize, usize), (usize, usize)) {
+    let a = ATLAS.lock();
+    (a[0], a[1])
 }
 
 impl fmt::Debug for RenderImage {

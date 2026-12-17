@@ -532,6 +532,15 @@ impl TextSystem {
     }
 
     /// Get the rasterized size and location of a specific, rendered glyph.
+    /// (Bloxkeep) Glyphs let go from a window's atlas (Window::sweep_text_atlas): their measured bounds go too, a
+    /// size each, else kept for good. Measured again if drawn again.
+    pub(crate) fn forget_raster_bounds(&self, glyphs: &[RenderGlyphParams]) {
+        let mut raster_bounds = self.raster_bounds.write();
+        for glyph in glyphs {
+            raster_bounds.remove(glyph);
+        }
+    }
+
     pub(crate) fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
         let raster_bounds = self.raster_bounds.upgradable_read();
         if let Some(bounds) = raster_bounds.get(params) {

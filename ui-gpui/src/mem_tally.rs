@@ -66,7 +66,8 @@ fn line(why: &str, cx: &mut App) -> usize {
     #[cfg(any(feature = "shot", feature = "core"))]
     crate::heap::sites::watch_above(heap + (48 << 20));
     let pics = gpui_kit::held_pictures(6);
-    let (textures, atlas) = gpui_kit::atlas_textures();
+    let ((textures, atlas), (picture_textures, picture_atlas)) = gpui_kit::atlas_textures();
+    let (swept, swept_bytes) = gpui_kit::text_atlas_swept();
     let (kept, files, copies) = crate::images::kept(cx);
     let biggest: Vec<String> = pics
         .biggest
@@ -80,7 +81,7 @@ fn line(why: &str, cx: &mut App) -> usize {
     let (card, system) = gpu();
     let ((own_committed, own_used), (other_committed, other_used, other_count)) = heaps();
     write(&format!(
-        "Memory ({why}): private {} MB, in RAM {} MB (Task Manager's number), working set {} MB (peak {} MB); Rust heap {} MB (peak {} MB since the last line), of it picture pixels {} MB in {} of {} pictures (biggest: {}); graphics card atlas {} textures, {} MB; pictures kept {} ({} MB as files, {} smaller copies); graphics memory this process uses {} MB on the card, {} MB in system memory; not in Rust's heap (Windows, graphics driver, freed heap): {} MB; Windows heaps: the app's {} MB kept, {} MB of it in use; {} others (graphics driver, Windows) {} MB kept, {} MB in use.",
+        "Memory ({why}): private {} MB, in RAM {} MB (Task Manager's number), working set {} MB (peak {} MB); Rust heap {} MB (peak {} MB since the last line), of it picture pixels {} MB in {} of {} pictures (biggest: {}); graphics card atlas {} textures, {} MB ({} holding pictures, {} MB; the rest text and icons; text and icons no longer shown let go {} times, {} MB); pictures kept {} ({} MB as files, {} smaller copies); graphics memory this process uses {} MB on the card, {} MB in system memory; not in Rust's heap (Windows, graphics driver, freed heap): {} MB; Windows heaps: the app's {} MB kept, {} MB of it in use; {} others (graphics driver, Windows) {} MB kept, {} MB in use.",
         mb(private),
         mb(private_working),
         mb(working),
@@ -93,6 +94,10 @@ fn line(why: &str, cx: &mut App) -> usize {
         if biggest.is_empty() { "none".to_string() } else { biggest.join(", ") },
         textures,
         mb(atlas),
+        picture_textures,
+        mb(picture_atlas),
+        swept,
+        mb(swept_bytes),
         kept,
         mb(files),
         copies,

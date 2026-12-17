@@ -59,7 +59,7 @@ struct DirectXAtlasTexture {
 
 impl Drop for DirectXAtlasTexture {
     fn drop(&mut self) {
-        gpui::note_atlas_texture(self.bytes, false);
+        gpui::note_atlas_texture(self.bytes, false, self.is_image);
     }
 }
 
@@ -124,6 +124,14 @@ impl PlatformAtlas for DirectXAtlas {
 
     fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
         self.0.lock().texture_bytes(texture_id)
+    }
+
+    fn sweep_unseen(
+        &self,
+        on_screen: &gpui_util::collections::FxHashSet<(AtlasTextureId, u32)>,
+        keep: usize,
+    ) -> (Vec<gpui::RenderGlyphParams>, usize) {
+        self.0.lock().sweep_unseen(on_screen, keep)
     }
 }
 
@@ -299,7 +307,7 @@ impl DirectXAtlasTextures {
             live_atlas_keys: 0,
             bytes: size.width.0 as usize * size.height.0 as usize * bytes_per_pixel as usize,
         };
-        gpui::note_atlas_texture(atlas_texture.bytes, true);
+        gpui::note_atlas_texture(atlas_texture.bytes, true, atlas_texture.is_image);
         if let Some(ix) = index {
             texture_list.textures[ix] = Some(atlas_texture);
             texture_list.textures.get_mut(ix).unwrap().as_mut()

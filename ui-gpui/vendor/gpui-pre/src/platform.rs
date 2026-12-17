@@ -1930,6 +1930,12 @@ pub trait PlatformAtlas {
 
     fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize;
 
+    /// (Bloxkeep) Lets go of text and icons no frame has shown for a while (see `AtlasState::sweep_unseen`); the
+    /// glyphs let go, and the bytes.
+    fn sweep_unseen(&self, _on_screen: &gpui_util::collections::FxHashSet<(AtlasTextureId, u32)>, _keep: usize) -> (Vec<RenderGlyphParams>, usize) {
+        (Vec::new(), 0)
+    }
+
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
     fn contains(&self, _key: &AtlasKey) -> bool {
         false
@@ -1955,6 +1961,9 @@ pub trait AtlasBackend {
 pub struct AtlasState<Backend> {
     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
     pub backend: Backend,
+    /// (Bloxkeep) For text and icons: the sweep (`sweep_unseen`) each was last seen on screen at, and the sweeps made.
+    seen: FxHashMap<AtlasKey, u32>,
+    sweeps: u32,
 }
 
 impl<Backend> AtlasState<Backend> {
@@ -1962,6 +1971,8 @@ impl<Backend> AtlasState<Backend> {
         Self {
             tiles_by_key: FxHashMap::default(),
             backend,
+            seen: FxHashMap::default(),
+            sweeps: 0,
         }
     }
 
@@ -1971,6 +1982,7 @@ impl<Backend> AtlasState<Backend> {
 
     pub fn clear(&mut self, reset_backend: impl FnOnce(&mut Backend)) {
         self.tiles_by_key.clear();
+        self.seen.clear();
         reset_backend(&mut self.backend);
     }
 }
@@ -2026,6 +2038,60 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
 
     pub fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
         self.backend.texture_bytes(texture_id)
+    }
+
+    /// (Bloxkeep) Text and icons are kept on the graphics card for good once drawn: one tile per glyph at each size
+    /// (and each sub-pixel place), one per icon at each size. Words whose size moves (a figure that pops in, words
+    /// sized to the window as it is dragged wider) left a new set every frame, never used again: a real error.log had
+    /// 113 atlas textures, 456 MB, and the card showed 597 MB for the app. Here those no frame has shown since the
+    /// sweep before last (`on_screen`: the tiles the frame on screen draws, kept views' included) are let go, the
+    /// longest unseen first, while text and icons hold more than `keep` bytes. Pictures aren't touched (the window's
+    /// image cache keeps those). One let go and drawn again is simply made again.
+    pub fn sweep_unseen(&mut self, on_screen: &gpui_util::collections::FxHashSet<(AtlasTextureId, u32)>, keep: usize) -> (Vec<RenderGlyphParams>, usize) {
+        self.sweeps = self.sweeps.wrapping_add(1);
+        let now = self.sweeps;
+        let bytes = |tile: &AtlasTile| {
+            let per = if tile.texture_id.kind == AtlasTextureKind::Monochrome { 1 } else { 4 };
+            tile.bounds.size.width.0.max(0) as usize * tile.bounds.size.height.0.max(0) as usize * per
+        };
+        let mut held = 0;
+        let mut unseen = Vec::new();
+        let seen = &mut self.seen;
+        for (key, tile) in &self.tiles_by_key {
+            if matches!(key, AtlasKey::Image(_)) {
+                continue;
+            }
+            held += bytes(tile);
+            if on_screen.contains(&(tile.texture_id, tile.tile_id.0)) {
+                seen.insert(key.clone(), now);
+            } else {
+                // (Met for the first time now: counted as seen now, so a tile is given a whole sweep's time.)
+                let at = *seen.entry(key.clone()).or_insert(now);
+                if now.wrapping_sub(at) >= 2 {
+                    unseen.push((at, key.clone(), bytes(tile)));
+                }
+            }
+        }
+        if held <= keep || unseen.is_empty() {
+            return (Vec::new(), 0);
+        }
+        unseen.sort_unstable_by_key(|(at, _, _)| *at);
+        let (mut glyphs, mut freed) = (Vec::new(), 0);
+        for (_, key, size) in unseen {
+            if held <= keep {
+                break;
+            }
+            if let Some(tile) = self.tiles_by_key.remove(&key) {
+                self.backend.remove(tile);
+            }
+            self.seen.remove(&key);
+            held -= size;
+            freed += size;
+            if let AtlasKey::Glyph(params) = key {
+                glyphs.push(params);
+            }
+        }
+        (glyphs, freed)
     }
 }
 
@@ -2104,6 +2170,10 @@ impl PlatformAtlas for HeadlessAtlas {
 
     fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
         self.0.lock().texture_bytes(texture_id)
+    }
+
+    fn sweep_unseen(&self, on_screen: &gpui_util::collections::FxHashSet<(AtlasTextureId, u32)>, keep: usize) -> (Vec<RenderGlyphParams>, usize) {
+        self.0.lock().sweep_unseen(on_screen, keep)
     }
 
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
