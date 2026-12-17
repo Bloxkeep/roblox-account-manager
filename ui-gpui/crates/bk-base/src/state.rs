@@ -965,6 +965,9 @@ pub struct RobloxVersionInfo {
     pub own: bool,
     /// The build on its way, and how far: ("0.751.0.…", 0-100).
     pub downloading: Option<(String, u64)>,
+    /// A window opened while Roblox is open could be held back for its update (launching's hold_for_roblox_update): the
+    /// client is Roblox's own install or a launcher's. Not on Bloxkeep's builds, the Store edition or Roblox VNG.
+    pub may_hold: bool,
 }
 
 #[cfg(test)]

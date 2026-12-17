@@ -265,7 +265,20 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     };
     let mut upd = Vec::new();
     // (Bloxkeep updates its own builds itself: no switch, no "when".)
-    if !own {
+    if !own && updater.is_empty() {
+        // Nothing here updates this Roblox (the Store, Roblox VNG, a hand-picked launcher, Roblox's own install without
+        // its installer): the switch would do nothing. What still counts, where a window can be held back for Roblox's
+        // update, is what a window opened meanwhile does (roblox_updates::keeps_running_build).
+        if rv.may_hold {
+            let open_when = if when == "keep" { "keep" } else { "idle" };
+            let items = ["idle", "keep"].into_iter().map(|k| (k, root.tr(&format!("rbx.open.{k}")), false)).collect();
+            upd.push(row(
+                root.tr("rbx.open"),
+                Some(root.tr("rbx.openDesc")),
+                chips(root, cx, "s-rbx-open", items, &open_when, |r, v, cx| set(r, SettingsPatch { roblox_update_when: Some(v.to_string()), ..Default::default() }, cx)),
+            ));
+        }
+    } else if !own {
         upd.push(row(
             root.tr("rbx.auto"),
             Some(root.tr(match when {

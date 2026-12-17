@@ -233,6 +233,11 @@ impl App {
             self.controller.running.borrow().iter().map(|(k, v)| (*k, v.clone())).collect();
         let old_windows = running.iter().filter(|(id, run)| self.find_account(*id).is_some_and(|a| self.runs_old_build(&a, run.0))).count() as i32;
         let reopens = running.iter().filter(|(id, run)| self.can_reopen(*id, run)).count() as i32;
+        // As hold_for_roblox_update reads it: a launcher's copy (its updater found beside it), or Roblox's own install.
+        let client_exe = installed.as_ref().and_then(|i| i.exe.as_deref());
+        let may_hold = !own
+            && (self.installs.updater_exe.borrow().as_deref().is_some_and(|u| !roblox_installs::is_own_installer(Some(u)))
+                || client_exe.is_some_and(|e| roblox_installs::is_roblox_own(e) && !roblox_installs::is_vng_client(e)));
         RobloxVersionInfo {
             installed: shown,
             latest: latest.as_ref().map(|l| l.version.clone()),
@@ -245,6 +250,7 @@ impl App {
             reopens,
             own,
             downloading,
+            may_hold,
         }
     }
 

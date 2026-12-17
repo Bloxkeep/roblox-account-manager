@@ -443,11 +443,13 @@ impl App {
     }
 
     /// Settings › Roblox version › When: "keep": the update waits until no Roblox is open, and windows opened meanwhile play
-    /// on the build already running (hold_for_roblox_update) instead of waiting for it.
+    /// on the build already running (hold_for_roblox_update) instead of waiting for it. With nothing here to update
+    /// Roblox (no updater: "Update automatically" can't run), the page shows only that choice, without the switch.
     pub fn keeps_running_build(&self) -> bool {
+        let no_updater = self.installs.updater_exe.borrow().is_none();
         self.controller.vault.borrow().as_ref().is_some_and(|v| {
             let s = &v.data().settings;
-            s.auto_update_roblox && s.roblox_update_when == "keep"
+            s.roblox_update_when == "keep" && (s.auto_update_roblox || no_updater)
         })
     }
 
@@ -520,7 +522,10 @@ impl App {
         }
     }
 
-    /// A window on a build older than Roblox's newest. Roblox VNG has its own builds, so it's never compared.
+    /// A window on a build older than Roblox's newest. Roblox VNG has its own builds, so it's never compared. Nor is a
+    /// window on one of Bloxkeep's builds (roblox_builds), or any window while the launch option opens on them (their
+    /// mods copies included): it plays on its build by design, the next window opens on the new one, and Settings ›
+    /// Roblox version has nothing to update it with then (no Close, update, reopen).
     pub fn runs_old_build(&self, account: &Account, pid: i32) -> bool {
         if account.realm == realm::VNG {
             return false;
@@ -529,7 +534,11 @@ impl App {
         let latest = self.updates.latest_roblox.borrow().clone();
         // (A build Roblox lists but hasn't given this PC yet is newer than nothing here: closing and reopening opens
         // the same build again. The version card counts it up to date the same way, roblox_version_dto.)
-        roblox_installs::is_behind(build.as_ref(), latest.as_ref()) && !latest.as_ref().is_some_and(|l| self.live_not_here(l))
+        // (Bloxkeep's builds asked last: the launch option's reads the links' registry key, and most windows aren't behind.)
+        roblox_installs::is_behind(build.as_ref(), latest.as_ref())
+            && !latest.as_ref().is_some_and(|l| self.live_not_here(l))
+            && !build.as_ref().and_then(|b| b.exe.as_deref()).is_some_and(crate::core::roblox_builds::is_ours)
+            && !crate::core::roblox_builds::applies_to(&self.launch_option().0)
     }
 
     /// In a game, and auto-rejoin's path would open it again (see restart_due_clients).
