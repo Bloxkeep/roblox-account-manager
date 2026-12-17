@@ -66,11 +66,7 @@ impl App {
         let Some(run) = held.cloned() else {
             return Err(Fail::user(l::f("{0} isn't held by a bot check right now.", &[&self.name(&account)])));
         };
-        // Roblox's own Security page loads on this PC (roblox_site.rs): the check is solved in the Roblox window, which
-        // then goes on by itself. Solved here, that window would have to be closed and opened again.
-        if crate::core::roblox_site::reachable() == Some(true) {
-            return Err(Fail::user(l::f("Solve {0}'s check in its Roblox window: Roblox shows it there, and the window goes on once it's solved.", &[&self.name(&account)])));
-        }
+        // The manual "Bot check" button always works: the held window is closed and opened again once solved.
         let target = run.1.target.clone().expect("checked above");
         let place = self.controller.logs.borrow().state_of(run.0).and_then(|s| s.place_id).unwrap_or(target.place_id);
 

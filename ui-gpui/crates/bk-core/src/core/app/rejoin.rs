@@ -681,9 +681,7 @@ impl App {
                         log::note(&format!("Rejoin: window {} met Roblox's human check inside its game; held, not relaunched into it.", info.0));
                         // Auto-solve captcha: answered by itself as at a join, and once let in the window opens again
                         // into its game (the one held on the check goes nowhere meanwhile). Its own news says so.
-                        // Not where Roblox's own page shows it (roblox_site.rs): solved in the window, it goes on.
-                        let solving = crate::core::roblox_site::reachable() != Some(true)
-                            && self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false)
+                        let solving = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false)
                             && self.solve_bot_check_by_itself(id);
                         if !solving && let Some(held) = self.find_account(id) {
                             let n = self.name(&held);
@@ -728,18 +726,21 @@ impl App {
             if stuck_joining && let Some(at) = challenge_at {
                 let newly_held = add_launch(&mut self.rejoin.check_held.borrow_mut(), &info.1);
                 let mut solving = false;
-                // Roblox's own Security page loads on this PC (roblox_site.rs): the check is solved there, in the
-                // Roblox window, which then goes straight in, so Bloxkeep never closes it to open it again (nor asks its
-                // join every minute below, which only served that reopen). Only where that page stays blank (Vietnam)
-                // does Bloxkeep solve it in its own window and open the held window again.
-                let page_loads = crate::core::roblox_site::reachable() == Some(true);
+                // Auto-solve captcha on: Bloxkeep solves it in its own window and opens the held window again.
+                // Off: where Roblox's own page loads, the person solves it in the Roblox window (which then goes
+                // straight in, so Bloxkeep doesn't close it to open it again, nor asks its join every minute below);
+                // where it stays blank (Vietnam) the person solves it on the site or app.
+                let auto_solve = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
+                let page_loads = !auto_solve && crate::core::roblox_site::reachable() == Some(true);
                 if newly_held {
                     log::note(&format!(
-                        "Rejoin: window {} held on Roblox's bot check; waiting for manual verification{}.",
+                        "Rejoin: window {} held on Roblox's bot check; {}.",
                         info.0,
-                        if page_loads { " in the Roblox window (Roblox's site opens on this PC)" } else { "" }
+                        if auto_solve { "Auto-solve captcha is on" }
+                        else if page_loads { "waiting for manual verification in the Roblox window (Roblox's site opens on this PC)" }
+                        else { "waiting for manual verification" }
                     ));
-                    if !page_loads && self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false) {
+                    if auto_solve {
                         solving = self.solve_bot_check_by_itself(id);
                     }
                 }
