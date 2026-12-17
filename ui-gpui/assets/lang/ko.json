@@ -2903,6 +2903,7 @@
   "pf.room.library": "서재",
   "pf.room.cafe": "카페",
   "pf.room.greenhouse": "온실",
+  "pf.room.attic": "비 오는 다락방",
   "pf.failed": "프로필을 불러오지 못했어요({why}).",
   "pf.favs": "즐겨찾기",
   "pf.follow": "팔로우",

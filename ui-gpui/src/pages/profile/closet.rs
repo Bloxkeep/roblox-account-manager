@@ -44,6 +44,9 @@ pub(super) fn room_picture(room: &str, backdrop: &str, w: f32, h: f32, cx: &mut 
         let (src, key) = (!backdrop.is_empty()).then(|| images::pic_pair(backdrop, w, h, cx)).flatten()?;
         return Some(div().absolute().inset_0().child(fade_in(img(src).size_full().object_fit(ObjectFit::Cover), &key)).into_any_element());
     }
+    if crate::pixel_room::is_pixel(room) {
+        return crate::pixel_room::view(room, true, cx);
+    }
     let pic = crate::scene::thumb(&deco::room_file(room), c(RAISED_2), None, ROOM_BIG.0, ROOM_BIG.1, cx)?;
     Some(img(ImageSource::Render(pic)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).into_any_element())
 }
@@ -160,8 +163,10 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
                 }
                 let on = picked.room == id;
                 let backdrop = (id == "roblox").then(|| images::pic_pair(&p.backdrop, tile_w, tile_w * 0.58, cx)).flatten();
-                let pic = (id != "none" && id != "roblox").then(|| crate::scene::thumb(&deco::room_file(id), c(RAISED_2), None, ROOM_TILE.0, ROOM_TILE.1, cx)).flatten();
+                let pixel = crate::pixel_room::is_pixel(id).then(|| crate::pixel_room::view(id, on || hover == Some(i), cx)).flatten();
+                let pic = (id != "none" && id != "roblox" && !crate::pixel_room::is_pixel(id)).then(|| crate::scene::thumb(&deco::room_file(id), c(RAISED_2), None, ROOM_TILE.0, ROOM_TILE.1, cx)).flatten();
                 let pic = div().relative().size_full().bg(c(RAISED_2)).flex().items_center().justify_center()
+                    .children(pixel)
                     .when(id == "none", |d| d.child(icon("x", 22., c(MUTED))))
                     .when_some(pic, |d, p| d.child(img(ImageSource::Render(p)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
                     .when_some(backdrop, |d, (src, _)| d.child(img(src).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)));
@@ -379,7 +384,8 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
                 cx.notify();
             }))
     };
-    let small_room = (picked.room != "none" && picked.room != "roblox").then(|| crate::scene::thumb(&deco::room_file(picked.room), c(RAISED_2), None, ROOM_TILE.0, ROOM_TILE.1, cx)).flatten();
+    let small_pixel = crate::pixel_room::is_pixel(picked.room).then(|| crate::pixel_room::view(picked.room, false, cx)).flatten();
+    let small_room = (picked.room != "none" && picked.room != "roblox" && !crate::pixel_room::is_pixel(picked.room)).then(|| crate::scene::thumb(&deco::room_file(picked.room), c(RAISED_2), None, ROOM_TILE.0, ROOM_TILE.1, cx)).flatten();
     let big_room = room_picture(picked.room, &p.backdrop, w, top_h, cx);
     let on_room = big_room.is_some();
     let small_backdrop = (picked.room == "roblox" && !p.backdrop.is_empty()).then(|| images::pic_pair(&p.backdrop, 40., 40., cx)).flatten();
@@ -441,6 +447,7 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
                     root.tr(&format!("pf.room.{}", picked.room)),
                     div().size_full().flex().items_center().justify_center()
                         .when(picked.room == "none", |d| d.child(icon("x", 16., c(MUTED))))
+                        .children(small_pixel)
                         .when_some(small_room, |d, p| d.child(img(ImageSource::Render(p)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
                         .when_some(small_backdrop, |d, (src, _)| d.child(img(src).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
                         .into_any_element(),

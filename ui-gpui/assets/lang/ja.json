@@ -3025,6 +3025,7 @@
   "pf.room.library": "図書室",
   "pf.room.cafe": "カフェ",
   "pf.room.greenhouse": "温室",
+  "pf.room.attic": "雨の屋根裏",
   "pf.failed": "プロフィールを読み込めませんでした({why})。",
   "pf.favs": "お気に入り",
   "pf.follow": "フォロー",

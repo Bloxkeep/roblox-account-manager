@@ -3082,6 +3082,7 @@
   "pf.room.library": "Biblioteca",
   "pf.room.cafe": "Cafetería",
   "pf.room.greenhouse": "Invernadero",
+  "pf.room.attic": "Ático lluvioso",
   "pf.failed": "No se pudo cargar el perfil ({why}).",
   "pf.favs": "Favoritos",
   "pf.follow": "Seguir",

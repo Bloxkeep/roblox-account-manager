@@ -54,9 +54,10 @@ pub const RINGS: [&str; 27] = [
     "sun", "aurora", "neon", "electric", "fireflies", "fire", "glitch",
 ];
 
-/// The rooms: a still picture of a room behind the profile, in the banner's place (scenes/room-<id>.svg). "roblox" is
+/// The rooms: a picture of a room behind the profile, in the banner's place: still ones drawn as scenes/room-<id>.svg,
+/// moving pixel ones as scenes/pixel/room-<id>.png (pixel_room.rs). "roblox" is
 /// the avatar background they put on in Roblox (Roblox's, seen everywhere): offered only to an account that has one.
-pub const ROOMS: [&str; 8] = ["none", "roblox", "closet", "bedroom", "gaming", "library", "cafe", "greenhouse"];
+pub const ROOMS: [&str; 9] = ["none", "roblox", "attic", "closet", "bedroom", "gaming", "library", "cafe", "greenhouse"];
 
 /// The themes that are a whole place (a sky, a sea, a stage) with nothing that moves in front of one: worn instead of
 /// a room, not over it.
