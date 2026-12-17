@@ -109,6 +109,11 @@ fn store(answer: Answer) -> Answer {
 /// Asked now: the names as this PC resolves them (a block answers 127.0.0.1); blocked ones looked up over
 /// DNS-over-HTTPS; then the check page itself, through those addresses.
 fn ask() -> Answer {
+    // Its lookups wait on the web as an agent's requests do (threads::web_wait).
+    crate::threads::web_wait(ask_now)
+}
+
+fn ask_now() -> Answer {
     let mut rules = Vec::new();
     for name in NAMES {
         let blocked = match (*name, 443).to_socket_addrs() {

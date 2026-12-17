@@ -6,8 +6,14 @@
 // thread made per frame, per poll or per web call grew a user's Bloxkeep past 1 GB. So:
 //
 //   * short work (a web call, a file, a picture's band) goes to the shared pool: `run`, `call`, `scope`. Its threads are
-//     made as they are first needed, at most `MOST`, and never end: past them work waits its turn. Over a whole run
-//     Bloxkeep starts at most `MOST` of them, however much work passes.
+//     made as they are first needed and never end: at most `MOST` doing work at once, past them work waits its turn.
+//     A thread waiting on the web (`web_wait`, which every agent net.rs builds goes through) doesn't count among them:
+//     work for this PC (opening a vault, launching Roblox, a window's entrance, a dialog) never waits behind web calls
+//     that hang. Over a whole run Bloxkeep starts at most `HARD` of them, however much work passes.
+//
+// Rule for new work: nothing waits on the web outside an agent from net.rs (a socket of its own gets `web_wait`), and
+// nothing the person waits on (a step of something seen, a click's answer) is queued behind work that may take long:
+// a wake goes through `wake_after`, a picture on this PC through images.rs' near lane.
 //   * a thread that lives as long as the app, or holds something Windows ties to its thread for as long as that lives
 //     (a hook, a window and its message loop, a browser's COM apartment), is made with `own`. Never per frame, poll or
 //     click of something done often.
@@ -36,6 +42,22 @@ impl<T: ?Sized> Hold<T> for Mutex<T> {
 /// The most pool threads there will ever be. Enough for the web calls of a big page asked for side by side (each mostly
 /// waiting on the network); an idle one costs a few KB.
 pub const MOST: usize = 32;
+/// The most web calls under way at once, as before there was a lane for them: a slow Roblox isn't asked more at once.
+pub const WEB_MOST: usize = 32;
+/// The most pool threads ever made: `MOST` working plus those waiting on the web.
+pub const HARD: usize = MOST + WEB_MOST + 8;
+
+/// Pool threads now waiting on the web (in a call, or for their turn to make one).
+static IN_WEB: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Of them, those in a call.
+static WEB_CALLS: Mutex<usize> = Mutex::new(0);
+static WEB_TURN: Condvar = Condvar::new();
+
+thread_local! {
+    static ON_POOL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Inside a `web_wait` already (a request within a wait counted once).
+    static WAITING_WEB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
@@ -55,6 +77,7 @@ fn pool() -> MutexGuard<'static, Pool> {
 }
 
 fn worker() {
+    ON_POOL.with(|p| p.set(true));
     loop {
         let job = {
             let mut p = pool();
@@ -79,8 +102,14 @@ fn submit(job: Job) {
         WAKE.notify_one();
         return;
     }
-    if p.made >= MOST {
-        // All busy: it waits for the first one free.
+    grow(p);
+}
+
+/// One more pool thread for the work queued, unless `MOST` are already working (not waiting on the web) or `HARD`
+/// were made: then it waits for the first one free.
+fn grow(mut p: MutexGuard<'static, Pool>) {
+    let in_web = IN_WEB.load(std::sync::atomic::Ordering::SeqCst);
+    if p.made.saturating_sub(in_web) >= MOST || p.made >= HARD {
         return;
     }
     p.made += 1;
@@ -90,6 +119,47 @@ fn submit(job: Job) {
         // (Windows out of threads: the work waits for one already made; error.log has why.)
         pool().made -= 1;
     }
+}
+
+/// `call` made while waiting on the web: a pool thread doing it isn't counted among the `MOST` working (the work queued
+/// behind it gets a thread of its own), and at most `WEB_MOST` calls are under way at once. net.rs' agents put every
+/// request through it.
+pub fn web_wait<T>(call: impl FnOnce() -> T) -> T {
+    if !ON_POOL.with(|p| p.get()) || WAITING_WEB.with(|w| w.get()) {
+        return call();
+    }
+    struct Out;
+    impl Drop for Out {
+        fn drop(&mut self) {
+            WAITING_WEB.with(|w| w.set(false));
+            *WEB_CALLS.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+            WEB_TURN.notify_one();
+            IN_WEB.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    IN_WEB.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    // The work queued behind this thread needn't wait for the web.
+    {
+        let p = pool();
+        if !p.queue.is_empty() && p.idle == 0 {
+            grow(p);
+        }
+    }
+    {
+        let mut n = WEB_CALLS.lock().unwrap_or_else(|e| e.into_inner());
+        while *n >= WEB_MOST {
+            n = WEB_TURN.wait(n).unwrap_or_else(|e| e.into_inner());
+        }
+        *n += 1;
+    }
+    WAITING_WEB.with(|w| w.set(true));
+    let _out = Out;
+    call()
+}
+
+/// Pool threads made so far, and of them waiting on the web now (a check's numbers).
+pub fn pool_counts() -> (usize, usize) {
+    (pool().made, IN_WEB.load(std::sync::atomic::Ordering::SeqCst))
 }
 
 /// Runs `job` on a pool thread, not waited for.
@@ -375,9 +445,56 @@ pub fn scope<'env, T>(f: impl for<'scope> FnOnce(&'scope Scope<'scope, 'env>) ->
 mod tests {
     use std::time::{Duration, Instant};
 
+    /// The pool is the whole program's: one test at a time.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Web calls to a server that takes them and never answers (as Roblox at a start whose calls all hung) hold their
+    /// threads; work for this PC queued after them still runs at once, and no more than WEB_MOST calls are made at once.
+    #[test]
+    fn work_for_this_pc_doesnt_wait_behind_hung_web_calls() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let open = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let most_open = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        {
+            let (open, most_open) = (open.clone(), most_open.clone());
+            super::own("test-server", move || {
+                let mut held = Vec::new();
+                for c in server.incoming().flatten() {
+                    let n = open.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    most_open.fetch_max(n, std::sync::atomic::Ordering::SeqCst);
+                    held.push(c);
+                }
+            })
+            .unwrap();
+        }
+        let agent = crate::net::builder_direct().timeout(Duration::from_secs(4)).build();
+        let url = format!("http://{addr}/");
+        let hung = super::MOST + 8;
+        for _ in 0..hung {
+            let (agent, url) = (agent.clone(), url.clone());
+            super::run(move || {
+                let _ = agent.get(&url).call();
+            });
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        let asked = Instant::now();
+        let done = futures::executor::block_on(super::call(Instant::now)).unwrap().unwrap();
+        let waited = done.duration_since(asked);
+        let (made, in_web) = super::pool_counts();
+        assert!(waited < Duration::from_millis(300), "work for this PC waited {waited:?} behind {in_web} hung web calls ({made} threads)");
+        assert!(made <= super::HARD, "{made} pool threads made");
+        let most = most_open.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(most <= super::WEB_MOST, "{most} web calls made at once");
+        // Let them time out before the next test.
+        std::thread::sleep(Duration::from_secs(5));
+    }
+
     /// With every pool thread held (web calls hanging), a wake still comes on time; work set with `after` waits its turn.
     #[test]
     fn a_wake_comes_on_time_with_the_pool_full() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let (hold_tx, hold_rx) = std::sync::mpsc::channel::<()>();
         let hold = std::sync::Arc::new(std::sync::Mutex::new(hold_rx));
         for _ in 0..super::MOST * 2 {

@@ -160,11 +160,16 @@ pub struct Images {
 
 impl Global for Images {}
 
-/// How many pictures load at once.
+/// How many pictures load from the web at once.
 const WORKERS: usize = 12;
+/// How many read the pictures this PC has (kept copies, files, data addresses) at once: a lane of their own, so a kept
+/// face never waits behind downloads. In one lane, twelve hung downloads (no answer for 20 s, three goes each) held
+/// every loader and pictures already on the PC waited the whole time.
+const NEAR_WORKERS: usize = 3;
 
 pub fn init(cx: &mut App) {
     let queue = Arc::new(Queue { jobs: Mutex::new(Vec::new()), ready: Condvar::new() });
+    let web = Arc::new(Queue { jobs: Mutex::new(Vec::new()), ready: Condvar::new() });
     // Its connections stay open between pictures, one per worker and server: ureq keeps only one per server unless
     // told, so every other worker paid a new TLS handshake for each picture.
     let agent = crate::net::builder()
@@ -173,54 +178,37 @@ pub fn init(cx: &mut App) {
         .max_idle_connections(64)
         .max_idle_connections_per_host(WORKERS)
         .build();
+    // Every picture is asked of the near lane first; one only the web has goes on to the web lane.
+    for i in 0..NEAR_WORKERS {
+        let (queue, web) = (queue.clone(), web.clone());
+        let _ = crate::threads::keep(&format!("pictures-near-{i}"), move || {
+            let (url, done, asked) = take(&queue);
+            if ms_now().saturating_sub(asked.load(Ordering::Relaxed)) > STALE.as_millis() as u64 {
+                let _ = done.send(Got::Dropped);
+                return true;
+            }
+            match fetch_near(&url) {
+                Some(got) => finish(url, done, got),
+                None => {
+                    web.jobs.hold().push((url, done, asked));
+                    web.ready.notify_one();
+                }
+            }
+            true
+        });
+    }
     for i in 0..WORKERS {
-        let queue = queue.clone();
+        let web = web.clone();
         let agent = agent.clone();
         // One round a picture (threads::keep: a picture whose bytes panic a decoder costs that picture, not the loader).
         let _ = crate::threads::keep(&format!("pictures-{i}"), move || {
-            {
-                let job = {
-                    // (A lock a panicking round held is taken over as it was left: the list is whole between rounds.)
-                    let mut jobs = queue.jobs.lock().unwrap_or_else(|e| e.into_inner());
-                    loop {
-                        // The draw that asked last goes first (the page as it is now, not what a scroll left behind),
-                        // and within one draw the first asked first: taken from the list's end, a long table's
-                        // pictures came from its foot up, and the rows on screen got theirs last (a wiki's item
-                        // icons).
-                        let next = (0..jobs.len()).max_by_key(|i| (jobs[*i].2.load(Ordering::Relaxed) / 96, std::cmp::Reverse(*i)));
-                        if let Some(i) = next {
-                            break jobs.remove(i);
-                        }
-                        jobs = queue.ready.wait(jobs).unwrap_or_else(|e| e.into_inner());
-                    }
-                };
-                let (url, done, asked) = job;
-                if ms_now().saturating_sub(asked.load(Ordering::Relaxed)) > STALE.as_millis() as u64 {
-                    let _ = done.send(Got::Dropped);
-                    return true;
-                }
-                let _ = done.send(match fetch(&agent, &url) {
-                    Ok(b) => {
-                        let (tone, second) = tones_of(&b);
-                        if let Some(c2) = second {
-                            let mut book = SECOND.lock().unwrap_or_else(|e| e.into_inner());
-                            // (Past this many the book starts over: a picture drawn again is read again from the PC's copy.)
-                            if book.len() >= 4000 {
-                                book.clear();
-                            }
-                            book.insert(url.clone(), c2);
-                        }
-                        let dims = dims_of(&b);
-                        Got::Bytes((b, tone, dims))
-                    }
-                    Err(gone) => {
-                        if url.starts_with("http") {
-                            crate::net::note_failed("Picture", &url, if gone { "not there or not a picture" } else { "no answer, asked again later" });
-                        }
-                        Got::Failed(gone)
-                    }
-                });
+            let (url, done, asked) = take(&web);
+            if ms_now().saturating_sub(asked.load(Ordering::Relaxed)) > STALE.as_millis() as u64 {
+                let _ = done.send(Got::Dropped);
+                return true;
             }
+            let got = fetch(&agent, &url);
+            finish(url, done, got);
             true
         });
     }
@@ -598,6 +586,62 @@ fn prune() {
 }
 
 /// The picture's bytes, or whether the server said it isn't there (true) rather than failing a moment (false).
+/// The next picture to load from a lane's list, waiting for one.
+fn take(queue: &Queue) -> Job {
+    // (A lock a panicking round held is taken over as it was left: the list is whole between rounds.)
+    let mut jobs = queue.jobs.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        // The draw that asked last goes first (the page as it is now, not what a scroll left behind), and within one
+        // draw the first asked first: taken from the list's end, a long table's pictures came from its foot up, and
+        // the rows on screen got theirs last (a wiki's item icons).
+        let next = (0..jobs.len()).max_by_key(|i| (jobs[*i].2.load(Ordering::Relaxed) / 96, std::cmp::Reverse(*i)));
+        if let Some(i) = next {
+            return jobs.remove(i);
+        }
+        jobs = queue.ready.wait(jobs).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+/// A loaded (or failed) picture handed back, with its colours.
+fn finish(url: String, done: oneshot::Sender<Got>, got: Result<Vec<u8>, bool>) {
+    let _ = done.send(match got {
+        Ok(b) => {
+            let (tone, second) = tones_of(&b);
+            if let Some(c2) = second {
+                let mut book = SECOND.lock().unwrap_or_else(|e| e.into_inner());
+                // (Past this many the book starts over: a picture drawn again is read again from the PC's copy.)
+                if book.len() >= 4000 {
+                    book.clear();
+                }
+                book.insert(url.clone(), c2);
+            }
+            let dims = dims_of(&b);
+            Got::Bytes((b, tone, dims))
+        }
+        Err(gone) => {
+            if url.starts_with("http") {
+                crate::net::note_failed("Picture", &url, if gone { "not there or not a picture" } else { "no answer, asked again later" });
+            }
+            Got::Failed(gone)
+        }
+    });
+}
+
+/// A picture had without the web: a kept copy, a file, a data address (or a part of one). None when only the web has
+/// it.
+fn fetch_near(url: &str) -> Option<Result<Vec<u8>, bool>> {
+    if let Some((sheet, part)) = url.split_once("#crop=") {
+        return fetch_near(sheet).map(|got| got.and_then(|b| cut(&b, part).ok_or(true)));
+    }
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let started = Instant::now();
+        let b = from_disk(url)?;
+        log(url, started, "disk");
+        return Some(Ok(b));
+    }
+    Some(fetch_local(url))
+}
+
 fn fetch(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, bool> {
     // A part of a sheet of many pictures ("…#crop=x,y,w,h", in the sheet's own pixels): the sheet (kept as any
     // picture is), cut.
@@ -641,14 +685,6 @@ fn log(url: &str, started: Instant, from: &str) {
 }
 
 fn fetch_now(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, bool> {
-    if let Some(rest) = url.strip_prefix("data:") {
-        let (meta, body) = rest.split_once(',').ok_or(true)?;
-        return if meta.ends_with(";base64") {
-            base64::engine::general_purpose::STANDARD.decode(body).map_err(|_| true)
-        } else {
-            Ok(percent_encoding::percent_decode_str(body).collect())
-        };
-    }
     if url.starts_with("http://") || url.starts_with("https://") {
         // A page of many pictures (an inventory shelf) has some of them refused or cut off now and then: each gets
         // three goes, a little apart. A server that says the picture isn't there (404, 403...) is not asked again.
@@ -667,6 +703,19 @@ fn fetch_now(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, bool> {
             }
         }
         return Err(false);
+    }
+    fetch_local(url)
+}
+
+/// A data address or a file.
+fn fetch_local(url: &str) -> Result<Vec<u8>, bool> {
+    if let Some(rest) = url.strip_prefix("data:") {
+        let (meta, body) = rest.split_once(',').ok_or(true)?;
+        return if meta.ends_with(";base64") {
+            base64::engine::general_purpose::STANDARD.decode(body).map_err(|_| true)
+        } else {
+            Ok(percent_encoding::percent_decode_str(body).collect())
+        };
     }
     std::fs::read(url.strip_prefix("file:///").unwrap_or(url)).map_err(|_| true)
 }

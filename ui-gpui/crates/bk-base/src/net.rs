@@ -23,12 +23,18 @@ static TLS: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| {
 /// An agent builder with Windows' certificates and no proxy at all: for a call that must reach its host itself (a
 /// macro's web step, whose host is checked to be public: through a proxy only the proxy's address would be).
 pub fn builder_direct() -> ureq::AgentBuilder {
-    ureq::AgentBuilder::new().tls_config(TLS.clone())
+    agent_builder()
+}
+
+/// Every agent's start: its requests wait on the web as `threads::web_wait`, so a pool thread in one doesn't hold up
+/// the pool's other work while the web is slow or doesn't answer.
+fn agent_builder() -> ureq::AgentBuilder {
+    ureq::AgentBuilder::new().tls_config(TLS.clone()).middleware(|req: ureq::Request, next: ureq::MiddlewareNext| crate::threads::web_wait(|| next.handle(req)))
 }
 
 /// An agent builder with Windows' proxy and certificates; the caller adds its timeouts and the rest.
 pub fn builder() -> ureq::AgentBuilder {
-    let mut b = ureq::AgentBuilder::new().tls_config(TLS.clone());
+    let mut b = agent_builder();
     if let Some(p) = system_proxy() {
         b = b.proxy(p);
     }
@@ -254,7 +260,7 @@ pub fn noted<T>(what: &str, r: Result<T, String>) -> Result<T, String> {
 /// variable names and no WinINet or WinHTTP call, no "Internet Settings", no ProxyServer; checked 2026-11-15). A sign-in
 /// ticket is bound to the address that asked for it (tested with two real accounts, 2026-10-13), so it is asked this way.
 pub fn builder_like_roblox_client(host: &str) -> ureq::AgentBuilder {
-    let b = ureq::AgentBuilder::new().tls_config(TLS.clone());
+    let b = agent_builder();
     match env_proxy_for(host, |name| std::env::var(name).ok()).and_then(|p| ureq::Proxy::new(p).ok()) {
         Some(p) => b.proxy(p),
         None => b,
@@ -357,8 +363,11 @@ pub fn online_now() -> bool {
     if let Some(p) = proxy_host_port() {
         places.insert(0, p);
     }
-    places.iter().any(|place| {
-        place.to_socket_addrs().ok().and_then(|mut a| a.next()).is_some_and(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok())
+    // (A wait on the web, as an agent's request is: threads::web_wait.)
+    crate::threads::web_wait(|| {
+        places.iter().any(|place| {
+            place.to_socket_addrs().ok().and_then(|mut a| a.next()).is_some_and(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok())
+        })
     })
 }
 

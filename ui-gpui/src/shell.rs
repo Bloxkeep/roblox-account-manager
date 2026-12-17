@@ -1143,7 +1143,9 @@ impl Root {
             loop {
                 let urgent = crate::net::take_roblox_failed();
                 let ask_roblox = urgent || failed > 0 || since_roblox >= 15;
-                let now = cx.background_executor().spawn(async move {
+                // On the shared pool, not the drawing's background threads (4 to 16, which shrink pictures and read
+                // the theme's): asking Roblox can wait 12 s when it doesn't answer.
+                let now = crate::threads::call(move || {
                     if !crate::net::online_now() {
                         Some("net.lost")
                     } else if ask_roblox && !crate::net::roblox_reachable() {
@@ -1151,7 +1153,11 @@ impl Root {
                     } else {
                         None
                     }
-                }).await;
+                })
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .flatten();
                 since_roblox = if ask_roblox { 0 } else { since_roblox.saturating_add(2) };
                 failed = if now.is_some() { failed + 1 } else { 0 };
                 let alive = this.update(cx, |r, cx| {
