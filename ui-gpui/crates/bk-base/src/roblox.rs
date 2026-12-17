@@ -1248,6 +1248,8 @@ pub struct Friend {
     pub name: String,
     pub display: String,
     pub face: String,
+    /// Their face with the profile frame they wear on Roblox (Roblox Plus), as Roblox draws it; empty when none.
+    pub framed: String,
     pub kind: i64,
     pub game: String,
     pub game_icon: String,
@@ -1413,8 +1415,9 @@ pub fn friends(cookie: &str, user: i64) -> Result<Vec<Friend>, String> {
                 || each(hundreds(), |chunk| read_post("https://users.roblox.com/v1/users", &serde_json::json!({ "userIds": chunk, "excludeBannedUsers": false }), None)),
             )
         },
-        || faces(&ids),
+        || both(|| faces(&ids), || framed_faces(cookie, &ids)),
     );
+    let (pictures, framed) = pictures;
     for d in places {
         put_places(&mut list, &d?);
     }
@@ -1430,6 +1433,9 @@ pub fn friends(cookie: &str, user: i64) -> Result<Vec<Friend>, String> {
     for f in &mut list {
         if let Some(u) = pictures.get(&f.id) {
             f.face = u.clone();
+        }
+        if let Some(u) = framed.get(&f.id) {
+            f.framed = u.clone();
         }
     }
     Ok(dress(list))
@@ -4047,6 +4053,65 @@ fn framed_face(viewer: &str, user: i64) -> String {
     let Some(v) = d.pointer("/data/0") else { return String::new() };
     let framed = v.get("optionals").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x.as_str() == Some("ProfileFrame")));
     if framed && v.get("state").and_then(Value::as_str) == Some("Completed") { text(v, "imageUrl") } else { String::new() }
+}
+
+/// `framed_face` for many users, 100 an ask: the faces of those wearing a profile frame (Roblox Plus), by id; the rest
+/// are left out. Each answer (a frame or none) is kept for `FRAMED_KEPT`, as faces are: the friends list is read every
+/// minute. A face Roblox is still drawing is asked again next time.
+fn framed_faces(viewer: &str, users: &[i64]) -> HashMap<i64, String> {
+    use std::sync::{LazyLock, Mutex};
+    use std::time::Instant;
+    const FRAMED_KEPT: Duration = Duration::from_secs(2 * 3600);
+    static BOOK: LazyLock<Mutex<HashMap<i64, (String, Instant)>>> = LazyLock::new(Default::default);
+    let mut out = HashMap::new();
+    let mut missing = Vec::new();
+    {
+        let book = BOOK.hold();
+        for id in users {
+            match book.get(id) {
+                Some((url, at)) if at.elapsed() < FRAMED_KEPT => {
+                    if !url.is_empty() {
+                        out.insert(*id, url.clone());
+                    }
+                }
+                _ => missing.push(*id),
+            }
+        }
+    }
+    if missing.is_empty() {
+        return out;
+    }
+    let got = each(missing.chunks(100).collect(), |chunk: &[i64]| {
+        let ids: Vec<String> = chunk.iter().map(i64::to_string).collect();
+        get(
+            &format!("https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={}&size=150x150&format=Png&isCircular=false&includeProfileFrame=true", ids.join(",")),
+            (!viewer.is_empty()).then_some(viewer),
+        )
+    });
+    let (mut framed, mut answered) = (0, 0);
+    let mut book = BOOK.hold();
+    if book.len() > 5000 {
+        book.clear();
+    }
+    for d in got.into_iter().flatten() {
+        for v in d.get("data").and_then(Value::as_array).into_iter().flatten() {
+            // (Only a face Roblox is still drawing is asked again; a blocked one has no frame to show either.)
+            let state = v.get("state").and_then(Value::as_str).unwrap_or_default();
+            if state == "Pending" {
+                continue;
+            }
+            answered += 1;
+            let has = state == "Completed" && v.get("optionals").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x.as_str() == Some("ProfileFrame")));
+            let url = if has { text(v, "imageUrl") } else { String::new() };
+            if !url.is_empty() {
+                framed += 1;
+                out.insert(int(v, "targetId"), url.clone());
+            }
+            book.insert(int(v, "targetId"), (url, Instant::now()));
+        }
+    }
+    crate::hooks::note(&format!("Friends: profile frames asked for {} people in {} asks, {answered} answered, {framed} wear one.", missing.len(), missing.len().div_ceil(100)));
+    out
 }
 
 /// The avatar background a user put on (its picture) and, when there is one, their whole avatar drawn large to stand

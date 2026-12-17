@@ -240,7 +240,12 @@ pub(super) fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> 
             cx.notify();
         }));
     let faces = people.into_iter().take(fit - 1).enumerate().map(|(i, f)| {
-        let pic = (!f.face.is_empty()).then(|| images::pic_pair(&f.face, FACE, FACE, cx)).flatten();
+        // The frame they wear on Roblox (Roblox Plus) is drawn into that picture by Roblox, to its edge, as Roblox's own
+        // friends row shows it: no presence ring over it then (the dot or the game still says where they are). Their
+        // plain face until the framed one has come.
+        let framed = (!f.framed.is_empty()).then(|| images::pic_pair(&f.framed, FACE, FACE, cx)).flatten();
+        let has_frame = framed.is_some();
+        let pic = framed.or_else(|| (!f.face.is_empty()).then(|| images::pic_pair(&f.face, FACE, FACE, cx)).flatten());
         let dot = match f.kind {
             2 => Some(OK),
             1 | 3 => Some(ONLINE),
@@ -250,7 +255,7 @@ pub(super) fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> 
         let shown = if f.display.is_empty() { f.name.clone() } else { f.display.clone() };
         // In a game: its icon on the face in place of the green dot, and for how long under the name.
         let game_pic = (f.kind == 2 && !f.game_icon.is_empty()).then(|| images::pic_pair(&f.game_icon, 26., 26., cx)).flatten();
-        // The game badge replaces the small dot, but the ring always shows presence.
+        // The game badge replaces the small dot; the ring shows presence too, unless they wear a frame.
         let ring = dot.map(c).unwrap_or_else(|| ca(DIM, 0.75));
         let dot = if game_pic.is_some() { None } else { dot };
         let span = (f.kind == 2 && f.since > 0).then(|| crate::time::span(crate::time::now_secs() - f.since));
@@ -276,7 +281,7 @@ pub(super) fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> 
                     Some((p, k)) => fade_in(img(p).size_full().rounded_full().object_fit(ObjectFit::Cover), &k).into_any_element(),
                     None => letter(&shown, 26.).into_any_element(),
                 })
-                .child(div().absolute().inset_0().rounded_full().border_2().border_color(ring))
+                .when(!has_frame, |d| d.child(div().absolute().inset_0().rounded_full().border_2().border_color(ring)))
                 .when_some(dot, |d, col| d.child(div().absolute().right(px(2.)).bottom(px(2.)).size(px(16.)).rounded_full().bg(c(PANEL)).flex().items_center().justify_center().child(div().size(px(10.)).rounded_full().bg(c(col)))))
                 .when_some(game_pic, |d, (p, k)| {
                     d.child(div().absolute().right(px(-4.)).bottom(px(-2.)).size(px(30.)).rounded(px(8.)).bg(c(OK)).p(px(2.)).child(div().size_full().rounded(px(6.)).overflow_hidden().child(fade_in(img(p).size_full().object_fit(ObjectFit::Cover), &k))))
