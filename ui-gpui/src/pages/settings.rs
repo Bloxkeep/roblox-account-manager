@@ -1970,6 +1970,15 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .on_click(cx.listener(|r, _, _, cx| r.ask_typed::<()>(Cmd::CheckUpdates, cx, |_, _| {})))
             .into_any_element()
     };
+    // The update box again, for one it offers (downloading or downloaded, not a quiet fix): closed with Later or Skip
+    // this version, it shows only here.
+    let offered = supported && matches!(status, "ready" | "downloading") && (!u.quiet || u.staged) && !v.is_empty();
+    let ctl: AnyElement = if offered {
+        let see = Button::new("s-upd-open", root.tr("upd.open")).small().on_click(cx.listener(|r, _, _, cx| r.reopen_update(cx)));
+        div().flex().items_center().gap(px(8.)).child(see).child(ctl).into_any_element()
+    } else {
+        ctl
+    };
     let auto_sw = switch("s-autoupd", u.auto, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetAutoUpdate { enabled: on }, cx, |_, _| {})).disabled(!supported).into_any_element();
     let beta = vec![row(
         root.tr("upd.beta"),

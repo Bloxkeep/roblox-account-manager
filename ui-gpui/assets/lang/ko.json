@@ -3911,6 +3911,7 @@
   "upd.popTitle": "새 버전이 준비됐어요",
   "upd.popBody": "설치하려고 Bloxkeep가 몇 초 닫혔다가 다시 열려요. Roblox는 계속 실행돼요.",
   "upd.later": "나중에",
+  "upd.open": "업데이트 보기",
   "upd.now": "지금 업데이트",
   "srv.byOwner": "{name} 님의 서버",
   "srv.joinWith": "참가할 계정",

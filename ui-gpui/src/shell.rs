@@ -2880,6 +2880,14 @@ impl Root {
     /// What's new, for these releases (newest first): opened once there is a window to open it in, and the app's parts
     /// have come in (one after the other, as Windows' motion guide plays a view's out and in: the box popped open in the
     /// very frame the page came, and under the start logo, so both showed at once in one cut).
+    /// The update box opened again (Settings › Updates), whether Later or Skip this version closed it.
+    pub fn reopen_update(&mut self, cx: &mut Context<Self>) {
+        let Some(v) = self.state.update.version.clone().filter(|v| !v.is_empty()) else { return };
+        self.upd_popup = Some(v.clone());
+        self.pending.push(Pending::UpdateReady(v));
+        cx.notify();
+    }
+
     pub fn show_whats_new(&mut self, releases: Vec<bk_base::state::ReleaseDto>, cx: &mut Context<Self>) {
         self.wn_shown = true;
         let Some(at) = self.entered_at.filter(|_| self.entered) else {

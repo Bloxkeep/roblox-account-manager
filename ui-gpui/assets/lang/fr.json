@@ -4242,6 +4242,7 @@
   "upd.popTitle": "Une nouvelle version est prête",
   "upd.popBody": "Bloxkeep se ferme quelques secondes pour l’installer, puis se rouvre. Roblox continue de tourner.",
   "upd.later": "Plus tard",
+  "upd.open": "Voir la mise à jour",
   "upd.now": "Mettre à jour",
   "srv.byOwner": "de {name}",
   "srv.joinWith": "Rejoindre avec",

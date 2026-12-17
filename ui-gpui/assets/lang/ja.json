@@ -4091,6 +4091,7 @@
   "upd.popTitle": "新しいバージョンの準備ができました",
   "upd.popBody": "インストールのため Bloxkeep が数秒閉じ、また開きます。Roblox はそのまま動きます。",
   "upd.later": "あとで",
+  "upd.open": "アップデートを見る",
   "upd.now": "今すぐ更新",
   "srv.byOwner": "{name} のサーバー",
   "srv.joinWith": "参加するアカウント",
