@@ -2,7 +2,7 @@
   <img src="RobloxManager/wwwroot/logo.svg" width="88" alt="Logo Bloxkeep">
 </p>
 <h1 align="center">Bloxkeep</h1>
-<p align="center">Quản lý và mở nhiều tài khoản Roblox trên Windows. Tài khoản được mã hóa và chỉ lưu trên máy của bạn.</p>
+<p align="center">Mọi tài khoản Roblox trong một app Windows: mở nhiều tài khoản cùng lúc, dùng Roblox ngay trong app, giữ các tài khoản ở lại trong game và xem mỗi tài khoản kiếm được gì. Tài khoản được mã hóa và chỉ lưu trên máy của bạn.</p>
 <p align="center"><a href="README.md">English</a> | Tiếng Việt</p>
 <p align="center"><a href="https://github.com/Bloxkeep/roblox-account-manager/releases/latest"><img src="https://img.shields.io/github/v/release/Bloxkeep/roblox-account-manager?label=release" alt="Bản phát hành mới nhất"></a> <a href="https://github.com/Bloxkeep/roblox-account-manager/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fbloxkeep-bot.bloxkeep-app.workers.dev%2Fbadge%2Fdownloads" alt="Số lượt tải file cài"></a> <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(64--bit)-0078D4" alt="Windows 10 hoặc 11, 64-bit"> <img src="https://img.shields.io/badge/Rust-GPUI-B7410E" alt="Viết bằng Rust và GPUI"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="Giấy phép MIT"></a> <a href="https://bloxkeep-bot.bloxkeep-app.workers.dev/discord"><img src="https://img.shields.io/badge/Discord-v%C3%A0o_server-5865F2" alt="Vào server Discord của Bloxkeep"></a></p>
 <p align="center"><a href="https://github.com/Bloxkeep/roblox-account-manager/releases/latest/download/Bloxkeep-Setup.exe"><img src="https://img.shields.io/badge/T%E1%BA%A3i_cho_Windows-Bloxkeep--Setup.exe-2ea44f?style=for-the-badge" height="36" alt="Tải Bloxkeep cho Windows (Bloxkeep-Setup.exe, bản mới nhất)"></a> <a href="https://bloxkeep-bot.bloxkeep-app.workers.dev/discord"><img src="https://img.shields.io/badge/Discord-V%C3%A0o_server-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="36" alt="Vào server Discord của Bloxkeep"></a></p>
@@ -10,9 +10,9 @@
 
 <p align="center"><img src="docs/screenshots/1.1/home.webp" width="900" alt="Trang chủ của Bloxkeep: game đang chơi kèm ảnh và số liệu, các game và Preset bên dưới, danh sách tài khoản bên phải"></p>
 
-Giữ các tài khoản Roblox ở một chỗ, chọn game, chọn tài khoản, bấm **Vào game**. Mọi thứ nằm trên máy của bạn, được mã hóa bằng mật khẩu chủ. Bloxkeep không có máy chủ riêng.
+Chọn game, chọn tài khoản, bấm **Vào game**: Bloxkeep mở cho mỗi tài khoản một cửa sổ Roblox và giữ chúng ở lại trong game. Mỗi tài khoản còn có đủ các trang của Roblox ngay trong app (game, bạn bè, avatar, cửa hàng, hộp thư, Limited), và Chỉ số game cho biết mỗi tài khoản đang có gì trong một game: tiền, cấp, vật phẩm. Tài khoản và mật khẩu nằm trên máy của bạn, được mã hóa bằng mật khẩu chủ.
 
-**Mới ở bản 1.1:** Bloxkeep được vẽ lại từ đầu, và có Roblox ngay bên trong: game, bạn bè, avatar, hồ sơ, cửa hàng và hộp thư của từng tài khoản, mỗi tài khoản một tab. Trang mỗi game giờ có giftcode, cả code dùng được lẫn hết hạn, và gõ `/pc watch` trong Discord để xem trực tiếp các cửa sổ Roblox trên máy từ điện thoại. [Có gì mới](https://bloxkeep.github.io/roblox-account-manager/vi/whats-new/)
+**Mới ở bản 1.1.11:** Chỉ số game kèm túi đồ của từng tài khoản, Tìm đồ trên mọi tài khoản, Recap (tháng chơi Roblox của bạn thành một câu chuyện ngắn), tự giải bước bấm giữ xác minh của Roblox, mua bán Limited ngay trong app, và Bloxkeep giữ bản Roblox mới nhất của riêng mình nên cửa sổ mở mà không phải chờ trình cập nhật của Roblox. [Có gì mới](https://bloxkeep.github.io/roblox-account-manager/vi/whats-new/)
 
 Repo này chứa mã nguồn, các bản phát hành và nơi báo lỗi của Bloxkeep. Hướng dẫn sử dụng nằm trên [trang web](https://bloxkeep.github.io/roblox-account-manager/vi/).
 
@@ -26,16 +26,24 @@ Repo này chứa mã nguồn, các bản phát hành và nơi báo lỗi của B
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/game.webp" width="420" alt="Trang của một game: Chơi với khu vực server và quyền riêng tư, số liệu của Roblox, và từng tài khoản của bạn đã chơi ra sao tuần này"><br><b>Mỗi game một trang</b><br>Giftcode của mọi game, cả code dùng được lẫn hết hạn, bấm là chép. Số liệu của Roblox, clip gameplay có tiếng, sự kiện, tin tức, giá vật phẩm, gamepass, server theo quốc gia và wiki của game, kèm thành tích tuần này của từng tài khoản. <a href="https://bloxkeep.github.io/roblox-account-manager/vi/guide/playing/">Chơi game</a></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/1.1/accounts.webp" width="420" alt="Tài khoản: những tài khoản cần xem trước, rồi tới tài khoản đang mở trên máy này và còn lại"><br><b>Mọi tài khoản trong một màn hình</b><br>Thêm tài khoản bằng điện thoại, tên đăng nhập và mật khẩu (có xác minh 2 bước và captcha), cửa sổ trình duyệt, cookie hoặc file Bloxkeep khác. Biết ai đang chơi, chơi ở đâu, vì sao bị văng, ai cần đăng nhập lại hay bị ban. <a href="https://bloxkeep.github.io/roblox-account-manager/vi/guide/accounts/">Tài khoản</a></td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/game-stats.webp" width="420" alt="Chỉ số game: số liệu của một game cho mọi tài khoản (tốc độ, tiền, trứng, token), biểu đồ 24 giờ qua và bảng xếp hạng tài khoản bên dưới"><br><b>Chỉ số game</b><br>Số liệu riêng của từng game (tiền, cấp, số mạng hạ gục, vật phẩm…) cho mọi tài khoản, có biểu đồ, bảng xếp hạng và số kiếm được mỗi lượt chơi. Tự chọn số, đổi tên, chia sẻ cài đặt lên Cộng đồng hoặc lấy cài đặt của người khác. Đọc số liệu game có thể khiến tài khoản bị ban: Bloxkeep nói rõ trước khi bắt đầu.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/inventory.webp" width="420" alt="Chỉ số game, Túi đồ: thú cưng của một tài khoản trong game, có ảnh của chính game, số lượng và con nào đang dùng"><br><b>Túi đồ của từng tài khoản</b><br>Tài khoản đang giữ gì trong game, có ảnh và độ hiếm của chính game, xếp theo cách game xếp, có bộ lọc như độ hiếm.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/find-items.webp" width="420" alt="Tìm đồ: vật phẩm trong túi đã lưu của mọi tài khoản dạng lưới, kèm số lượng, số tài khoản giữ, thuộc game nào và độ hiếm"><br><b>Tìm đồ</b><br>Tìm trong túi đã lưu của mọi tài khoản cùng lúc: ai giữ món đồ và bao nhiêu, dạng danh sách, lưới hoặc sơ đồ chia nhóm theo cách game chia.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/recap.webp" width="420" alt="Recap: trang mở đầu của Recap tháng 11 năm 2026"><br><b>Recap</b><br>Tháng chơi Roblox của bạn thành một câu chuyện ngắn có hình động và nhạc, với avatar các tài khoản: số giờ trong tháng, game chơi nhiều nhất, đội tài khoản, số lần rớt và vào lại, và một thẻ người chơi để giữ. Recap chờ sẵn ở Trang chủ khi hết tháng.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/accounts.webp" width="420" alt="Tài khoản: những tài khoản cần xem trước, rồi tới tài khoản đang mở trên máy này và còn lại"><br><b>Mọi tài khoản trong một màn hình</b><br>Thêm tài khoản bằng điện thoại, tên đăng nhập và mật khẩu (có xác minh 2 bước), cửa sổ trình duyệt, cookie hoặc file Bloxkeep khác. Bước bấm giữ xác minh của Roblox được giải sẵn, kể cả cho nhiều tài khoản cùng lúc và khi đang chơi giữa game. Biết ai đang chơi, chơi ở đâu, vì sao bị văng, ai cần đăng nhập lại hay bị ban. <a href="https://bloxkeep.github.io/roblox-account-manager/vi/guide/accounts/">Tài khoản</a></td>
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/automation.webp" width="420" alt="Tự động: các Preset với tài khoản, game, lịch và công tắc"><br><b>Preset và macro</b><br>Lưu sẵn tài khoản, game và server để mở bằng một cú bấm, hẹn giờ nếu muốn. Macro (Beta) viết thành câu dễ hiểu, có bảng nhỏ cạnh game. <a href="https://bloxkeep.github.io/roblox-account-manager/vi/guide/presets/">Preset</a> · <a href="https://bloxkeep.github.io/roblox-account-manager/vi/guide/macros/">Macro</a></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/stats.webp" width="420" alt="Thống kê: giờ chơi, dòng thời gian của từng tài khoản, giờ chơi theo giờ và vì sao bị văng"><br><b>Thống kê và thông báo</b><br>Giờ chơi so với những ngày trước, dòng thời gian của từng tài khoản, vì sao rớt và mất bao lâu. Cảnh báo trong kênh Discord của bạn hoặc trên điện thoại, gõ <code>/pc</code> trong Discord để xem và điều khiển máy từ xa: <code>/pc watch</code> cho xem trực tiếp các cửa sổ Roblox trên điện thoại. <a href="https://bloxkeep.github.io/roblox-account-manager/vi/guide/discord/">Discord</a></td>
-<td width="50%" valign="top"><img src="docs/screenshots/1.1/settings.webp" width="420" alt="Cài đặt, Mở game: Multi-Roblox, cách xếp cửa sổ và trình mở Roblox"><br><b>Roblox theo ý bạn</b><br>Multi-Roblox, cách xếp cửa sổ, đồ họa, FPS và âm lượng riêng cho từng tài khoản; mở bằng Roblox, Bloxstrap, Fishstrap, Voidstrap hoặc trình mở của bạn. <a href="https://bloxkeep.github.io/roblox-account-manager/vi/guide/settings/">Cài đặt</a></td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/settings.webp" width="420" alt="Cài đặt, Mở game: Multi-Roblox, cách xếp cửa sổ và trình mở Roblox"><br><b>Roblox theo ý bạn</b><br>Multi-Roblox, cách xếp cửa sổ, đồ họa, FPS và âm lượng riêng cho từng tài khoản; mở bằng Roblox, Bloxstrap, Fishstrap, Voidstrap, Corestrap hoặc trình mở của bạn. Bloxkeep giữ bản Roblox mới nhất của riêng mình, và chỉ mở cửa sổ tiếp theo khi còn đủ RAM trống cho nó. <a href="https://bloxkeep.github.io/roblox-account-manager/vi/guide/settings/">Cài đặt</a></td>
 </tr>
 </table>
 
-Thêm nữa: chống AFK và tự vào lại để ở lại trong game, Theo dõi game và cửa sổ nhỏ, nhóm tài khoản, bài hát và trang trí trên hồ sơ, chat nhóm, tự đặt quyền riêng tư theo từng game khi chơi, chọn server theo quốc gia, Thiết lập nhanh tự chỉnh Roblox cho máy, theme theo hình nền Wallpaper Engine, bài đang phát trên Spotify ở thanh trạng thái, kho mã hóa với sao lưu vào thư mục OneDrive hoặc Google Drive, ẩn tên khi livestream, 99 giao diện, tiếng Việt và tiếng Anh.
+Thêm nữa: chống AFK và tự vào lại để ở lại trong game, Theo dõi game và cửa sổ nhỏ, nhóm tài khoản, bài hát và trang trí trên hồ sơ, chat nhóm, tự đặt quyền riêng tư theo từng game khi chơi, chọn server theo quốc gia, Thiết lập nhanh tự chỉnh Roblox cho máy, theme theo hình nền Wallpaper Engine, bài đang phát trên Spotify ở thanh trạng thái, kho mã hóa với sao lưu vào thư mục OneDrive hoặc Google Drive, ẩn tên khi livestream, hàng chục giao diện (11 cái do David Revoy và Raghukamath vẽ), và 16 ngôn ngữ: English, Tiếng Việt, Español, Português (Brasil), Bahasa Indonesia, Français, Deutsch, Русский, 日本語, 한국어, Türkçe, Polski, ไทย, ລາວ, Filipino và Bahasa Melayu.
 
 Danh sách đầy đủ mọi tính năng và hướng dẫn có ảnh: [trang web của Bloxkeep](https://bloxkeep.github.io/roblox-account-manager/vi/#all).
 
@@ -57,15 +65,15 @@ Roblox của từng tài khoản ngay trong Bloxkeep, không cần mở trình d
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/shop.webp" width="420" alt="Cửa hàng: lưới các món miễn phí"><br><b>Cửa hàng</b><br>Quần áo, phụ kiện và hoạt ảnh, đồ miễn phí mới, Limited, và các món bạn theo dõi chờ giảm giá.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/deals.webp" width="420" alt="Limited giá hời: các Limited kèm mức rẻ hơn RAP"><br><b>Limited giá hời</b><br>Các Limited đang bán dưới RAP hoặc Value, món hời nhất lên đầu.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/inbox.webp" width="420" alt="Hộp thư: chat với bạn bè và nhóm"><br><b>Hộp thư</b><br>Chat riêng và chat nhóm, tin nhắn, thông báo, Robux và giao dịch.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/deals.webp" width="420" alt="Limited giá hời: các Limited kèm mức rẻ hơn RAP"><br><b>Limited giá hời</b><br>Các Limited đang bán dưới RAP hoặc Value, món hời nhất lên đầu. Mua từ người đang giữ chỉ với hai lần bấm, hoặc đăng bán bản của bạn và đổi giá.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/inbox.webp" width="420" alt="Hộp thư: chat với bạn bè và nhóm"><br><b>Hộp thư</b><br>Chat riêng và chat nhóm có bảng emoji, bắt đầu Party của Roblox ngay trong chat, tin nhắn, thông báo dùng như trên roblox.com, Robux và giao dịch.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/inventory.webp" width="420" alt="Kho đồ: phụ kiện của tài khoản"><br><b>Kho đồ</b><br>Mọi thứ từng tài khoản sở hữu, theo từng loại, và các server riêng đang trả phí.</td>
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/mods.webp" width="420" alt="Mod: skybox, texture và hiệu ứng để cài"><br><b>Mod</b><br>Skybox, texture, font và hiệu ứng cho Roblox, cài bằng một cú bấm.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/settings.webp" width="420" alt="Cài đặt: tình trạng và thông tin của tài khoản"><br><b>Cài đặt</b><br>Cài đặt Roblox của tài khoản: tình trạng và vi phạm, quyền riêng tư, nơi đang đăng nhập và giao dịch.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/settings.webp" width="420" alt="Cài đặt: tình trạng và thông tin của tài khoản"><br><b>Cài đặt</b><br>Cài đặt Roblox của tài khoản: tình trạng và vi phạm, quyền riêng tư, nơi đang đăng nhập và giao dịch. Đổi mật khẩu (Bloxkeep giữ luôn mật khẩu mới) hoặc bật xác minh 2 bước chỉ với một lần bấm, mã tự điền sau đó.</td>
 </tr>
 </table>
 

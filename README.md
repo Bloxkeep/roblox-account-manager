@@ -2,7 +2,7 @@
   <img src="RobloxManager/wwwroot/logo.svg" width="88" alt="Bloxkeep logo">
 </p>
 <h1 align="center">Bloxkeep</h1>
-<p align="center">Manage and launch several Roblox accounts on Windows. Accounts are encrypted and stay on your PC.</p>
+<p align="center">All your Roblox accounts in one Windows app: run them side by side, use Roblox itself inside it, keep them in game and see what each one earns. Accounts are encrypted and stay on your PC.</p>
 <p align="center">English | <a href="README.vi.md">Tiếng Việt</a></p>
 <p align="center">
   <a href="https://github.com/Bloxkeep/roblox-account-manager/releases/latest"><img src="https://img.shields.io/github/v/release/Bloxkeep/roblox-account-manager?label=release" alt="Newest release"></a>
@@ -17,9 +17,9 @@
 
 <p align="center"><img src="docs/screenshots/1.1/home.webp" width="900" alt="Bloxkeep's Home: the game being played with its picture and figures, your games and presets below, and your accounts down the right side"></p>
 
-Keep your Roblox accounts in one place, pick a game, pick accounts, press **Play**. Everything stays on your PC, encrypted with your master password. Bloxkeep has no server of its own.
+Pick a game, pick accounts, press **Play**: Bloxkeep opens a Roblox window for each one and keeps them in the game. Every account also gets Roblox's own pages inside the app (games, friends, avatar, shop, inbox, Limiteds), and Game stats shows what each account has in a game: money, level, items. Accounts and passwords stay on your PC, encrypted with your master password.
 
-**New in 1.1:** Bloxkeep is redrawn from scratch, and Roblox itself is inside it: games, friends, avatar, profile, shop and inbox for each account, every account in a tab of its own. Every game's page now lists its codes, working and expired, and `/pc watch` in Discord shows your PC's Roblox windows live on your phone. [What's new](https://bloxkeep.github.io/roblox-account-manager/whats-new/)
+**New in 1.1.11:** Game stats with each account's bag in a game, Find items across every account, Recap (your month on Roblox as a short story), Roblox's press-and-hold check solved for you, Limiteds bought and sold from the app, and Bloxkeep's own copy of Roblox's newest build so windows open without waiting for Roblox's updater. [What's new](https://bloxkeep.github.io/roblox-account-manager/whats-new/)
 
 This repository holds Bloxkeep's source code, its releases and the issue tracker. The user guide lives on the [website](https://bloxkeep.github.io/roblox-account-manager/).
 
@@ -33,16 +33,24 @@ This repository holds Bloxkeep's source code, its releases and the issue tracker
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/game.webp" width="420" alt="A game's page: Play with a server region and privacy, Roblox's figures, and how each of your accounts did there this week"><br><b>A page for every game</b><br>Codes for any game, working and expired, copied in one click. Roblox's figures, gameplay clips with sound, events, news, item values, passes, servers by country and the game's wiki, with how each of your accounts did there this week. <a href="https://bloxkeep.github.io/roblox-account-manager/guide/playing/">Playing</a></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/1.1/accounts.webp" width="420" alt="Accounts: the ones that need a look first, then those open on this PC and the rest"><br><b>Every account at a glance</b><br>Add accounts with your phone, username and password (2-step and captchas work), a browser window, a cookie or another Bloxkeep file. See who is playing, where, why one dropped, who needs to sign in again or is banned. <a href="https://bloxkeep.github.io/roblox-account-manager/guide/accounts/">Accounts</a></td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/game-stats.webp" width="420" alt="Game stats: a game's figures for all accounts (speed, money, eggs, tokens), a chart of the last 24 hours and the accounts ranked below"><br><b>Game stats</b><br>A game's own numbers (money, level, kills, items and more) for every account, with charts, a ranking and what each session earned. Pick the numbers, rename them, and share your setup with the Community or take someone else's. Reading a game can get an account banned: Bloxkeep says so before it starts.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/inventory.webp" width="420" alt="Game stats, Inventory: one account's pets in a game with the game's own pictures, how many it has and which are in use"><br><b>Each account's bag</b><br>What an account holds in a game, with the game's own pictures and rarities, sorted the way the game sorts it, with filters such as rarity.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/find-items.webp" width="420" alt="Find items: items from every account's saved bags in a grid, with how many are owned, by how many accounts, in which game and their rarity"><br><b>Find items</b><br>Search every account's saved bag at once: who holds an item and how many, as a list, a grid or a graph grouped the way the game groups its things.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/recap.webp" width="420" alt="Recap: the opening card of November 2026's recap, 'Your month in Roblox, told by Bloxkeep'"><br><b>Recap</b><br>Your month on Roblox as a short animated story to music, with your accounts' avatars: the month's hours, the game played most, your squad of accounts, drops and rejoins, and a player card to keep. It waits on Home when the month ends.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/accounts.webp" width="420" alt="Accounts: the ones that need a look first, then those open on this PC and the rest"><br><b>Every account at a glance</b><br>Add accounts with your phone, username and password (2-step works), a browser window, a cookie or another Bloxkeep file. Roblox's press-and-hold check is solved for you, also for several accounts at once and in the middle of a game. See who is playing, where, why one dropped, who needs to sign in again or is banned. <a href="https://bloxkeep.github.io/roblox-account-manager/guide/accounts/">Accounts</a></td>
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/automation.webp" width="420" alt="Automation: presets with their accounts, game, schedule and switches"><br><b>Presets and macros</b><br>Accounts, game and server saved for one click, on a schedule if you like. Macros (Beta) written as plain sentences, with a small panel beside the game. <a href="https://bloxkeep.github.io/roblox-account-manager/guide/presets/">Presets</a> · <a href="https://bloxkeep.github.io/roblox-account-manager/guide/macros/">Macros</a></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/stats.webp" width="420" alt="Statistics: play time, a timeline of each account, play by hour and why accounts dropped"><br><b>Stats and alerts</b><br>Play time against the days before, each account's timeline, why accounts dropped and the time it cost. Alerts in your Discord channel or on your phone, and <code>/pc</code> in Discord to check and control your PC from anywhere: <code>/pc watch</code> shows its Roblox windows live on your phone. <a href="https://bloxkeep.github.io/roblox-account-manager/guide/discord/">Discord</a></td>
-<td width="50%" valign="top"><img src="docs/screenshots/1.1/settings.webp" width="420" alt="Settings, Launching: Multi-Roblox, window layouts and the launcher Roblox opens with"><br><b>Roblox your way</b><br>Multi-Roblox, window layouts, graphics, FPS and volume per account; open with Roblox, Bloxstrap, Fishstrap, Voidstrap or your own launcher. <a href="https://bloxkeep.github.io/roblox-account-manager/guide/settings/">Settings</a></td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/settings.webp" width="420" alt="Settings, Launching: Multi-Roblox, window layouts and the launcher Roblox opens with"><br><b>Roblox your way</b><br>Multi-Roblox, window layouts, graphics, FPS and volume per account; open with Roblox, Bloxstrap, Fishstrap, Voidstrap, Corestrap or your own launcher. Bloxkeep keeps its own copy of Roblox's newest build, and opens the next window only once there is enough free RAM for it. <a href="https://bloxkeep.github.io/roblox-account-manager/guide/settings/">Settings</a></td>
 </tr>
 </table>
 
-Also: anti-AFK and auto-rejoin to stay in game, the Game monitor and a mini window, account groups, a profile song and decorations on your profile, group chats, each game's privacy set for you while you play, servers picked by country, Easy setup that tunes Roblox for your PC, a theme that follows your Wallpaper Engine wallpaper, the song playing on Spotify in the status bar, an encrypted vault with backups to a OneDrive or Google Drive folder, names hidden for streams, 99 themes, English and Vietnamese.
+Also: anti-AFK and auto-rejoin to stay in game, the Game monitor and a mini window, account groups, a profile song and decorations on your profile, group chats, each game's privacy set for you while you play, servers picked by country, Easy setup that tunes Roblox for your PC, a theme that follows your Wallpaper Engine wallpaper, the song playing on Spotify in the status bar, an encrypted vault with backups to a OneDrive or Google Drive folder, names hidden for streams, dozens of themes (11 painted by David Revoy and Raghukamath), and 16 languages: English, Tiếng Việt, Español, Português (Brasil), Bahasa Indonesia, Français, Deutsch, Русский, 日本語, 한국어, Türkçe, Polski, ไทย, ລາວ, Filipino and Bahasa Melayu.
 
 Every feature in one list and the illustrated guide: [Bloxkeep's website](https://bloxkeep.github.io/roblox-account-manager/#all).
 
@@ -64,15 +72,15 @@ Each account's Roblox inside Bloxkeep, no browser needed: one tab per account, e
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/shop.webp" width="420" alt="Marketplace: free items in a grid"><br><b>Marketplace</b><br>Clothing, accessories and animations, new free items, Limiteds, and the items you watch for a lower price.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/deals.webp" width="420" alt="Limited deals: Limiteds with how far under their RAP they sell"><br><b>Limited deals</b><br>Limiteds selling now below their RAP or Value, the best deal first.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/inbox.webp" width="420" alt="Inbox: chats with friends and groups"><br><b>Inbox</b><br>Chats and group chats, messages, notifications, Robux and trades.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/deals.webp" width="420" alt="Limited deals: Limiteds with how far under their RAP they sell"><br><b>Limited deals</b><br>Limiteds selling now below their RAP or Value, the best deal first. Buy one from its owners in two clicks, or put your own copies on sale and change their price.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/inbox.webp" width="420" alt="Inbox: chats with friends and groups"><br><b>Inbox</b><br>Chats and group chats with an emoji picker, Roblox's Party started from a chat, messages, notifications that work like roblox.com's, your Robux and trades.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/inventory.webp" width="420" alt="Inventory: the account's accessories"><br><b>Inventory</b><br>What each account owns, by kind, and every private server it pays for.</td>
 <td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/mods.webp" width="420" alt="Mods: skyboxes, textures and effects to install"><br><b>Mods</b><br>Skyboxes, textures, fonts and effects for Roblox, installed in one click.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/settings.webp" width="420" alt="Settings: the account's status and details"><br><b>Settings</b><br>The account's Roblox settings: its status and violations, privacy, where it is signed in and trades.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/1.1/roblox/settings.webp" width="420" alt="Settings: the account's status and details"><br><b>Settings</b><br>The account's Roblox settings: its status and violations, privacy, where it is signed in and trades. Change its password (Bloxkeep keeps the new one) or turn on 2-step in one click, and its codes fill in by themselves.</td>
 </tr>
 </table>
 
