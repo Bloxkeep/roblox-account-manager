@@ -122,45 +122,117 @@ fn sunset_light(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
 
 const AU_SEA: f32 = 0.70;
 
-/// The foot of the aurora's curtain at `x`.
-fn au_curve(x: f32, w: f32, hgt: f32, ph: f32, j: f32) -> f32 {
-    let u = x / w;
-    hgt * (0.33 + 0.06 * (u * 4.2 + 1.1 + ph + j).sin() + 0.03 * (u * 9.7 + 2.3 + ph * 1.6).sin())
+/// The lower edge of the curtain in scene-aurora.svg (its #aur-a-edge), and of the fold behind it (#aur-b-edge), as
+/// their cubic pieces: the motion has to start where the still picture's edge is.
+const AU_EDGE: [[P; 4]; 4] = [
+    [(-60., 560.), (100., 520.), (400., 450.), (620., 405.)],
+    [(620., 405.), (760., 377.), (860., 330.), (940., 280.)],
+    [(940., 280.), (990., 250.), (1040., 240.), (1120., 232.)],
+    [(1120., 232.), (1300., 215.), (1500., 190.), (1680., 170.)],
+];
+const AU_FOLD: [[P; 4]; 2] = [
+    [(860., 300.), (930., 330.), (1020., 352.), (1110., 350.)],
+    [(1110., 350.), (1200., 348.), (1300., 320.), (1420., 290.)],
+];
+
+/// Points along cubic pieces, in picture units.
+fn au_points(pieces: &[[P; 4]]) -> Vec<P> {
+    let mut out = Vec::with_capacity(pieces.len() * 16 + 1);
+    for (n, c) in pieces.iter().enumerate() {
+        for s in usize::from(n > 0)..=16 {
+            let u = s as f32 / 16.;
+            let v = 1. - u;
+            let (a, b, cc, d) = (v * v * v, 3. * v * v * u, 3. * v * u * u, u * u * u);
+            out.push((a * c[0].0 + b * c[1].0 + cc * c[2].0 + d * c[3].0, a * c[0].1 + b * c[1].1 + cc * c[2].1 + d * c[3].1));
+        }
+    }
+    out
 }
 
+/// The y of a line through points (x rising) at `x`, or None past its ends.
+fn au_at(pts: &[P], x: f32) -> Option<f32> {
+    let i = pts.windows(2).position(|s| x >= s[0].0 && x <= s[1].0)?;
+    let (a, b) = (pts[i], pts[i + 1]);
+    Some(a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0).max(0.001))
+}
+
+/// The aurora moving: rays that brighten in waves running along the curtain (an aurora's rays drift sideways and
+/// flare in seconds), the lower edge flickering, the stars above the ridge only scintillating a little, the lake's
+/// ripples catching the curtain, and now and then a meteor: a short-lived streak with a bright head and a tail that
+/// thins, which flares and burns out in well under a second.
 fn aurora(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let sea = hgt * AU_SEA;
-    let ph = (t * 0.11).sin() * 0.6 + t * 0.05;
-    twinkles(p, t, w, hgt * 0.55, 30, 5, k, 0xf6f2e4, 0.8);
-    // The moving bright foot of the curtain.
-    let foot: Vec<P> = (-1..50)
-        .map(|i| {
-            let x = w * i as f32 / 48.;
-            (x, au_curve(x, w, hgt, ph, 0.))
-        })
-        .collect();
-    p.line(&foot, 2.5 * k, 0xbdf0cf, 0.16);
-    let lifted: Vec<P> = foot.iter().map(|&(x, y)| (x, y - 6. * k)).collect();
-    p.line(&lifted, 12. * k, 0x6cc897, 0.06);
-    // Rays: thin columns rising from the foot, drifting along it, brightening and fading.
-    for i in 0..40u32 {
-        let fi = i as f32;
-        let dir = if i % 2 != 0 { 1. } else { -1. };
-        let x = (h(i + 300) * w + t * (6. + 10. * h(i + 301)) * k * dir).rem_euclid(w + 40. * k) - 20. * k;
-        let yb = au_curve(x, w, hgt, ph, 0.);
-        let ln = (120. + 220. * h(i + 302)) * k;
-        let a = (0.08 + 0.14 * h(i + 303)) * (0.35 + 0.65 * (t * (0.35 + 0.4 * h(i + 304)) + fi * 1.7).sin().max(0.));
-        let wd = (3. + 7. * h(i + 305)) * k;
-        p.grad(x - wd / 2., yb - ln, wd, ln + 6. * k, 180., (0x6cc897, 0.), (0x8fdcb0, a));
+    // Stars: only above the mountains (their peaks stand at picture y 440 and lower), a gentle scintillation.
+    for i in 0..34u32 {
+        let (x, y) = (h(5 + i) * 1600., h(5 + i + 41) * 400.);
+        let a = 0.55 * (0.7 + 0.3 * (t * (1.3 + h(i + 88) * 2.2) + i as f32 * 2.3).sin()) * (1. - 0.4 * y / 400.);
+        p.dot(x * k, y * k, (0.8 + 0.9 * h(i + 127)) * k, 0xf6f2e4, a);
     }
-    // Small ripples catching the light.
-    glints(p, t, 30, w * 0.2, w * 0.8, sea + 6. * k, hgt * 0.98, w * 0.5, 360. * k, k, 0x9fe0c0, 0.35, 100);
-    let u = (t * 0.035).rem_euclid(1.5);
-    if u < 0.1 {
-        let (sx, sy) = (w * (0.15 + 0.6 * h((t * 0.035) as u32 + 9)), hgt * 0.06);
-        let v = u / 0.1;
-        p.line(&[(sx + v * 260. * k, sy + v * 90. * k), (sx + v * 260. * k - 70. * k, sy + v * 90. * k - 24. * k)], 1.6 * k, 0xf4f1e6, 0.8 * (1. - v));
+    let edge = au_points(&AU_EDGE);
+    let fold = au_points(&AU_FOLD);
+    // Brightness waves along the curtain: two trains at different speeds, their sum flaring where they meet.
+    let wave = |x: f32, s: f32| {
+        let a = (x * 0.011 - t * (0.9 + 0.2 * s)).sin();
+        let b = (x * 0.027 + t * 0.55 + s * 3.1).sin();
+        (0.5 + 0.35 * a + 0.25 * b).clamp(0., 1.)
+    };
+    for (pts, n, seed, top) in [(&edge, 70u32, 300u32, 230.), (&fold, 26, 400, 150.)] {
+        let (x0, x1) = (pts[0].0.max(-20.), pts[pts.len() - 1].0.min(1620.));
+        for i in 0..n {
+            let fi = i as f32;
+            // Each ray drifts along the curtain and comes round again at the other end.
+            let drift = (8. + 14. * h(i + seed + 1)) * if i % 3 == 0 { -1. } else { 1. };
+            let x = x0 + (h(i + seed) * (x1 - x0) + t * drift).rem_euclid(x1 - x0);
+            let Some(y) = au_at(pts, x) else { continue };
+            let ln = top * (0.5 + 0.8 * h(i + seed + 2));
+            let flare = wave(x, fi).powi(2) * (0.6 + 0.4 * (t * (1.7 + 2. * h(i + seed + 4)) + fi).sin().abs());
+            let a = (0.06 + 0.16 * h(i + seed + 3)) * flare;
+            let wd = (1.5 + 4.5 * h(i + seed + 5)) * k;
+            // Brightest just above the edge, fading upward; nothing under the edge.
+            p.grad(x * k - wd / 2., (y - ln) * k, wd, (ln - 2.) * k, 180., (0x9cf7b4, 0.), (0xc9ffd8, a));
+        }
     }
+    // The lower edge flickering: short pieces of it brightening as the waves run past.
+    for s in edge.windows(2).step_by(2) {
+        let mx = (s[0].0 + s[1].0) / 2.;
+        let a = 0.22 * wave(mx, 0.).powi(3);
+        if a > 0.01 {
+            p.line(&[(s[0].0 * k, (s[0].1 - 3.) * k), (s[1].0 * k, (s[1].1 - 3.) * k)], 2.2 * k, 0xd8ffe2, a);
+        }
+    }
+    // Ripples on the lake catching the curtain: the whole sky glows, so they are spread across the water.
+    glints(p, t, 26, w * 0.12, w * 0.9, sea + 6. * k, hgt * 0.95, w * 0.55, 520. * k, k, 0x8fe6b0, 0.22, 100);
+    au_meteor(p, t, k);
+}
+
+/// One meteor every half-minute or so, at a time and place each period picks.
+fn au_meteor(p: &mut Pen, t: f32, k: f32) {
+    const PERIOD: f32 = 34.;
+    let c = (t / PERIOD).floor();
+    let n = c as i64 as u32;
+    let life = 0.45 + 0.4 * h(n.wrapping_add(910));
+    let start = h(n.wrapping_add(911)) * (PERIOD - 1.);
+    let v = (t - c * PERIOD - start) / life;
+    if !(0. ..1.).contains(&v) {
+        return;
+    }
+    // Where it starts and where it goes: high in the sky, slanting down, ending well above the ridge.
+    let (sx, sy) = (200. + 1100. * h(n.wrapping_add(912)), 40. + 150. * h(n.wrapping_add(913)));
+    let ang = (0.25 + 0.45 * h(n.wrapping_add(914))) * if h(n.wrapping_add(915)) < 0.5 { 1. } else { -1. };
+    let run = 260. + 160. * h(n.wrapping_add(916));
+    let (dx, dy) = (ang.signum() * ang.abs().cos(), ang.abs().sin());
+    let head = (sx + dx * run * v, sy + dy * run * v);
+    // Flares quickly, then burns out.
+    let bright = if v < 0.25 { v / 0.25 } else { 1. - ((v - 0.25) / 0.75).powf(1.6) };
+    let tail = 90. * (0.3 + 0.7 * v.min(0.6) / 0.6);
+    for s in 0..6 {
+        let (u0, u1) = (s as f32 / 6., (s + 1) as f32 / 6.);
+        let a0 = (head.0 - dx * tail * u0, head.1 - dy * tail * u0);
+        let a1 = (head.0 - dx * tail * u1, head.1 - dy * tail * u1);
+        let fade = (1. - u0).powi(2);
+        p.line(&[(a0.0 * k, a0.1 * k), (a1.0 * k, a1.1 * k)], (1.8 - 1.3 * u0) * k, 0xf2fbff, 0.85 * bright * fade);
+    }
+    p.dot(head.0 * k, head.1 * k, 1.6 * k, 0xffffff, 0.95 * bright);
 }
 
 // ───────────────────────── City at night ─────────────────────────
