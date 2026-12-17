@@ -102,6 +102,9 @@ impl Roblox {
 
 pub async fn run(c: &mut Checks, _dir: &str) {
     no_network();
+    // Where Roblox's own check page doesn't load (Vietnam): Bloxkeep solves it in its window. Set, not left to this PC's
+    // network or another suite's answer (roblox_site::pin).
+    crate::core::roblox_site::pin(Some(false));
     let held_account = Account { username: "Held".into(), user_id: 31, cookie: "cookie-held".into(), cookie_valid: Some(true), ..Default::default() };
     let id = held_account.id;
     seed(vec![held_account]);
@@ -237,4 +240,5 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     c.check("the captcha's relay sends HUMAN only HUMAN's own cookies", kept.as_deref() == Some("_pxvid=abc; pxcts=12; _px3=zz"), &kept);
     let none = crate::core::forms::captcha_form::px_cookies("RBXEventTrackerV2=x; GuestData=y");
     c.check("…and no Cookie at all when the page has none of them", none.is_none(), &none);
+    crate::core::roblox_site::pin(None);
 }

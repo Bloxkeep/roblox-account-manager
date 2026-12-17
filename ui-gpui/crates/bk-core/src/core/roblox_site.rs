@@ -71,6 +71,14 @@ pub fn webview_env() -> Option<(&'static str, String)> {
     Some((WEBVIEW_ARGS_VAR, format!("--host-resolver-rules=\"{}\"", maps.join(","))))
 }
 
+/// The checks' own answer, kept for the next hour (nothing is asked meanwhile): Some(loads) as if asked, None to know
+/// nothing again. A check's outcome then doesn't follow the network of the PC it runs on (a real answer came in the
+/// middle of the rejoin suite: its first half saw "not known", its end "loads", and expected the other).
+pub(crate) fn pin(loads: Option<bool>) {
+    let mut state = STATE.lock().unwrap_or_else(|p| p.into_inner());
+    *state = (loads.map(|loads| (Answer { loads, rules: Vec::new() }, Instant::now())), false);
+}
+
 /// The answer known now. `inline`: with none known, asked on this thread (one asker at a time).
 fn current(inline: bool) -> Option<Answer> {
     let mut state = STATE.lock().unwrap_or_else(|p| p.into_inner());

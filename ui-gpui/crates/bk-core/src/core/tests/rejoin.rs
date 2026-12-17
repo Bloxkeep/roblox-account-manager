@@ -1938,6 +1938,9 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     // Roblox holds the join for its check that the account isn't a bot: the window stays, why is said once, and it isn't
     // rejoined once closed. (With Auto-solve captcha off, as a person may turn it: on, the bot-check suite's.)
     let _ = r.app.vault_mut(|d| d.settings.auto_solve_captcha = false);
+    // Where Roblox's own check page doesn't load (Vietnam's blocked names): Bloxkeep waits, asks and opens again. Set,
+    // not left to this PC's network (its answer came in the middle of these checks).
+    crate::core::roblox_site::pin(Some(false));
     r.new_window();
     let checked_game = r.run(game(920587237));
     set_reply(answer(403, None, None));
@@ -2049,6 +2052,30 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     r.tick().await;
     c.check("manual verification followed by admission reopens the held launch once", r.closing() && q() == 1, q());
     r.clear_closing();
+    // Where Roblox's own check page loads, the check is solved in the Roblox window, which goes on by itself: the held
+    // window isn't closed to open again, nor its join asked every minute.
+    crate::core::roblox_site::pin(Some(true));
+    app.rejoin.check_waits.borrow_mut().clear();
+    app.rejoin.check_held.borrow_mut().clear();
+    r.new_window();
+    r.run(game(920587237));
+    set_reply(answer(200, Some(2), None));
+    questions.store(0, Ordering::SeqCst);
+    r.line(now().plus_secs(-70.0), LAUNCH);
+    r.line(
+        now().plus_secs(-69.0),
+        r#"Error [DFLog::HttpTraceError] HttpResponse(#22 0x1dbb2c53ff8) time:320.8ms (net:320.8ms timeInRetryQueue:0.0ms)status:403  bodySize:82 url:{ "https://gamejoin.roblox.com/v1/join-game" } ip:128.116.97.3 external:0 numberOfTimesRetried:0 challengedByGcs"#,
+    );
+    let begun = Instant::now();
+    while !challenged(r) && begun.elapsed() < Duration::from_secs(15) {
+        app.controller.logs.borrow_mut().poll(&[me]);
+        rt::sleep(Duration::from_millis(200)).await;
+    }
+    r.tick().await;
+    r.tick().await;
+    c.check("…where Roblox's own check page loads: the held window is left to it, not closed or asked about", !r.closing() && q() == 0, q());
+    r.clear_closing();
+    crate::core::roblox_site::pin(Some(false));
     // In the game, the game's own teleport held for Roblox's human check: said at once, the window kept; dropped by
     // Roblox (278) after it, not relaunched into the check.
     r.new_window();
@@ -2208,6 +2235,8 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     r.put_running(play_open);
     *app.rejoin.ask_playability.borrow_mut() = real_playability;
     app.controller.games.borrow_mut().remove(&GATED);
+    // The site's answer known again only by asking.
+    crate::core::roblox_site::pin(None);
 }
 
 /// Windows that end together right after another opened (Multi-Roblox on): Roblox closing them for the new one, unless
