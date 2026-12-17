@@ -1,9 +1,12 @@
 # Privacy policy
 
-Bloxkeep runs on your PC and has no accounts or analytics of its own. It sends nothing about you or your Roblox
-accounts to its developer. What reaches the developer is a feedback message you choose to send and, while Bloxkeep is
-open, an anonymous "open now" note so they can see how many people use it right now, and so every Bloxkeep user can see
-which games Bloxkeep's users play. You can turn that note off in
+Bloxkeep runs on your PC and has no accounts of its own. It never sends your Roblox accounts, their names or ids to
+its developer. What reaches the developer is a feedback message you choose to send, the end of `error.log` (account
+names, ids and secrets removed) when you uninstall Bloxkeep, and, while Bloxkeep is open, an anonymous "open now" note
+so they can see how many people use it right now, and so every Bloxkeep user can see which games Bloxkeep's users play.
+While that note is on, Game stats also sends how it reads a game: the names of the game's numbers with their values
+rounded to three digits, and what you change in **Customize**, so the developer can check how well it picks numbers on
+its own. The note and Game stats' part turn off together in
 **Settings › Bloxkeep › Privacy › Add me to the online count**.
 
 ## What stays on your PC
