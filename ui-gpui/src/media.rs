@@ -76,7 +76,8 @@ pub struct Playing {
     pub title: String,
     pub artist: String,
     pub playing: bool,
-    /// The album's picture, saved as a file the picture loader reads (a path), once Windows gave one.
+    /// The album's picture, saved as a file the picture loader reads (a path), once Windows gave one; for a song the
+    /// music app gives none, an address on the web of the picture found by the song's name (song_cover).
     pub cover: Option<String>,
     /// How loud the music app itself is set in Windows' mixer, 0 to 1 (None when it has no sound session there yet).
     pub volume: Option<f32>,
@@ -151,8 +152,11 @@ mod win {
     use windows::core::Interface;
 
     /// The last song's key and its picture's file, so the picture is read once per song, not every few seconds.
-    /// The song's picture saved (None: none read yet) and when it was last asked for.
-    static COVER: Mutex<Option<(String, Option<String>, std::time::Instant)>> = Mutex::new(None);
+    /// The song's picture saved (None: none read yet), when it was last asked for, and when this song was first read.
+    static COVER: Mutex<Option<(String, Option<String>, std::time::Instant, std::time::Instant)>> = Mutex::new(None);
+    /// A song the music app has given no picture for this long is looked for by its name (song_cover): Spotify's late
+    /// picture comes within a second of the song, measured; some songs never get one.
+    const COVER_BY_NAME: std::time::Duration = std::time::Duration::from_secs(3);
     /// A song without a picture yet is asked again this long after: Spotify names a new song first and gives its
     /// picture a moment later (Windows' own media flyout shows none either meanwhile).
     const COVER_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
@@ -294,16 +298,19 @@ mod win {
         Ok(paused)
     }
 
-    fn cover(s: &Session, key: &str) -> Option<String> {
-        {
+    fn cover(s: &Session, title: &str, artist: &str, key: &str) -> Option<String> {
+        let since = {
             let c = COVER.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some((k, file, asked)) = c.as_ref()
-                && k == key
-                && (file.is_some() || asked.elapsed() < COVER_AGAIN)
-            {
-                return file.clone();
+            match c.as_ref() {
+                Some((k, file, asked, since)) if k == key => {
+                    if file.is_some() || asked.elapsed() < COVER_AGAIN {
+                        return file.clone();
+                    }
+                    *since
+                }
+                _ => std::time::Instant::now(),
             }
-        }
+        };
         let read = || -> windows::core::Result<Option<Vec<u8>>> {
             let props = s.TryGetMediaPropertiesAsync()?.get()?;
             let Ok(thumb) = props.Thumbnail() else { return Ok(None) };
@@ -339,14 +346,17 @@ mod win {
                 None
             }
         };
+        // None from the music app for a while: the picture found by the song's name (an address on the web).
+        let file = file.or_else(|| (since.elapsed() >= COVER_BY_NAME).then(|| crate::song_cover::find(title, artist)).flatten());
         let mut c = COVER.lock().unwrap_or_else(|p| p.into_inner());
-        // The last song's picture file goes when the song changes.
-        if let Some((_, Some(old), _)) = c.as_ref()
+        // The last song's picture file goes when the song changes (one found by name is the web's, not a file here).
+        if let Some((_, Some(old), _, _)) = c.as_ref()
             && Some(old) != file.as_ref()
+            && !old.starts_with("http")
         {
             let _ = std::fs::remove_file(old);
         }
-        *c = Some((key.to_string(), file.clone(), std::time::Instant::now()));
+        *c = Some((key.to_string(), file.clone(), std::time::Instant::now(), since));
         file
     }
 
@@ -380,7 +390,7 @@ mod win {
             let artist = props.Artist()?.to_string();
             let playing = s.GetPlaybackInfo()?.PlaybackStatus()? == Status::Playing;
             let key = format!("{title}\u{1}{artist}");
-            let cover = cover(&s, &key);
+            let cover = cover(&s, &title, &artist, &key);
             Ok(Some(Playing { player, title, artist, playing, cover, volume: volume_of(player), position: position(&s, playing), read: std::time::Instant::now(), said }))
         })();
         got.unwrap_or_else(|e| {

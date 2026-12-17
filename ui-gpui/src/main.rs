@@ -43,6 +43,7 @@ mod images;
 mod kit;
 mod link;
 mod media;
+mod song_cover;
 mod wallpaper_engine;
 mod window_capture;
 mod motion;

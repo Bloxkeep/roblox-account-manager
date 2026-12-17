@@ -21,6 +21,7 @@ stored. The other files in Bloxkeep's data folder, and how they're protected, ar
 | `www.roblox.com` | The browser sign-in window, profiles, and the join link handed to Roblox |
 | `*.rbxcdn.com` | Avatars and game pictures |
 | Roblox's captcha providers (Arkose Labs, HUMAN Security) | Only in the puzzle window, when Roblox asks for a captcha during password sign-in |
+| Apple's iTunes Search (`itunes.apple.com`, pictures from `*.mzstatic.com`) | Only when your music app (Spotify) plays a song without giving Windows its album picture: the song's name and its first artist, and which of Apple's stores to look in (from the song's writing or your PC's region in Windows), to find the album picture. Nothing about you or your accounts |
 | GitHub (`github.com`, `raw.githubusercontent.com`) | Checking for and downloading Bloxkeep updates (can be turned off in **Settings › Bloxkeep**), and reading the Roblox watch's findings about Roblox builds (`multi-status.json`). No account data is sent |
 | Microsoft (`go.microsoft.com`) | Only when WebView2 has to be installed |
 | Cloudflare Quick Tunnel (`trycloudflare.com`) | Only after you start remote viewing in **Accounts › Game monitor**. The temporary link serves the list of Roblox windows and their display names when available, and live video from the Roblox window selected by a viewer. Anyone with the full link can watch. No login credentials are sent. The session ends when you stop it, lock Bloxkeep, quit, or after two hours |
