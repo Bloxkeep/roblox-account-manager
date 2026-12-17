@@ -176,7 +176,7 @@ const L = {
     startTitle: 'Start in three steps',
     start: [
       ['lock.png', 'Set a master password', "It unlocks Bloxkeep and keeps your accounts encrypted. It can't be recovered, so pick one you'll remember."],
-      ['add-account.png', 'Add your accounts', 'Sign in with your phone (recommended), a username and password, or a browser window.'],
+      ['add-account.webp', 'Add your accounts', 'Sign in with your phone (recommended), a username and password, or a browser window.'],
       ['game-picker.png', 'Pick a game and press Play', 'On Accounts, type a game in the bar at the bottom, click accounts to choose them, press Play.'],
     ],
     startLink: 'Getting started, step by step',

@@ -17,7 +17,7 @@ How to add accounts, read their cards, find and select them, and use the account
 
 **Add account** opens **Sign in to Roblox**. The arrow beside it, **Other ways to add**, lists the rest.
 
-<img src="../screenshots/add-account.png" width="760" alt="The Sign in to Roblox dialog: Sign in with your phone (recommended), username and password, and the other ways: browser, cookie, Bloxkeep file">
+<img src="../screenshots/add-account.webp" width="760" alt="The Sign in to Roblox dialog: Sign in with your phone (recommended), username and password, and the other ways: browser, cookie, Bloxkeep file">
 
 | Method | When to use it | Notes |
 |---|---|---|
