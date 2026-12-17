@@ -28,12 +28,37 @@ pub(super) fn all() -> impl Iterator<Item = &'static str> {
     IDS.into_iter().chain(super::scenes_a::IDS).chain(super::scenes_b::IDS).chain(super::scenes_c::IDS).chain(super::scenes_d::IDS).chain(super::scenes_e::IDS).chain(super::scenes_f::IDS).chain(super::scenes_g::IDS)
 }
 
-/// A soft flat cloud, no outline.
+/// A drifting cumulus: one outline (the lobes' upper edge over a flat base), so no lobe shows through
+/// another, and a darker underside where the cloud shades itself.
 pub(super) fn cloud_soft(p: &mut Pen, x: f32, y: f32, s: f32, hex: u32, a: f32) {
-    for (bx, by, br) in [(-0.9, 0.15, 0.42), (-0.4, -0.12, 0.6), (0.2, -0.22, 0.7), (0.8, 0.0, 0.5), (1.25, 0.2, 0.32)] {
-        p.dot(x + bx * s, y + by * s, br * s, hex, a);
+    const LOBES: [(f32, f32, f32); 5] = [(-0.9, 0.15, 0.42), (-0.4, -0.12, 0.6), (0.2, -0.22, 0.7), (0.8, 0.0, 0.5), (1.25, 0.2, 0.32)];
+    const N: usize = 28;
+    let base = y + 0.5 * s;
+    let (x0, x1) = (x - 1.32 * s, x + 1.57 * s);
+    let mut outline: Vec<P> = Vec::with_capacity(N + 3);
+    for i in 0..=N {
+        let u = x0 + (x1 - x0) * i as f32 / N as f32;
+        let top = LOBES
+            .iter()
+            .filter_map(|&(bx, by, br)| {
+                let (dx, r) = (u - (x + bx * s), br * s);
+                (dx.abs() < r).then(|| y + by * s - (r * r - dx * dx).sqrt())
+            })
+            .fold(base, f32::min);
+        outline.push((u, top));
     }
-    p.pill(x + 0.15 * s, y + 0.32 * s, 2.7 * s, 0.55 * s, hex, a);
+    let under: Vec<P> = outline.iter().map(|&(u, top)| (u, top.max(base - 0.22 * s))).chain([(x1, base), (x0, base)]).collect();
+    outline.extend([(x1, base), (x0, base)]);
+    p.shape(&outline, hex, a);
+    p.shape(&under, mix(hex, 0x7a8aa8, 0.28), a * 0.55);
+}
+
+fn mix(a: u32, b: u32, u: f32) -> u32 {
+    let ch = |s: u32| {
+        let (x, y) = (((a >> s) & 0xff) as f32, ((b >> s) & 0xff) as f32);
+        ((x + (y - x) * u).round_ties_even() as u32) << s
+    };
+    ch(16) | ch(8) | ch(0)
 }
 
 /// A few far birds, wings beating.

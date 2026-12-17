@@ -133,20 +133,6 @@ fn md_stream_at(u: f32) -> (f32, f32) {
 
 fn meadow(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let s = w / 1600.;
-    // High wind: thin streaks crossing the sky left to right, each fading in and out on its way.
-    for i in 0..5u32 {
-        let fi = i as f32;
-        let span = w + 900. * k;
-        let x0 = (h(i + 501) * span + t * (26. + 14. * h(i + 502)) * k).rem_euclid(span) - 600. * k;
-        let y0 = (40. + 150. * h(i + 503)) * s;
-        let len = (260. + 260. * h(i + 504)) * k;
-        let life = ((x0 + 600. * k) / span * PI).sin();
-        let pts: Vec<(f32, f32)> = (0..=12).map(|j| {
-            let v = j as f32 / 12.;
-            (x0 + v * len, y0 - (v * PI).sin() * 14. * k + v * 18. * k)
-        }).collect();
-        p.line(&pts, (1.6 + fi * 0.3) * k, 0xffffff, 0.55 * life);
-    }
     birds(p, t * 0.45, w * 0.58, hgt * 0.22, 4, 8. * k, 0x2f5f74, 0.5, 31);
     // Glints running down the stream.
     for i in 0..9u32 {
@@ -157,8 +143,8 @@ fn meadow(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
         p.line(&[(x * s, y * s - 1.5 * k), (x2 * s, y2 * s - 1.5 * k)], 2.2 * k, 0xe8fbff, 0.8 * a);
     }
     // The wild grass in the corner, leaning as gusts pass right to left, and its flowers nodding.
-    const LIGHT: [u32; 5] = [0xf2a531, 0xf7cf4b, 0xb9c94a, 0xe8842c, 0x5f9e3a];
-    const DEEP: [u32; 5] = [0xd9761f, 0xe0a52a, 0x7ea63a, 0xc45a1c, 0x2f6c2a];
+    const LIGHT: [u32; 5] = [0xdcbc62, 0xe6cd6e, 0xb9c94a, 0xd2ab55, 0x5f9e3a];
+    const DEEP: [u32; 5] = [0xa8893c, 0xbb9b43, 0x7ea63a, 0x9c7c34, 0x2f6c2a];
     for i in 0..46u32 {
         let fi = i as f32;
         let bx = 940. + h(i + 540) * 660.;
@@ -195,10 +181,12 @@ fn meadow(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
                 p.dot(top.0, top.1, 3.6 * k, 0x24357a, 1.);
             }
             1 => {
-                p.dot(top.0 - 4.5 * k, top.1, 8. * k, 0xe2401f, 1.);
-                p.dot(top.0 + 4.5 * k, top.1, 8. * k, 0xf05a2a, 1.);
-                p.dot(top.0, top.1 - 3.5 * k, 7. * k, 0xf46a33, 1.);
-                p.dot(top.0, top.1, 2.8 * k, 0x3a1a10, 1.);
+                // A poppy seen from the side: the far petals behind, the near ones forming a cup, lit on the sun's side.
+                let at = |dx: f32, dy: f32| (top.0 + dx * k, top.1 + dy * k);
+                p.shape(&[at(-11., -2.), at(-12., -9.), at(-6., -13.), at(0., -11.), at(6., -13.), at(12., -9.), at(11., -2.), at(0., 1.)], 0xb52a16, 1.);
+                p.shape(&[at(-5., -3.), at(0., -5.5), at(5., -3.), at(0., -1.5)], 0x2a140c, 1.);
+                p.shape(&[at(-12., -1.), at(-11., 6.), at(-5., 10.), at(0., 10.), at(6., 10.), at(11., 6.), at(12., -1.), at(6., -3.), at(0., -2.5), at(-6., -3.)], 0xe8441f, 1.);
+                p.shape(&[at(2., -2.), at(8., -2.), at(12., -1.), at(11., 5.), at(4., 9.), at(7., 4.)], 0xff7d48, 1.);
             }
             _ => {
                 for j in 0..10 {

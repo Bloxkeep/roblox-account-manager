@@ -200,7 +200,7 @@ fn fuji(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     for i in 0..3u32 {
         let fi = i as f32;
         let x = (h(i + 5) * w * 1.4 + t * (5. + 2. * fi) * k).rem_euclid(w + 600. * k) - 300. * k;
-        super::scenes::cloud_soft(p, x, hgt * (0.08 + 0.09 * fi), (34. + 16. * h(i + 9)) * k, 0xffffff, 0.55 - 0.12 * fi);
+        super::scenes::cloud_soft(p, x, hgt * (0.08 + 0.09 * fi), (34. + 16. * h(i + 9)) * k, 0xf0c2cc, 0.35 - 0.08 * fi);
     }
     for i in 0..36u32 {
         let fi = i as f32;
@@ -462,7 +462,7 @@ fn skyislands(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     // The stream's water running down.
     for i in 0..10u32 {
         let y = hgt * 0.51 + (h(i + 40) * hgt * 0.35 + t * 90. * k).rem_euclid(hgt * 0.35);
-        p.pill(w * 0.505 + 5. * k, y, 4. * k, 26. * k, 0xffffff, 0.6 * (1. - (y - hgt * 0.51) / (hgt * 0.35)));
+        p.pill(w * 0.505 + 14. * k, y, 4. * k, 26. * k, 0xffffff, 0.6 * (1. - (y - hgt * 0.51) / (hgt * 0.35)));
     }
     super::scenes::birds(p, t * 0.6, w * 0.55, hgt * 0.2, 5, 8. * k, 0x4a6a80, 0.7, 61);
 }
