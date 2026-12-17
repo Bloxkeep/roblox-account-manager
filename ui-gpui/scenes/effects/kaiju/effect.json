@@ -1,0 +1,88 @@
+{
+ "id": "kaiju",
+ "name": {
+  "en": "Peek-a-kaiju",
+  "vi": "Quái vật ló đầu"
+ },
+ "style": "smooth",
+ "sprites": {
+  "kaiju": {
+   "file": "kaiju.png",
+   "frames": 8,
+   "fps": 6
+  }
+ },
+ "intro": [
+  {
+   "sprite": "kaiju",
+   "z": 3,
+   "size": [
+    0.56
+   ],
+   "keys": [
+    [
+     0,
+     0.5,
+     1.5,
+     1,
+     0
+    ],
+    [
+     1.2,
+     0.5,
+     0.68,
+     1,
+     0
+    ],
+    [
+     1.6,
+     0.5,
+     0.74,
+     1,
+     0
+    ],
+    [
+     2.2,
+     0.5,
+     0.72,
+     1,
+     0
+    ]
+   ]
+  }
+ ],
+ "loop": [
+  {
+   "sprite": "kaiju",
+   "z": 3,
+   "size": [
+    0.56
+   ],
+   "loop": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.72,
+     1,
+     0
+    ],
+    [
+     3,
+     0.5,
+     0.712,
+     1,
+     0
+    ],
+    [
+     6,
+     0.5,
+     0.72,
+     1,
+     0
+    ]
+   ]
+  }
+ ],
+ "notes": "One idea: a big, cute kaiju (56% of the card height, a sticker with a thick white outline) rises from the bottom edge, grips it with both hands and peeks over the card, breathing, looking left and right and blinking. Its bust is cut by the card's bottom edge: the sprite's bottom edge sits on the card's bottom edge (centre y = 0.72)."
+}

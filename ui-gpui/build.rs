@@ -5,6 +5,7 @@ fn main() {
     one_entity_reader();
     no_dead_locks();
     pack_scenes();
+    pack_effects();
     // The window's thread gets 8 MB of stack, not Windows' 1 MB: a deep page is laid out by recursion.
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/STACK:8388608");
@@ -148,4 +149,34 @@ fn pack_scenes() {
             std::fs::write(to.join(&name), gz.finish().expect("gzip")).unwrap_or_else(|e| panic!("OUT_DIR/scenes/{name}: {e}"));
         }
     }
+}
+
+/// The profile effects (scenes/effects/<id>/: effect.json and its sprite strips) listed for effect.rs to build in, as
+/// OUT_DIR/effects.rs: `EFFECTS`, each id with its files by name (a preview left out).
+fn pack_effects() {
+    let root = std::path::Path::new("scenes/effects");
+    println!("cargo:rerun-if-changed=scenes/effects");
+    let mut out = String::from("pub const EFFECTS: &[(&str, &[(&str, &[u8])])] = &[\n");
+    let mut dirs: Vec<_> = std::fs::read_dir(root).map(|l| l.flatten().filter(|e| e.path().is_dir()).collect()).unwrap_or_default();
+    dirs.sort_by_key(|e| e.file_name());
+    for dir in dirs {
+        let id = dir.file_name().to_string_lossy().into_owned();
+        println!("cargo:rerun-if-changed=scenes/effects/{id}");
+        let mut files: Vec<_> = std::fs::read_dir(dir.path()).expect("effect folder").flatten().collect();
+        files.sort_by_key(|e| e.file_name());
+        out += &format!("    ({id:?}, &[\n");
+        for file in files {
+            let name = file.file_name().to_string_lossy().into_owned();
+            if !(name == "effect.json" || name.ends_with(".png")) || name.starts_with("preview") {
+                continue;
+            }
+            println!("cargo:rerun-if-changed=scenes/effects/{id}/{name}");
+            let full = std::fs::canonicalize(file.path()).expect("effect file");
+            out += &format!("        ({name:?}, include_bytes!({:?})),\n", full.to_string_lossy().trim_start_matches(r"\\?\"));
+        }
+        out += "    ]),\n";
+    }
+    out += "];\n";
+    let to = std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("effects.rs");
+    std::fs::write(to, out).expect("OUT_DIR/effects.rs");
 }

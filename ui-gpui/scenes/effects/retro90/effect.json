@@ -1,0 +1,119 @@
+{
+ "id": "retro90",
+ "name": {
+  "en": "Jack-in-the-box",
+  "vi": "Hộp lò xo"
+ },
+ "style": "smooth",
+ "art": "90s toy: flat teal box with memphis zigzag, tin robot on a coil spring, hard outlines, light from the upper left",
+ "notes": "One idea: a big jack-in-the-box (box + robot about 68% of the card height) rises into the middle, its lid flies open and the tin robot springs up, then bobs and wobbles on its spring forever. popper (8 frames at 7 fps: lid trembles, cracks, flies open, head peeks, spring shoots up, wobbles) plays during the intro; bob (6 frames at 6 fps) is the loop. Both share one cell and anchor (cell centre x 0.5, y 0.62), scale 0.01 = hidden. No rotation used (tilts are baked into frames).",
+ "sprites": {
+  "popper": {
+   "file": "popper.png",
+   "frames": 8,
+   "fps": 7
+  },
+  "bob": {
+   "file": "bob.png",
+   "frames": 6,
+   "fps": 6
+  }
+ },
+ "intro": [
+  {
+   "sprite": "popper",
+   "size": [
+    0.72
+   ],
+   "keys": [
+    [
+     0,
+     0.5,
+     1.3,
+     1,
+     0
+    ],
+    [
+     0.4,
+     0.5,
+     0.62,
+     1,
+     0
+    ],
+    [
+     1.14,
+     0.5,
+     0.62,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
+  },
+  {
+   "sprite": "bob",
+   "size": [
+    0.72
+   ],
+   "keys": [
+    [
+     0,
+     0.5,
+     0.62,
+     0.01,
+     0
+    ],
+    [
+     1.13,
+     0.5,
+     0.62,
+     0.01,
+     0
+    ],
+    [
+     1.14,
+     0.5,
+     0.62,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.5,
+     0.62,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
+  }
+ ],
+ "loop": [
+  {
+   "sprite": "bob",
+   "size": [
+    0.72
+   ],
+   "keys": [
+    [
+     0,
+     0.5,
+     0.62,
+     1,
+     0
+    ],
+    [
+     6,
+     0.5,
+     0.62,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 5
+  }
+ ]
+}

@@ -51,6 +51,14 @@ pub(super) fn room_picture(room: &str, backdrop: &str, w: f32, h: f32, cx: &mut 
     Some(img(ImageSource::Render(pic)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).into_any_element())
 }
 
+/// A theme's name: its own words in the language shown, or an effect's from its file (English; Vietnamese for Vietnamese).
+fn theme_name(root: &Root, id: &str) -> String {
+    if crate::effect::is_effect(id) {
+        return crate::effect::name(id, root.i18n.vietnamese).unwrap_or_else(|| id.to_owned());
+    }
+    root.tr(&format!("pf.deco.t.{id}"))
+}
+
 /// The ring worn now: the Roblox frame when they wear one and never picked.
 fn ring_now(user: i64, framed: bool) -> &'static str {
     let picked = deco::pick(user);
@@ -136,8 +144,8 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
         }
         1 => {
             let picked = deco::pick(user);
-            for (i, &(id, _)) in deco::THEMES.iter().enumerate() {
-                let name = root.tr(&format!("pf.deco.t.{id}"));
+            for (i, id) in deco::theme_ids().into_iter().enumerate() {
+                let name = theme_name(root, id);
                 if !found(&name) || !shown_from(false) {
                     continue;
                 }
@@ -172,7 +180,7 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
                     .when_some(backdrop, |d, (src, _)| d.child(img(src).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)));
                 // (A room takes off a theme that is a whole place: it would cover the room.)
                 let place_worn = !picked.season && picked.theme != "none" && !deco::over_room(picked.theme);
-                let note = (id != "none" && place_worn).then(|| root.tr("pf.closet.replacesTheme").replace("{theme}", &root.tr(&format!("pf.deco.t.{}", picked.theme))));
+                let note = (id != "none" && place_worn).then(|| root.tr("pf.closet.replacesTheme").replace("{theme}", &theme_name(root, picked.theme)));
                 grid.push(tile(tab, i, tile_w, on, id == "roblox", name, note, pic, cx, move |user| {
                     let was = deco::pick(user);
                     let theme = if id != "none" && !was.season && !deco::over_room(was.theme) { "none" } else { was.theme };
@@ -440,7 +448,7 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
                 .gap(px(8.))
                 .child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("pf.closet.wear")))
                 .child(worn(0, "pf.closet.frame", root.tr(&format!("pf.deco.r.{ring}")), ring_pic, 0, (ring != "none").then_some(ring == "roblox"), cx))
-                .child(worn(1, "pf.closet.deco", root.tr(&format!("pf.deco.t.{theme}")), div().size_full().bg(rgb(0x221d29)).child(deco::theme_still(theme, 0.2)).into_any_element(), 1, (theme != "none").then_some(false), cx))
+                .child(worn(1, "pf.closet.deco", theme_name(root, theme), div().size_full().bg(rgb(0x221d29)).child(deco::theme_still(theme, 0.2)).into_any_element(), 1, (theme != "none").then_some(false), cx))
                 .child(worn(
                     2,
                     "pf.closet.room",
@@ -474,7 +482,7 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
                                     .flex()
                                     .flex_col()
                                     .gap(px(1.))
-                                    .child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(root.tr("pf.closet.goesWith").replace("{theme}", &root.tr(&format!("pf.deco.t.{theme}")))))
+                                    .child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(root.tr("pf.closet.goesWith").replace("{theme}", &theme_name(root, theme))))
                                     .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(root.tr(&format!("pf.deco.r.{set}")))),
                             )
                             .child(Button::new("pf-closet-set", root.tr("pf.closet.wearSet")).small().primary().on_click(cx.listener(move |_, _, _, cx| {

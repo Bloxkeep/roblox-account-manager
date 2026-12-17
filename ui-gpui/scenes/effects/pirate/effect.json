@@ -1,0 +1,209 @@
+{
+ "id": "pirate",
+ "name": {
+  "en": "Ship breaking through",
+  "vi": "Tàu xé sóng"
+ },
+ "style": "smooth",
+ "sprites": {
+  "ship": {
+   "file": "ship.png",
+   "frames": 6,
+   "fps": 4
+  },
+  "sea": {
+   "file": "sea.png",
+   "frames": 4,
+   "fps": 5
+  }
+ },
+ "intro": [
+  {
+   "sprite": "sea",
+   "fill": true,
+   "z": 1,
+   "opacity": 0.85,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.9,
+     1,
+     0
+    ],
+    [
+     1.6,
+     0.5,
+     0.42,
+     1,
+     0
+    ],
+    [
+     2.6,
+     0.5,
+     0.42,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "ship",
+   "z": 3,
+   "size": [
+    0.5
+   ],
+   "keys": [
+    [
+     0,
+     0.5,
+     1.5,
+     1,
+     0
+    ],
+    [
+     1.7,
+     0.5,
+     0.43,
+     1,
+     0
+    ],
+    [
+     2.1,
+     0.5,
+     0.4,
+     1,
+     0
+    ],
+    [
+     2.6,
+     0.5,
+     0.43,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "sea",
+   "fill": true,
+   "z": 5,
+   "keys": [
+    [
+     0,
+     0.5,
+     1.0,
+     1,
+     0
+    ],
+    [
+     1.3,
+     0.5,
+     0.5,
+     1,
+     0
+    ],
+    [
+     2.6,
+     0.5,
+     0.5,
+     1,
+     0
+    ]
+   ]
+  }
+ ],
+ "loop": [
+  {
+   "sprite": "sea",
+   "fill": true,
+   "z": 1,
+   "opacity": 0.85,
+   "loop": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.42,
+     1,
+     0
+    ],
+    [
+     3,
+     0.5,
+     0.4,
+     1,
+     0
+    ],
+    [
+     6,
+     0.5,
+     0.42,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "ship",
+   "z": 3,
+   "size": [
+    0.5
+   ],
+   "loop": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.43,
+     1,
+     0
+    ],
+    [
+     3,
+     0.5,
+     0.41,
+     1,
+     0
+    ],
+    [
+     6,
+     0.5,
+     0.43,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "sea",
+   "fill": true,
+   "z": 5,
+   "loop": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.5,
+     1,
+     0
+    ],
+    [
+     3,
+     0.5,
+     0.51,
+     1,
+     0
+    ],
+    [
+     6,
+     0.5,
+     0.5,
+     1,
+     0
+    ]
+   ]
+  }
+ ],
+ "notes": "One idea: a big pirate ship (50% of the card height) pushes up through the bottom of the card while breaking waves roll along the full width (two `fill` layers of the same wave strip, back and front). The ship's 6 frames pitch in the swell; the wave strip's 4 frames scroll by one quarter of the wave period each, so it loops cleanly."
+}

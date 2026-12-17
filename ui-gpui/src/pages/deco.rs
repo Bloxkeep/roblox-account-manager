@@ -57,7 +57,7 @@ pub const RINGS: [&str; 27] = [
 /// The rooms: a picture of a room behind the profile, in the banner's place: still ones drawn as scenes/room-<id>.svg,
 /// moving pixel ones as scenes/pixel/room-<id>.png (pixel_room.rs). "roblox" is
 /// the avatar background they put on in Roblox (Roblox's, seen everywhere): offered only to an account that has one.
-pub const ROOMS: [&str; 9] = ["none", "roblox", "attic", "closet", "bedroom", "gaming", "library", "cafe", "greenhouse"];
+pub const ROOMS: [&str; 13] = ["none", "roblox", "attic", "cabin", "arcade", "space", "aquarium", "closet", "bedroom", "gaming", "library", "cafe", "greenhouse"];
 
 /// The themes that are a whole place (a sky, a sea, a stage) with nothing that moves in front of one: worn instead of
 /// a room, not over it.
@@ -111,11 +111,16 @@ fn known(list: &[&'static str], v: Option<&str>) -> Option<&'static str> {
     v.and_then(|v| list.iter().copied().find(|t| *t == v))
 }
 
+/// Every theme id: the drawn themes, then the effects (scenes/effects).
+pub fn theme_ids() -> Vec<&'static str> {
+    THEMES.iter().map(|t| t.0).chain(crate::effect::ids()).collect()
+}
+
 pub fn pick(user: i64) -> Pick {
     #[cfg(feature = "shot")]
     if let Ok(v) = std::env::var("BLOXKEEP_SHOT_DECO") {
         let mut it = v.split('|');
-        let theme = known(&THEMES.map(|t| t.0), it.next()).unwrap_or("none");
+        let theme = known(&theme_ids(), it.next()).unwrap_or("none");
         let ring = known(&RINGS, it.next()).unwrap_or("none");
         let room = known(&ROOMS, it.next()).unwrap_or("none");
         return Pick { theme, ring, room, season: false };
@@ -125,7 +130,7 @@ pub fn pick(user: i64) -> Pick {
     let old_ring = crate::prefs::get(&format!("profileRing:{user}")).and_then(|v| v.as_bool()).unwrap_or(false);
     let Some(kept) = kept else { return Pick { theme: "none", ring: if old_ring { "classic" } else { "none" }, room: "none", season: false } };
     Pick {
-        theme: known(&THEMES.map(|t| t.0), kept.get("theme").and_then(|v| v.as_str())).unwrap_or("none"),
+        theme: known(&theme_ids(), kept.get("theme").and_then(|v| v.as_str())).unwrap_or("none"),
         ring: known(&RINGS, kept.get("ring").and_then(|v| v.as_str())).unwrap_or("none"),
         room: known(&ROOMS, kept.get("room").and_then(|v| v.as_str())).unwrap_or("none"),
         season: kept.get("season").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -688,6 +693,9 @@ fn draw(theme: &str, s: &mut Sim, p: &mut Pen, t: f32, dt: f32, w: f32, h: f32, 
 /// a theme that is all place.
 pub fn theme(key: impl Into<SharedString>, theme: &'static str, k: f32, scene: bool) -> AnyElement {
     let key: SharedString = key.into();
+    if crate::effect::is_effect(theme) {
+        return crate::effect::view(&key, theme, true);
+    }
     crate::motion::here(move |bounds, _, window, _| {
         if theme == "none" || (!scene && !over_room(theme)) {
             return false;
@@ -912,6 +920,9 @@ const STILL_AT: f32 = 6.;
 /// The theme standing still in a box (a picker's tile not under the mouse): painted once with the page, not anew at each
 /// frame, and the same each time (its things laid from a fixed seed).
 pub fn theme_still(theme: &'static str, k: f32) -> AnyElement {
+    if crate::effect::is_effect(theme) {
+        return crate::effect::view(&format!("still-{theme}"), theme, false);
+    }
     canvas(|_, _, _| (), move |bounds, _, window, _| {
         if theme == "none" {
             return;

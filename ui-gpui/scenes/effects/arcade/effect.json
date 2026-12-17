@@ -1,0 +1,251 @@
+{
+ "id": "arcade",
+ "name": {
+  "en": "Boss descent",
+  "vi": "Tàu trùm hạ xuống"
+ },
+ "style": "pixel",
+ "sprites": {
+  "boss": {
+   "file": "boss.png",
+   "frames": 4,
+   "fps": 8
+  },
+  "star": {
+   "file": "star.png",
+   "frames": 3,
+   "fps": 4
+  }
+ },
+ "intro": [
+  {
+   "sprite": "boss",
+   "z": 3,
+   "size": [
+    0.47
+   ],
+   "keys": [
+    [
+     0,
+     0.5,
+     -0.4,
+     1,
+     0
+    ],
+    [
+     1.5,
+     0.5,
+     0.52,
+     1,
+     0
+    ],
+    [
+     1.8,
+     0.5,
+     0.47,
+     1,
+     0
+    ],
+    [
+     2.2,
+     0.5,
+     0.5,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "star",
+   "count": 16,
+   "from": "area",
+   "move": "fall",
+   "speed": [
+    0.05,
+    0.09
+   ],
+   "size": [
+    0.028,
+    0.028
+   ],
+   "life": [
+    2.2,
+    2.2
+   ],
+   "delay": [
+    0,
+    0
+   ],
+   "fade": false,
+   "z": 0
+  },
+  {
+   "sprite": "star",
+   "count": 9,
+   "from": "area",
+   "move": "fall",
+   "speed": [
+    0.14,
+    0.2
+   ],
+   "size": [
+    0.028,
+    0.028
+   ],
+   "life": [
+    2.2,
+    2.2
+   ],
+   "delay": [
+    0,
+    0
+   ],
+   "fade": false,
+   "z": 1
+  },
+  {
+   "sprite": "star",
+   "count": 5,
+   "from": "area",
+   "move": "fall",
+   "speed": [
+    0.4,
+    0.55
+   ],
+   "size": [
+    0.056,
+    0.056
+   ],
+   "life": [
+    2.2,
+    2.2
+   ],
+   "delay": [
+    0,
+    0
+   ],
+   "fade": false,
+   "z": 4
+  }
+ ],
+ "loop": [
+  {
+   "sprite": "boss",
+   "z": 3,
+   "size": [
+    0.47
+   ],
+   "loop": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.5,
+     1,
+     0
+    ],
+    [
+     2,
+     0.52,
+     0.47,
+     1,
+     0
+    ],
+    [
+     4,
+     0.5,
+     0.5,
+     1,
+     0
+    ],
+    [
+     6,
+     0.48,
+     0.53,
+     1,
+     0
+    ],
+    [
+     8,
+     0.5,
+     0.5,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "star",
+   "count": 16,
+   "from": "area",
+   "move": "fall",
+   "speed": [
+    0.05,
+    0.09
+   ],
+   "size": [
+    0.028,
+    0.028
+   ],
+   "life": [
+    3,
+    6
+   ],
+   "delay": [
+    0,
+    0
+   ],
+   "fade": false,
+   "z": 0
+  },
+  {
+   "sprite": "star",
+   "count": 9,
+   "from": "area",
+   "move": "fall",
+   "speed": [
+    0.14,
+    0.2
+   ],
+   "size": [
+    0.028,
+    0.028
+   ],
+   "life": [
+    3,
+    6
+   ],
+   "delay": [
+    0,
+    0
+   ],
+   "fade": false,
+   "z": 1
+  },
+  {
+   "sprite": "star",
+   "count": 5,
+   "from": "area",
+   "move": "fall",
+   "speed": [
+    0.4,
+    0.55
+   ],
+   "size": [
+    0.056,
+    0.056
+   ],
+   "life": [
+    3,
+    6
+   ],
+   "delay": [
+    0,
+    0
+   ],
+   "fade": false,
+   "z": 4
+  }
+ ],
+ "notes": "One idea: a big pixel boss (cyclops carrier, 100 px tall, shown at 47% = 47% of the card) descends over a starfield that fills the card (three speeds of falling stars). Pixel sprites at 1:1; `size` = frame height / 180. Loop: the boss hovers and drifts."
+}

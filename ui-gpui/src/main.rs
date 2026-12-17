@@ -50,6 +50,7 @@ mod itemwatch;
 mod launcher_icons;
 mod prefs;
 mod pages;
+mod effect;
 mod pixel_room;
 mod scene;
 mod live;

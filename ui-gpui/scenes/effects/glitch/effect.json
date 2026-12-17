@@ -1,0 +1,245 @@
+{
+ "id": "glitch",
+ "name": {
+  "en": "Bug in the signal",
+  "vi": "Bọ trong sóng nhiễu"
+ },
+ "style": "smooth",
+ "art": "vector glitch: RGB-split ghost shells, scanlines, displaced colour bars, one light from the upper left",
+ "notes": "One idea: the whole card breaks up with signal glitches (fill sprites: fill_burst 2 dense frames in the intro, fill_calm 3 frames in the loop: scanlines plus displaced colour bars, mostly at the edges so the text stays readable) and a big beetle (about 60% of the card height) crawls out of the noise. bug (6 frames, walk cycle; frames 1 and 4 flash an RGB split) is drawn facing right; layers with flip=true face left. Intro: it crawls in from the right edge to the centre. Loop (20 s): left-facing walk 0.5->0.32 (0-5 s), right-facing walk 0.32->0.68 (5-15 s), left-facing walk 0.68->0.5 (15-20 s). scale 0.01 = hidden. No rotation used.",
+ "sprites": {
+  "bug": {
+   "file": "bug.png",
+   "frames": 6,
+   "fps": 8
+  },
+  "fill_calm": {
+   "file": "fill_calm.png",
+   "frames": 3,
+   "fps": 6
+  },
+  "fill_burst": {
+   "file": "fill_burst.png",
+   "frames": 2,
+   "fps": 14
+  }
+ },
+ "intro": [
+  {
+   "sprite": "fill_burst",
+   "fill": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.5,
+     1,
+     0
+    ],
+    [
+     1.3,
+     0.5,
+     0.5,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "fade": true,
+   "opacity": 0.95,
+   "z": 1
+  },
+  {
+   "sprite": "fill_calm",
+   "fill": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     0.9,
+     0.5,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     1.0,
+     0.5,
+     0.5,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.5,
+     0.5,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "opacity": 0.85,
+   "z": 1
+  },
+  {
+   "sprite": "bug",
+   "size": [
+    0.8
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     1.35,
+     0.68,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.5,
+     0.68,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
+  }
+ ],
+ "loop": [
+  {
+   "sprite": "fill_calm",
+   "fill": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.5,
+     1,
+     0
+    ],
+    [
+     6,
+     0.5,
+     0.5,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "opacity": 0.85,
+   "z": 1
+  },
+  {
+   "sprite": "bug",
+   "size": [
+    0.8
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.68,
+     1,
+     0
+    ],
+    [
+     5,
+     0.32,
+     0.68,
+     1,
+     0
+    ],
+    [
+     5,
+     0.68,
+     0.68,
+     0.01,
+     0
+    ],
+    [
+     14.99,
+     0.68,
+     0.68,
+     0.01,
+     0
+    ],
+    [
+     15,
+     0.68,
+     0.68,
+     1,
+     0
+    ],
+    [
+     20,
+     0.5,
+     0.68,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 5
+  },
+  {
+   "sprite": "bug",
+   "size": [
+    0.8
+   ],
+   "keys": [
+    [
+     0.0,
+     0.32,
+     0.68,
+     0.01,
+     0
+    ],
+    [
+     4.99,
+     0.32,
+     0.68,
+     0.01,
+     0
+    ],
+    [
+     5,
+     0.32,
+     0.68,
+     1,
+     0
+    ],
+    [
+     15,
+     0.68,
+     0.68,
+     1,
+     0
+    ],
+    [
+     15.01,
+     0.68,
+     0.68,
+     0.01,
+     0
+    ],
+    [
+     20,
+     0.68,
+     0.68,
+     0.01,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 5
+  }
+ ]
+}

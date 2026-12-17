@@ -1,0 +1,224 @@
+{
+ "id": "ember",
+ "name": {
+  "en": "Cinder hare",
+  "vi": "Thỏ tro tàn"
+ },
+ "style": "smooth",
+ "art": "linocut: flat fire shapes, hard ink outline, cream gouge cuts",
+ "notes": "One idea: a big flame hare (60% of the card height) leaps in from the right and sits in the middle, ears, tail and chest fur flickering. hare_leap (8 frames) flies the arc 0..1.5 s; hare_sit (6 frames) is parked off the card until 1.5 s (two equal keys), then sits at the same cell centre. Strips: leap 8 x 612x576, sit 6 x 612x576. No rotation used.",
+ "sprites": {
+  "hare_leap": {
+   "file": "hare_leap.png",
+   "frames": 8,
+   "fps": 11
+  },
+  "hare_sit": {
+   "file": "hare_sit.png",
+   "frames": 6,
+   "fps": 7
+  },
+  "chip": {
+   "file": "chip.png",
+   "frames": 4,
+   "fps": 8
+  },
+  "ash": {
+   "file": "ash.png",
+   "frames": 3,
+   "fps": 4
+  }
+ },
+ "intro": [
+  {
+   "sprite": "hare_leap",
+   "size": [
+    0.8
+   ],
+   "keys": [
+    [
+     0,
+     1.3,
+     0.25,
+     1,
+     0
+    ],
+    [
+     0.6,
+     1.0,
+     0.0,
+     1,
+     0
+    ],
+    [
+     1.05,
+     0.72,
+     0.3,
+     1,
+     0
+    ],
+    [
+     1.5,
+     0.5,
+     0.6,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
+  },
+  {
+   "sprite": "hare_sit",
+   "size": [
+    0.8
+   ],
+   "keys": [
+    [
+     0,
+     1.8,
+     0.6,
+     1,
+     0
+    ],
+    [
+     1.49,
+     1.8,
+     0.6,
+     1,
+     0
+    ],
+    [
+     1.5,
+     0.5,
+     0.6,
+     1,
+     0
+    ],
+    [
+     2.5,
+     0.5,
+     0.6,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
+  },
+  {
+   "sprite": "chip",
+   "count": 14,
+   "from": "bottom",
+   "x": [
+    0.3,
+    0.7
+   ],
+   "move": "rise",
+   "speed": [
+    0.3,
+    0.55
+   ],
+   "size": [
+    0.05,
+    0.09
+   ],
+   "life": [
+    1.0,
+    1.3
+   ],
+   "delay": [
+    1.3,
+    1.4
+   ],
+   "sway": 0.03,
+   "fade": true,
+   "z": 6
+  }
+ ],
+ "loop": [
+  {
+   "sprite": "hare_sit",
+   "size": [
+    0.8
+   ],
+   "keys": [
+    [
+     0,
+     0.5,
+     0.6,
+     1,
+     0
+    ],
+    [
+     6,
+     0.5,
+     0.6,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 5
+  },
+  {
+   "sprite": "chip",
+   "count": 9,
+   "from": "bottom",
+   "x": [
+    0.28,
+    0.72
+   ],
+   "move": "rise",
+   "speed": [
+    0.1,
+    0.22
+   ],
+   "size": [
+    0.04,
+    0.07
+   ],
+   "life": [
+    3,
+    5
+   ],
+   "delay": [
+    0,
+    4
+   ],
+   "sway": 0.03,
+   "fade": true,
+   "flip": true,
+   "z": 6
+  },
+  {
+   "sprite": "ash",
+   "count": 6,
+   "from": "top",
+   "x": [
+    0.2,
+    0.8
+   ],
+   "move": "fall",
+   "speed": [
+    0.05,
+    0.1
+   ],
+   "size": [
+    0.05,
+    0.07
+   ],
+   "life": [
+    4,
+    6
+   ],
+   "delay": [
+    0,
+    5
+   ],
+   "sway": 0.03,
+   "fade": true,
+   "z": 1
+  }
+ ]
+}

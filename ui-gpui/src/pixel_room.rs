@@ -15,7 +15,13 @@ use image::{AnimationDecoder, RgbaImage};
 use crate::shell::Root;
 
 /// The rooms drawn in pixels, by id, and their files.
-const FILES: [(&str, &[u8]); 1] = [("attic", include_bytes!("../scenes/pixel/room-attic.png"))];
+const FILES: [(&str, &[u8]); 5] = [
+    ("attic", include_bytes!("../scenes/pixel/room-attic.png")),
+    ("cabin", include_bytes!("../scenes/pixel/room-cabin.png")),
+    ("arcade", include_bytes!("../scenes/pixel/room-arcade.png")),
+    ("space", include_bytes!("../scenes/pixel/room-space.png")),
+    ("aquarium", include_bytes!("../scenes/pixel/room-aquarium.png")),
+];
 
 /// How much a room's pixels are enlarged when it is read (480×180 → 1920×720, the size the drawn rooms are made at).
 const SCALE: u32 = 4;

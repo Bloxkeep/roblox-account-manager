@@ -1,0 +1,988 @@
+{
+ "id": "frost",
+ "name": {
+  "en": "Ice frame",
+  "vi": "Khung băng"
+ },
+ "style": "smooth",
+ "art": "faceted ice: flat facets, light from the upper left, hard dark-blue edges",
+ "notes": "One idea: crystals grow in from every edge until the card is framed in ice; a clear pane (pane = fill sprite with soft diagonal sheens) stays in the middle. top/bottom: hanging/standing crystal rows (480x260 cells), side: crystals pointing inward from the left edge (260x480, flip for the right edge), corner_t/corner_b: big corner masses (360x360, flip for the right corners). Each strip has 3 frames that only move a white glint. Intro: each piece slides in from outside the card, staggered (this reads as growing out of the border). No rotation used. Positions are tuned for the wide card; on the tall card the same pieces overlap more and the frame gets denser.",
+ "sprites": {
+  "top": {
+   "file": "top.png",
+   "frames": 3,
+   "fps": 2
+  },
+  "bottom": {
+   "file": "bottom.png",
+   "frames": 3,
+   "fps": 2
+  },
+  "side": {
+   "file": "side.png",
+   "frames": 3,
+   "fps": 2
+  },
+  "corner_t": {
+   "file": "corner_t.png",
+   "frames": 3,
+   "fps": 2
+  },
+  "corner_b": {
+   "file": "corner_b.png",
+   "frames": 3,
+   "fps": 2
+  },
+  "pane": {
+   "file": "pane.png",
+   "frames": 2,
+   "fps": 0.5
+  }
+ },
+ "intro": [
+  {
+   "sprite": "pane",
+   "fill": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.5,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.5,
+     0.5,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "opacity": 0.7,
+   "z": 0
+  },
+  {
+   "sprite": "top",
+   "size": [
+    0.361
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.125,
+     -0.3,
+     1,
+     0
+    ],
+    [
+     0.0,
+     0.125,
+     -0.3,
+     1,
+     0
+    ],
+    [
+     1.0,
+     0.125,
+     0.1806,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.125,
+     0.1806,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "bottom",
+   "size": [
+    0.361
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.125,
+     1.3,
+     1,
+     0
+    ],
+    [
+     0.07,
+     0.125,
+     1.3,
+     1,
+     0
+    ],
+    [
+     1.07,
+     0.125,
+     0.8194,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.125,
+     0.8194,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "top",
+   "size": [
+    0.361
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.375,
+     -0.3,
+     1,
+     0
+    ],
+    [
+     0.15,
+     0.375,
+     -0.3,
+     1,
+     0
+    ],
+    [
+     1.15,
+     0.375,
+     0.1806,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.375,
+     0.1806,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "bottom",
+   "size": [
+    0.361
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.375,
+     1.3,
+     1,
+     0
+    ],
+    [
+     0.22,
+     0.375,
+     1.3,
+     1,
+     0
+    ],
+    [
+     1.22,
+     0.375,
+     0.8194,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.375,
+     0.8194,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "top",
+   "size": [
+    0.361
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.625,
+     -0.3,
+     1,
+     0
+    ],
+    [
+     0.3,
+     0.625,
+     -0.3,
+     1,
+     0
+    ],
+    [
+     1.3,
+     0.625,
+     0.1806,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.625,
+     0.1806,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "bottom",
+   "size": [
+    0.361
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.625,
+     1.3,
+     1,
+     0
+    ],
+    [
+     0.37,
+     0.625,
+     1.3,
+     1,
+     0
+    ],
+    [
+     1.37,
+     0.625,
+     0.8194,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.625,
+     0.8194,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "top",
+   "size": [
+    0.361
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.875,
+     -0.3,
+     1,
+     0
+    ],
+    [
+     0.45,
+     0.875,
+     -0.3,
+     1,
+     0
+    ],
+    [
+     1.45,
+     0.875,
+     0.1806,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.875,
+     0.1806,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "bottom",
+   "size": [
+    0.361
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.875,
+     1.3,
+     1,
+     0
+    ],
+    [
+     0.52,
+     0.875,
+     1.3,
+     1,
+     0
+    ],
+    [
+     1.52,
+     0.875,
+     0.8194,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.875,
+     0.8194,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "side",
+   "size": [
+    0.5
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     -0.15,
+     0.5,
+     1,
+     0
+    ],
+    [
+     0.5,
+     -0.15,
+     0.5,
+     1,
+     0
+    ],
+    [
+     1.5,
+     0.04,
+     0.5,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.04,
+     0.5,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "side",
+   "size": [
+    0.5
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     1.15,
+     0.5,
+     1,
+     0
+    ],
+    [
+     0.6,
+     1.15,
+     0.5,
+     1,
+     0
+    ],
+    [
+     1.6,
+     0.96,
+     0.5,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.96,
+     0.5,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "corner_t",
+   "size": [
+    0.5
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     -0.1,
+     -0.2,
+     1,
+     0
+    ],
+    [
+     0.2,
+     -0.1,
+     -0.2,
+     1,
+     0
+    ],
+    [
+     1.2,
+     0.094,
+     0.25,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.094,
+     0.25,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "corner_t",
+   "size": [
+    0.5
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     1.1,
+     -0.2,
+     1,
+     0
+    ],
+    [
+     0.3,
+     1.1,
+     -0.2,
+     1,
+     0
+    ],
+    [
+     1.3,
+     0.906,
+     0.25,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.906,
+     0.25,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "corner_b",
+   "size": [
+    0.5
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     -0.1,
+     1.2,
+     1,
+     0
+    ],
+    [
+     0.4,
+     -0.1,
+     1.2,
+     1,
+     0
+    ],
+    [
+     1.4,
+     0.094,
+     0.75,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.094,
+     0.75,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  },
+  {
+   "sprite": "corner_b",
+   "size": [
+    0.5
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     1.1,
+     1.2,
+     1,
+     0
+    ],
+    [
+     0.5,
+     1.1,
+     1.2,
+     1,
+     0
+    ],
+    [
+     1.5,
+     0.906,
+     0.75,
+     1,
+     0
+    ],
+    [
+     2.4,
+     0.906,
+     0.75,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 3
+  }
+ ],
+ "loop": [
+  {
+   "sprite": "pane",
+   "fill": true,
+   "keys": [
+    [
+     0,
+     0.5,
+     0.5,
+     1,
+     0
+    ],
+    [
+     8,
+     0.5,
+     0.5,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "opacity": 0.7,
+   "z": 0
+  },
+  {
+   "sprite": "top",
+   "size": [
+    0.361
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.125,
+     0.1806,
+     1,
+     0
+    ],
+    [
+     8,
+     0.125,
+     0.1806,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "bottom",
+   "size": [
+    0.361
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.125,
+     0.8194,
+     1,
+     0
+    ],
+    [
+     8,
+     0.125,
+     0.8194,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "top",
+   "size": [
+    0.361
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.375,
+     0.1806,
+     1,
+     0
+    ],
+    [
+     8,
+     0.375,
+     0.1806,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "bottom",
+   "size": [
+    0.361
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.375,
+     0.8194,
+     1,
+     0
+    ],
+    [
+     8,
+     0.375,
+     0.8194,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "top",
+   "size": [
+    0.361
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.625,
+     0.1806,
+     1,
+     0
+    ],
+    [
+     8,
+     0.625,
+     0.1806,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "bottom",
+   "size": [
+    0.361
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.625,
+     0.8194,
+     1,
+     0
+    ],
+    [
+     8,
+     0.625,
+     0.8194,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "top",
+   "size": [
+    0.361
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.875,
+     0.1806,
+     1,
+     0
+    ],
+    [
+     8,
+     0.875,
+     0.1806,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "bottom",
+   "size": [
+    0.361
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.875,
+     0.8194,
+     1,
+     0
+    ],
+    [
+     8,
+     0.875,
+     0.8194,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "side",
+   "size": [
+    0.5
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.04,
+     0.5,
+     1,
+     0
+    ],
+    [
+     8,
+     0.04,
+     0.5,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "side",
+   "size": [
+    0.5
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.96,
+     0.5,
+     1,
+     0
+    ],
+    [
+     8,
+     0.96,
+     0.5,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "corner_t",
+   "size": [
+    0.5
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.094,
+     0.25,
+     1,
+     0
+    ],
+    [
+     8,
+     0.094,
+     0.25,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "corner_t",
+   "size": [
+    0.5
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.906,
+     0.25,
+     1,
+     0
+    ],
+    [
+     8,
+     0.906,
+     0.25,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "corner_b",
+   "size": [
+    0.5
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.094,
+     0.75,
+     1,
+     0
+    ],
+    [
+     8,
+     0.094,
+     0.75,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  },
+  {
+   "sprite": "corner_b",
+   "size": [
+    0.5
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.906,
+     0.75,
+     1,
+     0
+    ],
+    [
+     8,
+     0.906,
+     0.75,
+     1,
+     0
+    ]
+   ],
+   "loop": true,
+   "z": 3
+  }
+ ]
+}
