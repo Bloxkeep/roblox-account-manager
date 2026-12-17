@@ -20,11 +20,13 @@ pub(crate) fn record(p: &mut Pen, x: f32, y: f32, s: f32, t: f32, ow: f32) {
 
 pub(crate) fn th_music(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let ow = 2.2 * k;
-    p.grad(0., 0., w, hgt, 180., (0x1a1040, 0.8), (0x3a1660, 0.6));
-    for (i, &c) in [0xff5a8au32, 0x4fc3f7, 0xb57bff].iter().enumerate() {
-        let fi = i as f32;
-        let a = -PI / 2. + (t * 0.6 + fi * 2.1).sin() * 0.5;
-        p.ray(w * (0.35 + 0.25 * fi), hgt + 10. * k, a, hgt * 1.4, 0.18, c, 0.1);
+    if p.scene {
+        p.grad(0., 0., w, hgt, 180., (0x1a1040, 0.8), (0x3a1660, 0.6));
+        for (i, &c) in [0xff5a8au32, 0x4fc3f7, 0xb57bff].iter().enumerate() {
+            let fi = i as f32;
+            let a = -PI / 2. + (t * 0.6 + fi * 2.1).sin() * 0.5;
+            p.ray(w * (0.35 + 0.25 * fi), hgt + 10. * k, a, hgt * 1.4, 0.18, c, 0.1);
+        }
     }
     // a staff of five lines waving across, notes riding it to the left
     let base = hgt * 0.36;
@@ -42,22 +44,24 @@ pub(crate) fn th_music(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
         let y = wave(x) + (h(i + 9) * 4. - 2.) * 9. * k + 10. * k;
         note(p, x, y, (32. + 6. * (i % 2) as f32) * k, i % 2, NOTE[i as usize % 5], ow, 0.95);
     }
-    // the equaliser along the foot
-    let n = (w / (14. * k)) as u32;
-    for i in 0..n {
-        let fi = i as f32;
-        let x = fi * 14. * k + 7. * k;
-        let hh = (10. + 60. * (t * (2.2 + h(i) * 2.5) + fi * 0.7).sin().abs() * (0.5 + 0.5 * (fi * 0.21 + t * 0.5).sin())) * k;
-        let c = NOTE[(i / 6) as usize % 5];
-        p.rect(x - 5. * k, hgt - hh, 10. * k, hh, c, 0.85);
-        p.rect(x - 5. * k, hgt - hh, 10. * k, 3. * k, 0xffffff, 0.5);
+    if p.scene {
+        // the equaliser along the foot
+        let n = (w / (14. * k)) as u32;
+        for i in 0..n {
+            let fi = i as f32;
+            let x = fi * 14. * k + 7. * k;
+            let hh = (10. + 60. * (t * (2.2 + h(i) * 2.5) + fi * 0.7).sin().abs() * (0.5 + 0.5 * (fi * 0.21 + t * 0.5).sin())) * k;
+            let c = NOTE[(i / 6) as usize % 5];
+            p.rect(x - 5. * k, hgt - hh, 10. * k, hh, c, 0.85);
+            p.rect(x - 5. * k, hgt - hh, 10. * k, 3. * k, 0xffffff, 0.5);
+        }
+        record(p, w - 300. * k, 140. * k, 90. * k, t, ow);
+        // the tone arm resting on it
+        let arm = [(w - 190. * k, 60. * k), (w - 200. * k, 170. * k), (w - 255. * k, 190. * k)];
+        p.line(&arm, 9. * k, RIM, 1.);
+        p.line(&arm, 5. * k, 0xc9ced8, 1.);
+        ring_dot(p, w - 190. * k, 60. * k, 12. * k, 0x8a93a4, ow, 1.);
     }
-    record(p, w - 300. * k, 140. * k, 90. * k, t, ow);
-    // the tone arm resting on it
-    let arm = [(w - 190. * k, 60. * k), (w - 200. * k, 170. * k), (w - 255. * k, 190. * k)];
-    p.line(&arm, 9. * k, RIM, 1.);
-    p.line(&arm, 5. * k, 0xc9ced8, 1.);
-    ring_dot(p, w - 190. * k, 60. * k, 12. * k, 0x8a93a4, ow, 1.);
     for i in 0..14u32 {
         let a = (t * 2.2 + i as f32 * 1.9).sin().max(0.);
         p.twinkle(h(i + 300) * w, h(i + 400) * hgt * 0.6, (3. + 5. * a) * k, 0xfff4c8, a);
@@ -95,19 +99,21 @@ pub(crate) fn hive(p: &mut Pen, x: f32, y: f32, s: f32, ow: f32) {
 
 pub(crate) fn th_garden(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let ow = 2.2 * k;
-    p.grad(0., 0., w, hgt, 180., (0x7fd0ff, 0.75), (0xd8f5c8, 0.7));
-    p.glow(w * 0.5, -20. * k, w * 0.3, 0xfff3b0, 0.4);
-    p.hills(w, hgt - 70. * k, 14. * k, 1.3, 0.5, hgt, 0x8fd16a, 0.9);
-    p.hills(w, hgt - 38. * k, 9. * k, 2.1, 2.2, hgt, 0x5fb84f, 1.);
-    let cols = [0xff5a8a, 0xf5c933, 0xb57bff, 0xff7a3d, 0xffffff];
-    for i in 0..16u32 {
-        let fi = i as f32;
-        let x = w * (0.2 + 0.8 * fi / 15.) + h(i) * 20. * k;
-        let base = hill_y(x, w, hgt - 38. * k, 9. * k, 2.1, 2.2) + 8. * k;
-        if i % 3 == 0 {
-            daisy(p, x, base - 34. * k, 20. * k, t * 0.2 + fi, ow, [0xffffff, 0xffb3cf][i as usize % 2], 0xf5b02e);
-        } else {
-            tulip(p, x, base, (60. + 22. * h(i + 5)) * k, t, ow, cols[i as usize % 5]);
+    if p.scene {
+        p.grad(0., 0., w, hgt, 180., (0x7fd0ff, 0.75), (0xd8f5c8, 0.7));
+        p.glow(w * 0.5, -20. * k, w * 0.3, 0xfff3b0, 0.4);
+        p.hills(w, hgt - 70. * k, 14. * k, 1.3, 0.5, hgt, 0x8fd16a, 0.9);
+        p.hills(w, hgt - 38. * k, 9. * k, 2.1, 2.2, hgt, 0x5fb84f, 1.);
+        let cols = [0xff5a8a, 0xf5c933, 0xb57bff, 0xff7a3d, 0xffffff];
+        for i in 0..16u32 {
+            let fi = i as f32;
+            let x = w * (0.2 + 0.8 * fi / 15.) + h(i) * 20. * k;
+            let base = hill_y(x, w, hgt - 38. * k, 9. * k, 2.1, 2.2) + 8. * k;
+            if i % 3 == 0 {
+                daisy(p, x, base - 34. * k, 20. * k, t * 0.2 + fi, ow, [0xffffff, 0xffb3cf][i as usize % 2], 0xf5b02e);
+            } else {
+                tulip(p, x, base, (60. + 22. * h(i + 5)) * k, t, ow, cols[i as usize % 5]);
+            }
         }
     }
     let main = [(w + 10. * k, 10. * k), (w - 150. * k, 34. * k), (w - 360. * k, 30. * k)];
@@ -259,28 +265,30 @@ pub(crate) fn cupcake(p: &mut Pen, x: f32, base: f32, s: f32, t: f32, ow: f32) {
 
 pub(crate) fn th_candy(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let ow = 2.2 * k;
-    p.grad(0., 0., w, hgt, 180., (0xffc8e4, 0.8), (0xd6c4ff, 0.7));
-    for i in 0..10u32 {
-        p.glow(h(i + 5) * w, h(i + 15) * hgt * 0.7, (30. + 20. * h(i)) * k, 0xffffff, 0.25);
+    if p.scene {
+        p.grad(0., 0., w, hgt, 180., (0xffc8e4, 0.8), (0xd6c4ff, 0.7));
+        for i in 0..10u32 {
+            p.glow(h(i + 5) * w, h(i + 15) * hgt * 0.7, (30. + 20. * h(i)) * k, 0xffffff, 0.25);
+        }
+        // each ground with a white line of icing along its top
+        let crest = |y: f32, amp: f32, waves: f32, phase: f32| -> Vec<P> {
+            (0..49).map(|i| {
+                let x = w * i as f32 / 48.;
+                (x, hill_y(x, w, y, amp, waves, phase))
+            }).collect()
+        };
+        p.hills(w, hgt - 56. * k, 12. * k, 1.4, 0.8, hgt, 0xa8f0d8, 1.);
+        p.line(&crest(hgt - 56. * k, 12. * k, 1.4, 0.8), 6. * k, 0xffffff, 0.9);
+        p.hills(w, hgt - 28. * k, 8. * k, 2.3, 2.1, hgt, 0xff9ec8, 1.);
+        p.line(&crest(hgt - 28. * k, 8. * k, 2.3, 2.1), 6. * k, 0xffffff, 0.9);
+        let lollies = [(0.3f32, 44f32, (0xff5a8au32, 0xffffffu32)), (0.52, 56., (0x4fc3f7, 0xffffff)), (0.68, 38., (0xb57bff, 0xffd166))];
+        for (i, &(u, s, cc)) in lollies.iter().enumerate() {
+            let x = u * w;
+            lolly(p, x, hill_y(x, w, hgt - 28. * k, 8. * k, 2.3, 2.1) + 6. * k, s * k, t + i as f32, ow, cc);
+        }
+        let x = w * 0.86;
+        cupcake(p, x, hill_y(x, w, hgt - 28. * k, 8. * k, 2.3, 2.1) + 10. * k, 64. * k, t, ow);
     }
-    // each ground with a white line of icing along its top
-    let crest = |y: f32, amp: f32, waves: f32, phase: f32| -> Vec<P> {
-        (0..49).map(|i| {
-            let x = w * i as f32 / 48.;
-            (x, hill_y(x, w, y, amp, waves, phase))
-        }).collect()
-    };
-    p.hills(w, hgt - 56. * k, 12. * k, 1.4, 0.8, hgt, 0xa8f0d8, 1.);
-    p.line(&crest(hgt - 56. * k, 12. * k, 1.4, 0.8), 6. * k, 0xffffff, 0.9);
-    p.hills(w, hgt - 28. * k, 8. * k, 2.3, 2.1, hgt, 0xff9ec8, 1.);
-    p.line(&crest(hgt - 28. * k, 8. * k, 2.3, 2.1), 6. * k, 0xffffff, 0.9);
-    let lollies = [(0.3f32, 44f32, (0xff5a8au32, 0xffffffu32)), (0.52, 56., (0x4fc3f7, 0xffffff)), (0.68, 38., (0xb57bff, 0xffd166))];
-    for (i, &(u, s, cc)) in lollies.iter().enumerate() {
-        let x = u * w;
-        lolly(p, x, hill_y(x, w, hgt - 28. * k, 8. * k, 2.3, 2.1) + 6. * k, s * k, t + i as f32, ow, cc);
-    }
-    let x = w * 0.86;
-    cupcake(p, x, hill_y(x, w, hgt - 28. * k, 8. * k, 2.3, 2.1) + 10. * k, 64. * k, t, ow);
     for i in 0..(12. * w / 1220.) as u32 {
         let fi = i as f32;
         let (mut x, y) = fall(i, t, w, hgt, 30. * k, 0.2, 30.);

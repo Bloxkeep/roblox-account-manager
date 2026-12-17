@@ -177,9 +177,28 @@ pub(super) fn load(r: &mut Root, cx: &mut Context<Root>) {
             return;
         }
         r.profile.loading = false;
+        #[cfg(feature = "shot")]
+        let got = got.map(shot_roblox_look);
         r.profile.got = Some(got);
         cx.notify();
     });
+}
+
+/// BLOXKEEP_SHOT_FRAMED=1 / BLOXKEEP_SHOT_BACKDROP=1: a shot's profile wears a Roblox frame (its own face stands for
+/// the framed picture) and an avatar background (its first banner picture, its whole avatar on it), for a shot of an
+/// account that has neither.
+#[cfg(feature = "shot")]
+fn shot_roblox_look(mut p: Profile) -> Profile {
+    if std::env::var("BLOXKEEP_SHOT_FRAMED").is_ok() && p.framed.is_empty() {
+        p.framed = p.face.clone();
+    }
+    if std::env::var("BLOXKEEP_SHOT_BACKDROP").is_ok() && p.backdrop.is_empty() {
+        if let Some(first) = p.banner.first() {
+            p.backdrop = first.clone();
+            p.stand = p.body.clone();
+        }
+    }
+    p
 }
 
 /// Counts the games `user` has played (their badges, read with `cookie` for their own profile: a private inventory
@@ -2155,6 +2174,9 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
     };
     // The room they picked in the Closet stands in the banner's place, over their own picture and the games'.
     let room = if own { deco::pick(user).room } else { "none" };
+    // (Over a room the theme plays only what moves in front of it.)
+    let room_pic = room_picture(room, &p.backdrop, inner, banner_h, cx);
+    let on_room = room_pic.is_some();
     let local_banner = (own && room == "none").then(|| profile_media::path(MediaKind::Banner, user)).flatten();
     // Their own moving banner or picture (a GIF, which GPUI's picture element plays), on their own profile only.
     let gif = |p: &str| p.to_ascii_lowercase().ends_with(".gif") && std::path::Path::new(p).is_file();
@@ -2363,8 +2385,8 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
             })
             .when_some(banner_gif, |d, path| d.child(shaken(img(std::path::PathBuf::from(path)).size_full().object_fit(ObjectFit::Cover).into_any_element())))
             .when(!tiles.is_empty(), |d| d.child(div().absolute().inset_0().flex().justify_end().gap(px(2.)).children(tiles)))
-            .children(room_picture(room, &p.backdrop, inner, banner_h, cx).map(shaken))
-            .when(deco_theme != "none", |d| d.child(deco::theme("pf-deco-banner", deco_theme, 0.)))
+            .children(room_pic.map(shaken))
+            .when(deco_theme != "none", |d| d.child(deco::theme("pf-deco-banner", deco_theme, 0., !on_room)))
             .when_some(beat_now, |d, (b, hex, power)| d.child(deco::pulse_banner(b, hex, power, (22. + avatar_size / 2. + sx, banner_h - avatar_size * 0.1 + sy), (avatar_size + grow) / 2.)))
             .when(beat_now.is_some(), |d| d.child(deco::clock("pf-deco-clock")))
             .when(own, |d| d.child(div().absolute().right(px(12.)).top(px(12.)).flex().gap(px(6.))

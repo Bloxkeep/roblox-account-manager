@@ -126,7 +126,7 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
                     "roblox" => div().size(px(side)).children(images::pic_pair(&p.framed, side, side, cx).map(|(src, _)| img(src).size_full().rounded_full().object_fit(ObjectFit::Cover))).into_any_element(),
                     _ => div().relative().size(px(side)).child(if moving { deco::ring_tile(id) } else { deco::ring_tile_still(id) }).into_any_element(),
                 };
-                grid.push(tile(tab, i, tile_w, on, id == "roblox", name, div().size_full().flex().items_center().justify_center().child(pic), cx, move |user| {
+                grid.push(tile(tab, i, tile_w, on, id == "roblox", name, None, div().size_full().flex().items_center().justify_center().child(pic), cx, move |user| {
                     deco::keep(user, deco::Pick { ring: id, season: false, ..deco::pick(user) });
                 }, user));
             }
@@ -140,9 +140,14 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
                 }
                 let on = picked.theme == id && !picked.season;
                 let moving = on || hover == Some(i);
-                let pic = div().relative().size_full().bg(rgb(0x221d29)).child(if moving { deco::theme(format!("pf-closet-t-{id}"), id, 0.4) } else { deco::theme_still(id, 0.4) });
-                grid.push(tile(tab, i, tile_w, on, false, name, pic, cx, move |user| {
-                    deco::keep(user, deco::Pick { theme: id, season: false, ..deco::pick(user) });
+                let pic = div().relative().size_full().bg(rgb(0x221d29)).child(if moving { deco::theme(format!("pf-closet-t-{id}"), id, 0.4, true) } else { deco::theme_still(id, 0.4) });
+                // (A theme that is a whole place is worn instead of the room, not over it.)
+                let place = id != "none" && !deco::over_room(id);
+                let note = (place && picked.room != "none").then(|| root.tr("pf.closet.replacesRoom"));
+                grid.push(tile(tab, i, tile_w, on, false, name, note, pic, cx, move |user| {
+                    let was = deco::pick(user);
+                    let room = if place { "none" } else { was.room };
+                    deco::keep(user, deco::Pick { theme: id, season: false, room, ..was });
                 }, user));
             }
         }
@@ -160,8 +165,13 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
                     .when(id == "none", |d| d.child(icon("x", 22., c(MUTED))))
                     .when_some(pic, |d, p| d.child(img(ImageSource::Render(p)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
                     .when_some(backdrop, |d, (src, _)| d.child(img(src).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)));
-                grid.push(tile(tab, i, tile_w, on, id == "roblox", name, pic, cx, move |user| {
-                    deco::keep(user, deco::Pick { room: id, ..deco::pick(user) });
+                // (A room takes off a theme that is a whole place: it would cover the room.)
+                let place_worn = !picked.season && picked.theme != "none" && !deco::over_room(picked.theme);
+                let note = (id != "none" && place_worn).then(|| root.tr("pf.closet.replacesTheme").replace("{theme}", &root.tr(&format!("pf.deco.t.{}", picked.theme))));
+                grid.push(tile(tab, i, tile_w, on, id == "roblox", name, note, pic, cx, move |user| {
+                    let was = deco::pick(user);
+                    let theme = if id != "none" && !was.season && !deco::over_room(was.theme) { "none" } else { was.theme };
+                    deco::keep(user, deco::Pick { room: id, theme, ..was });
                 }, user));
             }
         }
@@ -231,10 +241,32 @@ fn whose(roblox: bool) -> AnyElement {
         .into_any_element()
 }
 
+/// What picking a thing takes off, on its tile's picture (a theme that is a whole place takes the place of the room).
+fn tag_note(note: String) -> AnyElement {
+    div()
+        .absolute()
+        .left(px(6.))
+        .bottom(px(6.))
+        .max_w(relative(0.9))
+        .h(px(20.))
+        .px(px(7.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded(px(6.))
+        .bg(hsla(0., 0., 0., 0.62))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(hsla(0., 0., 1., 0.92))
+        .child(icon("repeat", 11., hsla(0., 0., 1., 0.92)))
+        .child(div().truncate().child(note))
+        .into_any_element()
+}
+
 /// One thing to pick: its picture (whose it is in its corner) over its name, ringed when picked; the mouse on it sets
 /// it moving.
 #[allow(clippy::too_many_arguments)]
-fn tile(tab: u8, i: usize, w: f32, on: bool, roblox: bool, name: String, pic: impl IntoElement, cx: &mut Context<Root>, pick: impl Fn(i64) + 'static, user: i64) -> AnyElement {
+fn tile(tab: u8, i: usize, w: f32, on: bool, roblox: bool, name: String, note: Option<String>, pic: impl IntoElement, cx: &mut Context<Root>, pick: impl Fn(i64) + 'static, user: i64) -> AnyElement {
     focusable(div().id(("pf-closet-tile", tab as usize * 100 + i)))
         .w(px(w))
         .p(px(5.))
@@ -248,7 +280,7 @@ fn tile(tab: u8, i: usize, w: f32, on: bool, roblox: bool, name: String, pic: im
         .bg(if on { ca(FACE, 0.08) } else { ca(WHITE, 0.04) })
         .hover(|d| d.bg(ca(WHITE, 0.08)))
         .cursor_pointer()
-        .child(div().relative().w_full().h(px(((w - 10.) * 0.58).round())).rounded(px(R_S)).overflow_hidden().child(pic).when(i > 0, |d| d.child(whose(roblox))))
+        .child(div().relative().w_full().h(px(((w - 10.) * 0.58).round())).rounded(px(R_S)).overflow_hidden().child(pic).when(i > 0, |d| d.child(whose(roblox))).when_some(note, |d, note| d.child(tag_note(note))))
         .child(div().px(px(3.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(if on { TEXT } else { TEXT_2 })).truncate().child(name))
         .on_hover(cx.listener(move |r, over: &bool, _, cx| {
             let me = Some((tab, i));
@@ -349,7 +381,10 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
     };
     let small_room = (picked.room != "none" && picked.room != "roblox").then(|| crate::scene::thumb(&deco::room_file(picked.room), c(RAISED_2), None, ROOM_TILE.0, ROOM_TILE.1, cx)).flatten();
     let big_room = room_picture(picked.room, &p.backdrop, w, top_h, cx);
+    let on_room = big_room.is_some();
     let small_backdrop = (picked.room == "roblox" && !p.backdrop.is_empty()).then(|| images::pic_pair(&p.backdrop, 40., 40., cx)).flatten();
+    // The ring drawn for the theme they wear, when they wear another: one press puts the pair on.
+    let set_ring = deco::THEMES.iter().find(|t| t.0 == theme).map(|t| t.1).filter(|&r| !picked.season && r != "none" && r != ring);
     let ring_pic = match ring {
         "roblox" => div().size_full().children(images::pic_pair(&p.framed, 40., 40., cx).map(|(src, _)| img(src).size_full().rounded_full().object_fit(ObjectFit::Cover))).into_any_element(),
         _ => deco::ring_tile_still(ring),
@@ -370,7 +405,7 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
                 .overflow_hidden()
                 .bg(c(RAISED_2))
                 .children(big_room)
-                .when(theme != "none", |d| d.child(deco::theme("pf-closet-card", theme, 0.)))
+                .when(theme != "none", |d| d.child(deco::theme("pf-closet-card", theme, 0., !on_room)))
                 .when(ring_drawn != "none", |d| d.child(ring_box(false)))
                 .child(
                     div()
@@ -412,7 +447,35 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
                     2,
                     (picked.room != "none").then_some(picked.room == "roblox"),
                     cx,
-                )),
+                ))
+                .when_some(set_ring, |d, set| {
+                    d.child(
+                        div()
+                            .mt(px(4.))
+                            .p(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .rounded(px(R_M))
+                            .border_1()
+                            .border_color(c(LINE))
+                            .child(div().relative().size(px(40.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).child(deco::ring_tile_still(set)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.))
+                                    .child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(root.tr("pf.closet.goesWith").replace("{theme}", &root.tr(&format!("pf.deco.t.{theme}")))))
+                                    .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(root.tr(&format!("pf.deco.r.{set}")))),
+                            )
+                            .child(Button::new("pf-closet-set", root.tr("pf.closet.wearSet")).small().primary().on_click(cx.listener(move |_, _, _, cx| {
+                                deco::keep(user, deco::Pick { ring: set, ..deco::pick(user) });
+                                cx.notify();
+                            }))),
+                    )
+                }),
         )
         .into_any_element()
 }

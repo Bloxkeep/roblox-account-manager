@@ -121,21 +121,23 @@ pub(crate) fn snowman(p: &mut Pen, x: f32, base: f32, s: f32, t: f32, ow: f32) {
 
 pub(crate) fn th_xmas(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let ow = 2.2 * k;
-    p.grad(0., 0., w, hgt, 180., (0x0b1d45, 0.75), (0x23407a, 0.55));
-    for i in 0..7 {
-        let f = i as f32;
-        let x = w * (0.08 + 0.14 * f) + (t * 0.13 + f * 1.7).sin() * 30. * k;
-        let y = hgt * (0.4 + 0.22 * (t * 0.09 + f * 2.3).sin());
-        p.glow(x, y, (44. + 16. * (f * 1.3).sin()) * k, XMAS_BULBS[i % 5], 0.14 + 0.06 * (t * 0.8 + f).sin());
+    if p.scene {
+        p.grad(0., 0., w, hgt, 180., (0x0b1d45, 0.75), (0x23407a, 0.55));
+        for i in 0..7 {
+            let f = i as f32;
+            let x = w * (0.08 + 0.14 * f) + (t * 0.13 + f * 1.7).sin() * 30. * k;
+            let y = hgt * (0.4 + 0.22 * (t * 0.09 + f * 2.3).sin());
+            p.glow(x, y, (44. + 16. * (f * 1.3).sin()) * k, XMAS_BULBS[i % 5], 0.14 + 0.06 * (t * 0.8 + f).sin());
+        }
+        p.hills(w, hgt - 58. * k, 10. * k, 1.6, 0.4, hgt, 0xa9c4e6, 0.55);
+        for (j, (u, s)) in [(0.62f32, 54f32), (0.70, 72.), (0.80, 50.), (0.90, 80.), (0.97, 58.)].into_iter().enumerate() {
+            let x = u * w;
+            pine(p, x, hill_y(x, w, hgt - 40. * k, 7. * k, 2.3, 2.1) + 6. * k, s * k, t, ow, j as u32);
+        }
+        p.hills(w, hgt - 34. * k, 7. * k, 2.3, 2.1, hgt, 0xffffff, 0.97);
+        let sx = 0.46 * w;
+        snowman(p, sx, hill_y(sx, w, hgt - 34. * k, 7. * k, 2.3, 2.1) + 12. * k, 52. * k, t, ow);
     }
-    p.hills(w, hgt - 58. * k, 10. * k, 1.6, 0.4, hgt, 0xa9c4e6, 0.55);
-    for (j, (u, s)) in [(0.62f32, 54f32), (0.70, 72.), (0.80, 50.), (0.90, 80.), (0.97, 58.)].into_iter().enumerate() {
-        let x = u * w;
-        pine(p, x, hill_y(x, w, hgt - 40. * k, 7. * k, 2.3, 2.1) + 6. * k, s * k, t, ow, j as u32);
-    }
-    p.hills(w, hgt - 34. * k, 7. * k, 2.3, 2.1, hgt, 0xffffff, 0.97);
-    let sx = 0.46 * w;
-    snowman(p, sx, hill_y(sx, w, hgt - 34. * k, 7. * k, 2.3, 2.1) + 12. * k, 52. * k, t, ow);
     xmas_lights(p, t, w, k);
     for i in 0..(90. * w / 1220.) as u32 {
         let (mut x, y) = fall(i, t, w, hgt, 26. * k, 0.25, 30.);
@@ -205,38 +207,40 @@ pub(crate) fn stone(p: &mut Pen, x: f32, base: f32, s: f32, ow: f32) {
 
 pub(crate) fn th_halloween(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let ow = 2.2 * k;
-    p.grad(0., 0., w, hgt, 180., (0x1d0f33, 0.7), (0x5a2a6e, 0.6));
-    p.glow(w * 0.62, hgt + 20. * k, w * 0.35, 0xff7a1f, 0.3);
-    let (mx, my) = (w * 0.40, 66. * k);
-    p.glow(mx, my, 110. * k, 0xfff1b0, 0.3);
-    moon(p, mx, my, 40. * k, ow);
-    for i in 0..6u32 {
-        let dir = if i % 2 == 1 { 1. } else { -1. };
-        let x = (h(i + 3) * w + t * (10. + 12. * h(i)) * k * dir).rem_euclid(w + 300. * k) - 150. * k;
-        p.glow(x, hgt - (20. + 40. * h(i + 8)) * k, (140. + 100. * h(i + 4)) * k, 0x966ed2, 0.22);
-    }
-    let (gy, ga, gw, gp) = (hgt - 30. * k, 9. * k, 0.8, 1.1);
-    p.hills(w, gy, ga, gw, gp, hgt, 0x1a1029, 1.);
-    let tx = w * 0.33;
-    let ty = hill_y(tx, w, gy, ga, gw, gp) + 3. * k;
-    let ink = 0x1a1029;
-    p.line(&[(tx, ty), (tx + 5. * k, ty - 46. * k), (tx - 3. * k, ty - 86. * k)], 8. * k, ink, 1.);
-    p.line(&[(tx + 4. * k, ty - 50. * k), (tx + 30. * k, ty - 72. * k), (tx + 46. * k, ty - 70. * k)], 4. * k, ink, 1.);
-    p.line(&[(tx, ty - 66. * k), (tx - 26. * k, ty - 94. * k), (tx - 36. * k, ty - 92. * k)], 3.4 * k, ink, 1.);
-    p.line(&[(tx - 1. * k, ty - 82. * k), (tx + 12. * k, ty - 106. * k)], 2.6 * k, ink, 1.);
-    let sw = (t * 1.6).sin() * 0.12;
-    p.line(&[(tx + 30. * k, ty - 72. * k), (tx + 30. * k - sw.sin() * 30. * k, ty - 72. * k + 30. * k)], 1.4 * k, 0xcfc6e6, 0.8);
-    for (u, s) in [(0.47f32, 30f32), (0.53, 24.), (0.585, 34.), (0.65, 26.)] {
-        let x = u * w;
-        stone(p, x, hill_y(x, w, gy, ga, gw, gp) + 8. * k, s * k, ow);
-    }
-    let fl = 0.75 + 0.25 * (t * 13.).sin() * (t * 7.3).sin();
-    for (x, s, face) in [(w * 0.80, 30. * k, true), (w * 0.865, 20. * k, true), (w * 0.75, 15. * k, false)] {
-        let base = hill_y(x, w, gy, ga, gw, gp) + 6. * k;
-        if face {
-            p.glow(x, base - s * 0.7, s * 2.6, 0xff8c28, 0.4 * fl);
+    if p.scene {
+        p.grad(0., 0., w, hgt, 180., (0x1d0f33, 0.7), (0x5a2a6e, 0.6));
+        p.glow(w * 0.62, hgt + 20. * k, w * 0.35, 0xff7a1f, 0.3);
+        let (mx, my) = (w * 0.40, 66. * k);
+        p.glow(mx, my, 110. * k, 0xfff1b0, 0.3);
+        moon(p, mx, my, 40. * k, ow);
+        for i in 0..6u32 {
+            let dir = if i % 2 == 1 { 1. } else { -1. };
+            let x = (h(i + 3) * w + t * (10. + 12. * h(i)) * k * dir).rem_euclid(w + 300. * k) - 150. * k;
+            p.glow(x, hgt - (20. + 40. * h(i + 8)) * k, (140. + 100. * h(i + 4)) * k, 0x966ed2, 0.22);
         }
-        pumpkin(p, x, base - s * 0.78, s, fl, 0., ow, face);
+        let (gy, ga, gw, gp) = (hgt - 30. * k, 9. * k, 0.8, 1.1);
+        p.hills(w, gy, ga, gw, gp, hgt, 0x1a1029, 1.);
+        let tx = w * 0.33;
+        let ty = hill_y(tx, w, gy, ga, gw, gp) + 3. * k;
+        let ink = 0x1a1029;
+        p.line(&[(tx, ty), (tx + 5. * k, ty - 46. * k), (tx - 3. * k, ty - 86. * k)], 8. * k, ink, 1.);
+        p.line(&[(tx + 4. * k, ty - 50. * k), (tx + 30. * k, ty - 72. * k), (tx + 46. * k, ty - 70. * k)], 4. * k, ink, 1.);
+        p.line(&[(tx, ty - 66. * k), (tx - 26. * k, ty - 94. * k), (tx - 36. * k, ty - 92. * k)], 3.4 * k, ink, 1.);
+        p.line(&[(tx - 1. * k, ty - 82. * k), (tx + 12. * k, ty - 106. * k)], 2.6 * k, ink, 1.);
+        let sw = (t * 1.6).sin() * 0.12;
+        p.line(&[(tx + 30. * k, ty - 72. * k), (tx + 30. * k - sw.sin() * 30. * k, ty - 72. * k + 30. * k)], 1.4 * k, 0xcfc6e6, 0.8);
+        for (u, s) in [(0.47f32, 30f32), (0.53, 24.), (0.585, 34.), (0.65, 26.)] {
+            let x = u * w;
+            stone(p, x, hill_y(x, w, gy, ga, gw, gp) + 8. * k, s * k, ow);
+        }
+        let fl = 0.75 + 0.25 * (t * 13.).sin() * (t * 7.3).sin();
+        for (x, s, face) in [(w * 0.80, 30. * k, true), (w * 0.865, 20. * k, true), (w * 0.75, 15. * k, false)] {
+            let base = hill_y(x, w, gy, ga, gw, gp) + 6. * k;
+            if face {
+                p.glow(x, base - s * 0.7, s * 2.6, 0xff8c28, 0.4 * fl);
+            }
+            pumpkin(p, x, base - s * 0.78, s, fl, 0., ow, face);
+        }
     }
     web(p, w, 0., 120. * k, ow);
     let drop = (70. + 26. * (t * 0.9).sin()) * k;
@@ -323,9 +327,11 @@ fn twigs(p: &mut Pen, main: &[P], list: &[(usize, (f32, f32))], t: f32, k: f32) 
 
 pub(crate) fn th_tet(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let ow = 2.2 * k;
-    p.grad(0., 0., w, hgt, 180., (0x7a0c12, 0.7), (0xb3261e, 0.5));
-    p.glow(w * 0.7, hgt + 10. * k, w * 0.32, 0xffb52e, 0.3);
-    fireworks(p, t, w, hgt, k, 3, 2.6);
+    if p.scene {
+        p.grad(0., 0., w, hgt, 180., (0x7a0c12, 0.7), (0xb3261e, 0.5));
+        p.glow(w * 0.7, hgt + 10. * k, w * 0.32, 0xffb52e, 0.3);
+        fireworks(p, t, w, hgt, k, 3, 2.6);
+    }
     let main = [(w + 10. * k, 8. * k), (w - 90. * k, 30. * k), (w - 180. * k, 24. * k), (w - 260. * k, 46. * k), (w - 330. * k, 40. * k)];
     branch(p, &main, t, k, 7.0);
     twigs(p, &main, &[(1, (-34., 44.)), (2, (-22., -16.)), (3, (-28., 32.)), (2, (12., 38.))], t, k);
@@ -362,12 +368,14 @@ pub(crate) const HCOL: [(u32, u32, u32); 3] = [(0xff4d6d, 0xc9184a, 0xffb3c1), (
 
 pub(crate) fn th_valentine(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let ow = 2.2 * k;
-    p.grad(0., 0., w, hgt, 180., (0x5a1035, 0.45), (0xff4d8d, 0.4));
-    for i in 0..8 {
-        let f = i as f32;
-        let y = hgt + 40. * k - (t * 10. * k + f * 97.).rem_euclid(hgt + 80. * k);
-        let c = if i % 2 == 0 { 0xff7aa8 } else { 0xffb3c8 };
-        p.glow(w * (0.08 + 0.12 * f) + (t * 0.3 + f).sin() * 20. * k, y, (34. + 12. * (f * 1.9).sin()) * k, c, 0.2);
+    if p.scene {
+        p.grad(0., 0., w, hgt, 180., (0x5a1035, 0.45), (0xff4d8d, 0.4));
+        for i in 0..8 {
+            let f = i as f32;
+            let y = hgt + 40. * k - (t * 10. * k + f * 97.).rem_euclid(hgt + 80. * k);
+            let c = if i % 2 == 0 { 0xff7aa8 } else { 0xffb3c8 };
+            p.glow(w * (0.08 + 0.12 * f) + (t * 0.3 + f).sin() * 20. * k, y, (34. + 12. * (f * 1.9).sin()) * k, c, 0.2);
+        }
     }
     for i in 0..30u32 {
         let a = (t * 2. + i as f32 * 1.3).sin().max(0.);
@@ -487,9 +495,11 @@ pub(crate) fn butterfly(p: &mut Pen, x: f32, y: f32, s: f32, t: f32, ow: f32, co
 
 pub(crate) fn th_sakura(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let ow = 2.2 * k;
-    p.grad(0., 0., w, hgt, 180., (0xffc1d6, 0.35), (0xff8fb8, 0.15));
-    p.hills(w, hgt - 36. * k, 9. * k, 1.4, 0.6, hgt, 0xf2a7c3, 0.35);
-    p.hills(w, hgt - 18. * k, 6. * k, 2.1, 2.0, hgt, 0xe58aae, 0.4);
+    if p.scene {
+        p.grad(0., 0., w, hgt, 180., (0xffc1d6, 0.35), (0xff8fb8, 0.15));
+        p.hills(w, hgt - 36. * k, 9. * k, 1.4, 0.6, hgt, 0xf2a7c3, 0.35);
+        p.hills(w, hgt - 18. * k, 6. * k, 2.1, 2.0, hgt, 0xe58aae, 0.4);
+    }
     let main = [(w + 10. * k, 6. * k), (w - 80. * k, 26. * k), (w - 170. * k, 22. * k), (w - 250. * k, 42. * k), (w - 320. * k, 38. * k)];
     branch(p, &main, t, k, 7.0);
     twigs(p, &main, &[(1, (-30., 40.)), (2, (-20., -14.)), (3, (-26., 30.)), (2, (10., 34.))], t, k);
