@@ -2833,6 +2833,11 @@ pub fn kept_addresses(kind: &str, ids: &[i64]) -> (HashMap<i64, String>, Vec<i64
     pics::known(kind, ids)
 }
 
+/// The addresses kept for `kind` however old (`pics::last`): what to show until Roblox answers again.
+pub fn last_addresses(kind: &str, ids: &[i64]) -> HashMap<i64, String> {
+    pics::last(kind, ids)
+}
+
 /// Addresses just found for `kind`, kept with the rest (`pics`).
 pub fn keep_addresses(kind: &str, got: &HashMap<i64, String>) {
     pics::learn(kind, got);
@@ -2903,6 +2908,13 @@ mod pics {
             }
         }
         (out, missing)
+    }
+
+    /// The addresses kept for these ids however old (a week at most: older ones aren't kept), for a picture to show
+    /// while Roblox is asked again or doesn't answer.
+    pub fn last(kind: &str, ids: &[i64]) -> HashMap<i64, String> {
+        let k = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        ids.iter().filter_map(|id| k.map.get(&format!("{kind}|{id}")).map(|(u, _)| (*id, u.clone()))).collect()
     }
 
     /// An address no longer trusted (the picture was drawn again): asked for the next time.

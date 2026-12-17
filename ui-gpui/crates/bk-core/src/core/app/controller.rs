@@ -207,6 +207,9 @@ pub struct ControllerState {
     /// their child is ended if it appears within `TRAY_SWEEP`.
     pub tray_sweep: RefCell<HashMap<i32, Stamp>>,
     pub avatar_urls: RefCell<HashMap<i64, String>>,
+    /// The ids whose face Roblox gave this run; the rest of `avatar_urls` are the addresses this PC kept from before,
+    /// shown until Roblox answers.
+    pub avatar_fresh: RefCell<HashSet<i64>>,
     pub games: RefCell<HashMap<i64, Option<GameInfo>>>,
     pub game_fetched_at: RefCell<HashMap<i64, Stamp>>,
     pub presence: RefCell<HashMap<i64, Presence>>,
@@ -298,6 +301,7 @@ impl Default for ControllerState {
             close_when_claimed: RefCell::new(HashSet::new()),
             tray_sweep: RefCell::new(HashMap::new()),
             avatar_urls: RefCell::new(HashMap::new()),
+            avatar_fresh: RefCell::new(HashSet::new()),
             games: RefCell::new(HashMap::new()),
             game_fetched_at: RefCell::new(HashMap::new()),
             presence: RefCell::new(HashMap::new()),

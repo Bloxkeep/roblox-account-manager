@@ -225,7 +225,7 @@ fn poll_task(id: u64) {
 /// For short steps of something seen (an entrance); a plain `delay` elsewhere.
 pub async fn delay_posted(ms: u32) {
     let (done, wait) = futures::channel::oneshot::channel::<()>();
-    crate::threads::after(std::time::Duration::from_millis(ms as u64), move || {
+    crate::threads::wake_after(std::time::Duration::from_millis(ms as u64), move || {
         let _ = done.send(());
     });
     let _ = wait.await;

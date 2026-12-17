@@ -1454,7 +1454,9 @@ impl App {
                 rt::sleep(Duration::from_secs(2)).await;
                 let Ok(got) = rt::blocking(move || roblox_api::get_headshot_urls([user_id], &Cancel::new())).await else { continue };
                 let Some(url) = got.get(&user_id).filter(|u| old.as_ref() != Some(*u)).cloned() else { continue };
+                bk_base::roblox::keep_addresses("faces", &std::collections::HashMap::from([(user_id, url.clone())]));
                 app.controller.avatar_urls.borrow_mut().insert(user_id, url);
+                app.controller.avatar_fresh.borrow_mut().insert(user_id);
                 app.push_state();
                 return;
             }
@@ -1463,10 +1465,26 @@ impl App {
 
     pub async fn load_avatars(self: &Rc<Self>, user_ids: Vec<i64>) -> Res<()> {
         let missing: Vec<i64> = {
-            let urls = self.controller.avatar_urls.borrow();
+            let fresh = self.controller.avatar_fresh.borrow();
             let mut seen = HashSet::new();
-            user_ids.into_iter().filter(|id| *id > 0 && !urls.contains_key(id) && seen.insert(*id)).collect()
+            user_ids.into_iter().filter(|id| *id > 0 && !fresh.contains(id) && seen.insert(*id)).collect()
         };
+        // Meanwhile the faces this PC kept from before (their pictures are kept too): asked of Roblox only, every face
+        // was a letter until it answered, for 20 s at a start whose web calls hung, and on until it answered at all.
+        let mut from_before = 0;
+        if !missing.is_empty() {
+            let kept = bk_base::roblox::last_addresses("faces", &missing);
+            let mut urls = self.controller.avatar_urls.borrow_mut();
+            for (id, url) in kept {
+                if !urls.contains_key(&id) {
+                    urls.insert(id, url);
+                    from_before += 1;
+                }
+            }
+        }
+        if from_before > 0 {
+            self.push_state();
+        }
         let run: Res<()> = async {
             if missing.is_empty() {
                 return Ok(());
@@ -1478,10 +1496,13 @@ impl App {
             if !asked_in.as_ref().is_some_and(|v| self.is_vault(v)) {
                 return Ok(());
             }
+            bk_base::roblox::keep_addresses("faces", &got);
             {
                 let mut urls = self.controller.avatar_urls.borrow_mut();
+                let mut fresh = self.controller.avatar_fresh.borrow_mut();
                 for (id, url) in got {
                     urls.insert(id, url);
+                    fresh.insert(id);
                 }
             }
             if self.accounts.avatars_failing.get() {
@@ -1495,7 +1516,8 @@ impl App {
         let result = match run {
             Err(ex) if roblox_api::is_expected_error(&ex) => {
                 if !self.accounts.avatars_failing.get() {
-                    log::note(&format!("Avatars: {} not loaded ({}); initials show until the next try, in a minute.", missing.len(), App::log_kind_of(&ex)));
+                    let kept = self.controller.avatar_urls.borrow().keys().filter(|id| missing.contains(id)).count();
+                    log::note(&format!("Avatars: {} not loaded ({}); {kept} show the face kept from before, the rest initials, until the next try, in a minute.", missing.len(), App::log_kind_of(&ex)));
                 }
                 self.accounts.avatars_failing.set(true);
                 self.retry_avatars(missing);

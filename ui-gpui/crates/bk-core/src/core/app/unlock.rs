@@ -390,6 +390,7 @@ impl App {
         *self.game_picker.popular_games.borrow_mut() = None;
         self.join_player.players.borrow_mut().clear();
         self.controller.avatar_urls.borrow_mut().clear();
+        self.controller.avatar_fresh.borrow_mut().clear();
         self.state.ended_here.borrow_mut().clear();
         self.state.ended_recent.borrow_mut().clear();
         self.controller.presence.borrow_mut().clear();

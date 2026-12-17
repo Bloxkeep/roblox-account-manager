@@ -156,6 +156,8 @@ struct Due {
     at: std::time::Instant,
     n: u64,
     job: Job,
+    /// Run on the timers thread itself (`wake_after`), not handed to the pool.
+    inline: bool,
 }
 
 impl PartialEq for Due {
@@ -182,20 +184,46 @@ static DUE_WAKE: Condvar = Condvar::new();
 /// Runs `job` on the pool once `delay` has passed: one kept thread waits for all of them, so a wait (a copied password
 /// wiped after 30 s) holds no pool thread meanwhile.
 pub fn after(delay: std::time::Duration, job: impl FnOnce() + Send + 'static) {
+    due(delay, Box::new(job), false);
+}
+
+/// Runs `wake` on the timers thread itself once `delay` has passed: only for a wake that returns at once (a channel's
+/// send that resumes a task waiting elsewhere), never work. Handed to the pool like `after`'s, it waited behind
+/// everything there: at a start whose web calls all hung (no answer for 20 s, all 32 pool threads held), the window's
+/// 140 ms entrance stepped by these wakes took 7 s, the start cover held over the window all along.
+pub fn wake_after(delay: std::time::Duration, wake: impl FnOnce() + Send + 'static) {
+    due(delay, Box::new(wake), true);
+}
+
+fn due(delay: std::time::Duration, job: Job, inline: bool) {
     let at = std::time::Instant::now().checked_add(delay).unwrap_or_else(|| std::time::Instant::now() + std::time::Duration::from_secs(86_400 * 365));
     let mut d = DUE.lock().unwrap_or_else(|e| e.into_inner());
     d.1 += 1;
     let n = d.1;
-    d.0.push(Due { at, n, job: Box::new(job) });
+    d.0.push(Due { at, n, job, inline });
     if !d.2 {
         d.2 = own("timers", || {
             let mut d = DUE.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 let now = std::time::Instant::now();
+                let mut wakes = Vec::new();
                 while d.0.peek().is_some_and(|x| x.at <= now) {
                     if let Some(x) = d.0.pop() {
-                        submit(x.job);
+                        if x.inline {
+                            wakes.push(x.job);
+                        } else {
+                            submit(x.job);
+                        }
                     }
+                }
+                if !wakes.is_empty() {
+                    // Run without the lock: a wake may set another (the next step of what it resumes).
+                    drop(d);
+                    for w in wakes {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(w));
+                    }
+                    d = DUE.lock().unwrap_or_else(|e| e.into_inner());
+                    continue;
                 }
                 d = match d.0.peek().map(|x| x.at) {
                     Some(at) => DUE_WAKE.wait_timeout(d, at.saturating_duration_since(now)).unwrap_or_else(|e| e.into_inner()).0,
@@ -340,5 +368,33 @@ pub fn scope<'env, T>(f: impl for<'scope> FnOnce(&'scope Scope<'scope, 'env>) ->
         Err(p) => std::panic::resume_unwind(p),
         Ok(_) if panicked.is_some() => panic!("a scoped piece of work panicked"),
         Ok(v) => v,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    /// With every pool thread held (web calls hanging), a wake still comes on time; work set with `after` waits its turn.
+    #[test]
+    fn a_wake_comes_on_time_with_the_pool_full() {
+        let (hold_tx, hold_rx) = std::sync::mpsc::channel::<()>();
+        let hold = std::sync::Arc::new(std::sync::Mutex::new(hold_rx));
+        for _ in 0..super::MOST * 2 {
+            let h = hold.clone();
+            super::run(move || {
+                let _ = h.lock().map(|r| r.recv_timeout(Duration::from_secs(5)));
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let asked = Instant::now();
+        super::wake_after(Duration::from_millis(10), move || {
+            let _ = tx.send(Instant::now());
+        });
+        let came = rx.recv_timeout(Duration::from_secs(4)).expect("the wake never came while the pool was full");
+        let late = came.duration_since(asked);
+        drop(hold_tx);
+        assert!(late < Duration::from_millis(200), "the wake came {late:?} after it was set");
     }
 }
