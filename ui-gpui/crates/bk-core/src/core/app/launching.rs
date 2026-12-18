@@ -1137,7 +1137,14 @@ impl App {
             if Stamp::utc_now().secs_since(started_at) > (delay_seconds.max(10)) as f64 {
                 let version = self.roblox_version_dto();
                 let n = self.name(account);
-                self.progress(Some(&if version.up_to_date == Some(false) {
+                // Bloxkeep's own builds never update while a window opens (a newer one only shows "out of date" while
+                // new windows are held on the old build): the wait is Roblox's own, or the build still coming down.
+                self.progress(Some(&if version.own {
+                    match &version.downloading {
+                        Some((v, p)) => l::f("Waiting for Roblox to open {0}… (Bloxkeep is downloading Roblox {1}, {2}%)", &[&n, v, &p.to_string()]),
+                        None => l::f("Waiting for Roblox to open {0}…", &[&n]),
+                    }
+                } else if version.up_to_date == Some(false) {
                     let latest = version.latest.clone().unwrap_or_default();
                     l::f("Waiting for Roblox to open {0}… (Roblox is updating to {1})", &[&n, &latest])
                 } else {

@@ -651,6 +651,8 @@ static PAIRS: &[(&str, &str)] = &[
     ("Waiting {0}s before the next account…", "Chờ {0} giây rồi mở tài khoản tiếp theo…"),
     ("Waiting for Roblox to open {0}… (Roblox is updating to {1})", "Đang chờ Roblox mở {0}… (Roblox đang cập nhật lên {1})"),
     ("Waiting for Roblox to open {0}… (Roblox may be updating)", "Đang chờ Roblox mở {0}… (có thể Roblox đang cập nhật)"),
+    ("Waiting for Roblox to open {0}… (Bloxkeep is downloading Roblox {1}, {2}%)", "Đang chờ Roblox mở {0}… (Bloxkeep đang tải Roblox {1}, {2}%)"),
+    ("Waiting for Roblox to open {0}…", "Đang chờ Roblox mở {0}…"),
     ("{0} was kicked for being AFK: the PC was in use without a pause of two seconds, so anti-AFK couldn't step in.", "{0} bị kick vì AFK: bạn dùng máy liên tục, không nghỉ tay đủ 2 giây nên chống AFK không chen vào được."),
     ("{0} was kicked for being AFK: a full-screen app was in front, and anti-AFK doesn't interrupt one.", "{0} bị kick vì AFK: đang có ứng dụng toàn màn hình ở phía trước, chống AFK không chen ngang ứng dụng đó."),
     ("{0} was kicked for being AFK: the PC was locked, and anti-AFK can't reach Roblox then.", "{0} bị kick vì AFK: máy đang khóa nên chống AFK không điều khiển được Roblox."),

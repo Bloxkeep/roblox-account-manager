@@ -5406,6 +5406,8 @@
   "Waiting {0}s before the next account…": "รอ {0} วิ ก่อนบัญชีถัดไป…",
   "Waiting for Roblox to open {0}… (Roblox is updating to {1})": "กำลังรอ Roblox เปิด {0}… (Roblox กำลังอัปเดตเป็น {1})",
   "Waiting for Roblox to open {0}… (Roblox may be updating)": "กำลังรอ Roblox เปิด {0}… (Roblox อาจกำลังอัปเดต)",
+  "Waiting for Roblox to open {0}… (Bloxkeep is downloading Roblox {1}, {2}%)": "กำลังรอ Roblox เปิด {0}… (Bloxkeep กำลังดาวน์โหลด Roblox {1}, {2}%)",
+  "Waiting for Roblox to open {0}…": "กำลังรอ Roblox เปิด {0}…",
   "{0} was kicked for being AFK: the PC was in use without a pause of two seconds, so anti-AFK couldn't step in.": "{0} ถูกเตะเพราะ AFK: มีการใช้พีซีโดยไม่หยุดนานถึงสองวินาที Anti-AFK จึงเข้าไปช่วยไม่ได้",
   "{0} was kicked for being AFK: a full-screen app was in front, and anti-AFK doesn't interrupt one.": "{0} ถูกเตะเพราะ AFK: มีแอปเต็มจออยู่ด้านหน้า และ Anti-AFK ไม่ขัดจังหวะแอปเต็มจอ",
   "{0} was kicked for being AFK: the PC was locked, and anti-AFK can't reach Roblox then.": "{0} ถูกเตะเพราะ AFK: พีซีถูกล็อก และ Anti-AFK เข้าถึง Roblox ไม่ได้ในตอนนั้น",

@@ -5535,6 +5535,8 @@
   "Waiting {0}s before the next account…": "Naghihintay ng {0}s bago ang susunod na account…",
   "Waiting for Roblox to open {0}… (Roblox is updating to {1})": "Hinihintay na buksan ng Roblox si {0}… (nag-a-update ang Roblox sa {1})",
   "Waiting for Roblox to open {0}… (Roblox may be updating)": "Hinihintay na buksan ng Roblox si {0}… (maaaring nag-a-update ang Roblox)",
+  "Waiting for Roblox to open {0}… (Bloxkeep is downloading Roblox {1}, {2}%)": "Hinihintay na buksan ng Roblox ang {0}… (dina-download ng Bloxkeep ang Roblox {1}, {2}%)",
+  "Waiting for Roblox to open {0}…": "Hinihintay na buksan ng Roblox ang {0}…",
   "{0} was kicked for being AFK: the PC was in use without a pause of two seconds, so anti-AFK couldn't step in.": "Na-kick si {0} dahil AFK: ginagamit ang PC nang walang dalawang segundong hinto, kaya hindi nakasingit ang anti-AFK.",
   "{0} was kicked for being AFK: a full-screen app was in front, and anti-AFK doesn't interrupt one.": "Na-kick si {0} dahil AFK: may full-screen na app sa harap, at hindi ito ginagambala ng anti-AFK.",
   "{0} was kicked for being AFK: the PC was locked, and anti-AFK can't reach Roblox then.": "Na-kick si {0} dahil AFK: naka-lock ang PC, at hindi maabot ng anti-AFK ang Roblox kapag ganoon.",

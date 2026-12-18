@@ -1032,9 +1032,13 @@ impl App {
         let installed = self.installs().client;
         let rv = self.roblox_version_dto();
         let live = roblox_watch::current().and_then(|c| c.live.clone());
-        let updates_first = rv.up_to_date == Some(false) && !rv.direct && live.is_some();
-        let (hash, version) = match (&live, updates_first) {
-            (Some(live), true) => (Some(live.hash.clone()), Some(live.version.clone())),
+        // (Bloxkeep's own builds never update on opening: the build checked is the one new windows open on, the held
+        // one while a hold keeps them on it.)
+        let updates_first = rv.up_to_date == Some(false) && !rv.direct && !rv.own && live.is_some();
+        let opens_on = rv.own.then(|| self.open_build()).flatten();
+        let (hash, version) = match (&live, updates_first, opens_on) {
+            (Some(live), true, _) => (Some(live.hash.clone()), Some(live.version.clone())),
+            (_, _, Some((folder, version))) => (Some(folder), Some(version)),
             _ => (installed.as_ref().map(|i| i.folder.clone()), installed.as_ref().map(|i| i.version.clone())),
         };
         let check = roblox_watch::for_hash(hash.as_deref());

@@ -5535,6 +5535,8 @@
   "Waiting {0}s before the next account…": "Menunggu {0}s sebelum akaun seterusnya…",
   "Waiting for Roblox to open {0}… (Roblox is updating to {1})": "Menunggu Roblox membuka {0}… (Roblox sedang dikemas kini ke {1})",
   "Waiting for Roblox to open {0}… (Roblox may be updating)": "Menunggu Roblox membuka {0}… (Roblox mungkin sedang dikemas kini)",
+  "Waiting for Roblox to open {0}… (Bloxkeep is downloading Roblox {1}, {2}%)": "Menunggu Roblox membuka {0}… (Bloxkeep sedang memuat turun Roblox {1}, {2}%)",
+  "Waiting for Roblox to open {0}…": "Menunggu Roblox membuka {0}…",
   "{0} was kicked for being AFK: the PC was in use without a pause of two seconds, so anti-AFK couldn't step in.": "{0} ditendang kerana AFK: PC sedang digunakan tanpa jeda dua saat, jadi anti-AFK tidak dapat mencelah.",
   "{0} was kicked for being AFK: a full-screen app was in front, and anti-AFK doesn't interrupt one.": "{0} ditendang kerana AFK: aplikasi skrin penuh berada di hadapan, dan anti-AFK tidak mengganggunya.",
   "{0} was kicked for being AFK: the PC was locked, and anti-AFK can't reach Roblox then.": "{0} ditendang kerana AFK: PC dikunci, dan anti-AFK tidak dapat mencapai Roblox ketika itu.",

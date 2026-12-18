@@ -5408,6 +5408,8 @@
   "Waiting {0}s before the next account…": "Sonraki hesaptan önce {0} sn bekleniyor…",
   "Waiting for Roblox to open {0}… (Roblox is updating to {1})": "Roblox'un {0} hesabını açması bekleniyor… (Roblox {1} sürümüne güncelleniyor)",
   "Waiting for Roblox to open {0}… (Roblox may be updating)": "Roblox'un {0} hesabını açması bekleniyor… (Roblox güncelleniyor olabilir)",
+  "Waiting for Roblox to open {0}… (Bloxkeep is downloading Roblox {1}, {2}%)": "Roblox'un {0} hesabını açması bekleniyor… (Bloxkeep Roblox {1} indiriyor, %{2})",
+  "Waiting for Roblox to open {0}…": "Roblox'un {0} hesabını açması bekleniyor…",
   "{0} was kicked for being AFK: the PC was in use without a pause of two seconds, so anti-AFK couldn't step in.": "{0} AFK olduğu için atıldı: bilgisayar iki saniyelik bir ara olmadan kullanılıyordu, bu yüzden anti-AFK devreye giremedi.",
   "{0} was kicked for being AFK: a full-screen app was in front, and anti-AFK doesn't interrupt one.": "{0} AFK olduğu için atıldı: önde tam ekran bir uygulama vardı ve anti-AFK onu bölmez.",
   "{0} was kicked for being AFK: the PC was locked, and anti-AFK can't reach Roblox then.": "{0} AFK olduğu için atıldı: bilgisayar kilitliydi ve anti-AFK o zaman Roblox'a ulaşamaz.",

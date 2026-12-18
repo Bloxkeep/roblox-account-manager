@@ -5406,6 +5406,8 @@
   "Waiting {0}s before the next account…": "ລໍຖ້າ {0} ວິ ກ່ອນບັນຊີຕໍ່ໄປ…",
   "Waiting for Roblox to open {0}… (Roblox is updating to {1})": "ກຳລັງລໍໃຫ້ Roblox ເປີດ {0}… (Roblox ກຳລັງອັບເດດເປັນ {1})",
   "Waiting for Roblox to open {0}… (Roblox may be updating)": "ກຳລັງລໍໃຫ້ Roblox ເປີດ {0}… (Roblox ອາດກຳລັງອັບເດດ)",
+  "Waiting for Roblox to open {0}… (Bloxkeep is downloading Roblox {1}, {2}%)": "ກຳລັງລໍ Roblox ເປີດ {0}… (Bloxkeep ກຳລັງດາວໂຫຼດ Roblox {1}, {2}%)",
+  "Waiting for Roblox to open {0}…": "ກຳລັງລໍ Roblox ເປີດ {0}…",
   "{0} was kicked for being AFK: the PC was in use without a pause of two seconds, so anti-AFK couldn't step in.": "{0} ຖືກເຕະຍ້ອນ AFK: ຄອມຖືກໃຊ້ໂດຍບໍ່ມີຊ່ວງພັກສອງວິນາທີ, ກັນ AFK ຈຶ່ງເຂົ້າໄປບໍ່ໄດ້.",
   "{0} was kicked for being AFK: a full-screen app was in front, and anti-AFK doesn't interrupt one.": "{0} ຖືກເຕະຍ້ອນ AFK: ມີແອັບເຕັມຈໍຢູ່ດ້ານໜ້າ, ແລະ ກັນ AFK ບໍ່ລົບກວນມັນ.",
   "{0} was kicked for being AFK: the PC was locked, and anti-AFK can't reach Roblox then.": "{0} ຖືກເຕະຍ້ອນ AFK: ຄອມລັອກຢູ່, ແລະ ຕອນນັ້ນກັນ AFK ເຂົ້າເຖິງ Roblox ບໍ່ໄດ້.",

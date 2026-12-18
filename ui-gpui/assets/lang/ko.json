@@ -5407,6 +5407,8 @@
   "Waiting {0}s before the next account…": "다음 계정까지 {0}초 기다리는 중…",
   "Waiting for Roblox to open {0}… (Roblox is updating to {1})": "Roblox가 {0}을(를) 열기를 기다리는 중…(Roblox를 {1}(으)로 업데이트 중)",
   "Waiting for Roblox to open {0}… (Roblox may be updating)": "Roblox가 {0}을(를) 열기를 기다리는 중…(Roblox가 업데이트 중일 수 있어요)",
+  "Waiting for Roblox to open {0}… (Bloxkeep is downloading Roblox {1}, {2}%)": "Roblox가 {0}을(를) 여는 중… (Bloxkeep이 Roblox {1} 다운로드 중, {2}%)",
+  "Waiting for Roblox to open {0}…": "Roblox가 {0}을(를) 여는 중…",
   "{0} was kicked for being AFK: the PC was in use without a pause of two seconds, so anti-AFK couldn't step in.": "{0}이(가) 잠수로 추방됐어요: PC를 2초도 쉬지 않고 쓰고 있어서 Anti-AFK가 끼어들지 못했어요.",
   "{0} was kicked for being AFK: a full-screen app was in front, and anti-AFK doesn't interrupt one.": "{0}이(가) 잠수로 추방됐어요: 전체 화면 앱이 앞에 있었고, Anti-AFK는 그걸 방해하지 않아요.",
   "{0} was kicked for being AFK: the PC was locked, and anti-AFK can't reach Roblox then.": "{0}이(가) 잠수로 추방됐어요: PC가 잠겨 있어서 Anti-AFK가 Roblox에 닿을 수 없었어요.",

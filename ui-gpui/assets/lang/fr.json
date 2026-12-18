@@ -5653,6 +5653,8 @@
   "Waiting {0}s before the next account…": "Attente de {0} s avant le compte suivant…",
   "Waiting for Roblox to open {0}… (Roblox is updating to {1})": "En attente de l’ouverture de {0} par Roblox… (Roblox passe à {1})",
   "Waiting for Roblox to open {0}… (Roblox may be updating)": "En attente de l’ouverture de {0} par Roblox… (Roblox se met peut-être à jour)",
+  "Waiting for Roblox to open {0}… (Bloxkeep is downloading Roblox {1}, {2}%)": "En attente de l’ouverture de Roblox pour {0}… (Bloxkeep télécharge Roblox {1}, {2} %)",
+  "Waiting for Roblox to open {0}…": "En attente de l’ouverture de Roblox pour {0}…",
   "{0} was kicked for being AFK: the PC was in use without a pause of two seconds, so anti-AFK couldn't step in.": "{0} a été expulsé pour AFK : le PC était utilisé sans pause de deux secondes, l’anti-AFK n’a pas pu intervenir.",
   "{0} was kicked for being AFK: a full-screen app was in front, and anti-AFK doesn't interrupt one.": "{0} a été expulsé pour AFK : une appli en plein écran était devant, et l’anti-AFK ne l’interrompt pas.",
   "{0} was kicked for being AFK: the PC was locked, and anti-AFK can't reach Roblox then.": "{0} a été expulsé pour AFK : le PC était verrouillé, l’anti-AFK ne peut alors pas atteindre Roblox.",
