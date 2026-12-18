@@ -21,6 +21,7 @@ impl G {
             "downloads" => self.downloads().await,
             "communityShown" => Ok(self.community_shown()),
             "latest" => self.latest().await,
+            "weao" => self.weao().await,
             "priceImage" => self.price_image(&a(0)).await.map(Value::Bool),
             "wikiGame" => self.wiki_game(&js::string(&a(0))).await,
             "wikiIndex" => self.wiki_index().await,

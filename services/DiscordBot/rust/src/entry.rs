@@ -394,6 +394,10 @@ async fn fetch(mut request: Request, env: Env, ctx: Context) -> R<Response> {
         // which Bloxkeep is out: an open app checks for it at once (rather than within the hour)
         return cached_answer(&env, &ctx, "https://bloxkeep-bot.invalid/latest", "latest", "version", "LATEST_CACHE_S", 60.0).await;
     }
+    if path == "/weao" {
+        // which executors are updated for Roblox's live build, as WEAO says (gateway/weao.rs): the apps' Roblox version
+        return cached_answer(&env, &ctx, "https://bloxkeep-bot.invalid/weao", "weao", "weao", "WEAO_CACHE_S", 60.0).await;
+    }
     if path == "/wiki" || path.starts_with("/wiki/") {
         // the apps' Wiki tab (wiki.rs, prices.rs)
         return wiki(&path, &env, &ctx).await;

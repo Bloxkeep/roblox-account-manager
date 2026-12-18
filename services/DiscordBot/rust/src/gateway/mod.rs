@@ -34,6 +34,7 @@ pub mod news;
 pub mod online;
 pub mod remote;
 pub mod rpc;
+pub mod weao;
 use worker::worker_sys::{self, DurableObjectState};
 
 pub const GATEWAY: &str = "wss://gateway.discord.gg";
@@ -558,6 +559,9 @@ impl G {
         }
         if let Err(e) = self.refresh_wiki().await {
             self.log("wiki", &said(&e, 200));
+        }
+        if let Err(e) = self.refresh_weao(false).await {
+            self.log("weao", &said(&e, 200));
         }
         if let Err(e) = self.clone().drop_gone_feeds(false).await {
             self.log("feed", &said(&e, 200));
@@ -1281,6 +1285,15 @@ impl G {
                         // A throw here ended the JavaScript handler before the rest.
                         if self.keep_raw(d, if t == "MESSAGE_CREATE" { "new" } else { "edit" }).is_err() {
                             return;
+                        }
+                        // WEAO's channel: its post says an executor's state changed (weao.rs).
+                        if t == "MESSAGE_CREATE" {
+                            let me = self.clone();
+                            spawn(async move {
+                                if let Err(e) = me.weao_post(&channel).await {
+                                    me.log("weao", &said(&e, 200));
+                                }
+                            });
                         }
                     }
                     if t == "MESSAGE_CREATE" {
