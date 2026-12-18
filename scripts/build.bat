@@ -38,6 +38,9 @@ if errorlevel 1 (popd & goto :fail)
 popd
 set BLOXKEEP_VERSION=%VERSION%
 set BLOXKEEP_UPDATE_REPO=%REPO%
+rem The effect and logo packs the program names (by sha256) are put on img.letanlex.id.vn first: a build never
+rem names one that isn't up.
+node ui-gpui\dev\r2_packs.mjs || goto :fail
 pushd ui-gpui
 cargo build --release --locked --features core
 if errorlevel 1 (popd & goto :fail)

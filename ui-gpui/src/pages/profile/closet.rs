@@ -294,10 +294,11 @@ fn tile(tab: u8, i: usize, w: f32, on: bool, roblox: bool, name: String, note: O
         .rounded(px(R_M))
         .border_1()
         .border_color(if on { c(FACE) } else { ca(WHITE, 0.) })
-        .bg(if on { ca(FACE, 0.08) } else { ca(WHITE, 0.04) })
-        .hover(|d| d.bg(ca(WHITE, 0.08)))
+        // (Solid: a theme's picture behind the page never shows through and muddles the rings and names.)
+        .bg(c(PANEL))
+        .hover(|d| d.bg(c(RAISED)))
         .cursor_pointer()
-        .child(div().relative().w_full().h(px(((w - 10.) * 0.58).round())).rounded(px(R_S)).overflow_hidden().child(pic).when(i > 0, |d| d.child(whose(roblox))).when_some(note, |d, note| d.child(tag_note(note))))
+        .child(div().relative().w_full().h(px(((w - 10.) * 0.58).round())).rounded(px(R_S)).overflow_hidden().bg(c(RAISED)).child(pic).when(i > 0, |d| d.child(whose(roblox))).when_some(note, |d, note| d.child(tag_note(note))))
         .child(div().px(px(3.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(if on { TEXT } else { TEXT_2 })).truncate().child(name))
         .on_hover(cx.listener(move |r, over: &bool, _, cx| {
             let me = Some((tab, i));

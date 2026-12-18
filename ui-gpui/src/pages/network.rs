@@ -919,14 +919,14 @@ const WINDOWS_ICONS: &str = r"C:\Windows\System32\imageres.dll";
 
 /// A stop's picture: Windows' own icon for it, the VPN app's icon for its server, Roblox's for Roblox (64 dots, drawn at
 /// 34 px). None: drawn as a plain icon (no picture read).
-fn stop_picture(spot: Spot, vpn_app: Option<&str>, asn: u32) -> Option<Arc<RenderImage>> {
+fn stop_picture(spot: Spot, vpn_app: Option<&str>, asn: u32, cx: &mut App) -> Option<Arc<RenderImage>> {
     const SIDE: u32 = 64;
     let windows = |index: i32| crate::launcher_icons::icon_in(WINDOWS_ICONS, index, SIDE);
     match spot {
         Spot::Pc => windows(104),
         Spot::Router => windows(20),
         // The network's own logo, else Windows' globe.
-        Spot::Isp | Spot::Abroad | Spot::Far => crate::isp_logos::logo(asn, SIDE).or_else(|| windows(170)),
+        Spot::Isp | Spot::Abroad | Spot::Far => crate::isp_logos::logo(asn, SIDE, cx).or_else(|| windows(170)),
         Spot::Vpn => vpn_app.and_then(|p| crate::launcher_icons::icon_in(p, 0, SIDE)).or_else(|| windows(170)),
         Spot::Roblox => crate::launcher_icons::roblox(SIDE),
     }
@@ -998,7 +998,7 @@ fn way_line(way: &Way, w: f32, came: Option<Instant>, vpn_app: Option<&str>, cx:
         } else {
             (c(WHITE).opacity(0.03), c(LINE), c(DIM))
         };
-        let face = match stop_picture(s.spot, vpn_app, s.asn) {
+        let face = match stop_picture(s.spot, vpn_app, s.asn, cx) {
             Some(pic) => img(pic).size(px(34.)).into_any_element(),
             None => icon(
                 match s.spot {

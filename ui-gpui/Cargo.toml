@@ -84,6 +84,7 @@ bk-base = { workspace = true }
 # The core (bk-core): the C# app moved to Rust. Compiled only with the `core` feature.
 bk-core = { workspace = true, optional = true }
 gpui-kit = { workspace = true }
+sha2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
@@ -118,6 +119,8 @@ core = ["dep:bk-core", "bk-base/core", "dep:tungstenite", "dep:backtrace", "dep:
 shot = ["bk-base/shot", "dep:gpui-pre", "gpui-pre-windows/test-support", "dep:windows-core", "dep:backtrace"]
 
 [build-dependencies]
+# The effect and logo packs named by their sha256 (build.rs `pack_effects`, `pack_isp_index`).
+sha2 = "0.10"
 embed-resource = "=3.0.12"
 # The theme pictures gzipped into the program (build.rs `pack_scenes`); usvg opens them as they are.
 flate2 = "1"

@@ -50,6 +50,7 @@ mod motion;
 mod net_check;
 mod itemwatch;
 mod isp_logos;
+mod fetched;
 mod launcher_icons;
 mod prefs;
 mod pages;

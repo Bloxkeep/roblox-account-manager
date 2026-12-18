@@ -6,6 +6,7 @@ fn main() {
     no_dead_locks();
     pack_scenes();
     pack_effects();
+    pack_isp_index();
     // The window's thread gets 8 MB of stack, not Windows' 1 MB: a deep page is laid out by recursion.
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/STACK:8388608");
@@ -151,32 +152,62 @@ fn pack_scenes() {
     }
 }
 
-/// The profile effects (scenes/effects/<id>/: effect.json and its sprite strips) listed for effect.rs to build in, as
-/// OUT_DIR/effects.rs: `EFFECTS`, each id with its files by name (a preview left out).
+/// The profile effects (scenes/effects/<id>/) for effect.rs, as OUT_DIR/effects.rs: `EFFECTS`, each id with the files
+/// built in (effect.json and thumb.png) and its sprite strips' pack. The strips are not built in: each effect's are
+/// laid end to end in name order (dev/r2_packs.mjs makes the same pack and puts it on img.letanlex.id.vn as
+/// fx/<sha256>.bin), and the program keeps the pack's sha256 and where each strip lies in it. A preview is left out.
 fn pack_effects() {
+    use sha2::Digest;
     let root = std::path::Path::new("scenes/effects");
     println!("cargo:rerun-if-changed=scenes/effects");
-    let mut out = String::from("pub const EFFECTS: &[(&str, &[(&str, &[u8])])] = &[\n");
+    let mut out = String::from("pub const EFFECTS: &[(&str, &[(&str, &[u8])], &str, &[(&str, u32, u32)])] = &[\n");
     let mut dirs: Vec<_> = std::fs::read_dir(root).map(|l| l.flatten().filter(|e| e.path().is_dir()).collect()).unwrap_or_default();
     dirs.sort_by_key(|e| e.file_name());
     for dir in dirs {
         let id = dir.file_name().to_string_lossy().into_owned();
         println!("cargo:rerun-if-changed=scenes/effects/{id}");
         let mut files: Vec<_> = std::fs::read_dir(dir.path()).expect("effect folder").flatten().collect();
-        files.sort_by_key(|e| e.file_name());
-        out += &format!("    ({id:?}, &[\n");
+        files.sort_by_key(|e| e.file_name().to_string_lossy().into_owned());
+        let (mut built_in, mut strips, mut pack) = (String::new(), String::new(), sha2::Sha256::new());
+        let mut at: u64 = 0;
         for file in files {
             let name = file.file_name().to_string_lossy().into_owned();
             if !(name == "effect.json" || name.ends_with(".png")) || name.starts_with("preview") {
                 continue;
             }
             println!("cargo:rerun-if-changed=scenes/effects/{id}/{name}");
-            let full = std::fs::canonicalize(file.path()).expect("effect file");
-            out += &format!("        ({name:?}, include_bytes!({:?})),\n", full.to_string_lossy().trim_start_matches(r"\\?\"));
+            if name == "effect.json" || name == "thumb.png" {
+                let full = std::fs::canonicalize(file.path()).expect("effect file");
+                built_in += &format!("        ({name:?}, include_bytes!({:?})),\n", full.to_string_lossy().trim_start_matches(r"\\?\"));
+                continue;
+            }
+            let bytes = std::fs::read(file.path()).expect("effect strip");
+            pack.update(&bytes);
+            strips += &format!("({name:?}, {at}, {}), ", bytes.len());
+            at += bytes.len() as u64;
         }
-        out += "    ]),\n";
+        let sha: String = pack.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        out += &format!("    ({id:?}, &[\n{built_in}    ], {sha:?}, &[{strips}]),\n");
     }
     out += "];\n";
     let to = std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("effects.rs");
     std::fs::write(to, out).expect("OUT_DIR/effects.rs");
+}
+
+/// The network logos' pack (packs/isp_logos.bin, put on img.letanlex.id.vn as isp/<sha256>.bin by dev/r2_packs.mjs):
+/// only its index is built in (OUT_DIR/isp_index.bin, the pack's start up to its first file), with the pack's sha256
+/// (OUT_DIR/isp_pack.rs); isp_logos.rs asks for one logo's bytes of the pack when it is shown.
+fn pack_isp_index() {
+    use sha2::Digest;
+    let path = "packs/isp_logos.bin";
+    println!("cargo:rerun-if-changed={path}");
+    let pack = std::fs::read(path).expect("packs/isp_logos.bin");
+    let u32_at = |at: usize| u32::from_le_bytes(pack[at..at + 4].try_into().unwrap()) as usize;
+    assert_eq!(&pack[..4], b"ISPL", "packs/isp_logos.bin isn't a logo pack");
+    let (n, files) = (u32_at(4), u32_at(8));
+    let head = 12 + n * 8 + files * 8;
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    std::fs::write(out.join("isp_index.bin"), &pack[..head]).expect("OUT_DIR/isp_index.bin");
+    let sha: String = sha2::Sha256::digest(&pack).iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::write(out.join("isp_pack.rs"), format!("pub const PACK_SHA: &str = {sha:?};\n")).expect("OUT_DIR/isp_pack.rs");
 }

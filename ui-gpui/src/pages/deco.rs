@@ -935,6 +935,11 @@ pub fn theme_still(theme: &'static str, k: f32) -> AnyElement {
         if theme == "none" {
             return;
         }
+        // (A pixel scene stands at the same moment.)
+        if pixel::is(theme) {
+            pixel::paint(theme, bounds, STILL_AT, window);
+            return;
+        }
         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let k = if k > 0. { k } else { (h / 290.).clamp(0.55, 1.2) };
         let was = SEED.with(|s| s.replace(0x2545_F491_4F6C_DD1D));
