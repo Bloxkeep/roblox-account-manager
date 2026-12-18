@@ -1,5 +1,61 @@
 [
   {
+    "version": "1.1.12",
+    "date": "2026-12-18",
+    "new": {
+      "en": [
+        "Hold Roblox updates (Settings › Roblox version): when Roblox releases a new build, new windows stay on the one before for 12 hours, a day or two days. Update now moves on early; Go back returns to the old build, up to two days after the update. Windows already open are only reopened when you say so.",
+        "Closet on your own profile: borders, decorations and rooms, with a preview of your avatar wearing them. Roblox's frame and background show everywhere; Bloxkeep's things show in Bloxkeep.",
+        "Profile effects: hand-drawn effects that play in your profile's banner, and moving pixel art: the Rainy night and Lighthouse scenes and rooms such as a rainy attic.",
+          "Statistics has a Network tab: whether your network is good enough for Roblox, with how you connect, your provider, a VPN and the country it leaves from, IPv4 and IPv6, and the time to a Roblox server, drawn as a path."
+      ],
+      "vi": [
+        "Giữ bản Roblox cũ (Cài đặt › Phiên bản Roblox): khi Roblox ra bản mới, cửa sổ mới vẫn mở bằng bản trước trong 12 giờ, 1 ngày hoặc 2 ngày. Bấm Cập nhật ngay để lên sớm, Quay lại bản cũ để về bản trước, tối đa 2 ngày sau khi Roblox cập nhật. Cửa sổ đang mở chỉ đóng và mở lại khi bạn đồng ý.",
+        "Tủ đồ cho hồ sơ của bạn: viền, trang trí và phòng, xem trước avatar của bạn khi mặc. Khung và nền của Roblox ai cũng thấy; đồ của Bloxkeep chỉ hiện trong Bloxkeep.",
+        "Hiệu ứng hồ sơ: hiệu ứng vẽ tay chạy trên ảnh bìa hồ sơ, và pixel art có chuyển động: cảnh Đêm mưa, Hải đăng và các phòng như căn gác mưa.",
+          "Thống kê có thêm tab Mạng: mạng của bạn có đủ tốt để chơi Roblox không, kèm cách kết nối, nhà mạng, VPN và nước nó đi ra, IPv4 và IPv6, thời gian tới máy chủ Roblox, vẽ thành đường đi."
+      ]
+    },
+    "improved": {
+      "en": [
+        "Roblox's press-and-hold check is solved before Roblox opens, or right inside the Roblox window, so the account goes straight into the game instead of closing and opening again. In Vietnam, Roblox's own check page now shows in the window too.",
+        "Windows still on an older Roblox build can be closed and reopened on the new one from Settings › Roblox version, also when Bloxkeep keeps its own copy of Roblox.",
+        "A teleport that loses the network rejoins at once instead of waiting on Roblox's Lost connection box.",
+        "Unlocking, opening windows and dialogs no longer wait behind a slow network, and accounts show their last known face until Roblox answers.",
+        "Bloxkeep uses less memory: profile effects and network logos are downloaded when first shown, and text and icons not shown for a while are let go.",
+        "Game stats' helper has its own name and icon in Task Manager (Bloxkeep game stats) and uses less memory.",
+        "Friends show the profile frame a friend wears.",
+        "A Spotify song with no cover gets one found by its name.",
+        "Settings › Bloxkeep has a See update button that opens the update box again after Later or Skip.",
+        "Themes drawn true to their light, and Aurora redrawn with its lake, snow and forest."
+      ],
+      "vi": [
+        "Bot check \"nhấn và giữ\" của Roblox được giải trước khi Roblox mở, hoặc ngay trong cửa sổ Roblox, nên tài khoản vào thẳng game thay vì đóng rồi mở lại. Ở Việt Nam, trang bot check của Roblox giờ cũng hiện trong cửa sổ.",
+        "Cửa sổ còn chạy bản Roblox cũ có thể đóng và mở lại bằng bản mới từ Cài đặt › Phiên bản Roblox, cả khi Bloxkeep tự giữ bản Roblox riêng.",
+        "Dịch chuyển giữa các server mà mất mạng thì vào lại ngay, không chờ hộp Lost connection của Roblox.",
+        "Mở khoá, mở cửa sổ và các hộp thoại không còn chờ mạng chậm; tài khoản hiện ảnh đại diện lần trước cho đến khi Roblox trả lời.",
+        "Bloxkeep tốn ít RAM hơn: hiệu ứng hồ sơ và logo nhà mạng chỉ tải về khi hiện lần đầu, chữ và biểu tượng lâu không hiện được giải phóng.",
+        "Phần đọc chỉ số game có tên và biểu tượng riêng trong Task Manager (Bloxkeep game stats) và tốn ít RAM hơn.",
+        "Danh sách bạn bè hiện khung hồ sơ bạn bè đang đeo.",
+        "Bài Spotify không có ảnh bìa sẽ được tìm ảnh theo tên bài.",
+        "Cài đặt › Bloxkeep có nút Xem bản cập nhật để mở lại hộp cập nhật sau khi bấm Để sau hoặc Bỏ qua bản này.",
+        "Theme được vẽ lại đúng ánh sáng, Cực quang vẽ lại với hồ, tuyết và rừng."
+      ]
+    },
+    "fixed": {
+      "en": [
+        "Game stats cards no longer count an account read late as a jump from 0.",
+        "Settings › Roblox version no longer shows an update switch where nothing can update Roblox (Microsoft Store, Roblox VNG, your own launcher).",
+        "The song's name in the status bar no longer jumps while a dialog covers it."
+      ],
+      "vi": [
+        "Thẻ Chỉ số game không còn tính tài khoản đọc muộn như một lần tăng từ 0.",
+        "Cài đặt › Phiên bản Roblox không còn hiện công tắc cập nhật khi không có gì cập nhật được Roblox (Microsoft Store, Roblox VNG, launcher của bạn).",
+        "Tên bài hát trên thanh trạng thái không còn bị giật khi có hộp thoại che lên."
+      ]
+    }
+  },
+  {
     "version": "1.1.11",
     "date": "2026-12-16",
     "new": {
