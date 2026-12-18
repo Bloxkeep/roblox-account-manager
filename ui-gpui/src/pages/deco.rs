@@ -694,7 +694,7 @@ fn draw(theme: &str, s: &mut Sim, p: &mut Pen, t: f32, dt: f32, w: f32, h: f32, 
 pub fn theme(key: impl Into<SharedString>, theme: &'static str, k: f32, scene: bool) -> AnyElement {
     let key: SharedString = key.into();
     if crate::effect::is_effect(theme) {
-        return crate::effect::view_in(&key, theme, true, 0., Some(crate::effect::BANNER_WIDE));
+        return crate::effect::view_in(&key, theme, true, 0., Some((crate::effect::BANNER_WIDE, 1.)));
     }
     crate::motion::here(move |bounds, _, window, _| {
         if theme == "none" || (!scene && !over_room(theme)) {

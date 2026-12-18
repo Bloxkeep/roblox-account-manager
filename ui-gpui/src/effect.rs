@@ -386,21 +386,28 @@ fn put(window: &mut Window, sp: &Sprite, frame: usize, flip: bool, c: (f32, f32)
     });
 }
 
+/// The box an effect is laid out in for `bounds`: `bounds` itself, or a banner-shaped band across its middle.
+fn laid_out(bounds: Bounds<Pixels>, wide: Option<(f32, f32)>) -> Bounds<Pixels> {
+    match wide {
+        Some((ratio, share)) => {
+            let h = bounds.size.height * share.clamp(0.1, 1.);
+            let w = (h * ratio).max(bounds.size.width);
+            Bounds::new(point(bounds.center().x - w / 2., bounds.center().y - h / 2.), size(w, h))
+        }
+        None => bounds,
+    }
+}
+
 /// How many times as wide as high the profile's banner usually is: a box of another shape shows an effect as such a
 /// banner would.
 pub const BANNER_WIDE: f32 = 4.5;
 
 #[cfg(feature = "shot")]
-fn paint_at(e: &Effect, t: f32, seed: u64, bounds: Bounds<Pixels>, wide: Option<f32>, round: f32, window: &mut Window) {
-    let place = match wide {
-        Some(ratio) => {
-            let w = (bounds.size.height * ratio).max(bounds.size.width);
-            Bounds::new(point(bounds.center().x - w / 2., bounds.origin.y), size(w, bounds.size.height))
-        }
-        None => bounds,
-    };
+fn paint_at(e: &Effect, t: f32, seed: u64, bounds: Bounds<Pixels>, wide: Option<(f32, f32)>, round: f32, window: &mut Window) {
+    let place = laid_out(bounds, wide);
     let radii = Corners { top_left: px(round), top_right: px(round), bottom_right: px(0.), bottom_left: px(0.) };
-    window.with_rounded_content_mask(Some(ContentMask { bounds }), radii, |win| paint(e, t, seed, place, bounds, win));
+    let shown = place.intersect(&bounds);
+    window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(e, t, seed, place, shown, win));
 }
 
 /// The effect's still (thumb.png), as the picker shows it: no sprites are read for it.
@@ -433,9 +440,10 @@ pub fn view(key: &str, id: &'static str, moving: bool) -> AnyElement {
     view_in(key, id, moving, 0., None)
 }
 
-/// As `view`, its top corners rounded `round`. `wide`: the effect is laid out as for a banner that many times as
-/// wide as it is high, the middle of it showing (a box of another shape shows the effect as the banner would).
-pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Option<f32>) -> AnyElement {
+/// As `view`, its top corners rounded `round`. `wide`: (how many times as wide as high, how much of the box's height)
+/// the effect is laid out as a banner of that shape and that height, across the middle of the box, the middle of it
+/// showing: a box of another shape shows the effect as the banner would.
+pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Option<(f32, f32)>) -> AnyElement {
     if !moving {
         if let Some(still) = thumb(id) {
             return still;
@@ -466,15 +474,11 @@ pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Opti
                     STILL_AT.min(e.intro_end.max(0.01))
                 }
             };
-            let place = match wide {
-                Some(ratio) => {
-                    let w = (bounds.size.height * ratio).max(bounds.size.width);
-                    Bounds::new(point(bounds.center().x - w / 2., bounds.origin.y), size(w, bounds.size.height))
-                }
-                None => bounds,
-            };
+            let place = laid_out(bounds, wide);
             let radii = Corners { top_left: px(round), top_right: px(round), bottom_right: px(0.), bottom_left: px(0.) };
-            window.with_rounded_content_mask(Some(ContentMask { bounds }), radii, |win| paint(&e, t, seed, place, bounds, win));
+            // (Only the banner-shaped band shows, as the banner would.)
+            let shown = place.intersect(&bounds);
+            window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(&e, t, seed, place, shown, win));
             // (Resting between plays: nothing to draw until the next one, so no frame is asked for until then.)
             if clock.is_some() && t >= e.intro_end {
                 if let Err(left) = e.after_intro(t) {

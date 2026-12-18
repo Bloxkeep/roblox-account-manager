@@ -420,7 +420,7 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
                 .bg(c(RAISED_2))
                 .children(big_room)
                 .when(theme != "none" && !crate::effect::is_effect(theme), |d| d.child(deco::theme("pf-closet-card", theme, 0., !on_room)))
-                .when(crate::effect::is_effect(theme), |d| d.child(crate::effect::view_in("pf-closet-card", theme, true, R_HERO, Some(crate::effect::BANNER_WIDE))))
+                .when(crate::effect::is_effect(theme), |d| d.child(crate::effect::view_in("pf-closet-card", theme, true, 0., Some((crate::effect::BANNER_WIDE, 0.6)))))
                 .when(ring_drawn != "none", |d| d.child(ring_box(false)))
                 .child(
                     div()
