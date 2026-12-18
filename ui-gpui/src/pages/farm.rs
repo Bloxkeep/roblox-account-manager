@@ -271,7 +271,9 @@ fn sum_line(rows: &[(i64, &Account)], name: &str, kind: Kind, agg: Agg, from: i6
     (0..n)
         .map(|i| {
             let t = from + (to - from) * i as i64 / (n as i64 - 1).max(1);
-            let vals: Vec<f64> = rows.iter().filter_map(|(_, a)| a.stat(name)?.at(t)).collect();
+            // (An account not read yet at `t` counts from its first number, so the line doesn't climb from nothing when it
+            // comes in.)
+            let vals: Vec<f64> = rows.iter().filter_map(|(_, a)| a.stat(name)?.start_in(t)).collect();
             game_stats::combine(&vals, agg, kind)
         })
         .collect()
@@ -1316,7 +1318,14 @@ fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: A
     let line = total_line(rows, name, kind, agg, now - span, now, CARD_N);
     // (Progress: the best reached in the span, as its line draws it.)
     let value = if kind == Kind::Progress && agg == Agg::Auto { line.iter().rev().flatten().next().copied().unwrap_or(0.) } else { total_with(rows, name, kind, agg).unwrap_or(0.) };
-    let start = line.iter().flatten().next().copied();
+    // Where the span started: each account from its own first number in it, so an account first read part-way through
+    // (or joined late) adds its own start, not a jump from nothing ("+29Qa from 0"). Progress: the line's best so far.
+    let start = if kind == Kind::Progress && agg == Agg::Auto {
+        line.iter().flatten().next().copied()
+    } else {
+        let starts: Vec<f64> = rows.iter().filter_map(|(_, a)| a.stat(name).filter(|s| s.numeric())?.start_in(now - span)).collect();
+        game_stats::combine(&starts, agg, kind)
+    };
     // One sample so far (no change to show yet): said, rather than a change from nothing.
     let one = rows.iter().filter_map(|(_, a)| a.stat(name)).all(|s| s.points.len() <= 1);
     let money = kind == Kind::Currency;

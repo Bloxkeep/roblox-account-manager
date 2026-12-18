@@ -217,6 +217,12 @@ impl Stat {
         (i > 0).then(|| self.points[i - 1].1)
     }
 
+    /// Its value when a span starting at `from` began for it: at `from`, else its first point after (a stat first
+    /// read later in the span starts there, not at nothing).
+    pub fn start_in(&self, from: i64) -> Option<f64> {
+        self.at(from).or_else(|| self.points.iter().find(|p| p.0 > from).map(|p| p.1))
+    }
+
     pub fn at_recent(&self, t: i64) -> Option<f64> {
         self.recent.iter().rev().find(|(at, _)| *at <= t).map(|(_, value)| *value)
     }
@@ -1619,6 +1625,15 @@ pub fn seed_demo(users: &[(i64, String)], place: i64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stat_read_late_in_a_span_starts_at_its_first_number() {
+        let s = super::Stat { points: vec![(100, 5.0), (200, 7.0)], ..Default::default() };
+        assert_eq!(s.start_in(150), Some(5.0));
+        assert_eq!(s.start_in(50), Some(5.0));
+        assert_eq!(s.start_in(300), Some(7.0));
+        assert_eq!(super::Stat::default().start_in(50), None);
+    }
+
     use super::*;
 
     /// A game's timer running down a second a second, read every 1.3 s (the collector's pace): shown between reports,
