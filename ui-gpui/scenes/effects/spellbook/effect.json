@@ -13,18 +13,33 @@
   },
   "opening": {
    "file": "opening.png",
-   "frames": 8,
-   "fps": 9
+   "frames": 12,
+   "fps": 12
   },
   "reading": {
    "file": "reading.png",
-   "frames": 8,
-   "fps": 8
+   "frames": 12,
+   "fps": 12
   },
   "ring": {
    "file": "ring.png",
-   "frames": 8,
-   "fps": 5
+   "frames": 12,
+   "fps": 8
+  },
+  "page": {
+   "file": "page.png",
+   "frames": 4,
+   "fps": 12
+  },
+  "quill": {
+   "file": "quill.png",
+   "frames": 4,
+   "fps": 8
+  },
+  "candle": {
+   "file": "candle.png",
+   "frames": 4,
+   "fps": 12
   }
  },
  "intro": [
@@ -32,27 +47,27 @@
    "sprite": "ring",
    "z": 1,
    "size": [
-    1.15
+    1.12
    ],
    "fade": true,
    "keys": [
     [
      1.0,
+     0.58,
      0.5,
-     0.5,
-     0.3,
+     0.4,
      0
     ],
     [
      1.9,
-     0.5,
+     0.58,
      0.5,
      1,
      0
     ],
     [
      2.9,
-     0.5,
+     0.58,
      0.5,
      1,
      0
@@ -63,33 +78,26 @@
    "sprite": "closed",
    "z": 3,
    "size": [
-    0.72
+    0.55
    ],
    "keys": [
     [
      0,
-     0.5,
+     0.58,
      -0.4,
      1,
      0
     ],
     [
      0.5,
-     0.5,
+     0.58,
      0.55,
      1,
      0
     ],
     [
-     0.65,
-     0.5,
-     0.5,
-     1,
-     0
-    ],
-    [
      0.9,
-     0.5,
+     0.58,
      0.5,
      1,
      0
@@ -101,28 +109,231 @@
    "z": 3,
    "once": true,
    "size": [
-    0.72
+    0.55
    ],
    "keys": [
     [
-     0.9,
+     0.902,
+     0.58,
      0.5,
+     1,
+     0
+    ],
+    [
+     1.9,
+     0.58,
+     0.5,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "reading",
+   "z": 3,
+   "once": true,
+   "size": [
+    0.55
+   ],
+   "keys": [
+    [
+     1.902,
+     0.58,
      0.5,
      1,
      0
     ],
     [
      2.6,
-     0.5,
+     0.58,
      0.5,
      1,
      0
     ],
     [
      2.9,
+     0.58,
+     -0.45,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "candle",
+   "z": 2,
+   "fade": true,
+   "size": [
+    0.26
+   ],
+   "keys": [
+    [
+     0.2,
+     0.9,
+     0.76,
+     1,
+     0
+    ],
+    [
+     2.9,
+     0.9,
+     0.76,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "quill",
+   "z": 4,
+   "fade": true,
+   "size": [
+    0.26
+   ],
+   "keys": [
+    [
+     1.2,
+     0.82,
+     0.34,
+     1,
+     0
+    ],
+    [
+     1.9,
+     0.8,
+     0.28,
+     1,
+     0
+    ],
+    [
+     2.9,
+     0.84,
+     0.3,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "page",
+   "z": 4,
+   "fade": true,
+   "size": [
+    0.2
+   ],
+   "keys": [
+    [
+     1.2,
+     0.58,
      0.5,
      0.5,
-     0,
+     0
+    ],
+    [
+     1.9,
+     0.352,
+     0.25,
+     1,
+     0
+    ],
+    [
+     2.5999999999999996,
+     0.19999999999999996,
+     0.89,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "page",
+   "z": 4,
+   "fade": true,
+   "size": [
+    0.2
+   ],
+   "keys": [
+    [
+     1.3499999999999999,
+     0.58,
+     0.5,
+     0.5,
+     0
+    ],
+    [
+     2.05,
+     0.76,
+     0.22999999999999998,
+     1,
+     0
+    ],
+    [
+     2.75,
+     0.8799999999999999,
+     0.9,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "page",
+   "z": 4,
+   "fade": true,
+   "size": [
+    0.2
+   ],
+   "keys": [
+    [
+     1.5,
+     0.58,
+     0.5,
+     0.5,
+     0
+    ],
+    [
+     2.2,
+     0.44799999999999995,
+     0.15,
+     1,
+     0
+    ],
+    [
+     2.9,
+     0.36,
+     0.91,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "page",
+   "z": 4,
+   "fade": true,
+   "size": [
+    0.2
+   ],
+   "keys": [
+    [
+     1.65,
+     0.58,
+     0.5,
+     0.5,
+     0
+    ],
+    [
+     2.3499999999999996,
+     0.832,
+     0.16999999999999998,
+     1,
+     0
+    ],
+    [
+     2.9,
+     1.0,
+     0.875,
+     1,
      0
     ]
    ]
@@ -133,27 +344,81 @@
    "sprite": "ring",
    "z": 1,
    "size": [
-    1.15
+    1.12
    ],
    "fade": true,
    "keys": [
     [
      0,
+     0.58,
      0.5,
-     0.5,
-     0.6,
+     0.4,
      0
     ],
     [
-     1.0,
-     0.5,
+     0.8,
+     0.58,
      0.5,
      1,
      0
     ],
     [
      3.0,
+     0.58,
      0.5,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "closed",
+   "z": 3,
+   "size": [
+    0.55
+   ],
+   "keys": [
+    [
+     0,
+     0.58,
+     -0.4,
+     1,
+     0
+    ],
+    [
+     0.35,
+     0.58,
+     0.55,
+     1,
+     0
+    ],
+    [
+     0.6,
+     0.58,
+     0.5,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "opening",
+   "z": 3,
+   "once": true,
+   "size": [
+    0.55
+   ],
+   "keys": [
+    [
+     0.602,
+     0.58,
+     0.5,
+     1,
+     0
+    ],
+    [
+     1.6,
+     0.58,
      0.5,
      1,
      0
@@ -163,36 +428,215 @@
   {
    "sprite": "reading",
    "z": 3,
+   "once": true,
    "size": [
-    0.72
+    0.55
    ],
-   "fade": true,
    "keys": [
     [
-     0,
+     1.602,
+     0.58,
      0.5,
-     0.5,
-     0.9,
+     1,
      0
     ],
     [
-     0.5,
-     0.5,
+     2.5,
+     0.58,
      0.5,
      1,
      0
     ],
     [
      3.0,
+     0.58,
+     -0.45,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "candle",
+   "z": 2,
+   "fade": true,
+   "size": [
+    0.26
+   ],
+   "keys": [
+    [
+     0.2,
+     0.9,
+     0.76,
+     1,
+     0
+    ],
+    [
+     3.0,
+     0.9,
+     0.76,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "quill",
+   "z": 4,
+   "fade": true,
+   "size": [
+    0.26
+   ],
+   "keys": [
+    [
+     0.9,
+     0.82,
+     0.34,
+     1,
+     0
+    ],
+    [
+     1.6,
+     0.8,
+     0.28,
+     1,
+     0
+    ],
+    [
+     3.0,
+     0.84,
+     0.3,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "page",
+   "z": 4,
+   "fade": true,
+   "size": [
+    0.2
+   ],
+   "keys": [
+    [
+     0.9,
+     0.58,
      0.5,
      0.5,
+     0
+    ],
+    [
+     1.6,
+     0.352,
+     0.25,
+     1,
+     0
+    ],
+    [
+     2.3,
+     0.19999999999999996,
+     0.89,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "page",
+   "z": 4,
+   "fade": true,
+   "size": [
+    0.2
+   ],
+   "keys": [
+    [
+     1.05,
+     0.58,
+     0.5,
+     0.5,
+     0
+    ],
+    [
+     1.75,
+     0.76,
+     0.22999999999999998,
+     1,
+     0
+    ],
+    [
+     2.45,
+     0.8799999999999999,
+     0.9,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "page",
+   "z": 4,
+   "fade": true,
+   "size": [
+    0.2
+   ],
+   "keys": [
+    [
+     1.2,
+     0.58,
+     0.5,
+     0.5,
+     0
+    ],
+    [
+     1.9,
+     0.44799999999999995,
+     0.15,
+     1,
+     0
+    ],
+    [
+     2.5999999999999996,
+     0.36,
+     0.91,
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sprite": "page",
+   "z": 4,
+   "fade": true,
+   "size": [
+    0.2
+   ],
+   "keys": [
+    [
+     1.35,
+     0.58,
+     0.5,
+     0.5,
+     0
+    ],
+    [
+     2.05,
+     0.832,
+     0.16999999999999998,
+     1,
+     0
+    ],
+    [
+     2.75,
+     1.0,
+     0.875,
      1,
      0
     ]
    ]
   }
  ],
- "notes": "Intermittent. The grimoire drops in, opens, and flips pages while its gold rune ring unfolds behind it; then it pops out. Each loop play brings it back (fade in, flip, fade out) after 5.8 s of nothing.",
+ "notes": "Intermittent. A grimoire (55% of the banner height, right of centre) drops in, gets a short squash wind-up and then opens across 12 drawn frames at 12 fps (cover swinging, the book hinged on its spine), then a page turns over 12 frames at 12 fps, and it lifts away off the top before the play ends. The engraved gold rune ring (12 frames, 5 degrees each, 60-degree symmetry so it loops) unfolds behind it. Supporting drawings: page (loose sheets tumbling out), quill (a feather quill nodding beside it), candle (a flickering candle at the right edge). Frame counts: opening 12, reading 12, ring 12, page 4, quill 4, candle 4, closed 1.",
  "rest": 5.8,
  "play": 3.0
 }

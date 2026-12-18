@@ -6,50 +6,184 @@
  },
  "style": "smooth",
  "art": "natural-history plate: fine ink lines, flat washes, veins, eyespots, hatching on the lit side (upper left)",
- "notes": "Banner version. Intermittent: each play the great moth flies in (flapping), lands in the middle and opens and closes its wings, then flies off again with a little scale dust. Intro comes in from the right and leaves left; loop plays come from the left and leave right. 70% of the banner height, centre x 0.5. Rest 5.8 s.",
+ "notes": "Banner v4. Intermittent. Hero: great moth (about 55-75% of the banner height). Flight frames are drawn head-first (rotated 90 degrees, 12 frames @16 fps); intro enters from the right and leaves left (flip), loop enters from the left and leaves right. Sequence: fly-in 0-1.0 s, turn-in to the head-up landing pose 1.0-1.5 s (8f@16), rest 1.5-2.5 s (wings slowly open and close, 8f@8), lift-off turn 2.5-3.0 s (8f@16), fly-out 3.0-3.8 s. Strip phases are locked to the layer times. Moon fades in and out; small moths rise (head up, moving up).",
  "sprites": {
   "moth_fly": {
    "file": "moth_fly.png",
-   "frames": 8,
-   "fps": 14
+   "frames": 12,
+   "fps": 16
   },
   "moth_rest": {
    "file": "moth_rest.png",
    "frames": 8,
-   "fps": 5
+   "fps": 8
   },
-  "scale": {
-   "file": "scale.png",
+  "tiny": {
+   "file": "tiny.png",
    "frames": 4,
-   "fps": 5
+   "fps": 10
+  },
+  "seed": {
+   "file": "seed.png",
+   "frames": 3,
+   "fps": 3
+  },
+  "moon": {
+   "file": "moon.png",
+   "frames": 1,
+   "fps": 1
+  },
+  "moth_land": {
+   "file": "moth_land.png",
+   "frames": 8,
+   "fps": 16
+  },
+  "moth_lift": {
+   "file": "moth_lift.png",
+   "frames": 8,
+   "fps": 16
   }
  },
  "intro": [
   {
-   "sprite": "moth_fly",
+   "sprite": "moon",
    "size": [
-    1.0
+    0.3
    ],
    "keys": [
     [
      0,
+     0.92,
+     0.2,
+     1,
+     0
+    ],
+    [
+     3.8,
+     0.92,
+     0.2,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "fade": true,
+   "opacity": 0.85,
+   "z": 1
+  },
+  {
+   "sprite": "tiny",
+   "count": 3,
+   "from": "area",
+   "x": [
+    0.08,
+    0.4
+   ],
+   "y": [
+    0.5,
+    0.95
+   ],
+   "move": "rise",
+   "speed": [
+    0.08,
+    0.12
+   ],
+   "size": [
+    0.1,
+    0.13
+   ],
+   "life": [
+    1.8,
+    2.4
+   ],
+   "delay": [
+    0,
+    0.6
+   ],
+   "sway": 0.04,
+   "fade": true,
+   "opacity": 0.8,
+   "z": 2
+  },
+  {
+   "sprite": "moth_fly",
+   "size": [
+    0.94
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
      1.25,
-     0.1,
-     0.7,
-     0
-    ],
-    [
-     0.55,
-     0.95,
      0.4,
-     0.9,
+     1,
      0
     ],
     [
-     1.1,
      0.5,
+     1.015,
+     0.41,
+     1,
+     0
+    ],
+    [
+     1.0,
+     0.78,
+     0.43,
+     1,
+     0
+    ],
+    [
+     1.001,
+     0.78,
+     0.45,
+     0.01,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
+  },
+  {
+   "sprite": "moth_land",
+   "size": [
+    0.94
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.78,
+     0.45,
+     0.01,
+     0
+    ],
+    [
+     0.999,
+     0.78,
+     0.45,
+     0.01,
+     0
+    ],
+    [
+     1.0,
+     0.78,
+     0.45,
+     1,
+     0
+    ],
+    [
+     1.5,
+     0.6,
      0.5,
      1,
+     0
+    ],
+    [
+     1.501,
+     0.6,
+     0.5,
+     0.01,
      0
     ]
    ],
@@ -59,49 +193,89 @@
   {
    "sprite": "moth_rest",
    "size": [
-    1.0
+    0.94
    ],
+   "flip": true,
    "keys": [
     [
      0,
-     1.8,
+     0.6,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     1.499,
+     0.6,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     1.5,
+     0.6,
      0.5,
      1,
      0
     ],
     [
-     1.09,
-     1.8,
+     2.5,
+     0.6,
      0.5,
      1,
      0
     ],
     [
-     1.1,
+     2.501,
+     0.6,
      0.5,
+     0.01,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
+  },
+  {
+   "sprite": "moth_lift",
+   "size": [
+    0.94
+   ],
+   "flip": true,
+   "keys": [
+    [
+     0,
+     0.6,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     2.499,
+     0.6,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     2.5,
+     0.6,
      0.5,
      1,
      0
     ],
     [
-     2.19,
-     0.5,
-     0.5,
+     3.0,
+     0.48,
+     0.46,
      1,
      0
     ],
     [
-     2.2,
-     1.8,
-     0.5,
-     1,
-     0
-    ],
-    [
-     2.9,
-     1.8,
-     0.5,
-     1,
+     3.001,
+     0.48,
+     0.46,
+     0.01,
      0
     ]
    ],
@@ -111,42 +285,43 @@
   {
    "sprite": "moth_fly",
    "size": [
-    1.0
+    0.94
    ],
+   "flip": true,
    "keys": [
     [
      0,
-     -0.9,
-     0.5,
+     0.48,
+     0.46,
+     0.01,
+     0
+    ],
+    [
+     2.999,
+     0.48,
+     0.46,
+     0.01,
+     0
+    ],
+    [
+     3.0,
+     0.48,
+     0.46,
      1,
      0
     ],
     [
-     2.19,
-     -0.9,
-     0.5,
+     3.4,
+     0.2,
+     0.44,
      1,
      0
     ],
     [
-     2.2,
-     0.5,
-     0.5,
+     3.8,
+     -0.3,
+     0.43,
      1,
-     0
-    ],
-    [
-     2.7,
-     0.3,
-     0.3,
-     0.95,
-     0
-    ],
-    [
-     2.9,
-     -0.30000000000000004,
-     0.1,
-     0.7,
      0
     ]
    ],
@@ -154,61 +329,211 @@
    "z": 5
   },
   {
-   "sprite": "scale",
-   "count": 8,
-   "from": "top",
+   "sprite": "seed",
+   "count": 6,
+   "from": "area",
    "x": [
-    0.3,
-    0.7
+    0.46,
+    0.74
    ],
-   "move": "fall",
+   "y": [
+    0.3,
+    0.6
+   ],
+   "move": "rise",
    "speed": [
-    0.15,
-    0.3
+    0.08,
+    0.16
    ],
    "size": [
-    0.06,
-    0.09
+    0.12,
+    0.16
+   ],
+   "life": [
+    1.1,
+    1.5
+   ],
+   "delay": [
+    1.5,
+    1.7
+   ],
+   "sway": 0.05,
+   "fade": true,
+   "z": 4
+  },
+  {
+   "sprite": "tiny",
+   "count": 4,
+   "from": "area",
+   "x": [
+    0.4,
+    0.8
+   ],
+   "y": [
+    0.2,
+    0.7
+   ],
+   "move": "float",
+   "speed": [
+    0.04,
+    0.07
+   ],
+   "size": [
+    0.1,
+    0.14
    ],
    "life": [
     1.0,
     1.4
    ],
    "delay": [
-    0.2,
-    0.9
+    1.6,
+    2.0
    ],
-   "sway": 0.04,
    "fade": true,
    "z": 6
   }
  ],
  "loop": [
   {
-   "sprite": "moth_fly",
+   "sprite": "moon",
    "size": [
-    1.0
+    0.3
    ],
    "keys": [
     [
      0,
-     -0.25,
-     0.1,
-     0.7,
+     0.92,
+     0.2,
+     1,
      0
     ],
     [
-     0.55,
-     0.04999999999999999,
+     3.8,
+     0.92,
+     0.2,
+     1,
+     0
+    ]
+   ],
+   "loop": false,
+   "fade": true,
+   "opacity": 0.85,
+   "z": 1
+  },
+  {
+   "sprite": "tiny",
+   "count": 3,
+   "from": "area",
+   "x": [
+    0.08,
+    0.4
+   ],
+   "y": [
+    0.5,
+    0.95
+   ],
+   "move": "rise",
+   "speed": [
+    0.08,
+    0.12
+   ],
+   "size": [
+    0.1,
+    0.13
+   ],
+   "life": [
+    1.8,
+    2.4
+   ],
+   "delay": [
+    0,
+    0.6
+   ],
+   "sway": 0.04,
+   "fade": true,
+   "opacity": 0.8,
+   "z": 2
+  },
+  {
+   "sprite": "moth_fly",
+   "size": [
+    0.94
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     -0.05,
      0.4,
-     0.9,
+     1,
      0
     ],
     [
-     1.1,
      0.5,
+     0.185,
+     0.41,
+     1,
+     0
+    ],
+    [
+     1.0,
+     0.42,
+     0.43,
+     1,
+     0
+    ],
+    [
+     1.001,
+     0.42,
+     0.45,
+     0.01,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
+  },
+  {
+   "sprite": "moth_land",
+   "size": [
+    0.94
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.42,
+     0.45,
+     0.01,
+     0
+    ],
+    [
+     0.999,
+     0.42,
+     0.45,
+     0.01,
+     0
+    ],
+    [
+     1.0,
+     0.42,
+     0.45,
+     1,
+     0
+    ],
+    [
+     1.5,
+     0.6,
      0.5,
      1,
+     0
+    ],
+    [
+     1.501,
+     0.6,
+     0.5,
+     0.01,
      0
     ]
    ],
@@ -218,49 +543,89 @@
   {
    "sprite": "moth_rest",
    "size": [
-    1.0
+    0.94
    ],
+   "flip": false,
    "keys": [
     [
      0,
-     1.8,
+     0.6,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     1.499,
+     0.6,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     1.5,
+     0.6,
      0.5,
      1,
      0
     ],
     [
-     1.09,
-     1.8,
+     2.5,
+     0.6,
      0.5,
      1,
      0
     ],
     [
-     1.1,
+     2.501,
+     0.6,
      0.5,
+     0.01,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
+  },
+  {
+   "sprite": "moth_lift",
+   "size": [
+    0.94
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.6,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     2.499,
+     0.6,
+     0.5,
+     0.01,
+     0
+    ],
+    [
+     2.5,
+     0.6,
      0.5,
      1,
      0
     ],
     [
-     2.19,
-     0.5,
-     0.5,
+     3.0,
+     0.72,
+     0.46,
      1,
      0
     ],
     [
-     2.2,
-     1.8,
-     0.5,
-     1,
-     0
-    ],
-    [
-     3.2,
-     1.8,
-     0.5,
-     1,
+     3.001,
+     0.72,
+     0.46,
+     0.01,
      0
     ]
    ],
@@ -270,42 +635,43 @@
   {
    "sprite": "moth_fly",
    "size": [
-    1.0
+    0.94
    ],
+   "flip": false,
    "keys": [
     [
      0,
-     -0.9,
-     0.5,
+     0.72,
+     0.46,
+     0.01,
+     0
+    ],
+    [
+     2.999,
+     0.72,
+     0.46,
+     0.01,
+     0
+    ],
+    [
+     3.0,
+     0.72,
+     0.46,
      1,
      0
     ],
     [
-     2.19,
-     -0.9,
-     0.5,
+     3.4,
+     1.0,
+     0.44,
      1,
      0
     ],
     [
-     2.2,
-     0.5,
-     0.5,
+     3.8,
+     1.5,
+     0.43,
      1,
-     0
-    ],
-    [
-     2.7,
-     0.7,
-     0.3,
-     0.95,
-     0
-    ],
-    [
-     3.2,
-     1.3,
-     0.1,
-     0.7,
      0
     ]
    ],
@@ -313,31 +679,67 @@
    "z": 5
   },
   {
-   "sprite": "scale",
-   "count": 8,
-   "from": "top",
+   "sprite": "seed",
+   "count": 6,
+   "from": "area",
    "x": [
-    0.3,
-    0.7
+    0.46,
+    0.74
    ],
-   "move": "fall",
+   "y": [
+    0.3,
+    0.6
+   ],
+   "move": "rise",
    "speed": [
-    0.15,
-    0.3
+    0.08,
+    0.16
    ],
    "size": [
-    0.06,
-    0.09
+    0.12,
+    0.16
+   ],
+   "life": [
+    1.1,
+    1.5
+   ],
+   "delay": [
+    1.5,
+    1.7
+   ],
+   "sway": 0.05,
+   "fade": true,
+   "z": 4
+  },
+  {
+   "sprite": "tiny",
+   "count": 4,
+   "from": "area",
+   "x": [
+    0.4,
+    0.8
+   ],
+   "y": [
+    0.2,
+    0.7
+   ],
+   "move": "float",
+   "speed": [
+    0.04,
+    0.07
+   ],
+   "size": [
+    0.1,
+    0.14
    ],
    "life": [
     1.0,
     1.4
    ],
    "delay": [
-    0.2,
-    0.9
+    1.6,
+    2.0
    ],
-   "sway": 0.04,
    "fade": true,
    "z": 6
   }

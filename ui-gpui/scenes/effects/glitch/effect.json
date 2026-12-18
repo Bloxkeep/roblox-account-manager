@@ -6,332 +6,563 @@
  },
  "style": "smooth",
  "art": "vector glitch: RGB-split ghost shells, scanlines, displaced colour bars, one light from the upper left",
- "notes": "Banner version. Intermittent: each play the banner breaks up in a burst of signal glitches (fill_burst), settles into scanlines and displaced colour bars (fill_calm, drawn 4:1 so it covers the banner at every width), a big beetle (about 60% of the banner height) crawls out of the noise and walks a few steps in the middle (clear of the avatar), then glitches out in a second burst. Intro walks left, loop plays walk right. Rest 5.8 s.",
+ "notes": "Banner v4. Intermittent. Hero: glitch beetle (72% sprite box, about 48% of the banner height) at x 0.585-0.655. warp (16f@16: frames 0-7 assemble from RGB-split ghosts and sliced bands at 0 s, frames 8-15 break up again from 2.5 s), bug (12f@12 walk cycle: tripod gait, body bob, head nod, RGB split and slice shift on frames 3-5 and 9-10) walking 0.5-2.5 s. shard bursts at the assembly and break-up, chips ambient and tumbling. Frame phases are locked to layer times (2.5*16 mod 16 = 8). Travel matches the drawn stride (54 cell units per half cycle = 0.0593 box widths per second at a 4:1 banner), straight line through the play; intro walks left with flip, loop walks right.",
  "sprites": {
   "bug": {
    "file": "bug.png",
-   "frames": 6,
+   "frames": 12,
+   "fps": 12
+  },
+  "shard": {
+   "file": "shard.png",
+   "frames": 4,
+   "fps": 10
+  },
+  "chip": {
+   "file": "chip.png",
+   "frames": 4,
    "fps": 8
   },
-  "fill_calm": {
-   "file": "fill_calm.png",
-   "frames": 3,
-   "fps": 6
-  },
-  "fill_burst": {
-   "file": "fill_burst.png",
-   "frames": 2,
-   "fps": 14
+  "warp": {
+   "file": "warp.png",
+   "frames": 16,
+   "fps": 16
   }
  },
  "intro": [
   {
-   "sprite": "fill_burst",
-   "fill": true,
-   "keys": [
-    [
-     0,
-     0.5,
-     0.5,
-     1,
-     0
-    ],
-    [
-     1.0,
-     0.5,
-     0.5,
-     1,
-     0
-    ]
+   "sprite": "chip",
+   "count": 3,
+   "from": "area",
+   "x": [
+    0.2,
+    0.5
    ],
-   "loop": false,
-   "fade": true,
-   "opacity": 0.95,
-   "z": 1
-  },
-  {
-   "sprite": "fill_calm",
-   "fill": true,
-   "keys": [
-    [
-     0,
-     0.5,
-     0.5,
-     0.01,
-     0
-    ],
-    [
-     0.79,
-     0.5,
-     0.5,
-     0.01,
-     0
-    ],
-    [
-     0.8,
-     0.5,
-     0.5,
-     1,
-     0
-    ],
-    [
-     2.9,
-     0.5,
-     0.5,
-     1,
-     0
-    ]
+   "y": [
+    0.1,
+    0.8
    ],
-   "loop": false,
-   "fade": true,
-   "opacity": 0.85,
-   "z": 1
-  },
-  {
-   "sprite": "fill_burst",
-   "fill": true,
-   "keys": [
-    [
-     0,
-     0.5,
-     0.5,
-     0.01,
-     0
-    ],
-    [
-     2.39,
-     0.5,
-     0.5,
-     0.01,
-     0
-    ],
-    [
-     2.4,
-     0.5,
-     0.5,
-     1,
-     0
-    ],
-    [
-     2.9,
-     0.5,
-     0.5,
-     1,
-     0
-    ]
+   "move": "float",
+   "speed": [
+    0.03,
+    0.05
    ],
-   "loop": false,
-   "fade": true,
-   "opacity": 0.95,
-   "z": 2
-  },
-  {
-   "sprite": "bug",
    "size": [
-    0.95
+    0.1,
+    0.13
+   ],
+   "life": [
+    1.8,
+    2.4
+   ],
+   "delay": [
+    0,
+    0.6
+   ],
+   "fade": true,
+   "opacity": 0.6,
+   "z": 1
+  },
+  {
+   "sprite": "warp",
+   "size": [
+    0.72
    ],
    "flip": true,
    "keys": [
     [
      0,
-     0.62,
-     0.63,
-     0.01,
-     0
-    ],
-    [
-     0.44,
-     0.62,
-     0.63,
-     0.01,
-     0
-    ],
-    [
-     0.45,
-     0.62,
-     0.63,
+     0.655,
+     0.71,
      1,
      0
     ],
     [
-     2.4,
-     0.42,
-     0.63,
+     0.499,
+     0.655,
+     0.71,
      1,
      0
     ],
     [
-     2.41,
-     0.42,
-     0.63,
+     0.5,
+     0.655,
+     0.71,
      0.01,
      0
     ],
     [
-     2.9,
-     0.42,
-     0.63,
+     2.499,
+     0.5364,
+     0.71,
+     0.01,
+     0
+    ],
+    [
+     2.5,
+     0.5364,
+     0.71,
+     1,
+     0
+    ],
+    [
+     3.0,
+     0.5364,
+     0.71,
+     1,
+     0
+    ],
+    [
+     3.001,
+     0.5364,
+     0.71,
      0.01,
      0
     ]
    ],
    "loop": false,
    "z": 5
-  }
- ],
- "loop": [
+  },
   {
-   "sprite": "fill_burst",
-   "fill": true,
+   "sprite": "bug",
+   "size": [
+    0.72
+   ],
+   "flip": true,
    "keys": [
     [
      0,
+     0.6846,
+     0.71,
+     0.01,
+     0
+    ],
+    [
+     0.499,
+     0.6551,
+     0.71,
+     0.01,
+     0
+    ],
+    [
      0.5,
-     0.5,
+     0.655,
+     0.71,
      1,
      0
     ],
     [
      1.0,
-     0.5,
-     0.5,
-     1,
-     0
-    ]
-   ],
-   "loop": false,
-   "fade": true,
-   "opacity": 0.95,
-   "z": 1
-  },
-  {
-   "sprite": "fill_calm",
-   "fill": true,
-   "keys": [
-    [
-     0,
-     0.5,
-     0.5,
-     0.01,
-     0
-    ],
-    [
-     0.79,
-     0.5,
-     0.5,
-     0.01,
-     0
-    ],
-    [
-     0.8,
-     0.5,
-     0.5,
+     0.6254,
+     0.71,
      1,
      0
     ],
     [
-     3.2,
-     0.5,
-     0.5,
-     1,
-     0
-    ]
-   ],
-   "loop": false,
-   "fade": true,
-   "opacity": 0.85,
-   "z": 1
-  },
-  {
-   "sprite": "fill_burst",
-   "fill": true,
-   "keys": [
-    [
-     0,
-     0.5,
-     0.5,
-     0.01,
-     0
-    ],
-    [
-     2.69,
-     0.5,
-     0.5,
-     0.01,
-     0
-    ],
-    [
-     2.7,
-     0.5,
-     0.5,
+     1.5,
+     0.5957,
+     0.71,
      1,
      0
     ],
     [
-     3.2,
-     0.5,
-     0.5,
-     1,
-     0
-    ]
-   ],
-   "loop": false,
-   "fade": true,
-   "opacity": 0.95,
-   "z": 2
-  },
-  {
-   "sprite": "bug",
-   "size": [
-    0.95
-   ],
-   "flip": false,
-   "keys": [
-    [
-     0,
-     0.4,
-     0.63,
-     0.01,
-     0
-    ],
-    [
-     0.44,
-     0.4,
-     0.63,
-     0.01,
-     0
-    ],
-    [
-     0.45,
-     0.4,
-     0.63,
+     2.0,
+     0.5661,
+     0.71,
      1,
      0
     ],
     [
-     2.7,
-     0.62,
-     0.63,
+     2.5,
+     0.5364,
+     0.71,
      1,
      0
     ],
     [
-     2.71,
-     0.62,
-     0.63,
+     2.501,
+     0.5363,
+     0.71,
      0.01,
      0
     ],
     [
-     3.2,
-     0.62,
-     0.63,
+     3.0,
+     0.5068,
+     0.71,
      0.01,
      0
     ]
    ],
    "loop": false,
    "z": 5
+  },
+  {
+   "sprite": "shard",
+   "count": 8,
+   "from": "area",
+   "x": [
+    0.456,
+    0.735
+   ],
+   "y": [
+    0.35,
+    0.8
+   ],
+   "move": "rise",
+   "speed": [
+    0.2,
+    0.45
+   ],
+   "size": [
+    0.09,
+    0.13
+   ],
+   "life": [
+    0.6,
+    0.8
+   ],
+   "sway": 0.06,
+   "fade": true,
+   "z": 6,
+   "delay": [
+    0.3,
+    0.45
+   ]
+  },
+  {
+   "sprite": "shard",
+   "count": 8,
+   "from": "area",
+   "x": [
+    0.456,
+    0.735
+   ],
+   "y": [
+    0.35,
+    0.8
+   ],
+   "move": "rise",
+   "speed": [
+    0.2,
+    0.45
+   ],
+   "size": [
+    0.09,
+    0.13
+   ],
+   "life": [
+    0.4,
+    0.5
+   ],
+   "sway": 0.06,
+   "fade": true,
+   "z": 6,
+   "delay": [
+    2.5,
+    2.55
+   ]
+  },
+  {
+   "sprite": "chip",
+   "count": 4,
+   "from": "area",
+   "x": [
+    0.48,
+    0.76
+   ],
+   "y": [
+    0.5,
+    0.9
+   ],
+   "move": "fall",
+   "speed": [
+    0.1,
+    0.2
+   ],
+   "size": [
+    0.09,
+    0.12
+   ],
+   "life": [
+    0.8,
+    1.1
+   ],
+   "delay": [
+    0.7,
+    1.2
+   ],
+   "sway": 0.05,
+   "fade": true,
+   "z": 6
+  }
+ ],
+ "loop": [
+  {
+   "sprite": "chip",
+   "count": 3,
+   "from": "area",
+   "x": [
+    0.2,
+    0.5
+   ],
+   "y": [
+    0.1,
+    0.8
+   ],
+   "move": "float",
+   "speed": [
+    0.03,
+    0.05
+   ],
+   "size": [
+    0.1,
+    0.13
+   ],
+   "life": [
+    1.8,
+    2.4
+   ],
+   "delay": [
+    0,
+    0.6
+   ],
+   "fade": true,
+   "opacity": 0.6,
+   "z": 1
+  },
+  {
+   "sprite": "warp",
+   "size": [
+    0.72
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.535,
+     0.71,
+     1,
+     0
+    ],
+    [
+     0.499,
+     0.535,
+     0.71,
+     1,
+     0
+    ],
+    [
+     0.5,
+     0.535,
+     0.71,
+     0.01,
+     0
+    ],
+    [
+     2.499,
+     0.6536,
+     0.71,
+     0.01,
+     0
+    ],
+    [
+     2.5,
+     0.6536,
+     0.71,
+     1,
+     0
+    ],
+    [
+     3.0,
+     0.6536,
+     0.71,
+     1,
+     0
+    ],
+    [
+     3.001,
+     0.6536,
+     0.71,
+     0.01,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
+  },
+  {
+   "sprite": "bug",
+   "size": [
+    0.72
+   ],
+   "flip": false,
+   "keys": [
+    [
+     0,
+     0.5054,
+     0.71,
+     0.01,
+     0
+    ],
+    [
+     0.499,
+     0.5349,
+     0.71,
+     0.01,
+     0
+    ],
+    [
+     0.5,
+     0.535,
+     0.71,
+     1,
+     0
+    ],
+    [
+     1.0,
+     0.5646,
+     0.71,
+     1,
+     0
+    ],
+    [
+     1.5,
+     0.5943,
+     0.71,
+     1,
+     0
+    ],
+    [
+     2.0,
+     0.624,
+     0.71,
+     1,
+     0
+    ],
+    [
+     2.5,
+     0.6536,
+     0.71,
+     1,
+     0
+    ],
+    [
+     2.501,
+     0.6537,
+     0.71,
+     0.01,
+     0
+    ],
+    [
+     3.0,
+     0.6833,
+     0.71,
+     0.01,
+     0
+    ]
+   ],
+   "loop": false,
+   "z": 5
+  },
+  {
+   "sprite": "shard",
+   "count": 8,
+   "from": "area",
+   "x": [
+    0.455,
+    0.734
+   ],
+   "y": [
+    0.35,
+    0.8
+   ],
+   "move": "rise",
+   "speed": [
+    0.2,
+    0.45
+   ],
+   "size": [
+    0.09,
+    0.13
+   ],
+   "life": [
+    0.6,
+    0.8
+   ],
+   "sway": 0.06,
+   "fade": true,
+   "z": 6,
+   "delay": [
+    0.3,
+    0.45
+   ]
+  },
+  {
+   "sprite": "shard",
+   "count": 8,
+   "from": "area",
+   "x": [
+    0.455,
+    0.734
+   ],
+   "y": [
+    0.35,
+    0.8
+   ],
+   "move": "rise",
+   "speed": [
+    0.2,
+    0.45
+   ],
+   "size": [
+    0.09,
+    0.13
+   ],
+   "life": [
+    0.4,
+    0.5
+   ],
+   "sway": 0.06,
+   "fade": true,
+   "z": 6,
+   "delay": [
+    2.5,
+    2.55
+   ]
+  },
+  {
+   "sprite": "chip",
+   "count": 4,
+   "from": "area",
+   "x": [
+    0.48,
+    0.76
+   ],
+   "y": [
+    0.5,
+    0.9
+   ],
+   "move": "fall",
+   "speed": [
+    0.1,
+    0.2
+   ],
+   "size": [
+    0.09,
+    0.12
+   ],
+   "life": [
+    0.8,
+    1.1
+   ],
+   "delay": [
+    0.7,
+    1.2
+   ],
+   "sway": 0.05,
+   "fade": true,
+   "z": 6
   }
  ],
  "rest": 5.8
