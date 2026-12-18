@@ -1404,15 +1404,14 @@ pub fn friends(cookie: &str, user: i64) -> Result<Vec<Friend>, String> {
     }
     let ids = friend_ids(cookie, user)?;
     let mut list: Vec<Friend> = ids.iter().map(|id| Friend { id: *id, ..Default::default() }).collect();
-    // Where they are, their names and their faces: asked together, a hundred friends an ask (where they are: fifty, the
-    // most presence.roblox.com takes, as the core's get_presence asks).
-    let hundreds = || ids.chunks(100).collect::<Vec<&[i64]>>();
+    // Where they are, their names and their faces: asked together (where they are: fifty an ask, the most
+    // presence.roblox.com takes, as the core's get_presence asks).
     let fifties = || ids.chunks(PRESENCE_MOST).collect::<Vec<&[i64]>>();
     let ((places, names), pictures) = both(
         || {
             both(
                 || each(fifties(), |chunk| read_post("https://presence.roblox.com/v1/presence/users", &serde_json::json!({ "userIds": chunk }), Some(cookie))),
-                || each(hundreds(), |chunk| read_post("https://users.roblox.com/v1/users", &serde_json::json!({ "userIds": chunk, "excludeBannedUsers": false }), None)),
+                || names(&ids),
             )
         },
         || both(|| faces(&ids), || framed_faces(cookie, &ids)),
@@ -1421,16 +1420,11 @@ pub fn friends(cookie: &str, user: i64) -> Result<Vec<Friend>, String> {
     for d in places {
         put_places(&mut list, &d?);
     }
-    for d in names.into_iter().flatten() {
-        for v in d.get("data").and_then(Value::as_array).into_iter().flatten() {
-            let id = int(v, "id");
-            if let Some(f) = list.iter_mut().find(|f| f.id == id) {
-                f.name = text(v, "name");
-                f.display = text(v, "displayName");
-            }
-        }
-    }
     for f in &mut list {
+        if let Some((name, display)) = names.get(&f.id) {
+            f.name = name.clone();
+            f.display = display.clone();
+        }
         if let Some(u) = pictures.get(&f.id) {
             f.face = u.clone();
         }
@@ -1439,6 +1433,52 @@ pub fn friends(cookie: &str, user: i64) -> Result<Vec<Friend>, String> {
         }
     }
     Ok(dress(list))
+}
+
+/// roblox.com's own people lookup (its friends and followers pages ask it): names for 200 people an ask, no sign-in.
+/// Roblox allows it 900 asks a minute; users.roblox.com/v1/users refused 8 of 12 asks sent together and, asked one
+/// after another, every ask after the third for about 20 s (measured 2026-12-19), so a page of a few hundred people
+/// lost every name to its 429s.
+const PROFILES: &str = "https://apis.roblox.com/user-profile-api/v1/user/profiles/get-profiles";
+/// The most ids one profiles ask takes: 201 or more is answered 200 with no profiles at all (measured 2026-12-19).
+const PROFILES_MOST: usize = 200;
+
+/// Each person's (name, display name), as many as Roblox names; asked `PROFILES_MOST` at a time, together. The few
+/// it leaves unnamed (an id nobody has, an account it won't show) are asked of users.roblox.com, a hundred an ask.
+pub fn names(ids: &[i64]) -> HashMap<i64, (String, String)> {
+    let mut out = HashMap::new();
+    let chunks: Vec<&[i64]> = ids.chunks(PROFILES_MOST).collect();
+    let asks = each(chunks, |chunk| read_post(PROFILES, &serde_json::json!({ "userIds": chunk, "fields": ["names.username", "names.displayName"] }), None));
+    for d in asks.into_iter().flatten() {
+        put_profile_names(&mut out, &d);
+    }
+    let left: Vec<i64> = ids.iter().copied().filter(|id| !out.contains_key(id)).collect();
+    if !left.is_empty() {
+        let chunks: Vec<&[i64]> = left.chunks(100).collect();
+        for d in each(chunks, |chunk| read_post("https://users.roblox.com/v1/users", &serde_json::json!({ "userIds": chunk, "excludeBannedUsers": false }), None)).into_iter().flatten() {
+            for v in d.get("data").and_then(Value::as_array).into_iter().flatten() {
+                let name = text(v, "name");
+                if !name.is_empty() {
+                    out.insert(int(v, "id"), (name, text(v, "displayName")));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A profiles answer's names into `out`: "profileDetails" [{ userId, names { username, displayName } }]; an id
+/// Roblox names no one is there with null names and is left out.
+fn put_profile_names(out: &mut HashMap<i64, (String, String)>, d: &Value) {
+    for v in d.get("profileDetails").and_then(Value::as_array).into_iter().flatten() {
+        let names = v.get("names").cloned().unwrap_or(Value::Null);
+        let name = text(&names, "username");
+        if name.is_empty() {
+            continue;
+        }
+        let display = text(&names, "displayName");
+        out.insert(int(v, "userId"), (name.clone(), if display.is_empty() { name } else { display }));
+    }
 }
 
 /// The most ids one ask of presence.roblox.com takes: Roblox refuses 51 ("Too many User Ids being sent in the request.",
@@ -1774,20 +1814,16 @@ pub fn people(query: &str) -> Result<Vec<Friend>, String> {
 /// The faces and the game icons, and a name for one Roblox named none.
 fn dress(mut list: Vec<Friend>) -> Vec<Friend> {
     // Names: Roblox's requests, followers and followings lists now give only ids ("name" and "displayName" empty: the
-    // a user's Requests showed numbers and a bare "@"), so they are asked of users.roblox.com, a hundred an
-    // ask, as the friends list already did.
+    // a user's Requests showed numbers and a bare "@"), so they are asked as the friends list asks them (`names`).
     let nameless: Vec<i64> = list.iter().filter(|f| f.name.is_empty()).map(|f| f.id).collect();
     if !nameless.is_empty() {
-        let chunks: Vec<&[i64]> = nameless.chunks(100).collect();
+        let got = names(&nameless);
         let mut named = 0;
-        for d in each(chunks, |chunk| read_post("https://users.roblox.com/v1/users", &serde_json::json!({ "userIds": chunk, "excludeBannedUsers": false }), None)).into_iter().flatten() {
-            for v in d.get("data").and_then(Value::as_array).into_iter().flatten() {
-                let id = int(v, "id");
-                if let Some(f) = list.iter_mut().find(|f| f.id == id) {
-                    f.name = text(v, "name");
-                    f.display = text(v, "displayName");
-                    named += 1;
-                }
+        for f in list.iter_mut().filter(|f| f.name.is_empty()) {
+            if let Some((name, display)) = got.get(&f.id) {
+                f.name = name.clone();
+                f.display = display.clone();
+                named += 1;
             }
         }
         if named < nameless.len() {
@@ -7204,4 +7240,41 @@ pub fn trade_send(cookie: &str, me: i64, them: i64, give: (Vec<String>, i64), ge
         None => "https://trades.roblox.com/v2/trades/send".to_string(),
     };
     post(&url, &body, Some(cookie)).map(|d| int(&d, "tradeId"))
+}
+
+#[cfg(test)]
+mod names_tests {
+    use super::*;
+
+    #[test]
+    fn a_profiles_answer_gives_names_and_leaves_out_ids_nobody_has() {
+        let d = serde_json::json!({ "profileDetails": [
+            { "userId": 1, "names": { "username": "Roblox", "displayName": "Roblox", "combinedName": "Roblox" } },
+            { "userId": 7, "names": { "username": "seven", "displayName": "Seven Up" } },
+            { "userId": 8, "names": { "username": "eight", "displayName": null } },
+            { "userId": 99999999999i64, "names": { "username": null, "displayName": null } },
+            { "userId": 5 }
+        ]});
+        let mut out = HashMap::new();
+        put_profile_names(&mut out, &d);
+        assert_eq!(out.get(&1), Some(&("Roblox".to_string(), "Roblox".to_string())));
+        assert_eq!(out.get(&7), Some(&("seven".to_string(), "Seven Up".to_string())));
+        assert_eq!(out.get(&8), Some(&("eight".to_string(), "eight".to_string())), "no display name shows the name");
+        assert!(!out.contains_key(&99999999999), "an id nobody has stays unnamed, for the fallback");
+        assert!(!out.contains_key(&5));
+        assert_eq!(out.len(), 3);
+    }
+
+    /// Live: 1,200 people at once, twice the burst a Roblox tab asks at start, then again right away; every one
+    /// named the first time is named the second (users.roblox.com lost 8 of 12 asks of such a burst).
+    #[test]
+    #[ignore]
+    fn twelve_hundred_people_are_named_twice_in_a_row() {
+        let ids: Vec<i64> = (20_000_000..20_001_200).collect();
+        let first = names(&ids);
+        let again = names(&ids);
+        eprintln!("named {} then {} of {}", first.len(), again.len(), ids.len());
+        assert!(first.len() > 1000, "named {}", first.len());
+        assert_eq!(first.len(), again.len());
+    }
 }

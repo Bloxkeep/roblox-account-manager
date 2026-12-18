@@ -539,7 +539,15 @@ impl App {
             let extras: Res<(HashMap<i64, RobloxUser>, HashMap<i64, String>)> = rt::blocking(move || {
                 let ct = Cancel::new();
                 crate::threads::scope(|scope| {
-                    let named = scope.spawn(|| roblox_api::get_users(asked.clone(), &ct, false));
+                    // Names as the Roblox tab asks them (bk_base::roblox::names): users.roblox.com refused most of a burst.
+                    let named = scope.spawn(|| {
+                        Ok::<_, Fail>(
+                            bk_base::roblox::names(&asked)
+                                .into_iter()
+                                .map(|(id, (name, display_name))| (id, RobloxUser { id, name, display_name }))
+                                .collect::<HashMap<i64, RobloxUser>>(),
+                        )
+                    });
                     let pictured = scope.spawn(|| roblox_api::get_headshot_urls(asked.clone(), &ct));
                     let users = named.join().unwrap_or_else(|_| Err(Fail::other("names thread died")))?;
                     let faces = pictured.join().unwrap_or_else(|_| Err(Fail::other("pictures thread died")))?;
