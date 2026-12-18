@@ -200,7 +200,12 @@ impl G {
         }
         if src.is_empty() {
             if let Some(code) = invite_code(js::get(e, "discordlink").as_str().unwrap_or("")) {
-                let invite = get_json(&format!("https://discord.com/api/v10/invites/{code}")).await.unwrap_or(Value::Null);
+                // Asked as the bot: Discord turns away the same question asked without signing in from Cloudflare.
+                let mut res = crate::discord::api(&self.env, "GET", &format!("/invites/{code}"), None, &[]).await?;
+                if !(200..300).contains(&res.status_code()) {
+                    return Err(err(format!("Discord's invite {code}: HTTP {}", res.status_code())));
+                }
+                let invite = js::json(&mut res).await?;
                 let g = js::get(&invite, "guild");
                 if let (Some(id), Some(icon)) = (js::get(g, "id").as_str(), js::get(g, "icon").as_str()) {
                     src = format!("https://cdn.discordapp.com/icons/{id}/{icon}.png?size=256");
