@@ -6582,6 +6582,30 @@ impl Window {
         frame_index: usize,
         grayscale: bool,
     ) -> Result<()> {
+        self.paint_image_as(bounds, image_bounds, corner_radii, data, frame_index, grayscale, false)
+    }
+
+    /// (Bloxkeep) As paint_image, but pixel art: each of the picture's pixels drawn as a hard-edged block however far
+    /// it is blown up, so a small picture is kept at its own size and still drawn sharp.
+    pub fn paint_image_pixelated(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+    ) -> Result<()> {
+        self.paint_image_as(bounds, bounds, Corners::default(), data, frame_index, false, true)
+    }
+
+    fn paint_image_as(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+        grayscale: bool,
+        pixelated: bool,
+    ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
         let fitted = bounds.intersect(&image_bounds);
@@ -6689,7 +6713,7 @@ impl Window {
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
             order: 0,
-            pad: 0,
+            pad: u32::from(pixelated),
             grayscale: grayscale.into(),
             bounds: visible_bounds_snapped,
             content_mask,

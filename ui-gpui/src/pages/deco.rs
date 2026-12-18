@@ -16,6 +16,7 @@ use gpui_kit::{prelude::*, *};
 use serde_json::json;
 
 pub(crate) mod art;
+mod pixel;
 mod rings_a;
 mod rings_b;
 mod rings_c;
@@ -24,7 +25,7 @@ mod themes_b;
 mod themes_c;
 
 /// The themes: their name, and the ring a pick of the theme brings with it.
-pub const THEMES: [(&str, &str); 21] = [
+pub const THEMES: [(&str, &str); 23] = [
     ("none", "none"),
     ("xmas", "lights"),
     ("halloween", "bats"),
@@ -46,6 +47,8 @@ pub const THEMES: [(&str, &str); 21] = [
     ("storm", "electric"),
     ("fireflies", "fireflies"),
     ("embers", "fire"),
+    ("rain", "cat"),
+    ("lighthouse", "ocean"),
 ];
 /// "roblox" is the profile frame they wear on Roblox (Roblox Plus), drawn into their picture by Roblox: offered only
 /// to an account that wears one, and nothing is drawn round it here.
@@ -204,6 +207,7 @@ pub fn sweep(_cx: &mut App) {
     if LAST.with(|l| l.get()).is_some_and(|t| t.elapsed().as_secs() >= 45) {
         LAST.with(|l| l.set(None));
         SURFS.with(|s| s.borrow_mut().clear());
+        pixel::drop_frames();
     }
 }
 
@@ -666,6 +670,10 @@ pub fn theme(key: impl Into<SharedString>, theme: &'static str, k: f32) -> AnyEl
         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let t = now();
         LAST.with(|l| l.set(Some(Instant::now())));
+        if pixel::is(theme) {
+            pixel::paint(theme, bounds, t, window);
+            return crate::kit::looping();
+        }
         let k = if k > 0. { k } else { (h / 290.).clamp(0.55, 1.2) };
         SURFS.with(|s| {
             let mut s = s.borrow_mut();

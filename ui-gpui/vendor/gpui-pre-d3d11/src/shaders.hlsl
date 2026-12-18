@@ -1424,6 +1424,8 @@ struct PolychromeSpriteFragmentInput {
     float4 position: SV_Position;
     float2 tile_position: POSITION;
     nointerpolation float opacity: TEXCOORD1;
+    // (Bloxkeep) Drawn as pixel art: each texel a hard-edged block when blown up (the sprite's pad 1).
+    nointerpolation uint pixelated: TEXCOORD2;
 };
 
 StructuredBuffer<PolychromeSprite> poly_sprites: register(t1);
@@ -1442,11 +1444,19 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     bool simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u && !has_fade(sprite.content_mask.fade);
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
+    output.pixelated = sprite.pad & 1u;
     return output;
 }
 
 float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Target {
-    float4 color = t_sprite.Sample(s_sprite, input.tile_position);
+    float2 uv = input.tile_position;
+    if (input.pixelated != 0u) {
+        // The middle of the texel this point falls in: the linear sampler then gives that texel alone.
+        float2 atlas_size;
+        t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+        uv = (floor(uv * atlas_size) + 0.5) / atlas_size;
+    }
+    float4 color = t_sprite.Sample(s_sprite, uv);
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return float4(color.rgb, color.a * input.opacity);
     }
