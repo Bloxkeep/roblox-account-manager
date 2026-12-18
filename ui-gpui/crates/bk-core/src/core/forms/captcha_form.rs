@@ -191,6 +191,89 @@ pub(crate) const SPOOF_SCRIPT: &str = r#"(() => {
     delete window.chrome.webview;
     Object.defineProperty(window.chrome, 'webview', { value: wv, enumerable: false, configurable: false });
   }
+  // --- Canvas fingerprint noise: add tiny invisible noise so the hash differs each session ---
+  const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+  HTMLCanvasElement.prototype.toDataURL = asNative(function toDataURL(...args) {
+    const ctx = this.getContext('2d');
+    if (ctx && this.width > 0 && this.height > 0) {
+      try {
+        const px = ctx.getImageData(0, 0, 1, 1);
+        px.data[3] = (px.data[3] + 1) % 256;
+        ctx.putImageData(px, 0, 0);
+      } catch {}
+    }
+    return origToDataURL.apply(this, args);
+  }, 'toDataURL');
+  const origToBlob = HTMLCanvasElement.prototype.toBlob;
+  HTMLCanvasElement.prototype.toBlob = asNative(function toBlob(cb, ...args) {
+    const ctx = this.getContext('2d');
+    if (ctx && this.width > 0 && this.height > 0) {
+      try {
+        const px = ctx.getImageData(0, 0, 1, 1);
+        px.data[3] = (px.data[3] + 1) % 256;
+        ctx.putImageData(px, 0, 0);
+      } catch {}
+    }
+    return origToBlob.call(this, cb, ...args);
+  }, 'toBlob');
+
+  // --- WebGL: spoof renderer/vendor to look like a normal GPU, not headless ---
+  const origGetParam = WebGLRenderingContext.prototype.getParameter;
+  const glSpoof = (ctx, pname) => {
+    const ext = ctx.getExtension('WEBGL_debug_renderer_info');
+    if (ext) {
+      if (pname === ext.UNMASKED_VENDOR_WEBGL) return 'Google Inc. (NVIDIA)';
+      if (pname === ext.UNMASKED_RENDERER_WEBGL) return 'ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 Direct3D11 vs_5_0 ps_5_0, D3D11)';
+    }
+    return null;
+  };
+  WebGLRenderingContext.prototype.getParameter = asNative(function getParameter(pname) {
+    const s = glSpoof(this, pname);
+    return s !== null ? s : origGetParam.call(this, pname);
+  }, 'getParameter');
+  if (typeof WebGL2RenderingContext !== 'undefined') {
+    const origGetParam2 = WebGL2RenderingContext.prototype.getParameter;
+    WebGL2RenderingContext.prototype.getParameter = asNative(function getParameter(pname) {
+      const s = glSpoof(this, pname);
+      return s !== null ? s : origGetParam2.call(this, pname);
+    }, 'getParameter');
+  }
+
+  // --- AudioContext fingerprint: tiny offset so the waveform hash differs ---
+  const origCreateOsc = AudioContext.prototype.createOscillator;
+  AudioContext.prototype.createOscillator = asNative(function createOscillator() {
+    const osc = origCreateOsc.call(this);
+    try { osc.frequency.value = osc.frequency.value + 0.001; } catch {}
+    return osc;
+  }, 'createOscillator');
+  if (typeof OfflineAudioContext !== 'undefined') {
+    const origOffCreateOsc = OfflineAudioContext.prototype.createOscillator;
+    OfflineAudioContext.prototype.createOscillator = asNative(function createOscillator() {
+      const osc = origOffCreateOsc.call(this);
+      try { osc.frequency.value = osc.frequency.value + 0.001; } catch {}
+      return osc;
+    }, 'createOscillator');
+  }
+
+  // --- Screen consistency: innerWidth/outerWidth must match (headless mismatch is a tell) ---
+  Object.defineProperty(window, 'outerWidth', { get: asNative(function get() { return window.innerWidth; }, 'get outerWidth') });
+  Object.defineProperty(window, 'outerHeight', { get: asNative(function get() { return window.innerHeight + 85; }, 'get outerHeight') });
+  Object.defineProperty(screen, 'width', { get: asNative(function get() { return 1920; }, 'get width') });
+  Object.defineProperty(screen, 'height', { get: asNative(function get() { return 1080; }, 'get height') });
+  Object.defineProperty(screen, 'availWidth', { get: asNative(function get() { return 1920; }, 'get availWidth') });
+  Object.defineProperty(screen, 'availHeight', { get: asNative(function get() { return 1040; }, 'get availHeight') });
+  Object.defineProperty(screen, 'colorDepth', { get: asNative(function get() { return 24; }, 'get colorDepth') });
+  Object.defineProperty(screen, 'pixelDepth', { get: asNative(function get() { return 24; }, 'get pixelDepth') });
+
+  // --- Permissions API: return realistic results ---
+  if (navigator.permissions) {
+    const origQuery = navigator.permissions.query.bind(navigator.permissions);
+    navigator.permissions.query = asNative(function query(desc) {
+      if (desc && desc.name === 'notifications') return Promise.resolve({ state: 'default', onchange: null });
+      return origQuery(desc);
+    }, 'query');
+  }
+
   // WebRTC local-IP leak: a real browser gives candidate strings with the PC's private IP (192.168.x.x / 10.x.x.x), which
   // the sensor cross-checks with the public IP. From a VPN or datacenter the mismatch is a tell; filter them out.
   if (window.RTCPeerConnection) {
