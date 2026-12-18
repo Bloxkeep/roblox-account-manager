@@ -1323,8 +1323,7 @@ fn tile_of(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg: A
     let start = if kind == Kind::Progress && agg == Agg::Auto {
         line.iter().flatten().next().copied()
     } else {
-        let starts: Vec<f64> = rows.iter().filter_map(|(_, a)| a.stat(name).filter(|s| s.numeric())?.start_in(now - span)).collect();
-        game_stats::combine(&starts, agg, kind)
+        game_stats::span_start(rows.iter().filter_map(|(_, a)| a.stat(name)), now - span, agg, kind)
     };
     // One sample so far (no change to show yet): said, rather than a change from nothing.
     let one = rows.iter().filter_map(|(_, a)| a.stat(name)).all(|s| s.points.len() <= 1);

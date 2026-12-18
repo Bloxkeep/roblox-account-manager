@@ -60,6 +60,14 @@ pub const SESSION_GAP: i64 = 600;
 /// How often the file is written while numbers come in.
 const SAVE_EVERY: i64 = 60;
 
+/// Where a span starting at `from` began for the accounts' numbers of one stat, put together as `combine` puts their
+/// numbers now, from the same accounts: each from its own number at `from`, else its first one after (read late in the
+/// span, or joined late), else its number now (none kept: no change). A word is left out, as it is from the total.
+pub fn span_start<'a>(stats: impl IntoIterator<Item = &'a Stat>, from: i64, agg: setup::Agg, kind: Kind) -> Option<f64> {
+    let starts: Vec<f64> = stats.into_iter().filter(|s| s.numeric()).map(|s| s.start_in(from).unwrap_or(s.value)).collect();
+    combine(&starts, agg, kind)
+}
+
 /// The accounts' numbers of one stat put together as the page shows it (`agg`), from the accounts that have one: an
 /// account without a number is left out, never counted as 0. None when none has one, or for Each (no total).
 pub fn combine(vals: &[f64], agg: setup::Agg, kind: Kind) -> Option<f64> {
@@ -1625,6 +1633,36 @@ pub fn seed_demo(users: &[(i64, String)], place: i64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_span_starts_from_each_accounts_own_first_number() {
+        use super::{setup::Agg, span_start, Kind, Stat};
+        let st = |pts: &[(i64, f64)], value: f64| Stat { kind: Kind::Currency, value, points: pts.to_vec(), ..Default::default() };
+        let early = st(&[(50, 10.), (150, 12.)], 12.); // read before the span starts (at 100)
+        let late = st(&[(160, 28.9), (190, 29.)], 29.); // first read inside the span
+        let before = st(&[(20, 4.)], 4.); // not read since before the span (not played)
+        let none = st(&[], 3.); // a number now but nothing kept
+        let zero = st(&[(110, 0.)], 0.); // in another place, reading 0
+        let word = Stat { kind: Kind::Text, value: 9., points: vec![(10, 9.)], ..Default::default() };
+        let c = Kind::Currency;
+        // One account.
+        assert_eq!(span_start([&early], 100, Agg::Auto, c), Some(10.));
+        assert_eq!(span_start([&late], 100, Agg::Auto, c), Some(28.9));
+        // An account read late adds its own start, not a jump from nothing.
+        assert_eq!(span_start([&early, &late], 100, Agg::Sum, c), Some(38.9));
+        assert_eq!(span_start([&late, &zero, &zero], 100, Agg::Auto, c), Some(28.9));
+        // Not read in the span: it starts where it is (no change); nothing kept: its number now.
+        assert_eq!(span_start([&before], 100, Agg::Sum, c), Some(4.));
+        assert_eq!(span_start([&none], 100, Agg::Sum, c), Some(3.));
+        // Average, highest, lowest over the same accounts.
+        assert_eq!(span_start([&early, &late], 100, Agg::Avg, c), Some(19.45));
+        assert_eq!(span_start([&early, &late], 100, Agg::Max, c), Some(28.9));
+        assert_eq!(span_start([&early, &late], 100, Agg::Min, c), Some(10.));
+        // A word isn't counted; no accounts, no start.
+        assert_eq!(span_start([&early, &word], 100, Agg::Sum, c), Some(10.));
+        assert_eq!(span_start([], 100, Agg::Sum, c), None);
+        assert_eq!(span_start([&early], 100, Agg::Each, c), None);
+    }
+
     #[test]
     fn a_stat_read_late_in_a_span_starts_at_its_first_number() {
         let s = super::Stat { points: vec![(100, 5.0), (200, 7.0)], ..Default::default() };
