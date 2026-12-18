@@ -295,17 +295,13 @@ fn paint(e: &Effect, t: f32, layer_seed: u64, bounds: Bounds<Pixels>, clip: Boun
         if let Some(keys) = &l.keys {
             let last = keys.last().map_or(0., |k| k[0]).max(0.001);
             let k = if l.key_loop { at % last } else { at.min(last) };
-            let j = keys.iter().rposition(|key| key[0] <= k).unwrap_or(0);
-            let (a, b) = (keys[j], keys[(j + 1).min(keys.len() - 1)]);
-            let u = if b[0] > a[0] { ((k - a[0]) / (b[0] - a[0])).clamp(0., 1.) } else { 0. };
-            let u = u * u * (3. - 2. * u);
-            let lerp = |i: usize| a[i] + (b[i] - a[i]) * u;
+            let lerp = |i: usize| along(keys, k, i);
             let alpha = l.opacity * if l.fade && !l.key_loop { (at / 0.25).min((last - at + 0.25) / 0.25).clamp(0., 1.) } else { 1. };
             // (A fill covers the box: its height is the box's, or more when the box is wider than the sprite.)
             let cover = (1f32).max(w / h * sp.fh as f32 / sp.fw as f32);
             let share = if l.fill { cover } else { l.size.map_or(sp.nat_h, |s| s[0]) } * lerp(3);
             let frame = (at * sp.fps) as usize % sp.frames.len();
-            put(window, sp, frame, false, (ox + lerp(1) * w, oy + lerp(2) * h), share * h, alpha, clip);
+            put(window, sp, frame, l.flip, (ox + lerp(1) * w, oy + lerp(2) * h), share * h, alpha, clip);
             continue;
         }
         for i in 0..l.count {
@@ -384,6 +380,45 @@ fn put(window: &mut Window, sp: &Sprite, frame: usize, flip: bool, c: (f32, f32)
     window.with_element_opacity(Some(alpha), |win| {
         let _ = win.paint_image(clip, b, Corners::default(), pic.clone(), 0, false);
     });
+}
+
+/// Channel `i` of `keys` at time `t`: a monotone cubic through the keys (Fritsch–Carlson), so a sprite crossing several
+/// keys keeps its speed through each of them instead of stopping at every one, never overshoots a key, holds where two
+/// keys agree, and eases out of its first key and into its last.
+fn along(keys: &[[f32; 5]], t: f32, i: usize) -> f32 {
+    let n = keys.len();
+    if n == 1 || t <= keys[0][0] {
+        return keys[0][i];
+    }
+    if t >= keys[n - 1][0] {
+        return keys[n - 1][i];
+    }
+    let j = keys.iter().rposition(|k| k[0] <= t).unwrap_or(0).min(n - 2);
+    let slope = |a: usize| {
+        let dt = keys[a + 1][0] - keys[a][0];
+        if dt > 0. { (keys[a + 1][i] - keys[a][i]) / dt } else { 0. }
+    };
+    let tangent = |a: usize| -> f32 {
+        if a == 0 || a == n - 1 {
+            return 0.;
+        }
+        let (l, r) = (slope(a - 1), slope(a));
+        if l * r <= 0. {
+            return 0.;
+        }
+        // (The weighted harmonic mean keeps the curve from overshooting either side.)
+        let (hl, hr) = (keys[a][0] - keys[a - 1][0], keys[a + 1][0] - keys[a][0]);
+        let (w1, w2) = (2. * hr + hl, hr + 2. * hl);
+        (w1 + w2) / (w1 / l + w2 / r)
+    };
+    let h = keys[j + 1][0] - keys[j][0];
+    if h <= 0. {
+        return keys[j + 1][i];
+    }
+    let u = (t - keys[j][0]) / h;
+    let (u2, u3) = (u * u, u * u * u);
+    let (p0, p1) = (keys[j][i], keys[j + 1][i]);
+    (2. * u3 - 3. * u2 + 1.) * p0 + (u3 - 2. * u2 + u) * h * tangent(j) + (-2. * u3 + 3. * u2) * p1 + (u3 - u2) * h * tangent(j + 1)
 }
 
 /// The box an effect is laid out in for `bounds`: `bounds` itself, or a banner-shaped band across its middle.
