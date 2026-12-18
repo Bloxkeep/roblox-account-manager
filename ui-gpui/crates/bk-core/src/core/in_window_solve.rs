@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use crate::core::base::Res;
 use crate::core::forms::captcha_form::{self, CaptchaRng};
 use crate::core::log;
+use crate::core::hwnd_input::HwndInput;
 use crate::core::remote_cdp::CdpSession;
 use crate::core::roblox_site;
 
@@ -50,6 +51,16 @@ pub fn try_solve(pid: i32) -> Res<bool> {
     let was_at = cdp.url().unwrap_or_default();
     cdp.reload()?;
 
+    // Hardware-level input: PostMessage into Roblox's WebView2 renderer window, so mouse/key
+    // events go through Chromium's real input pipeline instead of CDP's synthetic JS events.
+    let hwnd = HwndInput::find(pid);
+    let has_hwnd = hwnd.is_some();
+    if has_hwnd {
+        log::note("In-window solve: using hardware-level input (PostMessage into renderer HWND).");
+    } else {
+        log::note("In-window solve: renderer HWND not found, falling back to CDP synthetic input.");
+    }
+
     if !wait_for_button(&mut cdp, Duration::from_secs(12)) {
         let now_at = cdp.url().unwrap_or_default();
         if !is_check_page(&now_at) {
@@ -79,7 +90,7 @@ pub fn try_solve(pid: i32) -> Res<bool> {
             "In-window solve: press {press} of {PRESSES} on pid {pid}; the button is {:.0}×{:.0} at {:.0},{:.0}, {} of its parts span it.",
             button.w, button.h, button.x, button.y, button.spans
         ));
-        press_hold(&mut cdp, &mut rng, &button);
+        press_hold(&mut cdp, hwnd.as_ref(), &mut rng, &button);
 
         if wait_for_pass(&mut cdp, Duration::from_secs(12)) {
             log::note(&format!("In-window solve: the check is through on pid {pid} after press {press}."));
@@ -198,7 +209,7 @@ fn human_button(cdp: &mut CdpSession) -> Option<HumanButton> {
 
 /// One press of HUMAN's button: reaches for it, holds it until its fill spans it and a little more,
 /// then lets go. Follows captcha_form's press_hold step for step.
-fn press_hold(cdp: &mut CdpSession, rng: &mut CaptchaRng, button: &HumanButton) {
+fn press_hold(cdp: &mut CdpSession, hwnd: Option<&HwndInput>, rng: &mut CaptchaRng, button: &HumanButton) {
     // A person sees the button before reaching for it.
     std::thread::sleep(Duration::from_millis(700 + rng.next_range(0, 1100) as u64));
 
@@ -215,14 +226,14 @@ fn press_hold(cdp: &mut CdpSession, rng: &mut CaptchaRng, button: &HumanButton) 
     for _ in 0..(3 + rng.next_range(0, 4)) {
         idle_x = (idle_x + (rng.next_f64() - 0.5) * 60.0).clamp(10.0, (w - 10.0).max(11.0));
         idle_y = (idle_y + (rng.next_f64() - 0.5) * 40.0).clamp(10.0, (h - 10.0).max(11.0));
-        cdp.mouse("mouseMoved", idle_x, idle_y, false);
+        if let Some(hw) = hwnd.as_ref() { hw.mouse_move(idle_x, idle_y); } else { cdp.mouse("mouseMoved", idle_x, idle_y, false); }
         std::thread::sleep(Duration::from_millis(40 + rng.next_range(0, 80) as u64));
     }
-    cdp.wheel(idle_x, idle_y, 60.0 + rng.next_range(0, 80) as f64);
+    if let Some(hw) = hwnd.as_ref() { hw.wheel(idle_x, idle_y, (60 + rng.next_range(0, 80)) * 120 / 60); } else { cdp.wheel(idle_x, idle_y, 60.0 + rng.next_range(0, 80) as f64); }
     std::thread::sleep(Duration::from_millis(200 + rng.next_range(0, 300) as u64));
-    cdp.key("keyDown", "Tab", "Tab", 9);
+    if let Some(hw) = hwnd.as_ref() { hw.key_down(0x09); } else { cdp.key("keyDown", "Tab", "Tab", 9); }
     std::thread::sleep(Duration::from_millis(50 + rng.next_range(0, 60) as u64));
-    cdp.key("keyUp", "Tab", "Tab", 9);
+    if let Some(hw) = hwnd.as_ref() { hw.key_up(0x09); } else { cdp.key("keyUp", "Tab", "Tab", 9); }
     std::thread::sleep(Duration::from_millis(100 + rng.next_range(0, 300) as u64));
 
     // Approach from a random point nearby along a curve, like a hand reaching for the button rather
@@ -242,7 +253,7 @@ fn press_hold(cdp: &mut CdpSession, rng: &mut CaptchaRng, button: &HumanButton) 
     for i in 1..=steps {
         let e = captcha_form::ease_in_out(i as f64 / steps as f64);
         let (bx, by) = captcha_form::cubic_bezier(sx, sy, c1x, c1y, c2x, c2y, cx, cy, e);
-        cdp.mouse("mouseMoved", bx + rng.gaussian() * 0.6, by + rng.gaussian() * 0.5, false);
+        { let mx = bx + rng.gaussian() * 0.6; let my = by + rng.gaussian() * 0.5; if let Some(hw) = hwnd.as_ref() { hw.mouse_move(mx, my); } else { cdp.mouse("mouseMoved", mx, my, false); } }
         // Variable timing peaks around 10 ms, tails out to 30-50 ms occasionally (mid-course corrections).
         let base = (8.0 + rng.gaussian().abs() * 6.0).min(30.0) as u64;
         let delay = if rng.next_range(0, 10) == 0 { base + 15 + rng.next_range(0, 25) as u64 } else { base };
@@ -251,10 +262,10 @@ fn press_hold(cdp: &mut CdpSession, rng: &mut CaptchaRng, button: &HumanButton) 
     // Overshoot + correction (60 % of attempts): a hand often shoots a few pixels past the target,
     // catches it, drifts back. The sensor sees two direction changes and a deceleration, like an arm.
     if rng.next_f64() < 0.6 {
-        cdp.mouse("mouseMoved", cx + rng.gaussian() * 5.0, cy + rng.gaussian() * 4.0, false);
+        { let mx = cx + rng.gaussian() * 5.0; let my = cy + rng.gaussian() * 4.0; if let Some(hw) = hwnd.as_ref() { hw.mouse_move(mx, my); } else { cdp.mouse("mouseMoved", mx, my, false); } }
         std::thread::sleep(Duration::from_millis(30 + rng.next_range(0, 50) as u64));
         for _ in 0..(2 + rng.next_range(0, 3)) {
-            cdp.mouse("mouseMoved", cx + rng.gaussian() * 1.5, cy + rng.gaussian() * 1.2, false);
+            { let mx = cx + rng.gaussian() * 1.5; let my = cy + rng.gaussian() * 1.2; if let Some(hw) = hwnd.as_ref() { hw.mouse_move(mx, my); } else { cdp.mouse("mouseMoved", mx, my, false); } }
             std::thread::sleep(Duration::from_millis(15 + rng.next_range(0, 20) as u64));
         }
     }
@@ -265,7 +276,7 @@ fn press_hold(cdp: &mut CdpSession, rng: &mut CaptchaRng, button: &HumanButton) 
     let px = cx + rng.next_range(-5, 5) as f64;
     let py = cy + rng.next_range(-5, 5) as f64;
     std::thread::sleep(Duration::from_millis(80 + rng.next_range(0, 160) as u64));
-    cdp.mouse("mousePressed", px, py, true);
+    if let Some(hw) = hwnd.as_ref() { hw.mouse_down(px, py); } else { cdp.mouse("mousePressed", px, py, true); }
 
     // HUMAN scores the hold when it is let go: hold until the button's fill spans it, then a few
     // seconds more. With the fill out of sight, a person's few seconds; a fill not full 15 s in is let go.
@@ -305,16 +316,16 @@ fn press_hold(cdp: &mut CdpSession, rng: &mut CaptchaRng, button: &HumanButton) 
         if rng.next_f64() > 0.3 {
             hx = (hx + (px - hx) * 0.15 + rng.gaussian() * 0.7).clamp(px - 3.0, px + 3.0);
             hy = (hy + (py - hy) * 0.15 + rng.gaussian() * 0.5).clamp(py - 2.5, py + 2.5);
-            cdp.mouse("mouseMoved", hx, hy, true);
+            if let Some(hw) = hwnd.as_ref() { hw.mouse_move_held(hx, hy); } else { cdp.mouse("mouseMoved", hx, hy, true); }
         }
     };
-    cdp.mouse("mouseReleased", hx, hy, false);
+    if let Some(hw) = hwnd.as_ref() { hw.mouse_up(hx, hy); } else { cdp.mouse("mouseReleased", hx, hy, false); }
     // A hand lifting drifts the cursor a few pixels.
     for _ in 0..(2 + rng.next_range(0, 3)) {
         std::thread::sleep(Duration::from_millis(15 + rng.next_range(0, 25) as u64));
         hx += (rng.next_f64() - 0.5) * 4.0;
         hy += (rng.next_f64() - 0.3) * 3.0;
-        cdp.mouse("mouseMoved", hx, hy, false);
+        if let Some(hw) = hwnd.as_ref() { hw.mouse_move(hx, hy); } else { cdp.mouse("mouseMoved", hx, hy, false); }
     }
 
     let since = |t: Option<Instant>| {
