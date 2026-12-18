@@ -32,6 +32,8 @@ if "%COMMIT%"=="" (
   echo Could not tell which commit was built.
   exit /b 1
 )
+rem Never a release without the stats collector: Game stats in every copy that took it said the collector was missing.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-collector.ps1 dist\releases\BloxkeepApp-%VERSION%-full.nupkg || exit /b 1
 dotnet tool restore >nul || exit /b 1
 dotnet vpk upload github --repoUrl %~2 --token %GITHUB_TOKEN% -o dist\releases --publish %PRE% --releaseName "Bloxkeep %~1" --tag v%~1 --targetCommitish %COMMIT%
 exit /b %ERRORLEVEL%

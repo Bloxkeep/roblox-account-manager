@@ -44,7 +44,9 @@ if errorlevel 1 (popd & goto :fail)
 popd
 mkdir artifacts\app
 copy /y ui-gpui\target\release\bloxkeep-ui.exe artifacts\app\Bloxkeep.exe >nul || goto :fail
-rem The optional absolute path points to the stats collector built from its own Rust workspace.
+rem The optional absolute path points to the stats collector built from its own Rust workspace (on the publisher's PC,
+rem found there without it: a release once went out without the collector, and every copy's Game stats said it was missing).
+if not defined BLOXKEEP_STATS_COLLECTOR if exist "E:\Blox Keep\robloxbase-rust\target\release\robloxbase-rust.exe" set "BLOXKEEP_STATS_COLLECTOR=E:\Blox Keep\robloxbase-rust\target\release\robloxbase-rust.exe"
 if defined BLOXKEEP_STATS_COLLECTOR (
     copy /y "%BLOXKEEP_STATS_COLLECTOR%" artifacts\app\BloxkeepStats.exe >nul || goto :fail
 ) else (

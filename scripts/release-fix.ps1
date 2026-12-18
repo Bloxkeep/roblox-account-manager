@@ -34,6 +34,10 @@ if ($feed.Assets | Where-Object { $_.Version -eq $Version }) { throw "$Version i
 $built = Get-Content -Raw -Encoding UTF8 (Join-Path $dist 'releases.win.json') | ConvertFrom-Json
 $new = @($built.Assets | Where-Object { $_.Version -eq $Version })
 if (-not ($new | Where-Object { $_.Type -eq 'Full' })) { throw "dist\releases has no full package of ${Version}: run scripts\build.bat $Version first." }
+foreach ($asset in $new | Where-Object { $_.Type -eq 'Full' }) {
+    & (Join-Path $PSScriptRoot 'check-collector.ps1') (Join-Path $dist $asset.FileName)
+    if ($LASTEXITCODE -ne 0) { throw "$($asset.FileName) has no stats collector." }
+}
 
 # The packages first, then the list that points at them: a copy checking in between never finds a missing file.
 foreach ($asset in $new) {
