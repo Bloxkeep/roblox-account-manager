@@ -222,8 +222,9 @@ impl App {
         }
         let launch_via = self.controller.vault.borrow().as_ref().map(|v| v.data().settings.launch_via.clone());
         let own = roblox_builds::applies_to(launch_via.as_deref().unwrap_or("auto"));
+        // (The build new windows open on: the held one while a hold keeps them on it.)
         let downloading = own
-            .then(roblox_builds::wanted_build)
+            .then(|| self.open_build())
             .flatten()
             .and_then(|(folder, version)| roblox_builds::job(&folder).filter(|j| j.running).map(|j| (version, if j.total > 0 { j.done * 100 / j.total } else { 0 })));
         let updater = self.installs.updater_exe.borrow().clone().map(|u| {
@@ -238,6 +239,13 @@ impl App {
         let may_hold = !own
             && (self.installs.updater_exe.borrow().as_deref().is_some_and(|u| !roblox_installs::is_own_installer(Some(u)))
                 || client_exe.is_some_and(|e| roblox_installs::is_roblox_own(e) && !roblox_installs::is_vng_client(e)));
+        // New windows held on the build before Roblox's update: that one is the Roblox this PC plays, and it isn't the newest.
+        if own
+            && let Some(h) = self.roblox_hold().filter(|h| h.on_old(self.hold_hours(), crate::core::roblox_hold::now()))
+        {
+            shown = Some(h.old_version);
+            up_to_date = Some(false);
+        }
         RobloxVersionInfo {
             installed: shown,
             latest: latest.as_ref().map(|l| l.version.clone()),

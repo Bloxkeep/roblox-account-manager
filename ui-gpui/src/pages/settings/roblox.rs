@@ -33,11 +33,6 @@ fn when_at(at: i64) -> String {
     format!("{day}, {}", l.hm(h, min))
 }
 
-/// A Roblox build's number as people say it: "0.751.0" (the last part is a count nobody reads).
-fn build_number(v: &str) -> String {
-    v.split('.').take(3).collect::<Vec<_>>().join(".")
-}
-
 /// The watch's word on a build: (tone, words); two windows having played together on it here outweigh it; None if unchecked.
 fn watch_word(root: &Root, check: &str, worked: bool, at: &str) -> Option<(Tone, String)> {
     let key = if worked {
@@ -112,11 +107,13 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     // Bloxkeep's own builds: it updates them itself and no window ever closes for it (core/roblox_builds.rs).
     let own = rv.own;
     let downloading = rv.downloading.clone();
-    let rv_text = if let Some((v, p)) = &downloading {
+    // (The build picked in the hold row is fetched under its own bar there.)
+    let held_fetch = rv.hold.as_ref().is_some_and(|h| downloading.as_ref().is_some_and(|(v, _)| *v == if h.on_old { h.old_version.as_str() } else { h.new_version.as_str() }));
+    let rv_text = if let Some((v, p)) = downloading.as_ref().filter(|_| !held_fetch) {
         root.i18n.tv("rbx.ownDownloading", &[("v", v), ("p", &p.to_string())])
     } else if let Some(h) = rv.hold.as_ref().filter(|h| own && h.on_old) {
         // (Held back on purpose: not "it'll update next time it opens".)
-        root.i18n.tv("rbx.ownHeld", &[("v", &build_number(&h.new_version))])
+        root.tr("rbx.ownHeld")
     } else if own && up_to_date != Some(false) {
         root.tr("rbx.own")
     } else if updating && !updater.is_empty() {
@@ -256,8 +253,9 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         card.push(question(root, "rbx-update-q", root.tr("rbx.updateTitle"), q, root.tr("rbx.updateOk"), false, cx, |r, cx| update_roblox(r, cx)));
     }
     let old = rv.old_windows as i64;
-    // (On Bloxkeep's builds a window on an older build just plays on: nothing to close and reopen.)
-    if old > 0 && !own {
+    // (On Bloxkeep's builds such a window plays on, and the next one opens on the new build: closing and reopening
+    // only moves those open now, when asked.)
+    if old > 0 {
         card.push(row(
             root.i18n.tn("rbx.oldWindows", old, &[]),
             Some(root.tr("rbx.oldWindowsDesc")),
@@ -323,34 +321,76 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             chips(root, cx, "s-rbx-hold", items, &hours, |r, v, cx| set(r, SettingsPatch { roblox_hold_hours: Some(v), ..Default::default() }, cx)),
         ));
         if let Some(h) = rv.hold.clone() {
-            let (old_v, new_v) = (build_number(&h.old_version), build_number(&h.new_version));
+            // No numbers: two builds of one version differ only in a long last part. "Old" and "new" say it.
             let (title, desc, label, old) = if h.on_old {
                 (
-                    root.i18n.tv("rbx.onOld", &[("v", &old_v)]),
-                    h.old_until.map(|t| root.i18n.tv("rbx.onOldUntil", &[("v", &new_v), ("t", &when_at(t))])),
+                    root.tr("rbx.onOld"),
+                    h.old_until.map(|t| root.i18n.tv("rbx.onOldUntil", &[("t", &when_at(t))])),
                     "rbx.updateNow",
                     false,
                 )
             } else {
                 (
-                    root.i18n.tv("rbx.onNew", &[("v", &new_v)]),
-                    Some(root.i18n.tv("rbx.backUntil", &[("v", &old_v), ("t", &when_at(h.back_until))])),
+                    root.tr("rbx.onNew"),
+                    Some(root.i18n.tv("rbx.backUntil", &[("t", &when_at(h.back_until))])),
                     "rbx.goBack",
                     true,
                 )
             };
-            card.push(row(
-                title,
-                desc,
-                Button::new("rbx-pick", root.tr(label)).small().on_click(cx.listener(move |r, _, _, cx| {
-                    r.ask_typed::<()>(Cmd::PickRobloxBuild { old }, cx, |_, _| {});
-                    // Windows open keep the build they run: closing them to reopen on the one picked is asked.
-                    if n_open > 0 {
-                        r.settings.asking = Some("rbx-pick-reopen");
-                    }
-                    cx.notify();
-                })),
-            ));
+            // The build picked is being fetched (a click starts it at once): its bar in the button's place until it is here.
+            let fetching = downloading.as_ref().filter(|(v, _)| *v == if h.on_old { h.old_version.as_str() } else { h.new_version.as_str() }).map(|(_, p)| *p);
+            let side = match fetching {
+                Some(p) => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(crate::kit::progress("rbx-pick-bar", p as f32 / 100., 140.))
+                    .child(div().w(px(36.)).text_size(px(13.)).text_color(c(TEXT_2)).child(format!("{p}%")))
+                    .into_any_element(),
+                None => Button::new("rbx-pick", root.tr(label))
+                    .small()
+                    .on_click(cx.listener(move |r, _, _, cx| {
+                        r.ask_typed::<()>(Cmd::PickRobloxBuild { old }, cx, |_, _| {});
+                        // Windows open keep the build they run: closing them to reopen on the one picked is asked.
+                        if n_open > 0 {
+                            r.settings.asking = Some("rbx-pick-reopen");
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            };
+            // Both builds under the words, whole numbers in one column (the last part is where two builds of one
+            // version differ), the one new windows open on bold.
+            let line = |label: String, v: &str, now: bool| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().w(px(76.)).flex_none().text_color(c(MUTED)).child(label))
+                    .child(div().font_features(crate::theme::tnum()).text_color(c(if now { TEXT } else { TEXT_2 })).when(now, |d| d.font_weight(FontWeight::SEMIBOLD)).child(v.to_string()))
+            };
+            let builds = div()
+                .pt(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .text_size(px(T_M))
+                .line_height(px(19.))
+                .child(line(root.tr("rbx.holdOld"), &h.old_version, h.on_old))
+                .child(line(root.tr("rbx.holdNew"), &h.new_version, !h.on_old));
+            let words = format!("{title} {}", desc.as_deref().unwrap_or_default());
+            let el = div()
+                .px(px(ROW_X))
+                .py(px(12.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(32.))
+                .gap_y(px(10.))
+                .child(row_words(title.clone(), desc.clone()).min_w(px(220.)).child(builds))
+                .child(div().flex_none().flex().items_center().justify_end().gap(px(8.)).child(side))
+                .into_any_element();
+            card.push(found(&with_en(words, &[&title, desc.as_deref().unwrap_or_default()]), el));
             if asking == Some("rbx-pick-reopen") {
                 card.push(question(root, "rbx-pick-q", root.tr("rbx.pickTitle"), root.i18n.tn("rbx.pickQ", n_open, &[]), root.tr("rbx.pickOk"), false, cx, |r, cx| {
                     r.ask_typed::<()>(Cmd::UpdateAndReopen, cx, |_, _| {})

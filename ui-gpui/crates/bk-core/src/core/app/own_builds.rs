@@ -159,6 +159,13 @@ impl App {
             ));
         }
         roblox_builds::set_wanted(&live.folder, &live.version);
+        // New windows stay on the old build: fetched ahead (again each check after a failed try), so the next window
+        // doesn't wait for it.
+        if let Some(h) = self.roblox_hold().filter(|h| h.on_old(self.hold_hours(), roblox_hold::now()))
+            && self.own_builds_used()
+        {
+            roblox_builds::start(&h.old_folder, &h.old_version, h.channel.as_deref());
+        }
         if self.own_builds_used() && roblox_builds::client_of(&live.folder).is_none() {
             roblox_builds::start(&live.folder, &live.version, live.source.as_deref());
         }

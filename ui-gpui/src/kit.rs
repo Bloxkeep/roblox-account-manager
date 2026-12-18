@@ -1421,6 +1421,19 @@ pub fn bar(id: impl Into<ElementId>, part: f32, w: Option<f32>) -> Div {
         .child(div().h_full().rounded_full().bg(fill).with_spring(id, SpringAnimation::new(EASE).to(part), |d, v| d.w(relative(v.clamp(0., 1.)))))
 }
 
+/// How far a download has come: the face colour on a quiet track, easing to each new figure (no warning colours: a
+/// full bar here is good news, unlike `bar`'s).
+pub fn progress(id: impl Into<ElementId>, part: f32, w: f32) -> Div {
+    let part = part.clamp(0., 1.);
+    div()
+        .w(px(w))
+        .h(px(6.))
+        .flex_none()
+        .rounded_full()
+        .bg(c(RAISED_2))
+        .child(div().h_full().rounded_full().bg(c(FACE)).with_spring(id, SpringAnimation::new(EASE).to(part), |d, v| d.w(relative(v.clamp(0., 1.)))))
+}
+
 // ───────────────────────── page parts ─────────────────────────
 // The pieces a page is laid out with (the Accounts page first, then every tab): an 8 px rhythm, sections 32 apart,
 // each with its head (title and count, its actions at the right), a grid whose columns come from the room there is,

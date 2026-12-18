@@ -527,13 +527,15 @@
     whatsNew: params.get('whatsnew') === 'real' && typeof readRepo === 'function' ? { from: '1.1.1', releases: JSON.parse(readRepo('RobloxManager/whatsnew.json')).slice(0, 1) }
       : params.has('whatsnew') ? { from: '1.0.0', releases: [{ version: '1.0.1', date: '2026-10-19', en: ['Faster sign-in check: six accounts at a time.', 'Shows the version on the update button.'], vi: ['Kiểm tra đăng nhập nhanh hơn: 6 tài khoản một lúc.', 'Nút cập nhật ghi rõ phiên bản.'] }] } : null,
     // ?noroblox=1: no Roblox installed, so no version of it (the app's RobloxVersionDto with no client).
-    robloxVersion: { installed: NO_ROBLOX ? null : params.get('rbxhold') === 'new' ? '0.743.0.7430112' : '0.742.0.7421053', latest: params.has('rbxold') || params.has('rbxhold') ? '0.743.0.7430112' : '0.742.0.7421053', upToDate: NO_ROBLOX ? null : !(params.has('rbxold') || params.get('rbxhold') === 'old'), direct: false, store: settings.launchVia === 'store',
+    robloxVersion: { installed: NO_ROBLOX ? null : params.get('rbxhold') === 'new' ? '0.743.0.7430112' : '0.742.0.7421053', latest: params.has('rbxsame') ? '0.742.0.7421056' : params.has('rbxold') || params.has('rbxhold') ? '0.743.0.7430112' : '0.742.0.7421053', upToDate: NO_ROBLOX ? null : !(params.has('rbxold') || params.get('rbxhold') === 'old'), direct: false, store: settings.launchVia === 'store',
       updater: settings.launchVia === 'store' || NO_ROBLOX || params.has('rbxown') ? null : 'Bloxstrap', updating: robloxUpdating, oldWindows: params.has('oldwin') ? 1 : 0, reopens: params.has('oldwin') ? 1 : 0,
       // ?rbxown=1: windows open on Bloxkeep's own builds; ?rbxhold=old|new: a newer build came 5 hours ago and new
       // windows stay on the old one (until the hold set ends) or moved to the new one (going back allowed for two days).
       own: params.has('rbxown'),
+      // ?rbxdl=37: the build picked in the hold row is being fetched, 37 % done.
+      downloading: params.has('rbxdl') ? [params.get('rbxhold') === 'new' ? (params.has('rbxsame') ? '0.742.0.7421056' : '0.743.0.7430112') : '0.742.0.7421053', Number(params.get('rbxdl'))] : null,
       hold: params.has('rbxhold') ? (() => { const seen = Math.floor(Date.now() / 1000) - 5 * 3600; const old = params.get('rbxhold') === 'old';
-        return { oldVersion: '0.742.0.7421053', newVersion: '0.743.0.7430112', onOld: old, oldUntil: old ? seen + 24 * 3600 : null, backUntil: seen + 48 * 3600 }; })() : null },
+        return { oldVersion: '0.742.0.7421053', newVersion: params.has('rbxsame') ? '0.742.0.7421056' : '0.743.0.7430112', onOld: old, oldUntil: old ? seen + 24 * 3600 : null, backUntil: seen + 48 * 3600 }; })() : null },
     // Settings › Roblox updates, newest first: a new build under the same version, an update, the first build seen.
     // ?rbxclosed=1: Roblox closed windows when another one opened (the warning there and on the Multi-Roblox card).
     // ?rw=changed|renamed|gone: what the Roblox watch found in the installed build (default: no change, and the next
