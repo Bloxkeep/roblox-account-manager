@@ -43,10 +43,42 @@ impl Default for PresenceState {
     }
 }
 
+/// The error.log line for what Roblox holds against an account (one line: Roblox's message is cut at 300 characters).
+fn notice_line(account_id: Guid, read: Result<Option<bk_base::roblox::Held>, String>) -> String {
+    let who = short(account_id);
+    match read {
+        Ok(Some(h)) => {
+            let ends = match h.ends {
+                Some(e) => {
+                    let left = e - bk_base::time::now_secs();
+                    if left <= 0 { "already ended (Roblox waits for its I agree)".to_string() } else { format!("ends in {:.1} h", left as f64 / 3600.0) }
+                }
+                None => "no end date".to_string(),
+            };
+            let note: String = h.note.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
+            let note = if note.is_empty() { "none".to_string() } else { format!("\"{note}\"") };
+            format!("Roblox notice on account {who}: {}, {ends}; Roblox's message: {note}.", h.kind)
+        }
+        Ok(None) => format!("Roblox notice on account {who}: its not-approved page shows nothing now (accepted meanwhile, or a notice of another kind)."),
+        Err(e) => format!("Roblox notice on account {who}: its not-approved page could not be read ({e})."),
+    }
+}
+
 impl App {
     /// Roblox answered "User is moderated" for this account's sign-in just now.
+    /// The first time in a run, what Roblox holds against it (its "not approved" page: the kind, the end and Roblox's
+    /// own message) is read once and written to error.log, so a report says a warning from a ban and for how long.
     pub fn note_moderated(&self, account_id: Guid) {
-        self.presence.moderated.borrow_mut().insert(account_id, Stamp::utc_now());
+        let first = self.presence.moderated.borrow_mut().insert(account_id, Stamp::utc_now()).is_none();
+        if !first {
+            return;
+        }
+        let Some(account) = self.find_account(account_id) else { return };
+        let cookie = account.cookie.clone();
+        rt::spawn(async move {
+            let read = rt::blocking(move || bk_base::roblox::held(&cookie)).await;
+            log::note(&notice_line(account_id, read));
+        });
     }
 
     /// Roblox called this account moderated within MODERATED_FOR: not the one to ask for the others.

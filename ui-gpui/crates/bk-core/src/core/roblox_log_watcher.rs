@@ -171,6 +171,9 @@ pub(crate) struct Tail {
     pub(crate) user_id: Option<i64>,
     /// Shown as a drop by a reason line (see drop_on_reason): the disconnect line after it adds nothing.
     pub(crate) dropped_by_reason: bool,
+    /// A reason the old server logged in a teleport (its code, when it had one), held as the teleport's own until the
+    /// next server is joined; none joined by TELEPORT_LOST_SECS later, it was the network going (see drop_on_reason).
+    pub(crate) teleport_drop: Option<(Option<i32>, Stamp)>,
     /// When Roblox marked the client idle (see SESSION_MARK); None while it counts as active or isn't logged.
     pub(crate) roblox_idle: Option<Stamp>,
     /// When input last brought it back from idle.
@@ -215,6 +218,7 @@ impl Tail {
             update_hand_off: None,
             user_id: None,
             dropped_by_reason: false,
+            teleport_drop: None,
             roblox_idle: None,
             roblox_woke: None,
             session_ts: None,
@@ -688,10 +692,14 @@ impl RobloxLogWatcher {
                 *u = (u.0, now.plus_secs(u.2), (u.2 * 2.0).min(MAX_WAIT_SECS), u.3);
             }
         }
+        let mut changed = false;
+        for tail in self.tails.values_mut() {
+            changed |= teleport_lost(tail, now);
+        }
         // Read on a worker: reading a log Roblox is writing can take a second or more (a real PC: 0.2-1.8 s on the
         // window's thread, 1,315 checks over 100 ms in an hour). Lines are applied here, so states only change on
         // the window's thread, a poll later.
-        let changed = self.take_reads();
+        let changed = self.take_reads() | changed;
         if self.reading.is_none() && !self.tails.is_empty() {
             let wanted: Vec<(i32, u64, String, i64)> = self.tails.values().map(|t| (t.pid, t.serial, t.path.clone(), t.offset)).collect();
             // On the shared pool: a thread made per poll leaked a little of the NVIDIA driver's memory each time.
@@ -1140,6 +1148,46 @@ fn parse_i32(s: &str) -> Option<i32> {
 /// game for good (a RoALT user's report 2026-11-14: kicked on joining, still "In game"). Not while leaving, nor in a
 /// teleport (its old server's lines), nor a join still on its old server, nor the client's own request (285). None of
 /// these lines is logged on a plain leave or teleport (a user's 0.747 logs, /13).
+/// How long a teleport whose old server logged a reason may go without joining its next server before it counts as
+/// the network gone (a teleport that goes on logs "Joining game" within a second of its old server's disconnect).
+const TELEPORT_LOST_SECS: f64 = 30.0;
+
+/// A reason held in a teleport (see drop_on_reason) with no server joined since: a drop with that reason, at the time
+/// it was logged. True when the state changed.
+fn teleport_lost(tail: &mut Tail, now: Stamp) -> bool {
+    let Some((code, at)) = tail.teleport_drop else { return false };
+    let Some(state) = tail.state.clone().filter(|s| s.status == "ingame" || s.status == "joining") else {
+        tail.teleport_drop = None;
+        return false;
+    };
+    if tail.leaving || now.secs_since(at) < TELEPORT_LOST_SECS {
+        return false;
+    }
+    let prior = if tail.pid > 0 { ClientEvent::current(tail) } else { None };
+    tail.teleport_drop = None;
+    tail.shown_reason_rank = 3;
+    tail.state = Some(ClientState {
+        status: "disconnected".into(),
+        reason: code.or(tail.pending_reason),
+        kick_message: None,
+        banned_by_game: false,
+        at,
+        teleport_started: None,
+        ..state
+    });
+    tail.teleport_at = None;
+    tail.dropped_by_reason = true;
+    tail.connections = 0;
+    if tail.pid > 0 {
+        tail.observe(prior);
+        if tail.live {
+            log::note(&format!("Roblox pid={}: a teleport's old server logged a reason and no server was joined in {} s: taken as dropped.", tail.pid, TELEPORT_LOST_SECS as i64));
+            tail.report_events();
+        }
+    }
+    true
+}
+
 fn drop_on_reason(tail: &mut Tail, code: Option<i32>, line: &str) {
     // Roblox's own network line only, never a game's output quoting one.
     let Some(tag) = line.find('[') else { return };
@@ -1153,11 +1201,15 @@ fn drop_on_reason(tail: &mut Tail, code: Option<i32>, line: &str) {
     // report, 2026-11-13: a 277 before the old server's disconnect line, and the teleport went on). One after the old
     // server is gone is the move failing: Roblox's "Disconnected" box, Error Code 256 mid-teleport. A teleport that
     // goes through logs no reason at all (a user's 0.748 logs).
-    if tail.leaving
-        || code == Some(CLIENT_REQUEST)
-        || !(state.status == "ingame" || state.status == "joining")
-        || tail.connections > 0 && (moving || state.status == "joining")
-    {
+    if tail.leaving || code == Some(CLIENT_REQUEST) || !(state.status == "ingame" || state.status == "joining") {
+        return;
+    }
+    if tail.connections > 0 && (moving || state.status == "joining") {
+        // Held, not dropped: the teleport usually goes on to its next server. The network going in the move logs the
+        // same reason and nothing after it, and Roblox's "Lost connection" box (277) waited there for good: the
+        // first time kept, a code from a later line added.
+        let first = tail.teleport_drop.map_or(at, |(_, held)| held);
+        tail.teleport_drop = Some((code.or(tail.teleport_drop.and_then(|(c, _)| c)), first));
         return;
     }
     tail.shown_reason_rank = tail.pending_reason_rank;
@@ -1216,6 +1268,7 @@ pub(crate) fn apply(tail: &mut Tail, line: &str) {
         tail.join_challenged = None;
         tail.in_game_check = None;
         tail.dropped_by_reason = false;
+        tail.teleport_drop = None;
     }
     // The line itself: Roblox's client also has "launchUGCGameInternal: deferred download complete" and the like, no game start.
     else if line.contains(LAUNCH_MARK) && line.trim_end().ends_with(LAUNCH_MARK) {
@@ -1231,8 +1284,10 @@ pub(crate) fn apply(tail: &mut Tail, line: &str) {
         tail.join_challenged = None;
         tail.in_game_check = None;
         tail.dropped_by_reason = false;
+        tail.teleport_drop = None;
     } else if line.contains(CONNECTED_MARK) {
         tail.connections += 1;
+        tail.teleport_drop = None;
         tail.dropped_by_reason = false;
         if let Some(joining) = tail.state.as_ref().filter(|s| s.status == "joining") {
             tail.state = Some(ClientState { status: "ingame".into(), at: time_of(line), person_started: false, teleport_started: None, ..joining.clone() });

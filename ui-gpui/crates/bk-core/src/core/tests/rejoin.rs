@@ -1498,6 +1498,54 @@ async fn newer_drops(c: &mut Checks, r: &mut R) {
             state.as_ref().is_some_and(|s| s.status == "joining") && !r.closing(),
             &state,
         );
+        // The network gone in that teleport: the old server's 277 was its last line, and no server came after. Roblox
+        // shows its "Lost connection" box (277) and tries no more; the window must not wait there for good.
+        for ago in [100.0, 200.0] {
+            let at = now().plus_secs(-ago);
+            r.new_window();
+            r.run(not_banned.clone());
+            r.line(at, LAUNCH);
+            r.line(at, JOIN);
+            r.line(at, "[FLog::Network] serverId: 128.116.46.33|52353");
+            r.line(at.plus_secs(5.0), "[FLog::UgcExperienceController] UgcExperienceController: doTeleport: url ");
+            r.line(at.plus_secs(5.1), "[FLog::Network] Disconnection Notification. Reason: 277");
+            r.line(at.plus_secs(5.2), "[FLog::Network] Time to disconnect replication data: 0.2");
+            let state = r.poll(|s| s.status == "disconnected").await;
+            r.clear_closing();
+            r.tick().await;
+            c.check(
+                &format!("a teleport whose network went with its old server's 277, {ago} s ago: a drop with 277, closed to rejoin"),
+                state.as_ref().is_some_and(|s| s.reason == Some(277)) && r.closing(),
+                format!("{state:?}"),
+            );
+            r.clear_closing();
+            r.told();
+        }
+        // The same reason in a teleport that went on to its next server: no drop, however long ago.
+        {
+            let at = now().plus_secs(-100.0);
+            r.new_window();
+            r.run(not_banned.clone());
+            r.line(at, LAUNCH);
+            r.line(at, JOIN);
+            r.line(at, "[FLog::Network] serverId: 128.116.46.33|52353");
+            r.line(at.plus_secs(5.0), "[FLog::UgcExperienceController] UgcExperienceController: doTeleport: url ");
+            r.line(at.plus_secs(5.1), "[FLog::Network] Disconnection Notification. Reason: 277");
+            r.line(at.plus_secs(5.2), "[FLog::Network] Time to disconnect replication data: 0.2");
+            r.line(at.plus_secs(5.3), "[FLog::Output] ! Joining game '99999999-2222-3333-4444-555555555555' place 107778070777162 at 10.0.0.2");
+            r.line(at.plus_secs(5.6), "[FLog::Network] serverId: 128.116.46.34|52354");
+            let _ = r.poll(|s| s.status == "ingame" && s.at >= at.plus_secs(5.5)).await;
+            let state = r.poll(|s| s.status == "disconnected").await;
+            r.clear_closing();
+            r.tick().await;
+            c.check(
+                "a teleport that went on after its old server's 277: in its next server, left alone",
+                state.as_ref().is_some_and(|s| s.status == "ingame") && !r.closing(),
+                format!("{state:?}"),
+            );
+            r.clear_closing();
+            r.told();
+        }
         // The move failing after the old server is gone: Roblox's "Disconnected" box, Error Code 256 mid-teleport, its
         // words logged (as a user's three windows logged them). A drop at once, closed to rejoin.
         for failed in [
