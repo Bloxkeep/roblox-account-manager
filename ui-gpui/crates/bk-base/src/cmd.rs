@@ -258,6 +258,9 @@ pub enum Cmd {
     MultiOnly { on: bool },
     UpdateRoblox,
     UpdateAndReopen,
+    /// On Bloxkeep's own builds, within two days of a newer Roblox build: new windows open on the old build (`old`) or
+    /// the new one.
+    PickRobloxBuild { old: bool },
     OpenRobloxWatch,
     OpenGuide,
     OpenGitHub,
@@ -503,6 +506,7 @@ impl Cmd {
             Cmd::MultiOnly { .. } => "multiOnly",
             Cmd::UpdateRoblox => "updateRoblox",
             Cmd::UpdateAndReopen => "updateAndReopen",
+            Cmd::PickRobloxBuild { .. } => "pickRobloxBuild",
             Cmd::OpenRobloxWatch => "openRobloxWatch",
             Cmd::OpenGuide => "openGuide",
             Cmd::OpenGitHub => "openGitHub",
@@ -750,6 +754,7 @@ impl Cmd {
             "multiOnly" => Cmd::MultiOnly { on: yes(a, "on") },
             "updateRoblox" => Cmd::UpdateRoblox,
             "updateAndReopen" => Cmd::UpdateAndReopen,
+            "pickRobloxBuild" => Cmd::PickRobloxBuild { old: yes(a, "old") },
             "openRobloxWatch" => Cmd::OpenRobloxWatch,
             "openGuide" => Cmd::OpenGuide,
             "openGitHub" => Cmd::OpenGitHub,
@@ -1132,6 +1137,8 @@ pub struct SettingsPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub roblox_update_when: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub roblox_hold_hours: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fast_flags: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hop_above_players: Option<i64>,
@@ -1212,6 +1219,7 @@ impl SettingsPatch {
             mute_background: opt_yes(a, "muteBackground"),
             auto_update_roblox: opt_yes(a, "autoUpdateRoblox"),
             roblox_update_when: opt_text(a, "robloxUpdateWhen"),
+            roblox_hold_hours: opt_u64(a, "robloxHoldHours").and_then(|v| u32::try_from(v).ok()),
             fast_flags: opt_yes(a, "fastFlags"),
             hop_above_players: num_or_zero(a, "hopAbovePlayers"),
             ram_limit_mb: num_or_zero(a, "ramLimitMb"),

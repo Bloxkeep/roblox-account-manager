@@ -251,6 +251,17 @@ impl App {
             own,
             downloading,
             may_hold,
+            hold: own.then(|| self.roblox_hold()).flatten().filter(|h| !h.over(crate::core::roblox_hold::now())).map(|h| {
+                let hours = self.hold_hours();
+                let now = crate::core::roblox_hold::now();
+                bk_base::state::BuildHold {
+                    old_version: h.old_version.clone(),
+                    new_version: h.new_version.clone(),
+                    on_old: h.on_old(hours, now),
+                    old_until: h.old_until(hours).filter(|_| h.on_old(hours, now)),
+                    back_until: h.back_until(),
+                }
+            }),
         }
     }
 

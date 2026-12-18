@@ -182,10 +182,20 @@ pub fn wanted_build() -> Option<(String, String)> {
     WANTED.hold().clone()
 }
 
-/// The client a window opens on: the live build when it is here, else the newest one here (the live one still on
-/// its way, or Roblox not answering). None when no build is here yet.
+/// The build a hold keeps new windows on (roblox_hold.rs), set by the app while it lasts.
+static HELD: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_held(folder: Option<&str>) {
+    *HELD.hold() = folder.filter(|f| is_build_name(f)).map(str::to_string);
+}
+
+/// The client a window opens on: a held build when it is here, else the live build when it is here, else the newest
+/// one here (the live one still on its way, or Roblox not answering). None when no build is here yet.
 pub fn current_client() -> Option<String> {
-    wanted_build().and_then(|(f, _)| client_of(&f)).or_else(|| newest_installed().and_then(|f| client_of(&f)))
+    let held = HELD.hold().clone();
+    held.and_then(|f| client_of(&f))
+        .or_else(|| wanted_build().and_then(|(f, _)| client_of(&f)))
+        .or_else(|| newest_installed().and_then(|f| client_of(&f)))
 }
 
 static OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

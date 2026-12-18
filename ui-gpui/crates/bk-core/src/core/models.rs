@@ -193,6 +193,9 @@ pub struct AppSettings {
     /// When that update goes in: "idle" once no Roblox window is open, "now" closing them all first (like Close all), "keep"
     /// once none is open too, windows opened meanwhile playing on the build already running instead of waiting.
     pub roblox_update_when: String,
+    /// On Bloxkeep's own builds: how long new windows stay on the build they opened on before, once Roblox serves a
+    /// newer one (hours: 0, 12, 24 or 48; roblox_hold.rs).
+    pub roblox_hold_hours: u32,
     /// Roblox's leanest drawing for the windows Bloxkeep opens, Light AFK presets' too. See RobloxFlags.
     pub fast_flags: bool,
     /// The most RAM a minimized or hidden Roblox window keeps, in MB; the rest waits in virtual memory (0 = no limit,
@@ -292,6 +295,7 @@ impl Default for AppSettings {
             auto_clean_every: 0,
             auto_update_roblox: true,
             roblox_update_when: "idle".into(),
+            roblox_hold_hours: 0,
             fast_flags: false,
             ram_limit_mb: 0,
             ram_limit_open: true,

@@ -1280,6 +1280,7 @@ impl App {
             Cmd::MultiOnly { on } => done(self.multi_only(on)),
             Cmd::UpdateRoblox => done(self.update_roblox(false)),
             Cmd::UpdateAndReopen => done(self.update_and_reopen()),
+            Cmd::PickRobloxBuild { old } => done(self.pick_roblox_build(old)),
             Cmd::OpenRobloxWatch => done(App::open_url(crate::core::roblox_watch::DOCS_URL)),
             // The user guide on GitHub, in the app's language (docs/guide.md, docs/guide.vi.md).
             Cmd::OpenGuide => done(App::open_url(&format!(

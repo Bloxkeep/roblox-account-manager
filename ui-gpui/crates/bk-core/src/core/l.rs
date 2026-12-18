@@ -658,6 +658,7 @@ static PAIRS: &[(&str, &str)] = &[
     ("{0} was kicked for being AFK: a macro kept the PC, so anti-AFK had to wait.", "{0} bị kick vì AFK: macro đang giữ máy nên chống AFK phải chờ."),
     ("{0} was kicked for being AFK.", "{0} bị kick vì AFK."),
     ("Wait until Bloxkeep finishes opening Roblox.", "Chờ Bloxkeep mở Roblox xong đã."),
+    ("The old Roblox build can't be picked any more: two days went by.", "Hết 2 ngày rồi, không quay lại bản cũ được nữa."),
     ("Couldn't turn it off: {0}", "Không tắt được: {0}"),
     ("Couldn't turn it on: {0}", "Không bật được: {0}"),
     ("Sign in to Roblox", "Đăng nhập Roblox"),

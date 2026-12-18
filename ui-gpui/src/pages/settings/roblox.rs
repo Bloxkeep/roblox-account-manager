@@ -23,6 +23,21 @@ pub(super) fn when_text(root: &Root, iso: &str) -> String {
     format!("{day}, {}", l.hm(h, min))
 }
 
+/// A moment given in seconds since 1970, as when_text writes it.
+fn when_at(at: i64) -> String {
+    let local = at + crate::time::utc_offset_secs();
+    let (y, m, d) = civil(local.div_euclid(86400));
+    let (h, min) = (local.rem_euclid(86400) / 3600, local.rem_euclid(3600) / 60);
+    let l = crate::lang::cur();
+    let day = if l.code == "vi" { l.dmy(d, m, y) } else { l.date_short(d, m, Some(y)) };
+    format!("{day}, {}", l.hm(h, min))
+}
+
+/// A Roblox build's number as people say it: "0.751.0" (the last part is a count nobody reads).
+fn build_number(v: &str) -> String {
+    v.split('.').take(3).collect::<Vec<_>>().join(".")
+}
+
 /// The watch's word on a build: (tone, words); two windows having played together on it here outweigh it; None if unchecked.
 fn watch_word(root: &Root, check: &str, worked: bool, at: &str) -> Option<(Tone, String)> {
     let key = if worked {
@@ -99,6 +114,9 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let downloading = rv.downloading.clone();
     let rv_text = if let Some((v, p)) = &downloading {
         root.i18n.tv("rbx.ownDownloading", &[("v", v), ("p", &p.to_string())])
+    } else if let Some(h) = rv.hold.as_ref().filter(|h| own && h.on_old) {
+        // (Held back on purpose: not "it'll update next time it opens".)
+        root.i18n.tv("rbx.ownHeld", &[("v", &build_number(&h.new_version))])
     } else if own && up_to_date != Some(false) {
         root.tr("rbx.own")
     } else if updating && !updater.is_empty() {
@@ -294,6 +312,52 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         }
     }
     card.extend(upd);
+
+    // ── holding an old build back, on Bloxkeep's own builds
+    if own {
+        let hours = st.roblox_hold_hours;
+        let items = [0u32, 12, 24, 48].into_iter().map(|h| (h, root.tr(&format!("rbx.hold.{h}")), false)).collect();
+        card.push(row(
+            root.tr("rbx.hold"),
+            Some(root.tr("rbx.holdDesc")),
+            chips(root, cx, "s-rbx-hold", items, &hours, |r, v, cx| set(r, SettingsPatch { roblox_hold_hours: Some(v), ..Default::default() }, cx)),
+        ));
+        if let Some(h) = rv.hold.clone() {
+            let (old_v, new_v) = (build_number(&h.old_version), build_number(&h.new_version));
+            let (title, desc, label, old) = if h.on_old {
+                (
+                    root.i18n.tv("rbx.onOld", &[("v", &old_v)]),
+                    h.old_until.map(|t| root.i18n.tv("rbx.onOldUntil", &[("v", &new_v), ("t", &when_at(t))])),
+                    "rbx.updateNow",
+                    false,
+                )
+            } else {
+                (
+                    root.i18n.tv("rbx.onNew", &[("v", &new_v)]),
+                    Some(root.i18n.tv("rbx.backUntil", &[("v", &old_v), ("t", &when_at(h.back_until))])),
+                    "rbx.goBack",
+                    true,
+                )
+            };
+            card.push(row(
+                title,
+                desc,
+                Button::new("rbx-pick", root.tr(label)).small().on_click(cx.listener(move |r, _, _, cx| {
+                    r.ask_typed::<()>(Cmd::PickRobloxBuild { old }, cx, |_, _| {});
+                    // Windows open keep the build they run: closing them to reopen on the one picked is asked.
+                    if n_open > 0 {
+                        r.settings.asking = Some("rbx-pick-reopen");
+                    }
+                    cx.notify();
+                })),
+            ));
+            if asking == Some("rbx-pick-reopen") {
+                card.push(question(root, "rbx-pick-q", root.tr("rbx.pickTitle"), root.i18n.tn("rbx.pickQ", n_open, &[]), root.tr("rbx.pickOk"), false, cx, |r, cx| {
+                    r.ask_typed::<()>(Cmd::UpdateAndReopen, cx, |_, _| {})
+                }));
+            }
+        }
+    }
 
     // ── the Multi-Roblox check: what it is, the next build, what to do when it warns
     let mut watch_desc = Vec::new();

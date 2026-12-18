@@ -827,6 +827,7 @@ pub struct SettingsDto {
     pub auto_update_roblox: bool,
     pub own_roblox_links: bool,
     pub roblox_update_when: String,
+    pub roblox_hold_hours: u32,
     pub fast_flags: bool,
     pub ram_limit_mb: i32,
     pub ram_limit_open: bool,
@@ -968,6 +969,24 @@ pub struct RobloxVersionInfo {
     /// A window opened while Roblox is open could be held back for its update (launching's hold_for_roblox_update): the
     /// client is Roblox's own install or a launcher's. Not on Bloxkeep's builds, the Store edition or Roblox VNG.
     pub may_hold: bool,
+    /// On Bloxkeep's own builds, a newer Roblox build came within two days: the old build can be (or is) the one new
+    /// windows open on.
+    pub hold: Option<BuildHold>,
+}
+
+/// A hold on an old Roblox build (bk-core roblox_hold.rs), as the settings show it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildHold {
+    pub old_version: String,
+    pub new_version: String,
+    /// New windows open on the old build now.
+    pub on_old: bool,
+    /// When new windows move to the new build by themselves (seconds since 1970), while on the old one.
+    pub old_until: Option<i64>,
+    /// Until when the old build can be picked back (seconds since 1970).
+    pub back_until: i64,
 }
 
 #[cfg(test)]

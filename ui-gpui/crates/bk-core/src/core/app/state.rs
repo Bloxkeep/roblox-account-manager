@@ -573,6 +573,7 @@ impl App {
             auto_update_roblox: s.auto_update_roblox,
             own_roblox_links: crate::core::roblox_links::shown(),
             roblox_update_when: s.roblox_update_when.clone(),
+            roblox_hold_hours: s.roblox_hold_hours,
             fast_flags: s.fast_flags,
             ram_limit_mb: s.ram_limit_mb,
             ram_limit_open: s.ram_limit_open,

@@ -249,6 +249,9 @@ impl App {
             if let Some(when) = p.roblox_update_when.clone().filter(|w| w == "idle" || w == "now" || w == "keep") {
                 s.roblox_update_when = when;
             }
+            if let Some(hours) = p.roblox_hold_hours.filter(|h| crate::core::roblox_hold::HOURS.contains(h)) {
+                s.roblox_hold_hours = hours;
+            }
             if let Some(fast_flags) = p.fast_flags {
                 s.fast_flags = fast_flags;
             }

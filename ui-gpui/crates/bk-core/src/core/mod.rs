@@ -62,6 +62,7 @@ pub mod roblox_home_session;
 pub mod roblox_input;
 pub mod capacity;
 pub mod roblox_builds;
+pub mod roblox_hold;
 pub mod roblox_installs;
 pub mod roblox_launcher;
 pub mod roblox_links;

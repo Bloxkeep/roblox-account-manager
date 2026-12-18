@@ -10,6 +10,7 @@ use super::App;
 use super::launching::{delay, short};
 use crate::core::base::{Cancel, Guid, Res, Stamp};
 use crate::core::models::stamp_min;
+use crate::core::roblox_hold::{self, Hold};
 use crate::core::{l, log, roblox_api, roblox_builds, roblox_processes, rt};
 
 /// How often Roblox is asked for its live build.
@@ -28,11 +29,64 @@ pub struct OwnBuildsState {
     swept_at_start: Cell<bool>,
     /// The one failure said in a toast for each build.
     told: RefCell<HashSet<String>>,
+    /// The hold on an old build (roblox_hold.rs), as read from its file once (None inside: none).
+    hold: RefCell<Option<Option<Hold>>>,
 }
 
 impl App {
     fn own_builds_used(&self) -> bool {
         roblox_builds::applies_to(&self.launch_option().0)
+    }
+
+    /// How long a new Roblox build is held back (hours; 0 none), as set.
+    pub fn hold_hours(&self) -> u32 {
+        self.controller.vault.borrow().as_ref().map_or(0, |v| v.data().settings.roblox_hold_hours)
+    }
+
+    /// The hold on an old build, if one runs (read from its file the first time).
+    pub fn roblox_hold(&self) -> Option<Hold> {
+        let mut kept = self.own_builds.hold.borrow_mut();
+        kept.get_or_insert_with(roblox_hold::load).clone()
+    }
+
+    fn set_roblox_hold(&self, hold: Option<Hold>) {
+        roblox_hold::save(hold.as_ref());
+        *self.own_builds.hold.borrow_mut() = Some(hold);
+        self.note_held();
+    }
+
+    /// Tells roblox_builds which build a hold keeps new windows on now (the client shown follows it).
+    fn note_held(&self) {
+        let now = roblox_hold::now();
+        let held = self.roblox_hold().filter(|h| h.on_old(self.hold_hours(), now)).map(|h| h.old_folder);
+        roblox_builds::set_held(held.as_deref());
+    }
+
+    /// The build new windows open on: the held old one while the hold lasts, else Roblox's live one.
+    pub fn open_build(&self) -> Option<(String, String)> {
+        let live = roblox_builds::wanted_build();
+        match self.roblox_hold() {
+            Some(h) if live.as_ref().is_none_or(|(f, _)| f.eq_ignore_ascii_case(&h.new_folder)) => Some(h.build(self.hold_hours(), roblox_hold::now())),
+            _ => live,
+        }
+    }
+
+    /// The person picks the old build (`old`) or the new one, within the two days.
+    pub fn pick_roblox_build(&self, old: bool) -> Res<serde_json::Value> {
+        let Some(h) = roblox_hold::pick(self.roblox_hold(), old, roblox_hold::now()) else {
+            return Err(crate::core::base::Fail::user(l::t("The old Roblox build can't be picked any more: two days went by.")));
+        };
+        log::note(&format!("Roblox builds: {} picked by hand; new windows open on {}.", if old { "the old build" } else { "the new build" }, if old { &h.old_version } else { &h.new_version }));
+        let folder = if old { h.old_folder.clone() } else { h.new_folder.clone() };
+        let version = if old { h.old_version.clone() } else { h.new_version.clone() };
+        self.set_roblox_hold(Some(h));
+        // Not here (cleared, or never fetched): fetched now, so the next window doesn't wait for it.
+        if roblox_builds::client_of(&folder).is_none() {
+            roblox_builds::start(&folder, &version, roblox_builds::channel().as_deref());
+        }
+        self.controller.installs_read_at.set(stamp_min());
+        self.push_state();
+        Ok(serde_json::Value::Null)
     }
 
     /// Asks Roblox which build this PC's channel plays (the main channel's if Roblox won't say for it) and starts
@@ -54,6 +108,34 @@ impl App {
             }
         };
         self.own_builds.asked_at.set(Some(Stamp::utc_now()));
+        // The build windows opened on until now: the last one Roblox served this run, else the newest one here.
+        let before = roblox_builds::wanted_build().or_else(|| {
+            let newest = roblox_builds::newest_installed()?;
+            roblox_builds::installed().into_iter().find(|b| b.0 == newest).map(|b| (b.0, b.1))
+        });
+        let kept = self.roblox_hold();
+        let hold = roblox_hold::on_live(
+            kept.clone(),
+            (&live.folder, &live.version),
+            before.as_ref().map(|(f, v)| (f.as_str(), v.as_str())),
+            channel.as_deref(),
+            roblox_hold::now(),
+        );
+        if hold != kept {
+            match (&hold, &kept) {
+                (Some(h), None) => log::note(&format!(
+                    "Roblox builds: {} came after {}; new windows {} (hold {} h), the old build can be picked back for two days.",
+                    h.new_version,
+                    h.old_version,
+                    if h.on_old(self.hold_hours(), roblox_hold::now()) { "stay on the old build" } else { "open on the new build" },
+                    self.hold_hours()
+                )),
+                (Some(h), Some(_)) => log::note(&format!("Roblox builds: {} came during the hold of {}; still held.", h.new_version, h.old_version)),
+                (None, Some(k)) => log::note(&format!("Roblox builds: the hold of {} ended (Roblox serves {}).", k.old_version, live.version)),
+                (None, None) => {}
+            }
+            self.set_roblox_hold(hold);
+        }
         if roblox_builds::wanted_build().as_ref().map(|w| w.0.as_str()) != Some(live.folder.as_str()) {
             log::note(&format!(
                 "Roblox builds: Roblox's build for this PC ({}) is {} ({}){}.",
@@ -102,6 +184,19 @@ impl App {
                 self.own_builds.seen_ended.borrow_mut().remove(&folder.to_ascii_lowercase());
             }
         }
+        // (A hold's end, or a change of its setting, moves new windows to the new build.)
+        let was = roblox_builds::current_client();
+        self.note_held();
+        if roblox_builds::current_client() != was {
+            ended = true;
+        }
+        // Two days over: the hold ends (kept as ended, so the same build never starts another), its old build goes.
+        if let Some(h) = self.roblox_hold().filter(|h| h.over(roblox_hold::now()))
+            && self.own_builds.told.borrow_mut().insert(format!("hold-over:{}", h.new_folder))
+        {
+            log::note(&format!("Roblox builds: two days since {} came; the old build {} is no longer kept.", h.new_version, h.old_version));
+            ended = true;
+        }
         if ended || !self.own_builds.swept_at_start.replace(true) {
             self.controller.installs_read_at.set(stamp_min()); // the client shown is the new one
             self.sweep_own_builds();
@@ -124,6 +219,10 @@ impl App {
             // Roblox not asked yet: nothing is known to be old.
             None => return,
         }
+        // The old build of a hold stays until its two days end, to go back to.
+        if let Some(h) = self.roblox_hold().filter(|h| !h.over(roblox_hold::now())) {
+            keep.insert(h.old_folder.clone());
+        }
         let running: Vec<String> =
             roblox_processes::get_players().iter().filter_map(|p| roblox_processes::launch_path(p.pid, p.created)).collect();
         crate::threads::run(move || {
@@ -138,8 +237,10 @@ impl App {
     /// here at all and none could be fetched (the window opens the way it did before Bloxkeep had its own builds).
     pub async fn own_client(self: &Rc<Self>, account_id: Guid, ct: &Cancel) -> Res<Option<String>> {
         let stale = self.own_builds.asked_at.get().is_none_or(|at| Stamp::utc_now().secs_since(at) > ASK_AT_LAUNCH.as_secs_f64());
-        let wanted = if stale { self.refresh_own_build().await } else { roblox_builds::wanted_build() };
-        let Some((folder, version)) = wanted else {
+        if stale {
+            self.refresh_own_build().await;
+        }
+        let Some((folder, version)) = self.open_build() else {
             log::note(&format!("Roblox start: account {} — Roblox didn't say its live build; opens on the newest build Bloxkeep has.", short(account_id)));
             return Ok(roblox_builds::current_client());
         };

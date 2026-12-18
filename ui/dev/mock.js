@@ -299,7 +299,7 @@
   const themeApplied = () => theme !== 'system' ? theme : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   let settings = {
     lastPlaceInput: 'https://www.roblox.com/games/2753915549/Blox-Fruits', lastJobId: '', renameWindows: true, windowPictures: true, taskbarGroups: 'roblox', launchVia: 'auto', launchDelaySeconds: 8, autoLockMinutes: 0,
-    memoryWarnings: true, trimBackground: false, autoUpdateRoblox: true, robloxUpdateWhen: 'idle', antiAfk: false,
+    memoryWarnings: true, trimBackground: false, autoUpdateRoblox: true, robloxUpdateWhen: 'idle', robloxHoldHours: Number(params.get('holdh') || 0), antiAfk: false,
     // The fast cores for the window played; ?cpuone=1: a CPU with one kind of core (only power saving to give).
     splitCores: false, cores: params.has('cpuone') ? { hybrid: false, efficient: 0, logical: 8 } : { hybrid: true, efficient: 16, logical: 32 }, robloxConfig: { mode: params.has('rc') ? 'marked' : 'off', graphics: 1, fps: 30, volume: 0 },
     // The accounts page as a list, as the app has it by default; ?layout=cards: as cards.
@@ -527,8 +527,13 @@
     whatsNew: params.get('whatsnew') === 'real' && typeof readRepo === 'function' ? { from: '1.1.1', releases: JSON.parse(readRepo('RobloxManager/whatsnew.json')).slice(0, 1) }
       : params.has('whatsnew') ? { from: '1.0.0', releases: [{ version: '1.0.1', date: '2026-10-19', en: ['Faster sign-in check: six accounts at a time.', 'Shows the version on the update button.'], vi: ['Kiểm tra đăng nhập nhanh hơn: 6 tài khoản một lúc.', 'Nút cập nhật ghi rõ phiên bản.'] }] } : null,
     // ?noroblox=1: no Roblox installed, so no version of it (the app's RobloxVersionDto with no client).
-    robloxVersion: { installed: NO_ROBLOX ? null : '0.742.0.7421053', latest: params.has('rbxold') ? '0.743.0.7430112' : '0.742.0.7421053', upToDate: NO_ROBLOX ? null : !params.has('rbxold'), direct: false, store: settings.launchVia === 'store',
-      updater: settings.launchVia === 'store' || NO_ROBLOX ? null : 'Bloxstrap', updating: robloxUpdating, oldWindows: params.has('oldwin') ? 1 : 0, reopens: params.has('oldwin') ? 1 : 0 },
+    robloxVersion: { installed: NO_ROBLOX ? null : params.get('rbxhold') === 'new' ? '0.743.0.7430112' : '0.742.0.7421053', latest: params.has('rbxold') || params.has('rbxhold') ? '0.743.0.7430112' : '0.742.0.7421053', upToDate: NO_ROBLOX ? null : !(params.has('rbxold') || params.get('rbxhold') === 'old'), direct: false, store: settings.launchVia === 'store',
+      updater: settings.launchVia === 'store' || NO_ROBLOX || params.has('rbxown') ? null : 'Bloxstrap', updating: robloxUpdating, oldWindows: params.has('oldwin') ? 1 : 0, reopens: params.has('oldwin') ? 1 : 0,
+      // ?rbxown=1: windows open on Bloxkeep's own builds; ?rbxhold=old|new: a newer build came 5 hours ago and new
+      // windows stay on the old one (until the hold set ends) or moved to the new one (going back allowed for two days).
+      own: params.has('rbxown'),
+      hold: params.has('rbxhold') ? (() => { const seen = Math.floor(Date.now() / 1000) - 5 * 3600; const old = params.get('rbxhold') === 'old';
+        return { oldVersion: '0.742.0.7421053', newVersion: '0.743.0.7430112', onOld: old, oldUntil: old ? seen + 24 * 3600 : null, backUntil: seen + 48 * 3600 }; })() : null },
     // Settings › Roblox updates, newest first: a new build under the same version, an update, the first build seen.
     // ?rbxclosed=1: Roblox closed windows when another one opened (the warning there and on the Multi-Roblox card).
     // ?rw=changed|renamed|gone: what the Roblox watch found in the installed build (default: no change, and the next
