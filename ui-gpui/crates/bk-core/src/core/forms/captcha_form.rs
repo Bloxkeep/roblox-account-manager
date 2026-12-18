@@ -1380,7 +1380,7 @@ impl CaptchaRng {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    fn next_range(&mut self, lo: i32, hi: i32) -> i32 {
+    pub(crate) fn next_range(&mut self, lo: i32, hi: i32) -> i32 {
         lo + (self.next_f64() * (hi - lo + 1) as f64) as i32
     }
 

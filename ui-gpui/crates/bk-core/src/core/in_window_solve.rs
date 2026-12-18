@@ -1,192 +1,329 @@
-//! In-window auto-solve: press the HUMAN button directly inside Roblox's own WebView2
-//! bot check page through CDP (remote debugging port over websocket), so the account joins
-//! straight into its game with no rejoin (no window close + reopen).
+//! In-window auto-solve: HUMAN's press-and-hold is pressed inside Roblox's own window, through the
+//! browser's debug port (see remote_cdp), so the account goes straight into its game. Bloxkeep's own
+//! solve window answers the check away from the client and leaves a window that has to be closed and
+//! reopened; this one leaves the window where it is.
 //!
-//! The simulation reuses the same CaptchaRng, bezier curves, Gaussian tremor and easing from
-//! `captcha_form.rs`, but over the remote CDP connection instead of the in-process COM one.
+//! The reach, the hold and the letting go follow captcha_form's press_hold, whose timings were set
+//! against real refusals and passes; only the way they reach the page differs.
 
 use std::time::{Duration, Instant};
 
-use crate::core::base::{Fail, Res};
+use crate::core::base::Res;
 use crate::core::forms::captcha_form::{self, CaptchaRng};
 use crate::core::log;
 use crate::core::remote_cdp::CdpSession;
+use crate::core::roblox_site;
 
-/// Try to solve the bot check inside Roblox's own window on `pid`.
-/// Returns `Ok(true)` if solved, `Ok(false)` if no challenge page was found, `Err` on failure.
-/// Runs on a worker thread (blocking I/O over websocket).
+/// What the address of a bot check page holds. Roblox's own check is served under /challenge, and the
+/// press-and-hold itself comes from PerimeterX's captcha host.
+const CHECK_PAGES: [&str; 4] = ["challenge", "cdn/hybrid", "px-captcha", "captcha.px"];
+
+/// How many presses to make before leaving the check to Bloxkeep's own solve window. HUMAN refuses a
+/// first press often enough that one try is not an answer.
+const PRESSES: i32 = 3;
+
+/// Presses the bot check inside Roblox's window on `pid`.
+/// `Ok(true)`: the check is through and the window is going in. `Ok(false)`: there was nothing to
+/// press, or it was refused every time, so the caller falls back to Bloxkeep's own solve window.
+/// Runs on a worker thread: every step here blocks on the socket.
 pub fn try_solve(pid: i32) -> Res<bool> {
-    let port = match crate::core::roblox_site::debug_port_of(pid) {
-        Some(p) => p,
-        None => return Ok(false),
+    let Some(port) = roblox_site::debug_port_of(pid) else {
+        log::note(&format!(
+            "In-window solve: no debug port for pid {pid}; the window started before Auto-solve captcha was on."
+        ));
+        return Ok(false);
     };
 
-    let mut cdp = match CdpSession::connect(port, "challenge", Duration::from_secs(5)) {
-        Ok(c) => c,
-        Err(_) => return Ok(false),
+    let mut cdp = match CdpSession::connect(port, &CHECK_PAGES, Duration::from_secs(5)) {
+        Ok(session) => session,
+        Err(e) => {
+            log::note(&format!("In-window solve: {e}."));
+            return Ok(false);
+        }
     };
+    cdp.prepare()?;
 
-    cdp.enable_domains()?;
+    // The sensor reads the browser as the page loads, so what it is told has to be in place before
+    // that: the spoof goes in as a script every new document runs first, and the check page is loaded
+    // again under it. Evaluated into a page already up, it would land after the readings were taken.
     cdp.add_script_on_load(captcha_form::SPOOF_SCRIPT)?;
-    cdp.evaluate(captcha_form::SPOOF_SCRIPT)?;
+    let was_at = cdp.url().unwrap_or_default();
+    cdp.reload()?;
 
-    let button = match find_button(&mut cdp)? {
-        Some(b) => b,
-        None => return Ok(false),
-    };
-
-    log::note(&format!(
-        "In-window solve: pressing HUMAN button on pid {pid} port {port} ({:.0}×{:.0} at {:.0},{:.0}).",
-        button.w, button.h, button.x, button.y
-    ));
-
-    press_hold(&mut cdp, &button)?;
-
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        std::thread::sleep(Duration::from_millis(500));
-        if Instant::now() > deadline {
-            return Err(Fail::other("in-window solve: timed out waiting for challenge completion"));
+    if !wait_for_button(&mut cdp, Duration::from_secs(12)) {
+        let now_at = cdp.url().unwrap_or_default();
+        if !is_check_page(&now_at) {
+            log::note(&format!(
+                "In-window solve: loading it again took the window off the check (now at {now_at}); it is going in."
+            ));
+            return Ok(true);
         }
-        match cdp.evaluate("document.querySelector('#px-captcha') !== null") {
-            Ok(r) => {
-                if r.get("result").and_then(|r| r["value"].as_bool()) != Some(true) {
-                    log::note(&format!("In-window solve: challenge done on pid {pid}."));
-                    return Ok(true);
-                }
-            }
-            Err(_) => {
-                log::note(&format!("In-window solve: page navigated away on pid {pid}, likely done."));
-                return Ok(true);
-            }
-        }
-    }
-}
-
-struct ButtonBox {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-}
-
-fn find_button(cdp: &mut CdpSession) -> Res<Option<ButtonBox>> {
-    let doc = cdp.get_document()?;
-    let root_id = doc
-        .get("root")
-        .and_then(|r| r["nodeId"].as_u64())
-        .ok_or_else(|| Fail::other("CDP: no root node"))?;
-
-    let result = cdp.query_selector(root_id, "#px-captcha")?;
-    let node_id = result["nodeId"].as_u64().unwrap_or(0);
-    if node_id == 0 {
-        return Ok(None);
+        log::note(&format!(
+            "In-window solve: no press-and-hold on the page 12 s after loading it again (was at {was_at}, now {now_at})."
+        ));
+        return Ok(false);
     }
 
-    let model = cdp.get_box_model(node_id)?;
-    let content = model.get("model").and_then(|m| m["content"].as_array());
-    let content = match content {
-        Some(c) if c.len() >= 8 => c,
-        _ => return Ok(None),
-    };
-
-    let x = content[0].as_f64().unwrap_or(0.0);
-    let y = content[1].as_f64().unwrap_or(0.0);
-    let w = content[2].as_f64().unwrap_or(0.0) - x;
-    let h = content[5].as_f64().unwrap_or(0.0) - y;
-
-    if w < 10.0 || h < 10.0 {
-        return Ok(None);
-    }
-
-    Ok(Some(ButtonBox { x, y, w, h }))
-}
-
-fn press_hold(cdp: &mut CdpSession, button: &ButtonBox) -> Res<()> {
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos() as u64;
     let mut rng = CaptchaRng::new(seed);
 
-    let tx = button.x + button.w * (0.3 + rng.next_f64() * 0.4);
-    let ty = button.y + button.h * (0.3 + rng.next_f64() * 0.4);
+    for press in 1..=PRESSES {
+        let Some(button) = human_button(&mut cdp) else {
+            log::note(&format!("In-window solve: the press-and-hold left the page before press {press}."));
+            return Ok(false);
+        };
+        log::note(&format!(
+            "In-window solve: press {press} of {PRESSES} on pid {pid}; the button is {:.0}×{:.0} at {:.0},{:.0}, {} of its parts span it.",
+            button.w, button.h, button.x, button.y, button.spans
+        ));
+        press_hold(&mut cdp, &mut rng, &button);
 
-    let mut cx = tx + (rng.next_f64() - 0.5) * 200.0;
-    let mut cy = ty + (rng.next_f64() - 0.5) * 200.0;
-
-    // Idle movements before approach
-    let idle = 3 + (rng.next_f64() * 4.0) as i32;
-    for _ in 0..idle {
-        cx += (rng.next_f64() - 0.5) * 30.0;
-        cy += (rng.next_f64() - 0.5) * 30.0;
-        cdp.mouse("mouseMoved", cx, cy, "none", 0.0)?;
-        std::thread::sleep(Duration::from_millis(30 + (rng.next_f64() * 60.0) as u64));
+        if wait_for_pass(&mut cdp, Duration::from_secs(12)) {
+            log::note(&format!("In-window solve: the check is through on pid {pid} after press {press}."));
+            return Ok(true);
+        }
+        log::note(&format!(
+            "In-window solve: press {press} was refused; the press-and-hold is still on the page."
+        ));
+        // A person who was refused doesn't press again at once.
+        std::thread::sleep(Duration::from_millis(1200 + rng.next_range(0, 1800) as u64));
     }
 
-    // Scroll
-    if rng.next_f64() < 0.3 {
-        cdp.mouse("mouseWheel", cx, cy, "none", 0.0)?;
-        std::thread::sleep(Duration::from_millis(100 + (rng.next_f64() * 200.0) as u64));
+    log::note(&format!(
+        "In-window solve: {PRESSES} presses refused on pid {pid}; leaving the check to Bloxkeep's own window."
+    ));
+    Ok(false)
+}
+
+fn is_check_page(url: &str) -> bool {
+    CHECK_PAGES.iter().any(|part| url.contains(part))
+}
+
+/// Waits for the press-and-hold to be on the page, as the page finishes loading.
+fn wait_for_button(cdp: &mut CdpSession, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        if human_button(cdp).is_some() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(400));
     }
+    false
+}
 
-    // Tab key
-    if rng.next_f64() < 0.15 {
-        cdp.key("keyDown", "Tab")?;
-        cdp.key("keyUp", "Tab")?;
-        std::thread::sleep(Duration::from_millis(50 + (rng.next_f64() * 100.0) as u64));
+/// Waits for the check to be through after a press: the press-and-hold goes off the page, or the page
+/// leaves the check for the game. HUMAN's own answer isn't readable from out here, so the page is.
+fn wait_for_pass(cdp: &mut CdpSession, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(400));
+        match cdp.url() {
+            Ok(url) if !is_check_page(&url) => return true,
+            // The window closed or went in: either way this check is no longer standing.
+            Err(_) => return true,
+            Ok(_) => {}
+        }
+        if human_button(cdp).is_none() {
+            return true;
+        }
     }
+    false
+}
 
-    // Bezier approach curve
-    let steps = 20 + (rng.next_f64() * 15.0) as i32;
-    let overshoot = 5.0 + rng.next_f64() * 15.0;
-    let cp1x = cx + (tx - cx) * 0.3 + rng.gaussian() * 20.0;
-    let cp1y = cy + (ty - cy) * 0.3 + rng.gaussian() * 20.0;
-    let cp2x = tx + rng.gaussian() * overshoot;
-    let cp2y = ty + rng.gaussian() * overshoot;
+/// HUMAN's press-and-hold button as DevTools sees it, in the page's CSS pixels, and how many of its
+/// parts span it.
+struct HumanButton {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    spans: usize,
+    /// The widths of its parts that don't span it, added up: it grows as the fill runs across.
+    partial: f64,
+}
 
-    for i in 0..steps {
-        let t = captcha_form::ease_in_out((i + 1) as f64 / steps as f64);
-        let (bx, by) = captcha_form::cubic_bezier(cx, cy, cp1x, cp1y, cp2x, cp2y, tx, ty, t);
-        cdp.mouse("mouseMoved", bx, by, "none", 0.0)?;
-        std::thread::sleep(Duration::from_millis(8 + (rng.next_f64() * 12.0) as u64));
-    }
-
-    // Press
-    let pressure = 0.4 + rng.next_f64() * 0.3;
-    cdp.mouse("mousePressed", tx, ty, "left", pressure)?;
-
-    // Hold with tremor, checking the fill bar
-    let hold = Duration::from_secs(4) + Duration::from_millis((rng.next_f64() * 3000.0) as u64);
-    let started = Instant::now();
-    while started.elapsed() < hold {
-        let dx = rng.gaussian() * 1.5;
-        let dy = rng.gaussian() * 1.5;
-        cdp.mouse("mouseMoved", tx + dx, ty + dy, "left", pressure)?;
-        std::thread::sleep(Duration::from_millis(30 + (rng.next_f64() * 40.0) as u64));
-
-        if started.elapsed() > Duration::from_secs(2) {
-            if let Ok(r) = cdp.evaluate(
-                "(function(){var e=document.querySelector('#px-captcha');if(!e)return -1;\
-                 var s=e.querySelectorAll('span');for(var i=0;i<s.length;i++){var w=s[i].style.width;\
-                 if(w&&w.endsWith('%'))return parseFloat(w)}return 0})()",
-            ) {
-                let fill = r.get("result").and_then(|r| r["value"].as_f64()).unwrap_or(0.0);
-                if fill < 0.0 {
-                    break;
-                }
-                if fill >= 95.0 {
-                    std::thread::sleep(Duration::from_millis(200 + (rng.next_f64() * 300.0) as u64));
-                    break;
-                }
+/// The role=button inside #px-captcha, through frames and closed shadow roots. The widget is not in
+/// the page's own document, so a plain querySelector on the root finds nothing at all.
+fn human_button(cdp: &mut CdpSession) -> Option<HumanButton> {
+    let doc = cdp.document_pierced().ok()?;
+    let mut found = Vec::new();
+    let mut stack: Vec<(&serde_json::Value, bool)> = vec![(&doc["root"], false)];
+    while let Some((node, inside)) = stack.pop() {
+        let attrs: Vec<&str> = node["attributes"]
+            .as_array()
+            .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
+            .unwrap_or_default();
+        let attr = |name: &str| attrs.chunks(2).find(|p| p[0] == name).and_then(|p| p.get(1).copied());
+        let inside = inside || attr("id") == Some("px-captcha");
+        if inside && attr("role") == Some("button") {
+            if let Some(id) = node["nodeId"].as_i64() {
+                found.push(id);
             }
+        }
+        let mut kids: Vec<&serde_json::Value> = Vec::new();
+        for key in ["shadowRoots", "children"] {
+            if let Some(list) = node[key].as_array() {
+                kids.extend(list.iter());
+            }
+        }
+        if node["contentDocument"].is_object() {
+            kids.push(&node["contentDocument"]);
+        }
+        stack.extend(kids.into_iter().rev().map(|k| (k, inside)));
+    }
+
+    for id in found {
+        let Some((x, y, w, h)) = cdp.box_model(id) else { continue };
+        let parts = cdp.query_all(id, "div").ok();
+        let part_ids: Vec<i64> = parts
+            .as_ref()
+            .and_then(|p| p["nodeIds"].as_array())
+            .map(|a| a.iter().filter_map(serde_json::Value::as_i64).collect())
+            .unwrap_or_default();
+        let (mut spans, mut partial) = (0usize, 0.0);
+        for part in part_ids {
+            match cdp.box_model(part) {
+                Some((_, _, part_w, _)) if part_w >= w - 1.0 => spans += 1,
+                Some((_, _, part_w, _)) => partial += part_w,
+                None => {}
+            }
+        }
+        return Some(HumanButton { x, y, w, h, spans, partial });
+    }
+    None
+}
+
+/// One press of HUMAN's button: reaches for it, holds it until its fill spans it and a little more,
+/// then lets go. Follows captcha_form's press_hold step for step.
+fn press_hold(cdp: &mut CdpSession, rng: &mut CaptchaRng, button: &HumanButton) {
+    // A person sees the button before reaching for it.
+    std::thread::sleep(Duration::from_millis(700 + rng.next_range(0, 1100) as u64));
+
+    let (w, h) = cdp.viewport();
+    let (cx, cy) = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    let base_partial = button.partial;
+    let spans_before = button.spans;
+
+    // Idle behaviour before heading for the button: the sensor watches from the moment it loads, and
+    // a cursor that only appears when the button does is a sign of a script. Mouse moves, a small
+    // scroll and a stray keypress give it the kind of input a person leaves while reading a page.
+    let mut idle_x = rng.next_f64() * w;
+    let mut idle_y = rng.next_f64() * h;
+    for _ in 0..(3 + rng.next_range(0, 4)) {
+        idle_x = (idle_x + (rng.next_f64() - 0.5) * 60.0).clamp(10.0, (w - 10.0).max(11.0));
+        idle_y = (idle_y + (rng.next_f64() - 0.5) * 40.0).clamp(10.0, (h - 10.0).max(11.0));
+        cdp.mouse("mouseMoved", idle_x, idle_y, false);
+        std::thread::sleep(Duration::from_millis(40 + rng.next_range(0, 80) as u64));
+    }
+    cdp.wheel(idle_x, idle_y, 60.0 + rng.next_range(0, 80) as f64);
+    std::thread::sleep(Duration::from_millis(200 + rng.next_range(0, 300) as u64));
+    cdp.key("keyDown", "Tab", "Tab", 9);
+    std::thread::sleep(Duration::from_millis(50 + rng.next_range(0, 60) as u64));
+    cdp.key("keyUp", "Tab", "Tab", 9);
+    std::thread::sleep(Duration::from_millis(100 + rng.next_range(0, 300) as u64));
+
+    // Approach from a random point nearby along a curve, like a hand reaching for the button rather
+    // than a cursor teleporting onto it. Right-handed by default (70 % of users): the bezier swings in
+    // from upper-left with a slight rightward hook.
+    let righty = rng.next_f64() < 0.7;
+    let angle = rng.next_f64() * std::f64::consts::TAU;
+    let radius = 90.0 + rng.next_f64() * 90.0;
+    let sx = (cx + angle.cos() * radius).clamp(20.0, (w - 20.0).max(21.0));
+    let sy = (cy + angle.sin() * radius).clamp(20.0, (h - 20.0).max(21.0));
+    let hook = if righty { 1.0 } else { -1.0 };
+    let c1x = sx + (cx - sx) * 0.3 + rng.gaussian() * 18.0 + hook * 10.0;
+    let c1y = sy + (cy - sy) * 0.3 + rng.gaussian() * 14.0;
+    let c2x = sx + (cx - sx) * 0.7 + rng.gaussian() * 20.0 - hook * 8.0;
+    let c2y = sy + (cy - sy) * 0.7 + rng.gaussian() * 16.0;
+    let steps = 20 + rng.next_range(0, 10);
+    for i in 1..=steps {
+        let e = captcha_form::ease_in_out(i as f64 / steps as f64);
+        let (bx, by) = captcha_form::cubic_bezier(sx, sy, c1x, c1y, c2x, c2y, cx, cy, e);
+        cdp.mouse("mouseMoved", bx + rng.gaussian() * 0.6, by + rng.gaussian() * 0.5, false);
+        // Variable timing peaks around 10 ms, tails out to 30-50 ms occasionally (mid-course corrections).
+        let base = (8.0 + rng.gaussian().abs() * 6.0).min(30.0) as u64;
+        let delay = if rng.next_range(0, 10) == 0 { base + 15 + rng.next_range(0, 25) as u64 } else { base };
+        std::thread::sleep(Duration::from_millis(delay));
+    }
+    // Overshoot + correction (60 % of attempts): a hand often shoots a few pixels past the target,
+    // catches it, drifts back. The sensor sees two direction changes and a deceleration, like an arm.
+    if rng.next_f64() < 0.6 {
+        cdp.mouse("mouseMoved", cx + rng.gaussian() * 5.0, cy + rng.gaussian() * 4.0, false);
+        std::thread::sleep(Duration::from_millis(30 + rng.next_range(0, 50) as u64));
+        for _ in 0..(2 + rng.next_range(0, 3)) {
+            cdp.mouse("mouseMoved", cx + rng.gaussian() * 1.5, cy + rng.gaussian() * 1.2, false);
+            std::thread::sleep(Duration::from_millis(15 + rng.next_range(0, 20) as u64));
         }
     }
 
-    // Release with drift
-    let dx = rng.gaussian() * 3.0;
-    let dy = rng.gaussian() * 3.0;
-    cdp.mouse("mouseReleased", tx + dx, ty + dy, "left", 0.0)?;
+    // Pre-press micro-stop: a short pause as the hand settles on the target.
+    std::thread::sleep(Duration::from_millis(80 + rng.next_range(0, 160) as u64));
+    // Press slightly off the exact centre, like a real click, then hold.
+    let px = cx + rng.next_range(-5, 5) as f64;
+    let py = cy + rng.next_range(-5, 5) as f64;
+    std::thread::sleep(Duration::from_millis(80 + rng.next_range(0, 160) as u64));
+    cdp.mouse("mousePressed", px, py, true);
 
-    Ok(())
+    // HUMAN scores the hold when it is let go: hold until the button's fill spans it, then a few
+    // seconds more. With the fill out of sight, a person's few seconds; a fill not full 15 s in is let go.
+    let unseen_hold = Duration::from_millis(4000 + rng.next_range(0, 4000) as u64);
+    let after_full = Duration::from_millis(2500 + rng.next_range(0, 2500) as u64);
+    let (mut hx, mut hy) = (px, py);
+    let held = Instant::now();
+    let (mut fill_began, mut filled_at): (Option<Instant>, Option<Instant>) = (None, None);
+    let why = loop {
+        // A hand's small tremor while it holds.
+        std::thread::sleep(Duration::from_millis(80 + rng.next_range(0, 170) as u64));
+        // The fill is the part that grows to the button's width: one more part spanning it is full.
+        if let Some(now) = human_button(cdp) {
+            if fill_began.is_none() && (now.partial > base_partial + 4.0 || now.spans > spans_before) {
+                fill_began = Some(Instant::now());
+            }
+            if now.spans > spans_before && filled_at.is_none() {
+                filled_at = Some(Instant::now());
+            }
+        } else {
+            // The widget went off the page while it was held: HUMAN took it.
+            break "the press-and-hold went off the page while held";
+        }
+        // A person's hold that passed a long fill went on about 4.7 s past the full button, where the
+        // machine's refused ones let go within half a second: hold on a few seconds more, still trembling.
+        if filled_at.is_some_and(|t| t.elapsed() >= after_full) {
+            break "the button filled, held on a little";
+        }
+        if filled_at.is_none() && fill_began.is_none() && held.elapsed() >= unseen_hold {
+            break "the fill can't be seen, a person's few seconds";
+        }
+        if filled_at.is_none() && held.elapsed() >= Duration::from_secs(15) {
+            break "the button not full 15 s in";
+        }
+        // Variable dwell: 30 % of ticks hold completely still (hand resting), the rest tremor Gaussian
+        // ±1 px toward the press point rather than wandering off (a real grip pulls back to centre).
+        if rng.next_f64() > 0.3 {
+            hx = (hx + (px - hx) * 0.15 + rng.gaussian() * 0.7).clamp(px - 3.0, px + 3.0);
+            hy = (hy + (py - hy) * 0.15 + rng.gaussian() * 0.5).clamp(py - 2.5, py + 2.5);
+            cdp.mouse("mouseMoved", hx, hy, true);
+        }
+    };
+    cdp.mouse("mouseReleased", hx, hy, false);
+    // A hand lifting drifts the cursor a few pixels.
+    for _ in 0..(2 + rng.next_range(0, 3)) {
+        std::thread::sleep(Duration::from_millis(15 + rng.next_range(0, 25) as u64));
+        hx += (rng.next_f64() - 0.5) * 4.0;
+        hy += (rng.next_f64() - 0.3) * 3.0;
+        cdp.mouse("mouseMoved", hx, hy, false);
+    }
+
+    let since = |t: Option<Instant>| {
+        t.map(|t| format!("{:.1} s", t.duration_since(held).as_secs_f32())).unwrap_or_else(|| "not seen".into())
+    };
+    log::note(&format!(
+        "In-window solve: let go after {:.1} s ({why}); the fill began {} into the hold and spanned the button {} in.",
+        held.elapsed().as_secs_f32(),
+        since(fill_began),
+        since(filled_at),
+    ));
 }
