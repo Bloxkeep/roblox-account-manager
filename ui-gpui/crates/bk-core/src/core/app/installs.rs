@@ -174,7 +174,13 @@ impl App {
                 (Some(have), Some(had)) => have < had,
                 _ => false,
             };
-            if !(older && roblox_installs::has_build(now.exe.as_deref(), Some(before))) {
+            // A move between the two builds a hold keeps (held back, picked by hand, the hold over) is always said,
+            // though both builds stay here.
+            let held_move = self.roblox_hold().is_some_and(|h| {
+                let ours = |f: &str| f.eq_ignore_ascii_case(&h.old_folder) || f.eq_ignore_ascii_case(&h.new_folder);
+                ours(before) && ours(&now.folder)
+            });
+            if held_move || !(older && roblox_installs::has_build(now.exe.as_deref(), Some(before))) {
                 let updated = if older {
                     l::f("Roblox went back to version {0}.", &[&now.version])
                 } else {
