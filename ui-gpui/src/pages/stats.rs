@@ -330,8 +330,9 @@ pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                                 .gap(px(8.))
                                 .min_w_0()
                                 .child(div().flex_none().max_w(px(200.)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(T_L)).text_color(words_ink(tone)).child(entry_words(e, cx))),
+                                .child(div().flex_1().min_w_0().truncate().text_size(px(T_L)).text_color(words_ink(tone)).child(entry_words(root, e, cx))),
                         )
+                        .children(entry_lines(root, e, cx))
                         .children(entry_details(root, e)),
                 )
                 .child(
@@ -772,8 +773,8 @@ fn words_ink(tone: Hsla) -> Hsla {
 
 /// An activity sentence with the one part worth the eye marked: the game's name in its picture's colour (bright text
 /// while the picture has none, or with fuller colours off), and an update's version number in the accent.
-fn entry_words(e: &bk_base::reply::ActivityRow, cx: &mut App) -> StyledText {
-    let text: SharedString = e.text.clone().into();
+fn entry_words(root: &Root, e: &bk_base::reply::ActivityRow, cx: &mut App) -> StyledText {
+    let text: SharedString = notice_parts(root, &e.text).0.to_string().into();
     let mut marks: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
     if let Some(game) = e.game.as_deref().filter(|g| !g.is_empty())
         && let Some(at) = text.find(game)
@@ -804,6 +805,52 @@ fn version_in(text: &str) -> Option<std::ops::Range<usize>> {
         start = end + 1;
     }
     None
+}
+
+/// A notice's sentence and the lines after it. A line kept before 1.1.13 ran the first account on after the sentence
+/// ("2 accounts didn't open. Name: why"): cut off there when the words before ": " are one of the accounts' names.
+fn notice_parts<'a>(root: &Root, text: &'a str) -> (&'a str, Vec<&'a str>) {
+    notice_split(text, |name| root.accounts().iter().any(|a| [&a.label, &a.alias, &a.username].iter().any(|n| !n.is_empty() && n.as_str() == name)))
+}
+
+fn notice_split(text: &str, is_name: impl Fn(&str) -> bool) -> (&str, Vec<&str>) {
+    let mut lines = text.split('\n').map(str::trim).filter(|l| !l.is_empty());
+    let head = lines.next().unwrap_or_default();
+    let mut rest: Vec<&str> = lines.collect();
+    let joined = head.match_indices(". ").map(|(at, _)| at + 2).find(|&at| {
+        head[at..].split_once(": ").is_some_and(|(name, _)| is_name(name))
+    });
+    match joined {
+        Some(at) => {
+            rest.insert(0, &head[at..]);
+            (head[..at].trim_end(), rest)
+        }
+        None => (head, rest),
+    }
+}
+
+/// A notice's lines after its sentence ("2 accounts didn't open." then "Name: why" for each), one a row under it: the
+/// account's face and name, then why, each cut to one line. None for a one-line notice.
+fn entry_lines(root: &Root, e: &bk_base::reply::ActivityRow, cx: &mut App) -> Option<Div> {
+    let rest = notice_parts(root, &e.text).1;
+    if rest.is_empty() {
+        return None;
+    }
+    let mut rows = div().flex().flex_col().gap(px(4.)).min_w_0();
+    for line in rest {
+        let account = line.split_once(": ").and_then(|(name, why)| {
+            root.accounts().iter().find(|a| [&a.label, &a.alias, &a.username].iter().any(|n| !n.is_empty() && n.as_str() == name)).map(|a| (a, name, why))
+        });
+        let row = div().flex().items_center().gap(px(7.)).min_w_0().text_size(px(T_S));
+        rows = rows.child(match account {
+            Some((a, name, why)) => row
+                .child(face_of(a, 16., cx))
+                .child(div().flex_none().max_w(px(180.)).truncate().font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).child(name.to_string()))
+                .child(div().flex_1().min_w_0().truncate().text_color(c(MUTED)).child(why.to_string())),
+            None => row.child(div().flex_1().min_w_0().truncate().text_color(c(MUTED)).child(line.to_string())),
+        });
+    }
+    Some(rows)
 }
 
 /// What else an activity line knows, as small labels under its sentence: how long the stay it began or ended lasted
@@ -2279,7 +2326,7 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
                 )
                 .child(who(root, e, 140., cx))
-                .child(div().flex_1().min_w_0().py(px(6.)).flex().flex_col().gap(px(4.)).child(div().text_size(px(T_M)).text_color(words_ink(tone)).child(entry_words(e, cx))).children(entry_details(root, e))),
+                .child(div().flex_1().min_w_0().py(px(6.)).flex().flex_col().gap(px(4.)).child(div().text_size(px(T_M)).text_color(words_ink(tone)).child(entry_words(root, e, cx))).children(entry_lines(root, e, cx)).children(entry_details(root, e))),
         );
         list.into_any_element()
     };
@@ -2686,5 +2733,31 @@ mod console_tests {
         st.con_kind = 2;
         st.con_source = None;
         assert_eq!(visible_lines(&st, &lines).count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::notice_split;
+
+    #[test]
+    fn each_account_is_its_own_line() {
+        let name = |n: &str| n == "Kaz1ned" || n == "loczutaku123";
+        // As written now: the list starts on its own line.
+        let (head, rest) = notice_split("2 accounts didn't open. \nKaz1ned: Roblox refused.\nloczutaku123: Signed out", name);
+        assert_eq!(head, "2 accounts didn't open.");
+        assert_eq!(rest, ["Kaz1ned: Roblox refused.", "loczutaku123: Signed out"]);
+        // As kept before: the first account ran on after the sentence.
+        let (head, rest) = notice_split("2 accounts didn't open. Kaz1ned: Roblox refused. Try again.\nloczutaku123: Signed out", name);
+        assert_eq!(head, "2 accounts didn't open.");
+        assert_eq!(rest, ["Kaz1ned: Roblox refused. Try again.", "loczutaku123: Signed out"]);
+        // A sentence with a colon that isn't an account's name stays whole.
+        let (head, rest) = notice_split("Roblox updated. Note: windows reopen", name);
+        assert_eq!(head, "Roblox updated. Note: windows reopen");
+        assert!(rest.is_empty());
+        // In Vietnamese, and a one-line notice.
+        let (head, rest) = notice_split("1 tài khoản không mở được. Kaz1ned: Roblox từ chối", name);
+        assert_eq!((head, rest), ("1 tài khoản không mở được.", vec!["Kaz1ned: Roblox từ chối"]));
+        assert_eq!(notice_split("Bloxkeep 1.1.13 is ready", name), ("Bloxkeep 1.1.13 is ready", vec![]));
     }
 }

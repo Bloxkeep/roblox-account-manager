@@ -578,7 +578,8 @@ impl App {
                         errors.len() as i64,
                         "Scheduled preset {0}: {1} account didn't open. {2}",
                         "Scheduled preset {0}: {1} accounts didn't open. {2}",
-                        &[&name, &errors.len(), &errors[0]],
+                        // Each one on its own line under the sentence, as a launch by hand says it.
+                        &[&name, &errors.len(), &format!("\n{}", errors.join("\n"))],
                     ),
                     "warn",
                     "scheduleFail",
