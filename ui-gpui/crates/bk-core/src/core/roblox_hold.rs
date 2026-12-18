@@ -126,6 +126,27 @@ pub fn on_live(kept: Option<Hold>, live: (&str, &str), before: Option<(&str, &st
     })
 }
 
+/// No hold kept, though Roblox's update came less than two days ago: one from the builds seen here (`history`: folder,
+/// version, when first seen, oldest first), so the build before it can still be picked back. Covers an update that came
+/// before this Bloxkeep could hold builds, or while it was closed. The time runs from when the update was first seen.
+pub fn from_history(history: &[(String, String, i64)], live: (&str, &str), now: i64) -> Option<Hold> {
+    let (folder, version) = live;
+    let at = history.iter().position(|h| h.0.eq_ignore_ascii_case(folder))?;
+    let (seen_at, before) = (history[at].2.min(now), history[..at].last()?);
+    if now - seen_at >= MOST || before.1.is_empty() || !newer(version, &before.1) {
+        return None;
+    }
+    Some(Hold {
+        old_folder: before.0.clone(),
+        old_version: before.1.clone(),
+        new_folder: folder.to_string(),
+        new_version: version.to_string(),
+        seen_at,
+        channel: None,
+        pick: None,
+    })
+}
+
 /// The person picks a build: `old` the held one, else the new one. Refused (None) once the two days are over.
 pub fn pick(kept: Option<Hold>, old: bool, now: i64) -> Option<Hold> {
     kept.filter(|h| !h.over(now)).map(|h| Hold { pick: Some(old), ..h })
@@ -180,6 +201,32 @@ mod tests {
 
     fn held(at: i64) -> Hold {
         on_live(None, B, Some(A), None, at).unwrap()
+    }
+
+    fn seen(list: &[((&str, &str), i64)]) -> Vec<(String, String, i64)> {
+        list.iter().map(|((f, v), at)| (f.to_string(), v.to_string(), *at)).collect()
+    }
+
+    #[test]
+    fn an_update_seen_before_holding_began_can_still_be_gone_back_from() {
+        let history = seen(&[(A, 100), (B, 1000)]);
+        // Seen 5 hours ago: the old build can be picked back until two days from then, not from now.
+        let h = from_history(&history, B, 1000 + 5 * 3600).unwrap();
+        assert_eq!((h.old_folder.as_str(), h.new_folder.as_str(), h.seen_at, h.back_until()), ("version-aaaa", "version-bbbb", 1000, 1000 + MOST));
+        assert!(!h.on_old(0, 1000 + 5 * 3600), "with no hold set new windows stay on the new build");
+        assert!(h.on_old(24, 1000 + 5 * 3600) && !h.on_old(12, 1000 + 13 * 3600), "a hold set counts from the sighting too");
+        // Two days gone: nothing to go back to.
+        assert_eq!(from_history(&history, B, 1000 + MOST), None);
+        // Only the newest build seen here (nothing before it), a build not in the list, an older one or the same version: none.
+        assert_eq!(from_history(&seen(&[(B, 1000)]), B, 2000), None);
+        assert_eq!(from_history(&history, C, 2000), None);
+        assert_eq!(from_history(&seen(&[(B, 100), (A, 1000)]), A, 2000), None);
+        assert_eq!(from_history(&seen(&[(A, 100), (("version-a2", "0.750.0.7501"), 1000)]), ("version-a2", "0.750.0.7501"), 2000), None);
+        // A time in the future (a clock moved back) counts as now.
+        assert_eq!(from_history(&history, B, 500).unwrap().seen_at, 500);
+        // The build right before the live one is the one held, not the oldest.
+        let h = from_history(&seen(&[(A, 100), (B, 1000), (C, 2000)]), C, 3000).unwrap();
+        assert_eq!((h.old_folder.as_str(), h.seen_at), ("version-bbbb", 2000));
     }
 
     #[test]

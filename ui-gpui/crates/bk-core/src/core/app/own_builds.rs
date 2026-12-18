@@ -11,7 +11,7 @@ use super::launching::{delay, short};
 use crate::core::base::{Cancel, Guid, Res, Stamp};
 use crate::core::models::stamp_min;
 use crate::core::roblox_hold::{self, Hold};
-use crate::core::{l, log, roblox_api, roblox_builds, roblox_processes, rt};
+use crate::core::{l, log, prefs, roblox_api, roblox_builds, roblox_processes, rt};
 
 /// How often Roblox is asked for its live build.
 const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
@@ -114,19 +114,28 @@ impl App {
             roblox_builds::installed().into_iter().find(|b| b.0 == newest).map(|b| (b.0, b.1))
         });
         let kept = self.roblox_hold();
-        let hold = roblox_hold::on_live(
+        let mut hold = roblox_hold::on_live(
             kept.clone(),
             (&live.folder, &live.version),
             before.as_ref().map(|(f, v)| (f.as_str(), v.as_str())),
             channel.as_deref(),
             roblox_hold::now(),
         );
+        // Nothing held, yet the update may have come in the last two days (before holding existed, or while Bloxkeep was
+        // closed): the builds seen here say which build came before it and when. The main channel's only: another
+        // channel's builds aren't kept in that list apart.
+        if hold.is_none() && kept.is_none() && channel.as_deref().is_none_or(str::is_empty) {
+            let seen: Vec<(String, String, i64)> =
+                prefs::lock().roblox_history.iter().map(|h| (h.folder.clone(), h.version.clone(), h.at.unix_secs())).collect();
+            hold = roblox_hold::from_history(&seen, (&live.folder, &live.version), roblox_hold::now());
+        }
         if hold != kept {
             match (&hold, &kept) {
                 (Some(h), None) => log::note(&format!(
-                    "Roblox builds: {} came after {}; new windows {} (hold {} h), the old build can be picked back for two days.",
+                    "Roblox builds: {} came after {} ({} min ago); new windows {} (hold {} h), the old build can be picked back for two days from then.",
                     h.new_version,
                     h.old_version,
+                    (roblox_hold::now() - h.seen_at) / 60,
                     if h.on_old(self.hold_hours(), roblox_hold::now()) { "stay on the old build" } else { "open on the new build" },
                     self.hold_hours()
                 )),
