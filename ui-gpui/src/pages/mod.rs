@@ -34,6 +34,7 @@ pub mod collection;
 pub mod servers;
 pub mod snap;
 pub mod stats;
+pub mod network;
 pub mod tabs;
 pub mod visibility;
 pub mod game_privacy;

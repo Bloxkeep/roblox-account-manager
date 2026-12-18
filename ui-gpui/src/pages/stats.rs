@@ -24,6 +24,8 @@ pub enum Tab {
     Activity,
     /// What Bloxkeep did and ran into this run, line by line (core/log.rs's Console).
     Console,
+    /// Is the network good enough for Roblox (network.rs).
+    Network,
 }
 
 const PERIODS: [i64; 3] = [1, 7, 30];
@@ -83,6 +85,8 @@ pub struct Data {
     con_list: ListState,
     /// The lines as shown (filtered, names hidden, times written), made again only when what they come from changed.
     con_rows: std::cell::RefCell<(Option<ConKey>, std::rc::Rc<Vec<ConRow>>)>,
+    /// The Network tab's check and joins.
+    pub net: super::network::Data,
 }
 
 /// What the shown lines come from: the lines' version, the filters, Hide names.
@@ -120,6 +124,7 @@ impl Default for Data {
         let tab = match picked.as_deref() {
             Some("activity") => Tab::Activity,
             Some("console") => Tab::Console,
+            Some("network") => Tab::Network,
             _ => Tab::Stats,
         };
         Self {
@@ -161,6 +166,7 @@ impl Default for Data {
                 l
             },
             con_rows: Default::default(),
+            net: Default::default(),
         }
     }
 }
@@ -174,6 +180,9 @@ fn secs(at: Option<bk_base::base::Stamp>) -> i64 {
 
 /// Fresh figures and events when the page opens and every 30 s while it is shown.
 pub fn want(r: &mut Root, cx: &mut Context<Root>) {
+    if r.stats.tab == Tab::Network {
+        super::network::want(r, cx);
+    }
     let hide = r.state.hide_names;
     if r.stats.hid != Some(hide) {
         r.stats.hid = Some(hide);
@@ -321,7 +330,7 @@ pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                                 .gap(px(8.))
                                 .min_w_0()
                                 .child(div().flex_none().max_w(px(200.)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(T_L)).text_color(c(TEXT_2)).child(e.text.clone())),
+                                .child(div().flex_1().min_w_0().truncate().text_size(px(T_L)).text_color(words_ink(tone)).child(entry_words(e, cx))),
                         )
                         .children(entry_details(root, e)),
                 )
@@ -561,17 +570,20 @@ pub fn stats(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             Tab::Stats => "s",
             Tab::Activity => "a",
             Tab::Console => "c",
+            Tab::Network => "n",
         },
     )
     .item("s", root.tr("stats.title"))
     .item("a", root.tr("alog.title"))
     .item("c", root.tr("con.title"))
+    .item("n", root.tr("nw.tab"))
     .on_select({
             let this = cx.entity().downgrade();
             move |v, _, cx| {
                 let (t, name) = match v.as_ref() {
                     "a" => (Tab::Activity, "activity"),
                     "c" => (Tab::Console, "console"),
+                    "n" => (Tab::Network, "network"),
                     _ => (Tab::Stats, "stats"),
                 };
                 crate::prefs::set("statsTab", json!(name));
@@ -625,6 +637,7 @@ pub fn stats(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     Tab::Stats => "stats.note",
                     Tab::Activity => "alog.note",
                     Tab::Console => "con.note",
+                    Tab::Network => "nw.note",
                 }))),
         )
         .when(on_stats && !never, |d| {
@@ -639,6 +652,7 @@ pub fn stats(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         Tab::Stats => figures(root, inner, cx).into_any_element(),
         Tab::Activity => activity(root, cx).into_any_element(),
         Tab::Console => div().into_any_element(),
+        Tab::Network => super::network::page(root, inner, cx).into_any_element(),
     };
     div()
         .id("stats")
@@ -750,6 +764,48 @@ fn entry_picture(root: &Root, e: &bk_base::reply::ActivityRow, cx: &mut App) -> 
         })
 }
 
+/// An activity sentence's own colour: the plain sentence grey a fifth of the way to its dot's, so a join reads
+/// green and a closed window blue at a glance without the words shouting.
+fn words_ink(tone: Hsla) -> Hsla {
+    mix(c(TEXT_2), tone, 0.2)
+}
+
+/// An activity sentence with the one part worth the eye marked: the game's name in its picture's colour (bright text
+/// while the picture has none, or with fuller colours off), and an update's version number in the accent.
+fn entry_words(e: &bk_base::reply::ActivityRow, cx: &mut App) -> StyledText {
+    let text: SharedString = e.text.clone().into();
+    let mut marks: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+    if let Some(game) = e.game.as_deref().filter(|g| !g.is_empty())
+        && let Some(at) = text.find(game)
+    {
+        let ink = e.icon_url.as_deref().filter(|_| rich()).and_then(|u| images::tone(u, cx)).map(ink_of).unwrap_or(c(TEXT));
+        marks.push((at..at + game.len(), HighlightStyle { color: Some(ink), font_weight: Some(FontWeight::MEDIUM), ..Default::default() }));
+    }
+    if e.group == "updates"
+        && let Some(r) = version_in(&text)
+        && !marks.iter().any(|(m, _)| m.start < r.end && r.start < m.end)
+    {
+        marks.push((r, HighlightStyle { color: Some(c(ACCENT)), font_weight: Some(FontWeight::MEDIUM), ..Default::default() }));
+    }
+    marks.sort_by_key(|(r, _)| r.start);
+    StyledText::new(text).with_highlights(marks)
+}
+
+/// Where a version number ("1.1.11", "1.1.12-alpha.3") stands in a sentence: a word that starts with a digit and holds
+/// a dot, without the stop or colon after it.
+fn version_in(text: &str) -> Option<std::ops::Range<usize>> {
+    let mut start = 0;
+    for word in text.split(' ') {
+        let end = start + word.len();
+        let core = word.trim_end_matches(['.', ':', ',', ';']);
+        if core.starts_with(|ch: char| ch.is_ascii_digit()) && core.contains('.') && core.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-') {
+            return Some(start..start + core.len());
+        }
+        start = end + 1;
+    }
+    None
+}
+
 /// What else an activity line knows, as small labels under its sentence: how long the stay it began or ended lasted
 /// (or has lasted, still going), how many servers it went through, the preset whose window it was, and Roblox's code in
 /// words for a drop. None when it knows nothing more.
@@ -813,7 +869,7 @@ fn face_parts(deleted: bool, url: &str, letter: impl FnOnce() -> (String, Hsla),
         })
 }
 
-fn game_pic(url: &str, size: f32, fallback: &'static str, cx: &mut App) -> Div {
+pub(super) fn game_pic(url: &str, size: f32, fallback: &'static str, cx: &mut App) -> Div {
     let pic = Some(url).filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, size, cx));
     div()
         .size(px(size))
@@ -2223,7 +2279,7 @@ fn log_list(root: &Root, cx: &mut Context<Root>) -> Div {
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
                 )
                 .child(who(root, e, 140., cx))
-                .child(div().flex_1().min_w_0().py(px(6.)).flex().flex_col().gap(px(4.)).child(div().text_size(px(T_M)).text_color(c(TEXT_2)).child(e.text.clone())).children(entry_details(root, e))),
+                .child(div().flex_1().min_w_0().py(px(6.)).flex().flex_col().gap(px(4.)).child(div().text_size(px(T_M)).text_color(words_ink(tone)).child(entry_words(e, cx))).children(entry_details(root, e))),
         );
         list.into_any_element()
     };
@@ -2598,8 +2654,18 @@ fn plain_line(l: &bk_base::reply::ConsoleLine, masks: &Masks) -> String {
 
 #[cfg(test)]
 mod console_tests {
-    use super::{Data, Masks, plain_line, visible_lines};
+    use super::{Data, Masks, plain_line, version_in, visible_lines};
     use serde_json::json;
+
+    #[test]
+    fn version_in_a_sentence() {
+        let t = "Bloxkeep 1.1.11 is ready to install: it installs when Bloxkeep restarts.";
+        assert_eq!(version_in(t).map(|r| &t[r]), Some("1.1.11"));
+        let t = "Đã tải Bloxkeep 1.1.12-alpha.3.";
+        assert_eq!(version_in(t).map(|r| &t[r]), Some("1.1.12-alpha.3"));
+        assert_eq!(version_in("Roblox window closed."), None);
+        assert_eq!(version_in("Played 3 min"), None);
+    }
 
     #[test]
     fn copy_respects_filters_and_masks_names_outside_the_selection() {

@@ -508,6 +508,7 @@
     [12, 'rejoined', 2, 'ok', 'Auto-rejoin opened Roblox again to play Blox Fruits.', 'Tự vào lại: đã mở lại Roblox để chơi Blox Fruits.'],
     [12.5, 'closed', 2, 'info', 'Roblox window closed.', 'Đã đóng cửa sổ Roblox.'],
     [13, 'disconnected', 2, 'warn', 'Disconnected from Blox Fruits: kicked for being idle.', 'Bị văng khỏi Blox Fruits: bị kick vì AFK.'],
+    [40, 'updateReady', null, 'info', 'Bloxkeep 1.1.11 is ready to install: it installs when Bloxkeep restarts.', 'Bloxkeep 1.1.11 đã tải xong, sẽ cài khi khởi động lại Bloxkeep.'],
     [75, 'schedule', null, 'ok', 'Scheduled preset Farm Blox Fruits started: 3 accounts opened.', 'Bộ khởi chạy hẹn giờ Farm Blox Fruits đã chạy: mở 3 tài khoản.'],
     [140, 'left', 4, 'info', 'Left [🎃] Adopt Me!.', 'Đã rời [🎃] Adopt Me!.'],
     [60 * 24 + 30, 'signin', null, 'warn', '1 account needs signing in again: Farm 2', '1 tài khoản cần đăng nhập lại: Farm 2'],
@@ -1373,7 +1374,9 @@
           // ?manyactivity=1: 130 lines, more than a page (100), to show "Show more".
           const rows = params.has('manyactivity') ? Array.from({ length: 130 }, (_, i) => [i * 9 + 1, ...ACTIVITY[i % ACTIVITY.length].slice(1)]) : ACTIVITY;
           const all = rows.map(([mins, kind, n, tone, en, vi]) => ({ at: minsAgo(mins), kind, group: activityGroup(kind), tone,
-            accountId: n ? id(n) : null, account: n ? labelOf(n) : null, text: language === 'vi' ? vi : en }));
+            accountId: n ? id(n) : null, account: n ? labelOf(n) : null, text: language === 'vi' ? vi : en,
+            // (The game a line is about, with its icon, as the app sends it.)
+            ...(gm => gm ? { game: gm.name, iconUrl: gm.iconUrl } : {})(Object.values(games).find(gg => en.includes(gg.name))) }));
           const shown = all.filter(e => (!a.account || e.accountId === a.account) && (!a.group || e.group === a.group));
           const named = new Map(all.filter(e => e.accountId).map(e => [e.accountId, e.account]));
           return { total: shown.length, entries: shown.slice(0, a.limit || 100), accounts: [...named].map(([accId, label]) => ({ id: accId, label })) };

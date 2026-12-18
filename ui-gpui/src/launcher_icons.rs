@@ -66,9 +66,36 @@ fn make(value: &str, handler: &str, custom: &str) -> Option<RenderImage> {
     }
 }
 
+/// Roblox's own icon, `side` dots across.
+pub fn roblox(side: u32) -> Option<Arc<RenderImage>> {
+    let key = format!("roblox|{side}");
+    if let Some(made) = MADE.with(|m| m.borrow().get(&key).cloned()) {
+        return made;
+    }
+    let made = bundled("roblox").and_then(|b| crate::images::shrink(b, side, side, 0.)).map(Arc::new);
+    MADE.with(|m| m.borrow_mut().insert(key, made.clone()));
+    made
+}
+
+/// Icon `index` of a file on this PC (a program, or one of Windows' icon libraries as imageres.dll), `side` dots
+/// across, read once and kept.
+pub fn icon_in(path: &str, index: i32, side: u32) -> Option<Arc<RenderImage>> {
+    let key = format!("file|{path}|{index}|{side}");
+    if let Some(made) = MADE.with(|m| m.borrow().get(&key).cloned()) {
+        return made;
+    }
+    let made = read_icon(path, index, side).map(Arc::new);
+    MADE.with(|m| m.borrow_mut().insert(key, made.clone()));
+    made
+}
+
 /// The icon of a program on this PC, as Explorer shows it.
-#[cfg(windows)]
 fn from_exe(path: &str) -> Option<RenderImage> {
+    read_icon(path, 0, SIDE)
+}
+
+#[cfg(windows)]
+fn read_icon(path: &str, index: i32, side_px: u32) -> Option<RenderImage> {
     use windows_sys::Win32::{
         Graphics::Gdi::{BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, ReleaseDC},
         UI::{
@@ -80,11 +107,11 @@ fn from_exe(path: &str) -> Option<RenderImage> {
         return None;
     }
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-    let side = SIDE as i32;
+    let side = side_px as i32;
     // SAFETY: the icon is read into a buffer of its size, then it and its bitmaps are freed.
     unsafe {
         let mut icon: HICON = std::ptr::null_mut();
-        if SHDefExtractIconW(wide.as_ptr(), 0, 0, &mut icon, std::ptr::null_mut(), SIDE) != 0 || icon.is_null() {
+        if SHDefExtractIconW(wide.as_ptr(), index, 0, &mut icon, std::ptr::null_mut(), side_px) != 0 || icon.is_null() {
             crate::net::note_failed("Launcher icon", path, "couldn't be read from the program");
             return None;
         }
@@ -103,9 +130,9 @@ fn from_exe(path: &str) -> Option<RenderImage> {
             biCompression: BI_RGB,
             ..std::mem::zeroed()
         };
-        let mut bgra = vec![0u8; (SIDE * SIDE * 4) as usize];
+        let mut bgra = vec![0u8; (side_px * side_px * 4) as usize];
         let dc = GetDC(std::ptr::null_mut());
-        let rows = GetDIBits(dc, info.hbmColor, 0, SIDE, bgra.as_mut_ptr() as *mut _, &mut bmi, DIB_RGB_COLORS);
+        let rows = GetDIBits(dc, info.hbmColor, 0, side_px, bgra.as_mut_ptr() as *mut _, &mut bmi, DIB_RGB_COLORS);
         ReleaseDC(std::ptr::null_mut(), dc);
         DeleteObject(info.hbmColor);
         DeleteObject(info.hbmMask);
@@ -117,13 +144,13 @@ fn from_exe(path: &str) -> Option<RenderImage> {
         if bgra.chunks_exact(4).all(|p| p[3] == 0) {
             bgra.chunks_exact_mut(4).for_each(|p| p[3] = 255);
         }
-        let buffer = image::RgbaImage::from_raw(SIDE, SIDE, bgra)?;
+        let buffer = image::RgbaImage::from_raw(side_px, side_px, bgra)?;
         Some(RenderImage::new(vec![image::Frame::new(buffer)]))
     }
 }
 
 #[cfg(not(windows))]
-fn from_exe(_: &str) -> Option<RenderImage> {
+fn read_icon(_: &str, _: i32, _: u32) -> Option<RenderImage> {
     None
 }
 
