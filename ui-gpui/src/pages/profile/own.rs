@@ -18,6 +18,7 @@ pub fn want(r: &mut Root, link: &crate::link::Link, cx: &mut Context<Root>) {
         r.profile.loading = false;
         r.profile.folk = None;
         r.profile.person = None;
+        r.profile.closet = None;
     }
     if r.profile.got.is_none() && !r.profile.loading {
         load(r, cx);
@@ -176,9 +177,28 @@ pub(super) fn load(r: &mut Root, cx: &mut Context<Root>) {
             return;
         }
         r.profile.loading = false;
+        #[cfg(feature = "shot")]
+        let got = got.map(shot_roblox_look);
         r.profile.got = Some(got);
         cx.notify();
     });
+}
+
+/// BLOXKEEP_SHOT_FRAMED=1 / BLOXKEEP_SHOT_BACKDROP=1: a shot's profile wears a Roblox frame (its own face stands for
+/// the framed picture) and an avatar background (its first banner picture, its whole avatar on it), for a shot of an
+/// account that has neither.
+#[cfg(feature = "shot")]
+fn shot_roblox_look(mut p: Profile) -> Profile {
+    if std::env::var("BLOXKEEP_SHOT_FRAMED").is_ok() && p.framed.is_empty() {
+        p.framed = p.face.clone();
+    }
+    if std::env::var("BLOXKEEP_SHOT_BACKDROP").is_ok() && p.backdrop.is_empty() {
+        if let Some(first) = p.banner.first() {
+            p.backdrop = first.clone();
+            p.stand = p.body.clone();
+        }
+    }
+    p
 }
 
 /// Counts the games `user` has played (their badges, read with `cookie` for their own profile: a private inventory
@@ -218,6 +238,7 @@ pub fn open_person(r: &mut Root, user: i64, cx: &mut Context<Root>) {
     }
     r.profile.club = None;
     r.profile.folk = None;
+    r.profile.closet = None;
     r.profile.person = Some((user, None));
     r.profile.follow = Some(Follow { user, on: None, asked: false, busy: false });
     ask_follow(r, cx);
@@ -241,6 +262,7 @@ pub fn show_own(r: &mut Root) {
     r.profile.person = None;
     r.profile.club = None;
     r.profile.folk = None;
+    r.profile.closet = None;
     r.games.view = crate::pages::games::View::Profile;
 }
 
@@ -1912,6 +1934,7 @@ pub(super) fn club_allies(root: &Root, more: &ClubMore, listed: bool, inner: f32
 
 pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
     let pf = &root.profile;
+    let closet = closet_tab(root);
     // (One opened in the Communities list stays there.)
     let over = pf.club.as_ref().filter(|c| !c.listed);
     let (able, viewer) = friends::looking_ref(root);
@@ -1929,11 +1952,13 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
         .child(crate::pages::games::brand(root))
         // Back, beside the logo while a person's page or a community's is over the profile (a user's mock-up,:
         // it was a row of its own under the header, pushing the page down).
-        .when(pf.person.is_some() || over.is_some(), |d| {
+        .when(pf.person.is_some() || over.is_some() || closet.is_some(), |d| {
             d.child(Button::new("pf-back", root.tr("wiki.back")).icon("chevronLeft").small().on_click(cx.listener(|r, _, _, cx| {
                 // (The community first: it may have been opened from the person's page.)
                 if r.profile.club.as_ref().is_some_and(|c| !c.listed) {
                     r.profile.club = None;
+                } else if r.profile.closet.is_some() {
+                    r.profile.closet = None;
                 } else if r.profile.folk.is_some() {
                     r.profile.folk = None;
                 } else {
@@ -1945,7 +1970,7 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
         .relative().child(crate::pages::games::island(root, cx))
         .child(div().flex_1())
         // (A community's page has its own way out to roblox.com, and nothing of the profile's to read again.)
-        .when(viewer.is_some() && over.is_none() && pf.folk.is_none() && pf.person.is_none(), |d| {
+        .when(viewer.is_some() && over.is_none() && pf.folk.is_none() && pf.person.is_none() && closet.is_none(), |d| {
             d.child(IconButton::new("pf-refresh", "refresh").size(34.).busy(pf.loading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.profile.loading, &mut r.profile.got), load))))
         })
         // A person's profile: follow them, or no longer (shown once Roblox said which it is).
@@ -1989,7 +2014,7 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
                     .on_click(cx.listener(move |r, _, window, cx| block_move(r, who, !on, name.clone(), window, cx))),
             )
         })
-        .when((matches!(pf.got, Some(Ok(_))) || matches!(pf.person, Some((_, Some(Ok(_)))))) && over.is_none() && pf.folk.is_none(), |d| {
+        .when((matches!(pf.got, Some(Ok(_))) || matches!(pf.person, Some((_, Some(Ok(_)))))) && over.is_none() && pf.folk.is_none() && closet.is_none(), |d| {
             d.child(IconButton::new("pf-open", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenProfile { user_id: user as i64 }))))
         });
 
@@ -1997,6 +2022,8 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
         club_page(root, view, width, cx)
     } else if let Some((which, got)) = &pf.folk {
         folk_page(root, which, got, width, cx)
+    } else if let (Some(_), None, Some(Ok(p))) = (closet, &pf.person, &pf.got) {
+        closet_page(root, p, pf.of, width, cx)
     } else if let Some((_, got)) = &pf.person {
         let content = match got {
             None => waiting_page(width - 2. * PAGE_X, ((width - 2. * PAGE_X) * 0.25).clamp(162., 290.) + 96.),
@@ -2145,11 +2172,12 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
         Some((z, sx, sy)) => div().absolute().left(px(-z + sx)).right(px(-z - sx)).top(px(-z * 0.6 + sy)).bottom(px(-z * 0.6 - sy)).child(el).into_any_element(),
         None => el,
     };
-    #[cfg(feature = "shot")]
-    let deco_open = own && (root.profile.deco_open || std::env::var("BLOXKEEP_SHOT_DECO_OPEN").is_ok());
-    #[cfg(not(feature = "shot"))]
-    let deco_open = own && root.profile.deco_open;
-    let local_banner = own.then(|| profile_media::path(MediaKind::Banner, user)).flatten();
+    // The room they picked in the Closet stands in the banner's place, over their own picture and the games'.
+    let room = if own { deco::pick(user).room } else { "none" };
+    // (Over a room the theme plays only what moves in front of it.)
+    let room_pic = room_picture(room, &p.backdrop, inner, banner_h, cx);
+    let on_room = room_pic.is_some();
+    let local_banner = (own && room == "none").then(|| profile_media::path(MediaKind::Banner, user)).flatten();
     // Their own moving banner or picture (a GIF, which GPUI's picture element plays), on their own profile only.
     let gif = |p: &str| p.to_ascii_lowercase().ends_with(".gif") && std::path::Path::new(p).is_file();
     let banner_gif = local_banner.clone().filter(|p| gif(p));
@@ -2160,9 +2188,9 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
     // over a picture of their own.
     let roblox_frame = !p.framed.is_empty() && own_face.is_none() && (!own || deco_ring == "roblox" || (deco_ring == "none" && !deco::chosen(user)));
     let deco_ring = if deco_ring == "roblox" { "none" } else { deco_ring };
-    let banner = local_banner.as_deref().filter(|path| std::path::Path::new(path).is_file()).map(str::to_string)
+    let banner = if room != "none" { None } else { local_banner.as_deref().filter(|path| std::path::Path::new(path).is_file()).map(str::to_string)
         .or_else(|| p.favs.iter().chain(p.made.iter()).find(|g| !g.cover.is_empty()).map(|g| g.cover.clone()))
-        .or_else(|| crate::pages::home::wash(root, cx).map(|(u, _)| u));
+        .or_else(|| crate::pages::home::wash(root, cx).map(|(u, _)| u)) };
     // The song's picture when its file carries none: the banner, else their face.
     let song_art = banner.clone().or_else(|| [&p.face, &p.body].into_iter().find(|u| !u.is_empty()).cloned());
     // (In the header only where the name, the card and the facts all have their room.)
@@ -2174,14 +2202,14 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
     // too few sit at the right at their size and the ground shows at the left. Each is swapped for the picture as
     // uploaded (1024×576) once that is fetched.
     let own_banner = local_banner.as_deref().is_some_and(|path| std::path::Path::new(path).is_file());
-    let tiles: Vec<(String, i64)> = if own_banner {
+    let tiles: Vec<(String, i64)> = if own_banner || room != "none" {
         Vec::new()
     } else {
         p.banner.iter().enumerate().map(|(i, u)| (u.clone(), p.banner_assets.get(i).copied().unwrap_or(0))).collect()
     };
     // The avatar background they put on in Roblox, their whole avatar standing on it as their Roblox profile shows
     // them: the first of the pictures, at its own size like the others (it is 768×432 at most).
-    let backdrop = (!own_banner && !p.backdrop.is_empty()).then(|| (p.backdrop.clone(), p.stand.clone()));
+    let backdrop = (!own_banner && room == "none" && !p.backdrop.is_empty()).then(|| (p.backdrop.clone(), p.stand.clone()));
     let lead = usize::from(backdrop.is_some());
     let slot = banner_h * 16. / 9.;
     let k = (tiles.len() + lead).min((inner / slot).ceil().max(1.) as usize);
@@ -2357,7 +2385,10 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
             })
             .when_some(banner_gif, |d, path| d.child(shaken(img(std::path::PathBuf::from(path)).size_full().object_fit(ObjectFit::Cover).into_any_element())))
             .when(!tiles.is_empty(), |d| d.child(div().absolute().inset_0().flex().justify_end().gap(px(2.)).children(tiles)))
-            .when(deco_theme != "none", |d| d.child(deco::theme("pf-deco-banner", deco_theme, 0.)))
+            .children(room_pic.map(shaken))
+            .when(deco_theme != "none" && !crate::effect::is_effect(deco_theme), |d| d.child(deco::theme("pf-deco-banner", deco_theme, 0., !on_room)))
+            // (An effect plays in the banner, over its pictures, under the picture of the face; the mouse goes through it.)
+            .when(crate::effect::is_effect(deco_theme), |d| d.child(crate::effect::view_in("pf-effect-banner", deco_theme, true, R_HERO, None)))
             .when_some(beat_now, |d, (b, hex, power)| d.child(deco::pulse_banner(b, hex, power, (22. + avatar_size / 2. + sx, banner_h - avatar_size * 0.1 + sy), (avatar_size + grow) / 2.)))
             .when(beat_now.is_some(), |d| d.child(deco::clock("pf-deco-clock")))
             .when(own, |d| d.child(div().absolute().right(px(12.)).top(px(12.)).flex().gap(px(6.))
@@ -2367,7 +2398,7 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
                     .on_click(cx.listener(move |_, _, _, cx| { profile_media::clear(MediaKind::Banner, user); cx.notify(); }))))
                 .child(IconButton::new("pf-bubble", "message").glass().tip(root.tr("pf.bubble.tip"))
                     .on_click(cx.listener(move |r, _, window, cx| edit_bubble(r, user, window, cx))))
-                .child(deco_button(root, user, deco_open, (!p.framed.is_empty()).then(|| p.framed.clone()), cx))
+                .child(IconButton::new("pf-deco", "palette").glass().tip(root.tr("pf.closet")).on_click(cx.listener(|r, _, _, cx| open_closet(r, 0, cx))))
                 .when(face_set, |d| d.child(IconButton::new("pf-face-reset", "x").glass().tip(root.tr("pf.media.faceReset"))
                     .on_click(cx.listener(move |_, _, _, cx| { profile_media::clear(MediaKind::Face, user); cx.notify(); }))))
                 .child(IconButton::new("pf-pick-face", "user").glass().tip(root.tr("pf.media.face"))

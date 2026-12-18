@@ -31,10 +31,12 @@ use crate::ask::{answer, reply};
 
 mod own;
 mod market;
+mod closet;
 pub(crate) mod emoji;
 pub use emoji::pick_first as emoji_pick_first;
 pub(crate) use own::*;
 pub(crate) use market::*;
+use closet::*;
 
 struct Follow {
     user: i64,
@@ -58,10 +60,12 @@ pub struct Data {
     pub(super) song_menu: Option<i64>,
     /// The thought bubble over their picture being written (own profile, kept in Bloxkeep only).
     pub(crate) bubble_edit: bool,
-    /// The decorations' panel is open (own profile), and when a click outside last shut it (so the click on its button
-    /// that shut it doesn't open it again).
-    pub(super) deco_open: bool,
-    pub(super) deco_closed: Option<std::time::Instant>,
+    /// The Closet (own profile's look: borders, decorations, rooms) shown in the profile's place, on its tab, until
+    /// Back; and the tile under the mouse (tab, place), the only one of its tab that moves besides the picked one.
+    pub(super) closet: Option<u8>,
+    pub(super) closet_hover: Option<(u8, usize)>,
+    /// Whose things the Closet lists: all, Roblox's (seen everywhere) or Bloxkeep's (seen in Bloxkeep only).
+    pub(super) closet_from: u8,
     /// The emoji picker under the bubble's box while it is written.
     pub(super) emoji: emoji::Picker,
     /// The tickets (avatar::ticket) of the profile's read and the Marketplace's page under way: an answer with

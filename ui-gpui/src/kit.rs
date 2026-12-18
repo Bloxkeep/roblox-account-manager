@@ -1909,6 +1909,9 @@ pub fn mouse_watch() -> AnyElement {
 
 /// Set by the window as it draws: true while another app is in front (Roblox, mostly).
 pub fn set_away(away: bool) {
+    // (BLOXKEEP_SHOT_FRONT: a test build measured as if it stood in front, whatever is.)
+    #[cfg(feature = "shot")]
+    let away = away && std::env::var("BLOXKEEP_SHOT_FRONT").is_err();
     AWAY.with(|a| a.set(away));
 }
 

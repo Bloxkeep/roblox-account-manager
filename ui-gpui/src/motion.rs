@@ -49,6 +49,8 @@ thread_local! {
     /// The windows a frame is asked for at the next step.
     static ASKED: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
     static START: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The windows (and after how long, in µs) a frame is asked for by a box with its own steps (`here_every`).
+    static ASKED_AFTER: RefCell<Vec<(WindowId, u64)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The main window: said each time it is drawn (the root's render, before anything is painted).
@@ -115,6 +117,47 @@ pub fn here(paint: impl Fn(Bounds<Pixels>, bool, &mut Window, &mut App) -> bool 
             );
         },
     )
+}
+
+/// As `here`, for a box that changes only every `step` (a pixel room's frames, ten a second): while `paint` says it
+/// moves on, the window is drawn again after `step`, not at every step of the shared clock.
+pub fn here_every(step: Duration, paint: impl Fn(Bounds<Pixels>, bool, &mut Window, &mut App) -> bool + 'static) -> Canvas<Hitbox> {
+    let paint = Rc::new(paint);
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hitbox, window, cx| {
+            let (paint, id) = (paint.clone(), hitbox.id);
+            window.paint_live(
+                Rc::new(move |window, cx| {
+                    let seen = !covered(window, id, bounds.center());
+                    if paint(bounds, seen, window, cx) {
+                        ask_after(window, step, cx);
+                    }
+                }),
+                cx,
+            );
+        },
+    )
+}
+
+/// The next frame of `window` asked for after `step` (once per window and step, however many ask).
+pub fn ask_after(window: &Window, step: Duration, cx: &mut App) {
+    let handle = window.window_handle();
+    let key = (handle.window_id(), step.as_micros() as u64);
+    if ASKED_AFTER.with(|a| a.borrow().contains(&key)) {
+        return;
+    }
+    ASKED_AFTER.with(|a| a.borrow_mut().push(key));
+    on_frame_step(cx, step, move |cx| {
+        ASKED_AFTER.with(|a| a.borrow_mut().retain(|k| *k != key));
+        let _ = handle.update(cx, |_, window, _| window.redraw());
+    });
+}
+
+/// The motion's clock now, in seconds, for a box that keeps its own steps; None while motion stands (the window
+/// behind, or motion turned down in Windows).
+pub fn clock(cx: &App) -> Option<f32> {
+    now(cx)
 }
 
 /// The next frame of `window` asked for at the next step of the shared clock (once, however many ask).

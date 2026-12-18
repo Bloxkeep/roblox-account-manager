@@ -53,6 +53,8 @@ mod isp_logos;
 mod launcher_icons;
 mod prefs;
 mod pages;
+mod effect;
+mod pixel_room;
 mod scene;
 mod live;
 mod near;
@@ -302,6 +304,9 @@ fn main() {
     };
     // Inside the C# app's window it has no frame of its own, and the app shows it once it's in place.
     let embedded = link.is_some() && shot.is_none();
+    // (BLOXKEEP_SHOT_LIVE: a test build behind the made-up host shows its own window, to be measured as it runs.)
+    #[cfg(feature = "shot")]
+    let embedded = embedded && std::env::var("BLOXKEEP_SHOT_LIVE").is_err();
     run_ui(link, !embedded, shot.is_none() && !embedded, shot, w, h, wait, assets);
 }
 

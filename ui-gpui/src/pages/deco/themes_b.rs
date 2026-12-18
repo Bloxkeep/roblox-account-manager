@@ -30,40 +30,42 @@ pub(crate) const CANOPY: [u32; 4] = [0xe8731a, 0xd8343f, 0xf5b02e, 0xc4501b];
 
 pub(crate) fn th_autumn(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let ow = 2.2 * k;
-    p.grad(0., 0., w, hgt, 180., (0xffb347, 0.18), (0xc4501b, 0.5));
-    for i in 0..5 {
-        let i = i as f32;
-        p.ray(-20. * k, -30. * k, 0.42 + i * 0.13 + (t * 0.2 + i).sin() * 0.02, w * 0.95, 0.06, 0xffd58a, 0.06 + 0.03 * (t * 0.6 + i * 1.4).sin());
-    }
-    p.hills(w, hgt - 46. * k, 10. * k, 1.2, 0.3, hgt, 0xb8611f, 0.55);
-    let gy = hgt - 22. * k;
-    p.hills(w, gy, 5. * k, 3., 0.3, hgt, 0x7a3410, 0.95);
-    // a tree at the right: a bent trunk and a crown of round clumps that sway
-    let tx = w * 0.83;
-    let base = hill_y(tx, w, gy, 5. * k, 3., 0.3) + 4. * k;
-    let trunk = [(tx, base), (tx + 6. * k, base - 50. * k), (tx - 4. * k, base - 100. * k)];
-    p.line(&trunk, 22. * k, RIM, 1.);
-    p.line(&trunk, 17. * k, 0x6b3a1e, 1.);
-    for (a, b) in [((tx + 2. * k, base - 70. * k), (tx + 40. * k, base - 112. * k)), ((tx - 2. * k, base - 80. * k), (tx - 44. * k, base - 118. * k))] {
-        p.line(&[a, b], 11. * k, RIM, 1.);
-        p.line(&[a, b], 7. * k, 0x6b3a1e, 1.);
-    }
-    let sw = (t * 0.9).sin() * 3. * k;
-    let clumps: [(f32, f32, f32); 7] = [(-70., -120., 40.), (-20., -150., 46.), (40., -140., 44.), (80., -110., 36.), (0., -105., 40.), (-60., -88., 30.), (55., -86., 32.)];
-    for &(dx, dy, r) in &clumps {
-        p.dot(tx + dx * k + sw, base + dy * k, r * k + ow / 2., RIM, 1.);
-    }
-    for (i, &(dx, dy, r)) in clumps.iter().enumerate() {
-        p.dot(tx + dx * k + sw, base + dy * k, r * k - ow / 2., CANOPY[i % 4], 1.);
-    }
-    for &(dx, dy, r) in &clumps {
-        p.dot(tx + dx * k + sw - r * k * 0.3, base + dy * k - r * k * 0.35, r * k * 0.35, 0xffc46b, 0.35);
-    }
-    // a pile of leaves on the ground left of the tree
-    for i in 0..14u32 {
-        let x = w * (0.55 + 0.22 * h(i + 5));
-        let y = hill_y(x, w, gy, 5. * k, 3., 0.3) + (2. + 6. * h(i + 9)) * k;
-        leaf(p, x, y, (10. + 5. * h(i + 2)) * k, (h(i + 3) - 0.5) * 2.4, 1., LV[(i % 3) as usize], ow * 0.8, 1.);
+    if p.scene {
+        p.grad(0., 0., w, hgt, 180., (0xffb347, 0.18), (0xc4501b, 0.5));
+        for i in 0..5 {
+            let i = i as f32;
+            p.ray(-20. * k, -30. * k, 0.42 + i * 0.13 + (t * 0.2 + i).sin() * 0.02, w * 0.95, 0.06, 0xffd58a, 0.06 + 0.03 * (t * 0.6 + i * 1.4).sin());
+        }
+        p.hills(w, hgt - 46. * k, 10. * k, 1.2, 0.3, hgt, 0xb8611f, 0.55);
+        let gy = hgt - 22. * k;
+        p.hills(w, gy, 5. * k, 3., 0.3, hgt, 0x7a3410, 0.95);
+        // a tree at the right: a bent trunk and a crown of round clumps that sway
+        let tx = w * 0.83;
+        let base = hill_y(tx, w, gy, 5. * k, 3., 0.3) + 4. * k;
+        let trunk = [(tx, base), (tx + 6. * k, base - 50. * k), (tx - 4. * k, base - 100. * k)];
+        p.line(&trunk, 22. * k, RIM, 1.);
+        p.line(&trunk, 17. * k, 0x6b3a1e, 1.);
+        for (a, b) in [((tx + 2. * k, base - 70. * k), (tx + 40. * k, base - 112. * k)), ((tx - 2. * k, base - 80. * k), (tx - 44. * k, base - 118. * k))] {
+            p.line(&[a, b], 11. * k, RIM, 1.);
+            p.line(&[a, b], 7. * k, 0x6b3a1e, 1.);
+        }
+        let sw = (t * 0.9).sin() * 3. * k;
+        let clumps: [(f32, f32, f32); 7] = [(-70., -120., 40.), (-20., -150., 46.), (40., -140., 44.), (80., -110., 36.), (0., -105., 40.), (-60., -88., 30.), (55., -86., 32.)];
+        for &(dx, dy, r) in &clumps {
+            p.dot(tx + dx * k + sw, base + dy * k, r * k + ow / 2., RIM, 1.);
+        }
+        for (i, &(dx, dy, r)) in clumps.iter().enumerate() {
+            p.dot(tx + dx * k + sw, base + dy * k, r * k - ow / 2., CANOPY[i % 4], 1.);
+        }
+        for &(dx, dy, r) in &clumps {
+            p.dot(tx + dx * k + sw - r * k * 0.3, base + dy * k - r * k * 0.35, r * k * 0.35, 0xffc46b, 0.35);
+        }
+        // a pile of leaves on the ground left of the tree
+        for i in 0..14u32 {
+            let x = w * (0.55 + 0.22 * h(i + 5));
+            let y = hill_y(x, w, gy, 5. * k, 3., 0.3) + (2. + 6. * h(i + 9)) * k;
+            leaf(p, x, y, (10. + 5. * h(i + 2)) * k, (h(i + 3) - 0.5) * 2.4, 1., LV[(i % 3) as usize], ow * 0.8, 1.);
+        }
     }
     for i in 0..(22. * w / 1220.) as u32 {
         let fi = i as f32;
@@ -188,30 +190,32 @@ pub(crate) const CARP: [(u32, u32); 2] = [(0xff6b3d, 0xd8343f), (0xffb52e, 0xe07
 
 pub(crate) fn th_midautumn(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let ow = 2.2 * k;
-    p.grad(0., 0., w, hgt, 180., (0x0d1640, 0.8), (0x2a2a6b, 0.55));
-    for i in 0..(70. * w / 1220.) as u32 {
-        let (x, y) = (h(i + 1) * w, h(i + 600) * hgt * 0.8);
-        let a = 0.3 + 0.6 * (t * (0.8 + 1.5 * h(i)) + i as f32).sin().abs();
-        p.dot(x, y, (0.6 + 1.1 * h(i + 40)) * k, 0xfff4d6, a);
-    }
-    let (mx, my) = (w * 0.56, 112. * k);
-    p.glow(mx, my, 230. * k, 0xfff1b0, 0.35);
-    ring_dot(p, mx, my, 76. * k, 0xfff0b8, ow, 1.);
-    for (u, v, rr) in [(0.32f32, -0.2f32, 0.18f32), (-0.3, 0.25, 0.14), (0.2, 0.36, 0.1), (-0.35, -0.3, 0.08)] {
-        p.dot(mx + u * 76. * k, my + v * 76. * k, rr * 76. * k, 0xf2dd96, 1.);
-    }
-    // the banyan and Cuội's tree on the moon, as a dim shape
-    p.line(&[(mx - 8. * k, my + 40. * k), (mx - 6. * k, my + 8. * k)], 5. * k, 0xd9c070, 1.);
-    for (dx, dy, r) in [(-20f32, 0f32, 14f32), (0., -10., 16.), (12., 2., 12.)] {
-        p.dot(mx - 6. * k + dx * k, my + dy * k, r * k, 0xd9c070, 1.);
-    }
-    // clouds drifting across, soft
-    for i in 0..4u32 {
-        let fi = i as f32;
-        let cx = (h(i + 20) * w + t * (8. + 4. * fi) * k).rem_euclid(w + 400. * k) - 200. * k;
-        let cy = (60. + 46. * fi) * k;
-        for (dx, dy, r) in [(-50f32, 8f32, 22f32), (-16., -6., 32.), (24., -2., 26.), (54., 10., 18.), (0., 12., 24.)] {
-            p.dot(cx + dx * k, cy + dy * k, r * k, 0x8c8fcf, 0.28);
+    if p.scene {
+        p.grad(0., 0., w, hgt, 180., (0x0d1640, 0.8), (0x2a2a6b, 0.55));
+        for i in 0..(70. * w / 1220.) as u32 {
+            let (x, y) = (h(i + 1) * w, h(i + 600) * hgt * 0.8);
+            let a = 0.3 + 0.6 * (t * (0.8 + 1.5 * h(i)) + i as f32).sin().abs();
+            p.dot(x, y, (0.6 + 1.1 * h(i + 40)) * k, 0xfff4d6, a);
+        }
+        let (mx, my) = (w * 0.56, 112. * k);
+        p.glow(mx, my, 230. * k, 0xfff1b0, 0.35);
+        ring_dot(p, mx, my, 76. * k, 0xfff0b8, ow, 1.);
+        for (u, v, rr) in [(0.32f32, -0.2f32, 0.18f32), (-0.3, 0.25, 0.14), (0.2, 0.36, 0.1), (-0.35, -0.3, 0.08)] {
+            p.dot(mx + u * 76. * k, my + v * 76. * k, rr * 76. * k, 0xf2dd96, 1.);
+        }
+        // the banyan and Cuội's tree on the moon, as a dim shape
+        p.line(&[(mx - 8. * k, my + 40. * k), (mx - 6. * k, my + 8. * k)], 5. * k, 0xd9c070, 1.);
+        for (dx, dy, r) in [(-20f32, 0f32, 14f32), (0., -10., 16.), (12., 2., 12.)] {
+            p.dot(mx - 6. * k + dx * k, my + dy * k, r * k, 0xd9c070, 1.);
+        }
+        // clouds drifting across, soft
+        for i in 0..4u32 {
+            let fi = i as f32;
+            let cx = (h(i + 20) * w + t * (8. + 4. * fi) * k).rem_euclid(w + 400. * k) - 200. * k;
+            let cy = (60. + 46. * fi) * k;
+            for (dx, dy, r) in [(-50f32, 8f32, 22f32), (-16., -6., 32.), (24., -2., 26.), (54., 10., 18.), (0., 12., 24.)] {
+                p.dot(cx + dx * k, cy + dy * k, r * k, 0x8c8fcf, 0.28);
+            }
         }
     }
     // star lanterns and carp lanterns hanging from the top, swinging, lit
@@ -232,25 +236,29 @@ pub(crate) fn th_midautumn(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
             }
         }
     }
-    // a row of children's lanterns far off on the ground, bobbing
-    p.hills(w, hgt - 22. * k, 5. * k, 2.2, 1.3, hgt, 0x10163a, 1.);
-    for i in 0..8 {
-        let fi = i as f32;
-        let x = w * (0.28 + 0.09 * fi) + (t * 0.3 + fi).sin() * 6. * k;
-        let y = hill_y(x, w, hgt - 22. * k, 5. * k, 2.2, 1.3) - 22. * k + (t * 2. + fi).sin() * 3. * k;
-        p.glow(x, y, 22. * k, 0xffb43d, 0.5 * gl);
-        p.dot(x, y, 4. * k, 0xffd166, 0.9);
+    if p.scene {
+        // a row of children's lanterns far off on the ground, bobbing
+        p.hills(w, hgt - 22. * k, 5. * k, 2.2, 1.3, hgt, 0x10163a, 1.);
+        for i in 0..8 {
+            let fi = i as f32;
+            let x = w * (0.28 + 0.09 * fi) + (t * 0.3 + fi).sin() * 6. * k;
+            let y = hill_y(x, w, hgt - 22. * k, 5. * k, 2.2, 1.3) - 22. * k + (t * 2. + fi).sin() * 3. * k;
+            p.glow(x, y, 22. * k, 0xffb43d, 0.5 * gl);
+            p.dot(x, y, 4. * k, 0xffd166, 0.9);
+        }
     }
 }
 
 // ======================= Party =======================
 pub(crate) fn th_party(p: &mut Pen, t: f32, w: f32, hgt: f32, k: f32) {
     let ow = 2.2 * k;
-    p.grad(0., 0., w, hgt, 180., (0x2a1145, 0.7), (0x5a2a8a, 0.5));
-    for (i, &c) in [0xffd166u32, 0xff5a8a, 0x4fc3f7, 0x7ad35b].iter().enumerate() {
-        let fi = i as f32;
-        let a = -PI / 2. + (t * 0.7 + fi * 1.6).sin() * 0.55;
-        p.ray(w * (0.3 + 0.2 * fi), hgt + 10. * k, a, hgt * 1.4, 0.16, c, 0.1);
+    if p.scene {
+        p.grad(0., 0., w, hgt, 180., (0x2a1145, 0.7), (0x5a2a8a, 0.5));
+        for (i, &c) in [0xffd166u32, 0xff5a8a, 0x4fc3f7, 0x7ad35b].iter().enumerate() {
+            let fi = i as f32;
+            let a = -PI / 2. + (t * 0.7 + fi * 1.6).sin() * 0.55;
+            p.ray(w * (0.3 + 0.2 * fi), hgt + 10. * k, a, hgt * 1.4, 0.16, c, 0.1);
+        }
     }
     // bunting along the top: each string its own sag and sway
     for (row, &(y0, sag, n)) in [(-4f32, 30f32, 14usize), (-6., 44., 11)].iter().enumerate() {

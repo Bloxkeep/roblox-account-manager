@@ -347,6 +347,8 @@ pub struct Root {
     pub sv_code: Entity<InputState>,
     /// The profile's thought bubble, as it is written (pages/profile.rs).
     pub pf_bubble: Entity<InputState>,
+    /// The Closet's search (pages/profile/closet.rs).
+    pub pf_closet_q: Entity<InputState>,
     /// The search box of the bubble's emoji picker (pages/profile/emoji.rs).
     pub pf_emoji_find: Entity<InputState>,
     /// Sign in with your phone: the code on show and how it goes.
@@ -574,6 +576,7 @@ impl Root {
         .detach();
         let sv_code = mk("sv.codeHint", window, cx);
         let pf_bubble = mk("pf.bubble.ph", window, cx);
+        let pf_closet_q = mk("pf.closet.find", window, cx);
         let pf_emoji_find = mk("pf.emoji.find", window, cx);
         cx.subscribe_in(&pf_emoji_find, window, |r: &mut Root, _, ev: &InputEvent, window, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
@@ -954,6 +957,7 @@ impl Root {
             gc_note,
             sv_code,
             pf_bubble,
+            pf_closet_q,
             pf_emoji_find,
             quick: Default::default(),
             pwl: Default::default(),
@@ -1651,7 +1655,7 @@ impl Root {
                 self.price_search.update(cx, |s, cx| s.set_placeholder(p, window, cx));
                 let p = self.i18n.t("jp.placeholder");
                 self.jp_name.update(cx, |s, cx| s.set_placeholder(p, window, cx));
-                for (key, e) in [("ui.findGame", self.picker_q.clone()), ("acc.search", self.iv_q.clone()), ("cm.namePh", self.board_name.clone()), ("wiki.searchWiki", self.wiki_q.clone()), ("prices.search", self.wiki_tq.clone()), ("set.search", self.set_q.clone()), ("con.search", self.con_q.clone()), ("in.groupName", self.group_name.clone()), ("in.findFriend", self.group_q.clone()), ("ui.accSearch", self.pick_q.clone()), ("gcol.search", self.gc_q.clone()), ("gcol.notePh", self.gc_note.clone())] {
+                for (key, e) in [("ui.findGame", self.picker_q.clone()), ("acc.search", self.iv_q.clone()), ("cm.namePh", self.board_name.clone()), ("wiki.searchWiki", self.wiki_q.clone()), ("prices.search", self.wiki_tq.clone()), ("set.search", self.set_q.clone()), ("con.search", self.con_q.clone()), ("in.groupName", self.group_name.clone()), ("in.findFriend", self.group_q.clone()), ("ui.accSearch", self.pick_q.clone()), ("gcol.search", self.gc_q.clone()), ("gcol.notePh", self.gc_note.clone()), ("pf.closet.find", self.pf_closet_q.clone())] {
                     let p = self.i18n.t(key);
                     e.update(cx, |s, cx| s.set_placeholder(p, window, cx));
                 }

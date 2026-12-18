@@ -354,7 +354,7 @@ pub fn layer(id: &'static str) -> AnyElement {
                     live.fx.click(x, y);
                 }
                 window.with_content_mask(Some(ContentMask { bounds }), |win| {
-                    let mut pen = Pen { w: win, o: bounds.origin };
+                    let mut pen = Pen { w: win, o: bounds.origin, scene: true };
                     let mut c = Cv { p: &mut pen, f: fit };
                     water::under(&mut c, parts.as_deref(), id, live.t);
                     live.fx.frame(&mut c, live.t, dt, &pointer);

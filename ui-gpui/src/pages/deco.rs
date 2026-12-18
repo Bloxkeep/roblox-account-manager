@@ -57,6 +57,25 @@ pub const RINGS: [&str; 27] = [
     "sun", "aurora", "neon", "electric", "fireflies", "fire", "glitch",
 ];
 
+/// The rooms: a picture of a room behind the profile, in the banner's place: still ones drawn as scenes/room-<id>.svg,
+/// moving pixel ones as scenes/pixel/room-<id>.png (pixel_room.rs). "roblox" is
+/// the avatar background they put on in Roblox (Roblox's, seen everywhere): offered only to an account that has one.
+pub const ROOMS: [&str; 13] = ["none", "roblox", "attic", "cabin", "arcade", "space", "aquarium", "closet", "bedroom", "gaming", "library", "cafe", "greenhouse"];
+
+/// The themes that are a whole place (a sky, a sea, a stage) with nothing that moves in front of one: worn instead of
+/// a room, not over it.
+pub const PLACE_ONLY: [&str; 7] = ["space", "summer", "ocean", "sky", "aurora", "neon", "storm"];
+
+/// Whether the theme has things to play over a room (snow, leaves, lanterns, fireflies…).
+pub fn over_room(theme: &str) -> bool {
+    theme != "none" && !PLACE_ONLY.contains(&theme)
+}
+
+/// A room's picture file.
+pub fn room_file(id: &str) -> String {
+    format!("room-{id}.svg")
+}
+
 /// How strongly the profile moves with its song: off, or light to strong (kept per account; medium until set).
 pub const PULSES: [&str; 4] = ["off", "light", "medium", "strong"];
 
@@ -82,11 +101,12 @@ pub fn power(pulse: &str) -> f32 {
     }
 }
 
-/// What the account picked: the theme, the ring, and whether the season picks for it on its days.
+/// What the account picked: the theme, the ring, the room, and whether the season picks for it on its days.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Pick {
     pub theme: &'static str,
     pub ring: &'static str,
+    pub room: &'static str,
     pub season: bool,
 }
 
@@ -94,21 +114,28 @@ fn known(list: &[&'static str], v: Option<&str>) -> Option<&'static str> {
     v.and_then(|v| list.iter().copied().find(|t| *t == v))
 }
 
+/// Every theme id: the drawn themes, then the effects (scenes/effects).
+pub fn theme_ids() -> Vec<&'static str> {
+    THEMES.iter().map(|t| t.0).chain(crate::effect::ids()).collect()
+}
+
 pub fn pick(user: i64) -> Pick {
     #[cfg(feature = "shot")]
     if let Ok(v) = std::env::var("BLOXKEEP_SHOT_DECO") {
         let mut it = v.split('|');
-        let theme = known(&THEMES.map(|t| t.0), it.next()).unwrap_or("none");
+        let theme = known(&theme_ids(), it.next()).unwrap_or("none");
         let ring = known(&RINGS, it.next()).unwrap_or("none");
-        return Pick { theme, ring, season: false };
+        let room = known(&ROOMS, it.next()).unwrap_or("none");
+        return Pick { theme, ring, room, season: false };
     }
     let kept = crate::prefs::get(&format!("profileDeco:{user}"));
     // (Before the panel there was one ring, on or off: on is the classic one.)
     let old_ring = crate::prefs::get(&format!("profileRing:{user}")).and_then(|v| v.as_bool()).unwrap_or(false);
-    let Some(kept) = kept else { return Pick { theme: "none", ring: if old_ring { "classic" } else { "none" }, season: false } };
+    let Some(kept) = kept else { return Pick { theme: "none", ring: if old_ring { "classic" } else { "none" }, room: "none", season: false } };
     Pick {
-        theme: known(&THEMES.map(|t| t.0), kept.get("theme").and_then(|v| v.as_str())).unwrap_or("none"),
+        theme: known(&theme_ids(), kept.get("theme").and_then(|v| v.as_str())).unwrap_or("none"),
         ring: known(&RINGS, kept.get("ring").and_then(|v| v.as_str())).unwrap_or("none"),
+        room: known(&ROOMS, kept.get("room").and_then(|v| v.as_str())).unwrap_or("none"),
         season: kept.get("season").and_then(|v| v.as_bool()).unwrap_or(false),
     }
 }
@@ -123,7 +150,7 @@ pub fn chosen(user: i64) -> bool {
 }
 
 pub fn keep(user: i64, p: Pick) {
-    crate::prefs::set(&format!("profileDeco:{user}"), json!({ "theme": p.theme, "ring": p.ring, "season": p.season }));
+    crate::prefs::set(&format!("profileDeco:{user}"), json!({ "theme": p.theme, "ring": p.ring, "room": p.room, "season": p.season }));
 }
 
 /// The theme and ring shown: the season's on its days when they follow it, else theirs.
@@ -238,6 +265,9 @@ fn now() -> f32 {
 pub(crate) struct Pen<'a> {
     pub(crate) w: &'a mut Window,
     pub(crate) o: Point<Pixels>,
+    /// A theme's own place (its sky, its ground and what stands on it) is drawn; false over a room, where only what
+    /// moves in front (what falls, flies or hangs) is.
+    pub(crate) scene: bool,
 }
 
 impl Pen<'_> {
@@ -477,7 +507,9 @@ fn draw(theme: &str, s: &mut Sim, p: &mut Pen, t: f32, dt: f32, w: f32, h: f32, 
     if themes_a::theme(theme, p, t, w, h, k) || themes_b::theme(theme, p, t, w, h, k) || themes_c::theme(theme, p, t, w, h, k) {
         return;
     }
-    back(theme, p, w, h, k);
+    if p.scene {
+        back(theme, p, w, h, k);
+    }
     match theme {
         "aurora" => {
             for st in &s.a {
@@ -618,7 +650,8 @@ fn draw(theme: &str, s: &mut Sim, p: &mut Pen, t: f32, dt: f32, w: f32, h: f32, 
             s.d.retain(|sp| sp.l > 0.);
         }
         "fireflies" => {
-            for b in &s.b {
+            let grass = if p.scene { &s.b[..] } else { &[] };
+            for b in grass {
                 let sway = (t * 1.2 + b.ph).sin() * 3. * k;
                 p.shape(&[(b.x - 2.6 * k, h), (b.x + 2.6 * k, h), (b.x + sway, h - b.l)], 0x06140b, 0.96);
             }
@@ -660,11 +693,15 @@ fn draw(theme: &str, s: &mut Sim, p: &mut Pen, t: f32, dt: f32, w: f32, h: f32, 
 }
 
 /// The theme playing in a box, `k` the size of its things (1: the banner at 290 px high). Its moving things are kept
-/// by `key` between frames.
-pub fn theme(key: impl Into<SharedString>, theme: &'static str, k: f32) -> AnyElement {
+/// by `key` between frames. Over a room (`scene` false) only what moves in front of a place is drawn, and nothing of
+/// a theme that is all place.
+pub fn theme(key: impl Into<SharedString>, theme: &'static str, k: f32, scene: bool) -> AnyElement {
     let key: SharedString = key.into();
+    if crate::effect::is_effect(theme) {
+        return crate::effect::view_in(&key, theme, true, 0., Some((crate::effect::BANNER_WIDE, 1.)));
+    }
     crate::motion::here(move |bounds, _, window, _| {
-        if theme == "none" {
+        if theme == "none" || (!scene && !over_room(theme)) {
             return false;
         }
         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -684,7 +721,7 @@ pub fn theme(key: impl Into<SharedString>, theme: &'static str, k: f32) -> AnyEl
             let dt = (t - surf.last).clamp(0., 0.05);
             surf.last = t;
             window.with_content_mask(Some(ContentMask { bounds }), |win| {
-                let mut pen = Pen { w: win, o: bounds.origin };
+                let mut pen = Pen { w: win, o: bounds.origin, scene };
                 draw(theme, &mut surf.sim, &mut pen, t, dt, w, h, k);
             });
         });
@@ -885,6 +922,34 @@ fn ring_part(id: &str, p: &mut Pen, t: f32, r: f32, front: bool) {
     }
 }
 
+/// When a still tile stands: a moment into the theme or the ring, when their things are out.
+const STILL_AT: f32 = 6.;
+
+/// The theme standing still in a box (a picker's tile not under the mouse): painted once with the page, not anew at each
+/// frame, and the same each time (its things laid from a fixed seed).
+pub fn theme_still(theme: &'static str, k: f32) -> AnyElement {
+    if crate::effect::is_effect(theme) {
+        return crate::effect::view(&format!("still-{theme}"), theme, false);
+    }
+    canvas(|_, _, _| (), move |bounds, _, window, _| {
+        if theme == "none" {
+            return;
+        }
+        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let k = if k > 0. { k } else { (h / 290.).clamp(0.55, 1.2) };
+        let was = SEED.with(|s| s.replace(0x2545_F491_4F6C_DD1D));
+        let mut sim = init(theme, w, h, k, STILL_AT);
+        window.with_content_mask(Some(ContentMask { bounds }), |win| {
+            let mut pen = Pen { w: win, o: bounds.origin, scene: true };
+            draw(theme, &mut sim, &mut pen, STILL_AT, 0., w, h, k);
+        });
+        SEED.with(|s| s.set(was));
+    })
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
 /// A ring's part round a picture `r` in radius, laid over a box centred on the picture (any size: nothing is cut).
 pub fn ring(id: &'static str, r: f32, front: bool) -> AnyElement {
     crate::motion::here(move |bounds, _, window, _| {
@@ -892,7 +957,7 @@ pub fn ring(id: &'static str, r: f32, front: bool) -> AnyElement {
             return false;
         }
         let mid = bounds.center();
-        let mut pen = Pen { w: window, o: mid };
+        let mut pen = Pen { w: window, o: mid, scene: true };
         ring_part(id, &mut pen, now(), r, front);
         crate::kit::looping()
     })
@@ -906,12 +971,27 @@ pub fn ring_tile(id: &'static str) -> AnyElement {
     crate::motion::here(move |bounds, _, window, _| {
         let mid = bounds.center();
         let r = f32::from(bounds.size.width) / 3.4;
-        let mut pen = Pen { w: window, o: mid };
+        let mut pen = Pen { w: window, o: mid, scene: true };
         let t = now();
         ring_part(id, &mut pen, t, r, false);
         pen.dot(0., 0., r, 0x4a4352, 1.);
         ring_part(id, &mut pen, t, r, true);
         crate::kit::looping()
+    })
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+/// The picker's small round standing still (not under the mouse): painted once with the page.
+pub fn ring_tile_still(id: &'static str) -> AnyElement {
+    canvas(|_, _, _| (), move |bounds, _, window, _| {
+        let mid = bounds.center();
+        let r = f32::from(bounds.size.width) / 3.4;
+        let mut pen = Pen { w: window, o: mid, scene: true };
+        ring_part(id, &mut pen, STILL_AT, r, false);
+        pen.dot(0., 0., r, 0x4a4352, 1.);
+        ring_part(id, &mut pen, STILL_AT, r, true);
     })
     .absolute()
     .inset_0()
@@ -1085,7 +1165,7 @@ pub fn shake(punch: f32, power: f32) -> (f32, f32) {
 pub fn pulse_ring(b: crate::beat::Beat, hex: u32, power: f32, r: f32) -> AnyElement {
     use crate::beat::LOW;
     canvas(|_, _, _| {}, move |bounds: Bounds<Pixels>, _, window, _| {
-        let mut p = Pen { w: window, o: bounds.center() };
+        let mut p = Pen { w: window, o: bounds.center(), scene: true };
         let t = now();
         PULSE.with(|s| {
             let mut s = s.borrow_mut();
@@ -1179,7 +1259,7 @@ pub fn pulse_banner(b: crate::beat::Beat, hex: u32, power: f32, from: (f32, f32)
         let k = (h / 290.).clamp(0.55, 1.2);
         let t = now();
         window.with_content_mask(Some(ContentMask { bounds }), |win| {
-            let mut p = Pen { w: win, o: bounds.origin };
+            let mut p = Pen { w: win, o: bounds.origin, scene: true };
             PULSE.with(|s| {
                 let mut s = s.borrow_mut();
                 let dt = (t - s.banner_last).clamp(0., 0.05);
