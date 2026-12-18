@@ -92,6 +92,10 @@ struct Layer {
     /// Scaled to cover the whole box (times the key's scale), for a full-card atmosphere or scene.
     fill: bool,
     opacity: f32,
+    /// A walker's keys: x is measured from this x as on a banner BANNER_WIDE times as wide as high, whatever the box's
+    /// width, so the distance it covers keeps to its height (its drawn stride) and a planted foot stands still. Layers
+    /// that mark its steps share the same x. It moves on its own drawn frames.
+    pace: Option<f32>,
 }
 
 pub struct Effect {
@@ -210,6 +214,7 @@ fn layer(v: &Value) -> Option<Layer> {
         key_loop: v.get("loop").and_then(|s| s.as_bool()).unwrap_or(false),
         fill: v.get("fill").and_then(|s| s.as_bool()).unwrap_or(false),
         opacity: v.get("opacity").and_then(|s| s.as_f64()).unwrap_or(1.).clamp(0., 1.) as f32,
+        pace: v.get("pace").and_then(|s| s.as_f64()).map(|x| x as f32),
         // (A fill with no keys stands centred, whole.)
         keys: keys.filter(|k| !k.is_empty()).or_else(|| (v.get("fill").and_then(|s| s.as_bool()) == Some(true)).then(|| vec![[0., 0.5, 0.5, 1., 0.]])),
     })
@@ -294,14 +299,20 @@ fn paint(e: &Effect, t: f32, layer_seed: u64, bounds: Bounds<Pixels>, clip: Boun
         let seed = layer_seed ^ ((li as u64 + 1) << 20);
         if let Some(keys) = &l.keys {
             let last = keys.last().map_or(0., |k| k[0]).max(0.001);
-            let k = if l.key_loop { at % last } else { at.min(last) };
+            // (A walker moves on its drawn frames: between two of them its planted foot would slide.)
+            let at_key = if l.pace.is_some() { (at * sp.fps).floor() / sp.fps } else { at };
+            let k = if l.key_loop { at_key % last } else { at_key.min(last) };
             let lerp = |i: usize| along(keys, k, i);
             let alpha = l.opacity * if l.fade && !l.key_loop { (at / 0.25).min((last - at + 0.25) / 0.25).clamp(0., 1.) } else { 1. };
             // (A fill covers the box: its height is the box's, or more when the box is wider than the sprite.)
             let cover = (1f32).max(w / h * sp.fh as f32 / sp.fw as f32);
             let share = if l.fill { cover } else { l.size.map_or(sp.nat_h, |s| s[0]) } * lerp(3);
             let frame = (at * sp.fps) as usize % sp.frames.len();
-            put(window, sp, frame, l.flip, (ox + lerp(1) * w, oy + lerp(2) * h), share * h, alpha, clip);
+            let x = match l.pace {
+                Some(from) => from * w + (lerp(1) - from) * BANNER_WIDE * h,
+                None => lerp(1) * w,
+            };
+            put(window, sp, frame, l.flip, (ox + x, oy + lerp(2) * h), share * h, alpha, clip);
             continue;
         }
         for i in 0..l.count {
