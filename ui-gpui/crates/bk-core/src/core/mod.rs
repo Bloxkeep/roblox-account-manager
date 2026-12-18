@@ -26,6 +26,7 @@ pub mod in_window_solve;
 pub mod hwnd_input;
 pub mod input_turn;
 pub mod l;
+pub mod last_run;
 pub mod log;
 pub mod macro_desk;
 pub mod macro_expr;

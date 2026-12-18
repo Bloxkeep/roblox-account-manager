@@ -296,19 +296,26 @@ fn running_mark() -> std::path::PathBuf {
 /// run before it, when it didn't close.
 pub fn run_started(version: &str, windows_build: u32, language: &str, after_update: bool) {
     let mark = running_mark();
+    let mut before_run = None;
     if let Ok(before) = std::fs::read_to_string(&mark)
         && !after_update
     {
         record(Level::Warn, &format!(
             "The last run ({}) ended without closing: a crash, End task in Task Manager, or the PC turned off or restarted.",
-            before.trim()
+            before.lines().next().unwrap_or_default().trim()
         ), true);
+        before_run = Some((before, std::fs::metadata(&mark).and_then(|m| m.modified()).ok()));
     }
     if let Some(d) = mark.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&mark, format!("Bloxkeep {version}, started {}", now_words()));
+    let _ = std::fs::write(&mark, format!("Bloxkeep {version}, started {}\n{}\n", now_words(), super::last_run::mark_line()));
     note(&format!("Bloxkeep {version} started (Windows build {windows_build}, {language})."));
+    // Which of those it was, from Windows' records (a line of its own, once they are read).
+    if let Some((before, modified)) = before_run {
+        super::last_run::explain(before, modified);
+    }
+    super::last_run::keep_beating(mark);
 }
 
 /// The run closed as it should: the mark goes, and a line said again is written out.
@@ -802,6 +809,35 @@ mod tests {
         if std::env::var("BLOXKEEP_LOG_CLOSE").is_ok() {
             run_ended();
         }
+        // Long enough for the line on the run before (Windows' records read off the start's way), or to be ended.
+        if let Some(secs) = std::env::var("BLOXKEEP_LOG_STAY").ok().and_then(|s| s.parse().ok()) {
+            std::thread::sleep(Duration::from_secs(secs));
+        }
+    }
+
+    /// A run ended from outside (as End task does): the start after it says so.
+    #[test]
+    #[ignore]
+    fn real_end_is_explained() {
+        let dir = temp("explained");
+        let mut held = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "--nocapture", "core::log::tests::child_starts"])
+            .env("BLOXKEEP_DATA", &dir)
+            .env("BLOXKEEP_LOG_CHILD", "1")
+            .env("BLOXKEEP_LOG_STAY", "120")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        while !std::fs::read_to_string(dir.join("running.mark")).is_ok_and(|m| m.contains(&format!("pid {}", held.id()))) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // TerminateProcess, as Task Manager's End task.
+        held.kill().unwrap();
+        let _ = held.wait();
+        let (_, log) = child("core::log::tests::child_starts", &dir, &[("BLOXKEEP_LOG_STAY", "8")]);
+        assert!(log.contains("The last run's end: Windows kept running and has no crash or hang record of it: it was ended from outside"), "{log}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

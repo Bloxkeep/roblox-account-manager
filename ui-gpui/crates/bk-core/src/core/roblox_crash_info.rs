@@ -49,16 +49,16 @@ pub(crate) fn dumps_since(since: SystemTime) -> Vec<String> {
 /// Windows' Application Error record (event 1000) for this process id, written within `within`.
 fn fault_of(pid: i32, within: Duration) -> Option<String> {
     let ms = within.as_millis().clamp(60_000, 86_400_000);
+    let xml = events("Application", &format!("*[System[Provider[@Name='Application Error'] and TimeCreated[timediff(@SystemTime) <= {ms}]]]"), 50)?;
+    fault_in(&xml, pid)
+}
+
+/// Windows' event records in `channel` (Application, System) that `query` (wevtutil's XPath) picks, newest first, at
+/// most `count`, as wevtutil's XML; None when it couldn't be read in 5 s.
+pub(crate) fn events(channel: &str, query: &str, count: u32) -> Option<String> {
     let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let mut run = Command::new(Path::new(&system).join("System32").join("wevtutil.exe"))
-        .args([
-            "qe",
-            "Application",
-            &format!("/q:*[System[Provider[@Name='Application Error'] and TimeCreated[timediff(@SystemTime) <= {ms}]]]"),
-            "/f:xml",
-            "/rd:true",
-            "/c:50",
-        ])
+        .args(["qe", channel, &format!("/q:{query}"), "/f:xml", "/rd:true", &format!("/c:{count}")])
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -86,12 +86,11 @@ fn fault_of(pid: i32, within: Duration) -> Option<String> {
     }
     let bytes = reader.recv_timeout(Duration::from_secs(10)).ok()?;
     // Redirected, it may write UTF-16 (every second byte 0) or the console's code page.
-    let xml = if bytes.len() >= 2 && bytes[1] == 0 {
+    Some(if bytes.len() >= 2 && bytes[1] == 0 {
         String::from_utf16_lossy(&bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>())
     } else {
         String::from_utf8_lossy(&bytes).into_owned()
-    };
-    fault_in(&xml, pid)
+    })
 }
 
 /// The matching record of wevtutil's XML, said in one line.
@@ -115,7 +114,7 @@ pub(crate) fn fault_in(xml: &str, pid: i32) -> Option<String> {
     None
 }
 
-fn field(record: &str, name: &str) -> Option<String> {
+pub(crate) fn field(record: &str, name: &str) -> Option<String> {
     let start = format!("<Data Name='{name}'>");
     let rest = &record[record.find(&start)? + start.len()..];
     let end = rest.find('<')?;
