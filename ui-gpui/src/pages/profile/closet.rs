@@ -51,9 +51,13 @@ pub(super) fn room_picture(room: &str, backdrop: &str, w: f32, h: f32, cx: &mut 
     Some(img(ImageSource::Render(pic)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).into_any_element())
 }
 
-/// A theme's name: its own words in the language shown, or an effect's from its file (English; Vietnamese for Vietnamese).
+/// A theme's name in the language shown: an effect's words are pf.fx.<id>, or its own file's name until it has them.
 fn theme_name(root: &Root, id: &str) -> String {
     if crate::effect::is_effect(id) {
+        let key = format!("pf.fx.{id}");
+        if root.i18n.has(&key) {
+            return root.tr(&key);
+        }
         return crate::effect::name(id, root.i18n.vietnamese).unwrap_or_else(|| id.to_owned());
     }
     root.tr(&format!("pf.deco.t.{id}"))
