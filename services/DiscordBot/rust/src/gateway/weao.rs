@@ -1,5 +1,5 @@
 // WEAO (weao.xyz): which Roblox executors are updated for Roblox's live Windows build. Bloxkeep's server follows WEAO's
-// #updates into its feed channel named "weao" (/feed new name:weao), so a post there is the moment to read WEAO's API
+// #updates into its feed channel #feed-weao (/feed new name:weao), so a post there is the moment to read WEAO's API
 // again, and once more two minutes later in case the post came before the API had it; otherwise every 30 minutes (WEAO
 // asks for no hard polling). What was read is kept here and given to the apps at /weao, cached a minute at the edge, so
 // WEAO sees the bot's few reads and never the apps'. Each executor's logo is copied once into the pictures bucket (R2,
@@ -14,8 +14,8 @@ use worker::HttpMetadata;
 const API: &str = "https://weao.xyz/api";
 // WEAO's API answers only this name.
 const AGENT: &str = "WEAO-3PService";
-// The feed channel whose posts are WEAO's.
-pub const FEED_NAME: &str = "weao";
+// The feed channel whose posts are WEAO's (/feed new puts "feed-" before the name given).
+pub const FEED_NAME: &str = "feed-weao";
 const EVERY_MS: f64 = 30.0 * 60_000.0;
 const AGAIN_MS: f64 = 2.0 * 60_000.0;
 // Posts come in bursts (one per executor updated): not read more often than this.
