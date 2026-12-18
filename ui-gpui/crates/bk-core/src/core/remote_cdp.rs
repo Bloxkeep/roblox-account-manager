@@ -29,6 +29,7 @@ const READ_TIMEOUT: Duration = Duration::from_millis(400);
 
 pub struct CdpSession {
     ws: Socket,
+    dropped: bool,
 }
 
 impl CdpSession {
@@ -75,7 +76,12 @@ impl CdpSession {
             s.set_read_timeout(Some(READ_TIMEOUT)).ok();
         }
 
-        Ok(CdpSession { ws })
+        Ok(CdpSession { ws, dropped: false })
+    }
+
+    /// The socket closed under a command: the page or its window is gone, not merely slow to answer.
+    pub fn dropped(&self) -> bool {
+        self.dropped
     }
 
     /// Sends one command and waits for the answer carrying its own number. Answers to commands that
@@ -110,7 +116,10 @@ impl CdpSession {
                 // Nothing to read yet: the deadline above decides when to stop, not one empty read.
                 Err(tungstenite::Error::Io(e))
                     if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
-                Err(e) => return Err(Fail::other(format!("CDP: the window dropped the connection on {method} ({e})"))),
+                Err(e) => {
+                    self.dropped = true;
+                    return Err(Fail::other(format!("CDP: the window dropped the connection on {method} ({e})")));
+                }
             }
         }
     }
@@ -161,12 +170,21 @@ impl CdpSession {
         self.call("DOM.querySelectorAll", json!({ "nodeId": node, "selector": selector }))
     }
 
-    /// The content box of a node, or None when it has none worth pressing (hidden decoys have none).
-    pub fn box_model(&mut self, node: i64) -> Option<(f64, f64, f64, f64)> {
-        let model = self.call("DOM.getBoxModel", json!({ "nodeId": node })).ok()?;
-        let q: Vec<f64> = model["model"]["content"].as_array()?.iter().filter_map(Value::as_f64).collect();
-        let (w, h) = (q.get(2)? - q.first()?, q.get(5)? - q.get(1)?);
-        (w >= 4.0 && h >= 4.0).then_some((q[0], q[1], w, h))
+    /// The content box of a node: Ok(None) when it has none worth pressing (hidden decoys have none), Err
+    /// when the window couldn't be asked, which says nothing about the node.
+    pub fn box_model(&mut self, node: i64) -> Res<Option<(f64, f64, f64, f64)>> {
+        let model = match self.call("DOM.getBoxModel", json!({ "nodeId": node })) {
+            Ok(m) => m,
+            // A node with no box (not rendered) is refused by name; that is an answer, not a failure.
+            Err(e) if !self.dropped && e.to_string().contains("was refused") => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let Some(q) = model["model"]["content"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<f64>>()) else {
+            return Ok(None);
+        };
+        let (Some(x), Some(y), Some(x2), Some(y2)) = (q.first(), q.get(1), q.get(2), q.get(5)) else { return Ok(None) };
+        let (w, h) = (x2 - x, y2 - y);
+        Ok((w >= 4.0 && h >= 4.0).then_some((*x, *y, w, h)))
     }
 
     /// The page's own size in CSS pixels, for keeping the idle cursor on it.
@@ -177,6 +195,16 @@ impl CdpSession {
             v["clientWidth"].as_f64().filter(|w| *w > 1.0).unwrap_or(1280.0),
             v["clientHeight"].as_f64().filter(|h| *h > 1.0).unwrap_or(720.0),
         )
+    }
+
+    /// How many of the renderer window's own pixels one CSS pixel is: the screen's scaling times the
+    /// browser's zoom. DevTools speaks CSS pixels; a window message speaks the window's. Both sizes of the
+    /// same layout viewport are asked for, so the scrollbar falls out of the ratio.
+    pub fn pixel_scale(&mut self) -> f64 {
+        let Ok(m) = self.call("Page.getLayoutMetrics", json!({})) else { return 1.0 };
+        let device = m["layoutViewport"]["clientWidth"].as_f64().unwrap_or(0.0);
+        let css = m["cssLayoutViewport"]["clientWidth"].as_f64().unwrap_or(0.0);
+        if device > 1.0 && css > 1.0 && (0.5..=4.0).contains(&(device / css)) { device / css } else { 1.0 }
     }
 
     /// One mouse step into the page, with the same fields the in-process solver sends. A refused step

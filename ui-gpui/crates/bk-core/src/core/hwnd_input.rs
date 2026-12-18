@@ -1,11 +1,12 @@
-//! Hardware-level input into a WebView2 renderer window via PostMessage.
-//! Events go through Chromium's real input pipeline, indistinguishable from actual mouse/keyboard.
+//! Input into a WebView2 renderer window by window message (PostMessage), so it enters the browser the
+//! way the system's own mouse messages do instead of being injected through DevTools. The page and the
+//! DevTools box model speak CSS pixels; the window speaks its own, so every position is scaled first.
 
-use std::time::Duration;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetClassNameW, PostMessageW,
-};
+use std::cell::Cell;
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, PostMessageW};
 
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
@@ -18,6 +19,8 @@ const MK_LBUTTON: usize = 0x0001;
 /// Input handle for a WebView2 renderer child window.
 pub struct HwndInput {
     renderer: HWND,
+    /// Window pixels per CSS pixel (see CdpSession::pixel_scale).
+    scale: Cell<f64>,
 }
 
 impl HwndInput {
@@ -38,46 +41,58 @@ impl HwndInput {
         }
 
         crate::core::log::note(&format!("hwnd_input: found renderer {:#x} for pid {pid}", renderer as usize));
-        Some(Self { renderer })
+        Some(Self { renderer, scale: Cell::new(1.0) })
+    }
+
+    pub fn set_scale(&self, window_pixels_per_css_pixel: f64) {
+        self.scale.set(window_pixels_per_css_pixel);
     }
 
     fn post(&self, msg: u32, w: WPARAM, l: LPARAM) {
         unsafe { PostMessageW(self.renderer, msg, w, l) };
     }
 
-    fn lparam(x: f64, y: f64) -> LPARAM {
-        let ix = (x.round() as i32).max(0);
-        let iy = (y.round() as i32).max(0);
-        ((iy as LPARAM) << 16) | (ix as LPARAM & 0xffff)
+    /// A position in the page's CSS pixels as the window's own client pixels.
+    fn client(&self, x: f64, y: f64) -> (i32, i32) {
+        let k = self.scale.get();
+        (((x * k).round() as i32).max(0), ((y * k).round() as i32).max(0))
+    }
+
+    fn lparam(&self, x: f64, y: f64) -> LPARAM {
+        let (ix, iy) = self.client(x, y);
+        (((iy & 0xffff) as LPARAM) << 16) | (ix & 0xffff) as LPARAM
     }
 
     /// Move the mouse (no button held).
     pub fn mouse_move(&self, x: f64, y: f64) {
-        self.post(WM_MOUSEMOVE, 0, Self::lparam(x, y));
+        self.post(WM_MOUSEMOVE, 0, self.lparam(x, y));
     }
 
     /// Move while holding the left button.
     pub fn mouse_move_held(&self, x: f64, y: f64) {
-        self.post(WM_MOUSEMOVE, MK_LBUTTON, Self::lparam(x, y));
+        self.post(WM_MOUSEMOVE, MK_LBUTTON, self.lparam(x, y));
     }
 
     /// Press the left button.
     pub fn mouse_down(&self, x: f64, y: f64) {
-        self.post(WM_LBUTTONDOWN, MK_LBUTTON, Self::lparam(x, y));
+        self.post(WM_LBUTTONDOWN, MK_LBUTTON, self.lparam(x, y));
     }
 
     /// Release the left button.
     pub fn mouse_up(&self, x: f64, y: f64) {
-        self.post(WM_LBUTTONUP, 0, Self::lparam(x, y));
+        self.post(WM_LBUTTONUP, 0, self.lparam(x, y));
     }
 
     /// Scroll wheel. `delta` is positive for down, negative for up (in notches * 120).
     pub fn wheel(&self, x: f64, y: f64, delta: i32) {
-        // WM_MOUSEWHEEL: wParam high word = wheel delta (negative = down), low word = key state
-        // lParam = cursor position in screen coordinates, but for PostMessage into a child window
-        // the receiver often uses its own client area.
-        let wparam = (((-delta as i16) as u16 as usize) << 16) | 0;
-        self.post(WM_MOUSEWHEEL, wparam, Self::lparam(x, y));
+        // WM_MOUSEWHEEL: wParam high word = wheel delta (negative = down); lParam = the cursor in SCREEN
+        // coordinates (unlike the other mouse messages, which take client ones).
+        let wparam = ((-delta as i16) as u16 as usize) << 16;
+        let (cx, cy) = self.client(x, y);
+        let mut at = POINT { x: cx, y: cy };
+        unsafe { ClientToScreen(self.renderer, &mut at) };
+        let lparam = (((at.y & 0xffff) as LPARAM) << 16) | (at.x & 0xffff) as LPARAM;
+        self.post(WM_MOUSEWHEEL, wparam, lparam);
     }
 
     /// Key down.
@@ -101,7 +116,6 @@ impl HwndInput {
 fn find_renderer(parent: HWND) -> HWND {
     struct Search {
         target: HWND,
-        all: Vec<HWND>,
     }
     unsafe extern "system" fn each(child: HWND, data: LPARAM) -> i32 {
         let s = unsafe { &mut *(data as *mut Search) };
@@ -112,11 +126,9 @@ fn find_renderer(parent: HWND) -> HWND {
             s.target = child;
             return 0; // stop
         }
-        // Collect non-matching children to recurse into.
-        s.all.push(child);
         1
     }
-    let mut search = Search { target: std::ptr::null_mut(), all: Vec::new() };
+    let mut search = Search { target: std::ptr::null_mut() };
     unsafe { EnumChildWindows(parent, Some(each), &mut search as *mut Search as LPARAM) };
     if !search.target.is_null() {
         return search.target;

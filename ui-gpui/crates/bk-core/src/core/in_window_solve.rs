@@ -51,13 +51,10 @@ pub fn try_solve(pid: i32) -> Res<bool> {
     let was_at = cdp.url().unwrap_or_default();
     cdp.reload()?;
 
-    // Hardware-level input: PostMessage into Roblox's WebView2 renderer window, so mouse/key
-    // events go through Chromium's real input pipeline instead of CDP's synthetic JS events.
+    // Window messages into Roblox's WebView2 renderer instead of DevTools' injected input events;
+    // DevTools input is the fallback when the renderer window isn't found.
     let hwnd = HwndInput::find(pid);
-    let has_hwnd = hwnd.is_some();
-    if has_hwnd {
-        log::note("In-window solve: using hardware-level input (PostMessage into renderer HWND).");
-    } else {
+    if hwnd.is_none() {
         log::note("In-window solve: renderer HWND not found, falling back to CDP synthetic input.");
     }
 
@@ -73,6 +70,13 @@ pub fn try_solve(pid: i32) -> Res<bool> {
             "In-window solve: no press-and-hold on the page 12 s after loading it again (was at {was_at}, now {now_at})."
         ));
         return Ok(false);
+    }
+
+    // Measured with the page loaded again, since zoom and layout are the page's.
+    if let Some(hw) = hwnd.as_ref() {
+        let scale = cdp.pixel_scale();
+        hw.set_scale(scale);
+        log::note(&format!("In-window solve: window messages into the renderer, {scale:.2} window pixels to a CSS pixel."));
     }
 
     let seed = std::time::SystemTime::now()
@@ -127,18 +131,31 @@ fn wait_for_button(cdp: &mut CdpSession, within: Duration) -> bool {
 
 /// Waits for the check to be through after a press: the press-and-hold goes off the page, or the page
 /// leaves the check for the game. HUMAN's own answer isn't readable from out here, so the page is.
+/// A read that failed is not an answer: only a page seen without the button (twice running, so one
+/// half-built tree doesn't pass for it), a page off the check, or a window that is gone counts.
 fn wait_for_pass(cdp: &mut CdpSession, within: Duration) -> bool {
     let deadline = Instant::now() + within;
+    let mut seen_gone = 0;
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(400));
         match cdp.url() {
             Ok(url) if !is_check_page(&url) => return true,
-            // The window closed or went in: either way this check is no longer standing.
-            Err(_) => return true,
             Ok(_) => {}
+            // The window closed or went in: either way this check is no longer standing.
+            Err(_) if cdp.dropped() => return true,
+            // Slow to answer: look again.
+            Err(_) => continue,
         }
-        if human_button(cdp).is_none() {
-            return true;
+        match look(cdp) {
+            Look::Button(_) => seen_gone = 0,
+            Look::Gone => {
+                seen_gone += 1;
+                if seen_gone >= 2 {
+                    return true;
+                }
+            }
+            Look::Unreadable if cdp.dropped() => return true,
+            Look::Unreadable => {}
         }
     }
     false
@@ -156,10 +173,26 @@ struct HumanButton {
     partial: f64,
 }
 
+/// What one look at the page found.
+enum Look {
+    Button(HumanButton),
+    /// The page was read and the button is not on it.
+    Gone,
+    /// The window couldn't be asked: nothing is known.
+    Unreadable,
+}
+
+fn human_button(cdp: &mut CdpSession) -> Option<HumanButton> {
+    match look(cdp) {
+        Look::Button(b) => Some(b),
+        Look::Gone | Look::Unreadable => None,
+    }
+}
+
 /// The role=button inside #px-captcha, through frames and closed shadow roots. The widget is not in
 /// the page's own document, so a plain querySelector on the root finds nothing at all.
-fn human_button(cdp: &mut CdpSession) -> Option<HumanButton> {
-    let doc = cdp.document_pierced().ok()?;
+fn look(cdp: &mut CdpSession) -> Look {
+    let Ok(doc) = cdp.document_pierced() else { return Look::Unreadable };
     let mut found = Vec::new();
     let mut stack: Vec<(&serde_json::Value, bool)> = vec![(&doc["root"], false)];
     while let Some((node, inside)) = stack.pop() {
@@ -187,24 +220,28 @@ fn human_button(cdp: &mut CdpSession) -> Option<HumanButton> {
     }
 
     for id in found {
-        let Some((x, y, w, h)) = cdp.box_model(id) else { continue };
-        let parts = cdp.query_all(id, "div").ok();
-        let part_ids: Vec<i64> = parts
-            .as_ref()
-            .and_then(|p| p["nodeIds"].as_array())
+        let (x, y, w, h) = match cdp.box_model(id) {
+            Ok(Some(b)) => b,
+            Ok(None) => continue,
+            Err(_) => return Look::Unreadable,
+        };
+        let Ok(parts) = cdp.query_all(id, "div") else { return Look::Unreadable };
+        let part_ids: Vec<i64> = parts["nodeIds"]
+            .as_array()
             .map(|a| a.iter().filter_map(serde_json::Value::as_i64).collect())
             .unwrap_or_default();
         let (mut spans, mut partial) = (0usize, 0.0);
         for part in part_ids {
             match cdp.box_model(part) {
-                Some((_, _, part_w, _)) if part_w >= w - 1.0 => spans += 1,
-                Some((_, _, part_w, _)) => partial += part_w,
-                None => {}
+                Ok(Some((_, _, part_w, _))) if part_w >= w - 1.0 => spans += 1,
+                Ok(Some((_, _, part_w, _))) => partial += part_w,
+                Ok(None) => {}
+                Err(_) => return Look::Unreadable,
             }
         }
-        return Some(HumanButton { x, y, w, h, spans, partial });
+        return Look::Button(HumanButton { x, y, w, h, spans, partial });
     }
-    None
+    Look::Gone
 }
 
 /// One press of HUMAN's button: reaches for it, holds it until its fill spans it and a little more,
@@ -289,16 +326,20 @@ fn press_hold(cdp: &mut CdpSession, hwnd: Option<&HwndInput>, rng: &mut CaptchaR
         // A hand's small tremor while it holds.
         std::thread::sleep(Duration::from_millis(80 + rng.next_range(0, 170) as u64));
         // The fill is the part that grows to the button's width: one more part spanning it is full.
-        if let Some(now) = human_button(cdp) {
-            if fill_began.is_none() && (now.partial > base_partial + 4.0 || now.spans > spans_before) {
-                fill_began = Some(Instant::now());
+        match look(cdp) {
+            Look::Button(now) => {
+                if fill_began.is_none() && (now.partial > base_partial + 4.0 || now.spans > spans_before) {
+                    fill_began = Some(Instant::now());
+                }
+                if now.spans > spans_before && filled_at.is_none() {
+                    filled_at = Some(Instant::now());
+                }
             }
-            if now.spans > spans_before && filled_at.is_none() {
-                filled_at = Some(Instant::now());
-            }
-        } else {
             // The widget went off the page while it was held: HUMAN took it.
-            break "the press-and-hold went off the page while held";
+            Look::Gone => break "the press-and-hold went off the page while held",
+            Look::Unreadable if cdp.dropped() => break "the window closed while the press-and-hold was held",
+            // A look that failed shows nothing either way: keep holding.
+            Look::Unreadable => {}
         }
         // A person's hold that passed a long fill went on about 4.7 s past the full button, where the
         // machine's refused ones let go within half a second: hold on a few seconds more, still trembling.
