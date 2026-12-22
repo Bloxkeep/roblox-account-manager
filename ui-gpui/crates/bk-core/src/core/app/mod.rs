@@ -46,6 +46,7 @@ pub mod join_player;
 pub mod latest;
 pub mod weao;
 pub mod launching;
+pub mod launch_steps;
 pub mod macros;
 pub mod memory;
 pub mod mini;
@@ -118,6 +119,7 @@ pub struct App {
     pub latest: latest::LatestState,
     pub weao: weao::WeaoState,
     pub launching: launching::LaunchingState,
+    pub launch_steps: launch_steps::LaunchStepsState,
     pub macros: macros::MacrosState,
     pub memory: memory::MemoryState,
     pub mini: mini::MiniState,

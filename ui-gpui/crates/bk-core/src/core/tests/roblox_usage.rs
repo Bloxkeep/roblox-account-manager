@@ -20,5 +20,7 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     c.check("never above 100", capped == 100, capped);
     let other_gpu = gpu(&[12], &[row(12, "eng_0_engtype_3D", 30.0), ("pid_12_luid_0x00000000_0x0001AAAA_phys_0_eng_0_engtype_3D".to_string(), 30.0)]);
     c.check("the same engine number on another GPU is another engine", other_gpu == 30, other_gpu);
+    let whole = roblox_usage::gpu_percent_all(&[row(12, "eng_0_engtype_3D", 30.0), row(99, "eng_0_engtype_3D", 25.0), row(99, "eng_4_engtype_Copy", 40.0)]);
+    c.check("the whole PC: every program's share", whole == 55, whole);
     c.check("a name in another form is skipped", gpu(&[12], &[("something_else".to_string(), 50.0)]) == 0, "");
 }

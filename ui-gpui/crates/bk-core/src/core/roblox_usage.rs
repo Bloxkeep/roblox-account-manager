@@ -41,6 +41,8 @@ struct State {
     gpu_failures: u32,
     cpu_pct: Option<i32>,
     gpu_pct: Option<i32>,
+    /// Every program's share, from the same read.
+    pc_gpu_pct: Option<i32>,
 }
 
 #[derive(Default)]
@@ -67,6 +69,11 @@ impl RobloxUsage {
         lock(&self.inner.state).gpu_pct
     }
 
+    /// The whole PC's GPU, read with Roblox's (None while Roblox doesn't run).
+    pub fn pc_gpu_pct(&self) -> Option<i32> {
+        lock(&self.inner.state).pc_gpu_pct
+    }
+
     /// `slow`: every 15 s, not 3: the window is left behind the games (AppController.UnfocusedAfter).
     pub fn refresh(&self, pids: &[i32], slow: bool) {
         let inner = &self.inner;
@@ -77,6 +84,7 @@ impl RobloxUsage {
                 s.gpu_before = None;
                 s.cpu_pct = None;
                 s.gpu_pct = None;
+                s.pc_gpu_pct = None;
                 s.cpu_times.clear();
                 drop(s);
                 inner.reading.store(false, Ordering::SeqCst);
@@ -112,6 +120,7 @@ impl RobloxUsage {
                     gpu_failures: s.gpu_failures,
                     cpu_pct: s.cpu_pct,
                     gpu_pct: s.gpu_pct,
+                    pc_gpu_pct: s.pc_gpu_pct,
                 }
             };
             read(&mut work, &pids);
@@ -134,7 +143,7 @@ fn read(s: &mut State, pids: &[i32]) {
     let processors = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
     s.cpu_pct = if s.read_at.is_none() { None } else { Some(percent(used / (seconds * processors) * 100.0)) };
     s.cpu_times = times;
-    s.gpu_pct = read_gpu(s, pids);
+    (s.gpu_pct, s.pc_gpu_pct) = read_gpu(s, pids).unzip();
     s.read_at = Some(now);
 }
 
@@ -163,7 +172,8 @@ fn processor_time(pid: i32) -> Option<Duration> {
 /// Failed reads in a row before the GPU figure is given up for the run.
 const GPU_TRIES: u32 = 3;
 
-fn read_gpu(s: &mut State, pids: &[i32]) -> Option<i32> {
+/// Roblox's share of the GPU and the whole PC's.
+fn read_gpu(s: &mut State, pids: &[i32]) -> Option<(i32, i32)> {
     if s.gpu_gone {
         return None;
     }
@@ -179,7 +189,7 @@ fn read_gpu(s: &mut State, pids: &[i32]) -> Option<i32> {
         Some(rows) => {
             s.gpu_before = Some(query);
             s.gpu_failures = 0;
-            Some(gpu_percent(&rows, pids))
+            Some((gpu_percent(&rows, pids), gpu_percent_all(&rows)))
         }
         None => {
             s.gpu_before = Some(query); // kept for the next try
@@ -284,11 +294,20 @@ static ENGINE_INSTANCE: LazyLock<Regex> =
 /// `rows`: the counters' instances ("pid_12_luid_0x0_0x14d4d_phys_0_eng_0_engtype_3D") and values.
 pub fn gpu_percent(rows: &[(String, f32)], pids: &[i32]) -> i32 {
     let pids: HashSet<i32> = pids.iter().copied().collect();
+    busiest(rows, |pid| pids.contains(&pid))
+}
+
+/// The same over every program: the PC's.
+pub fn gpu_percent_all(rows: &[(String, f32)]) -> i32 {
+    busiest(rows, |_| true)
+}
+
+fn busiest(rows: &[(String, f32)], counted: impl Fn(i32) -> bool) -> i32 {
     let mut engines: HashMap<String, f64> = HashMap::new();
     for (instance, pct) in rows {
         let Some(m) = ENGINE_INSTANCE.captures(instance) else { continue };
         let Ok(pid) = m[1].parse::<i32>() else { continue };
-        if !pids.contains(&pid) {
+        if !counted(pid) {
             continue;
         }
         *engines.entry(m[2].to_string()).or_insert(0.0) += *pct as f64;

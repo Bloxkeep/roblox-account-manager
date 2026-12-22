@@ -34,6 +34,8 @@ mod requests;
 #[path = "../crates/bk-core/src/catalog.rs"]
 mod catalog;
 mod frame_tally;
+#[cfg(windows)]
+mod glass;
 mod heap;
 mod mem_regions;
 mod mem_tally;
@@ -73,6 +75,8 @@ mod theme;
 mod toolpage;
 mod tray;
 mod video;
+#[cfg(windows)]
+mod widgets;
 mod wikihtml;
 mod wikitext;
 

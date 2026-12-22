@@ -1,15 +1,15 @@
-// The status bar's pills opening up, as Dynamic Island's do (Apple HIG, Live Activities): a click on a pill's empty
-// part (its words and figures, not its buttons) grows it from where it stands into a card with more; a click outside,
-// Esc or the pill again closes it. One open at a time; the card lies over the page, it doesn't push it up. As the
-// mock-up has it (artifacts/mock/con-nhong.html).
+// What the status bar's pills hold when they are open (fly.rs moves them): the windows and the PC's figures in the left
+// one, the song in the middle one, Roblox's and Bloxkeep's versions in the right one. Also the bar's own rolling
+// figures, and where each pill stands.
 use bk_base::cmd::{Cmd, SettingsPatch};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
+use super::fly::{mix, sm};
 use super::*;
 
-/// Which pill is open.
+/// One of the bar's pills.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pill {
     Left,
@@ -18,6 +18,8 @@ pub enum Pill {
 }
 
 impl Pill {
+    pub const ALL: [Pill; 3] = [Pill::Left, Pill::Music, Pill::Right];
+
     pub fn key(self) -> &'static str {
         match self {
             Pill::Left => "bar-left",
@@ -27,53 +29,37 @@ impl Pill {
     }
 }
 
-/// The open card's size: each pill's own (the windows card grows with its windows, up to MAX_ROWS).
-const LEFT_W: f32 = 520.;
-const MUSIC_W: f32 = 420.;
-const MUSIC_H: f32 = 236.;
-const RIGHT_W: f32 = 380.;
-const RIGHT_H: f32 = 250.;
-const MAX_ROWS: usize = 4;
-const ROW_H: f32 = 58.;
-const CARD_R: f32 = 22.;
+/// Each form's size (the windows' own grows with its windows, `left_form_size`).
+const LEFT_W: f32 = 560.;
+pub(super) const MUSIC: (f32, f32) = (520., 220.);
+pub(super) const RIGHT: (f32, f32) = (440., 384.);
+const LEFT_HEAD: f32 = 98.;
+const LEFT_FOOT: f32 = 66.;
+const ROW_H: f32 = 76.;
+const ROW_GAP: f32 = 8.;
+const MORE_H: f32 = 34.;
 /// A sparkline's samples: one a metrics tick (1.5 s), about the last minute.
 const SPARK_N: usize = 40;
 
 thread_local! {
     /// Where each pill was drawn last frame, in the window.
     static PILL_AT: RefCell<HashMap<&'static str, Bounds<Pixels>>> = RefCell::new(HashMap::new());
-    /// The card on screen: the open one, or the one closing.
-    static SHOWN: Cell<Option<Pill>> = const { Cell::new(None) };
-    /// The pill whose card stands over it, grown past it: that pill is not drawn. Its 14 px corner showed past the
-    /// card's rounder 22 px one.
-    static COVER: Cell<Option<&'static str>> = const { Cell::new(None) };
-    /// While a pill's card is open: where the card is. The see-through room around it (it closes the card on a click)
-    /// keeps the mouse from everything else, but covers nothing to the eye.
-    static AWAY: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
     /// Each open window's RAM over the last minute, for its sparkline (account id → when last taken, the samples).
     static RAM_HISTORY: RefCell<HashMap<String, (Instant, VecDeque<f32>)>> = RefCell::new(HashMap::new());
     static TICK_ASKED: Cell<bool> = const { Cell::new(false) };
     static ROLLS: RefCell<HashMap<&'static str, Roll>> = RefCell::new(HashMap::new());
-    #[cfg(feature = "shot")]
-    static SHOT_OPENED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Notes where a pill is (drawn inside it): the card grows out of that place.
-/// Whether pill `id`'s card is open over it (so the pill is not drawn).
-pub(super) fn covers(id: &'static str) -> bool {
-    COVER.with(|c| c.get()) == Some(id)
+/// Where a pill's place in the bar was drawn last.
+pub(super) fn pill_at(p: Pill) -> Option<Bounds<Pixels>> {
+    PILL_AT.with(|m| m.borrow().get(p.key()).copied())
 }
 
-/// The pill its card stands over now, if any (`covers`).
-pub(super) fn covered() -> Option<&'static str> {
-    COVER.with(|c| c.get())
-}
-
+/// Notes where a pill is (drawn inside it): it leaves from there, and what floats over the app follows it.
 pub(super) fn note_at(id: &'static str) -> impl IntoElement {
     canvas(
         move |b, window, _| {
-            let moved = PILL_AT.with(|m| m.borrow_mut().insert(id, b).is_none_or(|old| old != b));
-            if moved && SHOWN.with(|s| s.get()).is_some() {
+            if PILL_AT.with(|m| m.borrow_mut().insert(id, b).is_none_or(|old| old != b)) {
                 super::parts::over_next_frame(window);
             }
         },
@@ -81,6 +67,37 @@ pub(super) fn note_at(id: &'static str) -> impl IntoElement {
     )
     .absolute()
     .inset_0()
+}
+
+/// How far a form is open as it is drawn, for what comes in with it one after the other.
+#[derive(Clone, Copy)]
+pub(super) struct Show {
+    pub q: f32,
+    /// On its way back, or taken hold of: everything goes at once.
+    pub gone: bool,
+}
+
+impl Show {
+    /// How much of the `i`th thing shows.
+    pub fn part(&self, i: usize) -> f32 {
+        if self.gone {
+            return sm(0.34, 0.85, self.q);
+        }
+        let s = i.min(4) as f32 * 0.055;
+        sm(0.2 + s, 0.56 + s, self.q)
+    }
+
+    /// The `i`th thing in a form: it comes in a little under its place (`el` has no place of its own set).
+    pub fn on<E: Styled>(&self, i: usize, el: E) -> E {
+        let v = self.part(i);
+        let el = el.opacity(v);
+        if self.gone || v > 0.999 { el } else { el.relative().top(px((1. - v) * 12.)) }
+    }
+
+    /// The button that puts the form away, there last.
+    pub fn tuck(&self) -> f32 {
+        if self.gone { sm(0.6, 0.95, self.q) } else { sm(0.7, 0.95, self.q) }
+    }
 }
 
 /// Keeps each open window's RAM for its sparkline (called every frame the bar is drawn; a sample a metrics tick).
@@ -219,247 +236,125 @@ pub(super) fn roll(key: &'static str, text: String, h: f32, window: &mut Window,
 }
 
 impl Root {
-    /// A click on a pill's empty part: opens its card, or closes it when it is the open one.
-    pub(super) fn pill_toggle(&mut self, p: Pill, cx: &mut Context<Self>) {
-        self.pill = if self.pill == Some(p) { None } else { Some(p) };
-        cx.notify();
+    /// The button that puts a form away in the bar, at its top right corner.
+    pub(super) fn tuck(&self, p: Pill, show: &Show, top: f32, dark: bool, cx: &mut Context<Self>) -> Div {
+        div().absolute().right(px(14.)).top(px(top)).opacity(show.tuck()).child(no_pick(super::launch_form::key(
+            ("pill-tuck", p as usize),
+            Some("chevronDown"),
+            "",
+            if dark { super::launch_form::Look::Picture } else { super::launch_form::Look::Plain },
+            Some(self.tr("pill.tuck")),
+            cx.listener(move |r, _, _, cx| r.pill_home(p, cx)),
+        )))
     }
 
-    /// The open pill's card over everything, with the room around it that closes it on a click.
-    pub(super) fn pill_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        #[cfg(feature = "shot")]
-        if !SHOT_OPENED.with(|s| s.replace(true)) {
-            self.pill = match std::env::var("BLOXKEEP_SHOT_PILL").ok().as_deref() {
-                Some("left") => Some(Pill::Left),
-                Some("music") => Some(Pill::Music),
-                Some("right") => Some(Pill::Right),
-                _ => self.pill,
-            };
-        }
-        COVER.with(|c| c.set(None));
-        AWAY.with(|a| a.set(None));
-        // (The song's pill gone with its song: its card closes.)
-        if self.pill == Some(Pill::Music) && self.music.read(cx).0.is_none() {
-            self.pill = None;
-        }
-        let want = self.pill;
-        if want.is_some() {
-            SHOWN.with(|s| s.set(want));
-        }
-        let shown = SHOWN.with(|s| s.get())?;
-        let opening = want == Some(shown);
-        // Apple's springs: open .5 s with a little bounce; closing, the insides fade first (90 ms), then it shrinks
-        // back into the pill without one.
-        let p = bar_tween("pill-open", if opening { 1. } else { 0. }, 0., if opening { 0.5 } else { 0.36 }, if opening { 0.3 } else { 0.05 }, if opening { 0. } else { 0.09 }, window);
-        let a = bar_tween("pill-words", if opening { 1. } else { 0. }, 0., if opening { 0.22 } else { 0.09 }, 0., if opening { 0.12 } else { 0. }, window);
-        if !opening && p <= 0.003 {
-            SHOWN.with(|s| s.set(None));
-            return None;
-        }
-        // (Only once it has grown past the pill: at the start and the end of the spring the card is the pill's size
-        // and shape, so the swap doesn't show.)
-        if p > 0.02 {
-            COVER.with(|c| c.set(Some(shown.key())));
-        }
-        let Some(b) = PILL_AT.with(|m| m.borrow().get(shown.key()).copied()) else {
-            window.request_animation_frame();
-            return None;
-        };
-        let (content, w_full, h_full, ground, music_tone) = match shown {
-            Pill::Left => {
-                let (el, h) = self.left_card(window, cx);
-                (el, LEFT_W, h, None, None)
-            }
-            Pill::Music => {
-                let (el, ground, tone) = self.music_card(cx)?;
-                (el, MUSIC_W, MUSIC_H, Some(ground), tone)
-            }
-            Pill::Right => (self.right_card(cx), RIGHT_W, RIGHT_H, None, None),
-        };
-        let (bx, by, bw, bh) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
-        let w = bw + (w_full - bw) * p;
-        let h = bh + (h_full - bh) * p;
-        let view_w = f32::from(window.viewport_size().width);
-        let x = match shown {
-            Pill::Left => bx,
-            Pill::Right => bx + bw - w,
-            Pill::Music => bx + bw / 2. - w / 2.,
-        }
-        .clamp(8., (view_w - w - 8.).max(8.));
-        let y = by + bh - h;
-        let r = bh / 2. + (CARD_R - bh / 2.) * p.clamp(0., 1.);
-        let shade = music_tone.map_or(hsla(0., 0., 0., 0.5), |t| ca(t, 0.32));
-        if opening {
-            AWAY.with(|a| a.set(Some(Bounds::new(point(px(x), px(y)), size(px(w.max(0.)), px(h.max(0.)))))));
-        }
-        let card = div()
-            .id("pill-card")
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(w.max(0.)))
-            .h(px(h.max(0.)))
-            .rounded(px(r))
-            .overflow_hidden()
-            .bg(ground.unwrap_or(c(RAISED_2)))
-            .shadow(vec![
-                BoxShadow { color: hsla(0., 0., 0., 0.35), offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false },
-                BoxShadow { color: shade, offset: point(px(0.), px(18.)), blur_radius: px(44.), spread_radius: px(-10.), inset: false },
-            ])
-            // (Its own clicks stay in it: the room around it closes it.)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .w(px(w_full))
-                    .h(px(h_full))
-                    .map(|d| match shown {
-                        Pill::Left => d.left_0(),
-                        Pill::Right => d.right_0(),
-                        Pill::Music => d.left(px((w - w_full) / 2.)),
-                    })
-                    .opacity(a.clamp(0., 1.))
-                    .child(content),
-            )
-            // (The same lit edge as the pill it grew from.)
-            .child(div().absolute().inset_0().rounded(px(r)).border_1().border_color(ca(WHITE, if crate::theme::light() { 0.0 } else { 0.06 })))
-            .when(!crate::theme::light(), |d| d.child(div().absolute().inset_0().rounded(px(r)).border_t_1().border_color(ca(WHITE, 0.14))));
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .when(opening, |d| {
-                    d.child(
-                        div()
-                            .id("pill-away")
-                            .absolute()
-                            .inset_0()
-                            .occlude()
-                            .on_mouse_down(MouseButton::Left, cx.listener(|r, e: &MouseDownEvent, _, cx| {
-                                // On another pill: its card at once, this one gone (the first click only closed the
-                                // open card, a second one was needed to open the other).
-                                let other = [Pill::Left, Pill::Music, Pill::Right].into_iter().find(|p| {
-                                    Some(*p) != r.pill
-                                        && (*p != Pill::Music || r.music.read(cx).0.is_some())
-                                        && PILL_AT.with(|m| m.borrow().get(p.key()).is_some_and(|b| b.contains(&e.position)))
-                                });
-                                match other {
-                                    Some(p) => {
-                                        // (It grows from its own pill, from nothing, as when opened from none.)
-                                        super::BAR_TWEENS.with(|m| {
-                                            let mut m = m.borrow_mut();
-                                            m.remove("pill-open");
-                                            m.remove("pill-words");
-                                        });
-                                        r.pill = Some(p);
-                                    }
-                                    None => r.pill = None,
-                                }
-                                cx.notify();
-                            }))
-                            .on_mouse_down(MouseButton::Right, cx.listener(|r, _, _, cx| {
-                                r.pill = None;
-                                cx.notify();
-                            })),
-                    )
-                })
-                .child(card)
-                .into_any_element(),
-        )
+    // ── The windows ───────────────────────────────────────────────────────────────────────────────────────────────
+    /// The windows' form: as tall as its windows need, as many of them as the window has room for.
+    pub(super) fn left_form_size(&self, view: (f32, f32), cx: &App) -> (f32, f32) {
+        let open = self.accounts_in(cx).iter().filter(|a| pages::accounts::is_local(a)).count();
+        let shown = left_rows(open, view.1);
+        let list = if open == 0 { 46. } else { shown as f32 * (ROW_H + ROW_GAP) + if open > shown { MORE_H } else { 0. } };
+        (LEFT_W, LEFT_HEAD + list + LEFT_FOOT)
     }
 
-    // ── The windows card ──────────────────────────────────────────────────────────────────────────────────────────
     /// Roblox's windows and the PC's figures: a ring for each figure, then each window with its game, how long it has
-    /// been open, its RAM over the last minute and now; Statistics and Close all at its foot.
-    fn left_card(&self, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, f32) {
+    /// been open, its RAM over the last minute and now, to the front and closed from here. (The Roblox mark at the head
+    /// is the pill's own, fly.rs: its place here is left free.)
+    pub(super) fn left_form(&self, show: &Show, form: (f32, f32), _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let m = self.metrics(cx);
         let windows = m.roblox_count as i64;
-        let ram = f64::from(m.used_pct);
-        let cpu = m.pc_cpu_pct.unwrap_or(0.);
         let gpu = m.gpu_pct.map(f64::from).filter(|_| windows > 0);
         let open: Vec<AccountDto> = self.accounts_in(cx).iter().filter(|a| pages::accounts::is_local(a)).cloned().collect();
         let since = open.iter().filter_map(|a| a.since()).min();
         let ram_of = |id: &str| m.accounts.iter().find(|x| x.id == id).map(|x| x.ram_mb as f64);
-        let tones = TONES;
         let gauge = |name: &str, pct: f64, tone: u32| {
             let col = if pct >= LOAD_FULL { c(BAD) } else if pct >= LOAD_BUSY { c(WARN) } else { c(tone) };
             div()
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(3.))
-                .child(div().relative().size(px(46.)).child(ring(pct as f32, 46., 4., col)).child(div().absolute().inset_0().flex().items_center().justify_center().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(format!("{}", pct.round() as i64))))
-                .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(ca(TEXT, 0.4)).child(name.to_string()))
+                .gap(px(4.))
+                .child(div().relative().size(px(48.)).child(ring(pct as f32, 48., 4., col)).child(div().absolute().inset_0().flex().items_center().justify_center().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(format!("{}", pct.round() as i64))))
+                .child(div().text_size(px(10.)).line_height(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(ca(TEXT, 0.45)).child(name.to_string()))
         };
         let title = if windows > 0 { self.i18n.tn("pill.windows", windows, &[]) } else { self.tr("pill.noWindows") };
-        let sub = since.map(|t| self.i18n.tv("pill.openFor", &[("t", &crate::time::clock(crate::time::now_secs() - t))]));
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .child(div().size(px(40.)).flex_none().rounded(px(12.)).bg(ca(WHITE, 0.07)).flex().items_center().justify_center().child(icon("roblox", 18., c(TEXT))))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).truncate().child(title))
-                    .when_some(sub, |d, s| d.child(div().mt(px(2.)).text_size(px(T_S)).text_color(ca(TEXT, 0.6)).font_features(tnum()).child(s))),
-            )
-            .child(div().flex().gap(px(14.)).child(gauge("CPU", cpu, tones[0])).child(gauge("RAM", ram, tones[1])).when_some(gpu, |d, g| d.child(gauge("GPU", g, tones[2]))));
-        let shown: Vec<&AccountDto> = open.iter().take(MAX_ROWS).collect();
-        let mut list = div().mt(px(14.)).flex().flex_col().gap(px(6.));
-        if shown.is_empty() {
-            list = list.child(div().h(px(40.)).flex().items_center().px(px(4.)).text_color(ca(TEXT, 0.55)).child(self.tr("bar.none")));
+        let more = m.fit.as_ref().map(|f| i64::from(f.max) - windows).filter(|n| *n > 0);
+        let sub = [
+            since.map(|t| self.i18n.tv("pill.openFor", &[("t", &crate::time::clock(crate::time::now_secs() - t))])),
+            more.map(|n| self.i18n.tn(if windows > 0 { "pill.room" } else { "pill.fits" }, n, &[])),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+        let head = show.on(0, div()).h(px(LEFT_HEAD)).pl(px(75.)).pr(px(64.)).pt(px(8.)).flex().items_center().gap(px(14.)).child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .child(div().text_size(px(19.)).line_height(px(23.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).truncate().child(title))
+                .when(!sub.is_empty(), |d| d.child(div().mt(px(3.)).text_size(px(12.5)).text_color(ca(TEXT, 0.62)).font_features(tnum()).truncate().child(sub))),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(14.))
+                .mt(px(4.))
+                .child(gauge("CPU", m.pc_cpu_pct.unwrap_or(0.), TONES[0]))
+                .child(gauge("RAM", f64::from(m.used_pct), TONES[1]))
+                .when_some(gpu, |d, g| d.child(gauge("GPU", g, TONES[2]))),
+        );
+        let rows = left_rows(open.len(), self.fly.view_h());
+        let mut list = div().px(px(14.)).flex().flex_col().gap(px(ROW_GAP)).pb(px(ROW_GAP));
+        if open.is_empty() {
+            list = show.on(1, list).h(px(46.)).pt(px(6.)).text_size(px(T_M)).text_color(ca(TEXT, 0.6)).child(self.tr(if self.state_in(cx).roblox_installed { "pill.openOne" } else { "side.noRoblox" }));
         }
-        for (i, a) in shown.iter().enumerate() {
-            let id = pages::accounts::label(a);
-            let acc_id = a.id.clone();
+        for (i, a) in open.iter().take(rows).enumerate() {
             let game = a.game().map(|g| g.name.as_str()).filter(|g| !g.is_empty()).map(crate::pages::home::clean);
             let up = a.since().map(|t| crate::time::clock(crate::time::now_secs() - t));
             let sub = [game, up].into_iter().flatten().collect::<Vec<_>>().join(", ");
-            let icon_url = a.game().and_then(|g| g.icon_url.clone()).filter(|u| !u.is_empty());
-            let thumb = icon_url.and_then(|u| images::pic(&u, cx));
-            let samples = RAM_HISTORY.with(|h| h.borrow().get(&acc_id).map(|(_, s)| s.iter().copied().collect::<Vec<f32>>()).unwrap_or_default());
-            let tone = c(tones[i % tones.len()]);
-            let ram_words = ram_of(&acc_id).map(|mb| pages::accounts::mb_text(mb)).unwrap_or_default();
+            let place = a.game().map(|g| if g.start_place_id > 0 { g.start_place_id } else { g.place_id }).filter(|p| *p > 0);
+            let cover = place.and_then(|p| crate::pages::home::look(self, p, "cover")).map(str::to_string);
+            let picture = match &cover {
+                Some(u) => images::pic_at(u, 106., 60., cx),
+                None => a.game().and_then(|g| g.icon_url.clone()).filter(|u| !u.is_empty()).and_then(|u| images::pic_at(&u, 106., 60., cx)),
+            };
+            let samples = RAM_HISTORY.with(|h| h.borrow().get(&a.id).map(|(_, s)| s.iter().copied().collect::<Vec<f32>>()).unwrap_or_default());
+            let tone = c(TONES[i % TONES.len()]);
+            let ram = ram_of(&a.id).map(pages::accounts::mb_text).unwrap_or_default();
+            let (front, close) = (a.id.clone(), a.id.clone());
             list = list.child(
-                div()
-                    .id(SharedString::from(format!("pill-win-{i}")))
+                show.on(i + 1, div())
                     .h(px(ROW_H))
-                    .px(px(8.))
+                    .flex_none()
+                    .pl(px(8.))
+                    .pr(px(12.))
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(13.))
                     .rounded(px(14.))
-                    .bg(ca(WHITE, 0.04))
-                    .hover(|d| d.bg(ca(WHITE, 0.07)))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|r, _, _, cx| {
-                        r.pill = None;
-                        crate::pages::accounts::set_win_view(r, true);
-                        r.go(Page::Accounts);
-                        cx.notify();
-                    }))
+                    .bg(ca(WHITE, 0.065))
                     .child(
                         div()
                             .relative()
-                            .size(px(42.))
                             .flex_none()
-                            .child(match thumb {
-                                Some(p) => img(p).size(px(42.)).rounded(px(11.)).object_fit(ObjectFit::Cover).into_any_element(),
-                                None => div().size(px(42.)).rounded(px(11.)).bg(ca(WHITE, 0.07)).flex().items_center().justify_center().child(icon("gamepad", 18., ca(TEXT, 0.6))).into_any_element(),
+                            .w(px(106.))
+                            .h(px(60.))
+                            .child(match picture {
+                                Some(p) => img(p).size_full().rounded(px(9.)).object_fit(ObjectFit::Cover).into_any_element(),
+                                None => div().size_full().rounded(px(9.)).bg(ca(WHITE, 0.07)).flex().items_center().justify_center().child(icon("gamepad", 20., ca(TEXT, 0.6))).into_any_element(),
                             })
-                            .child(div().absolute().right(px(-5.)).bottom(px(-5.)).child(pages::accounts::stacked(a, 22., RAISED_2, cx))),
+                            .child(div().absolute().right(px(-7.)).bottom(px(-5.)).child(pages::accounts::stacked(a, 28., RAISED_2, cx))),
                     )
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).truncate().child(id))
-                            .child(div().mt(px(1.)).text_size(px(11.5)).text_color(ca(TEXT, 0.55)).truncate().font_features(tnum()).child(sub)),
+                            .pl(px(3.))
+                            .child(div().text_size(px(15.)).line_height(px(19.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).truncate().child(pages::accounts::label(a)))
+                            .child(div().mt(px(2.)).text_size(px(12.5)).text_color(ca(TEXT, 0.62)).truncate().font_features(tnum()).child(sub)),
                     )
-                    .child(spark(samples, 96., 28., tone))
+                    .child(spark(samples, 74., 26., tone))
                     .child(
                         div()
                             .w(px(66.))
@@ -467,42 +362,56 @@ impl Root {
                             .flex()
                             .flex_col()
                             .items_end()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).font_features(tnum()).child(ram_words))
-                            .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(ca(TEXT, 0.4)).child("RAM")),
+                            .child(div().text_size(px(14.5)).line_height(px(18.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).font_features(tnum()).child(ram))
+                            .child(div().mt(px(2.)).text_size(px(11.)).text_color(ca(TEXT, 0.5)).child("RAM")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap(px(6.))
+                            .child(no_pick(IconButton::new(("pill-front", i), "winFront").size(32.).round().filled().tip(self.tr("pill.front")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::FrontWindow { id: front.clone() })))))
+                            .child(no_pick(IconButton::new(("pill-close", i), "power").size(32.).round().filled().tip(self.tr("mon.close")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::CloseAccounts { force: false, ids: vec![close.clone()] }))))),
                     ),
             );
         }
-        let rows = shown.len();
-        let list_h = if rows == 0 { 40. } else { rows as f32 * ROW_H + (rows - 1) as f32 * 6. };
-        // (The head is the rings' height: 46 + 3 + their word's line.)
-        let h = 16. + 62. + 14. + list_h + 14. + 32. + 18.;
-        let foot = div()
-            .mt(px(14.))
+        if open.len() > rows {
+            let words = self.i18n.tn("pill.all", open.len() as i64, &[]);
+            list = list.child(show.on(4, div()).h(px(MORE_H - ROW_GAP)).flex_none().flex().justify_center().child(no_pick(Button::new("pill-all", words).small().quiet().icon_end("chevronRight").on_click(cx.listener(|r, _, _, cx| {
+                r.pill_led_away(Pill::Left, cx);
+                crate::pages::accounts::set_win_view(r, true);
+                r.go(Page::Accounts);
+                cx.notify();
+            })))));
+        }
+        let foot = show
+            .on(4, div())
+            .absolute()
+            .left(px(16.))
+            .right(px(16.))
+            .top(px(form.1 - LEFT_FOOT + 16. + (1. - show.part(4)) * 12.))
             .flex()
             .gap(px(8.))
             .child(no_pick(Button::new("pill-stats", self.tr("nav.stats")).icon("gauge").small().pill().on_click(cx.listener(|r, _, _, cx| {
-                r.pill = None;
+                r.pill_led_away(Pill::Left, cx);
                 r.go(Page::Stats);
                 cx.notify();
             }))))
             .child(no_pick(Button::new("pill-clean-ram", self.tr("ram.clean")).icon("shield").small().pill().disabled(crate::clean_ram::running()).tip(self.tr("ram.cleanDesc")).on_click(cx.listener(|r, _, w, cx| {
-                // (The pop-up goes, as Statistics does: left open, it stayed dimmed behind the panel.)
-                r.pill = None;
+                // (The form goes, as Statistics does: left open, it stayed dimmed behind the panel.)
+                r.pill_led_away(Pill::Left, cx);
                 crate::clean_ram::open(r, w, cx);
             }))))
-            .when(windows > 0, |d| {
-                d.child(no_pick(Button::new("pill-close-all", self.tr("sys.closeAll")).icon("power").small().pill().on_click(cx.listener(|r, _, window, cx| {
-                    r.pill = None;
-                    r.close_all(false, window, cx);
-                }))))
-            });
-        let _ = window;
-        (div().size_full().px(px(18.)).py(px(16.)).flex().flex_col().text_size(px(T_M)).child(head).child(list).child(foot).into_any_element(), h)
+            .child(div().flex_1())
+            .when(windows > 0, |d| d.child(no_pick(Button::new("pill-close-all", self.tr("sys.closeAll")).icon("power").small().pill().on_click(cx.listener(|r, _, window, cx| r.close_all(false, window, cx))))));
+        div().relative().size_full().font_features(tnum()).child(head).child(list).child(foot).child(self.tuck(Pill::Left, show, 14., false, cx)).into_any_element()
     }
 
-    // ── The song card ─────────────────────────────────────────────────────────────────────────────────────────────
-    /// The song large: its cover, title and artist, where it is, and the keys; on its cover's own colour, dark.
-    fn music_card(&self, cx: &mut Context<Self>) -> Option<(AnyElement, Hsla, Option<u32>)> {
+    // ── The song ──────────────────────────────────────────────────────────────────────────────────────────────────
+    /// The song large: its cover filling the form's left end, its title and artist, where it is, and the keys; on its
+    /// cover's own colour, dark. Gives the form, its cover (which comes from the pill's small round one) and its ground.
+    /// `body`: how large it is drawn now, and its corner.
+    pub(super) fn music_form(&self, show: &Show, body: (f32, f32, f32), cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement, Hsla)> {
         let s = self.music(cx)?;
         let cover = s.cover.as_deref().and_then(|p| images::pic(p, cx));
         let tone = s.cover.as_deref().and_then(|p| images::tone(p, cx));
@@ -511,95 +420,96 @@ impl Root {
             hsla(h.h, h.s.min(0.45), 0.16, 1.)
         });
         let white = |a: f32| hsla(0., 0., 1., a);
-        // While it plays, where it is moves on: drawn again as the song's next second starts, while the card is open.
+        // While it plays, where it is moves on: drawn again as the song's next second starts, while the form is open.
         // (Once a second from whenever it was drawn, the count turned over anywhere in the second, so one second showed
         // for longer and the next for less.) A little after the turn, so the count it reads is past it even with
-        // Windows' timers a tick late. Only the card's part is drawn again (shell/parts.rs): where the song is comes
+        // Windows' timers a tick late. Only the forms' part is drawn again (shell/parts.rs): where the song is comes
         // from the clock as it is drawn, nothing of Root's changed.
         if s.playing && !TICK_ASKED.with(|t| t.replace(true)) {
             let wait = s.at().map_or(1000, |(at, _)| 1000 - at % 1000 + 20);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(wait)).await;
                 TICK_ASKED.with(|t| t.set(false));
-                this.update(cx, |r, cx| {
-                    if let Some(over) = r.parts.as_ref().map(|p| p.over.entity_id()) {
-                        App::notify(cx, over);
-                    }
-                })
-                .ok();
+                this.update(cx, |r, cx| r.over_changed(cx)).ok();
             })
             .detach();
         }
         let mmss = |ms: u64| format!("{}:{:02}", ms / 60_000, ms / 1000 % 60);
         let at = s.at().filter(|(_, len)| *len > 0);
-        let inner = MUSIC_W - 40.;
-        let top = div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .child(match cover {
-                Some(p) => img(p).size(px(84.)).flex_none().rounded(px(14.)).object_fit(ObjectFit::Cover).into_any_element(),
-                None => div().size(px(84.)).flex_none().rounded(px(14.)).bg(white(0.08)).flex().items_center().justify_center().child(icon(s.player.icon(), 30., c(s.player.colour()))).into_any_element(),
+        let side = MUSIC.1;
+        let inner = MUSIC.0 - side - 24. - 22.;
+
+        // The cover: the pill's small round one grown into the form's whole left end, its right corners straight then.
+        let (w, h, r) = body;
+        let _ = w;
+        let k = sm(0.04, 0.27, show.q);
+        let (round, straight) = (mix(12., r, sm(0., 0.35, k)), mix(12., 0., sm(0.1, 0.6, k)));
+        let picture = div()
+            .absolute()
+            .left(px(mix(4., 0., k)))
+            .top(px(mix(4., 0., k)))
+            .size(px(mix(24., h, k)))
+            .map(|d| match cover {
+                Some(p) => d.child(img(p).size_full().rounded_tl(px(round)).rounded_bl(px(round)).rounded_tr(px(straight)).rounded_br(px(straight)).object_fit(ObjectFit::Cover)),
+                None => d.bg(white(0.08 * k)).rounded_tl(px(round)).rounded_bl(px(round)).flex().items_center().justify_center().child(icon(s.player.icon(), mix(12., 56., k), c(s.player.colour()))),
             })
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(white(1.)).truncate().child(s.title.clone()))
-                    .when(!s.artist.trim().is_empty(), |d| d.child(div().mt(px(2.)).text_color(white(0.66)).truncate().child(s.artist.clone())))
-                    .child(div().mt(px(10.)).child(playing_bars("pill-eq", s.playing, tone.map_or(c(OK), |t| lift(c(t)))))),
-            )
-            .child(div().self_start().flex_none().child(icon(s.player.icon(), 20., c(s.player.colour()))));
-        // A press on the bar goes to that place in the song, a drag carries it along (shown where it is held; the music
-        // app told when the button lets go), as the profile's song bar does.
+            .into_any_element();
+
         let progress = at.map(|(pos, len)| {
             use crate::pages::profile_media::{held, music_zones};
+            // (A press on the bar goes to that place in the song, a drag carries it along: shown where it is held.)
             let (pos, part, holding) = match held("cap-music") {
                 Some(p) => ((len as f32 * p) as u64, p, true),
                 None => (pos, (pos as f32 / len as f32).clamp(0., 1.), false),
             };
             div()
-                .mt(px(12.))
-                // (The press reaches past the thin line, above and below it.)
                 .child(
-                    div()
-                        .relative()
-                        .w(px(inner))
-                        .h(px(17.))
-                        .child(div().absolute().left_0().right_0().top(px(6.)).h(px(5.)).rounded(px(3.)).bg(white(0.2)))
-                        .child(div().absolute().left_0().top(px(6.)).h(px(5.)).w(px(inner * part)).rounded(px(3.)).bg(white(1.)))
-                        .when(holding, |d| d.child(div().absolute().left(px(inner * part - 6.)).top(px(2.5)).size(px(12.)).rounded_full().bg(white(1.))))
-                        .child(music_zones("cap-music", cx)),
+                    // (The press reaches past the thin line, above and below it.)
+                    no_pick(
+                        div()
+                            .relative()
+                            .w(px(inner))
+                            .h(px(17.))
+                            .child(div().absolute().left_0().right_0().top(px(6.)).h(px(5.)).rounded(px(3.)).bg(white(0.18)))
+                            .child(div().absolute().left_0().top(px(6.)).h(px(5.)).w(px(inner * part)).rounded(px(3.)).bg(white(1.)))
+                            .when(holding, |d| d.child(div().absolute().left(px(inner * part - 6.)).top(px(2.5)).size(px(12.)).rounded_full().bg(white(1.))))
+                            .child(music_zones("cap-music", cx)),
+                    ),
                 )
-                .child(div().mt(px(0.)).flex().justify_between().text_size(px(11.)).text_color(white(0.6)).font_features(tnum()).child(mmss(pos)).child(format!("-{}", mmss(len.saturating_sub(pos)))))
+                .child(div().flex().justify_between().text_size(px(11.5)).line_height(px(14.)).text_color(white(0.62)).child(mmss(pos)).child(format!("-{}", mmss(len.saturating_sub(pos)))))
         });
         use crate::media::Act;
-        let key = |id: &'static str, name: &'static str, act: Act, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .size(px(44.))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(|d| d.bg(hsla(0., 0., 1., 0.1)))
-                .cursor_pointer()
-                .child(icon(name, 22., hsla(0., 0., 1., 1.)))
-                .on_click(cx.listener(move |r, _, _, cx| music_go(r, act, cx)))
+        let key = |id: &'static str, name: &'static str, tip: &str, act: Act, cx: &mut Context<Self>| {
+            let tip: SharedString = self.tr(tip).into();
+            no_pick(
+                div()
+                    .id(id)
+                    .size(px(42.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(|d| d.bg(hsla(0., 0., 1., 0.1)))
+                    .cursor_pointer()
+                    .child(icon(name, 23., hsla(0., 0., 1., 1.)))
+                    .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+                    .on_click(cx.listener(move |r, _, _, cx| music_go(r, act, cx))),
+            )
         };
-        let keys = div()
-            .mt(px(if at.is_some() { 6. } else { 24. }))
+        let keys = show
+            .on(4, div())
+            .mt(px(if at.is_some() { 4. } else { 20. }))
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(30.))
-            .child(key("pill-back", "skipBack", Act::Back, cx))
-            .child(
+            .gap(px(24.))
+            .child(key("pill-back", "skipBack", "music.back", Act::Back, cx))
+            .child(no_pick(
                 div()
                     .id("pill-play")
-                    .size(px(54.))
+                    .size(px(50.))
                     .rounded_full()
-                    .bg(white(0.94))
+                    .bg(white(0.95))
                     .hover(|d| d.bg(hsla(0., 0., 1., 1.)))
                     .cursor_pointer()
                     .flex()
@@ -607,15 +517,31 @@ impl Root {
                     .justify_center()
                     .child(icon(if s.playing { "pause" } else { "play" }, 22., hsla(0., 0., 0.08, 1.)))
                     .on_click(cx.listener(|r, _, _, cx| music_go(r, Act::Toggle, cx))),
+            ))
+            .child(key("pill-next", "skipNext", "music.next", Act::Next, cx));
+        let content = div()
+            .absolute()
+            .left(px(side + 24.))
+            .top(px(22.))
+            .w(px(inner))
+            .flex()
+            .flex_col()
+            .child(show.on(0, div()).flex().items_center().gap(px(7.)).h(px(18.)).text_size(px(12.5)).text_color(white(0.7)).child(icon(s.player.icon(), 16., c(s.player.colour()))).child(s.player.name()))
+            .child(
+                show.on(1, div())
+                    .mt(px(9.))
+                    .child(div().text_size(px(22.)).line_height(px(27.)).font_weight(FontWeight::BOLD).text_color(white(1.)).truncate().child(s.title.clone()))
+                    .child(div().mt(px(3.)).h(px(18.)).text_size(px(T_M)).line_height(px(18.)).text_color(white(0.72)).truncate().child(s.artist.clone())),
             )
-            .child(key("pill-next", "skipNext", Act::Next, cx));
-        Some((div().size_full().px(px(20.)).py(px(18.)).flex().flex_col().text_size(px(T_M)).child(top).children(progress).child(keys).into_any_element(), ground, tone))
+            .children(progress.map(|p| show.on(2, div()).mt(px(10.)).child(p)))
+            .child(keys);
+        Some((div().relative().size_full().font_features(tnum()).child(content).child(self.tuck(Pill::Music, show, 14., true, cx)).into_any_element(), picture, ground))
     }
 
-    // ── The versions card ─────────────────────────────────────────────────────────────────────────────────────────
-    /// Four tiles: Roblox's version, Multi-Roblox, the mini window and Bloxkeep's version; the two that turn on are
-    /// yellow while on, as Control Center's tiles.
-    fn right_card(&self, cx: &mut Context<Self>) -> AnyElement {
+    // ── The versions ──────────────────────────────────────────────────────────────────────────────────────────────
+    /// Roblox's version, Multi-Roblox, the mini window and the widgets as tiles (the three that turn on are yellow while
+    /// on, as Control Center's), and Bloxkeep's own version along the foot.
+    pub(super) fn right_form(&self, show: &Show, form: (f32, f32), cx: &mut Context<Self>) -> AnyElement {
         let st = self.state_in(cx);
         let multi = st.multi.enabled;
         let armed = st.multi.armed;
@@ -625,92 +551,109 @@ impl Root {
         let to_updates = closed || watched;
         let multi_warn = to_updates || (multi && !armed);
         let mini_open = st.mini_open;
+        let widgets = crate::widgets::on();
         let version = st.update.current.as_str().to_string();
         let ready = Some(st.update.status.as_str()) == Some("ready") && !st.update.quiet;
         let no_roblox = !st.roblox_installed;
         let rbx = (!no_roblox).then(|| self.roblox_version_words(&st)).flatten();
-        let tile_w = (RIGHT_W - 32. - 10.) / 2.;
+        let tile_w = (form.0 - 32. - 10.) / 2.;
         let tile = |id: &'static str, lit: bool| {
             div()
                 .id(id)
                 .w(px(tile_w))
-                .h(px(104.))
-                .flex_none()
-                .rounded(px(20.))
+                .h(px(108.))
+                .rounded(px(18.))
                 .px(px(14.))
                 .py(px(13.))
                 .flex()
                 .flex_col()
                 .cursor_pointer()
-                .bg(if lit { c(FACE) } else { ca(WHITE, 0.06) })
-                .hover(move |d| d.bg(if lit { c(FACE_HI) } else { ca(WHITE, 0.09) }))
+                .bg(if lit { c(FACE) } else { ca(WHITE, 0.065) })
+                .hover(move |d| d.bg(if lit { c(FACE_HI) } else { ca(WHITE, 0.1) }))
                 .text_color(if lit { c(INK) } else { c(TEXT) })
         };
-        let mark = |name: &'static str, lit: bool| div().size(px(30.)).rounded_full().bg(if lit { hsla(0., 0., 0., 0.12) } else { ca(WHITE, 0.1) }).flex().items_center().justify_center().child(icon(name, 15., if lit { c(INK) } else { c(TEXT) }));
-        let sub = |s: String, lit: bool, warn: bool| div().mt(px(1.)).text_size(px(11.5)).truncate().text_color(if warn { c(WARN) } else if lit { ca(INK, 0.7) } else { ca(TEXT, 0.6) }).child(s);
-        let big = |s: String| div().mt_auto().text_size(px(20.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).truncate().child(s);
-        let name = |s: String| div().mt_auto().font_weight(FontWeight::SEMIBOLD).truncate().child(s);
+        let mark = |name: &'static str, lit: bool| div().size(px(30.)).flex_none().rounded_full().bg(if lit { hsla(0., 0., 0., 0.12) } else { ca(WHITE, 0.1) }).flex().items_center().justify_center().child(icon(name, 16., if lit { c(INK) } else { c(TEXT) }));
+        let name = |s: String| div().mt_auto().text_size(px(15.5)).line_height(px(19.)).font_weight(FontWeight::BOLD).truncate().child(s);
+        let sub = |s: String, lit: bool, warn: bool| div().mt(px(1.)).text_size(px(12.)).line_height(px(16.)).truncate().text_color(if warn { c(WARN) } else if lit { ca(INK, 0.72) } else { ca(TEXT, 0.62) }).child(s);
 
         // Roblox's version: up to date, or what is newer (orange); leads to Settings › Roblox version.
-        let roblox = {
-            let (words, old) = rbx.as_ref().map_or((if no_roblox { "—".to_string() } else { "…".to_string() }, false), |(v, old, _)| (v.clone(), *old));
-            let up_to_date = rbx.is_some() && !old;
-            tile("pill-rbx", false)
-                .child(mark("roblox", false))
-                .child(
-                    div()
-                        .mt_auto()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(div().text_size(px(20.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(if old { c(WARN) } else { c(TEXT) }).child(words))
-                        .when(up_to_date, |d| d.child(div().px(px(7.)).py(px(2.)).rounded_full().bg(ca(OK, 0.16)).text_color(c(OK)).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).child(self.tr("pill.latest")))),
-                )
-                .child(sub("Roblox".into(), false, false))
-                .on_click(cx.listener(|r, _, _, cx| {
-                    r.pill = None;
+        let (words, old) = rbx.as_ref().map_or((if no_roblox { "—".to_string() } else { "…".to_string() }, false), |(v, old, _)| (v.clone(), *old));
+        let latest = rbx.is_some() && !old;
+        let roblox = tile("pill-rbx", false)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(mark("roblox", false))
+                    .when(latest, |d| d.child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(c(OK)).child(self.tr("pill.latest")))),
+            )
+            .child(name(words).when(old, |d| d.text_color(c(WARN))))
+            .child(sub(self.tr("pill.rbxInUse"), false, false))
+            .on_click(cx.listener(|r, _, _, cx| {
+                r.pill_led_away(Pill::Right, cx);
+                r.settings.part = pages::settings::Part::Roblox;
+                r.go(Page::Settings);
+                cx.notify();
+            }));
+        // Multi-Roblox: on, off, or needing a look (orange; then it leads to Settings › Roblox updates).
+        let lit = multi && !multi_warn;
+        let multi_tile = tile("pill-multi", lit)
+            .child(mark("layers", lit))
+            .child(name(self.tr("multi.title")))
+            .child(sub(self.tr(if multi_warn { "pill.check" } else if multi { "pill.on" } else { "pill.off" }), lit, multi_warn))
+            .on_click(cx.listener(move |r, _, window, cx| {
+                if to_updates {
+                    r.pill_led_away(Pill::Right, cx);
                     r.settings.part = pages::settings::Part::Roblox;
                     r.go(Page::Settings);
-                    cx.notify();
-                }))
-        };
-        // Multi-Roblox: on, off, or needing a look (orange; then it leads to Settings › Roblox updates).
-        let multi_tile = {
-            let words = if multi_warn { self.tr("pill.check") } else if multi { self.tr("pill.on") } else { self.tr("pill.off") };
-            tile("pill-multi", multi && !multi_warn)
-                .child(mark("layers", multi && !multi_warn))
-                .child(name(self.tr("multi.title")))
-                .child(sub(words, multi && !multi_warn, multi_warn))
-                .on_click(cx.listener(move |r, _, window, cx| {
-                    if to_updates {
-                        r.pill = None;
-                        r.settings.part = pages::settings::Part::Roblox;
-                        r.go(Page::Settings);
-                    } else if !multi {
-                        // Turning it on asks first (Roblox's rules), as the bar's switch does.
-                        r.pill = None;
-                        r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), window, cx, |r, _| {
-                            r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
-                        });
-                    } else {
-                        r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(false), ..Default::default() }));
-                    }
-                    cx.notify();
-                }))
-        };
+                } else if !multi {
+                    // Turning it on asks first (Roblox's rules), as the bar's switch does.
+                    r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), window, cx, |r, _| {
+                        r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
+                    });
+                } else {
+                    r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(false), ..Default::default() }));
+                }
+                cx.notify();
+            }));
         let mini = tile("pill-mini", mini_open)
             .child(mark("screens", mini_open))
             .child(name(self.tr("sys.mini")))
             .child(sub(self.tr(if mini_open { "pill.on" } else { "pill.off" }), mini_open, false))
             .on_click(cx.listener(|r, _, _, _| r.send(Cmd::ToggleMini)));
+        let desk = tile("pill-widgets", widgets)
+            .child(mark("grid", widgets))
+            .child(name(self.tr("pill.widgets")))
+            .child(sub(self.tr(if widgets { "pill.on" } else { "pill.off" }), widgets, false))
+            .on_click(cx.listener(|r, _, _, cx| {
+                crate::widgets::toggle(r, cx);
+                r.over_changed(cx);
+            }));
         // Bloxkeep's version: What's new; an update in and waiting, Update (it restarts the app, asked first).
-        let app = tile("pill-app", false)
-            // (Bloxkeep's own logo, tile and all, as logo.svg has it: the small upright blocks read as another face.)
-            .child(div().flex_none().size(px(30.)).child(crate::crisp::mark(30.)))
-            .child(big(if version.is_empty() { "Bloxkeep".into() } else { version }))
-            .child(sub(if ready { self.tr("bar.update") } else { format!("Bloxkeep: {}", self.tr("pill.news")) }, false, false).when(ready, |d| d.text_color(c(FACE))))
+        let app = div()
+            .id("pill-app")
+            .h(px(72.))
+            .rounded(px(18.))
+            .px(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(13.))
+            .cursor_pointer()
+            .bg(ca(WHITE, 0.065))
+            .hover(|d| d.bg(ca(WHITE, 0.1)))
+            .text_color(c(TEXT))
+            .child(div().flex_none().size(px(42.)).child(crate::crisp::mark(42.)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(div().text_size(px(15.5)).line_height(px(19.)).font_weight(FontWeight::BOLD).truncate().child(if version.is_empty() { "Bloxkeep".to_string() } else { format!("Bloxkeep {version}") }))
+                    .child(sub(self.tr(if ready { "bar.update" } else { "pill.news" }), false, false).when(ready, |d| d.text_color(c(FACE)))),
+            )
+            .child(icon("chevronRight", 16., ca(TEXT, 0.6)))
             .on_click(cx.listener(move |r, _, _, cx| {
-                r.pill = None;
+                r.pill_led_away(Pill::Right, cx);
                 if ready {
                     r.ask_typed::<()>(Cmd::ApplyUpdate, cx, |_, _| {});
                 } else {
@@ -718,13 +661,30 @@ impl Root {
                 }
                 cx.notify();
             }));
-        div().size_full().p(px(16.)).flex().flex_wrap().gap(px(10.)).text_size(px(T_M)).child(roblox).child(multi_tile).child(mini).child(app).into_any_element()
+        div()
+            .relative()
+            .size_full()
+            .font_features(tnum())
+            .child(show.on(0, div()).h(px(60.)).pl(px(20.)).pr(px(60.)).pt(px(20.)).text_size(px(19.)).line_height(px(23.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).truncate().child(self.tr("pill.about")))
+            .child(
+                div()
+                    .px(px(16.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(div().flex().gap(px(10.)).child(show.on(1, div()).child(no_pick(roblox))).child(show.on(2, div()).child(no_pick(multi_tile))))
+                    .child(div().flex().gap(px(10.)).child(show.on(3, div()).child(no_pick(mini))).child(show.on(4, div()).child(no_pick(desk))))
+                    .child(show.on(4, div()).child(no_pick(app))),
+            )
+            .child(self.tuck(Pill::Right, show, 14., false, cx))
+            .into_any_element()
     }
 }
 
-/// A colour light enough to read on the song's dark ground (the cover's own colour, lifted).
-fn lift(h: Hsla) -> Hsla {
-    hsla(h.h, h.s.max(0.55), h.l.max(0.62), 1.)
+/// How many of `open` windows the form lists in a window `view_h` tall.
+fn left_rows(open: usize, view_h: f32) -> usize {
+    let room = |more: f32| ((view_h - super::launch_form::ROOM - LEFT_HEAD - LEFT_FOOT - more) / (ROW_H + ROW_GAP)).floor().max(1.) as usize;
+    if open <= room(0.) { open } else { room(MORE_H) }
 }
 
 /// A small line of the last minute's samples, `w` × `h`, its own scale (lowest to highest seen).
@@ -754,11 +714,4 @@ fn spark(samples: Vec<f32>, w: f32, h: f32, tone: Hsla) -> impl IntoElement {
     .w(px(w))
     .h(px(h))
     .flex_none()
-}
-
-/// Whether `at` is kept from the mouse only by an open card's see-through room, not by the card: what moves there
-/// (a song title's words, the playing bars) goes on moving (motion.rs), as nothing covers it to the eye. Taken for
-/// covered, it stood still and moved on only when its part was drawn again: jerks of a word or two at a time.
-pub fn only_away_over(at: Point<Pixels>) -> bool {
-    AWAY.with(|a| a.get()).is_some_and(|card| !card.contains(&at))
 }

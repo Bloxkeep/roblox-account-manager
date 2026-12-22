@@ -424,6 +424,7 @@ pub struct Metrics {
     pub cpu_pct: Option<i32>,
     pub gpu_pct: Option<i32>,
     pub pc_cpu_pct: Option<f64>,
+    pub pc_gpu_pct: Option<i32>,
     pub commit_mb: i64,
 }
 

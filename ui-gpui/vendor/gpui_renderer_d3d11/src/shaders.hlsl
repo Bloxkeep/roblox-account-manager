@@ -1485,3 +1485,294 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
     color.a *= input.opacity * saturate(0.5 - distance) * mask_fade(input.position.y, sprite.content_mask.fade);
     return color;
 }
+
+/*
+**
+**              Bloxkeep: a picture behind ribbed glass, with a liquid running in a tube over it
+**
+*/
+
+struct Liquid {
+    Bounds bounds;
+    ContentMask content_mask;
+    Corners corner_radii;
+    // The middle of the box on the screen, how many of the box's own units a pixel is, and how much of it shows.
+    float2 middle;
+    float unit;
+    float opacity;
+    // The box's own size and the picture's.
+    float2 size;
+    float2 picture;
+    // Where the picture is held (across, down), how far along the liquid is, how near the picture has come.
+    float4 anchor;
+    float3 light_color; float reach;
+    float3 deep_color; float speed;
+    float3 shade_color; float time;
+    // The tube: its ends across, its height.
+    float3 tube; float bad;
+    // Waves through the picture: across, down, age, how fast.
+    float4 waves[3];
+    float4 marks;
+    float4 fills;
+    float4 pops;
+    float station; float good_until; float clear; float on;
+    float tube_half; float flow; float row; float pull;
+    float bar; float detail; float2 liquid_pad;
+};
+
+struct LiquidVertexOutput {
+    float4 position: SV_Position;
+    nointerpolation uint liquid_id: TEXCOORD0;
+};
+
+StructuredBuffer<Liquid> liquids: register(t1);
+
+LiquidVertexOutput liquid_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
+    float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+    uint id = batch_start_index + instance_id;
+    ClippedVertex vertex = clip_to_mask(unit_vertex, liquids[id].bounds, liquids[id].content_mask);
+    LiquidVertexOutput output;
+    output.position = to_device_position_impl(vertex.position);
+    output.liquid_id = id;
+    return output;
+}
+
+float lq_tube(float2 p, float a, float b, float r) {
+    p.x -= clamp(p.x, a, b);
+    return length(p) - r;
+}
+
+float lq_smin(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.) / k;
+    return min(a, b) - h * h * k * .25;
+}
+
+float lq_hash(float2 p) {
+    return frac(sin(dot(p, float2(41.3, 289.1))) * 43758.5453);
+}
+
+float lq_noise(float2 p) {
+    float2 i = floor(p), f = frac(p);
+    f = f * f * (3. - 2. * f);
+    return lerp(lerp(lq_hash(i), lq_hash(i + float2(1., 0.)), f.x), lerp(lq_hash(i + float2(0., 1.)), lq_hash(i + float2(1., 1.)), f.x), f.y);
+}
+
+// The picture under a point of the box: it covers the whole box, and comes a little nearer as the launch goes on.
+float2 lq_cover(Liquid l, float2 p) {
+    float ar = l.size.x / l.size.y, tr = l.picture.x / l.picture.y;
+    float2 z = ar > tr ? float2(1., tr / ar) : float2(ar / tr, 1.);
+    float2 u = p / l.size - .5;
+    u /= 1.03 + .07 * l.anchor.z + .10 * l.anchor.w;
+    return clamp(u * z + float2(lerp(z.x * .5, 1. - z.x * .5, l.anchor.x), lerp(z.y * .5, 1. - z.y * .5, l.anchor.y)), .002, .998);
+}
+
+float3 lq_soft(Liquid l, float2 u, float lod) {
+    float3 c = 0.;
+    [unroll] for (int i = 0; i < 8; i++) {
+        float a = float(i) * 2.39996, s = sqrt((float(i) + .5) / 8.);
+        c += t_sprite.SampleLevel(s_sprite, u + float2(cos(a), sin(a)) * s * exp2(lod) * .8 / l.picture, lod).rgb;
+    }
+    return c / 8.;
+}
+
+float4 liquid_fragment(LiquidVertexOutput input): SV_Target {
+    Liquid l = liquids[input.liquid_id];
+    float coverage = saturate(.5 - quad_sdf(input.position.xy, l.bounds, l.corner_radii)) * mask_fade(input.position.y, l.content_mask.fade) * l.opacity;
+    float2 S = l.size;
+    float2 p = (input.position.xy - l.middle) * l.unit + S * .5;
+    float TM = l.time, NR = l.station, BH = l.tube_half, D = l.clear, ON = l.on, P = l.reach, FL = l.flow, LEFT = l.row, E = l.bad;
+    float a = l.tube.x + BH, b = l.tube.y - BH, head = lerp(a, b, P);
+    // Where the glass has cleared: the bead draws the edge along behind it, higher up it leans ahead.
+    float up = (l.tube.z - p.y) / S.y;
+    float front = head + up * S.x * .17 - l.pull * up * up + (sin(p.y * .021 + TM * 1.15) * 7. + sin(p.y * .047 - TM * 1.8) * 3.5) * FL + D * (S.x * 1.25);
+    float d = p.x - front, g = smoothstep(-26., 84., d) * ON;
+    float2 q = p;
+    float lit = 0.;
+    [unroll] for (int i = 0; i < 3; i++) {
+        float4 w4 = l.waves[i];
+        float2 v = p - w4.xy;
+        float r = length(v), big = smoothstep(600., 800., w4.w), w = (r - w4.z * w4.w) / lerp(36., 58., big);
+        float k = w4.z <= 0. ? 0. : exp(-w * w) * exp(-w4.z * lerp(1.9, 1.1, big)) * ON * smoothstep(0., .06, w4.z);
+        q -= v / max(r, 1.) * k * w * lerp(34., 62., big);
+        lit += k * (.45 - w) * lerp(.17, .30, big);
+    }
+    // Ribbed glass: each rib is a rod that squeezes what is behind it.
+    float rib = S.x / floor(S.x / 21.), k = frac(p.x / rib) - .5;
+    q.x -= k * rib * 2.7 * g;
+    q.x += 20. * exp(-(d + 4.) * (d + 4.) / 260.) * ON * (1. - D);
+    float2 u = lq_cover(l, q);
+    float3 col = t_sprite.SampleLevel(s_sprite, u, l.detail).rgb;
+    [branch] if (g > .002) {
+        float3 s = lq_soft(l, u, 1.7);
+        float gr = dot(s, float3(.3, .59, .11));
+        s = lerp(gr.xxx, s, lerp(1.12, .12, E));
+        s = lerp(s, l.shade_color * 2.4 * gr + l.shade_color * .35, .30);
+        s *= .50;
+        s *= 1. - 1.05 * k * g;
+        s += .13 * smoothstep(.36, .47, -k) * lerp(1., s * 3., .55);
+        s -= .10 * smoothstep(.40, .5, k);
+        col = lerp(col, s, g);
+    }
+    float glint = .5 + .5 * sin(p.y * .034 + TM * 2.1 + sin(p.y * .011 - TM));
+    float ca = exp(-(d + 2.) * (d + 2.) / 14.) * (.30 + .70 * glint * glint);
+    col += lerp(1., l.light_color, .25) * ca * .62 * ON * (1. - D);
+    col += lit;
+    // Words stand on it: there the picture goes soft and dark, so nothing printed in it is read along with them.
+    float dk = lerp(smoothstep(S.y * .36, S.y * 1.02, p.y) * .90,
+        max((1. - smoothstep(S.x * .34, S.x * .88, p.x)) * .84, max(smoothstep(S.y * .4, S.y, p.y) * .55, smoothstep(S.x * .72, S.x * .94, p.x) * .52 * (1. - D))), LEFT) * ON;
+    float tp = (1. - LEFT) * (1. - smoothstep(0., 92., p.y)) * .46 * ON;
+    float bl = smoothstep(S.y * .55, S.y * .80, p.y) * (1. - LEFT) * ON;
+    [branch] if (bl > .002) {
+        col = lerp(col, lq_soft(l, u, 5.2) * 1.05, bl);
+    }
+    col = lerp(col, l.shade_color * .42, max(dk * lerp(.86, 1., LEFT), tp));
+    // The tube, and what runs in it.
+    float a2 = lerp(a, head, smoothstep(.02, .80, D) * LEFT), show = l.bar * lerp(1., 1. - smoothstep(.86, .99, D), LEFT);
+    [branch] if (show > .001 && abs(p.y - l.tube.z) < NR * 2.6 + BH * 3.) {
+        float aa = .75 * l.unit;
+        float y = p.y - l.tube.z, t = lq_tube(float2(p.x, y), a2, b, BH), e = E * smoothstep(l.good_until - 2., l.good_until + 10., p.x);
+        // The stations: round vessels on the tube. nd: how far the nearest one's glass is, lq: the liquid standing in it.
+        float nd = 1e3, lq = 1e3, tgt = 1e5, ds = 1e3, men = 0.;
+        float2 nv = 0.;
+        [unroll] for (int j = 0; j < 4; j++) {
+            float mark = l.marks[j], fill = l.fills[j];
+            // (Fewer than four: the ones left out stand below 0.)
+            [flatten] if (mark >= 0.) {
+                float c = lerp(a, b, mark), rr = NR * (1. + l.pops[j]) * (1. - smoothstep(c + 2., c + 22., a2));
+                float2 v = float2(p.x - c, y);
+                float ll = length(v) - rr;
+                if (ll < nd) { nd = ll; nv = v / max(rr, 1.); }
+                ds = min(ds, abs(head - c));
+                if (fill < .5 && tgt > 9e4) tgt = c;
+                float open = smoothstep(.0, .12, fill) * (1. - smoothstep(.86, 1., fill));
+                float su = (rr - 2.) * (1. - 2. * fill) + (sin(v.x * .30 + TM * 6.) * 1.5 + v.x * sin(TM * 7.3) * .10) * open;
+                float ln = fill > .01 ? max(ll + 2.2, su - v.y) : 1e3;
+                lq = min(lq, ln);
+                men = max(men, fill > .01 ? exp(-(v.y - su - 1.) * (v.y - su - 1.) / 1.8) * open * (1. - smoothstep(-3., -2., ll)) : 0.);
+            }
+        }
+        float inn = 1. - smoothstep(-2., 3., nd);
+        t = lq_smin(t, nd, NR * .55);
+        float inside = 1. - smoothstep(-aa, aa, t), yy = y / lerp(BH, NR, inn);
+        float3 tube = lerp(col * .42, 0., .30) + .10 * smoothstep(.2, 1., yy) - .05 * smoothstep(.2, 1., -yy);
+        float rim = 1. - smoothstep(.2, 1.3 * max(l.unit, .6), abs(t + .6));
+        float want = (1. - smoothstep(NR * 1.2, NR * 1.5, abs(p.x - tgt))) * (1. - smoothstep(-.5, 4., nd));
+        tube += rim * lerp(lerp(.10, .34, smoothstep(-.6, 1., yy)), .62 + .20 * sin(TM * 3.4), want) * lerp(1., float3(1., .42, .44), e * want);
+        col *= 1. - .30 * exp(-max(t, 0.) * .22) * show * (1. - inside);
+        col = lerp(col, tube, inside * show);
+        float run = p.x - head;
+        float swell = pow(saturate(.5 + .5 * sin(run * .030 - TM * 4.6)), 5.) * exp(run * .0045) * FL;
+        float on = smoothstep(.0, .03, P), body = lq_tube(float2(p.x, y), a2, max(head, a2), BH - 2. + swell * 1.6) + (1. - on) * 30.;
+        float st = 1. + clamp(l.speed * .00075, -.12, .62);
+        float2 bp = float2((p.x - head) / st, y * sqrt(st));
+        float loose = smoothstep(NR * .45, NR * 1.35, ds), rb = BH * lerp(.8, 1.72, loose);
+        float bead = length(bp) - rb + (1. - on) * 30.;
+        float s = lq_smin(lq_smin(body, bead, BH * 1.35), lq, NR * .30);
+        col *= 1. - .30 * exp(-max(s - 1., 0.) * .30) * show * (1. - smoothstep(-aa, aa, s)) * (1. - inside);
+        float li = 1. - smoothstep(-aa, aa, s);
+        [branch] if (li > 0.) {
+            float2 fp = float2(run * .018, yy * .75);
+            float n = lq_noise(fp + float2(-TM * 1.35, TM * .22) + lq_noise(fp * 1.7 + float2(-TM * .7, 3.)) * 1.5);
+            float n2 = lq_noise(float2(run * .055 - TM * 3.1, yy * 1.6 + 5.));
+            float3 liq = lerp(l.deep_color, l.light_color, smoothstep(.22, .78, n));
+            liq += l.light_color * .28 * smoothstep(.62, .95, n2);
+            liq = lerp(liq, lerp(float3(.62, .10, .13), float3(1., .42, .44), n), e);
+            liq *= 1.02 - .26 * smoothstep(-.1, 1.1, yy);
+            float h1 = (yy + .52) * 4.6, h2 = (yy - .70) * 4.;
+            float3 pipe = liq + .60 * exp(-h1 * h1) * (.55 + .45 * n) + .20 * exp(-h2 * h2);
+            // Liquid in a station: a ball of it, lit from above, with its own surface while it fills.
+            float2 hv = nv - float2(-.34, -.58);
+            float3 ball = lerp(liq, l.light_color, .34) * (1.10 - .34 * dot(nv, nv));
+            ball += .80 * exp(-dot(hv, hv) * 20.) + .26 * smoothstep(.55, .98, length(nv)) * smoothstep(-.1, .9, nv.y);
+            ball += men * .75;
+            liq = lerp(pipe, ball, inn);
+            // The bead at the front is a lens over the picture.
+            float bi = (1. - smoothstep(-rb * .45, 0., bead)) * loose * (1. - inn);
+            float2 m = bp / rb;
+            float z = sqrt(max(1. - dot(m, m), 0.));
+            float3 lens = t_sprite.SampleLevel(s_sprite, lq_cover(l, float2(head, l.tube.z - S.y * .30) + m * rb * lerp(5.5, 1.5, z)), l.detail).rgb;
+            float3 bc = lerp(lerp(l.light_color, 1., .42), lens * 1.15, .42 * z);
+            bc = lerp(bc, float3(1., .50, .52), e * .8);
+            float2 hm = m - float2(-.28, -.46);
+            bc += .95 * exp(-dot(hm, hm) * 16.);
+            bc += .42 * pow(saturate(1. - z), 2.2) * smoothstep(-.4, 1., m.y);
+            bc *= .86 + .2 * z;
+            liq = lerp(liq, bc, bi);
+            col = lerp(col, liq, li * show);
+        }
+    }
+    return float4(saturate(col + (lq_hash(input.position.xy) - .5) / 255.), coverage);
+}
+
+/*
+**
+**              Bloxkeep: a pill pulled out of its place, thinning behind it as a drop does, on its own shadow
+**
+*/
+
+struct Drop {
+    Bounds bounds;
+    ContentMask content_mask;
+    // All in the window's own units: the pill's middle and half its size, and what is left of it where it was.
+    float2 at;
+    float2 half_size;
+    float2 rest_at;
+    float2 rest_half;
+    float4 tint;
+    // Its corners, how far the two still reach for each other, a pixel's length, how far it has opened into a card.
+    float radius; float neck; float unit; float open;
+    // How far it is from its place (its shadow deepens), whether the theme is a light one.
+    float off; float light; float day; float drop_pad;
+};
+
+StructuredBuffer<Drop> drops: register(t1);
+
+LiquidVertexOutput drop_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
+    float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+    uint id = batch_start_index + instance_id;
+    ClippedVertex vertex = clip_to_mask(unit_vertex, drops[id].bounds, drops[id].content_mask);
+    LiquidVertexOutput output;
+    output.position = to_device_position_impl(vertex.position);
+    output.liquid_id = id;
+    return output;
+}
+
+float drop_box(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + r;
+    return min(max(q.x, q.y), 0.) + length(max(q, 0.)) - r;
+}
+
+float drop_far(Drop l, float2 m) {
+    float a = drop_box(m - l.at, l.half_size, l.radius);
+    if (l.neck < .01) {
+        return a;
+    }
+    float d = drop_box(m - l.rest_at, l.rest_half, min(l.rest_half.x, l.rest_half.y));
+    float h = max(l.neck - abs(a - d), 0.) / l.neck * smoothstep(l.at.y - 2., l.at.y + 14., m.y);
+    return min(a, d) - h * h * l.neck * .25;
+}
+
+float4 drop_fragment(LiquidVertexOutput input): SV_Target {
+    Drop l = drops[input.liquid_id];
+    float2 m = input.position.xy * l.unit;
+    float fade = mask_fade(input.position.y, l.content_mask.fade);
+    float d = drop_far(l, m), off = l.off;
+    float spread = lerp(7., 30., off), below = max(drop_far(l, m - float2(0., lerp(5., 16., off))) + lerp(5., 9., off), 0.);
+    float near = max(d, 0.);
+    float shade = (lerp(.38, .52, off) * exp(-below * below / (spread * spread)) + .22 * exp(-near * near / 6.)) * lerp(1., .5, l.light) * lerp(1., .55, l.day) * off;
+    float cover = 1. - smoothstep(-.5 * l.unit, .75 * l.unit, d);
+    if (cover <= 0.) {
+        return float4(0., 0., 0., shade * fade);
+    }
+    float2 e = float2(.6, 0.);
+    float2 n = normalize(float2(drop_far(l, m + e.xy) - drop_far(l, m - e.xy), drop_far(l, m + e.yx) - drop_far(l, m - e.yx)) + 1e-6);
+    float yy = (m.y - l.at.y) / l.half_size.y * .5 + .5;
+    float3 c = l.tint.rgb + lerp(.045, .012, saturate(l.open)) * (1. - smoothstep(0., .62, yy)) * (1. - l.light);
+    // Its edge, lit from above and a little from the left.
+    float a = dot(n, normalize(float2(-.28, -1.))), rim = 1. - smoothstep(.35, 1.45, abs(d + .75));
+    c += rim * (.07 + .36 * pow(max(a, 0.), 1.6) + .17 * pow(max(-a, 0.), 2.2)) * (1. - l.light);
+    c = lerp(c, l.tint.rgb * .86, rim * l.light * .6);
+    c += .05 * exp(d / 4.) * (.35 + max(a, 0.)) * (1. - l.light);
+    float body = cover * l.tint.a, all = body + shade * (1. - cover);
+    return float4(saturate(c) * body / max(all, 1e-4), all * fade);
+}

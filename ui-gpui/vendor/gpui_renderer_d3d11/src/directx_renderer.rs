@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use gpui::{
-    AtlasTextureId, AtlasTextureKind, AtlasTile, DevicePixels, TileId, GpuSpecs, MonochromeSprite, PaintSurface, PaintedPath, PathCurve,
+    AtlasTextureId, AtlasTextureKind, AtlasTile, DevicePixels, TileId, GpuSpecs, MonochromeSprite, PaintOwn, PaintSurface, PaintedPath, PathCurve,
     PathPaint, PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch, Quad, Scene, Shadow,
     Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
 };
@@ -26,7 +26,7 @@ use windows::{
         Graphics::{
             Direct3D::{D3D_PRIMITIVE_TOPOLOGY, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP},
             Direct3D11::{
-                D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_SHADER_RESOURCE,
+                D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_GENERATE_MIPS,
                 D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_INV_SRC1_COLOR,
                 D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_SRC1_COLOR,
                 D3D11_BLEND_ZERO, D3D11_BUFFER_DESC, D3D11_CLEAR_DEPTH,
@@ -95,6 +95,11 @@ pub struct D3D11Renderer {
     /// (Bloxkeep) Textures another device fills, painted as surfaces (Window::paint_shared_texture), by their shared
     /// handle: opened on this device once, copied each frame into a texture of our own that is drawn.
     shared: std::collections::HashMap<isize, SharedTexture>,
+    /// The liquids' and the drops' pipelines (Window::paint_liquid, paint_drop), each made at the first one, and the
+    /// liquids' pictures on the card, by the picture's number.
+    liquid: Option<LiquidPipeline>,
+    drop: Option<PipelineState<DropInstance>>,
+    liquid_pictures: std::collections::HashMap<u64, LiquidTexture>,
     /// Where this frame's surfaces start in the polychrome sprite buffer (they are drawn as sprites after the scene's).
     surface_base: usize,
 }
@@ -107,6 +112,36 @@ struct SharedTexture {
     view: Option<ID3D11ShaderResourceView>,
     /// Painted in the frame being drawn (the others are let go after it).
     used: bool,
+}
+
+/// Draws pictures behind ribbed glass with a liquid over them (shaders.hlsl › liquid_fragment).
+struct LiquidPipeline {
+    state: PipelineState<LiquidInstance>,
+    sampler: Option<ID3D11SamplerState>,
+}
+
+/// A liquid's picture on the card, with its smaller sizes (the glass blurs with them).
+struct LiquidTexture {
+    view: Option<ID3D11ShaderResourceView>,
+    /// Painted in the frame being drawn (the others are let go after it).
+    used: bool,
+}
+
+/// shaders.hlsl › Liquid.
+#[repr(C)]
+struct LiquidInstance {
+    bounds: gpui::Bounds<gpui::ScaledPixels>,
+    content_mask: gpui::PaintMask,
+    corner_radii: gpui::Corners<gpui::ScaledPixels>,
+    look: gpui::LiquidLook,
+}
+
+/// shaders.hlsl › Drop.
+#[repr(C)]
+struct DropInstance {
+    bounds: gpui::Bounds<gpui::ScaledPixels>,
+    content_mask: gpui::PaintMask,
+    look: gpui::DropLook,
 }
 
 /// Direct3D objects
@@ -253,6 +288,9 @@ impl D3D11Renderer {
             skip_draws: false,
             shared: std::collections::HashMap::new(),
             surface_base: 0,
+            liquid: None,
+            drop: None,
+            liquid_pictures: Default::default(),
         })
     }
 
@@ -359,6 +397,9 @@ impl D3D11Renderer {
             self.resources.take();
             // (Opened on the lost device: opened again on the new one.)
             self.shared.clear();
+            self.liquid = None;
+            self.drop = None;
+            self.liquid_pictures.clear();
             if let Some(devices) = &self.devices {
                 devices.device_context.OMSetRenderTargets(None, None);
                 devices.device_context.ClearState();
@@ -952,8 +993,19 @@ impl D3D11Renderer {
     /// latest content copied under its keyed mutex into a texture of our own (left as it was when the filler holds it
     /// this moment), drawn as a sprite. Those not painted this frame are let go after it (see `finish_surfaces`).
     fn draw_surfaces(&mut self, first: usize, surfaces: &[PaintSurface]) -> Result<()> {
-        let devices = self.devices.as_ref().context("devices missing")?;
         for (i, s) in surfaces.iter().enumerate() {
+            match &s.own {
+                Some(PaintOwn::Liquid { picture, look }) => {
+                    self.draw_liquid(s, picture, look)?;
+                    continue;
+                }
+                Some(PaintOwn::Drop(look)) => {
+                    self.draw_drop(s, look)?;
+                    continue;
+                }
+                None => {}
+            }
+            let devices = self.devices.as_ref().context("devices missing")?;
             let (handle, w, h) = s.shared_texture;
             if handle == 0 || w == 0 || h == 0 {
                 continue;
@@ -1007,8 +1059,69 @@ impl D3D11Renderer {
         Ok(())
     }
 
+    /// (Bloxkeep) A liquid (Window::paint_liquid): its picture put on the card the first time, then drawn by its own
+    /// shader.
+    fn draw_liquid(&mut self, s: &PaintSurface, picture: &gpui::LiquidPicture, look: &gpui::LiquidLook) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        if self.liquid.is_none() {
+            self.liquid = Some(LiquidPipeline {
+                state: PipelineState::new(&devices.device, "liquid_pipeline", ShaderModule::Liquid, 1, create_blend_state(&devices.device)?)?,
+                sampler: create_liquid_sampler(&devices.device)?,
+            });
+        }
+        if !self.liquid_pictures.contains_key(&picture.id) {
+            let view = create_liquid_texture(devices, picture)?;
+            self.liquid_pictures.insert(picture.id, LiquidTexture { view, used: false });
+        }
+        let (Some(pipeline), Some(texture)) = (self.liquid.as_mut(), self.liquid_pictures.get_mut(&picture.id)) else {
+            return Ok(());
+        };
+        texture.used = true;
+        let instance = LiquidInstance {
+            bounds: s.bounds,
+            content_mask: s.content_mask.clone(),
+            corner_radii: s.corner_radii,
+            look: *look,
+        };
+        pipeline.state.update_buffer(&devices.device, &devices.device_context, slice::from_ref(&instance))?;
+        pipeline.state.draw_range_with_texture(
+            &devices.device_context,
+            slice::from_ref(&texture.view),
+            self.globals
+                .batch_params_buffer
+                .as_ref()
+                .context("batch params buffer missing")?,
+            slice::from_ref(&pipeline.sampler),
+            0,
+            1,
+        )
+    }
+
+    /// (Bloxkeep) A pill on its way out of its place (Window::paint_drop).
+    fn draw_drop(&mut self, s: &PaintSurface, look: &gpui::DropLook) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        if self.drop.is_none() {
+            self.drop = Some(PipelineState::new(&devices.device, "drop_pipeline", ShaderModule::Drop, 1, create_blend_state(&devices.device)?)?);
+        }
+        let Some(pipeline) = self.drop.as_mut() else { return Ok(()) };
+        let instance = DropInstance { bounds: s.bounds, content_mask: s.content_mask.clone(), look: *look };
+        pipeline.update_buffer(&devices.device, &devices.device_context, slice::from_ref(&instance))?;
+        pipeline.draw_range(
+            &devices.device_context,
+            self.globals
+                .batch_params_buffer
+                .as_ref()
+                .context("batch params buffer missing")?,
+            0,
+            1,
+        )
+    }
+
     /// (Bloxkeep) After a frame: shared textures it didn't paint are let go (their filler may have made new ones).
     fn finish_surfaces(&mut self) {
+        if !self.liquid_pictures.is_empty() {
+            self.liquid_pictures.retain(|_, t| std::mem::take(&mut t.used));
+        }
         if self.shared.is_empty() {
             return;
         }
@@ -1677,6 +1790,51 @@ fn create_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
     }
 }
 
+/// Smooth between pixels and between the picture's sizes, its edge going on past it.
+fn create_liquid_sampler(device: &ID3D11Device) -> Result<Option<ID3D11SamplerState>> {
+    let desc = D3D11_SAMPLER_DESC {
+        Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+        AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+        AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+        AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+        MaxAnisotropy: 1,
+        ComparisonFunc: D3D11_COMPARISON_ALWAYS,
+        MaxLOD: D3D11_FLOAT32_MAX,
+        ..Default::default()
+    };
+    let mut sampler = None;
+    unsafe { device.CreateSamplerState(&desc, Some(&mut sampler)) }?;
+    Ok(sampler)
+}
+
+/// The picture on the card with every smaller size of it.
+fn create_liquid_texture(devices: &DirectXRendererDevices, picture: &gpui::LiquidPicture) -> Result<Option<ID3D11ShaderResourceView>> {
+    let (w, h) = (picture.width, picture.height);
+    anyhow::ensure!(w > 0 && h > 0 && picture.bgra.len() >= w as usize * h as usize * 4, "a liquid's picture is short");
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 0,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32,
+    };
+    let mut texture = None;
+    let mut view = None;
+    unsafe {
+        devices.device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+        let texture: ID3D11Texture2D = texture.context("no texture for a liquid's picture")?;
+        devices.device_context.UpdateSubresource(&texture, 0, None, picture.bgra.as_ptr().cast(), w * 4, 0);
+        devices.device.CreateShaderResourceView(&texture, None, Some(&mut view))?;
+        devices.device_context.GenerateMips(view.as_ref().context("no view of a liquid's picture")?);
+    }
+    Ok(view)
+}
+
 #[inline]
 fn create_opaque_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
     let mut desc = D3D11_BLEND_DESC::default();
@@ -1888,6 +2046,8 @@ pub(crate) mod shader_resources {
         MonochromeSprite,
         SubpixelSprite,
         PolychromeSprite,
+        Liquid,
+        Drop,
     }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1932,6 +2092,10 @@ pub(crate) mod shader_resources {
             (ShaderModule::PolychromeSprite, ShaderStage::Fragment) => {
                 compiled_shader!("polychrome_sprite_ps")
             }
+            (ShaderModule::Liquid, ShaderStage::Vertex) => compiled_shader!("liquid_vs"),
+            (ShaderModule::Liquid, ShaderStage::Fragment) => compiled_shader!("liquid_ps"),
+            (ShaderModule::Drop, ShaderStage::Vertex) => compiled_shader!("drop_vs"),
+            (ShaderModule::Drop, ShaderStage::Fragment) => compiled_shader!("drop_ps"),
         };
         // The build script emits empty placeholders when it cannot run fxc.exe.
         anyhow::ensure!(

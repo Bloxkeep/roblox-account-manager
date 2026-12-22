@@ -2644,6 +2644,8 @@ impl Window {
                 if draw_in_progress() || busy {
                     log::debug!("deferring re-entrant window draw request");
                     deferred_force_render |= request_frame_options.force_render;
+                    // (Bloxkeep: a window woken only when asked is asked again.)
+                    invalidator.wake_platform();
                     #[cfg(feature = "profiler")]
                     profiler::journal::record_reentrant_frame_skipped(window_id, Instant::now());
                     return;
@@ -6887,6 +6889,69 @@ impl Window {
             shared_texture: (handle, width, height),
             tile,
             corner_radii,
+            own: None,
+        });
+    }
+
+    /// (Bloxkeep) Paints `picture` behind ribbed glass with a liquid over it, as `look` says, filling `bounds` rounded
+    /// at `corner_radii`. `look.size` is the size it is laid out at: a box of another size shows it scaled to cover it
+    /// from its middle (`look.middle`, `unit`, `picture` and `detail` are worked out here).
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    #[cfg(target_os = "windows")]
+    pub fn paint_liquid(&mut self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>, picture: Arc<crate::LiquidPicture>, mut look: crate::LiquidLook) {
+        use crate::PaintSurface;
+
+        self.invalidator.debug_assert_paint();
+        if bounds.size.width <= Pixels::ZERO || bounds.size.height <= Pixels::ZERO {
+            return;
+        }
+        let opacity = self.element_opacity() * look.opacity;
+        if opacity <= 0. {
+            return;
+        }
+        let scale = self.scale_factor();
+        let middle = bounds.center();
+        let fit = (f32::from(bounds.size.width) / look.size[0].max(1.)).max(f32::from(bounds.size.height) / look.size[1].max(1.));
+        look.middle = [f32::from(middle.x) * scale, f32::from(middle.y) * scale];
+        look.unit = 1. / (scale * fit);
+        look.opacity = opacity;
+        look.picture = [picture.width as f32, picture.height as f32];
+        // How many of the picture's pixels lie under one on the screen: the size of it to read.
+        let across = (look.picture[0] / look.size[0].max(1.)).min(look.picture[1] / look.size[1].max(1.));
+        look.detail = (across * look.unit).log2().max(0.);
+        let corner_radii = self.rounded_by_clips(bounds, corner_radii).clamp_radii_for_quad_size(bounds.size).scale(scale);
+        let bounds = self.snap_bounds(bounds);
+        let content_mask = self.snapped_content_mask();
+        self.next_frame.scene.insert_primitive(PaintSurface {
+            order: 0,
+            bounds,
+            content_mask,
+            shared_texture: (0, 0, 0),
+            tile: Bounds::default(),
+            corner_radii,
+            own: Some(crate::PaintOwn::Liquid { picture, look: Box::new(look) }),
+        });
+    }
+
+    /// (Bloxkeep) Paints a pill pulled out of its place (`DropLook`) with its shadow, all within `bounds`.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    #[cfg(target_os = "windows")]
+    pub fn paint_drop(&mut self, bounds: Bounds<Pixels>, mut look: crate::DropLook) {
+        self.invalidator.debug_assert_paint();
+        look.unit = 1. / self.scale_factor();
+        look.tint[3] *= self.element_opacity();
+        let bounds = self.snap_bounds(bounds);
+        let content_mask = self.snapped_content_mask();
+        self.next_frame.scene.insert_primitive(crate::PaintSurface {
+            order: 0,
+            bounds,
+            content_mask,
+            shared_texture: (0, 0, 0),
+            tile: Bounds::default(),
+            corner_radii: Corners::default(),
+            own: Some(crate::PaintOwn::Drop(look)),
         });
     }
 

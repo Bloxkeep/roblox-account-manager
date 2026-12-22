@@ -357,6 +357,11 @@ fn draw_wh(svg: &[u8], w: u32, h: u32) -> Option<RenderImage> {
     draw_fit(svg, w, h, true)
 }
 
+/// An SVG with a ground of its own drawn to cover `w`×`h`, as the card takes it (blue first).
+pub fn cover_bgra(svg: &str, w: u32, h: u32) -> Option<Vec<u8>> {
+    draw_wh(svg.as_bytes(), w, h).and_then(|p| p.as_bytes(0).map(|b| b.to_vec()))
+}
+
 /// `svg` drawn `w`×`h` in the middle: `cover` fills the box (its overflow cut off), else the whole picture fits in it.
 fn draw_fit(svg: &[u8], w: u32, h: u32, cover: bool) -> Option<RenderImage> {
     let tree = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default()).ok()?;

@@ -31,6 +31,11 @@ use crate::{
 mod corner;
 mod cards;
 mod one_game;
+
+/// A country's name from its two-letter code, in the app's language.
+pub fn country_name(root: &Root, cc: &str) -> String {
+    one_game::country(root, cc)
+}
 mod news;
 mod prices;
 pub(crate) use corner::*;

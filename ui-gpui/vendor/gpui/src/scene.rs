@@ -1262,6 +1262,109 @@ pub struct PaintSurface {
     pub tile: Bounds<crate::DevicePixels>,
     #[cfg(target_os = "windows")]
     pub corner_radii: Corners<ScaledPixels>,
+    /// (Bloxkeep) Drawn by a shader of its own instead of from a shared texture.
+    #[cfg(target_os = "windows")]
+    pub own: Option<PaintOwn>,
+}
+
+/// (Bloxkeep) What a shader of its own draws in a surface's place.
+#[derive(Clone, Debug)]
+pub enum PaintOwn {
+    /// A picture behind ribbed glass with a liquid running in a tube over it (Window::paint_liquid).
+    Liquid {
+        /// The picture.
+        picture: std::sync::Arc<LiquidPicture>,
+        /// How it looks at this moment.
+        look: Box<LiquidLook>,
+    },
+    /// A pill pulled out of its place (Window::paint_drop).
+    Drop(DropLook),
+}
+
+/// (Bloxkeep) shaders.hlsl › Drop, past its box: see the notes there. All in the window's logical pixels.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct DropLook {
+    pub at: [f32; 2],
+    pub half_size: [f32; 2],
+    pub rest_at: [f32; 2],
+    pub rest_half: [f32; 2],
+    pub tint: [f32; 4],
+    pub radius: f32,
+    pub neck: f32,
+    /// Set by `paint_drop`.
+    pub unit: f32,
+    pub open: f32,
+    pub off: f32,
+    pub light: f32,
+    /// The page under it is light (0 or 1): a softer shadow.
+    pub day: f32,
+    pub pad: f32,
+}
+
+/// (Bloxkeep) A liquid's picture: rows of BGRA from the top, packed. Put on the card once and kept there while it is
+/// painted; `id` tells it from the others.
+pub struct LiquidPicture {
+    /// Its number, no two alike.
+    pub id: u64,
+    /// Pixels across.
+    pub width: u32,
+    /// Pixels down.
+    pub height: u32,
+    /// Its pixels.
+    pub bgra: Box<[u8]>,
+}
+
+impl std::fmt::Debug for LiquidPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LiquidPicture({}, {}x{})", self.id, self.width, self.height)
+    }
+}
+
+impl LiquidPicture {
+    /// A picture of `width` × `height` with its pixels.
+    pub fn new(width: u32, height: u32, bgra: Box<[u8]>) -> Self {
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self { id: COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), width, height, bgra }
+    }
+}
+
+/// (Bloxkeep) shaders.hlsl › Liquid, past its box: see the notes there. Lengths are in the box's own units.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct LiquidLook {
+    /// The box's middle on the screen and a pixel's length in its units: set by `paint_liquid`.
+    pub middle: [f32; 2],
+    pub unit: f32,
+    pub opacity: f32,
+    pub size: [f32; 2],
+    pub picture: [f32; 2],
+    pub anchor: [f32; 4],
+    pub light_color: [f32; 3],
+    pub reach: f32,
+    pub deep_color: [f32; 3],
+    pub speed: f32,
+    pub shade_color: [f32; 3],
+    pub time: f32,
+    pub tube: [f32; 3],
+    pub bad: f32,
+    pub waves: [[f32; 4]; 3],
+    pub marks: [f32; 4],
+    pub fills: [f32; 4],
+    pub pops: [f32; 4],
+    pub station: f32,
+    pub good_until: f32,
+    pub clear: f32,
+    pub on: f32,
+    pub tube_half: f32,
+    pub flow: f32,
+    pub row: f32,
+    pub pull: f32,
+    pub bar: f32,
+    pub detail: f32,
+    pub pad: [f32; 2],
 }
 
 impl From<PaintSurface> for Primitive {

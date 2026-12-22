@@ -263,9 +263,9 @@ pub fn layer() -> impl IntoElement {
 }
 
 /// Whether something over a place keeps the mouse from its middle and hides it (a dialog's backdrop, a menu): its motion
-/// stands then. An open status-bar card's see-through room around it hides nothing (shell/capsule.rs).
+/// stands then.
 fn covered(window: &Window, hitbox: HitboxId, at: Point<Pixels>) -> bool {
-    !window.hitbox_reached(hitbox, at) && !crate::shell::capsule::only_away_over(at)
+    !window.hitbox_reached(hitbox, at)
 }
 
 /// `f` painted inside each of `rounded` (outermost first), as it would be where its place lies.

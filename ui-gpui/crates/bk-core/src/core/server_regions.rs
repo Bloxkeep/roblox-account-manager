@@ -16,6 +16,16 @@ use serde_json::Value;
 use crate::core::base::Cancel;
 use crate::core::log;
 
+/// The same without asking anyone: Some(what is known of the address, None in it when it can't be told), None when
+/// `region_of` would have to ask.
+pub fn region_known(ip: &str) -> Option<Option<(String, String)>> {
+    let block = ip.rsplit_once('.')?.0;
+    if let Some((_, cc, city)) = TABLE.iter().find(|(b, _, _)| *b == block) {
+        return Some(Some((cc.to_string(), city.to_string())));
+    }
+    LOOKED.lock().unwrap_or_else(|p| p.into_inner()).get(block).cloned()
+}
+
 /// (country code, city) for a server's address, None when it can't be told.
 pub fn region_of(ip: &str) -> Option<(String, String)> {
     let parts: Vec<&str> = ip.split('.').collect();

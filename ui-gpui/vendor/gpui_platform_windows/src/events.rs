@@ -535,7 +535,14 @@ impl WindowsWindowInner {
         button: MouseButton,
         lparam: LPARAM,
     ) -> Option<isize> {
-        unsafe { ReleaseCapture().log_err() };
+        // Bloxkeep: the mouse stays this window's while any button is still down. A right click in the middle of a drag
+        // used to give it up, and the drag's own end, over another window, was never heard.
+        let held = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
+            .into_iter()
+            .any(|key| unsafe { GetKeyState(key.0 as i32) < 0 });
+        if !held {
+            unsafe { ReleaseCapture().log_err() };
+        }
 
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);
@@ -1418,6 +1425,7 @@ impl WindowsWindowInner {
             // re-invalidates every window on each vsync (see
             // `begin_vsync_thread`), so the deferred frame still gets drawn,
             // at most one vsync late.
+            self.state.frame_demand.asked.store(true, std::sync::atomic::Ordering::Release);
             unsafe { ValidateRect(Some(handle), None).ok().log_err() };
             return Some(0);
         };

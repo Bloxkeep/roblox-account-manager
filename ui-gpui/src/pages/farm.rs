@@ -485,6 +485,109 @@ pub(crate) fn preview(root: &Root, rows: &[(i64, &Account)], name: &str, kind: K
     Preview { total, from, each: each.into_iter().map(|(_, w, v)| (w, v)).collect() }
 }
 
+/// BLOXKEEP_SHOT_FARM: made-up numbers for a shot's accounts.
+#[cfg(feature = "shot")]
+pub(crate) fn seed_shot(root: &Root) {
+    if std::env::var("BLOXKEEP_SHOT_FARM").is_err() || SEEDED.with(Cell::get) {
+        return;
+    }
+    let users: Vec<(i64, String)> = root.accounts().iter().filter(|a| user_of(a) > 0).take(8).map(|a| (user_of(a), acc::label(a))).collect();
+    // (The accounts come a moment after the first frame.)
+    if !users.is_empty() {
+        SEEDED.with(|x| x.set(true));
+        let place = root.accounts().iter().find_map(acc::game_place).unwrap_or(0);
+        game_stats::seed_demo(&users, place);
+        game_stats::setup::seed_demo(if place > 0 { place } else { 1 });
+        let ids: Vec<i64> = users.iter().map(|(u, _)| *u).collect();
+        game_stats::items::seed_demo(&game_stats::game_key(place, ""), &ids);
+    }
+}
+
+/// One of a game's numbers in short, for the desktop widgets.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Figure {
+    pub key: String,
+    pub stat: String,
+    pub game: String,
+    pub icon: String,
+    pub label: String,
+    pub value: String,
+    /// What it moved by over the last day, and whether that is up; None while there is nothing to compare with.
+    pub change: Option<(String, bool)>,
+    /// The same number as a day ago.
+    pub still: bool,
+    /// Its line over the last day, or since it was first read: 0 its lowest, 1 its highest.
+    pub line: Vec<f32>,
+}
+
+/// Points along a widget's line.
+const FIGURE_N: usize = 48;
+
+/// What the player picked last on this page: the game and its number.
+pub(crate) fn picked(root: &Root) -> (Option<&str>, Option<&str>) {
+    (root.farm.game.as_deref(), root.farm.pick.as_deref())
+}
+
+/// Opens a game's page on a number.
+pub(crate) fn open_stat(r: &mut Root, key: &str, stat: &str) {
+    r.farm.game = Some(key.to_owned());
+    r.farm.pick = Some(stat.to_owned());
+    r.farm.tab = 0;
+    r.farm.page = 0;
+    r.farm.hover = None;
+    crate::pages::farm_hub::go(r, crate::pages::farm_hub::View::Stats);
+    r.go(crate::pages::Page::Farm);
+}
+
+/// The number a widget shows: the one picked on this page, else `kept` (game, number), else the first money of the first
+/// game that has numbers. None when no game has any.
+pub(crate) fn figure(root: &Root, kept: Option<(&str, &str)>) -> Option<Figure> {
+    let (game, stat) = picked(root);
+    let game = game.or(kept.map(|k| k.0));
+    game_stats::with(|store| {
+        let mut games = games(root, store);
+        games.retain(|g| Some(g.key.as_str()) == game || !(g.hidden || g.muted));
+        // (A stable sort: the picked one first, the rest as the page lists them.)
+        games.sort_by_key(|g| Some(g.key.as_str()) != game);
+        games.iter().find_map(|g| {
+            let rows: Vec<(i64, &Account)> = store.games.get(&g.key)?.iter().map(|(u, a)| (*u, a)).collect();
+            let place = page_place(store.games.get(&g.key)?);
+            let shapes = Shapes::of(place);
+            // (A time left runs down each second: no number for a widget.)
+            let mut names: Vec<(String, Kind)> = stat_names(&rows).into_iter().filter(|(n, k)| !matches!(k, Kind::Text | Kind::Time) && shapes.card(n)).collect();
+            let order = crate::pages::farm_hub::page_order(place);
+            names.sort_by_key(|(n, _)| order.iter().position(|o| o == n).unwrap_or(usize::MAX));
+            let named = |want: Option<&str>| want.and_then(|w| names.iter().find(|(n, _)| n == w));
+            let (name, kind) = named(stat)
+                .or_else(|| named(kept.filter(|k| k.0 == g.key).map(|k| k.1)))
+                .or_else(|| names.iter().find(|(_, k)| *k == Kind::Currency))
+                .or(names.first())?;
+            let agg = shapes.agg(name);
+            let now = crate::time::now_secs();
+            let of = || rows.iter().filter_map(|(_, a)| a.stat(name)).filter(|s| s.numeric());
+            let first = of().filter_map(|s| s.points.first().map(|p| p.0)).min().unwrap_or(now);
+            let line = total_line(&rows, name, *kind, agg, first.max(now - 86_400), now, FIGURE_N);
+            let best = *kind == Kind::Progress && agg == Agg::Auto;
+            let value = if best { line.iter().rev().flatten().next().copied() } else { None }.or_else(|| total_with(&rows, name, *kind, agg))?;
+            let start = if best { line.iter().flatten().next().copied() } else { game_stats::span_start(of(), now - 86_400, agg, *kind) };
+            let moved = start.filter(|_| of().any(|s| s.points.len() > 1)).map(|s| value - s);
+            let (lo, hi) = line.iter().flatten().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+            let max = of().map(|s| s.max).fold(0., f64::max);
+            Some(Figure {
+                key: g.key.clone(),
+                stat: name.clone(),
+                game: crate::pages::home::clean(&g.name),
+                icon: g.icon.clone().unwrap_or_default(),
+                label: total_label(root, name, *kind, agg),
+                value: as_kind(value, *kind, max),
+                change: moved.filter(|d| d.abs() >= 1e-9).map(|d| (signed(d), d > 0.)),
+                still: moved.is_some_and(|d| d.abs() < 1e-9),
+                line: line.iter().flatten().map(|v| if hi - lo < 1e-9 { 0.5 } else { ((v - lo) / (hi - lo)) as f32 }).collect(),
+            })
+        })
+    })
+}
+
 /// The place on the rail: the games' column at the left (its title over it) and the game's page beside it, which
 /// scrolls; on a narrow window the column is a list over the page.
 pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
@@ -493,18 +596,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let _ = this.update(cx, |r, cx| watch(r, cx));
     });
     #[cfg(feature = "shot")]
-    if std::env::var("BLOXKEEP_SHOT_FARM").is_ok() && !SEEDED.with(Cell::get) {
-        let users: Vec<(i64, String)> = root.accounts().iter().filter(|a| user_of(a) > 0).take(8).map(|a| (user_of(a), acc::label(a))).collect();
-        // (The accounts come a moment after the first frame.)
-        if !users.is_empty() {
-            SEEDED.with(|x| x.set(true));
-            let place = root.accounts().iter().find_map(acc::game_place).unwrap_or(0);
-            game_stats::seed_demo(&users, place);
-            game_stats::setup::seed_demo(if place > 0 { place } else { 1 });
-            let ids: Vec<i64> = users.iter().map(|(u, _)| *u).collect();
-            game_stats::items::seed_demo(&game_stats::game_key(place, ""), &ids);
-        }
-    }
+    seed_shot(root);
 
     const SIDE_X: f32 = 28.;
     let side = width >= 860.;

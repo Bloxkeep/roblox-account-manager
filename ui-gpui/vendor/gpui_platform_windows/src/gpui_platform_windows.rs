@@ -33,7 +33,7 @@ pub(crate) use vsync::*;
 pub(crate) use window::*;
 pub(crate) use wrapper::*;
 
-pub use platform::WindowsPlatform;
+pub use platform::{WindowsPlatform, draw_when_asked};
 #[cfg(feature = "d3d11")]
 pub use gpui_renderer_d3d11::d3d11_device;
 
