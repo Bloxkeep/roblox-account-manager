@@ -26,9 +26,14 @@ use bk_base::packs::{self, Stand, Want};
 use gpui_kit::*;
 use serde_json::Value;
 
-/// An effect the app knows: its names, the file its drawings come in, and its still (a WebP, as the picker shows it).
+mod room;
+pub use room::room;
+
+/// An effect or a painted room the app knows: its names, the file its drawings come in, and its still (a WebP, as the
+/// picker shows it).
 pub struct Fx {
     id: &'static str,
+    room: bool,
     en: &'static str,
     vi: &'static str,
     pack: Want,
@@ -47,7 +52,21 @@ const STILL_AT: f32 = 0.7;
 
 /// The ids of the effects, in order.
 pub fn ids() -> impl Iterator<Item = &'static str> {
-    FX.iter().map(|e| e.id)
+    FX.iter().filter(|e| !e.room).map(|e| e.id)
+}
+
+/// The ids of the painted rooms, in order.
+pub fn rooms() -> impl Iterator<Item = &'static str> {
+    FX.iter().filter(|e| e.room).map(|e| e.id)
+}
+
+pub fn is_room(id: &str) -> bool {
+    fx(id).is_some_and(|e| e.room)
+}
+
+/// Whether its drawings come in a pack (an effect or a painted room).
+pub fn is_packed(id: &str) -> bool {
+    fx(id).is_some()
 }
 
 fn fx(id: &str) -> Option<&'static Fx> {
@@ -55,7 +74,7 @@ fn fx(id: &str) -> Option<&'static Fx> {
 }
 
 pub fn is_effect(id: &str) -> bool {
-    fx(id).is_some()
+    fx(id).is_some_and(|e| !e.room)
 }
 
 /// The effect's name in `lang` ("vi" for Vietnamese, else English), from the list.
@@ -211,7 +230,13 @@ impl Effect {
 /// knows was read, so there is nothing more to read; else an older drawing stands in until that file is here.
 enum Got {
     Reading,
-    Read { effect: Option<Arc<Effect>>, whole: bool },
+    Read { effect: Option<Arc<Drawn>>, whole: bool },
+}
+
+/// What a pack holds.
+enum Drawn {
+    Effect(Effect),
+    Room(room::Room),
 }
 
 #[derive(Default)]
@@ -234,7 +259,7 @@ thread_local! {
     static THUMBS: RefCell<HashMap<String, Arc<Image>>> = RefCell::new(HashMap::new());
 }
 
-fn effect(id: &str, cx: &mut App) -> Option<Arc<Effect>> {
+fn loaded(id: &str, cx: &mut App) -> Option<Arc<Drawn>> {
     let e = fx(id)?;
     let here = packs::stand(&e.pack) == Stand::Here;
     match cx.default_global::<Loaded>().0.get(e.id) {
@@ -438,6 +463,9 @@ impl Sprite {
                 out.copy_within(top..top + row, top + q * row);
             }
         }
+        if scale == 1 {
+            tint_clear(&mut out, w as usize);
+        }
         out
     }
 
@@ -460,9 +488,13 @@ impl Sprite {
     }
 }
 
-/// The effect read from its pack: sprites cut into frames, layers parsed.
-fn read(pack: &[u8]) -> Option<Effect> {
+fn read(pack: &[u8]) -> Option<Drawn> {
     let files = packs::files(pack)?;
+    if files.iter().any(|f| f.0 == "room.json") { room::Room::read(&files).map(Drawn::Room) } else { read_effect(&files).map(Drawn::Effect) }
+}
+
+/// The effect read from its pack's files: sprites cut into frames, layers parsed.
+fn read_effect(files: &[(String, &[u8])]) -> Option<Effect> {
     let json: Value = serde_json::from_slice(files.iter().find(|f| f.0 == "effect.json")?.1).ok()?;
     let pixel = json.get("style").and_then(|s| s.as_str()) == Some("pixel");
     let layers = |k: &str| -> Vec<Layer> { json.get(k).and_then(|l| l.as_array()).map(|l| l.iter().filter_map(layer).collect()).unwrap_or_default() };
@@ -609,11 +641,7 @@ fn put(window: &mut Window, sp: &Sprite, frame: usize, flip: bool, c: (f32, f32)
     let k = dh / sp.fh as f32;
     let (l, t, w, h) = sp.area(frame, flip);
     let b = Bounds::new(point(px(c.0 - sp.fw as f32 * k / 2. + l as f32 * k), px(c.1 - dh / 2. + t as f32 * k)), size(px(w as f32 * k), px(h as f32 * k)));
-    // Shown on whole screen pixels inside the clear edge: a frame's box differs from the next one's, and a box off the
-    // screen's pixels is moved onto them, which would shake a part that stands still.
-    let sf = window.scale_factor();
-    let (up, down) = (|v: Pixels| px((f32::from(v) * sf).ceil() / sf), |v: Pixels| px((f32::from(v) * sf).floor() / sf));
-    let whole = Bounds::from_corners(point(up(b.left()), up(b.top())), point(down(b.right()), down(b.bottom())));
+    let whole = inside(b, k, window);
     // (Out of the box: none either.)
     if !whole.intersects(&clip) {
         return;
@@ -622,6 +650,43 @@ fn put(window: &mut Window, sp: &Sprite, frame: usize, flip: bool, c: (f32, f32)
     window.with_element_opacity(Some(alpha), |win| {
         let _ = win.paint_image(clip.intersect(&whole), b, Corners::default(), pic, 0, false);
     });
+}
+
+/// Gives the clear pixels next to a drawn one its colour (still clear). Enlarged, a picture's pixels are mixed with
+/// their neighbours, colour apart from alpha: against a clear black one the edges of what is drawn come out dark.
+fn tint_clear(px: &mut [u8], w: usize) {
+    let h = px.len() / 4 / w;
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * w + x) * 4;
+            if px[o + 3] != 0 {
+                continue;
+            }
+            // (Only drawn pixels are read and only clear ones written, so the order doesn't matter.)
+            let mut near: Option<usize> = None;
+            for ny in y.saturating_sub(1)..(y + 2).min(h) {
+                for nx in x.saturating_sub(1)..(x + 2).min(w) {
+                    let n = (ny * w + nx) * 4;
+                    if px[n + 3] > near.map_or(0, |b| px[b + 3]) {
+                        near = Some(n);
+                    }
+                }
+            }
+            if let Some(n) = near {
+                px.copy_within(n..n + 3, o);
+            }
+        }
+    }
+}
+
+/// What to show of a frame's picture painted over `b`, each of its pixels `k` wide: whole screen pixels inside its clear
+/// edge. (A frame's box differs from the next one's, and a box off the screen's pixels is moved onto them, which would
+/// shake a part that stands still; and the outer half of its outermost pixels, enlarged, mixes with whatever picture
+/// lies next to it on the graphics card.)
+fn inside(b: Bounds<Pixels>, k: f32, window: &Window) -> Bounds<Pixels> {
+    let (sf, half) = (window.scale_factor(), k / 2.);
+    let (up, down) = (|v: Pixels| px(((f32::from(v) + half) * sf).ceil() / sf), |v: Pixels| px(((f32::from(v) - half) * sf).floor() / sf));
+    Bounds::from_corners(point(up(b.left()), up(b.top())), point(down(b.right()), down(b.bottom())))
 }
 
 /// Channel `i` of `keys` at time `t`: a monotone cubic through the keys (Fritsch–Carlson), so a sprite crossing several
@@ -727,8 +792,10 @@ pub fn sweep(cx: &mut App) {
 }
 
 /// Pictures the window's atlas no longer has (the graphics device was made again): made anew when next drawn.
-pub fn lost(lost: &[ImageId]) {
+pub fn lost(lost: &[ImageId], cx: &mut App) {
     PICS.with(|p| p.borrow_mut().retain(|_, (pic, _)| !lost.contains(&pic.id)));
+    // (A room's still picture is kept on the graphics card alone: the room is read again.)
+    cx.default_global::<Loaded>().0.retain(|_, got| !matches!(got, Got::Read { effect: Some(d), .. } if matches!(&**d, Drawn::Room(r) if r.holds(lost))));
 }
 
 /// The effect `id` drawn over the box it is given (the whole of it, from its top left). `moving`: it plays; else it
@@ -750,14 +817,15 @@ pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Opti
     let seed = key.bytes().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3));
     {
         crate::motion::here(move |bounds, _, window, cx| {
-            let Some(e) = effect(id, cx) else { return false };
+            let Some(shown) = loaded(id, cx) else { return false };
+            let Drawn::Effect(e) = &*shown else { return false };
             DRAWN.with(|d| d.borrow_mut().insert(id, Instant::now()));
             let clock = if moving { crate::motion::clock(cx) } else { None };
             // (A shot stands an effect at a set moment: the middle of its intro, or of a play of its loop.)
             #[cfg(feature = "shot")]
             let clock = match std::env::var("BLOXKEEP_SHOT_FX").as_deref() {
-                Ok("intro") => return { paint_at(&e, e.intro_end * 0.6, seed, bounds, wide, round, window); false },
-                Ok("loop") => return { paint_at(&e, e.intro_end + e.rest + e.play * 0.5, seed, bounds, wide, round, window); false },
+                Ok("intro") => return { paint_at(e, e.intro_end * 0.6, seed, bounds, wide, round, window); false },
+                Ok("loop") => return { paint_at(e, e.intro_end + e.rest + e.play * 0.5, seed, bounds, wide, round, window); false },
                 _ => clock,
             };
             let t = match clock {
@@ -774,7 +842,7 @@ pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Opti
             let radii = Corners { top_left: px(round), top_right: px(round), bottom_right: px(0.), bottom_left: px(0.) };
             // (Only the banner-shaped band shows, as the banner would.)
             let shown = place.intersect(&bounds);
-            window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(&e, t, seed, place, shown, win));
+            window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(e, t, seed, place, shown, win));
             // (Resting between plays: nothing to draw until the next one, so no frame is asked for until then.)
             if clock.is_some() && t >= e.intro_end {
                 if let Err(left) = e.after_intro(t) {

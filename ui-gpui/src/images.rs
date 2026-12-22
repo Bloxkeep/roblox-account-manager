@@ -264,7 +264,7 @@ pub fn init(cx: &mut App) {
                 cx.update(|cx| {
                     self::lost(&lost, cx);
                     crate::scene::lost(&lost, cx);
-                    crate::effect::lost(&lost);
+                    crate::effect::lost(&lost, cx);
                     // (Drawn from a file or address, `img(path)`: gpui's img.rs.)
                     gpui_kit::forget_lost_resources(&lost, cx);
                     cx.refresh_windows();

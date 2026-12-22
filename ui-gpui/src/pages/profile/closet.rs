@@ -45,29 +45,61 @@ pub(super) fn room_picture(room: &str, backdrop: &str, w: f32, h: f32, cx: &mut 
         let (src, key) = (!backdrop.is_empty()).then(|| images::pic_pair(backdrop, w, h, cx)).flatten()?;
         return Some(div().absolute().inset_0().child(fade_in(img(src).size_full().object_fit(ObjectFit::Cover), &key)).into_any_element());
     }
-    if crate::pixel_room::is_pixel(room) {
-        return crate::pixel_room::view(room, true, cx);
+    if let Some(pic) = moving_room(room, true, cx) {
+        return Some(pic);
+    }
+    if !is_drawn(room) {
+        return None;
     }
     let pic = crate::scene::thumb(&deco::room_file(room), c(RAISED_2), None, ROOM_BIG.0, ROOM_BIG.1, cx)?;
     Some(img(ImageSource::Render(pic)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).into_any_element())
 }
 
-/// A theme's name in the language shown: an effect's words are pf.fx.<id>, or its own file's name until it has them.
+/// Whether the room is a still picture drawn as scenes/room-<id>.svg.
+fn is_drawn(room: &str) -> bool {
+    room != "none" && room != "roblox" && !crate::pixel_room::is_pixel(room) && !crate::effect::is_room(room)
+}
+
+/// A room that lives, pixel or painted: its parts playing when `moving`, else still. None for the others, and while a
+/// pixel one is read.
+fn moving_room(room: &str, moving: bool, cx: &mut Context<Root>) -> Option<AnyElement> {
+    match crate::effect::rooms().find(|r| *r == room) {
+        Some(id) => crate::effect::room(id, moving),
+        None => crate::pixel_room::view(room, moving, cx),
+    }
+}
+
+/// A room's name in the language shown.
+fn room_name(root: &Root, id: &str) -> String {
+    if crate::effect::is_room(id) { packed_name(root, id) } else { root.tr(&format!("pf.room.{id}")) }
+}
+
+/// An effect's or a painted room's name: its words are pf.fx.<id>, or its own file's name until it has them.
+fn packed_name(root: &Root, id: &str) -> String {
+    let key = format!("pf.fx.{id}");
+    if root.i18n.has(&key) { root.tr(&key) } else { crate::effect::name(id, root.i18n.vietnamese).unwrap_or_else(|| id.to_owned()) }
+}
+
+/// A theme's name in the language shown.
 fn theme_name(root: &Root, id: &str) -> String {
     if crate::effect::is_effect(id) {
-        let key = format!("pf.fx.{id}");
-        if root.i18n.has(&key) {
-            return root.tr(&key);
-        }
-        return crate::effect::name(id, root.i18n.vietnamese).unwrap_or_else(|| id.to_owned());
+        return packed_name(root, id);
     }
     root.tr(&format!("pf.deco.t.{id}"))
 }
 
-/// An effect's drawings on their way, or why they didn't come with Try again: on the banner and the card that would
+/// Asks for the drawings of what is worn (the theme, the room) and says how that stands, one of them at a time.
+pub(super) fn get_note(root: &Root, theme: &'static str, room: &'static str, at: &'static str, cx: &mut Context<Root>) -> Option<AnyElement> {
+    // (A drawn room and an effect may share an id: "arcade".)
+    let worn = [Some(theme), Some(room).filter(|r| crate::effect::is_room(r))];
+    worn.into_iter().flatten().for_each(crate::effect::wear);
+    worn.into_iter().flatten().find_map(|id| effect_note(root, id, at, cx))
+}
+
+/// An effect's or a painted room's drawings on their way, or why they didn't come with Try again: on the banner and the card that would
 /// show it. None while something plays (an older drawing of it stands in), or when there is nothing to say.
-pub(super) fn effect_note(root: &Root, id: &'static str, at: &'static str, cx: &mut Context<Root>) -> Option<AnyElement> {
-    if !crate::effect::is_effect(id) || crate::effect::plays(id, cx) {
+fn effect_note(root: &Root, id: &'static str, at: &'static str, cx: &mut Context<Root>) -> Option<AnyElement> {
+    if !crate::effect::is_packed(id) || crate::effect::plays(id, cx) {
         return None;
     }
     let (words, failed) = match crate::effect::stand(id) {
@@ -118,10 +150,10 @@ pub(super) fn effect_note(root: &Root, id: &'static str, at: &'static str, cx: &
     )
 }
 
-/// The corner of an effect's tile whose drawings aren't on this PC: how much there is to get, how far it is, or that a
+/// The corner of an effect's or a painted room's tile whose drawings aren't on this PC: how much there is to get, how far it is, or that a
 /// press tries again.
 fn tile_get(root: &Root, id: &str) -> Option<AnyElement> {
-    if !crate::effect::is_effect(id) {
+    if !crate::effect::is_packed(id) {
         return None;
     }
     let (sign, words) = match crate::effect::stand(id) {
@@ -130,7 +162,7 @@ fn tile_get(root: &Root, id: &str) -> Option<AnyElement> {
         Stand::Coming(pct) => ("download", format!("{pct}%")),
         Stand::Failed(_) => ("refresh", root.tr("pf.fxGet.again")),
     };
-    Some(tag(sign, words).right(px(6.)).top(px(6.)).into_any_element())
+    Some(tag(sign, words).right(px(6.)).bottom(px(6.)).into_any_element())
 }
 
 /// The ring worn now: the Roblox frame when they wear one and never picked.
@@ -239,24 +271,29 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
         }
         _ => {
             let picked = deco::pick(user);
-            for (i, &id) in deco::ROOMS.iter().enumerate() {
-                let name = root.tr(&format!("pf.room.{id}"));
+            for (i, id) in deco::room_ids().into_iter().enumerate() {
+                let name = room_name(root, id);
                 if (id == "roblox" && p.backdrop.is_empty()) || !found(&name) || !shown_from(id == "roblox") {
                     continue;
                 }
                 let on = picked.room == id;
                 let backdrop = (id == "roblox").then(|| images::pic_pair(&p.backdrop, tile_w, tile_w * 0.58, cx)).flatten();
-                let pixel = crate::pixel_room::is_pixel(id).then(|| crate::pixel_room::view(id, on || hover == Some(i), cx)).flatten();
-                let pic = (id != "none" && id != "roblox" && !crate::pixel_room::is_pixel(id)).then(|| crate::scene::thumb(&deco::room_file(id), c(RAISED_2), None, ROOM_TILE.0, ROOM_TILE.1, cx)).flatten();
+                // (A painted room plays under the mouse only when its drawings are here: they are got when it is picked.)
+                let painted = crate::effect::is_room(id);
+                let live = moving_room(id, (on || hover == Some(i)) && (!painted || crate::effect::stand(id) == Stand::Here), cx);
+                let pic = is_drawn(id).then(|| crate::scene::thumb(&deco::room_file(id), c(RAISED_2), None, ROOM_TILE.0, ROOM_TILE.1, cx)).flatten();
                 let pic = div().relative().size_full().bg(c(RAISED_2)).flex().items_center().justify_center()
-                    .children(pixel)
+                    .children(live)
                     .when(id == "none", |d| d.child(icon("x", 22., c(MUTED))))
                     .when_some(pic, |d, p| d.child(img(ImageSource::Render(p)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
                     .when_some(backdrop, |d, (src, _)| d.child(img(src).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)));
                 // (A room takes off a theme that is a whole place: it would cover the room.)
                 let place_worn = !picked.season && picked.theme != "none" && !deco::over_room(picked.theme);
                 let note = (id != "none" && place_worn).then(|| root.tr("pf.closet.replacesTheme").replace("{theme}", &theme_name(root, picked.theme)));
-                grid.push(tile(tab, i, tile_w, on, id == "roblox", name, note, None, pic, cx, move |user| {
+                grid.push(tile(tab, i, tile_w, on, id == "roblox", name, note, painted.then(|| tile_get(root, id)).flatten(), pic, cx, move |user| {
+                    if painted {
+                        crate::effect::get_now(id);
+                    }
                     let was = deco::pick(user);
                     let theme = if id != "none" && !was.season && !deco::over_room(was.theme) { "none" } else { was.theme };
                     deco::keep(user, deco::Pick { room: id, theme, ..was });
@@ -431,8 +468,7 @@ fn deco_rows(root: &Root, user: i64, cx: &mut Context<Root>) -> AnyElement {
 fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> AnyElement {
     let (theme, _) = deco::shown(user);
     let picked = deco::pick(user);
-    crate::effect::wear(theme);
-    let note = effect_note(root, theme, "pf-closet-fx-again", cx);
+    let note = get_note(root, theme, picked.room, "pf-closet-fx-again", cx);
     let ring = ring_now(user, !p.framed.is_empty());
     let top_h = (w * 0.78).round();
     let av = (top_h * 0.5).round();
@@ -471,8 +507,8 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
                 cx.notify();
             }))
     };
-    let small_pixel = crate::pixel_room::is_pixel(picked.room).then(|| crate::pixel_room::view(picked.room, false, cx)).flatten();
-    let small_room = (picked.room != "none" && picked.room != "roblox" && !crate::pixel_room::is_pixel(picked.room)).then(|| crate::scene::thumb(&deco::room_file(picked.room), c(RAISED_2), None, ROOM_TILE.0, ROOM_TILE.1, cx)).flatten();
+    let small_live = moving_room(picked.room, false, cx);
+    let small_room = is_drawn(picked.room).then(|| crate::scene::thumb(&deco::room_file(picked.room), c(RAISED_2), None, ROOM_TILE.0, ROOM_TILE.1, cx)).flatten();
     let big_room = room_picture(picked.room, &p.backdrop, w, top_h, cx);
     let on_room = big_room.is_some();
     let small_backdrop = (picked.room == "roblox" && !p.backdrop.is_empty()).then(|| images::pic_pair(&p.backdrop, 40., 40., cx)).flatten();
@@ -533,10 +569,10 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
                 .child(worn(
                     2,
                     "pf.closet.room",
-                    root.tr(&format!("pf.room.{}", picked.room)),
+                    room_name(root, picked.room),
                     div().size_full().flex().items_center().justify_center()
                         .when(picked.room == "none", |d| d.child(icon("x", 16., c(MUTED))))
-                        .children(small_pixel)
+                        .children(small_live)
                         .when_some(small_room, |d, p| d.child(img(ImageSource::Render(p)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
                         .when_some(small_backdrop, |d, (src, _)| d.child(img(src).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
                         .into_any_element(),

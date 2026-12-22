@@ -1,0 +1,194 @@
+//! The painted rooms: a still picture of a room (room.json's `w` × `h`, back.webp) and the small parts of it that live
+//! (a fire, rain on a pane, land passing a window), each its own strip of frames with its own pace. They come in packs
+//! as the effects do, and share their frames' pictures, their list and their keeping (effect.rs).
+use super::*;
+
+/// The pixels of its other end a sliding picture has past each end.
+const JOIN: u32 = 2;
+
+/// A picture that slides end to end, its ends each carrying on into the other: where two meet, the pixels are mixed
+/// with those that follow, not with a clear edge.
+fn joined(strip: &image::RgbaImage, frames: u32) -> image::RgbaImage {
+    let (w, h) = (strip.width() / frames, strip.height());
+    let wide = w + 2 * JOIN;
+    image::RgbaImage::from_fn(wide * frames, h, |x, y| *strip.get_pixel(x / wide * w + (x % wide + w - JOIN % w) % w, y))
+}
+
+pub struct Room {
+    w: f32,
+    h: f32,
+    back: Arc<RenderImage>,
+    sprites: Vec<Sprite>,
+    /// In the order they are painted.
+    parts: Vec<Part>,
+    /// How often it is drawn: at its quickest part's pace, or thirty times a second when something slides by.
+    step: Duration,
+}
+
+struct Part {
+    sprite: usize,
+    /// Its top left corner in the room's picture, and how much larger than its file it shows.
+    x: f32,
+    y: f32,
+    scale: f32,
+    /// It plays without a break from `delay` on, or once every so many seconds (hidden between).
+    every: Option<f32>,
+    delay: f32,
+    opacity: f32,
+    /// How far it slides in a second (left below 0), its picture end to end; and the only box it is seen in.
+    scroll: f32,
+    clip: Option<[f32; 4]>,
+}
+
+impl Room {
+    pub(super) fn holds(&self, lost: &[ImageId]) -> bool {
+        lost.contains(&self.back.id)
+    }
+
+    pub(super) fn read(files: &[(String, &[u8])]) -> Option<Room> {
+        let file = |name: &str| files.iter().find(|f| f.0 == name).map(|f| f.1);
+        let json: Value = serde_json::from_slice(file("room.json")?).ok()?;
+        let num = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
+        let mut back = image::load_from_memory(file("back.webp")?).ok()?.to_rgba8();
+        for p in back.pixels_mut() {
+            p.0.swap(0, 2);
+        }
+        let back = RenderImage::new(vec![image::Frame::new(back)]).discard_after_upload();
+        gpui_kit::label_picture(back.id, "painted room");
+        let (mut sprites, mut names) = (Vec::new(), Vec::new());
+        let mut parts = Vec::new();
+        for v in json.get("parts")?.as_array()? {
+            let name = v.get("file")?.as_str()?;
+            let scroll = num(v, "scroll").unwrap_or(0.);
+            // (A strip several parts play is kept once.)
+            let sprite = match names.iter().position(|n| *n == (name, scroll != 0.)) {
+                Some(i) => i,
+                None => {
+                    let mut png = image::load_from_memory(file(name)?).ok()?.to_rgba8();
+                    let frames = v.get("frames").and_then(|f| f.as_u64()).unwrap_or(1).max(1) as u32;
+                    if scroll != 0. {
+                        png = joined(&png, frames);
+                    }
+                    sprites.push(Sprite::cut(&png, frames, 1, 0., num(v, "fps").unwrap_or(10.).clamp(0.5, 30.)));
+                    names.push((name, scroll != 0.));
+                    names.len() - 1
+                }
+            };
+            let clip = v.get("clip").and_then(|c| c.as_array()).filter(|c| c.len() == 4).map(|c| [0, 1, 2, 3].map(|i| c[i].as_f64().unwrap_or(0.) as f32));
+            parts.push(Part {
+                sprite,
+                x: num(v, "x")?,
+                y: num(v, "y")?,
+                scale: num(v, "scale").unwrap_or(1.).clamp(0.1, 10.),
+                every: num(v, "every").map(|e| e.max(0.1)),
+                delay: num(v, "delay").unwrap_or(0.),
+                opacity: num(v, "opacity").unwrap_or(1.).clamp(0., 1.),
+                scroll,
+                clip,
+            });
+        }
+        let quickest = if parts.iter().any(|p| p.scroll != 0.) { 30. } else { sprites.iter().filter(|s| s.frames.len() > 1).map(|s| s.fps).fold(1., f32::max) };
+        Some(Room { w: num(&json, "w")?.max(2.), h: num(&json, "h")?.max(2.), back: Arc::new(back), sprites, parts, step: Duration::from_secs_f32(1. / quickest) })
+    }
+
+    /// The room `t` seconds on the shared clock, covering `bounds` (centred, cut where it overflows).
+    fn paint(&self, t: f32, bounds: Bounds<Pixels>, window: &mut Window) {
+        let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        // (A pixel over: the picture's outer half pixel, enlarged, mixes with the one next to it on the graphics card.)
+        let k = (bw / (self.w - 1.)).max(bh / (self.h - 1.));
+        let (x0, y0) = (f32::from(bounds.origin.x) + (bw - self.w * k) / 2., f32::from(bounds.origin.y) + (bh - self.h * k) / 2.);
+        let at = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x0 + x * k), px(y0 + y * k)), size(px(w * k), px(h * k)));
+        let _ = window.paint_image(bounds, at(0., 0., self.w, self.h), Corners::default(), self.back.clone(), 0, false);
+        let sf = window.scale_factor();
+        for p in &self.parts {
+            let sp = &self.sprites[p.sprite];
+            let n = sp.frames.len();
+            let Some(i) = frame_at(t, sp.fps, n, p.every, p.delay) else { continue };
+            if sp.frames[i].w == 0 {
+                continue;
+            }
+            let clip = p.clip.map_or(bounds, |[x, y, w, h]| at(x, y, w, h).intersect(&bounds));
+            let (ax, ay, aw, ah) = sp.area(i, false);
+            let Some(pic) = sp.picture(i, false, window) else { continue };
+            let s = p.scale;
+            // (`own`: the screen columns that are its own, of the copies laid end to end.)
+            let mut show = |left: f32, own: Option<(Pixels, Pixels)>| {
+                let b = at(left + ax as f32 * s, p.y + ay as f32 * s, aw as f32 * s, ah as f32 * s);
+                let mut shown = inside(b, s * k, window);
+                if let Some((from, to)) = own {
+                    shown = Bounds::from_corners(point(shown.left().max(from), shown.top()), point(shown.right().min(to), shown.bottom()));
+                }
+                let shown = shown.intersect(&clip);
+                if shown.size.width > px(0.) && shown.size.height > px(0.) {
+                    window.with_element_opacity(Some(p.opacity), |win| {
+                        let _ = win.paint_image(shown, b, Corners::default(), pic.clone(), 0, false);
+                    });
+                }
+            };
+            if p.scroll == 0. {
+                show(p.x, None);
+                continue;
+            }
+            // Its picture end to end over the box it is seen in, from one at the left for the way it slides; each is shown
+            // up to the screen pixel the next begins at, so they meet without a gap or a doubled line.
+            let wide = (sp.fw - 2 * JOIN) as f32 * s;
+            let ends = p.clip.map_or(self.w, |c| c[0] + c[2]);
+            let column = |x: f32| px(((x0 + x * k) * sf).round() / sf);
+            let mut left = p.x + (p.scroll * t).rem_euclid(wide) - wide;
+            while left < ends {
+                show(left - JOIN as f32 * s, Some((column(left), column(left + wide))));
+                left += wide;
+            }
+        }
+    }
+}
+
+/// The frame a part shows at `t`, of its `n`; None while it is hidden between two plays.
+fn frame_at(t: f32, fps: f32, n: usize, every: Option<f32>, delay: f32) -> Option<usize> {
+    let i = match every {
+        Some(every) => {
+            let i = ((t - delay).rem_euclid(every) * fps) as usize;
+            return (i < n).then_some(i);
+        }
+        None => ((t + delay).max(0.) * fps) as usize,
+    };
+    Some(i % n)
+}
+
+/// The painted room `id` filling its box. `moving`: its parts play (the room worn); else its still, as while its
+/// drawings aren't here yet.
+pub fn room(id: &'static str, moving: bool) -> Option<AnyElement> {
+    let still = thumb(id)?;
+    if !moving {
+        return Some(still);
+    }
+    let live = crate::motion::here_every_as(move |bounds, seen, window, cx| {
+        let shown = loaded(id, cx)?;
+        let Drawn::Room(r) = &*shown else { return None };
+        DRAWN.with(|d| d.borrow_mut().insert(id, Instant::now()));
+        let clock = if seen { crate::motion::clock(cx) } else { None };
+        r.paint(clock.unwrap_or(1.), bounds, window);
+        clock.map(|_| r.step)
+    })
+    .absolute()
+    .inset_0()
+    .size_full();
+    Some(div().absolute().inset_0().child(still).child(live).into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_at;
+
+    #[test]
+    fn parts_play_on_or_now_and_then() {
+        // (Twelve frames at ten a second go round every 1.2 s.)
+        assert_eq!(frame_at(0.05, 10., 12, None, 0.), Some(0));
+        assert_eq!(frame_at(1.25, 10., 12, None, 0.), Some(0));
+        assert_eq!(frame_at(1.15, 10., 12, None, 0.), Some(11));
+        // (Once every nine seconds from the third: hidden before, and after its frames.)
+        assert_eq!(frame_at(3.05, 10., 12, Some(9.), 3.), Some(0));
+        assert_eq!(frame_at(4.25, 10., 12, Some(9.), 3.), None);
+        assert_eq!(frame_at(12.05, 10., 12, Some(9.), 3.), Some(0));
+    }
+}
