@@ -75,6 +75,9 @@ pub(super) struct Show {
     pub q: f32,
     /// On its way back, or taken hold of: everything goes at once.
     pub gone: bool,
+    /// Where the form's words and the pill's stand in the body, as large as it is now.
+    pub inset: (f32, f32),
+    pub small: (f32, f32),
 }
 
 impl Show {
@@ -446,8 +449,8 @@ impl Root {
         let (round, straight) = (mix(12., r, sm(0., 0.35, k)), mix(12., 0., sm(0.1, 0.6, k)));
         let picture = div()
             .absolute()
-            .left(px(mix(4., 0., k)))
-            .top(px(mix(4., 0., k)))
+            .left(px(mix(show.small.0 + 4., 0., k)))
+            .top(px(mix(show.small.1 + 4., 0., k)))
             .size(px(mix(24., h, k)))
             .map(|d| match cover {
                 Some(p) => d.child(img(p).size_full().rounded_tl(px(round)).rounded_bl(px(round)).rounded_tr(px(straight)).rounded_br(px(straight)).object_fit(ObjectFit::Cover)),
