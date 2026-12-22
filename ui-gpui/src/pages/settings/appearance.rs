@@ -332,7 +332,9 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         popular.iter().map(|(id, n)| (*id, Some(*n))).collect()
     } else {
         // (Bloxkeep's own picture themes are among them, after the web page's.)
-        crate::theme::group_ids(shown_group).into_iter().map(|id| (id, None)).collect()
+        // (A theme no longer offered stays in its group while it is the one in use.)
+        let kept = crate::theme::retired(&cur).filter(|id| crate::theme::group_of(id) == Some(shown_group));
+        crate::theme::group_ids(shown_group).into_iter().chain(kept).map(|id| (id, None)).collect()
     };
     let mut grid = div().flex().flex_wrap().gap(px(14.));
     for (i, (id, uses)) in ids.into_iter().enumerate() {
@@ -344,9 +346,12 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     if cur == "system" {
         // Which theme for Windows' light apps and which for its dark ones (VS Code keeps a preferred light and a
         // preferred dark theme the same way).
+        let kept: std::collections::BTreeSet<_> = [&root.state.theme_light, &root.state.theme_dark].into_iter().filter_map(|id| crate::theme::retired(id)).collect();
         let all: Vec<(String, String, bool)> = known_ids
             .iter()
-            .filter(|id| !matches!(**id, "system" | "custom"))
+            .copied()
+            .chain(kept)
+            .filter(|id| !matches!(*id, "system" | "custom"))
             .map(|id| (id.to_string(), root.tr(&format!("theme.{id}")), false))
             .collect();
         let (light, dark) = (root.state.theme_light.clone(), root.state.theme_dark.clone());

@@ -495,7 +495,7 @@ pub fn top_reads(cx: &App) -> bool {
     use crate::theme::{TEXT, TEXT_2, c};
     let Some(b) = crate::theme::backdrop() else { return true };
     let Some(e) = cx.try_global::<Scene>().and_then(|s| s.extremes) else { return true };
-    strip_reads(3, cx) && clear_of_marks([c(TEXT), c(TEXT_2)], b.wash, &e, crate::theme::light())
+    strip_reads(3, TEXT, cx) && clear_of_marks([c(TEXT), c(TEXT_2)], b.wash, &e, crate::theme::light())
 }
 
 /// The words' contrast with the worst of the marks under the top bar (`extremes`' last two), under the theme's wash.
@@ -509,18 +509,18 @@ fn clear_of_marks([words, second]: [Hsla; 2], wash: Hsla, e: &[f32; 9], light: b
     over_marks(words, wash, e, light) >= 4.5 && over_marks(second, wash, e, light) >= 3.
 }
 
-/// The same for the picture's foot: the lock screen's line of who this is stands there.
+/// The same for the picture's foot: the lock screen's line of who this is stands there, in the quiet colour.
 pub fn foot_reads(cx: &App) -> bool {
-    strip_reads(5, cx)
+    strip_reads(5, crate::theme::MUTED, cx)
 }
 
-/// `at`: where in `extremes` the strip's darkest part is (its lightest follows).
-fn strip_reads(at: usize, cx: &App) -> bool {
-    use crate::theme::{TEXT, c, contrast, over};
+/// `at`: where in `extremes` the strip's darkest part is (its lightest follows); `words`: the colour written there.
+fn strip_reads(at: usize, words: u32, cx: &App) -> bool {
+    use crate::theme::{c, contrast, over};
     let Some(b) = crate::theme::backdrop() else { return true };
     let Some(e) = cx.try_global::<Scene>().and_then(|s| s.extremes) else { return true };
     let worst = if crate::theme::light() { e[at] } else { e[at + 1] };
-    contrast(c(TEXT), over(b.wash, grey_of(worst))) >= 4.5
+    contrast(c(words), over(b.wash, grey_of(worst))) >= 4.5
 }
 
 /// The top bar's glass, where its words don't read on the picture (`top_reads`): the frosted picture and what its
@@ -1052,7 +1052,7 @@ mod words_on_glass {
     /// the window draws it (1600 px, frosted), its glass where the picture is at its worst. Run with --nocapture.
     #[test]
     fn every_theme_reads() {
-        let ids = crate::theme::all_ids();
+        let ids = crate::theme::every_id();
         // (A theme with a painting is looked at in both: its old picture shows until the painting is got.)
         let jobs: Vec<_> = ids.iter().flat_map(|id| [(*id, false), (*id, true)]).collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
