@@ -22,6 +22,8 @@ use crate::recap_shape as shape;
 use crate::video::Video;
 use crate::{images, kit::*, shell::Root, theme::*};
 
+pub mod replay;
+
 actions!(recap, [RecapClose, RecapBack, RecapNext, RecapMute]);
 
 const CONTEXT: &str = "Recap";
@@ -37,7 +39,7 @@ struct Track {
 
 const TRACK: Track = Track { title: "Elevate", by: "Fupi", bpm: 174., first: 0.32, bars: 4. };
 const SONG: &[u8] = include_bytes!("../../assets/recap/elevate.mp3");
-/// The pages a month's Recap can have.
+/// The pages a month's Recap can have, and those of Roblox's Replay (replay.rs) from Together to Style.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Intro,
@@ -51,6 +53,14 @@ enum Page {
     Rejoin,
     Days,
     Persona,
+    Together,
+    Joined,
+    Played,
+    Genre,
+    TopGame,
+    TopFive,
+    Told,
+    Style,
     Share,
 }
 /// How loud the music plays, of 0 to 1.
@@ -76,14 +86,16 @@ fn beat() -> f32 {
 }
 
 /// How long `kind` shows before it moves on: the song's bars, half again for a page of rows to read (the game's top
-/// five, the squad).
+/// five, the squad) and for the play style's stage.
 fn page_len(kind: Page) -> f32 {
-    let more = if matches!(kind, Page::Game | Page::Squad) { 1.5 } else { 1. };
+    let more = if matches!(kind, Page::Game | Page::Squad | Page::Together | Page::TopFive | Page::Style) { 1.5 } else { 1. };
     playing().bars * more * 4. * beat()
 }
 
 pub struct Recap {
     data: Option<RecapData>,
+    /// Roblox's Replay told instead of a month.
+    replay: Option<replay::State>,
     failed: bool,
     month: Option<String>,
     /// The month's pages, settled as soon as the figures are in (the game's wide picture comes in behind them; its
@@ -168,7 +180,32 @@ impl Song {
 
 /// Opens the Recap of `month` ("2026-11"; None: the last month that ended with play, else this one) over the app.
 pub fn open(r: &mut Root, month: Option<String>, window: &mut Window, cx: &mut Context<Root>) {
-    let Some(link) = r.link.clone() else { return };
+    let Some((link, seq)) = begin(r, month.clone(), window, cx) else { return };
+    let asked = Instant::now();
+    let rx = link.typed::<RecapData>(Cmd::Recap { month });
+    answer(rx, cx, move |r, got, cx| {
+        bk_base::hooks::note_file(&format!("Recap: the month's figures came in {} ms.", asked.elapsed().as_millis()));
+        let Some(x) = r.recap.as_mut().filter(|x| x.seq == seq) else { return };
+        match got {
+            Ok(Ok(mut v)) => {
+                set_gone_aside(&mut v);
+                x.month = Some(v.month.clone());
+                play(x);
+                x.data = Some(v);
+                x.entered = Instant::now();
+                x.page = 0;
+                want_pictures(r, seq, cx);
+            }
+            _ => x.failed = true,
+        }
+        cx.notify();
+    });
+    cx.notify();
+}
+
+/// The Recap over the app with nothing in it yet; the core to ask and this Recap's number.
+fn begin(r: &mut Root, month: Option<String>, window: &mut Window, cx: &mut Context<Root>) -> Option<(crate::link::Link, u64)> {
+    let link = r.link.clone()?;
     let muted = crate::prefs::get("recapMuted").and_then(|v| v.as_bool()).unwrap_or(false);
     let seq = r.recap.as_ref().map_or(0, |x| x.seq) + 1;
     // (The song plays once the month is known; a Recap opened again keeps its own going till then, and its loops.)
@@ -184,8 +221,9 @@ pub fn open(r: &mut Root, month: Option<String>, window: &mut Window, cx: &mut C
     window.focus(&focus, cx);
     r.recap = Some(Box::new(Recap {
         data: None,
+        replay: None,
         failed: false,
-        month: month.clone(),
+        month,
         pages: Vec::new(),
         ready: false,
         page: 0,
@@ -204,30 +242,17 @@ pub fn open(r: &mut Root, month: Option<String>, window: &mut Window, cx: &mut C
         busy: false,
         seq,
     }));
-    let asked = Instant::now();
-    let rx = link.typed::<RecapData>(Cmd::Recap { month: month.as_deref().map(str::to_string) });
-    answer(rx, cx, move |r, got, cx| {
-        bk_base::hooks::note_file(&format!("Recap: the month's figures came in {} ms.", asked.elapsed().as_millis()));
-        let Some(x) = r.recap.as_mut().filter(|x| x.seq == seq) else { return };
-        match got {
-            Ok(Ok(mut v)) => {
-                set_gone_aside(&mut v);
-                x.month = Some(v.month.clone());
-                if x.song.is_none() {
-                    x.song = Song::open();
-                    x.started = Instant::now();
-                    x.synced = false;
-                }
-                x.data = Some(v);
-                x.entered = Instant::now();
-                x.page = 0;
-                want_pictures(r, seq, cx);
-            }
-            _ => x.failed = true,
-        }
-        cx.notify();
-    });
     cx.notify();
+    Some((link, seq))
+}
+
+/// Starts the song, once there is something to tell.
+fn play(x: &mut Recap) {
+    if x.song.is_none() {
+        x.song = Song::open();
+        x.started = Instant::now();
+        x.synced = false;
+    }
 }
 
 /// Closes it, the music with it.
@@ -314,8 +339,7 @@ fn kind(x: &Recap, i: usize) -> Page {
 
 fn go(r: &mut Root, by: i32, cx: &mut Context<Root>) {
     let Some(x) = r.recap.as_mut() else { return };
-    let Some(data) = &x.data else { return };
-    let last = if empty(data) || !x.ready { 0 } else { x.pages.len().saturating_sub(1) };
+    let last = if !told(x) || !x.ready { 0 } else { x.pages.len().saturating_sub(1) };
     let to = (x.page as i32 + by).clamp(0, last as i32) as usize;
     if to != x.page {
         x.left = Some((x.page, x.entered, by.signum() as f32));
@@ -332,6 +356,14 @@ fn mute(r: &mut Root, cx: &mut Context<Root>) {
         crate::prefs::set("recapMuted", json!(x.muted));
     }
     cx.notify();
+}
+
+/// Whether there is something to tell: a month with play in it, or an account's Replay.
+fn told(x: &Recap) -> bool {
+    match &x.replay {
+        Some(s) => s.has(),
+        None => x.data.as_ref().is_some_and(|d| !empty(d)),
+    }
 }
 
 fn empty(data: &RecapData) -> bool {
@@ -372,8 +404,8 @@ fn c(hex: u32) -> Hsla {
 fn look(kind: Page) -> (u32, u32) {
     match kind {
         Page::Total | Page::Persona => (pal::FACE, pal::INK),
-        Page::Busiest => (pal::CREAM, pal::INK),
-        Page::Squad => (pal::BLUE, pal::INK),
+        Page::Busiest | Page::Joined | Page::TopFive => (pal::CREAM, pal::INK),
+        Page::Squad | Page::Together | Page::Genre => (pal::BLUE, pal::INK),
         Page::Drops => (pal::RED, pal::INK),
         Page::Rejoin => (pal::GREEN, pal::INK),
         _ => (pal::GROUND, pal::TEXT),
@@ -401,7 +433,7 @@ fn unit(w: f32, h: f32) -> f32 {
 
 /// A page's room: under the bar along the top, in from the sides.
 fn frame(w: f32, u: f32) -> Div {
-    div().size_full().pt(px(78. * u.min(1.2))).pb(px(30. * u)).px(px((w * 0.07).max(40.))).flex()
+    div().size_full().pt(px((78. * u.min(1.2)).max(74.))).pb(px(30. * u)).px(px((w * 0.07).max(40.))).flex()
 }
 
 /// Words at `size`, `weight`, `colour`.
@@ -564,7 +596,7 @@ fn backdrop(x: &Recap, page: usize, t: f32, w: f32, h: f32) -> Div {
     let kind = kind(x, page);
     let (ground, _) = look(kind);
     let film = match kind {
-        Page::Intro => x.films.as_ref().map(|f| f.0.clone()),
+        Page::Intro if x.replay.is_none() => x.films.as_ref().map(|f| f.0.clone()),
         Page::Share => x.films.as_ref().map(|f| f.1.clone()),
         _ => None,
     };
@@ -580,9 +612,9 @@ fn backdrop(x: &Recap, page: usize, t: f32, w: f32, h: f32) -> Div {
 /// A dark page's colour, as a glow from its top corner.
 fn glow(kind: Page, w: f32, h: f32) -> Option<Div> {
     let (colour, angle) = match kind {
-        Page::Compare => (pal::BLUE, 135.),
-        Page::Game => (pal::FACE, 225.),
-        Page::Clock => (pal::GREEN, 135.),
+        Page::Compare | Page::Told => (pal::BLUE, 135.),
+        Page::Game | Page::TopGame => (pal::FACE, 225.),
+        Page::Clock | Page::Played => (pal::GREEN, 135.),
         Page::Days => (pal::RED, 225.),
         _ => return None,
     };
@@ -604,6 +636,13 @@ fn floaters(kind: Page, ground: u32, t: f32, w: f32, h: f32) -> Vec<Div> {
     };
     let seed = kind as usize;
     (0..5)
+        // (Those pages' own blocks stand along their foot.)
+        .filter(|i| {
+            let (fx, fy) = AT[(seed * 3 + i * 5) % AT.len()];
+            // (The calendar's leaf stands at the right of the day an account joined; the play style has a stage
+            // of its own.)
+            (!matches!(kind, Page::TopFive | Page::Joined | Page::Genre | Page::Together) || fy < 0.5) && (kind != Page::Joined || fx < 0.9) && kind != Page::Style
+        })
         .map(|i| {
             let (fx, fy) = AT[(seed * 3 + i * 5) % AT.len()];
             let (face, base) = colours[(seed + i) % colours.len()];
@@ -720,8 +759,12 @@ pub fn view(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyEle
         song.ease(if x.muted || other_playing { 0. } else { 1. }, dt);
     }
     // The month's pages settle as soon as its figures are in.
-    if !x.ready && x.data.as_ref().is_some_and(|d| !empty(d)) {
-        x.pages = pages_of(x.data.as_ref().expect("came"));
+    if !x.ready && told(x) {
+        x.pages = match (&x.replay, &x.data) {
+            (Some(s), _) => replay::pages_of(s),
+            (None, Some(d)) => pages_of(d),
+            _ => Vec::new(),
+        };
         x.ready = true;
         x.page = 0;
         x.entered = now;
@@ -760,13 +803,18 @@ pub fn view(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyEle
     let size = window.viewport_size();
     let (w, h) = (f32::from(size.width), f32::from(size.height));
     let t = now.duration_since(x.entered).as_secs_f32();
-    let body: AnyElement = match &x.data {
-        None if x.failed => message(r, "rc.failed", t),
-        None => loading(r, t),
-        Some(d) if empty(d) => message(r, "rc.empty", t),
-        Some(_) if !x.ready => loading(r, t),
-        Some(d) => {
+    let body: AnyElement = match (&x.replay, &x.data) {
+        (Some(s), _) if !s.has() || !x.ready => replay::waiting(r, s, x.failed, t),
+        (None, None) if x.failed => message(r, "rc.failed", t),
+        (None, None) => loading(r, t),
+        (None, Some(d)) if empty(d) => message(r, "rc.empty", t),
+        (None, Some(_)) if !x.ready => loading(r, t),
+        (_, d) => {
             let d = d.clone();
+            let page_of = |r: &Root, d: &Option<RecapData>, page: usize, t: f32, w: f32, h: f32, window: &Window, cx: &mut Context<Root>| match d {
+                Some(d) => page_of(r, d, page, t, w, h, window, cx),
+                None => replay::page_of(r, page, t, w, h, window, cx),
+            };
             let page = div().size_full().relative().child(backdrop(x, x.page, t, w, h)).child(div().absolute().inset_0().child(page_of(r, &d, x.page, t, w, h, window, cx)));
             let leaving = x.left.map(|(p, at, by)| {
                 let lt = now.duration_since(at).as_secs_f32();
@@ -790,7 +838,7 @@ pub fn view(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyEle
     };
     let x = r.recap.as_ref().expect("shown");
     let focus = x.focus.clone();
-    let ink = x.data.as_ref().filter(|d| !empty(d) && x.ready).map_or(pal::TEXT, |_| look(kind(x, x.page)).1);
+    let ink = if told(x) && x.ready { look(kind(x, x.page)).1 } else { pal::TEXT };
     div()
         .id("recap")
         .key_context(CONTEXT)
@@ -839,7 +887,10 @@ fn top(r: &Root, now: Instant, ink: u32, cx: &mut Context<Root>) -> Div {
             (t / page_len(kind(x, i))).clamp(0., 1.)
         }
     };
-    let month = x.data.as_ref().map(|d| month_title(d)).unwrap_or_default();
+    let (title, month) = match &x.replay {
+        Some(s) => (replay::NAME.to_string(), if s.has() { s.data.year.to_string() } else { String::new() }),
+        None => (r.tr("rc.title"), x.data.as_ref().map(month_title).unwrap_or_default()),
+    };
     let button = |id: &'static str, mark: &'static str, tip: String| {
         hot(id)
             .size(px(36.))
@@ -881,7 +932,7 @@ fn top(r: &Root, now: Instant, ink: u32, cx: &mut Context<Root>) -> Div {
                 .items_center()
                 .gap(px(8.))
                 .child(icon("history", 16., c(ink)))
-                .child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(c(ink)).child(r.tr("rc.title")))
+                .child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(c(ink)).child(title))
                 .child(div().text_size(px(T_L)).text_color(ca(ink, 0.66)).child(month))
                 // The song playing and who made it, beside its switch.
                 .child(
@@ -954,6 +1005,8 @@ fn page_of(r: &Root, d: &RecapData, page: usize, t: f32, w: f32, h: f32, window:
         Page::Days => days(r, d, t, w, h, u),
         Page::Persona => persona_page(r, d, t, w, u),
         Page::Share => share(r, d, t, w, h, u, window, cx),
+        // (Roblox's Replay's: replay.rs draws them.)
+        Page::Together | Page::Joined | Page::Played | Page::Genre | Page::TopGame | Page::TopFive | Page::Told | Page::Style => div().into_any_element(),
     }
 }
 
@@ -1769,24 +1822,6 @@ fn card_view(spec: &RecapCard, k: f32, t: f32, window: &Window, cx: &mut App) ->
 fn share(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32, window: &Window, cx: &mut Context<Root>) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
     let spec = card_spec(r, x, d);
-    let side = 280. * u.min(1.2);
-    let k = ((h - 78. - 30.) / (shape::CARD_H + shape::DEPTH)).min((w - 120. - side - 48.) / shape::CARD_W).clamp(0.2, 1.);
-    let up = spring_soft(part(t, 0.1, 0.8));
-    let card = card_view(&spec, k, t, window, cx).top(px((1. - up) * 60.)).opacity(ease_out(part(t, 0.1, 0.35)));
-    let busy = x.busy;
-    let note = x.note.as_ref().filter(|n| n.2.elapsed() < Duration::from_secs(4)).map(|n| (n.0.clone(), n.1));
-    let action = |id: &'static str, mark: &'static str, text: String, main: bool| {
-        let inside = div()
-            .h(px(50. * u.min(1.2)))
-            .px(px(20.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(10.))
-            .child(icon(mark, 18., c(if main { pal::INK } else { pal::TEXT })))
-            .child(div().text_size(px(T_H * u.min(1.2))).font_weight(FontWeight::BOLD).text_color(c(if main { pal::INK } else { pal::TEXT })).child(text));
-        hot(id).w_full().rounded(px(16.)).child(if main { slab(pal::FACE, pal::FACE_BASE, 16., 5., inside) } else { slab(pal::RAISED, pal::PANEL, 16., 5., inside) })
-    };
     let months = d.months.clone();
     let this = d.month.clone();
     let switch = div().flex().flex_wrap().gap(px(8.)).children(months.iter().filter(|m| m.done || m.key == this).map(|m| {
@@ -1810,6 +1845,54 @@ fn share(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32, window: &Windo
             }
         }))
     }));
+    // (Roblox's own Replay of the year, beside the months.)
+    let year = r.recap_home.replay.year;
+    let switch = switch.when(year > 0, |el| {
+        el.child(
+            div()
+                .id("rc-replay")
+                .cursor_pointer()
+                .px(px(12.))
+                .py(px(5.))
+                .rounded_full()
+                .bg(c(pal::BLUE))
+                .text_size(px(T_M))
+                .font_weight(FontWeight::BOLD)
+                .text_color(c(pal::INK))
+                .child(format!("{} {year}", replay::NAME))
+                .on_click(cx.listener(|r, _, window, cx| {
+                    cx.stop_propagation();
+                    replay::open(r, window, cx);
+                })),
+        )
+    });
+    let under = (months.len() > 1 || year > 0).then(|| div().pt(px(14.)).child(switch).into_any_element());
+    share_page(r, x, &spec, under, t, w, h, u, window, cx)
+}
+
+/// The last page: the player card, what to do with it, and `under` it another month or account to tell of.
+fn share_page(r: &Root, x: &Recap, spec: &RecapCard, under: Option<AnyElement>, t: f32, w: f32, h: f32, u: f32, window: &Window, cx: &mut Context<Root>) -> AnyElement {
+    let side = 280. * u.min(1.2);
+    let k = ((h - 78. - 30.) / (shape::CARD_H + shape::DEPTH)).min((w - 120. - side - 48.) / shape::CARD_W).clamp(0.2, 1.);
+    let up = spring_soft(part(t, 0.1, 0.8));
+    let card = card_view(spec, k, t, window, cx).top(px((1. - up) * 60.)).opacity(ease_out(part(t, 0.1, 0.35)));
+    let busy = x.busy;
+    let note = x.note.as_ref().filter(|n| n.2.elapsed() < Duration::from_secs(4)).map(|n| (n.0.clone(), n.1));
+    let action = |id: &'static str, mark: &'static str, text: String, main: bool| {
+        let inside = div()
+            .h(px(50. * u.min(1.2)))
+            .px(px(20.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(10.))
+            .child(icon(mark, 18., c(if main { pal::INK } else { pal::TEXT })))
+            .child({
+                let size = shrink(&text, T_H * u.min(1.2), side - 68., 10.);
+                div().min_w_0().truncate().text_size(px(size)).font_weight(FontWeight::BOLD).text_color(c(if main { pal::INK } else { pal::TEXT })).child(text)
+            });
+        hot(id).w_full().rounded(px(16.)).child(if main { slab(pal::FACE, pal::FACE_BASE, 16., 5., inside) } else { slab(pal::RAISED, pal::PANEL, 16., 5., inside) })
+    };
     let buttons = div()
         .w(px(side))
         .flex()
@@ -1837,7 +1920,7 @@ fn share(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32, window: &Windo
         .children(note.map(|(text, ok)| {
             slab(if ok { pal::GREEN } else { pal::RED }, if ok { 0x1f8a50 } else { 0xa3322b }, 999., 4., div().px(px(16.)).py(px(7.)).flex().items_center().gap(px(8.)).child(icon(if ok { "check" } else { "alert" }, 15., c(pal::INK))).child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(text)))
         }))
-        .when(months.len() > 1, |el| el.child(div().pt(px(14.)).child(switch)));
+        .children(under);
     div().size_full().pt(px(78.)).pb(px(30.)).flex().items_center().justify_center().gap(px(48.)).child(card).child(buttons).into_any_element()
 }
 
@@ -1846,14 +1929,19 @@ fn share(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32, window: &Windo
 fn picture(r: &mut Root, copy: bool, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
     let Some(x) = r.recap.as_ref() else { return };
-    let Some(d) = x.data.clone() else { return };
+    let told = match (&x.replay, &x.data) {
+        (Some(s), _) => replay::card_spec(r, s).map(|card| (card, format!("Bloxkeep-Replay-{}.png", s.data.year))),
+        (None, Some(d)) => Some((card_spec(r, x, d), format!("Bloxkeep-Recap-{}.png", d.month))),
+        _ => None,
+    };
+    let Some((card, file)) = told else { return };
     if x.busy {
         return;
     }
     let seq = x.seq;
     let words = RecapPictureAsk {
-        card: card_spec(r, x, &d),
-        file: format!("Bloxkeep-Recap-{}.png", d.month),
+        card,
+        file,
         copy,
         save_title: r.tr("rc.save"),
         filter: r.tr("rc.pngFile"),
@@ -1903,6 +1991,8 @@ pub struct Data {
     /// Asked once a run whether last month's Recap is to be offered.
     asked: bool,
     banner: Option<Banner>,
+    /// Roblox's Replay: its banner, and whether there is one to offer.
+    pub replay: replay::Offer,
 }
 
 /// The month a Recap was last watched or put away ("2026-11"): its banner isn't offered again. (Named anew with the
@@ -1912,6 +2002,7 @@ const DONE_PREF: &str = "recapSeen";
 /// The first week of a month, once a run: when last month had play and its banner wasn't closed, its banner on Home.
 /// Watching the Recap (from the banner or from Statistics) leaves the banner be: only its close puts it away.
 pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
+    replay::announce(r, cx);
     if r.recap_home.asked || r.locked() || !r.has_state() {
         return;
     }
@@ -1980,16 +2071,60 @@ fn banner_done(d: &mut Data, month: &str) {
 }
 
 /// The banner on Home, `w` wide, while there is one.
+/// (Roblox's Replay first, out for some weeks only; the month's once that is put away.)
 pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
+    if let Some(el) = replay::banner(r, w, cx) {
+        return Some(el);
+    }
     let (month, number, accounts, hours_n, faces) =
         r.recap_home.banner.as_ref().map(|x| (x.month.clone(), x.number, x.accounts, x.hours, x.faces.clone()))?;
     if r.locked() {
         return None;
     }
-    let name = month_cap(number);
+    let look = BannerLook {
+        ground: pal::FACE,
+        kicker: r.tr("rc.title").to_uppercase(),
+        title: r.i18n.tv("rc.ready", &[("month", &month_cap(number))]),
+        // (Each figure with its own word after it, "7 accounts, 197 hours": "Accounts that played: 7, 197 hours"
+        // read as the one number 7,197.)
+        line: format!("{}, {}", r.i18n.tn("gs.accountsN", accounts as i64, &[]), r.i18n.tn("rc.game.hours", hours_n as i64, &[])),
+        faces,
+    };
+    let watch = month.clone();
+    Some(banner_view(
+        r,
+        look,
+        w,
+        cx,
+        move |r, window, cx| open(r, Some(watch.clone()), window, cx),
+        move |r, _, cx| {
+            banner_done(&mut r.recap_home, &month);
+            cx.notify();
+        },
+    ))
+}
+
+/// A banner's colour, words and the accounts on it.
+struct BannerLook {
+    ground: u32,
+    kicker: String,
+    title: String,
+    line: String,
+    faces: Vec<String>,
+}
+
+/// A banner on Home: its words, the accounts' faces, Watch and a close mark.
+fn banner_view(
+    r: &Root,
+    look: BannerLook,
+    w: f32,
+    cx: &mut Context<Root>,
+    on_watch: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
+    on_close: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
+) -> AnyElement {
+    let ground = look.ground;
     let narrow = w < 640.;
     let tall = if narrow { 168. } else { 148. };
-    let watch_month = month.clone();
     let watch = hot("home-recap-watch")
         .h(px(42.))
         .px(px(20.))
@@ -1998,11 +2133,10 @@ pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElemen
         .items_center()
         .gap(px(8.))
         .tones(c(pal::INK), c(0x2a2410))
-        .text_color(c(pal::FACE))
-        .child(icon("play", 16., c(pal::FACE)))
+        .text_color(c(ground))
+        .child(icon("play", 16., c(ground)))
         .child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).child(r.tr("rc.readyOpen")))
-        .on_click(cx.listener(move |r, _, window, cx| open(r, Some(watch_month.clone()), window, cx)));
-    let close_month = month.clone();
+        .on_click(cx.listener(move |r, _, window, cx| on_watch(r, window, cx)));
     let shut = hot("home-recap-close")
         .size(px(32.))
         .rounded_full()
@@ -2015,13 +2149,11 @@ pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElemen
             let tip = r.tr("common.close");
             move |_, cx| cx.new(|_| Tip(SharedString::from(tip.clone()))).into()
         })
-        .on_click(cx.listener(move |r, _, _, cx| {
-            banner_done(&mut r.recap_home, &close_month);
-            cx.notify();
-        }));
+        .on_click(cx.listener(move |r, _, window, cx| on_close(r, window, cx)));
     // The accounts that played, their faces on light tiles, a little turned.
     let tile = 66.;
-    let squad: Vec<Div> = faces
+    let squad: Vec<Div> = look
+        .faces
         .iter()
         .take(if w >= 900. { 4 } else if w >= 760. { 2 } else { 0 })
         .enumerate()
@@ -2033,23 +2165,20 @@ pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElemen
         .flex()
         .flex_col()
         .gap(px(4.))
-        .child(div().text_size(px(T_M)).font_weight(FontWeight::BOLD).text_color(ca(pal::INK, 0.7)).child(r.tr("rc.title").to_uppercase()))
-        .child(div().truncate().text_size(px(if narrow { 24. } else { 30. })).line_height(px(if narrow { 30. } else { 36. })).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(r.i18n.tv("rc.ready", &[("month", &name)])))
+        .child(div().text_size(px(T_M)).font_weight(FontWeight::BOLD).text_color(ca(pal::INK, 0.7)).child(look.kicker))
+        .child(div().truncate().text_size(px(if narrow { 24. } else { 30. })).line_height(px(if narrow { 30. } else { 36. })).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(look.title))
         .child(
-            // (Each figure with its own word after it, "7 accounts, 197 hours": "Accounts that played: 7, 197 hours"
-            // read as the one number 7,197.)
             div()
                 .truncate()
                 .text_size(px(T_L))
                 .font_weight(FontWeight::MEDIUM)
                 .font_features(tnum())
                 .text_color(ca(pal::INK, 0.72))
-                .child(format!("{}, {}", r.i18n.tn("gs.accountsN", accounts as i64, &[]), r.i18n.tn("rc.game.hours", hours_n as i64, &[]))),
+                .child(look.line),
         );
     // Blocks as the video draws them, at the banner's edges.
-    let blocks = [(0.38, -18., 30., 14., pal::GREEN, 0x1f8a50), (0.965, 104., 26., -18., pal::BLUE, pal::BLUE_BASE), (0.3, 126., 22., 24., pal::RED, 0xa3322b)];
-    Some(
-        div()
+    let blocks = [(0.38, -18., 30., 14., pal::GREEN, 0x1f8a50), (0.965, 104., 26., -18., if ground == pal::BLUE { pal::FACE } else { pal::BLUE }, if ground == pal::BLUE { pal::FACE_BASE } else { pal::BLUE_BASE }), (0.3, 126., 22., 24., pal::RED, 0xa3322b)];
+    div()
             .id("home-recap")
             .w(px(w))
             .h(px(tall))
@@ -2057,7 +2186,7 @@ pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElemen
             .relative()
             .rounded(px(R_PANEL))
             .overflow_hidden()
-            .bg(c(pal::FACE))
+            .bg(c(ground))
             .children(blocks.into_iter().map(|(x, y, side, _turn, face, base)| {
                 div()
                     .absolute()
@@ -2080,8 +2209,7 @@ pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElemen
                     .when(!narrow && !squad.is_empty(), |d| d.child(div().flex().items_center().children(squad)))
                     .child(div().flex().child(watch)),
             )
-            .into_any_element(),
-    )
+            .into_any_element()
 }
 
 /// BLOXKEEP_SHOT_RECAP=page:seconds: a shot's Recap held on that page (from 0), that far into it, and not moving on.

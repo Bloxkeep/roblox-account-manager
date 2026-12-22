@@ -37,7 +37,7 @@ use super::{
     ui,
     web_tool_window::{WebTool, WebToolWindow, scale_at, scaled},
     win_form::{self, CloseReason},
-    win_kit::{Point, Rect, Size, all_screens, hwnd, screen_from_rect},
+    win_kit::{Point, Rect, Size, all_screens, hwnd},
     window_report,
 };
 
@@ -165,6 +165,9 @@ impl PanelHandle {
 
     /// Shown (or brought forward); `activate` false: by itself, the game keeps the keyboard.
     pub fn open(&self, activate: bool) {
+        if !self.visible() && !self.shared.showing.load(Ordering::SeqCst) {
+            self.shared.pill.store(!activate, Ordering::SeqCst);
+        }
         self.on_window(move |p| win_form::spawn(p.clone().open(activate)));
     }
 
@@ -186,6 +189,8 @@ impl PanelHandle {
         if self.is_disposed() || (!self.visible() && !self.shared.showing.load(Ordering::SeqCst)) {
             return;
         }
+        let target = app.panel_target(self.macro_id()).map(|w| (w.handle, w.pid));
+        self.on_window(move |p| p.bind_game(target));
         let message = app.panel_message(self.shared.macro_id, self.pill());
         self.on_window(move |p| p.send(message));
     }
@@ -197,6 +202,10 @@ impl PanelHandle {
     }
 
     /// "Snap to game": the kept place forgotten, placed by the game again.
+    pub fn opacity(&self, percent: u8) {
+        self.on_window(move |p| win_form::set_opacity(p.tool.handle(), f64::from(percent.clamp(65, 100)) / 100.));
+    }
+
     pub fn snap(&self, app: &App) {
         let removed = prefs::lock().panel_windows.shift_remove(&self.shared.macro_id.to_string()).is_some();
         if removed {
@@ -206,7 +215,10 @@ impl PanelHandle {
             return;
         }
         let r = by_game(app.panel_game_rect(self.shared.macro_id), self.bounds().size(), &app.panels_shown_besides(self));
-        self.on_window(move |p| p.tool.set_location(r.location()));
+        self.on_window(move |p| {
+            p.anchor.set(None);
+            p.tool.set_location(r.location());
+        });
     }
 
     /// On top of everything, or just below `front`.
@@ -285,6 +297,10 @@ pub struct PanelWindow {
     tool: WebToolWindow,
     shared: Arc<Shared>,
     placed: Cell<bool>,
+    game: Cell<Option<(isize, i32)>>,
+    anchor: Cell<Option<Point>>,
+    follow: win_form::Timer,
+    last_game: Cell<Option<Rect>>,
     /// What the page was last sent, and the theme its frame was last drawn in: pushed again only when changed.
     sent: RefCell<Option<bk_base::events::PanelView>>,
     framed: RefCell<Option<Theme>>,
@@ -298,9 +314,19 @@ impl PanelWindow {
             tool: WebToolWindow::new(),
             shared,
             placed: Cell::new(false),
+            game: Cell::new(None),
+            anchor: Cell::new(None),
+            follow: win_form::Timer::new(40),
+            last_game: Cell::new(None),
             sent: RefCell::new(None),
             framed: RefCell::new(None),
             layer_logged: Cell::new(None),
+        });
+        let weak = Rc::downgrade(&me);
+        me.follow.on_tick(move || {
+            if let Some(p) = weak.upgrade() {
+                p.follow_game();
+            }
         });
         me.tool.bind(Rc::downgrade(&me) as Weak<dyn WebTool>);
         // Lowered while a message box shows, so the box opens in front of it (as the mini window and the overlay).
@@ -309,6 +335,58 @@ impl PanelWindow {
         let h = me.tool.handle();
         me.shared.hwnd.store(h, Ordering::SeqCst);
         me
+    }
+
+    fn bind_game(&self, target: Option<(isize, i32)>) {
+        if self.game.replace(target) != target {
+            self.last_game.set(None);
+            self.anchor.set(prefs::lock().panel_windows.get(&self.shared.macro_id.to_string())
+                .and_then(|s| s.strip_prefix("hud:")).and_then(parse));
+        }
+        if target.is_none() {
+            self.follow.stop();
+            self.tool.set_off_game(self.shared.auto_shown.load(Ordering::SeqCst));
+        } else if self.tool.visible() {
+            self.follow.start();
+            self.follow_game();
+        }
+    }
+
+    fn hud_position(&self, game: Rect, size: Size) -> Rect {
+        let r = hud_rect(game, size, self.anchor.get());
+        if self.anchor.get().is_some() { return r; }
+        // Earlier HUDs reserve space. Stable order prevents two panels chasing each other.
+        let busy = WINDOWS.with(|windows| windows.borrow().values()
+            .filter(|p| p.game.get() == self.game.get() && p.tool.visible()
+                && p.shared.macro_id.to_string() < self.shared.macro_id.to_string())
+            .map(|p| p.tool.bounds()).collect::<Vec<_>>());
+        stack(r, &busy, game)
+    }
+
+    fn follow_game(&self) {
+        let Some((game, pid)) = self.game.get() else { return };
+        if !self.tool.visible() { return; }
+        let front = win_form::foreground_window();
+        let owner = win_form::window_pid(game);
+        let hidden = owner as i32 != pid || !win_form::is_visible(game) || win_form::is_iconic(game)
+            || (front != game && front != self.tool.handle());
+        if hidden {
+            self.tool.set_off_game(true);
+            return;
+        }
+        let g = Rect::at(win_form::client_origin(game), win_form::client_size(game));
+        if g.width <= 0 || g.height <= 0 { self.tool.set_off_game(true); return; }
+        if self.last_game.replace(Some(g)) != Some(g) {
+            let current = self.tool.bounds();
+            let mut size = current.size();
+            let natural = scaled(self.tool.page_size(), self.tool.scale_now());
+            if natural.height > 0 {
+                size.height = natural.height.min((g.height - 16).max(120));
+            }
+            let at = self.hud_position(g, size);
+            if at != current { self.tool.set_bounds(at); }
+        }
+        self.tool.set_off_game(false);
     }
 
     fn short(&self) -> String {
@@ -329,10 +407,12 @@ impl PanelWindow {
             self.push();
             if activate {
                 log::note(&format!("Macro panel {}: brought to the front (already open).", self.short()));
+                self.tool.set_off_game(false);
                 self.tool.activate();
             }
             return;
         }
+        self.tool.set_off_game(false);
         self.tool.set_activate_on_show(activate);
         self.set_showing(true);
         // A page kept from the last showing (let go a while after hiding) sits in a hidden window, which GPUI doesn't
@@ -380,6 +460,9 @@ impl PanelWindow {
     }
 
     fn hide_quietly(&self) {
+        self.follow.stop();
+        self.last_game.set(None);
+        self.game.set(None);
         self.set_showing(false);
         if self.tool.visible() {
             self.tool.hide();
@@ -406,6 +489,9 @@ impl PanelWindow {
         let from = if visible { self.tool.bounds().location() } else { self.place_for(size, game, &others).location() };
         let work = win_form::screen_from_point(from).working_area;
         size.height = size.height.min(work.height - (24.0 * scale) as i32);
+        if let Some(g) = game {
+            size.height = size.height.min((g.height - 16).max(120));
+        }
         if !visible {
             let at = self.place_for(size, game, &others);
             // The place first, then the size: set together on a screen at another scale, Windows' scale change resized it
@@ -415,8 +501,13 @@ impl PanelWindow {
             self.placed.set(true);
             self.set_showing(false);
             self.tool.show();
+            if self.game.get().is_some() {
+                self.follow.start();
+                self.follow_game();
+            }
             let activated = self.tool.activate_on_show();
             if activated {
+                self.tool.set_off_game(false);
                 self.tool.activate();
             }
             log::note(&format!(
@@ -428,6 +519,10 @@ impl PanelWindow {
             self.layer_logged.set(Some((true, true)));
             to_app(&self.shared, |app, h| app.panel_shown(h));
         } else if self.tool.bounds().size() != size {
+            if let Some(g) = game {
+                self.tool.set_bounds(self.hud_position(g, size));
+                return;
+            }
             // Folded, unfolded, a tab with more rows: the top-left stays, unless the new size would leave the screen.
             // Placed while its page still said 2×2 (at the screen's right edge, as by_game puts it), the panel grew
             // to its real size past that edge: 18 px of it on screen, nothing to drag it back by.
@@ -442,6 +537,9 @@ impl PanelWindow {
 
     /// Where it shows: its saved place (on a screen), else by the game.
     fn place_for(&self, size: Size, game: Option<Rect>, others: &[Rect]) -> Rect {
+        if let Some(g) = game {
+            return self.hud_position(g, size);
+        }
         let saved = prefs::lock().panel_windows.get(&self.shared.macro_id.to_string()).cloned();
         if let Some(at) = saved.as_deref().and_then(parse)
             && all_screens()
@@ -531,7 +629,16 @@ impl WebTool for PanelWindow {
             return;
         }
         let at = self.tool.bounds().location();
-        prefs::lock().panel_windows.insert(self.shared.macro_id.to_string(), format!("{},{}", at.x, at.y));
+        let saved = if let Some(g) = self.last_game.get() {
+            let r = self.tool.bounds();
+            let anchor = Point::new((g.right() - r.right()).max(0), (at.y - g.y).max(0));
+            self.anchor.set(Some(anchor));
+            self.tool.set_location(hud_rect(g, r.size(), Some(anchor)).location());
+            format!("hud:{},{}", anchor.x, anchor.y)
+        } else {
+            format!("{},{}", at.x, at.y)
+        };
+        prefs::lock().panel_windows.insert(self.shared.macro_id.to_string(), saved);
         prefs::save();
     }
 
@@ -573,36 +680,25 @@ impl WebTool for PanelWindow {
     }
 
     fn on_disposing(&self) {
+        self.follow.dispose();
         self.shared.hwnd.store(0, Ordering::SeqCst);
     }
 }
 
 // ───────────────────────── placement ─────────────────────────
 
-/// Right of the game + 8 px, top-aligned, when it fits that monitor's work area; else left of it; else the old place
-/// (the work area's right edge, 80 px down). Never over the game: Roblox's player list is at its top right, and a
-/// macro's click under a Bloxkeep window makes that window click-through for a moment, which can blank its page.
-/// Other panels already there push it down, 8 px apart.
+// Anchor from the top right so expanding left keeps the controls in the game.
+fn hud_rect(g: Rect, size: Size, anchor: Option<Point>) -> Rect {
+    let offset = anchor.unwrap_or(Point::new(16, 64));
+    let x = g.x + (g.width - size.width - offset.x.clamp(0, g.width)).max(0);
+    let y = g.y + (g.height - size.height).max(0).min(offset.y.max(0));
+    Rect::at(Point::new(x, y), size)
+}
+
 pub fn by_game(game: Option<Rect>, size: Size, others: &[Rect]) -> Rect {
-    let work;
-    let at;
-    match game {
-        Some(g) if g.width > 0 && g.height > 0 => {
-            work = screen_from_rect(g).working_area;
-            if g.right() + GAP + size.width <= work.right() {
-                at = Point::new(g.right() + GAP, work.top().max(g.top()));
-            } else if g.left() - GAP - size.width >= work.left() {
-                at = Point::new(g.left() - GAP - size.width, work.top().max(g.top()));
-            } else {
-                at = Point::new(work.right() - size.width - 16, work.top() + 80);
-            }
-        }
-        _ => {
-            work = win_form::primary_screen().working_area;
-            at = Point::new(work.right() - size.width - 16, work.top() + 80);
-        }
-    }
-    stack(Rect::at(at, size), others, work)
+    if let Some(g) = game { return hud_rect(g, size, None); }
+    let work = win_form::primary_screen().working_area;
+    stack(Rect::at(Point::new(work.right() - size.width - 16, work.top() + 80), size), others, work)
 }
 
 /// Moved down below every panel it would cover, 8 px apart, kept on the work area.

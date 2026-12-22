@@ -246,6 +246,87 @@ thread_local! {
     static SHOWN: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
+/// Local accessibility preferences follow this PC, independently of imported themes.
+/// Opacity 0 means follow the theme. Dynamic backgrounds get a stable contrast floor.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Reading {
+    pub focus: bool,
+    pub size: u8,
+    pub bold: bool,
+    pub panel: u8,
+    pub cards: u8,
+    pub rail: u8,
+    pub still_gif: bool,
+}
+
+thread_local! {
+    static READING: std::cell::Cell<Reading> = std::cell::Cell::new(
+        crate::prefs::get("reading").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    );
+}
+
+pub fn reading() -> Reading {
+    READING.with(|v| v.get())
+}
+
+pub fn save_reading(prefs: Reading) {
+    READING.with(|v| v.set(prefs));
+    crate::prefs::set("reading", serde_json::json!(prefs));
+}
+
+pub fn card_opacity() -> Option<f32> {
+    let r = reading();
+    if !r.focus && r.cards == 0 { return None; }
+    PAL.with(|p| p.borrow().backdrop.as_ref().map(|_| {
+        if r.focus { 0.96 } else { f32::from(r.cards.min(100)) * 0.01 }
+    }))
+}
+
+fn adjust_reading(p: &mut Palette) {
+    let r = reading();
+    let dark = p.dark;
+    let text = if dark { 0xffffff } else { 0x0a1020 };
+    if r.focus {
+        p.slots[4] = rgb(text).into();
+        p.slots[5] = rgb(if dark { 0xeff3fc } else { 0x181f30 }).into();
+        p.slots[6] = rgb(if dark { 0xd5ddef } else { 0x344058 }).into();
+        p.slots[7] = rgb(if dark { 0xbac4d9 } else { 0x44516b }).into();
+    }
+    let Some(b) = p.backdrop.as_mut() else { return };
+    let dynamic = b.video.is_some() || following_wallpaper_engine() && showing_custom();
+    if r.focus {
+        b.wash.a = b.wash.a.max(0.55);
+    }
+    if dynamic {
+        // Keep the text stable over motion. Use the brightest/darkest possible frame
+        // instead of recolouring every glyph as a highlight passes behind the page.
+        let extreme: Hsla = rgb(if dark { 0xffffff } else { 0 }).into();
+        let mut wash = b.wash;
+        while wash.a < 0.94 && contrast(p.slots[4], over(wash, extreme)) < 3.0 {
+            wash.a = (wash.a + 0.04).min(0.94);
+        }
+        b.wash = wash;
+    }
+    for (i, setting) in [(1, r.panel), (16, r.rail)] {
+        if setting > 0 { p.slots[i].a = f32::from(setting.min(100)) / 100.; }
+        if r.focus { p.slots[i].a = p.slots[i].a.max(0.93); }
+        if dynamic {
+            let wall = over(b.wash, rgb(if dark { 0xffffff } else { 0 }).into());
+            while p.slots[i].a < 0.98 && contrast(p.slots[5], over(p.slots[i], wall)) < 4.5 {
+                p.slots[i].a = (p.slots[i].a + 0.04).min(0.98);
+            }
+        }
+    }
+    if dynamic {
+        let wall = over(b.wash, rgb(if dark { 0xffffff } else { 0 }).into());
+        let pane = over(p.slots[1], wall);
+        let grounds = [pane, over(p.slots[2], pane)];
+        fit_words(&mut p.slots, &grounds);
+        p.fitted = true;
+    }
+}
+
 pub fn c(hex: u32) -> Hsla {
     // (Glass on the blocks only: the panels and the rail are clear, the picture shows sharp between the blocks.)
     if (hex == PANEL || hex == RAIL_BG) && BLOCKS.with(|b| b.get()) {
@@ -284,7 +365,7 @@ pub fn glass_blocks_asked() -> bool {
 /// `carries_words`: the words outside the blocks read on the picture itself (scene::carries_words). Where they don't
 /// (white words on a sunlit wallpaper; a screenshot), the panels keep their glass.
 pub fn set_glass_blocks(carries_words: bool) {
-    BLOCKS.with(|b| b.set(glass_blocks_asked() && frosted() && carries_words));
+    BLOCKS.with(|b| b.set(!reading().focus && glass_blocks_asked() && frosted() && carries_words));
 }
 
 /// A colour at `a`. White under a half is a faint ground or hairline: the theme's tint (dark on a light theme).
@@ -472,7 +553,8 @@ fn readable(h: Hsla, on: &[Hsla], min: f32) -> Hsla {
 /// screenshot, 2026-12-16: Sign in, the star, the pencil and ⋮ all but gone on a light misty theme). A coloured
 /// button's words stand on its own faint tint (Kind::Tint, Kind::Danger), so the warning and danger colours read on that.
 fn fit_words(s: &mut [Hsla; 21], on: &[Hsla]) {
-    for (i, min) in [(5, 4.5), (6, 3.), (12, 4.5), (14, 4.5)] {
+    let secondary = if reading().focus { 4.5 } else { 3. };
+    for (i, min) in [(5, 4.5), (6, secondary), (12, 4.5), (14, 4.5)] {
         s[i] = readable(s[i], on, min);
     }
     // (Its tint is of the colour itself: moved, the ground under it moves a little too, so it is fitted again.)
@@ -905,7 +987,8 @@ pub fn custom_palette(ct: &bk_base::state::LookDto) -> Palette {
     w[web::ACCENT] = (ac, 1.);
     w[web::ACCENT_HOVER] = o(accent_hover);
     w[web::ACCENT_INK] = (accent_ink, 1.);
-    let video = ct.video;
+    let gif = ct.picture.as_deref().is_some_and(|name| name.to_ascii_lowercase().ends_with(".gif"));
+    let video = ct.video || (gif && !reading().still_gif);
     let picture = ct.picture.as_deref().filter(|p| !p.is_empty()).map(|file| {
         let fade = (f64::from(ct.fade).clamp(0., 90.) / 100.) as f32;
         w[web::BG] = (bg, fade);
@@ -947,7 +1030,7 @@ fn following_wallpaper_engine() -> bool {
 
 /// Shows a theme: its colours on every slot, GPUI Component's parts dressed in them, every window drawn again.
 pub fn show(id: &str, custom: Option<&bk_base::state::LookDto>, cx: &mut gpui_kit::App) {
-    let key = format!("{id}|{}|{}", if id == "custom" { custom.map(|c| format!("{c:?}")).unwrap_or_default() } else { String::new() }, id == "custom" && following_wallpaper_engine());
+    let key = format!("{id}|{:?}|{}|{}", reading(), if id == "custom" { custom.map(|c| format!("{c:?}")).unwrap_or_default() } else { String::new() }, id == "custom" && following_wallpaper_engine());
     if SHOWN.with(|s| *s.borrow() == key) {
         return;
     }
@@ -960,10 +1043,11 @@ pub fn show(id: &str, custom: Option<&bk_base::state::LookDto>, cx: &mut gpui_ki
     if !was.0.is_empty() && !(was.0 == "custom" && id == "custom" && was.1 == picture) {
         FADE_DUE.with(|f| f.set(true));
     }
-    let p = match (id, custom) {
+    let mut p = match (id, custom) {
         ("custom", Some(ct)) => custom_palette(ct),
         _ => palette_of(id),
     };
+    adjust_reading(&mut p);
     PAL.with(|cur| *cur.borrow_mut() = p);
     dress(cx);
     cx.refresh_windows();
@@ -1064,13 +1148,10 @@ pub fn dress(cx: &mut gpui_kit::App) {
     gpui_kit::set_scroll_fade(Some(px(crate::scrolled::EDGE)));
     Theme::change(if light() { ThemeMode::Light } else { ThemeMode::Dark }, None, cx);
     Theme::update(cx, |t| {
-        // Dialogs open as Radix/shadcn's Dialog does: fading in over 200 ms on CSS's `ease` while coming 16 px into
-        // place (theirs grows from 95 %, which GPUI can't draw for a box; the travel stands in for it). The library's
-        // own (4 px on an ease-out that is nine tenths done in its first 55 ms of 180) read as no movement at all.
-        // Nothing else in the window takes these (its progress bars, setting reveals and grids aren't used).
-        t.motion.duration_normal = std::time::Duration::from_millis(200);
-        t.motion.distance_short = gpui_kit::rems(1.);
-        if let Ok(ease) = gpui_kit::base::Easing::cubic_bezier(0.25, 0.1, 0.25, 1.) {
+        let motion = crate::kit::motion_allowed();
+        t.motion.duration_normal = std::time::Duration::from_millis(if motion { 285 } else { 0 });
+        t.motion.distance_short = gpui_kit::rems(if motion { 1.65 } else { 0. });
+        if let Ok(ease) = gpui_kit::base::Easing::cubic_bezier(0.22, 0.64, 0.25, 1.) {
             t.motion.easing_enter = ease;
         }
         t.font_family = FONT.into();

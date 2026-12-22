@@ -169,6 +169,10 @@ pub(crate) struct Tail {
     update_hand_off: Option<Stamp>,
     /// The signed-in account, from the join report (see JOIN_REPORT_MARK).
     pub(crate) user_id: Option<i64>,
+    /// Everyone its join reports have named, in turn, and whether someone signed out inside it: who is signed in to a
+    /// window can be the person's own change (check_signed_in_as).
+    pub(crate) joined_as: Vec<i64>,
+    pub(crate) signed_out: bool,
     /// Shown as a drop by a reason line (see drop_on_reason): the disconnect line after it adds nothing.
     pub(crate) dropped_by_reason: bool,
     /// A reason the old server logged in a teleport (its code, when it had one), held as the teleport's own until the
@@ -217,6 +221,8 @@ impl Tail {
             background_update: false,
             update_hand_off: None,
             user_id: None,
+            joined_as: Vec::new(),
+            signed_out: false,
             dropped_by_reason: false,
             teleport_drop: None,
             roblox_idle: None,
@@ -580,6 +586,19 @@ impl RobloxLogWatcher {
     /// The account signed in to this window, once it has joined a game; None before or when not logged.
     pub fn user_id_of(&self, pid: i32) -> Option<i64> {
         self.tails.get(&pid).and_then(|t| t.user_id)
+    }
+
+    /// Why the account signed in to this window now is the person's own doing and not a ticket gone wrong: they signed out
+    /// inside it, or it had already joined as `own`, the account it is kept for. None: nothing says so.
+    pub fn changed_inside(&self, pid: i32, own: i64) -> Option<&'static str> {
+        let tail = self.tails.get(&pid)?;
+        if tail.signed_out {
+            Some("someone signed out inside it")
+        } else if tail.joined_as.contains(&own) {
+            Some("it had joined as its own account before")
+        } else {
+            None
+        }
     }
 
     /// For a client that has just quit, with its final lines (a leave, a disconnect): the next `poll` drops
@@ -1245,6 +1264,9 @@ pub(crate) fn apply(tail: &mut Tail, line: &str) {
             if let Some(user) = parse_i64(&who[1]) {
                 if user > 0 {
                     tail.user_id = Some(user);
+                    if !tail.joined_as.contains(&user) {
+                        tail.joined_as.push(user);
+                    }
                 }
             }
         }
@@ -1307,6 +1329,7 @@ pub(crate) fn apply(tail: &mut Tail, line: &str) {
         // Whoever signs in next in this window is named by their own join report: kept, the window could be
         // adopted as the account that left (audit B15).
         tail.user_id = None;
+        tail.signed_out = true;
     } else if line.contains(TELEPORT_MARK) {
         tail.teleport_at = Some(time_of(line));
         // Shown as teleporting until the next server is reached (its three doTeleport lines keep the first time).

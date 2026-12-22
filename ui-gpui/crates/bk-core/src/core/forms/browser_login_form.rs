@@ -162,6 +162,10 @@ struct LoginWindow {
     tone: RefCell<String>,
     host_name: RefCell<Option<String>>,
     retry: Cell<bool>,
+    // For error.log: when the window opened, the page it is on (no query, no ids), and how many accounts were saved.
+    opened: std::time::Instant,
+    page: RefCell<String>,
+    saved: Cell<u32>,
 }
 
 impl LoginWindow {
@@ -205,6 +209,9 @@ impl LoginWindow {
             tone: RefCell::new(String::new()),
             host_name: RefCell::new(None),
             retry: Cell::new(false),
+            opened: std::time::Instant::now(),
+            page: RefCell::new(String::new()),
+            saved: Cell::new(0),
         });
         {
             let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -442,6 +449,7 @@ impl LoginWindow {
                 &SourceChangedEventHandler::create(Box::new(move |_, _| {
                     let Some(me) = w.upgrade() else { return Ok(()) };
                     let source = host::text(|p| c.Source(p));
+                    me.note_page(&source);
                     let host_name = if website_tab::is_roblox(&source) { website_tab::uri_host(&source) } else { None };
                     if *me.host_name.borrow() == host_name || me.closing.get() {
                         return Ok(());
@@ -473,6 +481,9 @@ impl LoginWindow {
                     let (Some(me), Some(args)) = (w.upgrade(), args) else { return Ok(()) };
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                     let _ = args.WebErrorStatus(&mut status);
+                    if host::flag(|b| args.IsSuccess(b)) {
+                        me.note_loaded(&args);
+                    }
                     // Canceled = superseded by another navigation (redirects), not a network problem.
                     if host::flag(|b| args.IsSuccess(b)) || status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED || me.closing.get() {
                         return Ok(());
@@ -486,6 +497,29 @@ impl LoginWindow {
             )?;
         }
         Ok(())
+    }
+
+    /// The page it goes to, written once each time it changes: how far a person got is read off the last one.
+    fn note_page(&self, source: &str) {
+        let page = crate::net::loggable_address(source);
+        if source.is_empty() || source.starts_with("about:") || *self.page.borrow() == page || self.closing.get() {
+            return;
+        }
+        log::note(&format!("Sign-in window: on {page}, {} s after it opened.", self.opened.elapsed().as_secs()));
+        *self.page.borrow_mut() = page;
+    }
+
+    fn note_loaded(&self, args: &ICoreWebView2NavigationCompletedEventArgs) {
+        let mut status = 0;
+        if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+            // SAFETY: plain COM call on this window thread.
+            unsafe {
+                let _ = args.HttpStatusCode(&mut status);
+            }
+        }
+        if !self.page.borrow().is_empty() {
+            log::note(&format!("Sign-in window: {} loaded (HTTP {status}), {:.1} s after the window opened.", self.page.borrow(), self.opened.elapsed().as_secs_f64()));
+        }
     }
 
     fn open_login_page(&self, core: &ICoreWebView2) {
@@ -568,7 +602,10 @@ impl LoginWindow {
         let sent = self.to_core.borrow().as_ref().map(|tx| tx.unbounded_send((cookie, reply)).is_ok()).unwrap_or(false);
         let result = if sent { answer.await.ok() } else { None };
         let (message, ok) = match result {
-            Some(Ok(message)) => (message, true),
+            Some(Ok(message)) => {
+                self.saved.set(self.saved.get() + 1);
+                (message, true)
+            }
             Some(Err(ex)) if matches!(ex, Fail::User(_)) || roblox_api::is_expected_error(&ex) => {
                 log::note(&format!("Sign-in window: the account wasn't saved: {}", ex.message()));
                 (ex.message().to_string(), false)
@@ -613,6 +650,14 @@ impl LoginWindow {
 
     fn on_form_closed(&self) {
         self.closing.set(true);
+        log::note(&format!(
+            "Sign-in window ({}): closed after {} s, {} saved; it was on {}{}.",
+            if self.create { "sign up" } else { "sign in" },
+            self.opened.elapsed().as_secs(),
+            self.saved.get(),
+            if self.page.borrow().is_empty() { "no page yet".to_string() } else { self.page.borrow().clone() },
+            if self.retry.get() { ", which hadn't loaded" } else { "" }
+        ));
         self.release_browser();
         self.poll.dispose();
         self.slow.dispose();

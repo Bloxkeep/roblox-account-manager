@@ -88,7 +88,7 @@ rem Bloxkeep's own installer window (Installer\Setup\Setup.cs, step 5), compiled
 rem Windows (.NET Framework 4.x), so it needs nothing installed. Velopack does the work underneath it. The uninstaller
 rem and the "Updating Bloxkeep" window are Bloxkeep.exe's own (--uninstall, --updating): no second program travels in
 rem the update package (the .NET BloxkeepUninstall.exe that did until 1.1.11 was flagged by antivirus programs).
-set CSC="%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /win32icon:RobloxManager\app.ico /win32manifest:Installer\Setup\app.manifest /resource:RobloxManager\app.ico,app.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll
+set CSC="%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /win32icon:RobloxManager\app.ico /win32manifest:Installer\Setup\app.manifest /resource:RobloxManager\app.ico,app.ico /resource:Installer\Setup\night.jpg,night.jpg /resource:Installer\Setup\dawn.jpg,dawn.jpg /r:System.Windows.Forms.dll /r:System.Drawing.dll
 powershell -NoProfile -ExecutionPolicy Bypass -File Installer\Setup\info.ps1 %VERSION% || goto :fail
 
 if not "%REPO%"=="" (

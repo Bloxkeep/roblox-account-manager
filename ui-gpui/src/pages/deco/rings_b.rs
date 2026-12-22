@@ -15,17 +15,31 @@ pub(crate) const SNOW: u32 = 0xffffff;
 pub(crate) const SNOW_D: u32 = 0xcfe3f2;
 
 pub(crate) fn flake(p: &mut Pen, x: f32, y: f32, s: f32, rot: f32, _ow: f32, a: f32) {
+    if a <= 0.01 || s <= 0. { return; }
+    // Disconnected strokes of equal width and colour share a path. Three
+    // paths per snowflake, rather than one allocation and draw per branch.
+    use gpui_kit::{PathBuilder, px};
+    let mut rim = PathBuilder::stroke(px(s * 0.22));
+    let mut arms = PathBuilder::stroke(px(s * 0.11));
+    let mut tips = PathBuilder::stroke(px(s * 0.09));
     for k in 0..6 {
         let ang = rot + k as f32 * TAU / 6.;
-        p.line(&[(x, y), (x + ang.cos() * s, y + ang.sin() * s)], s * 0.22, RIM, a);
-    }
-    for k in 0..6 {
-        let ang = rot + k as f32 * TAU / 6.;
-        p.line(&[(x, y), (x + ang.cos() * s, y + ang.sin() * s)], s * 0.11, SNOW, a);
-        let m = (x + ang.cos() * s * 0.58, y + ang.sin() * s * 0.58);
+        let (dy, dx) = ang.sin_cos();
+        let end = p.at(x + dx * s, y + dy * s);
+        for path in [&mut rim, &mut arms] {
+            path.move_to(p.at(x, y));
+            path.line_to(end);
+        }
+        let m = (x + dx * s * 0.58, y + dy * s * 0.58);
         for side in [-1., 1.] {
-            let b = ang + side * 0.7;
-            p.line(&[m, (m.0 + b.cos() * s * 0.3, m.1 + b.sin() * s * 0.3)], s * 0.09, SNOW, a);
+            let (sy, sx) = (ang + side * 0.7).sin_cos();
+            tips.move_to(p.at(m.0, m.1));
+            tips.line_to(p.at(m.0 + sx * s * 0.3, m.1 + sy * s * 0.3));
+        }
+    }
+    for (stroke, colour) in [(rim, RIM), (arms, SNOW), (tips, SNOW)] {
+        if let Ok(path) = stroke.build() {
+            p.w.paint_path(path, super::col(colour, a));
         }
     }
     p.dot(x, y, s * 0.16, ICE, a);

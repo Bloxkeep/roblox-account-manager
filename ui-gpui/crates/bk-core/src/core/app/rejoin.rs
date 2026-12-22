@@ -31,6 +31,10 @@ use crate::core::{
     system_memory::{self, MemoryStatus},
 };
 
+/// How long a window dropped with Auto-rejoin off is given to come back by itself before its person is told; others
+/// that dropped at least OFF_DROP_TOGETHER ago by then are told in the same message. (Seconds.)
+const OFF_DROP_WAIT: f64 = 30.0;
+const OFF_DROP_TOGETHER: f64 = 15.0;
 /// A second refusal of an account's sign-in within this is said rather than opened again (sign_in_refused).
 const SIGN_IN_RETRY_SPAN: Duration = Duration::from_secs(10 * 60);
 
@@ -54,8 +58,10 @@ pub type AskJoin = Arc<dyn Fn(&Account, &GameTarget, &Cancel) -> Res<JoinAnswer>
 pub struct RejoinState {
     pub game_ban_noted: RefCell<HashSet<i32>>,
     pub no_rejoin_told: RefCell<HashSet<i32>>,
-    /// Windows whose drop was logged as not rejoined (once each).
-    pub rejoin_held_noted: RefCell<HashSet<i32>>,
+    /// Windows whose drop was logged as not rejoined, and which drop (its time): each one is logged once.
+    pub rejoin_held_noted: RefCell<HashMap<i32, Stamp>>,
+    /// Windows whose person was told of a drop that Auto-rejoin, being off, does nothing about, and which drop.
+    pub off_drop_told: RefCell<HashMap<i32, Stamp>>,
     /// Windows whose wait before a rejoin was said in error.log (once each), and "back by itself" when it ends so.
     pub rejoin_wait_noted: RefCell<HashSet<i32>>,
     /// Windows whose failed teleport, or whose account coming free of another device, was written to error.log.
@@ -400,6 +406,10 @@ impl App {
     pub(crate) fn sign_in_refused(&self, id: Guid, pid: i32, launch: &Rc<PendingLaunch>, code: i32, now: Stamp) -> Option<GameTarget> {
         let account = self.find_account(id)?;
         let again = self.sign_in_again(id, now);
+        let moved = launch.launch_route.is_some_and(|route| route.changed());
+        if moved {
+            log::note(&format!("Sign-in: network route changed while opening window {pid} (HTTP {code})."));
+        }
         let n = self.name(&account);
         match launch.target.clone().filter(|t| t.place_id > 0 && again) {
             Some(target) => {
@@ -415,7 +425,7 @@ impl App {
                     if again { "no game to go back to" } else { "refused again" }
                 ));
                 self.notify(
-                    &l::f("Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.", &[&n, &code]),
+                    &if moved { l::t("The network changed while Roblox was opening. Keep your VPN or network stable and try again. Your saved sign-in was left unchanged.") } else { l::f("Roblox refused {0}'s sign-in in its window (error {1}). Try again in a few minutes; a VPN or proxy that changes your address can cause this.", &[&n, &code]) },
                     "warn",
                     "launch",
                     account.id,
@@ -648,7 +658,8 @@ impl App {
         self.rejoin.join_checks.borrow_mut().retain(|pid, _| alive.contains(pid));
         self.rejoin.game_ban_noted.borrow_mut().retain(|pid| alive.contains(pid));
         self.rejoin.no_rejoin_told.borrow_mut().retain(|pid| alive.contains(pid));
-        self.rejoin.rejoin_held_noted.borrow_mut().retain(|pid| alive.contains(pid));
+        self.rejoin.rejoin_held_noted.borrow_mut().retain(|pid, _| alive.contains(pid));
+        self.rejoin.off_drop_told.borrow_mut().retain(|pid, _| alive.contains(pid));
         self.rejoin.rejoin_wait_noted.borrow_mut().retain(|pid| alive.contains(pid));
         self.rejoin.in_line.borrow_mut().retain(|pid, _| alive.contains(pid));
         let launches: Vec<Rc<PendingLaunch>> = running(self).into_iter().map(|(_, r)| r.1).collect();
@@ -662,6 +673,7 @@ impl App {
         }
         let now = Stamp::utc_now();
         self.rejoin.last_verified_restart.borrow_mut().retain(|_, t| (0.0..300.0).contains(&now.secs_since(*t)));
+        self.tell_off_drops(now);
         for (id, info) in running(self) {
             let Some(state) = log_of(self, info.0) else {
                 continue;
@@ -932,9 +944,6 @@ impl App {
             // Taken by another device (273): never fought while that device plays. Once Roblox's own status says the
             // account is in no game any more, the other device has left: the window here is a drop like any other.
             let free_again = self.find_account(id).is_some_and(|a| self.free_again(&a, &state));
-            if free_again && self.rejoin.rejoin_cause_noted.borrow_mut().insert(info.0) {
-                log::note(&format!("Rejoin: window {} was taken by another device; Roblox says the account is in no game now, so it is rejoined.", info.0));
-            }
             let dropped = dropped || free_again;
             // One the person started in the window is theirs: closing it would reopen the game Bloxkeep opened instead.
             // On Roblox's home screen every game is the person's own pick, so only a drop counts there.
@@ -957,10 +966,17 @@ impl App {
                 None => Some("account gone"),
                 Some(a) => self.held_back(a, &info.1, Some(&state), false),
             };
+            if free_again && self.rejoin.rejoin_cause_noted.borrow_mut().insert(info.0) {
+                log::note(&format!(
+                    "Rejoin: window {} was taken by another device; Roblox says the account is in no game now, {}.",
+                    info.0,
+                    held.map_or_else(|| "so it is rejoined".to_string(), |why| format!("but it isn't rejoined ({why})"))
+                ));
+            }
             let go = (dropped || never_got_in) && held.is_none();
             if !go {
-                // Once per window: why a drop doesn't lead to a rejoin.
-                if let Some(why) = held.filter(|_| (dropped || never_got_in) && self.rejoin.rejoin_held_noted.borrow_mut().insert(info.0)) {
+                // Once per drop: why it doesn't lead to a rejoin.
+                if let Some(why) = held.filter(|_| (dropped || never_got_in) && self.rejoin.rejoin_held_noted.borrow_mut().insert(info.0, state.at) != Some(state.at)) {
                     self.note_drop_lines(id, info.0, "dropped, left open (not rejoined)");
                     log::note(&format!(
                         "Rejoin: window {} {}, left open ({why}).",
@@ -1066,6 +1082,54 @@ impl App {
                     self.notify(&text, "info", "drop", account.id, true, None);
                 }
             });
+        }
+    }
+
+    /// Windows that dropped out of their game while Auto-rejoin is off: nothing brings them back, so the person is told,
+    /// once per drop and in one message for all that fell together. Only once Roblox's own reconnect had its chance
+    /// (OFF_DROP_WAIT), and only for drops since Bloxkeep started.
+    fn tell_off_drops(&self, now: Stamp) {
+        let mut due = false;
+        let mut fell: Vec<(i32, Stamp, Account)> = Vec::new();
+        for (id, info) in running(self) {
+            let Some(state) = log_of(self, info.0) else { continue };
+            let age = now.secs_since(state.at);
+            if state.status != "disconnected"
+                || signed_in_elsewhere(state.reason)
+                // (Each has news of its own.)
+                || self.anti_afk.idle_kick_reported.borrow().contains(&info.0)
+                || state.banned_by_game
+                || state.at < self.relaunch.started.get()
+                || age < OFF_DROP_TOGETHER
+                || self.close_desk.closing_of(info.0).is_some()
+                || self.rejoin.off_drop_told.borrow().get(&info.0) == Some(&state.at)
+            {
+                continue;
+            }
+            let Some(account) = self.find_account(id) else { continue };
+            if self.held_back(&account, &info.1, Some(&state), false) != Some("auto-rejoin off") {
+                continue;
+            }
+            due |= age >= OFF_DROP_WAIT;
+            fell.push((info.0, state.at, account));
+        }
+        if !due {
+            return;
+        }
+        self.rejoin.off_drop_told.borrow_mut().extend(fell.iter().map(|(pid, at, _)| (*pid, *at)));
+        let accounts: Vec<Account> = fell.into_iter().map(|(_, _, a)| a).collect();
+        if let [account] = &accounts[..] {
+            let n = self.name(account);
+            self.notify(&l::f("{0} isn't rejoined: it was disconnected, and Auto-rejoin is off.", &[&n]), "warn", "drop", account.id, true, None);
+        } else {
+            let n = self.names(&accounts);
+            let text = l::p(
+                accounts.len() as i64,
+                "{0} account was disconnected and isn't rejoined, as Auto-rejoin is off: {1}",
+                "{0} accounts were disconnected and aren't rejoined, as Auto-rejoin is off: {1}",
+                &[&accounts.len(), &n],
+            );
+            self.notify(&text, "warn", "drop", Guid::nil(), true, None);
         }
     }
 
@@ -1678,6 +1742,7 @@ impl App {
                 app.controller.rejoin_queue.borrow_mut().push(next);
             }
         };
+        let route = super::presence::Route::current();
         let outcome: Res<()> = async {
             // Where a followed player is now. Not found (offline, hidden or full server): waits and looks again.
             let mut target = request.target.clone();
@@ -1799,13 +1864,13 @@ impl App {
                 if ex.cookie_invalid() {
                     // One refused ticket isn't proof of a sign-out (an outage answers 401 for everyone): retried a few
                     // times, then said as a refusal, auto-rejoin staying on.
-                    let signed_out = self.confirm_signed_out(account.id, &Cancel::new(), false).await;
+                    let signed_out = self.confirm_on_route(account.id, &Cancel::new(), false, route).await;
                     match signed_out {
                         false => {
                             if request.network_retries < MAX_TICKET_RETRIES {
                                 let delay = retry_delay(request.network_retries);
                                 log::note(&format!(
-                                    "Rejoin: account {}'s ticket refused but still signed in; try {} in {} s.",
+                                    "Rejoin: account {}'s ticket refused, sign-out unconfirmed; try {} in {} s.",
                                     short(account.id),
                                     request.network_retries + 2,
                                     delay.as_secs()

@@ -62,6 +62,7 @@ pub mod roblox_game_settings;
 pub mod roblox_home_session;
 pub mod roblox_input;
 pub mod capacity;
+pub mod roblox_build_watch;
 pub mod roblox_builds;
 pub mod roblox_hold;
 pub mod roblox_installs;

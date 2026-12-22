@@ -440,6 +440,7 @@ fn view_of(av: &Data) -> crate::mesh::View {
         aloft: av.aloft,
         act: av.act,
         pack: av.pack,
+        alone: false,
     }
 }
 

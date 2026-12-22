@@ -22,14 +22,21 @@ pub(super) fn want_strips(root: &Root, cx: &mut Context<Root>) {
     .detach();
 }
 
+/// Shared by Activity and Account status. Both use the same local midnight
+/// and the same sample of a running session.
+pub(super) fn today_totals(id: &str) -> Option<(i64, i64)> {
+    let (d, _) = STRIPS.hold().clone()?;
+    let stays = d.rows.get(id).map(Vec::as_slice).unwrap_or_default();
+    let played: i64 = stays.iter().map(|&[from, to, _]| (i64::from(to) - i64::from(from)).max(0)).sum();
+    let drops = stays.iter().filter(|s| s[2] == 1).count() as i64;
+    Some((played, drops))
+}
+
 /// Today on an account's card, in words (the old DayStrip's thin bar read as noise): how long it played since
 /// midnight and how often it dropped, only when it played at all ("Played 2 h 10 min today · 1 drop").
 pub(super) fn day_line(root: &Root, id: &str) -> Option<String> {
-    let (d, _) = STRIPS.hold().clone()?;
-    let stays = d.rows.get(id)?;
-    let played: i64 = stays.iter().map(|&[from, to, _]| (i64::from(to) - i64::from(from)).max(0)).sum();
+    let (played, drops) = today_totals(id)?;
     if played < 60 { return None; }
-    let drops = stays.iter().filter(|s| s[2] == 1).count() as i64;
     let mut t = root.i18n.tv("acc.today", &[("t", &crate::pages::stats::played(root, played as i64))]);
     if drops > 0 {
         t = format!("{t}, {}", root.i18n.tn("acc.todayDrops", drops, &[]));
@@ -257,7 +264,7 @@ pub(super) fn card(root: &Root, a: &AccountDto, w: f32, lines: usize, cx: &mut C
     // (A tag laid on the picture keeps a ground of the card's own under its faint one, so its word reads.)
     let tags: Vec<Div> = if behind { tags.into_iter().map(|t| div().flex_none().rounded(px(6.)).bg(ca(RAISED, 0.9)).child(t)).collect() } else { tags };
     let body = hot_block(SharedString::from(format!("card-{id}")), R_CARD)
-        .lift(3.)
+        .stationary()
         .children(art.map(|p| div().absolute().inset_0().rounded(px(R_CARD)).overflow_hidden().child(p.top_0().right_0())))
         .child(spot(root, &id, R_CARD))
         .w(px(w))
@@ -359,6 +366,7 @@ pub(super) fn card(root: &Root, a: &AccountDto, w: f32, lines: usize, cx: &mut C
                 .gap(px(4.))
                 .children(main.map(no_pick))
                 .child(div().flex_1())
+                .when(!foreign(a), |d| d.child(super::status::shortcut(root, a, "card", 30., cx)))
                 .child(main_button(root, a, "card", 30., cx))
                 .child(edit_button(root, a, "card", 30., cx))
                 .child(more_button(root, a, "card", 30., cx)),

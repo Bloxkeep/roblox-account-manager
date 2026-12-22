@@ -9,6 +9,43 @@ use std::{
 
 use futures::StreamExt;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Route(Option<u32>);
+
+impl Route {
+    /// Query Windows' selected IPv4 interface locally. No traffic or address logging.
+    pub(crate) fn current() -> Self {
+        let mut index = 0;
+        // SAFETY: GetBestInterface writes to the supplied u32. The documentation
+        // address is only used for a route lookup, never contacted.
+        let ok = unsafe { windows_sys::Win32::NetworkManagement::IpHelper::GetBestInterface(
+            u32::from_ne_bytes([192, 0, 2, 1]), &mut index
+        ) };
+        Self((ok == 0 && index != 0).then_some(index))
+    }
+
+    pub(crate) fn changed(self) -> bool {
+        self.differs(Self::current())
+    }
+
+    fn differs(self, after: Self) -> bool {
+        self != after
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::Route;
+    #[test]
+    fn interface_transition() {
+        assert!(!Route(Some(7)).differs(Route(Some(7))));
+        assert!(Route(Some(7)).differs(Route(Some(19))));
+        assert!(Route(Some(7)).differs(Route(None)));
+        assert!(Route(None).differs(Route(Some(7))));
+        assert!(!Route(None).differs(Route(None)));
+    }
+}
+
 use super::{
     App,
     controller::{BACKGROUND_PRESENCE_INTERVAL, PRESENCE_INTERVAL},
@@ -278,11 +315,13 @@ impl App {
                 Ok(())
             }
             Err(ex) if roblox_api::is_expected_error(&ex) => {
-                self.controller.next_presence.set(Stamp::utc_now().plus_secs(secs(PRESENCE_INTERVAL) * 2.0));
+                let wait = (secs(PRESENCE_INTERVAL) * 2.0).max(roblox_api::presence_rest().map_or(0.0, secs));
+                self.controller.next_presence.set(Stamp::utc_now().plus_secs(wait));
                 if !self.presence.presence_failing.get() {
                     log::note(&format!(
-                        "Status check: failed ({}); accounts keep their last status, next try in a minute.",
-                        App::log_kind_of(&ex)
+                        "Status check: failed ({}); accounts keep their last status, next try in {} s.",
+                        App::log_kind_of(&ex),
+                        wait.ceil() as i64
                     ));
                 }
                 self.presence.presence_failing.set(true);
@@ -310,6 +349,16 @@ impl App {
     // that isn't one of Roblox's expected ones (it threw out of the C#) is logged and answers false; a call-off answers
     // false too, and the caller checks its token (launch_accounts) as the exception made it.
     pub async fn confirm_signed_out(self: &Rc<Self>, account_id: Guid, ct: &Cancel, trusted: bool) -> bool {
+        self.confirm_on_route(account_id, ct, trusted, Route::current()).await
+    }
+
+    pub(super) async fn confirm_on_route(self: &Rc<Self>, account_id: Guid, ct: &Cancel, trusted: bool, route: Route) -> bool {
+        let changed = || {
+            if !route.changed() { return false; }
+            log::note(&format!("Sign-in check: network route changed for {}, saved state unchanged.", short(account_id)));
+            true
+        };
+        if changed() || ct.is_cancelled() { return false; }
         let Some(account) = self.find_account(account_id) else {
             return false;
         };
@@ -345,6 +394,7 @@ impl App {
         if self.find_account(account_id).is_none_or(|a| a.cookie != cookie) {
             return false;
         }
+        if changed() { return false; }
         // Without this, an outage marked one more account per request that met it, and a rejoin turned auto-rejoin off.
         if !trusted && self.sign_in_service_down(&account, ct).await {
             if Stamp::utc_now().secs_since(self.presence.sign_in_outage_noted.get()) > 30.0 * 60.0 {
@@ -359,6 +409,7 @@ impl App {
         if self.find_account(account_id).is_none_or(|a| a.cookie != cookie) {
             return false;
         }
+        if changed() { return false; }
         self.update_account(account_id, |a| a.cookie_valid = Some(false));
         self.persist_soon();
         log::note(&format!(

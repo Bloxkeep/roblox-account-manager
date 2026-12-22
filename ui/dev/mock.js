@@ -49,7 +49,7 @@
     }
     return null;
   };
-  const id = n => `00000000-0000-4000-8000-00000000000${n}`;
+  const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const g = p => ({ placeId: p, name: games[p].name, iconUrl: games[p].iconUrl });
   const PRESET_SERVERS = ['any', 'most', 'fewest', 'ping', 'random'];
   // Tests/perf: ?coldicons=1 gives Statistics' and the presets' game icons addresses the browser hasn't loaded yet (games
@@ -300,6 +300,8 @@
   let settings = {
     lastPlaceInput: 'https://www.roblox.com/games/2753915549/Blox-Fruits', lastJobId: '', renameWindows: true, windowPictures: true, taskbarGroups: 'roblox', launchVia: 'auto', launchDelaySeconds: 8, autoLockMinutes: 0,
     memoryWarnings: true, trimBackground: false, autoUpdateRoblox: true, robloxUpdateWhen: 'idle', robloxHoldHours: Number(params.get('holdh') || 0), antiAfk: false,
+    // ?exe=Wave: the executor picked (WEAO's name); ?exewait=1: a hold moves on once it is updated.
+    executor: params.get('exe') || '', executorWaits: params.has('exewait'),
     // The fast cores for the window played; ?cpuone=1: a CPU with one kind of core (only power saving to give).
     splitCores: false, cores: params.has('cpuone') ? { hybrid: false, efficient: 0, logical: 8 } : { hybrid: true, efficient: 16, logical: 32 }, robloxConfig: { mode: params.has('rc') ? 'marked' : 'off', graphics: 1, fps: 30, volume: 0 },
     // The accounts page as a list, as the app has it by default; ?layout=cards: as cards.
@@ -501,9 +503,18 @@
   // Statistics › Activity: made-up events, the same on every call (minutes back from now). ?noactivity=1: none yet;
   // ?activityfail=1: the list can't be loaded; ?manyactivity=1: more than a page. Like the app, each line comes in the
   // page's language.
+  // WEAO's Windows executors (2026-12-19) and their logos (the shot's copies, as the bot would keep them).
+  const EXECUTORS = ['Athena', 'Axis', 'DX9WARE V2', 'Isaeva', 'Lucid', 'Lumen', 'Lynx', 'Madium', 'Madius', 'Matcha', 'Matrix Hub', 'Photon', 'Potassium', 'Real', 'Serotonin', 'Severe', 'SirHurt', 'Solara', 'Synapse Z', 'Velocity', 'Volcano', 'Volt', 'Wave', 'Xeno'];
+  const exeLogo = name => `file:///E:/Rust/evidence/weao/logos/${name.replace(/ /g, '_')}.png`;
   const ACTIVITY = params.has('noactivity') ? [] : [
+    // ?exeact=1: what WEAO's word on the executor picked adds.
+    ...(params.has('exeact') ? [[1, 'executorUpdated', null, 'ok', 'Wave is updated for Roblox 0.743.0.7430112: new windows move to the new build.', 'Wave đã cập nhật cho Roblox 0.743.0.7430112: cửa sổ mới chuyển sang bản mới.']] : []),
     [4, 'joined', 1, 'ok', 'Joined Blox Fruits.', 'Đã vào Blox Fruits.'],
     [5, 'opened', 1, 'ok', 'Opened Roblox to play Blox Fruits.', 'Đã mở Roblox để chơi Blox Fruits.'],
+    ...(params.has('exeact') ? [
+      [7, 'executorBehind', null, 'warn', 'Roblox 0.743.0.7430112 is out and Wave isn\'t updated for it yet: new windows stay on 0.742.0.7421053.', 'Roblox 0.743.0.7430112 đã ra, Wave chưa cập nhật: cửa sổ mới vẫn mở bằng 0.742.0.7421053.'],
+      [7.5, 'robloxUpdated', null, 'info', 'Roblox updated to 0.743.0.7430112.', 'Roblox đã cập nhật lên 0.743.0.7430112.'],
+    ] : []),
     [11, 'joined', 2, 'ok', 'Joined Blox Fruits.', 'Đã vào Blox Fruits.'],
     [12, 'rejoined', 2, 'ok', 'Auto-rejoin opened Roblox again to play Blox Fruits.', 'Tự vào lại: đã mở lại Roblox để chơi Blox Fruits.'],
     [12.5, 'closed', 2, 'info', 'Roblox window closed.', 'Đã đóng cửa sổ Roblox.'],
@@ -519,7 +530,7 @@
   ];
   // Like the app's ActivityGroup: the kinds the page filters by.
   const activityGroup = k => ['opened', 'rejoined', 'joined', 'left', 'closed'].includes(k) ? 'play' : k === 'signin' ? 'signin'
-    : ['robloxUpdated', 'updateReady'].includes(k) ? 'updates' : k.startsWith('schedule') ? 'schedule' : 'drops';
+    : ['robloxUpdated', 'updateReady', 'executorUpdated', 'executorBehind'].includes(k) ? 'updates' : k.startsWith('schedule') ? 'schedule' : 'drops';
   let emit = () => {};
   const state = () => ({
     multiAtStart, language, languageChosen, systemLanguage, theme, themeApplied: themeApplied(), customTheme, savedThemes, closeToTray, startWithWindows, phone, feeds: feedsState(), wikis: wikiPrefs, hideNames, notifications, notifyOff, dailySignInCheck, lastSignInCheck, skipConfirm, miniOpen, backup, boot: boot(), vaultExists, vaults: vaultsState(), locked, screenLock,
@@ -535,7 +546,13 @@
       // ?rbxdl=37: the build picked in the hold row is being fetched, 37 % done.
       downloading: params.has('rbxdl') ? [params.get('rbxhold') === 'new' ? (params.has('rbxsame') ? '0.742.0.7421056' : '0.743.0.7430112') : '0.742.0.7421053', Number(params.get('rbxdl'))] : null,
       hold: params.has('rbxhold') ? (() => { const seen = Math.floor(Date.now() / 1000) - 5 * 3600; const old = params.get('rbxhold') === 'old';
-        return { oldVersion: '0.742.0.7421053', newVersion: params.has('rbxsame') ? '0.742.0.7421056' : '0.743.0.7430112', onOld: old, oldUntil: old ? seen + 24 * 3600 : null, backUntil: seen + 48 * 3600 }; })() : null },
+        return { oldVersion: '0.742.0.7421053', newVersion: params.has('rbxsame') ? '0.742.0.7421056' : '0.743.0.7430112', onOld: old, oldUntil: old ? seen + 24 * 3600 : null, backUntil: seen + 48 * 3600,
+          waitsFor: old && settings.executorWaits && settings.executor ? settings.executor : null }; })() : null,
+      // WEAO's Windows executors (names as it lists them, 2026-12-19); ?exeok=0: the one picked isn't updated for the
+      // newest build yet; ?exedet=1: WEAO marks it detected.
+      executors: EXECUTORS.map(name => ({ name, logo: exeLogo(name) })),
+      executor: settings.executor ? { name: settings.executor, logo: exeLogo(settings.executor), updated: params.get('exeok') !== '0', forVersion: params.get('exeok') === '0' ? '0.742.0.7421053' : '0.743.0.7430112',
+        at: Math.floor(Date.now() / 1000) - (params.get('exeok') === '0' ? 30 : 3) * 3600, sunc: 98, detected: params.has('exedet'), free: false } : null },
     // Settings › Roblox updates, newest first: a new build under the same version, an update, the first build seen.
     // ?rbxclosed=1: Roblox closed windows when another one opened (the warning there and on the Multi-Roblox card).
     // ?rw=changed|renamed|gone: what the Roblox watch found in the installed build (default: no change, and the next
@@ -1381,6 +1398,7 @@
           // ?manyactivity=1: 130 lines, more than a page (100), to show "Show more".
           const rows = params.has('manyactivity') ? Array.from({ length: 130 }, (_, i) => [i * 9 + 1, ...ACTIVITY[i % ACTIVITY.length].slice(1)]) : ACTIVITY;
           const all = rows.map(([mins, kind, n, tone, en, vi]) => ({ at: minsAgo(mins), kind, group: activityGroup(kind), tone,
+            executor: kind.startsWith('executor') ? EXECUTORS.find(x => en.startsWith(x + ' ') || en.includes(' and ' + x + ' ')) ?? null : null,
             accountId: n ? id(n) : null, account: n ? labelOf(n) : null, text: language === 'vi' ? vi : en,
             // (The game a line is about, with its icon, as the app sends it.)
             ...(gm => gm ? { game: gm.name, iconUrl: gm.iconUrl } : {})(Object.values(games).find(gg => en.includes(gg.name))) }));
@@ -1434,8 +1452,27 @@
             accounts: accs, gameCount: solo ? 2 : 7, games: gs, peak: { accounts: accs.length, at: new Date(y, m - 1, 14, 2, 30).toISOString() },
             nightSeconds: accs.reduce((s, x) => s + x.nightSeconds, 0), drops: solo ? 2 : 31, dropKinds: solo ? [{ kind: 'kicked', times: 2 }] : [{ kind: 'idle', times: 14 }, { kind: 'kicked', times: 9 }, { kind: 'elsewhere', times: 5 }, { kind: 'other', times: 3 }], rejoins: solo ? 0 : 27,
             daysPlayed: dailySeconds.filter(x => x > 0).length, playStreak: solo ? 9 : dim, fullDays: solo ? 0 : 19, fullDayList: Array.from({ length: dim }, (_, d) => !solo && d >= 4 && d < 23), dailySeconds, hourSeconds,
-            fullStreak: solo ? { days: 0 } : { days: 19, account: accs[0].id, label: accs[0].label, lastDay: 23 }, busiestDay: { day: 14, seconds: Math.max(...dailySeconds) },
+            fullStreak: solo ? { days: 0 } : { days: 19, account: accs[0].id, label: accs[0].label, lastDay: `${key}-23` }, busiestDay: { day: `${key}-14`, seconds: Math.max(...dailySeconds) },
             longest: { seconds: (solo ? 7.5 : 60) * H, account: accs[0].id, label: accs[0].label }, before, newGames, badges, months };
+        }
+        // Roblox's yearly Replay (core/app/replay.rs). ?replay=none: no account has one; =ask: Roblox still being asked;
+        // =out: no account signed in; =solo: one account Roblox told little of; =many: a hundred; =odd: a date and a
+        // slide Bloxkeep can't read, long names.
+        case 'replay': {
+          const how = params.get('replay') || '';
+          const G = [[994732206, 'Blox Fruits'], [383310974, 'Adopt Me!'], [1686885941, 'Brookhaven 🏡RP'], [648454481, 'Grand Piece Online'], [3317771874, 'Pet Simulator 99! 🎄 [HUGE CHRISTMAS EVENT PART 2]']].map(([universeId, name]) => ({ universeId, name }));
+          const users = [1, 156, 261, 16, 13645, 2];
+          const base = { year: 2026, joined: '2019-03-05', joinedWords: 'Mar 5, 2019', gamesPlayed: 48, gamesOver: 72, genre: 'RPG', genreShare: 3, topShare: 17, top: G, played: [...G].reverse(), style: 'Visionary Adventurer', styleLine: 'Survive, explore, repeat', stage: { back: 72216704705900, platform: 86956720812378, frame: 79238222870774 }, more: [{ before: 'You and', mark: '@Night_Owl', after: 'spent the most time playing together', line: 'Teamed up on 116 days', games: [], users: [1, 156] }] };
+          const none = { year: 0, accounts: [], without: 0, unasked: 0, asking: false, left: 0 };
+          if (how === 'none') return { ...none, without: 6 };
+          if (how === 'out') return { ...none, unasked: 2 };
+          if (how === 'ask') return { ...none, asking: true, left: 5 };
+          const one = (i, more) => ({ id: id(i + 1), label: accounts.find(x => x.id === id(i + 1))?.label || `Alt ${i + 1}`, userId: users[i % users.length], avatarUrl: '', story: { ...base, ...more } });
+          if (how === 'solo') return { ...none, year: 2026, accounts: [one(0, { joined: '2026-10-11', joinedWords: 'Oct 11, 2026', gamesPlayed: 1, gamesOver: 0, genre: '', genreShare: 0, topShare: 0, top: [G[3]], played: [], style: '', styleLine: '' })] };
+          if (how === 'odd') return { ...none, year: 2026, asking: true, left: 12, accounts: [one(0, { joined: '', joinedWords: '05/03/2019', gamesPlayed: 12480, gamesOver: 100, genre: 'Roleplay & Avatar Simulation', top: [G[4], G[2]], style: 'Extraordinarily Unstoppable Worldbuilder', stage: { back: 0, platform: 0, frame: 0 }, styleLine: 'One more round, one more build, one more very long sentence from Roblox',
+            more: [{ before: 'Your top friend was', mark: 'a_very_long_display_name_01', after: '', line: '42 hours together', games: [], users: [156] }] })] };
+          const n = how === 'many' ? 100 : 6;
+          return { ...none, year: 2026, without: 1, accounts: Array.from({ length: n }, (_, i) => one(i, i === 0 ? {} : { joined: `20${String(12 + i * 5 % 14).padStart(2, '0')}-0${1 + i % 9}-1${i % 9}`, gamesPlayed: 5 + i * 7 % 60, top: [G[i % 3 ? 0 : 3], ...G.slice(1, 3)] })) };
         }
         case 'playStats': {
           await wait(200);
@@ -1478,8 +1515,8 @@
               if (at > now || params.has('nostats') || (i === days - 4 && h >= 1 && h < 7)) return 0;
               return Math.round(((h < 8 ? 6 : h >= 20 ? 4 : 2) + noise(i * 24 + h) * 3) * 100) / 100;
             })),
-            presets: [{ id: 'p1', name: 'Farm Blox Fruits', iconUrl: cold(games[2753915549].iconUrl), seconds: share(.62), sessions: Math.max(1, Math.round(count * .6)), kicks: 1, accounts: 3 },
-              { id: 'p2', name: 'Adopt Me trade', iconUrl: cold(games[920587237].iconUrl), seconds: share(.25), sessions: 3, kicks: 0, accounts: 1 },
+            presets: [{ id: id(21), name: 'Farm Blox Fruits', iconUrl: cold(games[2753915549].iconUrl), seconds: share(.62), sessions: Math.max(1, Math.round(count * .6)), kicks: 1, accounts: 3 },
+              { id: id(22), name: 'Adopt Me trade', iconUrl: cold(games[920587237].iconUrl), seconds: share(.25), sessions: 3, kicks: 0, accounts: 1 },
               { id: '00000000-0000-0000-0000-000000000000', name: '', iconUrl: null, seconds: share(.13), sessions: 2, kicks: 0, accounts: 2 }],
             longest: total ? { seconds: Math.round(total * .3), account: id(1), label: accounts.find(x => x.id === id(1))?.label, game: games[2753915549].name } : null };
           // One game only (picked on the games' map): its box, the accounts that mostly play it, its stays.

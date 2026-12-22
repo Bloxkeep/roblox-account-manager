@@ -116,7 +116,7 @@ enum DragKind {
     /// Around the thing a picture step looks for.
     Cut,
     /// The open step's area drawn.
-    Draw(usize),
+    Draw(Option<usize>),
 }
 
 struct Drag {
@@ -142,6 +142,11 @@ pub struct Form {
     is_new: bool,
     /// What the form held as it opened (`snapshot`): leaving with something else asks "Discard changes?" first.
     start: Option<Snap>,
+    history: RefCell<History>,
+    recovery: Option<Snap>,
+    simple: bool,
+    debug: bool,
+    breakpoints: HashSet<(Option<String>, usize)>,
     name: Entity<InputState>,
     /// "Every": the number, and whether it counts minutes (else seconds).
     every: Entity<InputState>,
@@ -252,7 +257,17 @@ fn form_of(r: &mut Root, id: u64) -> Option<&mut Form> {
 
 /// What the form holds as typed (the macro and the boxes' text): leaving with something else asks first. Not checked
 /// for problems, so a macro that can't be saved yet still asks.
-#[derive(PartialEq)]
+#[derive(Default)]
+struct History {
+    current: Option<Snap>,
+    past: Vec<Snap>,
+    next: Vec<Snap>,
+    hash: Option<u64>,
+    dirty: bool,
+    changed_at: Option<std::time::Instant>,
+}
+
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Snap {
     m: MacroDoc,
     boxes: [String; 7],

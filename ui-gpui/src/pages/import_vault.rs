@@ -700,20 +700,21 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
             },
             _ => (r.tr("iv.importBtn"), ticked == 0 && !f.presets),
         };
-        let (cancel, go, shut) = (this.clone(), this.clone(), this.clone());
+        let (cancel, go, shut, esc) = (this.clone(), this.clone(), this.clone(), this.clone());
         let title = match f.kind {
             Kind::Vault => "iv.title",
             Kind::Ram => "ir.title",
             Kind::List => "il.title",
         };
-        framed(dialog, r.tr(title), r.tr("common.close"), move |_, w, cx| {
+        esc_closes(framed(dialog, r.tr(title), r.tr("common.close"), move |_, w, cx| {
             let _ = shut.update(cx, |r, cx| close(r, w, cx));
+        }), move |w, cx| {
+            let _ = esc.update(cx, |r, cx| close(r, w, cx));
         })
         .w(px(DIALOG_W + 80.))
         .centered()
-        // (Only its buttons and the × close it, so the app always hears when the file is let go.)
+        // (Only its buttons, Esc and the × close it, so the app always hears when the file is let go.)
         .overlay_closable(false)
-        .keyboard(false)
         .entrance(DialogEntrance::FadeSlide)
         .child(dialog_body(body))
         .footer(

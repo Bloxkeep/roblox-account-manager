@@ -382,7 +382,9 @@ impl App {
             }
         }
         let saved = m.clone();
+        let recovery = draft.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
         self.vault_mut(move |d| {
+            d.macro_recovery.remove(&recovery);
             let list = &mut d.settings.macros;
             match list.iter().position(|x| x.id == saved.id) {
                 // Runs going on keep the steps they started with; the next run takes these.
@@ -436,6 +438,7 @@ impl App {
 
     pub fn delete_macro(&self, id: Guid) -> Res<Value> {
         let removed = self.vault_mut(|d| {
+            d.macro_recovery.remove(&id.to_string());
             let before = d.settings.macros.len();
             d.settings.macros.retain(|m| m.id != id);
             before - d.settings.macros.len()
@@ -539,7 +542,7 @@ impl App {
         // (the Macros page with nothing selected): where its panel works, the accounts in its game or the window in front.
         let mut accounts = if account_ids.is_some_and(|a| a.is_empty()) { Vec::new() } else { self.macro_accounts(&m, account_ids)? };
         if accounts.is_empty() && account_ids.is_none() && m.targets == "selected" {
-            accounts = self.panel_accounts(&m);
+            accounts = self.default_panel_accounts(&m);
         }
         let tag = format!("Macro {}: Run", short(m.id));
         if accounts.is_empty() {
@@ -1304,7 +1307,7 @@ impl App {
         if self.open().is_none() {
             return Vec::new();
         }
-        self.macro_list().unwrap_or_default().iter().filter(|m| m.targets == "selected" && !self.panel_accounts(m).is_empty()).map(|m| m.id.to_string()).collect()
+        self.macro_list().unwrap_or_default().iter().filter(|m| m.targets == "selected" && !self.default_panel_accounts(m).is_empty()).map(|m| m.id.to_string()).collect()
     }
 
     pub fn macro_recording_dto(&self) -> Option<bk_base::state::MacroRecordingDto> {

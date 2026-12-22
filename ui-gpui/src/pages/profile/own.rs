@@ -269,7 +269,11 @@ pub fn show_own(r: &mut Root) {
 /// 2006-03-08T… as 08/03/2006.
 pub fn day(iso: &str) -> String {
     let d: Vec<&str> = iso.get(..10).unwrap_or_default().split('-').collect();
-    if d.len() == 3 { format!("{}/{}/{}", d[2], d[1], d[0]) } else { String::new() }
+    // (In the order the language shown writes one.)
+    match d.iter().map(|x| x.parse::<i64>()).collect::<Result<Vec<_>, _>>().as_deref() {
+        Ok([y, m, d]) => crate::lang::cur().dmy(*d, *m, *y),
+        _ => String::new(),
+    }
 }
 
 /// Opens the friends, the followers or the followed of `of` (the account whose tab is shown, or the person whose
@@ -1005,8 +1009,10 @@ pub(super) fn game_board(root: &Root, games: &[roblox::ClubGame], inner: f32, ke
                 .flex()
                 .flex_col()
                 .rounded(px(R_L + 4.))
+                // (Where the panel is clear over the theme's picture, the name and the figures stand on the tile.)
+                .when(crate::theme::glass_blocks(), |d| d.tones(c(RAISED), c(RAISED_2)))
                 .map(|d| if locked {
-                    d.tones(ca(WHITE, 0.), ca(WHITE, 0.))
+                    if crate::theme::glass_blocks() { d } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.)) }
                 } else {
                     d.cursor_pointer().lift(2.).on_click(cx.listener(move |r, _, _, cx| {
                         open_game(r, place, &name);

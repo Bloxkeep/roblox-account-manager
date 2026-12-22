@@ -760,16 +760,13 @@ const SIDE: f32 = 24.;
 /// A section of the form: a calm panel with its head (title, a muted line under it, its own control at the right).
 fn section(title: String, sub: Option<String>, right: Option<AnyElement>, body: impl IntoElement) -> Div {
     let head = section_head(title, None).children(right);
-    div()
+    // (The glass itself where it is on the blocks only: on the clear panel there the picture ran through the words.)
+    block_of(R_L + 2., ca(WHITE, 0.03))
         .w_full()
         .flex()
         .flex_col()
         .gap(px(16.))
         .p(px(20.))
-        .rounded(px(R_L + 2.))
-        .bg(ca(WHITE, 0.03))
-        .border_1()
-        .border_color(c(LINE))
         .child(div().flex().flex_col().gap(px(2.)).child(head).children(sub.map(|t| div().text_size(px(T_M)).text_color(c(MUTED)).child(t))))
         .child(body)
 }

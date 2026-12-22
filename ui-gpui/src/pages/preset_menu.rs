@@ -33,7 +33,7 @@ pub struct Data {
 const FADE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The menu closes: it fades out, then stops being built (it was built every frame, closed, for ever).
-fn shut(r: &mut Root, cx: &mut Context<Root>) {
+pub(crate) fn shut(r: &mut Root, cx: &mut Context<Root>) {
     r.preset_menu.open = false;
     r.preset_menu.shut_at = Some(Instant::now());
     cx.spawn(async move |this, cx| {

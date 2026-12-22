@@ -107,7 +107,7 @@ pub fn activity_group(kind: &str) -> &'static str {
     match kind {
         "opened" | "rejoined" | "joined" | "left" | "closed" | "restarted" | "reopened" => "play",
         "signin" => "signin",
-        "robloxUpdated" | "updateReady" => "updates",
+        "robloxUpdated" | "updateReady" | "executorUpdated" | "executorBehind" => "updates",
         _ if kind.starts_with("schedule") => "schedule",
         _ => "drops",
     }
@@ -227,6 +227,22 @@ impl App {
         text: Option<&str>,
         tone: Option<&str>,
     ) {
+        self.note_activity_by(kind, account, place_id, code, at, text, tone, None);
+    }
+
+    /// The same, for a line about an executor (`executor`: WEAO's name for it).
+    #[allow(clippy::too_many_arguments)]
+    pub fn note_activity_by(
+        &self,
+        kind: &str,
+        account: Guid,
+        place_id: Option<i64>,
+        code: Option<i32>,
+        at: Option<Stamp>,
+        text: Option<&str>,
+        tone: Option<&str>,
+        executor: Option<&str>,
+    ) {
         let place = place_id.filter(|p| *p > 0);
         let mut entry = ActivityEntry {
             at: at.unwrap_or_else(Stamp::utc_now),
@@ -237,6 +253,7 @@ impl App {
             game_name: place.and_then(|p| self.known_game(p)).map(|g| g.name).filter(|n| !n.is_empty()),
             code,
             tone: tone.map(str::to_string),
+            executor: executor.map(str::to_string),
             ..ActivityEntry::default()
         };
         if let Some(text) = text {
@@ -478,6 +495,7 @@ impl App {
                     text: self.activity_sentence(e, &names),
                     game,
                     icon_url,
+                    executor: e.executor.clone(),
                     played_secs: played.filter(|s| *s >= 60 || playing),
                     playing,
                     servers: stay.map_or(0, |s| s.servers.len() as u32),

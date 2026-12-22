@@ -122,6 +122,36 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         unarmed.as_ref().is_some_and(|w| w.then == Then::StayClosed) && error_log().contains(&format!("Sign-in: window {UNARMED_PID} can't be opened again now")),
         format!("{unarmed:?}"),
     );
+    multi_instance::set_armed(true);
+
+    // The person's own doing: never closed. Signed out inside and in again as another; played as its own account first;
+    // opened on the home screen, where they see who is signed in.
+    app.close_desk.closing.borrow_mut().clear();
+    app.controller.running.borrow_mut().clear();
+    *app.rejoin.sign_in_refused.borrow_mut() = Default::default();
+    let asks = closed.borrow().len();
+    let let_go = |pid: i32, id| {
+        app.close_desk.closing_of(pid).is_none() && closed.borrow().len() == asks && !app.controller.running.borrow().contains_key(&id)
+            && error_log().contains(&format!("Sign-in: window {pid}, kept for account"))
+    };
+    const OUT_PID: i32 = 778006;
+    window(OUT_PID, new_id, 999, "ingame", None);
+    app.controller.logs.borrow_mut().tails.get_mut(&OUT_PID).expect("tail").signed_out = true;
+    app.check_signed_in_as(Stamp::utc_now());
+    c.check("signed out inside, in again as someone not in Bloxkeep: stays open, no longer that account's", let_go(OUT_PID, new_id), format!("{:?}", closed.borrow()));
+    const SWAPPED_PID: i32 = 778007;
+    window(SWAPPED_PID, right_id, 44, "ingame", None);
+    app.controller.logs.borrow_mut().tails.get_mut(&SWAPPED_PID).expect("tail").joined_as = vec![33, 44];
+    app.check_signed_in_as(Stamp::utc_now());
+    c.check("joined as its own account before, now another: stays open, let go", let_go(SWAPPED_PID, right_id), format!("{:?}", closed.borrow()));
+    const HOME_PID: i32 = 778008;
+    window(HOME_PID, old_id, 55, "ingame", None);
+    let launch = Rc::new(PendingLaunch::new(old_id, HashSet::new(), Stamp::utc_now().plus_secs(-60.0), None, false, None));
+    app.controller.running.borrow_mut().insert(old_id, (HOME_PID, launch));
+    app.check_signed_in_as(Stamp::utc_now());
+    c.check("opened without a game, the person's pick: stays open, let go", let_go(HOME_PID, old_id), format!("{:?}", closed.borrow()));
+    let saved = crate::core::l::f("{0}'s Roblox window is now signed in as {1}.", &[&"Fourth", &"Fifth"]);
+    c.check("…the person is told whose it is now", _said.borrow().iter().any(|m| m.contains(&saved)), &saved);
     multi_instance::set_armed(was_armed);
     *app.close_desk.close_hook.borrow_mut() = None;
     app.controller.running.borrow_mut().clear();

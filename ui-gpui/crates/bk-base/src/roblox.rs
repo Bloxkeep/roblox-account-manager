@@ -18,6 +18,8 @@ use futures::channel::oneshot;
 use serde_json::Value;
 use crate::val::int;
 
+pub mod account_status;
+
 /// A game in a row or a search: what the card shows.
 #[derive(Clone, Debug)]
 pub struct Game {
@@ -147,7 +149,13 @@ fn read_post(url: &str, body: &Value, cookie: Option<&str>) -> Result<Value, Str
 /// 502, 503, 504) that a second ask a moment later answers, so that gets one more try before the page shows it.
 fn reading(what: &str, url: &str, once: impl Fn() -> Result<Value, String>) -> Result<Value, String> {
     let mut out = Err(String::new());
-    for _ in 0..crate::net::RATE_TRIES {
+    // (Presence is asked by the status check too: twice at most, and once while its host rests, net::rest.)
+    let tries = match url.contains("//presence.") {
+        true if crate::net::resting(url).is_some() => 1,
+        true => 2,
+        false => crate::net::RATE_TRIES,
+    };
+    for _ in 0..tries {
         crate::net::wait_cool(url);
         out = once();
         if out.as_ref().is_ok() || out.as_ref().is_err_and(|why| why != "Roblox 429") {
@@ -1205,6 +1213,9 @@ fn send_text_once(method: &'static str, url: &str, body: &Value, cookie: Option<
         }
         Ok(r) if r.status == 429 => {
             crate::net::cooled(url, rate_reset(&r));
+            if url.contains("//presence.") {
+                crate::net::rest(url, rate_reset(&r), "the Roblox tab");
+            }
             Err(refused(url, 429, &r))
         }
         Ok(r) => Err(refused(url, r.status, &r)),
@@ -3402,6 +3413,16 @@ pub fn bodies(users: &[i64]) -> HashMap<i64, String> {
     thumbs("users/avatar?size=420x420&userIds=", users)
 }
 
+/// The same at 720×720, the largest Roblox draws, for a page one avatar stands large on.
+pub fn bodies_large(users: &[i64]) -> HashMap<i64, String> {
+    thumbs("users/avatar?size=720x720&userIds=", users)
+}
+
+/// Wide pictures of Roblox's own by their asset ids, as PNG: `asset_pictures`' Webp shows squares in dark, even ones.
+pub fn wide_pictures(ids: &[i64]) -> HashMap<i64, String> {
+    thumbs("assets?size=768x432&assetIds=", ids)
+}
+
 /// Users' busts (Roblox's 420×420 of the head and shoulders), 100 a call.
 pub fn busts(users: &[i64]) -> HashMap<i64, String> {
     thumbs("users/avatar-bust?size=420x420&userIds=", users)
@@ -4214,6 +4235,16 @@ pub struct Ware {
     /// What it says of itself, and Roblox's id for it as a thing sold (empty: an old kind this app can't buy).
     pub about: String,
     pub collectible: String,
+}
+
+/// A thing's maker, its own words and the id it is sold by, for one a list gave without them (Limited deals': only its
+/// name and price). None: Roblox has no such id for it (an old kind).
+pub fn ware_rest(id: i64, bundle: bool) -> Result<Option<(String, String, String)>, String> {
+    let kind = if bundle { "Bundle" } else { "Asset" };
+    let d = read_post("https://catalog.roblox.com/v1/catalog/items/details", &serde_json::json!({ "items": [{ "itemType": kind, "id": id }] }), None)?;
+    let Some(v) = d.pointer("/data/0") else { return Ok(None) };
+    let sold_by = text(v, "collectibleItemId");
+    Ok((!sold_by.is_empty()).then(|| (text(v, "creatorName"), text(v, "description").trim().to_string(), sold_by)))
 }
 
 /// What a thing's maker sells it for on the Marketplace, as Roblox says when its page is opened: the price, and

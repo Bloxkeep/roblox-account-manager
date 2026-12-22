@@ -776,6 +776,10 @@ impl App {
             self.tick_latest(now); // a new version, from Bloxkeep's bot: the check above brought forward
             Ok(())
         });
+        self.step("TickWeao(now)", || {
+            self.tick_weao(now); // the executor picked: WEAO's word on it, from Bloxkeep's bot
+            Ok(())
+        });
         self.step("RelaunchIfQuiet(now)", || {
             self.relaunch_if_quiet(now); // a downloaded update, installed once nobody is using the app
             Ok(())
@@ -884,11 +888,16 @@ impl App {
             self.refresh_screen_time_if_due(now);
             Ok(())
         });
+        self.step("RefreshReplaysIfDue(now)", || {
+            self.refresh_replays_if_due(now);
+            Ok(())
+        });
         self.step("TickDiscord(now, players)", || {
             self.tick_discord(now, &players);
             Ok(())
         });
-        if !self.controller.presence_busy.get() && now >= self.controller.next_presence.get() {
+        // (Not while Roblox rate-limits it, whoever it refused: crate::net::rest.)
+        if !self.controller.presence_busy.get() && now >= self.controller.next_presence.get() && crate::core::roblox_api::presence_rest().is_none() {
             let app = self.clone();
             rt::spawn(async move {
                 crate::core::log::background("refresh presence", app.refresh_presence().await);
@@ -1148,6 +1157,7 @@ impl App {
             };
             let target = public_target_of(url.as_deref(), log_of(self, p.pid).as_ref());
             let launch = Rc::new(PendingLaunch {
+                launch_route: None,
                 account_id,
                 before: HashSet::new(),
                 started_at: Cell::new(since),

@@ -283,6 +283,11 @@ pub fn open(r: &mut Root, m: Option<MacroDoc>, window: &mut Window, cx: &mut Con
         m,
         is_new,
         start: None,
+        history: RefCell::new(History::default()),
+        recovery: None,
+        simple: is_new,
+        debug: false,
+        breakpoints: HashSet::new(),
         name,
         every,
         every_min: false,
@@ -353,7 +358,41 @@ pub fn open(r: &mut Root, m: Option<MacroDoc>, window: &mut Window, cx: &mut Con
     load_top(&mut f, window, cx);
     fill(&mut f, window, cx);
     f.start = Some(snapshot(&f, cx));
+    f.history.borrow_mut().current = f.start.clone();
+    let form_id=f.id;
+    let key=f.m.id.clone();
     r.auto.macro_form = Some(f);
+    if let Some(link) = r.link.clone() {
+        let rx=link.call(Cmd::MacroRecovery {id:key.clone(), write:false, data:serde_json::Value::Null});
+        answer(rx,cx,move |r,result,cx| {
+            if let Some(f)=form_of(r,form_id) && let Ok(Ok(data))=result
+                && let Ok(snap)=serde_json::from_value::<Snap>(data)
+                && snap.m.id==f.m.id && f.start.as_ref()!=Some(&snap) {
+                f.recovery=Some(snap);
+                cx.notify();
+            }
+        });
+        cx.spawn(async move |this,cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+                let keep=this.update(cx,|r,_| {
+                    let Some(f)=form_of(r,form_id) else { return false; };
+                    if f.saving || f.recovery.is_some() {return true;}
+                    let mut h=f.history.borrow_mut();
+                    if h.dirty {
+                        let data=if h.current==f.start {serde_json::Value::Null} else {
+                            let Ok(data)=serde_json::to_value(&h.current) else {return true};
+                            data
+                        };
+                        link.send(Cmd::MacroRecovery {id:key.clone(), write:true, data});
+                        h.dirty=false;
+                    }
+                    true
+                }).unwrap_or(false);
+                if !keep {break;}
+            }
+        }).detach();
+    }
     if is_new {
         want_templates(r, cx);
     }
@@ -431,6 +470,9 @@ pub fn leave(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 
 pub fn close(r: &mut Root, cx: &mut Context<Root>) {
     if let Some(f) = r.auto.macro_form.take() {
+        if f.recovery.is_none() {
+            r.send(Cmd::MacroRecovery {id:f.m.id.clone(),write:true,data:serde_json::Value::Null});
+        }
         if f.on_game {
             r.send(Cmd::EditOnGame { account_id: None, id: None, draft: None });
         }
@@ -543,8 +585,7 @@ pub(super) fn shot_drag(r: &mut Root, window: &mut Window, cx: &mut Context<Root
     let kind = match (f.cutting, f.open) {
         (Some(_), _) => DragKind::Cut,
         (None, Some(i)) if f.steps().get(i).is_some_and(|st| point_of(st, &f.m).is_some()) => DragKind::Dot(i),
-        (None, Some(i)) => DragKind::Draw(i),
-        _ => return,
+        (None, i) => DragKind::Draw(i),
     };
     let d = Drag { kind, from: (*x1, *y1), to: (*x2, *y2), orig: [*x1, *y1, 0., 0.] };
     finish_drag(r, d, window, cx);
@@ -725,3 +766,60 @@ pub(super) fn save(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     });
 }
 
+
+
+pub(super) fn history_update(f:&Form, key:u64, cx:&App) {
+    let mut h=f.history.borrow_mut();
+    if h.hash.replace(key)==Some(key) {return;}
+    let snap=snapshot(f,cx);
+    if h.current.as_ref()==Some(&snap) {return;}
+    let last=h.current.replace(snap);
+    if let Some(last)=last {
+        let typing=h.changed_at.is_some_and(|t|t.elapsed().as_millis()<450)
+            && last.m==f.m;
+        if !typing {
+            h.past.push(last);
+            if h.past.len()>32 {h.past.remove(0);}
+        }
+    }
+    h.changed_at=Some(std::time::Instant::now());
+    h.next.clear();
+    h.dirty=true;
+}
+
+pub(super) fn restore_snap(r:&mut Root, action:i32, window:&mut Window,cx:&mut Context<Root>) {
+    let Some(f)=r.auto.macro_form.as_mut() else {return};
+    let snap={
+        let mut h=f.history.borrow_mut();
+        let entry=match action { -1=>h.past.pop(),1=>h.next.pop(),_=>f.recovery.take() };
+        let Some(entry)=entry else {return;};
+        if let Some(old)=h.current.replace(entry.clone()) {
+            if action==1 {h.past.push(old)} else if action== -1 {h.next.push(old)}
+            else {h.past.push(old);h.next.clear();}
+        }
+        h.hash=None;
+        h.dirty=true;
+        h.changed_at=None;
+        entry
+    };
+    f.m=snap.m;
+    f.every_min=snap.every_min;
+    f.open=None;
+    f.sec=None;
+    f.tab_sel=None;
+    f.adding=false;
+    f.step_menu=None;
+    f.choice_boxes.clear();
+    f.breakpoints.clear();
+    f.error=None;
+    f.keys=false;
+    f.capture=false;
+    f.step_drag=None;
+    f.probs.replace(None);
+    for (input,value) in [&f.name,&f.every,&f.max,&f.jit_ms,&f.jit_px,&f.wait,&f.wait_up].into_iter().zip(snap.boxes) {
+        set_box(input,value,window,cx);
+    }
+    fill(f,window,cx);
+    push_game(r);
+    cx.notify();
+}

@@ -196,6 +196,11 @@ pub struct AppSettings {
     /// On Bloxkeep's own builds: how long new windows stay on the build they opened on before, once Roblox serves a
     /// newer one (hours: 0, 12, 24 or 48; roblox_hold.rs).
     pub roblox_hold_hours: u32,
+    /// The executor the person plays with, as WEAO names it (its `title`): its updates for new Roblox builds are said
+    /// (weao.rs). Empty: none.
+    pub executor: String,
+    /// While a hold keeps new windows on the old build, they move to the new one as soon as `executor` is updated for it.
+    pub executor_waits: bool,
     /// Roblox's leanest drawing for the windows Bloxkeep opens, Light AFK presets' too. See RobloxFlags.
     pub fast_flags: bool,
     /// The most RAM a minimized or hidden Roblox window keeps, in MB; the rest waits in virtual memory (0 = no limit,
@@ -236,6 +241,8 @@ pub struct AppSettings {
     /// A window in a public server with more than this many other players moves to a quieter one; 0 = never.
     /// See AppController.ServerHop.cs.
     pub hop_above_players: i32,
+    #[serde(default)]
+    pub hop_interval_minutes: i32,
     /// How long a window stays disconnected before Bloxkeep closes it to rejoin, in seconds (0: at once, after the 3 s
     /// every drop is given). A game that moves between servers can show a disconnect for a moment and get into the
     /// next server by itself; with a wait, a window back in a game by then is left alone.
@@ -296,6 +303,8 @@ impl Default for AppSettings {
             auto_update_roblox: true,
             roblox_update_when: "idle".into(),
             roblox_hold_hours: 0,
+            executor: String::new(),
+            executor_waits: false,
             fast_flags: false,
             ram_limit_mb: 0,
             ram_limit_open: true,
@@ -309,6 +318,7 @@ impl Default for AppSettings {
             anti_afk_minutes: 12,
             anti_afk_key: "F15".into(),
             hop_above_players: 0,
+            hop_interval_minutes: 0,
             rejoin_wait_seconds: 0,
             rejoin_same_server: true,
             roblox_config: RobloxConfig::default(),
@@ -542,6 +552,9 @@ pub struct RecentGame {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct VaultData {
+    // Unfinished editor content stays in the encrypted vault, outside runnable settings.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub macro_recovery: std::collections::BTreeMap<String, serde_json::Value>,
     pub version: i32,
     pub accounts: Vec<Account>,
     pub settings: AppSettings,
@@ -558,6 +571,9 @@ pub struct VaultData {
     /// so they are kept here as they come: app/screen_time.rs), by Roblox user id and local day ("2026-11-25");
     /// missing in older vaults.
     pub screen_time: std::collections::BTreeMap<i64, std::collections::BTreeMap<String, i64>>,
+    /// Roblox's yearly Replay of each account, by Roblox user id (Roblox shows it from December to January only:
+    /// app/replay.rs); missing in older vaults.
+    pub replays: std::collections::BTreeMap<i64, ReplayKept>,
     /// How many times Bloxkeep put a dropped account back in its game, by local month ("2026-12"), for the month's
     /// Recap: Activity keeps only its last 1000 events, fewer than a month of rejoins on a busy PC. The last 24 months
     /// are kept; missing in older vaults.
@@ -575,6 +591,7 @@ pub struct VaultData {
 impl Default for VaultData {
     fn default() -> VaultData {
         VaultData {
+            macro_recovery: Default::default(),
             version: 1,
             accounts: Vec::new(),
             settings: AppSettings::default(),
@@ -584,6 +601,7 @@ impl Default for VaultData {
             play_sessions: Vec::new(),
             activity: Vec::new(),
             screen_time: Default::default(),
+            replays: Default::default(),
             rejoins: Default::default(),
             scheduled_runs: Vec::new(),
             discord: DiscordSettings::default(),
@@ -753,6 +771,16 @@ impl Default for ScheduledRunState {
     }
 }
 
+/// What Roblox told of an account's Replays (app/replay.rs).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct ReplayKept {
+    /// When Roblox last answered for it.
+    pub asked_at: Option<Stamp>,
+    /// Each year's Replay.
+    pub stories: std::collections::BTreeMap<i32, bk_base::replay::ReplayStory>,
+}
+
 /// One stay in a game by a client Bloxkeep opened; still going while `ended_at` is None.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -852,6 +880,9 @@ pub struct ActivityEntry {
     pub names: Option<Vec<ActivityName>>,
     /// "ok", "info", "warn" or "error", as the notification was shown; None for the kinds above.
     pub tone: Option<String>,
+    /// The executor a line about WEAO's word names (its logo shows beside it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -871,6 +902,7 @@ impl Default for ActivityEntry {
             text_in: None,
             names: None,
             tone: None,
+            executor: None,
             extra: Extra::new(),
         }
     }

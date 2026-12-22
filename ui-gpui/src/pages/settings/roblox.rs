@@ -92,7 +92,20 @@ fn update_roblox(r: &mut Root, cx: &mut Context<Root>) {
     });
 }
 
-pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
+fn status_pill(text: String, tone: Tone) -> Div {
+    let (color, mark) = match tone {
+        Tone::Ok => (OK, "check"),
+        Tone::Warn => (WARN, "clock"),
+        Tone::Bad => (BAD, "alert"),
+        Tone::Muted => (MUTED, "info"),
+    };
+    div().flex_none().flex().items_center().gap(px(5.)).rounded_full()
+        .bg(ca(color, 0.12)).px(px(10.)).py(px(4.)).text_color(c(color))
+        .text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD)
+        .child(icon(mark, 14., c(color))).child(text)
+}
+
+pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let st = st(root);
     let ru = &root.state.roblox_updates;
     let rv = &root.state.roblox_version;
@@ -111,7 +124,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let held_fetch = rv.hold.as_ref().is_some_and(|h| downloading.as_ref().is_some_and(|(v, _)| *v == if h.on_old { h.old_version.as_str() } else { h.new_version.as_str() }));
     let rv_text = if let Some((v, p)) = downloading.as_ref().filter(|_| !held_fetch) {
         root.i18n.tv("rbx.ownDownloading", &[("v", v), ("p", &p.to_string())])
-    } else if let Some(h) = rv.hold.as_ref().filter(|h| own && h.on_old) {
+    } else if own && rv.hold.as_ref().is_some_and(|h| h.on_old) {
         // (Held back on purpose: not "it'll update next time it opens".)
         root.tr("rbx.ownHeld")
     } else if own && up_to_date != Some(false) {
@@ -185,49 +198,31 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let w = &ru.watch;
     let w_check = w.check.as_deref().unwrap_or_default();
     let word = watch_word(root, w_check, w.worked, "rw").unwrap_or_else(|| (Tone::Muted, root.tr(if w.read_at.is_none() { "rbx.unknown" } else { "rw.unchecked" })));
-    let head = div()
-        .px(px(ROW_X))
-        .py(px(16.))
-        .flex()
-        .items_center()
-        .gap(px(32.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(tip(
-                            div().id("ru-build").text_size(px(T_SEC)).font_weight(FontWeight::BOLD).child(if installed.is_empty() { "Roblox".to_string() } else { format!("Roblox {installed}") }),
-                            build_tip,
-                        ))
-                        .child(badge(
-                            match up_to_date {
-                                Some(true) => root.tr("rbx.latest"),
-                                Some(false) => root.i18n.tv("set.rbx.newer", &[("v", latest)]),
-                                None => root.tr(if installed.is_empty() { "rbx.notInstalled" } else { "rbx.unknown" }),
-                            },
-                            pill_tone,
-                        )),
-                )
-                // (Up to date: the badge says it already, so the line under it says what that was checked against.)
-                .child(div().text_size(px(T_M)).line_height(px(18.)).text_color(c(MUTED)).child({
-                    let said = if up_to_date == Some(true) && !updating && !own { root.tr("set.rbx.same") } else { rv_text };
-                    // Its own sentence each: run on with a comma it read "…opens on it, Installed by Bloxkeep". Bloxkeep's
-                    // own builds say who installs them already.
-                    if source.is_empty() || own {
-                        said
-                    } else {
-                        format!("{}. {} {source}.", said.trim_end_matches('.'), root.tr("set.rbx.source"))
-                    }
-                })),
-        )
+    let current = if installed.is_empty() { "Roblox".to_string() } else { installed.to_string() };
+    let version_label = match up_to_date {
+        Some(true) => root.tr("rbx.latest"),
+        Some(false) if own && rv.hold.as_ref().is_some_and(|h| h.on_old) => root.tr("rbx.holdOld"),
+        Some(false) => root.i18n.tv("set.rbx.newer", &[("v", latest)]),
+        None => root.tr(if installed.is_empty() { "rbx.notInstalled" } else { "rbx.unknown" }),
+    };
+    let details = if !own && !source.is_empty() {
+        format!("{}. {} {source}.", rv_text.trim_end_matches('.'), root.tr("set.rbx.source"))
+    } else {
+        rv_text
+    };
+    let concise = (downloading.is_none() || held_fetch) && !updating && (up_to_date == Some(true) || own && rv.hold.is_some());
+    let inline = !concise && details != version_label;
+    let mut head = div().px(px(ROW_X)).py(px(21.)).flex().flex_wrap().items_center().gap(px(16.))
+        .child(div().flex_1().min_w(px(260.)).flex().items_center().gap(px(15.))
+            .child(div().flex_none().size(px(58.)).rounded(px(16.)).bg(ca(FACE, 0.11))
+                .flex().items_center().justify_center().child(icon("roblox", 47., c(FACE))))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(7.))
+                .child(div().flex().flex_wrap().items_center().gap(px(9.))
+                    .child(tip(div().id("ru-build").text_size(px(T_FIG)).font_features(tnum()).font_weight(FontWeight::BOLD).child(current), build_tip))
+                    .child(div().flex().items_center().gap(px(4.))
+                        .child(status_pill(version_label, pill_tone))
+                        .when(concise, |d| d.child(explanation(root, "rbx-about", root.tr("set.p.roblox"), details.clone())))))
+                .when(inline, |d| d.child(div().text_size(px(T_M)).line_height(px(19.)).text_color(c(TEXT_2)).child(details)))))
         .when(can_update, |d| {
             d.child(
                 Button::new("rbx-update", root.tr(if updating { "rbx.updating" } else { "rbx.update" })).icon("download").disabled(updating).on_click(cx.listener(move |r, _, _, cx| {
@@ -240,7 +235,8 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                 })),
             )
         });
-    let mut card: Vec<AnyElement> = vec![head.into_any_element()];
+    let mut card: Vec<AnyElement> = Vec::new();
+    let mut update_rows: Vec<AnyElement> = Vec::new();
     // Roblox's own installer can't leave windows open: they close and open again.
     let reopens = rv.reopens as i64;
     let reopen_q = if reopens > 0 {
@@ -288,10 +284,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         if rv.may_hold {
             let open_when = if when == "keep" { "keep" } else { "idle" };
             let items = ["idle", "keep"].into_iter().map(|k| (k, root.tr(&format!("rbx.open.{k}")), false)).collect();
-            upd.push(row(
-                root.tr("rbx.open"),
-                Some(root.tr("rbx.openDesc")),
-                chips(root, cx, "s-rbx-open", items, &open_when, |r, v, cx| set(r, SettingsPatch { roblox_update_when: Some(v.to_string()), ..Default::default() }, cx)),
+            upd.push(setting(root, "rbx.open", "rbx.openDesc", chips(root, cx, "s-rbx-open", items, &open_when, |r, v, cx| set(r, SettingsPatch { roblox_update_when: Some(v.to_string()), ..Default::default() }, cx)),
             ));
         }
     } else if !own {
@@ -309,23 +302,23 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             upd.push(row(root.tr("rbx.when"), None, chips(root, cx, "s-rbx-when", items, &when, |r, v, cx| set(r, SettingsPatch { roblox_update_when: Some(v.to_string()), ..Default::default() }, cx))));
         }
     }
-    card.extend(upd);
+    update_rows.extend(upd);
 
     // ── holding an old build back, on Bloxkeep's own builds
     if own {
         let hours = st.roblox_hold_hours;
         let items = [0u32, 12, 24, 48].into_iter().map(|h| (h, root.tr(&format!("rbx.hold.{h}")), false)).collect();
-        card.push(row(
-            root.tr("rbx.hold"),
-            Some(root.tr("rbx.holdDesc")),
-            chips(root, cx, "s-rbx-hold", items, &hours, |r, v, cx| set(r, SettingsPatch { roblox_hold_hours: Some(v), ..Default::default() }, cx)),
+        update_rows.push(setting(root, "rbx.hold", "rbx.holdDesc", chips(root, cx, "s-rbx-hold", items, &hours, |r, v, cx| set(r, SettingsPatch { roblox_hold_hours: Some(v), ..Default::default() }, cx)),
         ));
         if let Some(h) = rv.hold.clone() {
-            // No numbers: two builds of one version differ only in a long last part. "Old" and "new" say it.
+            // The alternate build, its deadline and the action all follow the active selection.
             let (title, desc, label, old) = if h.on_old {
                 (
                     root.tr("rbx.onOld"),
-                    h.old_until.map(|t| root.i18n.tv("rbx.onOldUntil", &[("t", &when_at(t))])),
+                    h.old_until.map(|t| match &h.waits_for {
+                        Some(e) => root.i18n.tv("rbx.onOldWaits", &[("e", e), ("t", &when_at(t))]),
+                        None => root.i18n.tv("rbx.onOldUntil", &[("t", &when_at(t))]),
+                    }),
                     "rbx.updateNow",
                     false,
                 )
@@ -347,7 +340,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                     .child(crate::kit::progress("rbx-pick-bar", p as f32 / 100., 140.))
                     .child(div().w(px(36.)).text_size(px(13.)).text_color(c(TEXT_2)).child(format!("{p}%")))
                     .into_any_element(),
-                None => Button::new("rbx-pick", root.tr(label))
+                None => Button::new("rbx-pick", root.tr(label)).icon(if old { "history" } else { "download" })
                     .small()
                     .on_click(cx.listener(move |r, _, _, cx| {
                         r.ask_typed::<()>(Cmd::PickRobloxBuild { old }, cx, |_, _| {});
@@ -359,38 +352,24 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
                     }))
                     .into_any_element(),
             };
-            // Both builds under the words, whole numbers in one column (the last part is where two builds of one
-            // version differ), the one new windows open on bold.
-            let line = |label: String, v: &str, now: bool| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(div().w(px(76.)).flex_none().text_color(c(MUTED)).child(label))
-                    .child(div().font_features(crate::theme::tnum()).text_color(c(if now { TEXT } else { TEXT_2 })).when(now, |d| d.font_weight(FontWeight::SEMIBOLD)).child(v.to_string()))
-            };
-            let builds = div()
-                .pt(px(6.))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .text_size(px(T_M))
-                .line_height(px(19.))
-                .child(line(root.tr("rbx.holdOld"), &h.old_version, h.on_old))
-                .child(line(root.tr("rbx.holdNew"), &h.new_version, !h.on_old));
-            let words = format!("{title} {}", desc.as_deref().unwrap_or_default());
-            let el = div()
-                .px(px(ROW_X))
-                .py(px(12.))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_x(px(32.))
-                .gap_y(px(10.))
-                .child(row_words(title.clone(), desc.clone()).min_w(px(220.)).child(builds))
-                .child(div().flex_none().flex().items_center().justify_end().gap(px(8.)).child(side))
-                .into_any_element();
-            card.push(found(&with_en(words, &[&title, desc.as_deref().unwrap_or_default()]), el));
+            // The large number already identifies the active build. Show only its counterpart here.
+            let other = if h.on_old { &h.new_version } else { &h.old_version };
+            let other_label = root.tr(if h.on_old { "rbx.holdNew" } else { "rbx.holdOld" });
+            let words = with_en(format!("{title} {other_label} {other} {}", desc.as_deref().unwrap_or_default()), &[&title, &other_label, desc.as_deref().unwrap_or_default()]);
+            let alternate = div().flex().flex_wrap().items_center().gap(px(14.))
+                .child(div().flex_1().min_w(px(180.)).flex().flex_col().gap(px(4.))
+                    .child(div().flex().flex_wrap().items_center().gap(px(8.)).text_size(px(T_M))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(other_label))
+                        .child(div().font_features(tnum()).text_color(c(TEXT_2)).child(other.clone())))
+                    .when_some(desc, |d, text| d.child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(TEXT_2)).child(text))))
+                .child(side);
+            if finding() {
+                let _ = found(&words, div().px(px(ROW_X)).py(px(12.)).child(alternate).into_any_element());
+            } else {
+                head = head.child(div().min_w(px(280.)).flex_1()
+                    .when(wide, |d| d.border_l_1().border_color(c(LINE)).pl(px(20.)))
+                    .child(alternate));
+            }
             if asking == Some("rbx-pick-reopen") {
                 card.push(question(root, "rbx-pick-q", root.tr("rbx.pickTitle"), root.i18n.tn("rbx.pickQ", n_open, &[]), root.tr("rbx.pickOk"), false, cx, |r, cx| {
                     r.ask_typed::<()>(Cmd::UpdateAndReopen, cx, |_, _| {})
@@ -399,6 +378,7 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         }
     }
 
+    card.insert(0, head.into_any_element());
     // ── the Multi-Roblox check: what it is, the next build, what to do when it warns
     let mut watch_desc = Vec::new();
     if let Some(v) = w.version.as_deref().filter(|v| w.updates_first && !v.is_empty()) {
@@ -409,13 +389,14 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     if !held.is_empty() {
         watch_desc.push(root.i18n.tv("rw.held", &[("n", &held.join(", "))]));
     }
-    let mut watch: Vec<AnyElement> = vec![row(
-        root.tr("rw.title"),
-        Some(watch_desc.join(" ")),
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
+    let watch_title = root.tr("rw.title");
+    let detail = watch_desc.join(" ");
+    let extra = (w.updates_first || !held.is_empty() || finding()).then(|| detail.clone());
+    let watch_label = div().flex().items_center().gap(px(8.))
+        .child(icon("screens", 17., c(MUTED))).child(watch_title.clone())
+        .child(explanation(root, "rw-explain", watch_title.clone(), detail));
+    let mut watch = vec![row_el(watch_title, watch_label, extra,
+        div().flex().flex_wrap().items_center().gap(px(10.))
             .child(badge(word.1.clone(), grey(word.0)))
             .child(Button::new("rw-how", root.tr("rw.how")).small().quiet().icon_end("external").on_click(cx.listener(|r, _, _, _| r.send(Cmd::OpenRobloxWatch)))),
     )];
@@ -435,6 +416,69 @@ pub(super) fn roblox(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     }
     card.extend(watch);
     out.push(group(None, card));
+
+    // ── the executor played with: WEAO's word on it for Roblox's newest build
+    let picked = st.executor.clone();
+    let mut exe: Vec<AnyElement> = Vec::new();
+    // Each choice with its logo (its first letter until the logo has loaded, or when it has none).
+    let logo_mark = |name: &str, logo: &str, cx: &mut Context<Root>| match crate::images::pic_sq(logo, 16., cx) {
+        Some(p) => Mark::Src(p),
+        None => Mark::Letter(name.chars().next().unwrap_or('?').to_ascii_uppercase()),
+    };
+    let mut items: Vec<(String, String, bool)> = vec![(String::new(), root.tr("exe.none"), false)];
+    let mut marks = vec![Mark::Icon("x")];
+    for x in &rv.executors {
+        items.push((x.name.clone(), x.name.clone(), false));
+        marks.push(logo_mark(&x.name, &x.logo, cx));
+    }
+    if !picked.is_empty() && !rv.executors.iter().any(|x| x.name == picked) {
+        items.push((picked.clone(), picked.clone(), false));
+        marks.push(logo_mark(&picked, "", cx));
+    }
+    let selected = rv.executor.as_ref().filter(|e| !picked.is_empty() && e.name == picked);
+    let picker = chips_marked(root, cx, "s-exe", items, marks, &picked, |r, v, _, cx| set(r, SettingsPatch { executor: Some(v), ..Default::default() }, cx));
+    let label = root.tr("exe.pick");
+    let help = root.tr("exe.pickDesc");
+    let status = selected.map(|e| root.tr(if e.updated { "exe.updated" } else { "exe.notYet" })).unwrap_or_default();
+    let words = with_en(format!("{label} {picked} {help} {status}"), &[&label, &help, &status]);
+    let chooser = div().flex().flex_wrap().items_center().gap(px(5.))
+        .child(picker).child(explanation(root, "exe-about", label, help));
+    let mut chooser_row = div().px(px(ROW_X)).py(px(12.)).flex().flex_wrap().items_center().gap(px(10.))
+        .justify_between().child(chooser);
+    if let Some(e) = selected {
+        chooser_row = chooser_row.child(status_pill(status, if e.updated { Tone::Ok } else { Tone::Warn }));
+    }
+    exe.push(found(&words, chooser_row.into_any_element()));
+    if let Some(e) = selected {
+        let mut facts = Vec::new();
+        if !e.for_version.is_empty() {
+            facts.push(match e.at {
+                Some(t) => root.i18n.tv("exe.forBuild", &[("v", &e.for_version), ("t", &when_at(t))]),
+                None => root.i18n.tv("exe.forBuildNoTime", &[("v", &e.for_version)]),
+            });
+        }
+        if let Some(n) = e.sunc {
+            facts.push(root.i18n.tv("exe.sunc", &[("n", &n.to_string())]));
+        }
+        if !facts.is_empty() {
+            let detail = facts.join(" ");
+            let more = note("info", detail.clone(), TEXT_2);
+            let stamp = e.at.map(|at| div().text_size(px(T_S)).text_color(c(TEXT_2)).child(when_at(at)).into_any_element());
+            exe.push(fold(root, cx, "executor-info", root.tr("set.details"), finding().then_some(detail), stamp, vec![more]));
+        }
+        if own && st.roblox_hold_hours > 0 {
+            let name = root.i18n.tv("exe.waits", &[("e", &e.name)]);
+            let desc = root.i18n.tv("exe.waitsDesc", &[("e", &e.name)]);
+            update_rows.push(row_el(name.clone(),
+                div().flex().items_center().gap(px(4.)).child(div().min_w_0().child(name.clone()))
+                    .child(explanation(root, "exe-waits-about", name, desc.clone())),
+                finding().then_some(desc),
+                switch("s-exe-waits", st.executor_waits, cx, |r, on, cx| set(r, SettingsPatch { executor_waits: Some(on), ..Default::default() }, cx)),
+            ));
+        }
+    }
+    let updates = if update_rows.is_empty() { Vec::new() } else { vec![section("sliders", root.tr("upd.title"), update_rows)] };
+    out.extend(columns(wide, updates, vec![section("code", root.tr("exe.title"), exe)]));
 
     // ── builds seen here, newest first
     let hist = &ru.history;
@@ -624,7 +668,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
     let shown = if root.settings.rc_custom || level.is_none() { "own" } else { level.unwrap_or("own") };
 
     // The four modes side by side, an icon over each name; the one picked underlined in yellow.
-    let mut bar = div().flex().border_b_1().border_color(c(LINE));
+    let mut bar = div().flex().p(px(8.)).gap(px(4.)).border_b_1().border_color(c(LINE));
     let mut words = String::new();
     for (i, (id, ic)) in [("off", "roblox"), ("medium", "gamepad"), ("light", "moon"), ("own", "sliders")].into_iter().enumerate() {
         let on = id == shown;
@@ -642,15 +686,15 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
                 .items_center()
                 .gap(px(8.))
                 // (The picked one lit faintly from its underline, as Armoury Crate's mode row; no box round it.)
-                .when(on, |d| d.bg(ca(FACE, 0.05)))
+                .rounded(px(R_M)).when(on, |d| d.bg(ca(FACE, 0.12)))
                 .when(!on, |d| d.cursor_pointer().hover(|d| d.bg(ca(WHITE, 0.03))))
-                .child(icon(ic, 24., if on { c(FACE) } else { c(MUTED) }))
+                .child(icon(ic, 21., if on { c(FACE) } else { c(MUTED) }))
                 .when(on, |d| d.child(div().absolute().bottom_0().left(px(12.)).right(px(12.)).h(px(2.)).rounded_full().bg(c(FACE))))
                 .child(
                     div()
                         .max_w_full()
-                        .truncate()
-                        .text_size(px(T_L))
+                        .text_center()
+                        .text_size(px(T_M))
                         .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                         .text_color(if on { c(TEXT) } else { c(TEXT_2) })
                         .child(name),
@@ -783,7 +827,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
         if let Some(menu) = menu_pop(root, cx, "s-rc-fps", f_items, Vec::new(), &pick(&fl, fps), chosen_fps) {
             fps_ctl = fps_ctl.child(menu);
         }
-        rows.push(row_below(root.tr("rc.fps"), Some(root.tr("rc.fpsDesc")), fps_ctl));
+        rows.push(setting(root, "rc.fps", "rc.fpsDesc", fps_ctl));
         rows.push(row_below(root.tr("rc.graphics"), None, chips(root, cx, "s-rc-graphics", g_items, &pick(&gl, graphics), |r, v, cx| set_rc(r, RobloxConfigPatch { graphics: Some(v), ..Default::default() }, cx))));
         rows.push(row_below(root.tr("rc.volume"), None, chips(root, cx, "s-rc-volume", v_items, &pick(&vl, volume), |r, v, cx| set_rc(r, RobloxConfigPatch { volume: Some(v), ..Default::default() }, cx))));
         // Fast Flags go to the same accounts as the rest; a Bloxstrap-style launcher writes its own over Bloxkeep's: said here.
@@ -849,9 +893,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
     let mains: Vec<String> = root.accounts().iter().filter(|a| a.is_main).map(crate::pages::accounts::label).collect();
     let now = if mains.is_empty() { root.tr("main.none") } else { mains.join(", ") };
     let picking = root.settings.main_pick.is_some();
-    rows.push(row(
-        root.tr("m.main"),
-        Some(root.tr("main.desc")),
+    rows.push(setting(root, "m.main", "main.desc",
         div()
             .flex()
             .items_center()
@@ -871,7 +913,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
     if picking {
         rows.push(main_picker(root, cx));
     }
-    group(Some(root.tr("rcfg.title")), rows)
+    section("gamepad", root.tr("rcfg.title"), rows)
 }
 
 /// Custom's RAM and CPU rows: the RAM limit, Save RAM, the played window first, the CPU limit, the CPU limit for all
@@ -899,16 +941,16 @@ fn memory_rows(root: &Root, st: &bk_base::state::SettingsDto, cx: &mut Context<R
         root.tr("set.coresDescOne")
     };
     let mut rows = vec![
-        row_below(root.tr("set.ramLimit"), Some(root.tr("set.ramLimitDesc")), chips(root, cx, "s-ram", rams, &ram, |r, v, cx| set(r, SettingsPatch { ram_limit_mb: Some((v) as i64), ..Default::default() }, cx))),
-        row(root.tr("set.trim"), Some(root.tr("set.trimDesc")), switch("s-trim", st.trim_background, cx, |r, on, cx| set(r, SettingsPatch { trim_background: Some(on), ..Default::default() }, cx))),
-        row(root.tr("set.mute"), Some(root.tr("set.muteDesc")), switch("s-mute", st.mute_background, cx, |r, on, cx| set(r, SettingsPatch { mute_background: Some(on), ..Default::default() }, cx))),
+        setting(root, "set.ramLimit", "set.ramLimitDesc", chips(root, cx, "s-ram", rams, &ram, |r, v, cx| set(r, SettingsPatch { ram_limit_mb: Some((v) as i64), ..Default::default() }, cx))),
+        setting(root, "set.trim", "set.trimDesc", switch("s-trim", st.trim_background, cx, |r, on, cx| set(r, SettingsPatch { trim_background: Some(on), ..Default::default() }, cx))),
+        setting(root, "set.mute", "set.muteDesc", switch("s-mute", st.mute_background, cx, |r, on, cx| set(r, SettingsPatch { mute_background: Some(on), ..Default::default() }, cx))),
         row(root.tr("set.cores"), Some(cores_desc), switch("s-cores", st.split_cores, cx, |r, on, cx| set(r, SettingsPatch { split_cores: Some(on), ..Default::default() }, cx))),
-        row_below(root.tr("set.cpuLimit"), Some(root.tr("set.cpuLimitDesc")), chips(root, cx, "s-cpu", cpus, &cpu, |r, v, cx| set(r, SettingsPatch { cpu_limit: Some((v) as i64), ..Default::default() }, cx))),
-        row_below(root.tr("set.cpuTotal"), Some(root.tr("set.cpuTotalDesc")), chips(root, cx, "s-cpu-total", totals, &total, |r, v, cx| set(r, SettingsPatch { cpu_total: Some((v) as i64), ..Default::default() }, cx))),
+        setting(root, "set.cpuLimit", "set.cpuLimitDesc", chips(root, cx, "s-cpu", cpus, &cpu, |r, v, cx| set(r, SettingsPatch { cpu_limit: Some((v) as i64), ..Default::default() }, cx))),
+        setting(root, "set.cpuTotal", "set.cpuTotalDesc", chips(root, cx, "s-cpu-total", totals, &total, |r, v, cx| set(r, SettingsPatch { cpu_total: Some((v) as i64), ..Default::default() }, cx))),
     ];
     // Only with a limit picked (RAM or CPU: the switch covers both): with none, there is nothing to put on open windows.
     if ram != 0 || cpu != 0 {
-        rows.push(row(root.tr("set.ramLimitOpen"), Some(root.tr("set.ramLimitOpenDesc")), switch("s-ram-open", st.ram_limit_open, cx, |r, on, cx| set(r, SettingsPatch { ram_limit_open: Some(on), ..Default::default() }, cx))));
+        rows.push(setting(root, "set.ramLimitOpen", "set.ramLimitOpenDesc", switch("s-ram-open", st.ram_limit_open, cx, |r, on, cx| set(r, SettingsPatch { ram_limit_open: Some(on), ..Default::default() }, cx))));
     }
     rows
 }

@@ -161,6 +161,7 @@ pub struct WebToolWindow {
     maximum_size: Cell<Size>,
     /// Shown but kept unseen (DWM's cloak) until its page drew at its size.
     cloaked: Cell<bool>,
+    off_game: Cell<bool>,
     /// Which showing the page is to draw for (it says it back with its size).
     wake_seq: Cell<u64>,
     /// Shows it anyway when the drawing doesn't come.
@@ -193,6 +194,7 @@ impl WebToolWindow {
             minimum_size: Cell::new(Size::default()),
             maximum_size: Cell::new(Size::default()),
             cloaked: Cell::new(false),
+            off_game: Cell::new(false),
             wake_seq: Cell::new(0),
             reveal_late: Timer::new(DRAWN_WITHIN_MS),
         }
@@ -395,13 +397,20 @@ impl WebToolWindow {
         }
     }
 
+    // Keep foreground visibility independent of the first-frame cloak.
+    pub fn set_off_game(&self, hidden: bool) {
+        if self.off_game.replace(hidden) != hidden {
+            self.cloak(self.cloaked.get());
+        }
+    }
+
     fn cloak(&self, on: bool) {
         self.cloaked.set(on);
         let h = self.form.handle();
         if h == 0 {
             return;
         }
-        let value: i32 = on as i32;
+        let value: i32 = (on || self.off_game.get()) as i32;
         // SAFETY: plain call on our own window with an int on the stack.
         unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_CLOAK as u32, &value as *const i32 as *const _, 4) };
     }

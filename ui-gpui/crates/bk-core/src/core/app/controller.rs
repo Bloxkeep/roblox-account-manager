@@ -37,6 +37,7 @@ pub type LocalFuture = Pin<Box<dyn Future<Output = ()>>>;
 /// `Rc` and key sets with `LaunchRef`.
 #[derive(Debug)]
 pub struct PendingLaunch {
+    pub(crate) launch_route: Option<super::presence::Route>,
     pub account_id: Guid,
     pub before: HashSet<i32>,
     /// Settable: moved back with the clock (see TrackProcesses).
@@ -67,6 +68,7 @@ pub struct PendingLaunch {
 impl PendingLaunch {
     pub fn new(account_id: Guid, before: HashSet<i32>, started_at: Stamp, target: Option<GameTarget>, rejoin: bool, preset_id: Option<Guid>) -> PendingLaunch {
         PendingLaunch {
+            launch_route: None,
             account_id,
             before,
             started_at: Cell::new(started_at),
@@ -289,6 +291,8 @@ pub struct ControllerState {
     /// events wait, the latest few, with every reply. Woken, it gets those, one fresh state and the memory figures.
     pub page_asleep: Cell<bool>,
     pub asleep_events: RefCell<Vec<Message>>,
+    /// What the bar of a launch says now, and since when: what a Stop was waiting on (cancel_launch).
+    pub last_progress: RefCell<Option<(String, std::time::Instant)>>,
 }
 
 impl Default for ControllerState {
@@ -360,6 +364,7 @@ impl Default for ControllerState {
             page_attached: Cell::new(false),
             page_asleep: Cell::new(false),
             asleep_events: RefCell::new(Vec::new()),
+            last_progress: RefCell::new(None),
         }
     }
 }
@@ -412,6 +417,7 @@ macro_rules! native_replies {
 native_replies!(bool, String, Guid,
     reply::PlayStats,
     reply::RecapData,
+    reply::ReplayData,
     reply::GameCodes,
     reply::GameDetails,
     reply::ServerPage,
@@ -837,9 +843,11 @@ impl App {
         // The clear names nobody, so it goes through the lock screen too: a check that ends behind it would otherwise
         // leave its banner up after unlocking.
         if text.is_none() {
+            self.controller.last_progress.borrow_mut().take();
             self.post(Message::Event(CoreEvent::Progress { text: None }));
             return;
         }
+        *self.controller.last_progress.borrow_mut() = text.map(|t| (t.to_owned(), std::time::Instant::now()));
         self.emit(CoreEvent::Progress { text: text.map(str::to_owned) });
     }
 
@@ -1148,7 +1156,29 @@ impl App {
                 done(self.edit_on_game_command(optional_guid(account_id.as_deref()), optional_guid(id.as_deref()), draft.map(serde_json::to_value).transpose()?.as_ref()))
             }
             Cmd::PickOnGame { account_id } => done(self.pick_on_game_command(account_id).await),
-            Cmd::MacroTryRun { account_id, draft } => done(self.macro_try_run_command(guid(&account_id), &serde_json::to_value(draft)?)),
+            Cmd::MacroRecovery { id, write, data } => {
+                if write {
+                    let changed = self.vault_mut(move |d| {
+                        if data.is_null() {
+                            return d.macro_recovery.remove(&id).is_some();
+                        } else {
+                            d.macro_recovery.insert(id, data);
+                        }
+                        true
+                    })?;
+                    if changed { self.persist(); }
+                    done(())
+                } else {
+                    done(self.vault(|d| d.macro_recovery.get(&id).cloned().unwrap_or_default())?)
+                }
+            }
+            Cmd::MacroContinue { id, step } => {
+                if self.panels.try_run.get().is_some_and(|(m,_)| m == guid(&id)) {
+                    self.macro_player_now().control_run(guid(&id), true, false, step);
+                }
+                done(())
+            }
+            Cmd::MacroTryRun { account_id, draft, breaks, single } => done(self.macro_try_run_command(guid(&account_id), &serde_json::to_value(draft)?, &breaks, single)),
             Cmd::MacroTemplates => done(self.macro_templates_dto()),
             Cmd::MacroWatch { account_id, macro_id, draft } => {
                 done(self.macro_watch_command(optional_guid(account_id.as_deref()), optional_guid(macro_id.as_deref()), draft.map(serde_json::to_value).transpose()?.as_ref()))
@@ -1233,6 +1263,7 @@ impl App {
             Cmd::RemoveVault { id } => done(self.remove_vault(&id)),
             Cmd::SetAskVault { enabled } => done(self.set_ask_vault(enabled)),
             Cmd::PickLauncher => done(self.pick_launcher().await),
+            Cmd::Replay => done(self.replay()),
             Cmd::RecapMonths => done(self.recap_months()),
             Cmd::RecapPicture(a) => done(self.recap_picture(&a).await),
             Cmd::Recap { month } => done(self.recap_async(month.filter(|m| !m.is_empty())).await),

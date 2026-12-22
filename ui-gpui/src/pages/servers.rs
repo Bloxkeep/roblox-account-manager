@@ -634,20 +634,10 @@ fn friends_in(sv: &Data, job: &str) -> usize {
 
 /// A quiet line in place of a part's cards: what is being read, or why there is nothing.
 fn said(text: String, looking: bool) -> Div {
-    div()
-        .w_full()
-        .px(px(16.))
-        .py(px(18.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(10.))
-        .rounded(px(R_L))
-        .bg(c(PANEL))
-        .border_1()
-        .border_color(c(LINE))
-        .text_size(px(T_M))
-        .text_color(c(MUTED))
+    surface().w_full().px(px(16.)).py(px(13.))
+        .flex().items_center().gap(px(10.))
+        .text_size(px(T_M)).text_color(c(TEXT_2))
+        .when(!looking, |d| d.child(icon("info", 16., c(MUTED))))
         .when(looking, |d| d.child(spinner(14., c(MUTED))))
         .child(text)
 }

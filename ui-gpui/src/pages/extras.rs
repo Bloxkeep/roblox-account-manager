@@ -210,28 +210,42 @@ pub fn open_feedback(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) 
         let shut = this.clone();
         let foot = dialog_foot()
             .child(Button::new("fb-cancel", r.tr("common.cancel")).on_click(move |_, w, cx| {
-                let _ = cancel.update(cx, |r, _| r.extras.fb_open = false);
-                w.close_dialog(cx);
+                let _ = cancel.update(cx, |r, cx| leave_feedback(r, w, cx));
             }))
             // While it goes: says so and takes no second press (it took seconds with nothing to show, so it was closed or
             // pressed again).
             .child(Button::new("fb-send", r.tr(if f.busy { "fb.sending" } else { "fb.send" })).primary().disabled(f.busy).on_click(move |_, w, cx| {
                 let _ = go.update(cx, |r, cx| send(r, w, cx));
             }));
-        framed(dialog, r.tr("fb.title"), r.tr("common.close"), move |_, w, cx| {
-            let _ = shut.update(cx, |r, _| r.extras.fb_open = false);
-            w.close_dialog(cx);
+        let esc = shut.clone();
+        esc_closes(framed(dialog, r.tr("fb.title"), r.tr("common.close"), move |_, w, cx| {
+            let _ = shut.update(cx, |r, cx| leave_feedback(r, w, cx));
+        }), move |w, cx| {
+            let _ = esc.update(cx, |r, cx| leave_feedback(r, w, cx));
         })
         .w(px(DIALOG_W))
         .centered()
-        // (Only Cancel, Send and the × close it: a click beside it, or Esc, would throw away what was written.)
+        // (A click beside it doesn't close it: that would throw away what was written.)
         .overlay_closable(false)
-        .keyboard(false)
         .entrance(DialogEntrance::FadeSlide)
         .child(dialog_body(body))
         .footer(foot)
     });
     window.focus(&keys, cx);
+}
+
+/// Cancel, Esc and the ×: closed, asking first when something was written. (While it is being sent it just closes: the
+/// report goes on its way.)
+fn leave_feedback(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    let close = |r: &mut Root, window: &mut Window, cx: &mut Context<Root>| {
+        r.extras.fb_open = false;
+        window.close_dialog(cx);
+    };
+    if !r.extras.busy && !r.fb_text.read(cx).value().trim().is_empty() {
+        r.ask_discard(window, cx, close);
+    } else {
+        close(r, window, cx);
+    }
 }
 
 // ───────────────────────── what's new ─────────────────────────

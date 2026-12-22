@@ -16,6 +16,7 @@ pub(crate) mod groups;
 mod list;
 mod load;
 pub(crate) mod menu;
+pub(crate) mod status;
 mod start;
 mod header;
 mod tiles;
@@ -1300,8 +1301,13 @@ pub fn key(r: &mut Root, k: Key, window: &mut Window, cx: &mut Context<Root>) ->
             r.selected = if r.selected == all { Default::default() } else { all };
         }
         Key::Clear => {
+            // (An open menu closes first; what is picked stays.)
             if menu::is_open(cx) {
                 menu::shut(cx);
+            } else if r.preset_menu.open {
+                crate::pages::preset_menu::shut(r, cx);
+            } else if r.acc_drop.is_some() {
+                r.acc_drop = None;
             } else if r.acc_menu {
                 r.acc_menu = false;
             } else if !r.selected.is_empty() {

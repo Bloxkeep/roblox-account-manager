@@ -14,15 +14,40 @@ const LOGO: &[u8] = include_bytes!("../assets/logo.svg");
 /// (bk-core ui.rs app-christmas.ico), so the start's logo and the window's are one picture.
 const LOGO_CHRISTMAS: &[u8] = include_bytes!("../assets/logo-christmas.svg");
 
-/// It is December by this PC's clock (looked at once a run): the logo in its Santa hat.
+/// Keep the card and its logo in sync across midnight.
 pub fn in_december() -> bool {
-    static IN_DECEMBER: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| bk_base::base::Stamp::now().local().month == 12);
-    *IN_DECEMBER
+    crate::pages::deco::season::today().lock == "xmas"
 }
 
-/// The logo for this month: December's or the usual one.
+fn refresh_season() {
+    thread_local! {
+        static LAST_LOGO: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    }
+    let current = crate::pages::deco::season::today().lock;
+    if LAST_LOGO.with(|w| w.replace(Some(current))).is_some_and(|old| old != current) {
+        RETIRED.with(|r| {
+            let mut retired = r.borrow_mut();
+            DRAWN.with(|d| retired.extend(d.borrow_mut().drain().map(|(_, v)| v)));
+            MARKS.with(|d| retired.extend(d.borrow_mut().drain().map(|(_, v)| v)));
+        });
+    }
+}
+
+/// Tiled artwork for the opening and lock screen.
 fn logo_file() -> &'static [u8] {
-    if in_december() { LOGO_CHRISTMAS } else { LOGO }
+    match crate::pages::deco::season::today().lock {
+        "xmas" => LOGO_CHRISTMAS,
+        "autumn" => include_bytes!("../assets/seasons/autumn.svg"),
+        "halloween" => include_bytes!("../assets/seasons/halloween.svg"),
+        "midautumn" => include_bytes!("../assets/seasons/midautumn.svg"),
+        "party" => include_bytes!("../assets/seasons/party.svg"),
+        "sakura" => include_bytes!("../assets/seasons/sakura.svg"),
+        "summer" => include_bytes!("../assets/seasons/summer.svg"),
+        "tet" => include_bytes!("../assets/seasons/tet.svg"),
+        "valentine" => include_bytes!("../assets/seasons/valentine.svg"),
+        "winter" => include_bytes!("../assets/seasons/winter.svg"),
+        _ => LOGO,
+    }
 }
 /// The logo's two blocks alone, without the app icon's dark tile round them, filling the square: what the rail shows.
 /// On the rail's own dark ground the tile was a box in a box, and it left the face 24 px of the 48 (at 150 %): eyes
@@ -114,6 +139,7 @@ fn back_block() -> u32 {
 
 /// The logo's picture at `dots` pixels a side: kept, or drawn now.
 fn picture(dots: u32) -> Option<Arc<RenderImage>> {
+    refresh_season();
     // (One whose pixels were wanted where they weren't is drawn again: images::made.)
     let kept = DRAWN.with(|d| d.borrow().get(&dots).cloned()).filter(|p| !crate::images::made_lost(p));
     if kept.is_some() {
@@ -148,6 +174,7 @@ pub fn logo(size: f32, window: &Window) -> ImageSource {
 pub fn blocks(side: f32) -> impl IntoElement {
     let back = back_block();
     snapped(side, move |dots| {
+        refresh_season();
         let kept = MARKS.with(|d| d.borrow().get(&(dots, back)).cloned()).filter(|p| !crate::images::made_lost(p));
         kept.or_else(|| {
             // (All the places taken: the nearest size of this colour is shown, not a new picture each frame.)
@@ -158,10 +185,13 @@ pub fn blocks(side: f32) -> impl IntoElement {
                     return Some(near);
                 }
             }
-            let svg = if in_december() {
-                String::from_utf8_lossy(MARK_CHRISTMAS).into_owned()
-            } else if dots < SMALL_BELOW {
+            let svg = if dots < SMALL_BELOW {
                 small_mark(dots, back)
+            } else if in_december() {
+                String::from_utf8_lossy(MARK_CHRISTMAS).into_owned()
+            } else if let Some(mark) = std::str::from_utf8(logo_file()).ok().and_then(|s| s.split_once(r#"<g id="mark""#)) {
+                // Keep only the mascot on the rail. The tile and scenery belong to the big logo.
+                format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 0 60 60"><g {}"#, mark.1)
             } else {
                 String::from_utf8_lossy(MARK).replace("#3b4250", &format!("#{back:06x}"))
             };

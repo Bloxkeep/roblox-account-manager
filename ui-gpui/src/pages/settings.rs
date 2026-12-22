@@ -11,6 +11,7 @@
 use bk_base::cmd::{Cmd, SettingsPatch};
 use std::collections::HashSet;
 
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::{prelude::*, *};
 use serde_json::json;
 
@@ -155,6 +156,7 @@ pub struct Data {
     pub menu: Option<&'static str>,
     /// The choice whose menu was open last: still built, so it can close as it opened (kit::pop).
     pub menu_was: Option<&'static str>,
+    menu_above: Option<&'static str>,
     pub menu_closed: Option<(&'static str, std::time::Instant)>,
     /// Appearance: the theme groups, Custom's colours and boxes (appearance.rs).
     pub look: appearance::Look,
@@ -236,6 +238,14 @@ fn set(r: &mut Root, v: SettingsPatch, cx: &mut Context<Root>) {
 
 /// Rows in one card, under their section's head (kit::section_head) when it has one; a hairline between rows.
 fn group(title: Option<String>, rows: Vec<AnyElement>) -> Div {
+    settings_card(None, title, rows)
+}
+
+fn section(mark: &'static str, title: String, rows: Vec<AnyElement>) -> Div {
+    settings_card(Some(mark), Some(title), rows)
+}
+
+fn settings_card(mark: Option<&'static str>, title: Option<String>, rows: Vec<AnyElement>) -> Div {
     // (While searched: its name is noted, for the search to find a part by the name of one of its groups.)
     if let Some(t) = &title {
         WORDS.with(|w| {
@@ -249,13 +259,20 @@ fn group(title: Option<String>, rows: Vec<AnyElement>) -> Div {
             }
         });
     }
-    div().flex().flex_col().gap(px(9.)).when_some(title, |d, t| d.child(section_head(t, None))).child(rows_card(rows))
+    let mut rows = rows;
+    if let Some(t) = title {
+        let head = div().px(px(ROW_X)).py(px(15.)).flex().items_center().gap(px(10.))
+            .when_some(mark, |d, name| d.child(icon(name, 19., c(FACE))))
+            .child(div().flex_1().min_w_0().text_size(px(T_SEC)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).child(t));
+        rows.insert(0, head.into_any_element());
+    }
+    rows_card(rows)
 }
 
 /// A surface per settings group, with thin separators between its rows.
 fn rows_card(rows: Vec<AnyElement>) -> Div {
     // (Glass with glass on the blocks only: its faint tint alone left the sharp picture under every row.)
-    let mut card = crate::kit::block_of(R_L, ca(WHITE, 0.026)).flex().flex_col();
+    let mut card = crate::kit::block_of(R_L + 3., ca(WHITE, 0.032)).w_full().flex_none().flex().flex_col();
     for (index, r) in rows.into_iter().enumerate() {
         card = card.child(div().when(index > 0, |d| d.border_t_1().border_color(c(LINE))).child(r));
     }
@@ -286,7 +303,7 @@ pub fn part_words(root: &Root, cx: &mut Context<Root>) -> Vec<(Part, Vec<String>
             // (A query no row has: every row is read, none is kept.)
             FIND.with(|f| *f.borrow_mut() = Some(("\u{1}".into(), false, Vec::new())));
             WORDS.with(|w| *w.borrow_mut() = Some(Vec::new()));
-            let _ = build_part(root, p, cx);
+            let _ = build_part(root, p, false, 900., cx);
             FIND.with(|f| f.borrow_mut().take());
             (p, WORDS.with(|w| w.borrow_mut().take()).unwrap_or_default())
         })
@@ -295,22 +312,62 @@ pub fn part_words(root: &Root, cx: &mut Context<Root>) -> Vec<(Part, Vec<String>
     out
 }
 
-fn build_part(root: &Root, p: Part, cx: &mut Context<Root>) -> Vec<Div> {
+/// `room`: how wide the part's cards stand, side by side when `wide`.
+fn build_part(root: &Root, p: Part, wide: bool, room: f32, cx: &mut Context<Root>) -> Vec<Div> {
     match p {
-        Part::Launch => launch(root, cx),
-        Part::Roblox => roblox::roblox(root, cx),
-        Part::Perf => perf(root, cx),
-        Part::Notify => notify(root, cx),
-        Part::Discord => discord::discord(root, cx),
-        Part::Appearance => appearance::appearance(root, cx),
-        Part::Security => security(root, cx),
-        Part::Updates => updates(root, cx),
+        Part::Launch => launch(root, wide, cx),
+        Part::Roblox => roblox::roblox(root, wide, cx),
+        Part::Perf => perf(root, wide, cx),
+        Part::Notify => notify(root, wide, cx),
+        Part::Discord => discord::discord(root, wide, cx),
+        Part::Appearance => appearance::appearance(root, wide, room, cx),
+        Part::Security => security(root, wide, cx),
+        Part::Updates => updates(root, wide, cx),
     }
 }
 
 /// Whether the parts are being built for the search box (every row read, not shown as built).
 pub(super) fn finding() -> bool {
     FIND.with(|f| f.borrow().is_some())
+}
+
+const SETTINGS_GAP: f32 = 16.;
+
+/// Stack naturally on narrow windows. Each desktop column sizes to its own contents.
+fn columns(wide: bool, mut left: Vec<Div>, right: Vec<Div>) -> Vec<Div> {
+    if !wide || left.is_empty() || right.is_empty() {
+        left.extend(right);
+        return left;
+    }
+    let col = |cards: Vec<Div>| div().flex_1().min_w_0().flex().flex_col().gap(px(SETTINGS_GAP)).children(cards);
+    vec![div().w_full().flex_none().flex().items_start().gap(px(SETTINGS_GAP)).child(col(left)).child(col(right))]
+}
+
+/// Short hints work on hover. A click also opens the full text for keyboard and touch users.
+fn explanation(root: &Root, id: &'static str, title: String, text: String) -> IconButton {
+    let close = root.tr("common.close");
+    IconButton::new(id, "info").size(24.).round().tip(text.clone()).on_click(move |_, window, cx| {
+        let (title, text, close) = (title.clone(), text.clone(), close.clone());
+        window.open_dialog(cx, move |dialog, _, _| {
+            framed(dialog, title.clone(), close.clone(), |_, w, cx| w.close_dialog(cx))
+                .w(px(430.)).centered()
+                .child(dialog_body(div().w_full().text_size(px(T_L)).line_height(px(22.)).text_color(c(TEXT_2)).child(text.clone())))
+        });
+    })
+}
+
+/// Only static explanations are moved here. Status, warnings and confirmations stay inline.
+/// Search continues to index both languages and reveals the matching description.
+fn setting(root: &Root, key: &'static str, help: &'static str, ctl: impl IntoElement) -> AnyElement {
+    let title = root.tr(key);
+    let desc = root.tr(help);
+    if finding() {
+        return row(title, Some(desc), ctl);
+    }
+    let label = div().flex().items_center().gap(px(4.))
+        .child(div().min_w_0().child(title.clone()))
+        .child(explanation(root, help, title.clone(), desc));
+    row_el(title, label, None, ctl)
 }
 
 /// A setting: its name and what it does on the left, its control on the right.
@@ -324,22 +381,22 @@ fn row_el(words: String, title: impl IntoElement, desc: Option<String>, ctl: imp
     let words = with_en(format!("{words} {}", desc.as_deref().unwrap_or_default()), &[&words, desc.as_deref().unwrap_or_default()]);
     let el = div()
         .px(px(ROW_X))
-        .py(px(12.))
-        .min_h(px(58.))
+        .py(px(10.))
+        .min_h(px(56.))
         .flex()
-        // (A control too wide to leave the words 220 px on a narrow window, at 200 % say, goes under them: the words
+        // (A control too wide to leave the words 160 px on a narrow window, at 200 % say, goes under them: the words
         // were cut to a letter or two a line, "Taskb / ar".)
         .flex_wrap()
         .items_center()
-        .gap_x(px(32.))
-        .gap_y(px(10.))
-        .child(row_words(title, desc).min_w(px(220.)))
+        .gap_x(px(16.))
+        .gap_y(px(8.))
+        .child(row_words(title, desc).min_w(px(160.)))
         .child(div().flex_none().flex().items_center().justify_end().gap(px(8.)).child(ctl))
         .into_any_element();
     found(&words, el)
 }
 
-const ROW_X: f32 = 16.;
+const ROW_X: f32 = 18.;
 
 /// A row's name (14 px, medium) and what it does under it in muted.
 fn row_words(title: impl IntoElement, desc: Option<String>) -> Div {
@@ -433,20 +490,21 @@ fn fold(root: &Root, cx: &mut Context<Root>, key: &'static str, title: String, d
         .gap(px(6.))
         .child(div().text_size(px(T_L)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title))
         .child(div().flex_none().child(icon(if open { "chevronUp" } else { "chevronDown" }, 16., c(MUTED))));
+    let desc = desc.filter(|_| open || finding());
     let head = div()
         .px(px(ROW_X))
-        .py(px(12.))
-        .min_h(px(58.))
+        .py(px(10.))
+        .min_h(px(56.))
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_x(px(32.))
-        .gap_y(px(10.))
+        .gap_x(px(16.))
+        .gap_y(px(8.))
         .child(
             div()
                 .id(SharedString::from(format!("fold-{key}")))
                 .flex_1()
-                .min_w(px(220.))
+                .min_w(px(160.))
                 .cursor_pointer()
                 .flex()
                 .flex_col()
@@ -538,6 +596,8 @@ enum Mark {
     Pic(std::sync::Arc<RenderImage>),
     /// Bloxkeep's own mark.
     Logo,
+    /// A picture from an address (an executor's logo), once it has loaded.
+    Src(ImageSource),
 }
 
 fn mark(m: Mark, on: bool) -> Div {
@@ -549,6 +609,7 @@ fn mark(m: Mark, on: bool) -> Div {
         Mark::Letter(l) => tile.text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(l.to_string()),
         Mark::Pic(p) => tile.child(img(p).size(px(16.)).flex_none()),
         Mark::Logo => tile.child(crate::crisp::mark(16.)),
+        Mark::Src(p) => tile.child(img(p).size(px(16.)).flex_none().rounded(px(4.))),
     }
 }
 
@@ -563,7 +624,7 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
     f: impl Fn(&mut Root, T, &mut Window, &mut Context<Root>) + 'static,
 ) -> Div {
     let f = std::rc::Rc::new(f);
-    if items.len() <= 3 && marks.is_empty() {
+    if items.len() <= 3 && marks.is_empty() && items.iter().map(|(_, l, _)| l.chars().count()).sum::<usize>() <= 26 {
         let mut track = div().flex().flex_none().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE));
         for (i, (value, label, off)) in items.into_iter().enumerate() {
             let on = value == *current;
@@ -582,6 +643,7 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
         return track;
     }
     let open = root.settings.menu == Some(key);
+    let menu_height = (items.len() as f32 * 32. + 10.).min(320.);
     let label = items.iter().find(|(v, _, _)| v == current).map(|(_, l, _)| l.clone()).unwrap_or_else(|| "—".into());
     let chosen_mark = items.iter().position(|(v, _, _)| v == current).and_then(|i| marks.get(i).cloned());
     let mut wrap = div().relative().flex_none().child(
@@ -603,7 +665,12 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
             .when_some(chosen_mark, |d, m| d.pl(px(8.)).child(mark(m, true)))
             .child(div().flex_1().min_w_0().truncate().child(label))
             .child(icon(if open { "chevronUp" } else { "chevronDown" }, 14., c(MUTED)))
-            .on_click(cx.listener(move |r, _, _, cx| {
+            .on_click(cx.listener(move |r, event: &ClickEvent, window, cx| {
+                // A menu near the bottom needs to clear the status bar too. Keep the
+                // direction stable until it closes, even when the pointer moves.
+                let y = f32::from(event.position().y);
+                let below = f32::from(window.viewport_size().height) - y - 54.;
+                r.settings.menu_above = (below < menu_height + 38. && y - 48. > below).then_some(key);
                 toggle_menu(r, key);
                 cx.notify();
             })),
@@ -673,7 +740,8 @@ fn menu_pop<T: Clone + PartialEq + 'static>(
                     }),
             );
         }
-        return Some(popup(PopAt::BelowRight(38.), SharedString::from(format!("{key}-pop")), open, menu));
+        let at = if root.settings.menu_above == Some(key) { PopAt::AboveRight(38.) } else { PopAt::BelowRight(38.) };
+        return Some(popup(at, SharedString::from(format!("{key}-pop")), open, menu));
 }
 
 /// A click on what opens a list: it opens, or shuts (a click outside the open one shut it just now: this click on
@@ -942,7 +1010,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     };
     let narrow = width < 1100.;
     let compact = width < 760.;
-    let nav_w = if compact { 64. } else if narrow { 198. } else { 230. };
+    let nav_w = if compact { 64. } else if narrow { 190. } else { 216. };
     let mut nav = div().w(px(nav_w)).flex_none().flex().flex_col().gap(px(4.)).px(px(10.)).pt(px(16.)).pb(px(20.));
     for (i, p) in Part::ALL.into_iter().enumerate() {
         let on = p == part && root.set_q.read(cx).value().trim().is_empty();
@@ -962,7 +1030,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let tip: SharedString = root.tr(p.title()).into();
         nav = nav.child(
             menu_row(("set-nav", i)).relative()
-                .h(px(39.))
+                .min_h(px(39.)).py(px(7.))
                 .w_full()
                 .px(px(if compact { 0. } else { 12. }))
                 .when(compact, |d| d.justify_center().tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
@@ -973,7 +1041,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .text_size(px(T_L))
                 .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .child(icon(p.icon(), 17., if on { c(FACE) } else { c(MUTED) }))
-                .when(!compact, |d| d.child(div().flex_1().min_w_0().truncate().child(root.tr(p.title()))))
+                .when(!compact, |d| d.child(div().flex_1().min_w_0().whitespace_normal().line_height(px(18.)).child(root.tr(p.title()))))
                 .when(look, |d| {
                     // (Shell.tsx's dot says what it is under the mouse.)
                     let tip: SharedString = root.tr("set.needsLook").into();
@@ -984,7 +1052,8 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .when(!on, |d| d.on_click(cx.listener(move |r, _, window, cx| open_part(r, p, window, cx)))),
         );
     }
-    let build = |p: Part, cx: &mut Context<Root>| build_part(root, p, cx);
+    let wide = width - nav_w - 3. * PAGE_X >= 900.;
+    let build = |p: Part, cx: &mut Context<Root>| build_part(root, p, wide && !finding(), width - nav_w - 3. * PAGE_X, cx);
     // Words in the search box: every part is built, and only its rows that match are shown, under the part's name (a
     // part whose name matches shows all its rows); Open goes to that part.
     let q = folded(root.set_q.read(cx).value().trim());
@@ -1054,23 +1123,25 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             }
         }
     }
-    // The part's own head: its name, and one line on what it controls (with a search: how many rows matched).
+    // Keep the section description available from its info button. Search shows the match count.
     let (part_title, part_about) = if searching {
         (root.tr("set.search"), (hits > 0).then(|| root.i18n.tn("set.found", hits as i64, &[])))
     } else {
-        (root.tr(part.title()), Some(root.tr(&part.about())))
+        (root.tr(part.title()), None)
     };
     let part_head = div().flex().items_center().gap(px(14.)).pt(px(4.)).pb(px(6.))
         .child(div().size(px(46.)).flex_none().rounded(px(R_M)).bg(ca(FACE, 0.12)).flex().items_center().justify_center()
             .child(icon(if searching { "search" } else { part.icon() }, 21., c(FACE))))
         .child(div().min_w_0().flex().flex_col().gap(px(3.))
-            .child(div().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).child(part_title))
+            .child(div().flex().items_center().gap(px(6.))
+                .child(div().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).child(part_title.clone()))
+                .when(!searching, |d| d.child(explanation(root, "set-part-about", part_title, root.tr(&part.about())))))
             .when_some(part_about, |d, t| d.child(div().text_size(px(T_M)).line_height(px(19.)).text_color(c(TEXT_2)).child(t))));
     let header = div()
         .flex_none()
         .px(px(PAGE_X))
-        .pt(px(22.))
-        .pb(px(22.))
+        .pt(px(14.))
+        .pb(px(14.))
         // (With glass on the blocks only the head stands on the picture itself: no line across it there.)
         .when(!crate::theme::glass_blocks(), |d| d.border_b_1().border_color(c(LINE)))
         .flex()
@@ -1083,7 +1154,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().text_size(px(T_TITLE)).line_height(px(38.)).font_weight(FontWeight::BOLD).child(root.tr("set.title")))
+                .child(div().text_size(px(26.)).line_height(px(32.)).font_weight(FontWeight::BOLD).child(root.tr("set.title")))
                 .child(facts(summary(root))),
         )
         .child(div().w(px(if narrow { 240. } else { 300. })).min_w(px(if compact { 120. } else { 160. })).flex_shrink(1.).child(field(&root.set_q, Some("search"))));
@@ -1134,11 +1205,11 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                                 // right edge sat 75 px in from the search box over it.)
                                 .w_full()
                                 .px(px(PAGE_X))
-                                .pt(px(24.))
-                                .pb(px(40.))
+                                .pt(px(14.))
+                                .pb(px(32.))
                                 .flex()
                                 .flex_col()
-                                .gap(px(SECTION_GAP))
+                                .gap(px(SETTINGS_GAP))
                                 .child(part_head)
                                 .children(body),
                         ),
@@ -1171,7 +1242,7 @@ const SIZES: [(i64, i64); 15] = [
 ];
 const DELAYS: [i64; 12] = [0, 3, 5, 8, 10, 15, 20, 30, 45, 60, 90, 120];
 
-fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
+fn launch(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let st = st(root);
     let m = &root.state.multi;
     let ins = &root.state.installs;
@@ -1254,14 +1325,11 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         );
     }
     let rename = st.rename_windows;
-    let mut shown_on = vec![row(root.tr("set.rename"), Some(root.tr("set.renameDesc")), switch("s-rename", rename, cx, |r, on, cx| set(r, SettingsPatch { rename_windows: Some(on), ..Default::default() }, cx)))];
+    let mut shown_on = vec![setting(root, "set.rename", "set.renameDesc", switch("s-rename", rename, cx, |r, on, cx| set(r, SettingsPatch { rename_windows: Some(on), ..Default::default() }, cx)))];
     let pictures = Some(st.window_pictures).unwrap_or(rename);
-    shown_on.push(row(root.tr("set.pictures"), Some(root.tr("set.picturesDesc")), switch("s-pictures", pictures, cx, |r, on, cx| set(r, SettingsPatch { window_pictures: Some(on), ..Default::default() }, cx))));
+    shown_on.push(setting(root, "set.pictures", "set.picturesDesc", switch("s-pictures", pictures, cx, |r, on, cx| set(r, SettingsPatch { window_pictures: Some(on), ..Default::default() }, cx))));
     let taskbar = Some(st.taskbar_groups.as_str()).filter(|x| !x.is_empty()).unwrap_or("roblox").to_string();
-    shown_on.push(row_below(
-        root.tr("set.taskbar"),
-        Some(root.tr("set.taskbarDesc")),
-        chips(
+    shown_on.push(setting(root, "set.taskbar", "set.taskbarDesc", chips(
             root,
             cx,
             "s-taskbar",
@@ -1272,10 +1340,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     ));
     let mut win = Vec::new();
     let open_as = if m.tile { "tile" } else if st.maximize_on_open { "maximize" } else { "roblox" }.to_string();
-    win.push(row_below(
-        root.tr("set.openAs"),
-        Some(root.tr("set.openAsDesc")),
-        chips(
+    win.push(setting(root, "set.openAs", "set.openAsDesc", chips(
             root,
             cx,
             "s-openas",
@@ -1295,10 +1360,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     // above says where it stands; the two hold together, a minimised window opening into its tile or maximised. (A
     // "show" kept from when this row had that choice is left open, as it meant.)
     let on_join = if st.on_join.as_str() == "minimise" { "minimise" } else { "keep" }.to_string();
-    win.push(row_below(
-        root.tr("set.onJoin"),
-        Some(root.tr("set.onJoinDesc")),
-        chips(
+    win.push(setting(root, "set.onJoin", "set.onJoinDesc", chips(
             root,
             cx,
             "s-onjoin",
@@ -1419,11 +1481,9 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     } else {
         None
     };
-    windows.push(row_below(
-        root.tr("set.client"),
-        Some(root.tr("set.clientDesc")),
-        div()
-            .flex()
+    let mut launcher = Vec::new();
+    launcher.push(setting(root, "set.client", "set.clientDesc", div()
+            .flex().flex_wrap()
             .items_center()
             .gap(px(8.))
             .child(chips_marked(root, cx, "s-launch", options, marks, &via, |r, v, _, cx| set(r, SettingsPatch { launch_via: Some(v.to_string()), ..Default::default() }, cx)))
@@ -1433,13 +1493,13 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             }))),
     ));
     if let Some(n) = store_note {
-        windows.push(note("info", n, TEXT_2));
+        launcher.push(note("info", n, TEXT_2));
     }
     let close = st.close_after_leave;
     let own = st.own_roblox_links;
     let rare = vec![
-        row(root.tr("set.ownLinks"), Some(root.tr("set.ownLinksDesc")), switch("s-own-links", own, cx, |r, on, cx| set(r, SettingsPatch { own_roblox_links: Some(on), ..Default::default() }, cx))),
-        row(root.tr("set.closeAfterLeave"), Some(root.tr("set.closeAfterLeaveDesc")), switch("s-close-leave", close, cx, |r, on, cx| set(r, SettingsPatch { close_after_leave: Some(on), ..Default::default() }, cx))),
+        setting(root, "set.ownLinks", "set.ownLinksDesc", switch("s-own-links", own, cx, |r, on, cx| set(r, SettingsPatch { own_roblox_links: Some(on), ..Default::default() }, cx))),
+        setting(root, "set.closeAfterLeave", "set.closeAfterLeaveDesc", switch("s-close-leave", close, cx, |r, on, cx| set(r, SettingsPatch { close_after_leave: Some(on), ..Default::default() }, cx))),
     ];
     let delay = st.launch_delay_seconds as i64;
     let mut delays: Vec<i64> = DELAYS.to_vec();
@@ -1447,10 +1507,7 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         delays.push(delay);
         delays.sort_unstable();
     }
-    windows.push(row_below(
-        root.tr("set.delay"),
-        Some(root.tr("set.delayDesc")),
-        chips(
+    windows.push(setting(root, "set.delay", "set.delayDesc", chips(
             root,
             cx,
             "s-delay",
@@ -1459,12 +1516,14 @@ fn launch(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             |r, v, cx| set(r, SettingsPatch { launch_delay_seconds: Some((v) as i64), ..Default::default() }, cx),
         ),
     ));
-    vec![group(None, windows), group(Some(root.tr("set.g.win")), win), group(Some(root.tr("set.g.rare")), rare)]
+    launcher.push(fold(root, cx, "launch-more", root.tr("set.g.rare"), None, None, rare));
+    columns(wide, vec![group(None, windows), section("play", root.tr("set.g.client"), launcher)],
+        vec![section("monitor", root.tr("set.g.win"), win)])
 }
 
 // ───────────────────────── Staying in game ─────────────────────────
 
-fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
+fn perf(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let st = st(root);
     let accounts = root.accounts();
     let total = accounts.len();
@@ -1513,15 +1572,26 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     };
     let afk_sw = switch("s-antiafk", st.anti_afk, cx, |r, on, cx| set(r, SettingsPatch { anti_afk: Some(on), ..Default::default() }, cx)).into_any_element();
     let afk_kids = vec![
-        row_below(root.tr("set.antiAfkEvery"), Some(root.tr("set.antiAfkEveryDesc")), every_ctl),
+        setting(root, "set.antiAfkEvery", "set.antiAfkEveryDesc", every_ctl),
         row_wide(root.tr("set.antiAfkKey"), Some(root.tr("set.antiAfkKeyDesc")), afk_key(root, st, cx)),
     ];
     let hop_ctl = chips(root, cx, "s-hop", hops, &hop, |r, v, cx| set(r, SettingsPatch { hop_above_players: Some((v) as i64), ..Default::default() }, cx));
-    let rejoin_kids = vec![
-        row_below(root.tr("set.rejoinWait"), Some(root.tr("set.rejoinWaitDesc")), wait_ctl),
-        row(root.tr("set.rejoinSame"), Some(root.tr("set.rejoinSameDesc")), switch("s-rejoin-same", st.rejoin_same_server, cx, |r, on, cx| set(r, SettingsPatch { rejoin_same_server: Some(on), ..Default::default() }, cx))),
-        row_below(root.tr("set.hop"), Some(root.tr("set.hopDesc")), hop_ctl),
+    let mut rejoin_kids = vec![
+        setting(root, "set.rejoinWait", "set.rejoinWaitDesc", wait_ctl),
+        setting(root, "set.rejoinSame", "set.rejoinSameDesc", switch("s-rejoin-same", st.rejoin_same_server, cx, |r, on, cx| set(r, SettingsPatch { rejoin_same_server: Some(on), ..Default::default() }, cx))),
+        setting(root, "set.hop", "set.hopDesc", hop_ctl),
     ];
+    if hop > 0 || finding() {
+        let interval = i64::from(st.hop_interval_minutes);
+        let options = bk_base::cmd::HOP_INTERVAL_MINUTES.into_iter().map(|n| {
+            let label = if n == 0 { root.tr("set.hopOff") } else { root.i18n.tv("set.minutesN", &[("n", &n.to_string())]) };
+            (i64::from(n), label, false)
+        }).collect();
+        let ctl = chips(root, cx, "s-hop-interval", options, &interval, |r, v, cx| {
+            set(r, SettingsPatch { hop_interval_minutes: Some(v), ..Default::default() }, cx)
+        });
+        rejoin_kids.push(setting(root, "set.hopInterval", "set.hopIntervalDesc", ctl));
+    }
     let keep = vec![
         fold(root, cx, "anti-afk", root.tr("set.antiAfk"), Some(root.tr("set.antiAfkDesc")), Some(afk_sw), afk_kids),
         fold(root, cx, "rejoin", root.tr("set.rejoin"), Some(root.tr("set.rejoinDesc")), Some(rejoin_ctl.into_any_element()), rejoin_kids),
@@ -1539,19 +1609,27 @@ fn perf(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     // (The RAM and CPU limits, Save RAM and the played window first are in Roblox settings' Custom, with the rest a
     // mode sets.)
     let memory = vec![
-        row(root.tr("set.memWarn"), Some(root.tr("set.memWarnDesc")), switch("s-memwarn", st.memory_warnings, cx, |r, on, cx| set(r, SettingsPatch { memory_warnings: Some(on), ..Default::default() }, cx))),
-        row_below(root.tr("set.heavy"), Some(root.tr("set.heavyDesc")), chips(root, cx, "s-heavy", heavies, &heavy, |r, v, cx| set(r, SettingsPatch { restart_above_mb: Some((v) as i64), ..Default::default() }, cx))),
-        row(root.tr("ram.clean"), Some(root.tr("ram.cleanDesc")), Button::new("s-clean-ram", root.tr("ram.open")).icon("shield").small().on_click(cx.listener(|r, _, w, cx| crate::clean_ram::open(r, w, cx)))),
+        setting(root, "set.memWarn", "set.memWarnDesc", switch("s-memwarn", st.memory_warnings, cx, |r, on, cx| set(r, SettingsPatch { memory_warnings: Some(on), ..Default::default() }, cx))),
+        setting(root, "set.heavy", "set.heavyDesc", chips(root, cx, "s-heavy", heavies, &heavy, |r, v, cx| set(r, SettingsPatch { restart_above_mb: Some((v) as i64), ..Default::default() }, cx))),
+        setting(root, "ram.clean", "ram.cleanDesc", Button::new("s-clean-ram", root.tr("ram.open")).icon("shield").small().on_click(cx.listener(|r, _, w, cx| crate::clean_ram::open(r, w, cx)))),
     ];
-    // (RAM right under the mode, which sets most of what Roblox takes.)
-    vec![roblox::config(root, cx), group(Some("RAM".into()), memory), group(Some(root.tr("set.g.keep")), keep)]
+    // Long custom profiles have a column of their own.
+    let custom = root.settings.rc_custom || roblox::level_now(st).is_none();
+    let profile = roblox::config(root, cx);
+    let memory = section("chip", "RAM".into(), memory);
+    let keep = section("activity", root.tr("set.g.keep"), keep);
+    if custom || !wide {
+        columns(wide, vec![profile], vec![memory, keep])
+    } else {
+        columns(true, vec![profile, keep], vec![memory])
+    }
 }
 
 // ───────────────────────── Notifications ─────────────────────────
 
 const NOTIFY_KINDS: [&str; 5] = ["drop", "schedule", "signin", "ram", "launch"];
 
-fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
+fn notify(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let on = root.state.notifications;
     let off: Vec<String> = root.state.notify_off.clone();
     let kinds: Vec<AnyElement> = NOTIFY_KINDS
@@ -1625,7 +1703,7 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let mut main = vec![fold(root, cx, "notify", root.tr("set.notify"), Some(root.tr("set.notifyDesc")), Some(notify_sw), kinds)];
     let phone_sw = switch("s-phone", phone_on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetPhone { topic: None, enabled: Some(on) }, cx, |_, _| {})).into_any_element();
     if phone_rows.is_empty() {
-        main.push(row_by_folds(root.tr("set.phoneOn"), Some(root.tr("set.phoneDesc")), phone_sw));
+        main.push(setting(root, "set.phoneOn", "set.phoneDesc", phone_sw));
     } else {
         main.push(fold(root, cx, "phone", root.tr("set.phoneOn"), Some(root.tr("set.phoneDesc")), Some(phone_sw), phone_rows));
     }
@@ -1634,7 +1712,7 @@ fn notify(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         Some(daily_desc),
         switch("s-daily", daily, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetDailySignInCheck { enabled: on }, cx, |_, _| {})),
     ));
-    vec![group(None, main), group(Some(root.tr("set.g.rare")), asks)]
+    columns(wide, vec![group(None, main)], vec![section("refresh", root.tr("set.g.asks"), asks)])
 }
 
 // ───────────────────────── Security ─────────────────────────
@@ -1701,19 +1779,18 @@ pub fn change_password(r: &mut Root, window: &mut Window, cx: &mut Context<Root>
 
 const AUTO_LOCK: [i64; 7] = [0, 5, 10, 15, 30, 60, 120];
 
-fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
+fn security(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let mut out = Vec::new();
     let mut vault_group = None;
     let vaults = &root.state.vaults;
     let open = vaults.open.as_deref().unwrap_or_default();
     if Some(&vaults.list).is_some_and(|l| l.iter().any(|v| v.id.as_str() == open && !open.is_empty())) {
         let name = Some(&vaults.list).and_then(|l| l.iter().find(|v| v.id.as_str() == open)).map(|v| v.name.as_str().to_string()).unwrap_or_default();
-        vault_group = Some(group(
-            Some(root.tr("vault.group")),
+        vault_group = Some(section("lock", root.tr("vault.group"),
             vec![
-                row(root.tr("vault.name"), Some(root.tr("vault.nameDesc")), field(&root.s_vault_name, None).w(px(220.))),
+                setting(root, "vault.name", "vault.nameDesc", field(&root.s_vault_name, None).w(px(220.))),
                 // Its picture on the lock screen, instead of the first letter of its name.
-                row(root.tr("vault.picture"), Some(root.tr("vault.pictureDesc")), {
+                setting(root, "vault.picture", "vault.pictureDesc", {
                     let picture = vaults.picture.as_deref();
                     let (id, id2) = (open.to_string(), open.to_string());
                     div()
@@ -1777,22 +1854,18 @@ fn security(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             root.i18n.tv("set.autoLock.hours", &[("n", &(n / 60).to_string())])
         }
     };
-    out.push(group(
-        Some(root.tr("set.g.security")),
+    out.push(section("shieldCheck", root.tr("set.g.security"),
         vec![
             fold(root, cx, "password", root.tr("set.master"), None, None, pw_form),
-            row_by_folds(
-                root.tr("set.autoLock"),
-                Some(root.tr("set.autoLockDesc")),
-                chips(root, cx, "s-autolock", AUTO_LOCK.iter().map(|n| (*n, words(*n), false)).collect(), &lock, |r, v, cx| set(r, SettingsPatch { auto_lock_minutes: Some((v) as i64), ..Default::default() }, cx)),
+            setting(root, "set.autoLock", "set.autoLockDesc", chips(root, cx, "s-autolock", AUTO_LOCK.iter().map(|n| (*n, words(*n), false)).collect(), &lock, |r, v, cx| set(r, SettingsPatch { auto_lock_minutes: Some((v) as i64), ..Default::default() }, cx)),
             ),
         ],
     ));
     let (copies, files) = backup(root, cx);
-    out.push(copies);
-    out.extend(vault_group);
-    out.push(files);
-    out
+    let mut left = Vec::new();
+    left.extend(vault_group);
+    left.extend(out);
+    columns(wide, left, vec![copies, files])
 }
 
 // ───────────────────────── Backup & data ─────────────────────────
@@ -1804,10 +1877,7 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
     let folder = bk.folder.as_deref().unwrap_or_default().to_string();
     let has_folder = !folder.is_empty();
     let on = bk.enabled && has_folder;
-    let mut rows = vec![row(
-        root.tr("bk.on"),
-        Some(root.tr("bk.onDesc")),
-        switch("s-bk-on", on, cx, move |r, v, cx| {
+    let mut rows = vec![setting(root, "bk.on", "bk.onDesc", switch("s-bk-on", on, cx, move |r, v, cx| {
             if v && !has_folder {
                 r.ask_typed::<()>(Cmd::PickBackupFolder, cx, |_, _| {});
             } else {
@@ -1918,19 +1988,16 @@ fn backup(root: &Root, cx: &mut Context<Root>) -> (Div, Div) {
         ));
     }
     // Accounts from another Bloxkeep file (a backup, or another PC's vault): the ones here stay as they are.
-    rows.push(row(
-        root.tr("iv.setRow"),
-        Some(root.tr("iv.setRowDesc")),
-        Button::new("s-import", root.tr("iv.setBtn")).icon("download").small().on_click(cx.listener(|r, _, window, cx| crate::pages::import_vault::open(r, window, cx))),
+    rows.push(setting(root, "iv.setRow", "iv.setRowDesc", Button::new("s-import", root.tr("iv.setBtn")).icon("download").small().on_click(cx.listener(|r, _, window, cx| crate::pages::import_vault::open(r, window, cx))),
     ));
-    (group(Some(root.tr("bk.title")), rows), group(Some(root.tr("set.data")), data))
+    (section("cloud", root.tr("bk.title"), rows), section("folder", root.tr("set.data"), data))
 }
 
 // ───────────────────────── Bloxkeep ─────────────────────────
 
 const HOTKEYS: [(&str, &str); 5] = [("H", "set.hk.hide"), ("M", "set.hk.min"), ("N", "set.hk.next"), ("A", "set.hk.arrange"), ("B", "set.hk.open")];
 
-fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
+fn updates(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let u = &root.state.update;
     let supported = u.supported;
     let status = u.status.as_str();
@@ -1980,92 +2047,59 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         ctl
     };
     let auto_sw = switch("s-autoupd", u.auto, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetAutoUpdate { enabled: on }, cx, |_, _| {})).disabled(!supported).into_any_element();
-    let beta = vec![row(
-        root.tr("upd.beta"),
-        Some(root.tr("upd.betaDesc")),
-        switch("s-betaupd", u.beta, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetBetaUpdates { enabled: on }, cx, |_, _| {})).disabled(!supported),
+    let beta = vec![setting(root, "upd.beta", "upd.betaDesc", switch("s-betaupd", u.beta, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetBetaUpdates { enabled: on }, cx, |_, _| {})).disabled(!supported),
     )];
     let auto_row = fold(root, cx, "auto-update", root.tr("upd.auto"), None, Some(auto_sw), beta);
     let upd = vec![row_by_folds(format!("Bloxkeep {}", u.current.as_str()), Some(text), ctl), auto_row];
 
     let keys = &root.state.hotkeys;
     let keys_on = keys.on;
-    // A key and what it does, two to a line, each with its whole combination: run on in one line ("Ctrl + Alt + H Hide
-    // all M Minimize all…") the keys and the words read as one string.
-    let mut chips_line = div().grid().grid_cols(2).gap_x(px(24.)).gap_y(px(6.)).text_size(px(T_S)).text_color(c(TEXT_2));
+    // A single column inside the fold leaves room for translated action names.
+    let mut chips_line = div().flex().flex_col().gap(px(8.)).py(px(12.)).pr(px(ROW_X)).text_size(px(T_S)).text_color(c(TEXT_2));
     let kbd = |k: &str| div().px(px(5.)).py(px(1.)).rounded(px(4.)).bg(ca(WHITE, 0.08)).text_color(c(TEXT_2)).child(k.to_string());
     for (k, key) in HOTKEYS.iter() {
         let combo = div().w(px(112.)).flex_none().flex().items_center().gap(px(3.)).text_color(c(MUTED)).child(kbd("Ctrl")).child("+").child(kbd("Alt")).child("+").child(kbd(k));
-        chips_line = chips_line.child(div().flex().items_center().gap(px(8.)).min_w_0().child(combo).child(div().min_w_0().truncate().child(root.tr(key))));
+        chips_line = chips_line.child(div().flex().items_center().gap(px(8.)).min_w_0().child(combo).child(div().flex_1().min_w_0().child(root.tr(key))));
     }
     let taken: Vec<String> = keys.taken.clone();
     // One the keyboard types a character with (AltGr is Ctrl+Alt) is said too, when its hook was refused.
     let typing: Vec<String> = keys.typing.clone();
-    let app = vec![
-        row(
-            root.tr("set.boot"),
-            Some(root.tr("set.bootDesc")),
-            switch("s-boot", root.state.start_with_windows, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetStartWithWindows { enabled: on }, cx, |_, _| {})),
-        ),
-        row(
-            root.tr("set.tray"),
-            Some(root.tr("set.trayDesc")),
-            switch("s-tray", root.state.close_to_tray, cx, |r, on, cx| {
-                r.ask_typed::<()>(Cmd::SetCloseToTray { enabled: on }, cx, |_, _| {})
-            }),
-        ),
-        div()
-            .px(px(ROW_X))
-            .py(px(14.))
-            .flex()
-            .items_center()
-            .gap(px(24.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(div().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).child(root.tr("set.hotkeys")))
-                    .child(chips_line)
-                    .when(keys_on && !taken.is_empty(), |d| {
-                        d.child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.i18n.tv("set.hotkeysTaken", &[("keys", &taken.join(", "))])))
-                    })
-                    .when(keys_on && !typing.is_empty(), |d| {
-                        d.child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.i18n.tv("set.hotkeysTyping", &[("keys", &typing.join(", "))])))
-                    }),
-            )
-            .child(switch("s-hotkeys", keys_on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetHotkeys { enabled: on }, cx, |_, _| {})))
-            .into_any_element(),
+    let keys_toggle = switch("s-hotkeys", keys_on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetHotkeys { enabled: on }, cx, |_, _| {}));
+    let mut app = vec![
+        setting(root, "set.boot", "set.bootDesc", switch("s-boot", root.state.start_with_windows, cx, |r, on, cx| {
+            r.ask_typed::<()>(Cmd::SetStartWithWindows { enabled: on }, cx, |_, _| {})
+        })),
+        setting(root, "set.tray", "set.trayDesc", switch("s-tray", root.state.close_to_tray, cx, |r, on, cx| {
+            r.ask_typed::<()>(Cmd::SetCloseToTray { enabled: on }, cx, |_, _| {})
+        })),
+        fold(root, cx, "hotkeys", root.tr("set.hotkeys"), None, Some(keys_toggle.into_any_element()), vec![chips_line.into_any_element()]),
     ];
+    for (which, keys) in [("set.hotkeysTaken", taken), ("set.hotkeysTyping", typing)] {
+        if keys_on && !keys.is_empty() {
+            app.push(note("alert", root.i18n.tv(which, &[("keys", &keys.join(", "))]), WARN));
+        }
+    }
     let link = |id: &'static str, icon_name: &'static str, label: String, cmd: Cmd| {
         Button::new(id, label).icon(icon_name).small().on_click(cx.listener(move |r, _, _, _| r.send(cmd.clone())))
     };
     let help = vec![
         // Straight to the person who makes Bloxkeep: something that doesn't work, or an idea.
-        row(
-            root.tr("fb.title"),
-            Some(root.tr("fb.rowDesc")),
-            Button::new("s-feedback", root.tr("fb.open")).icon("message").small().on_click(cx.listener(|r, _, window, cx| crate::pages::extras::open_feedback(r, window, cx))),
+        setting(root, "fb.title", "fb.rowDesc", Button::new("s-feedback", root.tr("fb.open")).icon("message").small().on_click(cx.listener(|r, _, window, cx| crate::pages::extras::open_feedback(r, window, cx))),
         ),
         row(
             root.tr("wn.heading"),
             None,
             Button::new("s-whatsnew", root.tr("common.show")).icon("news").small().on_click(cx.listener(|r, _, _, cx| crate::pages::extras::ask_whats_new(r, cx))),
         ),
-        row(root.tr("help.title"), Some(root.tr("help.desc")), link("s-guide", "book", root.tr("help.open"), Cmd::OpenGuide)),
-        row(root.tr("dc.title"), Some(root.tr("dc.desc")), link("s-discord", "discord", root.tr("dc.open"), Cmd::OpenDiscord)),
-        row(root.tr("star.title"), Some(root.tr("star.desc")), link("s-github", "star", root.tr("star.open"), Cmd::OpenGitHub)),
+        setting(root, "help.title", "help.desc", link("s-guide", "book", root.tr("help.open"), Cmd::OpenGuide)),
+        setting(root, "dc.title", "dc.desc", link("s-discord", "discord", root.tr("dc.open"), Cmd::OpenDiscord)),
+        setting(root, "star.title", "star.desc", link("s-github", "star", root.tr("star.open"), Cmd::OpenGitHub)),
     ];
     let counted = root.state.count_online;
     let rare = vec![
         // Hardware acceleration of the windows still drawn as web pages (mini window, macro panel, sign-in browser):
         // off is the safe rendering WebView2 starts with (UpdatesPage.tsx's s-gpu).
-        row(
-            root.tr("set.gpu"),
-            Some(root.tr("set.gpuDesc")),
-            switch("s-gpu", !root.state.safe_rendering, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetRendering { gpu: on }, cx, |_, _| {})),
+        setting(root, "set.gpu", "set.gpuDesc", switch("s-gpu", !root.state.safe_rendering, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetRendering { gpu: on }, cx, |_, _| {})),
         ),
         row(
             root.tr("onl.title"),
@@ -2073,10 +2107,7 @@ fn updates(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             switch("s-online", counted, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetCountOnline { enabled: on }, cx, |_, _| {})),
         ),
     ];
-    vec![
-        group(Some(root.tr("upd.title")), upd),
-        group(Some(root.tr("set.g.app")), app),
-        group(Some(root.tr("fb.group")), help),
-        group(Some(root.tr("set.g.rare")), rare),
-    ]
+    columns(wide,
+        vec![section("download", root.tr("upd.title"), upd), section("monitor", root.tr("set.g.app"), app)],
+        vec![section("book", root.tr("fb.group"), help), section("sliders", root.tr("set.g.rare"), rare)])
 }

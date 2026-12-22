@@ -11,7 +11,7 @@ use super::launching::{delay, short};
 use crate::core::base::{Cancel, Guid, Res, Stamp};
 use crate::core::models::stamp_min;
 use crate::core::roblox_hold::{self, Hold};
-use crate::core::{l, log, prefs, roblox_api, roblox_builds, roblox_processes, rt};
+use crate::core::{l, log, prefs, roblox_api, roblox_builds, roblox_installs, roblox_processes, rt};
 
 /// How often Roblox is asked for its live build.
 const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
@@ -19,6 +19,11 @@ const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
 const ASK_AT_LAUNCH: Duration = Duration::from_secs(60);
 /// The longest a window waits for a build to come before it opens on the newest one here.
 const WAIT_AT_MOST: Duration = Duration::from_secs(10 * 60);
+/// How often the builds are looked at for one lost behind Bloxkeep's back (roblox_build_watch).
+const LOOK_EVERY: f64 = 5.0;
+/// How long a build a window is being opened on isn't cleared out: from picking it to its client running, the sign-in
+/// ticket and the waits between included.
+const OPENING_FOR: f64 = 180.0;
 
 #[derive(Default)]
 pub struct OwnBuildsState {
@@ -27,6 +32,9 @@ pub struct OwnBuildsState {
     /// The builds whose download ended since the last tick, so the client shown and the sweep follow them.
     seen_ended: RefCell<HashSet<String>>,
     swept_at_start: Cell<bool>,
+    looked_at: Cell<Option<Stamp>>,
+    /// The build a window was last opened on in place of the live one, and when (kept from the sweep, OPENING_FOR).
+    opening_on: RefCell<Option<(String, Stamp)>>,
     /// The one failure said in a toast for each build.
     told: RefCell<HashSet<String>>,
     /// The hold on an old build (roblox_hold.rs), as read from its file once (None inside: none).
@@ -56,9 +64,9 @@ impl App {
     }
 
     /// Tells roblox_builds which build a hold keeps new windows on now (the client shown follows it).
-    fn note_held(&self) {
+    pub(super) fn note_held(&self) {
         let now = roblox_hold::now();
-        let held = self.roblox_hold().filter(|h| h.on_old(self.hold_hours(), now)).map(|h| h.old_folder);
+        let held = self.roblox_hold().filter(|h| h.on_old(self.held_hours(h), now)).map(|h| h.old_folder);
         roblox_builds::set_held(held.as_deref());
     }
 
@@ -66,7 +74,7 @@ impl App {
     pub fn open_build(&self) -> Option<(String, String)> {
         let live = roblox_builds::wanted_build();
         match self.roblox_hold() {
-            Some(h) if live.as_ref().is_none_or(|(f, _)| f.eq_ignore_ascii_case(&h.new_folder)) => Some(h.build(self.hold_hours(), roblox_hold::now())),
+            Some(h) if live.as_ref().is_none_or(|(f, _)| f.eq_ignore_ascii_case(&h.new_folder)) => Some(h.build(self.held_hours(&h), roblox_hold::now())),
             _ => live,
         }
     }
@@ -136,7 +144,7 @@ impl App {
                     h.new_version,
                     h.old_version,
                     (roblox_hold::now() - h.seen_at) / 60,
-                    if h.on_old(self.hold_hours(), roblox_hold::now()) { "stay on the old build" } else { "open on the new build" },
+                    if h.on_old(self.held_hours(h), roblox_hold::now()) { "stay on the old build" } else { "open on the new build" },
                     self.hold_hours()
                 )),
                 (Some(h), Some(_)) => log::note(&format!("Roblox builds: {} came during the hold of {}; still held.", h.new_version, h.old_version)),
@@ -161,7 +169,7 @@ impl App {
         roblox_builds::set_wanted(&live.folder, &live.version);
         // New windows stay on the old build: fetched ahead (again each check after a failed try), so the next window
         // doesn't wait for it.
-        if let Some(h) = self.roblox_hold().filter(|h| h.on_old(self.hold_hours(), roblox_hold::now()))
+        if let Some(h) = self.roblox_hold().filter(|h| h.on_old(self.held_hours(h), roblox_hold::now()))
             && self.own_builds_used()
         {
             roblox_builds::start(&h.old_folder, &h.old_version, h.channel.as_deref());
@@ -184,6 +192,10 @@ impl App {
             rt::spawn(async move {
                 app.refresh_own_build().await;
             });
+        }
+        if self.own_builds.looked_at.get().is_none_or(|at| now < at || now.secs_since(at) >= LOOK_EVERY) {
+            self.own_builds.looked_at.set(Some(now));
+            crate::threads::run(crate::core::roblox_build_watch::look);
         }
         let mut ended = false;
         if let Some((folder, _)) = roblox_builds::wanted_build()
@@ -239,18 +251,25 @@ impl App {
         if let Some(h) = self.roblox_hold().filter(|h| !h.over(roblox_hold::now())) {
             keep.insert(h.old_folder.clone());
         }
+        if let Some((folder, at)) = self.own_builds.opening_on.borrow().as_ref()
+            && Stamp::utc_now().secs_since(*at) < OPENING_FOR
+        {
+            keep.insert(folder.clone());
+        }
         let running: Vec<String> =
             roblox_processes::get_players().iter().filter_map(|p| roblox_processes::launch_path(p.pid, p.created)).collect();
         crate::threads::run(move || {
-            for removed in roblox_builds::sweep(&keep, &running) {
+            for removed in roblox_builds::sweep(&keep, &running, &crate::core::roblox_build_watch::letting_go) {
                 log::note(&format!("Roblox builds: {removed} removed, Roblox serves a newer build and no Roblox runs from it."));
             }
         });
     }
 
-    /// The client a window opens on when this launch option uses Bloxkeep's builds: Roblox's live build for this PC,
-    /// waited for while it downloads (the progress shown); the newest build here when it can't be had. None: no build
-    /// here at all and none could be fetched (the window opens the way it did before Bloxkeep had its own builds).
+    /// The client a window opens on when this launch option uses Bloxkeep's builds: Roblox's live build for this PC.
+    /// While that one still has to download, a build close to it that is here already (stand_in_client), so nobody waits
+    /// minutes for a window; none close enough, it is waited for (the progress shown); the newest build here when it
+    /// can't be had. None: no build here at all and none could be fetched (the window opens the way it did before
+    /// Bloxkeep had its own builds).
     pub async fn own_client(self: &Rc<Self>, account_id: Guid, ct: &Cancel) -> Res<Option<String>> {
         let stale = self.own_builds.asked_at.get().is_none_or(|at| Stamp::utc_now().secs_since(at) > ASK_AT_LAUNCH.as_secs_f64());
         if stale {
@@ -263,8 +282,13 @@ impl App {
         if let Some(client) = roblox_builds::client_of(&folder) {
             return Ok(Some(client));
         }
+        // (Lost since the last look: said before the window opens on another.)
+        rt::blocking(crate::core::roblox_build_watch::look).await;
         roblox_builds::start(&folder, &version, roblox_builds::channel().as_deref());
-        log::note(&format!("Roblox start: account {} waits for Roblox {version} ({folder}) to download.", short(account_id)));
+        if let Some(client) = self.stand_in_client(account_id, &folder, &version).await {
+            return Ok(Some(client));
+        }
+        log::note(&format!("Roblox start: account {} waits for Roblox {version} ({folder}) to download: no other build close to it is on this PC.", short(account_id)));
         let started = Stamp::utc_now();
         loop {
             let job = roblox_builds::job(&folder).unwrap_or_default();
@@ -277,7 +301,15 @@ impl App {
             }
             let percent = if job.total > 0 { job.done * 100 / job.total } else { 0 };
             self.progress(Some(&l::f("Downloading Roblox {0}… {1}%", &[&version, &percent.to_string()])));
-            delay(ct, Duration::from_millis(500)).await?;
+            if let Err(stopped) = delay(ct, Duration::from_millis(500)).await {
+                log::note(&format!(
+                    "Roblox start: account {} stopped after waiting {} s for Roblox {version} ({percent}% of {} MB here); the download goes on.",
+                    short(account_id),
+                    Stamp::utc_now().secs_since(started) as i64,
+                    job.total / 1_000_000
+                ));
+                return Err(stopped);
+            }
         }
         self.progress(None);
         if let Some(client) = roblox_builds::client_of(&folder) {
@@ -292,5 +324,32 @@ impl App {
             roblox_builds::job(&folder).and_then(|j| j.failed).map(|f| format!(": {f}")).unwrap_or_default()
         ));
         Ok(fallback)
+    }
+
+    /// A build to open on now while `live` downloads: the newest one here close enough to it (roblox_builds::plays_beside),
+    /// else Roblox's own install when that is, copied in as one of Bloxkeep's (so no updater of Roblox's runs beside it).
+    async fn stand_in_client(self: &Rc<Self>, account_id: Guid, live: &str, version: &str) -> Option<String> {
+        let (folder, had, client, from) = match roblox_builds::stand_in(live, version) {
+            Some((folder, had, client)) => (folder, had, client, "a build it already had"),
+            None => {
+                let own = roblox_installs::version_of(roblox_installs::find_official_client().as_deref())?;
+                if own.folder.eq_ignore_ascii_case(live) || !roblox_builds::plays_beside(&own.version, version) {
+                    return None;
+                }
+                let exe = own.exe?;
+                let (folder, had) = (own.folder.clone(), own.version.clone());
+                *self.own_builds.opening_on.borrow_mut() = Some((folder.clone(), Stamp::utc_now()));
+                match rt::blocking(move || roblox_builds::take_own_install(&exe, &own.folder, &own.version)).await {
+                    Ok(client) => (folder, had, client, "Roblox's own install, copied"),
+                    Err(why) => {
+                        log::note(&format!("Roblox builds: Roblox's own install ({had}, {folder}) couldn't stand in: {why}."));
+                        return None;
+                    }
+                }
+            }
+        };
+        *self.own_builds.opening_on.borrow_mut() = Some((folder.clone(), Stamp::utc_now()));
+        log::note(&format!("Roblox start: account {} opens on {had} ({folder}; {from}) while Roblox {version} ({live}) downloads.", short(account_id)));
+        Some(client)
     }
 }

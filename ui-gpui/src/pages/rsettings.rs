@@ -1853,10 +1853,9 @@ fn start_appeal(r: &mut Root, v: roblox::Violation, review: bool, window: &mut W
         if !needs_id && !a.review {
             body = body.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(r.tr("rs.apOnce")));
         }
-        let (cancel, go, shut) = (this.clone(), this.clone(), this.clone());
+        let (cancel, go, shut, esc) = (this.clone(), this.clone(), this.clone(), this.clone());
         let mut foot = dialog_foot().child(Button::new("rs-ap-cancel", r.tr("common.cancel")).on_click(move |_, w, cx| {
-            let _ = cancel.update(cx, |r, _| r.rset.appeal = None);
-            w.close_dialog(cx);
+            let _ = cancel.update(cx, |r, cx| leave_appeal(r, w, cx));
         }));
         foot = if needs_id {
             foot.child(Button::new("rs-ap-web", r.tr("rs.apOnRoblox")).primary().icon_end("external").on_click(move |_, w, cx| {
@@ -1872,20 +1871,34 @@ fn start_appeal(r: &mut Root, v: roblox::Violation, review: bool, window: &mut W
                 let _ = go.update(cx, |r, cx| send_appeal(r, w, cx));
             }))
         };
-        framed(dialog, title, r.tr("common.close"), move |_, w, cx| {
-            let _ = shut.update(cx, |r, _| r.rset.appeal = None);
-            w.close_dialog(cx);
+        esc_closes(framed(dialog, title, r.tr("common.close"), move |_, w, cx| {
+            let _ = shut.update(cx, |r, cx| leave_appeal(r, w, cx));
+        }), move |w, cx| {
+            let _ = esc.update(cx, |r, cx| leave_appeal(r, w, cx));
         })
         .w(px(DIALOG_W))
         .entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide)
         .centered()
-        // (Only Cancel, Send and the × close it: a click beside it would throw away what was written.)
+        // (A click beside it doesn't close it: that would throw away what was written.)
         .overlay_closable(false)
-        .keyboard(false)
         .child(dialog_body(body))
         .footer(foot)
     });
     window.focus(&keys, cx);
+}
+
+/// Cancel, Esc and the ×: closed, asking first when something was written that isn't on its way.
+fn leave_appeal(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    let close = |r: &mut Root, window: &mut Window, cx: &mut Context<Root>| {
+        r.rset.appeal = None;
+        window.close_dialog(cx);
+    };
+    let busy = r.rset.appeal.as_ref().is_some_and(|a| a.busy);
+    if !busy && !r.rs_appeal.read(cx).value().trim().is_empty() {
+        r.ask_discard(window, cx, close);
+    } else {
+        close(r, window, cx);
+    }
 }
 
 /// Roblox's limit for an appeal's words.

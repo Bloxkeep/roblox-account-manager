@@ -11,7 +11,8 @@
 use gpui_kit::base::motion::{Presence, Transition as Move};
 use gpui_kit::component::dialog::Dialog;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
-use gpui_kit::{prelude::*, *};
+// Select the Kit derive macro explicitly. Its prelude also exports GPUI's native derive.
+use gpui_kit::{IntoElement, prelude::*, *};
 
 use crate::theme::*;
 
@@ -191,6 +192,7 @@ pub struct Hot {
     edge: Option<(Hsla, Hsla)>,
     /// How far it rises under the mouse, and how far off its place it stands now (kit::cascade moves it in).
     lift: f32,
+    stationary: bool,
     offset: f32,
     /// A glass block's (`hot_block`), shared with its pane.
     glass: Option<std::rc::Rc<Glass>>,
@@ -227,14 +229,14 @@ pub fn hot_block(id: impl Into<ElementId>, radius: f32) -> Hot {
 /// See [`Hot`]. It rests clear and takes the page's hover and pressed tints (app.css's --hover and --active).
 pub fn hot(id: impl Into<ElementId>) -> Hot {
     let id = id.into();
-    Hot { base: focusable(div().id(id.clone())), id, rest: ca(WHITE, 0.), over: ca(WHITE, 0.06), down: ca(WHITE, 0.09), edge: None, lift: 0., offset: 0., glass: None, ring: None }
+    Hot { base: focusable(div().id(id.clone())), id, rest: ca(WHITE, 0.), over: ca(WHITE, 0.06), down: ca(WHITE, 0.09), edge: None, lift: 0., stationary: false, offset: 0., glass: None, ring: None }
 }
 
 /// The same for something you only point at (a row with its own buttons): its ground eases, but it is no tab stop
 /// and takes no ring.
 pub fn hover_only(id: impl Into<ElementId>) -> Hot {
     let id = id.into();
-    Hot { base: div().id(id.clone()), id, rest: ca(WHITE, 0.), over: ca(WHITE, 0.06), down: ca(WHITE, 0.06), edge: None, lift: 0., offset: 0., glass: None, ring: None }
+    Hot { base: div().id(id.clone()), id, rest: ca(WHITE, 0.), over: ca(WHITE, 0.06), down: ca(WHITE, 0.06), edge: None, lift: 0., stationary: false, offset: 0., glass: None, ring: None }
 }
 
 impl Hot {
@@ -254,6 +256,12 @@ impl Hot {
     /// An edge that eases with the ground (a card's hairline brightening). The div needs a border width.
     pub fn edge(mut self, rest: Hsla, over: Hsla) -> Self {
         self.edge = Some((rest, over));
+        self
+    }
+    /// Keep the hitbox under the pointer, even at the edge of a sprung card.
+    /// Tint, border and glass still ease on hover and press.
+    pub fn stationary(mut self) -> Self {
+        self.stationary = true;
         self
     }
     /// It rises this far under the mouse (the web page's tiles and game cards: translateY(-2px), -3px). A tile that
@@ -304,6 +312,7 @@ impl RenderOnce for Hot {
         let Touch { over, down } = *st.read(cx);
         let (rest, hot, deep, edge, lift, offset) = (self.rest, self.over, self.down, self.edge, self.lift, self.offset);
         let glass = self.glass;
+        let stationary = self.stationary;
         let base = match self.ring {
             Some((col, radius)) => self.base.relative().child(div().absolute().top_0().left_0().right_0().bottom_0().rounded(px(radius)).border_2().border_color(col)),
             None => self.base,
@@ -314,7 +323,7 @@ impl RenderOnce for Hot {
             if let Some(glass) = &glass {
                 glass.level.set(v);
             }
-            let d = d.top(px(offset - lift * v.clamp(0., 1.) + (v - 1.).max(0.) * 1.5));
+            let d = d.top(px(if stationary { offset } else { offset - lift * v.clamp(0., 1.) + (v - 1.).max(0.) * 1.5 }));
             let d = d.bg(if v <= 1. { mix(rest, hot, v) } else { mix(hot, deep, v - 1.) });
             match edge {
                 Some((a, b)) => d.border_color(mix(a, b, v)),
@@ -387,17 +396,15 @@ impl Render for Tip {
         let tip = div()
             .max_w(px(340.).min((window.viewport_size().width - px(16.)).max(px(1.))))
             .whitespace_normal()
-            .px(px(8.))
-            .py(px(5.))
-            .rounded(px(R_S))
-            .bg(c(RAISED_2))
+            .px(px(11.)).py(px(7.)).rounded(px(R_M))
+            .shadow(menu_shadow(0.48)).bg(c(RAISED_2))
             .border_1()
             .border_color(c(LINE))
             .font(ui_font())
             .text_size(px(T_S))
             .text_color(c(TEXT))
             .child(self.0.clone());
-        if warm {
+        if warm || !motion_allowed() {
             tip.into_any_element()
         } else {
             tip.with_animation("tip", Animation::new(std::time::Duration::from_millis(110)), |d, t| d.opacity(t)).into_any_element()
@@ -1245,6 +1252,7 @@ pub fn toned(_tone: Option<u32>) -> (Hsla, Hsla, Hsla, Hsla) {
 pub fn block_ground() -> Hsla {
     // (A step more than it was, 0.55: blocks have no hairline round them now, their ground alone sets them apart.)
     let ground = mix(c(PANEL), c(RAISED), 0.8);
+    if let Some(a) = crate::theme::card_opacity() { return Hsla { a, ..c(RAISED) }; }
     // On a picture theme the panel under it is glass already: a card nearly solid on it (the custom theme's 94 %)
     // read as a slab laid on the glass. It is a thin pane of light over the glass instead, as glass cards are, and
     // the picture goes on showing through both. (A thin layer of the card's own colour was tried first: on the
@@ -1324,6 +1332,7 @@ fn glass_block<E: Styled + ParentElement>(el: E) -> E {
 /// A block with a ground and a hairline of its own (a list, a sheet beside it), `radius` at its corners: `ground` and
 /// the theme's hairline, or glass with glass on the blocks only.
 pub fn block_of(radius: f32, ground: Hsla) -> Div {
+    let ground = crate::theme::card_opacity().map_or(ground, |a| Hsla { a, ..c(RAISED) });
     let d = div().rounded(px(radius)).border_1();
     if crate::theme::glass_blocks() {
         return d.relative().border_color(glass_edge().0).child(glass_pane(radius - 1.));
@@ -1362,6 +1371,9 @@ pub fn glass_pane_at(corners: Corners<Pixels>) -> AnyElement {
 
 /// A glass block's pane of light: as it rests, and under the mouse (a block that can be pressed).
 fn glass_panes() -> (Hsla, Hsla) {
+    if let Some(a) = crate::theme::card_opacity() {
+        return (Hsla { a, ..c(RAISED) }, Hsla { a: (a + 0.08).min(1.), ..c(RAISED_2) });
+    }
     if crate::theme::light() { (ca(WHITE, 0.42), ca(WHITE, 0.56)) } else { (ca(WHITE, 0.10), ca(WHITE, 0.18)) }
 }
 
@@ -2248,12 +2260,13 @@ impl Pop {
 
 impl RenderOnce for Pop {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let at = present(ElementId::Name(self.key), self.open, 140, window, cx);
+        let at = present(ElementId::Name(self.key), self.open, if motion_allowed() { 185 } else { 1 }, window, cx);
         // It stands off the page on the web page's menu shadow (app.css .menu: 0 18px 50px), so it reads as lying on
         // top and not as part of what is under it.
         let rising = self.rising;
         div().when_some(at, |d, t| {
-            let d = if rising { d.relative().top(px((1. - t) * 6.)) } else { d.mt(px((t - 1.) * 6.)) };
+            let offset = (1. - t) * if motion_allowed() { 7. } else { 0. };
+            let d = d.relative().top(px(if rising { offset } else { -offset }));
             d.opacity(t).rounded(px(R_M)).shadow(menu_shadow(t)).child(self.menu)
         })
     }
@@ -2262,8 +2275,8 @@ impl RenderOnce for Pop {
 /// The shadow under a menu or anything else that lies over the page, `t` of the way in.
 pub fn menu_shadow(t: f32) -> Vec<BoxShadow> {
     vec![
-        BoxShadow { color: hsla(0., 0., 0., 0.5 * t), offset: point(px(0.), px(18.)), blur_radius: px(50.), spread_radius: px(0.), inset: false },
-        BoxShadow { color: hsla(0., 0., 0., 0.35 * t), offset: point(px(0.), px(2.)), blur_radius: px(6.), spread_radius: px(0.), inset: false },
+        BoxShadow { color: hsla(0., 0., 0., if light() { 0.14*t } else { 0.29*t }), offset: point(px(0.), px(12.)), blur_radius: px(32.), spread_radius: px(0.), inset: false },
+        BoxShadow { color: hsla(0., 0., 0., 0.14 * t), offset: point(px(0.), px(2.)), blur_radius: px(6.), spread_radius: px(0.), inset: false },
     ]
 }
 
@@ -2274,18 +2287,31 @@ pub fn menu_shadow(t: f32) -> Vec<BoxShadow> {
 
 /// The width of most dialogs (app.css .modal: 520), and of the sign-in one (.modal.auth: 420).
 pub const DIALOG_W: f32 = 520.;
+/// Bloxkeep owns its animation preferences. The installer uses the OS policy separately.
+pub fn motion_allowed() -> bool {
+    crate::prefs::get("popupMotion").and_then(|v| v.as_bool()).unwrap_or(true)
+}
 pub const DIALOG_AUTH_W: f32 = 420.;
 
 /// A dialog in the web page's frame: no padding of GPUI Component's own (the head, body and foot bring theirs), and
 /// the head as its title. `close` is what the × does (the same as the dialog's Cancel or Close).
 pub fn framed(dialog: Dialog, title: impl Into<SharedString>, close_tip: impl Into<SharedString>, close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Dialog {
-    dialog.close_button(false).p_0().gap_0().title(dialog_head(title, close_tip, close))
+    dialog.close_button(false).entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide).rounded(px(20.)).p_0().gap_0().title(dialog_head(title, close_tip, close))
+}
+
+/// Esc does what the dialog's × does, for one that may hold something typed: `close` closes it, or asks first.
+pub fn esc_closes(dialog: Dialog, close: impl Fn(&mut Window, &mut App) + 'static) -> Dialog {
+    dialog.keyboard(true).on_cancel(move |_, window, cx| {
+        close(window, cx);
+        // (Closed there, or kept open by its question: the dialog itself does nothing more.)
+        false
+    })
 }
 
 /// The sign-in dialog's frame (app.css .modal.auth): its title in the middle and no hairline under it, the × at the
 /// top right.
 pub fn framed_center(dialog: Dialog, title: impl Into<SharedString>, close_tip: impl Into<SharedString>, close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Dialog {
-    dialog.close_button(false).p_0().gap_0().title(
+    dialog.close_button(false).entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide).rounded(px(20.)).p_0().gap_0().title(
         div()
             .w_full()
             .relative()
@@ -2305,7 +2331,7 @@ pub fn form_error(text: impl Into<SharedString>) -> Div {
 
 /// The × of a dialog.
 pub fn dialog_x(tip: impl Into<SharedString>, close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> IconButton {
-    IconButton::new("dialog-x", "x").size(32.).tip(tip).on_click(close)
+    IconButton::new("dialog-x", "x").size(32.).round().tip(tip).on_click(close)
 }
 
 /// A dialog's head: its title (app.css .modal-head h3: 18 px, 650) and the ×, over a hairline.
@@ -2317,10 +2343,8 @@ pub fn dialog_head(title: impl Into<SharedString>, close_tip: impl Into<SharedSt
         .gap(px(12.))
         .pl(px(24.))
         .pr(px(14.))
-        .pt(px(14.))
-        .pb(px(11.))
-        .border_b_1()
-        .border_color(c(LINE))
+        .pt(px(17.))
+        .pb(px(9.))
         .child(div().min_w_0().flex_1().text_size(px(T_GROUP)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title.into()))
         .child(dialog_x(close_tip, close))
 }
@@ -2359,7 +2383,7 @@ impl RenderOnce for DialogBody {
 
 /// A dialog's foot (.modal-foot): its buttons at the right, over a hairline. Put the buttons (or a row of them) in.
 pub fn dialog_foot() -> Div {
-    div().w_full().flex().items_center().justify_end().gap(px(10.)).px(px(24.)).pt(px(14.)).pb(px(18.)).border_t_1().border_color(c(LINE))
+    div().w_full().flex().items_center().justify_end().gap(px(10.)).px(px(24.)).pt(px(12.)).pb(px(16.)).rounded_b(px(20.)).bg(ca(TEXT,0.035))
 }
 
 /// Someone's face in a list (an account in a file, in the launch order): their picture, or their initials on a
@@ -2417,7 +2441,7 @@ pub fn nudge(n: u32, notice: impl IntoElement) -> impl IntoElement {
 /// A notice as it appears: it drops into place from above, a little past it and back (the web page's toast, which
 /// rose from the foot; here it sits in the title bar, over no button of the page).
 pub fn slide_in(key: impl Into<SharedString>, notice: impl IntoElement + Styled + 'static) -> impl IntoElement {
-    notice.with_spring(ElementId::Name(key.into()), SpringAnimation::new(BOUNCE_SOFT).to(true).from(false), |n, p| n.opacity(p.0.clamp(0., 1.)).mt(px((p.0 - 1.) * 12.)))
+    notice.with_spring(ElementId::Name(key.into()), SpringAnimation::new(BOUNCE_SOFT).to(true).from(!motion_allowed()), |n, p| n.opacity(p.0.clamp(0., 1.)).mt(px((p.0 - 1.) * 12.)))
 }
 
 /// Tiles still on their way: the shapes they will have, breathing.
@@ -2645,7 +2669,20 @@ pub fn ring(pct: f32, size: f32, width: f32, tone: Hsla) -> impl IntoElement {
 
 /// A page's word in the middle of its empty space: nothing here yet, reading…, why not.
 pub fn empty_note(text: String) -> Div {
-    div().flex_1().flex().items_center().justify_center().text_size(px(T_M)).text_color(c(MUTED)).child(text)
+    div().flex_1().flex().items_center().justify_center().child(note_ground(text_block(text)))
+}
+
+fn text_block(text: String) -> Div {
+    div().text_size(px(T_M)).text_color(c(MUTED)).child(text)
+}
+
+/// What a page says when it has nothing to show, on a ground of its own where the panel is clear over the theme's
+/// picture (glass on the blocks only): the picture ran through the words there.
+pub fn note_ground(words: Div) -> Div {
+    if !crate::theme::glass_blocks() {
+        return words;
+    }
+    block_of(R_L, block_ground()).px(px(28.)).py(px(20.)).child(words)
 }
 
 /// A quiet line under a form's field.

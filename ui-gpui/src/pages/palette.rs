@@ -251,7 +251,9 @@ fn requery(p: &mut Data, query: &str) {
             })
             .filter(|(s, _)| *s > 0)
             .collect();
-        hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        // (People on Roblox after everything of the app's own, however well their names match: anyone can be called "afk".)
+        let person = |i: usize| p.entries[i].kind == Kind::Person;
+        hits.sort_by(|a, b| person(a.1).cmp(&person(b.1)).then(b.0.cmp(&a.0)).then(a.1.cmp(&b.1)));
         let more = hits.len().saturating_sub(MAX);
         (hits.into_iter().take(MAX).map(|(_, i)| i).collect(), more)
     };

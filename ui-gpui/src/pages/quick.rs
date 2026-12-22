@@ -400,14 +400,16 @@ pub fn open_for(r: &mut Root, vng: bool, for_name: String, for_user: String, win
             .child(Button::new("ql-done", r.tr("common.done")).primary().on_click(move |_, w, cx| {
                 let _ = done.update(cx, |r, cx| close(r, w, cx));
             }));
-        framed(dialog, r.tr("ql.title"), r.tr("common.close"), move |_, w, cx| {
+        let esc = shut.clone();
+        esc_closes(framed(dialog, r.tr("ql.title"), r.tr("common.close"), move |_, w, cx| {
             let _ = shut.update(cx, |r, cx| close(r, w, cx));
+        }), move |w, cx| {
+            let _ = esc.update(cx, |r, cx| close(r, w, cx));
         })
         .w(px(DIALOG_W))
         .centered()
-        // (Only its buttons and the × close it, so the code is always forgotten on the way out.)
+        // (Only its buttons, Esc and the × close it, so the code is always forgotten on the way out.)
         .overlay_closable(false)
-        .keyboard(false)
         .entrance(DialogEntrance::FadeSlide)
         .child(dialog_body(body))
         .footer(foot)

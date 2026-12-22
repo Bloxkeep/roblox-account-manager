@@ -154,7 +154,11 @@ pub enum Cmd {
         draft: Option<crate::macro_doc::MacroDraft>,
     },
     PickOnGame { account_id: String },
+    MacroRecovery { id: String, write: bool, data: Value },
+    MacroContinue { id: String, step: bool },
     MacroTryRun {
+        breaks: Vec<i32>,
+        single: bool,
         account_id: String,
         #[serde(rename = "macro")]
         draft: crate::macro_doc::MacroDraft,
@@ -214,6 +218,8 @@ pub enum Cmd {
     RecapMonths,
     RecapPicture(RecapPictureAsk),
     Recap { month: Option<String> },
+    /// Roblox's yearly Replay of every account, as far as it is known; asks Roblox for the rest.
+    Replay,
     PlayStats { game: Option<String>, days: i64 },
     TodayStrips,
     Activity { account: Option<String>, group: Option<String>, limit: i64, offset: i64 },
@@ -415,6 +421,8 @@ impl Cmd {
             Cmd::SetOption { .. } => "setOption",
             Cmd::EditOnGame { .. } => "editOnGame",
             Cmd::PickOnGame { .. } => "pickOnGame",
+            Cmd::MacroRecovery { .. } => "macroRecovery",
+            Cmd::MacroContinue { .. } => "macroContinue",
             Cmd::MacroTryRun { .. } => "macroTryRun",
             Cmd::MacroTemplates => "macroTemplates",
             Cmd::MacroWatch { .. } => "macroWatch",
@@ -465,6 +473,7 @@ impl Cmd {
             Cmd::RecapMonths => "recapMonths",
             Cmd::RecapPicture(_) => "recapPicture",
             Cmd::Recap { .. } => "recap",
+            Cmd::Replay => "replay",
             Cmd::PlayStats { .. } => "playStats",
             Cmd::TodayStrips => "todayStrips",
             Cmd::Activity { .. } => "activity",
@@ -655,7 +664,9 @@ impl Cmd {
             "setOption" => Cmd::SetOption { id: text(a, "id"), name: text(a, "name"), value: field(a, "value").filter(|v| !v.is_null()).and_then(|v| serde_json::from_value(v.clone()).ok()) },
             "editOnGame" => Cmd::EditOnGame { account_id: opt_text(a, "accountId"), id: opt_text(a, "id"), draft: macro_draft(a) },
             "pickOnGame" => Cmd::PickOnGame { account_id: text(a, "accountId") },
-            "macroTryRun" => Cmd::MacroTryRun { account_id: text(a, "accountId"), draft: raw(a, "macro").into() },
+            "macroRecovery" => Cmd::MacroRecovery { id: text(a,"id"), write: yes(a,"write"), data: raw(a,"data") },
+            "macroContinue" => Cmd::MacroContinue { id: text(a,"id"), step: yes(a,"step") },
+            "macroTryRun" => Cmd::MacroTryRun { breaks: serde_json::from_value(raw(a,"breaks")).unwrap_or_default(), single: yes(a,"single"), account_id: text(a, "accountId"), draft: raw(a, "macro").into() },
             "macroTemplates" => Cmd::MacroTemplates,
             "macroWatch" => Cmd::MacroWatch { account_id: opt_text(a, "accountId"), macro_id: opt_text(a, "macroId"), draft: macro_draft(a) },
             "setLaunchOrder" => Cmd::SetLaunchOrder { ids: texts(a, "ids") },
@@ -705,6 +716,7 @@ impl Cmd {
             "recapMonths" => Cmd::RecapMonths,
             "recapPicture" => Cmd::RecapPicture(RecapPictureAsk::from_json(a)),
             "recap" => Cmd::Recap { month: opt_text(a, "month") },
+            "replay" => Cmd::Replay,
             "playStats" => Cmd::PlayStats { game: opt_text(a, "game"), days: whole(a, "days") },
             "todayStrips" => Cmd::TodayStrips,
             "activity" => Cmd::Activity { account: opt_text(a, "account"), group: opt_text(a, "group"), limit: whole(a, "limit"), offset: whole(a, "offset") },
@@ -950,6 +962,7 @@ pub const NAMES: &[&str] = &[
     "recapMonths",
     "recapPicture",
     "recap",
+    "replay",
     "playStats",
     "todayStrips",
     "activity",
@@ -1139,9 +1152,15 @@ pub struct SettingsPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub roblox_hold_hours: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor_waits: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fast_flags: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hop_above_players: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hop_interval_minutes: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ram_limit_mb: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1190,6 +1209,8 @@ pub struct RobloxConfigPatch {
     pub volume: Option<i64>,
 }
 
+pub const HOP_INTERVAL_MINUTES: [i32; 6] = [0, 5, 10, 20, 30, 60];
+
 impl SettingsPatch {
     /// Read leniently from the wire: a key of the wrong kind is left out, as the core always did.
     pub fn from_json(a: &Value) -> SettingsPatch {
@@ -1220,8 +1241,11 @@ impl SettingsPatch {
             auto_update_roblox: opt_yes(a, "autoUpdateRoblox"),
             roblox_update_when: opt_text(a, "robloxUpdateWhen"),
             roblox_hold_hours: opt_u64(a, "robloxHoldHours").and_then(|v| u32::try_from(v).ok()),
+            executor: opt_text(a, "executor"),
+            executor_waits: opt_yes(a, "executorWaits"),
             fast_flags: opt_yes(a, "fastFlags"),
             hop_above_players: num_or_zero(a, "hopAbovePlayers"),
+            hop_interval_minutes: num_or_zero(a, "hopIntervalMinutes"),
             ram_limit_mb: num_or_zero(a, "ramLimitMb"),
             ram_limit_open: opt_yes(a, "ramLimitOpen"),
             cpu_limit: num_or_zero(a, "cpuLimit"),

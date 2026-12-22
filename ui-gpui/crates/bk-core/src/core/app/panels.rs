@@ -50,6 +50,7 @@ pub struct PanelsState {
     pub panels: RefCell<HashMap<Guid, PanelHandle>>,
     /// Panels shown by themselves (their game is played), and those the person closed meanwhile (left closed until no
     /// account plays it).
+    pub hud_target: RefCell<HashMap<Guid, Guid>>,
     pub panels_auto: RefCell<HashSet<Guid>>,
     pub panels_closed: RefCell<HashSet<Guid>>,
     /// Each macro's last run that ended with an error, and when the panel first saw it ended ("Stopped: …" for 10 minutes).
@@ -170,6 +171,7 @@ fn panel_option(o: &MacroOption) -> bk_base::events::PanelOption {
 /// A run's reason as the panel says it (the page has its own wording for these).
 fn reason_text(reason: Option<&str>) -> String {
     l::t(match reason {
+        Some("manual") => "paused by you",
         Some("personActive") => "you're using the PC",
         Some("locked") => "the PC is locked",
         Some("fullscreen") => "a full-screen app is in front",
@@ -463,6 +465,13 @@ impl App {
     /// The accounts a panel's Run plays on: the macro's own, or for the selected accounts those in its panel's game,
     /// else the Roblox window that was in front before the panel, else those it last ran on, else the one window open.
     pub fn panel_accounts(&self, m: &Macro) -> Vec<Guid> {
+        if let Some(id) = self.panels.hud_target.borrow().get(&m.id).copied() {
+            return self.controller.running.borrow().contains_key(&id).then_some(id).into_iter().collect();
+        }
+        self.default_panel_accounts(m)
+    }
+
+    pub(super) fn default_panel_accounts(&self, m: &Macro) -> Vec<Guid> {
         let running = self.controller.running.borrow();
         if m.targets == "accounts" {
             return m.account_ids.iter().copied().filter(|id| running.contains_key(id)).collect();
@@ -503,6 +512,9 @@ impl App {
 
     /// The account the panel works on the game with (pick, edit areas): its first, else any window open; nil for none.
     fn panel_account(&self, m: &Macro) -> Guid {
+        if let Some(id)=self.panels.hud_target.borrow().get(&m.id).copied() {
+            return if self.controller.running.borrow().contains_key(&id) { id } else { Guid::nil() };
+        }
         let first = self.panel_accounts(m).first().copied();
         first.or_else(|| self.controller.running.borrow().keys().next().copied()).unwrap_or(Guid::nil())
     }
@@ -516,7 +528,7 @@ impl App {
     }
 
     /// The panel's Run: plays the macro, or stops it when it runs.
-    pub fn panel_run(&self, id: Guid) -> Res<()> {
+    fn panel_run(&self, id: Guid, stop: bool) -> Res<()> {
         let Some(m) = self.open_macro(id) else { return Ok(()) };
         let player = self.macros.macro_player.borrow().clone();
         if let Some(player) = player
@@ -525,11 +537,13 @@ impl App {
                 !r.finished() && !r.trial && r.r#macro.id == id
             })
         {
+            if !stop { return Ok(()); }
             player.stop(Some(id), "byUser", None, false);
             self.push_state();
             self.refresh_panel(id);
             return Ok(());
         }
+        if stop { return Ok(()); }
         if self.macros.recorder.borrow().is_some() {
             self.panel_error(id, None, &l::t("Runs wait while recording."));
             return Ok(());
@@ -590,7 +604,15 @@ impl App {
             .get(&id)
             .filter(|(_, seen_at)| Stamp::utc_now().secs_since(*seen_at) < STOPPED_SHOWN.as_secs_f64())
             .map(|(run, _)| run.clone());
-        let has_game = !self.panel_accounts(m).is_empty();
+        let mut targets = self.panel_accounts(m);
+        let has_game = !targets.is_empty();
+        if !runs.is_empty() {
+            targets = runs.iter().map(|r| lk(r).account_id).collect();
+        }
+        let pid = panel_native::pid_of(self.panels.last_foreground.get());
+        if let Some(i) = targets.iter().position(|a| self.controller.running.borrow().get(a).is_some_and(|(p, _)| *p == pid)) {
+            targets.swap(0, i);
+        }
         let recording = self.macros.recorder.borrow().as_ref().map(|r| r.account_id);
         let statuses: Vec<String> = runs.iter().map(|r| lk(r).status.clone()).collect();
         let state = if recording.is_some() {
@@ -631,7 +653,22 @@ impl App {
             bk_base::events::PanelLastError { text: fail_text(f.reason.as_deref()), step: f.shown_pc() as i64, section: f.section.clone() }
         });
         let undoable = self.panels.undo_values.borrow().get(&id).is_some_and(|(_, until)| Stamp::utc_now() < *until);
+        let avatar_url = if prefs::lock().hide_names { None } else {
+            targets.first().and_then(|id| self.find_account(*id))
+                .and_then(|a| self.controller.avatar_urls.borrow().get(&a.user_id).cloned())
+        };
+        let available = self.controller.running.borrow().keys().copied().collect::<Vec<_>>();
+        let selected = self.panels.hud_target.borrow().get(&id).map(ToString::to_string);
         let dto = bk_base::events::PanelNow {
+            choices: available.into_iter().map(|a| (a.to_string(),name(a))).collect(),
+            selected,
+            manual_pause: runs.iter().any(|r| lk(r).manual_pause),
+            current_step: targets.first().and_then(|a| runs.iter().find_map(|r| {
+                let g=lk(r);
+                (g.account_id == *a).then(|| g.shown_pc()+1)
+            })),
+            targets: targets.into_iter().map(name).collect(),
+            avatar_url,
             state: state.to_string(),
             runs: runs_dto,
             counters,
@@ -733,8 +770,25 @@ impl App {
         let id = panel.macro_id();
         let number_option = || self.open_macro(id).and_then(|m| m.options.into_iter().find(|o| o.name == name && o.kind == "number"));
         match act {
+            PanelAct::Pause { paused } => {
+                self.macro_player_now().control_run(id, false, paused, false);
+                self.refresh_panel(id);
+                self.hand_back(panel);
+            }
+            PanelAct::Target { id: target } => {
+                if self.macro_player_now().runs().iter().any(|run| {
+                    let r=lk(run); !r.finished() && r.r#macro.id == id
+                }) { return Ok(()); }
+                if target.is_empty() {
+                    self.panels.hud_target.borrow_mut().remove(&id);
+                } else if let Some(a) = self.controller.running.borrow().keys().find(|a| a.to_string() == target).copied() {
+                    self.panels.hud_target.borrow_mut().insert(id,a);
+                }
+                self.refresh_panel(id);
+            }
+            PanelAct::Opacity { percent } => panel.opacity(percent),
             PanelAct::Run | PanelAct::Stop => {
-                self.panel_run(id)?;
+                self.panel_run(id, matches!(act, PanelAct::Stop))?;
                 self.hand_back(panel);
             }
             PanelAct::SetValue { value, .. } => {
@@ -832,6 +886,7 @@ impl App {
 
     /// panel.Dismissed: the person closed it.
     pub fn panel_dismissed(&self, id: Guid) {
+        self.panels.hud_target.borrow_mut().remove(&id);
         self.panels.panels_auto.borrow_mut().remove(&id);
         if self.open_macro(id).is_some_and(|m| m.panel.auto_show) {
             self.panels.panels_closed.borrow_mut().insert(id);
@@ -849,6 +904,7 @@ impl App {
             log::note(&format!("Macro panel {}: hidden ({}).", short(id), if by_person { "by the person" } else { "its game ended" }));
             panel.hide_quietly();
         }
+        self.panels.hud_target.borrow_mut().remove(&id);
         self.panels.panels_auto.borrow_mut().remove(&id);
         if by_person && self.open_macro(id).is_some_and(|m| m.panel.auto_show) {
             self.panels.panels_closed.borrow_mut().insert(id);
@@ -868,6 +924,7 @@ impl App {
         {
             panel.dispose();
         }
+        self.panels.hud_target.borrow_mut().remove(&id);
         self.panels.panels_auto.borrow_mut().remove(&id);
         self.panels.panels_closed.borrow_mut().remove(&id);
         self.panels.last_run.borrow_mut().remove(&id);
@@ -897,14 +954,19 @@ impl App {
         self.panels.panels.borrow().iter().filter(|(_, p)| !p.is_disposed() && p.visible()).map(|(id, _)| id.to_string()).collect()
     }
 
-    /// The game window a panel goes beside: its account's, in screen pixels.
-    pub fn panel_game_rect(&self, id: Guid) -> Option<Rect> {
+    pub fn panel_target(&self, id: Guid) -> Option<macro_player::MacroWindow> {
         let m = self.open_macro(id)?;
-        let account = self.panel_account(&m);
-        if account.is_nil() {
-            return None;
-        }
-        self.macro_desk_now().window(account).map(|w| w.client).filter(|c| c.width > 0)
+        let accounts = self.panel_accounts(&m);
+        let pid = panel_native::pid_of(self.panels.last_foreground.get());
+        let running = self.controller.running.borrow();
+        let account = accounts.iter().find(|a| running.get(*a).is_some_and(|(p, _)| *p == pid)).or(accounts.first()).copied()?;
+        drop(running);
+        self.macro_desk_now().window(account)
+    }
+
+    /// The active game client in screen pixels.
+    pub fn panel_game_rect(&self, id: Guid) -> Option<Rect> {
+        self.panel_target(id).map(|w| w.client).filter(|c| c.width > 0 && c.height > 0)
     }
 
     /// The other panels showing, where they are (a new one goes below them).
@@ -1098,6 +1160,7 @@ impl App {
             panel.dispose();
         }
         self.panels.panels.borrow_mut().clear();
+        self.panels.hud_target.borrow_mut().clear();
         self.panels.panels_auto.borrow_mut().clear();
         self.panels.panels_closed.borrow_mut().clear();
         self.panels.last_run.borrow_mut().clear();
@@ -1130,6 +1193,14 @@ impl App {
             }));
             match purpose {
                 Purpose::Edit => {
+                    *overlay.on_draw.borrow_mut() = Some(Box::new(move |rect: MacroRect| {
+                        rt::post(move || App::with(|app| {
+                            if app.panels.overlay.get() == serial {
+                                let drawn = Region { x: rect.x, y: rect.y, w: rect.w, h: rect.h };
+                                app.emit(CoreEvent::OnGameEdit(GameEdit::Draw { drawn }));
+                            }
+                        }));
+                    }));
                     *overlay.on_dot_moved.borrow_mut() = Some(Box::new(|step, x, y| {
                         rt::post(move || App::with(|app| app.emit(CoreEvent::OnGameEdit(GameEdit::Move { step, x, y }))));
                     }));
@@ -1432,7 +1503,7 @@ impl App {
 
     /// The editor's "Try it": the macro as it is in the editor, once, on one account; "What it sees" follows it
     /// (macroSeen) until it ends, its last frame saying how.
-    pub fn macro_try_run_command(self: &Rc<Self>, account: Guid, draft: &Value) -> Res<MacroTrial> {
+    pub fn macro_try_run_command(self: &Rc<Self>, account: Guid, draft: &Value, breaks: &[i32], single: bool) -> Res<MacroTrial> {
         require_vault(self)?;
         if !draft.is_object() {
             return Err(user(l::t("That isn't a macro.")));
@@ -1477,7 +1548,7 @@ impl App {
                 return Err(user(l::f("{0} is running on this account. Stop it first.", &[&other.name])));
             }
         }
-        let queued = self.macro_player_now().queue(draft.clone(), &[account], true)?;
+        let queued = self.macro_player_now().queue_debug(draft.clone(), &[account], true, breaks, single)?;
         self.panels.try_run.set(Some((draft.id, account)));
         let draft_id = draft.id;
         *self.panels.watch_macro.borrow_mut() = Some(draft);
@@ -1682,6 +1753,10 @@ fn watch_run(m: &Macro, account: Guid) -> RunRef {
         account_id: account,
         jumps: Vec::new(),
         trial: false,
+        manual_pause: false,
+        breaks: Vec::new(),
+        single: false,
+        skip_break: false,
         status: String::new(),
         reason: None,
         pc: 0,

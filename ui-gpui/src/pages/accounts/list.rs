@@ -60,7 +60,7 @@ fn cols_of(shown: &[&AccountDto], width: f32, sectioned: bool) -> Cols {
     ];
     let takes = [FPS_W, 84., 26., 78., group, 92., GAME];
     // (The line's sides, the tick, the face, the name, the button and ⋮, with the gaps between them.)
-    let fixed = 20. + 30. + 46. + name + button + 40. + gap * 5.;
+    let fixed = 20. + 30. + 46. + name + button + 40. + 28. + gap * 6.;
     let left = |on: &[bool; 7]| width - fixed - on.iter().zip(takes).filter(|(o, _)| **o).map(|(_, w)| w + gap).sum::<f32>();
     for i in 0..on.len() {
         if left(&on) >= STATUS {
@@ -250,6 +250,7 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
     let (art_status, art_game) = if cols.game.is_some() { (None, art) } else { (art, None) };
     // (A line inside the surface doesn't rise: it would leave its hairlines behind. Its ground eases in instead.)
     hot(key.clone())
+        .stationary()
         .group(key.clone())
         .relative()
         .child(super::spot(root, &id, R_M))
@@ -382,6 +383,7 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
         })
         // Its button, every line's as wide; then the menu.
         .child(div().w(px(cols.button)).flex_none().flex().justify_end().children(main.filter(|_| !foreign(a)).map(no_pick)))
+        .when(!foreign(a), |d| d.child(super::status::shortcut(root, a, "row", 28., cx)))
         .child(more_button(root, a, "row", 28., cx))
 }
 
@@ -391,6 +393,7 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
 pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
     want_strips(root, cx);
     let id = id_of(a);
+    let (switch, info) = super::status::panel(root, a, cx);
     let local = is_local(a);
     let (line, tone) = line_of(root, a);
     let line_said = line.clone();
@@ -407,7 +410,7 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
     let main = action(root, a, "detail", cx);
     let fact = |mark: &'static str, text: String| small_line(mark, text).h(px(22.)).text_size(px(T_M)).text_color(c(TEXT_2));
     let hair = || div().h(px(1.)).flex_none().bg(c(LINE));
-    crate::kit::block_of(R_L + 2., c(RAISED))
+    let panel = crate::kit::block_of(R_L + 2., c(RAISED))
         .w(px(DETAIL_W))
         .flex_none()
         .relative()
@@ -440,8 +443,12 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
                 ),
         )
         .child(div().flex().flex_wrap().items_center().gap(px(6.)).children(tags_of(root, a)).child(div().flex_1()).children(robux))
+        .child(switch);
+    if let Some(info) = info {
+        return panel.child(info);
+    }
+    panel
         // What it does now, and the game it is in.
-        .child(hair())
         .child(
             div()
                 .flex()

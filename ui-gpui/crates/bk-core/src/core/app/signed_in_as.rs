@@ -3,6 +3,11 @@
 //! the client went on with a sign-in it had from before: App::clean_sign_in) is closed and opened again with a new
 //! ticket, and the window of the account it was signed in as, which Roblox threw out of its game for it ("Same account
 //! launched experience from different device", 273), is opened again too.
+//!
+//! Only that: a window whose account the person changed themself (signed out inside it, or it had joined as its own
+//! account before), or one opened on Roblox's home screen, where the person sees who is signed in and picks the game,
+//! is theirs. It is never closed: the account it was kept for lets go of it, and the account now in it takes it when it
+//! is a saved one (adopt_windows_opened_elsewhere).
 use std::rc::Rc;
 
 use super::{
@@ -38,6 +43,18 @@ impl App {
                 Some(o) => format!("account {}", short(o)),
                 None => format!("Roblox user {joined}, not a saved account"),
             };
+            let by_hand = self.controller.logs.borrow().changed_inside(pid, account.user_id);
+            if let Some(why) = by_hand.or_else(|| launch.target.is_none().then_some("it was opened without a game, so the game is the person's pick")) {
+                self.let_go_of_window(id, now);
+                log::note(&format!("Sign-in: window {pid}, kept for account {}, now plays as {as_whom}: {why}. It stays open and is no longer account {}'s.", short(id), short(id)));
+                let name = self.name(&account);
+                let text = match other.and_then(|o| self.find_account(o)).map(|a| self.name(&a)) {
+                    Some(o) => l::f("{0}'s Roblox window is now signed in as {1}.", &[&name, &o]),
+                    None => l::f("{0}'s Roblox window is now signed in as an account that isn't in Bloxkeep.", &[&name]),
+                };
+                self.toast(&text, "info");
+                continue;
+            }
             let target = launch.target.clone();
             let again = target.is_some() && self.sign_in_again(id, now);
             log::note(&format!(
@@ -45,8 +62,6 @@ impl App {
                 short(id),
                 if again {
                     " and opened once more with a new ticket"
-                } else if target.is_none() {
-                    " (opened without a game: not opened again)"
                 } else {
                     ", not opened again (it happened again)"
                 }
@@ -81,6 +96,14 @@ impl App {
         }
         self.close_wrong_windows();
         self.reopen_thrown_out(now);
+    }
+
+    /// The account's window is another account's now: it is this account's no more, and stays as it is.
+    fn let_go_of_window(self: &Rc<Self>, id: Guid, now: Stamp) {
+        self.end_play(id, None, now);
+        self.controller.running.borrow_mut().shift_remove(&id);
+        self.persist_soon();
+        self.push_state_if_changed();
     }
 
     /// Each wrong window's close, asked until the close desk takes it (a close that waits is asked again next tick). One

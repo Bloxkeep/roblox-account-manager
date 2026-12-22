@@ -389,6 +389,86 @@ pub struct UpdateWatch {
     pub quiet: bool,
 }
 
+/// Velopack applies a full package under packages/VelopackTemp before swapping current.
+/// Measure only new staging directories and expected files. A missing package falls back
+/// to the observed process/manifest milestones, never an elapsed-time estimate.
+pub(super) struct ApplyProgress {
+    root: PathBuf,
+    version: String,
+    existing: Vec<PathBuf>,
+    files: Vec<(PathBuf, u64)>,
+    total: u64,
+}
+
+impl ApplyProgress {
+    pub(super) fn new(watch: &UpdateWatch) -> Option<Self> {
+        let root = watch.app.as_ref()?.parent()?.to_owned();
+        let version = watch.version.clone();
+        if version.is_empty() || !version.bytes().all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c)) {
+            return None;
+        }
+        let packages = root.join("packages");
+        let existing = std::fs::read_dir(packages.join("VelopackTemp")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        let mut reading = Self { root, version, existing, files: Vec::new(), total: 0 };
+        reading.load_package();
+        Some(reading)
+    }
+
+    fn load_package(&mut self) {
+        let mut files = Vec::new();
+        let package = self.root.join("packages").join(format!("BloxkeepApp-{}-full.nupkg", self.version));
+        if let Some(mut zip) = std::fs::File::open(package).ok().and_then(|f| zip::ZipArchive::new(f).ok()) {
+            for i in 0..zip.len() {
+                let Ok(f) = zip.by_index_raw(i) else { continue };
+                let Some(path) = f.enclosed_name() else { continue };
+                let Ok(name) = path.strip_prefix("lib/app") else { continue };
+                if f.is_file() && !matches!(name.to_str(), Some("Squirrel.exe" | "Bloxkeep_ExecutionStub.exe")) {
+                    files.push((name.to_owned(), f.size()));
+                }
+            }
+        }
+        self.total = files.iter().fold(0u64, |sum, (_, size)| sum.saturating_add(*size));
+        self.files = files;
+    }
+
+    pub(super) fn sample(&self, running: bool) -> u8 {
+        if installed_version(&self.root).as_deref() == Some(&self.version) {
+            return if running { 100 } else { 94 };
+        }
+        if self.total == 0 { return 10; }
+        let mut pct = 10;
+        for dir in std::fs::read_dir(self.root.join("packages/VelopackTemp")).into_iter().flatten().flatten() {
+            let path = dir.path();
+            if self.existing.contains(&path) || !dir.file_type().is_ok_and(|t| t.is_dir()) || !path.join("Bloxkeep.exe").is_file() {
+                continue;
+            }
+            // The updater also moves the previous installation to a sibling directory.
+            if let Ok(xml) = std::fs::read_to_string(path.join("sq.version"))
+                && xml.contains("</version>") && !xml.contains(&format!("<version>{}</version>",self.version)) {
+                continue;
+            }
+            let bytes = self.files.iter().fold(0u64, |sum,(name,limit)| {
+                sum.saturating_add(std::fs::metadata(path.join(name)).map_or(0, |m| m.len().min(*limit)))
+            });
+            pct = pct.max(10 + (bytes as u128 * 79 / self.total as u128).min(79) as u8);
+        }
+        pct
+    }
+}
+
+/// Follow observed work with a bounded velocity. A stopped install stays stopped.
+/// Only a confirmed restart can request the final sweep to 100.
+pub fn display_progress(shown: f32, measured: u8, seconds: f32) -> f32 {
+    let remaining = (measured.min(100) as f32 - shown).max(0.);
+    let dt = seconds.clamp(0., 0.05);
+    if measured == 100 {
+        // The watcher stays up for 700 ms after detecting the new app.
+        return (shown + dt * (remaining * 8.).max(32.)).min(100.);
+    }
+    let step = dt * (remaining * 2.7).clamp(1.8, 35.);
+    shown + step.min(remaining)
+}
+
 impl UpdateWatch {
     pub fn from_args(args: &[String]) -> Self {
         UpdateWatch {
@@ -405,12 +485,30 @@ impl UpdateWatch {
     }
 
     /// `slow` runs when it starts Bloxkeep itself.
-    pub fn run(&self, slow: impl FnOnce()) -> Watched {
+    pub fn run(&self, slow: impl FnOnce(), mut report: impl FnMut(u8)) -> Watched {
+        let mut reading = if self.quiet { None } else { ApplyProgress::new(self) };
         if !self.old_run_ended() {
             return Watched::Stayed;
         }
+        // An updater may finish staging the archive after the watch starts. Keep the
+        // original directory snapshot so a fast extraction is still counted.
+        let mut retry = Instant::now();
+        let mut last = 0;
+        let mut sample = |running| {
+            if let Some(meter) = reading.as_mut()
+                && meter.total == 0 && Instant::now() >= retry {
+                meter.load_package();
+                retry = Instant::now() + Duration::from_millis(250);
+            }
+            let next = reading.as_ref().map_or(10, |m| m.sample(running));
+            if next > last {
+                last = next;
+                report(next);
+            }
+        };
+        sample(false);
         // Velopack installs the update now and starts the new version.
-        if self.wait_for_app(Duration::from_secs(if self.quiet { 90 } else { 60 }), true) {
+        if self.wait_for_app(Duration::from_secs(if self.quiet { 90 } else { 60 }), true, &mut sample) {
             return Watched::Back;
         }
         if let Some(h) = &self.hand_over {
@@ -427,7 +525,7 @@ impl UpdateWatch {
         if command.spawn().is_err() {
             return Watched::NotBack;
         }
-        if self.wait_for_app(Duration::from_secs(30), false) { Watched::Back } else { Watched::NotBack }
+        if self.wait_for_app(Duration::from_secs(30), false, &mut sample) { Watched::Back } else { Watched::NotBack }
     }
 
     fn old_run_ended(&self) -> bool {
@@ -464,11 +562,13 @@ impl UpdateWatch {
     }
 
     /// Bloxkeep holds its single-instance name within `wait` (longer while its install is still at work).
-    fn wait_for_app(&self, wait: Duration, while_installing: bool) -> bool {
+    fn wait_for_app(&self, wait: Duration, while_installing: bool, sample: &mut impl FnMut(bool)) -> bool {
         const INSTALL_LIMIT: Duration = Duration::from_secs(600);
         let clock = Instant::now();
         loop {
-            if app_running() {
+            let running = app_running();
+            sample(running);
+            if running {
                 std::thread::sleep(Duration::from_millis(700)); // its window comes up meanwhile
                 return true;
             }
@@ -476,7 +576,7 @@ impl UpdateWatch {
             if elapsed > wait && !(while_installing && elapsed < INSTALL_LIMIT && self.installing()) {
                 return false;
             }
-            std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(if !self.quiet && elapsed < Duration::from_secs(8) { 40 } else { 250 }));
         }
     }
 

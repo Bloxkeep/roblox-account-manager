@@ -43,6 +43,10 @@ pub const CROWD_GRACE: Duration = Duration::from_secs(90);
 pub const CROWD_PAGES: i32 = 4;
 
 pub struct ServerHopState {
+    // Minimum interval is opt-in, per account and place, only for automatic moves.
+    last_auto: RefCell<HashMap<(Guid, i64), Stamp>>,
+    revision: Cell<u64>,
+    next_place: Cell<usize>,
     pub next_crowd_check: Cell<Stamp>,
     pub crowd_busy: Cell<bool>,
     /// Games told to have no quiet server, and when: said again only after a while.
@@ -54,11 +58,32 @@ pub struct ServerHopState {
 impl Default for ServerHopState {
     fn default() -> ServerHopState {
         ServerHopState {
+            last_auto: RefCell::default(),
+            revision: Cell::new(0),
+            next_place: Cell::new(0),
             next_crowd_check: Cell::new(min_stamp()),
             crowd_busy: Cell::new(false),
             no_quiet_server_said: RefCell::new(HashMap::new()),
             crowd_fail_noted: RefCell::new(None),
         }
+    }
+}
+
+impl ServerHopState {
+    pub(super) fn settings_changed(&self) {
+        self.revision.set(self.revision.get().wrapping_add(1));
+    }
+
+    pub(super) fn forget_vault(&self) {
+        self.settings_changed();
+        self.last_auto.borrow_mut().clear();
+        self.no_quiet_server_said.borrow_mut().clear();
+        self.next_place.set(0);
+    }
+
+    fn waiting(&self, id: Guid, place: i64, now: Stamp, minutes: i32) -> bool {
+        minutes > 0 && self.last_auto.borrow().get(&(id, place))
+            .is_some_and(|at| (0.0..f64::from(minutes) * 60.).contains(&now.secs_since(*at)))
     }
 }
 
@@ -378,7 +403,7 @@ impl App {
         if self.server_hop.crowd_busy.get() || now < self.server_hop.next_crowd_check.get() {
             return;
         }
-        let above = self.vault(|d| d.settings.hop_above_players).unwrap_or(0);
+        let (above, interval) = self.vault(|d| (d.settings.hop_above_players, d.settings.hop_interval_minutes)).unwrap_or_default();
         if above <= 0 {
             return;
         }
@@ -392,47 +417,86 @@ impl App {
             return;
         }
         self.server_hop.next_crowd_check.set(now.plus_secs(secs(CROWD_CHECK_EVERY)));
-        // Not a preset's windows sent to a server on purpose: its own Job ID, or the fullest server ("most").
-        let ids: Vec<Guid> = self.controller.running.borrow().keys().copied().collect();
-        let playing: Vec<Playing> = self
-            .in_public_servers(&ids)
-            .into_iter()
-            .filter(|w| {
-                now.secs_since(w.2.at) >= secs(CROWD_GRACE)
-                    && self.close_desk.closing_of(w.1.0).is_none()
-                    && !self.preset_for(w.1.1.preset_id).is_some_and(|p| p.server == "job" || p.server == "most")
-            })
-            .collect();
-        if playing.is_empty() {
+        self.server_hop.last_auto.borrow_mut().retain(|_, at| (0.0..3600.).contains(&now.secs_since(*at)));
+        // Count all our windows, including recent joins, pinned presets and accounts on cooldown.
+        // Only eligible public windows can move.
+        let ids: Vec<_> = self.controller.running.borrow().keys().copied().collect();
+        let playing: Vec<_> = self.in_public_servers(&ids).into_iter().filter(|w| {
+            let place = w.2.place_id.unwrap_or_default();
+            now.secs_since(w.2.at) >= secs(CROWD_GRACE)
+                && self.close_desk.closing_of(w.1.0).is_none()
+                && !self.server_hop.waiting(w.0, place, now, interval)
+                && !self.preset_for(w.1.1.preset_id).is_some_and(|p| p.server == "job" || p.server == "most")
+        }).collect();
+        if playing.is_empty() || roblox_api::server_list_left() == 0 {
             return;
         }
         self.server_hop.crowd_busy.set(true);
         let app = self.clone();
-        rt::spawn(async move { app.hop_crowded(vault, playing, above).await });
+        let revision = self.server_hop.revision.get();
+        rt::spawn(async move { app.hop_crowded(vault, playing, above, revision).await });
     }
 
-    async fn hop_crowded(self: Rc<Self>, vault: Arc<Vault>, playing: Vec<Playing>, above: i32) {
+    fn windows_in_place(&self, place: i64) -> HashMap<String, i32> {
+        let mut jobs = HashMap::new();
+        for (pid, _) in self.controller.running.borrow().values() {
+            if let Some(state) = self.controller.logs.borrow().state_of(*pid)
+                && state.status == "ingame" && state.place_id == Some(place)
+                && let Some(job) = state.job_id.filter(|j| !j.is_empty())
+            {
+                *jobs.entry(job_key(&job)).or_default() += 1;
+            }
+        }
+        jobs
+    }
+
+    fn still_in_job(&self, id: Guid, run: &Run, sample: &ClientState) -> bool {
+        self.controller.running.borrow().get(&id).is_some_and(|r| r.0 == run.0 && Rc::ptr_eq(&r.1, &run.1))
+            && self.close_desk.closing_of(run.0).is_none()
+            && self.controller.logs.borrow().state_of(run.0).is_some_and(|log| {
+                log.status == "ingame" && log.place_id == sample.place_id && log.job_id == sample.job_id
+            })
+    }
+
+    async fn hop_crowded(self: Rc<Self>, vault: Arc<Vault>, playing: Vec<Playing>, above: i32, revision: u64) {
+        let current = || same_vault(&self, &vault) && self.server_hop.revision.get() == revision
+            && self.vault(|d| d.settings.hop_above_players).ok() == Some(above);
         let run: Res<()> = async {
-            for (place, game) in group_by(&playing, |w| w.2.place_id.unwrap_or(0)) {
-                // The accounts' windows in each server of this game: they don't count as the others.
-                let ours: Vec<(String, i32)> =
-                    group_by(&game, |w| job_key(w.2.job_id.as_deref().unwrap_or(""))).into_iter().map(|(k, g)| (k, g.len() as i32)).collect();
+            let games = group_by(&playing, |w| w.2.place_id.unwrap_or(0));
+            let start = self.server_hop.next_place.get() % games.len();
+            for index in (start..games.len()).chain(0..start) {
+                if !current() || roblox_api::server_list_left() == 0 { break; }
+                self.server_hop.next_place.set((index + 1) % games.len());
+                let (place, game) = &games[index];
+                let place = *place;
+                let occupants = self.windows_in_place(place);
+                let targets: HashSet<_> = game.iter().map(|w| job_key(w.2.job_id.as_deref().unwrap_or(""))).collect();
+                let ours: Vec<_> = occupants.iter().filter(|(job, _)| targets.contains(*job)).map(|(job, count)| (job.clone(), *count)).collect();
+                if ours.is_empty() { continue; }
                 let most = above + ours.iter().map(|o| o.1).max().unwrap_or(0);
                 let mut seen: Vec<ServerInfo> = Vec::new();
                 let mut ended = false;
                 let mut cursor: Option<String> = None;
                 for _ in 0..CROWD_PAGES {
                     let c = cursor.clone();
-                    let (servers, next) = rt::blocking(move || roblox_api::get_servers(place, true, c.as_deref(), &Cancel::new())).await?;
+                    let page = rt::blocking(move || roblox_api::get_servers(place, true, c.as_deref(), &Cancel::new())).await;
+                    if !current() { return Ok(()); }
+                    let (servers, next) = page?;
                     let last_playing = servers.last().map(|s| s.playing);
                     seen.extend(servers);
+                    let repeated = next == cursor;
                     cursor = next.clone();
                     if next.is_none() {
                         ended = true;
                         break;
                     }
                     // Read emptiest first: past this many players, a server of theirs not seen yet is the more crowded.
-                    if last_playing.is_some_and(|p| p > most) {
+                    // Stop once all our jobs are accounted for and we have the quiet end of the list.
+                    // Leave the last known request for foreground actions rather than optional pagination.
+                    if repeated || last_playing.is_some_and(|p| p > most)
+                        || (last_playing.is_some_and(|p| p > above) && ours.iter().all(|(job, _)| seen.iter().any(|s| s.job_id.eq_ignore_ascii_case(job))))
+                        || matches!(roblox_api::server_list_left(), 0 | 1)
+                    {
                         break;
                     }
                 }
@@ -444,9 +508,10 @@ impl App {
                 if crowded.is_empty() {
                     continue;
                 }
-                let mut avoid: HashSet<String> = ours.iter().map(|o| o.0.clone()).collect();
+                let mut avoid: HashSet<String> = occupants.keys().cloned().collect();
                 let mut moved = 0;
-                for (id, run, _) in game.iter().filter(|w| crowded.contains(&job_key(w.2.job_id.as_deref().unwrap_or("")))) {
+                for (id, run, state) in game.iter().filter(|w| crowded.contains(&job_key(w.2.job_id.as_deref().unwrap_or("")))) {
+                    if !current() || !self.still_in_job(*id, run, state) { continue; }
                     let Some(quiet) = quiet_server(&seen, above, &avoid, random_below).map(|s| s.job_id.clone()) else {
                         let said = self.server_hop.no_quiet_server_said.borrow().get(&place).copied();
                         if said.is_none_or(|said| Stamp::utc_now().secs_since(said) > 15.0 * 60.0) {
@@ -465,11 +530,18 @@ impl App {
                         }
                         break;
                     };
-                    avoid.insert(job_key(&quiet));
-                    if self.sign_in_refused_now(*id, &Cancel::new()).await.is_some() {
-                        continue;
-                    }
+                    let refused = self.sign_in_refused_now(*id, &Cancel::new()).await.is_some();
+                    if !current() { return Ok(()); }
+                    if refused { continue; }
+                    let job = job_key(state.job_id.as_deref().unwrap_or(""));
+                    let live = self.windows_in_place(place);
+                    if !self.still_in_job(*id, run, state) || live.get(&job) != occupants.get(&job)
+                        || live.contains_key(&job_key(&quiet)) || self.controller.launch_cts.borrow().is_some()
+                        || self.controller.rejoining.get() || self.roblox_updates.update_reopen_since.get().is_some()
+                    { continue; }
                     if self.move_to_server(*id, run, place, &quiet) {
+                        avoid.insert(job_key(&quiet));
+                        self.server_hop.last_auto.borrow_mut().insert((*id, place), Stamp::utc_now());
                         moved += 1;
                     }
                 }

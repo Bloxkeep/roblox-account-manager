@@ -58,7 +58,7 @@ pub fn ago(secs: i64, i18n: &I18n) -> String {
         0..60 => i18n.t("time.now"),
         60..3600 => i18n.tn("time.min", s / 60, &[]),
         3600..86400 => i18n.tn("time.hour", s / 3600, &[]),
-        86400..172800 => i18n.t("alog.yesterday"),
+        86400..172800 => i18n.t("time.yesterday"),
         _ => i18n.tn("time.day", s / 86400, &[]),
     }
 }

@@ -167,6 +167,11 @@ pub(super) fn browse_servers(root: &Root, compact: bool, cx: &mut Context<Root>)
     let off = known.is_none();
     let go = cx.listener(move |r: &mut Root, _: &ClickEvent, _: &mut Window, cx: &mut Context<Root>| {
         let Some((place, name)) = known.as_ref() else { return };
+        // (As the account picked, not the one the Roblox tab was last on: the private servers and friends there are its.)
+        let picked: Vec<String> = r.accounts().iter().filter(|a| r.selected.contains(a.id.as_str()) && !foreign(a) && a.realm.is_empty() && a.cookie_valid != Some(false)).map(id_of).collect();
+        if let Some(first) = picked.first().filter(|_| r.friends.account.as_ref().is_none_or(|on| !picked.contains(on))) {
+            crate::pages::tabs::open(r, first.clone());
+        }
         crate::pages::games::open_place(r, *place, name);
         r.games.view = crate::pages::games::View::Games;
         r.games.tab = crate::pages::games::Tab::Servers;
@@ -205,6 +210,7 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
     let recents: Vec<bk_base::state::SavedGameDto> = root.state.set().recent_games.iter().filter(|r| Some(r.place_id) != current).take(3).cloned().collect();
     let verb = root.tr(if has_game { "dock.play" } else { "dock.openHome" });
     let k = playable.len();
+    let expired = picked.iter().filter(|a| a.cookie_valid == Some(false)).count();
 
     let who = div()
         .flex()
@@ -215,6 +221,8 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
             div().when(i > 0, |d| d.ml(px(-10.))).child(stacked(a, 28., RAISED, cx))
         })))
         .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.i18n.tv("ui.nPicked", &[("n", &n.to_string())])))
+        // (Why Play counts fewer than are picked.)
+        .when(expired > 0, |d| d.child(div().text_size(px(T_S)).text_color(c(WARN)).child(format!("{} {expired}", root.tr("chip.invalid")))))
         .when_some(profile, |d, user_id| {
             d.child(IconButton::new("bar-profile", "external").size(32.).tip(root.tr("ui.profile")).on_click(cx.listener(move |r, _, _, _| {
                 r.send(Cmd::OpenProfile { user_id: user_id as i64 })
@@ -356,7 +364,9 @@ pub(super) fn dock_info(root: &Root, has_game: bool, cx: &mut Context<Root>) -> 
     let line = div().h(px(18.)).min_w_0().flex().items_center().gap(px(8.)).pl(px(42.)).text_size(px(T_S)).text_color(c(TEXT_2));
     let g = root.game.as_ref();
     if !has_game {
-        return line.text_color(c(MUTED)).child(crate::i18n::plain(&root.tr("dock.hint")));
+        // (With accounts picked, what the button does without a game; else how the bar is used.)
+        let words = if root.selected.is_empty() { crate::i18n::plain(&root.tr("dock.hint")) } else { root.tr("dock.noGame") };
+        return line.text_color(c(MUTED)).child(words);
     }
     if root.place_asking {
         return line.child(icon("refresh", 12., c(MUTED))).child(root.tr("dock.finding"));

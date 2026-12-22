@@ -71,8 +71,47 @@ pub fn cooled(url: &str, said: Option<std::time::Duration>) {
     c.0 = c.0.max(std::time::Instant::now() + wait);
 }
 
+/// Hosts whose rate limit goes on past `cooled`'s short waits: until when what Bloxkeep asks there by itself is held
+/// back, and how many times in a row. (Presence: the status check and the Roblox tab ask the same host, and each asking
+/// again at its own pace kept the limit going.)
+static REST: LazyLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, u32)>>> = LazyLock::new(Default::default);
+
+/// `url`'s host answered `who` with a 429: nothing Bloxkeep asks by itself goes there for a minute, doubling each time it
+/// comes to that again, 5 minutes at most, or as long as Roblox said (`said`) when that is longer. Refusals while it
+/// rests already (asks sent together) count once. Returns how long is left.
+pub fn rest(url: &str, said: Option<std::time::Duration>, who: &str) -> std::time::Duration {
+    let now = std::time::Instant::now();
+    let (wait, row) = {
+        let mut map = REST.lock().unwrap_or_else(|e| e.into_inner());
+        let r = map.entry(host_of(url)).or_insert((now, 0));
+        if let Some(left) = r.0.checked_duration_since(now).filter(|l| !l.is_zero()) {
+            return left;
+        }
+        r.1 += 1;
+        let wait = std::time::Duration::from_secs(60 << (r.1 - 1).min(3)).max(said.unwrap_or_default()).min(std::time::Duration::from_secs(300));
+        r.0 = now + wait;
+        (wait, r.1)
+    };
+    let _line = format!(
+        "Roblox's rate limit: {} refused {who} (429), Roblox said {}; not asked again for {} s, {row} in a row.",
+        host_of(url),
+        said.map_or_else(|| "no time to wait".to_string(), |s| format!("to wait {} s", s.as_secs())),
+        wait.as_secs()
+    );
+    #[cfg(feature = "core")]
+    crate::hooks::note_file(&_line);
+    wait
+}
+
+/// How long `url`'s host still rests (`rest`), None when it doesn't.
+pub fn resting(url: &str) -> Option<std::time::Duration> {
+    let until = REST.lock().unwrap_or_else(|e| e.into_inner()).get(&host_of(url)).map(|r| r.0)?;
+    until.checked_duration_since(std::time::Instant::now()).filter(|l| !l.is_zero())
+}
+
 /// `url`'s host answered: its run of 429s is over.
 pub fn calm(url: &str) {
+    REST.lock().unwrap_or_else(|e| e.into_inner()).remove(&host_of(url));
     let mut map = COOL.lock().unwrap_or_else(|e| e.into_inner());
     if map.get(&host_of(url)).is_some_and(|c| c.1 > 0) {
         map.remove(&host_of(url));
@@ -431,4 +470,24 @@ fn loggable_address_keeps_the_api_and_drops_what_names_someone() {
     assert_eq!(loggable_address("https://games.roblox.com/v1/games/1234567/servers/Public?cursor=abc"), "games.roblox.com/v1/games/#/servers/…");
     assert_eq!(loggable_address("https://example.invalid/PRIVATE?name=PRIVATE"), "example.invalid/…");
     assert_eq!(loggable_address("https://users.roblox.com/v1/users/authenticated"), "users.roblox.com/v1/users/authenticated");
+}
+
+#[test]
+fn a_rate_limited_host_rests_longer_each_time() {
+    let url = "https://rest.example.invalid/v1/presence/users";
+    let secs = |s: u64| std::time::Duration::from_secs(s);
+    assert!(resting(url).is_none());
+    assert_eq!(rest(url, None, "a check"), secs(60));
+    assert!(rest(url, None, "a check") <= secs(60), "sent together: counted once");
+    assert!(resting(url).is_some());
+    let over = || crate::threads::Hold::hold(&*REST).get_mut(&host_of(url)).unwrap().0 = std::time::Instant::now();
+    for want in [120, 240, 300, 300] {
+        over();
+        assert!(resting(url).is_none());
+        assert_eq!(rest(url, None, "a check"), secs(want));
+    }
+    calm(url);
+    assert!(resting(url).is_none());
+    assert_eq!(rest(url, Some(secs(90)), "a check"), secs(90), "as long as Roblox says");
+    calm(url);
 }

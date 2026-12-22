@@ -22,7 +22,7 @@ use crate::threads::Hold;
 
 /// Roblox's client in a build folder.
 pub const CLIENT: &str = "RobloxPlayerBeta.exe";
-const COMPLETE: &str = ".complete";
+pub const COMPLETE: &str = ".complete";
 const SETUP: &str = "https://setup.rbxcdn.com/";
 /// Free space wanted before a download: a build takes about 406 MB on disk and 245 MB while its packages wait.
 const ROOM_NEEDED: u64 = 1_000_000_000;
@@ -123,7 +123,7 @@ pub fn root() -> PathBuf {
     PathBuf::from(combine(&combine(&roblox_installs::local(), "Bloxkeep"), "Roblox"))
 }
 
-fn is_build_name(folder: &str) -> bool {
+pub fn is_build_name(folder: &str) -> bool {
     folder.len() > 8
         && crate::core::roblox_api::starts_with_ci(folder, "version-")
         && folder[8..].bytes().all(|b| b.is_ascii_alphanumeric())
@@ -161,6 +161,69 @@ pub fn installed() -> Vec<(String, String, std::time::SystemTime)> {
 pub fn newest_installed() -> Option<String> {
     let number = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
     installed().into_iter().max_by(|a, b| number(&a.1).cmp(&number(&b.1)).then(a.2.cmp(&b.2))).map(|b| b.0)
+}
+
+/// Whether a window may open on build `have` while `live` is still on its way: Roblox lets the build of the week before
+/// into its servers too (0.749 and 0.750 played together in one server for 30 minutes), an older one it may not.
+pub fn plays_beside(have: &str, live: &str) -> bool {
+    let week = |v: &str| -> Option<(u64, i64)> {
+        let mut p = v.split('.');
+        Some((p.next()?.parse().ok()?, p.next()?.parse().ok()?))
+    };
+    match (week(have), week(live)) {
+        (Some((a, have)), Some((b, live))) => a == b && (0..=1).contains(&(live - have)),
+        _ => false,
+    }
+}
+
+/// The newest whole build here that a window may open on in place of `live`, not `live` itself: (folder, version, client).
+pub fn stand_in(live: &str, version: &str) -> Option<(String, String, String)> {
+    let number = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
+    let (folder, had, _) = installed()
+        .into_iter()
+        .filter(|b| !b.0.eq_ignore_ascii_case(live) && plays_beside(&b.1, version))
+        .max_by(|a, b| number(&a.1).cmp(&number(&b.1)).then(a.2.cmp(&b.2)))?;
+    let client = client_of(&folder)?;
+    Some((folder, had, client))
+}
+
+/// Roblox's own install copied in as one of these builds (hard links where they can be, so in a moment and with no space
+/// taken; without its updater): its client. Err: why not. Not while Roblox's installer works on it, nor when it is
+/// being put in already.
+pub fn take_own_install(exe: &str, folder: &str, version: &str) -> Result<String, String> {
+    if !is_build_name(folder) {
+        return Err(format!("{folder:?} isn't a Roblox build"));
+    }
+    if let Some(client) = client_of(folder) {
+        return Ok(client);
+    }
+    if crate::core::roblox_processes::updater_running() {
+        return Err("Roblox's installer is running".into());
+    }
+    {
+        let mut jobs = JOBS.hold();
+        let job = jobs.entry(folder.to_ascii_lowercase()).or_default();
+        if job.running {
+            return Err("it is being downloaded".into());
+        }
+        *job = Job { version: version.to_string(), running: true, ..Job::default() };
+    }
+    let r = copy_own_install(exe, &root(), version);
+    if r.is_ok() {
+        crate::core::roblox_build_watch::put_in(folder, version);
+    }
+    set_job(folder, |j| {
+        j.running = false;
+        j.failed = r.as_ref().err().cloned();
+    });
+    r
+}
+
+fn copy_own_install(exe: &str, root: &Path, version: &str) -> Result<String, String> {
+    let client = roblox_installs::copy_build(exe, &root.to_string_lossy()).map_err(|e| e.to_string())?;
+    let mark = Path::new(&client).parent().ok_or("it has no folder")?.join(COMPLETE);
+    std::fs::write(mark, version).map_err(|e| e.to_string())?;
+    Ok(client)
 }
 
 /// Whether the client is one of Bloxkeep's builds.
@@ -295,6 +358,21 @@ pub fn start(folder: &str, version: &str, channel: Option<&str>) {
     let (folder, version, channel) = (folder.to_string(), version.to_string(), channel.map(str::to_string));
     crate::threads::run(move || {
         let started = std::time::Instant::now();
+        // Roblox's own install is this very build: copied in at once, nothing to download.
+        let own = roblox_installs::find_official_client()
+            .filter(|exe| roblox_installs::dir_name(exe).is_some_and(|d| roblox_installs::file_name(&d).eq_ignore_ascii_case(&folder)))
+            .filter(|_| !crate::core::roblox_processes::updater_running());
+        if let Some(exe) = own {
+            match copy_own_install(&exe, &root(), &version) {
+                Ok(_) => {
+                    crate::core::roblox_build_watch::put_in(&folder, &version);
+                    log::note(&format!("Roblox builds: {version} ({folder}) put in from Roblox's own install."));
+                    set_job(&folder, |j| j.running = false);
+                    return;
+                }
+                Err(e) => log::note(&format!("Roblox builds: {version} ({folder}) couldn't be copied from Roblox's own install ({e}); downloaded instead.")),
+            }
+        }
         let r = install(&root(), &folder, &version, channel.as_deref(), &fetch_from_roblox, &Cancel::new(), &|done, total| {
             set_job(&folder, |j| {
                 j.done = done;
@@ -302,7 +380,10 @@ pub fn start(folder: &str, version: &str, channel: Option<&str>) {
             })
         });
         match &r {
-            Ok(_) => log::note(&format!("Roblox builds: {version} ({folder}) put in, in {} s.", started.elapsed().as_secs())),
+            Ok(_) => {
+                crate::core::roblox_build_watch::put_in(&folder, &version);
+                log::note(&format!("Roblox builds: {version} ({folder}) put in, in {} s.", started.elapsed().as_secs()));
+            }
             Err(e) => log::note(&format!("Roblox builds: {version} ({folder}) couldn't be put in: {e}")),
         }
         set_job(&folder, |j| {
@@ -471,8 +552,9 @@ fn unpack(zip_file: &Path, into: &Path) -> Result<(), String> {
 // ───────── Clearing out ─────────
 
 /// Removes the builds not in `keep` that no Roblox runs from (`running`: the clients' files), and what was left of
-/// downloads that didn't finish (unless one runs now). Returns the builds removed.
-pub fn sweep(keep: &HashSet<String>, running: &[String]) -> Vec<String> {
+/// downloads that didn't finish (unless one runs now). Returns the builds removed. `letting_go`: told of each build
+/// before anything of it goes.
+pub fn sweep(keep: &HashSet<String>, running: &[String], letting_go: &dyn Fn(&str)) -> Vec<String> {
     let root = root();
     let Ok(entries) = std::fs::read_dir(&root) else { return Vec::new() };
     let keep: HashSet<String> = keep.iter().map(|k| k.to_ascii_lowercase()).collect();
@@ -487,6 +569,9 @@ pub fn sweep(keep: &HashSet<String>, running: &[String]) -> Vec<String> {
         if running.iter().any(|exe| Path::new(exe).starts_with(&path)) {
             continue;
         }
+        letting_go(&name);
+        // Its mark first: one only half removed (a file in use) must not pass for whole.
+        let _ = std::fs::remove_file(path.join(COMPLETE));
         match std::fs::remove_dir_all(&path) {
             Ok(()) => removed.push(name),
             // A file still in use (a Roblox closing just now): tried again at the next sweep.
@@ -537,6 +622,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
+
+    /// The tests that stand in for the builds' folder (ROOT_OVERRIDE) run one at a time.
+    static ONE_ROOT: Mutex<()> = Mutex::new(());
 
     /// By hand, with the network: BUILD_CHECK_FOLDER (version-…) put in under BUILD_CHECK_ROOT from Roblox's own servers.
     #[test]
@@ -673,7 +761,53 @@ mod tests {
     }
 
     #[test]
+    fn opens_beside_only_a_build_of_this_week_or_the_last() {
+        assert!(plays_beside("0.751.0.7511591", "0.751.0.7511602"));
+        assert!(plays_beside("0.750.1.7502041", "0.751.0.7511602"));
+        assert!(!plays_beside("0.749.0.7490001", "0.751.0.7511602"));
+        assert!(!plays_beside("0.752.0.7520001", "0.751.0.7511602"), "a test channel's newer one");
+        assert!(!plays_beside("", "0.751.0.7511602") && !plays_beside("0.751.0.1", ""));
+    }
+
+    #[test]
+    fn opens_on_the_newest_close_build_while_the_live_one_comes() {
+        let _one = ONE_ROOT.hold();
+        let root = temp("stand");
+        *ROOT_OVERRIDE.hold() = Some(root.clone());
+        for (b, v) in [("version-a749", "0.749.0.1"), ("version-a750", "0.750.0.9"), ("version-b750", "0.750.0.10"), ("version-c751", "0.751.0.2")] {
+            std::fs::create_dir_all(root.join(b)).unwrap();
+            std::fs::write(root.join(b).join(CLIENT), "x").unwrap();
+            std::fs::write(root.join(b).join(COMPLETE), v).unwrap();
+        }
+        let pick = |live: &str, v: &str| stand_in(live, v).map(|s| s.0);
+        assert_eq!(pick("version-new", "0.751.0.3").as_deref(), Some("version-c751"));
+        assert_eq!(pick("version-c751", "0.751.0.2").as_deref(), Some("version-b750"), "never the one still coming itself");
+        assert_eq!(pick("version-new", "0.753.0.1"), None, "two weeks old: waited for instead");
+        *ROOT_OVERRIDE.hold() = None;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn roblox_own_install_becomes_a_build() {
+        let base = temp("own");
+        let own = base.join("Versions").join("version-own1");
+        std::fs::create_dir_all(own.join("content")).unwrap();
+        for f in [CLIENT, roblox_installs::OWN_INSTALLER, "content\\a.txt"] {
+            std::fs::write(own.join(f), "x").unwrap();
+        }
+        let root = base.join("ours");
+        std::fs::create_dir_all(&root).unwrap();
+        copy_own_install(&own.join(CLIENT).to_string_lossy(), &root, "0.751.0.1").unwrap();
+        let made = root.join("version-own1");
+        assert_eq!(std::fs::read_to_string(made.join(COMPLETE)).unwrap(), "0.751.0.1");
+        assert!(made.join(CLIENT).is_file() && made.join("content\\a.txt").is_file());
+        assert!(!made.join(roblox_installs::OWN_INSTALLER).exists(), "without its updater");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn sweeps_builds_nobody_needs() {
+        let _one = ONE_ROOT.hold();
         let root = temp("sweep");
         *ROOT_OVERRIDE.hold() = Some(root.clone());
         for b in ["version-old1", "version-live1", "version-run1"] {
@@ -684,7 +818,7 @@ mod tests {
         std::fs::create_dir_all(root.join("version-half1.part")).unwrap();
         std::fs::create_dir_all(root.join("other")).unwrap();
         let running = vec![root.join("version-run1").join(CLIENT).to_string_lossy().into_owned()];
-        let mut removed = sweep(&HashSet::from(["VERSION-LIVE1".to_string()]), &running);
+        let mut removed = sweep(&HashSet::from(["VERSION-LIVE1".to_string()]), &running, &|_| {});
         removed.sort();
         assert_eq!(removed, ["version-half1.part", "version-old1"]);
         assert!(root.join("version-live1").is_dir() && root.join("version-run1").is_dir() && root.join("other").is_dir());

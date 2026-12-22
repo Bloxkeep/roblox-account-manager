@@ -152,6 +152,8 @@ pub struct View {
     /// The animation pack it wears (Roblox's assets, 0 for none, their motions kept by `keep_motion`): idle, walk,
     /// jump, fall.
     pub pack: [i64; 4],
+    /// Alone: the clear room without its floor's lines (it stands on something the page has).
+    pub alone: bool,
 }
 
 pub const ZOOM_NEAR: f32 = 0.42;
@@ -1692,7 +1694,7 @@ impl Model {
                                     g += green as f32;
                                     b += blue as f32;
                                     hit += covered;
-                                    if !walled && alpha < 255 {
+                                    if !walled && alpha < 255 && !view.alone {
                                         // (The clear room's lines: black over what is under, by how much they show.)
                                         let mark = ground(sxp, syp)[2] * (1. - covered);
                                         hit += mark;

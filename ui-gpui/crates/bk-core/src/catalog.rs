@@ -36,6 +36,16 @@ fn with_session<T: Send + 'static>(
     rx
 }
 
+/// Account details are read only for the explicitly selected user.
+pub type AccountReport = roblox::account_status::Report;
+pub fn account_status(id: String, user: i64, details: bool) -> (Receiver<AccountReport>, Receiver<AccountReport>) {
+    let (tx, preview) = oneshot::channel();
+    let result = with_session(Some(id), move |cookie| {
+        roblox::account_status::read(cookie.as_deref(), user, details, |report| tx.send(report).is_ok())
+    });
+    (preview, result)
+}
+
 pub fn chart_account() -> Receiver<bool> {
     with_session(None, |cookie| cookie.is_some())
 }

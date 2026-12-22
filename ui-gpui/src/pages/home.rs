@@ -1009,7 +1009,7 @@ fn setup_theme(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     }
     let mut grid = div().mt(px(22.)).flex().flex_wrap().gap(px(14.));
     for (i, id) in ids.into_iter().enumerate() {
-        grid = grid.child(crate::pages::settings::appearance::tile(root, id, i, id == cur, None, cx));
+        grid = grid.child(crate::pages::settings::appearance::tile(root, id, i, id == cur, None, crate::pages::settings::appearance::TILE_W, cx));
     }
     let go = Button::new("setup-go", root.tr("setup.finish")).icon_end("chevronRight").primary().on_click(cx.listener(|_, _, _, cx| {
         finish("done");

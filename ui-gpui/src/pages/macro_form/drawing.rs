@@ -1715,6 +1715,11 @@ pub(super) fn form_problems(root: &Root, f: &Form, saved: &[MacroDoc], cx: &App)
     let name = text(&f.name, cx);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let _ = serde_json::to_writer(Feed(&mut h), &f.m);
+    for input in [&f.name,&f.every,&f.max,&f.jit_ms,&f.jit_px,&f.wait,&f.wait_up] {
+        text(input,cx).hash(&mut h);
+    }
+    f.every_min.hash(&mut h);
+    history_update(f,h.finish(),cx);
     let _ = serde_json::to_writer(Feed(&mut h), saved);
     (&name, root.i18n.lang).hash(&mut h);
     let key = h.finish();
@@ -2033,7 +2038,10 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .on_mouse_up(MouseButton::Left, cx.listener(|r, _, _, cx| end_step_drag(r, cx)))
         .on_mouse_up_out(MouseButton::Left, cx.listener(|r, _, _, cx| end_step_drag(r, cx)));
     // Add step's kinds: under a row's "+" when one was pressed, else under the Add step button.
-    let fit = kinds_fit(steps, f.add_at(), f.sec.is_some());
+    let mut fit = kinds_fit(steps, f.add_at(), f.sec.is_some());
+    if f.simple {
+        fit.retain(|k| matches!(*k,"click"|"move"|"key"|"wait"|"waitColour"|"waitImage"|"loop"|"stop"|"type"|"scroll"));
+    }
     let mut add_kinds = f.adding.then(|| add_list(root, f, &fit, cx));
     // A long list: only the rows near the view are drawn, the others are space of their height (measured once drawn,
     // else the average of those measured). Where the list stands comes from the frame before: one scroll step late,
@@ -2245,6 +2253,12 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     }
                 }))
             })
+            .when(f.debug, |d| d.child(IconButton::new(("mf-break",i),"flag").size(28.)
+                .selected(f.breakpoints.contains(&(f.sec.clone(),i))).tip(t("macro.break")).disabled(trying)
+                .on_click(edit(cx,move |f| {
+                    let at=(f.sec.clone(),i);
+                    if !f.breakpoints.remove(&at) {f.breakpoints.insert(at);}
+                }))))
             .child(grip)
             .children(fold_button)
             .child(main)
@@ -2427,11 +2441,46 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .child(Button::new("mf-rec-drop", t("macro.rec.discard")).quiet().small().on_click(edit(cx, |form| form.pending = None)))
     });
 
+    let paused = run.is_some_and(|v| v.live() && v.reason.as_deref()==Some("manual"));
+    let controls=div().flex().flex_wrap().items_center().gap(px(6.))
+        .child(tool("mf-simple",Some("layers"),f.simple).child(t("macro.basic")).on_click(edit(cx,|f| {f.simple=true;f.run_open=false;})))
+        .child(tool("mf-full",Some("sliders"),!f.simple).child(t("macro.advanced")).on_click(edit(cx,|f| f.simple=false)))
+        .child(div().flex_1())
+        .child(Button::new("mf-undo",t("macro.undoEdit")).small().quiet().icon("chevronLeft").disabled(trying||f.history.borrow().past.is_empty())
+            .on_click(cx.listener(|r,_,w,cx| restore_snap(r,-1,w,cx))))
+        .child(Button::new("mf-redo",t("macro.redoEdit")).small().quiet().icon("chevronRight").disabled(trying||f.history.borrow().next.is_empty())
+            .on_click(cx.listener(|r,_,w,cx| restore_snap(r,1,w,cx))))
+        .child(tool("mf-debug",Some("flag"),f.debug).child(t("macro.debug")).on_click(edit(cx,|f|f.debug= !f.debug)));
+    let debug=(f.debug || paused).then(|| {
+        let msg=if paused {format!("{} {}",t("macro.atStep"),running_at.unwrap_or(0)+1)} else {t("macro.debugHelp")};
+        div().flex().flex_wrap().items_center().gap(px(6.)).p(px(8.)).bg(c(INSET)).rounded(px(R_M))
+            .child(div().flex_1().min_w(px(120.)).text_size(px(T_S)).text_color(if paused {c(WARN)} else {c(TEXT_2)}).child(msg))
+            .child(Button::new("mf-next",t("macro.stepOnce")).icon("skipNext").small().disabled(win.is_none() || (trying && !paused))
+                .on_click(cx.listener(move |r,_,w,cx|{
+                    if paused {continue_trial(r,true)} else {start_trial(r,w,cx,true)}
+                })))
+            .when(paused,|d|d.child(Button::new("mf-go",t("macro.resumeHud")).icon("play").small().primary()
+                .on_click(cx.listener(|r,_,_,_|continue_trial(r,false)))))
+    });
+    let recover=f.recovery.as_ref().map(|snap|div().flex().items_center().gap(px(8.)).p(px(10.)).rounded(px(R_M)).bg(ca(WARN,0.12))
+        .child(icon("history",16.,c(WARN)))
+        .child(div().min_w_0().flex_1().truncate().child(format!("{} · {}",t("macro.draftFound"),snap.boxes[0])))
+        .child(Button::new("mf-recover",t("macro.restoreDraft")).small().disabled(trying)
+            .on_click(cx.listener(|r,_,w,cx| restore_snap(r,0,w,cx))))
+        .child(IconButton::new("mf-drop","x").tip(t("macro.dropDraft")).on_click(cx.listener(|r,_,_,cx|{
+            if let Some(f)=r.auto.macro_form.as_mut() {
+                f.recovery=None;
+                f.history.borrow_mut().dirty=true;
+                let id=f.m.id.clone();
+                r.send(Cmd::MacroRecovery{id,write:true,data:serde_json::Value::Null});
+                cx.notify();
+            }
+        }))));
     let steps_card = card()
         .gap(px(14.))
         .child(
             section_head(t("macro.steps"), Some(count))
-                .when(feats.is_empty(), |d| d.child(feat_add(root, "mf-feat-add-head", cx))),
+                .when(!f.simple && feats.is_empty(), |d| d.child(feat_add(root, "mf-feat-add-head", cx))),
         )
         .children(feat_tabs(root, f, &probs[..], cx))
         .children(feat_head(root, f, &probs[..], cx))
@@ -2442,7 +2491,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .child(add);
 
     let game = game_card(root, f, pic_w, run, cx);
-    let player = player_card(root, f, cx);
+    let player = (!f.simple).then(|| player_card(root, f, cx));
 
     // The steps are the form's main thing: they lead, with the game and the settings in a column beside them when
     // there is room.
@@ -2454,10 +2503,10 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .flex()
             .items_start()
             .gap(px(GRID_GAP))
-            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(GRID_GAP)).children(todo_box).child(div().flex().flex_col().gap(px(10.)).child(head_row).child(run_line).when(run_open, |d| d.child(top))).children(templates).child(steps_card).child(player))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(GRID_GAP)).children(todo_box).child(div().flex().flex_col().gap(px(10.)).children(recover).child(head_row).child(controls).children(debug).when(!f.simple, |d| d.child(run_line).when(run_open, |d| d.child(top)))).children(templates).child(steps_card).children(player))
             .child(div().w(px(side_w)).flex_none().flex().flex_col().gap(px(GRID_GAP)).child(game))
     } else {
-        div().px(px(SIDE)).pt(px(4.)).pb(px(32.)).flex().flex_col().gap(px(GRID_GAP)).children(todo_box).child(div().flex().flex_col().gap(px(10.)).child(head_row).child(run_line).when(run_open, |d| d.child(top))).children(templates).child(game).child(steps_card).child(player)
+        div().px(px(SIDE)).pt(px(4.)).pb(px(32.)).flex().flex_col().gap(px(GRID_GAP)).children(todo_box).child(div().flex().flex_col().gap(px(10.)).children(recover).child(head_row).child(controls).children(debug).when(!f.simple, |d| d.child(run_line).when(run_open, |d| d.child(top)))).children(templates).child(steps_card).child(game).children(player)
     };
 
     // When it runs, on whom, its hotkey, how many steps: the web editor's summary line, said at once under its name.
@@ -2485,8 +2534,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .child(div().text_size(px(T_M)).text_color(c(DIM)).child("/"))
                 .child(div().px(px(6.)).text_size(px(T_M)).text_color(c(MUTED)).child(kind_title.clone())),
         )
-        .child(div().text_size(px(T_TITLE)).line_height(px(38.)).font_weight(FontWeight::BOLD).truncate().child(if typed.trim().is_empty() { kind_title } else { typed }))
-        .child(facts(summary));
+        .when(!typed.trim().is_empty(),|d|d.child(facts(summary)));
 
     let del = (!f.is_new).then(|| {
         let id = m.id.clone();
@@ -2574,4 +2622,10 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         )
         .child(foot)
         .into_any_element()
+}
+
+fn continue_trial(r:&Root,step:bool) {
+    if let Some(trial)=r.auto.macro_form.as_ref().and_then(|f|f.trial.as_ref()) {
+        r.send(Cmd::MacroContinue{id:trial.id.clone(),step});
+    }
 }

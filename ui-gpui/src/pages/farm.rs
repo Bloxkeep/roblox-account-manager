@@ -888,7 +888,12 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
     let per = 48;
     let page = root.farm.bag_page.min(piles.len().saturating_sub(1) / per);
     let (_, tile_w) = grid_fit(w, 124., GRID_GAP);
-    let side = tile_w - 18.;
+    // (On a picture theme with glass on the blocks only, the words stand on the tile too: on the clear panel the
+    // picture ran through them.)
+    let solid = crate::theme::glass_blocks();
+    let pad = if solid { 7. } else { 0. };
+    let art = tile_w - 2. * pad;
+    let side = art - 18.;
     let tiles: Vec<AnyElement> = piles
         .iter()
         .skip(page * per)
@@ -921,7 +926,8 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().w(px(tile_w)).h(px(tile_w)).rounded(px(R_L)).bg(c(RAISED)).border_1().border_color(c(LINE)).flex().items_center().justify_center().map(|d| match pic {
+                .when(solid, |d| d.p(px(pad)).rounded(px(R_L)).bg(c(RAISED)))
+                .child(div().w(px(art)).h(px(art)).rounded(px(R_L)).when(!solid, |d| d.bg(c(RAISED)).border_1().border_color(c(LINE))).flex().items_center().justify_center().map(|d| match pic {
                     Some((src, key)) => d.child(fade_in(img(src).size(px(side)).object_fit(ObjectFit::Contain), &key)),
                     None => d.child(stand_in(&p.first.name, side)),
                 }))
@@ -1011,6 +1017,9 @@ fn empty(root: &Root, cx: &mut Context<Root>) -> Div {
     div()
         .pt(px(72.))
         .flex()
+        .justify_center()
+        .child(note_ground(div()
+        .flex()
         .flex_col()
         .items_center()
         .gap(px(8.))
@@ -1020,7 +1029,7 @@ fn empty(root: &Root, cx: &mut Context<Root>) -> Div {
         .child(div().mt(px(10.)).child(tracking_controls(root, cx)))
         .when(automatic::status() == automatic::Status::Exited, |d| d.child(
             div().text_size(px(T_S)).text_color(c(WARN)).child(root.tr("gs.collectorExited"))
-        ))
+        ))))
 }
 
 /// The row under the head (Umami's Filter … Last 24 hours row): tracking this game and what the collector is doing at

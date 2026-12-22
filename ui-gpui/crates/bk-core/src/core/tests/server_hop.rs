@@ -53,6 +53,7 @@ fn joined(app: &App, account: Guid, pid: i32, target: GameTarget, status: &str, 
 struct Roblox {
     list: Mutex<String>,
     server_errors: AtomicI32,
+    reads: AtomicI32,
     /// Roblox refuses the sign-in ticket asked before a window is closed to move.
     signed_out: AtomicBool,
 }
@@ -74,6 +75,7 @@ impl Roblox {
             };
         }
         let servers = path.contains("/servers/Public");
+        if servers { self.reads.fetch_add(1, Ordering::SeqCst); }
         if servers && self.server_errors.load(Ordering::SeqCst) > 0 {
             self.server_errors.fetch_sub(1, Ordering::SeqCst);
             return HttpResponse { status: 500, headers: vec![], body: b"{}".to_vec() };
@@ -120,7 +122,7 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     let moving_len = || app.close_desk.moving.borrow().len();
     let was_armed = multi_instance::armed();
 
-    let roblox = Arc::new(Roblox { list: Mutex::new(FIRST_LIST.into()), server_errors: AtomicI32::new(0), signed_out: AtomicBool::new(false) });
+    let roblox = Arc::new(Roblox { list: Mutex::new(FIRST_LIST.into()), server_errors: AtomicI32::new(0), reads: AtomicI32::new(0), signed_out: AtomicBool::new(false) });
     let plain = {
         let r = roblox.clone();
         move || {
@@ -360,6 +362,13 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     joined(&app, a1, 833, place(), "ingame", Some("old-server"), Stamp::utc_now(), None);
     count_servers(3).await;
     c.check("a window just in is left alone", closed_now().is_empty(), format!("{:?}", closed_now()));
+    // An account still in the grace period counts as ours even though it cannot move.
+    joined(&app, a1, 833, place(), "ingame", Some("old-server"), ago(), None);
+    joined(&app, a2, 832, place(), "ingame", Some("old-server"), Stamp::utc_now(), None);
+    count_servers(3).await;
+    c.check("a recent join is not an outsider", closed_now().is_empty(), format!("{:?}", closed_now()));
+    joined(&app, a2, 832, place(), "ingame", Some("roomy"), ago(), None);
+
     // A preset that sends its accounts to a server on purpose (its Job ID, or the fullest one) keeps them there.
     for server in ["job", "most"] {
         let preset = LaunchPreset { name: server.into(), server: server.into(), account_ids: vec![a1], ..Default::default() };
@@ -383,6 +392,37 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     count_servers(3).await;
     c.check("…one where Roblox picked the server still moves", closed_now() == [835], format!("{:?}", closed_now()));
     let _ = app.vault_mut(|d| d.settings.presets.retain(|p| p.id != any_id));
+
+    closed.borrow_mut().clear();
+    app.close_desk.clear();
+    app.controller.running.borrow_mut().shift_remove(&a2);
+    joined(&app, a1, 836, place(), "ingame", Some("old-server"), ago(), None);
+    let interval = |n| bk_base::cmd::SettingsPatch::from_json(&json!({"hopIntervalMinutes": n}));
+    c.check("old settings have no automatic interval", app.vault(|d| d.settings.hop_interval_minutes).ok() == Some(0), ());
+    let _ = app.set_settings(&interval(10));
+    let _ = app.set_settings(&interval(-1));
+    c.check("valid interval sticks, invalid interval ignored", app.vault(|d| d.settings.hop_interval_minutes).ok() == Some(10), ());
+    let reads = || roblox.reads.load(Ordering::SeqCst);
+    let before = reads();
+    count_servers(3).await;
+    c.check("opt-in interval skips a second move and the entire request", closed_now().is_empty() && reads() == before, ());
+    joined(&app, a2, 837, place(), "ingame", Some("old-server"), ago(), None);
+    count_servers(2).await;
+    c.check("another account can still move", closed_now() == [837], format!("{:?}", closed_now()));
+    app.controller.running.borrow_mut().shift_remove(&a2);
+    app.close_desk.clear();
+    closed.borrow_mut().clear();
+    let manual = call(&app, "switchServer", json!({"ids":[a1]})).await;
+    c.check("manual switch ignores automatic interval", matches!(manual, Ok(v) if v == 1) && closed_now() == [836], ());
+    app.close_desk.clear();
+    closed.borrow_mut().clear();
+    let _ = app.set_settings(&interval(0));
+    *roblox.list.lock().unwrap() = r#"{"data":[{"id":"quiet","playing":1,"maxPlayers":10},{"id":"old-server","playing":4,"maxPlayers":10}],"nextPageCursor":"unnecessary"}"#.into();
+    let before = reads();
+    count_servers(3).await;
+    c.check("one page suffices for a known job at the limit", reads() == before + 1 && closed_now().is_empty(), ());
+    count_servers(2).await;
+    c.check("off restores the original first-check behavior", closed_now() == [836], format!("{:?}", closed_now()));
 
     app.controller.running.borrow_mut().clear();
     app.close_desk.clear();

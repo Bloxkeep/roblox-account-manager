@@ -256,6 +256,10 @@ impl Default for Rng {
 
 /// One macro on one account's window, from queued to finished.
 pub struct MacroRun {
+    pub manual_pause: bool,
+    pub breaks: Vec<i32>,
+    pub single: bool,
+    pub skip_break: bool,
     pub r#macro: Arc<Macro>,
     pub account_id: Guid,
     pub jumps: Vec<i32>,
@@ -564,6 +568,10 @@ impl MacroPlayer {
     /// which the saved macro takes over from (Run, its hotkey or trigger did nothing, with no word, before). Returns how
     /// many were queued.
     pub fn queue(self: &Arc<Self>, r#macro: Macro, accounts: &[Guid], trial: bool) -> Res<i32> {
+        self.queue_debug(r#macro, accounts, trial, &[], false)
+    }
+
+    pub fn queue_debug(self: &Arc<Self>, r#macro: Macro, accounts: &[Guid], trial: bool, breaks: &[i32], single: bool) -> Res<i32> {
         let mut m = r#macro;
         let mut origins: HashMap<String, Vec<i32>> = HashMap::new();
         if macro_rules::all_steps(&m).any(|s| s.kind == "call") {
@@ -639,6 +647,10 @@ impl MacroPlayer {
                     account_id: account,
                     jumps: jumps.clone(),
                     trial,
+                    manual_pause: false,
+                    breaks: breaks.to_vec(),
+                    single,
+                    skip_break: single,
                     status: "waiting".into(),
                     reason: None,
                     pc: 0,
@@ -740,6 +752,21 @@ impl MacroPlayer {
 
     /// Stops one macro's runs (all when None), on one account when given, only the editor's Try it (whatever id it
     /// got) when `trial_only`; what they hold is let go as their turn ends.
+    pub fn control_run(&self, id: Guid, trial: bool, pause: bool, single: bool) {
+        for run in self.live() {
+            let mut r = lk(&run);
+            if r.r#macro.id != id || r.trial != trial || r.finished() || r.manual_pause == pause { continue; }
+            r.manual_pause = pause;
+            if !pause {
+                r.skip_break = true;
+                r.single = trial && single;
+            }
+            drop(r);
+            self.set(&run, if pause { "paused" } else { "waiting" }, pause.then_some("manual"));
+        }
+        self.changed();
+    }
+
     pub fn stop(&self, macro_id: Option<Guid>, reason: &str, account_id: Option<Guid>, trial_only: bool) -> i32 {
         let targets: Vec<RunRef> = self
             .st()
@@ -823,7 +850,7 @@ impl MacroPlayer {
         {
             let mut r = lk(run);
             // Stopped meanwhile (Stop, Bloxkeep closing): a late status would bring a finished run back.
-            if r.finished() || r.status == status && r.reason.as_deref() == reason {
+            if r.finished() || (r.manual_pause && reason != Some("manual")) || r.status == status && r.reason.as_deref() == reason {
                 return;
             }
             // Each pause reason once in a row: the person at the PC would write one every turn.
@@ -906,7 +933,7 @@ impl MacroPlayer {
                 }
             }
             let Some(ready) = self.next(now) else {
-                let soonest = self.live().iter().map(|r| lk(r).resume_at).min().unwrap_or(now);
+                let soonest = self.live().iter().filter_map(|r| { let g=lk(r); (!g.manual_pause).then_some(g.resume_at) }).min().unwrap_or(now.plus_secs(0.25));
                 let _ = self.desk.delay(ms_since(soonest, now).clamp(10.0, 250.0) as i32, &none);
                 continue;
             };
@@ -959,7 +986,7 @@ impl MacroPlayer {
         let live: Vec<RunRef> = st.runs.iter().filter(|r| !lk(r).finished()).cloned().collect();
         for i in 0..live.len() {
             let run = &live[(st.next + i) % live.len()];
-            if lk(run).resume_at <= now {
+            if { let r = lk(run); !r.manual_pause && r.resume_at <= now } {
                 st.next = (st.next + i + 1) % live.len().max(1);
                 return Some(run.clone());
             }
@@ -972,7 +999,7 @@ impl MacroPlayer {
         self.st().runs.iter().any(|r| {
             !Arc::ptr_eq(r, run) && {
                 let g = lk(r);
-                !g.finished() && g.resume_at <= now
+                !g.finished() && !g.manual_pause && g.resume_at <= now
             }
         })
     }
@@ -1047,6 +1074,7 @@ impl MacroPlayer {
 
     fn turn_body(&self, turn: &Turn, ct: &Cancel) -> Result<(), Halt> {
         let run = &turn.run;
+        if lk(run).manual_pause { return Ok(()); }
         let recovering = lk(run).recovering;
         let reason = if recovering {
             Some("recovering")
@@ -1113,6 +1141,18 @@ impl MacroPlayer {
             if self.interrupted(turn).is_some() {
                 return Ok(());
             }
+            // A breakpoint suspends before the instruction. Returning releases the input lease.
+            {
+                let mut r = lk(run);
+                if r.manual_pause { return Ok(()); }
+                if r.trial && !r.skip_break && r.section.is_none() && r.breaks.contains(&r.shown_pc()) {
+                    r.manual_pause = true;
+                    drop(r);
+                    self.set(run, "paused", Some("manual"));
+                    return Ok(());
+                }
+                r.skip_break = false;
+            }
             // A feature switched off on the panel: it stops here, letting go of what it holds.
             let feature_off = {
                 let r = lk(run);
@@ -1155,6 +1195,15 @@ impl MacroPlayer {
                 }
                 Err(e) => return Err(e),
             };
+            {
+                let mut r = lk(run);
+                if r.trial && r.single && !r.finished() && r.pc >= 0 && (r.pc as usize) < r.steps().len() {
+                    r.manual_pause = true;
+                    drop(r);
+                    self.set(run, "paused", Some("manual"));
+                    return Ok(());
+                }
+            }
             let finished = lk(run).finished();
             if then == Then::Over || finished {
                 return Ok(());
@@ -1176,6 +1225,7 @@ impl MacroPlayer {
     /// keeps the window a while.
     fn interrupted(&self, turn: &Turn) -> Option<Then> {
         let run = &turn.run;
+        if lk(run).manual_pause { return Some(Then::EndTurn); }
         let now = self.desk.now();
         let over = lk(run).ends_at.is_some_and(|e| e <= now);
         if over {

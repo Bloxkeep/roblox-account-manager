@@ -966,11 +966,9 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let about = match w.abouts.get(&site) {
         Some(Some(a)) => a.clone(),
         Some(None) => {
-            return div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(note(root.tr("wiki.offline")))
+            return surface().flex().items_center().gap(px(12.)).px(px(16.)).py(px(14.))
+                .child(icon("book", 20., c(FACE)))
+                .child(div().flex_1().min_w_0().text_size(px(T_M)).text_color(c(TEXT_2)).child(root.tr("wiki.offline")))
                 .child(Button::new("wk-retry", root.tr("wiki.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| {
                     let site = r.wiki.site.clone();
                     r.wiki.abouts.remove(&site);
@@ -979,7 +977,8 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 })))
                 .into_any_element();
         }
-        None => return note(root.tr("news.connecting")).into_any_element(),
+        None => return surface().px(px(16.)).py(px(16.)).flex().items_center().gap(px(10.))
+            .child(spinner(16., c(MUTED))).child(root.tr("news.connecting")).into_any_element(),
     };
     let now = view_now(w);
     let kinds = w.kinds.get(&site).cloned();

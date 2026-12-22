@@ -252,13 +252,28 @@ impl App {
             if let Some(hours) = p.roblox_hold_hours.filter(|h| crate::core::roblox_hold::HOURS.contains(h)) {
                 s.roblox_hold_hours = hours;
             }
+            if let Some(name) = p.executor.as_deref().filter(|n| n.chars().count() <= 60) {
+                s.executor = name.trim().to_string();
+            }
+            if let Some(waits) = p.executor_waits {
+                s.executor_waits = waits;
+            }
             if let Some(fast_flags) = p.fast_flags {
                 s.fast_flags = fast_flags;
             }
             if let Some(v) = p.hop_above_players.and_then(|v| i32::try_from(v).ok())
                 && HOP_ABOVE_CHOICES.contains(&v)
             {
+                if s.hop_above_players != v {
+                    self.server_hop.settings_changed();
+                }
                 s.hop_above_players = v;
+            }
+            if let Some(v) = p.hop_interval_minutes.and_then(|v| i32::try_from(v).ok())
+                && bk_base::cmd::HOP_INTERVAL_MINUTES.contains(&v) && s.hop_interval_minutes != v
+            {
+                self.server_hop.settings_changed();
+                s.hop_interval_minutes = v;
             }
             if let Some(v) = p.ram_limit_mb.and_then(|v| i32::try_from(v).ok())
                 && RAM_LIMIT_CHOICES.contains(&v)

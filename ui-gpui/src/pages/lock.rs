@@ -12,6 +12,8 @@ use gpui_kit::component::input::{Input, InputState};
 use crate::{kit::*, shell::Root, theme::*};
 use crate::ask::answer;
 
+mod garland;
+
 #[derive(Default)]
 pub struct Data {
     /// An answer is being waited for, and what the last try came to (the app's words, or this screen's own).
@@ -197,6 +199,7 @@ fn opening(layer: Div, lines: Vec<AnyElement>, sign: Div, ms: f32, window: &Wind
         .child(canvas(|b, _, _| CARD_H.with(|c| c.set(f32::from(b.size.height))), |_, _, _, _| {}).absolute().inset_0())
         .children(chrome)
         .children(edge.into_iter().flatten())
+        .child(garland::layer(((ms - 780.) / 700.).clamp(0., 1.)))
         .child(logo);
     for (i, line) in lines.into_iter().enumerate() {
         // Each .42 s, the first .56 s in, the next every .06 s (six of them).
@@ -413,29 +416,19 @@ pub fn face(id: &str, name: &str, picture: Option<&str>, size: f32, radius: f32,
 /// The faint dots behind the card: one every 26 px, fading out from the middle (the web page's .dots and its mask).
 /// Dots per side of one painted block of the grid.
 const DOT_BLOCK: usize = 4;
-/// Faintness steps a block can take.
-const DOT_LEVELS: usize = 16;
-
 thread_local! {
-    /// A block of dots at each faintness, drawn at the window's pixels (its side in pixels, the pictures).
-    static DOT_TILES: std::cell::RefCell<Option<(u32, Vec<std::sync::Arc<RenderImage>>)>> = const { std::cell::RefCell::new(None) };
+    // One white mask for every opacity level. Only the current DPI is kept.
+    static DOT_TILE: std::cell::RefCell<Option<(u32, std::sync::Arc<RenderImage>)>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The dots' pictures let go once the lock screen is gone (unlocked, they were kept as long as the app ran).
 pub fn let_go(window: &mut Window) {
-    DOT_TILES.with(|t| {
-        if let Some((_, old)) = t.borrow_mut().take() {
-            for o in old {
-                let _ = window.drop_image(o);
-            }
-        }
-    });
+    if let Some((_, old)) = DOT_TILE.with(|t| t.borrow_mut().take()) {
+        let _ = window.drop_image(old);
+    }
 }
 
-/// A block of DOT_BLOCK × DOT_BLOCK dots `side` pixels square, `scale` pixels a point, at faintness `a`.
-fn dot_tile(side: u32, scale: f32, a: f32) -> Option<RenderImage> {
+fn dot_tile(side: u32, scale: f32) -> Option<RenderImage> {
     let mut px_buf = vec![0u8; (side * side * 4) as usize];
-    let alpha = (a * 255.).round().clamp(0., 255.) as u8;
     for i in 0..DOT_BLOCK {
         for j in 0..DOT_BLOCK {
             // Each dot 2 points square around 13 + 26·n, as the grid had them.
@@ -444,7 +437,7 @@ fn dot_tile(side: u32, scale: f32, a: f32) -> Option<RenderImage> {
             for y in y0..y1.min(side) {
                 for x in x0..x1.min(side) {
                     let at = ((y * side + x) * 4) as usize;
-                    px_buf[at..at + 4].copy_from_slice(&[255, 255, 255, alpha]);
+                    px_buf[at..at + 4].copy_from_slice(&[255; 4]);
                 }
             }
         }
@@ -464,22 +457,16 @@ fn dots() -> impl IntoElement {
             let scale = window.scale_factor();
             let block = 26. * DOT_BLOCK as f32;
             let side = (block * scale).round().max(1.) as u32;
-            let tiles = DOT_TILES.with(|t| {
-                let mut t = t.borrow_mut();
-                if t.as_ref().is_none_or(|(s, _)| *s != side) {
-                    if let Some((_, old)) = t.take() {
-                        for o in old {
-                            let _ = window.drop_image(o);
-                        }
+            let Some(tile) = DOT_TILE.with(|t| {
+                let mut slot = t.borrow_mut();
+                if slot.as_ref().is_none_or(|(s, _)| *s != side) {
+                    if let Some((_, old)) = slot.take() {
+                        let _ = window.drop_image(old);
                     }
-                    let made: Option<Vec<_>> = (0..DOT_LEVELS).map(|l| dot_tile(side, scale, 0.11 * (l as f32 + 1.) / DOT_LEVELS as f32).map(std::sync::Arc::new)).collect();
-                    *t = Some((side, made.unwrap_or_default()));
+                    *slot = Some((side, std::sync::Arc::new(dot_tile(side, scale)?)));
                 }
-                t.as_ref().map(|(_, v)| v.clone()).unwrap_or_default()
-            });
-            if tiles.len() != DOT_LEVELS {
-                return;
-            }
+                slot.as_ref().map(|(_, tile)| tile.clone())
+            }) else { return };
             let snap = |v: f32| (v * scale).round() / scale;
             let shown = side as f32 / scale;
             let mut by = 0.;
@@ -491,11 +478,12 @@ fn dots() -> impl IntoElement {
                     let far = ((cx_ - w / 2.).powi(2) + (cy_ - h / 2.).powi(2)).sqrt();
                     let a = 0.11 * (1. - far / reach);
                     if a > 0.004 {
-                        let level = ((a / 0.11 * DOT_LEVELS as f32).round() as usize).clamp(1, DOT_LEVELS) - 1;
                         let x = snap(f32::from(bounds.origin.x) + bx);
                         let y = snap(f32::from(bounds.origin.y) + by);
                         let at = Bounds::new(point(px(x), px(y)), size(px(shown), px(shown)));
-                        let _ = window.paint_image(at, at, Corners::all(px(0.)), tiles[level].clone(), 0, false);
+                        window.with_element_opacity(Some(a), |w| {
+                            let _ = w.paint_image(at, at, Corners::all(px(0.)), tile.clone(), 0, false);
+                        });
                     }
                     bx += block;
                 }
@@ -543,6 +531,7 @@ fn card() -> Div {
         .rounded(px(24.))
         .relative()
         .map(card_ground)
+        .child(garland::layer(1.))
         // (How tall it stands, for what is laid round it: `signature`.)
         .child(canvas(|b, _, _| CARD_H.with(|c| c.set(f32::from(b.size.height))), |_, _, _, _| {}).absolute().inset_0())
         .border_1()
@@ -942,10 +931,10 @@ fn finish(root: &Root, layer: Div, lines: Vec<AnyElement>, intro: Option<f32>, w
     // The screen that played the opening stands as it is (the page's .opened: no second entrance once it is over).
     // Any later one (after a lock): the logo pops out, and the lines under it come in one after another.
     let mut box_ = if root.lock.opened.get() {
-        card().child(img(crate::crisp::logo(72., window)).size(px(72.)))
+        card().child(garland::mascot(crate::crisp::logo(72., window),72.))
     } else {
         let logo = crate::crisp::logo(72. * 1.2, window);
-        card().child(pop_out("lock-logo", 72., move |s| img(logo.clone()).size(px(s)).into_any_element()))
+        card().child(pop_out("lock-logo", 72., move |s| garland::mascot(logo.clone(),s)))
     };
     for (i, line) in lines.into_iter().enumerate() {
         let line = div().w_full().flex().flex_col().items_center().child(line);

@@ -247,11 +247,12 @@ impl App {
                 || client_exe.is_some_and(|e| roblox_installs::is_roblox_own(e) && !roblox_installs::is_vng_client(e)));
         // New windows held on the build before Roblox's update: that one is the Roblox this PC plays, and it isn't the newest.
         if own
-            && let Some(h) = self.roblox_hold().filter(|h| h.on_old(self.hold_hours(), crate::core::roblox_hold::now()))
+            && let Some(h) = self.roblox_hold().filter(|h| h.on_old(self.held_hours(h), crate::core::roblox_hold::now()))
         {
             shown = Some(h.old_version);
             up_to_date = Some(false);
         }
+        let (executors, executor) = self.executor_info();
         RobloxVersionInfo {
             installed: shown,
             latest: latest.as_ref().map(|l| l.version.clone()),
@@ -266,7 +267,7 @@ impl App {
             downloading,
             may_hold,
             hold: own.then(|| self.roblox_hold()).flatten().filter(|h| !h.over(crate::core::roblox_hold::now())).map(|h| {
-                let hours = self.hold_hours();
+                let hours = self.held_hours(&h);
                 let now = crate::core::roblox_hold::now();
                 bk_base::state::BuildHold {
                     old_version: h.old_version.clone(),
@@ -274,8 +275,11 @@ impl App {
                     on_old: h.on_old(hours, now),
                     old_until: h.old_until(hours).filter(|_| h.on_old(hours, now)),
                     back_until: h.back_until(),
+                    waits_for: self.hold_waits_for(&h).filter(|_| h.on_old(hours, now)),
                 }
             }),
+            executors,
+            executor,
         }
     }
 

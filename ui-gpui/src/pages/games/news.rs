@@ -94,7 +94,7 @@ pub(super) fn news(root: &Root, feed: FeedGameDto, width: f32, cx: &mut Context<
     let source = root.games.source.clone().filter(|now| sources.len() > 1 && sources.iter().any(|(i, _)| i == now));
     let mut list: Vec<_> = cards.iter().filter(|c| c.game == id && source.as_deref().is_none_or(|src| c.src == src)).collect();
     list.sort_by_key(|c| std::cmp::Reverse(c.at));
-    let mut tell = div().flex().flex_wrap().items_center().gap(px(16.)).child(alerts(root, &feed, cx));
+    let mut tell = surface().px(px(12.)).py(px(9.)).flex().flex_wrap().items_center().gap(px(16.)).child(alerts(root, &feed, cx));
     if sources.len() > 1 {
         let mut seg = div().flex().flex_wrap().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(RAISED));
         let all: Vec<(Option<String>, String)> = std::iter::once((None, root.tr("news.all"))).chain(sources.iter().map(|(i, t)| (Some(i.clone()), t.clone()))).collect();
@@ -191,7 +191,9 @@ pub(super) fn news_card(root: &Root, post: &bk_base::events::FeedCard, n: usize,
         .gap(px(10.))
         .rounded(px(R_L))
         .map(|d| {
-            if rich() {
+            if crate::theme::glass_blocks() {
+                glass_ground(d, R_L).border_1().border_color(if is_new { c(FACE) } else { glass_edge().0 })
+            } else if rich() {
                 let (ground, line) = block_tones();
                 d.bg(ground).border_1().border_color(if is_new { game_ink().unwrap_or(ca(TEXT, 0.25)) } else { line }).shadow(block_edge())
             } else {

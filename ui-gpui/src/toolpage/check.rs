@@ -148,6 +148,17 @@ fn post_click(child: isize, x: f32, y: f32, s: f32) {
     }
 }
 
+fn post_drag(child: isize, from: (f32, f32), to: (f32, f32), scale: f32) {
+    let at = |(x, y): (f32, f32)| (((y * scale) as isize) << 16) | ((x * scale) as isize & 0xffff);
+    // SAFETY: only posted to this test fixture's own GPUI child.
+    unsafe {
+        PostMessageW(child as HWND, WM_MOUSEMOVE, 0, at(from));
+        PostMessageW(child as HWND, WM_LBUTTONDOWN, 1, at(from));
+        PostMessageW(child as HWND, WM_MOUSEMOVE, 1, at(((from.0 + to.0) / 2., (from.1 + to.1) / 2.)));
+        PostMessageW(child as HWND, WM_LBUTTONUP, 0, at(to));
+    }
+}
+
 fn post_key(child: isize, vk: usize) {
     // SAFETY: posted to our own face's window; first, as the core does when its window is activated, the face is told.
     unsafe {
@@ -192,7 +203,7 @@ fn cases() -> Vec<Case> {
                 { "name": "zones", "label": "Zones", "kind": "list", "tab": "Extra", "value": ["A"], "choices": ["A", "B", "C"], "shown": "1 of 3" }
             ]
         },
-        "now": { "state": "ready", "runs": [], "counters": { "kills": 12 }, "startedAt": null, "lastError": null, "editingAreas": false, "hotkeysOn": true, "hasGame": true, "hasWindow": true, "recording": null, "undoable": false, "changed": true },
+        "now": { "targets": ["Nova", "Luma", "Cloud"], "choices":[["A","Nova"],["B","Luma"],["C","Cloud"]], "state": "ready", "runs": [], "counters": { "kills": 12 }, "startedAt": null, "lastError": null, "editingAreas": false, "hotkeysOn": true, "hasGame": true, "hasWindow": true, "recording": null, "undoable": false, "changed": true },
         "pill": false, "language": "en"
     });
     vec![
@@ -229,7 +240,19 @@ fn cases() -> Vec<Case> {
             see_through: false,
             poke: None,
         },
-        Case { kind: "panel", name: "panel", data: panel.clone(), size: (360., 200.), sized: true, other_thread: false, see_through: false, poke: Some((Poke::Click(120., 68.), "run")) },
+        Case {
+            kind: "panel", name:"panel-paused",
+            data: {
+                let mut v=panel.clone();
+                v["now"]["state"]=json!("paused");
+                v["now"]["manualPause"]=json!(true);
+                v["now"]["currentStep"]=json!(7);
+                v
+            },
+            size:(360.,200.),sized:true,other_thread:false,see_through:false,poke:None
+        },
+        Case {kind:"panel", name:"panel-settings",data:panel.clone(),size:(360.,200.),sized:true,other_thread:false,see_through:false,poke:None},
+        Case { kind: "panel", name: "panel", data: panel.clone(), size: (360., 200.), sized: true, other_thread: false, see_through: false, poke: Some((Poke::Click(240., 29.), "run")) },
         Case {
             kind: "panel",
             name: "panel-pill",
@@ -248,6 +271,17 @@ fn cases() -> Vec<Case> {
             kind: "overlay",
             name: "overlay",
             data: json!({ "mode": "edit", "name": "Auto farm", "language": "en", "dots": [{ "step": 0, "x": 0.3, "y": 0.4 }, { "step": 1, "x": 0.6, "y": 0.55 }],
+                "areas": [{ "name": "hp", "label": "Health bar", "colour": "#22c55e", "rect": { "x": 0.1, "y": 0.7, "w": 0.3, "h": 0.1 } }] }),
+            size: (800., 500.),
+            sized: false,
+            other_thread: false,
+            see_through: true,
+            poke: Some((Poke::Key(0x1B), "done")),
+        },
+        Case {
+            kind: "overlay",
+            name: "areas",
+            data: json!({ "mode": "areas", "name": "Auto farm", "language": "en", "dots": [],
                 "areas": [{ "name": "hp", "label": "Health bar", "colour": "#22c55e", "rect": { "x": 0.1, "y": 0.7, "w": 0.3, "h": 0.1 } }] }),
             size: (800., 500.),
             sized: false,
@@ -339,7 +373,8 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
                                 bk_base::page_msg::PageMsg::Size { w, h, vw, vh, .. } => sizes.push(tool_page::drawn(w, h, vw, vh)),
                                 act @ bk_base::page_msg::PageMsg::Act(_) => {
                                     let v = serde_json::to_value(&act).unwrap_or_default();
-                                    acts.push(v["args"]["what"].as_str().unwrap_or("").to_string());
+                                    let what = v["args"]["what"].as_str().unwrap_or("");
+                                    acts.push(if matches!(what, "area" | "draw") { v["args"].to_string() } else { what.to_string() });
                                 }
                                 _ => {}
                             },
@@ -387,7 +422,7 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
                             read(&inbox, &mut child, &mut sizes, &mut acts);
                         }
                         say(fits(&sizes), format!("given {gw}x{gh} (scale {s}); drawn again after {ms} ms: {:?}", sizes.last()), &mut lines);
-                        let want = if case.kind == "dialog" { 460 } else { 360 };
+                        let want = if case.kind == "dialog" { 460 } else if case.name == "panel-pill" { 260 } else { 360 };
                         say(w == want, format!("as wide as its own design ({want}): {w}"), &mut lines);
                     }
                 } else {
@@ -396,6 +431,69 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
                     say(fits, format!("drawn at the window's size {:?} (window {}x{} at scale {s})", sizes.last(), cw, chh), &mut lines);
                 }
                 cx.background_executor().timer(Duration::from_millis(400)).await;
+                if case.name=="panel-settings" {
+                    post_click(child,333.,84.,s);
+                    cx.background_executor().timer(Duration::from_millis(250)).await;
+                    read(&inbox,&mut child,&mut sizes,&mut acts);
+                    if let Some(&(w,h,_,vh))=sizes.last() {
+                        say(h>vh, format!("Settings opened: {h} vs {vh}"),&mut lines);
+                        unsafe { SetWindowPos(parent as HWND,std::ptr::null_mut(),0,0,(w as f32*s).ceil() as i32,(h as f32*s).ceil() as i32,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE); }
+                        tool_page::fit(parent,child,false);
+                        cx.background_executor().timer(Duration::from_millis(350)).await;
+                    }
+                }
+                // Optional local visual test. Only the fixture is moved or clicked. The game keeps focus.
+                if matches!(case.name, "panel-pill" | "areas") && std::env::var_os("BLOXKEEP_TEST_HUD").is_some() {
+                    use crate::core::{roblox_processes,win_form,win_kit::{Rect,Size},panel_window};
+                    let mut seen=0;
+                    let mut last=None;
+                    let mut visible=false;
+                    for _ in 0..200 {
+                        let game=win_form::foreground_window();
+                        let pid=win_form::window_pid(game) as i32;
+                        if last.is_none() && game!=0 && roblox_processes::get_player_pids().contains(&pid) {
+                            last=Some((game,pid));
+                        }
+                        let show=last==Some((game,pid)) && !win_form::is_iconic(game);
+                        if show {
+                            let g=Rect::at(win_form::client_origin(game),win_form::client_size(game));
+                            let (w,h)=client(parent);
+                            let r=panel_window::by_game(Some(g),Size::new(w,h),&[]);
+                            // SAFETY: only positions our own non-activating popup.
+                            unsafe { SetWindowPos(parent as HWND,windows_sys::Win32::UI::WindowsAndMessaging::HWND_TOPMOST,r.x,r.y,w,h,SWP_NOACTIVATE); }
+                            if g.contains_rect(win_form::bounds(parent)) && win_form::foreground_window()==game {seen+=1;}
+                        }
+                        if show!=visible {
+                            visible=show;
+                            let hide=i32::from(!show);
+                            unsafe {DwmSetWindowAttribute(parent as HWND,DWMWA_CLOAK as _,&hide as *const i32 as *const _,4);}
+                        }
+                        cx.background_executor().timer(Duration::from_millis(50)).await;
+                        if seen>=80 {break;}
+                    }
+                    say(seen>=40,format!("HUD inside Roblox with game focus for {seen} samples"),&mut lines);
+                }
+                if case.kind == "overlay" {
+                    let draw = if case.name == "areas" { "area" } else { "draw" };
+                    for (label, from, to, what, expected) in [
+                        ("move", (160., 370.), (240., 320.), "area", [0.2, 0.6, 0.3, 0.1]),
+                        ("resize", (400., 350.), (480., 400.), "area", [0.2, 0.6, 0.4, 0.2]),
+                        ("reverse drag", (720., 250.), (560., 100.), draw, [0.7, 0.2, 0.2, 0.3]),
+                    ] {
+                        acts.clear();
+                        post_drag(child, from, to, s);
+                        for _ in 0..30 {
+                            cx.background_executor().timer(Duration::from_millis(20)).await;
+                            read(&inbox, &mut child, &mut sizes, &mut acts);
+                            if !acts.is_empty() { break; }
+                        }
+                        let v: serde_json::Value = serde_json::from_str(acts.first().map(String::as_str).unwrap_or("")).unwrap_or_default();
+                        let ok = acts.len() == 1 && v["what"] == what && (what == "draw" || v["name"] == "hp")
+                            && ["x", "y", "w", "h"].into_iter().zip(expected).all(|(k, n)| (v[k].as_f64().unwrap_or(-1.) - n).abs() < 0.004);
+                        say(ok, format!("{} {label} -> {acts:?}", case.name), &mut lines);
+                    }
+                    acts.clear();
+                }
                 let shot = out.join(format!("{}.png", case.name));
                 match picture(parent, &shot) {
                     Some((black, centre)) => {

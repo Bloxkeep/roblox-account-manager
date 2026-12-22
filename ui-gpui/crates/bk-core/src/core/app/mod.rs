@@ -44,6 +44,7 @@ pub mod hotkeys;
 pub mod installs;
 pub mod join_player;
 pub mod latest;
+pub mod weao;
 pub mod launching;
 pub mod macros;
 pub mod memory;
@@ -61,6 +62,7 @@ pub mod presence;
 pub mod presets;
 pub mod processes;
 pub mod recap;
+pub mod replay;
 pub mod remote_stats;
 pub mod rejoin;
 pub mod rejoin_place;
@@ -114,6 +116,7 @@ pub struct App {
     pub installs: installs::InstallsState,
     pub join_player: join_player::JoinPlayerState,
     pub latest: latest::LatestState,
+    pub weao: weao::WeaoState,
     pub launching: launching::LaunchingState,
     pub macros: macros::MacrosState,
     pub memory: memory::MemoryState,

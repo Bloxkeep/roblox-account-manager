@@ -562,6 +562,7 @@ impl App {
             launch_delay_seconds: s.launch_delay_seconds,
             // (Missing in the C# too, whose page kept its own copy: the chips here read the state, and went back to Off.)
             hop_above_players: s.hop_above_players,
+            hop_interval_minutes: s.hop_interval_minutes,
             rejoin_wait_seconds: s.rejoin_wait_seconds,
             rejoin_same_server: s.rejoin_same_server,
             memory_warnings: s.memory_warnings,
@@ -574,6 +575,8 @@ impl App {
             own_roblox_links: crate::core::roblox_links::shown(),
             roblox_update_when: s.roblox_update_when.clone(),
             roblox_hold_hours: s.roblox_hold_hours,
+            executor: s.executor.clone(),
+            executor_waits: s.executor_waits,
             fast_flags: s.fast_flags,
             ram_limit_mb: s.ram_limit_mb,
             ram_limit_open: s.ram_limit_open,

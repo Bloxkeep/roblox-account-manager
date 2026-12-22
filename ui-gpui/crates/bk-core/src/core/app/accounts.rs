@@ -1222,6 +1222,7 @@ impl App {
         let checking = crate::core::base::Busy::set(&self.controller.checking);
         self.push_state();
         // Roblox and Roblox VNG sign in apart: one accepted on Roblox says nothing of VNG's service (review, 2026-10-30).
+        let checking_route = super::presence::Route::current();
         let st = CheckRun {
             queue: RefCell::new(accounts.iter().copied().collect()),
             ok: Cell::new(0),
@@ -1346,11 +1347,17 @@ impl App {
                 if account.cookie != cookie {
                     continue;
                 }
+                // A success before a VPN or adapter switch cannot validate a rejection after it.
+                if checking_route.changed() {
+                    st.failed.set(st.failed.get() + 1);
+                    log::note("Sign-in check: network route changed during batch, saved state unchanged.");
+                    continue;
+                }
                 let up_here = st.accepted_in.borrow().contains(&account.realm);
                 if up_here && let Some(a) = vault.data().accounts.iter_mut().find(|a| a.id == id) {
                     a.cookie_valid = Some(false);
                 }
-                if up_here || self.confirm_signed_out(id, &Cancel::new(), false).await {
+                if up_here || self.confirm_on_route(id, &Cancel::new(), false, checking_route).await {
                     bad += 1;
                 } else {
                     st.failed.set(st.failed.get() + 1);

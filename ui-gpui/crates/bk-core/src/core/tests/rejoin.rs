@@ -339,6 +339,63 @@ pub async fn run(c: &mut Checks, dir: &str) {
     app.controller.running.borrow_mut().clear();
     r.clear_queue();
     r.clear_closing();
+    off_drops(c, &r).await;
+}
+
+/// Windows that drop while Auto-rejoin is off: left open, and the person told once per drop, in one message for those
+/// that fell together.
+async fn off_drops(c: &mut Checks, r: &R) {
+    let app = &r.app;
+    let started = app.relaunch.started.replace(now().plus_secs(-3600.0));
+    let accounts: Vec<Account> = (1..=3).map(|n| Account { username: format!("Off{n}"), user_id: 900 + n, cookie: "c".into(), cookie_valid: Some(true), ..Default::default() }).collect();
+    let _ = app.vault_mut(|d| d.accounts.extend(accounts.iter().cloned()));
+    let drop_at = |n: usize, status: &str, at: Stamp| {
+        let pid = 779000 + n as i32;
+        let mut tail = crate::core::roblox_log_watcher::Tail::new(format!("stand-in-{pid}.log"), pid);
+        tail.state = Some(ClientState::new(status, Some(PLACE), Some("job-1".into()), Some(277), at));
+        app.controller.logs.borrow_mut().tails.insert(pid, tail);
+        let launch = Rc::new(PendingLaunch::new(accounts[n].id, HashSet::new(), now().plus_secs(-600.0), game(PLACE), false, None));
+        app.controller.running.borrow_mut().insert(accounts[n].id, (pid, launch));
+    };
+    r.told();
+    drop_at(0, "disconnected", now().plus_secs(-10.0));
+    r.tick().await;
+    let early = r.told();
+    c.check("Auto-rejoin off, dropped 10 s ago: nothing said yet, Roblox may bring it back", early.is_none(), &early);
+    drop_at(0, "ingame", now());
+    r.tick().await;
+    c.check("…back in its game by itself: nothing said", r.told().is_none(), ());
+    let fell = now().plus_secs(-35.0);
+    drop_at(0, "disconnected", fell);
+    drop_at(1, "disconnected", now().plus_secs(-20.0));
+    drop_at(2, "disconnected", now().plus_secs(-5000.0));
+    r.tick().await;
+    let both = r.told();
+    c.check(
+        "two that dropped together: one message with both, not the one from before this run",
+        both.as_deref().is_some_and(|t| t.contains("Off1") && t.contains("Off2") && !t.contains("Off3") && t.contains("Auto-rejoin is off")),
+        &both,
+    );
+    c.check("…and no window closed", (0..3).all(|n| app.close_desk.closing_of(779000 + n).is_none()), ());
+    r.tick().await;
+    let twice = r.told();
+    c.check("…said once", twice.is_none(), &twice);
+    drop_at(0, "disconnected", now().plus_secs(-31.0));
+    r.tick().await;
+    let next = r.told();
+    c.check("a later drop of the same window is said again", next.as_deref() == Some("Off1 isn't rejoined: it was disconnected, and Auto-rejoin is off."), &next);
+    let alert = r.alert_title("drop", "{0} isn't rejoined: it was disconnected, and Auto-rejoin is off.", vec!["Off1".into()], next.as_deref().unwrap_or_default());
+    c.check("…on Discord too, not as rejoining", alert.title == "Disconnected, not rejoining", &alert.title);
+    app.update_account(accounts[1].id, |a| a.auto_rejoin = true);
+    drop_at(0, "ingame", now());
+    drop_at(1, "disconnected", now().plus_secs(-40.0));
+    r.tick().await;
+    let on = r.told();
+    c.check("with Auto-rejoin on: rejoined, not told it is off", app.close_desk.closing_of(779001).is_some() && !on.as_deref().unwrap_or_default().contains("is off"), &on);
+    app.controller.running.borrow_mut().clear();
+    r.clear_queue();
+    r.clear_closing();
+    app.relaunch.started.set(started);
 }
 
 async fn body(c: &mut Checks, r: &mut R) {

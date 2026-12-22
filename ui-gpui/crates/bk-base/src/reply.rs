@@ -78,6 +78,7 @@ pub enum CommandReply {
     GameDetails(GameDetails),
     GameCodes(GameCodes),
     RecapData(RecapData),
+    ReplayData(ReplayData),
     PlayStats(PlayStats),
     RecapMonths(Vec<RecapMonth>),
     Json(serde_json::Value),
@@ -255,6 +256,9 @@ pub struct ActivityRow {
     pub game: Option<String>,
     #[serde(default)]
     pub icon_url: Option<String>,
+    /// The executor it was about (WEAO's word on it), by name.
+    #[serde(default)]
+    pub executor: Option<String>,
     /// The stay it began or ended: how long it lasted (or has lasted so far, while `playing`), in seconds.
     #[serde(default)]
     pub played_secs: Option<i64>,
@@ -978,6 +982,31 @@ pub struct LongestStay {
     pub game: Option<String>,
 }
 
+/// replay: Roblox's yearly Replay of the accounts that have one, in the accounts' order.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReplayData {
+    /// The year they are of (0: none known).
+    pub year: i32,
+    pub accounts: Vec<ReplayAccount>,
+    /// Accounts Roblox has no Replay for, and those it can't be asked for (signed out, banned, Roblox VNG's).
+    pub without: i64,
+    pub unasked: i64,
+    /// Roblox is being asked now, and for how many accounts still.
+    pub asking: bool,
+    pub left: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReplayAccount {
+    pub id: Guid,
+    pub label: String,
+    pub user_id: i64,
+    pub avatar_url: Option<String>,
+    pub story: crate::replay::ReplayStory,
+}
+
 /// recap: one local month's figures (stays counted for their part inside it), and the months there are.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1217,6 +1246,7 @@ native! {
     RobloxSession: RobloxSession,
     PlayStats: PlayStats,
     RecapData: RecapData,
+    ReplayData: ReplayData,
     RecapMonths: Vec<RecapMonth>,
     GameCodes: GameCodes,
     GameDetails: GameDetails,

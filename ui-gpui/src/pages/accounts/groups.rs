@@ -183,7 +183,7 @@ fn panel(root: &Root, key: &'static str, filter: bool, cx: &mut Context<Root>) -
                 .flex()
                 .items_start()
                 .gap(px(8.))
-                .child(div().pt(px(3.)).flex_none().child(icon("check", 13., c(MUTED))))
+                .child(div().pt(px(3.)).flex_none().child(icon("info", 13., c(MUTED))))
                 .child(div().min_w_0().flex_1().text_size(px(T_S)).line_height(px(18.)).text_color(c(TEXT_2)).child(root.tr("grp.hint"))),
         );
     }

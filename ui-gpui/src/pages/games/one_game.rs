@@ -33,9 +33,9 @@ pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut C
         }
     }
 
-    // The page's parts as a row of choices at a toolbar's height, the one shown a yellow block (the Accounts page's
-    // filters): no underline under a tab.
-    let mut tabs = div().flex().flex_wrap().items_center().gap(px(4.)).p(px(4.)).rounded(px(R_M + 4.)).bg(block_ground());
+    // The tab track has its own surface so the labels stay legible over illustrated themes.
+    let compact = inner < 1080.;
+    let mut tabs = div().min_w_0().flex().flex_wrap().items_center().gap(px(3.));
     for (t, icon_name, label, count) in [
         (Tab::Overview, "info", root.tr("gp.overview"), 0),
         (Tab::News, "news", root.tr("games.news"), game.map(unread).unwrap_or(0)),
@@ -56,7 +56,7 @@ pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut C
             continue;
         }
         tabs = tabs.child(
-            tab_button(t, icon_name, label, tab == t)
+            tab_button(t, icon_name, label, tab == t, compact)
                 .when(count > 0, |d| d.child(chip_count(count as usize, tab == t)))
                 .on_click(cx.listener(move |r, _, _, cx| {
                     r.games.tab = t;
@@ -64,14 +64,8 @@ pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut C
                 })),
         );
     }
-    let only_overview = !has_news && !has_prices && place <= 0;
-    // The tabs in their track at the left, the page's keys at the right.
-    let tabs = div()
-        .mx(px(PAGE_X))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(12.))
+    let only_overview = !has_news && !has_prices && !has_wiki && place <= 0;
+    let tabs = surface().mx(px(PAGE_X)).p(px(6.)).flex().items_center().justify_between().gap(px(10.))
         .child(if only_overview { div() } else { tabs })
         .child(page_keys(root, game, &open, &name, place, cx));
 
@@ -90,13 +84,13 @@ pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut C
                 let asked = root.games.codes.get(&place).is_some_and(Option::is_some);
                 surface()
                     .px(px(22.))
-                    .py(px(34.))
+                    .py(px(17.))
                     .flex()
-                    .flex_col()
                     .items_center()
-                    .gap(px(10.))
-                    .child(icon("gift", 26., c(DIM)))
-                    .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr(if asked { "gc.none" } else { "gc.finding" })))
+                    .gap(px(12.))
+                    .child(icon("gift", 20., c(FACE)))
+                    .when(!asked, |d| d.child(spinner(14., c(MUTED))))
+                    .child(div().text_size(px(T_M)).text_color(c(TEXT_2)).child(root.tr(if asked { "gc.none" } else { "gc.finding" })))
             })
             .into_any_element(),
     };
@@ -113,7 +107,7 @@ pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut C
         div()
             .flex()
             .flex_col()
-            .gap(px(18.))
+            .gap(px(12.))
             .pb(px(28.))
             // (Made only near the view: scrolled down to the servers, it was made again on every frame of the scroll.
             // Kept made while one of its menus is open or its link box has the keys.)
@@ -121,14 +115,14 @@ pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut C
                 let sig = crate::near::sig((open.id.as_str(), width.to_bits()));
                 let keep = root.games.region_menu || root.gpv.menu || root.games.switching;
                 let focus = root.games.link_box.as_ref().map(|e| e.read(cx).focus_handle(cx));
-                crate::near::away_in(&root.games.page_scroll, "gm-hero", sig, keep, focus, || hero(root, all, game, details, &open, &name, place, width, cx).into_any_element())
+                crate::near::away_in(&root.games.page_scroll, "gm-hero", sig, keep, focus, || hero(root, all, game, details, &open, &name, place, width, tab, cx).into_any_element())
             })
             .children(details.and_then(|d| community_panel(root, d.creator_group_id.unwrap_or(0), cx))
                 .map(|panel| div().px(px(PAGE_X)).child(panel)))
             .when_some(root.games.picking.as_ref().filter(|(g, _)| *g == open.id).map(|(_, p)| p.clone()), |d, ticked| {
                 d.child(div().px(px(PAGE_X)).child(join(root, place, ticked, inner, cx)))
             })
-            .child(tabs)
+            .when(!only_overview || game.is_some_and(|g| g.added), |d| d.child(tabs))
             .child(div().px(px(PAGE_X)).child(content)),
     ))
 }
@@ -721,7 +715,7 @@ pub(super) fn join_account(i: usize, account: &AccountDto, ticked: &HashSet<Stri
         })
 }
 
-pub(super) fn tab_button(t: Tab, icon_name: &'static str, label: String, on: bool) -> Hot {
+pub(super) fn tab_button(t: Tab, icon_name: &'static str, label: String, on: bool, compact: bool) -> Hot {
     let id = match t {
         Tab::Overview => "gt-overview",
         Tab::News => "gt-news",
@@ -733,7 +727,7 @@ pub(super) fn tab_button(t: Tab, icon_name: &'static str, label: String, on: boo
         Tab::Codes => "gt-codes",
     };
     // (The tab shown: a Bloxkeep-yellow block in the row's dark track, as every chosen chip of the app is.)
-    let base = hot(id).h(px(TOOL_H)).px(px(14.)).flex().flex_none().items_center().gap(px(8.)).rounded(px(R_M)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
+    let base = hot(id).h(px(34.)).px(px(if compact { 8. } else { 12. })).flex().flex_none().items_center().gap(px(6.)).rounded(px(R_M)).text_size(px(if compact { T_S } else { T_M })).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
     let base = if on { base.tones(c(FACE), c(FACE_HI)).text_color(c(INK)) } else { base.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).text_color(c(TEXT_2)) };
     // (The row's own icons: Lucide's, in assets/icons/tab, for this row only; the rail and the rest of the app keep
     // Bloxkeep's set.)
@@ -746,8 +740,8 @@ pub(super) fn tab_button(t: Tab, icon_name: &'static str, label: String, on: boo
 pub(super) fn switcher(root: &Root, all: &[Game], open: &Open, name: &str, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // The title belongs to the experience, while wiki artwork belongs on its own tab.
     let own = all.iter().find(|g| g.id == open.id).and_then(|g| icon_of(root, g)).or_else(|| crate::pages::home::look(root, open.place, "icon").map(str::to_string));
-    let title = div().min_w_0().text_size(px(if width < 900. { 32. } else { 42. })).font_weight(FontWeight::BOLD)
-        .line_height(px(50.)).truncate().child(game_name(name.to_string(), own.as_deref(), cx));
+    let title = div().min_w_0().text_size(px(if width < 900. { 24. } else { 30. })).font_weight(FontWeight::BOLD)
+        .line_height(px(if width < 900. { 30. } else { 36. })).truncate().child(game_name(name.to_string(), own.as_deref(), cx));
     if !all.iter().any(|g| g.id != open.id) {
         return title.into_any_element();
     }
@@ -846,7 +840,7 @@ pub(super) fn switcher(root: &Root, all: &[Game], open: &Open, name: &str, width
             }))
             .when_some(root.games.switch_q.as_ref(), |d, e| d.child(div().p(px(4.)).child(field(e, Some("search")).h(px(34.)))))
             .child(rows);
-        wrap = wrap.child(popup(PopAt::BelowLeft(50.), "gm-switch-pop", on, menu));
+        wrap = wrap.child(popup(PopAt::BelowLeft(40.), "gm-switch-pop", on, menu));
     }
     wrap.into_any_element()
 }
@@ -861,11 +855,6 @@ pub(super) fn strip_per(width: f32) -> usize {
         1
     }
 }
-
-/// The room between two pictures of the strip.
-pub(super) const STRIP_GAP: f32 = 4.;
-/// How far the head (icon, name, Play) reaches under the pictures, onto the panel.
-pub(super) const HEAD_DROP: f32 = 18.;
 
 /// Yours in the game now (their ids), from the Overview's rows.
 pub(super) fn mine_in_now(root: &Root, place: i64) -> Vec<String> {
@@ -885,19 +874,13 @@ pub(super) fn mine_in_now(root: &Root, place: i64) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The game on its own pictures (the game pages users showed us): its pictures abreast across the top, each whole at
-/// 16:9, melting into the panel at the foot and the left; its icon, name and figures over the foot with Play at the
-/// right; under it Join friends, Last server and Copy link.
+/// Keep the artwork, title and play controls in one frame. All text sits on a theme surface.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&GameDetails>, open: &Open, name: &str, place: i64, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
-    let per = strip_per(width);
-    // A panel of glass (a picture theme, Sunset) is no ground to melt into: a shade toward the panel's colour stood
-    // there as a slab with a hard foot, and the name over a bright picture couldn't be read. There the pictures are
-    // one band, side by side with no gap in one round frame, nothing shaded, and the name and Play stand under it.
-    let glass = c(PANEL).a < 1. || crate::theme::frosted() || crate::theme::backdrop().is_some();
-    let (strip_w, gap) = if glass { (width - 2. * PAGE_X, 0.) } else { (width, STRIP_GAP) };
-    let pic_w = ((strip_w - gap * (per as f32 - 1.)) / per as f32).floor();
-    let strip_h = (pic_w * 9. / 16.).round();
+pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Option<&GameDetails>, open: &Open, name: &str, place: i64, width: f32, tab: Tab, cx: &mut Context<Root>) -> impl IntoElement {
+    let strip_w = width - 2. * PAGE_X;
+    let per = strip_per(strip_w);
+    let gap = 2.;
+    let pic_w = (strip_w - gap * (per as f32 - 1.)) / per as f32;
     let badge = crate::pages::home::look(root, place, "icon").map(str::to_string)
         .or_else(|| game.and_then(|g| g.icon.clone()))
         .or_else(|| details.and_then(|d| d.icon_url.clone()).filter(|u| !u.is_empty()));
@@ -923,15 +906,14 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
     let at = if root.games.strip.0 == place { root.games.strip.1.min(pages - 1) } else { 0 };
     // (The last page shows the last few whole, not one picture beside empty room.)
     let first = (at * per).min(slots.len().saturating_sub(per));
-    // Fewer than a row: they stand at the right, each at its own 16:9 (a picture is never blown up past its size).
-    // On glass there is no shade to fill the room left of them: there the few share the whole row (a lone cover was a
-    // card at the right with empty glass beside it), cut to the row's height.
+    // Do not reserve an empty gallery for a game without media. Back and Favourite stay available.
     let few = slots.len().clamp(1, per);
-    let cell_w = if glass && few < per { ((strip_w - gap * (few as f32 - 1.)) / few as f32).floor() } else { pic_w };
+    let cell_w = (strip_w - gap * (few as f32 - 1.)) / few as f32;
+    let strip_h = if slots.is_empty() { 50. } else { (pic_w * 9. / 16.).round() };
     let mut row = div().absolute().inset_0().flex().justify_end().gap(px(gap));
     for slot in slots.iter().skip(first).take(per) {
         // (Its ground only under a picture still coming in; room with no picture stays the panel.)
-        let cell = div().w(px(cell_w)).h_full().flex_none().relative().overflow_hidden().bg(if glass { ca(WHITE, 0.04) } else { ground.map(|t| ca(t, 0.35)).unwrap_or(ca(WHITE, 0.04)) });
+        let cell = div().w(px(cell_w)).h_full().flex_none().relative().overflow_hidden().bg(ground.map(|t| ca(t, 0.35)).unwrap_or(ca(WHITE, 0.04)));
         row = row.child(match slot {
             Slot::Clip => {
                 let video = clip.cloned();
@@ -951,14 +933,7 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
         .left_0()
         .right_0()
         .h(px(strip_h))
-        .map(|d| if glass { d.rounded(px(R_L)).overflow_hidden() } else { d.rounded_t(px(R_PANEL)).overflow_hidden() })
-        .child(row)
-        // The foot and the left melt into the panel, where the name and Play stand; the rest of the pictures stays
-        // whole and sharp.
-        .when(!glass, |d| {
-            d.children(crate::pages::home::shade(0., PANEL, 0., 0.62, 1., (0., 0.)))
-                .children(crate::pages::home::shade(90., PANEL, 0., 0.45, 0.6, (0., 0.)))
-        });
+        .rounded_t(px(R_L)).overflow_hidden().child(row);
 
     // Back to where the game was opened from, at the pictures' top left.
     let back = Button::new("gm-back", root.tr(match (root.games.back_to, root.games.home_library) {
@@ -983,16 +958,16 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
 
     // At the top right: which page of the pictures (a dot each, the one shown long and yellow), and Favourite with
     // how many have, pressed for the account.
-    let plate = || div().h(px(30.)).flex().items_center().rounded(px(R_M)).bg(gpui_kit::hsla(0., 0., 0., 0.5));
+    let plate_color = |a| gpui_kit::hsla(0., 0., if crate::theme::light() { 1. } else { 0. }, a);
+    let plate = || div().h(px(30.)).flex().items_center().rounded(px(R_M)).bg(plate_color(0.74));
     let dots = (pages > 1).then(|| {
-        plate().px(px(10.)).gap(px(6.)).children((0..pages).map(|i| {
+        plate().px(px(6.)).gap(px(1.)).children((0..pages).map(|i| {
             let on = i == at;
             div()
                 .id(("gm-dot", i))
-                .h(px(6.))
-                .w(px(if on { 18. } else { 6. }))
-                .rounded_full()
-                .bg(if on { c(FACE) } else { on_picture(0.45) })
+                .h(px(28.)).px(px(4.)).flex().items_center()
+                .child(div().w(px(if on { 18. } else { 6. })).h(px(6.)).rounded_full()
+                    .bg(if on { c(FACE) } else { on_picture(0.65) }))
                 .cursor_pointer()
                 .on_click(cx.listener(move |r, _, _, cx| {
                     r.games.strip = (place, i);
@@ -1009,7 +984,7 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
             .px(px(10.))
             .gap(px(6.))
             .cursor_pointer()
-            .hover(|d| d.bg(gpui_kit::hsla(0., 0., 0., 0.65)))
+            .hover(|d| d.bg(plate_color(0.9)))
             .text_size(px(T_S))
             .font_weight(FontWeight::SEMIBOLD)
             .font_features(tnum())
@@ -1020,7 +995,7 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
             .on_click(cx.listener(move |r, _, _, cx| set_mine(r, place, universe, None, cx)))
     });
 
-    // Under the name, one line: who makes it, how many like it, how many play it, and yours in it.
+    // Overview has its own vote and player counts. Keep those figures in the header on other tabs.
     let mut facts: Vec<AnyElement> = Vec::new();
     if let Some(d) = details {
         let creator = d.creator.as_str();
@@ -1046,10 +1021,10 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
                 author.into_any_element()
             });
         }
-        if let Some(pct) = d.liked() {
+        if tab != Tab::Overview && let Some(pct) = d.liked() {
             facts.push(div().flex().items_center().gap(px(5.)).text_color(c(OK)).font_weight(FontWeight::SEMIBOLD).child(icon("like", 15., c(OK))).child(format!("{pct:.0}%")).into_any_element());
         }
-        if let Some(n) = Some(d.playing).filter(|n| *n >= 0) {
+        if tab != Tab::Overview && let Some(n) = Some(d.playing).filter(|n| *n >= 0) {
             facts.push(div().child(root.i18n.tv("gp.nPlaying", &[("n", &short_count(n))])).into_any_element());
         }
     }
@@ -1063,13 +1038,26 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
     if let Some(g) = game.filter(|g| g.playing > 0) {
         facts.push(div().child(root.i18n.tv("gp.nPcs", &[("n", &thousands(g.playing))])).into_any_element());
     }
-    let mut line = div().flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(T_M + 1.)).text_color(c(TEXT_2)).font_features(tnum());
-    for (i, f) in facts.into_iter().enumerate() {
-        if i > 0 {
-            line = line.child(sep());
-        }
-        line = line.child(f);
+    if let Some((ago, message)) = details.and_then(|d| fresh(root, d)) {
+        use gpui_kit::component::WindowExt as _;
+        let title = root.tr("gp.updated");
+        let close = root.tr("common.close");
+        let tip = SharedString::from(message.clone());
+        facts.push(hot("gm-fresh").flex().items_center().gap(px(5.)).cursor_pointer().tab_index(0)
+            .rounded(px(R_S)).px(px(7.)).py(px(3.)).bg(ca(WARN, 0.11)).text_color(c(WARN))
+            .child(icon("refresh", 13., c(WARN))).child(format!("{title} · {ago}")).child(icon("info", 13., c(WARN)))
+            .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+            .on_click(move |_, window, cx| {
+                let (title, close, message) = (title.clone(), close.clone(), message.clone());
+                window.open_dialog(cx, move |dialog, _, _| {
+                    framed(dialog, title.clone(), close.clone(), |_, w, cx| w.close_dialog(cx))
+                        .w(px(430.)).centered()
+                        .child(dialog_body(div().w_full().text_size(px(T_L)).line_height(px(22.)).text_color(c(TEXT_2)).child(message.clone())))
+                });
+            }).into_any_element());
     }
+    let line = div().flex().flex_wrap().items_center().gap_x(px(15.)).gap_y(px(5.))
+        .text_size(px(T_S + 0.5)).text_color(c(TEXT_2)).font_features(tnum()).children(facts);
 
     // At the right of the head: where to play, then Play (or the price, for a game the account must buy first).
     let news = game.and_then(|g| g.news.clone());
@@ -1123,76 +1111,43 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
         acts = acts.child(if follow_on { b } else { b.primary() }.on_click(cx.listener(move |r, _, _, _| r.send(Cmd::FeedFollow { game: game_id.clone().to_string(), on: !follow_on }))));
     }
 
-    let narrow = width < 760.;
-    // (Narrow, Play and the rest go under the head: beside the name they pushed it to a few letters.)
-    let (acts_head, acts_below) = if narrow { (None, Some(acts)) } else { (Some(acts), None) };
-    let icon_size = if narrow { 64. } else { 84. };
-    let head = div()
-        .when(!glass, |d| d.absolute().left(px(PAGE_X)).right(px(PAGE_X)).bottom_0())
-        .when(glass, |d| d.px(px(PAGE_X)))
-        .flex()
-        .map(|d| if glass { d.items_center() } else { d.items_end() })
-        .gap(px(if narrow { 14. } else { 22. }))
-        // (The icon in a ring of the panel's colour, standing out of the pictures' foot.)
-        .child(div().flex_none().when(!glass, |d| d.p(px(3.)).rounded(px(R_L + 3.)).bg(c(PANEL))).child(game_icon(badge, name, icon_size, cx)))
-        .child(div().flex_1().min_w_0().pb(px(2.)).flex().flex_col().gap(px(4.)).child(div().flex().min_w_0().child(switcher(root, all, open, name, width, cx))).child(line))
-        .when(!narrow, |d| d.child(acts_head.unwrap_or_else(div).when(!glass, |a| a.pb(px(4.)))));
-
-    let note = details.and_then(|d| fresh(root, d)).map(|n| {
-        div().flex().items_start().gap(px(8.))
-            .text_size(px(T_S)).line_height(px(18.)).text_color(c(TEXT_2))
-            .child(icon("refresh", 14., c(WARN)).mt(px(2.)))
-            .child(div().flex_1().min_w_0().child(n))
-    });
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(px(20.))
-        .map(|d| {
-            let (inset, top) = if glass { (PAGE_X + 12., 12.) } else { (14., 14.) };
-            let pictures = div()
-                .relative()
-                .when(glass, |d| d.mx(px(PAGE_X)).mt(px(14.)))
-                .w(px(strip_w))
-                .h(px(if glass { strip_h } else { strip_h + HEAD_DROP }))
-                .child(strip)
-                .child(div().absolute().top(px(top)).left(px(inset - if glass { PAGE_X } else { 0. })).child(back))
-                .child(div().absolute().top(px(top)).right(px(inset - if glass { PAGE_X } else { 0. })).flex().items_center().gap(px(8.)).children(dots).children(fav));
-            if glass { d.child(pictures).child(head) } else { d.child(pictures.child(head)) }
-        })
-        .child(
-            div()
-                .px(px(PAGE_X))
-                .flex()
-                .flex_col()
-                .gap(px(14.))
-                .children(acts_below)
-                .children(note)
-                .children((place > 0).then(|| act_tiles(root, details, place, width - 2. * (PAGE_X), cx))),
-        )
+    let narrow = strip_w < 710.;
+    let icon_size = if strip_w < 900. { 54. } else { 66. };
+    let head = div().flex().items_center().gap(px(15.))
+        .child(game_icon(badge, name, icon_size, cx))
+        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.))
+            .child(div().flex().min_w_0().child(switcher(root, all, open, name, width, cx))).child(line));
+    let pictures = div().relative().w_full().h(px(strip_h)).flex_none().child(strip)
+        .child(div().absolute().top(px(10.)).left(px(12.)).rounded(px(R_M)).bg(plate_color(0.68)).child(back))
+        .child(div().absolute().top(px(10.)).right(px(12.)).flex().items_center().gap(px(8.)).children(dots).children(fav));
+    surface().mx(px(PAGE_X)).mt(px(10.)).flex_none().flex().flex_col()
+        .child(pictures)
+        .child(div().px(px(16.)).py(px(13.)).flex().gap(px(12.))
+            .map(|d| if narrow { d.flex_col().child(head) } else { d.items_center().child(head.flex_1().min_w_0()) })
+            .when(place > 0 || news.is_some(), |d| d.child(acts)))
+        .when(place > 0, |d| d.child(act_tiles(root, details, place, cx)))
 }
 
-/// Join friends, Last server and Copy link abreast under the game's head, each a block with its mark, its name and
-/// what it would do now under it.
-pub(super) fn act_tiles(root: &Root, details: Option<&GameDetails>, place: i64, width: f32, cx: &mut Context<Root>) -> Div {
+/// Secondary actions share one row. Full server names and the destination URL are available on hover.
+pub(super) fn act_tiles(root: &Root, details: Option<&GameDetails>, place: i64, cx: &mut Context<Root>) -> Div {
     let universe = details.map(|d| d.universe).unwrap_or(0);
     let tile = |id: &'static str, lead: AnyElement, title: String, sub: String, end: &'static str, live: bool| {
         div()
             .id(id)
             .flex_1()
-            .min_w(px(220.))
-            .h(px(64.))
-            .pl(px(12.))
-            .pr(px(16.))
+            .min_w_0()
+            .h(px(50.))
+            .px(px(10.))
             .flex()
             .items_center()
-            .gap(px(14.))
-            .rounded(px(R_L))
-            .bg(block_ground())
-            .shadow(block_edge())
+            .gap(px(10.))
+            .rounded(px(R_M))
+            .tooltip({
+                let hint = SharedString::from(format!("{title} · {sub}"));
+                move |_, cx| cx.new(|_| Tip(hint.clone())).into()
+            })
             .when(live, |d| d.cursor_pointer().hover(|d| d.bg(c(RAISED_2))))
-            .when(!live, |d| d.opacity(0.7))
+            .when(!live, |d| d.opacity(0.83))
             .child(lead)
             .child(
                 div()
@@ -1202,11 +1157,11 @@ pub(super) fn act_tiles(root: &Root, details: Option<&GameDetails>, place: i64, 
                     .flex_col()
                     .gap(px(1.))
                     .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title))
-                    .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(sub)),
+                    .when(id != "gm-copy-link", |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(sub))),
             )
             .when(live, |d| d.child(icon(end, 16., c(MUTED))))
     };
-    let mark = |name: &'static str| div().size(px(40.)).flex_none().rounded(px(R_M)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon(name, 18., c(TEXT_2))).into_any_element();
+    let mark = |name: &'static str| div().size(px(32.)).flex_none().rounded(px(R_M)).bg(ca(FACE, 0.09)).flex().items_center().justify_center().child(icon(name, 16., c(FACE))).into_any_element();
 
     // Friends in it now: their faces (three at most), how many; their list, each with Join.
     let here = friends_here(root, place, universe);
@@ -1217,7 +1172,7 @@ pub(super) fn act_tiles(root: &Root, details: Option<&GameDetails>, place: i64, 
         .enumerate()
         .map(|(i, f)| div().size(px(30.)).flex_none().rounded_full().p(px(2.)).bg(block_ground()).when(i > 0, |d| d.ml(px(-10.))).child(friend_face(f, 26., cx)).into_any_element())
         .collect();
-    let lead = if faces.is_empty() { mark("users") } else { div().w(px(40.)).flex_none().flex().items_center().children(faces).into_any_element() };
+    let lead = if faces.is_empty() { mark("users") } else { div().flex_none().flex().items_center().children(faces).into_any_element() };
     let friends = tile(
         "gm-join-friends",
         lead,
@@ -1262,7 +1217,9 @@ pub(super) fn act_tiles(root: &Root, details: Option<&GameDetails>, place: i64, 
         r.toast = Some((r.tr("gp.linkCopied"), "ok".into()));
         cx.notify();
     }));
-    div().w(px(width)).flex().flex_wrap().gap(px(GAP)).child(friends).child(server).child(copy)
+    let divider = || div().flex_none().w(px(1.)).h(px(26.)).bg(c(LINE));
+    div().border_t_1().border_color(c(LINE)).px(px(6.)).py(px(4.)).flex().items_center().gap(px(5.))
+        .child(friends).child(divider()).child(server).child(divider()).child(copy.max_w(px(235.)))
 }
 
 /// The keys at the right of the tabs: privacy for this game, closing yours in it, following its news, taking it off
@@ -1468,27 +1425,18 @@ pub(super) fn ago_iso(root: &Root, iso: &str) -> Option<String> {
 /// for the account (lit when it has, as Roblox's page lights them).
 pub(super) fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64, width: f32, cx: &mut Context<Root>) -> Option<Div> {
     let d = details?;
-    // (Four abreast, or two by two: never three and one alone on a line.)
-    let cols = if width >= 860. { 4. } else { 2. };
-    let tile_w = ((width - (GAP + 2.) * (cols - 1.)) / cols).floor();
+    let compact = width < 950.;
     let count = |n: i64| Some(n).filter(|v| *v >= 0);
-    let word = |t: String| div().max_w_full().truncate().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(t.to_uppercase());
-    let tile = || glass_ground(div().w(px(tile_w)).flex_none().h(px(128.)).rounded(px(R_L)), R_L).shadow(block_edge());
+    let word = |t: String| div().max_w_full().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(t);
     let mut tiles: Vec<AnyElement> = Vec::new();
     let mut figure = |mark: &'static str, value: String, label: String| {
-        tiles.push(
-            tile()
-                .px(px(12.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(4.))
-                .child(icon(mark, 20., c(FACE)))
-                .child(div().mt(px(4.)).max_w_full().truncate().text_size(px(28.)).line_height(px(34.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value))
-                .child(word(label))
-                .into_any_element(),
-        )
+        let glyph = div().flex_none().size(px(if compact { 28. } else { 36. })).rounded(px(R_M))
+            .flex().items_center().justify_center().bg(ca(FACE, 0.10)).child(icon(mark, 17., c(FACE)));
+        let number = div().max_w_full().truncate().text_size(px(if compact { 19. } else { 22. }))
+            .line_height(px(26.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value);
+        tiles.push(div().flex_1().min_w_0().flex().items_center().justify_center().gap(px(if compact { 7. } else { 12. }))
+            .child(glyph).child(div().min_w_0().flex().flex_col().gap(px(2.)).child(number).child(word(label)))
+            .into_any_element());
     };
     if let Some(n) = count(d.visits) {
         figure("globe", short_count(n), root.tr("gp.visits"));
@@ -1526,13 +1474,13 @@ pub(super) fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64,
                 .px(px(8.))
                 .flex()
                 .items_center()
-                .gap(px(7.))
+                .gap(px(5.))
                 .rounded(px(R_S))
                 .when(on, |d| d.bg(ca(tone, 0.14)))
                 .when(no_vote, |d| d.opacity(0.5))
                 .when(!no_vote, |d| d.cursor_pointer().hover(|d| d.bg(ca(WHITE, 0.07))))
-                .text_size(px(T_L))
-                .font_weight(FontWeight::BOLD)
+                .text_size(px(if compact { T_S } else { T_M }))
+                .font_weight(FontWeight::SEMIBOLD)
                 .font_features(tnum())
                 .when(vote, |d| d.child(icon(mark, 17., c(tone))))
                 .children(n.map(|n| short_count(n)))
@@ -1543,31 +1491,38 @@ pub(super) fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64,
         let like = press("gp-like", "like", up, true, OK, cx);
         let dislike = press("gp-dislike", "dislike", down, false, BAD, cx);
         let pct = liked.unwrap_or(0.).clamp(0., 100.) as f32 / 100.;
-        tiles.push(
-            tile()
-                .px(px(14.))
-                .flex()
-                .flex_col()
-                .justify_center()
-                .gap(px(12.))
-                .child(div().flex().items_center().justify_between().child(like).child(dislike))
-                .child(
-                    div()
-                        .mx(px(8.))
-                        .h(px(8.))
-                        .flex()
-                        .gap(px(3.))
-                        .child(div().h_full().w(relative(pct)).rounded_full().bg(c(OK)))
-                        .child(div().h_full().flex_1().rounded_full().bg(c(BAD))),
-                )
-                .child(div().flex().justify_center().child(word(match liked {
-                    Some(p) => root.i18n.tv("gp.likedPct", &[("n", &format!("{p:.0}"))]),
-                    None => root.tr("gp.likes"),
-                })))
-                .into_any_element(),
-        );
+        let label = match liked {
+            Some(p) => root.i18n.tv("gp.likedPct", &[("n", &format!("{p:.0}"))]),
+            None => root.tr("gp.likes"),
+        };
+        // Give the vote count row and the bar one coordinate system. A percentage-sized
+        // child inside an auto-sized, clipped row can cause its first half to be clipped.
+        let tile_w = (width * 0.30).clamp(248., 380.).floor();
+        let content_w = tile_w - 20.;
+        let votes = div().w(px(content_w)).flex().items_center()
+            .child(div().flex_1().min_w_0().flex().justify_start().child(like))
+            .child(div().max_w(px(content_w - 148.)).min_w_0().child(word(label)))
+            .child(div().flex_1().min_w_0().flex().justify_end().child(dislike));
+        let track = content_w - 16.;
+        let gap = if pct > 0. && pct < 1. { 2. } else { 0. };
+        let up_w = ((track - gap) * pct).round();
+        let down_w = track - gap - up_w;
+        let bar = div().w(px(content_w)).px(px(8.)).flex().items_center().gap(px(gap))
+            .when(up_w > 0., |d| d.child(div().flex_none().w(px(up_w)).h(px(5.)).rounded_full().bg(c(OK))))
+            .when(down_w > 0., |d| d.child(div().flex_none().w(px(down_w)).h(px(5.)).rounded_full().bg(c(BAD))));
+        tiles.push(div().w(px(tile_w)).flex_none().px(px(10.))
+            .flex().flex_col().justify_center().gap(px(4.)).child(votes).when(liked.is_some(), |d| d.child(bar))
+            .into_any_element());
     }
-    (!tiles.is_empty()).then(|| div().flex().flex_wrap().gap(px(GAP + 2.)).children(tiles))
+    if tiles.is_empty() { return None; }
+    let mut strip = surface().flex().items_center().py(px(13.)).px(px(6.));
+    for (i, item) in tiles.into_iter().enumerate() {
+        if i > 0 {
+            strip = strip.child(div().w(px(1.)).h(px(32.)).flex_none().bg(c(LINE)));
+        }
+        strip = strip.child(item);
+    }
+    Some(strip)
 }
 
 /// The height of Play and the keys beside it.
@@ -1689,7 +1644,7 @@ pub(super) fn more_games(root: &Root, place: i64, width: f32, cx: &mut Context<R
 }
 
 /// A game updated in the last day: Roblox may be shutting old servers down.
-pub(super) fn fresh(root: &Root, d: &GameDetails) -> Option<String> {
+pub(super) fn fresh(root: &Root, d: &GameDetails) -> Option<(String, String)> {
     let t = crate::time::iso_secs(&d.updated?.to_iso())?;
     let age = crate::time::now_secs() - t;
     if !(0..24 * 3600).contains(&age) {
@@ -1698,7 +1653,9 @@ pub(super) fn fresh(root: &Root, d: &GameDetails) -> Option<String> {
     // The hour as the PC's clock says it: the offset the app's own times carry is UTC, so the PC's is asked of Windows.
     let local = t + crate::time::utc_offset_secs();
     let time = format!("{:02}:{:02}", local.rem_euclid(86400) / 3600, local.rem_euclid(3600) / 60);
-    Some(root.i18n.tv("gp.fresh", &[("time", &time), ("ago", &crate::time::ago(age, &root.i18n))]))
+    let ago = crate::time::ago(age, &root.i18n);
+    let message = root.i18n.tv("gp.fresh", &[("time", &time), ("ago", &ago)]);
+    Some((ago, message))
 }
 
 /// The game's About, as Google Play's "About this game" lays it out (a user picked it, over a plain paragraph that
@@ -1875,8 +1832,7 @@ pub(super) fn heading(title: String, sub: Option<String>) -> Div {
     div()
         .flex()
         .map(|d| if under { d.flex_col().gap(px(3.)) } else { d.items_baseline().gap(px(12.)) })
-        // (Its name a quiet line of capitals over the block, as the figures' words are.)
-        .child(div().text_size(px(T_XS + 0.5)).font_weight(FontWeight::SEMIBOLD).line_height(px(18.)).text_color(c(MUTED)).child(title.to_uppercase()))
+        .child(div().text_size(px(T_M + 1.)).font_weight(FontWeight::SEMIBOLD).line_height(px(20.)).text_color(c(TEXT)).child(title))
         .when_some(sub, |d, s| d.child(div().min_w_0().text_size(px(T_S)).text_color(c(MUTED)).child(s)))
 }
 
@@ -2008,7 +1964,7 @@ pub(super) fn overview(root: &Root, details: Option<&GameDetails>, place: i64, w
             d
         }
     });
-    let yours = surface().px(px(22.)).pt(px(20.)).pb(px(10.)).flex().flex_col().gap(px(8.)).child(yours_head).child(if accounts.is_empty() {
+    let yours = surface().px(px(18.)).pt(px(16.)).pb(px(12.)).flex().flex_col().gap(px(8.)).child(yours_head).child(if accounts.is_empty() {
         div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gp.noneYet"))
     } else {
         table
@@ -2020,10 +1976,10 @@ pub(super) fn overview(root: &Root, details: Option<&GameDetails>, place: i64, w
     });
     // Wide: what it is (About), its events and links in the main column; your accounts in it and its details in a
     // column beside. (Its pictures are at the page's top.)
-    let beside = width >= 1100.;
-    let side = 400.;
+    let beside = width >= 980.;
+    let side = (width * 0.32).clamp(335., 400.);
     let main_w = if beside { width - side - GAP - 2. } else { width };
-    let about = words.map(|w| surface().p(px(22.)).child(w));
+    let about = words.map(|w| surface().p(px(18.)).child(w));
     let events = events_block(root, place, main_w, cx);
     // The quiet hours go where there is room: under About when the game has no events (beside a short About they made
     // the column beside run on far past it, a bare hole of the theme's picture left between), else under its details.
@@ -2054,7 +2010,7 @@ pub(super) fn overview(root: &Root, details: Option<&GameDetails>, place: i64, w
                 .child(main.w(px(main_w)).flex_none())
                 .child(column.w(px(side)).flex_none())
         } else {
-            div().flex().flex_col().gap(px(GAP + 2.)).child(column).child(main)
+            div().flex().flex_col().gap(px(GAP + 2.)).child(main).child(column)
         })
         .children(more_games(root, place, width, cx).map(|e| crate::kit::arrive("gp-more", e)))
 }

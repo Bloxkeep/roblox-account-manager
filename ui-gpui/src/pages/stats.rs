@@ -329,7 +329,8 @@ pub fn recent(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                                 .items_baseline()
                                 .gap(px(8.))
                                 .min_w_0()
-                                .child(div().flex_none().max_w(px(200.)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
+                                // (Not said twice: "Roblox" before "Roblox updated to …".)
+                                .when(!e.text.starts_with(&format!("{name} ")), |d| d.child(div().flex_none().max_w(px(200.)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name)))
                                 .child(div().flex_1().min_w_0().truncate().text_size(px(T_L)).text_color(words_ink(tone)).child(entry_words(root, e, cx))),
                         )
                         .children(entry_lines(root, e, cx))
@@ -617,14 +618,13 @@ pub fn stats(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             }
         });
 
-    let header = div()
-        .flex_none()
-        .px(px(SIDE))
-        .pt(px(22.))
-        .pb(px(16.))
-        .flex()
-        .items_center()
-        .gap(px(12.))
+    let inner = width - 2. * SIDE;
+    let has_replay = root.recap_home.replay.year > 0;
+    // Too narrow for the title, the buttons, the period and the tabs in one row: the last two take a row of their own
+    // (on every tab, so the tabs stay put).
+    let two_rows = inner < if has_replay { 1260. } else { 1060. };
+    let row = || div().flex().items_center().gap(px(12.));
+    let first = row()
         // The title with what is counted under it (StatsView.tsx's page head), then the period and the switch.
         .child(
             div()
@@ -644,11 +644,18 @@ pub fn stats(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .when(on_stats && !never, |d| {
             d.child(Button::new("st-recap", root.tr("rc.open")).icon("history").on_click(cx.listener(|r, _, window, cx| crate::pages::recap::open(r, None, window, cx))))
         })
-        // (The tabs last, at the right edge: they stay put when a tab without the period shows.)
-        .when(on_stats && !never, |d| d.child(period))
-        .child(switch);
-
-    let inner = width - 2. * SIDE;
+        .when(on_stats && has_replay, |d| {
+            d.child(Button::new("st-replay", format!("Roblox Replay {}", root.recap_home.replay.year)).icon("history").on_click(cx.listener(|r, _, window, cx| crate::pages::recap::replay::open(r, window, cx))))
+        });
+    // (The tabs last, at the right edge: they stay put when a tab without the period shows.)
+    let period = (on_stats && !never).then_some(period);
+    let header = div().flex_none().px(px(SIDE)).pt(px(22.)).pb(px(16.)).flex().flex_col().gap(px(12.)).map(|d| {
+        if two_rows {
+            d.child(first).child(row().children(period).child(div().flex_1()).child(switch))
+        } else {
+            d.child(first.children(period).child(switch))
+        }
+    });
     let body = match st.tab {
         Tab::Stats => figures(root, inner, cx).into_any_element(),
         Tab::Activity => activity(root, cx).into_any_element(),
@@ -692,12 +699,17 @@ fn empty(icon_name: &'static str, title: String, text: Option<String>) -> Div {
         // (As Automation's empty lists: the same block, size and drop from the head, so the places read as one app.)
         .pt(px(96.))
         .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(8.))
-        .child(div().flex_none().child(icon(icon_name, 28., c(MUTED))).mb(px(6.)))
-        .child(div().text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).child(title))
-        .when_some(text, |d, t| d.child(div().max_w(px(420.)).text_size(px(T_M)).text_color(c(MUTED)).text_center().child(t)))
+        .justify_center()
+        .child(note_ground(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_none().child(icon(icon_name, 28., c(MUTED))).mb(px(6.)))
+                .child(div().text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).child(title))
+                .when_some(text, |d, t| d.child(div().max_w(px(420.)).text_size(px(T_M)).text_color(c(MUTED)).text_center().child(t))),
+        ))
 }
 
 /// An account's name as the page shows it: names hidden, the list's own "Account N"; a deleted account its old name.
@@ -731,6 +743,18 @@ fn who(root: &Root, e: &bk_base::reply::ActivityRow, w: f32, cx: &mut App) -> Di
     let cell = div().w(px(w)).flex_none().flex().items_center().gap(px(8.)).min_w_0().text_size(px(T_M)).font_weight(FontWeight::MEDIUM);
     if account.is_empty() && about_roblox(e) {
         return cell.text_color(c(MUTED)).child(roblox_mark(FACE)).child("Roblox");
+    }
+    // A line about the executor picked (WEAO's word on it): its logo and name.
+    if let Some(name) = e.executor.as_deref().filter(|n| account.is_empty() && !n.is_empty()) {
+        let logo = root.state.roblox_version.executors.iter().find(|x| x.name == name).map(|x| x.logo.clone()).unwrap_or_default();
+        let pic = crate::images::pic_sq(&logo, FACE, cx);
+        return cell
+            .text_color(c(MUTED))
+            .child(div().size(px(FACE)).flex_none().map(|d| match pic {
+                Some(p) => d.child(img(p).size(px(FACE)).rounded(px(5.))),
+                None => d.rounded(px(5.)).bg(c(RAISED_2)),
+            }))
+            .child(div().min_w_0().truncate().child(name.to_string()));
     }
     if account.is_empty() {
         return cell.text_color(c(MUTED)).child(crate::crisp::mark(FACE)).child("Bloxkeep");

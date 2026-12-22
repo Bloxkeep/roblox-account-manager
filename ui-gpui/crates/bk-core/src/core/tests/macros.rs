@@ -1153,6 +1153,66 @@ fn turns(c: &mut Checks) {
 
 fn player(c: &mut Checks) {
     {
+        let (player,desk,accounts)=setup(1);
+        let m=mk(r#"[{"kind":"key","key":"A"},{"kind":"wait","ms":200},{"kind":"key","key":"B"}]"#,"");
+        let weak=Arc::downgrade(&player);
+        let id=m.id;
+        let seen=Arc::new(Mutex::new(0));
+        let control=seen.clone();
+        desk.on_delay(move |d| {
+            let Some(p)=weak.upgrade() else {return};
+            let Some(r)=p.runs().first().cloned() else {return};
+            if *lk(&control)==0 && keys(d)=="A" {
+                *lk(&control)=1;
+                p.control_run(id,false,true,false);
+            } else if *lk(&control)==1 && lk(&r).manual_pause {
+                *lk(&control)=2;
+                p.control_run(id,false,false,false);
+            }
+        });
+        queue(&player,&m,&accounts);
+        done(&player);
+        c.check("manual pause and resume preserve the next action", *lk(&seen)==2 && keys(&desk)=="AB",desk.joined());
+    }
+    {
+        let (player, desk, accounts) = setup(1);
+        let m=mk(r#"[{"kind":"key","key":"A"},{"kind":"key","key":"B"},{"kind":"key","key":"C"}]"#, "");
+        let weak=Arc::downgrade(&player);
+        let id=m.id;
+        let seen=Arc::new(Mutex::new(Vec::new()));
+        let stops=seen.clone();
+        desk.on_delay(move |_| {
+            let Some(p)=weak.upgrade() else {return};
+            let Some(run)=p.runs().first().cloned() else {return};
+            if !lk(&run).manual_pause {return}
+            let at=lk(&run).pc;
+            lk(&stops).push(at);
+            p.control_run(id,true,false,at==1);
+        });
+        let _=player.queue_debug(m,&accounts,true,&[1],false);
+        done(&player);
+        c.check("editor stops before step two, advances one instruction and continues", *lk(&seen)==vec![1,2] && keys(&desk)=="ABC", desk.joined());
+    }
+    {
+        let (player, desk, accounts) = setup(1);
+        let m=mk(r#"[{"kind":"key","key":"A"},{"kind":"key","key":"B"}]"#, "");
+        let weak=Arc::downgrade(&player);
+        let id=m.id;
+        let stopped=Arc::new(Mutex::new(false));
+        let check=stopped.clone();
+        desk.on_delay(move |d| {
+            let Some(p)=weak.upgrade() else {return};
+            let Some(r)=p.runs().first().cloned() else {return};
+            if lk(&r).manual_pause {
+                *lk(&check)=keys(d)=="A";
+                p.control_run(id,true,false,false);
+            }
+        });
+        let _=player.queue_debug(m,&accounts,true,&[],true);
+        done(&player);
+        c.check("single step waits after first action", *lk(&stopped) && keys(&desk)=="AB", desk.joined());
+    }
+    {
         let (player, desk, accounts) = setup(1);
         let m = mk(r#"[{"kind":"move","x":0.1,"y":0.2},{"kind":"move","x":0.8,"y":0.5,"ms":3000,"key":"F","repeatKeyMs":100}]"#, "");
         queue(&player, &m, &accounts);

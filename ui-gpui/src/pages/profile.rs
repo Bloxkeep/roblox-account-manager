@@ -160,6 +160,14 @@ pub struct Data {
 }
 
 impl Data {
+    /// A Marketplace thing's own page is open.
+    pub fn item_open(&self) -> bool {
+        self.item.is_some()
+    }
+    pub fn close_item(&mut self) {
+        self.item = None;
+    }
+
     pub(super) fn showing_own(&self, user: i64) -> bool {
         self.of == user && self.club.is_none() && self.folk.is_none() && self.person.is_none()
     }

@@ -58,6 +58,7 @@ pub enum OverlayAct {
     Cancel,
     Pick { x: f64, y: f64 },
     Dot { step: i64, x: f64, y: f64 },
+    Draw { x: f64, y: f64, w: f64, h: f64 },
     Area { name: String, x: f64, y: f64, w: f64, h: f64 },
 }
 
@@ -65,6 +66,9 @@ pub enum OverlayAct {
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "what", rename_all = "camelCase")]
 pub enum PanelAct {
+    Target { id: String },
+    Pause { paused: bool },
+    Opacity { percent: u8 },
     Run,
     Stop,
     /// An option given a value (a number, a colour, on or off as 1 or 0).

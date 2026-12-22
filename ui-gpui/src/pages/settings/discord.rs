@@ -421,7 +421,7 @@ fn ping(root: &Root, kind: &'static str, cx: &mut Context<Root>) -> Div {
     div().flex().items_center().gap(px(10.)).children(beside).child(line)
 }
 
-pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
+pub(super) fn discord(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let d = dc(root);
     let has_hook = d.has_webhook;
     let on = d.enabled;
@@ -446,9 +446,9 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let mark = div().flex_none().child(icon("discord", 30., c(TEXT)));
     let head = div()
         .px(px(ROW_X))
-        .pt(px(20.))
-        .pb(px(20.))
+        .py(px(15.))
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(16.))
         .child(mark)
@@ -494,7 +494,7 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         card.push(note("alert", root.tr("dc.gone"), WARN));
     }
     // A line of the card: its words on the left (a name, then muted lines), its buttons on the right.
-    let line = |words: Div, ctl: Div| div().px(px(ROW_X)).py(px(14.)).flex().items_center().gap(px(24.)).child(words).child(ctl.flex_none().flex().items_center().gap(px(6.)));
+    let line = |words: Div, ctl: Div| div().px(px(ROW_X)).py(px(12.)).flex().flex_wrap().items_center().gap(px(10.)).child(words.min_w(px(160.))).child(ctl.flex().flex_wrap().items_center().gap(px(6.)));
     let title_t = |t: String| div().text_size(px(T_L)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(t);
     let desc_t = |t: String, col: u32| div().text_size(px(T_M)).line_height(px(18.)).text_color(c(col)).child(t);
     if has_hook {
@@ -506,9 +506,9 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             .flex()
             .flex_col()
             .gap(px(3.))
-            .child(title_t(root.tr("dc.webhook")))
+            .child(div().flex().items_center().gap(px(5.)).child(title_t(root.tr("dc.webhook"))).child(explanation(root, "dc-hook-help", root.tr("dc.webhook"), root.tr("dc.webhookHelp"))))
             .child(desc_t(shown.clone().unwrap_or_else(|| hint.clone()), TEXT_2).font_features(tnum()))
-            .child(desc_t(root.tr("dc.webhookHelp"), MUTED));
+            .when(finding(), |d| d.child(desc_t(root.tr("dc.webhookHelp"), MUTED)));
         let ctl = div()
             .child(Button::new("s-dc-paste", root.tr("dc.replace")).small().icon("link").on_click(cx.listener(|r, _, window, cx| open_link(r, false, window, cx))))
             .child(
@@ -646,21 +646,27 @@ pub(super) fn discord(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         "control" => control_tab(root, cx),
         _ => summary_tab(root, bx, cx),
     };
-    // The tab's settings on the left, how its message will look on the right (the tabs right under the connection,
-    // so they stand in one place whichever is open: a preview above them moved them with its height). Control sends
-    // no message of its own: its rows take the width. Narrow, the preview goes under the rows.
+    // Keep the tab rail fixed above its controls while the preview changes height.
     let kind = match tab {
         "alerts" => Some(Kind::Alert),
         "messages" => Some(Kind::Board),
         "control" => None,
         _ => Some(Kind::Summary),
     };
-    let left = div().flex_1().min_w(px(460.)).flex().flex_col().gap(px(SECTION_GAP)).children(rows);
-    out.push(match kind.filter(|_| has_hook) {
-        Some(k) => div().w_full().flex().flex_wrap().items_start().gap(px(16.)).child(left).child(div().w(px(440.)).flex_grow(0.001).child(preview(root, k, cx))),
-        None => left,
-    });
-    out
+    if wide {
+        let mut right = out.split_off(1);
+        right.extend(rows);
+        if let Some(k) = kind.filter(|_| has_hook) {
+            out.push(preview(root, k, cx));
+        }
+        columns(true, out, right)
+    } else {
+        out.extend(rows);
+        if let Some(k) = kind.filter(|_| has_hook) {
+            out.push(preview(root, k, cx));
+        }
+        out
+    }
 }
 
 /// Which sample the preview shows: the open tab's message.
@@ -707,18 +713,12 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
                 .child(time_box(&bx.weekly)),
         ));
     }
-    sched.push(row(
-        root.tr("dc.after"),
-        Some(root.tr("dc.afterDesc")),
-        switch("s-dc-after", sm.after_schedule, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetDiscord(DiscordPatch { summary_after_schedule: Some(on), ..Default::default() }), cx, |_, _| {})),
+    sched.push(setting(root, "dc.after", "dc.afterDesc", switch("s-dc-after", sm.after_schedule, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetDiscord(DiscordPatch { summary_after_schedule: Some(on), ..Default::default() }), cx, |_, _| {})),
     ));
 
     let period = i64::from(sm.days);
     let periods = [1, 7, 30].into_iter().map(|n| (n, root.tr(&format!("dc.days.{n}")), false)).collect();
-    let mut what: Vec<AnyElement> = vec![row(
-        root.tr("dc.period"),
-        Some(root.tr("dc.periodDesc")),
-        chips(root, cx, "s-dc-days", periods, &period, |r, v, cx| r.ask_typed::<()>(Cmd::SetDiscord(DiscordPatch { summary_days: Some(v as i64), ..Default::default() }), cx, |_, _| {})),
+    let mut what: Vec<AnyElement> = vec![setting(root, "dc.period", "dc.periodDesc", chips(root, cx, "s-dc-days", periods, &period, |r, v, cx| r.ask_typed::<()>(Cmd::SetDiscord(DiscordPatch { summary_days: Some(v as i64), ..Default::default() }), cx, |_, _| {})),
     )];
     let parts: Vec<String> = sm.parts.clone();
     let picking = root.settings.dc_pick.as_ref().map(|(k, _)| *k);
@@ -868,14 +868,11 @@ fn messages_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
     out.push(group(
         Some(root.tr("dc.look")),
         vec![
-            row(root.tr("dc.name"), Some(root.tr("dc.nameDesc")), div().w(px(220.)).child(field(&bx.name, None))),
-            row(root.tr("dc.avatar"), Some(root.tr("dc.avatarDesc")), div().w(px(220.)).child(field(&bx.avatar, None))),
+            setting(root, "dc.name", "dc.nameDesc", div().w(px(220.)).child(field(&bx.name, None))),
+            setting(root, "dc.avatar", "dc.avatarDesc", div().w(px(220.)).child(field(&bx.avatar, None))),
             row(root.tr("dc.lang"), None, chips(root, cx, "s-dc-lang", langs, &lang, |r, v, cx| r.ask_typed::<()>(Cmd::SetDiscord(DiscordPatch { language: Some(v.to_string()), ..Default::default() }), cx, |_, _| {}))),
-            row(root.tr("dc.style"), Some(root.tr("dc.styleDesc")), chips(root, cx, "s-dc-style", styles, &style, |r, v, cx| r.ask_typed::<()>(Cmd::SetDiscord(DiscordPatch { style: Some(v.to_string()), ..Default::default() }), cx, |_, _| {}))),
-            row(
-                root.tr("dc.hideNames"),
-                Some(root.tr("dc.hideNamesDesc")),
-                switch("s-dc-hidenames", d.hide_names, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetDiscord(DiscordPatch { hide_names: Some(on), ..Default::default() }), cx, |_, _| {})),
+            setting(root, "dc.style", "dc.styleDesc", chips(root, cx, "s-dc-style", styles, &style, |r, v, cx| r.ask_typed::<()>(Cmd::SetDiscord(DiscordPatch { style: Some(v.to_string()), ..Default::default() }), cx, |_, _| {}))),
+            setting(root, "dc.hideNames", "dc.hideNamesDesc", switch("s-dc-hidenames", d.hide_names, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetDiscord(DiscordPatch { hide_names: Some(on), ..Default::default() }), cx, |_, _| {})),
             ),
         ],
     ));
@@ -887,10 +884,7 @@ fn control_tab(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let d = dc(root);
     let mut rows = remote(root, cx);
     if d.presence_ready {
-        rows.push(row(
-            root.tr("dc.presence"),
-            Some(root.tr("dc.presenceDesc")),
-            switch("s-dc-presence", d.presence, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetDiscordPresence { enabled: on }, cx, |_, _| {})),
+        rows.push(setting(root, "dc.presence", "dc.presenceDesc", switch("s-dc-presence", d.presence, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetDiscordPresence { enabled: on }, cx, |_, _| {})),
         ));
     }
     vec![group(None, rows)]

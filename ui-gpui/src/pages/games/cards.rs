@@ -827,12 +827,16 @@ fn chart_filters(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
 #[allow(clippy::too_many_arguments)]
 fn filter_menu(root: &Root, kind: &'static str, mark: &'static str, shown: String, picked: Option<String>, options: Vec<(Option<String>, String)>, width: f32, cx: &mut Context<Root>) -> Div {
     let open = root.games.chart_menu == Some(kind);
+    // The trigger owns its second click. Closing on mouse-down here would
+    // cause the subsequent click to open the same menu again.
+    let trigger = std::rc::Rc::new(std::cell::Cell::new(None::<Bounds<Pixels>>));
+    let at = trigger.clone();
     let mut d = div().relative().flex_none().child(
         tool(SharedString::from(format!("rx-f-{kind}")), Some(mark), open).child(div().max_w(px(150.)).truncate().child(shown)).child(tool_chev()).on_click(cx.listener(move |r, _, _, cx| {
             r.games.chart_menu = if r.games.chart_menu == Some(kind) { None } else { Some(kind) };
             cx.notify();
         })),
-    );
+    ).child(canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0());
     let key = format!("rx-f-pop-{kind}");
     if crate::pages::accounts::pop_alive(&key, open) {
         let mut rows = div().id(SharedString::from(format!("rx-f-list-{kind}"))).max_h(px(340.)).overflow_y_scroll().flex().flex_col();
@@ -857,8 +861,8 @@ fn filter_menu(root: &Root, kind: &'static str, mark: &'static str, shown: Strin
             .border_1()
             .border_color(c(LINE))
             .shadow_lg()
-            .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
-                if r.games.chart_menu == Some(kind) {
+            .on_mouse_down_out(cx.listener(move |r, event: &MouseDownEvent, _, cx| {
+                if r.games.chart_menu == Some(kind) && !trigger.get().is_some_and(|b| b.contains(&event.position)) {
                     r.games.chart_menu = None;
                     cx.notify();
                 }

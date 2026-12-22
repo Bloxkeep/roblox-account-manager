@@ -1718,6 +1718,11 @@ fn watch_store_trays() {
 
 const UPDATER_PROCESS_NAME: &str = "RobloxPlayerInstaller";
 
+/// Roblox's installer (its updater too) runs now.
+pub fn updater_running() -> bool {
+    pids_by_name(UPDATER_PROCESS_NAME).is_some_and(|pids| !pids.is_empty())
+}
+
 /// An outdated client starts the updater and quits, and the updated client comes from it ("[FLog::UpdateController]
 /// WindowsUpdateController: updaterFullPath: …", 0.744). Under Bloxstrap the client finds no updater ("Updater not
 /// found. Skipping update"): Bloxstrap updates before starting it.

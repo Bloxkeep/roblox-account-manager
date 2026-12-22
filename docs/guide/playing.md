@@ -10,7 +10,7 @@ How to pick a game and a server, open Roblox for your accounts, and find your wa
 
 1. On **Accounts**, click the accounts you want to open. A bar comes up at the bottom: **2 accounts selected**.
 2. In its game box, type a game's name, a Place ID or a link, and pick the game. The arrow beside the box opens the game list.
-3. To land in one exact server (optional): **Job ID**, **Browse servers** or **Follow a player…**.
+3. To land in one exact server (optional): **Job ID**, **Browse servers** or **Join a player…**.
 4. Press **Play**. If Bloxkeep asks **Before you open**, read it and press **Open anyway**.
 5. To stop opening early, press **Stop**. To close Roblox, press **Close**.
 
@@ -22,11 +22,11 @@ Until Bloxkeep has opened an account once, **Get started** on Home and Accounts 
 
 It shows while accounts are selected; ✕ unselects them all and puts it away.
 
-<img src="../screenshots/game-bar.png" width="760" alt="The bar at the bottom of Accounts: 2 accounts selected, Close, Follow a player, Presets, then Blox Fruits in the game box, Job ID, Browse servers, recent games and Play">
+<img src="../screenshots/game-bar.png" width="760" alt="The bar at the bottom of Accounts: 2 accounts selected, Close, Join a player, Presets, then Blox Fruits in the game box, Job ID, Browse servers, recent games and Play">
 
 | Part | What it holds |
 |---|---|
-| Top row | The selected accounts' faces and how many, **Close** (with how many of them are open), **Follow a player…**, **Presets** and ⋮. |
+| Top row | The selected accounts' faces and how many, **Close** (with how many of them are open), **Join a player…**, **Presets** and ⋮. |
 | Game row | The game's picture, the arrow for the game list, **Save server**, the game box, **Job ID**, **Browse servers**, recent games as pictures, and **Play**. |
 | Under the box | The game found and its maker, or a hint of what to do next. |
 
@@ -115,9 +115,9 @@ Keep the servers you go back to in the game box's **Saved** tab.
 - Pick a saved server in the **Saved** tab: a link goes in the game box, so **Play** sends the selected accounts straight there. A code goes on the clipboard and its game in the box: once in the game, paste the code where the game asks for it. Bloxkeep never types your saved codes; a [macro](macros.md) types only what you put in its steps.
 - **Copy** next to a saved server copies its code again; **×** deletes it.
 
-## Follow a player
+## Join a player
 
-**Follow a player…** in the bar at the bottom of Accounts (also in Ctrl+K) opens **Join a player**. With no account selected it says to select accounts first. Type a player's **Roblox username or user ID** (a profile link works too) and press **Find and join**: the selected accounts open into the server that player is in. When that can't happen, the dialog says why:
+**Join a player…** in the bar at the bottom of Accounts (also in Ctrl+K) opens **Join a player**. With no account selected it says to select accounts first. Type a player's **Roblox username or user ID** (a profile link works too) and press **Find and join**: the selected accounts open into the server that player is in. When that can't happen, the dialog says why:
 
 - no Roblox user has that name (it needs the username, not the display name);
 - the player is in a game but their privacy settings don't show your accounts which server;

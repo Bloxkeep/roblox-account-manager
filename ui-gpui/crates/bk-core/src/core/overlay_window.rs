@@ -73,6 +73,7 @@ pub struct OverlayWindow {
     /// A dot let go: its step (0-based) and its new place (parts of the picture area).
     pub on_dot_moved: RefCell<Option<Box<dyn Fn(i32, f64, f64)>>>,
     /// An area let go: its name and its new place.
+    pub on_draw: RefCell<Option<Box<dyn Fn(MacroRect)>>>,
     pub on_area_changed: RefCell<Option<Box<dyn Fn(&str, MacroRect)>>>,
     /// Pick and Screen: the place clicked and its colour.
     pub on_picked: RefCell<Option<Box<dyn Fn(f64, f64, &str)>>>,
@@ -111,6 +112,7 @@ impl OverlayWindow {
             kind: mode,
             custom_theme: RefCell::new(None),
             on_dot_moved: RefCell::new(None),
+            on_draw: RefCell::new(None),
             on_area_changed: RefCell::new(None),
             on_picked: RefCell::new(None),
             on_done: RefCell::new(None),
@@ -338,6 +340,14 @@ impl WebTool for OverlayWindow {
                         if let Some(f) = self.on_dot_moved.borrow().as_ref() {
                             f(step, x, y);
                         }
+                    }
+                }
+            }
+            OverlayAct::Draw { x, y, w, h } if self.kind == Mode::Edit => {
+                let asked = MacroRect { x: part(x), y: part(y), w: part(w), h: part(h) };
+                if let Some(rect) = macro_options::rect(Some(asked)) {
+                    if let Some(f) = self.on_draw.borrow().as_ref() {
+                        f(rect);
                     }
                 }
             }

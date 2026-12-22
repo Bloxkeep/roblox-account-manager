@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use serde_json::json;
 
-use super::{chips, group, row, switch};
+use super::{chips, row, switch, columns, setting};
 use crate::ask::answer;
 use crate::{
     kit::*,
@@ -23,9 +23,10 @@ use crate::{
     theme_table::GROUPS,
 };
 
-/// A tile's picture, logical px.
-const TILE_W: f32 = 150.;
-const TILE_H: f32 = 76.;
+/// A tile's picture on Home, logical px; in Settings as wide as fills its row (at least TILE_LEAST).
+pub(crate) const TILE_W: f32 = 150.;
+const TILE_LEAST: f32 = 128.;
+const TILE_GAP: f32 = 14.;
 
 /// The custom theme's ready colours (ColorField.tsx's READY).
 const READY: [u32; 16] = [0x141a26, 0x0b0d12, 0x1b2a3a, 0x2a1b3d, 0x3a1d2b, 0x123524, 0xf1e9da, 0xffffff, 0x22c55e, 0x3b82f6, 0xa855f7, 0xec4899, 0xef4444, 0xf59e0b, 0x14b8a6, 0xeab308];
@@ -293,7 +294,7 @@ fn colour_of(text: &str) -> Hsla {
     text.strip_prefix('#').and_then(|s| u32::from_str_radix(s, 16).ok()).map(c).unwrap_or(c(0x000000))
 }
 
-pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
+pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) -> Vec<Div> {
     let cur = current(root);
     // Popular first (AppearancePage.tsx): the themes most PCs with Bloxkeep open are in now, as the online count's bot
     // sums them (2 PCs or more each, most first); only themes this app has. None said: no such group.
@@ -334,9 +335,12 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         // (Bloxkeep's own picture themes are among them, after the web page's.)
         crate::theme::group_ids(shown_group).into_iter().map(|id| (id, None)).collect()
     };
-    let mut grid = div().flex().flex_wrap().gap(px(14.));
+    // (The card's own margins and border off its column.)
+    let card = if wide { (room - super::SETTINGS_GAP) / 2. } else { room };
+    let (_, tile_w) = grid_fit(card - 42., TILE_LEAST, TILE_GAP);
+    let mut grid = div().flex().flex_wrap().gap(px(TILE_GAP));
     for (i, (id, uses)) in ids.into_iter().enumerate() {
-        grid = grid.child(tile(root, id, i, id == cur, uses, cx));
+        grid = grid.child(tile(root, id, i, id == cur, uses, tile_w, cx));
     }
     // The theme: its groups as chips, its tiles under them, in a card of their own under "Theme · <the one in use>".
     let themes = div().px(px(20.)).py(px(18.)).flex().flex_col().gap(px(18.)).child(tabs).child(grid).into_any_element();
@@ -355,10 +359,7 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         rows.push(row(root.tr("th.sysDark"), None, chips(root, cx, "ap-sys-dark", all, &dark, move |r, v: String, cx| r.ask_typed::<()>(Cmd::SetSystemThemes { light: light_2.to_string(), dark: v.to_string() }, cx, |_, _| {}))));
     } else if cur != "custom" {
         let from = cur.clone();
-        rows.push(row(
-            root.tr("ct.fromThis"),
-            Some(root.tr("ct.fromThisDesc")),
-            Button::new("ct-from", root.tr("ct.fromThisBtn")).small().icon("palette").on_click(cx.listener(move |r, _, _, cx| customize_from(r, &from, cx))),
+        rows.push(setting(root, "ct.fromThis", "ct.fromThisDesc", Button::new("ct-from", root.tr("ct.fromThisBtn")).small().icon("palette").on_click(cx.listener(move |r, _, _, cx| customize_from(r, &from, cx))),
         ));
     }
     if shown_group == "custom" {
@@ -393,11 +394,9 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
     let langs = super::chips(root, cx, "s-lang", crate::lang::picker_items(), &root.i18n.lang, |r, v, _| r.send(Cmd::SetLanguage { language: v.to_string() }));
     let hide = root.state.hide_names;
     let mut more = vec![super::spotted(root, "language", row(root.tr("set.language"), None, langs))];
-    more.push(row(
-        root.tr("set.hideNames"),
-        Some(root.tr("set.hideNamesDesc")),
-        switch("s-hidenames", hide, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetHideNames { enabled: on }, cx, |_, _| {})),
+    more.push(setting(root, "set.hideNames", "set.hideNamesDesc", switch("s-hidenames", hide, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetHideNames { enabled: on }, cx, |_, _| {})),
     ));
+    more.push(reading_options(root, cx));
     let mut effects = Vec::new();
     // Only where there is a picture to see through: glass on everything (the panels), or on the blocks alone.
     if crate::theme::frosted() {
@@ -414,23 +413,27 @@ pub fn appearance(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
             }),
         ));
     }
+    effects.push(row(root.tr("set.popupMotion"), None, switch("s-popup-motion", crate::kit::motion_allowed(), cx, |_, on, cx| {
+        crate::prefs::set("popupMotion", json!(on));
+        crate::theme::dress(cx);
+        cx.notify();
+    })));
     let still = crate::kit::still_behind();
-    effects.push(row(
-        root.tr("set.stillBehind"),
-        Some(root.tr("set.stillBehindDesc")),
-        switch("s-still", still, cx, |_, on, cx| {
+    effects.push(setting(root, "set.stillBehind", "set.stillBehindDesc", switch("s-still", still, cx, |_, on, cx| {
             crate::prefs::set("stillBehind", json!(on));
             cx.notify();
         }),
     ));
     more.push(super::fold(root, cx, "effects", root.tr("set.effects"), Some(root.tr("set.effectsDesc")), None, effects));
-    vec![div().flex().flex_col().gap(px(8.)).child(theme_head).child(super::rows_card(rows)), group(None, more)]
+    let library = div().flex().flex_col().gap(px(8.)).child(theme_head).child(super::rows_card(rows));
+    columns(wide, vec![library], vec![super::section("globe", root.tr("set.g.app"), more)])
 }
 
 /// A theme's tile: a small window in its colours (its picture behind), a line of words and its accent, its name under.
-pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Option<i64>, cx: &mut Context<Root>) -> impl IntoElement {
+pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Option<i64>, tile_w: f32, cx: &mut Context<Root>) -> impl IntoElement {
+    let tile_h = (tile_w * 0.507).round();
     let scale = crate::kit::screen_scale();
-    let (w, h) = ((TILE_W * scale).round() as u32, (TILE_H * scale).round() as u32);
+    let (w, h) = ((tile_w * scale).round() as u32, (tile_h * scale).round() as u32);
     // A little window of the theme; `half` is one of Sync with Windows' two: its own whole window in half the tile (cut
     // out of a whole one, the split went through the title line and left the dark half a lone bar, review 7.2).
     let mini = |p: &Palette, half: bool, cx: &mut Context<Root>| -> Div {
@@ -475,7 +478,7 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
     };
     div()
         .id(("ap-tile", i))
-        .w(px(TILE_W))
+        .w(px(tile_w))
         .flex()
         .flex_col()
         .gap(px(7.))
@@ -483,8 +486,8 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
         .child(
             div()
                 .relative()
-                .w(px(TILE_W))
-                .h(px(TILE_H))
+                .w(px(tile_w))
+                .h(px(tile_h))
                 .rounded(px(R_M))
                 .overflow_hidden()
                 .border_1()
@@ -503,7 +506,7 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
         )
         // (Under Popular: how many PCs are in it now.)
         .when_some(uses, |d, n| d.child(div().mt(px(-5.)).px(px(2.)).text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(root.i18n.tn("set.themeUses", n, &[]))))
-        .when(on, |d| d.child(div().absolute().top(px(-3.)).left(px(-3.)).w(px(TILE_W + 6.)).h(px(TILE_H + 6.)).rounded(px(R_M + 3.)).border_2().border_color(c(FACE))))
+        .when(on, |d| d.child(div().absolute().top(px(-3.)).left(px(-3.)).w(px(tile_w + 6.)).h(px(tile_h + 6.)).rounded(px(R_M + 3.)).border_2().border_color(c(FACE))))
         .relative()
         .hover(|d| d.opacity(0.92))
         // (Its picture drawn ahead while the mouse rests here: the pick then shows it at once.)
@@ -519,13 +522,61 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
         }))
 }
 
+fn update_reading(root: &mut Root, cx: &mut Context<Root>, edit: impl FnOnce(&mut Reading)) {
+    let mut r = theme::reading();
+    edit(&mut r);
+    theme::save_reading(r);
+    let selected = current(root);
+    let applied = if selected == "system" { root.state.theme_applied.as_str() } else { &selected };
+    theme::preview(applied, Some(&custom_now(root)), cx);
+    cx.notify();
+}
+
+fn reading_options(root: &Root, cx: &mut Context<Root>) -> AnyElement {
+    let r = theme::reading();
+    let mut rows = vec![
+        setting(root, "read.focus", "read.focusHelp", switch("read-focus", r.focus, cx, |root, on, cx| {
+            update_reading(root, cx, |r| r.focus = on);
+        })),
+        row(root.tr("read.size"), None, chips(root, cx, "read-size",
+            vec![(0, root.tr("read.normal"), false), (1, "+1 px".into(), false), (2, "+2 px".into(), false)],
+            &r.size, |root, n, cx| update_reading(root, cx, |r| r.size = n))),
+        row(root.tr("read.bold"), None, switch("read-bold", r.bold, cx, |root, on, cx| {
+            update_reading(root, cx, |r| r.bold = on);
+        })),
+    ];
+    if theme::backdrop().is_some() || super::finding() {
+        for (key, chosen) in [("read.panel", r.panel), ("read.cards", r.cards), ("read.rail", r.rail)] {
+            let options = [0u8, 20, 40, 60, 80, 100].into_iter().map(|n| {
+                (n, if n == 0 { root.tr("read.auto") } else { format!("{n}%") }, false)
+            }).collect();
+            rows.push(setting(root, key, "read.glassHelp", chips(root, cx, key, options, &chosen, move |root, n, cx| {
+                update_reading(root, cx, |r| match key {
+                    "read.panel" => r.panel = n,
+                    "read.cards" => r.cards = n,
+                    _ => r.rail = n,
+                });
+            })));
+        }
+    }
+    if custom_now(root).picture.as_deref().is_some_and(|s| s.to_ascii_lowercase().ends_with(".gif")) || super::finding() {
+        rows.push(row(root.tr("read.gif"), None, switch("read-gif", !r.still_gif, cx, |root, on, cx| {
+            update_reading(root, cx, |r| r.still_gif = !on);
+        })));
+    }
+    let reset = Button::new("read-reset", root.tr("read.reset")).small().quiet()
+        .on_click(cx.listener(|root, _, _, cx| update_reading(root, cx, |r| *r = Reading::default())));
+    rows.push(row(root.tr("read.preview"), None, reset));
+    super::fold(root, cx, "readability", root.tr("read.title"), None, None, rows)
+}
+
 /// Custom chosen: its two colours, its picture (fade and blur with one), saving it by name.
 fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
     let ct = custom_now(root);
     let has_pic = ct.picture.as_deref().is_some_and(|p| !p.is_empty());
     let mut rows = vec![
-        row(root.tr("ct.background"), Some(root.tr("ct.backgroundDesc")), colour_field(root, "background", &ct.background, cx)),
-        row(root.tr("ct.accent"), Some(root.tr("ct.accentDesc")), colour_field(root, "accent", &ct.accent, cx)),
+        setting(root, "ct.background", "ct.backgroundDesc", colour_field(root, "background", &ct.background, cx)),
+        setting(root, "ct.accent", "ct.accentDesc", colour_field(root, "accent", &ct.accent, cx)),
     ];
     let this = cx.entity().downgrade();
     let mut pic_btns = div().flex().gap(px(8.));
@@ -539,16 +590,16 @@ fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
     pic_btns = pic_btns.child(Button::new("ct-pick", root.tr(if has_pic { "ct.change" } else { "ct.pick" })).small().icon("image").on_click(move |_, _, cx| {
         let _ = t.update(cx, |r, cx| r.ask_typed::<()>(Cmd::PickThemePicture, cx, |_, _| {}));
     }));
-    rows.push(row(root.tr("ct.picture"), Some(root.tr("ct.pictureDesc")), pic_btns));
+    rows.push(setting(root, "ct.picture", "ct.pictureDesc", pic_btns));
     if has_pic {
         let fade = i64::from(ct.fade);
-        rows.push(row(root.tr("ct.fade"), Some(root.tr("ct.fadeDesc")), slider("ct-fade", fade, 0, 90, 5, format!("{fade} %"), cx, |r, v, cx| change(r, |l| l.fade = v as i32, cx))));
+        rows.push(setting(root, "ct.fade", "ct.fadeDesc", slider("ct-fade", fade, 0, 90, 5, format!("{fade} %"), cx, |r, v, cx| change(r, |l| l.fade = v as i32, cx))));
         let blur = i64::from(ct.blur);
-        rows.push(row(root.tr("ct.blur"), Some(root.tr("ct.blurDesc")), slider("ct-blur", blur, 0, 30, 1, format!("{blur} px"), cx, |r, v, cx| change(r, |l| l.blur = v as i32, cx))));
+        rows.push(setting(root, "ct.blur", "ct.blurDesc", slider("ct-blur", blur, 0, 30, 1, format!("{blur} px"), cx, |r, v, cx| change(r, |l| l.blur = v as i32, cx))));
     }
     rows.insert(
         2,
-        row(root.tr("ct.surprise"), Some(root.tr("ct.surpriseDesc")), Button::new("ct-surprise", root.tr("ct.surpriseBtn")).small().icon("shuffle").on_click(cx.listener(|r, _, _, cx| surprise(r, cx)))),
+        setting(root, "ct.surprise", "ct.surpriseDesc", Button::new("ct-surprise", root.tr("ct.surpriseBtn")).small().icon("shuffle").on_click(cx.listener(|r, _, _, cx| surprise(r, cx)))),
     );
     if let Some(bx) = &root.settings.look.boxes {
         let code = code_of(&ct);

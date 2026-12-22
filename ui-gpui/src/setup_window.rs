@@ -1,8 +1,7 @@
 // Bloxkeep's uninstaller window and the "Updating Bloxkeep" window, drawn here in Bloxkeep.exe (the work under them:
 // core/uninstall.rs). They were BloxkeepUninstall.exe's (Installer/Setup/Setup.cs, a .NET program the antivirus
-// programs took for a stealer); the pages, words, colours and places are that window's, part for part: 600 × 400,
-// its own dark colours (not the app's theme: the app may be gone by the time it shows), Segoe UI, English or
-// Vietnamese with the switch in the corner.
+// programs took for a stealer). The same artwork is embedded in both apps so the temporary uninstaller
+// still draws when the original install directory has already gone.
 //
 //   --shot <png> --page <uninstall|delete|removing|removed|failed|updating|updateSlow> [--lang en|vi]
 //       draws a page off screen, saves it as a picture and quits (as the old window's --shot did).
@@ -26,29 +25,71 @@ use crate::core::{
 };
 
 const BG: u32 = 0x15181e;
-const FOOTER: u32 = 0x101217;
-const FIELD: u32 = 0x1d2129;
-const FIELD_HOVER: u32 = 0x262b35;
+
+const FIELD: u32 = 0x233855;
+const FIELD_HOVER: u32 = 0x334e79;
 const LINE: u32 = 0x303642;
 const TEXT: u32 = 0xe9ecf3;
-const MUTED: u32 = 0x969cad;
-const ACCENT: u32 = 0xf5c933;
-const ACCENT_HOVER: u32 = 0xffd857;
-const INK: u32 = 0x1b1600;
+const MUTED: u32 = 0xc2d5ee;
+const ACCENT: u32 = 0xaac8ff;
+const ACCENT_HOVER: u32 = 0xd1e4ff;
+const INK: u32 = 0x0d224a;
 const DANGER: u32 = 0xe5484d;
 const DANGER_HOVER: u32 = 0xf25c61;
 const DANGER_TEXT: u32 = 0xff8a8e;
 const OK: u32 = 0x34d399;
 const WHITE: u32 = 0xffffff;
 
-const W: f32 = 600.;
+const W: f32 = 700.;
 const FONT: &str = "Segoe UI";
 /// Segoe UI 9.75 pt, as the old window's text, and the line it took.
-const T: f32 = 13.;
-const LH: f32 = 18.;
+const T: f32 = 14.;
+const LH: f32 = 20.;
 
 fn col(hex: u32) -> Hsla {
+    let hex = if DAY.load(Ordering::Relaxed) {
+        match hex {
+            TEXT => 0x0e203b, MUTED => 0x304768, FIELD => 0xd3e2fa, FIELD_HOVER => 0xc1d6fa,
+            LINE => 0xb4c9e6, ACCENT => 0x2757c6, ACCENT_HOVER => 0x1d439e, INK => WHITE,
+            DANGER_TEXT => 0xa01935, _ => hex,
+        }
+    } else { hex };
     rgb(hex).into()
+}
+
+static DAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn backdrop(day: bool) -> Option<Arc<RenderImage>> {
+    thread_local! {
+        static ART: RefCell<[Option<Arc<RenderImage>>;2]> = const { RefCell::new([None,None]) };
+    }
+    ART.with(|images| {
+        let mut images = images.borrow_mut();
+        let slot = &mut images[day as usize];
+        if slot.is_none() {
+            let data: &[u8] = if day { include_bytes!("../../Installer/Setup/dawn.jpg") } else { include_bytes!("../../Installer/Setup/night.jpg") };
+            let mut raw = image::load_from_memory(data).ok()?.into_rgba8();
+            for pixel in raw.pixels_mut() { pixel.0.swap(0, 2); }
+            *slot = Some(Arc::new(RenderImage::new(vec![image::Frame::new(raw)])));
+        }
+        slot.clone()
+    })
+}
+
+fn animations() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| {
+            let mut on=1i32;
+            // SAFETY: Windows writes a BOOL to the supplied pointer.
+            unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut i32 as _, 0); }
+            on != 0
+        })
+    }
+    #[cfg(not(windows))]
+    { true }
 }
 
 /// What the process ends with (the old window's Result: 0 once removed or closed after, 1 cancelled).
@@ -58,6 +99,7 @@ static HWND: AtomicIsize = AtomicIsize::new(0);
 
 /// `Bloxkeep.exe --uninstall …` or `--updating …`: the whole run; what the process ends with.
 pub fn run(args: &[String]) -> i32 {
+    DAY.store(un::has(args, "--light"), Ordering::Relaxed);
     un::set_vi(un::pick_vietnamese(un::arg(args, "--lang").as_deref()));
     let shot = un::arg(args, "--shot").map(PathBuf::from);
     let page = un::arg(args, "--page");
@@ -66,7 +108,7 @@ pub fn run(args: &[String]) -> i32 {
         let watch = UpdateWatch::from_args(args);
         // The update installed in the background: the watch, no window.
         if watch.quiet && shot.is_none() {
-            watch.run(|| {});
+            watch.run(|| {}, |_| {});
             return 0;
         }
         return window(Mode::Updating(Arc::new(watch)), shot, page);
@@ -183,9 +225,9 @@ fn window(mode: Mode, shot: Option<PathBuf>, page: Option<String>) -> i32 {
     let delete = page.as_deref() == Some("delete");
     gpui_kit::application().run(move |cx| {
         let h = match first {
-            Page::Updating => 214.,
-            Page::UpdateSlow => 300.,
-            _ => 400.,
+            Page::Updating => 266.,
+            Page::UpdateSlow => 370.,
+            _ => 450.,
         };
         let shooting = shot.is_some();
         // (A shot's window is made hidden in the usual place, then moved off screen and shown there: GPUI gives a window
@@ -212,6 +254,7 @@ fn window(mode: Mode, shot: Option<PathBuf>, page: Option<String>) -> i32 {
 
 /// What the watch says back to the window.
 enum Said {
+    Progress(u8),
     Slow,
     Done(Watched),
 }
@@ -220,6 +263,9 @@ struct Setup {
     page: Page,
     root: PathBuf,
     watch: Option<Arc<UpdateWatch>>,
+    progress: u8,
+    displayed: f32,
+    last_frame: std::time::Instant,
     delete_data: bool,
     /// Whether this PC counts online (read before uninstalling); whether the removal was told already.
     counts_online: bool,
@@ -257,9 +303,9 @@ impl Setup {
                 };
                 let k = window.scale_factor();
                 let tall = match page {
-                    Page::Updating => 214.,
-                    Page::UpdateSlow => 300.,
-                    _ => 400.,
+                    Page::Updating => 266.,
+                    Page::UpdateSlow => 370.,
+                    _ => 450.,
                 };
                 // SAFETY: our own window.
                 unsafe {
@@ -281,6 +327,9 @@ impl Setup {
             page,
             root,
             watch,
+            progress: if shooting { 62 } else { 0 },
+            displayed: if shooting { 62. } else { 0. },
+            last_frame: std::time::Instant::now(),
             delete_data: delete,
             counts_online: false,
             removal_told: false,
@@ -398,17 +447,25 @@ impl Setup {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Said>();
         let _ = crate::threads::own("update-watch", move || {
             let slow = tx.clone();
+            let progress = tx.clone();
             let result = watch.run(move || {
                 let _ = slow.unbounded_send(Said::Slow);
-            });
+            }, move |pct| { let _ = progress.unbounded_send(Said::Progress(pct)); });
             let _ = tx.unbounded_send(Said::Done(result));
         });
         cx.spawn_in(window, async move |this, cx| {
             while let Some(said) = rx.next().await {
                 let _ = this.update_in(cx, |this, window, cx| match said {
+                    Said::Progress(pct) => {
+                        if this.displayed >= this.progress as f32 {
+                            this.last_frame = std::time::Instant::now();
+                        }
+                        this.progress = this.progress.max(pct);
+                        cx.notify();
+                    }
                     Said::Slow => {
                         this.page = Page::UpdateSlow;
-                        window.resize(size(px(W), px(300.)));
+                        window.resize(size(px(W), px(370.)));
                         cx.notify();
                     }
                     Said::Done(result) => {
@@ -451,10 +508,12 @@ fn hide_window() {
 /// A dark title bar to go with the window (Windows 10 2004+ and 11; ignored elsewhere).
 fn dark_title_bar(h: isize) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-    let on: i32 = 1;
+    let on: i32 = (!DAY.load(Ordering::Relaxed)) as i32;
     let hwnd = h as windows_sys::Win32::Foundation::HWND;
     // SAFETY: our own window; a 4-byte BOOL.
     unsafe {
+        let tint: u32 = if on != 0 { 0x40180b } else { 0xf1bc9a };
+        DwmSetWindowAttribute(hwnd, 35, &tint as *const u32 as _, 4);
         if DwmSetWindowAttribute(hwnd, 20, &on as *const i32 as _, 4) != 0 {
             DwmSetWindowAttribute(hwnd, 19, &on as *const i32 as _, 4);
         }
@@ -486,13 +545,13 @@ fn link(id: &'static str, text: impl Into<SharedString>, color: u32, over: u32) 
 fn button(id: &'static str, text: String, fill: u32, over: u32, ink: u32) -> Stateful<Div> {
     div()
         .id(id)
-        .h(px(36.))
-        .min_w(px(104.))
+        .h(px(43.))
+        .min_w(px(120.))
         .px(px(18.))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
+        .rounded(px(12.))
         .bg(col(fill))
         .hover(move |s| s.bg(col(over)))
         .cursor_pointer()
@@ -562,13 +621,6 @@ fn mark_svg(ok: bool) -> String {
     )
 }
 
-/// The checkbox's tick, in the box's units (100 across).
-fn tick_svg() -> String {
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><polyline points="26,52 43,69 75,33" fill="none" stroke="#{INK:06x}" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/></svg>"##
-    )
-}
-
 /// The progress bar's moving stripe while the length is unknown: 30 % of the bar crossing it, then a pause.
 fn bar(x: f32, y: f32, w: f32) -> impl IntoElement {
     let stripe = w * 0.3;
@@ -576,7 +628,7 @@ fn bar(x: f32, y: f32, w: f32) -> impl IntoElement {
         div().absolute().top_0().h(px(8.)).w(px(stripe)).rounded(px(4.)).bg(col(ACCENT)).with_animation(
             "stripe",
             Animation::new(Duration::from_millis(2333)).repeat(),
-            move |d, t| d.left(px((w + stripe) * (t * 1.4) - stripe)),
+            move |d, t| d.left(px(if animations() { (w + stripe) * (t * 1.4) - stripe } else { (w - stripe) * 0.5 })),
         ),
     )
 }
@@ -590,7 +642,11 @@ enum Icon {
 
 impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut body = div().relative().w(px(W)).flex_1();
+        let day = DAY.load(Ordering::Relaxed);
+        let panel = div().absolute().left(px(36.)).right(px(36.)).top(px(126.)).bottom(px(6.))
+            .rounded(px(22.)).border_1().border_color(hsla(0.,0.,1.,if day {0.65} else {0.22}))
+            .bg(if day { hsla(0.6,0.95,0.975,0.81) } else { hsla(0.607,0.64,0.148,0.80) });
+        let mut body = div().relative().w(px(W)).flex_1().child(panel);
         let mut buttons: Vec<AnyElement> = Vec::new();
         let page = self.page;
         let root = path_text(&self.root);
@@ -599,17 +655,17 @@ impl Render for Setup {
             Page::Uninstall => {
                 body = self.header(body, Icon::Logo, s("Uninstall Bloxkeep", "Gỡ cài đặt Bloxkeep"), self.version_line(), true, window, cx);
                 let what = s(
-                    "This removes Bloxkeep from {0}, with its shortcuts and its Installed apps entry.",
-                    "Bloxkeep sẽ được gỡ khỏi {0}, cùng shortcut và mục trong Installed apps.",
+                    "Removes the app and shortcuts from this PC.\n{0}",
+                    "Gỡ ứng dụng và lối tắt trên máy này.\n{0}",
                 )
                 .replace("{0}", &root);
-                let mut column = div().absolute().left(px(32.)).top(px(108.)).w(px(W - 64.)).flex().flex_col().child(line(what, TEXT));
+                let mut column = div().absolute().left(px(58.)).top(px(148.)).w(px(W - 116.)).flex().flex_col().child(line(what, TEXT));
                 let delete = self.delete_data;
                 if un::data_dir().is_dir() || self.shooting {
                     let detail = if delete {
                         s(
-                            "Deletes the vault with your saved accounts, your settings and logs in {0}. This can't be undone. Backups you saved in another folder stay.",
-                            "Xóa vault chứa các tài khoản đã lưu, cài đặt và nhật ký trong {0}. Không khôi phục lại được. Các bản sao lưu ở thư mục khác vẫn còn.",
+                            "Permanently deletes saved accounts, settings and logs in {0}. This cannot be undone. Backups elsewhere are kept.",
+                            "Xóa vĩnh viễn tài khoản đã lưu, cài đặt và nhật ký trong {0}. Không thể hoàn tác. Bản sao lưu ở nơi khác vẫn còn.",
                         )
                     } else {
                         s("Kept in {0}, so installing Bloxkeep again picks up where you left off.", "Được giữ trong {0}, cài lại Bloxkeep là dùng tiếp như cũ.")
@@ -617,13 +673,13 @@ impl Render for Setup {
                     .replace("{0}", &data_dir);
                     column = column
                         .child(self.check(s("Also delete my accounts and settings", "Xóa luôn tài khoản và cài đặt"), delete, cx))
-                        .child(div().mt(px(4.)).pl(px(28.)).child(line(detail, if delete { DANGER_TEXT } else { MUTED })));
+                        .child(div().mt(px(4.)).pr(px(12.)).child(line(detail, if delete { DANGER_TEXT } else { MUTED })));
                 } else {
                     column = column.child(div().mt(px(14.)).child(line(s("No accounts are saved on this PC.", "Máy này không có tài khoản nào được lưu."), MUTED)));
                 }
                 body = body.child(column);
                 if un::app_running() && !self.shooting {
-                    body = body.child(para(s("Bloxkeep is running; it will be closed.", "Bloxkeep đang chạy; nó sẽ được đóng lại."), 32., 272., W - 64., MUTED));
+                    body = body.child(para(s("Bloxkeep is running; it will be closed.", "Bloxkeep đang chạy; nó sẽ được đóng lại."), 58., 329., W - 116., MUTED));
                 }
                 let (fill, over, ink, text) = if delete {
                     (DANGER, DANGER_HOVER, WHITE, s("Uninstall and delete", "Gỡ và xóa dữ liệu"))
@@ -640,7 +696,7 @@ impl Render for Setup {
                 } else {
                     s("Removing the program…", "Đang gỡ chương trình…")
                 };
-                body = body.child(para(status, 32., 118., W - 64., TEXT)).child(bar(32., 146., W - 64.));
+                body = body.child(para(status, 58., 180., W - 116., TEXT)).child(bar(58., 222., W - 116.));
             }
             Page::Removed => {
                 body = self.header(body, Icon::Ok, s("Bloxkeep was removed", "Đã gỡ Bloxkeep"), root.clone(), true, window, cx);
@@ -655,14 +711,14 @@ impl Render for Setup {
                 } else {
                     s("Thanks for using Bloxkeep.", "Cảm ơn bạn đã dùng Bloxkeep.")
                 };
-                body = body.child(para(said, 32., 112., W - 64., TEXT));
+                body = body.child(para(said, 58., 148., W - 116., TEXT));
                 // The error log (names taken out) goes with the window closing, with the reason picked; said here, not asked.
                 if self.log.is_some() || self.shooting {
                     body = body.child(para(
                         s("Bloxkeep's error log (no account names) is sent to help fix what went wrong.", "Nhật ký lỗi của Bloxkeep (đã bỏ tên tài khoản) được gửi đi để sửa lỗi."),
-                        32.,
-                        296.,
-                        W - 64.,
+                        58.,
+                        312.,
+                        W - 116.,
                         MUTED,
                     ));
                 }
@@ -681,7 +737,7 @@ impl Render for Setup {
             }
             Page::Failed => {
                 body = self.header(body, Icon::Problem, s("Bloxkeep wasn't removed", "Chưa gỡ được Bloxkeep"), root.clone(), true, window, cx);
-                let mut column = div().absolute().left(px(32.)).top(px(112.)).w(px(W - 64.)).flex().flex_col().child(line(self.error.clone().unwrap_or_default(), TEXT));
+                let mut column = div().absolute().left(px(58.)).top(px(148.)).w(px(W - 116.)).flex().flex_col().child(line(self.error.clone().unwrap_or_default(), TEXT));
                 if self.log_helps {
                     column = column
                         .child(div().mt(px(14.)).flex().child(link("setupLog", s("Open the setup log", "Mở nhật ký cài đặt"), ACCENT, ACCENT_HOVER).on_click(|_, _, _| open_in_notepad(un::velopack_log()))))
@@ -693,18 +749,30 @@ impl Render for Setup {
             Page::Updating => {
                 let to = s("To version {0}", "Lên phiên bản {0}").replace("{0}", self.watch.as_ref().map(|w| w.version()).unwrap_or(""));
                 body = self.header(body, Icon::Logo, s("Updating Bloxkeep", "Đang cập nhật Bloxkeep"), to, false, window, cx);
+                // Both the label and fill use a single continuous measurement. This is
+                // feedback for an operation, independent of decorative motion settings.
+                let now = std::time::Instant::now();
+                self.displayed = un::display_progress(self.displayed, self.progress, now.duration_since(self.last_frame).as_secs_f32());
+                self.last_frame = now;
+                if self.displayed < self.progress as f32 {
+                    window.request_animation_frame();
+                }
+                let progress = self.displayed.floor() as u8;
+                let phase = match if progress == 100 { 100 } else { self.progress.min(99) } {
+                    0 => s("Closing Bloxkeep…", "Đang đóng Bloxkeep…"),
+                    1..=88 => s("Installing files…", "Đang cài các tệp…"),
+                    89..=93 => s("Applying the update…", "Đang áp dụng bản cập nhật…"),
+                    94..=99 => s("Opening Bloxkeep…", "Đang mở lại Bloxkeep…"),
+                    _ => s("Update complete", "Cập nhật xong"),
+                };
                 body = body
-                    .child(para(
-                        s(
-                            "Bloxkeep opens again by itself in a few seconds, as it was. Your Roblox windows keep running.",
-                            "Bloxkeep sẽ tự mở lại sau vài giây, y như cũ. Các cửa sổ Roblox vẫn chạy bình thường.",
-                        ),
-                        32.,
-                        106.,
-                        W - 64.,
-                        MUTED,
-                    ))
-                    .child(bar(32., 166., W - 64.));
+                    .child(div().absolute().left(px(58.)).right(px(58.)).top(px(147.)).flex().justify_between()
+                        .font_weight(FontWeight::SEMIBOLD).child(phase).child(format!("{progress}%")))
+                    .child(div().absolute().left(px(58.)).right(px(58.)).top(px(184.)).h(px(8.)).rounded_full().bg(col(FIELD))
+                        .child(div().h_full().rounded_full().bg(col(ACCENT))
+                            .w(relative(self.displayed / 100.))))
+                    .child(para(s("Bloxkeep reopens automatically. Your Roblox windows stay open.",
+                        "Bloxkeep sẽ tự mở lại. Các cửa sổ Roblox vẫn chạy bình thường."),58.,211.,W-116.,MUTED));
             }
             Page::UpdateSlow => {
                 let version = s("Version {0}", "Phiên bản {0}").replace("{0}", self.watch.as_ref().map(|w| w.version()).unwrap_or(""));
@@ -716,9 +784,9 @@ impl Render for Setup {
                 body = body.child(
                     div()
                         .absolute()
-                        .left(px(32.))
-                        .top(px(106.))
-                        .w(px(W - 64.))
+                        .left(px(58.))
+                        .top(px(146.))
+                        .w(px(W - 116.))
                         .flex()
                         .flex_col()
                         .child(line(text, TEXT))
@@ -727,8 +795,9 @@ impl Render for Setup {
                 buttons.push(button("close", s("Close", "Đóng"), ACCENT, ACCENT_HOVER, INK).on_click(|_, window, _| window.remove_window()).into_any_element());
             }
         }
+        buttons.reverse();
         let footer = (page != Page::Updating).then(|| {
-            div().h(px(68.)).w_full().flex_none().bg(col(FOOTER)).border_t_1().border_color(col(LINE)).flex().items_center().justify_end().gap(px(10.)).pr(px(32.)).children(buttons)
+            div().h(px(79.)).w_full().flex_none().flex().items_center().justify_end().gap(px(12.)).pr(px(36.)).children(buttons)
         });
         div()
             .track_focus(&self.focus)
@@ -737,11 +806,17 @@ impl Render for Setup {
             .size_full()
             .flex()
             .flex_col()
-            .bg(col(BG))
+            .relative().bg(col(BG)).overflow_hidden()
+            .children(backdrop(day).map(|pic| {
+                div().absolute().inset_0().child(img(pic).size_full().object_fit(ObjectFit::Cover))
+                    .with_animation(("mountains", day as usize), Animation::new(Duration::from_millis(310)),
+                        |d,t| if animations() { d.opacity(0.7+0.3*t) } else { d })
+            }))
             .font_family(FONT)
             .text_size(px(T))
             .text_color(col(TEXT))
-            .child(body)
+            .child(body.with_animation(("setup-step",page as usize), Animation::new(Duration::from_millis(240)),
+                |d,t| if animations() { let u=(1.-t).powi(3); d.top(px(8.*u)).opacity(1.-u) } else { d }))
             .children(footer)
     }
 }
@@ -768,14 +843,23 @@ impl Setup {
             Icon::Ok => picture(mark_svg(true), 44.).into_any_element(),
             Icon::Problem => picture(mark_svg(false), 44.).into_any_element(),
         };
+        let day = DAY.load(Ordering::Relaxed);
         let mut body = body
-            .child(div().absolute().left(px(32.)).top(px(32.)).size(px(44.)).child(pic))
-            .child(div().absolute().left(px(90.)).top(px(28.)).text_size(px(20.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).text_color(col(TEXT)).child(title_text))
-            .child(div().absolute().left(px(92.)).top(px(60.)).text_size(px(T)).line_height(px(LH)).text_color(col(MUTED)).child(sub));
+            .child(div().absolute().left(px(38.)).top(px(42.)).size(px(44.)).child(pic))
+            .child(div().absolute().left(px(97.)).top(px(39.)).max_w(px(540.)).text_size(px(if title_text.chars().count()>27 {24.}else{29.})).line_height(px(37.)).font_weight(FontWeight::BOLD).text_color(col(TEXT)).child(title_text))
+            .child(div().absolute().left(px(99.)).top(px(82.)).w(px(535.)).truncate().text_size(px(T)).line_height(px(LH)).text_color(col(TEXT)).child(sub))
+            .child(div().id("setup-theme").absolute().top(px(18.)).right(px(36.)).size(px(35.)).rounded_full()
+                .flex().items_center().justify_center().cursor_pointer().bg(hsla(0.,0.,1.,0.17)).hover(|d|d.bg(hsla(0.,0.,1.,0.32)))
+                .text_size(px(21.)).child(if day {"☀"} else {"☾"})
+                .on_click(cx.listener(move |_,_,window,cx| {
+                    DAY.store(!day,Ordering::Relaxed);
+                    if let Some(h)=crate::hwnd_of(window){dark_title_bar(h);}
+                    cx.notify();
+                })));
         if language {
             let updating = self.watch.is_some();
             body = body.child(
-                div().absolute().top(px(36.)).right(px(32.)).child(link("language", if un::vi() { "English" } else { "Tiếng Việt" }, MUTED, TEXT).on_click(cx.listener(
+                div().absolute().top(px(25.)).right(px(85.)).child(link("language", if un::vi() { "English" } else { "Tiếng Việt" }, TEXT, TEXT).on_click(cx.listener(
                     move |_, _, window, cx| {
                         un::set_vi(!un::vi());
                         window.set_window_title(&title(updating));
@@ -787,31 +871,19 @@ impl Setup {
         body
     }
 
-    /// "Also delete my accounts and settings": the whole line clickable, its box red when ticked.
+    /// Red only when explicitly selecting permanent deletion. The default keeps the vault.
     fn check(&self, text: String, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let size = 18.;
-        let boxed = div()
-            .size(px(size))
-            .flex_none()
-            .rounded(px(4.))
-            .when(on, |d| d.bg(col(DANGER)).child(picture(tick_svg(), size)))
-            .when(!on, |d| d.bg(col(FIELD)).border_1().border_color(col(LINE)).group_hover("delete", |s| s.bg(col(FIELD_HOVER))));
-        div()
-            .id("delete")
-            .group("delete")
-            .mt(px(18.))
-            .ml(px(-1.))
-            .h(px(28.))
-            .flex()
-            .items_center()
-            .gap(px(11.))
-            .cursor_pointer()
-            .child(boxed)
-            .child(div().text_size(px(T)).text_color(col(TEXT)).child(text))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.delete_data = !this.delete_data;
-                cx.notify();
-            }))
+        let knob = div().absolute().top(px(3.)).size(px(20.)).rounded_full().bg(col(WHITE))
+            .with_spring("setup-switch", SpringAnimation::new(crate::kit::EASE).to(on), move |d,p| {
+                let x=if animations(){p.0}else if on{1.}else{0.};
+                d.left(px(3.+20.*x))
+            });
+        div().id("delete").w_full().mt(px(14.)).py(px(10.)).border_t_1().border_color(hsla(0.,0.,0.6,0.28))
+            .flex().items_center().justify_between().gap(px(12.)).cursor_pointer()
+            .child(div().min_w_0().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(col(if on{DANGER_TEXT}else{TEXT})).child(text))
+            .child(div().w(px(46.)).h(px(26.)).relative().flex_none().rounded_full()
+                .bg(if on {col(DANGER)}else{rgb(0x7285a3).into()}).child(knob))
+            .on_click(cx.listener(|this, _, _, cx| {this.delete_data = !this.delete_data;cx.notify();}))
     }
 
     /// "Why did you remove it?" and a row of reasons under it: a click picks one.
@@ -865,9 +937,9 @@ impl Setup {
         });
         div()
             .absolute()
-            .left(px(32.))
-            .top(px(184.))
-            .w(px(W - 64.))
+            .left(px(58.))
+            .top(px(202.))
+            .w(px(W - 116.))
             .flex()
             .flex_col()
             .child(line(ask, MUTED))

@@ -118,6 +118,7 @@ pub struct Video {
     /// Its window's coming back into sight draws it again (a restored window needn't draw anything otherwise).
     watch: Option<Subscription>,
     widest: u32,
+    gif_blur: Option<u32>,
     /// Instead of a file, a window's live picture (window_capture.rs): Wallpaper Engine's wallpaper in its own window.
     live: Option<isize>,
     /// The live picture on the GPU (its shared texture's handle and size), drawn as GPUI draws a frame.
@@ -157,6 +158,7 @@ impl Video {
             failed: false,
             watch: None,
             widest: MAX_W,
+            gif_blur: None,
             live: None,
             shared: None,
             #[cfg(all(windows, any(feature = "core", feature = "shot")))]
@@ -179,6 +181,12 @@ impl Video {
         v.widest = MAX_W_BEHIND;
         v.sound = false;
         v.kept = false;
+        v
+    }
+
+    pub fn gif(path: PathBuf, blur: u32, cx: &mut Context<Self>) -> Self {
+        let mut v = Self::behind(path, cx);
+        v.gif_blur = Some(blur);
         v
     }
 
@@ -210,7 +218,9 @@ impl Video {
         if self.playing || self.failed {
             return;
         }
-        let (tx, rx) = mpsc::sync_channel::<Frame>(AHEAD);
+        let gif = self.gif_blur;
+        // Only one queued frame for animated wallpapers, regardless of clip length.
+        let (tx, rx) = mpsc::sync_channel::<Frame>(if gif.is_some() { 1 } else { AHEAD });
         let parts = parts(&self.path);
         // (The thread ends by itself once `rx` is gone: its next frame finds nobody to take it.)
         let widest = self.widest;
@@ -253,12 +263,66 @@ impl Video {
                         Ok(()) => {}
                     }
                 }
+                None if gif.is_some() => {
+                    if let Some(path) = parts.first() {
+                        if let Err(e) = stream_gif(path, gif.unwrap_or(0), &tx, &stopped) {
+                            crate::net::note_failed("GIF wallpaper", "", &e.to_string());
+                        }
+                    }
+                }
                 _ => decode(&parts, &tx),
             }
         });
         self.playing = true;
         cx.spawn(async move |this, cx| play(this, rx, StopOnDrop(stop), cx).await).detach();
     }
+}
+
+/// Decode on the existing media worker. Keep a single compositing canvas in
+/// the decoder, never a collection of RGBA frames. The image crate applies
+/// disposal and transparency before each complete frame is handed to us.
+fn stream_gif(path: &std::path::Path, blur: u32, tx: &SyncSender<Frame>, stopped: &AtomicBool) -> image::ImageResult<()> {
+    use image::{AnimationDecoder, ImageDecoder, codecs::gif::GifDecoder, imageops};
+    use std::io::{BufReader, Seek};
+    let mut file = BufReader::new(std::fs::File::open(path)?);
+    let mut at = 0i64;
+    while !stopped.load(Ordering::Relaxed) {
+        file.rewind()?;
+        let mut decoder = GifDecoder::new(&mut file)?;
+        let (w, h) = decoder.dimensions();
+        if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 12_000_000 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid GIF canvas or larger than 12 MP").into());
+        }
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(96 * 1024 * 1024);
+        decoder.set_limits(limits)?;
+        let bound = if blur > 0 { 800. } else { 1600. };
+        let scale = (bound / w.max(h) as f32).min(1.);
+        let mut count = 0;
+        for frame in decoder.into_frames() {
+            if stopped.load(Ordering::Relaxed) { return Ok(()); }
+            let frame = frame?;
+            let (ms, den) = frame.delay().numer_denom_ms();
+            let mut rgba = frame.into_buffer();
+            if scale < 1. {
+                let (sw, sh) = (((w as f32 * scale).round() as u32).max(1), ((h as f32 * scale).round() as u32).max(1));
+                rgba = imageops::resize(&rgba, sw, sh, imageops::FilterType::Triangle);
+            }
+            if blur > 0 {
+                rgba = imageops::fast_blur(&rgba, (blur as f32 * rgba.width() as f32 / 1280.).max(0.5));
+            }
+            let (w, h) = rgba.dimensions();
+            let mut bgra = rgba.into_raw();
+            for pixel in bgra.chunks_exact_mut(4) { pixel.swap(0, 2); }
+            if tx.send(Frame { at, w, h, bgra, shared: 0, card: None }).is_err() { return Ok(()); }
+            // GIF delays below two centiseconds are usually unspecified.
+            let ticks = i64::from(ms) * 10_000 / i64::from(den.max(1));
+            at += if ticks < 200_000 { 1_000_000 } else { ticks };
+            count += 1;
+        }
+        if count < 2 { break; }
+    }
+    Ok(())
 }
 
 /// Tells the capture thread to stop when `play` ends, whichever way it ends.
@@ -478,7 +542,7 @@ impl Render for Video {
         }
         // (A minimized or covered window may still be drawn: that isn't watching. A hidden shot's window counts as seen.)
         self.window = Some(window.window_handle());
-        if window.is_visible() || cfg!(feature = "shot") {
+        if (window.is_visible() || cfg!(feature = "shot")) && (self.gif_blur.is_none() || crate::kit::looping()) {
             self.drawn.set(Instant::now());
             self.seen.store(now_ms(), Ordering::Relaxed);
             if !self.playing && !self.failed {

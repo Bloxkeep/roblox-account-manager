@@ -89,8 +89,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
         .pr(px(14.))
         .pt(px(14.))
         .pb(px(11.))
-        .border_b_1()
-        .border_color(c(LINE))
+        .bg(ca(tone, 0.065))
         .on_mouse_down(MouseButton::Left, move |_, _, _| link.drag())
         .child(title)
         .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(dialog_x(t.t("common.close"), move |_, _, _| link.act(DialogAct::Cancel))));
@@ -173,5 +172,11 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
         f
     });
 
-    div().w(px(WIDTH)).flex().flex_col().child(head).child(body).children(foot).into_any_element()
+    let frame = div().w(px(WIDTH)).flex().flex_col().child(head).child(body).children(foot);
+    if motion_allowed() {
+        frame.with_animation("tool-dialog", Animation::new(std::time::Duration::from_millis(175)), |d,t| {
+            let u = (1.-t).powi(3);
+            d.relative().top(px(5.*u)).opacity(1.-u)
+        }).into_any_element()
+    } else { frame.into_any_element() }
 }

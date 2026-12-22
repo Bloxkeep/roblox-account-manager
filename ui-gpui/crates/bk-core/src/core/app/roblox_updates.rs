@@ -472,6 +472,12 @@ impl App {
                 }
                 let path = roblox_processes::launch_path(player.pid, player.created);
                 let build = roblox_installs::version_of(path.as_deref());
+                log::note(&format!(
+                    "Roblox window {} runs {} from {}.",
+                    player.pid,
+                    build.as_ref().map_or("an unknown version", |b| b.version.as_str()),
+                    path.as_deref().map_or_else(|| "a build Windows doesn't name".to_string(), crate::core::roblox_build_watch::whose)
+                ));
                 if let (Some(path), Some(live)) = (path.as_deref(), live.as_ref())
                     && roblox_installs::is_roblox_own(path)
                     && !roblox_installs::is_vng_client(path)

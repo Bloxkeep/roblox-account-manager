@@ -553,6 +553,12 @@ fn rate_limited_for(wait: Duration) -> Fail {
     .into()
 }
 
+// Only one server-list GET can spend the next unit of quota. Gate reads from
+// the UI remain non-blocking while this worker waits for the HTTP response.
+// Reuse an anonymous page only for overlapping reads of the exact same URL.
+type PublicPage = (Vec<ServerInfo>, Option<String>);
+static SERVER_READ: Mutex<Option<(String, std::time::Instant, PublicPage)>> = Mutex::new(None);
+
 /// A page of a game's public servers, busiest or emptiest first, without full ones.
 pub fn get_servers(place_id: i64, fewest_first: bool, cursor: Option<&str>, ct: &Cancel) -> Res<(Vec<ServerInfo>, Option<String>)> {
     get_servers_as(place_id, fewest_first, cursor, None, ct)
@@ -561,6 +567,24 @@ pub fn get_servers(place_id: i64, fewest_first: bool, cursor: Option<&str>, ct: 
 /// The same list asked as a signed-in account (`cookie`): Roblox gives the players' tokens (their faces, as its own
 /// server list shows) only then; without a sign-in every server's `playerTokens` is empty (checked 2026-11-30).
 pub fn get_servers_as(place_id: i64, fewest_first: bool, cursor: Option<&str>, cookie: Option<&str>, ct: &Cancel) -> Res<(Vec<ServerInfo>, Option<String>)> {
+    let started = std::time::Instant::now();
+    ct.check()?;
+    let url = format!(
+        "https://games.roblox.com/v1/games/{place_id}/servers/Public?sortOrder={}&limit=50&excludeFullGames=true{}",
+        if fewest_first { "Asc" } else { "Desc" },
+        match cursor.filter(|c| !c.is_empty()) {
+            Some(c) => format!("&cursor={}", super::escape_data_string(c)),
+            None => String::new(),
+        }
+    );
+    let mut last = lock(&SERVER_READ);
+    ct.check()?;
+    if cookie.is_none()
+        && let Some((key, completed, page)) = last.as_ref()
+        && key == &url && *completed >= started
+    {
+        return Ok(page.clone());
+    }
     {
         let gate = lock(&SERVER_LIST_GATE);
         if let Some(reset) = gate.reset {
@@ -570,20 +594,12 @@ pub fn get_servers_as(place_id: i64, fewest_first: bool, cursor: Option<&str>, c
             }
         }
     }
-    let url = format!(
-        "https://games.roblox.com/v1/games/{place_id}/servers/Public?sortOrder={}&limit=50&excludeFullGames=true{}",
-        if fewest_first { "Asc" } else { "Desc" },
-        match cursor.filter(|c| !c.is_empty()) {
-            Some(c) => format!("&cursor={}", super::escape_data_string(c)),
-            None => String::new(),
-        }
-    );
     let req = request("GET", &url, cookie, false, realm::GLOBAL);
     let res = send(&req, ct)?;
     let left = first_number(&res, "x-ratelimit-remaining");
-    let reset = first_number(&res, "x-ratelimit-reset").or_else(|| retry_after_secs(&res));
+    let reset = first_number(&res, "x-ratelimit-reset").max(retry_after_secs(&res));
     if res.status == 429 {
-        let wait = Duration::from_secs(reset.unwrap_or(20).clamp(1, 120) as u64);
+        let wait = Duration::from_secs(reset.unwrap_or(20).max(1) as u64);
         {
             let mut gate = lock(&SERVER_LIST_GATE);
             gate.left = 0;
@@ -594,7 +610,7 @@ pub fn get_servers_as(place_id: i64, fewest_first: bool, cursor: Option<&str>, c
     if let (Some(n), Some(r)) = (left, reset) {
         let mut gate = lock(&SERVER_LIST_GATE);
         gate.left = n;
-        gate.reset = Some(Stamp::utc_now().plus_secs(r.clamp(0, 120) as f64));
+        gate.reset = Some(Stamp::utc_now().plus_secs(r.max(0) as f64));
     }
     // A failed answer is said, not read as "no servers": the server window kept that empty list a minute after a one-off
     // 500, and a preset told "no server has room" (review, 2026-10-30).
@@ -607,7 +623,11 @@ pub fn get_servers_as(place_id: i64, fewest_first: bool, cursor: Option<&str>, c
         Some(Value::String(c)) => Some(c.clone()),
         _ => None,
     };
-    Ok((read_servers(&doc)?, next))
+    let page = (read_servers(&doc)?, next);
+    if cookie.is_none() {
+        *last = Some((url, std::time::Instant::now(), page.clone()));
+    }
+    Ok(page)
 }
 
 /// The page's servers without empty ones: a server whose last player left is closing, and joining it ends on
@@ -714,6 +734,15 @@ pub fn get_game_icons(universe_ids: impl IntoIterator<Item = i64>, ct: &Cancel) 
     Ok(result)
 }
 
+fn presence_url(realm: &str) -> String {
+    format!("{}/v1/presence/users", realm::api(realm, "presence"))
+}
+
+/// How long Roblox's status is not to be asked for yet (crate::net::rest), None when it may.
+pub fn presence_rest() -> Option<Duration> {
+    crate::net::resting(&presence_url(realm::GLOBAL))
+}
+
 /// Online / in-game status. With a cookie Roblox also reveals the game for that account and for anyone whose
 /// privacy settings allow it.
 pub fn get_presence(cookie: Option<&str>, user_ids: &[i64], realm: &str, ct: &Cancel) -> Res<HashMap<i64, Presence>> {
@@ -726,9 +755,10 @@ pub fn get_presence(cookie: Option<&str>, user_ids: &[i64], realm: &str, ct: &Ca
             .map(|chunk| {
                 s.spawn(move || -> Res<String> {
                     let json = json!({ "userIds": chunk }).to_string();
-                    let res = post_with_csrf(&format!("{}/v1/presence/users", realm::api(realm, "presence")), cookie.unwrap_or(""), &json, None, ct, realm)?;
+                    let res = post_with_csrf(&presence_url(realm), cookie.unwrap_or(""), &json, None, ct, realm)?;
                     if res.status == 429 {
-                        return Err(rate_limited_by(&res));
+                        let said = first_number(&res, "x-ratelimit-reset").or_else(|| retry_after_secs(&res)).map(|s| Duration::from_secs(s.max(1) as u64));
+                        return Err(rate_limited_for(crate::net::rest(&presence_url(realm), said, "the status check")));
                     }
                     // A failed page would read as "everyone offline / unknown"; fail the whole check so the last answer stays.
                     // 401 with a cookie: that sign-in is dead (flagged, so the caller can mark it and ask with another).
@@ -756,6 +786,9 @@ pub fn get_presence(cookie: Option<&str>, user_ids: &[i64], realm: &str, ct: &Ca
     });
     // Task.WhenAll: the first failure, in the requests' order.
     let pages = pages.into_iter().collect::<Res<Vec<String>>>()?;
+    if !pages.is_empty() {
+        crate::net::calm(&presence_url(realm));
+    }
     for page in pages {
         let doc = parse_json(&page)?;
         for p in as_array(get_prop(&doc, "userPresences")?)? {

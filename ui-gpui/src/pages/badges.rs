@@ -172,12 +172,9 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 let pic = (!url.is_empty()).then(|| images::pic(&url, cx)).flatten();
                 let part = n as f32 / total as f32;
                 let done = n >= total;
-                div()
+                block()
                     .w(px(card_w))
-                    .p(px(12.))
-                    .rounded(px(R_L))
-                    .bg(c(PANEL))
-                    .border_1()
+                    .p(px(10.))
                     .border_color(if user == me { ca(FACE, 0.55) } else { c(LINE) })
                     .flex()
                     .items_center()
@@ -221,7 +218,17 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     }
     let wide = width >= 900.;
     let rows: Vec<AnyElement> = shown.iter().enumerate().map(|(i, b)| row(root, i, b, &accounts, wide, cx).into_any_element()).collect();
-    let body: AnyElement = if rows.is_empty() { said(root.tr("bd.allWon")).into_any_element() } else { div().flex().flex_col().gap(px(8.)).children(rows).into_any_element() };
+    // On wide layouts share the column labels. A narrow row can wrap, so it carries its labels with it.
+    let body: AnyElement = if rows.is_empty() {
+        said(root.tr("bd.allWon")).into_any_element()
+    } else {
+        let header = || surface().flex().items_center().gap(px(12.)).px(px(15.)).py(px(9.))
+            .text_size(px(T_S)).text_color(c(TEXT_2)).font_weight(FontWeight::SEMIBOLD)
+            .child(div().flex_1().child(root.tr("bd.title")))
+            .children(["bd.rarity", "bd.yesterday", "bd.ever"].into_iter().map(|k|
+                div().flex_none().w(px(128.)).child(root.tr(k))));
+        div().flex().flex_col().gap(px(7.)).children(wide.then(header)).children(rows).into_any_element()
+    };
     div().w_full().flex().flex_col().gap(px(16.)).child(head).children(progress).child(body).into_any_element()
 }
 
@@ -265,7 +272,7 @@ fn row(root: &Root, i: usize, b: &Badge, accounts: &[(i64, String)], wide: bool,
             .flex()
             .flex_col()
             .gap(px(2.))
-            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(key)))
+            .when(!wide, |d| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(key))))
             .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(TEXT)).child(value))
             .children(under.map(|u| div().text_size(px(T_S)).text_color(c(TEXT_2)).child(u)))
     };
@@ -288,14 +295,14 @@ fn row(root: &Root, i: usize, b: &Badge, accounts: &[(i64, String)], wide: bool,
     // The page's block, as every other list's: a bare panel colour let a picture theme's scene show through the numbers.
     crate::kit::block()
         .w_full()
-        .p(px(14.))
+        .px(px(14.)).py(px(10.))
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(16.))
+        .gap(px(14.))
         .child(
             div()
-                .size(px(76.))
+                .size(px(60.))
                 .flex_none()
                 .rounded(px(R_L))
                 .flex()
@@ -306,7 +313,7 @@ fn row(root: &Root, i: usize, b: &Badge, accounts: &[(i64, String)], wide: bool,
                     None => c(RAISED_2),
                 })
                 .map(|d| match pic {
-                    Some(f) => d.child(img(f).size(px(64.)).rounded_full().object_fit(ObjectFit::Contain)),
+                    Some(f) => d.child(img(f).size(px(52.)).rounded_full().object_fit(ObjectFit::Contain)),
                     None => d.child(icon("star", 26., c(MUTED))),
                 }),
         )

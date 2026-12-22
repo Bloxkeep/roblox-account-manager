@@ -201,6 +201,12 @@ impl PanelOption {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PanelNow {
+    pub choices: Vec<(String, String)>,
+    pub selected: Option<String>,
+    pub manual_pause: bool,
+    pub current_step: Option<i32>,
+    pub targets: Vec<String>,
+    pub avatar_url: Option<String>,
     /// "recording", "running", "paused", "stopped", "ready" or "noGame".
     pub state: String,
     pub runs: Vec<PanelRun>,
@@ -460,6 +466,7 @@ pub enum GameEdit {
         x: f64,
         y: f64,
     },
+    Draw { drawn: Region },
     Area {
         area: String,
         rect: Region,

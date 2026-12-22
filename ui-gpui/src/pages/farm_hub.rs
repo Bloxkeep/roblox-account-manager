@@ -340,11 +340,7 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
 /// as Game stats opens, till its "Don't show again" is ticked.
 fn warn_ban(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     #[cfg(feature = "shot")]
-    {
-        let _ = (r, window, cx);
-        return;
-    }
-    #[cfg(not(feature = "shot"))]
+    if std::env::var_os("BLOXKEEP_SHOT_BAN_WARNING").is_none() { return; }
     {
         // (Not while the app is still coming in: a dialog over the start's opening. Said once it is over.)
         if r.page != crate::pages::Page::Farm || r.farm_hub.warned || r.locked() || !r.entered {
@@ -356,28 +352,41 @@ fn warn_ban(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             return;
         }
         let (title, text, ok, again, close) = (r.tr("gs.banTitle"), r.tr("gs.banText"), r.tr("gs.banOk"), r.tr("gs.banAgain"), r.tr("common.close"));
+        let feature = r.tr("gs.title");
         let this = cx.weak_entity();
         let tick = std::rc::Rc::new(std::cell::Cell::new(false));
         cx.defer_in(window, move |_, window, cx| {
             window.open_dialog(cx, move |dialog, _, _| {
                 let (this, tick, ticked) = (this.clone(), tick.clone(), tick.clone());
-                // (The words wrap in the dialog's width: a flex child is as wide as its words unless it may shrink.)
-                let body = div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .child(div().w_full().flex().gap(px(12.)).child(div().flex_none().pt(px(1.)).child(icon("alert", 20., c(WARN)))).child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(text.clone())))
-                    .child(div().w_full().flex().child(Check::new("gs-ban-again", ticked.get()).label(again.clone()).on_toggle(move |on, w, _| {
+                let moving = motion_allowed();
+                // Keep the risk and the title visible together, with the same warning icon and close action.
+                let emblem = div().size(px(50.)).rounded_full().bg(ca(WARN,0.10)).border_1().border_color(ca(WARN,0.24))
+                    .flex().items_center().justify_center().child(icon("alert", 26., c(WARN)))
+                    .with_animation("gs-alert-mark", Animation::new(std::time::Duration::from_millis(340)), move |d,t| {
+                        if !moving { return d; }
+                        let k = ((t - 0.18) / 0.82).clamp(0.,1.);
+                        let rest = (1. - k).powi(3);
+                        d.relative().top(px(9.*rest)).opacity(1.-rest)
+                    });
+                let heading = div().w_full().flex().items_center().gap(px(14.)).pl(px(23.)).pr(px(14.)).pt(px(20.)).pb(px(16.))
+                    .bg(ca(WARN,0.07)).rounded_t(px(20.)).border_b_1().border_color(ca(WARN,0.17))
+                    .child(div().flex_none().child(emblem))
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.))
+                        .child(div().text_size(px(T_S)).text_color(c(WARN)).font_weight(FontWeight::SEMIBOLD).child(feature.clone()))
+                        .child(div().text_size(px(19.)).line_height(px(25.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(title.clone())))
+                    .child(div().flex_none().self_start().child(dialog_x(close.clone(), |_, w, cx| w.close_dialog(cx))));
+                let body = div().w_full().flex().flex_col().gap(px(16.)).pt(px(3.))
+                    .child(div().w_full().text_size(px(T_M)).line_height(px(22.)).text_color(c(TEXT_2)).child(text.clone()));
+                let again = div().flex_1().min_w_0().flex().child(Check::new("gs-ban-again", ticked.get()).label(again.clone()).on_toggle(move |on, w, _| {
                         ticked.set(*on);
                         w.refresh();
-                    })));
-                crate::kit::framed(dialog, title.clone(), close.clone(), |_, w, cx| w.close_dialog(cx))
-                    .w(px(460.))
+                    }));
+                dialog.close_button(false).rounded(px(20.)).p_0().gap_0().title(heading)
+                    .w(px(520.))
                     .centered()
                     .entrance(DialogEntrance::FadeSlide)
                     .child(crate::kit::dialog_body(body))
-                    .footer(crate::kit::dialog_foot().child(Button::new("gs-ban-ok", ok.clone()).primary().on_click(move |_, w, cx| {
+                    .footer(crate::kit::dialog_foot().flex_wrap().child(again).child(Button::new("gs-ban-ok", ok.clone()).primary().on_click(move |_, w, cx| {
                         w.close_dialog(cx);
                         if tick.get() {
                             let _ = this.update(cx, |r, _| r.send(Cmd::SkipConfirm { key: BAN_KEY.to_string() }));
@@ -389,7 +398,6 @@ fn warn_ban(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 }
 
 /// The ban warning's key in the answers kept ("Don't show again").
-#[cfg(not(feature = "shot"))]
 const BAN_KEY: &str = "gsBan";
 
 // ───────────────────────── a game's own setup ─────────────────────────

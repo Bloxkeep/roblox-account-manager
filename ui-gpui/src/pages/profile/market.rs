@@ -180,9 +180,7 @@ pub fn named(r: &Root) -> Vec<(i64, String)> {
 /// Opens a thing's page in the catalog's place, and asks what its maker sells it for.
 pub(super) fn open_item(r: &mut Root, ware: Ware, cx: &mut Context<Root>) {
     let (id, collectible) = (ware.id, ware.collectible.clone());
-    // (An old kind has no offer to ask for: it opens on roblox.com.)
-    let offer = collectible.is_empty().then(|| Err(String::new()));
-    r.profile.item = Some(ItemView { ware, offer, me: 0, robux: None, owners: None, mine: None, armed: false, busy: false, done: None, tried: None, trying: false, on_me: false, watched: crate::itemwatch::watching(id), resale: None, sellers: None, armed_copy: None, copies: None, pricing: None, arm_off: None, selling: false });
+    r.profile.item = Some(ItemView { ware, offer: None, me: 0, robux: None, owners: None, mine: None, armed: false, busy: false, done: None, tried: None, trying: false, on_me: false, watched: crate::itemwatch::watching(id), resale: None, sellers: None, armed_copy: None, copies: None, pricing: None, arm_off: None, selling: false });
     // Its price history, when it is resold (a Limited): Roblox's own, for the chart under the card.
     if !r.profile.item.as_ref().is_some_and(|i| i.ware.bundle) {
         let c2 = collectible.clone();
@@ -196,9 +194,37 @@ pub(super) fn open_item(r: &mut Root, ware: Ware, cx: &mut Context<Root>) {
     } else if let Some(i) = r.profile.item.as_mut() {
         i.resale = Some(Ok(None));
     }
-    if collectible.is_empty() {
-        return;
+    if !collectible.is_empty() {
+        return ask_sale(id, collectible, cx);
     }
+    // A list that gave only its name and price (Limited deals): the rest is asked first. Taken as an old kind, a thing
+    // on sale for 4,999 said it can't be bought.
+    let bundle = r.profile.item.as_ref().is_some_and(|i| i.ware.bundle);
+    let rx = roblox::run(move || roblox::ware_rest(id, bundle));
+    reply(rx, cx, move |r, got, cx| {
+        let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id && i.ware.bundle == bundle) else { return };
+        cx.notify();
+        match got {
+            Ok(Some((maker, about, sold_by))) => {
+                i.ware.maker = maker;
+                i.ware.about = about;
+                i.ware.collectible = sold_by.clone();
+                // (What the account whose tab is shown has of it is asked again, its own copies too.)
+                i.me = 0;
+                ask_sale(id, sold_by, cx);
+            }
+            // (An old kind has no offer to ask for: it opens on roblox.com.)
+            Ok(None) => i.offer = Some(Err(String::new())),
+            Err(why) => {
+                i.offer = Some(Err(String::new()));
+                i.sellers = Some(Err(why));
+            }
+        }
+    });
+}
+
+/// The offer for a thing opened, and the copies its owners resell.
+fn ask_sale(id: i64, collectible: String, cx: &mut Context<Root>) {
     // The copies resold by their owners (a Limited): bought here too, from the cheapest.
     let c3 = collectible.clone();
     let rx = roblox::run(move || roblox::resellers(&c3));
@@ -447,7 +473,15 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
             Some(Ok(l)) => resale_panel(root, view, l, cx),
             _ => div(),
         },
-        Some(_) => div().flex().flex_col().gap(px(12.)).items_start().child(said(MUTED, root.tr("shop.notHere"))).child(on_roblox()),
+        // (Its owners' copies not in yet, or not to be had: not the same as nobody selling one.)
+        Some(_) if view.sellers.is_none() && !w.collectible.is_empty() => div().child(said(MUTED, root.tr("av.reading"))),
+        Some(_) => {
+            let words = match &view.sellers {
+                Some(Err(why)) => root.i18n.tv("shop.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+                _ => root.tr("shop.notHere"),
+            };
+            div().flex().flex_col().gap(px(12.)).items_start().child(said(MUTED, words)).child(on_roblox())
+        }
     };
 
     // (On the account, once tried: Roblox's drawing of it wearing the thing, in the thing's place.)
@@ -606,6 +640,20 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
                     }),
             ),
         )
+        .into_any_element()
+}
+
+/// Tiles still on their way for a list that takes Roblox many seconds, with what is being done said over them: grey tiles
+/// alone looked stuck.
+fn long_wait(words: String, tile_w: f32) -> AnyElement {
+    div()
+        .flex_1()
+        .px(px(PAGE_X))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(div().h(px(TOOL_H)).flex().items_center().gap(px(9.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(spinner(15., c(FACE))).child(words))
+        .child(waiting_tiles(14, tile_w - 12., 14.))
         .into_any_element()
 }
 
@@ -1435,7 +1483,7 @@ pub(super) fn deals(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
     let pf = &root.profile;
     let by_value = pf.deal_value;
     let all = match &pf.deal_list {
-        None => return div().flex_1().px(px(PAGE_X)).child(waiting_tiles(14, tile_w - 12., 14.)).into_any_element(),
+        None => return long_wait(root.tr("shop.dealsWait"), tile_w),
         Some(Err(why)) => return empty_note(root.i18n.tv("shop.dealsFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
         Some(Ok(l)) => l,
     };
@@ -1514,7 +1562,7 @@ pub(super) fn deals(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
 pub(super) fn frees(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElement {
     let pf = &root.profile;
     let list = match &pf.frees {
-        None => return div().flex_1().px(px(PAGE_X)).child(waiting_tiles(14, tile_w - 12., 14.)).into_any_element(),
+        None => return long_wait(root.tr("shop.freeWait"), tile_w),
         Some(Err(why)) => return empty_note(root.i18n.tv("shop.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
         Some(Ok(l)) if l.is_empty() => return empty_note(root.tr("shop.freeNone")).into_any_element(),
         Some(Ok(l)) => l,

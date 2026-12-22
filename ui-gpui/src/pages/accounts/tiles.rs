@@ -344,7 +344,7 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
     });
     let group = SharedString::from(format!("tile-{id}"));
     hot_block(group.clone(), R_CARD)
-        .lift(3.)
+        .stationary()
         .group(group.clone())
         .child(spot(root, &id, R_CARD))
         .w(px(w))

@@ -318,7 +318,7 @@ pub(super) fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -
     div()
         .relative()
         .flex_none()
-        .child(IconButton::new("bar-more", "more").size(32.).selected(open).tip(root.tr("dock.moreTip")).on_click(cx.listener(|r, _, _, cx| {
+        .child(IconButton::new("bar-more", "more").size(32.).selected(open).tip(root.tr("acc.moreTip")).on_click(cx.listener(|r, _, _, cx| {
             let just = r.acc_drop_closed.is_some_and(|(k, at)| k == "acc-more" && at.elapsed().as_millis() < 300);
             r.acc_drop_closed = None;
             r.acc_menu = !just && !r.acc_menu;

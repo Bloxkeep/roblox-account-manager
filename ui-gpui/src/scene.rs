@@ -106,7 +106,18 @@ pub fn layer(window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> 
     if window.is_visible() {
         crate::wallpaper_engine::seen(key.w, key.h);
     }
-    let pic =if b.file.is_empty() { None } else { picture(key, &b, window, cx) };
+    // The moving layer owns its pixels. Discard the previous wallpaper and its
+    // frosted copy before starting a video or GIF, including its contrast samples.
+    if b.file.is_empty() {
+        let s = cx.default_global::<Scene>();
+        s.extremes = None;
+        let old = s.shown.take();
+        if let Some((_, old, frost)) = old {
+            cx.drop_image(old, Some(window));
+            if let Some(frost) = frost { cx.drop_image(frost, Some(window)); }
+        }
+    }
+    let pic = if b.file.is_empty() { None } else { picture(key, &b, window, cx) };
     // Its quiet and coloured words fitted to the glass this picture gives, once it is drawn (theme::fit_glass).
     if crate::theme::wants_fit() && let Some(g) = glass_ground(&b, cx) {
         crate::theme::fit_glass(g, cx);
@@ -114,13 +125,16 @@ pub fn layer(window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> 
     // A video behind the page: its player kept while this video is the theme's, started the first time it is drawn.
     let clip = match &b.video {
         Some(name) => {
-            let kept = cx.default_global::<Scene>().video.as_ref().filter(|(n, _)| n == name).map(|(_, v)| v.clone());
+            let gif = name.to_ascii_lowercase().ends_with(".gif");
+            let media_key = if gif { format!("{}:{}", name, b.blur) } else { name.clone() };
+            let kept = cx.default_global::<Scene>().video.as_ref().filter(|(n, _)| n == &media_key).map(|(_, v)| v.clone());
             match kept {
                 Some(v) => Some(v),
                 None => match crate::images::user(name) {
                     Some(path) => {
-                        let v = cx.new(|cx| crate::video::Video::behind(path, cx));
-                        cx.default_global::<Scene>().video = Some((name.clone(), v.clone()));
+                        let v = cx.new(|cx| if gif { crate::video::Video::gif(path, b.blur as u32, cx) }
+                            else { crate::video::Video::behind(path, cx) });
+                        cx.default_global::<Scene>().video = Some((media_key, v.clone()));
                         Some(v)
                     }
                     None => {
@@ -499,12 +513,12 @@ fn reading_veil(b: &crate::theme::Backdrop, pane: Hsla, cx: &App) -> Option<Hsla
     // every theme and size, 2026-11-18).
     let reads = |veil: f32| {
         let under = over(pane, over(Hsla { a: veil, ..ground }, over(b.wash, picture)));
-        contrast(c(TEXT), under) >= 4.5 && contrast(Hsla { a: 1., ..c(MUTED) }, under) >= 3.
+        contrast(c(TEXT), under) >= 4.5 && contrast(Hsla { a: 1., ..c(MUTED) }, under) >= if crate::theme::reading().focus { 4.5 } else { 3. }
     };
     // The glass is mostly the theme's own ground: a panel's rows, faces and game pictures read as on a solid surface,
     // the picture only a tint through it. More where the words need it.
-    const SOLID: f32 = 0.72;
-    let mut veil = SOLID;
+    let prefs = crate::theme::reading();
+    let mut veil = if prefs.focus { 0.84 } else if prefs.panel > 0 || (crate::theme::glass_blocks() && prefs.cards > 0) { 0. } else { 0.72 };
     while veil < 0.9 && !reads(veil) {
         veil += 0.04;
     }

@@ -319,6 +319,10 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             _ => View::List,
         };
         let _ = this.update(cx, |r, cx| {
+            // (From one thing's own page, List and Grid lead back to all of them: both showed that same page.)
+            if view != View::Graph && r.find.view != View::Graph {
+                r.find.picked = None;
+            }
             r.find.view = view;
             r.find.page = 0;
             r.find.scroll.set_offset(point(px(0.), px(0.)));
@@ -331,12 +335,15 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         div()
             .pt(px(72.))
             .flex()
+            .justify_center()
+            .child(note_ground(div()
+            .flex()
             .flex_col()
             .items_center()
             .gap(px(8.))
             .child(div().mb(px(6.)).child(mark_chip("search", FACE, 48.)))
             .child(div().text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).child(root.tr("find.emptyTitle")))
-            .child(div().max_w(px(460.)).text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).text_center().child(root.tr("find.emptyText")))
+            .child(div().max_w(px(460.)).text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).text_center().child(root.tr("find.emptyText")))))
             .into_any_element()
     } else {
         let q = root.find.q.as_ref().map(|e| input_text(e, cx).trim().to_lowercase()).unwrap_or_default();

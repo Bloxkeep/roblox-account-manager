@@ -1,4 +1,4 @@
-// Bloxkeep's installer and uninstaller windows. Velopack still does the work underneath (copying the files, the
+﻿// Bloxkeep's installer and uninstaller windows. Velopack still does the work underneath (copying the files, the
 // shortcuts, the Installed apps entry, updates, removing it all), run silently by these windows:
 //   Bloxkeep-Setup-Offline.exe   has Velopack's installer embedded: choose a folder (any drive) › progress › done.
 //   Bloxkeep-Setup.exe           the same window built with Installer\Web\Web.cs (/define:WEB): downloads the newest
@@ -91,7 +91,8 @@ namespace BloxkeepSetup
                         return 5;
                     }
                 }
-                var form = new SetupWindow();
+                Theme.Day = Has(args, "--light");
+                var form = new SetupWindow(shot != null, Arg(args, "--page"));
                 if (shot != null)
                     return form.SaveShot(shot, Arg(args, "--page"));
                 Application.Run(form);
@@ -577,20 +578,23 @@ namespace BloxkeepSetup
     /// <summary>The installer's colours: those of the splash screen and the app's dark theme.</summary>
     static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(21, 24, 30);
-        public static readonly Color Footer = Color.FromArgb(16, 18, 23);
-        public static readonly Color Field = Color.FromArgb(29, 33, 41);
-        public static readonly Color FieldHover = Color.FromArgb(38, 43, 53);
-        public static readonly Color Line = Color.FromArgb(48, 54, 66);
-        public static readonly Color Text = Color.FromArgb(233, 236, 243);
-        public static readonly Color Muted = Color.FromArgb(150, 156, 173);
-        public static readonly Color Accent = Color.FromArgb(245, 201, 51);
-        public static readonly Color AccentHover = Color.FromArgb(255, 216, 87);
-        public static readonly Color Ink = Color.FromArgb(27, 22, 0);
-        public static readonly Color Danger = Color.FromArgb(229, 72, 77);
-        public static readonly Color DangerHover = Color.FromArgb(242, 92, 97);
-        public static readonly Color DangerText = Color.FromArgb(255, 138, 142);
-        public static readonly Color Ok = Color.FromArgb(52, 211, 153);
+        public static bool Day;
+        public static bool Motion { get { return SystemInformation.IsMenuAnimationEnabled && !SystemInformation.HighContrast; } }
+        static Color Tone(int day, int night) { return Color.FromArgb(255, Color.FromArgb(Day ? day : night)); }
+        public static Color Bg { get { return Tone(0xe3edff, 0x0b1840); } }
+        public static Color Footer { get { return Bg; } }
+        public static Color Field { get { return Tone(0xd4e3fa, 0x233855); } }
+        public static Color FieldHover { get { return Tone(0xc0d6fa, 0x36517a); } }
+        public static Color Line { get { return Tone(0xadbed7, 0x3d567a); } }
+        public static Color Text { get { return Tone(0x0e203b, 0xf4f8ff); } }
+        public static Color Muted { get { return Tone(0x304768, 0xc2d5ee); } }
+        public static Color Accent { get { return Tone(0x2757c6, 0xaac8ff); } }
+        public static Color AccentHover { get { return Tone(0x1d439e, 0xd1e4ff); } }
+        public static Color Ink { get { return Tone(0xffffff, 0x0d224a); } }
+        public static Color Danger { get { return Tone(0xc83445, 0xe5484d); } }
+        public static Color DangerHover { get { return Tone(0xac2138, 0xf25c61); } }
+        public static Color DangerText { get { return Tone(0x991838, 0xffb4b6); } }
+        public static Color Ok { get { return Tone(0x00865d, 0x34d399); } }
 
         public static GraphicsPath Round(RectangleF r, float radius)
         {
@@ -611,15 +615,33 @@ namespace BloxkeepSetup
     }
 
     /// <summary>A rounded, flat button drawn in the theme's colours.</summary>
+    sealed class ScenicPanel : Panel
+    {
+        public ScenicPanel() { DoubleBuffered = true; BackgroundImageLayout = ImageLayout.None; }
+    }
+
     sealed class Btn : Control, IButtonControl
     {
         Color _fill, _hoverFill, _ink;
         bool _hover, _down;
+        float _mix;
+        readonly System.Windows.Forms.Timer _ease = new System.Windows.Forms.Timer { Interval = 15 };
+        void Animate()
+        {
+            float goal = _hover || _down ? 1f : 0f;
+            _mix += (goal - _mix) * .34f;
+            if (!Theme.Motion || Math.Abs(_mix - goal) < .015f) { _mix = goal; _ease.Stop(); }
+            else _ease.Start();
+            Invalidate();
+        }
+        protected override void Dispose(bool disposing) { if (disposing) _ease.Dispose(); base.Dispose(disposing); }
         public DialogResult DialogResult { get; set; }
 
         public Btn(Color fill, Color hoverFill, Color ink)
         {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable | ControlStyles.StandardClick, true);
+            SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable | ControlStyles.StandardClick, true);
+            BackColor = Color.Transparent;
+            _ease.Tick += delegate { Animate(); };
             Colors(fill, hoverFill, ink);
             Cursor = Cursors.Hand;
             TabStop = true;
@@ -653,8 +675,8 @@ namespace BloxkeepSetup
             base.OnKeyDown(e);
         }
 
-        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { _hover = _down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Animate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = _down = false; Animate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
         protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
@@ -665,10 +687,10 @@ namespace BloxkeepSetup
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Color fill = !Enabled ? Theme.Mix(_fill, Parent != null ? Parent.BackColor : Theme.Bg, .45f) : _hover || _down ? _hoverFill : _fill;
-            float radius = Height * .22f;
+            Color fill = !Enabled ? Theme.Mix(_fill, Parent != null ? Parent.BackColor : Theme.Bg, .45f) : _down ? Theme.Mix(_hoverFill, _ink, .12f) : Theme.Mix(_fill, _hoverFill, _mix);
+            float radius = Height * .27f;
             using (GraphicsPath path = Theme.Round(new RectangleF(.5f, .5f, Width - 1.5f, Height - 1.5f), radius))
             using (var brush = new SolidBrush(fill))
                 g.FillPath(brush, path);
@@ -685,12 +707,22 @@ namespace BloxkeepSetup
     sealed class Check : Control
     {
         bool _checked, _hover;
+        float _amount;
+        readonly System.Windows.Forms.Timer _slide = new System.Windows.Forms.Timer { Interval = 15 };
+        protected override void Dispose(bool disposing) { if (disposing) _slide.Dispose(); base.Dispose(disposing); }
         public event EventHandler Changed;
         public Color Box = Theme.Accent;
 
         public Check()
         {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable | ControlStyles.StandardClick, true);
+            SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable | ControlStyles.StandardClick, true);
+            BackColor = Color.Transparent;
+            _slide.Tick += delegate {
+                float to = _checked ? 1f : 0f;
+                _amount += (to - _amount) * .31f;
+                if (Math.Abs(to - _amount) < .01f) { _amount = to; _slide.Stop(); }
+                Invalidate();
+            };
             Cursor = Cursors.Hand;
             TabStop = true;
         }
@@ -703,6 +735,7 @@ namespace BloxkeepSetup
                 if (_checked == value)
                     return;
                 _checked = value;
+                if (IsHandleCreated && Theme.Motion) _slide.Start(); else _amount = value ? 1 : 0;
                 Invalidate();
                 if (Changed != null)
                     Changed(this, EventArgs.Empty);
@@ -727,38 +760,16 @@ namespace BloxkeepSetup
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            float size = Font.Height * 1.05f, top = (Height - size) / 2;
-            var box = new RectangleF(1, top, size, size);
-            using (GraphicsPath path = Theme.Round(box, size * .22f))
-            {
-                if (_checked)
-                    using (var b = new SolidBrush(Box))
-                        g.FillPath(b, path);
-                else
-                {
-                    using (var b = new SolidBrush(_hover ? Theme.FieldHover : Theme.Field))
-                        g.FillPath(b, path);
-                    using (var pen = new Pen(Focused && ShowFocusCues ? Theme.Muted : Theme.Line, 1.2f))
-                        g.DrawPath(pen, path);
-                }
-            }
-            if (_checked)
-                using (var pen = new Pen(Theme.Ink, size * .13f))
-                {
-                    pen.StartCap = pen.EndCap = LineCap.Round;
-                    pen.LineJoin = LineJoin.Round;
-                    g.DrawLines(pen, new[] {
-                        new PointF(box.X + size * .26f, top + size * .52f),
-                        new PointF(box.X + size * .43f, top + size * .69f),
-                        new PointF(box.X + size * .75f, top + size * .33f) });
-                }
-            var text = new Rectangle((int)(size + size * .6f), 0, Width - (int)(size * 1.6f), Height);
-            TextRenderer.DrawText(g, Text, Font, text, ForeColor, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-            if (Focused && ShowFocusCues)
-                using (var pen = new Pen(Theme.Line) { DashStyle = DashStyle.Dot })
-                    g.DrawRectangle(pen, text.X - 2, 1, Math.Min(text.Width, TextRenderer.MeasureText(Text, Font).Width) + 3, Height - 3);
+            float h = Height * .72f, w = h * 1.8f, x = Width - w - 4, y = (Height - h) / 2;
+            using (var path = Theme.Round(new RectangleF(x,y,w,h), h/2))
+            using (var brush = new SolidBrush(Theme.Mix(Color.FromArgb(111,132,166), _hover ? Theme.AccentHover : Box, _amount)))
+                g.FillPath(brush, path);
+            g.FillEllipse(Brushes.White, x + h*.115f + _amount*(w-h), y+h*.115f, h*.77f,h*.77f);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(0,0,(int)x - 8,Height), ForeColor,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, ClientRectangle, ForeColor, Theme.Bg);
         }
     }
 
@@ -766,15 +777,23 @@ namespace BloxkeepSetup
     sealed class Bar : Control
     {
         int _value = -1;
-        float _phase;
+        float _phase, _display;
         readonly System.Windows.Forms.Timer _tick = new System.Windows.Forms.Timer();
 
         public Bar()
         {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            _tick.Interval = 30;
-            _tick.Tick += delegate { _phase = (_phase + .018f) % 1.4f; Invalidate(); };
-            _tick.Start();
+            SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.Transparent;
+            _tick.Interval = 20;
+            _tick.Tick += delegate {
+                if (_value < 0) _phase = (_phase + .014f) % 1.35f;
+                else {
+                    _display += (_value - _display) * .31f;
+                    if (Math.Abs(_value - _display) < .1f) { _display = _value; _tick.Stop(); }
+                }
+                Invalidate();
+            };
+            if (Theme.Motion) _tick.Start(); else _phase = .5f;
         }
 
         /// <summary>0–100, or -1 for "working, length unknown".</summary>
@@ -784,7 +803,9 @@ namespace BloxkeepSetup
             set
             {
                 _value = value;
-                _tick.Enabled = value < 0;
+                if (value < 0) _display = 0;
+                if (!Theme.Motion) _display = Math.Max(0, value);
+                _tick.Enabled = Theme.Motion && (value < 0 || _display != value);
                 Invalidate();
             }
         }
@@ -799,7 +820,7 @@ namespace BloxkeepSetup
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float r = Height / 2f;
             using (GraphicsPath track = Theme.Round(new RectangleF(0, 0, Width - 1, Height - 1), r))
@@ -807,7 +828,7 @@ namespace BloxkeepSetup
                 g.FillPath(b, track);
             RectangleF fill;
             if (_value >= 0)
-                fill = new RectangleF(0, 0, Math.Max(Height, (Width - 1) * _value / 100f), Height - 1);
+                fill = new RectangleF(0, 0, (Width - 1) * _display / 100f, Height - 1);
             else
             {
                 float w = Width * .3f, x = (Width + w) * _phase - w;
@@ -826,8 +847,8 @@ namespace BloxkeepSetup
         public int Result = 1;
         readonly string _existing;
         readonly float _k;
-        readonly Panel _body = new Panel();
-        readonly Panel _footer = new Panel();
+        readonly Panel _body = new ScenicPanel();
+        readonly Panel _footer = new ScenicPanel();
         string _page, _target, _error;
         bool _openApp = true;
         Bar _bar;
@@ -842,13 +863,42 @@ namespace BloxkeepSetup
         /// <summary>Drawn to a picture (--shot): nothing is watched or run.</summary>
         bool _shooting;
 
-        public SetupWindow()
+        void PaintLandscape()
+        {
+            var background = new Bitmap(ClientSize.Width, ClientSize.Height);
+            string asset = Theme.Day ? "dawn.jpg" : "night.jpg";
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(asset))
+            using (Graphics g = Graphics.FromImage(background))
+            {
+                g.Clear(Theme.Bg);
+                if (stream != null)
+                    using (var scene = Image.FromStream(stream)) g.DrawImage(scene, ClientRectangle);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                var box = new Rectangle(S(36), S(126), ClientSize.Width-S(72), S(239));
+                using (var path = Theme.Round(box,S(22)))
+                using (var panel = new SolidBrush(Theme.Day ? Color.FromArgb(206,243,249,255) : Color.FromArgb(204,14,31,61)))
+                using (var edge = new Pen(Color.FromArgb(Theme.Day ? 165 : 55,Color.White), Math.Max(1,S(1))))
+                {
+                    g.FillPath(panel,path);
+                    g.DrawPath(edge,path);
+                }
+            }
+            var last = _body.BackgroundImage;
+            _body.BackgroundImage = background;
+            if (last != null) last.Dispose();
+            last = _footer.BackgroundImage;
+            _footer.BackgroundImage = background.Clone(new Rectangle(0,ClientSize.Height-_footer.Height,ClientSize.Width,_footer.Height),background.PixelFormat);
+            if (last != null) last.Dispose();
+        }
+
+        public SetupWindow(bool shooting, string shotPage)
         {
             // The screen's scale, read without creating the window: a window made this early ignores StartPosition
             // and opens in Windows' default corner.
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
                 _k = g.DpiX / 96f;
-            Font = new Font("Segoe UI", 9.75f);
+            _shooting = shooting;
+            Font = new Font("Segoe UI", 10.5f);
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             // Only the close button: these windows don't maximise, and a greyed-out maximise button is just noise.
@@ -858,20 +908,16 @@ namespace BloxkeepSetup
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             Icon = AppIcon(S(32));
-            ClientSize = new Size(S(600), S(400));
+            ClientSize = new Size(S(700), S(450));
             _footer.Dock = DockStyle.Bottom;
-            _footer.Height = S(68);
+            _footer.Height = S(79);
             _footer.BackColor = Theme.Footer;
-            _footer.Paint += delegate (object o, PaintEventArgs e)
-            {
-                using (var pen = new Pen(Theme.Line))
-                    e.Graphics.DrawLine(pen, 0, 0, _footer.Width, 0);
-            };
+            PaintLandscape();
             _body.Dock = DockStyle.Fill;
             _body.BackColor = Theme.Bg;
             Controls.Add(_body);
             Controls.Add(_footer);
-            _existing = Ops.ExistingInstall();
+            _existing = shooting ? (shotPage == "reinstall" ? @"D:\Bloxkeep" : null) : Ops.ExistingInstall();
             _target = _existing ?? Ops.DefaultDir;
             ShowPage("choose");
         }
@@ -882,7 +928,13 @@ namespace BloxkeepSetup
         {
             base.OnHandleCreated(e);
             // A dark title bar to go with the window (Windows 10 2004+ and 11; ignored elsewhere).
-            int on = 1;
+            ApplyCaption();
+        }
+        void ApplyCaption()
+        {
+            int caption = Theme.Day ? 0xf1bc9a : 0x40180b;
+            DwmSetWindowAttribute(Handle, 35, ref caption, 4);
+            int on = Theme.Day ? 0 : 1;
             if (DwmSetWindowAttribute(Handle, 20, ref on, 4) != 0)
                 DwmSetWindowAttribute(Handle, 19, ref on, 4);
         }
@@ -897,7 +949,7 @@ namespace BloxkeepSetup
                 Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
             }
             // Fades in once shown (OnShown); invisible until then, so no white first frame either.
-            if (!_shooting)
+            if (!_shooting && Theme.Motion)
                 Opacity = 0;
         }
 
@@ -908,7 +960,7 @@ namespace BloxkeepSetup
         /// </summary>
         void Fade(bool coming)
         {
-            if (!IsHandleCreated || WindowState != FormWindowState.Normal)
+            if (!Theme.Motion || !IsHandleCreated || WindowState != FormWindowState.Normal)
             {
                 Opacity = coming ? 1 : Opacity;
                 return;
@@ -1029,6 +1081,7 @@ namespace BloxkeepSetup
 
         void ShowPage(string page)
         {
+            if (_page == "choose" && _problem != null && _problem.Text.Length != 0 && page == "choose") _error = _problem.Text;
             _page = page;
             Text = T.S("Bloxkeep Setup", "Cài đặt Bloxkeep");
             SuspendLayout();
@@ -1043,7 +1096,7 @@ namespace BloxkeepSetup
             AcceptButton = CancelButton = null;
             switch (page)
             {
-                case "choose": Choose(); break;
+                case "reinstall": case "choose": Choose(); break;
                 case "installing": Installing(); break;
                 case "installed": Installed(); break;
                 case "failed": Failed(); break;
@@ -1061,42 +1114,57 @@ namespace BloxkeepSetup
         void Header(string icon, string title, string sub, bool language)
         {
             var pic = new PictureBox();
-            pic.SetBounds(S(32), S(32), S(44), S(44));
+            pic.SetBounds(S(38), S(42), S(44), S(44));
             pic.Image = icon == "logo" ? Logo(S(44)) : Mark(S(44), icon);
-            _body.Controls.Add(pic);
-            Add(new Label { Text = title, Font = new Font("Segoe UI Semibold", 15f), ForeColor = Theme.Text, AutoSize = true, Location = new Point(S(90), S(30)) });
-            _sub = new Label { Text = sub, ForeColor = Theme.Muted, AutoSize = true, Location = new Point(S(92), S(60)) };
+            pic.Disposed += delegate { if (pic.Image != null) pic.Image.Dispose(); };
+            Add(pic);
+            Add(new Label { Text = title, Font = new Font("Segoe UI", 21.75f, FontStyle.Bold), ForeColor = Theme.Text, AutoSize = true, Location = new Point(S(93), S(37)) });
+            _sub = new Label { Text = sub, ForeColor = Theme.Text, AutoEllipsis = true, Bounds = new Rectangle(S(97), S(81), S(532), S(24)) };
             Add(_sub);
-            if (!language)
-                return;
+            if (!language) return;
+            var theme = new Btn(Theme.Field, Theme.FieldHover, Theme.Text) { Text = Theme.Day ? "☀" : "☾", AccessibleName = T.S("Light or dark theme","Giao diện sáng hoặc tối"),
+                Font = new Font("Segoe UI Symbol", 15f), Bounds = new Rectangle(S(629),S(18),S(35),S(35)) };
+            theme.Click += delegate {
+                Theme.Day = !Theme.Day;
+                BackColor = Theme.Bg;
+                ApplyCaption();
+                PaintLandscape();
+                ShowPage(_page);
+            };
+            Add(theme);
             var lang = new LinkLabel { Text = T.Vi ? "English" : "Tiếng Việt", AutoSize = true, LinkBehavior = LinkBehavior.HoverUnderline };
-            lang.LinkColor = lang.VisitedLinkColor = Theme.Muted;
-            lang.ActiveLinkColor = Theme.Text;
+            lang.LinkColor = lang.VisitedLinkColor = Theme.Text;
+            lang.ActiveLinkColor = Theme.Accent;
             lang.LinkClicked += delegate { T.Vi = !T.Vi; ShowPage(_page); };
             Add(lang);
-            lang.Location = new Point(ClientSize.Width - S(32) - lang.PreferredWidth, S(36));
+            lang.Location = new Point(ClientSize.Width - S(85) - lang.PreferredWidth, S(25));
         }
 
         Label Para(string text, int y, Color color)
         {
-            var l = new Label { Text = text, ForeColor = color, AutoSize = true, MaximumSize = new Size(ClientSize.Width - S(64), 0), Location = new Point(S(32), y) };
+            var l = new Label { Text = text, ForeColor = color, AutoSize = true, MaximumSize = new Size(ClientSize.Width - S(116), 0), Location = new Point(S(58), y) };
             Add(l);
             return l;
         }
 
-        void Add(Control c) { _body.Controls.Add(c); }
+        void Add(Control c)
+        {
+            if (c is Label || c is PictureBox) c.BackColor = Color.Transparent;
+            _body.Controls.Add(c);
+        }
 
         Btn Button(string text, bool primary, EventHandler click)
         {
             var b = primary ? new Btn(Theme.Accent, Theme.AccentHover, Theme.Ink) : new Btn(Theme.Field, Theme.FieldHover, Theme.Text);
             b.Text = text;
-            b.Font = new Font("Segoe UI Semibold", 9.75f);
-            b.Size = new Size(Math.Max(S(104), TextRenderer.MeasureText(text, b.Font).Width + S(36)), S(36));
+            b.Font = new Font("Segoe UI Semibold", 10.5f);
+            b.Size = new Size(Math.Max(S(120), TextRenderer.MeasureText(text, b.Font).Width + S(36)), S(43));
             b.Click += click;
-            // Right-aligned, in the order added (the first one rightmost: Cancel, then the main button left of it).
-            int right = ClientSize.Width - S(32);
-            foreach (Control c in _footer.Controls)
-                right = Math.Min(right, c.Left - S(10));
+            int right = ClientSize.Width - S(36);
+            if (primary)
+                foreach (Control c in _footer.Controls) c.Left -= b.Width + S(12);
+            else
+                foreach (Control c in _footer.Controls) right = Math.Min(right,c.Left - S(12));
             b.Location = new Point(right - b.Width, (_footer.Height - b.Height) / 2);
             _footer.Controls.Add(b);
             if (primary)
@@ -1111,7 +1179,7 @@ namespace BloxkeepSetup
             using (Icon icon = AppIcon(size))
             using (Graphics g = Graphics.FromImage(bmp))
             {
-                g.Clear(Theme.Bg);
+                g.Clear(Color.Transparent);
                 IntPtr hdc = g.GetHdc();
                 try { DrawIconEx(hdc, 0, 0, icon.Handle, size, size, 0, IntPtr.Zero, 3); }
                 finally { g.ReleaseHdc(hdc); }
@@ -1125,7 +1193,7 @@ namespace BloxkeepSetup
             var bmp = new Bitmap(size, size);
             using (Graphics g = Graphics.FromImage(bmp))
             {
-                g.Clear(Theme.Bg);
+                g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 Color c = kind == "ok" ? Theme.Ok : Theme.Danger;
                 using (var b = new SolidBrush(Color.FromArgb(40, c)))
@@ -1163,29 +1231,31 @@ namespace BloxkeepSetup
             bool again = _existing != null;
             Header("logo", again ? T.S("Reinstall Bloxkeep", "Cài lại Bloxkeep") : T.S("Install Bloxkeep", "Cài đặt Bloxkeep"),
                 T.S("Roblox account manager", "Quản lý tài khoản Roblox") + " · " + VersionLine, true);
-            Add(new Label { Text = T.S("Install location", "Nơi cài đặt"), Font = new Font("Segoe UI Semibold", 9.75f), ForeColor = Theme.Text, AutoSize = true, Location = new Point(S(32), S(108)) });
-
-            var field = new Panel { BackColor = Theme.Field, Bounds = new Rectangle(S(32), S(134), ClientSize.Width - S(64) - S(118), S(38)), Padding = new Padding(S(12), S(9), S(10), 0) };
-            field.Paint += delegate (object o, PaintEventArgs e)
-            {
-                using (var pen = new Pen(Theme.Line))
-                    e.Graphics.DrawRectangle(pen, 0, 0, field.Width - 1, field.Height - 1);
-            };
-            _path = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Dock = DockStyle.Fill, Text = _target, ReadOnly = again };
+            Add(new Label { Text = T.S("Install location", "Thư mục cài đặt"), Font = new Font("Segoe UI Semibold", 11f), ForeColor = Theme.Text, AutoSize = true, Location = new Point(S(57), S(146)) });
+            var field = new Panel { BackColor = Theme.Field, Bounds = new Rectangle(S(58), S(177), S(again ? 584 : 462), S(42)), Padding = new Padding(S(12), S(10), S(10), 0) };
+            using (var outline = Theme.Round(field.ClientRectangle,S(10))) field.Region = new Region(outline);
+            _path = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Dock = DockStyle.Fill, Text = _target, ReadOnly = again, AccessibleName = T.S("Install location", "Thư mục cài đặt") };
             field.Controls.Add(_path);
             Add(field);
-            var browse = new Btn(Theme.Field, Theme.FieldHover, Theme.Text) { Text = T.S("Browse…", "Chọn…"), Bounds = new Rectangle(ClientSize.Width - S(32) - S(108), S(134), S(108), S(38)), Enabled = !again };
-            browse.Font = new Font("Segoe UI Semibold", 9.75f);
-            browse.Click += delegate { Browse(); };
-            Add(browse);
-
-            _space = Para("", S(182), Theme.Muted);
-            var note = Para(again
-                ? T.S("Bloxkeep is already installed here, so this repairs or updates it. To move it to another drive, uninstall it first; your accounts can stay.",
-                    "Bloxkeep đã được cài ở đây, cài lại sẽ sửa hoặc cập nhật nó. Muốn chuyển sang ổ khác thì gỡ cài đặt trước; tài khoản có thể giữ lại.")
-                : T.S("Pick any drive. Your accounts and settings are kept apart from the program, in AppData, so they stay when you uninstall or reinstall it.",
-                    "Chọn ổ nào cũng được. Tài khoản và cài đặt được lưu riêng với chương trình, trong AppData, nên gỡ hay cài lại vẫn còn."), S(212), Theme.Muted);
-            _problem = Para(_error ?? "", note.Bottom + S(12), Theme.DangerText);
+            if (!again)
+            {
+                var browse = new Btn(Theme.Field, Theme.FieldHover, Theme.Text) { Text = T.S("Change…", "Thay đổi…"), Bounds = new Rectangle(S(532), S(177), S(110), S(42)) };
+                browse.Font = new Font("Segoe UI Semibold", 10.5f);
+                browse.Click += delegate { Browse(); };
+                Add(browse);
+            }
+            _space = Para("", S(228), Theme.Muted);
+            Para(again ? T.S("Reinstalling repairs the app and keeps your accounts and settings.",
+                "Cài lại để sửa ứng dụng. Tài khoản và cài đặt vẫn được giữ lại.") :
+                T.S("Choose any drive. Accounts and settings are stored separately in AppData.",
+                "Bạn có thể chọn ổ đĩa khác. Tài khoản và cài đặt được lưu riêng trong AppData."), S(261), Theme.Text);
+            var launch = new Check { Text = T.S("Open Bloxkeep after setup", "Mở Bloxkeep sau khi cài"), Checked = _openApp,
+                Font = new Font("Segoe UI Semibold", 11f), ForeColor = Theme.Text, Bounds = new Rectangle(S(58),S(307),S(584),S(36)) };
+            launch.Changed += delegate { _openApp = launch.Checked; };
+            Add(launch);
+            _problem = Para(_error ?? "", S(303), Theme.DangerText);
+            launch.Visible = _problem.Text.Length == 0;
+            _problem.TextChanged += delegate { if (!launch.IsDisposed) launch.Visible = _problem.Text.Length == 0; };
             _error = null;
             _path.TextChanged += delegate { _target = _path.Text; ShowSpace(); _problem.Text = ""; };
             ShowSpace();
@@ -1299,21 +1369,21 @@ namespace BloxkeepSetup
         {
             Header("logo", T.S("Installing Bloxkeep", "Đang cài Bloxkeep"), _target, false);
 #if WEB
-            _status = Para(T.S("Connecting to GitHub…", "Đang kết nối GitHub…"), S(118), Theme.Text);
+            _status = Para(T.S("Connecting to GitHub…", "Đang kết nối GitHub…"), S(165), Theme.Text);
 #else
-            _status = Para(T.S("Getting ready…", "Đang chuẩn bị…"), S(118), Theme.Text);
+            _status = Para(T.S("Getting ready…", "Đang chuẩn bị…"), S(165), Theme.Text);
 #endif
-            _bar = new Bar { Bounds = new Rectangle(S(32), S(146), ClientSize.Width - S(64), S(8)), Value = -1 };
+            _bar = new Bar { Bounds = new Rectangle(S(58), S(205), ClientSize.Width - S(116), S(9)), Value = -1 };
             Add(_bar);
 #if WEB
-            Para(T.S("The newest Bloxkeep is downloaded from its GitHub page first (about 60 MB), then installed. Microsoft Edge WebView2 is installed too if this PC lacks it, which takes longer.",
-                "Bản Bloxkeep mới nhất được tải từ trang GitHub của nó trước (khoảng 60 MB) rồi mới cài. Nếu máy chưa có Microsoft Edge WebView2 thì nó cũng được cài, sẽ lâu hơn một chút."), S(172), Theme.Muted);
+            Para(T.S("Setup downloads Bloxkeep from GitHub and installs WebView2 if needed.",
+                "Trình cài tải Bloxkeep từ GitHub và cài thêm WebView2 nếu máy chưa có."), S(239), Theme.Muted);
             // Only while downloading (Progress hides it): the install itself can't be stopped halfway.
             _stop = Button(T.S("Cancel", "Hủy"), false, delegate { Close(); });
             CancelButton = _stop;
 #else
             Para(T.S("This takes a few seconds. Microsoft Edge WebView2 is installed first if this PC lacks it, which takes longer.",
-                "Việc này mất vài giây. Nếu máy chưa có Microsoft Edge WebView2 thì nó được cài trước, sẽ lâu hơn một chút."), S(172), Theme.Muted);
+                "Việc này mất vài giây. Nếu máy chưa có Microsoft Edge WebView2 thì nó được cài trước, sẽ lâu hơn một chút."), S(239), Theme.Muted);
 #endif
         }
 
@@ -1346,8 +1416,8 @@ namespace BloxkeepSetup
         {
             Header("ok", T.S("Bloxkeep is installed", "Đã cài xong Bloxkeep"), _target, true);
             Para(T.S("Open it from the shortcut on your Desktop or in the Start menu. It keeps itself up to date.",
-                "Mở bằng shortcut trên Desktop hoặc trong Start menu. App tự cập nhật."), S(112), Theme.Text);
-            var open = new Check { Text = T.S("Open Bloxkeep now", "Mở Bloxkeep ngay"), ForeColor = Theme.Text, Bounds = new Rectangle(S(30), S(160), S(420), S(28)) };
+                "Mở bằng shortcut trên Desktop hoặc trong Start menu. App tự cập nhật."), S(163), Theme.Text);
+            var open = new Check { Text = T.S("Open Bloxkeep now", "Mở Bloxkeep ngay"), ForeColor = Theme.Text, Bounds = new Rectangle(S(58), S(245), S(584), S(36)) };
             open.Checked = _openApp;
             open.Changed += delegate { _openApp = open.Checked; };
             Add(open);
@@ -1364,10 +1434,10 @@ namespace BloxkeepSetup
         void Failed()
         {
             Header("problem", T.S("Setup didn't finish", "Cài đặt chưa xong"), _target, true);
-            var text = Para(_error ?? "", S(112), Theme.Text);
+            var text = Para(_error ?? "", S(163), Theme.Text);
             if (_logHelps)
             {
-                var log = new LinkLabel { Text = T.S("Open the setup log", "Mở nhật ký cài đặt"), AutoSize = true, LinkBehavior = LinkBehavior.HoverUnderline, Location = new Point(S(32), text.Bottom + S(14)) };
+                var log = new LinkLabel { Text = T.S("Open the setup log", "Mở nhật ký cài đặt"), AutoSize = true, LinkBehavior = LinkBehavior.HoverUnderline, Location = new Point(S(58), text.Bottom + S(14)) };
                 log.LinkColor = log.VisitedLinkColor = Theme.Accent;
                 log.ActiveLinkColor = Theme.AccentHover;
                 log.LinkClicked += delegate
@@ -1530,7 +1600,7 @@ namespace BloxkeepSetup
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            int on = 1;
+            int on = Theme.Day ? 0 : 1;
             if (DwmSetWindowAttribute(Handle, 20, ref on, 4) != 0)
                 DwmSetWindowAttribute(Handle, 19, ref on, 4);
         }

@@ -41,7 +41,8 @@ enum Grip {
 
 #[derive(Clone, Copy)]
 enum Drag {
-    Dot { index: usize, moved: bool },
+    Draw { from: Point<Pixels>, to: Point<Pixels>, replace: Option<usize> },
+    Dot { index: usize, from: Point<Pixels>, start: (f32, f32), moved: bool },
     Area { index: usize, grip: Grip, start: [f32; 4], from: Point<Pixels>, moved: bool },
 }
 
@@ -50,6 +51,7 @@ pub struct Overlay {
     dots: Vec<(i64, f32, f32)>,
     areas: Vec<Area>,
     drag: Option<Drag>,
+    selected: Option<String>,
     at: Option<Point<Pixels>>,
     cursor: CursorStyle,
     /// Pick and Screen: the picture (as drawn, and its pixels in BGRA for the magnifier), and its address it came as.
@@ -80,8 +82,8 @@ fn round4(v: f32) -> f32 {
 fn drag_box(s: [f32; 4], grip: Grip, mut dx: f32, mut dy: f32, w: f32, h: f32) -> [f32; 4] {
     let [mut l, mut t, mut r, mut b] = s;
     if grip == Grip::Move {
-        dx = dx.clamp(-l, w - r);
-        dy = dy.clamp(-t, h - b);
+        dx = dx.clamp(-l, (w - r).max(-l));
+        dy = dy.clamp(-t, (h - b).max(-t));
         return [l + dx, t + dy, r + dx, b + dy];
     }
     if matches!(grip, Grip::Tl | Grip::Bl) {
@@ -101,7 +103,7 @@ fn drag_box(s: [f32; 4], grip: Grip, mut dx: f32, mut dy: f32, w: f32, h: f32) -
 
 impl Overlay {
     pub fn new(data: OverlayView) -> Overlay {
-        let mut o = Overlay { data: OverlayView::default(), dots: Vec::new(), areas: Vec::new(), drag: None, at: None, cursor: CursorStyle::Crosshair, picture: None, picture_src: String::new() };
+        let mut o = Overlay { data: OverlayView::default(), dots: Vec::new(), areas: Vec::new(), drag: None, selected: None, at: None, cursor: CursorStyle::Crosshair, picture: None, picture_src: String::new() };
         o.set(data);
         o
     }
@@ -145,7 +147,7 @@ impl Overlay {
         let (x, y) = (f32::from(p.x), f32::from(p.y));
         for (i, &(_, dx, dy)) in self.dots.iter().enumerate().rev() {
             if ((x - dx * w).powi(2) + (y - dy * h).powi(2)).sqrt() <= DOT + 5. {
-                return Some(Drag::Dot { index: i, moved: false });
+                return Some(Drag::Dot { index: i, from: p, start: (dx, dy), moved: false });
             }
         }
         for (i, a) in self.areas.iter().enumerate().rev() {
@@ -159,7 +161,7 @@ impl Overlay {
                 Some(Grip::Bl)
             } else if near(r, b) {
                 Some(Grip::Br)
-            } else if x >= l && x <= r && y >= t && y <= b {
+            } else if x >= l && x <= r && y >= t - 16. && y <= b {
                 Some(Grip::Move)
             } else {
                 None
@@ -217,7 +219,30 @@ fn down(t: &mut ToolPage, e: &MouseDownEvent, window: &mut Window, cx: &mut Cont
         return;
     }
     o.drag = o.hit(e.position, w, h);
+    if let Some(Drag::Area { index, .. }) = o.drag {
+        o.selected = Some(o.areas[index].name.clone());
+    } else if o.drag.is_none() {
+        let replace = if o.mode() == "areas" {
+            if o.areas.len() == 1 {
+                Some(0)
+            } else {
+                let Some(i) = o.areas.iter().position(|a| Some(&a.name) == o.selected.as_ref()) else { return };
+                Some(i)
+            }
+        } else {
+            None
+        };
+        o.drag = Some(Drag::Draw { from: e.position, to: e.position, replace });
+    }
     cx.notify();
+}
+
+fn drawn(from: Point<Pixels>, to: Point<Pixels>, w: f32, h: f32) -> [f32; 4] {
+    let x = f32::from(from.x).clamp(0., w);
+    let y = f32::from(from.y).clamp(0., h);
+    let end_x = f32::from(to.x).clamp(0., w);
+    let end_y = f32::from(to.y).clamp(0., h);
+    [x.min(end_x), y.min(end_y), (end_x - x).abs(), (end_y - y).abs()]
 }
 
 fn moved(t: &mut ToolPage, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<ToolPage>) {
@@ -228,35 +253,58 @@ fn moved(t: &mut ToolPage, e: &MouseMoveEvent, window: &mut Window, cx: &mut Con
         cx.notify();
         return;
     }
-    let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
-    match o.drag {
-        None => {
-            let cursor = match o.hit(e.position, w, h) {
-                Some(Drag::Dot { .. }) | Some(Drag::Area { grip: Grip::Move, .. }) => CursorStyle::ClosedHand,
-                Some(Drag::Area { grip: Grip::Tl | Grip::Br, .. }) => CursorStyle::ResizeUpLeftDownRight,
-                Some(Drag::Area { .. }) => CursorStyle::ResizeUpRightDownLeft,
-                None => CursorStyle::Crosshair,
-            };
-            if cursor != o.cursor {
-                o.cursor = cursor;
-                cx.notify();
+    if o.drag.is_some() {
+        if e.pressed_button != Some(MouseButton::Left) {
+            // A release outside the window was lost. Restore just this gesture.
+            match o.drag.take() {
+                Some(Drag::Dot { index, start, .. }) => {
+                    if let Some(d) = o.dots.get_mut(index) { (d.1, d.2) = start; }
+                }
+                Some(Drag::Area { index, start: [l, top, r, b], .. }) => {
+                    if let Some(a) = o.areas.get_mut(index) { a.rect = [l / w, top / h, (r - l) / w, (b - top) / h]; }
+                }
+                _ => {}
             }
+        } else {
+            update_drag(o, e.position, w, h);
         }
-        Some(Drag::Dot { index, .. }) => {
+        cx.notify();
+        return;
+    }
+    let cursor = match o.hit(e.position, w, h) {
+        Some(Drag::Dot { .. }) | Some(Drag::Area { grip: Grip::Move, .. }) => CursorStyle::ClosedHand,
+        Some(Drag::Area { grip: Grip::Tl | Grip::Br, .. }) => CursorStyle::ResizeUpLeftDownRight,
+        Some(Drag::Area { .. }) => CursorStyle::ResizeUpRightDownLeft,
+        _ => CursorStyle::Crosshair,
+    };
+    if cursor != o.cursor {
+        o.cursor = cursor;
+        cx.notify();
+    }
+}
+
+fn update_drag(o: &mut Overlay, pos: Point<Pixels>, w: f32, h: f32) {
+    let (x, y) = (f32::from(pos.x), f32::from(pos.y));
+    match o.drag {
+        None => {}
+        Some(Drag::Draw { from, replace, .. }) => {
+            o.drag = Some(Drag::Draw { from, to: pos, replace });
+        }
+        Some(Drag::Dot { index, from, start, moved }) => {
+            if !moved && pos == from { return; }
             if let Some(d) = o.dots.get_mut(index) {
                 d.1 = round4(x.clamp(0., w - 1.) / w);
                 d.2 = round4(y.clamp(0., h - 1.) / h);
             }
-            o.drag = Some(Drag::Dot { index, moved: true });
-            cx.notify();
+            o.drag = Some(Drag::Dot { index, from, start, moved: true });
         }
-        Some(Drag::Area { index, grip, start, from, .. }) => {
+        Some(Drag::Area { index, grip, start, from, moved }) => {
+            if !moved && pos == from { return; }
             let b = drag_box(start, grip, x - f32::from(from.x), y - f32::from(from.y), w, h);
             if let Some(a) = o.areas.get_mut(index) {
                 a.rect = [round4(b[0] / w), round4(b[1] / h), round4((b[2] - b[0]) / w), round4((b[3] - b[1]) / h)];
             }
             o.drag = Some(Drag::Area { index, grip, start, from, moved: true });
-            cx.notify();
         }
     }
 }
@@ -271,8 +319,24 @@ fn up(t: &mut ToolPage, e: &MouseUpEvent, window: &mut Window, cx: &mut Context<
         }
         return;
     }
+    if o.drag.is_none() { return; }
+    update_drag(o, e.position, w, h);
     match o.drag.take() {
-        Some(Drag::Dot { index, moved: true }) => {
+        Some(Drag::Draw { from, to, replace }) => {
+            let [l, top, width, height] = drawn(from, to, w, h);
+            if width >= MIN && height >= MIN {
+                let [x, y, w, h] = [l / w, top / h, width / w, height / h].map(|v| round4(v) as f64);
+                if let Some(index) = replace {
+                    if let Some(area) = o.areas.get_mut(index) {
+                        area.rect = [x as f32, y as f32, w as f32, h as f32];
+                        link.act(OverlayAct::Area { name: area.name.clone(), x, y, w, h });
+                    }
+                } else {
+                    link.act(OverlayAct::Draw { x, y, w, h });
+                }
+            }
+        }
+        Some(Drag::Dot { index, moved: true, .. }) => {
             if let Some(&(step, x, y)) = o.dots.get(index) {
                 link.act(OverlayAct::Dot { step: (step) as i64, x: (x) as f64, y: (y) as f64 });
             }
@@ -309,7 +373,8 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         .on_mouse_down(MouseButton::Left, cx.listener(down))
         .on_mouse_down(MouseButton::Right, cx.listener(down))
         .on_mouse_move(cx.listener(moved))
-        .on_mouse_up(MouseButton::Left, cx.listener(up));
+        .on_mouse_up(MouseButton::Left, cx.listener(up))
+        .when(!picking, |root| root.on_mouse_up_out(MouseButton::Left, cx.listener(up)));
 
     // The game dimmed (editing), or the frozen picture over it whole (picking).
     root = match (&o.picture, picking) {
@@ -321,6 +386,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
     let held = o.drag;
     for (i, a) in o.areas.iter().enumerate() {
         let is_held = matches!(held, Some(Drag::Area { index, .. }) if index == i);
+        let is_held = is_held || (mode == "areas" && o.selected.as_ref() == Some(&a.name));
         let col = rgb_hsla(a.colour);
         let (l, tp, aw, ah) = (a.rect[0] * w, a.rect[1] * h, a.rect[2] * w, a.rect[3] * h);
         let grip = |x: f32, y: f32| {
@@ -386,6 +452,13 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         );
     }
 
+    if let Some(Drag::Draw { from, to, replace }) = held {
+        let [l, top, width, height] = drawn(from, to, w, h);
+        let col = replace.and_then(|i| o.areas.get(i)).map_or(c(FACE), |a| rgb_hsla(a.colour));
+        root = root.child(div().absolute().left(px(l)).top(px(top)).w(px(width)).h(px(height))
+            .border_2().border_color(col).bg(col.opacity(0.22)));
+    }
+
     // What it is for, at the top (the app's own look, above the markings).
     let title = match mode.as_str() {
         "edit" => t.i18n.tv("ov.editing", &[("name", &if name.is_empty() { t.t("ov.newMacro") } else { name.clone() })]),
@@ -393,7 +466,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         "pick" => t.t("ov.pick"),
         _ => t.t("ov.screen"),
     };
-    let hint = (!picking).then(|| t.t(if mode != "edit" { "ov.areasHint" } else if !o.dots.is_empty() || !o.areas.is_empty() { "ov.dragHint" } else { "ov.emptyHint" }));
+    let hint = (!picking).then(|| t.t(if mode == "areas" && o.areas.len() > 1 && o.selected.is_none() { "ov.selectHint" } else if mode != "edit" { "ov.areasHint" } else if !o.dots.is_empty() || !o.areas.is_empty() { "ov.dragHint" } else { "ov.emptyHint" }));
     let button = if picking {
         Button::new("ov-cancel", t.t("ov.cancel")).small().quiet().on_click(move |_, _, _| link.act(OverlayAct::Cancel))
     } else {
@@ -425,8 +498,9 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
                 .cursor(CursorStyle::Arrow)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_move(|_, _, cx| cx.stop_propagation())
+                .when(picking, |bar| bar
+                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_move(|_, _, cx| cx.stop_propagation()))
                 .child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(title))
                 .children(hint.filter(|_| w > 520.).map(|hn| div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).child(hn)))
                 .child(button),

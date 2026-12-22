@@ -75,5 +75,43 @@ pub async fn run(c: &mut Checks, _dir: &str) {
     c.check("no Update.exe: not an install", un::root_of(&root.join("current")).is_none(), ());
     std::fs::write(root.join("Update.exe"), b"").expect("Update.exe");
     c.check("its current folder leads to it", un::root_of(&root.join("current")).as_deref() == Some(root.as_path()), ());
+    // Only staged bytes count. A running copy with the previous version is not success.
+    let packages = root.join("packages");
+    let scratch = packages.join("VelopackTemp");
+    let old = scratch.join("tmp_old");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("Bloxkeep.exe"), [1u8;100]).unwrap();
+    let file = std::fs::File::create(packages.join("BloxkeepApp-1.2.0-full.nupkg")).unwrap();
+    let mut archive = zip::ZipWriter::new(file);
+    archive.start_file("lib/app/Bloxkeep.exe", zip::write::SimpleFileOptions::default()).unwrap();
+    std::io::Write::write_all(&mut archive, &[1u8;100]).unwrap();
+    drop(archive.finish().unwrap());
+    let app = root.join("Bloxkeep.exe");
+    let watch = un::UpdateWatch::from_args(&args(&["Bloxkeep.exe","--updating","1.2.0","--app",app.to_str().unwrap()]));
+    let progress = un::ApplyProgress::new(&watch).unwrap();
+    c.check("stale staging folder ignored", progress.sample(false) == 10, ());
+    let stage = scratch.join("tmp_new");
+    std::fs::create_dir_all(&stage).unwrap();
+    std::fs::write(stage.join("Bloxkeep.exe"), [1u8;50]).unwrap();
+    c.check("half of staged file", progress.sample(false) == 49, ());
+    std::fs::write(stage.join("Bloxkeep.exe"), [1u8;100]).unwrap();
+    c.check("old app running does not complete update", progress.sample(true) == 89, ());
+    std::fs::write(root.join("current/sq.version"), "<version>1.2.0</version>").unwrap();
+    c.check("new version installed, waiting for restart", progress.sample(false) == 94, ());
+    c.check("new version running completes update", progress.sample(true) == 100, ());
+    let mut shown = 0.;
+    let mut smooth = true;
+    for _ in 0..120 {
+        let next = un::display_progress(shown, 94, 1. / 60.);
+        smooth &= next > shown && next - shown < 0.61 && next <= 94.;
+        shown = next;
+    }
+    c.check("even a single large sample fills over many frames", smooth, ());
+    for _ in 0..360 { shown = un::display_progress(shown, 94, 1. / 60.); }
+    c.check("stalled install never drifts ahead or goes backwards", shown == 94. && un::display_progress(shown, 10, 2.) == shown, ());
+    shown = 0.;
+    for _ in 0..36 { shown = un::display_progress(shown, 100, 1. / 60.); }
+    c.check("confirmed completion settles before the window closes", shown == 100., ());
+    c.check("a late frame does not jump the full width", un::display_progress(0., 94, 5.) < 2., ());
     c.check("another folder doesn't", un::root_of(&root).is_none(), ());
 }

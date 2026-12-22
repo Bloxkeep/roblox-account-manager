@@ -268,7 +268,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
         if let Some(why) = f.error.clone() {
             body = body.child(div().text_size(px(T_M)).line_height(px(19.)).text_color(c(BAD)).child(why));
         }
-        let (cancel, go, shut) = (this.clone(), this.clone(), this.clone());
+        let (cancel, go, shut, esc) = (this.clone(), this.clone(), this.clone(), this.clone());
         let foot = dialog_foot()
             .child(Button::new("af-cancel", r.tr("common.cancel")).on_click(move |_, w, cx| {
                 let _ = cancel.update(cx, |r, cx| close_asking(r, w, cx));
@@ -276,14 +276,15 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
             .child(Button::new("af-save", r.tr(if is_new { "am.add" } else { "am.save" })).primary().on_click(move |_, w, cx| {
                 let _ = go.update(cx, |r, cx| save(r, w, cx));
             }));
-        framed(dialog, r.tr(if is_new { "am.addTitle" } else { "am.editTitle" }), r.tr("common.close"), move |_, w, cx| {
+        esc_closes(framed(dialog, r.tr(if is_new { "am.addTitle" } else { "am.editTitle" }), r.tr("common.close"), move |_, w, cx| {
             let _ = shut.update(cx, |r, cx| close_asking(r, w, cx));
+        }), move |w, cx| {
+            let _ = esc.update(cx, |r, cx| close_asking(r, w, cx));
         })
         .w(px(DIALOG_W))
         .centered()
-        // (Only Cancel, Save and the × close it: a click beside it, or Esc, would throw away a pasted cookie.)
+        // (A click beside it doesn't close it: that would throw away a pasted cookie.)
         .overlay_closable(false)
-        .keyboard(false)
         .entrance(DialogEntrance::FadeSlide)
         .child(dialog_body(body))
         .footer(foot)

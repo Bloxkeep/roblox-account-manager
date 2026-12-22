@@ -84,6 +84,10 @@ const ASKS_SAME: Duration = Duration::from_secs(1800);
 /// How long a window on screen may wait for an asked frame before error.log says its picture stands still.
 const STILL: Duration = Duration::from_secs(5);
 
+/// A window with a frame asked for counts as waiting only when it drew none for this long: one that moves all the time
+/// has the next frame asked for at every look, while it draws dozens a second.
+const NOT_DRAWN: Duration = Duration::from_millis(900);
+
 /// A window on screen asked to draw that doesn't: its picture stands still while the app goes on underneath. The window
 /// still answers Windows, so the watch's "The window stopped answering" never says so (a minimised window closed to
 /// the tray and opened again lost GPUI's frame callback that way, and nothing in error.log showed it). Said once when a
@@ -102,7 +106,7 @@ fn watch_still(cx: &mut App) {
                         w.update(cx, |_, window, _| {
                             let size = window.bounds().size;
                             let about = format!("{:.0}×{:.0}, {}", f32::from(size.width), f32::from(size.height), if window.is_window_active() { "in front" } else { "behind" });
-                            (w.window_id(), window.is_visible() && window.draw_pending(), crate::motion::is_main(window), about)
+                            (w.window_id(), window.is_visible() && window.draw_pending() && window.since_draw() >= NOT_DRAWN, crate::motion::is_main(window), about)
                         })
                         .ok()
                     })

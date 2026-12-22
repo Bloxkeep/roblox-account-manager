@@ -1,4 +1,4 @@
-// A macro's panel beside the game (PanelView.tsx and PanelControls.tsx, app.css .pn-*, part for part): its name, Run/Stop
+// A macro's HUD over the game (PanelView.tsx and PanelControls.tsx, app.css .pn-*, part for part): its name, Run/Stop
 // with the hotkey, one status line with the counters, its tabs, the settings the maker let the player change, Move areas
 // and Reset all. Folded, a pill: the light, the name, Run/Stop. The core keeps every value and its maths; what is
 // clicked goes to it as an "act" and comes back in the next "panel".
@@ -47,6 +47,9 @@ pub struct Panel {
     data: PanelView,
     id: String,
     pub pill: bool,
+    customize: bool,
+    width: f32,
+    opacity: u8,
     tab: Option<String>,
     hints: HashMap<String, (String, u64)>,
     status: Option<(String, bool, u64)>,
@@ -86,6 +89,9 @@ impl Panel {
             data: PanelView::default(),
             id: id.clone(),
             pill,
+            customize: false,
+            width: WIDTH,
+            opacity: 100,
             tab: TABS.with(|t| t.borrow().get(&id).cloned()),
             hints: HashMap::new(),
             status: None,
@@ -505,7 +511,10 @@ pub fn key(t: &mut ToolPage, key: &str, window: &mut Window, cx: &mut Context<To
     }
 
     if key == "escape" {
-        link.act(if p.editing() { PanelAct::Areas } else { PanelAct::Hide });
+        if p.customize && !p.pill { p.customize=false;cx.notify();return true; }
+        if p.editing() { link.act(PanelAct::Areas); }
+        else if !p.pill { p.pill = true; cx.notify(); }
+        else { link.act(PanelAct::Hide); }
         return true;
     }
     false
@@ -587,6 +596,7 @@ fn state_tone(state: &str, editing: bool) -> Hsla {
 /// The status line: what the macro does now.
 fn status_text(t: &ToolPage, now: &PanelNow) -> String {
     let state = now.state.as_str();
+    if now.manual_pause { return t.t("macro.hudPaused"); }
     if state == "recording" {
         let account = now.recording.as_ref().map_or("", |r| r.account.as_str());
         return t.i18n.tv("panel.recording", &[("account", account)]);
@@ -651,7 +661,7 @@ fn small(id: impl Into<ElementId>, words: String, off: bool, tip: Option<String>
     b.disabled(off)
 }
 
-/// Run or Stop: filled, as wide as the panel (the pill's is small).
+/// Run or Stop in the header. The compact bar keeps the icon and a tooltip.
 fn run_button(t: &ToolPage, p: &Panel, wide: bool, cx: &mut Context<ToolPage>) -> AnyElement {
     let running = p.running();
     let state = p.state();
@@ -663,27 +673,18 @@ fn run_button(t: &ToolPage, p: &Panel, wide: bool, cx: &mut Context<ToolPage>) -
     let off = !running && blocked.is_some();
     let link = t.link;
     let (ground, over, ink) = if running { (c(BAD), mix(c(BAD), c(WHITE), 0.12), c(WHITE)) } else { (c(FACE), c(FACE_HI), c(INK)) };
-    let hotkey = p.data.r#macro.as_ref().and_then(|m| m.hotkey).filter(|_| p.now().hotkeys_on).map(|n| format!("Ctrl+Alt+{n}"));
     let words = t.t(if running { "macro.stop" } else { "macro.run" });
     let mut b = hot(if wide { "pn-run" } else { "pn-run-pill" })
         .tones(ground, over)
-        .h(px(if wide { 40. } else { 28. }))
-        .px(px(if wide { 12. } else { 10. }))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(if wide { 8. } else { 6. }))
-        .rounded(px(R_S + 1.))
-        .text_color(ink)
-        .text_size(px(if wide { T_M } else { T_S }))
+        .h(px(32.)).px(px(if wide { 11. } else { 9. }))
+        .flex().flex_none().items_center().gap(px(6.))
+        .rounded(px(10.)).text_color(ink).text_size(px(T_S))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(icon(if running { "stop" } else { "play" }, if wide { 16. } else { 13. }, ink))
-        .child(div().when(wide, |d| d.flex_1()).child(words));
-    if wide {
-        b = b.w_full();
-        if let Some(k) = hotkey {
-            b = b.child(div().px(px(6.)).py(px(1.)).rounded(px(4.)).bg(ink.opacity(0.14)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child(k));
-        }
+        .child(icon(if running { "stop" } else { "play" }, 14., ink))
+        .when(wide, |b| b.child(words));
+    if !wide && !off {
+        let tip: SharedString = t.t(if running { "macro.stop" } else { "macro.run" }).into();
+        b = b.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into());
     }
     if off {
         b = b.opacity(0.55);
@@ -715,6 +716,21 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
     let link = t.link;
     let name = p.data.r#macro.as_ref().map(|m| m.name.clone()).unwrap_or_default();
     let light = div().size(px(8.)).flex_none().rounded_full().bg(state_tone(&p.state(), p.editing()));
+    let targets = &p.now().targets;
+    let picture = p.now().avatar_url.as_deref().filter(|_| cx.has_global::<crate::images::Images>()).and_then(|url| crate::images::pic(url, cx));
+    let tip: SharedString = targets.join(", ").into();
+    let avatar = div().id("pn-avatar").relative().flex_none()
+        .when(!targets.is_empty(), |d| d.child(face(&targets[0], picture, 32.))
+            .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
+        .when(targets.is_empty(), |d| d.child(icon("activity", 23., c(TEXT_2))))
+        .child(light.absolute().bottom_0().right_0());
+    let label = targets.first().cloned().unwrap_or_else(|| if p.pill { status_text(t, p.now()) } else { t.t("panel.beta") });
+    let identity = div().flex_1().min_w_0().flex().flex_col()
+        .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(name))
+        .child(div().flex().items_center().gap(px(4.)).text_size(px(T_XS)).text_color(c(TEXT_2))
+            .child(div().min_w_0().truncate().child(label))
+            .when(targets.len() > 1, |d| d.child(div().flex_none().font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(format!("+{}", targets.len()-1))))
+            .when(p.pill && p.running(), |d| d.children(p.now().started_at.map(|at| div().flex_none().text_color(c(OK)).child(crate::time::clock(crate::time::now_secs() - at.unix_secs()))))));
     let from = p.from.clone();
 
     // Leaving it after a change hands the keyboard back to the game; coming back in keeps it here.
@@ -757,6 +773,8 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         let link = t.link;
         if let Some(p) = panel(t) {
             p.close_list(link);
+            // The menu is taller than the compact bar.
+            p.pill = false;
             p.menu = Some((e.position, 0));
         }
         cx.stop_propagation();
@@ -775,8 +793,8 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             }
         });
         let pill = drag_row(div().id("pn-pill"), link, from)
-            .w(px(WIDTH))
-            .h(px(40.))
+            .w(px(260.+(p.width-WIDTH)*0.5))
+            .h(px(56.))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -786,8 +804,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             .on_mouse_down(MouseButton::Left, press_out)
             .on_mouse_down(MouseButton::Left, fold_out)
             .on_mouse_down(MouseButton::Right, title_menu)
-            .child(light)
-            .child(div().flex_1().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(name))
+            .child(avatar).child(identity)
             .child(run_button(t, p, false, cx))
             .child(title_icon("pn-unfold", "chevronDown", t.t("panel.unfold")).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(|t, _, _, cx| {
                 if let Some(p) = panel(t) {
@@ -797,15 +814,19 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
                 cx.notify();
             })))
             .children(p.menu.map(|(at, active)| menu(t, at, active, cx)));
-        return pill.into_any_element();
+        return pill.with_animation("hud-fold", Animation::new(Duration::from_millis(160)), |d, t| d.opacity(0.35 + 0.65*t)).into_any_element();
     }
 
     let tabs: Vec<String> = p.data.r#macro.as_ref().map(|m| m.tabs.clone()).unwrap_or_default();
     let tabs = if tabs.len() >= 2 { tabs } else { Vec::new() };
     let shown_tab = p.tab.clone().filter(|x| tabs.contains(x)).or_else(|| tabs.first().cloned());
 
+    let paused=p.now().manual_pause;
+    let pause=p.running().then(|| title_icon("pn-pause",if paused {"play"} else {"pause"},t.t(if paused {"macro.resumeHud"} else {"macro.pauseHud"}))
+        .on_mouse_down(MouseButton::Left, |_,_,cx|cx.stop_propagation())
+        .on_click(move |_,_,_|link.act(PanelAct::Pause{paused:!paused})));
     let head = drag_row(div().id("pn-title"), link, from)
-        .h(px(36.))
+        .h(px(58.))
         .flex_none()
         .flex()
         .items_center()
@@ -815,23 +836,9 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         .border_b_1()
         .border_color(c(LINE))
         .on_mouse_down(MouseButton::Right, title_menu)
-        .child(light)
-        .child(div().flex_1().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(name))
-        .child({
-            let tip: SharedString = t.t("macro.betaTip").into();
-            div()
-                .id("pn-beta")
-                .flex_none()
-                .px(px(6.))
-                .py(px(1.))
-                .rounded(px(4.))
-                .bg(ca(WARN, 0.16))
-                .text_color(c(WARN))
-                .text_size(px(T_XS))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(t.t("panel.beta"))
-                .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-        })
+        .child(avatar).child(identity)
+        .children(pause)
+        .child(run_button(t, p, true, cx))
         .child(title_icon("pn-fold", "chevronUp", t.t("panel.fold")).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(|t, _, _, cx| {
             let link = t.link;
             if let Some(p) = panel(t) {
@@ -943,7 +950,44 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         }))
     });
 
-    let top = div().flex_none().flex().flex_col().gap(px(8.)).pt(px(12.)).px(px(12.)).pb(px(6.)).child(run_button(t, p, true, cx)).child(status).children(chips).children(tab_row);
+    let settings=p.customize.then(|| {
+        let mut choices=div().id("hud-accounts").max_h(px(102.)).overflow_y_scroll().flex().flex_col().gap(px(2.));
+        for (i,(id,name)) in std::iter::once((String::new(),t.t("macro.hudAuto"))).chain(now.choices.iter().cloned()).enumerate() {
+            let on=now.selected.as_deref().unwrap_or_default()==id;
+            let locked=p.running();
+            choices=choices.child(div().id(("hud-target",i)).flex_none().h(px(30.)).px(px(8.)).rounded(px(7.)).flex().items_center().gap(px(8.))
+                .when(on,|d|d.bg(ca(FACE,0.14))).when(!locked,|d|d.cursor_pointer().hover(|d|d.bg(ca(WHITE,0.08))))
+                .child(icon(if i==0 {"layers"} else {"user"},14.,c(TEXT_2)))
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .when(on,|d|d.child(icon("check",14.,c(FACE))))
+                .on_click(move |_,_,_| if !locked {link.act(PanelAct::Target{id:id.clone()})}));
+        }
+        let mut size=div().flex().gap(px(4.)).items_center().child(div().flex_1().child(t.t("macro.hudSize")));
+        for w in [360,420,480] {
+            size=size.child(tool(("hud-w",w as usize),None,p.width==w as f32).child(w.to_string())
+                .on_click(cx.listener(move |t,_,_,cx|{ if let Some(p)=panel(t){p.width=w as f32;} cx.notify(); })));
+        }
+        let mut opacity=div().flex().gap(px(4.)).items_center().child(div().flex_1().child(t.t("macro.hudAlpha")));
+        for percent in [70u8,85,100] {
+            opacity=opacity.child(tool(("hud-alpha",percent as usize),None,p.opacity==percent).child(format!("{percent}%"))
+                .on_click(cx.listener(move |t,_,_,cx|{
+                    if let Some(p)=panel(t){p.opacity=percent;}
+                    link.act(PanelAct::Opacity{percent});
+                    cx.notify();
+                })));
+        }
+        div().flex().flex_col().gap(px(6.)).bg(c(INSET)).rounded(px(R_M)).p(px(8.)).text_size(px(T_S))
+            .when(!p.running(),|d|d.child(choices)).child(size).child(opacity)
+    });
+    let top = div().flex_none().flex().flex_col().gap(px(8.)).pt(px(12.)).px(px(12.)).pb(px(6.)).child(div().flex().items_center().justify_between().gap(px(6.)).child(status.flex_1())
+        .children(now.current_step.map(|i|div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).child(format!("{} {i}",t.t("macro.hudStep")))))
+        .children(p.data.r#macro.as_ref().and_then(|m| m.hotkey).filter(|_| now.hotkeys_on).map(|n|
+            div().flex_none().text_size(px(T_XS)).text_color(c(TEXT_2)).rounded(px(5.)).bg(c(INSET)).px(px(6.)).child(format!("Ctrl+Alt+{n}"))))
+        .child(title_icon("hud-settings","sliders",t.t("macro.hudOptions")).on_click(cx.listener(|t,_,_,cx|{
+            let link=t.link;
+            if let Some(p)=panel(t) {p.close_list(link);p.customize= !p.customize;}
+            cx.notify();
+        })))).children(settings).children(chips).children(tab_row);
 
     // The rows of the tab shown (all of them without tabs).
     let all = options(&p.data);
@@ -1026,7 +1070,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
     let end = div().flex_none().w_full().h_0().relative().child(canvas(move |b, _, _| natural.set(f32::from(b.origin.y) + hidden.get()), |_, _, _, _| {}).absolute().size_0());
     div()
         .id("pn")
-        .w(px(WIDTH))
+        .w(px(p.width))
         .max_h(px(tall.max(120.)))
         .flex()
         .flex_col()
@@ -1036,8 +1080,8 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         .on_mouse_down(MouseButton::Left, press_out)
         .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, cx| release(t, cx)))
         .child(head)
-        .child(top)
-        .child(rows)
+        .child(top.with_animation("hud-top", Animation::new(Duration::from_millis(160)), |d, t| d.opacity(t)))
+        .child(rows.with_animation("hud-options", Animation::new(Duration::from_millis(220)), |d, t| d.opacity(t).top(px(6. * (1. - t).powi(3)))))
         .children(foot)
         .child(end)
         .children(p.menu.map(|(at, active)| menu(t, at, active, cx)))

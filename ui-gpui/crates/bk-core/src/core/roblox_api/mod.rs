@@ -16,6 +16,7 @@ pub mod login;
 pub mod lookups;
 pub mod play;
 pub mod quick_login;
+pub mod replay;
 
 pub use bk_base::roblox_web::*;
 pub use friends::*;
@@ -23,6 +24,7 @@ pub use login::*;
 pub use lookups::*;
 pub use play::*;
 pub use quick_login::*;
+pub use replay::*;
 
 use login::{decode_metadata, field, safe_name, with_field};
 

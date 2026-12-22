@@ -793,6 +793,7 @@ impl App {
                     (Some(each), Some(t)) => each(t, ct.clone()).await.map(Some),
                     _ => Ok(target.clone()),
                 };
+                let route = super::presence::Route::current();
                 let attempt = match join {
                     Ok(join) => self.start_session(&account, join, &settings().launch_via, &ct, false, preset_id, false, 0).await,
                     Err(e) => Err(e),
@@ -813,9 +814,14 @@ impl App {
                     Err(ex) if !ct.is_cancelled() && (roblox_api::is_expected_error(&ex) || is_start_error(&ex) || matches!(ex, Fail::User(_))) => {
                         log::write(&format!("Launch: account {} didn't open ({}).", short(account.id), launch_fail_kind(&ex)));
                         // Signed out only when the sign-in check agrees: an outage answers 401 for everyone.
-                        let refused = ex.cookie_invalid() && !self.confirm_signed_out(account.id, &ct, false).await;
+                        let refused = ex.cookie_invalid() && !self.confirm_on_route(account.id, &ct, false, route).await;
+                        let connection_error = roblox_api::is_fail_kind(&ex, roblox_api::HTTP_REQUEST_EXCEPTION)
+                            || roblox_api::is_fail_kind(&ex, roblox_api::TASK_CANCELED_EXCEPTION);
+                        let moved = (refused || (!ex.cookie_invalid() && (sign_in_refused(&ex) || connection_error))) && route.changed();
                         ct.check()?; // the check's own call off ends the launch, as its exception did
-                        let text = if refused {
+                        let text = if moved {
+                            l::t("The network changed while Roblox was opening. Keep your VPN or network stable and try again. Your saved sign-in was left unchanged.")
+                        } else if refused {
                             super::controller::refused_text()
                         } else if is_start_error(&ex) {
                             super::controller::start_error_text(&ex)
@@ -825,7 +831,7 @@ impl App {
                         // The words the person was shown, not just the kind (names scrubbed).
                         log::note_file(&format!("Launch: account {} was told: {}", short(account.id), self.scrub(&text)));
                         errors.push(format!("{}: {}", self.name_text(&account), text));
-                        if sign_in_refused(&ex) && realm::normalize(Some(&account.realm)) != realm::VNG {
+                        if !moved && sign_in_refused(&ex) && realm::normalize(Some(&account.realm)) != realm::VNG {
                             refused_sign_in.push(account.id);
                         }
                     }
@@ -1717,6 +1723,7 @@ impl App {
         let account = &now_account;
         // The sign-in ticket last, after every wait above: one fetched first sat through a Roblox update (RoALT gets its
         // ticket right before starting the client, too).
+        let launch_route = super::presence::Route::current();
         let ticket = {
             let (cookie, realm_of, c) = (account.cookie.clone(), account.realm.clone(), ct.clone());
             rt::blocking(move || roblox_api::get_auth_ticket(&cookie, &c, &realm_of)).await
@@ -1826,6 +1833,7 @@ impl App {
         let place = target.as_ref().map(|t| t.place_id);
         let home_screen = target.is_none();
         let launch = Rc::new(PendingLaunch {
+            launch_route: Some(launch_route),
             account_id: account.id,
             before,
             started_at: std::cell::Cell::new(Stamp::utc_now()),
@@ -2009,7 +2017,11 @@ impl App {
     pub fn cancel_launch(&self) -> Value {
         let cts = self.controller.launch_cts.borrow().clone();
         if let Some(cts) = cts {
-            log::note("Launch: Stop pressed.");
+            let waiting = self.controller.last_progress.borrow().as_ref().map(|(text, since)| (self.scrub(text), since.elapsed().as_secs()));
+            log::note(&match waiting {
+                Some((text, for_secs)) => format!("Launch: Stop pressed; the bar had said \"{text}\" for {for_secs} s."),
+                None => "Launch: Stop pressed; no progress was shown.".to_string(),
+            });
             cts.cancel();
         }
         Value::Null

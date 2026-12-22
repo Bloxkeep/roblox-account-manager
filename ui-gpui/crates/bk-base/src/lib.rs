@@ -26,6 +26,7 @@ pub mod page_msg;
 pub mod reply;
 pub mod rbxm;
 pub mod recap_shape;
+pub mod replay;
 pub mod roblox;
 pub mod roblox_web;
 pub mod roblox_codes;

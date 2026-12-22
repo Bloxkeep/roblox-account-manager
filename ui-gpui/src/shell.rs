@@ -96,6 +96,16 @@ fn start_ground() -> Hsla {
     }
 }
 
+/// Where the window is, for Back and Forward: the rail's page, and in the Roblox tab which of its views, with a game's
+/// or a Marketplace thing's page open over it.
+#[derive(Clone, Copy, PartialEq)]
+struct Spot {
+    page: Page,
+    view: pages::games::View,
+    game: bool,
+    item: bool,
+}
+
 pub struct Root {
     pub link: Option<Link>,
     pub i18n: I18n,
@@ -116,8 +126,10 @@ pub struct Root {
     pub metrics: Entity<Metrics>,
     pub page: Page,
     /// The pages left by Back and by Forward, for the top bar's arrows.
-    back: Vec<Page>,
-    fwd: Vec<Page>,
+    back: Vec<Spot>,
+    fwd: Vec<Spot>,
+    /// Where the window was as `settle` last saw it, and the Roblox tab's account tab then (`note_spot`).
+    spot: Option<(Spot, usize)>,
     /// The accounts column's own search (names, groups, notes).
     pub acc_search: Entity<InputState>,
     pub progress: Option<String>,
@@ -1029,6 +1041,7 @@ impl Root {
             drag_from: None,
             back: Vec::new(),
             fwd: Vec::new(),
+            spot: None,
             lost: false,
             shown: false,
             focus: cx.focus_handle(),
@@ -1359,12 +1372,18 @@ impl Root {
         // account's tab is open, the community's figures each minute) are looked at each second while the window is
         // seen: a frame is drawn only when something on it changes, and none at all while it is hidden.
         root.tasks.push(cx.spawn_in(window, async move |this, cx| {
+            let mut season = crate::pages::deco::season::today();
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let alive = this.update_in(cx, |r, window, cx| {
                     if window.is_visible() {
                         r.want_home_data(cx);
                         r.community_tick();
+                        let today = crate::pages::deco::season::today();
+                        if today != season {
+                            season = today;
+                            cx.notify();
+                        }
                     }
                 });
                 if alive.is_err() {
@@ -1392,6 +1411,7 @@ impl Root {
     /// frame that shows it: boxes made or emptied as a page or a view needs them, what the app is told about the page
     /// (Settings opened, a form open), the boxes waiting for a window, what the page shown asks for.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_spot();
         pages::lock::settle(self, cx);
         pages::games::settle_words(self, window, cx);
         pages::rsettings::settle(self, window, cx);
@@ -1527,6 +1547,8 @@ impl Root {
                 "ram" => return crate::clean_ram::shot_open(r, window, cx),
                 // (=recap: the month's Recap; BLOXKEEP_SHOT_RECAP=page:seconds holds it on that page, that far in.)
                 "recap" => return pages::recap::open(r, None, window, cx),
+                // (=replay: Roblox's Replay, held by BLOXKEEP_SHOT_RECAP too.)
+                "replay" => return pages::recap::replay::open(r, window, cx),
                 // (=person:<id>: that Roblox user's profile in the Roblox tab.)
                 w if w.starts_with("person:") => {
                     r.go(Page::Games);
@@ -1864,6 +1886,9 @@ impl Root {
         // (Locked, the app shows no vault and no accounts: that is not "every account gone", so the key waits for the
         // unlock, and the Games account tabs survive a Lock and Unlock of the same vault. The sign-ins still go at the
         // lock, below.)
+        if sign_key != self.sign_key || self.locked() {
+            pages::accounts::status::clear(cx);
+        }
         if sign_key != self.sign_key && !self.locked() {
             let first = self.sign_key.is_empty();
             self.sign_key = sign_key;
@@ -1999,6 +2024,14 @@ impl Root {
             pages::games::open_place(self, place, "");
             self.games.tab = pages::games::Tab::Servers;
         }
+        #[cfg(feature = "shot")]
+        if std::env::var_os("BLOXKEEP_SHOT_ACCOUNT_STATUS").is_some() && std::env::var_os("BLOXKEEP_SHOT_STATUS_MANUAL").is_none() && !self.accounts().is_empty() {
+            static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                let id = self.accounts()[0].id.clone();
+                pages::accounts::status::open(self, id, window, cx);
+            }
+        }
         // BLOXKEEP_SHOT_TABS=2: that many more accounts' tabs are open.
         #[cfg(feature = "shot")]
         if let Some(n) = std::env::var("BLOXKEEP_SHOT_TABS").ok().and_then(|v| v.parse().ok()) {
@@ -2124,6 +2157,14 @@ impl Root {
         // BLOXKEEP_SHOT_SET=perf (a part's key): Settings open on it; "multi" asks Multi-Roblox's question, "restore" Restore's;
         // "rbx-update" asks Roblox's update question, "rc-own" shows Custom Roblox settings; "dc-link" opens Discord's
         // paste box, "dc-alerts"/"dc-messages"/"dc-control" its tabs, "dc-acc" its summary accounts to tick.
+        // BLOXKEEP_SHOT_MENU=s-exe (a Settings list's key): that list open, once.
+        #[cfg(feature = "shot")]
+        {
+            static MENU: std::sync::Once = std::sync::Once::new();
+            if let Ok(k) = std::env::var("BLOXKEEP_SHOT_MENU") {
+                MENU.call_once(|| self.settings.menu = Some(Box::leak(k.into_boxed_str())));
+            }
+        }
         #[cfg(feature = "shot")]
         if let Ok(v) = std::env::var("BLOXKEEP_SHOT_SET") {
             use pages::settings::Part;
@@ -2375,7 +2416,7 @@ impl Root {
             // (A place further down the rail comes in from below, one further up from above.)
             let at = |x: Page| Page::ALL.iter().position(|y| *y == x).unwrap_or(0);
             self.step_from = if at(p) >= at(self.page) { 1. } else { -1. };
-            self.back.push(self.page);
+            self.back.push(self.spot_now());
             // (The newest 50 kept: truncate would drop the one just pushed.)
             if self.back.len() > 50 {
                 self.back.drain(..self.back.len() - 50);
@@ -2387,11 +2428,54 @@ impl Root {
     }
 
     fn step(&mut self, forward: bool) {
+        let now = self.spot_now();
         let (from, to) = if forward { (&mut self.fwd, &mut self.back) } else { (&mut self.back, &mut self.fwd) };
-        if let Some(p) = from.pop() {
-            to.push(self.page);
-            self.page = p;
+        let Some(p) = from.pop() else { return };
+        // (A game's or a thing's own page isn't kept to come back to: what lies under it is.)
+        if (now.page, now.view) != (p.page, p.view) {
+            to.push(Spot { game: false, item: false, ..now });
+        }
+        if p.page != self.page {
+            self.page = p.page;
             self.nav += 1;
+        }
+        if p.page == Page::Games {
+            self.games.view = p.view;
+            if !p.game {
+                self.games.open = None;
+            }
+            if !p.item {
+                self.profile.close_item();
+            }
+        }
+        self.spot = Some((self.spot_now(), self.tabs.at));
+    }
+
+    fn spot_now(&self) -> Spot {
+        let roblox = self.page == Page::Games;
+        Spot { page: self.page, view: self.games.view, game: roblox && self.games.open.is_some(), item: roblox && self.profile.item_open() }
+    }
+
+    /// A step inside the Roblox tab (another of its views, a game's page, a thing's page) is one Back undoes, as a page
+    /// of the rail is: Back went from there straight to the page before the Roblox tab.
+    fn note_spot(&mut self) {
+        let now = self.spot_now();
+        let seen = self.spot.replace((now, self.tabs.at));
+        let Some((was, tab)) = seen else { return };
+        if was == now || was.page != Page::Games || now.page != Page::Games || tab != self.tabs.at {
+            return;
+        }
+        // (Left by its own back button: that step is undone.)
+        if self.back.last() == Some(&now) && ((was.game && !now.game) || (was.item && !now.item)) {
+            self.back.pop();
+            return;
+        }
+        if was.view != now.view || (now.game && !was.game) || (now.item && !was.item) {
+            self.back.push(was);
+            if self.back.len() > 50 {
+                self.back.drain(..self.back.len() - 50);
+            }
+            self.fwd.clear();
         }
     }
 
@@ -3170,7 +3254,9 @@ impl Root {
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(text.clone()))
+                .child(div().flex().gap(px(10.)).items_start()
+                    .when(danger, |d| d.child(crate::kit::mark_chip("alert", BAD, 32.)))
+                    .child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT_2)).child(text.clone())))
                 .when(remember.is_some(), |d| {
                     d.child(div().w_full().flex().child(Check::new("ask-again", ticked.get()).label(again.clone()).on_toggle(move |on, w, _| {
                         ticked.set(*on);
@@ -4772,7 +4858,7 @@ impl Root {
                     .text_size(px(T_M))
                     .relative()
                     .child(self.live.cover())
-                    .child(div().flex_none().child(icon(mark, 16., c(dot))))
+                    .child(div().size(px(25.)).flex_none().rounded_full().bg(ca(dot,0.14)).flex().items_center().justify_center().child(icon(mark, 15., c(dot))))
                     .child(div().min_w_0().line_height(px(19.)).child(text))
                     // Something failed: reporting it is one click away, on the notice itself.
                     .when(matches!(kind.as_str(), "error" | "bad") && !self.locked(), |d| {
@@ -5304,6 +5390,8 @@ impl Render for Root {
     /// Drawn at every frame, most of which only move what motion.rs paints (a song's bars, a clip): only what the frame
     /// itself needs is worked out here; what follows from Root's data is worked out as it changes (`settle`).
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let reading = crate::theme::reading();
+        window.set_body_text_adjustment(f32::from(reading.size.min(2)), if reading.bold { 100. } else { 0. });
         self.advance_opening(cx);
         // BLOXKEEP_SHOT_EVENT=n (with BLOXKEEP_SHOT_GAMEPAGE and BLOXKEEP_SHOT_EVENTS): that event's page open once the list came.
         #[cfg(feature = "shot")]

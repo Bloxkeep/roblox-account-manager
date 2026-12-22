@@ -288,14 +288,12 @@ pub(super) fn pic_down(r: &mut Root, pos: Point<Pixels>, cx: &mut Context<Root>)
             start(DragKind::Dot(i), [px_, py_, 0., 0.])
         } else if let Some(a) = corner {
             start(DragKind::Size(a.name.clone()), area_rect(a))
-        } else if let Some((i, _)) = open.filter(|(_, st)| point_of(st, &f.m).is_some()) {
-            start(DragKind::Dot(i), [x, y, 0., 0.])
         } else if let Some(a) = inside {
             start(DragKind::Move(a.name.clone()), area_rect(a))
-        } else if let Some((i, _)) = open.filter(|(_, st)| region_path(st).is_some()) {
-            start(DragKind::Draw(i), [x, y, 0., 0.])
+        } else if let Some((i, _)) = open.filter(|(_, st)| point_of(st, &f.m).is_some()) {
+            start(DragKind::Dot(i), [x, y, 0., 0.])
         } else {
-            return;
+            start(DragKind::Draw(f.open), [x, y, 0., 0.])
         }
     };
     f.drag = Some(drag);
@@ -352,19 +350,7 @@ pub(super) fn finish_drag(r: &mut Root, d: Drag, window: &mut Window, cx: &mut C
         DragKind::Move(ref n) | DragKind::Size(ref n) => f.set_area_rect(n, r4),
         DragKind::Draw(i) => {
             if r4[2] >= MIN_BOX && r4[3] >= MIN_BOX {
-                let Some(path) = f.steps().get(i).and_then(region_path) else { return };
-                let mine = f.steps().get(i).and_then(|st| area_ref(st.region_at(path))).map(str::to_string).filter(|n| f.m.area(n).is_some());
-                match mine {
-                    Some(n) => f.set_area_rect(&n, r4),
-                    None => match f.new_area(r4) {
-                        Some(at) => {
-                            if let Some(st) = f.step_mut(i) {
-                                st.set_region(path, Some(Region::Area(at)));
-                            }
-                        }
-                        None => f.error = Some(full),
-                    },
-                }
+                draw_area(f, i, r4, full);
             }
         }
     }
@@ -373,6 +359,22 @@ pub(super) fn finish_drag(r: &mut Root, d: Drag, window: &mut Window, cx: &mut C
     }
     push_game(r);
     cx.notify();
+}
+
+/// Reuse the open step's area when possible. With no region field, create a standalone area.
+fn draw_area(f: &mut Form, open: Option<usize>, rect: [f32; 4], full: String) {
+    let target = open.and_then(|i| f.steps().get(i).and_then(region_path).map(|path| (i, path)));
+    if let Some((i, path)) = target {
+        let current = f.steps().get(i).and_then(|st| area_ref(st.region_at(path))).map(str::to_string);
+        if let Some(name) = current.filter(|n| f.m.area(n).is_some()) {
+            f.set_area_rect(&name, rect);
+            return;
+        }
+    }
+    let Some(area) = f.new_area(rect) else { f.error = Some(full); return };
+    if let Some((i, path)) = target && let Some(st) = f.step_mut(i) {
+        st.set_region(path, Some(Region::Area(area)));
+    }
 }
 
 /// The macro with the steps shown as its own (Edit on game draws these; a feature's Try plays them alone).
@@ -415,6 +417,7 @@ pub(super) fn push_game(r: &Root) {
 pub fn on_event(r: &mut Root, event: bk_base::events::CoreEvent, window: &mut Window, cx: &mut Context<Root>) {
     use bk_base::events::{CoreEvent, GameEdit};
     let nothing = r.tr("macro.nothingRecorded");
+    let full = r.i18n.tv("macro.area.full", &[("n", &MAX_AREAS.to_string())]);
     let acc = r.auto.macro_form.as_ref().and_then(|f| window_of(r, f)).map(|(a, _)| a);
     let Some(f) = r.auto.macro_form.as_mut() else { return };
     match event {
@@ -445,7 +448,12 @@ pub fn on_event(r: &mut Root, event: bk_base::events::CoreEvent, window: &mut Wi
             }
         }
         CoreEvent::OnGameEdit(edit) => {
+            let redraw = matches!(&edit, GameEdit::Draw { .. });
             match edit {
+                GameEdit::Draw { drawn } => {
+                    if !f.on_game { return; }
+                    draw_area(f, f.open, [drawn.x as f32, drawn.y as f32, drawn.w as f32, drawn.h as f32], full);
+                }
                 GameEdit::Done { done } => { if done { f.on_game = false; } }
                 GameEdit::Move { step, x, y } => {
                     if let Ok(i) = usize::try_from(step) { f.set_xy(i, x as f32, y as f32); }
@@ -459,6 +467,7 @@ pub fn on_event(r: &mut Root, event: bk_base::events::CoreEvent, window: &mut Wi
                 }
             }
             fill(f, window, cx);
+            if redraw { push_game(r); }
         }
         _ => return,
     }
@@ -594,6 +603,10 @@ pub fn on_state(root: &Root) {
 
 /// Try it: the macro as it is in the form, once, on the window chosen; again, it stops.
 pub(super) fn try_it(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    start_trial(r, window, cx, false);
+}
+
+pub(super) fn start_trial(r: &mut Root, window: &mut Window, cx: &mut Context<Root>, single: bool) {
     let Some(f) = r.auto.macro_form.as_ref() else { return };
     if let (Some(t), Some(run)) = (f.trial.as_ref(), trial_run(r, f)) {
         if live(run) {
@@ -623,7 +636,7 @@ pub(super) fn try_it(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) 
     let mut draft = shown_macro(f);
     draft.name = name;
     let Some(link) = r.link.clone() else { return };
-    let rx = link.typed::<MacroTrial>(Cmd::MacroTryRun { account_id: acc.clone(), draft: draft.into() });
+    let rx = link.typed::<MacroTrial>(Cmd::MacroTryRun { single, breaks: if !f.debug {Vec::new()} else {f.breakpoints.iter().filter_map(|(sec,i)| (sec == &f.sec).then_some(*i as i32)).collect()}, account_id: acc.clone(), draft: draft.into() });
     let mut id = 0;
     if let Some(f) = r.auto.macro_form.as_mut() {
         f.error = None;

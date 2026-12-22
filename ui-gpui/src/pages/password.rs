@@ -665,7 +665,8 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                             hot(name)
                                 .flex_1()
                                 .min_w_0()
-                                .h(px(40.))
+                                .min_h(px(40.))
+                                .py(px(4.))
                                 .px(px(12.))
                                 .rounded(px(R_M))
                                 .border_1()
@@ -676,7 +677,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                                 .gap(px(9.))
                                 .cursor_pointer()
                                 .child(icon(ic, 15., c(TEXT_2)))
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(r.tr(key)))
+                                .child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(17.)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(r.tr(key)))
                                 .on_click(move |_, w, cx| {
                                     let _ = this.update(cx, |r, cx| way(r, name, w, cx));
                                 }),
@@ -704,7 +705,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             }
         }
         let shut = this.clone();
-        framed_center(dialog, r.tr("pw.title"), r.tr("common.close"), move |_, w, cx| {
+        let leave = std::rc::Rc::new(move |w: &mut Window, cx: &mut App| {
             // (Asks first when it would throw away what was typed, or a sign-in half way: PasswordLogin.tsx's
             // asksToClose.)
             let _ = shut.update(cx, |r, cx| {
@@ -720,12 +721,13 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                     close(r, w, cx);
                 }
             });
-        })
+        });
+        let by_x = leave.clone();
+        esc_closes(framed_center(dialog, r.tr("pw.title"), r.tr("common.close"), move |_, w, cx| by_x(w, cx)), move |w, cx| leave(w, cx))
         .w(px(DIALOG_AUTH_W))
         .centered()
-        // (A stray click beside it mustn't end a sign-in half way: only its buttons and the × close it.)
+        // (A stray click beside it mustn't end a sign-in half way: only its buttons, Esc and the × close it.)
         .overlay_closable(false)
-        .keyboard(false)
         .entrance(DialogEntrance::FadeSlide)
         .child(div().w_full().px(px(28.)).pt(px(10.)).pb(px(22.)).child(body))
     });

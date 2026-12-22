@@ -816,6 +816,8 @@ pub struct SettingsDto {
     pub sort: String,
     pub launch_delay_seconds: i32,
     pub hop_above_players: i32,
+    #[serde(default)]
+    pub hop_interval_minutes: i32,
     pub rejoin_wait_seconds: i32,
     pub rejoin_same_server: bool,
     pub memory_warnings: bool,
@@ -828,6 +830,8 @@ pub struct SettingsDto {
     pub own_roblox_links: bool,
     pub roblox_update_when: String,
     pub roblox_hold_hours: u32,
+    pub executor: String,
+    pub executor_waits: bool,
     pub fast_flags: bool,
     pub ram_limit_mb: i32,
     pub ram_limit_open: bool,
@@ -972,6 +976,38 @@ pub struct RobloxVersionInfo {
     /// On Bloxkeep's own builds, a newer Roblox build came within two days: the old build can be (or is) the one new
     /// windows open on.
     pub hold: Option<BuildHold>,
+    /// The executors WEAO lists for Windows, for the pick.
+    pub executors: Vec<ExecutorItem>,
+    /// The executor picked, as WEAO has it now.
+    pub executor: Option<ExecutorStatus>,
+}
+
+/// An executor WEAO lists: its name and its logo's address (empty when none was found).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutorItem {
+    pub name: String,
+    pub logo: String,
+}
+
+/// An executor's state for Roblox's live Windows build, from WEAO (weao.rs).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutorStatus {
+    pub name: String,
+    pub logo: String,
+    /// Updated for the build new windows move to (Roblox's live one).
+    pub updated: bool,
+    /// The Roblox build it was last updated for ("0.751.0.7511594"; empty when WEAO's build isn't known here).
+    pub for_version: String,
+    /// When it was last updated (seconds since 1970).
+    pub at: Option<i64>,
+    pub sunc: Option<u32>,
+    /// WEAO marks it detected.
+    pub detected: bool,
+    pub free: bool,
 }
 
 /// A hold on an old Roblox build (bk-core roblox_hold.rs), as the settings show it.
@@ -987,6 +1023,8 @@ pub struct BuildHold {
     pub old_until: Option<i64>,
     /// Until when the old build can be picked back (seconds since 1970).
     pub back_until: i64,
+    /// New windows move on as soon as this executor is updated for the new build (settings' executor_waits).
+    pub waits_for: Option<String>,
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ Cách chọn game và server, mở Roblox cho các tài khoản, và dùng tab R
 
 1. Ở tab **Tài khoản**, bấm chọn những tài khoản muốn mở. Một thanh hiện lên ở dưới cùng: **Đã chọn 2 tài khoản**.
 2. Gõ tên game, Place ID hoặc link vào ô game của thanh đó, rồi chọn game. Mũi tên cạnh ô mở danh sách game.
-3. Muốn vào đúng một server (tùy chọn): **Job ID**, **Chọn server** hoặc **Theo người chơi…**.
+3. Muốn vào đúng một server (tùy chọn): **Job ID**, **Chọn server** hoặc **Vào cùng người chơi…**.
 4. Bấm **Vào game**. Nếu Bloxkeep hỏi **Lưu ý trước khi mở**, đọc rồi bấm **Vẫn mở**.
 5. Muốn dừng giữa chừng thì bấm **Dừng**. Muốn đóng Roblox thì bấm **Đóng**.
 
@@ -22,11 +22,11 @@ Cho tới khi Bloxkeep mở một tài khoản lần đầu, mục **Bắt đầ
 
 Thanh này hiện khi có tài khoản được chọn; dấu ✕ bỏ chọn hết và cất thanh đi.
 
-<img src="../screenshots/vi/game-bar.png" width="760" alt="Thanh dưới cùng của tab Tài khoản: Đã chọn 2 tài khoản, Đóng, Theo người chơi, Preset, rồi Blox Fruits trong ô game, Job ID, Chọn server, các game gần đây và Vào game">
+<img src="../screenshots/vi/game-bar.png" width="760" alt="Thanh dưới cùng của tab Tài khoản: Đã chọn 2 tài khoản, Đóng, Vào cùng người chơi, Preset, rồi Blox Fruits trong ô game, Job ID, Chọn server, các game gần đây và Vào game">
 
 | Phần | Có gì |
 |---|---|
-| Hàng trên | Mặt và số tài khoản đã chọn, **Đóng** (kèm số tài khoản đang mở), **Theo người chơi…**, **Preset** và ⋮. |
+| Hàng trên | Mặt và số tài khoản đã chọn, **Đóng** (kèm số tài khoản đang mở), **Vào cùng người chơi…**, **Preset** và ⋮. |
 | Hàng game | Ảnh game, mũi tên mở danh sách game, **Lưu server**, ô game, **Job ID**, **Chọn server**, ảnh các game gần đây và **Vào game**. |
 | Dưới ô game | Game tìm được và người làm game, hoặc gợi ý bước tiếp theo. |
 
@@ -115,9 +115,9 @@ Giữ các server bạn hay vào lại trong tab **Đã lưu** của ô game.
 - Chọn một server ở tab **Đã lưu**: link sẽ vào ô game, nên bấm **Vào game** là các tài khoản đang chọn vào thẳng server đó. Code sẽ được sao chép, game của nó vào ô game: vào game rồi dán code vào chỗ game yêu cầu. Bloxkeep không bao giờ tự gõ code đã lưu; [macro](macros.vi.md) chỉ gõ những gì bạn ghi trong bước của nó.
 - Nút **sao chép** cạnh server đã lưu sao chép lại code; nút **×** để xóa.
 
-## Theo người chơi
+## Vào cùng người chơi
 
-Nút **Theo người chơi…** ở thanh dưới cùng của tab Tài khoản (cũng có trong Ctrl+K) mở hộp **Vào cùng người chơi**. Chưa chọn tài khoản nào thì app nhắc chọn tài khoản trước. Gõ **Tên đăng nhập Roblox hoặc ID người dùng** (dán link trang cá nhân cũng được) rồi bấm **Tìm và vào**: các tài khoản đã chọn sẽ vào đúng server người đó đang ở. Nếu không được, hộp thoại nói rõ lý do:
+Nút **Vào cùng người chơi…** ở thanh dưới cùng của tab Tài khoản (cũng có trong Ctrl+K) mở hộp **Vào cùng người chơi**. Chưa chọn tài khoản nào thì app nhắc chọn tài khoản trước. Gõ **Tên đăng nhập Roblox hoặc ID người dùng** (dán link trang cá nhân cũng được) rồi bấm **Tìm và vào**: các tài khoản đã chọn sẽ vào đúng server người đó đang ở. Nếu không được, hộp thoại nói rõ lý do:
 
 - không có tài khoản Roblox nào tên như vậy (cần tên đăng nhập, không phải tên hiển thị);
 - người đó đang trong game nhưng quyền riêng tư không cho các tài khoản của bạn biết họ ở server nào;
