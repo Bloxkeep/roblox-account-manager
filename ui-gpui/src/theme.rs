@@ -848,7 +848,8 @@ pub fn scene_bytes(name: &str) -> Option<&'static [u8]> {
         "scene-floatcastle.jpg" => Some(include_bytes!("../assets/scenes/scene-floatcastle.jpg")),
         "scene-volcanoport.jpg" => Some(include_bytes!("../assets/scenes/scene-volcanoport.jpg")),
         "scene-lighthouse.jpg" => Some(include_bytes!("../assets/scenes/scene-lighthouse.jpg")),
-        _ => crate::theme_table::scene_bytes(name),
+        // (A theme that only ever was a painting: its small still, until its pack is here.)
+        _ => crate::theme_table::scene_bytes(name).or_else(|| crate::effect::painting(name).and_then(crate::effect::still)),
     }
 }
 

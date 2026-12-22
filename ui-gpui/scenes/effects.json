@@ -57,6 +57,7 @@
   {"id":"themeautumn","theme":true,"en":"Autumn hills","vi":"Đồi thu","size":1048699,"sha256":"296371ccf2b563ba8912a0cd91f713d2cc0cfdde32a0211e38f06aed240bc00b"},
   {"id":"themechristmas","theme":true,"en":"Christmas village","vi":"Làng Giáng sinh","size":824175,"sha256":"71f11a4aebe8491dd1217a81817024a07360cdf3135d83c04767819108c6592d"},
   {"id":"themecity","theme":true,"en":"City","vi":"Thành phố","size":855043,"sha256":"f5ed9b6dc9a29c892834e79f374d75a62c27c235a7ab69f20dbc17a3eeb9a2c9"},
+  {"id":"themecloudisles","theme":true,"en":"Cloud isles","vi":"Đảo mây","size":589433,"sha256":"bbe35c25faa7c1ebb45d94b9b1f59282273f001cb6fcdc5bf06f99bf8ae2e604"},
   {"id":"themedalat","theme":true,"en":"Da Lat","vi":"Đà Lạt","size":953627,"sha256":"229e25bf0d294087c21a6f48c2193c08282971a4687eab5e5a81580deb0c625c"},
   {"id":"themedesert","theme":true,"en":"Desert","vi":"Sa mạc","size":383385,"sha256":"39c9f9a3bcb1dc9e57f20482f78538779940460f658a62e00e8c906fcfcbe6c9"},
   {"id":"themefireflies","theme":true,"en":"Fireflies","vi":"Đom đóm","size":917524,"sha256":"5c35b5a3f059b170a46cac9c3c616742750ea86a8adc261d9b7978cd95edabf8"},
