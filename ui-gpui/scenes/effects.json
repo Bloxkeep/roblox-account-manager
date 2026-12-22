@@ -87,6 +87,7 @@
   {"id":"themerainy","theme":true,"en":"Rainy street","vi":"Phố mưa","size":551403,"sha256":"877baf3e570807eb4984d810c8dd13de53baef60785a34ba83edb656eb178e74"},
   {"id":"themesavanna","theme":true,"en":"Savanna","vi":"Thảo nguyên","size":639011,"sha256":"57cdcba0cdd509b9a11e9a951015694768b8be775e4d9775a4a6af77a952876d"},
   {"id":"themeschool","theme":true,"en":"School","vi":"Trường học","size":1449468,"sha256":"215c8c94713f1fa89afb870ba2cd7ceff713da4c0d0bbc649014cefc5413ead8"},
+  {"id":"themeseastorm","theme":true,"en":"Storm lighthouse","vi":"Hải đăng trong bão","size":830231,"sha256":"06524d0f9a1e26a4c6806f34147bea2c31cfc43a0a63e9c00b15d2aed429a1ba"},
   {"id":"themeskyislands","theme":true,"en":"Sky islands","vi":"Đảo trên trời","size":803724,"sha256":"150e53fa3e3ce61bae7cdf106ecf11233ad31e4b4c9aacfe8ff28ac491a5f638"},
   {"id":"themeskylanterns","theme":true,"en":"Sky Lanterns","vi":"Đèn trời","size":1224873,"sha256":"02f1867ea2729e38d6f561ea5356d2abffc86a636245a55af396ea8511d13052"},
   {"id":"themesnow","theme":true,"en":"Snowy mountains","vi":"Núi tuyết","size":873757,"sha256":"3cbb9c5dd5979a1d7a943eb7cd4c6a1e7e364b1eef191324bd1c8d7b3c2b315d"},
