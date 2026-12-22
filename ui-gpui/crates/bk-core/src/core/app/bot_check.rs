@@ -257,6 +257,7 @@ impl App {
             return false;
         }
         log::note("Bot check: trying in-window solve (Auto-solve captcha).");
+        self.steps_check_says(id, "auto");
         let app = self.clone();
         rt::spawn(async move {
             let in_window = rt::blocking(move || crate::core::in_window_solve::try_solve(pid)).await;
@@ -320,21 +321,29 @@ impl App {
         // gives them to its window), asked now the first time.
         rt::blocking(crate::core::roblox_site::settled).await;
         if target.place_id <= 0 {
+            self.steps_checked(account.id, "unasked");
             return Ok(());
         }
+        self.steps_check_asked(account.id);
         let asked = self.ask_join_once(account, target, ct).await;
         ct.check()?;
         let first = match asked {
             Ok(first) => first,
             Err(ex) => {
                 log::note(&format!("Roblox start: account's join couldn't be asked ahead ({ex}); its window opens as it is."));
+                self.steps_checked(account.id, "unasked");
                 return Ok(());
             }
         };
-        let Some(challenge) = first.challenge.as_ref() else { return Ok(()) };
+        let Some(challenge) = first.challenge.as_ref() else {
+            self.steps_checked(account.id, "none");
+            return Ok(());
+        };
+        self.steps_check_says(account.id, "asked");
         let auto = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
         // (Past the hourly limit of checks opened by themselves: the window opens held, as before, and waits for the person.)
         if auto && !self.auto_turn(account.id) {
+            self.steps_checked(account.id, "yours");
             return Ok(());
         }
         log::note(&format!(
@@ -346,6 +355,7 @@ impl App {
             return Err(Fail::user(l::f("{0}: the bot check was closed unsolved, so Roblox wasn't opened.", &[&self.name(account)])));
         }
         log::note("Roblox start: the check passed; Roblox opens.");
+        self.steps_checked(account.id, "solved");
         Ok(())
     }
 
@@ -413,6 +423,11 @@ impl App {
     /// A bot check's news: in Statistics › Activity (no toast), and on Discord whenever it is set up, whatever its
     /// event switches say (discord.rs). `text` is the sentence L.F just made.
     fn tell_check(&self, account: Guid, text: &str, type_: &str) {
+        match type_ {
+            "captchaAuto" | "captchaProof" | "captchaSolved" => self.steps_check_says(account, "auto"),
+            "captchaHold" | "captchaPuzzle" | "captchaFailed" => self.steps_check_says(account, "yours"),
+            _ => {}
+        }
         let kind = if matches!(type_, "captchaSolved" | "captchaProof") { "ok" } else { "warn" };
         self.note_notified(text, kind, type_, account);
         self.notify_discord(text, type_, account);

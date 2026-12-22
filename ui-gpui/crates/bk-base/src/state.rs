@@ -811,6 +811,11 @@ pub struct LaunchStepDto {
     pub game: Option<GameDto>,
     /// Its turn came.
     pub from: Option<Stamp>,
+    /// Roblox was asked whether it wants a human check of this join first, and the check is behind it.
+    pub checked: Option<Stamp>,
+    /// How that went: "ask" (being asked), "asked" (it wants one), "auto" (Bloxkeep is solving it), "yours" (it waits for
+    /// the person), "solved", "none" (it wants none), "unasked" (it couldn't be asked: Roblox opens as it is).
+    pub check: Option<String>,
     /// Roblox took its sign-in.
     pub ticket: Option<Stamp>,
     /// Roblox's client is up.
@@ -829,7 +834,8 @@ pub struct LaunchStepDto {
     pub text: Option<String>,
     /// Already in this game, or gone meanwhile: nothing was opened for it.
     pub skipped: bool,
-    /// What holds it up: "full" (its server's line), "challenged" (Roblox's human check).
+    /// What holds it up: "update" (Roblox is updating), "download" (its build is on its way), "full" (its server's line),
+    /// "challenged" (Roblox's human check, in its window).
     pub note: Option<String>,
 }
 

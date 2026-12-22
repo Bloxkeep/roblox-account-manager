@@ -1515,9 +1515,11 @@ struct Liquid {
     float4 marks;
     float4 fills;
     float4 pops;
+    // The fifth station (mark, fill, pop), and where along the tube something is waited for.
+    float4 fifth;
     float station; float good_until; float clear; float on;
     float tube_half; float flow; float row; float pull;
-    float bar; float detail; float2 liquid_pad;
+    float bar; float detail; float spin; float liquid_pad;
 };
 
 struct LiquidVertexOutput {
@@ -1634,11 +1636,14 @@ float4 liquid_fragment(LiquidVertexOutput input): SV_Target {
         // The stations: round vessels on the tube. nd: how far the nearest one's glass is, lq: the liquid standing in it.
         float nd = 1e3, lq = 1e3, tgt = 1e5, ds = 1e3, men = 0.;
         float2 nv = 0.;
-        [unroll] for (int j = 0; j < 4; j++) {
-            float mark = l.marks[j], fill = l.fills[j];
-            // (Fewer than four: the ones left out stand below 0.)
+        float marks[5] = { l.marks.x, l.marks.y, l.marks.z, l.marks.w, l.fifth.x };
+        float fills[5] = { l.fills.x, l.fills.y, l.fills.z, l.fills.w, l.fifth.y };
+        float pops[5] = { l.pops.x, l.pops.y, l.pops.z, l.pops.w, l.fifth.z };
+        [unroll] for (int j = 0; j < 5; j++) {
+            float mark = marks[j], fill = fills[j];
+            // (Fewer than five: the ones left out stand below 0.)
             [flatten] if (mark >= 0.) {
-                float c = lerp(a, b, mark), rr = NR * (1. + l.pops[j]) * (1. - smoothstep(c + 2., c + 22., a2));
+                float c = lerp(a, b, mark), rr = NR * (1. + pops[j]) * (1. - smoothstep(c + 2., c + 22., a2));
                 float2 v = float2(p.x - c, y);
                 float ll = length(v) - rr;
                 if (ll < nd) { nd = ll; nv = v / max(rr, 1.); }
@@ -1699,6 +1704,19 @@ float4 liquid_fragment(LiquidVertexOutput input): SV_Target {
             bc *= .86 + .2 * z;
             liq = lerp(liq, bc, bi);
             col = lerp(col, liq, li * show);
+        }
+        // Something is waited for at a station: an arc runs round it, its tail thinning out behind.
+        float2 sv = float2(p.x - lerp(a, b, l.fifth.w), y);
+        float sr = NR + lerp(6.5, 4.6, LEFT), sl = length(sv);
+        [branch] if (l.spin > .002 && sl < sr + 5.) {
+            float th = lerp(1.9, 1.45, LEFT), at = TM * 5.4;
+            float behind = frac((at - atan2(sv.y, sv.x)) / 6.2831853);
+            float tail = saturate(1. - behind / (.58 + .16 * sin(TM * 2.3)));
+            float ring = 1. - smoothstep(-aa, aa, abs(sl - sr) - th * lerp(.55, 1., tail));
+            float cap = 1. - smoothstep(-aa, aa, length(sv - sr * float2(cos(at), sin(at))) - th);
+            float arc = max(ring * tail, cap);
+            col *= 1. - .35 * l.spin * show * (1. - smoothstep(th, th + 3.5, abs(sl - sr)));
+            col = lerp(col, lerp(l.light_color, 1., .55), max(arc, ring * .20) * l.spin * show);
         }
     }
     return float4(saturate(col + (lq_hash(input.position.xy) - .5) / 255.), coverage);

@@ -142,6 +142,38 @@ pub async fn run(c: &mut Checks, dir: &str) {
     app.steps_end(false);
     c.check("…and goes on", failed(0).is_none(), failed(0));
     app.steps_client_ended(&home, None, &End::Unasked);
+    // Roblox's human check, asked before it opens.
+    let how = |i: usize| app.launch_steps_dto().map(|s| (s.rows[i].check.clone().unwrap_or_default(), s.rows[i].checked.is_some()));
+    let is = |i: usize, check: &str, done: bool| how(i) == Some((check.to_string(), done));
+    app.steps_begin(start, None, Some(1818), ids[..2].iter().copied());
+    app.steps_turn(ids[0], Stamp::utc_now());
+    app.steps_check_says(ids[0], "auto");
+    c.check("a check of something else isn't this join's", is(0, "", false), how(0));
+    app.steps_held(ids[0], Some("update"));
+    c.check("held by Roblox's update", app.launch_steps_dto().is_some_and(|s| s.rows[0].note.as_deref() == Some("update")), "");
+    app.steps_held(ids[0], None);
+    app.steps_check_asked(ids[0]);
+    c.check("being asked", is(0, "ask", false), how(0));
+    app.steps_check_says(ids[0], "auto");
+    c.check("solved by Bloxkeep: under way", is(0, "auto", false), how(0));
+    app.steps_checked(ids[0], "solved");
+    c.check("solved", is(0, "solved", true), how(0));
+    app.steps_check_says(ids[0], "yours");
+    c.check("a late word of it changes nothing", is(0, "solved", true), how(0));
+    // Its window closed to be opened again: its way goes on with the next one.
+    let l = open(1);
+    app.steps_end(false);
+    app.steps_client_ended(&l, None, &End::Reopen(GameTarget::new(1818, None, None, None)));
+    c.check("closed to open again isn't an end", failed(1).is_none() && app.steps_goes_on(ids[1]) && app.launch_steps_dto().is_some_and(|s| s.rows[1].ticket.is_none()), failed(1));
+    app.steps_check(Stamp::utc_now().plus_secs(100.0));
+    c.check("it is waited for", failed(1).is_none(), failed(1));
+    app.steps_signed_in(ids[1]);
+    let l = Rc::new(PendingLaunch::new(ids[1], HashSet::new(), Stamp::utc_now(), Some(GameTarget::new(1818, None, None, None)), true, None));
+    app.steps_started(&l);
+    c.check("the window opened again is its own", !app.steps_goes_on(ids[1]) && app.steps_under_way(Stamp::utc_now()), "");
+    app.steps_client_ended(&l, None, &End::Reopen(GameTarget::new(1818, None, None, None)));
+    app.steps_check(Stamp::utc_now().plus_secs(200.0));
+    c.check("never opened again: said closed", failed(1).as_deref() == Some("closed") && !app.steps_goes_on(ids[1]), failed(1));
     app.steps_begin(start, None, Some(1818), ids[2..3].iter().copied());
     c.check("one that ended doesn't", app.launch_steps_dto().is_some_and(|s| s.rows.len() == 1), "");
 }

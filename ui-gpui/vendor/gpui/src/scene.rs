@@ -1355,6 +1355,8 @@ pub struct LiquidLook {
     pub marks: [f32; 4],
     pub fills: [f32; 4],
     pub pops: [f32; 4],
+    /// The fifth station (its mark, fill and pop; a mark below 0: none), and where along the tube something is waited for.
+    pub fifth: [f32; 4],
     pub station: f32,
     pub good_until: f32,
     pub clear: f32,
@@ -1365,7 +1367,9 @@ pub struct LiquidLook {
     pub pull: f32,
     pub bar: f32,
     pub detail: f32,
-    pub pad: [f32; 2],
+    /// How much of the turning ring round the station waited at shows.
+    pub spin: f32,
+    pub pad: f32,
 }
 
 impl From<PaintSurface> for Primitive {

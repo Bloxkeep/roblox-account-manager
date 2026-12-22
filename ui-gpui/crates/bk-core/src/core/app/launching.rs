@@ -1684,9 +1684,11 @@ impl App {
             log::note(&format!("Roblox start: account {} waits for Roblox's update to finish.", short(account.id)));
         }
         while self.controller.roblox_updating.get() {
+            self.steps_held(account.id, Some("update"));
             self.progress(Some(&l::t("Waiting for Roblox to finish updating…")));
             delay(ct, Duration::from_millis(500)).await?;
         }
+        self.steps_held(account.id, None);
         // A window just asked to close may still start Roblox's tray copy, which the close's sweep then ends: a client
         // started meanwhile would hand its launch to that copy and quit (roblox_processes::soft_close_under_way).
         let closing_since = Stamp::utc_now();
@@ -1742,7 +1744,9 @@ impl App {
         }
         let ticket = ticket?;
         ct.check()?;
-        if !rejoin {
+        // (The launch's own, or the one its closed window is opened again as.)
+        let of_launch = !rejoin || self.steps_goes_on(account.id);
+        if of_launch {
             self.steps_signed_in(account.id);
         }
         let Some(now_account) = self.find_account(account.id) else { return Err(Fail::user(l::t("Account not found."))) };
@@ -1859,7 +1863,7 @@ impl App {
             handed_to_tray: std::cell::Cell::new(false),
             debug_port: std::cell::Cell::new(debug_port),
         });
-        if !rejoin {
+        if of_launch {
             self.steps_started(&launch);
         }
         self.controller.pending.borrow_mut().push(launch);
