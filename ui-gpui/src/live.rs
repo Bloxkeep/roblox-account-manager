@@ -117,6 +117,8 @@ type Pt = (f32, f32);
 struct Cv<'p, 'a> {
     p: &'p mut Pen<'a>,
     f: Fit,
+    /// The theme's painting is under it (effect.rs): it has its own grass and leaves, only what lives is drawn.
+    painted: bool,
 }
 
 impl Cv<'_, '_> {
@@ -314,8 +316,8 @@ pub fn stop() {
     LIVE.with(|l| l.borrow_mut().take());
 }
 
-/// The moving layer of theme `id`, over its picture.
-pub fn layer(id: &'static str) -> AnyElement {
+/// The moving layer of theme `id`, over its picture, or over its painting (`painted`).
+pub fn layer(id: &'static str, painted: bool) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, _, window, cx| {
@@ -355,7 +357,7 @@ pub fn layer(id: &'static str) -> AnyElement {
                 }
                 window.with_content_mask(Some(ContentMask { bounds }), |win| {
                     let mut pen = Pen { w: win, o: bounds.origin, scene: true };
-                    let mut c = Cv { p: &mut pen, f: fit };
+                    let mut c = Cv { p: &mut pen, f: fit, painted };
                     water::under(&mut c, parts.as_deref(), id, live.t);
                     live.fx.frame(&mut c, live.t, dt, &pointer);
                     water::over(&mut c, parts.as_deref(), live.t);
@@ -524,7 +526,7 @@ impl Effect for Koi {
             c.dot(e.0 + ex, e.1 + ey, 2.2, 0x10131a, 1.);
             c.dot(e.0 - ex, e.1 - ey, 2.2, 0x10131a, 1.);
         }
-        for (i, &(x, y, s, bloom)) in PADS.iter().enumerate() {
+        for (i, &(x, y, s, bloom)) in PADS.iter().enumerate().take(if c.painted { 0 } else { PADS.len() }) {
             let a = (t * 0.35 + i as f32).sin() * 0.06 + i as f32 * 1.3;
             let mut pad = vec![(x, y)];
             for k in 0..=28 {
@@ -596,13 +598,15 @@ impl Fireflies {
 
 impl Effect for Fireflies {
     fn frame(&mut self, c: &mut Cv, t: f32, dt: f32, ptr: &Pointer) {
-        let grass: Vec<Vec<Pt>> = self.blades.iter().map(|&[x, h, ph, y]| {
-            let sway = (t * 1.1 + ph + x * 0.004).sin() * h * 0.24;
-            let mut l = vec![(x, y)];
-            quad(&mut l, (x, y), (x + sway * 0.3, y - h * 0.6), (x + sway, y - h), 4);
-            l
-        }).collect();
-        c.stroke(&grass, 3., false, 0x05100f, 1.);
+        if !c.painted {
+            let grass: Vec<Vec<Pt>> = self.blades.iter().map(|&[x, h, ph, y]| {
+                let sway = (t * 1.1 + ph + x * 0.004).sin() * h * 0.24;
+                let mut l = vec![(x, y)];
+                quad(&mut l, (x, y), (x + sway * 0.3, y - h * 0.6), (x + sway, y - h), 4);
+                l
+            }).collect();
+            c.stroke(&grass, 3., false, 0x05100f, 1.);
+        }
         for f in &mut self.flies {
             f.wa += (self.r.f() - 0.5) * 1.8 * dt * 4.;
             f.vx += f.wa.cos() * 22. * dt;
