@@ -137,6 +137,15 @@ pub fn pick(user: i64) -> Pick {
     }
 }
 
+/// The themes any account here wears, each once.
+pub fn worn() -> Vec<&'static str> {
+    let ids = theme_ids();
+    let mut out: Vec<&'static str> = crate::prefs::starting("profileDeco:").iter().filter_map(|v| known(&ids, v.get("theme").and_then(|t| t.as_str()))).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Whether the account ever picked its decorations: until it does, one that wears a Roblox frame shows that.
 pub fn chosen(user: i64) -> bool {
     #[cfg(feature = "shot")]

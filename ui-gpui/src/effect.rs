@@ -1,5 +1,8 @@
-//! The profile effects (scenes/effects/<id>/): each is a few hand-drawn sprite strips and an effect.json that says how
+//! The profile effects (scenes/effects.json): each is a few hand-drawn sprite strips and an effect.json that says how
 //! they move, so one effect fits a box of any shape and costs the memory of its sprites, not of a video.
+//!
+//! The app carries each effect's names and still picture; the drawings come as one file when someone picks the effect,
+//! and stay on this PC (bk_base::packs). Until they are here `view_in` draws nothing moving, and `stand` says why.
 //!
 //! An effect has an `intro` (played once when it appears) and a `loop` (after it, for as long as it is shown). A layer
 //! is either particles (`count` of them, each with its own start, life, path and frame, all worked out from the time
@@ -11,7 +14,7 @@
 //! only the few frames in use stand on the graphics card, and none while the effect rests.
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -19,8 +22,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bk_base::packs::{self, Stand, Want};
 use gpui_kit::*;
 use serde_json::Value;
+
+/// An effect the app knows: its names, the file its drawings come in, and its still (a WebP, as the picker shows it).
+pub struct Fx {
+    id: &'static str,
+    en: &'static str,
+    vi: &'static str,
+    pack: Want,
+    still: &'static [u8],
+}
 
 include!(concat!(env!("OUT_DIR"), "/effects.rs"));
 
@@ -32,21 +45,58 @@ const SMOOTH_ROWS: f32 = 360.;
 /// Seconds into its intro that a still effect (not picked, not under the mouse) stands at: the intro mostly played.
 const STILL_AT: f32 = 0.7;
 
-/// The ids of the effects built in, in order.
+/// The ids of the effects, in order.
 pub fn ids() -> impl Iterator<Item = &'static str> {
-    EFFECTS.iter().map(|e| e.0)
+    FX.iter().map(|e| e.id)
+}
+
+fn fx(id: &str) -> Option<&'static Fx> {
+    FX.iter().find(|e| e.id == id)
 }
 
 pub fn is_effect(id: &str) -> bool {
-    EFFECTS.iter().any(|e| e.0 == id)
+    fx(id).is_some()
 }
 
-/// The effect's name in `lang` ("vi" for Vietnamese, else English), from its own file.
+/// The effect's name in `lang` ("vi" for Vietnamese, else English), from the list.
 pub fn name(id: &str, vi: bool) -> Option<String> {
-    let file = EFFECTS.iter().find(|e| e.0 == id)?.1.iter().find(|f| f.0 == "effect.json")?.1;
-    let v: Value = serde_json::from_slice(file).ok()?;
-    let names = v.get("name")?;
-    names.get(if vi { "vi" } else { "en" }).or_else(|| names.get("en")).and_then(|s| s.as_str()).map(str::to_owned)
+    fx(id).map(|e| if vi { e.vi } else { e.en }.to_owned())
+}
+
+/// Where the effect's drawings stand on this PC.
+pub fn stand(id: &str) -> Stand {
+    fx(id).map_or(Stand::Away, |e| packs::stand(&e.pack))
+}
+
+/// The effect's size to get, in bytes.
+pub fn weight(id: &str) -> u64 {
+    fx(id).map_or(0, |e| e.pack.size)
+}
+
+/// The effect is worn: its drawings are got when they aren't here (again now and then after a failure).
+pub fn wear(id: &str) {
+    if let Some(e) = fx(id) {
+        packs::fetch(&e.pack, false);
+        if packs::stand(&e.pack) != Stand::Here {
+            WORN.with(|w| w.borrow_mut().insert(e.id));
+        }
+    }
+}
+
+/// The effect was picked, or Try again pressed: its drawings are got now.
+pub fn get_now(id: &str) {
+    if let Some(e) = fx(id) {
+        packs::fetch(&e.pack, true);
+    }
+}
+
+/// As the app starts: every worn effect is got, so it is there when its profile opens (an effect that came with the app
+/// before, or was drawn again since), and old files are cleared.
+pub fn at_start() {
+    for id in crate::pages::deco::worn() {
+        wear(id);
+    }
+    crate::threads::run(|| packs::tidy(&FX.iter().map(|e| e.pack.name).collect::<Vec<_>>()));
 }
 
 /// How long a frame's picture is kept after it last showed: longer than a turn of most strips, so one that goes round
@@ -157,8 +207,15 @@ impl Effect {
     }
 }
 
+/// An effect asked for: being read, or what reading gave (nothing when it isn't on this PC). `whole`: the file this app
+/// knows was read, so there is nothing more to read; else an older drawing stands in until that file is here.
+enum Got {
+    Reading,
+    Read { effect: Option<Arc<Effect>>, whole: bool },
+}
+
 #[derive(Default)]
-struct Loaded(HashMap<&'static str, Option<Arc<Effect>>>);
+struct Loaded(HashMap<&'static str, Got>);
 impl Global for Loaded {}
 
 thread_local! {
@@ -169,26 +226,47 @@ thread_local! {
     /// The frames showing now as pictures, and when each last did: by window (each has its own atlas), sprite, frame and
     /// whether it is mirrored.
     static PICS: RefCell<HashMap<(WindowId, u64, usize, bool), (Arc<RenderImage>, Instant)>> = RefCell::new(HashMap::new());
+    /// The files' stands last seen (packs::changes), for `sweep`.
+    static SEEN: RefCell<u64> = const { RefCell::new(0) };
+    /// The worn effects not here yet (`sweep` asks for them again).
+    static WORN: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
     /// Each effect's still, read once.
     static THUMBS: RefCell<HashMap<String, Arc<Image>>> = RefCell::new(HashMap::new());
 }
 
 fn effect(id: &str, cx: &mut App) -> Option<Arc<Effect>> {
-    let (id, files) = EFFECTS.iter().find(|e| e.0 == id).copied()?;
-    if let Some(kept) = cx.default_global::<Loaded>().0.get(id) {
-        return kept.clone();
+    let e = fx(id)?;
+    let here = packs::stand(&e.pack) == Stand::Here;
+    match cx.default_global::<Loaded>().0.get(e.id) {
+        Some(Got::Reading) => return None,
+        Some(Got::Read { effect, whole }) if *whole || !here => return effect.clone(),
+        _ => {}
     }
-    cx.default_global::<Loaded>().0.insert(id, None);
-    let task = cx.background_executor().spawn(async move { read(files) });
+    // (An older drawing plays on while the new one is read.)
+    let standing = match cx.default_global::<Loaded>().0.insert(e.id, Got::Reading) {
+        Some(Got::Read { effect, .. }) => effect,
+        _ => None,
+    };
+    let task = cx.background_executor().spawn(async move {
+        let bytes = if here { packs::read(&e.pack) } else { None };
+        let whole = bytes.is_some();
+        (bytes.and_then(|b| read(&b)).or_else(|| packs::older(e.id, &e.pack).and_then(|b| read(&b))).map(Arc::new), whole)
+    });
+    let kept = standing.clone();
     cx.spawn(async move |cx| {
-        let Some(read) = task.await else { return };
-        let _ = cx.update(|cx| {
-            cx.default_global::<Loaded>().0.insert(id, Some(Arc::new(read)));
+        let (effect, whole) = task.await;
+        cx.update(|cx| {
+            cx.default_global::<Loaded>().0.insert(e.id, Got::Read { effect: effect.or(kept), whole });
             cx.refresh_windows();
         });
     })
     .detach();
-    None
+    standing
+}
+
+/// The effect can play now: its drawings, or an older drawing of it, are read.
+pub fn plays(id: &str, cx: &App) -> bool {
+    cx.try_global::<Loaded>().is_some_and(|l| matches!(l.0.get(id), Some(Got::Read { effect: Some(_), .. })))
 }
 
 fn pair(v: Option<&Value>, d: [f32; 2]) -> [f32; 2] {
@@ -382,8 +460,9 @@ impl Sprite {
     }
 }
 
-/// The effect read from its files: sprites cut into frames, layers parsed.
-fn read(files: &'static [(&'static str, &'static [u8])]) -> Option<Effect> {
+/// The effect read from its pack: sprites cut into frames, layers parsed.
+fn read(pack: &[u8]) -> Option<Effect> {
+    let files = packs::files(pack)?;
     let json: Value = serde_json::from_slice(files.iter().find(|f| f.0 == "effect.json")?.1).ok()?;
     let pixel = json.get("style").and_then(|s| s.as_str()) == Some("pixel");
     let layers = |k: &str| -> Vec<Layer> { json.get(k).and_then(|l| l.as_array()).map(|l| l.iter().filter_map(layer).collect()).unwrap_or_default() };
@@ -608,10 +687,10 @@ fn paint_at(e: &Effect, t: f32, seed: u64, bounds: Bounds<Pixels>, wide: Option<
     window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(e, t, seed, place, shown, win));
 }
 
-/// The effect's still (thumb.png), as the picker shows it: no sprites are read for it.
+/// The effect's still, as the picker shows it: nothing is got or read for it.
 pub fn thumb(id: &str) -> Option<AnyElement> {
-    let bytes = EFFECTS.iter().find(|e| e.0 == id)?.1.iter().find(|f| f.0 == "thumb.png")?.1;
-    let pic = THUMBS.with(|t| t.borrow_mut().entry(id.to_owned()).or_insert_with(|| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))).clone());
+    let bytes = fx(id)?.still;
+    let pic = THUMBS.with(|t| t.borrow_mut().entry(id.to_owned()).or_insert_with(|| Arc::new(Image::from_bytes(ImageFormat::Webp, bytes.to_vec()))).clone());
     Some(img(pic).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).into_any_element())
 }
 
@@ -620,6 +699,21 @@ pub fn thumb(id: &str) -> Option<AnyElement> {
 /// effect whose page was left is let go too.
 pub fn sweep(cx: &mut App) {
     let now = Instant::now();
+    // A file came, or didn't: the pages that show it are drawn with that.
+    let changes = packs::changes();
+    if SEEN.with(|s| std::mem::replace(&mut *s.borrow_mut(), changes)) != changes {
+        cx.refresh_windows();
+    }
+    // (A worn effect that couldn't be got is asked for again once its wait is over, whether or not a page is drawn.)
+    WORN.with(|w| {
+        w.borrow_mut().retain(|id| {
+            let failed = matches!(stand(id), Stand::Failed(_));
+            if failed {
+                fx(id).inspect(|e| packs::fetch(&e.pack, false));
+            }
+            failed || matches!(stand(id), Stand::Coming(_))
+        })
+    });
     PICS.with(|p| p.borrow_mut().retain(|_, (_, at)| now.duration_since(*at) < LINGER));
     DRAWN.with(|d| {
         d.borrow_mut().retain(|id, at| {

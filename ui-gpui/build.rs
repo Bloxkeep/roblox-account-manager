@@ -151,30 +151,32 @@ fn pack_scenes() {
     }
 }
 
-/// The profile effects (scenes/effects/<id>/: effect.json and its sprite strips) listed for effect.rs to build in, as
-/// OUT_DIR/effects.rs: `EFFECTS`, each id with its files by name (a preview left out).
+/// The profile effects (scenes/effects.json, written by scripts/pack-effects.mjs) listed for effect.rs, as
+/// OUT_DIR/effects.rs: each one's names, its pack's name, size and hash, and its still picture. The packs themselves
+/// aren't built in: the app gets one when it is picked.
 fn pack_effects() {
-    let root = std::path::Path::new("scenes/effects");
+    println!("cargo:rerun-if-changed=scenes/effects.json");
     println!("cargo:rerun-if-changed=scenes/effects");
-    let mut out = String::from("pub const EFFECTS: &[(&str, &[(&str, &[u8])])] = &[\n");
-    let mut dirs: Vec<_> = std::fs::read_dir(root).map(|l| l.flatten().filter(|e| e.path().is_dir()).collect()).unwrap_or_default();
-    dirs.sort_by_key(|e| e.file_name());
-    for dir in dirs {
-        let id = dir.file_name().to_string_lossy().into_owned();
-        println!("cargo:rerun-if-changed=scenes/effects/{id}");
-        let mut files: Vec<_> = std::fs::read_dir(dir.path()).expect("effect folder").flatten().collect();
-        files.sort_by_key(|e| e.file_name());
-        out += &format!("    ({id:?}, &[\n");
-        for file in files {
-            let name = file.file_name().to_string_lossy().into_owned();
-            if !(name == "effect.json" || name.ends_with(".png")) || name.starts_with("preview") {
-                continue;
-            }
-            println!("cargo:rerun-if-changed=scenes/effects/{id}/{name}");
-            let full = std::fs::canonicalize(file.path()).expect("effect file");
-            out += &format!("        ({name:?}, include_bytes!({:?})),\n", full.to_string_lossy().trim_start_matches(r"\\?\"));
-        }
-        out += "    ]),\n";
+    let text = std::fs::read_to_string("scenes/effects.json").expect("scenes/effects.json");
+    let list: serde_json::Value = serde_json::from_str(&text).expect("scenes/effects.json");
+    // (An account's pick keeps the id alone: an effect with a drawn theme's id would take that theme's place.)
+    println!("cargo:rerun-if-changed=src/pages/deco.rs");
+    let themes = std::fs::read_to_string("src/pages/deco.rs").expect("src/pages/deco.rs");
+    let themes = themes.split("const THEMES").nth(1).and_then(|t| t.split("];").next()).expect("deco.rs: THEMES").to_owned();
+    let mut out = String::from("pub const FX: &[Fx] = &[\n");
+    for e in list.as_array().expect("a list of effects") {
+        let word = |k: &str| e[k].as_str().unwrap_or_else(|| panic!("effects.json: {k} of {e}"));
+        let (id, sha256, size) = (word("id"), word("sha256"), e["size"].as_u64().expect("size"));
+        assert!(sha256.len() == 64, "effects.json: sha256 of {id}");
+        assert!(!themes.contains(&format!("(\"{id}\"")), "effects.json: {id} is a drawn theme's id (deco.rs THEMES)");
+        let still = std::fs::canonicalize(format!("scenes/effects/{id}.webp")).unwrap_or_else(|_| panic!("scenes/effects/{id}.webp"));
+        out += &format!(
+            "    Fx {{ id: {id:?}, en: {:?}, vi: {:?}, pack: Want {{ name: {:?}, size: {size}, sha256: {sha256:?} }}, still: include_bytes!({:?}) }},\n",
+            word("en"),
+            word("vi"),
+            format!("{id}-{}.fx", &sha256[..16]),
+            still.to_string_lossy().trim_start_matches(r"\\?\"),
+        );
     }
     out += "];\n";
     let to = std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("effects.rs");

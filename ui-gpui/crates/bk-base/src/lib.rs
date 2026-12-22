@@ -22,6 +22,7 @@ pub mod mesh;
 pub mod model_picture;
 pub mod modstore;
 pub mod net;
+pub mod packs;
 pub mod page_msg;
 pub mod reply;
 pub mod rbxm;

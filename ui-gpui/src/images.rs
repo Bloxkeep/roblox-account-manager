@@ -243,6 +243,12 @@ pub fn init(cx: &mut App) {
         })
         .detach();
     }
+    // (A moment after the start, out of its way.)
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(8)).await;
+        cx.update(|_| crate::effect::at_start());
+    })
+    .detach();
     // Pictures wanted where their pixels aren't any more (RenderImage::discard_after_upload): made again, and the
     // windows drawn with them.
     cx.spawn(async move |cx| {
