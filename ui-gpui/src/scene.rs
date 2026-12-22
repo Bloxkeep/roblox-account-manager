@@ -489,18 +489,24 @@ fn grey_of(lum: f32) -> Hsla {
 }
 
 /// Whether the theme's words read on the picture's top strip under the theme's wash alone (4.5:1 against its worst
-/// part), and on a painting stand clear of its marks there (the same 4.5:1, `marks`): the top bar stands there with nothing under
-/// it. True until the picture is drawn and on a theme without one.
+/// part), and on a painting stand clear of its marks there (`clear_of_marks`): the top bar stands there with nothing
+/// under it. True until the picture is drawn and on a theme without one.
 pub fn top_reads(cx: &App) -> bool {
-    use crate::theme::{TEXT, c};
+    use crate::theme::{TEXT, TEXT_2, c};
     let Some(b) = crate::theme::backdrop() else { return true };
     let Some(e) = cx.try_global::<Scene>().and_then(|s| s.extremes) else { return true };
-    strip_reads(3, cx) && clear_of_marks(c(TEXT), b.wash, &e, crate::theme::light()) >= 4.5
+    strip_reads(3, cx) && clear_of_marks([c(TEXT), c(TEXT_2)], b.wash, &e, crate::theme::light())
 }
 
 /// The words' contrast with the worst of the marks under the top bar (`extremes`' last two), under the theme's wash.
-fn clear_of_marks(words: Hsla, wash: Hsla, e: &[f32; 9], light: bool) -> f32 {
+fn over_marks(words: Hsla, wash: Hsla, e: &[f32; 9], light: bool) -> f32 {
     crate::theme::contrast(words, crate::theme::over(wash, grey_of(if light { e[7] } else { e[8] })))
+}
+
+/// The theme's words stand 4.5:1 clear of those marks, and its second words, which the bar is written and its icons
+/// drawn in, 3:1.
+fn clear_of_marks([words, second]: [Hsla; 2], wash: Hsla, e: &[f32; 9], light: bool) -> bool {
+    over_marks(words, wash, e, light) >= 4.5 && over_marks(second, wash, e, light) >= 3.
 }
 
 /// The same for the picture's foot: the lock screen's line of who this is stands there.
@@ -518,12 +524,16 @@ fn strip_reads(at: usize, cx: &App) -> bool {
 }
 
 /// The top bar's glass, where its words don't read on the picture (`top_reads`): the frosted picture and what its
-/// words need of the theme's ground, round at its foot. None where they read, and where the theme frosts nothing.
+/// words need of the theme's ground, round at its foot; on a theme that frosts nothing (its panels let its living
+/// things show through) the panels' own ground. None where they read.
 pub fn top_glass(window: &Window, cx: &App) -> Option<AnyElement> {
     if top_reads(cx) {
         return None;
     }
     let foot = px(crate::theme::R_M);
+    if crate::theme::backdrop()?.frost.is_none() {
+        return Some(div().absolute().inset_0().rounded_b(foot).bg(crate::theme::c(crate::theme::PANEL)).into_any_element());
+    }
     frost_under(Corners { top_left: px(0.), top_right: px(0.), bottom_left: foot, bottom_right: foot }, Hsla::transparent_black(), window, cx)
 }
 
@@ -825,7 +835,12 @@ fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) 
             Some(parts) => frosted(&parts.whole(&pic), key.frost, key.sat as f32 / 100., late),
             None => frosted(&pic, key.frost, key.sat as f32 / 100., late),
         });
-        let mut extremes = frosted.as_ref().map(extremes);
+        // (A theme that frosts nothing is measured as it is: its top bar and its foot need to read too.)
+        let mut extremes = Some(match (&frosted, &split) {
+            (Some(f), _) => extremes(f),
+            (None, Some(parts)) => extremes(&parts.whole(&pic)),
+            (None, None) => extremes(&pic),
+        });
         if let (Some(e), Some(still)) = (extremes.as_mut(), painting.filter(|_| painted).and_then(crate::effect::still)) {
             if let Some((low, high)) = painting_marks(still, &key.file, key.w, key.h, under, late) {
                 (e[7], e[8]) = (low, high);
@@ -1083,7 +1098,7 @@ mod words_on_glass {
                         let mut m = e;
                         (m[7], m[8]) = (low, high);
                         let strip = contrast(p.get(TEXT), over(b.wash, grey_of(if !p.dark { e[3] } else { e[4] })));
-                        println!("{id:<18} top bar: strip {strip:>5.2} (4.5)  marks {:>5.2} (4.5)", super::clear_of_marks(p.get(TEXT), b.wash, &m, !p.dark));
+                        println!("{id:<18} top bar: strip {strip:>5.2} (4.5)  marks {:>5.2} (4.5) {:>5.2} (3)", super::over_marks(p.get(TEXT), b.wash, &m, !p.dark), super::over_marks(p.get(TEXT_2), b.wash, &m, !p.dark));
                     }
                     let picture = grey_of(if !p.dark { e[0] } else { e[1] });
                     let pane = p.get(crate::theme::PANEL);
