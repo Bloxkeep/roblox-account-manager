@@ -1776,3 +1776,388 @@ float4 drop_fragment(LiquidVertexOutput input): SV_Target {
     float body = cover * l.tint.a, all = body + shade * (1. - cover);
     return float4(saturate(c) * body / max(all, 1e-4), all * fade);
 }
+
+/*
+**
+**              Bloxkeep: a scene that lives: water, a curtain of light in the sky, a galaxy
+**
+*/
+
+struct Living {
+    Bounds bounds;
+    ContentMask content_mask;
+    Corners corner_radii;
+    // The whole scene's top left corner on the screen, and a pixel's length in its height.
+    float2 origin; float unit; float opacity;
+    // 0: water and light over a picture, 1: a galaxy; how blurred it is seen (through glass); its time; its width in its height.
+    float kind; float soft; float time; float wide;
+    // Down the picture: where the water begins, and where its plane would meet the eye's own height.
+    float shore; float level;
+    // The waves: how many, how fast they are carried across, how high.
+    float scale; float drift; float height;
+    // How much the water mirrors, how much of its painted body shows, how blurred that body is.
+    float mirror; float painted; float blur;
+    // How alive the curtain is, how bright the mirrored sky, how far up it reaches; the water seen from right above.
+    float curtain; float bright; float reach; float above;
+    float3 deep; float flow;
+    float3 glow; float living_pad;
+    // The sun or the moon: across (of the width), down, how wide, how strong.
+    float4 light;
+};
+
+StructuredBuffer<Living> livings: register(t1);
+
+struct LivingVertexOutput {
+    float4 position: SV_Position;
+    nointerpolation uint living_id: TEXCOORD0;
+};
+
+LivingVertexOutput living_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
+    float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+    uint id = batch_start_index + instance_id;
+    ClippedVertex vertex = clip_to_mask(unit_vertex, livings[id].bounds, livings[id].content_mask);
+    LivingVertexOutput output;
+    output.position = to_device_position_impl(vertex.position);
+    output.living_id = id;
+    return output;
+}
+
+// The scene's picture: its colours, and in its alpha where it is water (or open sky, over the shore).
+#define SCENE(u, l) t_sprite.SampleLevel(s_sprite, u, l)
+
+float2 sc_hash2(float2 p) {
+    float3 q = frac(float3(p.xyx) * float3(.1031, .1030, .0973));
+    q += dot(q, q.yzx + 33.33);
+    return frac((q.xx + q.yz) * q.zy);
+}
+
+float sc_noise(float2 p) {
+    float2 i = floor(p), f = frac(p);
+    f = f * f * (3. - 2. * f);
+    float a = sc_hash2(i).x, b = sc_hash2(i + float2(1., 0.)).x, c = sc_hash2(i + float2(0., 1.)).x, d = sc_hash2(i + float2(1., 1.)).x;
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+// The scene's picture at u (0 to 1 each way), its sky's curtain of light alive when curtain is over 0.
+float3 sc_sky(float2 u, float lod, float t, float curtain) {
+    float4 c = SCENE(u, lod);
+    if (curtain <= 0.) return c.rgb;
+    // How much of the curtain is here: green over the night's blue, from a blurred look so stars don't count.
+    float3 g = SCENE(u, max(lod, 3.5)).rgb;
+    float lit = smoothstep(.03, .16, g.g - max(g.r, g.b * .72));
+    // The curtain swings as a hanging cloth: slow folds running along it, its foot rising and falling with them.
+    float a = sin(u.x * 9. - t * .33) + .6 * sin(u.x * 21. + t * .47 + 1.3);
+    float b = sin(u.x * 13. + t * .41) + .5 * sin(u.x * 29. - t * .63 + .7);
+    // (Still along the ridges: what is moved is the open sky alone.)
+    float open = smoothstep(.45, 1., (SCENE(u, 4.).a + SCENE(u, 5.).a + SCENE(u, 6.).a) / 3.) * saturate(u.y * 30.);
+    float2 to = u + float2(a * .0075, b * .0085) * curtain * open;
+    float4 m = SCENE(to, lod);
+    // (Never a mountain's pixel in the sky.)
+    c.rgb = lerp(c.rgb, m.rgb, c.a * m.a);
+    // Rays: narrow lights running along it both ways, flaring where they meet.
+    float x = to.x * 1.6;
+    float r1 = sc_noise(float2(x * 34. - t * .55, t * .21));
+    float r2 = sc_noise(float2(x * 71. + t * .8, t * .33 + 9.));
+    float wide = sc_noise(float2(x * 5.5 + t * .16, t * .12 + 4.));
+    float ray = .72 + 1.25 * r1 * r1 * (.5 + r2);
+    float flare = .74 + .8 * smoothstep(.3, .85, wide);
+    float gain = lerp(1., ray * flare, lit * curtain * c.a);
+    return c.rgb * gain;
+}
+
+// One wave: its height and slope along its own way (a sharp crest, a long trough).
+float2 sc_wave(float x) {
+    float w = exp(sin(x) - 1.);
+    return float2(w, -w * cos(x));
+}
+
+// Water seen from its shore. p: this point in the picture (both by its height, x from its middle), px: one screen
+// pixel in the same measure.
+float4 sc_water(float2 p, float px, Living w) {
+    float2 u = float2(p.x / w.wide + .5, p.y);
+    float mask = SCENE(u, 0.).a;
+    if ((p.y < w.shore - px * 2. && w.above < .5) || mask <= .004) return float4(0., 0., 0., 0.);
+    float t = w.time;
+    // Where this point is on the water: far away, in the heights of the eye over it.
+    float v = max(p.y - w.level, .004);
+    float far = .5 / v;
+    // (From right above it is as far everywhere, and mirrors only the light of the sky.)
+    if (w.above > .5) far = .8;
+    float2 at = (w.above > .5 ? p * 1.4 : float2(p.x * far, far)) * w.scale;
+    at += float2(w.drift, w.flow) * t;
+    // One pixel's size on the water, across and away from us.
+    float2 foot = (w.above > .5 ? float2(px, px) * 1.4 : float2(px * far, px * far * far * 2.)) * w.scale;
+    float2 slope = 0.;
+    float height = 0., sum = 0., lost = 0.;
+    float freq = 1., amp = 1., turn = .6, speed = 1.35;
+    [unroll] for (int i = 0; i < 11; i++) {
+        float2 dir = float2(sin(turn), cos(turn));
+        float2 q = foot * dir * freq;
+        float keep = exp(-dot(q, q) * .55);
+        float2 k = sc_wave(dot(dir, at) * freq + t * speed + float(i) * 1.7);
+        slope += dir * k.y * amp * keep * freq;
+        lost += amp * amp * freq * freq * (1. - keep) * .08;
+        height += (k.x - .5) * amp * keep;
+        // (Each wave pushes the next, smaller ones along: crests gather, the pattern never lines up.)
+        at += dir * k.y * amp * .22;
+        sum += amp;
+        turn += 2.399;
+        freq *= 1.23; amp *= .81; speed *= 1.075;
+    }
+    // Calmer and rougher stretches, long across the water.
+    float gust = sc_noise(float2(at.x * .10 + t * .05, at.y * .16 - t * .09));
+    float rough = w.height * lerp(.45, 1.35, smoothstep(.2, .8, gust));
+    slope *= rough / sum; height /= sum;
+    float blur = sqrt(lost) / sum * rough;
+
+    // What it mirrors: the picture over the shore, upside down, moved by the slope of the wave.
+    float2 r = float2(u.x + slope.x * .08 / w.wide, w.shore - (p.y - w.shore) * w.reach - slope.y * .24);
+    r.y = min(r.y, w.shore - .002 - abs(slope.y) * .02);
+    r.y = max(r.y, .004);
+    float lod = max(.6 + blur * 10. + v * 1.2, w.soft * 4.);
+    float3 sky = sc_sky(r, lod, t, w.curtain) * .55
+        + sc_sky(clamp(r + float2(0., -.012 - blur * .22), .004, w.shore - .002), lod + .8, t, w.curtain) * .25
+        + sc_sky(clamp(r + float2(0., .012 + blur * .22), .004, w.shore - .002), lod + .8, t, w.curtain) * .20;
+
+    // The water's own body: what was painted there (the reflections of what stands near), softened, seen through the
+    // wave; deeper toward us.
+    float2 b = u + slope * float2(.055 / w.wide, .05);
+    b.y = max(b.y, w.shore + .004);
+    float3 body = SCENE(b, w.blur).rgb;
+    if (w.above > .5) {
+        // Light gathered by the waves on the bed: bright threads that part and meet.
+        float n1 = sc_noise(at * 1.7 + slope * 1.6 + float2(t * .17, t * .11)), n2 = sc_noise(at * 1.7 - slope * 1.6 - float2(t * .13, t * .19) + 5.);
+        float web = pow(1. - abs(n1 - n2), 9.);
+        float3 c = SCENE(u + slope * float2(.02 / w.wide, .02), max(w.blur * .3, w.soft * 4.)).rgb;
+        c *= 1. + (slope.x + slope.y) * .55;
+        c += w.glow * (web * .13 + smoothstep(.62, .95, height * 1.6 + .4 + (slope.x - slope.y) * .4) * .14);
+        return float4(c, mask);
+    }
+    float cosine = saturate(v * 1.25 + slope.y * .9 + .05);
+    float see = pow(1. - cosine, 2.1);
+    float3 deep = lerp(body * .42, w.deep, .45);
+    float3 under = lerp(deep, body, w.painted);
+    // (Water at night gives back a little more than the eye sees of the sky: its lights are what it is seen by.)
+    float3 c = lerp(under, sky * w.bright, saturate(see * w.mirror));
+    // A wave's face toward us is lit through; its back is dark.
+    c *= 1. + clamp(slope.y * 1.6, -.35, .5) * saturate(v * 6.);
+    // The light's path: every face that throws the sun or the moon at us.
+    float2 l = float2((r.x - w.light.x) * w.wide, r.y - w.light.y);
+    float path = exp(-dot(l, l) / (w.light.z * w.light.z)) + .35 * exp(-dot(l, l) / (w.light.z * w.light.z * 9.));
+    float spark = smoothstep(.25, .9, height * 2.2 + slope.y * 3.);
+    c += w.glow * path * w.light.w * (.35 + 1.6 * spark);
+    // Crests catching the sky's brightest.
+    c += sc_sky(float2(u.x, w.shore * .45), 6., t, 0.) * smoothstep(.52, .95, height * 1.7 + .35) * .35 * see * w.mirror;
+    // The far shore's dark line on the water, and the haze over what is far.
+    float edge = saturate((p.y - w.shore) / .012);
+    c = lerp(c * .72, c, edge);
+    return float4(c, mask);
+}
+
+// The same curtain laid over the scene's own full-size picture: clear where nothing of it moves, so the stars stay sharp.
+float4 sc_curtain(float2 u, float lod, float t, float curtain) {
+    float4 c = SCENE(u, lod);
+    float3 g = SCENE(u, max(lod, 3.5)).rgb, h = SCENE(u, max(lod, 5.)).rgb;
+    float lit = smoothstep(.015, .05, max(g.g - max(g.r, g.b * .72), h.g - max(h.r, h.b * .72)));
+    return float4(sc_sky(u, lod, t, curtain), c.a * lit);
+}
+
+// A galaxy seen from space, its disc drawn once and turned here. Stars and gas are worked out per pixel.
+// (The noise is in the picture's alpha, in tiles half its width that go on into each other, 32 cells to a tile:
+// living.rs, clouds.)
+float gx_fbm(float2 p, float lod) {
+    return SCENE(frac(p / 32.) * .5 + .25, lod).a;
+}
+// Stars on a grid: one at most in each cell, `size` in cells, twinkling.
+float3 gx_stars(float2 p, float size, float some, float t, float px) {
+    float2 i = floor(p), f = frac(p) - .5;
+    float2 h = sc_hash2(i);
+    if (h.x > some) return float3(0., 0., 0.);
+    float2 g = sc_hash2(i + 41.3);
+    float2 d = f - (g - .5) * .7;
+    float r = max(size * (.35 + g.x), px * .75);
+    float dim = size * (.35 + g.x) / r;
+    float b = exp(-dot(d, d) / (r * r) * 2.) * dim * dim;
+    b *= .72 + .28 * sin(t * (1.2 + 3. * h.y) + h.y * 40.);
+    float3 tint = lerp(float3(.62, .78, 1.), float3(1., .84, .68), smoothstep(.55, .95, g.y));
+    return tint * b * (.4 + 1.6 * h.y * h.y);
+}
+// p: the picture, its middle 0 0, its height 1; px one pixel's length.
+float3 gx_galaxy(float2 p, float px, float t, float soft) {
+    // (Its heart right of the middle and low: a page's titles are at the left, over the dark.)
+    p -= float2(.17, .075);
+    // The eye: over the disc, near enough for it to run out of the picture, drifting a little.
+    float roll = -.34 + .012 * sin(t * .05);
+    float2 q = float2(p.x * cos(roll) - p.y * sin(roll), p.x * sin(roll) + p.y * cos(roll));
+    float lean = .56 + .02 * sin(t * .037);
+    float3 eye = float3(-.16, 1.02 * sin(lean), -1.02 * cos(lean)) * 1.12;
+    float3 fw = normalize(float3(-.05, 0., .05) - eye);
+    float3 rt = normalize(float3(fw.z, 0., -fw.x)), up = float3(fw.y * rt.z, fw.z * rt.x - fw.x * rt.z, -fw.y * rt.x);
+    up = -up * sign(-up.y);
+    float3 ray = normalize(fw * 1.05 + rt * q.x - up * q.y);
+    // Far stars and faint far gas.
+    float2 s = q * 1.0 + float2(t * .0006, 0.);
+    float3 c = float3(.0015, .002, .009);
+    float cloud = gx_fbm(s * 2.3 + 4., 0.);
+    c += float3(.045, .016, .10) * smoothstep(.45, .9, cloud) + float3(.006, .028, .085) * smoothstep(.5, .95, gx_fbm(s * 1.7 + 19., 0.));
+    c += gx_stars(s * 34., .045, .30, t, px * 34.) * .8 + gx_stars(s * 80. + 9., .06, .26, t, px * 80.) * .4;
+    // Through frosted glass: only its broad light, for next to nothing.
+    [branch] if (soft > .5) {
+        float2 a = eye.xz + ray.xz * (-eye.y / ray.y);
+        float ang = t * .021, r = length(a);
+        float2 d = float2(a.x * cos(ang) + a.y * sin(ang), -a.x * sin(ang) + a.y * cos(ang));
+        float3 m = SCENE(d / 2.08 + .5, 5.3).rgb;
+        float near = acos(min(max(dot(ray, normalize(-eye)), 0.), 1.));
+        c = float3(.004, .004, .012) + float3(.012, .006, .02) * cloud;
+        c += m * m * lerp(.3, 1., smoothstep(.04, .5, r)) * smoothstep(1.2, .75, r) * step(ray.y, 0.);
+        c += float3(1., .72, .42) * (exp(-near * near * 120.) * .3 + exp(-near * 11.) * .17) + float3(.42, .16, .55) * exp(-near * 5.) * .10;
+        c = 1. - exp(-c * 1.5);
+        return sqrt(c * c * .25 + c * .75);
+    }
+    // The disc in slabs, from its far side up to the near one, each hiding a little of what is behind.
+    float turn = t * .021;
+    float cs = cos(turn), sn = sin(turn);
+    [unroll] for (int k = 0; k < 6; k++) {
+        float h = (float(k) - 2.5) * .017;
+        float far = (h - eye.y) / ray.y;
+        if (far <= 0.) continue;
+        float2 a = eye.xz + ray.xz * far;
+        float r = length(a);
+        if (r > 1.25) continue;
+        float2 d = float2(a.x * cs + a.y * sn, -a.x * sn + a.y * cs);
+        // Gas drawn out along the arms: noise on the arm's own curve, thinning with the height.
+        float th = atan2(d.y, d.x), lg = log(max(r, .02));
+        float2 arm = float2(cos(th - lg * 2.75), sin(th - lg * 2.75));
+        float lod = log2(max(px * far * 512. / max(abs(ray.y), .2), 1.));
+        float g1 = gx_fbm(arm * 2.6 + lg * 3.4 + float(k) * .31, 0.);
+        float g2 = gx_fbm(d * 13. + arm * 1.5 + float(k) * .57, max(lod - 1.2, 0.));
+        float gas = smoothstep(.22, .82, g1 * .5 + g2 * .5);
+        float2 bend = (float2(g1, g2) - .5) * .075 * smoothstep(.06, .4, r);
+        float3 m = SCENE(d / 2.08 + .5 + bend * .5, max(lod, .4)).rgb;
+        m *= m;
+        float thin = exp(-h * h * 900. / (.18 + 1.6 * exp(-r * r * 30.)));
+        float hole = smoothstep(.5, .78, gx_fbm(arm * 3.4 + lg * 5. + 11., 0.)) * smoothstep(.1, .3, r);
+        float edge = smoothstep(1.2, .75, r);
+        float3 lit = m * (.10 + 2.7 * gas * gas) * (1. - .55 * hole) * thin * edge * .85 * lerp(.34, 1., smoothstep(.04, .5, r));
+        float cover = saturate((dot(m, float3(.4, .4, .4)) * gas * .5 + hole * .62) * thin * edge);
+        c = c * (1. - cover) * lerp(float3(1., 1., 1.), float3(1., .82, .74), hole * .8 * thin * edge) + lit;
+        // The arms' own stars, thick where the arms are.
+        float many = saturate(dot(m, float3(.8, .8, .8)) * 1.6);
+        c += gx_stars(d * (62. + float(k) * 13.), .085, many * .8, t, px * far * 62.) * thin * (.7 + many) * edge;
+    }
+    // The heart's light over everything.
+    float toward = max(dot(ray, normalize(-eye)), 0.);
+    float near = acos(min(toward, 1.));
+    c += float3(1., .72, .42) * (exp(-near * near * 900.) * 1.1 + exp(-near * 11.) * .20) + float3(.42, .16, .55) * exp(-near * 5.) * .10;
+    // Bright lights roll off to white rather than clip.
+    // A few near stars, crossed by their own light.
+    float2 n = q * 5. + float2(t * .004, 3.);
+    float2 cell = floor(n);
+    float2 pick = sc_hash2(cell + 77.);
+    if (pick.x > .80) {
+        float2 o = frac(n) - .5 - (sc_hash2(cell + 13.) - .5) * .5;
+        float beat = .75 + .25 * sin(t * (.6 + pick.y) + pick.y * 30.);
+        float far = dot(o, o);
+        float glow = exp(-far * 5000.) * 2. + .0011 / (far * 22. + .006) * exp(-far * 60.);
+        float cross = exp(-abs(o.x) * 260.) * exp(-abs(o.y) * 20.) + exp(-abs(o.y) * 260.) * exp(-abs(o.x) * 20.);
+        c += lerp(float3(.55, .75, 1.), float3(1., .8, .6), step(.7, pick.y)) * (glow + cross * .5) * beat;
+    }
+    c = 1. - exp(-c * 1.5);
+    c = c * c * .25 + c * .75;
+    // (The heart glows, but words can still be read over it.)
+    float light = dot(c, float3(.3, .55, .15));
+    c = lerp(light.xxx, c, 1.22) / (1. + .34 * light);
+    return sqrt(c);
+}
+
+float4 living_fragment(LivingVertexOutput input): SV_Target {
+    Living w = livings[input.living_id];
+    float2 u = (input.position.xy - w.origin) * w.unit;
+    float cover = w.opacity * saturate(.5 - quad_sdf(input.position.xy, w.bounds, w.corner_radii)) * mask_fade(input.position.y, w.content_mask.fade);
+    if (w.kind > .5) {
+        return float4(gx_galaxy(float2(u.x - w.wide * .5, u.y - .5), w.unit, w.time, w.soft), cover);
+    }
+    float4 c;
+    if (w.curtain > 0. && u.y < w.shore) {
+        c = sc_curtain(float2(u.x / w.wide, u.y), w.soft * 4., w.time, w.curtain);
+    } else {
+        c = sc_water(float2(u.x - w.wide * .5, u.y), w.unit, w);
+    }
+    return float4(saturate(c.rgb), c.a * cover);
+}
+
+/*
+**
+**              Bloxkeep: a picture on its way into the next one
+**
+*/
+
+struct Mix {
+    Bounds bounds;
+    ContentMask content_mask;
+    // Where each lies on the screen, and in its texture (left, top, width, height).
+    float4 from_at;
+    float4 to_at;
+    float4 from_cut;
+    float4 to_cut;
+    float along;
+    float opacity;
+    // Its net of ways: how long one is, the box it lies over, how many corners it has either way (none: 0).
+    float2 net_unit;
+    float4 net_at;
+    float2 net_size;
+    // The point all of it is turned about, and the turn's sine and cosine.
+    float2 pivot;
+    float2 turn;
+};
+
+StructuredBuffer<Mix> mixes: register(t1);
+// (Slots 2 and 3 are the paths' for the whole frame.)
+Texture2D<float4> t_to: register(t4);
+StructuredBuffer<float2> mix_ways: register(t5);
+
+// The way of what is at this pixel, from the first picture to the second.
+float2 mix_way(float2 at, Mix m) {
+    if (m.net_size.x < 2.) return float2(0., 0.);
+    float2 u = saturate((at - m.net_at.xy) / max(m.net_at.zw, float2(.001, .001)));
+    if (m.net_unit.x < 0.) u.x = 1. - u.x;
+    float2 g = u * (m.net_size - 1.);
+    float2 c = min(floor(g), m.net_size - 2.);
+    float2 f = g - c;
+    uint k = uint(c.y) * uint(m.net_size.x) + uint(c.x), row = uint(m.net_size.x);
+    float2 top = lerp(mix_ways[k], mix_ways[k + 1], f.x), foot = lerp(mix_ways[k + row], mix_ways[k + row + 1], f.x);
+    return lerp(top, foot, f.y) * m.net_unit;
+}
+
+LivingVertexOutput mix_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
+    float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+    uint id = batch_start_index + instance_id;
+    ClippedVertex vertex = clip_to_mask(unit_vertex, mixes[id].bounds, mixes[id].content_mask);
+    LivingVertexOutput output;
+    output.position = to_device_position_impl(vertex.position);
+    output.living_id = id;
+    return output;
+}
+
+// One of the two at this pixel, its colour times its alpha; nothing outside its box.
+float4 mix_part(Texture2D<float4> t, float2 at, float4 box, float4 cut) {
+    float2 u = (at - box.xy) / max(box.zw, float2(.001, .001));
+    if (cut.z <= 0. || u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1.) return float4(0., 0., 0., 0.);
+    float2 whole;
+    t.GetDimensions(whole.x, whole.y);
+    float2 dot_at = clamp(cut.xy + u * cut.zw, cut.xy + .5, cut.xy + cut.zw - .5);
+    float4 c = t.SampleLevel(s_sprite, dot_at / whole, 0.);
+    return float4(c.rgb * c.a, c.a);
+}
+
+float4 mix_fragment(LivingVertexOutput input): SV_Target {
+    Mix m = mixes[input.living_id];
+    float2 off = input.position.xy - m.pivot;
+    float2 at = m.turn.x == 0. ? input.position.xy : m.pivot + float2(off.x * m.turn.y + off.y * m.turn.x, off.y * m.turn.y - off.x * m.turn.x);
+    float2 way = mix_way(at, m);
+    float4 a = mix_part(t_sprite, at - way * m.along, m.from_at, m.from_cut);
+    float4 b = mix_part(t_to, at + way * (1. - m.along), m.to_at, m.to_cut);
+    float4 c = lerp(a, b, m.along);
+    if (c.a <= .0005) return float4(0., 0., 0., 0.);
+    return float4(c.rgb / c.a, c.a * m.opacity * mask_fade(input.position.y, m.content_mask.fade));
+}

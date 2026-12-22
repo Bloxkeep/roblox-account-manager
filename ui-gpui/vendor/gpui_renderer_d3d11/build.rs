@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const SHADER_MODULES: [&str; 10] = [
+const SHADER_MODULES: [&str; 12] = [
     "quad",
     "opaque_quad",
     "shadow",
@@ -14,9 +14,11 @@ const SHADER_MODULES: [&str; 10] = [
     "monochrome_sprite",
     "subpixel_sprite",
     "polychrome_sprite",
-    // (Bloxkeep: shaders.hlsl's last two parts.)
+    // (Bloxkeep: shaders.hlsl's last parts.)
     "liquid",
     "drop",
+    "living",
+    "mix",
 ];
 
 /// Pairs of (entry point suffix, compiled file suffix).

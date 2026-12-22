@@ -5642,7 +5642,7 @@ impl Render for Root {
             // animated theme's layer under it moves 30 times a second, and the whole page was laid out and drawn anew
             // for each of those frames (4.3 of the 6.1 ms each took on Home: about 13 % of a core for a page that
             // didn't change). See shell/parts.rs.
-            .child(self.frame(window, cx))
+            .children((!crate::shot::scene_only()).then(|| self.frame(window, cx)))
             // (What moves inside it, drawn over it at every frame: motion.rs.)
             .child(crate::motion::layer())
             // (A theme coming in: the old look over everything, fading out.)

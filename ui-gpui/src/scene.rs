@@ -194,6 +194,7 @@ pub fn layer(window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> 
             .inset_0()
             .bg(b.under)
             .when_some(pic, |d, p| d.child(img(ImageSource::Render(p)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
+            .when_some(crate::living::whole(&b.file).filter(|_| b.video.is_none()), |d, id| d.child(crate::living::behind(id)).when_some(b.veil, |d, v| d.child(div().absolute().inset_0().bg(v))))
             .when_some(clip, |d, v| d.child(div().absolute().inset_0().child(v)))
             .when_some(live, |d, v| d.child(div().absolute().inset_0().child(v)))
             // A redrawn picture's moving parts under the theme's wash, as the rest of that picture: over it, its clouds
@@ -379,6 +380,7 @@ fn frost_under(r: Corners<Pixels>, pane: Hsla, window: &Window, cx: &App) -> Opt
     let key = wanted(&b, window);
     let frosted = cx.try_global::<Scene>()?.shown.as_ref().filter(|(k, _, _)| stands_in(k, &key))?.2.clone()?;
     let wash = b.wash;
+    let living = crate::living::whole(&b.file).filter(|_| b.video.is_none());
     // Under the panel's own fill (clear with glass on the blocks only), as much more of the theme's ground as its words
     // need on this picture: a custom theme's glass is as thin as its fade says, and at a low fade over a light picture
     // its words were lost (a fixed floor stood in for this while following Wallpaper Engine: too thick on a dark
@@ -387,7 +389,7 @@ fn frost_under(r: Corners<Pixels>, pane: Hsla, window: &Window, cx: &App) -> Opt
     Some(
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| {
+            move |bounds, _, window, cx| {
                 // Where the picture behind the window lies (object-fit: cover over the whole window).
                 let (scale, view) = (window.scale_factor(), window.viewport_size());
                 let dots = frosted.size(0);
@@ -396,6 +398,16 @@ fn frost_under(r: Corners<Pixels>, pane: Hsla, window: &Window, cx: &App) -> Opt
                 let s = (vw / iw).max(vh / ih);
                 let at = Bounds::new(point(px((vw - iw * s) / 2.), px((vh - ih * s) / 2.)), size(px(iw * s), px(ih * s)));
                 let _ = window.paint_image(bounds, at, r, frosted.clone(), 0, false);
+                // (A scene that turns as a whole is seen turning through its glass too.)
+                if let Some(id) = living {
+                    window.paint_live(
+                        std::rc::Rc::new(move |window, cx| {
+                            let whole = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
+                            crate::living::frosted(id, bounds, crate::living::cover(whole), r, window, cx);
+                        }),
+                        cx,
+                    );
+                }
                 window.paint_quad(fill(bounds, wash).corner_radii(r));
                 if let Some(veil) = veil {
                     window.paint_quad(fill(bounds, veil).corner_radii(r));

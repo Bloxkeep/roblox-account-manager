@@ -16,7 +16,8 @@ use gpui::{
 use gpui_util::ResultExt;
 // (Bloxkeep: render_to_image is not only for tests.)
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_USAGE_STAGING,
+    D3D11_ASYNC_GETDATA_DONOTFLUSH, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_QUERY_DATA_TIMESTAMP_DISJOINT, D3D11_QUERY_DESC,
+    D3D11_QUERY_TIMESTAMP, D3D11_QUERY_TIMESTAMP_DISJOINT, D3D11_USAGE_STAGING, ID3D11Query,
 };
 #[cfg(debug_assertions)]
 use windows::Win32::Graphics::Direct3D11::{D3D11_RLDO_DETAIL, ID3D11Debug};
@@ -97,8 +98,12 @@ pub struct D3D11Renderer {
     shared: std::collections::HashMap<isize, SharedTexture>,
     /// The liquids' and the drops' pipelines (Window::paint_liquid, paint_drop), each made at the first one, and the
     /// liquids' pictures on the card, by the picture's number.
-    liquid: Option<LiquidPipeline>,
+    liquid: Option<LiquidPipeline<LiquidInstance>>,
     drop: Option<PipelineState<DropInstance>>,
+    living: Option<LiquidPipeline<LivingInstance>>,
+    living_clock: Option<CardClock>,
+    mix: Option<LiquidPipeline<MixInstance>>,
+    mix_ways: Option<StructuredBuffer<[f32; 2]>>,
     liquid_pictures: std::collections::HashMap<u64, LiquidTexture>,
     /// Where this frame's surfaces start in the polychrome sprite buffer (they are drawn as sprites after the scene's).
     surface_base: usize,
@@ -114,9 +119,45 @@ struct SharedTexture {
     used: bool,
 }
 
+/// (Bloxkeep) How long the card takes over one draw: its own clock read before and after, one draw at a time.
+struct CardClock {
+    steady: ID3D11Query,
+    before: ID3D11Query,
+    after: ID3D11Query,
+    asked: bool,
+}
+
+impl CardClock {
+    fn new(device: &ID3D11Device) -> Option<Self> {
+        let query = |kind| {
+            let mut q = None;
+            unsafe { device.CreateQuery(&D3D11_QUERY_DESC { Query: kind, MiscFlags: 0 }, Some(&mut q)) }.ok()?;
+            q
+        };
+        Some(CardClock { steady: query(D3D11_QUERY_TIMESTAMP_DISJOINT)?, before: query(D3D11_QUERY_TIMESTAMP)?, after: query(D3D11_QUERY_TIMESTAMP)?, asked: false })
+    }
+
+    /// The last timed draw's microseconds, once the card has got to it (nothing waits for it).
+    fn read(&mut self, context: &ID3D11DeviceContext) -> Option<u64> {
+        if !self.asked {
+            return None;
+        }
+        fn answer<T: Default>(context: &ID3D11DeviceContext, q: &ID3D11Query) -> Option<T> {
+            let mut v = T::default();
+            // (Not ready is S_FALSE, which is a success: 0 is written only when it is.)
+            let got = unsafe { (windows::core::Interface::vtable(context).GetData)(windows::core::Interface::as_raw(context), windows::core::Interface::as_raw(q), &mut v as *mut T as *mut _, size_of::<T>() as u32, D3D11_ASYNC_GETDATA_DONOTFLUSH.0 as u32) };
+            (got.0 == 0).then_some(v)
+        }
+        let steady: D3D11_QUERY_DATA_TIMESTAMP_DISJOINT = answer(context, &self.steady)?;
+        let (from, to): (u64, u64) = (answer(context, &self.before)?, answer(context, &self.after)?);
+        self.asked = false;
+        (!steady.Disjoint.as_bool() && steady.Frequency > 0 && to >= from).then(|| (to - from) * 1_000_000 / steady.Frequency)
+    }
+}
+
 /// Draws pictures behind ribbed glass with a liquid over them (shaders.hlsl › liquid_fragment).
-struct LiquidPipeline {
-    state: PipelineState<LiquidInstance>,
+struct LiquidPipeline<T> {
+    state: PipelineState<T>,
     sampler: Option<ID3D11SamplerState>,
 }
 
@@ -142,6 +183,33 @@ struct DropInstance {
     bounds: gpui::Bounds<gpui::ScaledPixels>,
     content_mask: gpui::PaintMask,
     look: gpui::DropLook,
+}
+
+/// shaders.hlsl › Living.
+#[repr(C)]
+struct LivingInstance {
+    bounds: gpui::Bounds<gpui::ScaledPixels>,
+    content_mask: gpui::PaintMask,
+    corner_radii: gpui::Corners<gpui::ScaledPixels>,
+    look: gpui::LivingLook,
+}
+
+/// shaders.hlsl › Mix.
+#[repr(C)]
+struct MixInstance {
+    bounds: gpui::Bounds<gpui::ScaledPixels>,
+    content_mask: gpui::PaintMask,
+    from_at: [f32; 4],
+    to_at: [f32; 4],
+    from_cut: [f32; 4],
+    to_cut: [f32; 4],
+    along: f32,
+    opacity: f32,
+    net_unit: [f32; 2],
+    net_at: [f32; 4],
+    net_size: [f32; 2],
+    pivot: [f32; 2],
+    turn: [f32; 2],
 }
 
 /// Direct3D objects
@@ -289,8 +357,12 @@ impl D3D11Renderer {
             shared: std::collections::HashMap::new(),
             surface_base: 0,
             liquid: None,
+            living: None,
+            mix: None,
+            mix_ways: None,
             drop: None,
             liquid_pictures: Default::default(),
+            living_clock: None,
         })
     }
 
@@ -398,6 +470,9 @@ impl D3D11Renderer {
             // (Opened on the lost device: opened again on the new one.)
             self.shared.clear();
             self.liquid = None;
+            self.living = None;
+            self.mix = None;
+            self.mix_ways = None;
             self.drop = None;
             self.liquid_pictures.clear();
             if let Some(devices) = &self.devices {
@@ -1003,6 +1078,14 @@ impl D3D11Renderer {
                     self.draw_drop(s, look)?;
                     continue;
                 }
+                Some(PaintOwn::Living { picture, look }) => {
+                    self.draw_living(s, picture, look)?;
+                    continue;
+                }
+                Some(PaintOwn::Mix(look)) => {
+                    self.draw_mix(s, look)?;
+                    continue;
+                }
                 None => {}
             }
             let devices = self.devices.as_ref().context("devices missing")?;
@@ -1115,6 +1198,150 @@ impl D3D11Renderer {
             0,
             1,
         )
+    }
+
+    /// (Bloxkeep) A living scene (Window::paint_living), its picture kept on the card as a liquid's is.
+    fn draw_living(&mut self, s: &PaintSurface, picture: &gpui::LiquidPicture, look: &gpui::LivingLook) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        if self.living.is_none() {
+            self.living = Some(LiquidPipeline {
+                state: PipelineState::new(&devices.device, "living_pipeline", ShaderModule::Living, 1, create_blend_state(&devices.device)?)?,
+                sampler: create_liquid_sampler(&devices.device)?,
+            });
+        }
+        if !self.liquid_pictures.contains_key(&picture.id) {
+            let view = create_liquid_texture(devices, picture)?;
+            self.liquid_pictures.insert(picture.id, LiquidTexture { view, used: false });
+        }
+        let (Some(pipeline), Some(texture)) = (self.living.as_mut(), self.liquid_pictures.get_mut(&picture.id)) else {
+            return Ok(());
+        };
+        texture.used = true;
+        let instance = LivingInstance { bounds: s.bounds, content_mask: s.content_mask.clone(), corner_radii: s.corner_radii, look: *look };
+        pipeline.state.update_buffer(&devices.device, &devices.device_context, slice::from_ref(&instance))?;
+        // (Only the whole scene is timed, not its frosted cuts.)
+        let context: &ID3D11DeviceContext = &devices.device_context;
+        let mut timed = false;
+        if look.soft < 0.5 {
+            if self.living_clock.is_none() {
+                self.living_clock = CardClock::new(&devices.device);
+            }
+            if let Some(clock) = self.living_clock.as_mut() {
+                if let Some(took) = clock.read(context) {
+                    gpui::note_living_took(took);
+                }
+                if !clock.asked {
+                    timed = true;
+                    unsafe {
+                        context.Begin(&clock.steady);
+                        context.End(&clock.before);
+                    }
+                }
+            }
+        }
+        let drawn = pipeline.state.draw_range_with_texture(
+            &devices.device_context,
+            slice::from_ref(&texture.view),
+            self.globals.batch_params_buffer.as_ref().context("batch params buffer missing")?,
+            slice::from_ref(&pipeline.sampler),
+            0,
+            1,
+        );
+        if let Some(clock) = self.living_clock.as_mut().filter(|_| timed) {
+            unsafe {
+                context.End(&clock.after);
+                context.End(&clock.steady);
+            }
+            clock.asked = true;
+        }
+        drawn
+    }
+
+    /// (Bloxkeep) Two pictures as one (Window::paint_mixed): the first in slot 0, the second in slot 4, the ways in 5
+    /// (2 and 3 hold the paths' curves and paints for the whole frame).
+    fn draw_mix(&mut self, s: &PaintSurface, look: &gpui::MixLook) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        if self.mix.is_none() {
+            self.mix = Some(LiquidPipeline {
+                state: PipelineState::new(&devices.device, "mix_pipeline", ShaderModule::Mix, 1, create_blend_state(&devices.device)?)?,
+                sampler: create_liquid_sampler(&devices.device)?,
+            });
+        }
+        let view = |id: Option<AtlasTextureId>| id.and_then(|id| self.atlas.get_texture_view(id)).and_then(|v| v[0].clone());
+        let (from, to) = (view(look.from), view(look.to));
+        // (A picture whose texture is gone is drawn as nothing: the other goes on alone.)
+        let there = |held: bool, cut: [f32; 4]| if held { cut } else { [0.; 4] };
+        let shown = s.bounds.intersect(&s.content_mask.bounds);
+        let (sin, cos) = look.turn.sin_cos();
+        let instances: Vec<MixInstance> = look
+            .pieces
+            .iter()
+            .filter_map(|p| {
+                let (from_cut, to_cut) = (there(from.is_some(), p.from_cut), there(to.is_some(), p.to_cut));
+                // (Only as large as the piece itself: the pixels round it have nothing to mix.)
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for (at, cut) in [(p.from_at, from_cut), (p.to_at, to_cut)] {
+                    if cut[2] > 0. {
+                        (x0, y0, x1, y1) = (x0.min(at[0]), y0.min(at[1]), x1.max(at[0] + at[2]), y1.max(at[1] + at[3]));
+                    }
+                }
+                if x1 <= x0 {
+                    return None;
+                }
+                if look.turn != 0. {
+                    // (The box round it, turned.)
+                    let [px, py] = look.pivot;
+                    let ends = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| (px + (x - px) * cos - (y - py) * sin, py + (x - px) * sin + (y - py) * cos));
+                    let least = |f: fn(&(f32, f32)) -> f32| ends.iter().map(f).fold(f32::MAX, f32::min);
+                    let most = |f: fn(&(f32, f32)) -> f32| ends.iter().map(f).fold(f32::MIN, f32::max);
+                    (x0, y0, x1, y1) = (least(|p| p.0), least(|p| p.1), most(|p| p.0), most(|p| p.1));
+                }
+                let bounds = gpui::Bounds::from_corners(
+                    gpui::point(gpui::ScaledPixels(x0.floor()), gpui::ScaledPixels(y0.floor())),
+                    gpui::point(gpui::ScaledPixels(x1.ceil()), gpui::ScaledPixels(y1.ceil())),
+                )
+                .intersect(&shown);
+                (bounds.size.width.0 > 0. && bounds.size.height.0 > 0.).then(|| MixInstance {
+                    bounds,
+                    content_mask: s.content_mask.clone(),
+                    from_at: p.from_at,
+                    to_at: p.to_at,
+                    from_cut,
+                    to_cut,
+                    along: look.along,
+                    opacity: look.opacity,
+                    net_unit: look.net.as_ref().map_or([0.; 2], |n| n.unit),
+                    net_at: look.net.as_ref().map_or([0.; 4], |n| n.at),
+                    net_size: look.net.as_ref().map_or([0.; 2], |n| [n.cols as f32, n.rows as f32]),
+                    pivot: look.pivot,
+                    turn: [sin, cos],
+                })
+            })
+            .collect();
+        let Some(pipeline) = self.mix.as_mut() else { return Ok(()) };
+        if instances.is_empty() {
+            return Ok(());
+        }
+        pipeline.state.update_buffer(&devices.device, &devices.device_context, &instances)?;
+        if let Some(net) = &look.net {
+            if self.mix_ways.is_none() {
+                self.mix_ways = Some(StructuredBuffer::new(&devices.device, "mix_ways", 1024)?);
+            }
+            let Some(ways) = self.mix_ways.as_mut() else { return Ok(()) };
+            ways.write(&devices.device, &devices.device_context, &net.ways)?;
+            unsafe { devices.device_context.PSSetShaderResources(5, Some(slice::from_ref(&ways.view))) };
+        }
+        unsafe { devices.device_context.PSSetShaderResources(4, Some(slice::from_ref(&to))) };
+        let drawn = pipeline.state.draw_range_with_texture(
+            &devices.device_context,
+            slice::from_ref(&from),
+            self.globals.batch_params_buffer.as_ref().context("batch params buffer missing")?,
+            slice::from_ref(&pipeline.sampler),
+            0,
+            instances.len() as u32,
+        );
+        unsafe { devices.device_context.PSSetShaderResources(4, Some(&[None])) };
+        drawn
     }
 
     /// (Bloxkeep) After a frame: shared textures it didn't paint are let go (their filler may have made new ones).
@@ -2048,6 +2275,8 @@ pub(crate) mod shader_resources {
         PolychromeSprite,
         Liquid,
         Drop,
+        Living,
+        Mix,
     }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -2096,6 +2325,10 @@ pub(crate) mod shader_resources {
             (ShaderModule::Liquid, ShaderStage::Fragment) => compiled_shader!("liquid_ps"),
             (ShaderModule::Drop, ShaderStage::Vertex) => compiled_shader!("drop_vs"),
             (ShaderModule::Drop, ShaderStage::Fragment) => compiled_shader!("drop_ps"),
+            (ShaderModule::Living, ShaderStage::Vertex) => compiled_shader!("living_vs"),
+            (ShaderModule::Living, ShaderStage::Fragment) => compiled_shader!("living_ps"),
+            (ShaderModule::Mix, ShaderStage::Vertex) => compiled_shader!("mix_vs"),
+            (ShaderModule::Mix, ShaderStage::Fragment) => compiled_shader!("mix_ps"),
         };
         // The build script emits empty placeholders when it cannot run fxc.exe.
         anyhow::ensure!(

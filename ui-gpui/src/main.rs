@@ -60,6 +60,7 @@ mod effect;
 mod pixel_room;
 mod scene;
 mod live;
+mod living;
 mod near;
 mod scrolled;
 mod shell;

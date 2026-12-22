@@ -121,6 +121,17 @@ pub fn schedule<V: 'static>(view: WeakEntity<V>, out: PathBuf, w: f32, h: f32, w
     })
 }
 
+/// BLOXKEEP_SHOT_SCENE=1: the theme's scene alone, nothing of the app over it.
+pub fn scene_only() -> bool {
+    #[cfg(feature = "shot")]
+    {
+        static ONLY: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("BLOXKEEP_SHOT_SCENE").is_some());
+        *ONLY
+    }
+    #[cfg(not(feature = "shot"))]
+    false
+}
+
 /// One step of a clip's script (BLOXKEEP_SHOT_ACTS), at `at` ms from the clip's start.
 #[cfg(feature = "shot")]
 enum Act {

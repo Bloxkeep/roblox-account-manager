@@ -6955,6 +6955,111 @@ impl Window {
         });
     }
 
+    /// (Bloxkeep) Paints a living scene (`LivingLook`) made from `picture` where `visible` shows it; the whole of it lies
+    /// over `scene`.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    #[cfg(target_os = "windows")]
+    pub fn paint_living(&mut self, visible: Bounds<Pixels>, scene: Bounds<Pixels>, corner_radii: Corners<Pixels>, picture: Arc<crate::LiquidPicture>, mut look: crate::LivingLook) {
+        self.invalidator.debug_assert_paint();
+        if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO || scene.size.height <= Pixels::ZERO {
+            return;
+        }
+        look.opacity *= self.element_opacity();
+        if look.opacity <= 0. {
+            return;
+        }
+        let scale = self.scale_factor();
+        look.origin = [f32::from(scene.origin.x) * scale, f32::from(scene.origin.y) * scale];
+        look.unit = 1. / (f32::from(scene.size.height) * scale);
+        look.wide = f32::from(scene.size.width) / f32::from(scene.size.height);
+        let corner_radii = self.rounded_by_clips(visible, corner_radii).clamp_radii_for_quad_size(visible.size).scale(scale);
+        let bounds = self.snap_bounds(visible);
+        let content_mask = self.snapped_content_mask();
+        self.next_frame.scene.insert_primitive(crate::PaintSurface {
+            order: 0,
+            bounds,
+            content_mask,
+            shared_texture: (0, 0, 0),
+            tile: Bounds::default(),
+            corner_radii,
+            own: Some(crate::PaintOwn::Living { picture, look: Box::new(look) }),
+        });
+    }
+
+    /// (Bloxkeep) Paints two pictures as one, `along` of the way (0 to 1) from the first into the second, in `pieces`:
+    /// each says where its part of either picture lies in the window (logical pixels) and which part that is (left, top,
+    /// width, height, in the picture's own pixels; no width: nothing of that one). Mixed as one, what both have keeps its
+    /// strength, which one laid over the other would not. `net`: the ways its bits go meanwhile, each carried along its own.
+    /// `turned`: all of it, turned that far (radians, clockwise) about a point of the window.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    #[cfg(target_os = "windows")]
+    pub fn paint_mixed(&mut self, visible: Bounds<Pixels>, from: Option<&Arc<RenderImage>>, to: Option<&Arc<RenderImage>>, mut pieces: Vec<crate::MixPiece>, along: f32, net: Option<crate::MixNet>, turned: Option<(f32, [f32; 2])>) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+        let opacity = self.element_opacity();
+        if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO || opacity <= 0. || pieces.is_empty() {
+            return Ok(());
+        }
+        let scale = self.scale_factor();
+        let mut look = crate::MixLook { along: along.clamp(0., 1.), opacity, ..Default::default() };
+        if let Some((turn, pivot)) = turned {
+            (look.turn, look.pivot) = (turn, pivot.map(|v| v * scale));
+        }
+        look.net = net.filter(|n| n.cols > 1 && n.rows > 1 && n.ways.len() == (n.cols * n.rows) as usize).map(|n| crate::MixNet {
+            at: n.at.map(|v| v * scale),
+            unit: n.unit.map(|v| v * scale),
+            ..n
+        });
+        for piece in &mut pieces {
+            piece.from_at = piece.from_at.map(|v| v * scale);
+            piece.to_at = piece.to_at.map(|v| v * scale);
+        }
+        for (data, first) in [(from, true), (to, false)] {
+            let Some(data) = data else { continue };
+            let params = RenderImageParams { image_id: data.id, frame_index: 0 };
+            let frame_size = data.size(0);
+            let Some(tile) = self.sprite_atlas.get_or_insert_with(AtlasKey::from(params), &mut || {
+                Ok(data.bytes_for_upload(0).map(|bytes| (frame_size, Cow::Owned(bytes))))
+            })?
+            else {
+                crate::assets::note_lost_image(data.id);
+                return Ok(());
+            };
+            let tile_bytes = (frame_size.width.0.max(0) as usize).saturating_mul(frame_size.height.0.max(0) as usize).saturating_mul(4);
+            let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
+                self.sprite_atlas.texture_bytes(tile.texture_id).max(tile_bytes)
+            } else {
+                tile_bytes
+            };
+            self.next_frame.painted_images.push(params);
+            self.image_atlas_cache.record_painted(data, 0, tile.texture_id, frame_bytes);
+            let (x, y) = (tile.bounds.origin.x.0 as f32, tile.bounds.origin.y.0 as f32);
+            for piece in &mut pieces {
+                let cut = if first { &mut piece.from_cut } else { &mut piece.to_cut };
+                (cut[0], cut[1]) = (cut[0] + x, cut[1] + y);
+            }
+            if first {
+                look.from = Some(tile.texture_id);
+            } else {
+                look.to = Some(tile.texture_id);
+            }
+        }
+        look.pieces = pieces;
+        let bounds = self.snap_bounds(visible);
+        let content_mask = self.snapped_content_mask();
+        self.next_frame.scene.insert_primitive(crate::PaintSurface {
+            order: 0,
+            bounds,
+            content_mask,
+            shared_texture: (0, 0, 0),
+            tile: Bounds::default(),
+            corner_radii: Corners::default(),
+            own: Some(crate::PaintOwn::Mix(Box::new(look))),
+        });
+        Ok(())
+    }
+
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
         self.image_atlas_cache.request_drop(

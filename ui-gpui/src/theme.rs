@@ -350,11 +350,11 @@ pub fn glass_blocks() -> bool {
 }
 
 /// The picture themes shown with glass on the blocks until the person sets the switch.
-pub const GLASS_FIRST: [&str; 2] = ["sunset", "aurora"];
+pub const GLASS_FIRST: [&str; 3] = ["sunset", "aurora", "galaxy"];
 
 /// Glass on the blocks only is asked for (the switch, whatever the picture lets it do). Until the person sets the
-/// switch it is on with Sunset, the default theme, and Aurora (2026-11-19: "aurora theme cũng đẹp nha, nên đưa nó vào
-/// dạng đặc biệt"), off with every other.
+/// switch it is on with Sunset, the default theme, Aurora and Galaxy, whose pictures are what they are picked for, off
+/// with every other.
 pub fn glass_blocks_asked() -> bool {
     let asked = crate::prefs::get("glassBlocks").and_then(|v| v.as_bool()).unwrap_or_else(|| SHOWN.with(|s| GLASS_FIRST.iter().any(|t| s.borrow().starts_with(&format!("{t}|")))));
     #[cfg(feature = "shot")]
@@ -931,6 +931,7 @@ pub fn scene_bytes(name: &str) -> Option<&'static [u8]> {
         "room-library.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/room-library.svg"))),
         "room-cafe.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/room-cafe.svg"))),
         "room-greenhouse.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/room-greenhouse.svg"))),
+        "scene-galaxy.jpg" => Some(include_bytes!("../assets/scenes/scene-galaxy.jpg")),
         "scene-snowcottage.jpg" => Some(include_bytes!("../assets/scenes/scene-snowcottage.jpg")),
         "scene-duskisland.jpg" => Some(include_bytes!("../assets/scenes/scene-duskisland.jpg")),
         "scene-nightvillage.jpg" => Some(include_bytes!("../assets/scenes/scene-nightvillage.jpg")),

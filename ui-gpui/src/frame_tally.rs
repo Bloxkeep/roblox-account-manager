@@ -249,6 +249,11 @@ fn late_messages(when: &str) {
 }
 
 fn write(line: &str) {
+    // (A shot's count is read where it was started.)
+    #[cfg(all(feature = "core", feature = "shot"))]
+    if std::env::var_os("BLOXKEEP_SHOT_TALLY").is_some() {
+        eprintln!("{line}");
+    }
     #[cfg(feature = "core")]
     crate::core::log::note_file(line);
     #[cfg(not(feature = "core"))]

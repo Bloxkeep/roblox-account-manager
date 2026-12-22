@@ -26,6 +26,8 @@ use bk_base::packs::{self, Stand, Want};
 use gpui_kit::*;
 use serde_json::Value;
 
+mod between;
+mod flow;
 mod room;
 pub use room::{Swimmer, behind, room, swim, swimmers};
 
@@ -176,6 +178,18 @@ struct Sprite {
     fh: u32,
     nat_h: f32,
     fps: f32,
+    /// What goes on after each frame; empty for a strip whose frames are shown one after the other as drawn (pixels).
+    between: Vec<between::Between>,
+    /// The ways between frames that do not simply follow each other (`pair_up`).
+    pairs: HashMap<(usize, usize), (between::Box4, flow::Flow)>,
+}
+
+/// Where a sprite's frame lies on the screen: its top left corner and how large one of its pixels shows.
+#[derive(Clone, Copy)]
+struct Lie {
+    x: f32,
+    y: f32,
+    k: f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -301,7 +315,7 @@ fn loaded(id: &str, cx: &mut App) -> Option<Arc<Drawn>> {
     let task = cx.background_executor().spawn(async move {
         let bytes = if here { packs::read(&e.pack) } else { None };
         let whole = bytes.is_some();
-        (bytes.and_then(|b| read(&b)).or_else(|| packs::older(e.id, &e.pack).and_then(|b| read(&b))).map(Arc::new), whole)
+        (bytes.and_then(|b| read(e.id, &b)).or_else(|| packs::older(e.id, &e.pack).and_then(|b| read(e.id, &b))).map(Arc::new), whole)
     });
     let kept = standing.clone();
     cx.spawn(async move |cx| {
@@ -452,7 +466,144 @@ impl Sprite {
                 Cel { x: x0, y: y0, w, h, px }
             })
             .collect();
-        Sprite { id: NEXT.fetch_add(1, Ordering::Relaxed), frames: cels, palette, scale, fw: fw * scale, fh: sh * scale, nat_h, fps }
+        let mut sprite = Sprite { id: NEXT.fetch_add(1, Ordering::Relaxed), frames: cels, palette, scale, fw: fw * scale, fh: sh * scale, nat_h, fps, between: Vec::new(), pairs: HashMap::new() };
+        if scale == 1 {
+            sprite.between = between::of(&sprite);
+        }
+        sprite
+    }
+
+    /// Paints the moment `along` of the way (0 to 1) from frame `i` into the next one (`last`: into nothing), the frame
+    /// lying at `lie` and seen in `clip`.
+    #[allow(clippy::too_many_arguments)]
+    fn show(&self, window: &mut Window, i: usize, along: f32, last: bool, flip: bool, lie: Lie, alpha: f32, clip: Bounds<Pixels>) {
+        use between::Between;
+        let to = (i + 1) % self.frames.len();
+        let whole = |i: usize| (self.frames[i].w > 0).then(|| {
+            let c = &self.frames[i];
+            [c.x as f32, c.y as f32, c.w as f32, c.h as f32]
+        });
+        let list: Vec<(Option<between::Box4>, Option<between::Box4>)> = match self.between.get(i) {
+            _ if last => vec![(whole(i), None)],
+            Some(Between::Things(list)) => list.clone(),
+            _ => vec![(whole(i), whole(to))],
+        };
+        // (A clear pixel round each, so its edge stays soft.)
+        let placed = |b: between::Box4, i: usize, (dx, dy): (f32, f32)| {
+            let (left, top, ..) = self.area(i, flip);
+            let x = if flip { self.fw as f32 - b[0] - b[2] } else { b[0] };
+            let (x, y, w, h) = (x - 1., b[1] - 1., b[2] + 2., b[3] + 2.);
+            let dx = if flip { -dx } else { dx };
+            ([lie.x + (x + dx) * lie.k, lie.y + (y + dy) * lie.k, w * lie.k, h * lie.k], [x - left as f32, y - top as f32, w, h])
+        };
+        let mut pieces = Vec::with_capacity(list.len());
+        for (a, b) in list {
+            let mut piece = MixPiece::default();
+            let (mut da, mut db) = ((0., 0.), (0., 0.));
+            if let (Some(p), Some(q), Some(Between::Things(_))) = (a, b, self.between.get(i)) {
+                let way = (q[0] + q[2] / 2. - p[0] - p[2] / 2., q[1] + q[3] / 2. - p[1] - p[3] / 2.);
+                da = (way.0 * along, way.1 * along);
+                db = (way.0 * (along - 1.), way.1 * (along - 1.));
+            }
+            if let Some(p) = a {
+                (piece.from_at, piece.from_cut) = placed(p, i, da);
+            }
+            if let Some(q) = b {
+                (piece.to_at, piece.to_cut) = placed(q, to, db);
+            }
+            pieces.push(piece);
+        }
+        // (Nothing of it in the box: no picture is made for it.)
+        let seen = |at: [f32; 4]| at[2] > 0. && Bounds::new(point(px(at[0]), px(at[1])), size(px(at[2]), px(at[3]))).intersects(&clip);
+        pieces.retain(|p| seen(p.from_at) || seen(p.to_at));
+        if pieces.is_empty() || alpha <= 0. {
+            return;
+        }
+        let net = match self.between.get(i) {
+            Some(Between::Whole(Some((b, flow)))) if !last => {
+                let left = if flip { self.fw as f32 - b[0] - b[2] } else { b[0] };
+                let unit = [if flip { -lie.k } else { lie.k }, lie.k];
+                let at = [lie.x + left * lie.k, lie.y + b[1] * lie.k, b[2] * lie.k, b[3] * lie.k];
+                Some(gpui::MixNet { at, unit, cols: flow.cols as u32, rows: flow.rows as u32, ways: flow.ways.clone() })
+            }
+            _ => None,
+        };
+        // (An empty frame has no picture: the other one is drawn as going there.)
+        let from = whole(i).and_then(|_| self.picture(i, flip, window));
+        let next = if last { None } else { whole(to).and_then(|_| self.picture(to, flip, window)) };
+        window.with_element_opacity(Some(alpha), |win| {
+            let _ = win.paint_mixed(clip, from.as_ref(), next.as_ref(), pieces, along, net, None);
+        });
+    }
+
+    /// Finds the ways a swimmer's frames need: its `stroke` first ones going round, the rest (its bends) from and to each
+    /// of all.
+    fn pair_up(&mut self, stroke: usize) {
+        let n = self.frames.len();
+        let list: Vec<_> = (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).filter(|&(i, j)| j >= stroke || j == i + 1 || (i, j + 1) == (0, stroke)).collect();
+        self.pairs = between::pairs(self, &list);
+    }
+
+    /// Paints the moment `along` of the way from frame `i` into frame `j`, its middle at `mid` and turned about it.
+    #[allow(clippy::too_many_arguments)]
+    fn show_turned(&self, window: &mut Window, (i, j): (usize, usize), along: f32, mid: [f32; 2], turn: f32, k: f32, clip: Bounds<Pixels>) {
+        let corner = [mid[0] - self.fw as f32 / 2. * k, mid[1] - self.fh as f32 / 2. * k];
+        let on = |x: f32, y: f32, w: f32, h: f32| [corner[0] + x * k, corner[1] + y * k, w * k, h * k];
+        let placed = |i: usize| {
+            let (x, y, w, h) = self.area(i, false);
+            (on(x as f32, y as f32, w as f32, h as f32), [0., 0., w as f32, h as f32])
+        };
+        let ((from_at, from_cut), (to_at, to_cut)) = (placed(i), placed(j));
+        let net = self.pairs.get(&(i, j)).map(|(b, flow)| gpui::MixNet { at: on(b[0], b[1], b[2], b[3]), unit: [k, k], cols: flow.cols as u32, rows: flow.rows as u32, ways: flow.ways.clone() });
+        let (from, to) = (self.picture(i, false, window), self.picture(j, false, window));
+        let _ = window.paint_mixed(clip, from.as_ref(), to.as_ref(), vec![MixPiece { from_at, to_at, from_cut, to_cut }], along, net, Some((turn, mid)));
+    }
+
+    /// Paints the moment `along` of the way from this one's first frame into `to`'s, each drawn in a file of its own:
+    /// what they show goes by `way` along the screen, its top and its foot from where the one has them to where the other
+    /// does. Cut off at `edge` on the left, its first bit there is drawn out as it goes, so no gap opens.
+    #[allow(clippy::too_many_arguments)]
+    fn pass(&self, to: &Sprite, window: &mut Window, along: f32, way: f32, lie: Lie, to_lie: Lie, edge: f32, alpha: f32, clip: Bounds<Pixels>) {
+        // On the screen (left, top, width, height), and in its own picture; a clear pixel round it.
+        let own = |s: &Sprite, lie: Lie| {
+            let c = &s.frames[0];
+            let (left, top, ..) = s.area(0, false);
+            let (x, y, w, h) = (c.x as f32 - 1., c.y as f32 - 1., c.w as f32 + 2., c.h as f32 + 2.);
+            ([lie.x + x * lie.k, lie.y + y * lie.k, w * lie.k, h * lie.k], [x - left as f32, y - top as f32, w, h])
+        };
+        let ((a, a_cut), (b, b_cut)) = (own(self, lie), own(to, to_lie));
+        let mid = |p: f32, q: f32| p + (q - p) * along;
+        let (y, h) = (mid(a[1], b[1]), mid(a[3], b[3]));
+        let near = 6. * lie.k;
+        let cut_off = a[0] < edge + near && b[0] < edge + near;
+        // Where the drawn-out bit ends: on a whole pixel, so the two sides meet.
+        let scale = window.scale_factor();
+        let split = ((edge + 24. * lie.k) * scale).round() / scale;
+        let part = |own: [f32; 4], cut: [f32; 4], by: f32, k: f32, first: bool| {
+            let (x0, x1) = (own[0], own[0] + own[2]);
+            let (at0, at1, from, to) = match (cut_off, first) {
+                (false, _) => (x0 + by, x1 + by, x0, x1),
+                (true, true) => (x0, split, x0, split - by),
+                (true, false) => (split, x1 + by, split - by, x1),
+            };
+            if to <= from || at1 <= at0 {
+                return ([0.; 4], [0.; 4]);
+            }
+            ([at0, y, at1 - at0, h], [cut[0] + (from - x0) / k, cut[1], (to - from) / k, cut[3]])
+        };
+        let pieces = [true, false]
+            .into_iter()
+            .filter(|first| cut_off || !first)
+            .map(|first| {
+                let (from_at, from_cut) = part(a, a_cut, way * along, lie.k, first);
+                let (to_at, to_cut) = part(b, b_cut, way * (along - 1.), to_lie.k, first);
+                MixPiece { from_at, to_at, from_cut, to_cut }
+            })
+            .collect();
+        let (from, next) = (self.picture(0, false, window), to.picture(0, false, window));
+        window.with_element_opacity(Some(alpha), |win| {
+            let _ = win.paint_mixed(clip, from.as_ref(), next.as_ref(), pieces, along, None, None);
+        });
     }
 
     /// Where frame `i`'s picture lies in the whole frame (left, top, width, height, as enlarged): what is drawn of it and
@@ -514,9 +665,9 @@ impl Sprite {
     }
 }
 
-fn read(pack: &[u8]) -> Option<Drawn> {
+fn read(id: &str, pack: &[u8]) -> Option<Drawn> {
     let files = packs::files(pack)?;
-    if files.iter().any(|f| f.0 == "room.json" || f.0 == "theme.json") { room::Room::read(&files).map(Drawn::Room) } else { read_effect(&files).map(Drawn::Effect) }
+    if files.iter().any(|f| f.0 == "room.json" || f.0 == "theme.json") { room::Room::read(id.strip_prefix("theme").unwrap_or(""), &files).map(Drawn::Room) } else { read_effect(&files).map(Drawn::Effect) }
 }
 
 /// The effect read from its pack's files: sprites cut into frames, layers parsed.
@@ -587,7 +738,9 @@ fn paint(e: &Effect, t: f32, layer_seed: u64, bounds: Bounds<Pixels>, clip: Boun
                 Some(from) => from * w + (lerp(1) - from) * BANNER_WIDE * h,
                 None => lerp(1) * w,
             };
-            put(window, sp, frame, l.flip, (ox + x, oy + lerp(2) * h), share * h, alpha, clip);
+            // (A walker's planted foot would slide between two frames.)
+            let along = if l.pace.is_some() { None } else { Some((at * sp.fps).fract()) };
+            put(window, sp, frame, along, l.flip, (ox + x, oy + lerp(2) * h), share * h, alpha, clip);
             continue;
         }
         for i in 0..l.count {
@@ -650,14 +803,22 @@ fn paint(e: &Effect, t: f32, layer_seed: u64, bounds: Bounds<Pixels>, clip: Boun
             }
             let alpha = l.opacity * if l.fade { (u / 0.15).min((1. - u) / 0.25).clamp(0., 1.) } else { 1. };
             let frame = ((age + phase) * sp.fps) as usize % sp.frames.len();
-            put(window, sp, frame, flip, (ox + x * w, oy + y * h), share * scale * h, alpha, clip);
+            put(window, sp, frame, Some(((age + phase) * sp.fps).fract()), flip, (ox + x * w, oy + y * h), share * scale * h, alpha, clip);
         }
     }
 }
 
-/// One sprite frame, centred at `c`, `dh` tall, kept inside the box.
-fn put(window: &mut Window, sp: &Sprite, frame: usize, flip: bool, c: (f32, f32), dh: f32, alpha: f32, clip: Bounds<Pixels>) {
+/// One sprite frame, `along` of the way to the next, centred at `c`, `dh` tall, kept inside the box.
+#[allow(clippy::too_many_arguments)]
+fn put(window: &mut Window, sp: &Sprite, frame: usize, along: Option<f32>, flip: bool, c: (f32, f32), dh: f32, alpha: f32, clip: Bounds<Pixels>) {
     if dh < 1. || alpha <= 0. {
+        return;
+    }
+    if sp.scale == 1 {
+        let k = dh / sp.fh as f32;
+        let lie = Lie { x: c.0 - sp.fw as f32 * k / 2., y: c.1 - dh / 2., k };
+        let along = if sp.frames.len() > 1 { along } else { None };
+        sp.show(window, frame, along.unwrap_or(0.), along.is_none(), flip, lie, alpha, clip);
         return;
     }
     // (An empty frame: no picture is made for it.)

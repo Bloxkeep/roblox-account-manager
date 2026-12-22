@@ -26,7 +26,7 @@ pub struct Room {
     parts: Vec<Part>,
     /// The sprites live.rs moves about itself (the koi), and how much larger than their files they show.
     swimmers: Vec<(usize, f32)>,
-    /// How often it is drawn: at its quickest part's pace, or thirty times a second when something slides by.
+    /// How often it is drawn: sixty times a second while anything in it moves.
     step: Duration,
 }
 
@@ -43,6 +43,9 @@ struct Part {
     /// How far it slides in a second (left below 0), its picture end to end; and the only box it is seen in.
     scroll: f32,
     clip: Option<[f32; 4]>,
+    /// The part whose turn is right after this one's, and how far along what they show goes between them: a move drawn in
+    /// a file a frame.
+    next: Option<(usize, f32)>,
 }
 
 impl Room {
@@ -50,7 +53,8 @@ impl Room {
         self.back.as_ref().is_some_and(|b| lost.contains(&b.id))
     }
 
-    pub(super) fn read(files: &[(String, &[u8])]) -> Option<Room> {
+    /// `theme`: the theme it is the painting of (nothing: a room).
+    pub(super) fn read(of: &str, files: &[(String, &[u8])]) -> Option<Room> {
         let file = |name: &str| files.iter().find(|f| f.0 == name).map(|f| f.1);
         let theme = file("theme.json");
         let json: Value = serde_json::from_slice(theme.or_else(|| file("room.json"))?).ok()?;
@@ -71,6 +75,10 @@ impl Room {
         let (mut parts, mut swimmers) = (Vec::new(), Vec::new());
         for v in json.get("parts")?.as_array()? {
             let name = v.get("file")?.as_str()?;
+            // (Worked out by the graphics card instead: living.rs.)
+            if crate::living::instead(of, name) {
+                continue;
+            }
             let scroll = num(v, "scroll").unwrap_or(0.);
             // (A strip several parts play is kept once.)
             let sprite = match names.iter().position(|n| *n == (name, scroll != 0.)) {
@@ -87,6 +95,7 @@ impl Room {
                 }
             };
             if v.get("swim").and_then(|s| s.as_bool()) == Some(true) {
+                sprites[sprite].pair_up(crate::live::STROKE);
                 swimmers.push((sprite, num(v, "scale").unwrap_or(1.).clamp(0.1, 10.)));
                 continue;
             }
@@ -101,14 +110,24 @@ impl Room {
                 opacity: num(v, "opacity").unwrap_or(1.).clamp(0., 1.),
                 scroll,
                 clip,
+                next: None,
             });
         }
-        let quickest = if parts.iter().any(|p| p.scroll != 0.) { 30. } else { sprites.iter().filter(|s| s.frames.len() > 1).map(|s| s.fps).fold(1., f32::max) };
+        let links: Vec<_> = (0..parts.len()).map(|i| follows(&parts, &sprites, i)).collect();
+        for (i, next) in links.into_iter().enumerate() {
+            parts[i].next = next.and_then(|j| {
+                let (p, q) = (&parts[i], &parts[j]);
+                let way = between::gone(&sprites[p.sprite], &sprites[q.sprite], ((q.x - p.x) / p.scale, (q.y - p.y) / p.scale))?;
+                Some((j, way * p.scale))
+            });
+        }
+        let quickest = if parts.iter().any(|p| p.scroll != 0. || p.next.is_some() || sprites[p.sprite].frames.len() > 1) { 60. } else { 1. };
         Some(Room { w: num(&json, "w")?.max(2.), h: num(&json, "h")?.max(2.), back, sprites, parts, swimmers, step: Duration::from_secs_f32(1. / quickest) })
     }
 
     /// The room `t` seconds on the shared clock, covering `bounds` (centred, cut where it overflows).
-    fn paint(&self, t: f32, bounds: Bounds<Pixels>, window: &mut Window) {
+    /// `living`: the theme whose water and light go under its parts.
+    fn paint(&self, t: f32, living: Option<&str>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> bool {
         let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         // (A pixel over: the picture's outer half pixel, enlarged, mixes with the one next to it on the graphics card.)
         // A theme's parts lie as scene.rs lays its still.
@@ -119,60 +138,74 @@ impl Room {
         if let Some(back) = &self.back {
             let _ = window.paint_image(bounds, at(0., 0., self.w, self.h), Corners::default(), back.clone(), 0, false);
         }
-        let sf = window.scale_factor();
+        let alive = living.is_some_and(|id| crate::living::paint(id, t, at(0., 0., self.w, self.h), bounds, window, cx));
         for p in &self.parts {
             let sp = &self.sprites[p.sprite];
             let n = sp.frames.len();
-            let Some(i) = frame_at(t, sp.fps, n, p.every, p.delay) else { continue };
-            if sp.frames[i].w == 0 {
-                continue;
-            }
+            let Some((i, along)) = frame_at(t, sp.fps, n, p.every, p.delay) else { continue };
             let clip = p.clip.map_or(bounds, |[x, y, w, h]| at(x, y, w, h).intersect(&bounds));
-            let (ax, ay, aw, ah) = sp.area(i, false);
-            let Some(pic) = sp.picture(i, false, window) else { continue };
             let s = p.scale;
-            // (`own`: the screen columns that are its own, of the copies laid end to end.)
-            let mut show = |left: f32, own: Option<(Pixels, Pixels)>| {
-                let b = at(left + ax as f32 * s, p.y + ay as f32 * s, aw as f32 * s, ah as f32 * s);
-                let mut shown = inside(b, s * k, window);
-                if let Some((from, to)) = own {
-                    shown = Bounds::from_corners(point(shown.left().max(from), shown.top()), point(shown.right().min(to), shown.bottom()));
-                }
-                let shown = shown.intersect(&clip);
-                if shown.size.width > px(0.) && shown.size.height > px(0.) {
-                    window.with_element_opacity(Some(p.opacity), |win| {
-                        let _ = win.paint_image(shown, b, Corners::default(), pic.clone(), 0, false);
-                    });
-                }
-            };
             if p.scroll == 0. {
-                show(p.x, None);
+                let lie = Lie { x: x0 + p.x * k, y: y0 + p.y * k, k: s * k };
+                if let Some((next, way)) = p.next {
+                    let q = &self.parts[next];
+                    let to = Lie { x: x0 + q.x * k, y: y0 + q.y * k, k: q.scale * k };
+                    sp.pass(&self.sprites[q.sprite], window, along, way * k, lie, to, x0, p.opacity, clip);
+                    continue;
+                }
+                // (Played now and then, it goes out with its last frame; one frame alone stands.)
+                let along = if n == 1 { 0. } else { along };
+                sp.show(window, i, along, n == 1 || (p.every.is_some() && i + 1 == n), false, lie, p.opacity, clip);
                 continue;
             }
-            // Its picture end to end over the box it is seen in, from one at the left for the way it slides; each is shown
-            // up to the screen pixel the next begins at, so they meet without a gap or a doubled line.
-            let wide = (sp.fw - 2 * JOIN) as f32 * s;
+            // Its picture end to end over the box it is seen in, from one at the left for the way it slides: each between
+            // its own two ends alone, so they meet without a gap or a doubled line. (Not moved onto whole pixels: slow
+            // clouds would go by in jumps.)
+            let Some(pic) = (sp.frames[i].w > 0).then(|| sp.picture(i, false, window)).flatten() else { continue };
+            let (ax, ay, aw, ah) = sp.area(i, false);
+            let wide = (sp.fw - 2 * JOIN) as f32;
+            let (from, to) = ((ax as f32).max(JOIN as f32), ((ax + aw as i32) as f32).min(JOIN as f32 + wide));
             let ends = p.clip.map_or(self.w, |c| c[0] + c[2]);
-            let column = |x: f32| px(((x0 + x * k) * sf).round() / sf);
-            let mut left = p.x + (p.scroll * t).rem_euclid(wide) - wide;
-            while left < ends {
-                show(left - JOIN as f32 * s, Some((column(left), column(left + wide))));
-                left += wide;
+            let mut left = p.x + (p.scroll * t).rem_euclid(wide * s) - wide * s;
+            let mut pieces = Vec::new();
+            while left < ends && to > from {
+                pieces.push(MixPiece {
+                    from_at: [x0 + (left + (from - JOIN as f32) * s) * k, y0 + (p.y + ay as f32 * s) * k, (to - from) * s * k, ah as f32 * s * k],
+                    from_cut: [from - ax as f32, 0., to - from, ah as f32],
+                    ..Default::default()
+                });
+                left += wide * s;
             }
+            window.with_element_opacity(Some(p.opacity), |win| {
+                let _ = win.paint_mixed(clip, Some(&pic), None, pieces, 0., None, None);
+            });
         }
+        alive
     }
 }
 
-/// The frame a part shows at `t`, of its `n`; None while it is hidden between two plays.
-fn frame_at(t: f32, fps: f32, n: usize, every: Option<f32>, delay: f32) -> Option<usize> {
-    let i = match every {
-        Some(every) => {
-            let i = ((t - delay).rem_euclid(every) * fps) as usize;
-            return (i < n).then_some(i);
-        }
-        None => ((t + delay).max(0.) * fps) as usize,
+/// The part that comes on as part `i`, one frame shown now and then, goes: the next frame of the same move.
+fn follows(parts: &[Part], sprites: &[Sprite], i: usize) -> Option<usize> {
+    let alone = |p: &Part| p.scroll == 0. && p.clip.is_none() && sprites[p.sprite].frames.len() == 1;
+    let p = &parts[i];
+    let every = p.every.filter(|_| alone(p))?;
+    let end = p.delay + 1. / sprites[p.sprite].fps;
+    let meets = |q: &Part| {
+        let off = (q.delay - end).rem_euclid(every);
+        off.min(every - off) < 0.02
     };
-    Some(i % n)
+    parts.iter().enumerate().position(|(j, q)| j != i && alone(q) && q.every == p.every && q.scale == p.scale && meets(q))
+}
+
+/// The frame a part shows at `t`, of its `n`, and how far on it is to the next (0 to 1); None while it is hidden between
+/// two plays.
+fn frame_at(t: f32, fps: f32, n: usize, every: Option<f32>, delay: f32) -> Option<(usize, f32)> {
+    let at = match every {
+        Some(every) => (t - delay).rem_euclid(every) * fps,
+        None => (t + delay).max(0.) * fps,
+    };
+    let i = at as usize;
+    (every.is_none() || i < n).then_some((i % n, at.fract()))
 }
 
 /// The painted room `id` filling its box. `moving`: its parts play (the room worn); else its still, as while its
@@ -195,7 +228,10 @@ fn parts(id: &'static str) -> impl IntoElement {
 #[derive(Clone, Copy)]
 pub struct Swimmer {
     pub strip: usize,
-    pub frame: usize,
+    /// The frames it goes from and to, and how far on it is (0 to 1).
+    pub from: usize,
+    pub to: usize,
+    pub along: f32,
     /// (As shares of the painting's width and height.)
     pub x: f32,
     pub y: f32,
@@ -221,18 +257,10 @@ pub fn swim(id: &'static str, list: &[Swimmer], bounds: Bounds<Pixels>, window: 
     for q in list {
         let Some(&(sprite, scale)) = r.swimmers.get(q.strip) else { continue };
         let sp = &r.sprites[sprite];
-        if sp.frames.get(q.frame).is_none_or(|c| c.w == 0) {
+        if [q.from, q.to].iter().any(|i| sp.frames.get(*i).is_none_or(|c| c.w == 0)) {
             continue;
         }
-        let (ax, ay, aw, ah) = sp.area(q.frame, false);
-        let Some(pic) = sp.picture(q.frame, false, window) else { continue };
-        // The frame turns about its own middle, its cut-out about the cut-out's: the way between the two turns with it.
-        let s = scale * q.size * k;
-        let (dx, dy) = ((ax as f32 + aw as f32 / 2. - sp.fw as f32 / 2.) * s, (ay as f32 + ah as f32 / 2. - sp.fh as f32 / 2.) * s);
-        let (sin, cos) = q.turn.sin_cos();
-        let (mx, my) = (x0 + q.x * r.w * k + dx * cos - dy * sin, y0 + q.y * r.h * k + dx * sin + dy * cos);
-        let (w, h) = (aw as f32 * s, ah as f32 * s);
-        let _ = window.paint_turned_image(Bounds::new(point(px(mx - w / 2.), px(my - h / 2.)), size(px(w), px(h))), q.turn, pic, 0);
+        sp.show_turned(window, (q.from, q.to), q.along, [x0 + q.x * r.w * k, y0 + q.y * r.h * k], q.turn, scale * q.size * k, bounds);
     }
 }
 
@@ -264,8 +292,12 @@ fn play(id: &'static str, moves: bool, bounds: Bounds<Pixels>, window: &mut Wind
     let Drawn::Room(r) = &*shown else { return None };
     DRAWN.with(|d| d.borrow_mut().insert(id, Instant::now()));
     let clock = if moves { crate::motion::clock(cx) } else { None };
-    r.paint(clock.unwrap_or(1.), bounds, window);
-    clock.map(|_| r.step)
+    // (A theme's own time stands while the window rests; a room's still is that of its first second.)
+    let theme = id.strip_prefix("theme").filter(|_| r.back.is_none());
+    let t = if theme.is_some() { crate::living::time(clock.is_some()) } else { clock.unwrap_or(1.) };
+    let alive = r.paint(t, theme, bounds, window, cx);
+    // (A card slow at the living water draws the whole painting at its pace: each picture of it has the water too.)
+    clock.map(|_| if alive { crate::living::step() } else { r.step })
 }
 
 #[cfg(test)]
@@ -274,13 +306,14 @@ mod tests {
 
     #[test]
     fn parts_play_on_or_now_and_then() {
+        let frame = |t, fps, n, every, delay| frame_at(t, fps, n, every, delay).map(|f| f.0);
         // (Twelve frames at ten a second go round every 1.2 s.)
-        assert_eq!(frame_at(0.05, 10., 12, None, 0.), Some(0));
-        assert_eq!(frame_at(1.25, 10., 12, None, 0.), Some(0));
-        assert_eq!(frame_at(1.15, 10., 12, None, 0.), Some(11));
+        assert_eq!(frame(0.05, 10., 12, None, 0.), Some(0));
+        assert_eq!(frame(1.25, 10., 12, None, 0.), Some(0));
+        assert_eq!(frame(1.15, 10., 12, None, 0.), Some(11));
         // (Once every nine seconds from the third: hidden before, and after its frames.)
-        assert_eq!(frame_at(3.05, 10., 12, Some(9.), 3.), Some(0));
-        assert_eq!(frame_at(4.25, 10., 12, Some(9.), 3.), None);
-        assert_eq!(frame_at(12.05, 10., 12, Some(9.), 3.), Some(0));
+        assert_eq!(frame(3.05, 10., 12, Some(9.), 3.), Some(0));
+        assert_eq!(frame(4.25, 10., 12, Some(9.), 3.), None);
+        assert_eq!(frame(12.05, 10., 12, Some(9.), 3.), Some(0));
     }
 }

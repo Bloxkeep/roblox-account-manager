@@ -246,6 +246,7 @@ pub fn init(cx: &mut App) {
                 crate::crisp::retired(cx);
                 crate::pages::deco::sweep(cx);
                 crate::effect::sweep(cx);
+                crate::living::sweep();
             });
             let lost = gpui_kit::take_lost_images();
             if !lost.is_empty() {

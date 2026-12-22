@@ -1279,6 +1279,90 @@ pub enum PaintOwn {
     },
     /// A pill pulled out of its place (Window::paint_drop).
     Drop(DropLook),
+    /// A scene that lives: water, a curtain of light, a galaxy (Window::paint_living).
+    Living {
+        /// What it is made from.
+        picture: std::sync::Arc<LiquidPicture>,
+        /// How it stands at this moment.
+        look: Box<LivingLook>,
+    },
+    /// A picture on its way into the next one (Window::paint_mixed).
+    Mix(Box<MixLook>),
+}
+
+/// (Bloxkeep) shaders.hlsl › Living, past its box: see the notes there.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct LivingLook {
+    /// The whole scene's top left corner on the screen, and a pixel's length in its height: set by `paint_living`.
+    pub origin: [f32; 2],
+    pub unit: f32,
+    pub opacity: f32,
+    /// 0: water and light over a picture; 1: a galaxy.
+    pub kind: f32,
+    /// Seen through frosted glass (1), or as it is (0).
+    pub soft: f32,
+    pub time: f32,
+    pub wide: f32,
+    pub shore: f32,
+    pub level: f32,
+    pub scale: f32,
+    pub drift: f32,
+    pub height: f32,
+    pub mirror: f32,
+    pub painted: f32,
+    pub blur: f32,
+    pub curtain: f32,
+    pub bright: f32,
+    pub reach: f32,
+    pub above: f32,
+    pub deep: [f32; 3],
+    pub flow: f32,
+    pub glow: [f32; 3],
+    pub pad: f32,
+    pub light: [f32; 4],
+}
+
+/// (Bloxkeep) shaders.hlsl › Mix, past its box: two pictures in the atlas, where each lies on the screen (left, top,
+/// width, height) and in its texture, and how far the first has gone into the second.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct MixPiece {
+    pub from_at: [f32; 4],
+    pub to_at: [f32; 4],
+    pub from_cut: [f32; 4],
+    pub to_cut: [f32; 4],
+}
+
+/// (Bloxkeep) What `Window::paint_mixed` paints: the pieces of a pair of pictures, and which textures of the atlas the
+/// two are in.
+#[derive(Clone, Debug, Default)]
+#[allow(missing_docs)]
+pub struct MixLook {
+    pub pieces: Vec<MixPiece>,
+    pub along: f32,
+    pub opacity: f32,
+    pub from: Option<crate::AtlasTextureId>,
+    pub to: Option<crate::AtlasTextureId>,
+    pub net: Option<MixNet>,
+    /// How far all of it is turned (radians, clockwise), and about which point.
+    pub turn: f32,
+    pub pivot: [f32; 2],
+}
+
+/// (Bloxkeep) Which way each bit of a picture goes on its way into the next one: ways at the corners of a net,
+/// `cols` × `rows` of them, over the box `at` (left, top, width, height), each `unit` pixels long (left below 0 when the
+/// picture is mirrored).
+#[derive(Clone, Debug, Default)]
+#[allow(missing_docs)]
+pub struct MixNet {
+    pub at: [f32; 4],
+    pub unit: [f32; 2],
+    pub cols: u32,
+    pub rows: u32,
+    pub ways: std::sync::Arc<[[f32; 2]]>,
 }
 
 /// (Bloxkeep) shaders.hlsl › Drop, past its box: see the notes there. All in the window's logical pixels.
@@ -1672,4 +1756,22 @@ mod tests {
         scene.pop_layer();
         assert_eq!(batch_labels(&mut scene), ["underlines (1)", "quads (1)"]);
     }
+}
+
+/// (Bloxkeep) The card's times over the living scenes since they were last asked for: the least, in microseconds, and
+/// how many.
+static LIVING_TOOK: std::sync::Mutex<(u64, u32)> = std::sync::Mutex::new((u64::MAX, 0));
+
+/// (Bloxkeep) The card took `micros` over a living scene.
+pub fn note_living_took(micros: u64) {
+    if let Ok(mut t) = LIVING_TOOK.lock() {
+        *t = (t.0.min(micros), t.1 + 1);
+    }
+}
+
+/// (Bloxkeep) The least time the card took over a living scene in the last `n` draws or more, and a new count begun;
+/// None until there are as many. (The least: a game using the card at the same moment makes some of them long.)
+pub fn living_took(n: u32) -> Option<u64> {
+    let mut t = LIVING_TOOK.lock().ok()?;
+    (t.1 >= n).then(|| std::mem::replace(&mut *t, (u64::MAX, 0)).0)
 }

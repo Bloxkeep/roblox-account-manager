@@ -397,10 +397,31 @@ struct Fish {
     size: f32,
     seed: f32,
     speed: f32,
-    /// How far through its stroke, in frames, and how hard it is turning (below 0: left), eased.
-    stroke: f32,
+    /// Which of its frames it goes from and to, and how far on it is; how hard it is turning (below 0: left), eased.
+    from: usize,
+    to: usize,
+    along: f32,
     bend: f32,
     pts: Vec<Pt>,
+}
+
+impl Fish {
+    /// Its body `dt` seconds on at `v` a second: stroke after stroke, and into a bend and out of it only once at a frame,
+    /// so it never jumps.
+    fn swim_on(&mut self, dt: f32, v: f32) {
+        self.along += dt * if self.from.max(self.to) < STROKE { 4. + v * 0.06 } else { 7. };
+        if self.along < 1. {
+            return;
+        }
+        (self.from, self.along) = (self.to, (self.along - 1.).min(0.5));
+        let hard = self.bend.abs();
+        self.to = match (hard > 0.55, self.bend < 0., hard > 0.85) {
+            (false, ..) if self.from < STROKE => (self.from + 1) % STROKE,
+            (false, ..) => 0,
+            (_, true, wholly) => STROKE + wholly as usize,
+            (_, false, wholly) => STROKE + 3 - wholly as usize,
+        };
+    }
 }
 
 struct Food {
@@ -435,7 +456,7 @@ const SOLID: [(f32, f32, f32); 20] = [
     (1160., 246., 20.), (1318., 334., 20.), (1075., 752., 22.), (452., 833., 16.), (587., 946., 22.),
 ];
 /// The frames of a koi's strip: a stroke of the tail, then its body bent to its left (a little, wholly) and its right (wholly, a little).
-const STROKE: usize = 8;
+pub const STROKE: usize = 8;
 
 impl Koi {
     /// Out of what stands in the pond, `gap` from its rim.
@@ -449,14 +470,8 @@ impl Koi {
 
     /// Fish `f` as its strip shows it: the frame it is at, turned along its body.
     fn drawn(f: &Fish, strip: usize) -> Swimmer {
-        let hard = f.bend.abs();
-        let frame = match (hard > 0.55, f.bend < 0., hard > 0.85) {
-            (false, ..) => f.stroke as usize % STROKE,
-            (_, true, wholly) => STROKE + wholly as usize,
-            (_, false, wholly) => STROKE + 3 - wholly as usize,
-        };
         let (front, back, mid) = (f.pts[1], f.pts[7], f.pts[4]);
-        Swimmer { strip, frame, x: mid.0 / W, y: mid.1 / H, turn: (front.1 - back.1).atan2(front.0 - back.0), size: f.size / 19. }
+        Swimmer { strip, from: f.from, to: f.to, along: f.along, x: mid.0 / W, y: mid.1 / H, turn: (front.1 - back.1).atan2(front.0 - back.0), size: f.size / 19. }
     }
 
     fn new() -> Self {
@@ -469,7 +484,7 @@ impl Koi {
                 let (x, y, size) = (200. + r.f() * 1200., 150. + r.f() * 700., 15. + r.f() * 8.);
                 let a = r.f() * TAU;
                 let speed = 45. + r.f() * 30.;
-                Fish { x, y, a, base, patch, size, seed: i as f32 * 1.7, speed, stroke: i as f32, bend: 0., pts: vec![(x, y); 11] }
+                Fish { x, y, a, base, patch, size, seed: i as f32 * 1.7, speed, from: i % STROKE, to: (i + 1) % STROKE, along: 0., bend: 0., pts: vec![(x, y); 11] }
             })
             .collect();
         Self { r, rings: Ripples::new(0xd9f2ec, 1.), food: Vec::new(), fish, drawn: false }
@@ -562,7 +577,7 @@ impl Effect for Koi {
             let v = f.speed * boost * (1. + 0.22 * (t * 2.4 + f.seed).sin());
             f.x += f.a.cos() * v * dt;
             f.y += f.a.sin() * v * dt;
-            f.stroke = (f.stroke + dt * (4. + v * 0.06)) % STROKE as f32;
+            f.swim_on(dt, v);
             if c.strips > 1 {
                 (f.x, f.y) = Self::clear(f.x, f.y, 24.);
             }
