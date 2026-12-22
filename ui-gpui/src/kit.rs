@@ -2610,6 +2610,11 @@ pub fn load_colour(pct: f64) -> Hsla {
 /// A ring filled to `pct` from the top, clockwise: a figure's gauge, `size` across, its line `width`, the filled part
 /// `tone` over a quiet track.
 pub fn ring(pct: f32, size: f32, width: f32, tone: Hsla) -> impl IntoElement {
+    ring_on(pct, size, width, tone, c(LINE))
+}
+
+/// The same over a track of its own colour (the desktop widgets' glass).
+pub fn ring_on(pct: f32, size: f32, width: f32, tone: Hsla, track: Hsla) -> impl IntoElement {
     let part = (pct / 100.).clamp(0., 1.);
     canvas(
         |_, _, _| (),
@@ -2633,7 +2638,7 @@ pub fn ring(pct: f32, size: f32, width: f32, tone: Hsla) -> impl IntoElement {
                     window.paint_path(path, colour);
                 }
             };
-            arc(window, 1., c(LINE));
+            arc(window, 1., track);
             if part > 0.004 {
                 arc(window, part, tone);
             }

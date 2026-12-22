@@ -45,6 +45,27 @@ struct TrackedWindow {
     /// Whether the window was presentable at the last vsync. Only the vsync
     /// thread uses it.
     presentable: AtomicBool,
+    frame_demand: Arc<FrameDemand>,
+}
+
+/// (Bloxkeep) A window that stands on the screen all day (the desktop widgets) is woken only when it has something to
+/// draw: every window was asked at each refresh of the screen, 240 times a second on a fast one, for nothing.
+#[derive(Default)]
+pub(crate) struct FrameDemand {
+    /// Said by `draw_when_asked`; the other windows are woken at every refresh as before.
+    only_when_asked: AtomicBool,
+    pub(crate) asked: AtomicBool,
+}
+
+/// Even then it is asked this often, so a wake-up that went missing costs a moment and not the picture.
+const UNASKED_FRAME: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// (Bloxkeep) Wakes this window for a frame only when something in it changed. Call from the window's own thread.
+pub fn draw_when_asked(hwnd: isize) {
+    if let Some(window) = window_from_hwnd(HWND(hwnd as _)) {
+        window.state.frame_demand.asked.store(true, Ordering::Release);
+        window.state.frame_demand.only_when_asked.store(true, Ordering::Release);
+    }
 }
 
 impl TrackedWindow {
@@ -473,6 +494,7 @@ impl WindowsPlatform {
             .name("VSyncProvider".to_owned())
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
+                let mut unasked = std::time::Instant::now();
                 loop {
                     let signal_source = vsync_provider.wait_for_vsync();
                     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
@@ -485,7 +507,18 @@ impl WindowsPlatform {
                     let Some(all_windows) = all_windows.upgrade() else {
                         break;
                     };
+                    let everyone = unasked.elapsed() >= UNASKED_FRAME;
+                    if everyone {
+                        unasked = std::time::Instant::now();
+                    }
                     for hwnd in all_windows.read().iter() {
+                        let demand = &hwnd.frame_demand;
+                        if demand.only_when_asked.load(Ordering::Acquire)
+                            && !demand.asked.swap(false, Ordering::AcqRel)
+                            && !everyone
+                        {
+                            continue;
+                        }
                         let presentable = is_window_presentable(hwnd.as_raw());
                         if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
                             unsafe {
@@ -783,6 +816,7 @@ impl Platform for WindowsPlatform {
             handle: handle.into(),
             frame_signal: window.state.frame_signal.clone(),
             presentable: AtomicBool::new(false),
+            frame_demand: window.state.frame_demand.clone(),
         });
 
         Ok(Box::new(window))

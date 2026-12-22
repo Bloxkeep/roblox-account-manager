@@ -288,6 +288,7 @@ impl App {
     /// `end`: what the close desk says follows (close_desk.rs `close_ended`).
     pub fn on_session_ended(&self, account_id: Guid, launch: &Rc<PendingLaunch>, last_log: Option<ClientState>, end: End) {
         self.note_session_end(account_id, launch, last_log.as_ref(), matches!(end, End::Reopen(_))); // before auto-rejoin reads (and forgets) whether Roblox closed it
+        self.steps_client_ended(launch, last_log.as_ref(), &end);
         self.controller.offline_strikes.borrow_mut().remove(&account_id);
         // A game ban in its last lines, unseen before the window closed: noted all the same, or the next preset would
         // open the account into Join Error 600.

@@ -443,6 +443,23 @@ pub fn is_still(media: &Path) -> bool {
     media.file_name().is_some_and(|n| n.to_string_lossy().starts_with(STILL_NAME))
 }
 
+/// A picture of the wallpaper Wallpaper Engine shows now, while it runs: its still when one was taken, else its picture or
+/// preview (the desktop widgets' glass, glass.rs). None: it isn't running, or has no picture (a video with no preview).
+#[cfg(windows)]
+pub fn shown_picture() -> Option<PathBuf> {
+    running_exe()?;
+    let config: Value = serde_json::from_slice(&std::fs::read(config()?).ok()?).ok()?;
+    let file = selected(&config)?;
+    let still = still_file(&file);
+    if still.metadata().is_ok_and(|m| m.len() > 0) {
+        return Some(still);
+    }
+    let folder = Path::new(&file).parent()?;
+    let project: Value = serde_json::from_slice(&std::fs::read(folder.join("project.json")).ok()?).ok()?;
+    let named = project.get("preview").and_then(Value::as_str).map(|p| folder.join(p));
+    named.into_iter().chain(["preview.jpg", "preview.png", "preview.gif"].map(|n| folder.join(n))).find(|p| p.is_file())
+}
+
 /// What changed since `last` (config.json's time and the wallpaper's file): Some(key, wall) when the wallpaper is a new
 /// one; None when nothing changed, Wallpaper Engine isn't there or shows nothing we can use. Reads files: off the window.
 ///

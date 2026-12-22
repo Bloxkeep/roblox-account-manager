@@ -1076,6 +1076,14 @@ impl App {
             Cmd::SwitchServer { ids } => done(self.switch_server(&guids(&ids)).await),
             Cmd::HideWindows { ids } => done(self.hide_windows(&guids(&ids))),
             Cmd::ShowWindows { ids } => done(self.show_windows(&guids(&ids))),
+            Cmd::FrontWindow { id } => {
+                let ids = guids(&[id]);
+                self.show_windows(&ids);
+                if let Some(id) = ids.first() {
+                    self.show_client(*id);
+                }
+                done(Value::Null)
+            }
             Cmd::RefreshPresence => done(self.refresh_presence().await),
             Cmd::Copy { field, id } => done(self.copy(guid(&id), &field)),
             Cmd::ResolveGame { input } => done(self.resolve_game(&input).await),

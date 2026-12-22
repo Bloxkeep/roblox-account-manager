@@ -578,8 +578,53 @@
     macroRuns: locked ? [] : macroRuns, macroRecording: locked ? null : macroRecording, macroVars, macroSweep, panelsShown,
     // Like AppController's MacroCanRunDto: while an account plays, the macros on the selected accounts that have a game set.
     macroCanRun: !locked && accounts.some(a => a.state === 'running') ? macros.filter(m => m.targets === 'selected' && m.panel?.placeId).map(m => m.id) : [],
-    launching: false, checking: false, multi, settings: locked ? null : settings, accounts: locked ? [] : accounts, discord: locked ? null : discord,
+    launching: launchOpen, launchSteps, checking: false, multi, settings: locked ? null : settings, accounts: locked ? [] : accounts, discord: locked ? null : discord,
   });
+  // The steps each account of a launch goes through (state › launchSteps), as the app reads them in Roblox's log: each
+  // is opened once the one before it has Roblox up. ?lsbad=1,3: those (from 0) don't get in, each in its own way.
+  // ?lsslow=4: that many times slower.
+  let launchSteps = null, launchOpen = false, launchRun = 0;
+  const lsBad = (params.get('lsbad') || '').split(',').filter(Boolean).map(Number), lsSlow = Number(params.get('lsslow')) || 1;
+  async function openSteps(ids, place, say) {
+    const run = ++launchRun, game = place ? { ...g(games[place] ? place : 2753915549), startPlaceId: place } : null;
+    const kept = (launchSteps?.rows || []).filter(r => r.from && !r.done && !r.failed && !ids.includes(r.id));
+    launchSteps = { n: (launchSteps?.n || 0) + 1, began: new Date().toISOString(), preset: null, stopped: false, rows: [...kept, ...ids.map(id => ({ id, game }))] };
+    launchOpen = true;
+    push();
+    const steps = launchSteps, first = steps.n === 1;
+    const at = () => new Date().toISOString(), pause = ms => new Promise(r => setTimeout(r, ms * lsSlow));
+    const go = async (row, i, up) => {
+      const acc = accounts.find(y => y.id === row.id), live = () => !row.failed;
+      const step = async (ms, k, more) => { for (let t = 0; t < ms && live(); t += 50) await pause(50); if (live()) { Object.assign(row, { [k]: at() }, more); push(); } };
+      acc.state = 'launching';
+      row.from = at();
+      say(acc);
+      push();
+      await step(1100, 'ticket');
+      await step(3300 + i * 170, 'app');
+      up();
+      const how = first && lsBad.includes(i) ? ['closed', 'disconnected', 'start', 'signedout'][lsBad.indexOf(i) % 4] : '';
+      if (how && live()) {
+        await pause(900);
+        Object.assign(row, { failed: how, failedAt: at(), code: how === 'disconnected' ? 279 : null, text: how === 'start' ? tx("Couldn't reach Roblox: the connection timed out.", 'Không kết nối được tới Roblox: hết thời gian chờ.') : null });
+        acc.state = 'idle';
+        return push();
+      }
+      if (game) await step(1500, 'server', { region: [['SG', 'Singapore'], ['JP', 'Tokyo'], ['US', 'Dallas']][i % 3] });
+      await step(game ? 1900 : 900, 'done');
+      if (!live()) return;
+      acc.state = 'running';
+      acc.session = { pid: 9, since: at(), game };
+      push();
+    };
+    for (let i = 0; i < ids.length && run === launchRun && !steps.stopped; i++) {
+      const row = steps.rows.find(r => r.id === ids[i]);
+      await new Promise(up => go(row, i, up));
+      await pause(250);
+    }
+    launchOpen = false;
+    push();
+  }
   // Roblox windows of accounts deleted while playing: like the app, deleting doesn't close them, and they still count.
   let wikiFails = 0;
   let orphans = Number(params.get('others')) || 0; // ?others=1: a Roblox window Bloxkeep didn't open
@@ -588,8 +633,8 @@
     accounts: accounts.filter(a => a.state === 'running').map((a, i) => ({ id: a.id, ramMb: 780 + (i % 6) * 60 + Math.round(Math.random() * 30) })),
     robloxCount: accounts.filter(a => a.state === 'running').length + orphans,
     monitorCount: accounts.filter(a => a.state === 'running').length + orphans,
-    ...(params.has('farm') ? { totalMb: 27900 + Math.round(Math.random() * 200), systemMb: 64 * 1024, usedPct: 58, availableMb: 27 * 1024, cpuPct: 61, gpuPct: 47, pcCpuPct: 78, commitMb: 52 * 1024 }
-      : { totalMb: 1750 + Math.round(Math.random() * 40), systemMb: 32 * 1024, usedPct: 63, availableMb: 12 * 1024, cpuPct: 12, gpuPct: 34, pcCpuPct: 41, commitMb: 27 * 1024 }),
+    ...(params.has('farm') ? { totalMb: 27900 + Math.round(Math.random() * 200), systemMb: 64 * 1024, usedPct: 58, availableMb: 27 * 1024, cpuPct: 61, gpuPct: 47, pcGpuPct: 55, pcCpuPct: 78, commitMb: 52 * 1024 }
+      : { totalMb: 1750 + Math.round(Math.random() * 40), systemMb: 32 * 1024, usedPct: 63, availableMb: 12 * 1024, cpuPct: 12, gpuPct: 34, pcGpuPct: 38, pcCpuPct: 41, commitMb: 27 * 1024 }),
     // (?jitter: the PC's figures change every tick, 1-digit to 100, for the top bar's pill: its length must not move.)
     ...(params.has('jitter') ? { usedPct: [3, 59, 100, 8, 71, 11][Math.floor(Date.now() / 1500) % 6], pcCpuPct: [100, 7, 23, 88, 1, 45][Math.floor(Date.now() / 1500) % 6], gpuPct: [9, 100, 38, 4, 77, 11][Math.floor(Date.now() / 1500) % 6] } : {}),
     // (?cpu=6&ram=25&gpu=100: the PC's figures held at these.)
@@ -975,19 +1020,11 @@
           const ids = a.ids.filter(x => !accounts.find(y => y.id === x)?.banned);
           if (!ids.length && banned.length) throw new Error(banned.join('\n'));
           { const ask = launchAsks(ids.length, a.force); if (ask) return ask; }
-          for (const x of ids) {
-            const acc = accounts.find(y => y.id === x);
-            if (acc) acc.state = 'launching';
+          await openSteps(ids, a.appOnly ? null : Number(/(\d{5,})/.exec(a.placeInput || '')?.[1]) || 2753915549, acc => {
             emit('progress', { text: language === 'vi' ? `Đang mở ${acc ? shown(acc) : ''}…` : `Opening ${acc ? shown(acc) : ''}…` });
-            push();
-            await wait(900);
-          }
+          });
           emit('progress', { text: null });
-          setTimeout(() => {
-            accounts.forEach(x => { if (x.state === 'launching') { x.state = 'running'; x.session = { pid: 9, since: new Date().toISOString(), game: g(2753915549) }; } });
-            push();
-          }, 1500);
-          return { launched: ids.length, errors: banned, cancelled: false };
+          return { launched: launchSteps.rows.filter(r => ids.includes(r.id) && r.failed !== 'stopped').length, errors: banned, cancelled: launchSteps.stopped };
         }
         // Like the app: name and accounts required, a Job ID for "job", no server choice without a game.
         case 'savePreset': {
@@ -1109,7 +1146,12 @@
           if (r.launched) { p.lastRun = new Date().toISOString(); push(); }
           return { ...r, skipped };
         }
+        case 'cancelLaunch':
+          if (launchSteps) { launchSteps.stopped = true; launchSteps.rows.forEach(r => { if (!r.from) Object.assign(r, { failed: 'stopped', failedAt: new Date().toISOString() }); }); push(); }
+          return null;
+        case 'frontWindow': return null;
         case 'closeAccounts':
+          launchSteps?.rows.forEach(r => { if (a.ids.includes(r.id) && !r.done && !r.failed) { Object.assign(r, { failed: 'stopped', failedAt: new Date().toISOString() }); accounts.find(y => y.id === r.id).state = 'idle'; } });
           accounts.forEach(x => { if (a.ids.includes(x.id) && x.state === 'running') { x.state = 'idle'; x.session = null; } });
           push();
           return a.ids.length;

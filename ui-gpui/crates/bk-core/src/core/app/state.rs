@@ -257,6 +257,7 @@ impl App {
             // while a client, a launcher or the Store edition is still here, and Default opens that one (FallbackLauncher).
             roblox_installed: registry.0 || installs.direct || installs.store || installs.bloxstrap || installs.corestrap || installs.fishstrap || installs.voidstrap || !installs.others.is_empty(),
             launching: { self.controller.launch_cts.borrow().is_some() },
+            launch_steps: if open.is_none() { None } else { self.launch_steps_dto() },
             checking: self.controller.checking.get(),
             boot: if open.is_none() { None } else { self.controller.boot.borrow().as_ref().map(|b| BootDto { stage: b.stage.clone(), percent: b.percent }) },
             multi: MultiDto {

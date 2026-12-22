@@ -130,6 +130,10 @@ enum Act {
     Click(f32, f32),
     /// Pressed at x,y, slid to x2,y2 over that many ms, let go there.
     Drag(f32, f32, f32, f32, f32),
+    /// The same with the button never let go; what glides after it does so with the button down.
+    Hold(f32, f32, f32, f32, f32),
+    /// Another window comes in front (Windows' own message for it, to this window).
+    Away,
     Key(String),
     Type(String),
     Scroll(f32),
@@ -160,6 +164,8 @@ fn acts() -> Vec<(f32, Act)> {
                     "glide" if n.len() >= 3 => Act::Glide(n[0], n[1], n[2]),
                     "click" if n.len() >= 2 => Act::Click(n[0], n[1]),
                     "drag" if n.len() >= 5 => Act::Drag(n[0], n[1], n[2], n[3], n[4]),
+                    "hold" if n.len() >= 5 => Act::Hold(n[0], n[1], n[2], n[3], n[4]),
+                    "away" => Act::Away,
                     "key" => Act::Key(arg.trim().to_string()),
                     "type" => Act::Type(arg.to_string()),
                     "scroll" if !n.is_empty() => Act::Scroll(n[0]),
@@ -187,6 +193,7 @@ async fn frames(h: AnyWindowHandle, out: &std::path::Path, n: usize, bench: bool
     let mut next = 0;
     let (mut mx, mut my, mut down) = (-4000f32, -4000f32, false);
     let mut glide: Option<(f32, f32, f32, f32, f32, f32)> = None; // from x, y, to x, y, start, length
+    let mut keep = false;
     let mut held = false; // the glide under way is a drag: the left button is down until it ends
     let mut log = String::new();
     let mut times: Vec<(Duration, Duration, Duration)> = Vec::new();
@@ -249,7 +256,17 @@ async fn frames(h: AnyWindowHandle, out: &std::path::Path, n: usize, bench: bool
                     send(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: pos(mx, my), modifiers: Modifiers::default(), click_count: 1 }), cx);
                     down = true;
                 }
-                Act::Drag(x, y, x2, y2, d) => {
+                Act::Away => {
+                    let hwnd = cx.update_window(h, |_, window, _| crate::hwnd_of(window)).ok().flatten();
+                    if let Some(hwnd) = hwnd {
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_ACTIVATE};
+                        for active in [1, 0] {
+                            unsafe { PostMessageW(hwnd as _, WM_ACTIVATE, active, 0) };
+                        }
+                    }
+                }
+                Act::Drag(x, y, x2, y2, d) | Act::Hold(x, y, x2, y2, d) => {
+                    keep = matches!(act, Act::Hold(..));
                     (mx, my) = (*x, *y);
                     send(PlatformInput::MouseMove(MouseMoveEvent { position: pos(mx, my), pressed_button: None, modifiers: Modifiers::default() }), cx);
                     send(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: pos(mx, my), modifiers: Modifiers::default(), click_count: 1, first_mouse: false }), cx);
@@ -289,7 +306,7 @@ async fn frames(h: AnyWindowHandle, out: &std::path::Path, n: usize, bench: bool
             send(PlatformInput::MouseMove(MouseMoveEvent { position: point(px(mx), px(my)), pressed_button: held.then_some(MouseButton::Left), modifiers: Modifiers::default() }), cx);
             if k >= 1. {
                 glide = None;
-                if std::mem::take(&mut held) {
+                if !keep && std::mem::take(&mut held) {
                     send(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: point(px(mx), px(my)), modifiers: Modifiers::default(), click_count: 1 }), cx);
                 }
             }

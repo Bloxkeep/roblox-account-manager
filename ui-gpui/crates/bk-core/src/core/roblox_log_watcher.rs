@@ -68,6 +68,20 @@ impl ClientState {
     }
 }
 
+/// The first time a client's log said each of these since its last game start (`app`: since the client started), by the
+/// log's own clock: how far its launch has got (app/launch_steps.rs).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Marks {
+    /// Roblox's own window code is up (APP_MARK).
+    pub app: Option<Stamp>,
+    /// A server was given (its "Joining game" line).
+    pub server: Option<Stamp>,
+    /// Connected to it (CONNECTED_MARK).
+    pub joined: Option<Stamp>,
+    /// The server's address, for where it runs (ADDRESS_MARK).
+    pub address: Option<String>,
+}
+
 // Keep only typed data from the parser. A single read can contain the whole join, drop and recovery.
 // Never include a job id, kick text, account, URL, or the original line here.
 #[derive(Clone, Copy, PartialEq)]
@@ -178,6 +192,7 @@ pub(crate) struct Tail {
     pub(crate) roblox_idle: Option<Stamp>,
     /// When input last brought it back from idle.
     pub(crate) roblox_woke: Option<Stamp>,
+    pub(crate) marks: Marks,
     /// The clock on its last session line.
     session_ts: Option<f64>,
     /// Roblox's own words for error.log (see keep_line): lines that tell why a window ended, and the last few lines.
@@ -221,6 +236,7 @@ impl Tail {
             teleport_drop: None,
             roblox_idle: None,
             roblox_woke: None,
+            marks: Marks::default(),
             session_ts: None,
             said: VecDeque::new(),
             other: VecDeque::new(),
@@ -396,6 +412,10 @@ pub static REASON_WORDS: LazyLock<HashMap<&'static str, i32>> = LazyLock::new(||
     ])
 });
 
+/// Its app is up (1.4 to 2.3 s after the log's start in the logs measured), before any game.
+const APP_MARK: &str = "[FLog::SingleSurfaceApp] initializeWithAppStarter";
+/// The address of the server it was given, right after "Joining game".
+const ADDRESS_MARK: &str = "[FLog::Network] UDMUX Address = ";
 const CONNECTED_MARK: &str = "[FLog::Network] serverId:";
 // The game's words when it kicks a player, logged right before the disconnect (seen 2026-10-21 in 0.743):
 // "[FLog::CreatorError] Error: Server Kick Message: A fatal error occured. This may be from an internet issue.; Metadata: "
@@ -522,6 +542,11 @@ impl RobloxLogWatcher {
 
     pub fn state_of(&self, pid: i32) -> Option<ClientState> {
         self.tails.get(&pid).and_then(|t| t.state.clone())
+    }
+
+    /// How far its launch has got, by its log; nothing when the log isn't followed.
+    pub fn marks_of(&self, pid: i32) -> Marks {
+        self.tails.get(&pid).map(|t| t.marks.clone()).unwrap_or_default()
     }
 
     /// A newer Roblox client told it to close. These lookups are None when not logged (or the log isn't followed);
@@ -1264,6 +1289,7 @@ pub(crate) fn apply(tail: &mut Tail, line: &str) {
             teleport_started: previous.as_ref().and_then(|s| s.teleport_started),
             ..ClientState::new("joining", place, Some(join[1].to_string()), None, time_of(line))
         });
+        tail.marks.server = tail.marks.server.or(Some(time_of(line)));
         tail.own_start = false;
         tail.join_challenged = None;
         tail.in_game_check = None;
@@ -1279,14 +1305,22 @@ pub(crate) fn apply(tail: &mut Tail, line: &str) {
         // Bloxkeep's start is a window's first; a later one is the person picking a game on Roblox's screens after
         // leaving or a kick (seen 2026-10-19).
         tail.own_start = tail.state.is_some();
+        tail.marks = Marks { app: tail.marks.app, ..Marks::default() };
         let chosen = tail.state.as_ref().and_then(|s| s.chosen_place);
         tail.state = Some(ClientState { chosen_place: chosen, person_started: tail.own_start, ..ClientState::new("joining", None, None, None, time_of(line)) });
         tail.join_challenged = None;
         tail.in_game_check = None;
         tail.dropped_by_reason = false;
         tail.teleport_drop = None;
+    } else if line.contains(APP_MARK) {
+        tail.marks.app = tail.marks.app.or(Some(time_of(line)));
+    } else if let Some((_, rest)) = line.split_once(ADDRESS_MARK) {
+        if tail.marks.address.is_none() {
+            tail.marks.address = rest.split([',', ' ']).next().filter(|a| a.parse::<std::net::Ipv4Addr>().is_ok()).map(str::to_string);
+        }
     } else if line.contains(CONNECTED_MARK) {
         tail.connections += 1;
+        tail.marks.joined = tail.marks.joined.or(Some(time_of(line)));
         tail.teleport_drop = None;
         tail.dropped_by_reason = false;
         if let Some(joining) = tail.state.as_ref().filter(|s| s.status == "joining") {
