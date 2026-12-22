@@ -992,10 +992,23 @@ mod words_on_glass {
     /// the window draws it (1600 px, frosted), its glass where the picture is at its worst. Run with --nocapture.
     #[test]
     fn every_theme_reads() {
-        let mut fails = (0, 0);
         let ids = crate::theme::all_ids();
         // (A theme with a painting is looked at in both: its old picture shows until the painting is got.)
-        for (id, painted) in ids.iter().flat_map(|id| [(*id, false), (*id, true)]) {
+        let jobs: Vec<_> = ids.iter().flat_map(|id| [(*id, false), (*id, true)]).collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let fails = crate::threads::scope(|s| {
+            let workers: Vec<_> = (0..6).map(|_| s.spawn(|| looked_at(&jobs, &next))).collect();
+            workers.into_iter().map(|w| w.join().unwrap()).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+        });
+        println!("under 4.5 (text2 ok online warn bad): before {} after {}", fails.0, fails.1);
+        assert_eq!(fails.1, 0);
+    }
+
+    /// Takes the next of `jobs` (a theme, and whether its painting is meant) until none is left: how many of their
+    /// words don't read, before and after.
+    fn looked_at(jobs: &[(&'static str, bool)], next: &std::sync::atomic::AtomicUsize) -> (usize, usize) {
+        let mut fails = (0, 0);
+        while let Some(&(id, painted)) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
             let p = crate::theme::palette_of(id);
             let painting = p.backdrop.as_ref().and_then(|b| crate::effect::painting(&b.file)).filter(|_| painted);
             if painted && painting.is_none() {
@@ -1049,7 +1062,6 @@ mod words_on_glass {
             let f = |v: &[f32]| v.iter().map(|c| format!("{c:>5.2}")).collect::<Vec<_>>().join(" ");
             println!("{id:<18} {} {} before [{}]  after [{}]", if p.dark { "dark " } else { "light" }, if painting.is_some() { "painting" } else { "        " }, f(&before), f(&after));
         }
-        println!("under 4.5 (text2 ok online warn bad): before {} after {}", fails.0, fails.1);
-        assert_eq!(fails.1, 0);
+        fails
     }
 }
