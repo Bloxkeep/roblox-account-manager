@@ -1229,6 +1229,8 @@ pub struct PolychromeSprite {
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: crate::PaintMask,
     pub corner_radii: Corners<ScaledPixels>,
+    /// Bloxkeep: the part of the tile drawn over `bounds`, in its pixels from its corner (left, top, width, height).
+    pub cut: [f32; 4],
 }
 
 impl From<PolychromeSprite> for Primitive {

@@ -6460,6 +6460,7 @@ impl Window {
                 bounds,
                 corner_radii: Default::default(),
                 content_mask,
+                cut: [0., 0., tile.bounds.size.width.0 as f32, tile.bounds.size.height.0 as f32],
                 tile,
                 opacity,
             });
@@ -6630,44 +6631,28 @@ impl Window {
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
-        let sub_tile = if visible_bounds == image_bounds {
-            tile
+        // Bloxkeep: the part of the picture shown, in its own pixels and between them. It was rounded to whole ones: an
+        // enlarged picture cut by a box came out shifted by up to half of its own pixels, and read into the picture next
+        // to it in the atlas (a thin dark line at the cut).
+        let (tile_width, tile_height) = (tile.bounds.size.width.0 as f32, tile.bounds.size.height.0 as f32);
+        let cut = if visible_bounds == image_bounds {
+            [0., 0., tile_width, tile_height]
         } else {
-            let x_offset_ratio =
-                (visible_bounds.origin.x - image_bounds.origin.x) / image_bounds.size.width;
-            let y_offset_ratio =
-                (visible_bounds.origin.y - image_bounds.origin.y) / image_bounds.size.height;
-            let width_ratio = visible_bounds.size.width / image_bounds.size.width;
-            let height_ratio = visible_bounds.size.height / image_bounds.size.height;
-
-            let tile_origin_x = tile.bounds.origin.x.0;
-            let tile_origin_y = tile.bounds.origin.y.0;
-            let tile_width = tile.bounds.size.width.0;
-            let tile_height = tile.bounds.size.height.0;
-
-            let sub_origin_x = tile_origin_x + (x_offset_ratio * tile_width as f32).round() as i32;
-            let sub_origin_y = tile_origin_y + (y_offset_ratio * tile_height as f32).round() as i32;
-            let sub_width = (width_ratio * tile_width as f32).round() as i32;
-            let sub_height = (height_ratio * tile_height as f32).round() as i32;
-
-            let max_x = tile_origin_x + tile_width;
-            let max_y = tile_origin_y + tile_height;
-
-            let clamped_origin_x = sub_origin_x.clamp(tile_origin_x, max_x);
-            let clamped_origin_y = sub_origin_y.clamp(tile_origin_y, max_y);
-            let clamped_width = sub_width.min(max_x - clamped_origin_x).max(0);
-            let clamped_height = sub_height.min(max_y - clamped_origin_y).max(0);
-
-            AtlasTile {
-                bounds: Bounds {
-                    origin: point(
-                        DevicePixels(clamped_origin_x),
-                        DevicePixels(clamped_origin_y),
-                    ),
-                    size: size(DevicePixels(clamped_width), DevicePixels(clamped_height)),
-                },
-                ..tile
-            }
+            let sf = self.scale_factor();
+            let (width, height) = (image_bounds.size.width.0 * sf, image_bounds.size.height.0 * sf);
+            // (At its own size it stays on whole pixels, where it lies when nothing cuts it, so it stays sharp.)
+            let (left, top, across, down) = if (width - tile_width).abs() < 0.5 && (height - tile_height).abs() < 0.5 {
+                let whole = self.snap_bounds(image_bounds);
+                (whole.origin.x.0, whole.origin.y.0, 1., 1.)
+            } else {
+                (image_bounds.origin.x.0 * sf, image_bounds.origin.y.0 * sf, tile_width / width, tile_height / height)
+            };
+            let shown = visible_bounds_snapped;
+            let x0 = ((shown.origin.x.0 - left) * across).clamp(0., tile_width);
+            let y0 = ((shown.origin.y.0 - top) * down).clamp(0., tile_height);
+            let x1 = ((shown.origin.x.0 + shown.size.width.0 - left) * across).clamp(x0, tile_width);
+            let y1 = ((shown.origin.y.0 + shown.size.height.0 - top) * down).clamp(y0, tile_height);
+            [x0, y0, x1 - x0, y1 - y0]
         };
 
         let content_mask = self.snapped_content_mask();
@@ -6683,7 +6668,8 @@ impl Window {
             bounds: visible_bounds_snapped,
             content_mask,
             corner_radii,
-            tile: sub_tile,
+            tile,
+            cut,
             opacity,
         });
         Ok(())

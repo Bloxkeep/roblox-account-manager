@@ -796,6 +796,7 @@ impl D3D11Renderer {
                 bounds: s.bounds,
                 content_mask: s.content_mask.clone(),
                 corner_radii: s.corner_radii,
+                cut: [0., 0., s.tile.size.width.0 as f32, s.tile.size.height.0 as f32],
             }));
             self.pipelines.poly_sprites.update_buffer(&devices.device, &devices.device_context, &sprites)?;
         }

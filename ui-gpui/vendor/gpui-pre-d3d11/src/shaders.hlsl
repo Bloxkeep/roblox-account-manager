@@ -1417,6 +1417,8 @@ struct PolychromeSprite {
     Bounds bounds;
     ContentMask content_mask;
     Corners corner_radii;
+    // Bloxkeep: the part of the tile drawn, in its pixels from its corner (left, top, width, height).
+    float4 cut;
 };
 
 struct PolychromeSpriteFragmentInput {
@@ -1434,7 +1436,9 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     PolychromeSprite sprite = poly_sprites[sprite_id];
     ClippedVertex vertex = clip_to_mask(unit_vertex, sprite.bounds, sprite.content_mask);
     float4 device_position = to_device_position_impl(vertex.position);
-    float2 tile_position = to_tile_position(vertex.unit_vertex, sprite.tile);
+    float2 atlas_size;
+    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+    float2 tile_position = (float2(sprite.tile.bounds.origin) + sprite.cut.xy + vertex.unit_vertex * sprite.cut.zw) / atlas_size;
 
     PolychromeSpriteFragmentInput output;
     output.position = device_position;
