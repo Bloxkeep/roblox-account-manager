@@ -784,7 +784,7 @@ impl D3D11Renderer {
             sprites.extend_from_slice(&scene.polychrome_sprites);
             sprites.extend(scene.surfaces.iter().map(|s| PolychromeSprite {
                 order: s.order,
-                pad: 0,
+                turn: 0.,
                 tile: AtlasTile {
                     texture_id: AtlasTextureId { index: 0, kind: AtlasTextureKind::Polychrome },
                     tile_id: TileId(0),
@@ -796,6 +796,9 @@ impl D3D11Renderer {
                 bounds: s.bounds,
                 content_mask: s.content_mask.clone(),
                 corner_radii: s.corner_radii,
+                cut: [0., 0., s.tile.size.width.0 as f32, s.tile.size.height.0 as f32],
+                pixelated: false.into(),
+                pad: 0,
             }));
             self.pipelines.poly_sprites.update_buffer(&devices.device, &devices.device_context, &sprites)?;
         }

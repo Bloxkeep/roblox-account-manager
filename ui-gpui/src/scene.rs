@@ -26,6 +26,8 @@ struct Key {
     veil: Option<u32>,
     frost: u32,
     sat: u32,
+    /// Its painting (effect.rs) is on this PC, and is drawn in its place.
+    painted: bool,
 }
 
 /// Tiles kept before they are all let go (98 themes, a few sizes).
@@ -40,13 +42,14 @@ struct Scene {
     /// picture, when it was taken, and when the fade began (once the new theme's picture is drawn).
     fade: Option<(Arc<RenderImage>, std::time::Instant, Option<std::time::Instant>)>,
     /// The frosted picture's darkest and lightest parts, its mean, and the darkest and lightest parts of its top strip
-    /// and of its foot (`extremes`), for `reading_veil`, `carries_words`, `top_reads` and `foot_reads`.
-    extremes: Option<[f32; 7]>,
+    /// and of its foot (`extremes`), for `reading_veil`, `carries_words`, `top_reads` and `foot_reads`; last the
+    /// darkest and lightest marks where the top bar's words stand (`marks`).
+    extremes: Option<[f32; 9]>,
     drawing: Option<Key>,
     /// A theme's picture drawn ahead, while the mouse rests on its tile (`warm`): taken as it is picked, so the window
     /// changes at once instead of after the draw (the five scenes with a big blur take over a second at 2560 px), and
     /// the one being drawn so.
-    warm: Option<(Key, Arc<RenderImage>, Option<Arc<RenderImage>>, Option<[f32; 7]>)>,
+    warm: Option<(Key, Arc<RenderImage>, Option<Arc<RenderImage>>, Option<[f32; 9]>)>,
     warming: Option<Key>,
     /// When the picture drawn ahead was drawn: let go unpicked after WARM_KEEP.
     warm_at: Option<std::time::Instant>,
@@ -68,6 +71,8 @@ struct Scene {
     /// The parts that move on their own (parts.rs) of the pictures drawn split, by the picture drawn without them:
     /// kept while that picture is shown or drawn ahead, let go with it (`sweep_layers`).
     layers: Vec<(gpui_kit::ImageId, Arc<Layers>)>,
+    /// The pictures drawn from a theme's painting: its own parts live over them (effect.rs), not the old picture's.
+    paintings: Vec<gpui_kit::ImageId>,
 }
 
 impl Global for Scene {}
@@ -168,7 +173,16 @@ pub fn layer(window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> 
         }
     };
     // An animated theme: its moving things over the picture, kept drawing while the window is in use.
-    let moving = crate::live::of(&b.file).filter(|_| b.video.is_none());
+    // (A theme's painting brings its own parts; the page's lights and petals still go over it.)
+    let painting = crate::effect::painting(&b.file);
+    if let Some(id) = painting
+        && crate::effect::stand(id) != bk_base::packs::Stand::Here
+    {
+        crate::effect::wear(id);
+    }
+    let s = cx.default_global::<Scene>();
+    let painting = painting.filter(|_| s.shown.as_ref().is_some_and(|(k, p, _)| k.file == b.file && s.paintings.contains(&p.id)));
+    let moving = crate::live::of(&b.file).filter(|id| b.video.is_none() && !(painting.is_some() && crate::live::part_of_picture(id)));
     if cx.default_global::<Scene>().ticker.as_ref().map(|(id, _)| *id) != moving {
         crate::live::stop();
         let ticker = moving.map(|id| (id, crate::live::ticker(window, cx)));
@@ -185,10 +199,11 @@ pub fn layer(window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> 
             // A redrawn picture's moving parts under the theme's wash, as the rest of that picture: over it, its clouds
             // drifted brighter than the still sky through the page's headings and the glass's words, which were read
             // against the washed picture (carries_words, reading_veil).
-            .when_some(moving.filter(|id| crate::live::part_of_picture(id)), |d, id| d.child(crate::live::layer(id)))
+            .when_some(moving.filter(|id| crate::live::part_of_picture(id)), |d, id| d.child(crate::live::layer(id, None)))
+            .when_some(painting, |d, id| d.child(crate::effect::behind(id)).when_some(b.veil, |d, v| d.child(div().absolute().inset_0().bg(v))))
             .child(div().absolute().inset_0().bg(b.wash))
             // (Over the wash: the page's canvas was over the picture and its tint, lights stay bright.)
-            .when_some(moving.filter(|id| !crate::live::part_of_picture(id)), |d, id| d.child(crate::live::layer(id)))
+            .when_some(moving.filter(|id| !crate::live::part_of_picture(id)), |d, id| d.child(crate::live::layer(id, painting)))
             .into_any_element(),
     )
 }
@@ -239,6 +254,10 @@ pub fn layers(cx: &App) -> Option<Arc<Layers>> {
 /// Lets go of the moving parts whose picture is neither shown nor drawn ahead any more.
 fn sweep_layers(window: &mut Window, cx: &mut Context<Root>) {
     let s = cx.default_global::<Scene>();
+    if !s.paintings.is_empty() {
+        let (shown, warm) = (s.shown.as_ref().map(|(_, p, _)| p.id), s.warm.as_ref().map(|(_, p, ..)| p.id));
+        s.paintings.retain(|id| Some(*id) == shown || Some(*id) == warm);
+    }
     if s.layers.is_empty() {
         return;
     }
@@ -326,12 +345,18 @@ fn wanted(b: &Backdrop, window: &Window) -> Key {
         veil: b.veil.map(pack),
         frost: b.frost.map_or(0, |(r, _)| (r * scale).round().max(1.) as u32),
         sat: b.frost.map_or(100, |(_, s)| (s * 100.).round() as u32),
+        painted: crate::effect::painting(&b.file).is_some_and(|id| crate::effect::stand(id) == bk_base::packs::Stand::Here),
     }
 }
 
 /// The same picture as `b` (maybe at another size: it shows, cut by the window as the other will be, until that
 /// one is drawn).
 fn alike(a: &Key, b: &Key) -> bool {
+    a.painted == b.painted && stands_in(a, b)
+}
+
+/// The same theme's picture as `b`, its painting or not: shown until the one wanted is drawn.
+fn stands_in(a: &Key, b: &Key) -> bool {
     a.file == b.file && a.whole == b.whole && a.blur == b.blur && a.veil == b.veil && a.frost == b.frost && a.sat == b.sat
 }
 
@@ -352,7 +377,7 @@ fn frost_under(r: Corners<Pixels>, pane: Hsla, window: &Window, cx: &App) -> Opt
     let b = crate::theme::backdrop()?;
     b.frost?;
     let key = wanted(&b, window);
-    let frosted = cx.try_global::<Scene>()?.shown.as_ref().filter(|(k, _, _)| alike(k, &key))?.2.clone()?;
+    let frosted = cx.try_global::<Scene>()?.shown.as_ref().filter(|(k, _, _)| stands_in(k, &key))?.2.clone()?;
     let wash = b.wash;
     // Under the panel's own fill (clear with glass on the blocks only), as much more of the theme's ground as its words
     // need on this picture: a custom theme's glass is as thin as its fade says, and at a low fade over a light picture
@@ -399,14 +424,10 @@ pub fn on_page(on: bool) -> AnyElement {
 /// and the lightest of its 16×9 fields, each field its dots' mean; and the mean of them all. A block of glass is
 /// about a field's size, so the lightest field is the worst ground white words can meet on it. Then the same two of
 /// the top row of fields alone (what the top bar stands on), and of the last row (the lock screen's foot line).
-fn extremes(pic: &image::RgbaImage) -> [f32; 7] {
+fn extremes(pic: &image::RgbaImage) -> [f32; 9] {
     const COLS: u32 = 16;
     const ROWS: u32 = 9;
     let (w, h) = pic.dimensions();
-    let lin = |v: u8| {
-        let v = v as f32 / 255.;
-        if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    };
     let (mut low, mut high, mut all, mut fields) = (1f32, 0f32, 0f32, 0u32);
     let (mut top_low, mut top_high) = (1f32, 0f32);
     let (mut foot_low, mut foot_high) = (1f32, 0f32);
@@ -418,9 +439,7 @@ fn extremes(pic: &image::RgbaImage) -> [f32; 7] {
             // (Every fourth dot each way: the picture is blurred, its neighbours say the same.)
             for y in (y0..y1).step_by(4) {
                 for x in (x0..x1).step_by(4) {
-                    // (As GPUI keeps pictures: blue, green, red.)
-                    let p = pic.get_pixel(x, y).0;
-                    sum += 0.0722 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.2126 * lin(p[2]);
+                    sum += luminance(pic.get_pixel(x, y).0);
                     n += 1;
                 }
             }
@@ -438,7 +457,43 @@ fn extremes(pic: &image::RgbaImage) -> [f32; 7] {
             }
         }
     }
-    [low.min(high), high, if fields > 0 { all / fields as f32 } else { high }, top_low.min(top_high), top_high, foot_low.min(foot_high), foot_high]
+    [low.min(high), high, if fields > 0 { all / fields as f32 } else { high }, top_low.min(top_high), top_high, foot_low.min(foot_high), foot_high, 1., 0.]
+}
+
+/// A dot's luminance, 0 to 1, as WCAG's contrast takes it. (As GPUI keeps pictures: blue, green, red.)
+fn luminance(dot: [u8; 4]) -> f32 {
+    let lin = |v: u8| {
+        let v = v as f32 / 255.;
+        if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.0722 * lin(dot[0]) + 0.7152 * lin(dot[1]) + 0.2126 * lin(dot[2])
+}
+
+/// The darkest and the lightest marks of a picture where the top bar's words and buttons stand (its two ends): of
+/// squares as high as the bar, what a twelfth of the square's dots are darker than, and lighter than. The words stand
+/// on the picture itself there, not on the frosted one `extremes` looks at, where a dark scar in pale bark is gone.
+/// A star or a snowflake is too small to count.
+fn marks(pic: &image::RgbaImage) -> (f32, f32) {
+    let (w, h) = pic.dimensions();
+    let side = (h * 6 / 100).max(4).min(h);
+    let (mut low, mut high) = (1f32, 0f32);
+    for x0 in (0..w.saturating_sub(side)).step_by((side / 2).max(1) as usize) {
+        if x0 > w / 10 && x0 < w * 62 / 100 {
+            continue;
+        }
+        let mut dots: Vec<f32> = (0..side).flat_map(|y| (x0..x0 + side).map(move |x| (x, y))).map(|(x, y)| luminance(pic.get_pixel(x, y).0)).collect();
+        dots.sort_by(f32::total_cmp);
+        let few = dots.len() / 12;
+        (low, high) = (low.min(dots[few]), high.max(dots[dots.len() - 1 - few]));
+    }
+    (low, high)
+}
+
+/// A painting's `marks` as a window of `w`×`h` cuts it, from its small still: that has its living parts too, and marks
+/// as large as a letter are still in it.
+fn painting_marks(still: &[u8], file: &str, w: u32, h: u32, under: gpui_kit::Rgba, veil: Option<gpui_kit::Rgba>) -> Option<(f32, f32)> {
+    let (pic, _) = draw(still, file, true, (w / 4).max(1), (h / 4).max(1), 0, under, veil)?;
+    Some(marks(&pic))
 }
 
 /// A grey of luminance `lum`, standing for the picture where it is that light.
@@ -448,32 +503,51 @@ fn grey_of(lum: f32) -> Hsla {
 }
 
 /// Whether the theme's words read on the picture's top strip under the theme's wash alone (4.5:1 against its worst
-/// part): the top bar stands there with nothing under it. True until the picture is drawn and on a theme without one.
+/// part), and on a painting stand clear of its marks there (`clear_of_marks`): the top bar stands there with nothing
+/// under it. True until the picture is drawn and on a theme without one.
 pub fn top_reads(cx: &App) -> bool {
-    strip_reads(3, cx)
+    use crate::theme::{TEXT, TEXT_2, c};
+    let Some(b) = crate::theme::backdrop() else { return true };
+    let Some(e) = cx.try_global::<Scene>().and_then(|s| s.extremes) else { return true };
+    strip_reads(3, TEXT, cx) && clear_of_marks([c(TEXT), c(TEXT_2)], b.wash, &e, crate::theme::light())
 }
 
-/// The same for the picture's foot: the lock screen's line of who this is stands there.
+/// The words' contrast with the worst of the marks under the top bar (`extremes`' last two), under the theme's wash.
+fn over_marks(words: Hsla, wash: Hsla, e: &[f32; 9], light: bool) -> f32 {
+    crate::theme::contrast(words, crate::theme::over(wash, grey_of(if light { e[7] } else { e[8] })))
+}
+
+/// The theme's words stand 4.5:1 clear of those marks, and its second words, which the bar is written and its icons
+/// drawn in, 3:1.
+fn clear_of_marks([words, second]: [Hsla; 2], wash: Hsla, e: &[f32; 9], light: bool) -> bool {
+    over_marks(words, wash, e, light) >= 4.5 && over_marks(second, wash, e, light) >= 3.
+}
+
+/// The same for the picture's foot: the lock screen's line of who this is stands there, in the quiet colour.
 pub fn foot_reads(cx: &App) -> bool {
-    strip_reads(5, cx)
+    strip_reads(5, crate::theme::MUTED, cx)
 }
 
-/// `at`: where in `extremes` the strip's darkest part is (its lightest follows).
-fn strip_reads(at: usize, cx: &App) -> bool {
-    use crate::theme::{TEXT, c, contrast, over};
+/// `at`: where in `extremes` the strip's darkest part is (its lightest follows); `words`: the colour written there.
+fn strip_reads(at: usize, words: u32, cx: &App) -> bool {
+    use crate::theme::{c, contrast, over};
     let Some(b) = crate::theme::backdrop() else { return true };
     let Some(e) = cx.try_global::<Scene>().and_then(|s| s.extremes) else { return true };
     let worst = if crate::theme::light() { e[at] } else { e[at + 1] };
-    contrast(c(TEXT), over(b.wash, grey_of(worst))) >= 4.5
+    contrast(c(words), over(b.wash, grey_of(worst))) >= 4.5
 }
 
 /// The top bar's glass, where its words don't read on the picture (`top_reads`): the frosted picture and what its
-/// words need of the theme's ground, round at its foot. None where they read, and where the theme frosts nothing.
+/// words need of the theme's ground, round at its foot; on a theme that frosts nothing (its panels let its living
+/// things show through) the panels' own ground. None where they read.
 pub fn top_glass(window: &Window, cx: &App) -> Option<AnyElement> {
     if top_reads(cx) {
         return None;
     }
     let foot = px(crate::theme::R_M);
+    if crate::theme::backdrop()?.frost.is_none() {
+        return Some(div().absolute().inset_0().rounded_b(foot).bg(crate::theme::c(crate::theme::PANEL)).into_any_element());
+    }
     frost_under(Corners { top_left: px(0.), top_right: px(0.), bottom_left: foot, bottom_right: foot }, Hsla::transparent_black(), window, cx)
 }
 
@@ -577,7 +651,7 @@ pub fn frost_lazy(r: Corners<Pixels>, pane: impl Fn(bool) -> Hsla + 'static) -> 
 /// The picture for `key`: kept, or being drawn (the last one meanwhile when it is the same file at another size).
 fn picture(key: Key, b: &Backdrop, window: &mut Window, cx: &mut Context<Root>) -> Option<Arc<RenderImage>> {
     let s = cx.default_global::<Scene>();
-    let same_file = s.shown.as_ref().filter(|(k, _, _)| alike(k, &key)).map(|(_, p, _)| p.clone());
+    let same_file = s.shown.as_ref().filter(|(k, _, _)| stands_in(k, &key)).map(|(_, p, _)| p.clone());
     // (The one kept is this picture at this size or a bigger one: shown as it is, the window cuts it. Made small
     // again after being big, the window asks for nothing.)
     if s.shown.as_ref().is_some_and(|(k, _, _)| alike(k, &key) && k.w >= key.w && k.h >= key.h) {
@@ -613,10 +687,11 @@ fn picture(key: Key, b: &Backdrop, window: &mut Window, cx: &mut Context<Root>) 
                 s.drawing = None;
                 // (Kept even when another size is wanted by now: it shows, stretched, until that one is drawn.)
                 let old = match drawn {
-                    Some((p, f, extremes, layers)) => {
+                    Some((p, f, extremes, layers, painted)) => {
                         s.failed = None;
                         s.extremes = extremes;
                         let p = Arc::new(p);
+                        s.paintings.extend(painted.then_some(p.id));
                         if let Some(l) = layers {
                             s.layers.push((p.id, Arc::new(l)));
                         }
@@ -676,9 +751,10 @@ pub fn warm(id: &str, window: &mut Window, cx: &mut Context<Root>) {
         let _ = this.update_in(cx, |_, window, cx| {
             let s = cx.default_global::<Scene>();
             s.warming = None;
-            let Some((p, f, extremes, layers)) = drawn else { return };
+            let Some((p, f, extremes, layers, painted)) = drawn else { return };
             s.warm_at = Some(std::time::Instant::now());
             let p = Arc::new(p);
+            s.paintings.extend(painted.then_some(p.id));
             if let Some(l) = layers {
                 s.layers.push((p.id, Arc::new(l)));
             }
@@ -703,7 +779,7 @@ pub fn thumb(file: &str, under: Hsla, veil: Option<Hsla>, w: u32, h: u32, cx: &m
     if file.is_empty() {
         return None;
     }
-    let key = Key { file: file.to_string(), whole: false, w, h, blur: 0, veil: veil.map(pack), frost: 0, sat: 100 };
+    let key = Key { file: file.to_string(), whole: false, w, h, blur: 0, veil: veil.map(pack), frost: 0, sat: 100, painted: false };
     let s = cx.default_global::<Scene>();
     if let Some(kept) = s.thumbs.get(&key) {
         return kept.clone();
@@ -731,7 +807,7 @@ pub fn thumb(file: &str, under: Hsla, veil: Option<Hsla>, w: u32, h: u32, cx: &m
 
 /// A theme picture `thumb` drew already, read without asking for one (from a box's builder, which has no Context<Root>).
 pub fn thumb_kept(file: &str, veil: Option<Hsla>, w: u32, h: u32, cx: &App) -> Option<Arc<RenderImage>> {
-    let key = Key { file: file.to_string(), whole: false, w, h, blur: 0, veil: veil.map(pack), frost: 0, sat: 100 };
+    let key = Key { file: file.to_string(), whole: false, w, h, blur: 0, veil: veil.map(pack), frost: 0, sat: 100, painted: false };
     cx.try_global::<Scene>()?.thumbs.get(&key).cloned().flatten()
 }
 
@@ -742,7 +818,7 @@ fn pack(h: Hsla) -> u32 {
 }
 
 /// The picture drawn on the background executor: the file read (a user's picture from disk) and drawn there.
-fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) -> Task<Option<(RenderImage, Option<RenderImage>, Option<[f32; 7]>, Option<Layers>)>> {
+fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) -> Task<Option<(RenderImage, Option<RenderImage>, Option<[f32; 9]>, Option<Layers>, bool)>> {
     let user = if crate::theme::scene_bytes(&key.file).is_none() { crate::images::user(&key.file) } else { None };
     let (under, veil) = (under.to_rgb(), veil.map(|v| v.to_rgb()));
     let keep = cx.default_global::<Scene>().keep_pixels;
@@ -753,17 +829,37 @@ fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) 
     cx.background_executor().spawn(async move {
         #[cfg(feature = "core")]
         let started = std::time::Instant::now();
-        let bytes: std::borrow::Cow<'static, [u8]> = match crate::theme::scene_bytes(&key.file) {
-            Some(b) => b.into(),
-            None => std::fs::read(user?).ok()?.into(),
+        // (Its painting: small for a tile, whole from its pack behind the window. The veil goes over the living parts
+        // too, so there the window lays it, and the glass's copy is given it here.)
+        let painting = crate::effect::painting(&key.file);
+        let whole = painting.filter(|_| key.whole).and_then(crate::effect::whole_still);
+        let painted = whole.is_some();
+        let bytes: std::borrow::Cow<'static, [u8]> = match (whole, painting.filter(|_| !key.whole).and_then(crate::effect::still)) {
+            (Some(b), _) => b.into(),
+            (None, Some(b)) => b.into(),
+            _ => match crate::theme::scene_bytes(&key.file) {
+                Some(b) => b.into(),
+                None => std::fs::read(user?).ok()?.into(),
+            },
         };
-        let (pic, split) = draw(&bytes, &key.file, key.whole, key.w, key.h, key.blur, under, veil)?;
+        let (pic, split) = draw(&bytes, &key.file, key.whole, key.w, key.h, key.blur, under, veil.filter(|_| !painted))?;
+        let late = veil.filter(|_| painted);
         // (A picture drawn split is frosted whole: the glass shows its grass too.)
         let frosted = (key.frost > 0).then(|| match &split {
-            Some(parts) => frosted(&parts.whole(&pic), key.frost, key.sat as f32 / 100.),
-            None => frosted(&pic, key.frost, key.sat as f32 / 100.),
+            Some(parts) => frosted(&parts.whole(&pic), key.frost, key.sat as f32 / 100., late),
+            None => frosted(&pic, key.frost, key.sat as f32 / 100., late),
         });
-        let extremes = frosted.as_ref().map(extremes);
+        // (A theme that frosts nothing is measured as it is: its top bar and its foot need to read too.)
+        let mut extremes = Some(match (&frosted, &split) {
+            (Some(f), _) => extremes(f),
+            (None, Some(parts)) => extremes(&parts.whole(&pic)),
+            (None, None) => extremes(&pic),
+        });
+        if let (Some(e), Some(still)) = (extremes.as_mut(), painting.filter(|_| painted).and_then(crate::effect::still)) {
+            if let Some((low, high)) = painting_marks(still, &key.file, key.w, key.h, under, late) {
+                (e[7], e[8]) = (low, high);
+            }
+        }
         // (A slow one is said: the fade waits for it, and a pick that waits long is felt.)
         #[cfg(feature = "core")]
         if key.whole && started.elapsed() >= std::time::Duration::from_millis(1200) {
@@ -775,6 +871,7 @@ fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) 
             frosted.map(|f| done(RenderImage::new(vec![image::Frame::new(f)]), if keep { "theme frost (kept)" } else { "theme frost" })),
             extremes,
             split.map(|parts| parts.into_layers(|p, what| Arc::new(done(RenderImage::new(vec![image::Frame::new(p)]), what)))),
+            painted,
         ))
     })
 }
@@ -789,7 +886,8 @@ fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) 
 ///
 /// A picture with parts that move on their own (parts.rs), drawn whole and sharp, comes without them, and they with it.
 fn draw(bytes: &[u8], file: &str, whole: bool, w: u32, h: u32, blur: u32, under: Rgba, veil: Option<Rgba>) -> Option<(image::RgbaImage, Option<parts::Px>)> {
-    let svg = file.to_ascii_lowercase().ends_with(".svg");
+    // (By what is in it: a painting comes under its theme's file name.)
+    let svg = file.to_ascii_lowercase().ends_with(".svg") && !bytes.starts_with(b"RIFF");
     let mut split = None;
     // The size drawn: `w`×`h`, or the whole picture's at the scale `s` that covers them.
     let drawn = |sw: f32, sh: f32, s: f32| -> (u32, u32) {
@@ -927,12 +1025,21 @@ fn blur_shrink(g: &resvg::usvg::Group, t: resvg::tiny_skia::Transform) -> Option
 /// standard deviation) and saturated (CSS saturate's matrix; 1 = as is). Blurred small and kept small: a strong blur
 /// at full size would take seconds, it has no detail left to lose, and the graphics card stretches it as it draws it
 /// (brought back up to the window's size it took ~20 MB of memory for the same look; placed by its shape alone, `frost`).
-fn frosted(pic: &image::RgbaImage, sigma: u32, sat: f32) -> image::RgbaImage {
+fn frosted(pic: &image::RgbaImage, sigma: u32, sat: f32, veil: Option<Rgba>) -> image::RgbaImage {
     let (w, h) = pic.dimensions();
     let f = (sigma / 3).clamp(1, 8);
     let (sw, sh) = ((w / f).max(1), (h / f).max(1));
     let small = image::imageops::resize(pic, sw, sh, image::imageops::FilterType::Triangle);
     let mut small = image::imageops::fast_blur(&small, (sigma as f32 / f as f32).max(0.5));
+    if let Some(v) = veil {
+        let to = [v.b, v.g, v.r].map(|c| c.clamp(0., 1.) * 255.);
+        let a = v.a.clamp(0., 1.);
+        for p in small.pixels_mut() {
+            for (c, to) in p.0.iter_mut().zip(to) {
+                *c = (*c as f32 * (1. - a) + to * a).round() as u8;
+            }
+        }
+    }
     if (sat - 1.).abs() > 0.001 {
         let m = [
             [0.213 + 0.787 * sat, 0.715 - 0.715 * sat, 0.072 - 0.072 * sat],
@@ -959,22 +1066,54 @@ mod words_on_glass {
     /// the window draws it (1600 px, frosted), its glass where the picture is at its worst. Run with --nocapture.
     #[test]
     fn every_theme_reads() {
+        let ids = crate::theme::every_id();
+        // (A theme with a painting is looked at in both: its old picture shows until the painting is got.)
+        let jobs: Vec<_> = ids.iter().flat_map(|id| [(*id, false), (*id, true)]).collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let fails = crate::threads::scope(|s| {
+            let workers: Vec<_> = (0..6).map(|_| s.spawn(|| looked_at(&jobs, &next))).collect();
+            workers.into_iter().map(|w| w.join().unwrap()).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+        });
+        println!("under 4.5 (text2 ok online warn bad): before {} after {}", fails.0, fails.1);
+        assert_eq!(fails.1, 0);
+    }
+
+    /// Takes the next of `jobs` (a theme, and whether its painting is meant) until none is left: how many of their
+    /// words don't read, before and after.
+    fn looked_at(jobs: &[(&'static str, bool)], next: &std::sync::atomic::AtomicUsize) -> (usize, usize) {
         let mut fails = (0, 0);
-        for id in crate::theme::all_ids() {
+        while let Some(&(id, painted)) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
             let p = crate::theme::palette_of(id);
+            let painting = p.backdrop.as_ref().and_then(|b| crate::effect::painting(&b.file)).filter(|_| painted);
+            if painted && painting.is_none() {
+                continue;
+            }
             let ground = match &p.backdrop {
                 None => over(p.get(crate::theme::RAISED), Hsla { a: 1., ..over(p.get(crate::theme::PANEL), p.get(crate::theme::GROUND)) }),
                 Some(b) if b.video.is_none() && !b.file.is_empty() => {
-                    let Some(bytes) = crate::theme::scene_bytes(&b.file) else { continue };
-                    let Some((pic, split)) = draw(bytes, &b.file, true, 1600, 1000, b.blur.round() as u32, b.under.to_rgb(), b.veil.map(|v| v.to_rgb())) else { continue };
+                    // (Its painting whole where its pack is on this PC, else the small one the app carries.)
+                    let bytes = match painting {
+                        Some(id) => crate::effect::whole_still(id).map(std::borrow::Cow::from).or(crate::effect::still(id).map(std::borrow::Cow::from)),
+                        None => crate::theme::scene_bytes(&b.file).map(std::borrow::Cow::from),
+                    };
+                    let Some(bytes) = bytes else { continue };
+                    let veil = b.veil.map(|v| v.to_rgb());
+                    let late = veil.filter(|_| painting.is_some());
+                    let Some((pic, split)) = draw(&bytes, &b.file, true, 1600, 1000, b.blur.round() as u32, b.under.to_rgb(), veil.filter(|_| painting.is_none())) else { continue };
                     let pic = match split {
                         Some(parts) => parts.whole(&pic),
                         None => pic,
                     };
                     let e = match b.frost {
-                        Some((r, sat)) => extremes(&frosted(&pic, r.round().max(1.) as u32, sat)),
+                        Some((r, sat)) => extremes(&frosted(&pic, r.round().max(1.) as u32, sat, late)),
                         None => extremes(&pic),
                     };
+                    if let Some((low, high)) = painting.and_then(crate::effect::still).and_then(|s| super::painting_marks(s, &b.file, 1600, 1000, b.under.to_rgb(), late)) {
+                        let mut m = e;
+                        (m[7], m[8]) = (low, high);
+                        let strip = contrast(p.get(TEXT), over(b.wash, grey_of(if !p.dark { e[3] } else { e[4] })));
+                        println!("{id:<18} top bar: strip {strip:>5.2} (4.5)  marks {:>5.2} (4.5) {:>5.2} (3)", super::over_marks(p.get(TEXT), b.wash, &m, !p.dark), super::over_marks(p.get(TEXT_2), b.wash, &m, !p.dark));
+                    }
                     let picture = grey_of(if !p.dark { e[0] } else { e[1] });
                     let pane = p.get(crate::theme::PANEL);
                     let ground = Hsla { a: 1., ..b.wash };
@@ -1001,9 +1140,8 @@ mod words_on_glass {
             fails.0 += bad(&before);
             fails.1 += bad(&after);
             let f = |v: &[f32]| v.iter().map(|c| format!("{c:>5.2}")).collect::<Vec<_>>().join(" ");
-            println!("{id:<18} {} before [{}]  after [{}]", if p.dark { "dark " } else { "light" }, f(&before), f(&after));
+            println!("{id:<18} {} {} before [{}]  after [{}]", if p.dark { "dark " } else { "light" }, if painting.is_some() { "painting" } else { "        " }, f(&before), f(&after));
         }
-        println!("under 4.5 (text2 ok online warn bad): before {} after {}", fails.0, fails.1);
-        assert_eq!(fails.1, 0);
+        fails
     }
 }

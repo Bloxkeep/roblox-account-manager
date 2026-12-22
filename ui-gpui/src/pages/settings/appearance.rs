@@ -333,7 +333,9 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
         popular.iter().map(|(id, n)| (*id, Some(*n))).collect()
     } else {
         // (Bloxkeep's own picture themes are among them, after the web page's.)
-        crate::theme::group_ids(shown_group).into_iter().map(|id| (id, None)).collect()
+        // (A theme no longer offered stays in its group while it is the one in use.)
+        let kept = crate::theme::retired(&cur).filter(|id| crate::theme::group_of(id) == Some(shown_group));
+        crate::theme::group_ids(shown_group).into_iter().chain(kept).map(|id| (id, None)).collect()
     };
     // (The card's own margins and border off its column.)
     let card = if wide { (room - super::SETTINGS_GAP) / 2. } else { room };
@@ -348,9 +350,12 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
     if cur == "system" {
         // Which theme for Windows' light apps and which for its dark ones (VS Code keeps a preferred light and a
         // preferred dark theme the same way).
+        let kept: std::collections::BTreeSet<_> = [&root.state.theme_light, &root.state.theme_dark].into_iter().filter_map(|id| crate::theme::retired(id)).collect();
         let all: Vec<(String, String, bool)> = known_ids
             .iter()
-            .filter(|id| !matches!(**id, "system" | "custom"))
+            .copied()
+            .chain(kept)
+            .filter(|id| !matches!(*id, "system" | "custom"))
             .map(|id| (id.to_string(), root.tr(&format!("theme.{id}")), false))
             .collect();
         let (light, dark) = (root.state.theme_light.clone(), root.state.theme_dark.clone());
@@ -476,6 +481,8 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
         }
         _ => mini(&palette_of(id), false, cx),
     };
+    // (Its painting: got when it is picked, the old picture showing until then.)
+    let painting = palette_of(id).backdrop.and_then(|b| crate::effect::painting(&b.file)).filter(|_| id != "custom");
     div()
         .id(("ap-tile", i))
         .w(px(tile_w))
@@ -493,7 +500,8 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
                 .border_1()
                 .border_color(if on { c(FACE) } else { ca(WHITE, 0.14) })
                 .child(picture)
-                .when(on, |d| d.child(tick_mark(20.).absolute().top(px(6.)).right(px(6.)))),
+                .when(on, |d| d.child(tick_mark(20.).absolute().top(px(6.)).right(px(6.))))
+                .children(painting.and_then(|p| crate::pages::profile::closet::tile_get(root, p))),
         )
         .child(
             div()
@@ -516,6 +524,10 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
             }
         }))
         .on_click(cx.listener(move |r, _, _, cx| {
+            // (Pressed again where its painting didn't come: tried again.)
+            if let Some(p) = painting {
+                crate::effect::get_now(p);
+            }
             if current(r) != id {
                 pick(r, id, cx);
             }

@@ -59,7 +59,8 @@ pub const RINGS: [&str; 27] = [
 ];
 
 /// The rooms: a picture of a room behind the profile, in the banner's place: still ones drawn as scenes/room-<id>.svg,
-/// moving pixel ones as scenes/pixel/room-<id>.png (pixel_room.rs). "roblox" is
+/// moving pixel ones as scenes/pixel/room-<id>.png (pixel_room.rs); the painted ones aren't listed here (`room_ids`).
+/// "roblox" is
 /// the avatar background they put on in Roblox (Roblox's, seen everywhere): offered only to an account that has one.
 pub const ROOMS: [&str; 13] = ["none", "roblox", "attic", "cabin", "arcade", "space", "aquarium", "closet", "bedroom", "gaming", "library", "cafe", "greenhouse"];
 
@@ -115,6 +116,11 @@ fn known(list: &[&'static str], v: Option<&str>) -> Option<&'static str> {
     v.and_then(|v| list.iter().copied().find(|t| *t == v))
 }
 
+/// Every room id: these, then the painted rooms (effect/room.rs).
+pub fn room_ids() -> Vec<&'static str> {
+    ROOMS.iter().copied().chain(crate::effect::rooms()).collect()
+}
+
 /// Every theme id: the drawn themes, then the effects (scenes/effects).
 pub fn theme_ids() -> Vec<&'static str> {
     THEMES.iter().map(|t| t.0).chain(crate::effect::ids()).collect()
@@ -126,7 +132,7 @@ pub fn pick(user: i64) -> Pick {
         let mut it = v.split('|');
         let theme = known(&theme_ids(), it.next()).unwrap_or("none");
         let ring = known(&RINGS, it.next()).unwrap_or("none");
-        let room = known(&ROOMS, it.next()).unwrap_or("none");
+        let room = known(&room_ids(), it.next()).unwrap_or("none");
         return Pick { theme, ring, room, season: false };
     }
     let kept = crate::prefs::get(&format!("profileDeco:{user}"));
@@ -136,9 +142,23 @@ pub fn pick(user: i64) -> Pick {
     Pick {
         theme: known(&theme_ids(), kept.get("theme").and_then(|v| v.as_str())).unwrap_or("none"),
         ring: known(&RINGS, kept.get("ring").and_then(|v| v.as_str())).unwrap_or("none"),
-        room: known(&ROOMS, kept.get("room").and_then(|v| v.as_str())).unwrap_or("none"),
+        room: known(&room_ids(), kept.get("room").and_then(|v| v.as_str())).unwrap_or("none"),
         season: kept.get("season").and_then(|v| v.as_bool()).unwrap_or(false),
     }
+}
+
+/// What any account here wears of the themes and rooms, each once.
+pub fn worn() -> Vec<&'static str> {
+    let (themes, rooms) = (theme_ids(), room_ids());
+    let word = |v: &serde_json::Value, k: &str| v.get(k).and_then(|t| t.as_str()).map(str::to_owned);
+    let mut out: Vec<&'static str> = crate::prefs::starting("profileDeco:")
+        .iter()
+        .flat_map(|v| [known(&themes, word(v, "theme").as_deref()), known(&rooms, word(v, "room").as_deref()).filter(|r| crate::effect::is_room(r))])
+        .flatten()
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// Whether the account ever picked its decorations: until it does, one that wears a Roblox frame shows that.

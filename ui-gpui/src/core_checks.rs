@@ -7,7 +7,7 @@ pub fn theme_page_checks(c: &mut Checks) {
         let mut unreadable: Vec<String> = Vec::new();
         let mut flat: Vec<String> = Vec::new();
         let mut seen = 0;
-        for id in crate::theme::all_ids().into_iter().filter(|id| !matches!(*id, "system" | "custom")) {
+        for id in crate::theme::every_id().into_iter().filter(|id| !matches!(*id, "system" | "custom")) {
             seen += 1;
             let p = palette_of(id);
             let solid = |h: gpui_kit::Hsla| gpui_kit::Hsla { a: 1., ..h };
@@ -27,7 +27,7 @@ pub fn theme_page_checks(c: &mut Checks) {
 pub fn theme_solid_checks(c: &mut Checks) {
         use crate::theme::{FACE, INK, MUTED, RAISED, TEXT, TEXT_2, contrast, over, palette_of};
         let mut unreadable: Vec<String> = Vec::new();
-        for id in crate::theme::all_ids().into_iter().filter(|id| !matches!(*id, "system" | "custom")) {
+        for id in crate::theme::every_id().into_iter().filter(|id| !matches!(*id, "system" | "custom")) {
             let p = palette_of(id);
             let solid = |h: gpui_kit::Hsla| gpui_kit::Hsla { a: 1., ..h };
             let card = solid(over(gpui_kit::Hsla { a: 0.05, ..p.tint() }, solid(p.get(RAISED))));

@@ -419,7 +419,7 @@ fn natural(x: &str, y: &str) -> std::cmp::Ordering {
 /// The order picked (the app's "sort" setting, as the web page kept it): by name, by what they are doing, by when
 /// they were last opened, or in the launch order; names break ties.
 fn sort(root: &Root, list: &mut [AccountDto]) {
-    let how = root.state.settings.as_ref().map(|x| &x.sort).map(|v| v.as_str()).unwrap_or("name").to_string();
+    let how = root.state.settings.as_ref().map(|x| x.sort.as_str()).filter(|v| !v.is_empty()).unwrap_or("name").to_string();
     let order: Vec<String> = root.state.settings.as_ref().map(|x| x.launch_order.iter().map(|g| g.to_string()).collect()).unwrap_or_default();
     let place = |a: &AccountDto| order.iter().position(|i| i == a.id.as_str()).unwrap_or(usize::MAX);
     // As app.js's statusRank: open here, opening, playing elsewhere, online or in Studio, offline, then the ones signed
@@ -483,7 +483,7 @@ fn shown_key(root: &Root, query: String, filter: Option<Filter>, group: Option<S
         query,
         filter,
         group,
-        sort: root.state.settings.as_ref().map(|x| &x.sort).map(|v| v.as_str()).unwrap_or("name").to_string(),
+        sort: root.state.settings.as_ref().map(|x| x.sort.as_str()).filter(|v| !v.is_empty()).unwrap_or("name").to_string(),
         grouped: false,
     }
 }

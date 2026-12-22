@@ -1,11 +1,12 @@
-// Puts the packs the app fetches on img.letanlex.id.vn (R2 bucket bloxkeep-itempics), each named by its sha256:
-//   fx/<sha256>.bin   one profile effect's sprite strips laid end to end in name order (as build.rs pack_effects)
+// Before a build: puts the network logos' pack on img.letanlex.id.vn (R2 bucket bloxkeep-itempics), named by its
+// sha256, unless it is there:
 //   isp/<sha256>.bin  packs/isp_logos.bin as it is
-// A pack already there is skipped, so this runs before every build (scripts\build.bat, scripts\_alpha25.bat) and a
-// build never names a pack that isn't up. Needs wrangler signed in to the Cloudflare account.
+// and stops when a pack scenes/effects.json names (fx/<id>-<16 hex>.bin) isn't up whole: scripts/upload-effects.mjs
+// puts those up. So a build (scripts\build.bat, scripts\_alpha25.bat) never names a pack that isn't there. Needs
+// wrangler signed in to the Cloudflare account.
 //   node ui-gpui/dev/r2_packs.mjs
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, statSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -18,15 +19,6 @@ const HOST = 'https://img.letanlex.id.vn';
 const BUCKET = 'bloxkeep-itempics';
 
 const packs = [];
-const fx = join(ui, 'scenes', 'effects');
-for (const id of readdirSync(fx).sort()) {
-    const dir = join(fx, id);
-    if (!statSync(dir).isDirectory()) continue;
-    const names = readdirSync(dir)
-        .filter((n) => n.endsWith('.png') && n !== 'thumb.png' && !n.startsWith('preview'))
-        .sort();
-    packs.push({ what: `effect ${id}`, folder: 'fx', bytes: Buffer.concat(names.map((n) => readFileSync(join(dir, n)))) });
-}
 packs.push({ what: 'network logos', folder: 'isp', bytes: readFileSync(join(ui, 'packs', 'isp_logos.bin')) });
 
 const tmp = mkdtempSync(join(tmpdir(), 'r2-packs-'));
@@ -54,3 +46,17 @@ try {
     rmSync(tmp, { recursive: true, force: true });
 }
 console.log(`${packs.length} packs, ${put} put, ${packs.length - put} already there`);
+
+const effects = JSON.parse(readFileSync(join(ui, 'scenes', 'effects.json'), 'utf8'));
+const missing = [];
+// (Asked past Cloudflare's copies: a "not there" it kept would be read by the first people who want the pack.)
+await Promise.all(effects.map(async ({ id, size, sha256 }) => {
+    const name = `${id}-${sha256.slice(0, 16)}.bin`;
+    const r = await fetch(`${HOST}/fx/${name}?at=${Date.now()}`, { method: 'HEAD' });
+    if (!r.ok || Number(r.headers.get('content-length')) !== size) missing.push(`${name} (${r.status})`);
+}));
+if (missing.length) {
+    console.error(`${missing.length} of ${effects.length} effect packs aren't up; put them up with scripts/upload-effects.mjs:\n${missing.sort().join('\n')}`);
+    process.exit(1);
+}
+console.log(`${effects.length} effect packs, all up`);

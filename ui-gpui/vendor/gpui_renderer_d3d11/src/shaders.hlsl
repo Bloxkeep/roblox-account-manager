@@ -1410,13 +1410,19 @@ SubpixelSpriteFragmentOutput subpixel_sprite_fragment(MonochromeSpriteFragmentIn
 
 struct PolychromeSprite {
     uint order;
-    uint pad;
+    // Bloxkeep: how far it is turned about its middle, in radians (0: upright, and cut to its mask on the card).
+    float turn;
     AtlasTile tile;
     uint grayscale;
     float opacity;
     Bounds bounds;
     ContentMask content_mask;
     Corners corner_radii;
+    // Bloxkeep: the part of the tile drawn, in its pixels from its corner (left, top, width, height).
+    float4 cut;
+    // Bloxkeep: 1 when drawn as pixel art.
+    uint pixelated;
+    uint pad;
 };
 
 struct PolychromeSpriteFragmentInput {
@@ -1424,7 +1430,7 @@ struct PolychromeSpriteFragmentInput {
     float4 position: SV_Position;
     float2 tile_position: POSITION;
     nointerpolation float opacity: TEXCOORD1;
-    // (Bloxkeep) Drawn as pixel art: each texel a hard-edged block when blown up (the sprite's pad 1).
+    // (Bloxkeep) Drawn as pixel art: each texel a hard-edged block when blown up.
     nointerpolation uint pixelated: TEXCOORD2;
 };
 
@@ -1435,8 +1441,18 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     uint sprite_id = batch_start_index + instance_id;
     PolychromeSprite sprite = poly_sprites[sprite_id];
     ClippedVertex vertex = clip_to_mask(unit_vertex, sprite.bounds, sprite.content_mask);
+    if (sprite.turn != 0.0) {
+        float2 middle = sprite.bounds.origin + sprite.bounds.size * 0.5;
+        float2 from_middle = (unit_vertex - 0.5) * sprite.bounds.size;
+        float c = cos(sprite.turn);
+        float s = sin(sprite.turn);
+        vertex.position = middle + float2(from_middle.x * c - from_middle.y * s, from_middle.x * s + from_middle.y * c);
+        vertex.unit_vertex = unit_vertex;
+    }
     float4 device_position = to_device_position_impl(vertex.position);
-    float2 tile_position = to_tile_position(vertex.unit_vertex, sprite.tile);
+    float2 atlas_size;
+    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+    float2 tile_position = (float2(sprite.tile.bounds.origin) + sprite.cut.xy + vertex.unit_vertex * sprite.cut.zw) / atlas_size;
 
     PolychromeSpriteFragmentInput output;
     output.position = device_position;
@@ -1444,7 +1460,7 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     bool simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u && !has_fade(sprite.content_mask.fade);
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
-    output.pixelated = sprite.pad & 1u;
+    output.pixelated = sprite.pixelated;
     return output;
 }
 

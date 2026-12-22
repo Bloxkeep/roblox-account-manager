@@ -231,6 +231,12 @@ pub fn init(cx: &mut App) {
         })
         .detach();
     }
+    // (A moment after the start, out of its way.)
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(8)).await;
+        cx.update(|_| crate::effect::at_start());
+    })
+    .detach();
     // Pictures wanted where their pixels aren't any more (RenderImage::discard_after_upload): made again, and the
     // windows drawn with them.
     cx.spawn(async move |cx| {
@@ -239,12 +245,14 @@ pub fn init(cx: &mut App) {
             cx.update(|cx| {
                 crate::crisp::retired(cx);
                 crate::pages::deco::sweep(cx);
+                crate::effect::sweep(cx);
             });
             let lost = gpui_kit::take_lost_images();
             if !lost.is_empty() {
                 cx.update(|cx| {
                     self::lost(&lost, cx);
                     crate::scene::lost(&lost, cx);
+                    crate::effect::lost(&lost, cx);
                     // (Drawn from a file or address, `img(path)`: gpui's img.rs.)
                     gpui_kit::forget_lost_resources(&lost, cx);
                     cx.refresh_windows();

@@ -171,7 +171,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
     }
     // The group shown, when the accounts have any (picked in the Group tool beside Sort: pages/accounts/groups.rs).
     // The order: kept by the app, so it is the same next time; under it, the order Play opens the picked accounts in.
-    let how = root.state.settings.as_ref().map(|x| &x.sort).map(|v| v.as_str()).unwrap_or("name").to_string();
+    let how = root.state.settings.as_ref().map(|x| x.sort.as_str()).filter(|v| !v.is_empty()).unwrap_or("name").to_string();
     let mut items: Vec<DropItem> = ["name", "status", "recent", "order"]
         .into_iter()
         .map(|key| {

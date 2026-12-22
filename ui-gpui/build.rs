@@ -152,42 +152,39 @@ fn pack_scenes() {
     }
 }
 
-/// The profile effects (scenes/effects/<id>/) for effect.rs, as OUT_DIR/effects.rs: `EFFECTS`, each id with the files
-/// built in (effect.json and thumb.png) and its sprite strips' pack. The strips are not built in: each effect's are
-/// laid end to end in name order (dev/r2_packs.mjs makes the same pack and puts it on img.letanlex.id.vn as
-/// fx/<sha256>.bin), and the program keeps the pack's sha256 and where each strip lies in it. A preview is left out.
+/// The profile effects (scenes/effects.json, written by scripts/pack-effects.mjs) listed for effect.rs, as
+/// OUT_DIR/effects.rs: each one's names, its pack's name, size and hash, and its still picture. The packs themselves
+/// aren't built in: the app gets one when it is picked.
 fn pack_effects() {
-    use sha2::Digest;
-    let root = std::path::Path::new("scenes/effects");
+    println!("cargo:rerun-if-changed=scenes/effects.json");
     println!("cargo:rerun-if-changed=scenes/effects");
-    let mut out = String::from("pub const EFFECTS: &[(&str, &[(&str, &[u8])], &str, &[(&str, u32, u32)])] = &[\n");
-    let mut dirs: Vec<_> = std::fs::read_dir(root).map(|l| l.flatten().filter(|e| e.path().is_dir()).collect()).unwrap_or_default();
-    dirs.sort_by_key(|e| e.file_name());
-    for dir in dirs {
-        let id = dir.file_name().to_string_lossy().into_owned();
-        println!("cargo:rerun-if-changed=scenes/effects/{id}");
-        let mut files: Vec<_> = std::fs::read_dir(dir.path()).expect("effect folder").flatten().collect();
-        files.sort_by_key(|e| e.file_name().to_string_lossy().into_owned());
-        let (mut built_in, mut strips, mut pack) = (String::new(), String::new(), sha2::Sha256::new());
-        let mut at: u64 = 0;
-        for file in files {
-            let name = file.file_name().to_string_lossy().into_owned();
-            if !(name == "effect.json" || name.ends_with(".png")) || name.starts_with("preview") {
-                continue;
-            }
-            println!("cargo:rerun-if-changed=scenes/effects/{id}/{name}");
-            if name == "effect.json" || name == "thumb.png" {
-                let full = std::fs::canonicalize(file.path()).expect("effect file");
-                built_in += &format!("        ({name:?}, include_bytes!({:?})),\n", full.to_string_lossy().trim_start_matches(r"\\?\"));
-                continue;
-            }
-            let bytes = std::fs::read(file.path()).expect("effect strip");
-            pack.update(&bytes);
-            strips += &format!("({name:?}, {at}, {}), ", bytes.len());
-            at += bytes.len() as u64;
-        }
-        let sha: String = pack.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        out += &format!("    ({id:?}, &[\n{built_in}    ], {sha:?}, &[{strips}]),\n");
+    let text = std::fs::read_to_string("scenes/effects.json").expect("scenes/effects.json");
+    let list: serde_json::Value = serde_json::from_str(&text).expect("scenes/effects.json");
+    // (An account's pick keeps the id alone: an effect with a drawn theme's id would take that theme's place.)
+    println!("cargo:rerun-if-changed=src/pages/deco.rs");
+    let deco = std::fs::read_to_string("src/pages/deco.rs").expect("src/pages/deco.rs");
+    let part = |start: &str, end: &str| deco.split(start).nth(1).and_then(|t| t.split(end).next()).unwrap_or_else(|| panic!("deco.rs: {start}")).to_owned();
+    let (themes, rooms) = (part("const THEMES", "];"), part("pub const ROOMS", ";\n"));
+    let mut seen = std::collections::HashSet::new();
+    let mut out = String::from("pub const FX: &[Fx] = &[\n");
+    for e in list.as_array().expect("a list of effects") {
+        let word = |k: &str| e[k].as_str().unwrap_or_else(|| panic!("effects.json: {k} of {e}"));
+        let (id, sha256, size) = (word("id"), word("sha256"), e["size"].as_u64().expect("size"));
+        assert!(sha256.len() == 64, "effects.json: sha256 of {id}");
+        assert!(!themes.contains(&format!("(\"{id}\"")), "effects.json: {id} is a drawn theme's id (deco.rs THEMES)");
+        assert!(seen.insert(id.to_owned()), "effects.json: {id} twice");
+        let is = |k: &str| e[k].as_bool().unwrap_or(false);
+        let (room, theme) = (is("room"), is("theme"));
+        assert!(!room || !rooms.contains(&format!("\"{id}\"")), "effects.json: {id} is another room's id (deco.rs ROOMS)");
+        let still = std::fs::canonicalize(format!("scenes/effects/{id}.webp")).unwrap_or_else(|_| panic!("scenes/effects/{id}.webp"));
+        out += &format!(
+            "    Fx {{ id: {id:?}, kind: Kind::{}, en: {:?}, vi: {:?}, pack: Want {{ name: {:?}, size: {size}, sha256: {sha256:?} }}, still: include_bytes!({:?}) }},\n",
+            if theme { "Theme" } else if room { "Room" } else { "Effect" },
+            word("en"),
+            word("vi"),
+            format!("{id}-{}.bin", &sha256[..16]),
+            still.to_string_lossy().trim_start_matches(r"\\?\"),
+        );
     }
     out += "];\n";
     let to = std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("effects.rs");

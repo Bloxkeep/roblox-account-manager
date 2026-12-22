@@ -140,6 +140,26 @@ pub fn here_every(step: Duration, paint: impl Fn(Bounds<Pixels>, bool, &mut Wind
     )
 }
 
+/// As `here_every`, for a box that knows its step only once it is painted: `paint` gives it while it moves on.
+pub fn here_every_as(paint: impl Fn(Bounds<Pixels>, bool, &mut Window, &mut App) -> Option<Duration> + 'static) -> Canvas<Hitbox> {
+    let paint = Rc::new(paint);
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hitbox, window, cx| {
+            let (paint, id) = (paint.clone(), hitbox.id);
+            window.paint_live(
+                Rc::new(move |window, cx| {
+                    let seen = !covered(window, id, bounds.center());
+                    if let Some(step) = paint(bounds, seen, window, cx) {
+                        ask_after(window, step, cx);
+                    }
+                }),
+                cx,
+            );
+        },
+    )
+}
+
 /// The next frame of `window` asked for after `step` (once per window and step, however many ask).
 pub fn ask_after(window: &Window, step: Duration, cx: &mut App) {
     let handle = window.window_handle();

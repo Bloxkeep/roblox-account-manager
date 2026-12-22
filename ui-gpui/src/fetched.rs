@@ -1,8 +1,8 @@
-//! Pictures only some people see (the profile effects' sprite strips, the network logos), kept on img.letanlex.id.vn
+//! Pictures only some people see (the network logos), kept on img.letanlex.id.vn
 //! instead of in the program: fetched the first time they are shown and kept in the cache folder from then on, so they
 //! show without the internet after that. Each pack is named by its sha256, so a kept copy never goes stale.
 //!
-//! A fetch that fails leaves the caller's stand-in showing (an effect's still, Windows' globe) and is tried again
+//! A fetch that fails leaves the caller's stand-in showing (Windows' globe) and is tried again
 //! later, ever more slowly (`Tries`).
 
 use std::{
@@ -68,6 +68,7 @@ fn web(path: &str, range: Option<(u64, u64)>) -> Option<Vec<u8>> {
 }
 
 /// The sha256 of `b`, as lowercase hex.
+#[cfg(test)]
 pub fn sha256(b: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()

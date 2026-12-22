@@ -2164,6 +2164,9 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
     let avatar_size = if inner < 620. { 92. } else { 136. };
     // Their decorations (own profile): the theme over the banner and the ring round the picture (pages/deco.rs).
     let (deco_theme, deco_ring) = if own { deco::shown(user) } else { ("none", "none") };
+    // The room they picked in the Closet stands in the banner's place, over their own picture and the games'.
+    let room = if own { deco::pick(user).room } else { "none" };
+    let get_note = closet::get_note(root, deco_theme, room, "pf-banner-fx-again", cx);
     // Moving with their song (own profile, its pulse on, motion not turned down in Windows): beat.rs reads the song's
     // sound only while this is drawn and a song plays.
     let power = if own && !cx.reduce_motion() { deco::power(deco::pulse(user)) } else { 0. };
@@ -2178,8 +2181,6 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
         Some((z, sx, sy)) => div().absolute().left(px(-z + sx)).right(px(-z - sx)).top(px(-z * 0.6 + sy)).bottom(px(-z * 0.6 - sy)).child(el).into_any_element(),
         None => el,
     };
-    // The room they picked in the Closet stands in the banner's place, over their own picture and the games'.
-    let room = if own { deco::pick(user).room } else { "none" };
     // (Over a room the theme plays only what moves in front of it.)
     let room_pic = room_picture(room, &p.backdrop, inner, banner_h, cx);
     let on_room = room_pic.is_some();
@@ -2395,6 +2396,7 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
             .when(deco_theme != "none" && !crate::effect::is_effect(deco_theme), |d| d.child(deco::theme("pf-deco-banner", deco_theme, 0., !on_room)))
             // (An effect plays in the banner, over its pictures, under the picture of the face; the mouse goes through it.)
             .when(crate::effect::is_effect(deco_theme), |d| d.child(crate::effect::view_in("pf-effect-banner", deco_theme, true, R_HERO, None)))
+            .children(get_note)
             .when_some(beat_now, |d, (b, hex, power)| d.child(deco::pulse_banner(b, hex, power, (22. + avatar_size / 2. + sx, banner_h - avatar_size * 0.1 + sy), (avatar_size + grow) / 2.)))
             .when(beat_now.is_some(), |d| d.child(deco::clock("pf-deco-clock")))
             .when(own, |d| d.child(div().absolute().right(px(12.)).top(px(12.)).flex().gap(px(6.))

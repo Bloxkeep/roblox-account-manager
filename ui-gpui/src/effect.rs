@@ -1,58 +1,181 @@
-//! The profile effects (scenes/effects/<id>/): each is a few hand-drawn sprite strips and an effect.json that says how
+//! The profile effects (scenes/effects.json): each is a few hand-drawn sprite strips and an effect.json that says how
 //! they move, so one effect fits a box of any shape and costs the memory of its sprites, not of a video.
+//!
+//! The app carries each effect's names and still picture; the drawings come as one file when someone picks the effect,
+//! and stay on this PC (bk_base::packs). Until they are here `view_in` draws nothing moving, and `stand` says why.
 //!
 //! An effect has an `intro` (played once when it appears) and a `loop` (after it, for as long as it is shown). A layer
 //! is either particles (`count` of them, each with its own start, life, path and frame, all worked out from the time
-//! alone: nothing is kept between frames) or a hand-timed sprite (`keys`). Smooth sprites are read at the size the box
-//! shows them (STEPS), so a small box holds small pictures; pixel sprites are kept at their own size and drawn with
-//! hard-edged pixels.
+//! alone: nothing is kept between frames) or a hand-timed sprite (`keys`). Pixel sprites are enlarged (nearest, 4×, as
+//! the pixel rooms are) so the drawn sizes never blur.
 //!
-//! Only each effect's effect.json and still (thumb.png) are in the program; its sprite strips are one pack on the web
-//! (fetched.rs), fetched the first time the effect plays and kept. Until they are read, and while a failed fetch waits
-//! to be tried again, the effect shows its still.
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+//! Memory: an effect holds up to 8 million sprite pixels, 30 MB as pictures. It is kept as one byte a pixel, without the
+//! empty edges (`Cel`); a frame becomes a picture when it is about to show and is let go LINGER after it last did, so
+//! only the few frames in use stand on the graphics card, and none while the effect rests.
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
+use bk_base::packs::{self, Stand, Want};
 use gpui_kit::*;
 use serde_json::Value;
 
+mod room;
+pub use room::{Swimmer, behind, room, swim, swimmers};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Effect,
+    Room,
+    /// A theme's painting, by its picture: `themehoian` for scene-hoian.svg.
+    Theme,
+}
+
+/// An effect, a painted room or a theme's painting the app knows: its names, the file its drawings come in, and its still (a WebP, as the
+/// picker shows it).
+pub struct Fx {
+    id: &'static str,
+    kind: Kind,
+    en: &'static str,
+    vi: &'static str,
+    pack: Want,
+    still: &'static [u8],
+}
+
 include!(concat!(env!("OUT_DIR"), "/effects.rs"));
 
-/// The heights (in the screen's own dots) smooth sprites are read for: the step at or over the box's height, so a
-/// small box keeps small pictures (a sprite is drawn for a 720-dot box at its own size).
-const STEPS: [u32; 7] = [180, 240, 300, 360, 480, 600, 720];
+/// Pixel sprites are enlarged this much at the start (the box shows one sprite pixel as 1/180 of its height).
+const PIXEL_SCALE: u32 = 4;
 /// How many sprite pixels fill a pixel box's height, and how tall a smooth box is drawn for (its sprites are 2× that).
 const PIXEL_ROWS: f32 = 180.;
 const SMOOTH_ROWS: f32 = 360.;
 /// Seconds into its intro that a still effect (not picked, not under the mouse) stands at: the intro mostly played.
 const STILL_AT: f32 = 0.7;
 
-/// The ids of the effects built in, in order.
+/// The ids of the effects, in order.
 pub fn ids() -> impl Iterator<Item = &'static str> {
-    EFFECTS.iter().map(|e| e.0)
+    FX.iter().filter(|e| e.kind == Kind::Effect).map(|e| e.id)
+}
+
+/// The ids of the painted rooms, in order.
+pub fn rooms() -> impl Iterator<Item = &'static str> {
+    FX.iter().filter(|e| e.kind == Kind::Room).map(|e| e.id)
+}
+
+pub fn is_room(id: &str) -> bool {
+    fx(id).is_some_and(|e| e.kind == Kind::Room)
+}
+
+/// Whether its drawings come in a pack (an effect or a painted room).
+pub fn is_packed(id: &str) -> bool {
+    fx(id).is_some()
+}
+
+fn fx(id: &str) -> Option<&'static Fx> {
+    FX.iter().find(|e| e.id == id)
 }
 
 pub fn is_effect(id: &str) -> bool {
-    EFFECTS.iter().any(|e| e.0 == id)
+    fx(id).is_some_and(|e| e.kind == Kind::Effect)
 }
 
-/// The effect's name in `lang` ("vi" for Vietnamese, else English), from its own file.
+/// The painting of the theme whose picture is `file`, when it has one: the picture shows until it is here.
+pub fn painting(file: &str) -> Option<&'static str> {
+    let of = file.strip_prefix("scene-")?.strip_suffix(".svg")?;
+    FX.iter().find(|e| e.kind == Kind::Theme && e.id.strip_prefix("theme") == Some(of)).map(|e| e.id)
+}
+
+/// A painting's still picture, small (a theme's tile).
+pub fn still(id: &str) -> Option<&'static [u8]> {
+    fx(id).map(|e| e.still)
+}
+
+/// A painting's still picture, whole, from this PC: the one the app knows, else an older drawing of it. Reads the disk.
+pub fn whole_still(id: &str) -> Option<Vec<u8>> {
+    let e = fx(id)?;
+    let back = |pack: Vec<u8>| packs::files(&pack)?.into_iter().find(|f| f.0 == "back.webp").map(|f| f.1.to_vec());
+    packs::read(&e.pack).and_then(back).or_else(|| packs::older(e.id, &e.pack).and_then(back))
+}
+
+/// The effect's name in `lang` ("vi" for Vietnamese, else English), from the list.
 pub fn name(id: &str, vi: bool) -> Option<String> {
-    let file = EFFECTS.iter().find(|e| e.0 == id)?.1.iter().find(|f| f.0 == "effect.json")?.1;
-    let v: Value = serde_json::from_slice(file).ok()?;
-    let names = v.get("name")?;
-    names.get(if vi { "vi" } else { "en" }).or_else(|| names.get("en")).and_then(|s| s.as_str()).map(str::to_owned)
+    fx(id).map(|e| if vi { e.vi } else { e.en }.to_owned())
+}
+
+/// Where the effect's drawings stand on this PC.
+pub fn stand(id: &str) -> Stand {
+    fx(id).map_or(Stand::Away, |e| packs::stand(&e.pack))
+}
+
+/// The effect's size to get, in bytes.
+pub fn weight(id: &str) -> u64 {
+    fx(id).map_or(0, |e| e.pack.size)
+}
+
+/// The effect is worn: its drawings are got when they aren't here (again now and then after a failure).
+pub fn wear(id: &str) {
+    if let Some(e) = fx(id) {
+        packs::fetch(&e.pack, false);
+        if packs::stand(&e.pack) != Stand::Here {
+            WORN.with(|w| w.borrow_mut().insert(e.id));
+        }
+    }
+}
+
+/// The effect was picked, or Try again pressed: its drawings are got now.
+pub fn get_now(id: &str) {
+    if let Some(e) = fx(id) {
+        packs::fetch(&e.pack, true);
+    }
+}
+
+/// As the app starts: every worn effect is got, so it is there when its profile opens (an effect that came with the app
+/// before, or was drawn again since), and old files are cleared.
+pub fn at_start() {
+    for id in crate::pages::deco::worn() {
+        wear(id);
+    }
+    crate::threads::run(|| packs::tidy(&FX.iter().map(|e| e.pack.name).collect::<Vec<_>>()));
+}
+
+/// How long a frame's picture is kept after it last showed: longer than a turn of most strips, so one that goes round
+/// is not made again at every turn.
+const LINGER: Duration = Duration::from_millis(1500);
+/// How long an effect is kept after it last showed: longer than its rest between two plays.
+const KEPT: Duration = Duration::from_secs(20);
+
+/// The clear pixels left round a frame's picture, so its outermost ones fade out as softly as the rest.
+const EDGE: u32 = 2;
+
+/// One frame's pixels inside the smallest box that holds all of them (`x`, `y`, `w`, `h` in the frame).
+struct Cel {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    /// One byte a pixel (its colour in the sprite's palette), or four (BGRA) when the sprite has no palette.
+    px: Vec<u8>,
 }
 
 struct Sprite {
-    frames: Vec<Arc<RenderImage>>,
-    flipped: Vec<Arc<RenderImage>>,
-    /// One frame's size as drawn at the start (after the pixel enlarging), and its height as a share of the box height.
+    /// Its pictures' key (`PICS`).
+    id: u64,
+    frames: Vec<Cel>,
+    /// Its colours (BGRA), at most 256; empty when it has more.
+    palette: Vec<[u8; 4]>,
+    /// How many times a frame is enlarged as a picture.
+    scale: u32,
+    /// One frame's size as a picture (after the pixel enlarging), and its height as a share of the box height.
     fw: u32,
     fh: u32,
     nat_h: f32,
     fps: f32,
-    /// Pixel art: kept at its own size and drawn with hard-edged pixels however far it is blown up.
-    pixel: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -129,87 +252,72 @@ impl Effect {
     }
 }
 
+/// An effect asked for: being read, or what reading gave (nothing when it isn't on this PC). `whole`: the file this app
+/// knows was read, so there is nothing more to read; else an older drawing stands in until that file is here.
+enum Got {
+    Reading,
+    Read { effect: Option<Arc<Drawn>>, whole: bool },
+}
+
+/// What a pack holds.
+enum Drawn {
+    Effect(Effect),
+    Room(room::Room),
+}
+
 #[derive(Default)]
-struct Loaded(HashMap<(&'static str, u32), Option<Arc<Effect>>>);
+struct Loaded(HashMap<&'static str, Got>);
 impl Global for Loaded {}
 
 thread_local! {
     /// When (on the shared clock) each shown effect began, by its key.
     static BEGAN: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
     /// When each read effect was last drawn.
-    static DRAWN: RefCell<HashMap<&'static str, std::time::Instant>> = RefCell::new(HashMap::new());
+    static DRAWN: RefCell<HashMap<&'static str, Instant>> = RefCell::new(HashMap::new());
+    /// The frames showing now as pictures, and when each last did: by window (each has its own atlas), sprite, frame and
+    /// whether it is mirrored.
+    static PICS: RefCell<HashMap<(WindowId, u64, usize, bool), (Arc<RenderImage>, Instant)>> = RefCell::new(HashMap::new());
+    /// The files' stands last seen (packs::changes), for `sweep`.
+    static SEEN: RefCell<u64> = const { RefCell::new(0) };
+    /// The worn effects not here yet (`sweep` asks for them again).
+    static WORN: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
     /// Each effect's still, read once.
-    static THUMBS: RefCell<HashMap<&'static str, Option<Arc<RenderImage>>>> = RefCell::new(HashMap::new());
-    /// The effects read and ready to draw.
-    static READY: RefCell<std::collections::HashSet<&'static str>> = RefCell::new(Default::default());
-    /// The effects whose pack couldn't be had, and when to try again.
-    static TRIES: RefCell<HashMap<&'static str, crate::fetched::Tries>> = RefCell::new(HashMap::new());
+    static THUMBS: RefCell<HashMap<String, Arc<Image>>> = RefCell::new(HashMap::new());
 }
 
-/// The effect `id` read for a box `tall` dots high (the screen's own dots); None until it is read.
-fn effect(id: &str, tall: f32, cx: &mut App) -> Option<Arc<Effect>> {
-    let (id, files, sha, strips) = EFFECTS.iter().find(|e| e.0 == id).copied()?;
-    let rows = STEPS.iter().copied().find(|s| *s as f32 >= tall).unwrap_or(STEPS[STEPS.len() - 1]);
-    if let Some(kept) = cx.default_global::<Loaded>().0.get(&(id, rows)) {
-        return kept.clone();
+fn loaded(id: &str, cx: &mut App) -> Option<Arc<Drawn>> {
+    let e = fx(id)?;
+    let here = packs::stand(&e.pack) == Stand::Here;
+    match cx.default_global::<Loaded>().0.get(e.id) {
+        Some(Got::Reading) => return None,
+        Some(Got::Read { effect, whole }) if *whole || !here => return effect.clone(),
+        _ => {}
     }
-    if !TRIES.with(|t| t.borrow().get(id).is_none_or(|t| t.due())) {
-        return None;
-    }
-    cx.default_global::<Loaded>().0.insert((id, rows), None);
+    // (An older drawing plays on while the new one is read.)
+    let standing = match cx.default_global::<Loaded>().0.insert(e.id, Got::Reading) {
+        Some(Got::Read { effect, .. }) => effect,
+        _ => None,
+    };
     let task = cx.background_executor().spawn(async move {
-        let pack = pack(id, sha, strips)?;
-        let strips: Vec<(&str, &[u8])> = strips.iter().filter_map(|&(name, at, len)| Some((name, pack.get(at as usize..(at + len) as usize)?))).collect();
-        read(files, &strips, rows)
+        let bytes = if here { packs::read(&e.pack) } else { None };
+        let whole = bytes.is_some();
+        (bytes.and_then(|b| read(&b)).or_else(|| packs::older(e.id, &e.pack).and_then(|b| read(&b))).map(Arc::new), whole)
     });
+    let kept = standing.clone();
     cx.spawn(async move |cx| {
-        let read = task.await;
-        let wait = cx.update(|cx| match read {
-            Some(read) => {
-                cx.default_global::<Loaded>().0.insert((id, rows), Some(Arc::new(read)));
-                READY.with(|r| r.borrow_mut().insert(id));
-                TRIES.with(|t| t.borrow_mut().remove(id));
-                cx.refresh_windows();
-                None
-            }
-            None => {
-                cx.default_global::<Loaded>().0.remove(&(id, rows));
-                TRIES.with(|t| t.borrow_mut().entry(id).or_default().failed());
-                bk_base::hooks::note(&format!("Profile effect {id}: its pictures couldn't be fetched ({}/fx/{sha}.bin); its still shows and it is tried again later.", crate::fetched::HOST));
-                Some(())
-            }
+        let (effect, whole) = task.await;
+        cx.update(|cx| {
+            cx.default_global::<Loaded>().0.insert(e.id, Got::Read { effect: effect.or(kept), whole });
+            cx.refresh_windows();
         });
-        // (Drawn again once the next try is due, so it happens with nothing else moving on the page.)
-        if wait == Some(()) {
-            for _ in 0..60 {
-                cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
-                if TRIES.with(|t| t.borrow().get(id).is_none_or(|t| t.due())) {
-                    let _ = cx.update(|cx| cx.refresh_windows());
-                    break;
-                }
-            }
-        }
     })
     .detach();
-    None
+    standing
 }
 
-/// The effect's pack of sprite strips: kept, else fetched (its sha256 checked). A test or shot build reads the strips
-/// from the source folder when the pack can't be had (an effect drawn but not put up yet).
-fn pack(id: &str, sha: &str, strips: &[(&str, u32, u32)]) -> Option<Vec<u8>> {
-    let name = format!("{sha}.bin");
-    let got = crate::fetched::bytes("effects", &name, &format!("fx/{name}"), None, |b| crate::fetched::sha256(b) == sha);
-    #[cfg(any(feature = "shot", debug_assertions))]
-    let got = got.or_else(|| {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenes/effects").join(id);
-        let mut all = Vec::new();
-        for (file, _, _) in strips {
-            all.extend(std::fs::read(dir.join(file)).ok()?);
-        }
-        Some(all)
-    });
-    let _ = (id, strips);
-    got
+/// The effect can play now: its drawings, or an older drawing of it, are read.
+pub fn plays(id: &str, cx: &App) -> bool {
+    cx.try_global::<Loaded>().is_some_and(|l| matches!(l.0.get(id), Some(Got::Read { effect: Some(_), .. })))
 }
 
 fn pair(v: Option<&Value>, d: [f32; 2]) -> [f32; 2] {
@@ -280,48 +388,152 @@ fn layer(v: &Value) -> Option<Layer> {
     })
 }
 
-fn bgra(img: &image::RgbaImage) -> Arc<RenderImage> {
-    let mut out = img.clone();
-    for p in out.pixels_mut() {
-        p.0.swap(0, 2);
+impl Sprite {
+    /// A strip of `frames` frames side by side, kept small.
+    fn cut(strip: &image::RgbaImage, frames: u32, scale: u32, nat_h: f32, fps: f32) -> Sprite {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let (sw, sh) = strip.dimensions();
+        let (fw, raw) = (sw / frames, strip.as_raw());
+        let at = |x: u32, y: u32| -> [u8; 4] {
+            let i = (y as usize * sw as usize + x as usize) * 4;
+            // (What can't be seen is one colour: an empty pixel's colour is anything in a file.)
+            if raw[i + 3] == 0 { [0; 4] } else { [raw[i + 2], raw[i + 1], raw[i], raw[i + 3]] }
+        };
+        let mut palette: Vec<[u8; 4]> = Vec::new();
+        let mut places: HashMap<[u8; 4], u8> = HashMap::new();
+        let mut last = None;
+        'colours: for y in 0..sh {
+            for x in 0..fw * frames {
+                let c = at(x, y);
+                if last == Some(c) {
+                    continue;
+                }
+                last = Some(c);
+                if !places.contains_key(&c) {
+                    if palette.len() == 256 {
+                        palette.clear();
+                        break 'colours;
+                    }
+                    places.insert(c, palette.len() as u8);
+                    palette.push(c);
+                }
+            }
+        }
+        let cels = (0..frames)
+            .map(|f| {
+                let left = f * fw;
+                let (mut x0, mut y0, mut x1, mut y1) = (fw, sh, 0, 0);
+                for y in 0..sh {
+                    for x in 0..fw {
+                        if at(left + x, y)[3] != 0 {
+                            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+                        }
+                    }
+                }
+                if x1 == 0 {
+                    return Cel { x: 0, y: 0, w: 0, h: 0, px: Vec::new() };
+                }
+                let (w, h) = (x1 - x0, y1 - y0);
+                let mut px = Vec::with_capacity(w as usize * h as usize * if palette.is_empty() { 4 } else { 1 });
+                let mut last = ([0; 4], places.get(&[0; 4]).copied());
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let c = at(left + x, y);
+                        if palette.is_empty() {
+                            px.extend_from_slice(&c);
+                            continue;
+                        }
+                        if last.0 != c || last.1.is_none() {
+                            last = (c, places.get(&c).copied());
+                        }
+                        px.push(last.1.unwrap_or(0));
+                    }
+                }
+                Cel { x: x0, y: y0, w, h, px }
+            })
+            .collect();
+        Sprite { id: NEXT.fetch_add(1, Ordering::Relaxed), frames: cels, palette, scale, fw: fw * scale, fh: sh * scale, nat_h, fps }
     }
-    let pic = Arc::new(RenderImage::new(vec![image::Frame::new(out)]));
-    gpui_kit::label_picture(pic.id, "effect");
-    pic
+
+    /// Where frame `i`'s picture lies in the whole frame (left, top, width, height, as enlarged): what is drawn of it and
+    /// a clear edge round that, which may reach past the frame.
+    fn area(&self, i: usize, flip: bool) -> (i32, i32, u32, u32) {
+        let c = &self.frames[i];
+        let (w, h) = ((c.w + 2 * EDGE) * self.scale, (c.h + 2 * EDGE) * self.scale);
+        let left = (c.x as i32 - EDGE as i32) * self.scale as i32;
+        (if flip { self.fw as i32 - left - w as i32 } else { left }, (c.y as i32 - EDGE as i32) * self.scale as i32, w, h)
+    }
+
+    /// Frame `i`'s `area` as BGRA rows, mirrored when `flip`.
+    fn pixels(&self, i: usize, flip: bool) -> Vec<u8> {
+        let (_, _, w, h) = self.area(i, flip);
+        let (row, scale, edge) = (w as usize * 4, self.scale as usize, EDGE as usize);
+        let mut out = vec![0u8; row * h as usize];
+        let c = &self.frames[i];
+        let cw = c.w as usize;
+        for y in 0..c.h as usize {
+            let top = (y + edge) * scale * row;
+            for x in 0..cw {
+                let k = y * cw + x;
+                let p = if self.palette.is_empty() { [c.px[k * 4], c.px[k * 4 + 1], c.px[k * 4 + 2], c.px[k * 4 + 3]] } else { self.palette[c.px[k] as usize] };
+                if p[3] == 0 {
+                    continue;
+                }
+                let left = (edge + if flip { cw - 1 - x } else { x }) * scale;
+                for q in 0..scale {
+                    let o = top + (left + q) * 4;
+                    out[o..o + 4].copy_from_slice(&p);
+                }
+            }
+            for q in 1..scale {
+                out.copy_within(top..top + row, top + q * row);
+            }
+        }
+        if scale == 1 {
+            tint_clear(&mut out, w as usize);
+        }
+        out
+    }
+
+    /// Frame `i` as a picture of `window`: the one showing, or a new one.
+    fn picture(&self, i: usize, flip: bool, window: &Window) -> Option<Arc<RenderImage>> {
+        let now = Instant::now();
+        PICS.with(|p| {
+            let mut p = p.borrow_mut();
+            if let Some((pic, at)) = p.get_mut(&(window.window_handle().window_id(), self.id, i, flip)) {
+                *at = now;
+                return Some(pic.clone());
+            }
+            let (_, _, w, h) = self.area(i, flip);
+            let pic = RenderImage::new(vec![image::Frame::new(image::RgbaImage::from_raw(w, h, self.pixels(i, flip))?)]).discard_after_upload();
+            gpui_kit::label_picture(pic.id, "effect");
+            let pic = Arc::new(pic);
+            p.insert((window.window_handle().window_id(), self.id, i, flip), (pic.clone(), now));
+            Some(pic)
+        })
+    }
 }
 
-/// The effect read from its files (effect.json among them) and its sprite strips: sprites cut into frames (and mirrored
-/// ones for layers that flip), layers parsed.
-/// Smooth sprites are made `rows`/720 of their drawn size (STEPS); pixel ones are kept as drawn.
-fn read(files: &[(&str, &[u8])], strips: &[(&str, &[u8])], rows: u32) -> Option<Effect> {
+fn read(pack: &[u8]) -> Option<Drawn> {
+    let files = packs::files(pack)?;
+    if files.iter().any(|f| f.0 == "room.json" || f.0 == "theme.json") { room::Room::read(&files).map(Drawn::Room) } else { read_effect(&files).map(Drawn::Effect) }
+}
+
+/// The effect read from its pack's files: sprites cut into frames, layers parsed.
+fn read_effect(files: &[(String, &[u8])]) -> Option<Effect> {
     let json: Value = serde_json::from_slice(files.iter().find(|f| f.0 == "effect.json")?.1).ok()?;
     let pixel = json.get("style").and_then(|s| s.as_str()) == Some("pixel");
     let layers = |k: &str| -> Vec<Layer> { json.get(k).and_then(|l| l.as_array()).map(|l| l.iter().filter_map(layer).collect()).unwrap_or_default() };
     let (intro, looped) = (layers("intro"), layers("loop"));
-    let flipped_names: Vec<&str> = intro.iter().chain(&looped).filter(|l| l.flip).map(|l| l.sprite.as_str()).collect();
     let mut sprites = HashMap::new();
     for (name, def) in json.get("sprites")?.as_object()? {
         let file = def.get("file")?.as_str()?;
         let frames = def.get("frames").and_then(|f| f.as_u64()).unwrap_or(1).max(1) as u32;
-        let png = image::load_from_memory(strips.iter().chain(files).find(|f| f.0 == file)?.1).ok()?.to_rgba8();
-        let (sw, sh) = png.dimensions();
-        let fw0 = sw / frames;
-        let k = if pixel { 1. } else { (rows as f32 / (2. * SMOOTH_ROWS)).min(1.) };
-        let (fw, fh) = (((fw0 as f32 * k).round() as u32).max(1), ((sh as f32 * k).round() as u32).max(1));
-        let (mut list, mut mirrored) = (Vec::new(), Vec::new());
-        for i in 0..frames {
-            let cut = image::imageops::crop_imm(&png, i * fw0, 0, fw0, sh).to_image();
-            let big = if (fw, fh) != (fw0, sh) { image::imageops::resize(&cut, fw, fh, image::imageops::FilterType::Triangle) } else { cut };
-            if flipped_names.contains(&name.as_str()) {
-                mirrored.push(bgra(&image::imageops::flip_horizontal(&big)));
-            }
-            list.push(bgra(&big));
-        }
-        let nat_h = if pixel { sh as f32 / PIXEL_ROWS } else { sh as f32 / 2. / SMOOTH_ROWS };
-        sprites.insert(
-            name.clone(),
-            Sprite { frames: list, flipped: mirrored, fw, fh, nat_h, fps: def.get("fps").and_then(|f| f.as_f64()).unwrap_or(8.) as f32, pixel },
-        );
+        let png = image::load_from_memory(files.iter().find(|f| f.0 == file)?.1).ok()?.to_rgba8();
+        let sh = png.height() as f32;
+        let nat_h = if pixel { sh / PIXEL_ROWS } else { sh / 2. / SMOOTH_ROWS };
+        let fps = def.get("fps").and_then(|f| f.as_f64()).unwrap_or(8.) as f32;
+        sprites.insert(name.clone(), Sprite::cut(&png, frames, if pixel { PIXEL_SCALE } else { 1 }, nat_h, fps));
     }
     let end = |ls: &[Layer]| ls.iter().map(|l| l.keys.as_ref().map_or(l.delay[1] + l.life[1], |k| k.last().map_or(0., |k| k[0]))).fold(0., f32::max);
     let intro_end = end(&intro);
@@ -448,18 +660,59 @@ fn put(window: &mut Window, sp: &Sprite, frame: usize, flip: bool, c: (f32, f32)
     if dh < 1. || alpha <= 0. {
         return;
     }
-    let dw = dh * sp.fw as f32 / sp.fh as f32;
-    let pic = if flip && !sp.flipped.is_empty() { &sp.flipped[frame] } else { &sp.frames[frame] };
-    let b = Bounds::new(point(px(c.0 - dw / 2.), px(c.1 - dh / 2.)), size(px(dw), px(dh)));
+    // (An empty frame: no picture is made for it.)
+    if sp.frames[frame].w == 0 {
+        return;
+    }
+    let k = dh / sp.fh as f32;
+    let (l, t, w, h) = sp.area(frame, flip);
+    let b = Bounds::new(point(px(c.0 - sp.fw as f32 * k / 2. + l as f32 * k), px(c.1 - dh / 2. + t as f32 * k)), size(px(w as f32 * k), px(h as f32 * k)));
+    let whole = inside(b, k, window);
+    // (Out of the box: none either.)
+    if !whole.intersects(&clip) {
+        return;
+    }
+    let Some(pic) = sp.picture(frame, flip, window) else { return };
     window.with_element_opacity(Some(alpha), |win| {
-        if sp.pixel {
-            win.with_content_mask(Some(ContentMask { bounds: clip }), |win| {
-                let _ = win.paint_image_pixelated(b, pic.clone(), 0);
-            });
-        } else {
-            let _ = win.paint_image(clip, b, Corners::default(), pic.clone(), 0, false);
-        }
+        let _ = win.paint_image(clip.intersect(&whole), b, Corners::default(), pic, 0, false);
     });
+}
+
+/// Gives the clear pixels next to a drawn one its colour (still clear). Enlarged, a picture's pixels are mixed with
+/// their neighbours, colour apart from alpha: against a clear black one the edges of what is drawn come out dark.
+fn tint_clear(px: &mut [u8], w: usize) {
+    let h = px.len() / 4 / w;
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * w + x) * 4;
+            if px[o + 3] != 0 {
+                continue;
+            }
+            // (Only drawn pixels are read and only clear ones written, so the order doesn't matter.)
+            let mut near: Option<usize> = None;
+            for ny in y.saturating_sub(1)..(y + 2).min(h) {
+                for nx in x.saturating_sub(1)..(x + 2).min(w) {
+                    let n = (ny * w + nx) * 4;
+                    if px[n + 3] > near.map_or(0, |b| px[b + 3]) {
+                        near = Some(n);
+                    }
+                }
+            }
+            if let Some(n) = near {
+                px.copy_within(n..n + 3, o);
+            }
+        }
+    }
+}
+
+/// What to show of a frame's picture painted over `b`, each of its pixels `k` wide: whole screen pixels inside its clear
+/// edge. (A frame's box differs from the next one's, and a box off the screen's pixels is moved onto them, which would
+/// shake a part that stands still; and the outer half of its outermost pixels, enlarged, mixes with whatever picture
+/// lies next to it on the graphics card.)
+fn inside(b: Bounds<Pixels>, k: f32, window: &Window) -> Bounds<Pixels> {
+    let (sf, half) = (window.scale_factor(), k / 2.);
+    let (up, down) = (|v: Pixels| px(((f32::from(v) + half) * sf).ceil() / sf), |v: Pixels| px(((f32::from(v) - half) * sf).floor() / sf));
+    Bounds::from_corners(point(up(b.left()), up(b.top())), point(down(b.right()), down(b.bottom())))
 }
 
 /// Channel `i` of `keys` at time `t`: a monotone cubic through the keys (Fritsch–Carlson), so a sprite crossing several
@@ -525,74 +778,50 @@ fn paint_at(e: &Effect, t: f32, seed: u64, bounds: Bounds<Pixels>, wide: Option<
     window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(e, t, seed, place, shown, win));
 }
 
-/// The effect's still (thumb.png), as the picker shows it: no sprites are read for it.
+/// The effect's still, as the picker shows it: nothing is got or read for it.
 pub fn thumb(id: &str) -> Option<AnyElement> {
-    let (id, files, _, _) = EFFECTS.iter().find(|e| e.0 == id).copied()?;
-    let bytes: &'static [u8] = files.iter().find(|f| f.0 == "thumb.png")?.1;
-    Some(
-        crate::motion::here(move |bounds, _, window, cx| {
-            let Some(pic) = thumb_pic(id, bytes, cx) else { return false };
-            // (Cover: the middle of the still, as wide as the box shows.)
-            let size = pic.size(0);
-            let (pw, ph) = (size.width.0 as f32, size.height.0 as f32);
-            let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let k = (bw / pw).max(bh / ph);
-            let (dw, dh) = (pw * k, ph * k);
-            let at = Bounds::new(point(bounds.origin.x + px((bw - dw) / 2.), bounds.origin.y + px((bh - dh) / 2.)), size_of(dw, dh));
-            let _ = window.paint_image(bounds, at, Corners::default(), pic, 0, false);
-            false
-        })
-        .absolute()
-        .inset_0()
-        .into_any_element(),
-    )
+    let bytes = fx(id)?.still;
+    let pic = THUMBS.with(|t| t.borrow_mut().entry(id.to_owned()).or_insert_with(|| Arc::new(Image::from_bytes(ImageFormat::Webp, bytes.to_vec()))).clone());
+    Some(img(pic).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).into_any_element())
 }
 
-fn size_of(w: f32, h: f32) -> Size<Pixels> {
-    size(px(w), px(h))
-}
-
-/// The effect's still, read once in the background at half its size (the windows drawn again when it is), and kept.
-fn thumb_pic(id: &'static str, bytes: &'static [u8], cx: &mut App) -> Option<Arc<RenderImage>> {
-    if let Some(kept) = THUMBS.with(|t| t.borrow().get(id).cloned()) {
-        return kept;
+/// Lets go of the frames that haven't shown for a moment and of the effects that haven't for a while (the window's atlas
+/// lets a picture's place go once nothing holds the picture). Asked for a few times a second, whatever is on screen: an
+/// effect whose page was left is let go too.
+pub fn sweep(cx: &mut App) {
+    let now = Instant::now();
+    // A file came, or didn't: the pages that show it are drawn with that.
+    let changes = packs::changes();
+    if SEEN.with(|s| std::mem::replace(&mut *s.borrow_mut(), changes)) != changes {
+        cx.refresh_windows();
     }
-    THUMBS.with(|t| t.borrow_mut().insert(id, None));
-    let task = cx.background_executor().spawn(async move {
-        let pic = image::load_from_memory(bytes).ok()?.to_rgba8();
-        let (w, h) = pic.dimensions();
-        Some(image::imageops::resize(&pic, (w / 2).max(1), (h / 2).max(1), image::imageops::FilterType::Triangle))
-    });
-    cx.spawn(async move |cx| {
-        let Some(pic) = task.await else { return };
-        let _ = cx.update(|cx| {
-            THUMBS.with(|t| t.borrow_mut().insert(id, Some(bgra(&pic))));
-            cx.refresh_windows();
-        });
-    })
-    .detach();
-    None
-}
-
-/// Lets go of the sprites of effects not drawn for a while (one picked stays: it is drawn), so looking through the
-/// picker doesn't keep every effect's pictures.
-fn sweep(window: &mut Window, cx: &mut App) {
-    let now = std::time::Instant::now();
-    let old: Vec<&'static str> = DRAWN.with(|d| d.borrow().iter().filter(|(_, at)| now.duration_since(**at).as_secs() >= 8).map(|(id, _)| *id).collect());
-    for id in old {
-        DRAWN.with(|d| d.borrow_mut().remove(id));
-        READY.with(|r| r.borrow_mut().remove(id));
-        let sizes: Vec<_> = cx.default_global::<Loaded>().0.keys().filter(|k| k.0 == id).copied().collect();
-        for key in sizes {
-            if let Some(Some(e)) = cx.default_global::<Loaded>().0.remove(&key) {
-                for sp in e.sprites.values() {
-                    for pic in sp.frames.iter().chain(&sp.flipped) {
-                        let _ = window.drop_image(pic.clone());
-                    }
-                }
+    // (A worn effect that couldn't be got is asked for again once its wait is over, whether or not a page is drawn.)
+    WORN.with(|w| {
+        w.borrow_mut().retain(|id| {
+            let failed = matches!(stand(id), Stand::Failed(_));
+            if failed {
+                fx(id).inspect(|e| packs::fetch(&e.pack, false));
             }
-        }
-    }
+            failed || matches!(stand(id), Stand::Coming(_))
+        })
+    });
+    PICS.with(|p| p.borrow_mut().retain(|_, (_, at)| now.duration_since(*at) < LINGER));
+    DRAWN.with(|d| {
+        d.borrow_mut().retain(|id, at| {
+            let kept = now.duration_since(*at) < KEPT;
+            if !kept {
+                cx.default_global::<Loaded>().0.remove(id);
+            }
+            kept
+        })
+    });
+}
+
+/// Pictures the window's atlas no longer has (the graphics device was made again): made anew when next drawn.
+pub fn lost(lost: &[ImageId], cx: &mut App) {
+    PICS.with(|p| p.borrow_mut().retain(|_, (pic, _)| !lost.contains(&pic.id)));
+    // (A room's still picture is kept on the graphics card alone: the room is read again.)
+    cx.default_global::<Loaded>().0.retain(|_, got| !matches!(got, Got::Read { effect: Some(d), .. } if matches!(&**d, Drawn::Room(r) if r.holds(lost))));
 }
 
 /// The effect `id` drawn over the box it is given (the whole of it, from its top left). `moving`: it plays; else it
@@ -610,22 +839,19 @@ pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Opti
             return still;
         }
     }
-    // (Not read yet: its still shows while its pictures are read, or fetched, or wait to be tried again.)
-    let still = if READY.with(|r| r.borrow().contains(id)) { None } else { thumb(id) };
     let key = key.to_owned();
     let seed = key.bytes().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3));
-    let drawn = {
+    {
         crate::motion::here(move |bounds, _, window, cx| {
-            let tall = f32::from(laid_out(bounds, wide).size.height) * window.scale_factor();
-            let Some(e) = effect(id, tall, cx) else { return false };
-            DRAWN.with(|d| d.borrow_mut().insert(id, std::time::Instant::now()));
-            sweep(window, cx);
+            let Some(shown) = loaded(id, cx) else { return false };
+            let Drawn::Effect(e) = &*shown else { return false };
+            DRAWN.with(|d| d.borrow_mut().insert(id, Instant::now()));
             let clock = if moving { crate::motion::clock(cx) } else { None };
             // (A shot stands an effect at a set moment: the middle of its intro, or of a play of its loop.)
             #[cfg(feature = "shot")]
             let clock = match std::env::var("BLOXKEEP_SHOT_FX").as_deref() {
-                Ok("intro") => return { paint_at(&e, e.intro_end * 0.6, seed, bounds, wide, round, window); false },
-                Ok("loop") => return { paint_at(&e, e.intro_end + e.rest + e.play * 0.5, seed, bounds, wide, round, window); false },
+                Ok("intro") => return { paint_at(e, e.intro_end * 0.6, seed, bounds, wide, round, window); false },
+                Ok("loop") => return { paint_at(e, e.intro_end + e.rest + e.play * 0.5, seed, bounds, wide, round, window); false },
                 _ => clock,
             };
             let t = match clock {
@@ -642,7 +868,7 @@ pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Opti
             let radii = Corners { top_left: px(round), top_right: px(round), bottom_right: px(0.), bottom_left: px(0.) };
             // (Only the banner-shaped band shows, as the banner would.)
             let shown = place.intersect(&bounds);
-            window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(&e, t, seed, place, shown, win));
+            window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(e, t, seed, place, shown, win));
             // (Resting between plays: nothing to draw until the next one, so no frame is asked for until then.)
             if clock.is_some() && t >= e.intro_end {
                 if let Err(left) = e.after_intro(t) {
@@ -655,9 +881,5 @@ pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Opti
         .absolute()
         .inset_0()
         .into_any_element()
-    };
-    match still {
-        Some(still) => div().absolute().inset_0().child(still).child(drawn).into_any_element(),
-        None => drawn,
     }
 }

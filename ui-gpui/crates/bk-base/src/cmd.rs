@@ -1630,7 +1630,7 @@ mod tests {
         let draft = json!({ "id": "draft", "steps": [{ "kind": "click", "extra": true }], "future": { "v": 1 } });
         for (name, args) in [
             ("saveMacro", json!({ "macro": draft })),
-            ("macroTryRun", json!({ "macro": draft, "accountId": "a" })),
+            ("macroTryRun", json!({ "macro": draft, "accountId": "a", "breaks": [2], "single": true })),
             ("macroTest", json!({ "test": { "kind": "var" }, "recordedSize": { "w": 800, "h": 600 }, "accountId": "a" })),
             ("editOnGame", json!({ "accountId": "a", "id": "b", "macro": draft })),
             ("editOnGame", json!({ "accountId": null })),

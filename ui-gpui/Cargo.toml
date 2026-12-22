@@ -124,6 +124,7 @@ sha2 = "0.10"
 embed-resource = "=3.0.12"
 # The theme pictures gzipped into the program (build.rs `pack_scenes`); usvg opens them as they are.
 flate2 = "1"
+serde_json = { workspace = true }
 
 [profile.release]
 opt-level = 3

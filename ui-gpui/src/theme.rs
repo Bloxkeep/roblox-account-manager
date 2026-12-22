@@ -901,9 +901,21 @@ pub fn all_ids() -> Vec<&'static str> {
     crate::theme_table::GROUPS.iter().flat_map(|(g, _)| group_ids(g)).collect()
 }
 
+/// Whether a theme is no longer offered (theme_table's RETIRED): only a PC already in it still shows it.
+pub fn retired(id: &str) -> Option<&'static str> {
+    crate::theme_table::RETIRED.iter().map(|(r, _)| *r).find(|r| *r == id)
+}
+
+/// Every theme there is, the ones no longer offered too.
+pub fn every_id() -> Vec<&'static str> {
+    all_ids().into_iter().chain(crate::theme_table::RETIRED.iter().map(|(id, _)| *id)).collect()
+}
+
 /// The Settings › Appearance group a theme is in.
 pub fn group_of(id: &str) -> Option<&'static str> {
-    own_group(id).or_else(|| crate::theme_table::GROUPS.iter().find(|(_, l)| l.contains(&id)).map(|(g, _)| *g))
+    own_group(id)
+        .or_else(|| crate::theme_table::GROUPS.iter().find(|(_, l)| l.contains(&id)).map(|(g, _)| *g))
+        .or_else(|| crate::theme_table::RETIRED.iter().find(|(r, _)| *r == id).map(|(_, g)| *g))
 }
 
 /// A picture's file, built into the program: Bloxkeep's own (the profile's rooms among them), else one of the web page's (an SVG gzipped by build.rs).
@@ -930,7 +942,8 @@ pub fn scene_bytes(name: &str) -> Option<&'static [u8]> {
         "scene-floatcastle.jpg" => Some(include_bytes!("../assets/scenes/scene-floatcastle.jpg")),
         "scene-volcanoport.jpg" => Some(include_bytes!("../assets/scenes/scene-volcanoport.jpg")),
         "scene-lighthouse.jpg" => Some(include_bytes!("../assets/scenes/scene-lighthouse.jpg")),
-        _ => crate::theme_table::scene_bytes(name),
+        // (A theme that only ever was a painting: its small still, until its pack is here.)
+        _ => crate::theme_table::scene_bytes(name).or_else(|| crate::effect::painting(name).and_then(crate::effect::still)),
     }
 }
 

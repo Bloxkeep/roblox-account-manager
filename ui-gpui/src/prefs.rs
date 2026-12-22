@@ -17,6 +17,11 @@ pub fn get(key: &str) -> Option<Value> {
     ALL.hold().get(key).cloned()
 }
 
+/// Every value kept under a key that starts with `with`.
+pub fn starting(with: &str) -> Vec<Value> {
+    ALL.hold().iter().filter(|(k, _)| k.starts_with(with)).map(|(_, v)| v.clone()).collect()
+}
+
 /// Keeps it, written at once (these change only on a click).
 pub fn set(key: &str, v: Value) {
     let mut all = ALL.hold();
