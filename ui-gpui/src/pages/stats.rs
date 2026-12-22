@@ -16,6 +16,7 @@ use serde_json::json;
 use crate::{images, kit::*, shell::Root, theme::*};
 use crate::time::{civil, day_long, day_short, dm, weekday};
 use crate::ask::answer;
+use super::log_ink::{self, Area, Mark, cut};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -106,10 +107,14 @@ struct ConRow {
     id: u64,
     at: String,
     source: String,
-    tone: u32,
+    /// Its [source]'s colour where the line says how it went (kind_color), else by what it is about (`area`).
+    tone: Option<u32>,
+    area: Area,
     account: String,
     account_shown: String,
     text: String,
+    /// The stretches of `text` with a colour of their own.
+    marks: Vec<(std::ops::Range<usize>, Mark)>,
     bad: bool,
     again: Option<String>,
 }
@@ -2450,13 +2455,14 @@ fn is_account(l: &bk_base::reply::ConsoleLine) -> bool {
     !l.account.as_str().is_empty()
 }
 
-/// What a line's source is coloured: errors red, an account dropped or signed out amber, Bloxkeep's own notes muted.
-fn kind_color(l: &bk_base::reply::ConsoleLine) -> u32 {
+/// What a line's source is coloured when the line says how it went: errors red, an account dropped or signed out amber,
+/// one in its game green. Any other: by what it is about (log_ink.rs).
+fn kind_color(l: &bk_base::reply::ConsoleLine) -> Option<u32> {
     match l.tone.as_str() {
-        "bad" => BAD,
-        "warn" => WARN,
-        "note" => MUTED,
-        _ => TEXT_2,
+        "bad" => Some(BAD),
+        "warn" => Some(WARN),
+        "ok" => Some(OK),
+        _ => None,
     }
 }
 
@@ -2556,13 +2562,17 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
             let id = row.id as usize;
             let source = row.source.clone();
             let account = row.account.clone();
-            let tint = |color| HighlightStyle { color: Some(c(color)), ..Default::default() };
+            let ink = |color: Hsla| HighlightStyle { color: Some(color), ..Default::default() };
+            let tint = |color| ink(c(color));
+            // The words: the app's notes about itself set back, an account's and an error's forward, the rest between.
+            let body = c(if row.bad || !row.account.is_empty() { TEXT } else if row.area == Area::Own && row.tone.is_none() { MUTED } else { TEXT_2 });
+            let hue = row.area.hue().map(|h| readable(ink_of(h), c(GROUND)));
             let mut text = format!("{} ", row.at);
             let mut highlights = vec![(0..row.at.len(), tint(DIM))];
             let source_start = text.len();
             text.push_str(&format!("[{}]", row.source));
             let source_range = source_start..text.len();
-            highlights.push((source_range.clone(), tint(row.tone)));
+            highlights.push((source_range.clone(), ink(row.tone.map(c).or(hue).unwrap_or(body))));
             let mut filters = vec![source_range];
             text.push(' ');
             if !account.is_empty() {
@@ -2570,7 +2580,7 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                 text.push_str(&row.account_shown);
                 text.push(':');
                 let range = start..text.len();
-                highlights.push((range.clone(), tint(TEXT)));
+                highlights.push((range.clone(), HighlightStyle { font_weight: Some(FontWeight::BOLD), ..tint(TEXT) }));
                 filters.push(range);
                 text.push(' ');
             }
@@ -2578,9 +2588,18 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
             text.push_str(&row.text);
             // The searched words marked in the line's words, as a browser's find does (the [source] and the name keep
             // their own colours: a text's marks may not overlap).
-            for range in found(&row.text, &q_marks) {
-                highlights.push((words_at + range.start..words_at + range.end, HighlightStyle { background_color: Some(ca(FACE, 0.3)), color: Some(c(TEXT)), ..Default::default() }));
-            }
+            let hits = found(&row.text, &q_marks);
+            let mut parts: Vec<_> = hits.iter().map(|r| (r.clone(), HighlightStyle { background_color: Some(ca(FACE, 0.3)), color: Some(c(TEXT)), ..Default::default() })).collect();
+            parts.extend(cut(&row.marks, &hits).into_iter().map(|(r, m)| {
+                (r, ink(match m {
+                    Mark::Good => c(OK),
+                    Mark::Trouble => c(if row.bad { BAD } else { WARN }),
+                    Mark::Value => hue.map_or(c(TEXT), |h| mix(h, c(TEXT), 0.4)),
+                    Mark::Id => c(MUTED),
+                }))
+            }));
+            parts.sort_by_key(|(r, _)| r.start);
+            highlights.extend(parts.into_iter().map(|(r, h)| (words_at + r.start..words_at + r.end, h)));
             if let Some(again) = &row.again {
                 text.push_str("  ");
                 let start = text.len();
@@ -2603,7 +2622,8 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
             mono(div()).id(("con-line", id))
                 .w(px(row_width)).mx(px(10.)).px(px(6.))
                 .rounded(px(4.)).hover(|d| d.bg(ca(WHITE, 0.035)))
-                .whitespace_normal().text_color(if row.bad { c(BAD) } else { c(TEXT_2) })
+                .whitespace_normal().text_color(body)
+                .when(row.bad, |d| d.bg(ca(BAD, 0.1)))
                 .child(words).into_any_element()
         }).size_full().py(px(10.));
         // Reserve the scrollbar's gutter and keep the tail fully readable.
@@ -2652,6 +2672,8 @@ fn con_rows(st: &Data, all: &[bk_base::reply::ConsoleLine], masks: &Masks, hide:
             let t = l.at + off;
             let times = l.times;
             let account = l.account.as_str().to_string();
+            let text = masks.words(l.text.as_str());
+            let area = log_ink::area(l.source.as_str(), &text);
             ConRow {
                 id: l.id,
                 at: format!("{}:{:02}", hh_mm(t), t.rem_euclid(60)),
@@ -2659,7 +2681,9 @@ fn con_rows(st: &Data, all: &[bk_base::reply::ConsoleLine], masks: &Masks, hide:
                 tone: kind_color(l),
                 account_shown: masks.name(&account),
                 account,
-                text: masks.words(l.text.as_str()),
+                marks: log_ink::marks(&text, area),
+                area,
+                text,
                 bad: is_error(l),
                 again: (times > 1).then(|| format!("×{times} → {}", hh_mm(l.last + off))),
             }

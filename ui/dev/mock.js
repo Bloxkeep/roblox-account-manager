@@ -839,6 +839,40 @@
           const g = (await wikiSample())[a.id];
           return g ? { ...g, at: Date.now() - 5 * 3600e3 } : null;
         }
+        // The Console's lines, each kind the app writes (Statistics > Console).
+        case 'console': {
+          if (Number(a.version) === 1) return null;
+          const at = Math.floor(Date.now() / 1000) - 300;
+          const said = [
+            ['note', 'Main window', '', 'note', 'attached, start hidden=false'],
+            ['note', 'Anti-AFK', '', 'note', 'due Roblox window(s) held back: 1 InUse (pids 40532).'],
+            ['note', 'Taskbar buttons', '', 'note', 'Roblox window 40532 put under its own account button (1 window(s)).'],
+            ['note', 'Roblox builds', '', 'note', 'two days since 0.751.0.7511602 came; the old build 0.751.0.7511591 is no longer kept.'],
+            ['note', 'Bloxkeep', '', 'note', "Roblox window 40532 runs 0.751.0.7511602 from version-c1f9d027352b4852 (Bloxkeep's build)."],
+            ['note', 'Bloxkeep', '', 'note', 'Main window, first minute: activated 1880 ms after the window was made; in front: Zed::Window'],
+            ['note', 'Anti-AFK', '', 'note', 'nudged 1 of 1 Roblox window(s): 40532 done.'],
+            ['note', 'Bloxkeep', '', 'note', 'Roblox pid=40532 state=ingame place=2753915549 source=history at=2026-01-01T21:22:56.858Z'],
+            ['note', 'RAM limit', '', 'note', 'Roblox window 40532 held 2601 MB, over its 512 MB: emptied (again no sooner than 30 s).', 4],
+            ['note', 'Wiki', '', 'note', 'HTTP 403.'],
+            ['note', 'Close', '', 'note', '1 window(s) or opening(s) closed for 1 account(s), forced.'],
+            ['note', 'Control', '', 'note', 'close done.'],
+            ['closed', 'Game', 'Farm 1', 'info', 'Steal An Egg'],
+            ['note', 'Rejoin', '', 'note', "account 9045e85f's window ended, not rejoined (closed on purpose)."],
+            ['note', 'Games', '', 'note', 'lookup of 1 place(s) failed (network error (no answer in time)); names stay unknown, asked again in two minutes.'],
+            ['note', 'Launch', '', 'note', '1 account(s), place 8737899170, via auto, Multi-Roblox ready; windows after opening: arranged.'],
+            ['note', 'Games', '', 'note', 'lookup recovered.'],
+            ['note', 'Bloxkeep', '', 'note', 'Sign-in [secret] over IPv4 at 128.116.97.3.'],
+            ['note', 'Roblox start', '', 'note', "account 9045e85f via auto on Bloxkeep's build version-c1f9d027352b4852, place 8737899170, 0 Roblox already running."],
+            ['launched', 'Game', 'Farm 1', 'ok', 'Blox Fruits'],
+            ['note', 'Launch', '', 'note', 'done, 1 opened, 0 not opened, 0 skipped.'],
+            ['disconnected', 'Drop', 'Farm 2', 'warn', 'Blox Fruits, code 279'],
+            ['rejoined', 'Game', 'Farm 2', 'ok', 'Blox Fruits'],
+            ['warn', 'Bloxkeep', '', 'warn', 'The window stopped answering (5 s so far).'],
+            ['error', 'Update', '', 'bad', 'the download failed (network error (no answer in time))  [core/app/updates.rs:212]'],
+            ['note', 'Captcha', '', 'note', 'solved after 25.1 s'],
+          ];
+          return { version: 1, lines: said.map(([kind, source, account, tone, text, times], i) => ({ id: i + 1, at: at + i * 9, last: at + i * 9 + (times || 0), kind, source, account, tone, text, times: times || 1 })) };
+        }
         case 'wikiOpen': console.log('[mock] open', a.url); window.__opened = a.url; return null;
         // The whole wiki of a game: the preview asks the real wiki (MediaWiki answers any page with origin=*), as the app does.
         case 'wikiApi': {

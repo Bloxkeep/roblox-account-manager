@@ -35,7 +35,7 @@ use crate::{
     kit::{LOAD_FULL, Tip, ring_on},
     pages::{accounts, farm, home},
     shell::{AccountDto, Root},
-    theme::T_M,
+    theme::{FONT, T_M},
 };
 
 /// The switch, and where they were dragged to (the window's corner on the desktop, in its pixels).
@@ -269,6 +269,13 @@ fn bring_app(why: &'static str) {
 }
 #[cfg(not(feature = "core"))]
 fn bring_app(_: &'static str) {}
+
+/// A click on a piece's own ground (not the end of a drag): Bloxkeep, to unlock it or to look further.
+fn open_app() {
+    if !DRAGGED.with(Cell::get) {
+        bring_app("widget");
+    }
+}
 
 /// The game's number worked out again when new reports came (not more often than `EVERY`), when another was picked in Game
 /// stats, and each minute for its day.
@@ -517,6 +524,8 @@ async fn live(handle: WindowHandle<Desk>, hwnd: isize, mut events: UnboundedRece
             }
         }
         let parts: Vec<Piece> = parts.into_iter().map(|p| p.1).collect();
+        let to = |v: f32| (v * at.scale).round() as i32;
+        GROUNDS.with(|g| *g.borrow_mut() = parts.iter().map(|p| RECT { left: to(p.x), top: to(p.y), right: to(p.x + p.w), bottom: to(p.y + p.h) }).collect());
         let last = drawn.clone();
         let made = cx
             .background_executor()
@@ -553,13 +562,22 @@ async fn live(handle: WindowHandle<Desk>, hwnd: isize, mut events: UnboundedRece
             };
             match ev {
                 Some(Ev::Front) => {
-                    keep_seen(hwnd);
+                    // (Windows was seen to let the call go by: asked again, then once a minute.)
+                    let mut left = 6;
+                    while left > 0 && !keep_seen(hwnd) {
+                        left -= 1;
+                        cx.background_executor().timer(Duration::from_millis(80)).await;
+                    }
+                    if left == 0 {
+                        bk_base::hooks::note_file(&format!("Widgets: Windows didn't lift them over the desktop ({}).", std::io::Error::last_os_error()));
+                    }
                     let covered = is_covered(hwnd);
                     if handle.update(cx, |d, _, cx| d.cover(covered, cx)).is_err() {
                         return;
                     }
                 }
                 None => {
+                    keep_seen(hwnd);
                     let Ok(covered) = handle.update(cx, |d, _, cx| {
                         if !d.covered && d.view.rows.iter().any(|r| r.since.is_some()) {
                             cx.notify();
@@ -575,7 +593,13 @@ async fn live(handle: WindowHandle<Desk>, hwnd: isize, mut events: UnboundedRece
                 Some(_) => {
                     // (Windows says it several times over; the last one counts.)
                     cx.background_executor().timer(Duration::from_millis(120)).await;
-                    while events.try_recv().is_ok() {}
+                    let mut front = false;
+                    while let Ok(ev) = events.try_recv() {
+                        front |= ev == Ev::Front;
+                    }
+                    if front {
+                        tell(Ev::Front);
+                    }
                     break;
                 }
             }
@@ -619,10 +643,16 @@ struct At {
     screen: (i32, i32, i32, i32),
 }
 
+fn kept_place() -> Option<(i32, i32)> {
+    crate::prefs::get(PLACE).and_then(|v| Some((v.get(0)?.as_i64()? as i32, v.get(1)?.as_i64()? as i32)))
+}
+
 /// Puts the window where it belongs at its size: where it was dragged to, else the top right corner; its pieces wholly on
 /// the screen, off the taskbar.
+/// While it is dragged it stays under the mouse, and lifted over the desktop (Win+D) it stays lifted.
 fn place(hwnd: isize, size: (f32, f32)) -> At {
-    let kept = crate::prefs::get(PLACE).and_then(|v| Some((v.get(0)?.as_i64()? as i32, v.get(1)?.as_i64()? as i32)));
+    let held = dragged_to(hwnd);
+    let kept = held.map(|c| (c.x, c.y)).or_else(kept_place);
     let near = |x: i32, y: i32| {
         // SAFETY: plain queries into values on this frame's stack.
         unsafe {
@@ -645,10 +675,10 @@ fn place(hwnd: isize, size: (f32, f32)) -> At {
     };
     let (w, h, room) = (px(size.0, scale), px(size.1, scale), px(ROOM, scale));
     let (x, y) = kept.unwrap_or((work.right - w, work.top));
-    let x = x.min(work.right - w + room).max(work.left - room);
-    let y = y.min(work.bottom - h + room).max(work.top - room);
+    let (x, y) = if held.is_some() { (x, y) } else { (x.min(work.right - w + room).max(work.left - room), y.min(work.bottom - h + room).max(work.top - room)) };
+    let order = if LIFTED.with(Cell::get) { SWP_NOZORDER } else { 0 };
     // SAFETY: a plain call on our own window.
-    unsafe { SetWindowPos(hwnd as HWND, HWND_BOTTOM, x, y, w, h, SWP_NOACTIVATE) };
+    unsafe { SetWindowPos(hwnd as HWND, HWND_BOTTOM, x, y, w, h, SWP_NOACTIVATE | order) };
     At { x, y, scale, high: (work.bottom - work.top) as f32 / scale, screen: (screen.left, screen.top, screen.right - screen.left, screen.bottom - screen.top) }
 }
 
@@ -661,9 +691,16 @@ thread_local! {
     static LIFTED: Cell<bool> = const { Cell::new(false) };
     /// The press that just ended moved them: not a click.
     static DRAGGED: Cell<bool> = const { Cell::new(false) };
+    /// The pieces in the window's pixels: the mouse goes through what is around them, to the desktop's icons.
+    static GROUNDS: std::cell::RefCell<Vec<RECT>> = const { std::cell::RefCell::new(Vec::new()) };
     static HOOK: Cell<HWINEVENTHOOK> = const { Cell::new(std::ptr::null_mut()) };
 }
 const SUBCLASS: usize = 0xB10C;
+/// While the mouse goes through: where it is now, asked this often (the window itself is told nothing then).
+const BACK: usize = 0xB10D;
+const BACK_MS: u32 = 40;
+/// MK_LBUTTON: the main button is down, in a mouse message of Windows.
+const HELD: usize = 1;
 
 /// Makes GPUI's pop-up one that lies on the desktop: under every window, never the active one.
 fn settle_window(hwnd: isize) {
@@ -702,6 +739,22 @@ unsafe extern "system" fn under(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize,
         }
         WM_SETTINGCHANGE => tell(Ev::Wall),
         WM_DISPLAYCHANGE | WM_DPICHANGED => tell(Ev::Place),
+        // (The button is up although its release was never told here, let go over a prompt of Windows' own: put down.)
+        WM_MOUSEMOVE if w & HELD == 0 => {
+            put_down(h);
+            if beside((l & 0xffff) as i16 as i32, (l >> 16 & 0xffff) as i16 as i32) {
+                through(h, true);
+            }
+        }
+        WM_TIMER if w == BACK => {
+            let (mut now, c) = (POINT { x: 0, y: 0 }, corner_of(h));
+            // SAFETY: a query into this frame's own value.
+            unsafe { GetCursorPos(&mut now) };
+            if !beside(now.x - c.x, now.y - c.y) {
+                through(h, false);
+            }
+            return 0;
+        }
         WM_MOUSEMOVE => {
             if let Some((from, corner, moved)) = DRAG.with(Cell::get) {
                 let mut now = POINT { x: 0, y: 0 };
@@ -716,16 +769,7 @@ unsafe extern "system" fn under(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize,
                 }
             }
         }
-        WM_LBUTTONUP | WM_CAPTURECHANGED => {
-            if let Some((_, _, true)) = DRAG.with(Cell::take) {
-                DRAGGED.with(|d| d.set(true));
-                let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-                // SAFETY: a query into this frame's own value.
-                unsafe { GetWindowRect(h, &mut r) };
-                crate::prefs::set(PLACE, json!([r.left, r.top]));
-                tell(Ev::Place);
-            }
-        }
+        WM_LBUTTONUP | WM_CAPTURECHANGED => put_down(h),
         WM_NCDESTROY => {
             // SAFETY: the hook and the subclass this window's thread made.
             unsafe {
@@ -733,6 +777,7 @@ unsafe extern "system" fn under(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize,
                 RemoveWindowSubclass(h, Some(under), SUBCLASS);
             }
             LIFTED.with(|l| l.set(false));
+            DRAG.with(|d| d.set(None));
         }
         _ => {}
     }
@@ -740,16 +785,61 @@ unsafe extern "system" fn under(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize,
     unsafe { DefSubclassProc(h, m, w, l) }
 }
 
+/// Within the window, on none of its pieces.
+fn beside(x: i32, y: i32) -> bool {
+    GROUNDS.with(|g| {
+        let g = g.borrow();
+        let (w, h) = g.iter().fold((0, 0), |(w, h), r| (w.max(r.right), h.max(r.bottom)));
+        let room = g.iter().map(|r| r.left).min().unwrap_or(0);
+        !g.is_empty() && x >= 0 && y >= 0 && x < w + room && y < h + room && !g.iter().any(|r| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y))
+    })
+}
+
+/// Clicks go through the window to what is under it, or land on it again. What it draws stays as it is.
+fn through(h: HWND, on: bool) {
+    let clear = (WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize;
+    // SAFETY: plain calls on our own window.
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if on {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | clear);
+            SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
+            SetTimer(h, BACK, BACK_MS, None);
+        } else {
+            KillTimer(h, BACK);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !clear);
+        }
+    }
+}
+
+/// The drag is over: where they are is kept.
+fn put_down(h: HWND) {
+    if let Some((_, _, true)) = DRAG.with(Cell::take) {
+        DRAGGED.with(|d| d.set(true));
+        let c = corner_of(h);
+        crate::prefs::set(PLACE, json!([c.x, c.y]));
+        tell(Ev::Place);
+    }
+}
+
+fn corner_of(h: HWND) -> POINT {
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: a query into this frame's own value.
+    unsafe { GetWindowRect(h, &mut r) };
+    POINT { x: r.left, y: r.top }
+}
+
+/// Where the mouse has them now, while they are dragged.
+fn dragged_to(hwnd: isize) -> Option<POINT> {
+    DRAG.with(Cell::get).filter(|d| d.2).map(|_| corner_of(hwnd as HWND))
+}
+
 fn start_drag(hwnd: isize) {
     let mut now = POINT { x: 0, y: 0 };
-    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    // SAFETY: queries into this frame's own values.
-    unsafe {
-        GetCursorPos(&mut now);
-        GetWindowRect(hwnd as HWND, &mut r);
-    }
+    // SAFETY: a query into this frame's own value.
+    unsafe { GetCursorPos(&mut now) };
     DRAGGED.with(|d| d.set(false));
-    DRAG.with(|d| d.set(Some((now, POINT { x: r.left, y: r.top }, false))));
+    DRAG.with(|d| d.set(Some((now, corner_of(hwnd as HWND), false))));
 }
 
 /// The desktop's own windows.
@@ -760,9 +850,22 @@ fn is_desktop(h: HWND) -> bool {
     matches!(String::from_utf16_lossy(&name[..n]).as_str(), "Progman" | "WorkerW")
 }
 
+/// Over every window; whether Windows did it.
+fn lift(h: HWND) -> bool {
+    LIFTED.with(|l| l.set(true));
+    // SAFETY: plain calls on our own window.
+    let up = unsafe {
+        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0
+    };
+    LIFTED.with(|l| l.set(up));
+    up
+}
+
 /// "Show desktop" puts the desktop itself over every window, the widgets too: they are lifted over it, and go back under
 /// the others as soon as another window comes up. (A plain click on the desktop leaves it at the bottom: nothing to do.)
-fn keep_seen(hwnd: isize) {
+/// False: Windows didn't lift them.
+fn keep_seen(hwnd: isize) -> bool {
     let h = hwnd as HWND;
     // SAFETY: plain queries and calls; a window gone meanwhile only makes them fail.
     unsafe {
@@ -781,14 +884,14 @@ fn keep_seen(hwnd: isize) {
         let lifted = LIFTED.with(Cell::get);
         let same = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         if desktop && !lifted && over_us() {
-            LIFTED.with(|l| l.set(true));
-            SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, same);
+            return lift(h);
         } else if !desktop && lifted {
             SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, same);
             LIFTED.with(|l| l.set(false));
             SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, same);
         }
     }
+    true
 }
 
 /// Whether the window in front fills the whole screen the widgets are on (a game full screen).
@@ -1120,7 +1223,7 @@ impl Desk {
     }
 
     /// The PC: how many more windows fit, and its load. `wide`: across the whole width, its rings beside the words.
-    fn pc(&self, ink: &Ink, wide: bool) -> AnyElement {
+    fn pc(&self, ink: &Ink, wide: bool, window: &Window) -> AnyElement {
         let p = &self.view.pc;
         let quiet = Hsla { a: ink.quiet, ..Hsla::from(rgb(ink.words)) };
         let track = Hsla { a: 0.2, ..Hsla::from(rgb(ink.words)) };
@@ -1144,6 +1247,15 @@ impl Desk {
             })
         };
         let rings = div().flex().flex_none().children(gauge("CPU", p.cpu)).children(gauge("RAM", p.ram)).children(gauge("GPU", p.gpu));
+        // The number as big as it can be with its words whole beside it, whatever the language.
+        let width = |text: &str, size: f32, weight| {
+            let run = TextRun { len: text.len(), font: Font { weight, ..font(FONT) }, color: quiet, background_color: None, underline: None, strikethrough: None };
+            f32::from(window.text_system().shape_line(SharedString::from(text.to_string()), px(size), &[run], None).width).ceil()
+        };
+        let gauges = [p.cpu, p.ram, p.gpu].iter().flatten().count() as f32;
+        let room = if wide { WIDE - 40. - 14. - (gauges * 40. + (gauges - 1.).max(0.) * 14.) } else { SMALL - 34. };
+        let left = room - 6. - width(&p.small, 12.5, FontWeight::SEMIBOLD) - 1.;
+        let big = [29., 27., 25., 23., 21., 19.].into_iter().find(|&s| width(&p.big, s, FontWeight::BOLD) <= left).unwrap_or(18.);
         let words = div()
             .flex()
             .flex_col()
@@ -1157,13 +1269,15 @@ impl Desk {
                     .flex_none()
                     .items_baseline()
                     .gap(px(6.))
-                    .child(div().flex_none().text_size(px(if p.big.chars().count() > 5 { 22. } else { 29. })).line_height(px(35.)).font_weight(FontWeight::BOLD).child(p.big.clone()))
+                    .child(div().flex_none().text_size(px(big)).line_height(px(35.)).font_weight(FontWeight::BOLD).child(p.big.clone()))
                     .child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(quiet).child(p.small.clone())),
             );
         let tip: SharedString = p.tip.clone().into();
         div()
             .id("widget-pc")
             .size_full()
+            .cursor_pointer()
+            .on_click(|_, _, _| open_app())
             .when(!tip.is_empty(), |d| d.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
             .flex()
             .map(|d| if wide { d.px(px(20.)).items_center().justify_between().gap(px(14.)).child(words).child(rings.gap(px(14.))) } else { d.p(px(17.)).flex_col().justify_between().child(words).child(rings.justify_between()) })
@@ -1200,8 +1314,113 @@ fn line(points: Vec<f32>, tone: Hsla) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     // (By name: gpui_kit has a `test` of its own.)
-    use super::{GAP, Row, SMALL, TILE, Tile, View, farm, playing_height, rows_on};
-    use gpui_kit::Hsla;
+    use super::*;
+    use std::prelude::rust_2024::test;
+
+    /// A window never shown, treated as the widgets' own.
+    fn window() -> HWND {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        // SAFETY: a hidden window of this test's thread.
+        unsafe {
+            let h = CreateWindowExW(WS_EX_NOACTIVATE, class.as_ptr(), std::ptr::null(), WS_POPUP, 300, 200, 200, 100, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+            assert!(!h.is_null());
+            SetWindowSubclass(h, Some(under), SUBCLASS, 0);
+            h
+        }
+    }
+
+    fn at(h: HWND) -> (i32, i32) {
+        let c = corner_of(h);
+        (c.x, c.y)
+    }
+
+    fn held_at(h: HWND, x: i32, y: i32) {
+        let mut now = POINT { x: 0, y: 0 };
+        // SAFETY: a query, and a plain call on the test's own window.
+        unsafe {
+            GetCursorPos(&mut now);
+            SetWindowPos(h, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        DRAG.with(|d| d.set(Some((now, POINT { x, y }, true))));
+    }
+
+    #[test]
+    fn a_release_never_told_ends_the_drag() {
+        let h = window();
+        held_at(h, 310, 210);
+        // SAFETY: messages to the test's own window.
+        unsafe {
+            SendMessageW(h, WM_MOUSEMOVE, HELD, 0);
+            assert!(DRAG.with(Cell::get).is_some(), "held: it goes on");
+            SendMessageW(h, WM_MOUSEMOVE, 0, 0);
+            assert!(DRAG.with(Cell::get).is_none(), "the button is up: put down");
+            assert_eq!(kept_place(), Some(at(h)));
+            let was = at(h);
+            SendMessageW(h, WM_MOUSEMOVE, 0, 0);
+            assert_eq!(at(h), was);
+            // Another window takes the mouse in the middle of it.
+            held_at(h, 320, 220);
+            SendMessageW(h, WM_CAPTURECHANGED, 0, 0);
+            assert!(DRAG.with(Cell::get).is_none());
+            DestroyWindow(h);
+        }
+    }
+
+    #[test]
+    fn clicks_beside_the_pieces_go_through() {
+        let h = window();
+        GROUNDS.with(|g| *g.borrow_mut() = vec![RECT { left: 20, top: 20, right: 180, bottom: 40 }, RECT { left: 20, top: 50, right: 180, bottom: 80 }]);
+        let clear = || {
+            // SAFETY: a query on the test's own window.
+            let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
+            ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT) == WS_EX_LAYERED | WS_EX_TRANSPARENT
+        };
+        assert!(beside(5, 30) && beside(100, 45) && beside(199, 99), "round them and between them");
+        assert!(!beside(20, 20) && !beside(100, 79) && !beside(-1, 30) && !beside(200, 30));
+        let lay = |x: isize, y: isize| y << 16 | x;
+        // SAFETY: messages to the test's own window, far from the mouse.
+        unsafe {
+            SetWindowPos(h, std::ptr::null_mut(), -9000, -9000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            SendMessageW(h, WM_MOUSEMOVE, 0, lay(100, 30));
+            assert!(!clear(), "on a piece");
+            SendMessageW(h, WM_MOUSEMOVE, 0, lay(100, 45));
+            assert!(clear(), "between two");
+            SendMessageW(h, WM_TIMER, BACK, 0);
+            assert!(!clear(), "the mouse is no longer there: it takes clicks again");
+            // Held (a drag, however fast): never through.
+            SendMessageW(h, WM_MOUSEMOVE, HELD, lay(100, 45));
+            assert!(!clear());
+            DestroyWindow(h);
+        }
+    }
+
+    #[test]
+    fn placed_again_while_dragged_it_stays_under_the_mouse() {
+        let h = window();
+        held_at(h, 333, 244);
+        place(h as isize, (300., 200.));
+        assert_eq!(at(h), (333, 244));
+        // SAFETY: the test's own window.
+        unsafe { DestroyWindow(h) };
+        assert!(DRAG.with(Cell::get).is_none(), "gone in the middle of a drag");
+    }
+
+    /// Win+D lifts them; the minute's look must not send them under the desktop.
+    #[test]
+    fn placed_again_while_lifted_it_stays_over_the_desktop() {
+        let h = window();
+        // SAFETY: plain calls on the test's own window.
+        unsafe {
+            let up = (0..6).any(|_| lift(h) || { std::thread::sleep(Duration::from_millis(80)); false });
+            assert_eq!(up, LIFTED.with(Cell::get), "what is kept is what Windows did");
+            let top = || GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0;
+            // (On a PC busy building, Windows was seen to refuse it.)
+            place(h as isize, (300., 200.));
+            assert_eq!(top(), up);
+            DestroyWindow(h);
+        }
+        assert!(!LIFTED.with(Cell::get));
+    }
 
     #[test]
     fn they_stand_on_a_low_screen() {
@@ -1232,10 +1451,10 @@ impl Render for Desk {
         if self.glass.is_some() {
             for (what, p) in &parts {
                 let inside = match what {
-                    What::Playing => self.playing(ink, cx).into_any_element(),
+                    What::Playing => self.playing(ink, cx).id("widget-playing").cursor_pointer().on_click(|_, _, _| open_app()).into_any_element(),
                     What::Games => self.games(ink, cx).into_any_element(),
                     What::Figure => self.figure(ink, cx).into_any_element(),
-                    What::Pc => self.pc(ink, p.w > SMALL).into_any_element(),
+                    What::Pc => self.pc(ink, p.w > SMALL, window).into_any_element(),
                 };
                 body.push(
                     div()
