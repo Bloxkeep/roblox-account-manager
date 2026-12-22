@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WORKER = path.join(HERE, '..', 'worker');
+// The live bot is the Rust one (../rust, built into ../rust/build by worker-build); BOT_WORKER picks another folder.
+const WORKER = process.env.BOT_WORKER || path.join(HERE, '..', 'rust');
 const WRANGLER = path.join(HERE, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 const PERSIST = path.join(process.env.TEMP || HERE, 'bks'); // short: see gateway.mjs
 const GW = 8790, REST = 8791, DEV = 8788, G = '900', OWNER = '111', BOT = '222';
@@ -46,7 +47,8 @@ const message = (channel, author, roles = [], bot = false) =>
 let next = 1000;
 const id = () => String(next++);
 const guild = { id: G, owner_id: OWNER, features: [], icon: null };
-const roles = [{ id: G, name: '@everyone', position: 0, permissions: '0' }];
+// @everyone as Discord makes it: its members may ping @everyone and @here (1 << 17), among the rest.
+const roles = [{ id: G, name: '@everyone', position: 0, permissions: String((1n << 17n) | (1n << 10n) | (1n << 11n)) }];
 const channels = [
   { id: 't1', name: 'Kênh Chat', type: 4, parent_id: null }, { id: 'c1', name: 'chung', type: 0, parent_id: 't1' },
   { id: 't2', name: 'Kênh đàm thoại', type: 4, parent_id: null }, { id: 'v1', name: 'Chung', type: 2, parent_id: 't2' },
@@ -71,6 +73,7 @@ const rest = http.createServer((req, res) => {
       if (m === 'POST') { roles.forEach(r => { if (r.id !== G) r.position++; }); roles.push(x = { id: id(), position: 1, ...body }); return send(200, x); }
       if (m === 'PATCH') { body.forEach(p => { roles.find(r => r.id === p.id).position = p.position; }); return send(200, roles); }
     }
+    if ((x = new RegExp(`^/guilds/${G}/roles/(\\d+)$`).exec(u)) && m === 'PATCH') { Object.assign(roles.find(r => r.id === x[1]), body); return send(200, roles.find(r => r.id === x[1])); }
     if ((x = new RegExp(`^/guilds/${G}/members/(\\d+)/roles/(\\d+)$`).exec(u)) && m === 'PUT') { memberRoles.push([x[1], x[2]]); return send(204); }
     if (u === `/guilds/${G}/channels`) {
       if (m === 'GET') return send(200, channels);
@@ -99,6 +102,7 @@ const rest = http.createServer((req, res) => {
     if ((x = /^\/channels\/(\w+)\/messages\/(\w+)$/.exec(u)) && m === 'PATCH') { Object.assign(messages[x[1]].find(p => p.id === x[2]), body); return send(200, {}); }
     if (/^\/channels\/\w+\/pins\/\w+$/.test(u)) return send(204);
     if (/^\/webhooks\/app1\/\w+\/messages\/@original$/.test(u)) { answers.push(body.content); return send(200, {}); }
+    if (u === `/guilds/${G}/bans` && m === 'GET') return send(200, [{ user: { id: '1' }, reason: 'spam' }, ...bans.map(b => ({ user: { id: b.user }, reason: b.reason }))]);
     if ((x = new RegExp(`^/guilds/${G}/bans/(\\d+)$`).exec(u)) && m === 'PUT') { bans.push({ user: x[1], ...body, reason: decodeURIComponent(req.headers['x-audit-log-reason'] ?? '') }); return send(204); }
     if (m === 'PUT' && u.startsWith('/applications/')) return send(200, []);
     if (u === '/icon.png') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(Buffer.from('89504e470d0a1a0a', 'hex')); }
@@ -129,7 +133,7 @@ function startDev() {
     DISCORD_API: `http://127.0.0.1:${REST}`, DISCORD_APP_ID: 'app1', DISCORD_PUBLIC_KEY: PUBLIC_HEX, ICON_URL: `http://127.0.0.1:${REST}/icon.png`,
     WATCH_URL: 'http://127.0.0.1:9/', STATUS_URL: 'http://127.0.0.1:9/', LATEST_URL: 'http://127.0.0.1:9/',
   };
-  dev = spawn(process.execPath, [WRANGLER, 'dev', '--ip', '127.0.0.1', '--port', String(DEV), '--test-scheduled', '--persist-to', PERSIST,
+  dev = spawn(process.execPath, [WRANGLER, 'dev', '--local', '--ip', '127.0.0.1', '--port', String(DEV), '--test-scheduled', '--persist-to', PERSIST,
     ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`]), '--show-interactive-dev-session=false'],
   { cwd: WORKER, stdio: ['ignore', out, out], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } });
 }
@@ -164,8 +168,8 @@ try {
   check('a voice channel saying how many use Bloxkeep, at the very top (no category): seen by all, joined by nobody, renamed by the bot alone',
     count && !count.parent_id && named('dont-type-here').position === 0
     && ows.some(o => o.id === G && BigInt(o.deny) & (1n << 20n)) && ows.some(o => o.id === BOT && o.type === 1 && BigInt(o.allow) & (1n << 4n)), JSON.stringify(count));
-  check('Community: general (Discord\'s #chung, renamed), general-vn, bot-commands, the voice channel (renamed General), no showcase or off-topic',
-    under(cat('Community'), [['general', 0], ['general-vn', 0], ['bot-commands', 0], ['General', 2]])
+  check('Community: general (Discord\'s #chung, renamed), general-vn, ask-bloxkeep (5 s slow mode), bot-commands, the voice channel (renamed General), no showcase or off-topic',
+    under(cat('Community'), [['general', 0], ['general-vn', 0], ['ask-bloxkeep', 0], ['bot-commands', 0], ['General', 2]]) && named('ask-bloxkeep').rate_limit_per_user === 5
     && !named('showcase') && !named('off-topic') && named('general').id === 'c1' && named('General').id === 'v1');
   check('Support: the help, bug-reports and ideas forums, with tags', under(cat('Support'), [['help', 15], ['bug-reports', 15], ['ideas', 15]]) && named('help').available_tags.some(t => t.name === 'Solved'));
   check('Staff: mod-chat and mod-log, hidden from everyone else', under(cat('Staff'), [['mod-chat', 0], ['mod-log', 0]])
@@ -186,6 +190,12 @@ try {
   check('…the rules: six, bot commands in #bot-commands, nothing about exploits', (rulesText.match(/^\*\*\d+\.\*\*/gm) ?? []).length === 6
     && rulesText.includes('#bot-commands') && !/exploit/i.test(rulesText), rulesText);
   check('…the welcome post points Vietnamese speakers to #general-vn', messages[named('welcome').id][0].embeds[0].description.includes(`<#${named('general-vn').id}>`));
+  check('…and quick questions to the bot in #ask-bloxkeep', messages[named('welcome').id][0].embeds[0].description.includes(`<#${named('ask-bloxkeep').id}>`));
+  check('@everyone may no longer ping @everyone or @here, and keeps its other rights', (BigInt(roles.find(r => r.id === G).permissions) & (1n << 17n)) === 0n
+    && (BigInt(roles.find(r => r.id === G).permissions) & (1n << 11n)) !== 0n, roles.find(r => r.id === G).permissions);
+  check('#bloxkeep-updates for new Bloxkeep versions, in Info, read-only; #roblox-updates no longer says it has them', named('bloxkeep-updates', 5)?.parent_id === cat('Info')
+    && named('bloxkeep-updates').permission_overwrites.some(o => o.id === G && BigInt(o.deny) & (1n << 11n)) && !/Bloxkeep/.test(named('roblox-updates').topic));
+  check('…the welcome post points to it', messages[named('welcome').id][0].embeds[0].description.includes(`<#${named('bloxkeep-updates').id}>`));
   check('the board in #roblox-updates, pinned', messages[named('roblox-updates').id]?.some(p => p.embeds?.[0]?.title === 'Roblox and Bloxkeep now') && calls.some(c => c.m === 'PUT' && c.u.startsWith(`/channels/${named('roblox-updates').id}/pins/`)));
 
   // Again, one role's emoji taken off by hand and the count channel renamed by the bot since: nothing new.
@@ -201,6 +211,8 @@ try {
   message(trap, '444');
   check('a message in #dont-type-here: its sender banned, the last hour of their messages deleted', await waitFor(() => bans.length === 1, 5000)
     && bans[0].user === '444' && bans[0].delete_message_seconds === 3600 && /dont-type-here/.test(bans[0].reason), JSON.stringify(bans));
+  check("…and the trap's post counts it: Caught 1 (bans for other reasons not counted)", await waitFor(() => messages[trap]?.[0]?.embeds?.[0]?.fields?.[0]?.value === '1', 3000)
+    && messages[trap][0].embeds[0].fields[0].name === 'Caught', JSON.stringify(messages[trap]?.[0]?.embeds?.[0]?.fields));
   check('…and #mod-log told', await waitFor(() => messages[named('mod-log').id]?.some(p => p.embeds?.[0]?.title === 'Banned by the trap'), 3000));
   message(trap, '444');
   message(trap, '555', [modRole]);

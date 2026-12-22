@@ -2,6 +2,7 @@
 // may post where, Community, AutoMod (spam, mention raids, bad words, a Roblox cookie or free-Robux scam pasted in chat),
 // #dont-type-here (a trap: whoever posts there is banned, worker.js trap), its icon, the rules and welcome posts. Run again,
 // it only adds what is missing and updates its own posts. A step Discord refuses is reported; the others still run.
+import { CHAT_NAME } from './asks.js';
 import { api } from './discord.js';
 import { REPO } from './sources.js';
 import { COUNT_CHANNEL, LOGO, SITE, countChannelName } from './texts.js';
@@ -34,6 +35,38 @@ const RULES = [
   "**Don't post in #dont-type-here.** It bans you on the spot: it's a trap for scam bots and hacked accounts.",
   "Keep to [Discord's Terms](https://discord.com/terms) and [Roblox's Terms of Use](https://www.roblox.com/info/terms). Moderators may remove anything that breaks these.",
 ];
+
+/** Why the trap bans: the ban's audit reason, and how the trap's catches are counted (trapCount). */
+export const TRAP_REASON = 'Posted in #dont-type-here, the trap for scam bots and hacked accounts';
+
+/** The trap's post in #dont-type-here; caught: how many it has banned so far (no count when unknown). */
+export function trapEmbed(caught = null) {
+  return {
+    title: "Don't type here",
+    description: [
+      '**Anything posted here bans its sender at once**, and deletes their messages from the last hour in every channel.',
+      'Scam bots and hacked accounts post in every channel they can, this one included, so this is where they get caught. People reading this: just leave it be.',
+      '-# Moderators and bots are not affected.',
+    ].join('\n\n'),
+    color: 0xED4245, thumbnail: { url: LOGO }, footer: { text: 'Bloxkeep', icon_url: LOGO },
+    ...(Number.isInteger(caught) ? { fields: [{ name: 'Caught', value: caught.toLocaleString('en-US'), inline: true }] } : {}),
+  };
+}
+
+/** How many the trap has banned: the server's bans given for its reason (null when Discord won't list them). get(path): the JSON or null. */
+export async function trapCount(get, guildId) {
+  let n = 0, after = null;
+  for (let page = 0; page < 50; page++) {
+    const list = await get(`/guilds/${guildId}/bans?limit=1000${after ? `&after=${after}` : ''}`);
+    if (!Array.isArray(list))
+      return null;
+    n += list.filter(b => b?.reason === TRAP_REASON).length;
+    if (list.length < 1000)
+      break;
+    after = list.at(-1)?.user?.id;
+  }
+  return n;
+}
 
 /** What /setup made (or found) that the bot keeps using, and what it did; runner: who ran it (made an Admin). */
 export async function setupServer(env, guildId, bot, runner) {
@@ -121,6 +154,9 @@ export async function setupServer(env, guildId, bot, runner) {
   const rules = await channel('rules', TEXT, info, { topic: 'Read these before you post', permission_overwrites: readOnly(everyone, mod.id, bot) });
   const general = await channel('general', TEXT, community, { topic: 'Anything about Bloxkeep and Roblox' });
   const generalVn = await channel('general-vn', TEXT, community, { topic: 'Trò chuyện bằng tiếng Việt' });
+  // Where people talk with the bot (asks.js answers every message there): one already named with it stays.
+  const ask = channels.find(x => x.type === TEXT && (x.name ?? '').includes(CHAT_NAME))
+    ?? await channel(CHAT_NAME, TEXT, community, { topic: "Talk to Bloxkeep's bot: questions about Bloxkeep and Roblox, no ping needed. It's an AI and can be wrong.", rate_limit_per_user: 5 });
   const commands = await channel('bot-commands', TEXT, community, { topic: "Bot commands here: /help, /download, /robloxstatus and the other bots' commands" });
   const modChat = await channel('mod-chat', TEXT, staff, { permission_overwrites: only(everyone, [mod.id], bot) });
   const modLog = await channel('mod-log', TEXT, staff, { topic: 'AutoMod alerts and Discord updates', permission_overwrites: only(everyone, [mod.id], bot) });
@@ -157,7 +193,7 @@ export async function setupServer(env, guildId, bot, runner) {
   await step('order', () => call('PATCH', `${g}/channels`, [
     [info, community, support, staff],
     [trap, welcome, rules, announcements, updates],
-    [general, generalVn, commands, ...channels.filter(c => c.type === VOICE && c.parent_id === community.id)],
+    [general, generalVn, ask, commands, ...channels.filter(c => c.type === VOICE && c.parent_id === community.id)],
     [help, bugs, ideas],
     [modChat, modLog],
   ].flatMap(list => list.filter(Boolean).map((c, position) => ({ id: c.id, position })))));
@@ -220,16 +256,13 @@ export async function setupServer(env, guildId, bot, runner) {
       }
     });
   }
-  await post(trap, { embeds: [embed("Don't type here", [
-    '**Anything posted here bans its sender at once**, and deletes their messages from the last hour in every channel.',
-    'Scam bots and hacked accounts post in every channel they can, this one included, so this is where they get caught. People reading this: just leave it be.',
-    '-# Moderators and bots are not affected.',
-  ].join('\n\n'), 0xED4245)] });
+  await post(trap, { embeds: [trapEmbed(await trapCount(path => call('GET', path).catch(() => null), guildId))] });
   await post(rules, { embeds: [embed('Rules', RULES.map((r, i) => `**${i + 1}.** ${r}`).join('\n\n'), 0xED4245)] });
   await post(welcome, {
     embeds: [embed('Welcome to Bloxkeep', [
       'Bloxkeep is a free Windows app for your Roblox accounts: sign in once, open several Roblox windows at once, presets, auto-rejoin and play-time statistics. Everything stays on your PC.',
       `**Start here:** ${rules ? `<#${rules.id}>` : '#rules'}, then download Bloxkeep below.`,
+      `**Quick question?** Ask the bot in ${ask ? `<#${ask.id}>` : `#${CHAT_NAME}`}, no ping needed.`,
       `**Need help?** Post in ${help ? `<#${help.id}>` : '#help'}. **Found a bug?** ${bugs ? `<#${bugs.id}>` : '#bug-reports'}. **An idea?** ${ideas ? `<#${ideas.id}>` : '#ideas'}.`,
       `**Roblox updates:** ${updates ? `<#${updates.id}>` : '#roblox-updates'} says when a Roblox build is coming, and whether Multi-Roblox still works on it.`,
       `-# English in every channel; Vietnamese in ${generalVn ? `<#${generalVn.id}>` : '#general-vn'}.`,
