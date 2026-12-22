@@ -267,8 +267,29 @@ pub fn answered(r: &mut Root) {
 fn bring_app(why: &'static str) {
     crate::core::shell_form::with(move |s| s.show_in_front(why));
 }
-#[cfg(not(feature = "core"))]
+#[cfg(not(any(feature = "core", feature = "shot")))]
 fn bring_app(_: &'static str) {}
+/// A try's (BLOXKEEP_SHOT_LIVE): its own window comes up, as the app's does.
+#[cfg(all(feature = "shot", not(feature = "core")))]
+fn bring_app(_: &'static str) {
+    unsafe extern "system" fn each(h: HWND, _: LPARAM) -> i32 {
+        // SAFETY: plain calls on this thread's own windows.
+        unsafe {
+            if IsWindowVisible(h) == 0 || GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as isize != 0 {
+                return 1;
+            }
+            if IsIconic(h) != 0 {
+                ShowWindow(h, SW_RESTORE);
+            }
+            SetForegroundWindow(h);
+        }
+        0
+    }
+    if std::env::var_os("BLOXKEEP_SHOT_LIVE").is_some() {
+        // SAFETY: the callback only uses the windows it is given.
+        unsafe { EnumThreadWindows(windows_sys::Win32::System::Threading::GetCurrentThreadId(), Some(each), 0) };
+    }
+}
 
 /// A click on a piece's own ground (not the end of a drag): Bloxkeep, to unlock it or to look further.
 fn open_app() {
