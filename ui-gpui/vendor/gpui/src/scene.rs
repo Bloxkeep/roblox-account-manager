@@ -1300,7 +1300,8 @@ pub struct DropLook {
     pub light: f32,
     /// The page under it is light (0 or 1): a softer shadow.
     pub day: f32,
-    pub pad: f32,
+    /// How much of a glass it is, 0 to 1: what is behind shows through it, bent at its edge as a lens bends it. 0: solid.
+    pub glass: f32,
 }
 
 /// (Bloxkeep) A liquid's picture: rows of BGRA from the top, packed. Put on the card once and kept there while it is

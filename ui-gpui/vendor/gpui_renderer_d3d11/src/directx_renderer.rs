@@ -26,7 +26,7 @@ use windows::{
         Graphics::{
             Direct3D::{D3D_PRIMITIVE_TOPOLOGY, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP},
             Direct3D11::{
-                D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_GENERATE_MIPS,
+                D3D11_BIND_CONSTANT_BUFFER, D3D11_BOX, D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_GENERATE_MIPS,
                 D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_INV_SRC1_COLOR,
                 D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_SRC1_COLOR,
                 D3D11_BLEND_ZERO, D3D11_BUFFER_DESC, D3D11_CLEAR_DEPTH,
@@ -99,6 +99,8 @@ pub struct D3D11Renderer {
     /// liquids' pictures on the card, by the picture's number.
     liquid: Option<LiquidPipeline>,
     drop: Option<PipelineState<DropInstance>>,
+    /// What is behind a drop of glass (see `copy_behind`), kept only while there is one.
+    behind: Option<BehindTexture>,
     liquid_pictures: std::collections::HashMap<u64, LiquidTexture>,
     /// Where this frame's surfaces start in the polychrome sprite buffer (they are drawn as sprites after the scene's).
     surface_base: usize,
@@ -127,6 +129,26 @@ struct LiquidTexture {
     used: bool,
 }
 
+/// What was drawn before a drop of glass, around it, with its smaller sizes (the glass blurs with them).
+struct BehindTexture {
+    texture: ID3D11Texture2D,
+    view: Option<ID3D11ShaderResourceView>,
+    width: u32,
+    height: u32,
+    /// Painted in the frame being drawn (else it is let go after it).
+    used: bool,
+}
+
+/// Where a copy of what is behind lies: its corner in the window and how much of the texture it fills, in pixels.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct BehindAt {
+    at: [f32; 2],
+    size: [f32; 2],
+    texture: [f32; 2],
+    pad: [f32; 2],
+}
+
 /// shaders.hlsl › Liquid.
 #[repr(C)]
 struct LiquidInstance {
@@ -142,6 +164,7 @@ struct DropInstance {
     bounds: gpui::Bounds<gpui::ScaledPixels>,
     content_mask: gpui::PaintMask,
     look: gpui::DropLook,
+    behind: BehindAt,
 }
 
 /// Direct3D objects
@@ -185,6 +208,11 @@ struct DirectXGlobalElements {
     global_params_buffer: Option<ID3D11Buffer>,
     batch_params_buffer: Option<ID3D11Buffer>,
     sampler: Option<ID3D11SamplerState>,
+}
+
+/// A drop that lets what is behind it through.
+fn is_glass(s: &PaintSurface) -> bool {
+    matches!(&s.own, Some(PaintOwn::Drop(look)) if look.glass > 0.)
 }
 
 struct Annotation<'a>(&'a ID3DUserDefinedAnnotation);
@@ -290,6 +318,7 @@ impl D3D11Renderer {
             surface_base: 0,
             liquid: None,
             drop: None,
+            behind: None,
             liquid_pictures: Default::default(),
         })
     }
@@ -399,6 +428,7 @@ impl D3D11Renderer {
             self.shared.clear();
             self.liquid = None;
             self.drop = None;
+            self.behind = None;
             self.liquid_pictures.clear();
             if let Some(devices) = &self.devices {
                 devices.device_context.OMSetRenderTargets(None, None);
@@ -497,6 +527,21 @@ impl D3D11Renderer {
             .and_then(|devices| devices.annotation.clone())
             .filter(|annotation| unsafe { annotation.GetStatus().as_bool() });
 
+        // (Bloxkeep) The opaque quads over a glass must not be there yet when what is behind it is copied: they are drawn
+        // after it. Each stop is how many quads come before a glass.
+        let mut glass_stops: Vec<usize> = Vec::new();
+        if scene.surfaces.iter().any(is_glass) {
+            let mut quads = 0;
+            for batch in scene.batches() {
+                match batch {
+                    PrimitiveBatch::Quads(range) => quads += range.len(),
+                    PrimitiveBatch::Surfaces(range) if scene.surfaces[range.clone()].iter().any(is_glass) => glass_stops.push(quads),
+                    _ => {}
+                }
+            }
+        }
+        let mut glass_passed = 0;
+
         if !scene.quads.is_empty() {
             let _annotation = annotation.as_ref().map(|annotation| {
                 Annotation::new(
@@ -504,7 +549,7 @@ impl D3D11Renderer {
                     HSTRING::from(format!("opaque quads ({})", scene.quads.len())),
                 )
             });
-            self.draw_opaque_quads(scene.quads.len())?;
+            self.draw_opaque_quads(0, glass_stops.first().copied().unwrap_or(scene.quads.len()))?;
         }
 
         let mut quad_cursor: u32 = 0;
@@ -547,7 +592,20 @@ impl D3D11Renderer {
                 PrimitiveBatch::PolychromeSprites { texture_id, range } => {
                     self.draw_polychrome_sprites(texture_id, range.start, range.len())
                 }
-                PrimitiveBatch::Surfaces(range) => self.draw_surfaces(range.start, &scene.surfaces[range]),
+                PrimitiveBatch::Surfaces(range) => {
+                    let surfaces = &scene.surfaces[range.clone()];
+                    let glass = !glass_stops.is_empty() && surfaces.iter().any(is_glass);
+                    self.draw_surfaces(range.start, surfaces).and_then(|()| {
+                        if !glass {
+                            return Ok(());
+                        }
+                        let from = glass_stops[glass_passed];
+                        glass_passed += 1;
+                        let to = glass_stops.get(glass_passed).copied().unwrap_or(scene.quads.len());
+                        self.set_viewport_depth_range(0.0, 1.0)?;
+                        self.draw_opaque_quads(from, to - from)
+                    })
+                }
                 // Native views are only composited on macOS.
                 PrimitiveBatch::NativeViews(_) => Ok(()),
             }
@@ -666,7 +724,7 @@ impl D3D11Renderer {
         Ok(())
     }
 
-    fn draw_opaque_quads(&self, quad_count: usize) -> Result<()> {
+    fn draw_opaque_quads(&self, first: usize, quad_count: usize) -> Result<()> {
         let devices = self.devices.as_ref().context("devices missing")?;
         self.pipelines.opaque_quad_pipeline.draw(
             &devices.device_context,
@@ -675,6 +733,7 @@ impl D3D11Renderer {
                 .batch_params_buffer
                 .as_ref()
                 .context("batch params buffer missing")?,
+            first as u32,
             quad_count as u32,
         )
     }
@@ -1099,28 +1158,99 @@ impl D3D11Renderer {
 
     /// (Bloxkeep) A pill on its way out of its place (Window::paint_drop).
     fn draw_drop(&mut self, s: &PaintSurface, look: &gpui::DropLook) -> Result<()> {
+        let mut look = *look;
+        let behind = if look.glass > 0. { self.copy_behind(&look).log_err().flatten() } else { None };
+        if behind.is_none() {
+            look.glass = 0.;
+        }
         let devices = self.devices.as_ref().context("devices missing")?;
         if self.drop.is_none() {
             self.drop = Some(PipelineState::new(&devices.device, "drop_pipeline", ShaderModule::Drop, 1, create_blend_state(&devices.device)?)?);
         }
         let Some(pipeline) = self.drop.as_mut() else { return Ok(()) };
-        let instance = DropInstance { bounds: s.bounds, content_mask: s.content_mask.clone(), look: *look };
+        let instance = DropInstance { bounds: s.bounds, content_mask: s.content_mask.clone(), look, behind: behind.unwrap_or_default() };
         pipeline.update_buffer(&devices.device, &devices.device_context, slice::from_ref(&instance))?;
-        pipeline.draw_range(
+        let view = [self.behind.as_ref().and_then(|b| b.view.clone())];
+        pipeline.draw_range_with_texture(
             &devices.device_context,
+            &view,
             self.globals
                 .batch_params_buffer
                 .as_ref()
                 .context("batch params buffer missing")?,
+            slice::from_ref(&self.globals.sampler),
             0,
             1,
         )
+    }
+
+    /// (Bloxkeep) What this frame has drawn so far around a drop of glass, copied for it to look through. None: nothing of
+    /// it is in the window.
+    fn copy_behind(&mut self, look: &gpui::DropLook) -> Result<Option<BehindAt>> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let target = self.resources.as_ref().and_then(|r| r.render_target.as_ref()).context("render target missing")?;
+        let k = 1. / look.unit;
+        // As far as its edge bends and its body blurs, and a few pixels of the smallest size used. On a grid of its own
+        // pixels, so that they stay where they are in the window while the drop moves.
+        const GRID: f32 = 16.;
+        let reach = 30. * k + GRID;
+        let (mut from, mut to) = ([0f32; 2], [0f32; 2]);
+        for (i, most) in [(0, self.width as f32), (1, self.height as f32)] {
+            let (mut a, mut b) = (look.at[i] - look.half_size[i], look.at[i] + look.half_size[i]);
+            if look.neck >= 0.01 {
+                a = a.min(look.rest_at[i] - look.rest_half[i]);
+                b = b.max(look.rest_at[i] + look.rest_half[i]);
+            }
+            from[i] = (((a * k - reach) / GRID).floor() * GRID).clamp(0., most);
+            to[i] = (((b * k + reach) / GRID).ceil() * GRID).clamp(0., most);
+        }
+        let (w, h) = ((to[0] - from[0]) as u32, (to[1] - from[1]) as u32);
+        if w == 0 || h == 0 {
+            return Ok(None);
+        }
+        let room = self.behind.as_ref().map_or((0, 0), |b| (b.width, b.height));
+        if room.0 < w || room.1 < h {
+            // (In steps: a form that opens doesn't take a new one each frame.)
+            let (width, height) = (w.next_multiple_of(256).max(room.0), h.next_multiple_of(256).max(room.1));
+            self.behind = None;
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: width,
+                Height: height,
+                MipLevels: 5,
+                ArraySize: 1,
+                Format: RENDER_TARGET_FORMAT,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+                CPUAccessFlags: 0,
+                MiscFlags: D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32,
+            };
+            let mut texture = None;
+            unsafe { devices.device.CreateTexture2D(&desc, None, Some(&mut texture)) }?;
+            let texture = texture.context("no texture for what is behind")?;
+            let mut view = None;
+            unsafe { devices.device.CreateShaderResourceView(&texture, None, Some(&mut view)) }?;
+            self.behind = Some(BehindTexture { texture, view, width, height, used: false });
+        }
+        let Some(b) = self.behind.as_mut() else { return Ok(None) };
+        b.used = true;
+        let part = D3D11_BOX { left: from[0] as u32, top: from[1] as u32, front: 0, right: to[0] as u32, bottom: to[1] as u32, back: 1 };
+        unsafe {
+            devices.device_context.CopySubresourceRegion(&b.texture, 0, 0, 0, 0, target, 0, Some(&part));
+            if let Some(view) = &b.view {
+                devices.device_context.GenerateMips(view);
+            }
+        }
+        Ok(Some(BehindAt { at: from, size: [w as f32, h as f32], texture: [b.width as f32, b.height as f32], pad: [0.; 2] }))
     }
 
     /// (Bloxkeep) After a frame: shared textures it didn't paint are let go (their filler may have made new ones).
     fn finish_surfaces(&mut self) {
         if !self.liquid_pictures.is_empty() {
             self.liquid_pictures.retain(|_, t| std::mem::take(&mut t.used));
+        }
+        if self.behind.as_mut().is_some_and(|b| !std::mem::take(&mut b.used)) {
+            self.behind = None;
         }
         if self.shared.is_empty() {
             return;
@@ -1564,22 +1694,23 @@ impl OpaqueQuadPipeline {
         })
     }
 
-    /// Draws every quad, last first. The vertex shader drops all but opaque
+    /// Draws `quad_count` quads from `first` on, last first. The vertex shader drops all but opaque
     /// rectangles.
     fn draw(
         &self,
         device_context: &ID3D11DeviceContext,
         quad_pipeline: &PipelineState<Quad>,
         batch_params_buffer: &ID3D11Buffer,
+        first: u32,
         quad_count: u32,
     ) -> Result<()> {
         if quad_count == 0 {
             return Ok(());
         }
-        quad_pipeline.ensure_range(0, quad_count)?;
+        quad_pipeline.ensure_range(first, quad_count)?;
         // Drawing front to back lets the depth test skip pixels that a later
         // quad already covers.
-        update_batch_start(device_context, batch_params_buffer, quad_count - 1)?;
+        update_batch_start(device_context, batch_params_buffer, first + quad_count - 1)?;
         set_pipeline_state(
             device_context,
             slice::from_ref(&quad_pipeline.instances.view),

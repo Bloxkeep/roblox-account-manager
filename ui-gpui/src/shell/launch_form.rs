@@ -1193,7 +1193,7 @@ impl Root {
                 .items_center()
                 .gap(px(4.))
                 .child(no_pick(IconButton::new("lf-prev", "chevronLeft").size(28.).round().tip(self.tr("rx.prev")).disabled(page == 0).on_click(turn(page.saturating_sub(1)))))
-                .child(div().min_w(px(34.)).text_center().text_size(px(12.5)).text_color(ca(TEXT, 0.7)).child(format!("{}/{pages}", page + 1)))
+                .child(div().min_w(px(34.)).text_center().text_size(px(12.5)).text_color(super::fly::quiet()).child(format!("{}/{pages}", page + 1)))
                 .child(no_pick(IconButton::new("lf-next", "chevronRight").size(28.).round().tip(self.tr("rx.next")).disabled(page + 1 >= pages).on_click(turn((page + 1).min(pages - 1)))))
         });
         let head = show
@@ -1209,7 +1209,7 @@ impl Root {
                     .min_w_0()
                     .flex_1()
                     .child(div().text_size(px(19.)).line_height(px(23.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).truncate().child(title))
-                    .child(div().mt(px(3.)).text_size(px(12.5)).text_color(ca(TEXT, 0.62)).truncate().child(sub)),
+                    .child(div().mt(px(3.)).text_size(px(12.5)).text_color(super::fly::quiet()).truncate().child(sub)),
             )
             .children(pager)
             .when(!over, |d| d.child(no_pick(key("lf-stop", None, &self.tr("lf.stopRest"), Look::Plain, None, cx.listener(|r, _, _, cx| r.launch_cancel(cx))))));

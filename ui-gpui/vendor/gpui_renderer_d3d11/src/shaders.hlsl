@@ -1722,7 +1722,10 @@ struct Drop {
     // Its corners, how far the two still reach for each other, a pixel's length, how far it has opened into a card.
     float radius; float neck; float unit; float open;
     // How far it is from its place (its shadow deepens), whether the theme is a light one.
-    float off; float light; float day; float drop_pad;
+    // `glass`: how much of what is behind it shows through.
+    float off; float light; float day; float glass;
+    // What is behind it (t_sprite): its corner in the window, how much of the texture it fills, the texture's size.
+    float2 behind_at; float2 behind_size; float2 behind_texture; float2 behind_pad;
 };
 
 StructuredBuffer<Drop> drops: register(t1);
@@ -1752,6 +1755,41 @@ float drop_far(Drop l, float2 m) {
     return min(a, d) - h * h * l.neck * .25;
 }
 
+// What is behind a pixel of the window, blurred over `r` pixels: taps on a sunflower's turns, each from a smaller size of
+// the copy as wide as the room between them.
+float3 drop_behind(Drop l, float2 at, float r) {
+    float level = clamp(log2(max(r * .55, 1.)), 0., 4.);
+    float2 low = .5 * exp2(level) + .5, p = at - l.behind_at;
+    float3 sum = 0.;
+    const int taps = 20;
+    [loop] for (int i = 0; i < taps; i++) {
+        float turn = float(i) * 2.399963;
+        float2 to = p + r * sqrt((float(i) + .5) / float(taps)) * float2(cos(turn), sin(turn));
+        sum += t_sprite.SampleLevel(s_sprite, clamp(to, low, l.behind_size - low) / l.behind_texture, level).rgb;
+    }
+    return sum / float(taps);
+}
+
+// The glass's own colour at a point: a round edge bends most at the rim, each colour a little apart there, and is clear;
+// the middle is blurred, so that words stand on it. Toned down (or up, a light one) and tinted, whatever is behind.
+float3 drop_glass(Drop l, float2 m, float d, float2 n) {
+    float k = 1. / l.unit, band = min(26., l.radius * .96), near = saturate(1. + d / band);
+    float lens = 1. - sqrt(max(1. - near * near, 0.)), clear = pow(saturate(near * 1.25 - .25), 1.3);
+    float pull = band * 2.3 * lens, r = lerp(lerp(9., 26., l.open), .7, clear) * k;
+    float3 c = drop_behind(l, (m - n * pull) * k, r);
+    if (near > .05) {
+        c.r = drop_behind(l, (m - n * pull * 1.09) * k, r).r;
+        c.b = drop_behind(l, (m - n * pull * .91) * k, r).b;
+    }
+    float grey = dot(c, float3(.3, .59, .11));
+    c = max(lerp(grey, c, 1.2), 0.);
+    // (No brighter than words on it can bear, but at the rim, where there are none; its hue stays.)
+    float most = lerp(.34, .85, clear);
+    float3 dark = c * most * (1. - exp(-grey / most)) / max(grey, .01), bright = lerp(c, 1., .45 * (1. - .6 * clear));
+    float tint = lerp(.64, .54, l.light) * (1. - .85 * clear);
+    return lerp(lerp(dark, bright, l.light), l.tint.rgb * lerp(.8, 1., l.light), tint);
+}
+
 float4 drop_fragment(LiquidVertexOutput input): SV_Target {
     Drop l = drops[input.liquid_id];
     float2 m = input.position.xy * l.unit;
@@ -1767,11 +1805,15 @@ float4 drop_fragment(LiquidVertexOutput input): SV_Target {
     float2 e = float2(.6, 0.);
     float2 n = normalize(float2(drop_far(l, m + e.xy) - drop_far(l, m - e.xy), drop_far(l, m + e.yx) - drop_far(l, m - e.yx)) + 1e-6);
     float yy = (m.y - l.at.y) / l.half_size.y * .5 + .5;
-    float3 c = l.tint.rgb + lerp(.045, .012, saturate(l.open)) * (1. - smoothstep(0., .62, yy)) * (1. - l.light);
-    // Its edge, lit from above and a little from the left.
-    float a = dot(n, normalize(float2(-.28, -1.))), rim = 1. - smoothstep(.35, 1.45, abs(d + .75));
+    float3 ground = l.tint.rgb;
+    if (l.glass > 0.) {
+        ground = lerp(ground, drop_glass(l, m, d, n), l.glass);
+    }
+    float3 c = ground + lerp(.045, .012, saturate(l.open)) * (1. - smoothstep(0., .62, yy)) * (1. - l.light);
+    // Its edge, lit from above and a little from the left; the light slides along it as it is carried across the window.
+    float a = dot(n, normalize(float2(-.28 - l.glass * .9 * (l.at.x / (global_viewport_size.x * l.unit) - .5), -1.))), rim = 1. - smoothstep(.35, 1.45, abs(d + .75));
     c += rim * (.07 + .36 * pow(max(a, 0.), 1.6) + .17 * pow(max(-a, 0.), 2.2)) * (1. - l.light);
-    c = lerp(c, l.tint.rgb * .86, rim * l.light * .6);
+    c = lerp(c, ground * .86, rim * l.light * .6);
     c += .05 * exp(d / 4.) * (.35 + max(a, 0.)) * (1. - l.light);
     float body = cover * l.tint.a, all = body + shade * (1. - cover);
     return float4(saturate(c) * body / max(all, 1e-4), all * fade);

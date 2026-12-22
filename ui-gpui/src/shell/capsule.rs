@@ -278,7 +278,7 @@ impl Root {
                 .items_center()
                 .gap(px(4.))
                 .child(div().relative().size(px(48.)).child(ring(pct as f32, 48., 4., col)).child(div().absolute().inset_0().flex().items_center().justify_center().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(format!("{}", pct.round() as i64))))
-                .child(div().text_size(px(10.)).line_height(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(ca(TEXT, 0.45)).child(name.to_string()))
+                .child(div().text_size(px(10.)).line_height(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(super::fly::quiet()).child(name.to_string()))
         };
         let title = if windows > 0 { self.i18n.tn("pill.windows", windows, &[]) } else { self.tr("pill.noWindows") };
         let more = m.fit.as_ref().map(|f| i64::from(f.max) - windows).filter(|n| *n > 0);
@@ -295,7 +295,7 @@ impl Root {
                 .min_w_0()
                 .flex_1()
                 .child(div().text_size(px(19.)).line_height(px(23.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).truncate().child(title))
-                .when(!sub.is_empty(), |d| d.child(div().mt(px(3.)).text_size(px(12.5)).text_color(ca(TEXT, 0.62)).font_features(tnum()).truncate().child(sub))),
+                .when(!sub.is_empty(), |d| d.child(div().mt(px(3.)).text_size(px(12.5)).text_color(super::fly::quiet()).font_features(tnum()).truncate().child(sub))),
         )
         .child(
             div()
@@ -310,7 +310,7 @@ impl Root {
         let rows = left_rows(open.len(), self.fly.view_h());
         let mut list = div().px(px(14.)).flex().flex_col().gap(px(ROW_GAP)).pb(px(ROW_GAP));
         if open.is_empty() {
-            list = show.on(1, list).h(px(46.)).pt(px(6.)).text_size(px(T_M)).text_color(ca(TEXT, 0.6)).child(self.tr(if self.state_in(cx).roblox_installed { "pill.openOne" } else { "side.noRoblox" }));
+            list = show.on(1, list).h(px(46.)).pt(px(6.)).text_size(px(T_M)).text_color(super::fly::quiet()).child(self.tr(if self.state_in(cx).roblox_installed { "pill.openOne" } else { "side.noRoblox" }));
         }
         for (i, a) in open.iter().take(rows).enumerate() {
             let game = a.game().map(|g| g.name.as_str()).filter(|g| !g.is_empty()).map(crate::pages::home::clean);
@@ -355,7 +355,7 @@ impl Root {
                             .flex_1()
                             .pl(px(3.))
                             .child(div().text_size(px(15.)).line_height(px(19.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).truncate().child(pages::accounts::label(a)))
-                            .child(div().mt(px(2.)).text_size(px(12.5)).text_color(ca(TEXT, 0.62)).truncate().font_features(tnum()).child(sub)),
+                            .child(div().mt(px(2.)).text_size(px(12.5)).text_color(super::fly::quiet()).truncate().font_features(tnum()).child(sub)),
                     )
                     .child(spark(samples, 74., 26., tone))
                     .child(
@@ -366,7 +366,7 @@ impl Root {
                             .flex_col()
                             .items_end()
                             .child(div().text_size(px(14.5)).line_height(px(18.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).font_features(tnum()).child(ram))
-                            .child(div().mt(px(2.)).text_size(px(11.)).text_color(ca(TEXT, 0.5)).child("RAM")),
+                            .child(div().mt(px(2.)).text_size(px(11.)).text_color(super::fly::quiet()).child("RAM")),
                     )
                     .child(
                         div()
@@ -577,7 +577,7 @@ impl Root {
         };
         let mark = |name: &'static str, lit: bool| div().size(px(30.)).flex_none().rounded_full().bg(if lit { hsla(0., 0., 0., 0.12) } else { ca(WHITE, 0.1) }).flex().items_center().justify_center().child(icon(name, 16., if lit { c(INK) } else { c(TEXT) }));
         let name = |s: String| div().mt_auto().text_size(px(15.5)).line_height(px(19.)).font_weight(FontWeight::BOLD).truncate().child(s);
-        let sub = |s: String, lit: bool, warn: bool| div().mt(px(1.)).text_size(px(12.)).line_height(px(16.)).truncate().text_color(if warn { c(WARN) } else if lit { ca(INK, 0.72) } else { ca(TEXT, 0.62) }).child(s);
+        let sub = |s: String, lit: bool, warn: bool| div().mt(px(1.)).text_size(px(12.)).line_height(px(16.)).truncate().text_color(if warn { c(WARN) } else if lit { ca(INK, 0.72) } else { super::fly::quiet() }).child(s);
 
         // Roblox's version: up to date, or what is newer (orange); leads to Settings › Roblox version.
         let (words, old) = rbx.as_ref().map_or((if no_roblox { "—".to_string() } else { "…".to_string() }, false), |(v, old, _)| (v.clone(), *old));

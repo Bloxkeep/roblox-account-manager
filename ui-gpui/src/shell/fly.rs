@@ -33,6 +33,12 @@ pub(super) fn clamp(v: f32, a: f32, b: f32) -> f32 {
 pub(super) fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
+/// The quieter words on a form's glass: still 4.5 to 1 on it over the worst that can lie behind (drop_glass in
+/// shaders.hlsl holds back what is too bright or too dark there).
+pub(super) fn quiet() -> Hsla {
+    ca(TEXT, if crate::theme::light() { 0.74 } else { 0.66 })
+}
+
 /// Smoothly from 0 at `a` to 1 at `b`.
 pub(super) fn sm(a: f32, b: f32, v: f32) -> f32 {
     let v = clamp((v - a) / (b - a), 0., 1.);
@@ -1192,8 +1198,12 @@ impl Root {
             off: out,
             light: bright,
             day: if light { 1. } else { 0. },
-            pad: 0.,
+            // (A form that is all picture lets nothing through.)
+            glass: if full && p == Pill::Left { 1. - sm(0.1, 0.5, q) } else { 1. },
         };
+        // BLOXKEEP_SHOT_SOLID: as before there was glass, to measure what it costs.
+        #[cfg(feature = "shot")]
+        let look = DropLook { glass: if std::env::var_os("BLOXKEEP_SHOT_SOLID").is_some() { 0. } else { look.glass }, ..look };
         let (rx, ry) = (w / 2. + 90., h / 2. + 90.);
         let foot = if neck > 0. { hy + BAR_PILL_H } else { 0. };
         let area = (
@@ -1237,7 +1247,7 @@ impl Root {
             .on_mouse_down(MouseButton::Left, press)
             .when(glass > 0.004, |d| d.child(div().absolute().inset_0().opacity(glass).children(bar_skin(r, None))))
             .when_some(pill_words, |d, words_el| {
-                d.child(div().absolute().left(px(small.0)).top(px(small.1)).w(px(hw)).h(px(BAR_PILL_H)).opacity(words).font_features(tnum()).text_size(px(BAR_VALUE)).text_color(c(TEXT_2)).child(words_el))
+                d.child(div().absolute().left(px(small.0)).top(px(small.1)).w(px(hw)).h(px(BAR_PILL_H)).opacity(words).font_features(tnum()).text_size(px(BAR_VALUE)).text_color(crate::kit::mix(c(TEXT_2), c(TEXT), 0.7 * out)).child(words_el))
             })
             .children(hero.map(|h| div().absolute().inset_0().when(!full || p == Pill::Music, |d| d.opacity(alpha)).child(h)))
             // (Its form is laid out, unseen, from the moment it is held or sent up: the first look at its words costs
