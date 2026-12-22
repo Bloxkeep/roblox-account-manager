@@ -42,13 +42,14 @@ struct Scene {
     /// picture, when it was taken, and when the fade began (once the new theme's picture is drawn).
     fade: Option<(Arc<RenderImage>, std::time::Instant, Option<std::time::Instant>)>,
     /// The frosted picture's darkest and lightest parts, its mean, and the darkest and lightest parts of its top strip
-    /// and of its foot (`extremes`), for `reading_veil`, `carries_words`, `top_reads` and `foot_reads`.
-    extremes: Option<[f32; 7]>,
+    /// and of its foot (`extremes`), for `reading_veil`, `carries_words`, `top_reads` and `foot_reads`; last the
+    /// darkest and lightest marks where the top bar's words stand (`marks`).
+    extremes: Option<[f32; 9]>,
     drawing: Option<Key>,
     /// A theme's picture drawn ahead, while the mouse rests on its tile (`warm`): taken as it is picked, so the window
     /// changes at once instead of after the draw (the five scenes with a big blur take over a second at 2560 px), and
     /// the one being drawn so.
-    warm: Option<(Key, Arc<RenderImage>, Option<Arc<RenderImage>>, Option<[f32; 7]>)>,
+    warm: Option<(Key, Arc<RenderImage>, Option<Arc<RenderImage>>, Option<[f32; 9]>)>,
     warming: Option<Key>,
     /// When the picture drawn ahead was drawn: let go unpicked after WARM_KEEP.
     warm_at: Option<std::time::Instant>,
@@ -409,14 +410,10 @@ pub fn on_page(on: bool) -> AnyElement {
 /// and the lightest of its 16×9 fields, each field its dots' mean; and the mean of them all. A block of glass is
 /// about a field's size, so the lightest field is the worst ground white words can meet on it. Then the same two of
 /// the top row of fields alone (what the top bar stands on), and of the last row (the lock screen's foot line).
-fn extremes(pic: &image::RgbaImage) -> [f32; 7] {
+fn extremes(pic: &image::RgbaImage) -> [f32; 9] {
     const COLS: u32 = 16;
     const ROWS: u32 = 9;
     let (w, h) = pic.dimensions();
-    let lin = |v: u8| {
-        let v = v as f32 / 255.;
-        if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    };
     let (mut low, mut high, mut all, mut fields) = (1f32, 0f32, 0f32, 0u32);
     let (mut top_low, mut top_high) = (1f32, 0f32);
     let (mut foot_low, mut foot_high) = (1f32, 0f32);
@@ -428,9 +425,7 @@ fn extremes(pic: &image::RgbaImage) -> [f32; 7] {
             // (Every fourth dot each way: the picture is blurred, its neighbours say the same.)
             for y in (y0..y1).step_by(4) {
                 for x in (x0..x1).step_by(4) {
-                    // (As GPUI keeps pictures: blue, green, red.)
-                    let p = pic.get_pixel(x, y).0;
-                    sum += 0.0722 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.2126 * lin(p[2]);
+                    sum += luminance(pic.get_pixel(x, y).0);
                     n += 1;
                 }
             }
@@ -448,7 +443,43 @@ fn extremes(pic: &image::RgbaImage) -> [f32; 7] {
             }
         }
     }
-    [low.min(high), high, if fields > 0 { all / fields as f32 } else { high }, top_low.min(top_high), top_high, foot_low.min(foot_high), foot_high]
+    [low.min(high), high, if fields > 0 { all / fields as f32 } else { high }, top_low.min(top_high), top_high, foot_low.min(foot_high), foot_high, 1., 0.]
+}
+
+/// A dot's luminance, 0 to 1, as WCAG's contrast takes it. (As GPUI keeps pictures: blue, green, red.)
+fn luminance(dot: [u8; 4]) -> f32 {
+    let lin = |v: u8| {
+        let v = v as f32 / 255.;
+        if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.0722 * lin(dot[0]) + 0.7152 * lin(dot[1]) + 0.2126 * lin(dot[2])
+}
+
+/// The darkest and the lightest marks of a picture where the top bar's words and buttons stand (its two ends): of
+/// squares as high as the bar, what a twelfth of the square's dots are darker than, and lighter than. The words stand
+/// on the picture itself there, not on the frosted one `extremes` looks at, where a dark scar in pale bark is gone.
+/// A star or a snowflake is too small to count.
+fn marks(pic: &image::RgbaImage) -> (f32, f32) {
+    let (w, h) = pic.dimensions();
+    let side = (h * 6 / 100).max(4).min(h);
+    let (mut low, mut high) = (1f32, 0f32);
+    for x0 in (0..w.saturating_sub(side)).step_by((side / 2).max(1) as usize) {
+        if x0 > w / 10 && x0 < w * 62 / 100 {
+            continue;
+        }
+        let mut dots: Vec<f32> = (0..side).flat_map(|y| (x0..x0 + side).map(move |x| (x, y))).map(|(x, y)| luminance(pic.get_pixel(x, y).0)).collect();
+        dots.sort_by(f32::total_cmp);
+        let few = dots.len() / 12;
+        (low, high) = (low.min(dots[few]), high.max(dots[dots.len() - 1 - few]));
+    }
+    (low, high)
+}
+
+/// A painting's `marks` as a window of `w`×`h` cuts it, from its small still: that has its living parts too, and marks
+/// as large as a letter are still in it.
+fn painting_marks(still: &[u8], file: &str, w: u32, h: u32, under: gpui_kit::Rgba, veil: Option<gpui_kit::Rgba>) -> Option<(f32, f32)> {
+    let (pic, _) = draw(still, file, true, (w / 4).max(1), (h / 4).max(1), 0, under, veil)?;
+    Some(marks(&pic))
 }
 
 /// A grey of luminance `lum`, standing for the picture where it is that light.
@@ -458,9 +489,18 @@ fn grey_of(lum: f32) -> Hsla {
 }
 
 /// Whether the theme's words read on the picture's top strip under the theme's wash alone (4.5:1 against its worst
-/// part): the top bar stands there with nothing under it. True until the picture is drawn and on a theme without one.
+/// part), and on a painting stand clear of its marks there (the same 4.5:1, `marks`): the top bar stands there with nothing under
+/// it. True until the picture is drawn and on a theme without one.
 pub fn top_reads(cx: &App) -> bool {
-    strip_reads(3, cx)
+    use crate::theme::{TEXT, c};
+    let Some(b) = crate::theme::backdrop() else { return true };
+    let Some(e) = cx.try_global::<Scene>().and_then(|s| s.extremes) else { return true };
+    strip_reads(3, cx) && clear_of_marks(c(TEXT), b.wash, &e, crate::theme::light()) >= 4.5
+}
+
+/// The words' contrast with the worst of the marks under the top bar (`extremes`' last two), under the theme's wash.
+fn clear_of_marks(words: Hsla, wash: Hsla, e: &[f32; 9], light: bool) -> f32 {
+    crate::theme::contrast(words, crate::theme::over(wash, grey_of(if light { e[7] } else { e[8] })))
 }
 
 /// The same for the picture's foot: the lock screen's line of who this is stands there.
@@ -754,7 +794,7 @@ fn pack(h: Hsla) -> u32 {
 }
 
 /// The picture drawn on the background executor: the file read (a user's picture from disk) and drawn there.
-fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) -> Task<Option<(RenderImage, Option<RenderImage>, Option<[f32; 7]>, Option<Layers>, bool)>> {
+fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) -> Task<Option<(RenderImage, Option<RenderImage>, Option<[f32; 9]>, Option<Layers>, bool)>> {
     let user = if crate::theme::scene_bytes(&key.file).is_none() { crate::images::user(&key.file) } else { None };
     let (under, veil) = (under.to_rgb(), veil.map(|v| v.to_rgb()));
     let keep = cx.default_global::<Scene>().keep_pixels;
@@ -785,7 +825,12 @@ fn draw_task(key: Key, under: Hsla, veil: Option<Hsla>, cx: &mut Context<Root>) 
             Some(parts) => frosted(&parts.whole(&pic), key.frost, key.sat as f32 / 100., late),
             None => frosted(&pic, key.frost, key.sat as f32 / 100., late),
         });
-        let extremes = frosted.as_ref().map(extremes);
+        let mut extremes = frosted.as_ref().map(extremes);
+        if let (Some(e), Some(still)) = (extremes.as_mut(), painting.filter(|_| painted).and_then(crate::effect::still)) {
+            if let Some((low, high)) = painting_marks(still, &key.file, key.w, key.h, under, late) {
+                (e[7], e[8]) = (low, high);
+            }
+        }
         // (A slow one is said: the fade waits for it, and a pick that waits long is felt.)
         #[cfg(feature = "core")]
         if key.whole && started.elapsed() >= std::time::Duration::from_millis(1200) {
@@ -1034,6 +1079,12 @@ mod words_on_glass {
                         Some((r, sat)) => extremes(&frosted(&pic, r.round().max(1.) as u32, sat, late)),
                         None => extremes(&pic),
                     };
+                    if let Some((low, high)) = painting.and_then(crate::effect::still).and_then(|s| super::painting_marks(s, &b.file, 1600, 1000, b.under.to_rgb(), late)) {
+                        let mut m = e;
+                        (m[7], m[8]) = (low, high);
+                        let strip = contrast(p.get(TEXT), over(b.wash, grey_of(if !p.dark { e[3] } else { e[4] })));
+                        println!("{id:<18} top bar: strip {strip:>5.2} (4.5)  marks {:>5.2} (4.5)", super::clear_of_marks(p.get(TEXT), b.wash, &m, !p.dark));
+                    }
                     let picture = grey_of(if !p.dark { e[0] } else { e[1] });
                     let pane = p.get(crate::theme::PANEL);
                     let ground = Hsla { a: 1., ..b.wash };
