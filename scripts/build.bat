@@ -54,11 +54,11 @@ rem robocopy's exit codes below 8 mean it copied.
 robocopy ui-gpui\assets artifacts\app\assets /e /xf photo-keep.jpg tray.ico /njh /njs /ndl /nfl /np >nul
 if errorlevel 8 goto :fail
 rem Only what the app loads at run time: the sign-in browser's top bar (browser.html with its bundle and stylesheet),
-rem the What's new pictures (whatsnew) and, below, the remote viewer.
+rem the newest version's What's new pictures (the box shows no other's) and, below, the remote viewer.
 robocopy RobloxManager\wwwroot artifacts\app\wwwroot browser.html ui-browser.js ui-browser.css /njh /njs /ndl /nfl /np >nul
 if errorlevel 8 goto :fail
-robocopy RobloxManager\wwwroot\whatsnew artifacts\app\wwwroot\whatsnew /e /njh /njs /ndl /nfl /np >nul
-if errorlevel 8 goto :fail
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\whatsnew-pictures.ps1 artifacts\app\wwwroot
+if errorlevel 1 goto :fail
 pushd remote-monitor
 call npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 if errorlevel 1 (popd & goto :fail)
