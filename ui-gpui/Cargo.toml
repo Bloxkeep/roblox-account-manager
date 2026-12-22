@@ -18,7 +18,7 @@ description = "Bloxkeep, a Roblox account manager for Windows: its window drawn 
 [workspace.dependencies]
 bk-base = { path = "crates/bk-base" }
 bk-core = { path = "crates/bk-core", features = ["core"] }
-gpui-kit = "=0.13.0"
+gpui-kit = "=1.0.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
@@ -75,9 +75,9 @@ webview2-com = "0.38"
 windows = { version = "0.61", features = ["Foundation", "Foundation_Collections", "Globalization", "Networking_Connectivity", "Graphics_Imaging", "Media_Ocr", "Security_Cryptography", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Media_MediaFoundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Media", "Media_Control", "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture"] }
 # (Its own name for the COM objects Bloxkeep makes, windows::core::implement: beat.rs.)
 windows-core = "0.61"
-gpui-pre = { version = "=0.3.16", features = ["test-support"] }
+gpui = { version = "=0.3.0", features = ["test-support"] }
 # (Always: video.rs's frames are drawn on its Direct3D device, gpui_windows::d3d11_device.)
-gpui-pre-windows = { version = "=0.3.16" }
+gpui_windows = { package = "gpui_platform_windows", version = "=0.3.0" }
 
 [dependencies]
 bk-base = { workspace = true }
@@ -103,8 +103,8 @@ zxcvbn = { workspace = true }
 raw-window-handle = { workspace = true }
 regex = { workspace = true }
 url = { workspace = true }
-gpui-pre = { workspace = true, optional = true }
-gpui-pre-windows = { workspace = true }
+gpui = { workspace = true, optional = true }
+gpui_windows = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }
@@ -116,7 +116,7 @@ windows-core = { workspace = true, optional = true }
 # The Rust core (bk-core), joined in: `cargo check --features core`.
 core = ["dep:bk-core", "bk-base/core", "dep:tungstenite", "dep:backtrace", "dep:windows-core", "serde_json/preserve_order", "image/jpeg", "image/gif", "image/bmp", "image/webp"]
 # GPUI draws the hidden window into a picture (its test support): --shot, for checking screens without showing a window.
-shot = ["bk-base/shot", "dep:gpui-pre", "gpui-pre-windows/test-support", "dep:windows-core", "dep:backtrace"]
+shot = ["bk-base/shot", "dep:gpui", "gpui_windows/test-support", "dep:windows-core", "dep:backtrace"]
 
 [build-dependencies]
 # The effect and logo packs named by their sha256 (build.rs `pack_effects`, `pack_isp_index`).
@@ -140,23 +140,12 @@ codegen-units = 16
 incremental = true
 
 
-# GPUI with one fix (vendor/gpui-pre/src/window.rs, snapped_content_mask): an empty clip stays empty instead of a
-# 1-pixel row at 150 %, which leaked a line of every picture outside a scroll area (palette, status bar; 2026-11-15).
-# And line_clamp as CSS has it (src/text_system.rs shape_text, src/elements/text.rs): every hard line counts, the last
-# row ends in "…"; an event's 17-line list showed whole and Home's game words were cut through a word (2026-11-19).
-# And no frame limit for a window behind another (src/platform.rs, inactive_frame_interval None): scrolling or hovering
-# it with another app in front drew 30 or 20 frames a second instead of every refresh (2026-11-30).
+# GPUI Kit 1.0 uses the standalone GPUI 0.3.0 family. Keep the same engine for
+# normal windows, the Windows device and off-screen captures. See vendor/README.md.
 [patch.crates-io]
-gpui-pre = { path = "vendor/gpui-pre" }
-# GPUI 0.3.16's inspector uses unstable str::trim_prefix in debug builds.
-# The local copy uses strip_prefix so the inspector also builds on Rust 1.99.1.
+gpui = { path = "vendor/gpui" }
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+gpui-macros = { path = "vendor/gpui-macros" }
+# Kit 1.0.0 still depends on this proc-macro package directly.
 gpui-pre-macros = { path = "vendor/gpui-pre-macros" }
-# GPUI's Windows renderer with surfaces drawn (vendor/gpui-pre-windows/src/directx_renderer.rs, draw_surfaces): a
-# Direct3D texture another device fills, shared by handle, so Wallpaper Engine's live wallpaper goes from its capture
-# to the screen without passing through memory (window_capture.rs › run_shared; 2026-11-18).
-# And a pop-up window made WS_POPUP, without the caption frame style 0 gave it (vendor/gpui-pre-windows/src/window.rs;
-# the tray, 2026-11-19).
-gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
-# GPUI's Direct3D renderer (its own crate since 0.3.15) with our surfaces, soft edges and rounded-clip shadows
-# (vendor/gpui-pre-d3d11/src/directx_renderer.rs, shaders.hlsl), and render_to_image outside test support.
-gpui-pre-d3d11 = { path = "vendor/gpui-pre-d3d11" }
