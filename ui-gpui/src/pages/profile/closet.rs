@@ -150,9 +150,9 @@ fn effect_note(root: &Root, id: &'static str, at: &'static str, cx: &mut Context
     )
 }
 
-/// The corner of an effect's or a painted room's tile whose drawings aren't on this PC: how much there is to get, how far it is, or that a
+/// The corner of an effect's, a painted room's or a theme's painting's tile whose drawings aren't on this PC: how much there is to get, how far it is, or that a
 /// press tries again.
-fn tile_get(root: &Root, id: &str) -> Option<AnyElement> {
+pub(crate) fn tile_get(root: &Root, id: &str) -> Option<AnyElement> {
     if !crate::effect::is_packed(id) {
         return None;
     }

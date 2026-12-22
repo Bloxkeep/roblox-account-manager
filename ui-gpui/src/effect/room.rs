@@ -1,6 +1,8 @@
 //! The painted rooms: a still picture of a room (room.json's `w` × `h`, back.webp) and the small parts of it that live
 //! (a fire, rain on a pane, land passing a window), each its own strip of frames with its own pace. They come in packs
-//! as the effects do, and share their frames' pictures, their list and their keeping (effect.rs).
+//! as the effects do, and share their frames' pictures, their list and their keeping (effect.rs). A theme's painting is
+//! made the same way (theme.json); its still is drawn by scene.rs, which the glass over it is made from, and only its
+//! parts are played here.
 use super::*;
 
 /// The pixels of its other end a sliding picture has past each end.
@@ -17,7 +19,8 @@ fn joined(strip: &image::RgbaImage, frames: u32) -> image::RgbaImage {
 pub struct Room {
     w: f32,
     h: f32,
-    back: Arc<RenderImage>,
+    /// The still picture: none for a theme's painting.
+    back: Option<Arc<RenderImage>>,
     sprites: Vec<Sprite>,
     /// In the order they are painted.
     parts: Vec<Part>,
@@ -42,19 +45,26 @@ struct Part {
 
 impl Room {
     pub(super) fn holds(&self, lost: &[ImageId]) -> bool {
-        lost.contains(&self.back.id)
+        self.back.as_ref().is_some_and(|b| lost.contains(&b.id))
     }
 
     pub(super) fn read(files: &[(String, &[u8])]) -> Option<Room> {
         let file = |name: &str| files.iter().find(|f| f.0 == name).map(|f| f.1);
-        let json: Value = serde_json::from_slice(file("room.json")?).ok()?;
+        let theme = file("theme.json");
+        let json: Value = serde_json::from_slice(theme.or_else(|| file("room.json"))?).ok()?;
         let num = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
-        let mut back = image::load_from_memory(file("back.webp")?).ok()?.to_rgba8();
-        for p in back.pixels_mut() {
-            p.0.swap(0, 2);
-        }
-        let back = RenderImage::new(vec![image::Frame::new(back)]).discard_after_upload();
-        gpui_kit::label_picture(back.id, "painted room");
+        let back = match theme {
+            Some(_) => None,
+            None => {
+                let mut back = image::load_from_memory(file("back.webp")?).ok()?.to_rgba8();
+                for p in back.pixels_mut() {
+                    p.0.swap(0, 2);
+                }
+                let back = RenderImage::new(vec![image::Frame::new(back)]).discard_after_upload();
+                gpui_kit::label_picture(back.id, "painted room");
+                Some(Arc::new(back))
+            }
+        };
         let (mut sprites, mut names) = (Vec::new(), Vec::new());
         let mut parts = Vec::new();
         for v in json.get("parts")?.as_array()? {
@@ -88,17 +98,21 @@ impl Room {
             });
         }
         let quickest = if parts.iter().any(|p| p.scroll != 0.) { 30. } else { sprites.iter().filter(|s| s.frames.len() > 1).map(|s| s.fps).fold(1., f32::max) };
-        Some(Room { w: num(&json, "w")?.max(2.), h: num(&json, "h")?.max(2.), back: Arc::new(back), sprites, parts, step: Duration::from_secs_f32(1. / quickest) })
+        Some(Room { w: num(&json, "w")?.max(2.), h: num(&json, "h")?.max(2.), back, sprites, parts, step: Duration::from_secs_f32(1. / quickest) })
     }
 
     /// The room `t` seconds on the shared clock, covering `bounds` (centred, cut where it overflows).
     fn paint(&self, t: f32, bounds: Bounds<Pixels>, window: &mut Window) {
         let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         // (A pixel over: the picture's outer half pixel, enlarged, mixes with the one next to it on the graphics card.)
-        let k = (bw / (self.w - 1.)).max(bh / (self.h - 1.));
+        // A theme's parts lie as scene.rs lays its still.
+        let over = if self.back.is_some() { 1. } else { 0. };
+        let k = (bw / (self.w - over)).max(bh / (self.h - over));
         let (x0, y0) = (f32::from(bounds.origin.x) + (bw - self.w * k) / 2., f32::from(bounds.origin.y) + (bh - self.h * k) / 2.);
         let at = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x0 + x * k), px(y0 + y * k)), size(px(w * k), px(h * k)));
-        let _ = window.paint_image(bounds, at(0., 0., self.w, self.h), Corners::default(), self.back.clone(), 0, false);
+        if let Some(back) = &self.back {
+            let _ = window.paint_image(bounds, at(0., 0., self.w, self.h), Corners::default(), back.clone(), 0, false);
+        }
         let sf = window.scale_factor();
         for p in &self.parts {
             let sp = &self.sprites[p.sprite];
@@ -162,18 +176,44 @@ pub fn room(id: &'static str, moving: bool) -> Option<AnyElement> {
     if !moving {
         return Some(still);
     }
-    let live = crate::motion::here_every_as(move |bounds, seen, window, cx| {
-        let shown = loaded(id, cx)?;
-        let Drawn::Room(r) = &*shown else { return None };
-        DRAWN.with(|d| d.borrow_mut().insert(id, Instant::now()));
-        let clock = if seen { crate::motion::clock(cx) } else { None };
-        r.paint(clock.unwrap_or(1.), bounds, window);
-        clock.map(|_| r.step)
-    })
+    Some(div().absolute().inset_0().child(still).child(parts(id)).into_any_element())
+}
+
+/// The living parts of the room `id` over the box, with its still, once they are read.
+fn parts(id: &'static str) -> impl IntoElement {
+    crate::motion::here_every_as(move |bounds, seen, window, cx| play(id, seen, bounds, window, cx)).absolute().inset_0().size_full()
+}
+
+/// The living parts of the theme's painting `id`, behind the whole page: they play while the window is in use.
+pub fn behind(id: &'static str) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            window.paint_live(
+                std::rc::Rc::new(move |window, cx| {
+                    let moves = crate::live::running(window);
+                    if let Some(step) = play(id, moves, bounds, window, cx) {
+                        crate::motion::ask_after(window, step, cx);
+                    }
+                }),
+                cx,
+            );
+        },
+    )
     .absolute()
     .inset_0()
-    .size_full();
-    Some(div().absolute().inset_0().child(still).child(live).into_any_element())
+    .size_full()
+    .into_any_element()
+}
+
+/// Paints the parts as they are now, and says how soon they change while they move on.
+fn play(id: &'static str, moves: bool, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<Duration> {
+    let shown = loaded(id, cx)?;
+    let Drawn::Room(r) = &*shown else { return None };
+    DRAWN.with(|d| d.borrow_mut().insert(id, Instant::now()));
+    let clock = if moves { crate::motion::clock(cx) } else { None };
+    r.paint(clock.unwrap_or(1.), bounds, window);
+    clock.map(|_| r.step)
 }
 
 #[cfg(test)]

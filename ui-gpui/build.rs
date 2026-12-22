@@ -172,11 +172,13 @@ fn pack_effects() {
         assert!(sha256.len() == 64, "effects.json: sha256 of {id}");
         assert!(!themes.contains(&format!("(\"{id}\"")), "effects.json: {id} is a drawn theme's id (deco.rs THEMES)");
         assert!(seen.insert(id.to_owned()), "effects.json: {id} twice");
-        let room = e["room"].as_bool().unwrap_or(false);
+        let is = |k: &str| e[k].as_bool().unwrap_or(false);
+        let (room, theme) = (is("room"), is("theme"));
         assert!(!room || !rooms.contains(&format!("\"{id}\"")), "effects.json: {id} is another room's id (deco.rs ROOMS)");
         let still = std::fs::canonicalize(format!("scenes/effects/{id}.webp")).unwrap_or_else(|_| panic!("scenes/effects/{id}.webp"));
         out += &format!(
-            "    Fx {{ id: {id:?}, room: {room}, en: {:?}, vi: {:?}, pack: Want {{ name: {:?}, size: {size}, sha256: {sha256:?} }}, still: include_bytes!({:?}) }},\n",
+            "    Fx {{ id: {id:?}, kind: Kind::{}, en: {:?}, vi: {:?}, pack: Want {{ name: {:?}, size: {size}, sha256: {sha256:?} }}, still: include_bytes!({:?}) }},\n",
+            if theme { "Theme" } else if room { "Room" } else { "Effect" },
             word("en"),
             word("vi"),
             format!("{id}-{}.fx", &sha256[..16]),

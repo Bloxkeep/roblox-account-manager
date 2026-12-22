@@ -27,13 +27,21 @@ use gpui_kit::*;
 use serde_json::Value;
 
 mod room;
-pub use room::room;
+pub use room::{behind, room};
 
-/// An effect or a painted room the app knows: its names, the file its drawings come in, and its still (a WebP, as the
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Effect,
+    Room,
+    /// A theme's painting, by its picture: `themehoian` for scene-hoian.svg.
+    Theme,
+}
+
+/// An effect, a painted room or a theme's painting the app knows: its names, the file its drawings come in, and its still (a WebP, as the
 /// picker shows it).
 pub struct Fx {
     id: &'static str,
-    room: bool,
+    kind: Kind,
     en: &'static str,
     vi: &'static str,
     pack: Want,
@@ -52,16 +60,16 @@ const STILL_AT: f32 = 0.7;
 
 /// The ids of the effects, in order.
 pub fn ids() -> impl Iterator<Item = &'static str> {
-    FX.iter().filter(|e| !e.room).map(|e| e.id)
+    FX.iter().filter(|e| e.kind == Kind::Effect).map(|e| e.id)
 }
 
 /// The ids of the painted rooms, in order.
 pub fn rooms() -> impl Iterator<Item = &'static str> {
-    FX.iter().filter(|e| e.room).map(|e| e.id)
+    FX.iter().filter(|e| e.kind == Kind::Room).map(|e| e.id)
 }
 
 pub fn is_room(id: &str) -> bool {
-    fx(id).is_some_and(|e| e.room)
+    fx(id).is_some_and(|e| e.kind == Kind::Room)
 }
 
 /// Whether its drawings come in a pack (an effect or a painted room).
@@ -74,7 +82,25 @@ fn fx(id: &str) -> Option<&'static Fx> {
 }
 
 pub fn is_effect(id: &str) -> bool {
-    fx(id).is_some_and(|e| !e.room)
+    fx(id).is_some_and(|e| e.kind == Kind::Effect)
+}
+
+/// The painting of the theme whose picture is `file`, when it has one: the picture shows until it is here.
+pub fn painting(file: &str) -> Option<&'static str> {
+    let of = file.strip_prefix("scene-")?.strip_suffix(".svg")?;
+    FX.iter().find(|e| e.kind == Kind::Theme && e.id.strip_prefix("theme") == Some(of)).map(|e| e.id)
+}
+
+/// A painting's still picture, small (a theme's tile).
+pub fn still(id: &str) -> Option<&'static [u8]> {
+    fx(id).map(|e| e.still)
+}
+
+/// A painting's still picture, whole, from this PC: the one the app knows, else an older drawing of it. Reads the disk.
+pub fn whole_still(id: &str) -> Option<Vec<u8>> {
+    let e = fx(id)?;
+    let back = |pack: Vec<u8>| packs::files(&pack)?.into_iter().find(|f| f.0 == "back.webp").map(|f| f.1.to_vec());
+    packs::read(&e.pack).and_then(back).or_else(|| packs::older(e.id, &e.pack).and_then(back))
 }
 
 /// The effect's name in `lang` ("vi" for Vietnamese, else English), from the list.
@@ -490,7 +516,7 @@ impl Sprite {
 
 fn read(pack: &[u8]) -> Option<Drawn> {
     let files = packs::files(pack)?;
-    if files.iter().any(|f| f.0 == "room.json") { room::Room::read(&files).map(Drawn::Room) } else { read_effect(&files).map(Drawn::Effect) }
+    if files.iter().any(|f| f.0 == "room.json" || f.0 == "theme.json") { room::Room::read(&files).map(Drawn::Room) } else { read_effect(&files).map(Drawn::Effect) }
 }
 
 /// The effect read from its pack's files: sprites cut into frames, layers parsed.

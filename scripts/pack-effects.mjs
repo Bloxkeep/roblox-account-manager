@@ -1,8 +1,8 @@
-// Packs the profile effects and the painted rooms for the app and its server. The drawings themselves aren't in this repository: the app
+// Packs the profile effects, the painted rooms and the themes' paintings for the app and its server. The drawings themselves aren't in this repository: the app
 // carries each effect's name, still picture and hash, and gets the rest when someone picks it (bk-base's packs.rs).
 //   node scripts/pack-effects.mjs <drawings folder> <packs folder>
 // The drawings folder has a folder per effect (effect.json, its PNG strips, thumb.webp) and per room (room.json,
-// back.webp, its PNG strips, thumb.webp). Each becomes one pack in the
+// back.webp, its PNG strips, thumb.webp); a theme's painting is a room's folder with theme.json, named theme<its id>. Each becomes one pack in the
 // packs folder, named by its hash (what is there already is never changed or taken away: older versions of the app still
 // ask for it), and ui-gpui/scenes/effects.json and ui-gpui/scenes/effects/<id>.webp are written anew.
 import { createHash } from 'node:crypto';
@@ -16,7 +16,7 @@ if (!art || !packs) {
 }
 const scenes = path.join(import.meta.dirname, '..', 'ui-gpui', 'scenes');
 const long = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
-const sheet = id => ['effect.json', 'room.json'].find(f => fs.existsSync(path.join(art, id, f)));
+const sheet = id => ['effect.json', 'room.json', 'theme.json'].find(f => fs.existsSync(path.join(art, id, f)));
 const ids = fs.readdirSync(art).filter(id => sheet(id)).sort();
 if (!ids.length) throw Error(`no effects in ${art}`);
 
@@ -27,7 +27,7 @@ fs.mkdirSync(packs, { recursive: true });
 let added = 0;
 const list = ids.map(id => {
   if (!/^[a-z0-9]+$/.test(id)) throw Error(`${id}: small letters and digits only`);
-  const dir = path.join(art, id), main = sheet(id), room = main === 'room.json', json = JSON.parse(fs.readFileSync(path.join(dir, main), 'utf8'));
+  const dir = path.join(art, id), main = sheet(id), room = main !== 'effect.json', theme = main === 'theme.json', json = JSON.parse(fs.readFileSync(path.join(dir, main), 'utf8'));
   const names = [main, ...(room ? ['back.webp'] : []), ...new Set((room ? json.parts : Object.values(json.sprites)).map(s => s.file))];
   const body = Buffer.concat([Buffer.from('BKFX'), long(names.length), ...names.flatMap(n => {
     const name = Buffer.from(n), file = fs.readFileSync(path.join(dir, n));
@@ -36,7 +36,8 @@ const list = ids.map(id => {
   const sha256 = createHash('sha256').update(body).digest('hex'), file = `${id}-${sha256.slice(0, 16)}.fx`, to = path.join(packs, file);
   if (!fs.existsSync(to)) { fs.writeFileSync(to, body); added++; }
   fs.copyFileSync(path.join(dir, 'thumb.webp'), path.join(stills, `${id}.webp`));
-  return { id, ...(room && { room }), en: json.name.en, vi: json.name.vi, size: body.length, sha256 };
+  if (theme !== id.startsWith('theme')) throw Error(`${id}: a theme's painting is named theme<id>, nothing else is`);
+  return { id, ...(theme ? { theme } : room && { room }), en: json.name.en, vi: json.name.vi, size: body.length, sha256 };
 });
 fs.writeFileSync(path.join(scenes, 'effects.json'), `[\n${list.map(e => '  ' + JSON.stringify(e)).join(',\n')}\n]\n`);
-console.log(`${list.filter(e => !e.room).length} effects and ${list.filter(e => e.room).length} rooms, ${(list.reduce((s, e) => s + e.size, 0) / 1e6).toFixed(1)} MB in all, ${added} new packs`);
+console.log(`${list.filter(e => !e.room && !e.theme).length} effects, ${list.filter(e => e.room).length} rooms and ${list.filter(e => e.theme).length} themes, ${(list.reduce((s, e) => s + e.size, 0) / 1e6).toFixed(1)} MB in all, ${added} new packs`);

@@ -473,6 +473,8 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
         }
         _ => mini(&palette_of(id), false, cx),
     };
+    // (Its painting: got when it is picked, the old picture showing until then.)
+    let painting = palette_of(id).backdrop.and_then(|b| crate::effect::painting(&b.file)).filter(|_| id != "custom");
     div()
         .id(("ap-tile", i))
         .w(px(TILE_W))
@@ -490,7 +492,8 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
                 .border_1()
                 .border_color(if on { c(FACE) } else { ca(WHITE, 0.14) })
                 .child(picture)
-                .when(on, |d| d.child(tick_mark(20.).absolute().top(px(6.)).right(px(6.)))),
+                .when(on, |d| d.child(tick_mark(20.).absolute().top(px(6.)).right(px(6.))))
+                .children(painting.and_then(|p| crate::pages::profile::closet::tile_get(root, p))),
         )
         .child(
             div()
@@ -513,6 +516,10 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
             }
         }))
         .on_click(cx.listener(move |r, _, _, cx| {
+            // (Pressed again where its painting didn't come: tried again.)
+            if let Some(p) = painting {
+                crate::effect::get_now(p);
+            }
             if current(r) != id {
                 pick(r, id, cx);
             }
