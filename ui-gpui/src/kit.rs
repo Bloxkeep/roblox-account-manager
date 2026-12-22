@@ -1275,6 +1275,15 @@ pub fn ink_of(tone: u32) -> Hsla {
     Hsla { h: t.h, s: t.s.clamp(0.5, 0.92), l: if dark { t.l.clamp(0.64, 0.78) } else { t.l.clamp(0.3, 0.42) }, a: 1. }
 }
 
+/// The colour, darker or lighter in its own hue until small words in it read on `ground` (4.5 to 1).
+pub fn readable(mut ink: Hsla, ground: Hsla) -> Hsla {
+    let step = if crate::theme::lightness(ground) < 50. { 0.02 } else { -0.02 };
+    while crate::theme::contrast(ink, ground) < 4.5 && (0.04..0.96).contains(&ink.l) {
+        ink.l += step;
+    }
+    ink
+}
+
 /// A game's name in the game's own colours (beside Blox Fruits' blue and orange logo): the colours of its picture at
 /// `url` (its icon), the name in the first and, when the picture has a second colour and the name more than one word,
 /// its last word in that. One run of text, so it is cut short as any name is. A game with no picture yet, or a grey

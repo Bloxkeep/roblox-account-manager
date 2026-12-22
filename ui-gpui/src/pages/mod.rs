@@ -23,6 +23,7 @@ pub mod quick;
 pub mod recap;
 pub mod settings;
 pub mod lock;
+pub mod log_ink;
 pub mod macro_form;
 pub mod palette;
 pub mod passes;

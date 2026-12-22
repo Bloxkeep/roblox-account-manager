@@ -107,10 +107,17 @@ struct Body {
     grab: (f32, f32),
     free: bool,
     speed: (f32, f32),
+    /// Its speed over the last moments, which draws it out: a hand is never even, and what followed it would tremble.
+    pull: (f32, f32),
     was: (f32, f32),
     /// How open it is: 0 a pill, 1 its form. How far it is out of its place, 0 to 1.
     q: f32,
     off: f32,
+    /// Its form's corner once it is opening, and what is left to make up since that changed.
+    goal: Option<(f32, f32)>,
+    slack: (f32, f32),
+    /// How far they are from it.
+    left: (f32, f32),
     z: u32,
 }
 
@@ -123,8 +130,8 @@ impl Body {
             y: s(0.5, 0.),
             w: s(0.5, 0.),
             h: Sp::new(BAR_PILL_H, 0.5, 0.),
-            squash: s(0.34, 0.42),
-            lag: (s(0.3, 0.22), s(0.3, 0.22)),
+            squash: s(0.3, 0.),
+            lag: (s(0.3, 0.), s(0.3, 0.)),
             hot: s(0.2, 0.),
             mode: Mode::Dock,
             home: (0., 0., 0.),
@@ -137,9 +144,13 @@ impl Body {
             grab: (0., 0.),
             free: false,
             speed: (0., 0.),
+            pull: (0., 0.),
             was: (0., 0.),
             q: 0.,
             off: 0.,
+            goal: None,
+            slack: (0., 0.),
+            left: (0., 0.),
             z: 0,
         }
     }
@@ -155,6 +166,57 @@ impl Body {
         self.hot.snap(0.);
         (self.speed, self.was, self.q, self.off, self.wait, self.z) = ((0., 0.), (x, y), 0., 0., 0., 0);
         (self.pinned, self.anchored, self.rising) = (false, false, false);
+        (self.goal, self.slack, self.pull) = (None, (0., 0.), (0., 0.));
+    }
+
+    /// Its size as drawn.
+    fn size(&self) -> (f32, f32) {
+        ((self.w.x * (1. + self.squash.x)).max(20.), (self.h.x * (1. - self.squash.x)).max(20.))
+    }
+
+    /// Its corner, but for how it is drawn out: that never carries the words.
+    fn corner(&self) -> (f32, f32) {
+        (self.x.x - self.w.x / 2., self.y.x - self.h.x / 2.)
+    }
+
+    /// How far from its corner its form's words stand for a goal: they are at their own place a little before it is.
+    fn lead(&self, goal: Option<(f32, f32)>) -> (f32, f32) {
+        let Some(g) = goal else { return (0., 0.) };
+        let c = self.corner();
+        let far = (g.0 - c.0, g.1 - c.1);
+        let t = 1. - sm(3., 70., far.0.hypot(far.1));
+        (far.0 * t, far.1 * t)
+    }
+
+    /// The corner of its form's words.
+    fn words(&self) -> (f32, f32) {
+        match self.goal {
+            Some(g) => (g.0 + self.left.0, g.1 + self.left.1),
+            None => {
+                let c = self.corner();
+                (c.0 + self.slack.0, c.1 + self.slack.1)
+            }
+        }
+    }
+
+    /// They go with the body, only ever towards their place, and stand still once there, whatever the edges round them
+    /// do. Their place changed (the form grew, went home, was taken hold of): they go on from where they are.
+    fn follow_goal(&mut self, dt: f32) {
+        let goal = (self.mode == Mode::Form && !self.rising && self.wait <= 0.).then_some((self.x.to - self.form.0 / 2., self.y.to - self.form.1 / 2.));
+        let (c, l) = (self.corner(), self.lead(goal));
+        let new = goal != self.goal;
+        if new {
+            let at = self.words();
+            self.slack = (at.0 - c.0 - l.0, at.1 - c.1 - l.1);
+            self.goal = goal;
+        }
+        let k = (-dt / 0.07).exp();
+        let less = |v: f32| if (v * k).abs() < 0.2 { 0. } else { v * k };
+        self.slack = (less(self.slack.0), less(self.slack.1));
+        if let Some(g) = goal {
+            let to = |was: f32, now: f32| if new { now } else { now.clamp(was.min(0.), was.max(0.)) };
+            self.left = (to(self.left.0, c.0 + l.0 + self.slack.0 - g.0), to(self.left.1, c.1 + l.1 + self.slack.1 - g.1));
+        }
     }
 
     /// Where its form stands for being asked at `at`: wholly in the window, clear of the rail and the bar.
@@ -169,10 +231,11 @@ impl Body {
     fn bloom(&mut self, at: (f32, f32), pinned: bool, view: (f32, f32)) {
         let (x, y) = self.place(at, pinned, false, view);
         (self.mode, self.wait, self.rising) = (Mode::Form, 0., false);
-        self.x.go(x, 0.46, 0.12);
-        self.y.go(y, 0.46, 0.12);
-        self.w.go(self.form.0, 0.5, 0.24);
-        self.h.go(self.form.1, 0.5, 0.24);
+        // (One beat for all four: an edge that is already in place stays there.)
+        self.x.go(x, 0.5, 0.1);
+        self.y.go(y, 0.5, 0.1);
+        self.w.go(self.form.0, 0.5, 0.1);
+        self.h.go(self.form.1, 0.5, 0.1);
     }
 
     /// Opened on the bar, over its own place: the left one at the left edge, the right one at the right.
@@ -185,10 +248,10 @@ impl Body {
         };
         let (x, y) = self.place((x, 0.), false, true, view);
         (self.mode, self.wait, self.rising) = (Mode::Form, 0., false);
-        self.x.go(x, 0.5, 0.2);
-        self.y.go(y, 0.5, 0.2);
-        self.w.go(self.form.0, 0.5, 0.2);
-        self.h.go(self.form.1, 0.5, 0.2);
+        self.x.go(x, 0.5, 0.1);
+        self.y.go(y, 0.5, 0.1);
+        self.w.go(self.form.0, 0.5, 0.1);
+        self.h.go(self.form.1, 0.5, 0.1);
     }
 
     /// Up to the middle of the window. From the bar it takes a breath first: it sinks a little and gathers itself.
@@ -214,8 +277,8 @@ impl Body {
         self.rising = true;
         self.w.go(self.home.2, 0.3, 0.1);
         self.h.go(BAR_PILL_H, 0.3, 0.1);
-        self.x.go(x, 0.84, 0.05);
-        self.y.go(y, 0.64, 0.12);
+        self.x.go(x, 0.84, 0.);
+        self.y.go(y, 0.64, 0.);
     }
 
     fn go_home(&mut self) {
@@ -266,7 +329,7 @@ impl Body {
 
     /// Nothing of it moves.
     fn settled(&self) -> bool {
-        matches!(self.mode, Mode::Dock | Mode::Form) && !self.rising && self.wait <= 0. && self.still() && self.squash.x.abs() < 4e-4 && self.squash.v.abs() < 4e-3 && (self.hot.x - self.hot.to).abs() < 2e-3
+        matches!(self.mode, Mode::Dock | Mode::Form) && !self.rising && self.wait <= 0. && self.still() && self.slack == (0., 0.) && self.squash.x.abs() < 4e-4 && self.squash.v.abs() < 4e-3 && (self.hot.x - self.hot.to).abs() < 2e-3
     }
 }
 
@@ -444,7 +507,7 @@ impl Fly {
                     // Held back at first; then it comes off and catches the mouse up.
                     if l > LET_GO {
                         b.free = true;
-                        b.lag = (Sp { x: dx / l * m - dx, to: 0., v: 0., d: 0.3, b: 0.24 }, Sp { x: dy / l * m - dy, to: 0., v: 0., d: 0.3, b: 0.24 });
+                        b.lag = (Sp { x: dx / l * m - dx, to: 0., v: 0., d: 0.3, b: 0. }, Sp { x: dy / l * m - dy, to: 0., v: 0., d: 0.3, b: 0. });
                     } else {
                         (x, y) = (hx + dx / l * m, hy + dy / l * m);
                     }
@@ -475,8 +538,8 @@ impl Fly {
                 let (tx, ty) = (b.x.to, b.y.to);
                 if (b.x.x - tx).hypot(b.y.x - ty) < 0.52 * (hx - tx).hypot(hy - ty) {
                     b.rising = false;
-                    b.w.go(b.form.0, 0.56, 0.18);
-                    b.h.go(b.form.1, 0.56, 0.18);
+                    b.w.go(b.form.0, 0.56, 0.1);
+                    b.h.go(b.form.1, 0.56, 0.1);
                 }
             }
             b.w.step(dt);
@@ -489,11 +552,14 @@ impl Fly {
             b.speed.1 += ((b.y.x - b.was.1) / dt - b.speed.1) * r;
             b.was = (b.x.x, b.y.x);
             b.q = clamp((b.h.x - BAR_PILL_H) / (b.form.1 - BAR_PILL_H).max(1.), 0., 1.2);
+            b.follow_goal(dt);
             b.off = sm(1., 30., (b.x.x - hx).hypot(b.y.x - hy));
             // Drawn out along its way the faster it goes, less so as a form.
-            let v = b.speed.0.hypot(b.speed.1);
-            let s = 0.075 * (1. - (-v / 1500.).exp()) * (1. - 0.86 * b.q.min(1.));
-            let (c, n) = if v > 1. { (b.speed.0 / v, b.speed.1 / v) } else { (0., 0.) };
+            let r = 1. - (-dt / 0.15).exp();
+            b.pull = (b.pull.0 + (b.speed.0 - b.pull.0) * r, b.pull.1 + (b.speed.1 - b.pull.1) * r);
+            let v = b.pull.0.hypot(b.pull.1);
+            let s = 0.045 * (1. - (-v / 1500.).exp()) * (1. - 0.86 * b.q.min(1.));
+            let (c, n) = if v > 1. { (b.pull.0 / v, b.pull.1 / v) } else { (0., 0.) };
             b.squash.to = s * (c * c - n * n);
             b.squash.step(dt);
             b.hot.to = if b.mode == Mode::Drag && b.free && smooth.1 > hy - ZONE { 1. } else { 0. };
@@ -1035,10 +1101,16 @@ impl Root {
         let (x, y, off) = (b.x.x, b.y.x, b.off);
         let (hx, hy, hw) = b.home;
         let q = clamp(b.q, 0., 1.);
-        let (w, h) = ((b.w.x * (1. + b.squash.x)).max(20.), (b.h.x * (1. - b.squash.x)).max(20.));
+        let (w, h) = b.size();
         let r = (h / 2.).min(mix(16., 26., sm(0., 0.5, q)));
         let (form, mode, rising) = (b.form, b.mode, b.rising || b.wait > 0.);
-        let show = Show { q, gone: matches!(mode, Mode::Home | Mode::Drag) };
+        // What is in it stands on whole pixels, all of it together: each word rounded to its own would shake.
+        let whole = |v: f32| (v * window.scale_factor()).round() / window.scale_factor();
+        let words = b.words();
+        let (left, top) = (x - w / 2., y - h / 2.);
+        let inset = (whole(words.0) - left, whole(words.1) - top);
+        let small = (whole(x - hw / 2.) - left, whole(y - BAR_PILL_H / 2.) - top);
+        let show = Show { q, gone: matches!(mode, Mode::Home | Mode::Drag), inset, small };
         let alpha = self.fly.swap_alpha(p);
         let light = crate::theme::light();
         let launch = if p == Pill::Left { self.fly.launch.clone() } else { None };
@@ -1065,8 +1137,8 @@ impl Root {
                 hero = Some(
                     div()
                         .absolute()
-                        .left(px(at(BAR_PAD + 6.5 - 14., 18.)))
-                        .top(px(at(2., 31.)))
+                        .left(px(at(small.0 + BAR_PAD + 6.5 - 14., inset.0 + 18.)))
+                        .top(px(at(small.1 + 2., inset.1 + 31.)))
                         .size(px(at(28., 44.)))
                         .rounded(px(14.))
                         .bg(ca(WHITE, 0.09 * k))
@@ -1165,7 +1237,7 @@ impl Root {
             .on_mouse_down(MouseButton::Left, press)
             .when(glass > 0.004, |d| d.child(div().absolute().inset_0().opacity(glass).children(bar_skin(r, None))))
             .when_some(pill_words, |d, words_el| {
-                d.child(div().absolute().left(px((w - hw) / 2.)).top(px((h - BAR_PILL_H) / 2.)).w(px(hw)).h(px(BAR_PILL_H)).opacity(words).font_features(tnum()).text_size(px(BAR_VALUE)).text_color(c(TEXT_2)).child(words_el))
+                d.child(div().absolute().left(px(small.0)).top(px(small.1)).w(px(hw)).h(px(BAR_PILL_H)).opacity(words).font_features(tnum()).text_size(px(BAR_VALUE)).text_color(c(TEXT_2)).child(words_el))
             })
             .children(hero.map(|h| div().absolute().inset_0().when(!full || p == Pill::Music, |d| d.opacity(alpha)).child(h)))
             // (Its form is laid out, unseen, from the moment it is held or sent up: the first look at its words costs
@@ -1174,8 +1246,8 @@ impl Root {
                 d.child(
                     div()
                         .absolute()
-                        .left(px((w - form.0).max(0.) / 2.))
-                        .top(px((h - form.1).max(0.) / 2.))
+                        .left(px(inset.0))
+                        .top(px(inset.1))
                         .w(px(form.0))
                         .h(px(form.1))
                         .opacity(if q >= 0.1 { alpha } else { 0. })
@@ -1257,6 +1329,58 @@ mod tests {
                 assert!(f.bodies[p as usize].mode == Mode::Dock && f.settled());
             }
         }
+    }
+
+    /// Opening, the form's words go to their place once and stay there; carried, the pill's width doesn't swing.
+    #[test]
+    fn nothing_shakes() {
+        for view in VIEWS {
+            for p in Pill::ALL {
+                for fly_up in [false, true] {
+                    let mut f = fly(view);
+                    if fly_up { f.body(p).fly(view) } else { f.body(p).open(view) }
+                    let mut was: Option<(f32, f32)> = None;
+                    for _ in 0..960 {
+                        f.step(1. / 480.);
+                        let b = &f.bodies[p as usize];
+                        // (From where they can first be seen.)
+                        let Some(goal) = b.goal.filter(|_| b.q > 0.2) else { continue };
+                        let at = b.words();
+                        let left = ((goal.0 - at.0).abs(), (goal.1 - at.1).abs());
+                        if let Some(w) = was {
+                            assert!(left.0 <= w.0 + 0.01 && left.1 <= w.1 + 0.01, "{p:?} {view:?}: back from {w:?} to {left:?}");
+                        }
+                        let c = b.corner();
+                        if (goal.0 - c.0).hypot(goal.1 - c.1) < 3. {
+                            assert!(left.0 < 0.5 && left.1 < 0.5, "{p:?}: {left:?} off as the edges arrive");
+                        }
+                        let over = (b.w.x - b.form.0).max(b.h.x - b.form.1);
+                        assert!(over < 1.5, "{p:?}: {over} too large");
+                        was = Some(left);
+                    }
+                    assert!(was.is_some_and(|l| l.0 < 0.01 && l.1 < 0.01), "{p:?} {view:?}: {was:?} off at rest");
+                }
+            }
+        }
+        // A hand's speed: never even, in steps.
+        let mut f = fly(VIEWS[0]);
+        let (x, y, _) = f.bodies[0].home;
+        f.hold(Pill::Left, (x, y), false);
+        let (mut at, mut turns, mut was, mut way) = (x, 0, f.bodies[0].squash.x, 0.);
+        for i in 0..480 {
+            if i % 4 == 0 {
+                at += if i / 4 % 2 == 0 { 9. } else { 3. };
+                f.carry((at.min(1000.), y - 300.));
+            }
+            f.step(1. / 480.);
+            let d = f.bodies[0].squash.x - was;
+            if d.abs() > 1e-4 {
+                turns += (d * way < 0.) as i32;
+                way = d;
+            }
+            was = f.bodies[0].squash.x;
+        }
+        assert!(turns <= 3, "its width turned {turns} times");
     }
 
     /// The button let go where the window is never told: the mouse's next move carries nothing.

@@ -954,7 +954,7 @@ impl Root {
         let (pw, ph) = (mix(22., w, k), mix(22., h, k));
         let radius = mix(6., r, sm(0., 0.35, k));
         let (on, bar) = (sm(0.15, 0.85, k), sm(0.62, 0.92, show.q));
-        let picture = self.liquid_box(l, 0, (ONE.0, form.1), false, radius, on, bar, alpha, cx).map(|p| div().absolute().left(px(mix(5., 0., k))).top(px(mix(5., 0., k))).w(px(pw)).h(px(ph)).child(p).into_any_element());
+        let picture = self.liquid_box(l, 0, (ONE.0, form.1), false, radius, on, bar, alpha, cx).map(|p| div().absolute().left(px(mix(show.small.0 + 5., 0., k))).top(px(mix(show.small.1 + 5., 0., k))).w(px(pw)).h(px(ph)).child(p).into_any_element());
         (picture, self.launch_one(l, show, (w, h), form, cx), true)
     }
 
@@ -1043,7 +1043,7 @@ impl Root {
         // Each stands where the liquid's own is drawn, whose box is scaled to cover the form's as it grows.
         let (w, h) = body;
         let fit = (w / form.0).max(h / form.1);
-        let (ox, oy) = ((w - form.0).max(0.) / 2., (h - form.1).max(0.) / 2.);
+        let (ox, oy) = show.inset;
         let on_form = |x: f32, y: f32| (w / 2. + (x - form.0 / 2.) * fit - ox, h / 2. + (y - form.1 / 2.) * fit - oy);
         let marks = it.marks();
         let last = it.last_mark();
