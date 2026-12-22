@@ -1222,7 +1222,9 @@ impl From<SubpixelSprite> for Primitive {
 #[expect(missing_docs)]
 pub struct PolychromeSprite {
     pub order: DrawOrder,
-    pub pad: u32,
+    /// Bloxkeep: how far it is turned about the middle of its bounds, in radians, clockwise (0: upright). A turned one
+    /// isn't cut to its mask, and what it shows should keep within the circle that touches its bounds.
+    pub turn: f32,
     pub tile: AtlasTile,
     pub grayscale: PaddedBool32,
     pub opacity: f32,

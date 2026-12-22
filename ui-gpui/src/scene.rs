@@ -185,11 +185,11 @@ pub fn layer(window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> 
             // A redrawn picture's moving parts under the theme's wash, as the rest of that picture: over it, its clouds
             // drifted brighter than the still sky through the page's headings and the glass's words, which were read
             // against the washed picture (carries_words, reading_veil).
-            .when_some(moving.filter(|id| crate::live::part_of_picture(id)), |d, id| d.child(crate::live::layer(id, false)))
+            .when_some(moving.filter(|id| crate::live::part_of_picture(id)), |d, id| d.child(crate::live::layer(id, None)))
             .when_some(painting, |d, id| d.child(crate::effect::behind(id)).when_some(b.veil, |d, v| d.child(div().absolute().inset_0().bg(v))))
             .child(div().absolute().inset_0().bg(b.wash))
             // (Over the wash: the page's canvas was over the picture and its tint, lights stay bright.)
-            .when_some(moving.filter(|id| !crate::live::part_of_picture(id)), |d, id| d.child(crate::live::layer(id, painting.is_some())))
+            .when_some(moving.filter(|id| !crate::live::part_of_picture(id)), |d, id| d.child(crate::live::layer(id, painting)))
             .into_any_element(),
     )
 }

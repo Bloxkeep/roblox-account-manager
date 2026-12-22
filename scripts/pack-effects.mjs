@@ -33,7 +33,7 @@ const list = ids.map(id => {
     const name = Buffer.from(n), file = fs.readFileSync(path.join(dir, n));
     return [long(name.length), name, long(file.length), file];
   })]);
-  const sha256 = createHash('sha256').update(body).digest('hex'), file = `${id}-${sha256.slice(0, 16)}.fx`, to = path.join(packs, file);
+  const sha256 = createHash('sha256').update(body).digest('hex'), file = `${id}-${sha256.slice(0, 16)}.bin`, to = path.join(packs, file);
   if (!fs.existsSync(to)) { fs.writeFileSync(to, body); added++; }
   fs.copyFileSync(path.join(dir, 'thumb.webp'), path.join(stills, `${id}.webp`));
   if (theme !== id.startsWith('theme')) throw Error(`${id}: a theme's painting is named theme<id>, nothing else is`);

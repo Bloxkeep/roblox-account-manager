@@ -784,7 +784,7 @@ impl D3D11Renderer {
             sprites.extend_from_slice(&scene.polychrome_sprites);
             sprites.extend(scene.surfaces.iter().map(|s| PolychromeSprite {
                 order: s.order,
-                pad: 0,
+                turn: 0.,
                 tile: AtlasTile {
                     texture_id: AtlasTextureId { index: 0, kind: AtlasTextureKind::Polychrome },
                     tile_id: TileId(0),

@@ -1410,7 +1410,8 @@ SubpixelSpriteFragmentOutput subpixel_sprite_fragment(MonochromeSpriteFragmentIn
 
 struct PolychromeSprite {
     uint order;
-    uint pad;
+    // Bloxkeep: how far it is turned about its middle, in radians (0: upright, and cut to its mask on the card).
+    float turn;
     AtlasTile tile;
     uint grayscale;
     float opacity;
@@ -1435,6 +1436,14 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     uint sprite_id = batch_start_index + instance_id;
     PolychromeSprite sprite = poly_sprites[sprite_id];
     ClippedVertex vertex = clip_to_mask(unit_vertex, sprite.bounds, sprite.content_mask);
+    if (sprite.turn != 0.0) {
+        float2 middle = sprite.bounds.origin + sprite.bounds.size * 0.5;
+        float2 from_middle = (unit_vertex - 0.5) * sprite.bounds.size;
+        float c = cos(sprite.turn);
+        float s = sin(sprite.turn);
+        vertex.position = middle + float2(from_middle.x * c - from_middle.y * s, from_middle.x * s + from_middle.y * c);
+        vertex.unit_vertex = unit_vertex;
+    }
     float4 device_position = to_device_position_impl(vertex.position);
     float2 atlas_size;
     t_sprite.GetDimensions(atlas_size.x, atlas_size.y);

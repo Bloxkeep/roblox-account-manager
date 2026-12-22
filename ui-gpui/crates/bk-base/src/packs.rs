@@ -2,7 +2,7 @@
 //! on, so they work without a connection afterwards.
 //!
 //! A file is known by its SHA-256, which the app carries for each (`Want`), and its name holds the start of it
-//! ("aurora-1a2b3c4d5e6f7a8b.fx"): a thing drawn again is another file beside the old one, on the server as on this PC,
+//! ("aurora-1a2b3c4d5e6f7a8b.bin"): a thing drawn again is another file beside the old one, on the server as on this PC,
 //! so an older and a newer Bloxkeep each find theirs. What came is checked against the hash before it is written, and
 //! again each time it is read. It is written whole under another name, then renamed: a half file never has the name.
 use crate::threads::Hold;
@@ -153,7 +153,7 @@ pub fn read(want: &Want) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// The newest other drawing of the same thing on this PC (`aurora-….fx` for "aurora"), its hash checked against its
+/// The newest other drawing of the same thing on this PC (`aurora-….bin` for "aurora"), its hash checked against its
 /// name: shown until the one wanted is here. Reads the disk.
 pub fn older(id: &str, want: &Want) -> Option<Vec<u8>> {
     let mut found: Vec<(SystemTime, PathBuf, String)> = fs::read_dir(folder())
@@ -161,7 +161,7 @@ pub fn older(id: &str, want: &Want) -> Option<Vec<u8>> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
-            let start = name.strip_suffix(".fx")?.strip_prefix(id)?.strip_prefix('-')?.to_owned();
+            let start = name.strip_suffix(".bin")?.strip_prefix(id)?.strip_prefix('-')?.to_owned();
             (name != want.name && start.len() == 16).then_some(())?;
             Some((e.metadata().ok()?.modified().ok()?, e.path(), start))
         })
@@ -175,7 +175,7 @@ pub fn tidy(known: &[&str]) {
     for e in fs::read_dir(folder()).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let age = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).unwrap_or_default();
-        let gone = if name.ends_with(".part") { age > LEFT } else { name.ends_with(".fx") && !known.contains(&name.as_str()) && age > UNREAD };
+        let gone = if name.ends_with(".part") { age > LEFT } else { name.ends_with(".bin") && !known.contains(&name.as_str()) && age > UNREAD };
         if gone {
             let _ = fs::remove_file(e.path());
         }
@@ -296,7 +296,7 @@ mod tests {
     }
     fn want(body: &[u8]) -> Want {
         let sha: &'static str = Box::leak(hex(body).into_boxed_str());
-        Want { name: Box::leak(format!("t-{}.fx", &sha[..16]).into_boxed_str()), size: body.len() as u64, sha256: sha }
+        Want { name: Box::leak(format!("t-{}.bin", &sha[..16]).into_boxed_str()), size: body.len() as u64, sha256: sha }
     }
     fn place(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("bk-packs-{name}-{}", std::process::id()));
@@ -372,8 +372,8 @@ mod tests {
         put(new.name, Stand::Coming(40));
         assert_eq!((read(&new), stand(&new)), (None, Stand::Coming(40)));
         fs::write(dir.join(old.name), b"the old drawing").unwrap();
-        fs::write(dir.join("t-0123456789abcdef.fx"), b"not what its name says").unwrap();
-        fs::write(dir.join("tt-0123456789abcdef.fx"), b"another thing's").unwrap();
+        fs::write(dir.join("t-0123456789abcdef.bin"), b"not what its name says").unwrap();
+        fs::write(dir.join("tt-0123456789abcdef.bin"), b"another thing's").unwrap();
         assert_eq!(older("t", &new).as_deref(), Some(&b"the old drawing"[..]));
         // Spoilt on the disk: deleted, and away again.
         fs::write(dir.join(new.name), b"the new drawinG").unwrap();
@@ -386,12 +386,12 @@ mod tests {
         // Tidying: an unknown one unread for long goes, the known and the lately read stay, an old half file goes.
         let back = |n: &str, days: u64| fs::File::options().write(true).open(dir.join(n)).unwrap().set_modified(SystemTime::now() - Duration::from_secs(days * 86400)).unwrap();
         fs::write(dir.join("x.1-1.part"), b"half").unwrap();
-        for (n, days) in [(new.name, 90), (old.name, 3), ("t-0123456789abcdef.fx", 90), ("x.1-1.part", 1)] {
+        for (n, days) in [(new.name, 90), (old.name, 3), ("t-0123456789abcdef.bin", 90), ("x.1-1.part", 1)] {
             back(n, days);
         }
         tidy(&[new.name]);
         let there = |n: &str| dir.join(n).exists();
-        assert_eq!([there(new.name), there(old.name), there("t-0123456789abcdef.fx"), there("x.1-1.part")], [true, true, false, false]);
+        assert_eq!([there(new.name), there(old.name), there("t-0123456789abcdef.bin"), there("x.1-1.part")], [true, true, false, false]);
         let _ = fs::remove_dir_all(&d);
     }
 }

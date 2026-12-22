@@ -11,7 +11,10 @@ use std::{
 
 use gpui_kit::{prelude::*, *};
 
-use crate::pages::deco::{Pen, col};
+use crate::{
+    effect::Swimmer,
+    pages::deco::{Pen, col},
+};
 
 mod scenes;
 mod scenes_a;
@@ -119,9 +122,21 @@ struct Cv<'p, 'a> {
     f: Fit,
     /// The theme's painting is under it (effect.rs): it has its own grass and leaves, only what lives is drawn.
     painted: bool,
+    /// How many strips of drawn swimmers that painting brings.
+    strips: usize,
+    /// The painting, the box it covers, and the app.
+    on: Option<&'static str>,
+    bounds: Bounds<Pixels>,
+    cx: &'p mut App,
 }
 
 impl Cv<'_, '_> {
+    /// The painting's own swimmers, where `list` has them.
+    fn swim(&mut self, list: &[Swimmer]) {
+        if let Some(id) = self.on {
+            crate::effect::swim(id, list, self.bounds, self.p.w, self.cx);
+        }
+    }
     fn pt(&self, (x, y): Pt) -> Point<Pixels> {
         self.p.at(self.f.ox + x * self.f.s, self.f.oy + y * self.f.s)
     }
@@ -316,8 +331,8 @@ pub fn stop() {
     LIVE.with(|l| l.borrow_mut().take());
 }
 
-/// The moving layer of theme `id`, over its picture, or over its painting (`painted`).
-pub fn layer(id: &'static str, painted: bool) -> AnyElement {
+/// The moving layer of theme `id`, over its picture, or over its painting `on`.
+pub fn layer(id: &'static str, on: Option<&'static str>) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, _, window, cx| {
@@ -342,6 +357,7 @@ pub fn layer(id: &'static str, painted: bool) -> AnyElement {
             let run = running(window);
             // (A picture drawn split: its water, light, grass and ground drawn here: water.rs.)
             let parts = crate::scene::layers(cx);
+            let strips = on.map_or(0, |id| crate::effect::swimmers(id, cx));
             LIVE.with(|l| {
                 let mut l = l.borrow_mut();
                 if l.as_ref().is_none_or(|l| l.id != id) {
@@ -357,7 +373,7 @@ pub fn layer(id: &'static str, painted: bool) -> AnyElement {
                 }
                 window.with_content_mask(Some(ContentMask { bounds }), |win| {
                     let mut pen = Pen { w: win, o: bounds.origin, scene: true };
-                    let mut c = Cv { p: &mut pen, f: fit, painted };
+                    let mut c = Cv { p: &mut pen, f: fit, painted: on.is_some(), strips, on, bounds, cx: &mut *cx };
                     water::under(&mut c, parts.as_deref(), id, live.t);
                     live.fx.frame(&mut c, live.t, dt, &pointer);
                     water::over(&mut c, parts.as_deref(), live.t);
@@ -381,6 +397,9 @@ struct Fish {
     size: f32,
     seed: f32,
     speed: f32,
+    /// How far through its stroke, in frames, and how hard it is turning (below 0: left), eased.
+    stroke: f32,
+    bend: f32,
     pts: Vec<Pt>,
 }
 
@@ -397,6 +416,8 @@ struct Koi {
     rings: Ripples,
     food: Vec<Food>,
     fish: Vec<Fish>,
+    /// The painting's own fish swim (they go round what stands in the pond).
+    drawn: bool,
 }
 
 const PADS: [(f32, f32, f32, bool); 16] = [
@@ -405,7 +426,39 @@ const PADS: [(f32, f32, f32, bool); 16] = [
     (800., 60., 48., true), (640., 40., 36., false), (1040., 520., 40., false), (470., 470., 36., true),
 ];
 
+/// What stands out of the painted pond (its rocks, pads, flowers, the branch over it, the leaves afloat), as circles:
+/// the koi go round them, for they are painted under the fish.
+const SOLID: [(f32, f32, f32); 20] = [
+    (0., 60., 330.), (330., 0., 180.), (830., 20., 150.), (1480., 60., 170.), (1330., 10., 70.),
+    (1452., 829., 135.), (1554., 686., 85.), (1269., 926., 90.), (1411., 994., 60.), (1099., 971., 50.), (1343., 743., 42.),
+    (109., 857., 130.), (163., 743., 45.), (278., 954., 75.), (398., 903., 70.),
+    (1160., 246., 20.), (1318., 334., 20.), (1075., 752., 22.), (452., 833., 16.), (587., 946., 22.),
+];
+/// The frames of a koi's strip: a stroke of the tail, then its body bent to its left (a little, wholly) and its right (wholly, a little).
+const STROKE: usize = 8;
+
 impl Koi {
+    /// Out of what stands in the pond, `gap` from its rim.
+    fn clear(x: f32, y: f32, gap: f32) -> Pt {
+        SOLID.iter().fold((x, y), |(x, y), &(sx, sy, r)| {
+            let (dx, dy) = (x - sx, y - sy);
+            let d = dx.hypot(dy).max(1e-3);
+            if d < r + gap { (sx + dx / d * (r + gap), sy + dy / d * (r + gap)) } else { (x, y) }
+        })
+    }
+
+    /// Fish `f` as its strip shows it: the frame it is at, turned along its body.
+    fn drawn(f: &Fish, strip: usize) -> Swimmer {
+        let hard = f.bend.abs();
+        let frame = match (hard > 0.55, f.bend < 0., hard > 0.85) {
+            (false, ..) => f.stroke as usize % STROKE,
+            (_, true, wholly) => STROKE + wholly as usize,
+            (_, false, wholly) => STROKE + 3 - wholly as usize,
+        };
+        let (front, back, mid) = (f.pts[1], f.pts[7], f.pts[4]);
+        Swimmer { strip, frame, x: mid.0 / W, y: mid.1 / H, turn: (front.1 - back.1).atan2(front.0 - back.0), size: f.size / 19. }
+    }
+
     fn new() -> Self {
         let mut r = Rng(11);
         let looks = [(0xf7f2e6, 0xe8622c), (0xf0a32b, 0xf9dc8c), (0xf7f2e6, 0xc8262c), (0x22222a, 0xf2efe6), (0xf7f3ea, 0xf08a2a), (0xe8622c, 0xf7efe0), (0xf4c542, 0xfff4cc), (0xf7f2e6, 0x30303a)];
@@ -416,10 +469,10 @@ impl Koi {
                 let (x, y, size) = (200. + r.f() * 1200., 150. + r.f() * 700., 15. + r.f() * 8.);
                 let a = r.f() * TAU;
                 let speed = 45. + r.f() * 30.;
-                Fish { x, y, a, base, patch, size, seed: i as f32 * 1.7, speed, pts: vec![(x, y); 11] }
+                Fish { x, y, a, base, patch, size, seed: i as f32 * 1.7, speed, stroke: i as f32, bend: 0., pts: vec![(x, y); 11] }
             })
             .collect();
-        Self { r, rings: Ripples::new(0xd9f2ec, 1.), food: Vec::new(), fish }
+        Self { r, rings: Ripples::new(0xd9f2ec, 1.), food: Vec::new(), fish, drawn: false }
     }
 
     fn body(f: &Fish, dx: f32, dy: f32) -> Vec<Pt> {
@@ -456,6 +509,7 @@ impl Koi {
 
 impl Effect for Koi {
     fn frame(&mut self, c: &mut Cv, t: f32, dt: f32, p: &Pointer) {
+        self.drawn = c.strips > 1;
         if self.r.f() < dt * 0.3 {
             let (x, y) = (self.r.f() * W, self.r.f() * H);
             self.rings.add(x, y, 60.);
@@ -486,16 +540,32 @@ impl Effect for Koi {
             if f.x < m || f.x > W - m || f.y < m || f.y > H - m {
                 want = (H / 2. - f.y).atan2(W / 2. - f.x);
             }
+            if c.strips > 1 {
+                // Round what stands in the way, on the side it already heads for.
+                for &(sx, sy, r) in &SOLID {
+                    let (dx, dy) = (f.x - sx, f.y - sy);
+                    if dx.hypot(dy) < r + 60. && f.a.cos() * dx + f.a.sin() * dy < 0. {
+                        let out = dy.atan2(dx);
+                        want = out + if (f.a - out).sin() > 0. { 1.2 } else { -1.2 };
+                    }
+                }
+            }
             let mut d = (want - f.a) % TAU;
             if d > PI {
                 d -= TAU;
             } else if d < -PI {
                 d += TAU;
             }
-            f.a += (d * 1.6).clamp(-1.6, 1.6) * dt;
+            let turn = (d * 1.6).clamp(-1.6, 1.6);
+            f.a += turn * dt;
+            f.bend += (turn / 1.6 - f.bend) * (dt * 4.).min(1.);
             let v = f.speed * boost * (1. + 0.22 * (t * 2.4 + f.seed).sin());
             f.x += f.a.cos() * v * dt;
             f.y += f.a.sin() * v * dt;
+            f.stroke = (f.stroke + dt * (4. + v * 0.06)) % STROKE as f32;
+            if c.strips > 1 {
+                (f.x, f.y) = Self::clear(f.x, f.y, 24.);
+            }
             if let Some(g) = goal {
                 if (f.x - self.food[g].x).powi(2) + (f.y - self.food[g].y).powi(2) < 24. * 24. {
                     self.food[g].age += dt * 3.;
@@ -507,6 +577,9 @@ impl Effect for Koi {
                 let (a, b) = (f.pts[i - 1], f.pts[i]);
                 let l = (b.0 - a.0).hypot(b.1 - a.1).max(1e-6);
                 f.pts[i] = (a.0 + (b.0 - a.0) * gap / l, a.1 + (b.1 - a.1) * gap / l);
+            }
+            if c.strips > 1 {
+                continue;
             }
             let f = &self.fish[fi];
             c.fill1(Self::body(f, 9., 13.), 0x000e10, 0.28);
@@ -525,6 +598,14 @@ impl Effect for Koi {
             let (ex, ey) = (eye.cos() * f.size * 0.45, eye.sin() * f.size * 0.45);
             c.dot(e.0 + ex, e.1 + ey, 2.2, 0x10131a, 1.);
             c.dot(e.0 - ex, e.1 - ey, 2.2, 0x10131a, 1.);
+        }
+        // (The painting's own fish: all their shadows first, its last strip, on the pond's bed.)
+        if c.strips > 1 {
+            let looks = c.strips - 1;
+            let fish: Vec<Swimmer> = self.fish.iter().enumerate().map(|(i, f)| Self::drawn(f, i % looks)).collect();
+            let shades: Vec<Swimmer> = fish.iter().map(|s| Swimmer { strip: looks, x: s.x + 14. / W, y: s.y + 26. / H, ..*s }).collect();
+            c.swim(&shades);
+            c.swim(&fish);
         }
         for (i, &(x, y, s, bloom)) in PADS.iter().enumerate().take(if c.painted { 0 } else { PADS.len() }) {
             let a = (t * 0.35 + i as f32).sin() * 0.06 + i as f32 * 1.3;
@@ -554,6 +635,7 @@ impl Effect for Koi {
     fn click(&mut self, x: f32, y: f32) {
         self.rings.add(x, y, 150.);
         let bits = (0..7).map(|_| ((self.r.f() - 0.5) * 44., (self.r.f() - 0.5) * 44.)).collect();
+        let (x, y) = if self.drawn { Self::clear(x, y, 40.) } else { (x, y) };
         self.food.push(Food { x, y, age: 0., bits });
         if self.food.len() > 3 {
             self.food.remove(0);

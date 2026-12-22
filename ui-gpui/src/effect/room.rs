@@ -24,6 +24,8 @@ pub struct Room {
     sprites: Vec<Sprite>,
     /// In the order they are painted.
     parts: Vec<Part>,
+    /// The sprites live.rs moves about itself (the koi), and how much larger than their files they show.
+    swimmers: Vec<(usize, f32)>,
     /// How often it is drawn: at its quickest part's pace, or thirty times a second when something slides by.
     step: Duration,
 }
@@ -66,7 +68,7 @@ impl Room {
             }
         };
         let (mut sprites, mut names) = (Vec::new(), Vec::new());
-        let mut parts = Vec::new();
+        let (mut parts, mut swimmers) = (Vec::new(), Vec::new());
         for v in json.get("parts")?.as_array()? {
             let name = v.get("file")?.as_str()?;
             let scroll = num(v, "scroll").unwrap_or(0.);
@@ -84,6 +86,10 @@ impl Room {
                     names.len() - 1
                 }
             };
+            if v.get("swim").and_then(|s| s.as_bool()) == Some(true) {
+                swimmers.push((sprite, num(v, "scale").unwrap_or(1.).clamp(0.1, 10.)));
+                continue;
+            }
             let clip = v.get("clip").and_then(|c| c.as_array()).filter(|c| c.len() == 4).map(|c| [0, 1, 2, 3].map(|i| c[i].as_f64().unwrap_or(0.) as f32));
             parts.push(Part {
                 sprite,
@@ -98,7 +104,7 @@ impl Room {
             });
         }
         let quickest = if parts.iter().any(|p| p.scroll != 0.) { 30. } else { sprites.iter().filter(|s| s.frames.len() > 1).map(|s| s.fps).fold(1., f32::max) };
-        Some(Room { w: num(&json, "w")?.max(2.), h: num(&json, "h")?.max(2.), back, sprites, parts, step: Duration::from_secs_f32(1. / quickest) })
+        Some(Room { w: num(&json, "w")?.max(2.), h: num(&json, "h")?.max(2.), back, sprites, parts, swimmers, step: Duration::from_secs_f32(1. / quickest) })
     }
 
     /// The room `t` seconds on the shared clock, covering `bounds` (centred, cut where it overflows).
@@ -182,6 +188,52 @@ pub fn room(id: &'static str, moving: bool) -> Option<AnyElement> {
 /// The living parts of the room `id` over the box, with its still, once they are read.
 fn parts(id: &'static str) -> impl IntoElement {
     crate::motion::here_every_as(move |bounds, seen, window, cx| play(id, seen, bounds, window, cx)).absolute().inset_0().size_full()
+}
+
+/// One of the theme's own swimmers in a frame: which strip, which frame, the middle of it in the painting, and how far
+/// it is turned from facing right, and its size beside its strip's own.
+#[derive(Clone, Copy)]
+pub struct Swimmer {
+    pub strip: usize,
+    pub frame: usize,
+    /// (As shares of the painting's width and height.)
+    pub x: f32,
+    pub y: f32,
+    pub turn: f32,
+    pub size: f32,
+}
+
+/// How many strips of swimmers the painting `id` brings (0: none, or not read yet).
+pub fn swimmers(id: &'static str, cx: &mut App) -> usize {
+    match loaded(id, cx).as_deref() {
+        Some(Drawn::Room(r)) => r.swimmers.len(),
+        _ => 0,
+    }
+}
+
+/// Paints `list` over the painting `id`, which covers `bounds`.
+pub fn swim(id: &'static str, list: &[Swimmer], bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let Some(shown) = loaded(id, cx) else { return };
+    let Drawn::Room(r) = &*shown else { return };
+    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let k = (bw / r.w).max(bh / r.h);
+    let (x0, y0) = (f32::from(bounds.origin.x) + (bw - r.w * k) / 2., f32::from(bounds.origin.y) + (bh - r.h * k) / 2.);
+    for q in list {
+        let Some(&(sprite, scale)) = r.swimmers.get(q.strip) else { continue };
+        let sp = &r.sprites[sprite];
+        if sp.frames.get(q.frame).is_none_or(|c| c.w == 0) {
+            continue;
+        }
+        let (ax, ay, aw, ah) = sp.area(q.frame, false);
+        let Some(pic) = sp.picture(q.frame, false, window) else { continue };
+        // The frame turns about its own middle, its cut-out about the cut-out's: the way between the two turns with it.
+        let s = scale * q.size * k;
+        let (dx, dy) = ((ax as f32 + aw as f32 / 2. - sp.fw as f32 / 2.) * s, (ay as f32 + ah as f32 / 2. - sp.fh as f32 / 2.) * s);
+        let (sin, cos) = q.turn.sin_cos();
+        let (mx, my) = (x0 + q.x * r.w * k + dx * cos - dy * sin, y0 + q.y * r.h * k + dx * sin + dy * cos);
+        let (w, h) = (aw as f32 * s, ah as f32 * s);
+        let _ = window.paint_turned_image(Bounds::new(point(px(mx - w / 2.), px(my - h / 2.)), size(px(w), px(h))), q.turn, pic, 0);
+    }
 }
 
 /// The living parts of the theme's painting `id`, behind the whole page: they play while the window is in use.

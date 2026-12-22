@@ -181,7 +181,7 @@ fn pack_effects() {
             if theme { "Theme" } else if room { "Room" } else { "Effect" },
             word("en"),
             word("vi"),
-            format!("{id}-{}.fx", &sha256[..16]),
+            format!("{id}-{}.bin", &sha256[..16]),
             still.to_string_lossy().trim_start_matches(r"\\?\"),
         );
     }

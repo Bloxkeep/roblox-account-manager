@@ -27,7 +27,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 mod room;
-pub use room::{behind, room};
+pub use room::{Swimmer, behind, room, swim, swimmers};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
