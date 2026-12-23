@@ -1432,6 +1432,8 @@ struct PolychromeSpriteFragmentInput {
     nointerpolation float opacity: TEXCOORD1;
     // (Bloxkeep) Drawn as pixel art: each texel a hard-edged block when blown up.
     nointerpolation uint pixelated: TEXCOORD2;
+    // (Bloxkeep) The middles of the picture's outermost texels: the sampler never mixes in its neighbour in the atlas.
+    nointerpolation float4 within: TEXCOORD3;
 };
 
 StructuredBuffer<PolychromeSprite> poly_sprites: register(t1);
@@ -1461,11 +1463,13 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
     output.pixelated = sprite.pixelated;
+    float2 first = float2(sprite.tile.bounds.origin);
+    output.within = float4(first + 0.5, first + float2(sprite.tile.bounds.size) - 0.5) / atlas_size.xyxy;
     return output;
 }
 
 float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Target {
-    float2 uv = input.tile_position;
+    float2 uv = clamp(input.tile_position, input.within.xy, input.within.zw);
     if (input.pixelated != 0u) {
         // The middle of the texel this point falls in: the linear sampler then gives that texel alone.
         float2 atlas_size;

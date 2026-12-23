@@ -128,7 +128,7 @@ fn one_thread_maker() {
     }
 }
 
-/// The theme pictures (scenes/*.svg and assets/scenes/*.svg) and the profile's rooms (scenes/room-*.svg) gzipped into OUT_DIR/scenes under their own
+/// The theme pictures (scenes/*.svg and assets/scenes/*.svg) gzipped into OUT_DIR/scenes under their own
 /// names, for theme_table.rs and theme.rs to build in: about a ninth of their size, the same pictures (usvg reads a
 /// gzipped SVG as it is, by its first two bytes).
 fn pack_scenes() {
@@ -140,7 +140,7 @@ fn pack_scenes() {
         let Ok(list) = std::fs::read_dir(dir) else { continue };
         for entry in list.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !((name.starts_with("scene-") || name.starts_with("room-")) && name.ends_with(".svg")) {
+            if !(name.starts_with("scene-") && name.ends_with(".svg")) {
                 continue;
             }
             println!("cargo:rerun-if-changed={dir}/{name}");
@@ -160,18 +160,17 @@ fn pack_effects() {
     println!("cargo:rerun-if-changed=scenes/effects");
     let text = std::fs::read_to_string("scenes/effects.json").expect("scenes/effects.json");
     let list: serde_json::Value = serde_json::from_str(&text).expect("scenes/effects.json");
-    // (An account's pick keeps the id alone: an effect with a drawn theme's id would take that theme's place.)
+    // (An account's pick keeps the id alone: a painted room with another room's id would take its place.)
     println!("cargo:rerun-if-changed=src/pages/deco.rs");
     let deco = std::fs::read_to_string("src/pages/deco.rs").expect("src/pages/deco.rs");
     let part = |start: &str, end: &str| deco.split(start).nth(1).and_then(|t| t.split(end).next()).unwrap_or_else(|| panic!("deco.rs: {start}")).to_owned();
-    let (themes, rooms) = (part("const THEMES", "];"), part("pub const ROOMS", ";\n"));
+    let rooms = part("pub const ROOMS", ";\n");
     let mut seen = std::collections::HashSet::new();
     let mut out = String::from("pub const FX: &[Fx] = &[\n");
     for e in list.as_array().expect("a list of effects") {
         let word = |k: &str| e[k].as_str().unwrap_or_else(|| panic!("effects.json: {k} of {e}"));
         let (id, sha256, size) = (word("id"), word("sha256"), e["size"].as_u64().expect("size"));
         assert!(sha256.len() == 64, "effects.json: sha256 of {id}");
-        assert!(!themes.contains(&format!("(\"{id}\"")), "effects.json: {id} is a drawn theme's id (deco.rs THEMES)");
         assert!(seen.insert(id.to_owned()), "effects.json: {id} twice");
         let is = |k: &str| e[k].as_bool().unwrap_or(false);
         let (room, theme) = (is("room"), is("theme"));

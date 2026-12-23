@@ -36,6 +36,8 @@ const list = ids.map(id => {
   const sha256 = createHash('sha256').update(body).digest('hex'), file = `${id}-${sha256.slice(0, 16)}.bin`, to = path.join(packs, file);
   if (!fs.existsSync(to)) { fs.writeFileSync(to, body); added++; }
   fs.copyFileSync(path.join(dir, 'thumb.webp'), path.join(stills, `${id}.webp`));
+  // (The first theme of a new PC: its whole picture is built in, effect.rs whole_still.)
+  if (id === 'themesunset') fs.copyFileSync(path.join(dir, 'back.webp'), path.join(scenes, 'first.webp'));
   if (theme !== id.startsWith('theme')) throw Error(`${id}: a theme's painting is named theme<id>, nothing else is`);
   return { id, ...(theme ? { theme } : room && { room }), en: json.name.en, vi: json.name.vi, size: body.length, sha256 };
 });

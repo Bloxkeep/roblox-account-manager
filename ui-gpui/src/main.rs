@@ -56,6 +56,7 @@ mod fetched;
 mod launcher_icons;
 mod prefs;
 mod pages;
+mod pet;
 mod effect;
 mod pixel_room;
 mod scene;

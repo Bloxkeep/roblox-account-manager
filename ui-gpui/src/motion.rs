@@ -181,7 +181,7 @@ pub fn clock(cx: &App) -> Option<f32> {
 }
 
 /// The next frame of `window` asked for at the next step of the shared clock (once, however many ask).
-fn ask_step(window: &Window, cx: &mut App) {
+pub fn ask_step(window: &Window, cx: &mut App) {
     let handle = window.window_handle();
     let id = handle.window_id();
     if ASKED.with(|a| a.borrow().contains(&id)) {

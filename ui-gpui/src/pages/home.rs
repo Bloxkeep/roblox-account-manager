@@ -223,7 +223,7 @@ fn banner_in(b: AnyElement) -> AnyElement {
 // picture, the welcome is the title, and the blocks that would be empty are left out.
 
 /// What Bloxkeep's users play now (the bot's community sums): place, name, PCs on it.
-fn community_games(root: &Root) -> Vec<(i64, String, i64)> {
+pub(crate) fn community_games(root: &Root) -> Vec<(i64, String, i64)> {
     root.state
         .community
         .iter()
@@ -630,6 +630,90 @@ pub fn setup_follow(r: &mut Root, cx: &mut Context<Root>) {
     r.ask_once("setup-rejoin", Cmd::SetAutoRejoin { enabled: true, ids: off.iter().map(|x| x.to_string()).collect() }, cx, move |_, _| keep(all));
 }
 
+/// Turns on what is ticked (the first question's, or the first run's last step: first.rs), and keeps it as answered.
+pub(crate) fn apply_setup(r: &mut Root, cx: &mut Context<Root>) {
+    let sets = r.home.sets;
+    let mut used = Vec::new();
+    let mut patch = SettingsPatch::default();
+    for (bit, name) in [(S_MULTI, "multi"), (S_TILE, "tile"), (S_AFK, "antiAfk")] {
+        if sets & bit != 0 {
+            *match bit {
+                S_MULTI => &mut patch.multi_instance,
+                S_TILE => &mut patch.multi_tile,
+                _ => &mut patch.anti_afk,
+            } = Some(true);
+            used.push(name);
+        }
+    }
+    if !patch.is_empty() {
+        r.ask_typed::<()>(Cmd::SetSettings(patch), cx, |_, _| {});
+    }
+    if sets & S_TRAY != 0 {
+        used.push("tray");
+        r.ask_typed::<()>(Cmd::SetCloseToTray { enabled: true }, cx, |_, _| {});
+    }
+    if sets & S_REJOIN != 0 {
+        used.push("rejoin");
+        crate::prefs::set("rejoinNew", json!(crate::time::now_secs() + REJOIN_FOR));
+        crate::prefs::set("rejoinDone", json!([]));
+    }
+    #[cfg(feature = "core")]
+    crate::core::log::note_file(&format!("First question answered: {}", if used.is_empty() { "nothing".to_string() } else { used.join(", ") }));
+    crate::prefs::set("setupUse", json!(used));
+}
+
+/// Nothing more of the first question is asked.
+pub(crate) fn finish_setup() {
+    go_stage("done");
+}
+
+/// The first question on the first run's last step (first.rs): its two answers side by side, each turning on what it
+/// needs, with the risk said where Multi-Roblox is one of them.
+pub(crate) fn setup_ticks(root: &Root, cx: &mut Context<Root>) -> Div {
+    let picks = root.home.sets;
+    let tick = |bit: u8, id: &'static str, mark: &'static str, title: &str, sub: &str| {
+        let on = picks & bit != 0;
+        div()
+            .id(id)
+            .map(focusable)
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(10.))
+            .rounded(px(R_L))
+            .map(|d| crate::kit::glass_ground(d, R_L))
+            .border_1()
+            .border_color(if on { c(FACE) } else { ca(TEXT, 0.18) })
+            .cursor_pointer()
+            .tooltip({
+                let sub = SharedString::from(sub.to_string());
+                move |_, cx| cx.new(|_| Tip(sub.clone())).into()
+            })
+            .child(icon(mark, 17., if on { c(FACE) } else { c(TEXT_2) }))
+            .child(div().flex_1().min_w_0().text_size(px(T_S)).line_height(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title.to_string()))
+            .child(if on { tick_mark(16.) } else { div().size(px(16.)).flex_none().rounded(px(5.)).border_1().border_color(ca(TEXT, 0.35)) })
+            .on_click(cx.listener(move |r, _, _, cx| {
+                r.home.sets = if r.home.sets & bit != 0 { r.home.sets & !bit } else { r.home.sets | bit };
+                cx.notify();
+            }))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .gap(px(14.))
+                .child(tick(MULTI, "setup-multi", "users", &root.tr("setup.multi"), &root.tr("setup.multiSub")))
+                .child(tick(AFK, "setup-afk", "moon", &root.tr("setup.afk"), &root.tr("setup.afkSub"))),
+        )
+        .when(picks & S_MULTI != 0 && !root.state.multi.enabled, |d| d.child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(TEXT_2)).child(root.tr("set.multiConfirm"))))
+}
+
 /// What Bloxkeep is used for, asked once before the first account (from Asana's "main objective" cards, Attio's
 /// preview beside its questions and Airtable's steps bar): each answer ticked turns on the settings it needs, listed
 /// at the right as they will be; Skip leaves everything as it is. Then this PC (after "several accounts"), the look,
@@ -677,38 +761,12 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             return;
         }
         let sets = r.home.sets;
-        let mut used = Vec::new();
-        let mut patch = SettingsPatch::default();
-        for (bit, name) in [(S_MULTI, "multi"), (S_TILE, "tile"), (S_AFK, "antiAfk")] {
-            if sets & bit != 0 {
-                *match bit {
-                    S_MULTI => &mut patch.multi_instance,
-                    S_TILE => &mut patch.multi_tile,
-                    _ => &mut patch.anti_afk,
-                } = Some(true);
-                used.push(name);
-            }
-        }
-        if !patch.is_empty() {
-            r.ask_typed::<()>(Cmd::SetSettings(patch), cx, |_, _| {});
-        }
-        if sets & S_TRAY != 0 {
-            used.push("tray");
-            r.ask_typed::<()>(Cmd::SetCloseToTray { enabled: true }, cx, |_, _| {});
-        }
-        if sets & S_REJOIN != 0 {
-            used.push("rejoin");
-            crate::prefs::set("rejoinNew", json!(crate::time::now_secs() + REJOIN_FOR));
-            crate::prefs::set("rejoinDone", json!([]));
-        }
-        #[cfg(feature = "core")]
-        crate::core::log::note_file(&format!("First question answered: {}", if used.is_empty() { "nothing".to_string() } else { used.join(", ") }));
-        crate::prefs::set("setupUse", json!(used));
-        go_stage(if sets & S_MULTI != 0 { "pc" } else { "theme" });
+        apply_setup(r, cx);
+        if sets & S_MULTI != 0 { go_stage("pc") } else { after_setup() }
         cx.notify();
     }));
     let left = div()
-        .child(step_head(root, 1, if picks & S_MULTI != 0 { 3 } else { 2 }, root.tr("setup.title"), root.tr("setup.sub")))
+        .child(step_head(root, 1, steps(picks & S_MULTI != 0), root.tr("setup.title"), root.tr("setup.sub")))
         .child(
             div()
                 .mt(px(20.))
@@ -793,6 +851,16 @@ fn setup_stage() -> &'static str {
     }
 }
 
+/// How many steps there are: the question, this PC after "several accounts", the look unless it was picked already.
+fn steps(pc: bool) -> usize {
+    1 + pc as usize + !super::first::look_picked() as usize
+}
+
+/// On to the look, or out where it was picked already (first.rs).
+fn after_setup() {
+    if super::first::look_picked() { finish("done") } else { go_stage("theme") }
+}
+
 fn go_stage(to: &'static str) {
     crate::prefs::set("setupStep", json!(to));
 }
@@ -823,8 +891,10 @@ fn step_head(root: &Root, n: usize, of: usize, title: String, sub: String) -> Di
     div()
         .flex()
         .flex_col()
-        .child(div().w(px(bar)).h(px(3.)).rounded_full().bg(c(LINE)).child(div().w(px((bar * n as f32 / of as f32).round())).h_full().rounded_full().bg(c(FACE))))
-        .child(div().mt(px(20.)).text_size(px(T_S)).text_color(c(DIM)).child(root.i18n.tv("setup.step", &[("n", &n.to_string()), ("of", &of.to_string())])))
+        .when(of > 1, |d| {
+            d.child(div().w(px(bar)).h(px(3.)).rounded_full().bg(c(LINE)).child(div().w(px((bar * n as f32 / of as f32).round())).h_full().rounded_full().bg(c(FACE))))
+                .child(div().mt(px(20.)).text_size(px(T_S)).text_color(c(DIM)).child(root.i18n.tv("setup.step", &[("n", &n.to_string()), ("of", &of.to_string())])))
+        })
         .child(div().mt(px(6.)).text_size(px(22.)).line_height(px(28.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(title))
         .child(div().mt(px(6.)).text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).child(sub))
 }
@@ -894,7 +964,7 @@ fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let most = crate::pages::easy_setup::most(root, cx);
     let target = (if root.home.target > 0 { root.home.target } else { fit_now.map_or(3, |n| n.clamp(2, 6)) }).clamp(1, most);
     let f = crate::pages::easy_setup::facts(root, target, cx);
-    let total = if has_pc(root) { 3 } else { 2 };
+    let total = steps(has_pc(root));
     let step = |id: &'static str, ic: &'static str, by: i64, off: bool| {
         IconButton::new(id, ic).size(36.).disabled(off).on_click(cx.listener(move |r, _, _, cx| {
             r.home.target = (target + by).clamp(1, most);
@@ -918,7 +988,7 @@ fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         }
         #[cfg(feature = "core")]
         crate::core::log::note_file(&format!("First run: {target} account(s) at once, {}", if !patch.is_empty() { serde_json::to_string(&patch).unwrap_or_default() } else { "nothing to change".into() }));
-        go_stage("theme");
+        after_setup();
         cx.notify();
     }));
     let left = div()
@@ -994,7 +1064,7 @@ fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 /// The look: a few themes as Settings › Appearance draws them (a click shows it at once), the ones most Bloxkeep PCs
 /// use among them.
 fn setup_theme(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
-    let total = if has_pc(root) { 3 } else { 2 };
+    let total = steps(has_pc(root));
     let cur = crate::pages::settings::appearance::current(root);
     let mut ids: Vec<&'static str> = vec!["space", "sunset", "aurora", "dark", "light", "system"];
     // (Then the ones most PCs are in now, as Appearance's Popular has them, up to eight in all.)

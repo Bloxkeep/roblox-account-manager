@@ -1,11 +1,7 @@
 //! Rings, batch 2: frost, orbit, petals, leaves, mid-autumn, party.
-#![allow(dead_code)]
-use super::{art::*, Pen};
+use super::{art::*, rings_a::sway, Pen};
 
 // The yellows of batch 1 (rings_a), kept here so this file stands alone.
-pub(crate) const YE: u32 = 0xf5c933;
-pub(crate) const YE_D: u32 = 0xd99a17;
-pub(crate) const YE_L: u32 = 0xf9dc6e;
 
 // ======================= Frost =======================
 pub(crate) const ICE: u32 = 0x9fd8ff;
@@ -14,7 +10,9 @@ pub(crate) const ICE_L: u32 = 0xe3f5ff;
 pub(crate) const SNOW: u32 = 0xffffff;
 pub(crate) const SNOW_D: u32 = 0xcfe3f2;
 
-pub(crate) fn flake(p: &mut Pen, x: f32, y: f32, s: f32, rot: f32, _ow: f32, a: f32) {
+/// A snowflake: white with a dark rim, or in `plain` colour alone (on a white card, where the white would be lost and
+/// only the rim's scraps seen).
+pub(crate) fn flake(p: &mut Pen, x: f32, y: f32, s: f32, rot: f32, plain: Option<u32>, a: f32) {
     if a <= 0.01 || s <= 0. { return; }
     // Disconnected strokes of equal width and colour share a path. Three
     // paths per snowflake, rather than one allocation and draw per branch.
@@ -37,7 +35,8 @@ pub(crate) fn flake(p: &mut Pen, x: f32, y: f32, s: f32, rot: f32, _ow: f32, a: 
             tips.line_to(p.at(m.0 + sx * s * 0.3, m.1 + sy * s * 0.3));
         }
     }
-    for (stroke, colour) in [(rim, RIM), (arms, SNOW), (tips, SNOW)] {
+    let snow = plain.unwrap_or(SNOW);
+    for (stroke, colour) in [(rim, RIM), (arms, snow), (tips, snow)].into_iter().skip(plain.is_some() as usize) {
         if let Ok(path) = stroke.build() {
             p.w.paint_path(path, super::col(colour, a));
         }
@@ -87,9 +86,12 @@ pub(crate) fn ring_frost(p: &mut Pen, t: f32, r: f32, front: bool) {
     let cap: Vec<P> = inner.chain(outer.iter().copied()).collect();
     blob(p, &cap, SNOW, ow, 1.);
     p.line(&outer[4..14], ow * 0.9, SNOW_D, 1.);
-    for i in 0..3 {
-        let a = t * 0.35 + i as f32 * TAU / 3.;
-        flake(p, a.cos() * r * 1.34, a.sin() * r * 1.34, r * 0.17, t * 0.8 + i as f32, ow, 1.);
+    // flakes falling past on both sides
+    for (i, (x, s, pace)) in [(-1.3f32, 0.15f32, 0.13f32), (1.28, 0.17, 0.1), (1.5, 0.11, 0.16), (-1.5, 0.1, 0.11)].into_iter().enumerate() {
+        let f = i as f32;
+        let u = (t * pace + f * 0.29).rem_euclid(1.);
+        let x = r * (x + 0.07 * (t * 0.9 + f * 2.).sin());
+        flake(p, x, r * (-1.5 + u * 2.8), r * s, 0.5 * (t * 0.7 + f).sin(), None, 1f32.min(u * 6.).min((1. - u) * 4.));
     }
 }
 
@@ -164,12 +166,18 @@ pub(crate) fn ring_orbit(p: &mut Pen, t: f32, r: f32, front: bool) {
         p.glow(0., 0., r * 2.0, 0x8fb6ff, 0.18);
         planet(p, px_, py_, r * 0.26, ow, "back");
     } else {
-        planet(p, px_, py_, r * 0.26, ow, "body");
-        planet(p, px_, py_, r * 0.26, ow, "front");
-        // a little moon going round the planet
+        // a little moon going round the planet: behind it on the far half of its way
         let a = t * 1.2;
         let (mx, my) = (px_ + a.cos() * r * 0.5, py_ + a.sin() * r * 0.18);
-        ring_dot(p, mx, my, r * 0.06, 0xd7dbe4, ow * 0.8, 1.);
+        let far = a.sin() < 0.;
+        if far {
+            ring_dot(p, mx, my, r * 0.052, 0xb9bfcc, ow * 0.8, 1.);
+        }
+        planet(p, px_, py_, r * 0.26, ow, "body");
+        planet(p, px_, py_, r * 0.26, ow, "front");
+        if !far {
+            ring_dot(p, mx, my, r * 0.06, 0xd7dbe4, ow * 0.8, 1.);
+        }
     }
     let rk = t * 0.6 + PI * 0.5;
     if (rk.sin() > 0.) == front {
@@ -190,7 +198,6 @@ pub(crate) fn ring_orbit(p: &mut Pen, t: f32, r: f32, front: bool) {
 // ======================= Petals (sakura) =======================
 pub(crate) const PK: u32 = 0xffb3cf;
 pub(crate) const PK_D: u32 = 0xf07aa6;
-pub(crate) const PK_L: u32 = 0xffe1ec;
 
 pub(crate) fn sakura(p: &mut Pen, x: f32, y: f32, s: f32, rot: f32, ow: f32) {
     for k in 0..5 {
@@ -230,12 +237,12 @@ pub(crate) fn ring_petals(p: &mut Pen, t: f32, r: f32, front: bool) {
     p.line(&twig, r * 0.018, 0x6b3a2e, 1.);
     for (i, ang) in [-30f32, -5., 22., 48.].into_iter().enumerate() {
         let a = ang.to_radians();
-        sakura(p, a.cos() * r * 1.17, a.sin() * r * 1.17, r * if i % 2 == 0 { 0.2 } else { 0.16 }, t * 0.15 + i as f32, ow);
+        sakura(p, a.cos() * r * 1.17, a.sin() * r * 1.17, r * if i % 2 == 0 { 0.2 } else { 0.16 }, sway(t, i) + i as f32, ow);
     }
-    sakura(p, r * 1.42, r * 0.02, r * 0.11, -t * 0.2, ow);
+    sakura(p, r * 1.42, r * 0.02, r * 0.11, 0.4 + sway(t, 5), ow);
     for (i, ang) in [200f32, 235.].into_iter().enumerate() {
         let a = ang.to_radians();
-        sakura(p, a.cos() * r * 1.08, a.sin() * r * 1.08, r * 0.12, t * 0.2 + i as f32, ow);
+        sakura(p, a.cos() * r * 1.08, a.sin() * r * 1.08, r * 0.12, sway(t, i + 6) + i as f32, ow);
     }
     for i in 0..8 {
         let fi = i as f32;
@@ -354,9 +361,12 @@ pub(crate) fn ring_midautumn(p: &mut Pen, t: f32, r: f32, front: bool) {
     band(p, r, LRED, 0xff7f7f, ow);
     p.circle(0., 0., r * 1.06, r * 0.018, 0xffd23f, 1.);
     let glow = 0.7 + 0.3 * (t * 3.).sin() * (t * 1.7).sin();
-    star_lantern(p, r * 0.88, r * 0.92, r * 0.3, t * 0.6, ow, glow);
-    let a55 = 55f32.to_radians();
-    p.line(&[(r * 0.88, r * 0.62), (a55.cos() * r * 1.06, a55.sin() * r * 1.06)], ow * 0.6, RIM, 1.);
+    // the star lantern hangs from the ring and swings on its cord
+    let (hy, hx) = 36f32.to_radians().sin_cos();
+    let (hx, hy, swing) = (hx * r * 1.06, hy * r * 1.06, 0.14 * (t * 1.5).sin());
+    let (sx, sy) = (hx - swing.sin() * r * 0.42, hy + swing.cos() * r * 0.42);
+    p.line(&[(hx, hy), (sx, sy)], ow * 0.6, RIM, 1.);
+    star_lantern(p, sx, sy, r * 0.3, swing, ow, glow);
     for (i, ang) in [200f32, 228.].into_iter().enumerate() {
         let a = ang.to_radians();
         round_lantern(p, a.cos() * r * 1.08, a.sin() * r * 1.08, r * 0.28, 0.15 * (t * 1.8 + i as f32 * 1.4).sin(), ow, glow);
@@ -376,18 +386,21 @@ pub(crate) fn ring_party(p: &mut Pen, t: f32, r: f32, front: bool) {
         let a = i as f32 / 12. * TAU;
         p.dot(a.cos() * r * 1.06, a.sin() * r * 1.06, r * 0.022, CONF[i % 5], 1.);
     }
-    // balloons bobbing at the lower left
+    // balloons bobbing at the lower left, their strings tied to one knot on the ring
+    let (ky, kx) = 130f32.to_radians().sin_cos();
+    let (kx, ky) = (kx * r * 1.1, ky * r * 1.1);
     for (i, (bx, by, col)) in [(-1.12f32, 0.55f32, 0xff5a8au32), (-0.92, 0.78, 0x4fc3f7), (-1.28, 0.86, 0xb57bff)].into_iter().enumerate() {
         let fi = i as f32;
         let x = bx * r + (t * 1.3 + fi * 2.).sin() * r * 0.04;
         let y = by * r + (t * 1.7 + fi).sin() * r * 0.05 - r * 0.25;
         let mut string = vec![(x, y + r * 0.2)];
-        string.extend(quad((x, y + r * 0.2), (x + r * 0.08, y + r * 0.4), (bx * r * 0.85, by * r + r * 0.25), 5));
+        string.extend(quad((x, y + r * 0.2), (x + r * 0.04, lerp((x, y), (kx, ky), 0.75).1 + r * 0.06), (kx, ky), 6));
         p.line(&string, ow * 0.5, RIM, 1.);
         blob(p, &ell(x, y, r * 0.15, r * 0.19, 24, 0.), col, ow, 1.);
         blob(p, &[(x - r * 0.03, y + r * 0.2), (x + r * 0.03, y + r * 0.2), (x, y + r * 0.16)], col, ow * 0.6, 1.);
         p.pill(x - r * 0.06, y - r * 0.07, r * 0.05, r * 0.09, 0xffffff, 0.6);
     }
+    ring_dot(p, kx, ky, r * 0.035, 0xffffff, ow * 0.7, 1.);
     // a party hat on top, tilted, its pompom bouncing
     let (hx, hy) = (r * 0.42, -r * 1.0);
     let tilt = 0.45 + 0.05 * (t * 3.).sin();

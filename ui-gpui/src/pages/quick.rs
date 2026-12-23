@@ -39,6 +39,8 @@ pub struct Data {
     linked: String,
     linked_pic: String,
     until: Option<Instant>,
+    /// How long the code lasts in all (seconds).
+    lasts: u64,
     /// The accounts added so far (their ids and names).
     added: Vec<(String, String)>,
     /// Codes that ran out one after another: renewed quietly a few times, then it stops asking Roblox.
@@ -49,6 +51,8 @@ pub struct Data {
     for_user: String,
     /// Which opening this is: the countdown loop of one closed and opened again at once stops (two ran side by side).
     opened: u64,
+    /// Shown on the first run's page (`card`), not in the box: it stops with the first account.
+    page: bool,
 }
 
 /// A code that is gone can't be used any more: it goes, so nobody types it in.
@@ -83,7 +87,8 @@ fn start(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                     };
                     r.quick.code = v.code;
                     r.quick.qr = v.qr.unwrap_or_default();
-                    r.quick.until = Some(Instant::now() + Duration::from_secs(v.seconds.unwrap_or(120)));
+                    r.quick.lasts = v.seconds.unwrap_or(120).max(1);
+                    r.quick.until = Some(Instant::now() + Duration::from_secs(r.quick.lasts));
                     r.quick.phase = Phase::Waiting;
                     true
                 }
@@ -148,8 +153,13 @@ fn heard(r: &mut Root, mine: u64, answer: Result<Result<QuickLoginState, String>
             r.toast = Some((r.i18n.tv(key, &[("name", &added.label)]), "ok".into()));
             r.quick.added.push((added.id.to_string(), added.label));
             r.quick.expired_row = 0;
-            // (The next account's code.)
-            start(r, window, cx);
+            if r.quick.page {
+                // (On the first run's page: one is enough to go on with.)
+                leave_page(r);
+            } else {
+                // (The next account's code.)
+                start(r, window, cx);
+            }
             false
         }
         QuickLoginState::Linked { name, picture } => {
@@ -214,7 +224,133 @@ pub fn open_for(r: &mut Root, vng: bool, for_name: String, for_user: String, win
     r.quick = Data { open: true, vng, code_n: r.quick.code_n, for_name, for_user, opened, ..Default::default() };
     r.help_open = true;
     start(r, window, cx);
-    // The time left on the code counts down.
+    count_down(opened, window, cx);
+    dialog(window, cx);
+}
+
+/// The first run's page shows a code (`card`).
+pub fn on_page(r: &Root) -> bool {
+    r.quick.open && r.quick.page
+}
+
+pub fn is_open(r: &Root) -> bool {
+    r.quick.open
+}
+
+pub fn open_page(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    let opened = r.quick.opened.wrapping_add(1);
+    r.quick = Data { open: true, page: true, vng: r.quick.vng, code_n: r.quick.code_n, opened, ..Default::default() };
+    start(r, window, cx);
+    count_down(opened, window, cx);
+}
+
+pub fn leave_page(r: &mut Root) {
+    r.quick.open = false;
+    r.quick.page = false;
+    r.quick.code_n += 1;
+    r.send(Cmd::QuickLoginCancel);
+    if !r.quick.added.is_empty() {
+        r.selected = r.quick.added.iter().map(|(id, _)| id.clone()).filter(|id| !id.is_empty()).collect();
+    }
+}
+
+pub fn is_vng(r: &Root) -> bool {
+    r.quick.vng
+}
+
+/// The code on the first run's page: whose app it is for, its QR (`side` across) and letters, and where it stands; `low`: those beside the
+/// QR, in a window with no height for them under it.
+pub fn card(root: &Root, side: f32, low: bool, cx: &mut Context<Root>) -> Div {
+    let q = &root.quick;
+    let qr = Some(q.qr.clone()).filter(|q| !q.is_empty()).and_then(|q| images::pic(&q, cx));
+    let linked_pic = Some(q.linked_pic.clone()).filter(|q| !q.is_empty()).and_then(|q| images::pic(&q, cx));
+    let dead = matches!(q.phase, Phase::Cancelled | Phase::Expired | Phase::Failed);
+    let sunk = ca(SHADE, if light() { 0.07 } else { 0.28 });
+    let mut realm = div().w_full().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(sunk);
+    for (label, vng) in [("Roblox", false), ("Roblox VNG", true)] {
+        realm = realm.child(segment(("first-realm", vng as usize), q.vng == vng).flex_1().h(px(28.)).justify_center().text_size(px(T_M)).cursor_pointer().child(label).on_click(cx.listener(move |r, _, w, cx| {
+            if r.quick.vng != vng {
+                r.quick.vng = vng;
+                r.quick.expired_row = 0;
+                start(r, w, cx);
+                cx.notify();
+            }
+        })));
+    }
+    let has_qr = qr.is_some() && !dead;
+    let square = div()
+        .size(px(side))
+        .flex_none()
+        .rounded(px(R_PANEL))
+        .bg(if has_qr { c(WHITE) } else { sunk })
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(12.))
+        .map(|d| match qr {
+            _ if dead => d.child(icon("qr", side * 0.32, ca(MUTED, 0.45))),
+            Some(pic) => d.child(img(pic).size(px(side * 0.86))),
+            // (No picture of it from Roblox, but its letters: those alone.)
+            None if !q.code.is_empty() => d.child(icon("qr", side * 0.32, c(MUTED))),
+            None => d.child(spinner(24., c(MUTED))).child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("ql.getting"))),
+        });
+    // (In two halves, as one reads it off to type it.)
+    let half = q.code.chars().count().div_ceil(2);
+    let code: String = if q.code.is_empty() { "··· ···".into() } else { q.code.chars().take(half).chain([' ']).chain(q.code.chars().skip(half)).collect() };
+    let again = Button::new("first-ql-new", root.tr("ql.newCode")).small().on_click(cx.listener(|r, _, w, cx| {
+        r.quick.expired_row = 0;
+        start(r, w, cx);
+        cx.notify();
+    }));
+    let hide = root.state.hide_names;
+    let row = || div().w_full().min_h(px(34.)).flex().items_center().justify_center().gap(px(10.)).text_size(px(T_L)).line_height(px(20.)).text_color(c(TEXT_2));
+    let words = |t: String| div().min_w_0().text_center().child(t);
+    let status = match q.phase {
+        // (Its square says so already.)
+        Phase::Getting => row(),
+        Phase::Waiting => {
+            let left = q.until.map_or(0, |t| t.saturating_duration_since(Instant::now()).as_secs());
+            let part = (left as f32 / q.lasts.max(1) as f32).min(1.);
+            row().flex_col().gap(px(10.)).child(words(root.tr("first.waiting"))).child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(div().flex_1().h(px(4.)).rounded_full().bg(ca(TEXT, 0.16)).child(div().h_full().w(relative(part)).rounded_full().bg(c(FACE))))
+                    .child(div().text_size(px(T_M)).font_features(tnum()).child(format!("{}:{:02}", left / 60, left % 60))),
+            )
+        }
+        Phase::Linked => row()
+            .child(match linked_pic.filter(|_| !hide) {
+                Some(pic) => img(pic).size(px(28.)).rounded_full().flex_none().into_any_element(),
+                None => icon("user", 18., c(OK)).into_any_element(),
+            })
+            .child(words(if hide { root.tr("ql.linkedHidden") } else { root.i18n.tv("ql.linked", &[("name", &q.linked)]) })),
+        Phase::Adding => row().child(spinner(16., c(TEXT_2))).child(words(root.tr("ql.adding"))),
+        Phase::Cancelled => row().child(words(root.tr("ql.cancelled"))).child(again),
+        Phase::Expired => row().child(words(root.tr("ql.expired"))).child(again),
+        Phase::Failed => row().child(words(q.error.clone())).child(again),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(14.))
+        .child(realm)
+        .map(|d| {
+            let code = div().when(dead, |d| d.opacity(0.3)).text_size(px(T_TITLE)).line_height(px(38.)).font_family("Consolas").font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(code);
+            if low {
+                d.child(div().w_full().flex().items_center().gap(px(24.)).child(square).child(div().flex_1().min_w_0().flex().flex_col().items_center().gap(px(14.)).child(code).child(status)))
+            } else {
+                d.child(square).child(code).child(status)
+            }
+        })
+}
+
+/// The time left on the code counts down, while the code opened `opened`th is the one shown.
+fn count_down(opened: u64, window: &mut Window, cx: &mut Context<Root>) {
     cx.spawn_in(window, async move |this, cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -230,7 +366,9 @@ pub fn open_for(r: &mut Root, vng: bool, for_name: String, for_user: String, win
         }
     })
     .detach();
+}
 
+fn dialog(window: &mut Window, cx: &mut Context<Root>) {
     let this = cx.weak_entity();
     window.open_dialog(cx, move |dialog, _, cx| {
         let Some(root) = this.upgrade() else { return dialog };

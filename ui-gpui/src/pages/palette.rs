@@ -621,7 +621,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         cx.notify();
         return;
     }
-    if r.locked() || !r.has_state() || window.has_active_dialog(cx) {
+    if r.locked() || super::first::up(r) || !r.has_state() || window.has_active_dialog(cx) {
         return;
     }
     let hint = r.tr("pal.placeholder");

@@ -24,23 +24,25 @@ use crate::core::{
     uninstall::{self as un, UpdateWatch, Watched, s},
 };
 
-const BG: u32 = 0x15181e;
+const BG: u32 = 0x22133f;
 
-const FIELD: u32 = 0x233855;
-const FIELD_HOVER: u32 = 0x334e79;
-const LINE: u32 = 0x303642;
-const TEXT: u32 = 0xe9ecf3;
-const MUTED: u32 = 0xc2d5ee;
-const ACCENT: u32 = 0xaac8ff;
-const ACCENT_HOVER: u32 = 0xd1e4ff;
-const INK: u32 = 0x0d224a;
+const FIELD: u32 = 0x5b3d70;
+const FIELD_HOVER: u32 = 0x73508a;
+const LINE: u32 = 0x9474a8;
+const TEXT: u32 = 0xfff4ee;
+const MUTED: u32 = 0xe9d2dc;
+const ACCENT: u32 = 0xffa054;
+const ACCENT_HOVER: u32 = 0xffba80;
+const INK: u32 = 0x341404;
 const DANGER: u32 = 0xe5484d;
 const DANGER_HOVER: u32 = 0xf25c61;
-const DANGER_TEXT: u32 = 0xff8a8e;
+const DANGER_TEXT: u32 = 0xffb4b6;
 const OK: u32 = 0x34d399;
 const WHITE: u32 = 0xffffff;
 
 const W: f32 = 700.;
+/// The "Updating" window has no buttons: its card, with room under it as at its sides.
+const UPDATING_H: f32 = 290.;
 const FONT: &str = "Segoe UI";
 /// Segoe UI 9.75 pt, as the old window's text, and the line it took.
 const T: f32 = 14.;
@@ -49,9 +51,9 @@ const LH: f32 = 20.;
 fn col(hex: u32) -> Hsla {
     let hex = if DAY.load(Ordering::Relaxed) {
         match hex {
-            TEXT => 0x0e203b, MUTED => 0x304768, FIELD => 0xd3e2fa, FIELD_HOVER => 0xc1d6fa,
-            LINE => 0xb4c9e6, ACCENT => 0x2757c6, ACCENT_HOVER => 0x1d439e, INK => WHITE,
-            DANGER_TEXT => 0xa01935, _ => hex,
+            BG => 0xf9e8f0, TEXT => 0x2b1538, MUTED => 0x563a63, FIELD => 0xe4cce1, FIELD_HOVER => 0xd6b6d3,
+            LINE => 0xa988ac, ACCENT => 0x7a3b9e, ACCENT_HOVER => 0x622d81, INK => WHITE,
+            DANGER_TEXT => 0xa01935, OK => 0x00865d, _ => hex,
         }
     } else { hex };
     rgb(hex).into()
@@ -225,7 +227,7 @@ fn window(mode: Mode, shot: Option<PathBuf>, page: Option<String>) -> i32 {
     let delete = page.as_deref() == Some("delete");
     gpui_kit::application().run(move |cx| {
         let h = match first {
-            Page::Updating => 266.,
+            Page::Updating => UPDATING_H,
             Page::UpdateSlow => 370.,
             _ => 450.,
         };
@@ -303,7 +305,7 @@ impl Setup {
                 };
                 let k = window.scale_factor();
                 let tall = match page {
-                    Page::Updating => 266.,
+                    Page::Updating => UPDATING_H,
                     Page::UpdateSlow => 370.,
                     _ => 450.,
                 };
@@ -512,7 +514,7 @@ fn dark_title_bar(h: isize) {
     let hwnd = h as windows_sys::Win32::Foundation::HWND;
     // SAFETY: our own window; a 4-byte BOOL.
     unsafe {
-        let tint: u32 = if on != 0 { 0x40180b } else { 0xf1bc9a };
+        let tint: u32 = if on != 0 { 0x4f2037 } else { 0xcfa4b2 };
         DwmSetWindowAttribute(hwnd, 35, &tint as *const u32 as _, 4);
         if DwmSetWindowAttribute(hwnd, 20, &on as *const i32 as _, 4) != 0 {
             DwmSetWindowAttribute(hwnd, 19, &on as *const i32 as _, 4);
@@ -610,7 +612,8 @@ fn draw_svg(svg: &[u8], dots: u32) -> Option<RenderImage> {
 
 /// A round "done" tick or "problem" mark, as the old window drew them (44 units across).
 fn mark_svg(ok: bool) -> String {
-    let c = if ok { OK } else { DANGER };
+    // (Darker by day, as the installer's.)
+    let c = if !ok { DANGER } else if DAY.load(Ordering::Relaxed) { 0x00865d } else { OK };
     let inside = if ok {
         r#"<polyline points="13.2,22.88 19.36,28.6 30.8,16.28" fill="none"/>"#.to_string()
     } else {
@@ -643,9 +646,9 @@ enum Icon {
 impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let day = DAY.load(Ordering::Relaxed);
-        let panel = div().absolute().left(px(36.)).right(px(36.)).top(px(126.)).bottom(px(6.))
+        let panel = div().absolute().left(px(36.)).right(px(36.)).top(px(126.)).bottom(px(if self.page == Page::Updating { 30. } else { 6. }))
             .rounded(px(22.)).border_1().border_color(hsla(0.,0.,1.,if day {0.65} else {0.22}))
-            .bg(if day { hsla(0.6,0.95,0.975,0.81) } else { hsla(0.607,0.64,0.148,0.80) });
+            .bg(if day { Hsla::from(rgba(0xfff8fbd6)) } else { Hsla::from(rgba(0x221130cc)) });
         let mut body = div().relative().w(px(W)).flex_1().child(panel);
         let mut buttons: Vec<AnyElement> = Vec::new();
         let page = self.page;
@@ -848,9 +851,10 @@ impl Setup {
             .child(div().absolute().left(px(38.)).top(px(42.)).size(px(44.)).child(pic))
             .child(div().absolute().left(px(97.)).top(px(39.)).max_w(px(540.)).text_size(px(if title_text.chars().count()>27 {24.}else{29.})).line_height(px(37.)).font_weight(FontWeight::BOLD).text_color(col(TEXT)).child(title_text))
             .child(div().absolute().left(px(99.)).top(px(82.)).w(px(535.)).truncate().text_size(px(T)).line_height(px(LH)).text_color(col(TEXT)).child(sub))
-            .child(div().id("setup-theme").absolute().top(px(18.)).right(px(36.)).size(px(35.)).rounded_full()
-                .flex().items_center().justify_center().cursor_pointer().bg(hsla(0.,0.,1.,0.17)).hover(|d|d.bg(hsla(0.,0.,1.,0.32)))
-                .text_size(px(21.)).child(if day {"☀"} else {"☾"})
+            .child(div().id("setup-theme").absolute().top(px(18.)).right(px(36.)).size(px(35.)).rounded(px(10.))
+                .flex().items_center().justify_center().cursor_pointer().bg(col(FIELD)).hover(|d|d.bg(col(FIELD_HOVER)))
+                // (Segoe UI Symbol: in the window's own font the sun comes out as a coloured emoji.)
+                .font_family("Segoe UI Symbol").text_size(px(20.)).text_color(col(TEXT)).child(if day {"☀"} else {"☾"})
                 .on_click(cx.listener(move |_,_,window,cx| {
                     DAY.store(!day,Ordering::Relaxed);
                     if let Some(h)=crate::hwnd_of(window){dark_title_bar(h);}
@@ -859,7 +863,11 @@ impl Setup {
         if language {
             let updating = self.watch.is_some();
             body = body.child(
-                div().absolute().top(px(25.)).right(px(85.)).child(link("language", if un::vi() { "English" } else { "Tiếng Việt" }, TEXT, TEXT).on_click(cx.listener(
+                div().absolute().top(px(18.)).right(px(79.)).child(
+                    // (On a ground of its own: over the light scene's blossoms bare words could hardly be read.)
+                    div().id("language").h(px(35.)).px(px(12.)).flex().items_center().rounded(px(10.)).cursor_pointer()
+                        .bg(col(FIELD)).hover(|d| d.bg(col(FIELD_HOVER))).text_size(px(T)).text_color(col(TEXT))
+                        .child(if un::vi() { "English" } else { "Tiếng Việt" }).on_click(cx.listener(
                     move |_, _, window, cx| {
                         un::set_vi(!un::vi());
                         window.set_window_title(&title(updating));
@@ -882,7 +890,7 @@ impl Setup {
             .flex().items_center().justify_between().gap(px(12.)).cursor_pointer()
             .child(div().min_w_0().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(col(if on{DANGER_TEXT}else{TEXT})).child(text))
             .child(div().w(px(46.)).h(px(26.)).relative().flex_none().rounded_full()
-                .bg(if on {col(DANGER)}else{rgb(0x7285a3).into()}).child(knob))
+                .bg(if on {col(DANGER)}else{rgb(0x806c8f).into()}).child(knob))
             .on_click(cx.listener(|this, _, _, cx| {this.delete_data = !this.delete_data;cx.notify();}))
     }
 

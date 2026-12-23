@@ -16,6 +16,7 @@ pub use bk_base::state::{AccountDto, State as CoreState};
 
 pub mod capsule;
 pub mod fly;
+mod pet;
 mod launch_form;
 pub mod parts;
 
@@ -152,6 +153,8 @@ pub struct Root {
     pub toast: Option<(String, String)>,
     /// The status bar's pills out of the bar, and the launch the left one shows (shell/fly.rs).
     pub fly: fly::Fly,
+    /// The cat (shell/pet.rs).
+    pub pet: pet::Data,
     /// The tray icon's panel and menu, in a window of their own once first opened (tray.rs).
     pub tray: Option<WindowHandle<crate::tray::Tray>>,
     /// The notice last shown and the count it came with (drawn while it leaves), and how many were said so far.
@@ -303,6 +306,7 @@ pub struct Root {
     pub badges: pages::badges::Data,
     /// The lock screen (pages/lock.rs), and its two password boxes (the second only when a vault is set up).
     pub lock: pages::lock::Data,
+    pub first: pages::first::Data,
     pub lock_pw: Entity<InputState>,
     pub lock_pw2: Entity<InputState>,
     /// A vault being added: its name.
@@ -874,6 +878,7 @@ impl Root {
             easy: Default::default(),
             toast: None,
             fly: Default::default(),
+            pet: Default::default(),
             tray: None,
             toast_was: Default::default(),
             toast_n: 0,
@@ -936,6 +941,7 @@ impl Root {
             passes: Default::default(),
             badges: Default::default(),
             lock: Default::default(),
+            first: Default::default(),
             lock_pw,
             lock_pw2,
             vault_name,
@@ -1426,6 +1432,7 @@ impl Root {
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.note_spot();
         pages::lock::settle(self, cx);
+        pages::first::settle(self, window, cx);
         pages::games::settle_words(self, window, cx);
         pages::rsettings::settle(self, window, cx);
         pages::wiki::settle(self, window, cx);
@@ -1530,7 +1537,7 @@ impl Root {
         self.want_home_data(cx);
         // The lock screen is up: its password box takes the keyboard, once.
         let locked = pages::lock::up(self) && !self.lost;
-        if locked && !self.lock.focused {
+        if locked && !self.lock.focused && pages::first::has_password(self) {
             self.lock.focused = true;
             let h = self.lock_pw.read(cx).focus_handle(cx);
             window.focus(&h, cx);
@@ -3132,7 +3139,9 @@ impl Root {
                 }
                 // (The rail's logo: 34 px in the middle of the rail's top, TOP high.)
                 let rail = !self.frame.locked && !self.frame.lost && self.recap.is_none();
-                Some(crate::entrance::leave(k, rail.then_some((RAIL / 2., TOP / 2., 34.)), window))
+                // (Or the first run's own logo.)
+                let to = rail.then_some((RAIL / 2., TOP / 2., 34.)).or_else(|| pages::first::logo_place(self));
+                Some(crate::entrance::leave(k, to, window))
             }
         }
     }
@@ -4149,11 +4158,32 @@ impl Root {
             )
             // (The lock screen over a picture too light along its top: the window's buttons on the ground the language
             // switch under them has. Unlocked, the whole bar is glass there: scene::top_glass.)
-            .child(own(div().flex().items_center().gap(px(2.))).when(locked && !crate::scene::top_reads(cx), |d| d.p(px(3.)).rounded(px(R_M)).bg(c(RAISED))).children([
-                window_button("win-min", WinGlyph::Minimize, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "minimize".into() }))),
-                window_button("win-zoom", WinGlyph::Maximize, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "zoom".into() }))),
-                window_button("win-close", WinGlyph::Close, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "close".into() }))),
-            ]))
+            // (Locked they are drawn apart, over what a season hangs round the card: `locked_buttons`.)
+            .when(!locked || self.lost, |d| d.child(own(Self::window_buttons(cx)).when(locked && !crate::scene::top_reads(cx), |d| d.p(px(3.)).rounded(px(R_M)).bg(c(RAISED)))))
+    }
+
+    fn window_buttons(cx: &mut Context<Self>) -> Div {
+        div().flex().items_center().gap(px(2.)).children([
+            window_button("win-min", WinGlyph::Minimize, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "minimize".into() }))),
+            window_button("win-zoom", WinGlyph::Maximize, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "zoom".into() }))),
+            window_button("win-close", WinGlyph::Close, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "close".into() }))),
+        ])
+    }
+
+    /// The window's buttons over the lock screen and the first run's: a season's scene is drawn over the parts
+    /// (motion.rs) and, in a small window, reaches them. There they stand on a ground of their own.
+    fn locked_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.frame.locked || self.lost {
+            return None;
+        }
+        let v = window.viewport_size();
+        let reached = pages::lock::decorated(self) && (v.width < px(1040.) || v.height < px(640.));
+        let ground = reached || !crate::scene::top_reads(cx);
+        Some(
+            div().absolute().top_0().right(px(GAP)).h(px(TOP)).flex().items_center().child(
+                Self::window_buttons(cx).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).when(ground, |d| d.p(px(3.)).rounded(px(R_M)).bg(c(RAISED))),
+            ),
+        )
     }
 
     /// `ground`: the frosted picture under the column's panel (laid inside it, so it is as tall as the panel is).
@@ -4493,7 +4523,7 @@ impl Root {
         let value = |s: String| div().flex_none().text_size(px(BAR_VALUE)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(s);
         // (A figure that changes rolls its digits, as Apple's numericText does.)
         // (Each figure's tag in its own colour, the expanded card's (capsule.rs): CPU blue, RAM violet, GPU green.)
-        let figure = |id: &'static str, name: &str, chip_tone: u32, pct: i64, tip: String, window: &mut Window, cx: &mut App| {
+        let figure = |id: &'static str, name: &str, nth: usize, pct: i64, tip: String, window: &mut Window, cx: &mut App| {
             let tip: SharedString = tip.into();
             let tone = if pct as f64 >= LOAD_BUSY { load_colour(pct as f64) } else { c(TEXT) };
             div()
@@ -4509,16 +4539,12 @@ impl Root {
                         .px(px(BAR_CHIP_PAD))
                         .rounded(px(3.))
                         // (A soft tint with the name in its colour: full-strength tags pulled the eye off the figures.)
-                        .bg({
-                            let mut t = c(chip_tone);
-                            t.a = 0.2;
-                            t
-                        })
+                        .bg(capsule::tag(nth))
                         .flex()
                         .items_center()
                         .text_size(px(BAR_CHIP))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(c(chip_tone))
+                        .text_color(capsule::tone(nth))
                         .child(name.to_uppercase()),
                 )
                 .child(
@@ -4551,9 +4577,9 @@ impl Root {
             });
             let free = crate::lang::cur().mb(m.available_mb as f64);
             let (show_cpu, show_ram) = (level < 2, level < 10);
-            let cpu_el = show_cpu.then(|| figure("bar-cpu", "CPU", capsule::TONES[0], cpu, self.i18n.tv("bar.cpuTip", &[("pct", &cpu.to_string())]), window, cx));
-            let ram_el = show_ram.then(|| figure("bar-ram", "RAM", capsule::TONES[1], ram, self.i18n.tv("sys.used", &[("pct", &ram.to_string()), ("free", &free)]), window, cx));
-            let gpu_el = gpu.filter(|_| show_cpu && windows > 0).map(|g| figure("bar-gpu", "GPU", capsule::TONES[2], g, self.tr("sys.usageTip"), window, cx));
+            let cpu_el = show_cpu.then(|| figure("bar-cpu", "CPU", 0, cpu, self.i18n.tv("bar.cpuTip", &[("pct", &cpu.to_string())]), window, cx));
+            let ram_el = show_ram.then(|| figure("bar-ram", "RAM", 1, ram, self.i18n.tv("sys.used", &[("pct", &ram.to_string()), ("free", &free)]), window, cx));
+            let gpu_el = gpu.filter(|_| show_cpu && windows > 0).map(|g| figure("bar-gpu", "GPU", 2, g, self.tr("sys.usageTip"), window, cx));
             div()
                 .relative()
                 .flex()
@@ -5557,7 +5583,7 @@ impl Render for Root {
             }))
             // Ctrl+F: this page's own search (Settings', Presets'), else the accounts' search on Accounts.
             .on_action(cx.listener(|r, _: &FindHere, window, cx| {
-                if r.locked() || window.has_active_dialog(cx) {
+                if r.locked() || pages::first::up(r) || window.has_active_dialog(cx) {
                     return cx.propagate();
                 }
                 let field = match r.page {
@@ -5578,7 +5604,7 @@ impl Render for Root {
             // Ctrl+L, as a browser's address bar, or "/" (no box focused): the game box on Accounts' bar, which shows for
             // it even with none picked (app.js ~3222).
             .on_action(cx.listener(|r, _: &FocusPlace, window, cx| {
-                if r.locked() || window.has_active_dialog(cx) {
+                if r.locked() || pages::first::up(r) || window.has_active_dialog(cx) {
                     return cx.propagate();
                 }
                 r.go(Page::Accounts);
@@ -5603,6 +5629,9 @@ impl Render for Root {
             .on_action(cx.listener(|r, _: &ClearPicked, window, cx| {
                 // Esc with a status-bar pill's form open: it goes back first.
                 if r.pills_all_home(cx) {
+                    return;
+                }
+                if r.pet_esc(cx) {
                     return;
                 }
                 // Esc in a preset's or a macro's form: leaving it, asking first when something would be lost (app.js's
@@ -5645,6 +5674,7 @@ impl Render for Root {
             .children((!crate::shot::scene_only()).then(|| self.frame(window, cx)))
             // (What moves inside it, drawn over it at every frame: motion.rs.)
             .child(crate::motion::layer())
+            .children(self.locked_buttons(window, cx))
             // (A theme coming in: the old look over everything, fading out.)
             .children(crate::scene::fade_layer(window, cx))
             // (The window's start logo, over all of it until the parts come in.)
@@ -5825,7 +5855,7 @@ impl Root {
                 p
             }
         };
-        let locked = pages::lock::up(self) && !self.lost;
+        let locked = (pages::lock::up(self) || pages::first::up(self)) && !self.lost;
         let narrow = window.viewport_size().width < px(NARROW);
         let page = self.page;
         // (Line lost: nothing of the app is left but the words saying so; the accounts' column, the rail and the status
@@ -5893,16 +5923,17 @@ impl Root {
                     .pr(px(GAP))
                     // (No status bar under it when the line is lost: the panel keeps its gap from the window's foot.)
                     .when(lost, |d| d.pb(px(GAP)))
-                    .child(p.top.cached(if top_glass { style().w_full().h(px(TOP)).flex_none().mb(px(GAP)) } else { style().w_full().h(px(TOP)).flex_none() }))
-                    .child(
-                        div()
+                    .map(|d| {
+                        let top = p.top.cached(if top_glass { style().w_full().h(px(TOP)).flex_none().mb(px(GAP)) } else { style().w_full().h(px(TOP)).flex_none() });
+                        let page = div()
                             .flex_1()
                             .min_h_0()
                             .flex()
                             .gap(px(GAP))
                             .child(p.page.cached(style().flex_1().min_w_0().h_full()))
-                            .when(with_side, |d| d.child(p.side.cached(style().w(px(SIDE)).h_full().flex_none()))),
-                    )
+                            .when(with_side, |d| d.child(p.side.cached(style().w(px(SIDE)).h_full().flex_none())));
+                        d.child(top).child(page)
+                    })
                     // (Glass: the gutter the panels keep between them, above it too.)
                     .when(bars, |d| d.child(p.status.cached(style().w_full().h(px(STATUS_H)).flex_none()))),
             )
@@ -5924,10 +5955,10 @@ impl Root {
     }
 
     /// The top bar (parts::TopPart), with its glass when the frame made one.
-    fn top_part(&mut self, me: EntityId, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn top_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let f = self.frame;
         let glass = self.top_glass.take().map(|g| ground_in("ground-in-top", self.intro_seen(), true, g));
-        parts::begin(me, &self.live).children(glass).child(app_in("app-in-top", self.intro_seen(), false, self.top(f.with_side, f.locked || f.lost, cx))).child(parts::end()).into_any_element()
+        parts::begin(me, &self.live).children(glass).child(app_in("app-in-top", self.intro_seen(), false, self.top(f.with_side, f.locked || f.lost, cx))).children(pages::first::head(self, window, cx)).child(parts::end()).into_any_element()
     }
 
     /// The page (parts::PagePart): the lock screen, the line lost, or the page shown, with the dropped accounts' strip
@@ -5954,7 +5985,14 @@ impl Root {
                     cx.notify();
                 }))
         });
-        let body = if f.locked {
+        let first = pages::first::stage(self).filter(|s| f.locked && pages::first::up(self) && *s != pages::first::Stage::Password);
+        if f.locked && self.entered && pages::first::up(self) {
+            pages::lock::opening_past();
+        }
+        let body = if let Some(at) = first {
+            pages::lock::let_go(window);
+            div().size_full().child(pages::first::page(self, at, window, cx))
+        } else if f.locked {
             div().size_full().child(pages::lock::lock(self, window, cx))
         } else if self.lost {
             pages::lock::let_go(window);
@@ -6046,6 +6084,7 @@ impl Root {
     fn over_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let toast = self.toast_layer(window, cx);
         let out = capsule::Pill::ALL.map(|p| self.fly.out(p));
+        let pet = self.pet_layer(window, cx);
         let pills = self.fly_layer(window, cx);
         // The status bar leaves out a pill that is out of it: drawn before this part, it is told to draw again when that
         // changes (one frame after, where the two lie over each other, so it doesn't show).
@@ -6058,6 +6097,6 @@ impl Root {
         let tray_shot = crate::tray::shot_layer(self, window, cx);
         #[cfg(not(feature = "shot"))]
         let tray_shot: Option<AnyElement> = None;
-        parts::begin(me, &self.live).children(pills).children(tray_shot).children(toast).child(parts::end()).into_any_element()
+        parts::begin(me, &self.live).children(pet).children(pills).children(tray_shot).children(toast).child(parts::end()).into_any_element()
     }
 }

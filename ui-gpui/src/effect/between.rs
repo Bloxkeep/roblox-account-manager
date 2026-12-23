@@ -346,7 +346,7 @@ mod tests {
                 }
             }
         }
-        Sprite::cut(&png, at.len() as u32, 1, 0., 8.)
+        Sprite::mixed(&png, at.len() as u32, 1, 0., 8.)
     }
 
     #[test]

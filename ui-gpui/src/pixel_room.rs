@@ -29,6 +29,7 @@ const SCALE: u32 = 4;
 const CELL: u32 = 8;
 
 /// Whether `id` is a pixel room.
+#[cfg(test)]
 pub fn is_pixel(id: &str) -> bool {
     FILES.iter().any(|f| f.0 == id)
 }

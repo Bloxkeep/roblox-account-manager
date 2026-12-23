@@ -2,15 +2,16 @@
 // Christmas, bats and a ghost at Halloween, fireworks and lanterns at Tết…) and a ring round the picture, picked in a
 // small panel from the banner's buttons, or following the season by itself.
 //
-// Everything is drawn: shapes with a dark outline, lines, dots and soft shadows for the glows, anew at each frame from
-// the time alone (art.rs; the rings in rings_a/b/c.rs, the banners in themes_a/b/c.rs). No
-// picture is made or kept, so a decoration costs no memory while it plays and stays sharp at any size. It moves at 60
-// frames a second at most, only while the window is in front (kit::looping), else it stands still.
+// The banners are painted ones, got from their packs (effect.rs), but for two pixel scenes (deco/pixel.rs). The rings are
+// drawn here: shapes with a dark outline, lines, dots and soft shadows for the glows, anew at each frame from the time
+// alone (art.rs, rings_a/b/c.rs). No picture is made or kept for them, so a ring costs no memory while it plays and
+// stays sharp at any size. All move at 60 frames a second at most, only while the window is in front (kit::looping),
+// else they stand still.
 //
 // Each box is painted where it lies (motion::here), under the banner's buttons and the picture it rings, anew at each
 // frame while the page is kept as drawn: its frames draw the window again, not the page (the profile's page was made
 // and laid out over again 60 times a second while a theme played).
-use std::{cell::RefCell, collections::HashMap, f32::consts::{PI, TAU}, time::Instant};
+use std::{cell::RefCell, f32::consts::{PI, TAU}, time::Instant};
 
 use gpui_kit::{prelude::*, *};
 use serde_json::json;
@@ -21,9 +22,6 @@ pub(crate) mod season;
 pub(crate) mod rings_a;
 pub(crate) mod rings_b;
 mod rings_c;
-mod themes_a;
-mod themes_b;
-mod themes_c;
 
 /// The themes: their name, and the ring a pick of the theme brings with it.
 pub const THEMES: [(&str, &str); 23] = [
@@ -58,11 +56,10 @@ pub const RINGS: [&str; 27] = [
     "sun", "aurora", "neon", "electric", "fireflies", "fire", "glitch",
 ];
 
-/// The rooms: a picture of a room behind the profile, in the banner's place: still ones drawn as scenes/room-<id>.svg,
-/// moving pixel ones as scenes/pixel/room-<id>.png (pixel_room.rs); the painted ones aren't listed here (`room_ids`).
-/// "roblox" is
-/// the avatar background they put on in Roblox (Roblox's, seen everywhere): offered only to an account that has one.
-pub const ROOMS: [&str; 13] = ["none", "roblox", "attic", "cabin", "arcade", "space", "aquarium", "closet", "bedroom", "gaming", "library", "cafe", "greenhouse"];
+/// The rooms: a picture of a room behind the profile, in the banner's place: the moving pixel ones
+/// (scenes/pixel/room-<id>.png, pixel_room.rs); the painted ones aren't listed here (`room_ids`). "roblox" is the avatar
+/// background they put on in Roblox (Roblox's, seen everywhere): offered only to an account that has one.
+pub const ROOMS: [&str; 7] = ["none", "roblox", "attic", "cabin", "arcade", "space", "aquarium"];
 
 /// The themes that are a whole place (a sky, a sea, a stage) with nothing that moves in front of one: worn instead of
 /// a room, not over it.
@@ -71,11 +68,6 @@ pub const PLACE_ONLY: [&str; 7] = ["space", "summer", "ocean", "sky", "aurora", 
 /// Whether the theme has things to play over a room (snow, leaves, lanterns, fireflies…).
 pub fn over_room(theme: &str) -> bool {
     theme != "none" && !PLACE_ONLY.contains(&theme)
-}
-
-/// A room's picture file.
-pub fn room_file(id: &str) -> String {
-    format!("room-{id}.svg")
 }
 
 /// How strongly the profile moves with its song: off, or light to strong (kept per account; medium until set).
@@ -121,9 +113,9 @@ pub fn room_ids() -> Vec<&'static str> {
     ROOMS.iter().copied().chain(crate::effect::rooms()).collect()
 }
 
-/// Every theme id: the drawn themes, then the effects (scenes/effects).
+/// Every theme id: the themes (most of them drawn in a pack of the same id), then the effects (scenes/effects).
 pub fn theme_ids() -> Vec<&'static str> {
-    THEMES.iter().map(|t| t.0).chain(crate::effect::ids()).collect()
+    THEMES.iter().map(|t| t.0).chain(crate::effect::ids().filter(|id| !THEMES.iter().any(|t| t.0 == *id))).collect()
 }
 
 pub fn pick(user: i64) -> Pick {
@@ -147,13 +139,16 @@ pub fn pick(user: i64) -> Pick {
     }
 }
 
-/// What any account here wears of the themes and rooms, each once.
+/// What any account here wears of the themes and rooms, each once: the season's theme too, where one follows it.
 pub fn worn() -> Vec<&'static str> {
     let (themes, rooms) = (theme_ids(), room_ids());
     let word = |v: &serde_json::Value, k: &str| v.get(k).and_then(|t| t.as_str()).map(str::to_owned);
     let mut out: Vec<&'static str> = crate::prefs::starting("profileDeco:")
         .iter()
-        .flat_map(|v| [known(&themes, word(v, "theme").as_deref()), known(&rooms, word(v, "room").as_deref()).filter(|r| crate::effect::is_room(r))])
+        .flat_map(|v| {
+            let season = if v.get("season").and_then(|s| s.as_bool()) == Some(true) { season::today().profile } else { None };
+            [season.or_else(|| known(&themes, word(v, "theme").as_deref())), known(&rooms, word(v, "room").as_deref()).filter(|r| crate::effect::is_room(r))]
+        })
         .flatten()
         .collect();
     out.sort_unstable();
@@ -190,16 +185,14 @@ pub fn shown(user: i64) -> (&'static str, &'static str) {
 
 thread_local! {
     static START: Instant = Instant::now();
-    static SURFS: RefCell<HashMap<String, Surf>> = RefCell::new(HashMap::new());
     static SEED: std::cell::Cell<u64> = const { std::cell::Cell::new(0x9E37_79B9_7F4A_7C15) };
     static LAST: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
-/// Lets go of the themes' moving things 45 s after a theme was last drawn. Called from the app's own timer (images.rs).
+/// Lets go of the pixel themes' frames 45 s after a theme was last drawn. Called from the app's own timer (images.rs).
 pub fn sweep(_cx: &mut App) {
     if LAST.with(|l| l.get()).is_some_and(|t| t.elapsed().as_secs() >= 45) {
         LAST.with(|l| l.set(None));
-        SURFS.with(|s| s.borrow_mut().clear());
         pixel::drop_frames();
     }
 }
@@ -231,9 +224,6 @@ fn now() -> f32 {
 pub(crate) struct Pen<'a> {
     pub(crate) w: &'a mut Window,
     pub(crate) o: Point<Pixels>,
-    /// A theme's own place (its sky, its ground and what stands on it) is drawn; false over a room, where only what
-    /// moves in front (what falls, flies or hangs) is.
-    pub(crate) scene: bool,
 }
 
 impl Pen<'_> {
@@ -277,6 +267,14 @@ impl Pen<'_> {
             let b = self.bx(x - s / 2., y - s / 2., s, s);
             let shadow = BoxShadow { color: col(hex, a), offset: point(px(0.), px(0.)), blur_radius: px(r * 0.9), spread_radius: px(0.), inset: false };
             self.w.paint_drop_shadows(b, Corners::all(px(s / 2.)), &[shadow]);
+        }
+    }
+    /// A light of its own (a lamp, a firefly): full at its middle and gone by a little past `r`, with no edge on the way.
+    pub(crate) fn halo(&mut self, x: f32, y: f32, r: f32, hex: u32, a: f32) {
+        if a > 0.01 && r > 0. {
+            let b = self.bx(x - r / 2., y - r / 2., r, r);
+            let shadow = BoxShadow { color: col(hex, a), offset: point(px(0.), px(0.)), blur_radius: px(r * 0.7), spread_radius: px(0.), inset: false };
+            self.w.paint_drop_shadows(b, Corners::all(px(r / 2.)), &[shadow]);
         }
     }
     /// A line through points.
@@ -333,17 +331,6 @@ impl Pen<'_> {
         let b = self.bx(x, y, w, h);
         self.w.paint_quad(fill(b, linear_gradient(angle, linear_color_stop(col(from.0, from.1), 0.), linear_color_stop(col(to.0, to.1), 1.))));
     }
-    /// A wavy ground across the box (a drift, a hill, the sea), from its top line down to `bottom`.
-    pub(crate) fn hills(&mut self, w: f32, y: f32, amp: f32, waves: f32, phase: f32, bottom: f32, hex: u32, a: f32) {
-        let mut pts: Vec<(f32, f32)> = (0..=48).map(|i| {
-            let x = i as f32 / 48. * w;
-            let u = x / w.max(1.) * TAU * waves + phase;
-            (x, y + u.sin() * amp + (u * 2.3 + phase * 0.7).sin() * amp * 0.35)
-        }).collect();
-        pts.push((w, bottom));
-        pts.push((0., bottom));
-        self.shape(&pts, hex, a);
-    }
     /// A soft beam from a point, `len` long at `angle`, `spread` wide (a radian or so at most).
     pub(crate) fn ray(&mut self, x: f32, y: f32, angle: f32, len: f32, spread: f32, hex: u32, a: f32) {
         let (a0, a1) = (angle - spread / 2., angle + spread / 2.);
@@ -377,320 +364,18 @@ fn hash(n: u32) -> f32 {
 
 // ───────────────────────── The themes ─────────────────────────
 
-#[derive(Clone, Copy, Default)]
-struct Pt {
-    x: f32,
-    y: f32,
-    v: f32,
-    s: f32,
-    r: f32,
-    vr: f32,
-    ph: f32,
-    l: f32,
-    vx: f32,
-    vy: f32,
-    n: u8,
-}
-
-/// A box's moving things.
-#[derive(Default)]
-struct Sim {
-    a: Vec<Pt>,
-    b: Vec<Pt>,
-    c: Vec<Pt>,
-    d: Vec<Pt>,
-    next: f32,
-}
-
-struct Surf {
-    theme: &'static str,
-    w: f32,
-    h: f32,
-    last: f32,
-    sim: Sim,
-}
-
-fn many(n: usize, mut f: impl FnMut(usize) -> Pt) -> Vec<Pt> {
-    (0..n).map(&mut f).collect()
-}
-
-fn init(theme: &str, w: f32, h: f32, k: f32, t: f32) -> Sim {
-    let mut s = Sim::default();
-    let area = w * h / 354_000.;
-    match theme {
-        "aurora" | "neon" => {
-            s.a = many((90. * area).round() as usize + 8, |_| Pt { x: rnd(0., w), y: rnd(0., h * 0.55), r: rnd(0.5, 1.5) * k.max(0.6), ph: rnd(0., 6.), s: rnd(0.8, 2.5), ..Default::default() });
-        }
-        "storm" => {
-            s.a = many(((150. * area).round() as usize).max(30), |_| Pt { x: rnd(-0.2 * w, w), y: rnd(-h, h), v: rnd(520., 760.) * k, l: rnd(10., 22.) * k, s: rnd(0.18, 0.4), ..Default::default() });
-            s.b = many(6, |i| Pt { x: w * (i as f32 / 5.), y: rnd(-0.05, 0.12) * h, r: rnd(110., 190.) * k, v: rnd(6., 14.) * k, ..Default::default() });
-            s.next = t + rnd(1.5, 3.);
-        }
-        "fireflies" => {
-            s.a = many(((34. * area).round() as usize).max(10), |_| Pt { x: rnd(0., w), y: rnd(0.15, 0.9) * h, vx: rnd(-14., 14.) * k, vy: rnd(-8., 8.) * k, ph: rnd(0., TAU), s: rnd(0.6, 1.6), r: rnd(1.6, 3.) * k.max(0.6), ..Default::default() });
-            s.b = many((w / (7. * k.max(0.4))).round() as usize, |i| Pt { x: i as f32 * 7. * k.max(0.4) + rnd(-3., 3.), l: rnd(12., 34.) * k, ph: rnd(0., TAU), ..Default::default() });
-        }
-        "embers" => {
-            s.a = many(((110. * area).round() as usize).max(24), |_| Pt { x: rnd(0., w), y: rnd(0., h), v: rnd(24., 70.) * k, r: rnd(1.2, 3.2) * k.max(0.6), ph: rnd(0., TAU), s: rnd(0.6, 1.6), n: rnd(0., 2.99) as u8, ..Default::default() });
-        }
-        _ => {}
-    }
-    s
-}
-
-/// The top of `Pen::hills`' ground at `x`.
-fn hill_y(x: f32, w: f32, y: f32, amp: f32, waves: f32, phase: f32) -> f32 {
-    let u = x / w.max(1.) * TAU * waves + phase;
-    y + u.sin() * amp + (u * 2.3 + phase * 0.7).sin() * amp * 0.35
-}
-
-/// A colour along a run of colours, `u` from 0 to 1 and round again.
-fn cycle(u: f32, run: &[u32]) -> u32 {
-    let n = run.len() as f32;
-    let at = u.rem_euclid(1.) * n;
-    let i = at.floor() as usize % run.len();
-    mix(run[i], run[(i + 1) % run.len()], at.fract())
-}
-
-/// What lies under a theme's moving things: its sky, its light and its ground (shades, glows and shapes only). The
-/// left foot of the banner is under the profile's picture, so what stands on the ground stands right of it.
-fn back(theme: &str, p: &mut Pen, w: f32, h: f32, k: f32) {
-    match theme {
-        "aurora" => p.grad(0., 0., w, h, 180., (0x031225, 0.78), (0x0a2a3a, 0.4)),
-        "neon" => p.grad(0., 0., w, h * 0.62, 180., (0x1a0533, 0.8), (0x6a1279, 0.6)),
-        "storm" => p.grad(0., 0., w, h, 180., (0x0d1119, 0.72), (0x1b2333, 0.5)),
-        "fireflies" => p.grad(0., 0., w, h, 180., (0x0a1530, 0.6), (0x0c2a1a, 0.7)),
-        "embers" => {
-            p.grad(0., 0., w, h, 180., (0x1a0a05, 0.35), (0xc2310f, 0.5));
-            p.glow(w * 0.55, h + 30. * k, w * 0.45, 0xff7a1f, 0.32);
-        }
-        _ => {}
-    }
-}
-
-fn draw(theme: &str, s: &mut Sim, p: &mut Pen, t: f32, dt: f32, w: f32, h: f32, k: f32) {
-    // (The drawn ones, all from `t`: themes_a, themes_b, themes_c.)
-    if themes_a::theme(theme, p, t, w, h, k) || themes_b::theme(theme, p, t, w, h, k) || themes_c::theme(theme, p, t, w, h, k) {
-        return;
-    }
-    if p.scene {
-        back(theme, p, w, h, k);
-    }
-    match theme {
-        "aurora" => {
-            for st in &s.a {
-                p.dot(st.x, st.y, st.r, 0xffffff, 0.3 + 0.5 * (t * st.s + st.ph).sin().abs());
-            }
-            // Three curtains of light: a soft wide band, a brighter core, a bright lower edge and rays rising from it.
-            for (i, (hex, base, sp)) in [(0xa45cffu32, 0.2f32, 0.12f32), (0x30d5ff, 0.3, 0.16), (0x3dffa8, 0.4, 0.21)].into_iter().enumerate() {
-                let f = i as f32;
-                let edge = |x: f32| h * base + (x / w * 5.5 + t * sp * 3. + f * 2.).sin() * h * 0.07 + (x / w * 11. - t * sp * 5. + f).sin() * h * 0.025;
-                let thick = |x: f32| h * (0.17 + 0.07 * (x / w * 3. + t * sp * 2. + f * 1.3).sin());
-                let xs: Vec<f32> = (0..=40).map(|j| j as f32 / 40. * w).collect();
-                for (part, a) in [(1f32, 0.15f32), (0.5, 0.2)] {
-                    let mut pts: Vec<(f32, f32)> = xs.iter().map(|&x| (x, edge(x) - thick(x) * part)).collect();
-                    pts.extend(xs.iter().rev().map(|&x| (x, edge(x))));
-                    p.shape(&pts, hex, a);
-                }
-                let line: Vec<(f32, f32)> = xs.iter().map(|&x| (x, edge(x))).collect();
-                p.line(&line, 8. * k, hex, 0.14);
-                p.line(&line, 2.4 * k, mix(hex, 0xffffff, 0.4), 0.6);
-                for j in 0..30 {
-                    let x = (j as f32 + 0.5) / 30. * w + (t * 0.7 + j as f32).sin() * 6. * k;
-                    let y = edge(x);
-                    let len = thick(x) * (0.55 + 0.45 * (t * 1.3 + j as f32 * 1.7 + f).sin());
-                    p.line(&[(x, y), (x, y - len)], 4. * k, hex, 0.09 + 0.06 * (t * 2. + j as f32 * 0.9).sin());
-                }
-            }
-            let (gy, ga, gw, gp) = (h - 20. * k, 7. * k, 1.2, 0.8);
-            p.hills(w, gy, ga, gw, gp, h, 0x041019, 0.97);
-            let step = 21. * k.max(0.4);
-            for j in 0..(w / step) as usize {
-                // (Some trees stand out tall, most are low: not a saw's teeth.)
-                if hash(j as u32 + 300) < 0.25 {
-                    continue;
-                }
-                let x = j as f32 * step + hash(j as u32) * 14. * k;
-                let gy = hill_y(x, w, gy, ga, gw, gp) + 3. * k;
-                let tall = hash(j as u32 + 99);
-                let ht = (10. + tall * tall * 42.) * k;
-                p.shape(&[(x, gy - ht), (x + ht * 0.3, gy), (x - ht * 0.3, gy)], 0x041019, 0.97);
-            }
-        }
-        "neon" => {
-            let hz = h * 0.62;
-            for st in &s.a {
-                if st.y < hz - 6. {
-                    p.dot(st.x, st.y, st.r, 0xffffff, 0.2 + 0.45 * (t * st.s + st.ph).sin().abs());
-                }
-            }
-            // The sun on the horizon, cut in stripes that widen toward its foot.
-            let (sx, sr) = (w * 0.66, h * 0.3);
-            let sy = hz - sr * 0.3;
-            p.glow(sx, sy, sr * 2.4, 0xff2975, 0.34);
-            let rows = 22;
-            let row = sr * 2. / rows as f32;
-            for j in 0..rows {
-                let y0 = sy - sr + j as f32 * row;
-                if y0 >= hz {
-                    break;
-                }
-                let u = j as f32 / rows as f32;
-                let gap = if u > 0.45 { (u - 0.45) * 1.8 * row } else { 0. };
-                let dy = y0 + row / 2. - sy;
-                let half = (sr * sr - dy * dy).max(0.).sqrt();
-                p.rect(sx - half, y0, half * 2., (row - gap).min(hz - y0), mix(0xffd319, 0xff2975, u), 0.95);
-            }
-            // The floor, its lines running toward the eye.
-            p.grad(0., hz, w, h - hz, 180., (0x1a0533, 0.9), (0x0a0118, 0.96));
-            for j in -16i32..=16 {
-                let (top, foot) = (sx + j as f32 * 16. * k, sx + j as f32 * 130. * k);
-                p.line(&[(top, hz), (foot, h)], 1.3 * k, 0xff2bd6, 0.5);
-            }
-            for m in 0..10 {
-                let z = (m as f32 + (t * 0.6).fract()) / 10.;
-                let y = hz + (h - hz) * z * z;
-                p.line(&[(0., y), (w, y)], 1.3 * k, 0xff2bd6, 0.15 + 0.55 * z);
-            }
-            p.line(&[(0., hz), (w, hz)], 7. * k, 0xff2bd6, 0.22);
-            p.line(&[(0., hz), (w, hz)], 2. * k, 0xff7ae6, 0.95);
-        }
-        "storm" => {
-            for c in &mut s.b {
-                c.x += c.v * dt;
-                if c.x > w + c.r {
-                    c.x = -c.r;
-                }
-                p.glow(c.x, c.y, c.r * 1.2, 0x1c2230, 0.95);
-                p.glow(c.x + c.r * 0.4, c.y + c.r * 0.12, c.r * 0.9, 0x323b4e, 0.75);
-            }
-            // Lightning now and then: a forked bolt, a flicker and a flash over the whole banner.
-            if t > s.next {
-                s.next = t + rnd(2.5, 6.);
-                s.c.push(Pt { x: rnd(0.3, 0.95) * w, ph: t, n: rnd(0., 250.) as u8, ..Default::default() });
-            }
-            for b in &s.c {
-                let age = t - b.ph;
-                let a = match age {
-                    a if a < 0.07 => 1.,
-                    a if a < 0.13 => 0.25,
-                    a if a < 0.2 => 0.9,
-                    a => (1. - (a - 0.2) / 0.3).max(0.),
-                };
-                p.rect(0., 0., w, h, 0xdfe8ff, 0.2 * a);
-                let seed = b.n as u32 * 97;
-                let mut pts = vec![(b.x, 0.)];
-                for j in 1..=12 {
-                    let (px_, py_) = pts[j - 1];
-                    pts.push((px_ + (hash(seed + j as u32) - 0.5) * 34. * k, py_ + h * 0.065));
-                }
-                let fork: Vec<(f32, f32)> = (0..6).scan(pts[4], |at, j| {
-                    *at = (at.0 + (12. + hash(seed + 50 + j) * 16.) * k, at.1 + h * 0.05);
-                    Some(*at)
-                }).collect();
-                let fork: Vec<(f32, f32)> = std::iter::once(pts[4]).chain(fork).collect();
-                for path in [&pts, &fork] {
-                    p.line(path, 8. * k, 0x8fb4ff, 0.25 * a);
-                    p.line(path, 2.2 * k, 0xffffff, a);
-                }
-                p.glow(b.x, 10. * k, 120. * k, 0xcfe0ff, 0.5 * a);
-            }
-            s.c.retain(|b| t - b.ph < 0.5);
-            for d in &mut s.a {
-                d.y += d.v * dt;
-                d.x += d.v * dt * d.s;
-                if d.y > h {
-                    if s.d.len() < 60 {
-                        s.d.push(Pt { x: d.x, y: h - 2. * k, l: 1., ..Default::default() });
-                    }
-                    d.y = rnd(-40., -6.);
-                    d.x = rnd(-0.2 * w, w);
-                }
-                p.line(&[(d.x - d.l * d.s, d.y - d.l), (d.x, d.y)], 1.1 * k, 0xb8d2ff, 0.45);
-            }
-            for sp in &mut s.d {
-                sp.l -= dt * 4.;
-                let u = 1. - sp.l;
-                p.pill(sp.x, sp.y, (3. + u * 10.) * k, 2. * k, 0xb8d2ff, sp.l.max(0.) * 0.6);
-            }
-            s.d.retain(|sp| sp.l > 0.);
-        }
-        "fireflies" => {
-            let grass = if p.scene { &s.b[..] } else { &[] };
-            for b in grass {
-                let sway = (t * 1.2 + b.ph).sin() * 3. * k;
-                p.shape(&[(b.x - 2.6 * k, h), (b.x + 2.6 * k, h), (b.x + sway, h - b.l)], 0x06140b, 0.96);
-            }
-            for f in &mut s.a {
-                f.vx = (f.vx + rnd(-40., 40.) * k * dt).clamp(-20. * k, 20. * k);
-                f.vy = (f.vy + rnd(-40., 40.) * k * dt).clamp(-14. * k, 14. * k);
-                f.x += f.vx * dt;
-                f.y += f.vy * dt;
-                if f.x < 0. || f.x > w {
-                    f.vx = -f.vx;
-                    f.x = f.x.clamp(0., w);
-                }
-                if f.y < h * 0.12 || f.y > h * 0.95 {
-                    f.vy = -f.vy;
-                    f.y = f.y.clamp(h * 0.12, h * 0.95);
-                }
-                let pulse = ((t * f.s * 2. + f.ph).sin() * 0.5 + 0.5).powi(2);
-                p.glow(f.x, f.y, 18. * k, 0xd9ff6a, 0.06 + 0.55 * pulse);
-                p.dot(f.x, f.y, f.r, 0xf4ffb0, 0.3 + 0.7 * pulse);
-            }
-        }
-        "embers" => {
-            for e in &mut s.a {
-                e.y -= e.v * dt;
-                e.x += (t * e.s + e.ph).sin() * 18. * k * dt;
-                if e.y < -10. {
-                    e.y = h + 10.;
-                    e.x = rnd(0., w);
-                }
-                let hex = [0xffb347, 0xff7a1f, 0xffd36b][e.n as usize % 3];
-                let low = (e.y / h).clamp(0., 1.);
-                let fl = 0.6 + 0.4 * (t * 9. * e.s + e.ph).sin();
-                p.glow(e.x, e.y, e.r * 7., hex, 0.5 * (0.3 + 0.7 * low) * fl);
-                p.dot(e.x, e.y, e.r, mix(hex, 0xffffff, 0.3), (0.5 + 0.5 * low) * fl);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// The theme playing in a box, `k` the size of its things (1: the banner at 290 px high). Its moving things are kept
-/// by `key` between frames. Over a room (`scene` false) only what moves in front of a place is drawn, and nothing of
-/// a theme that is all place.
-pub fn theme(key: impl Into<SharedString>, theme: &'static str, k: f32, scene: bool) -> AnyElement {
-    let key: SharedString = key.into();
+/// The theme playing in a box: a painted one from its pack (effect.rs), a pixel one from its sheet. Over a room (`scene`
+/// false) only what moves in front of a place is shown, and nothing of a theme that is all place.
+pub fn theme(key: impl Into<SharedString>, theme: &'static str, scene: bool) -> AnyElement {
     if crate::effect::is_effect(theme) {
-        return crate::effect::view_in(&key, theme, true, 0., Some((crate::effect::BANNER_WIDE, 1.)));
+        return crate::effect::view_in(&key.into(), theme, true, 0., Some((crate::effect::BANNER_WIDE, 1.)), !scene);
     }
     crate::motion::here(move |bounds, _, window, _| {
-        if theme == "none" || (!scene && !over_room(theme)) {
+        if !pixel::is(theme) || (!scene && !over_room(theme)) {
             return false;
         }
-        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        let t = now();
         LAST.with(|l| l.set(Some(Instant::now())));
-        if pixel::is(theme) {
-            pixel::paint(theme, bounds, t, window);
-            return crate::kit::looping();
-        }
-        let k = if k > 0. { k } else { (h / 290.).clamp(0.55, 1.2) };
-        SURFS.with(|s| {
-            let mut s = s.borrow_mut();
-            let surf = s.entry(key.to_string()).or_insert_with(|| Surf { theme, w, h, last: t, sim: init(theme, w, h, k, t) });
-            if surf.theme != theme || (surf.w - w).abs() > 1. || (surf.h - h).abs() > 1. {
-                *surf = Surf { theme, w, h, last: t, sim: init(theme, w, h, k, t) };
-            }
-            let dt = (t - surf.last).clamp(0., 0.05);
-            surf.last = t;
-            window.with_content_mask(Some(ContentMask { bounds }), |win| {
-                let mut pen = Pen { w: win, o: bounds.origin, scene };
-                draw(theme, &mut surf.sim, &mut pen, t, dt, w, h, k);
-            });
-        });
+        pixel::paint(theme, bounds, now(), window);
         crate::kit::looping()
     })
     .absolute()
@@ -707,6 +392,17 @@ fn wavy(r: f32, amp: f32, waves: f32, turn: f32) -> Vec<(f32, f32)> {
         (a.cos() * rr, a.sin() * rr)
     }).collect()
 }
+
+/// A colour along a run of colours, `u` from 0 to 1 and round again.
+fn cycle(u: f32, run: &[u32]) -> u32 {
+    let n = run.len() as f32;
+    let at = u.rem_euclid(1.) * n;
+    let i = at.floor() as usize % run.len();
+    mix(run[i], run[(i + 1) % run.len()], at.fract())
+}
+
+/// The bulbs' colours on the string of lights.
+const XMAS_BULBS: [u32; 5] = [0xff4d5e, 0xffd166, 0x3ddc84, 0x4db8ff, 0xff8ad8];
 
 /// A ring's part: behind the picture (`front` false) or over it. Drawn round 0, 0 (the pen's corner is the middle).
 fn ring_part(id: &str, p: &mut Pen, t: f32, r: f32, front: bool) {
@@ -755,14 +451,19 @@ fn ring_part(id: &str, p: &mut Pen, t: f32, r: f32, front: bool) {
             }
         }
         "lights" if front => {
-            p.line(&wavy(r * 1.1, r * 0.025, 14., 0.), r * 0.035, 0x1f5a34, 1.);
+            let wire = wavy(r * 1.1, r * 0.025, 14., 0.);
+            p.line(&wire, r * 0.035, 0x1f5a34, 1.);
+            // Every bulb hangs down from the wire in its socket, at its own step along it.
             for i in 0..14 {
-                let a = i as f32 / 14. * TAU + 0.1;
-                let br = 0.3 + 0.7 * (t * 3.4 - i as f32 * 0.95).sin().max(0.);
-                let hex = themes_a::XMAS_BULBS[i % 5];
-                let (x, y) = (a.cos() * r * 1.22, a.sin() * r * 1.22);
-                p.glow(x, y, r * 0.22, hex, 0.8 * br);
-                p.dot(x, y, r * 0.07, hex, 0.45 + 0.55 * br);
+                let f = i as f32;
+                let (wx, wy) = wire[((f + 0.36 * (f * 2.4).sin()) / 14. * 120. + 3.) as usize % 120];
+                let br = 0.3 + 0.7 * (t * 3.4 - f * 0.95).sin().max(0.);
+                let hex = XMAS_BULBS[i % 5];
+                let y = wy + r * 0.125;
+                p.glow(wx, y, r * 0.22, hex, 0.8 * br);
+                p.pill(wx, wy + r * 0.045, r * 0.05, r * 0.07, 0x143d23, 1.);
+                p.pill(wx, y, r * 0.095, r * 0.135, mix(hex, 0x000000, 0.45 * (1. - br)), 1.);
+                p.pill(wx - r * 0.018, y - r * 0.02, r * 0.02, r * 0.045, 0xffffff, 0.3 + 0.5 * br);
             }
         }
         "sun" if front => {
@@ -848,16 +549,31 @@ fn ring_part(id: &str, p: &mut Pen, t: f32, r: f32, front: bool) {
             }
         }
         "fire" if front => {
-            // Tongues of flame licking outward, then the burning line over their feet.
+            // Tongues of flame licking up round it (long over the top, short under the foot), then the burning line
+            // over their feet.
             for i in 0..30 {
                 let f = i as f32;
                 let a = f / 30. * TAU;
                 let flick = 0.55 + 0.45 * ((t * 7. + f * 2.1).sin() * (t * 4.3 + f * 1.3).cos()).abs();
-                let len = r * (0.16 + 0.24 * flick) * if i % 2 == 0 { 1. } else { 0.7 };
-                let tip = a + (t * 3. + f).sin() * 0.07;
+                let (ry, rx) = a.sin_cos();
+                let len = r * (0.16 + 0.26 * flick) * (0.6 + 0.55 * hash(i as u32 + 5)) * (0.85 - 0.5 * ry);
+                // The way it leans: out from the ring and up along it, with a lick of its own.
+                let up = (rx * ry, -1. + ry * ry);
+                let lick = (t * 3. + f * 1.9).sin() * 0.22;
+                let (dx, dy) = (rx * 0.6 + up.0 * 1.1 + lick, ry * 0.6 + up.1 * 1.1);
+                let dl = dx.hypot(dy).max(0.01);
+                let (dx, dy) = (dx / dl, dy / dl);
                 let base = r * 1.06;
                 for (scale, half, hex, al) in [(1f32, 0.11f32, 0xff4d1f, 0.85f32), (0.55, 0.06, 0xffd23f, 0.95)] {
-                    p.shape(&[((a - half).cos() * base, (a - half).sin() * base), (tip.cos() * (base + len * scale), tip.sin() * (base + len * scale)), ((a + half).cos() * base, (a + half).sin() * base)], hex, al);
+                    let (from, to) = (((a - half).cos() * base, (a - half).sin() * base), ((a + half).cos() * base, (a + half).sin() * base));
+                    let tip = (rx * base + dx * len * scale, ry * base + dy * len * scale);
+                    let bow = (rx * len * scale * 0.38, ry * len * scale * 0.38);
+                    let side = |foot: (f32, f32), u: f32| {
+                        let (k, v) = ((foot.0 + bow.0, foot.1 + bow.1), 1. - u);
+                        (v * v * foot.0 + 2. * v * u * k.0 + u * u * tip.0, v * v * foot.1 + 2. * v * u * k.1 + u * u * tip.1)
+                    };
+                    let tongue: Vec<(f32, f32)> = (0..=5).map(|n| side(from, n as f32 / 5.)).chain((0..5).rev().map(|n| side(to, n as f32 / 5.))).collect();
+                    p.shape(&tongue, hex, al);
                 }
             }
             p.circle(0., 0., r * 1.06, r * 0.06, 0xff7a1f, 1.);
@@ -892,29 +608,15 @@ fn ring_part(id: &str, p: &mut Pen, t: f32, r: f32, front: bool) {
 const STILL_AT: f32 = 6.;
 
 /// The theme standing still in a box (a picker's tile not under the mouse): painted once with the page, not anew at each
-/// frame, and the same each time (its things laid from a fixed seed).
-pub fn theme_still(theme: &'static str, k: f32) -> AnyElement {
+/// frame, and the same each time.
+pub fn theme_still(theme: &'static str) -> AnyElement {
     if crate::effect::is_effect(theme) {
         return crate::effect::view(&format!("still-{theme}"), theme, false);
     }
     canvas(|_, _, _| (), move |bounds, _, window, _| {
-        if theme == "none" {
-            return;
-        }
-        // (A pixel scene stands at the same moment.)
         if pixel::is(theme) {
             pixel::paint(theme, bounds, STILL_AT, window);
-            return;
         }
-        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        let k = if k > 0. { k } else { (h / 290.).clamp(0.55, 1.2) };
-        let was = SEED.with(|s| s.replace(0x2545_F491_4F6C_DD1D));
-        let mut sim = init(theme, w, h, k, STILL_AT);
-        window.with_content_mask(Some(ContentMask { bounds }), |win| {
-            let mut pen = Pen { w: win, o: bounds.origin, scene: true };
-            draw(theme, &mut sim, &mut pen, STILL_AT, 0., w, h, k);
-        });
-        SEED.with(|s| s.set(was));
     })
     .absolute()
     .inset_0()
@@ -928,7 +630,7 @@ pub fn ring(id: &'static str, r: f32, front: bool) -> AnyElement {
             return false;
         }
         let mid = bounds.center();
-        let mut pen = Pen { w: window, o: mid, scene: true };
+        let mut pen = Pen { w: window, o: mid };
         ring_part(id, &mut pen, now(), r, front);
         crate::kit::looping()
     })
@@ -942,7 +644,7 @@ pub fn ring_tile(id: &'static str) -> AnyElement {
     crate::motion::here(move |bounds, _, window, _| {
         let mid = bounds.center();
         let r = f32::from(bounds.size.width) / 3.4;
-        let mut pen = Pen { w: window, o: mid, scene: true };
+        let mut pen = Pen { w: window, o: mid };
         let t = now();
         ring_part(id, &mut pen, t, r, false);
         pen.dot(0., 0., r, 0x4a4352, 1.);
@@ -959,7 +661,7 @@ pub fn ring_tile_still(id: &'static str) -> AnyElement {
     canvas(|_, _, _| (), move |bounds, _, window, _| {
         let mid = bounds.center();
         let r = f32::from(bounds.size.width) / 3.4;
-        let mut pen = Pen { w: window, o: mid, scene: true };
+        let mut pen = Pen { w: window, o: mid };
         ring_part(id, &mut pen, STILL_AT, r, false);
         pen.dot(0., 0., r, 0x4a4352, 1.);
         ring_part(id, &mut pen, STILL_AT, r, true);
@@ -994,6 +696,19 @@ pub fn clock(id: &'static str) -> AnyElement {
 // sparks; `power` from 0.45 (light) to 1 (strong).
 
 use std::collections::VecDeque;
+
+/// A loose spark of the beat ring.
+#[derive(Clone, Copy, Default)]
+struct Pt {
+    x: f32,
+    y: f32,
+    v: f32,
+    s: f32,
+    vr: f32,
+    ph: f32,
+    l: f32,
+    n: u8,
+}
 
 /// The rings' colours, the white one on top, then ever further out: from the cover's colour, turned round the wheel.
 fn ring_tones(hex: u32) -> [u32; 7] {
@@ -1136,7 +851,7 @@ pub fn shake(punch: f32, power: f32) -> (f32, f32) {
 pub fn pulse_ring(b: crate::beat::Beat, hex: u32, power: f32, r: f32) -> AnyElement {
     use crate::beat::LOW;
     canvas(|_, _, _| {}, move |bounds: Bounds<Pixels>, _, window, _| {
-        let mut p = Pen { w: window, o: bounds.center(), scene: true };
+        let mut p = Pen { w: window, o: bounds.center() };
         let t = now();
         PULSE.with(|s| {
             let mut s = s.borrow_mut();
@@ -1230,7 +945,7 @@ pub fn pulse_banner(b: crate::beat::Beat, hex: u32, power: f32, from: (f32, f32)
         let k = (h / 290.).clamp(0.55, 1.2);
         let t = now();
         window.with_content_mask(Some(ContentMask { bounds }), |win| {
-            let mut p = Pen { w: win, o: bounds.origin, scene: true };
+            let mut p = Pen { w: win, o: bounds.origin };
             PULSE.with(|s| {
                 let mut s = s.borrow_mut();
                 let dt = (t - s.banner_last).clamp(0., 0.05);

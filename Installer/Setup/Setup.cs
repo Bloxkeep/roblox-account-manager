@@ -581,16 +581,16 @@ namespace BloxkeepSetup
         public static bool Day;
         public static bool Motion { get { return SystemInformation.IsMenuAnimationEnabled && !SystemInformation.HighContrast; } }
         static Color Tone(int day, int night) { return Color.FromArgb(255, Color.FromArgb(Day ? day : night)); }
-        public static Color Bg { get { return Tone(0xe3edff, 0x0b1840); } }
+        public static Color Bg { get { return Tone(0xf9e8f0, 0x22133f); } }
         public static Color Footer { get { return Bg; } }
-        public static Color Field { get { return Tone(0xd4e3fa, 0x233855); } }
-        public static Color FieldHover { get { return Tone(0xc0d6fa, 0x36517a); } }
-        public static Color Line { get { return Tone(0xadbed7, 0x3d567a); } }
-        public static Color Text { get { return Tone(0x0e203b, 0xf4f8ff); } }
-        public static Color Muted { get { return Tone(0x304768, 0xc2d5ee); } }
-        public static Color Accent { get { return Tone(0x2757c6, 0xaac8ff); } }
-        public static Color AccentHover { get { return Tone(0x1d439e, 0xd1e4ff); } }
-        public static Color Ink { get { return Tone(0xffffff, 0x0d224a); } }
+        public static Color Field { get { return Tone(0xe4cce1, 0x5b3d70); } }
+        public static Color FieldHover { get { return Tone(0xd6b6d3, 0x73508a); } }
+        public static Color Line { get { return Tone(0xa988ac, 0x9474a8); } }
+        public static Color Text { get { return Tone(0x2b1538, 0xfff4ee); } }
+        public static Color Muted { get { return Tone(0x563a63, 0xe9d2dc); } }
+        public static Color Accent { get { return Tone(0x7a3b9e, 0xffa054); } }
+        public static Color AccentHover { get { return Tone(0x622d81, 0xffba80); } }
+        public static Color Ink { get { return Tone(0xffffff, 0x341404); } }
         public static Color Danger { get { return Tone(0xc83445, 0xe5484d); } }
         public static Color DangerHover { get { return Tone(0xac2138, 0xf25c61); } }
         public static Color DangerText { get { return Tone(0x991838, 0xffb4b6); } }
@@ -764,7 +764,7 @@ namespace BloxkeepSetup
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float h = Height * .72f, w = h * 1.8f, x = Width - w - 4, y = (Height - h) / 2;
             using (var path = Theme.Round(new RectangleF(x,y,w,h), h/2))
-            using (var brush = new SolidBrush(Theme.Mix(Color.FromArgb(111,132,166), _hover ? Theme.AccentHover : Box, _amount)))
+            using (var brush = new SolidBrush(Theme.Mix(Color.FromArgb(128,108,143), _hover ? Theme.AccentHover : Box, _amount)))
                 g.FillPath(brush, path);
             g.FillEllipse(Brushes.White, x + h*.115f + _amount*(w-h), y+h*.115f, h*.77f,h*.77f);
             TextRenderer.DrawText(g, Text, Font, new Rectangle(0,0,(int)x - 8,Height), ForeColor,
@@ -876,7 +876,7 @@ namespace BloxkeepSetup
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 var box = new Rectangle(S(36), S(126), ClientSize.Width-S(72), S(239));
                 using (var path = Theme.Round(box,S(22)))
-                using (var panel = new SolidBrush(Theme.Day ? Color.FromArgb(206,243,249,255) : Color.FromArgb(204,14,31,61)))
+                using (var panel = new SolidBrush(Theme.Day ? Color.FromArgb(214,255,248,251) : Color.FromArgb(204,34,17,48)))
                 using (var edge = new Pen(Color.FromArgb(Theme.Day ? 165 : 55,Color.White), Math.Max(1,S(1))))
                 {
                     g.FillPath(panel,path);
@@ -932,7 +932,7 @@ namespace BloxkeepSetup
         }
         void ApplyCaption()
         {
-            int caption = Theme.Day ? 0xf1bc9a : 0x40180b;
+            int caption = Theme.Day ? 0xcfa4b2 : 0x4f2037;
             DwmSetWindowAttribute(Handle, 35, ref caption, 4);
             int on = Theme.Day ? 0 : 1;
             if (DwmSetWindowAttribute(Handle, 20, ref on, 4) != 0)
@@ -1132,12 +1132,12 @@ namespace BloxkeepSetup
                 ShowPage(_page);
             };
             Add(theme);
-            var lang = new LinkLabel { Text = T.Vi ? "English" : "Tiếng Việt", AutoSize = true, LinkBehavior = LinkBehavior.HoverUnderline };
-            lang.LinkColor = lang.VisitedLinkColor = Theme.Text;
-            lang.ActiveLinkColor = Theme.Accent;
-            lang.LinkClicked += delegate { T.Vi = !T.Vi; ShowPage(_page); };
+            // (A button, not bare words: over the light scene's blossoms they could hardly be read.)
+            var lang = new Btn(Theme.Field, Theme.FieldHover, Theme.Text) { Text = T.Vi ? "English" : "Tiếng Việt", Font = new Font("Segoe UI", 10.5f) };
+            int across = TextRenderer.MeasureText(lang.Text, lang.Font).Width + S(18);
+            lang.Bounds = new Rectangle(S(621) - across, S(18), across, S(35));
+            lang.Click += delegate { T.Vi = !T.Vi; ShowPage(_page); };
             Add(lang);
-            lang.Location = new Point(ClientSize.Width - S(85) - lang.PreferredWidth, S(25));
         }
 
         Label Para(string text, int y, Color color)
@@ -1231,31 +1231,32 @@ namespace BloxkeepSetup
             bool again = _existing != null;
             Header("logo", again ? T.S("Reinstall Bloxkeep", "Cài lại Bloxkeep") : T.S("Install Bloxkeep", "Cài đặt Bloxkeep"),
                 T.S("Roblox account manager", "Quản lý tài khoản Roblox") + " · " + VersionLine, true);
-            Add(new Label { Text = T.S("Install location", "Thư mục cài đặt"), Font = new Font("Segoe UI Semibold", 11f), ForeColor = Theme.Text, AutoSize = true, Location = new Point(S(57), S(146)) });
-            var field = new Panel { BackColor = Theme.Field, Bounds = new Rectangle(S(58), S(177), S(again ? 584 : 462), S(42)), Padding = new Padding(S(12), S(10), S(10), 0) };
+            Add(new Label { Text = T.S("Install location", "Thư mục cài đặt"), Font = new Font("Segoe UI Semibold", 11f), ForeColor = Theme.Text, AutoSize = true, Location = new Point(S(57), S(158)) });
+            var field = new Panel { BackColor = Theme.Field, Bounds = new Rectangle(S(58), S(189), S(again ? 584 : 462), S(42)), Padding = new Padding(S(12), S(10), S(10), 0) };
             using (var outline = Theme.Round(field.ClientRectangle,S(10))) field.Region = new Region(outline);
+            field.Paint += delegate(object o, PaintEventArgs e)
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var edge = Theme.Round(new RectangleF(.5f, .5f, field.Width - 1.5f, field.Height - 1.5f), S(10)))
+                using (var pen = new Pen(Theme.Line, Math.Max(1, S(1))))
+                    e.Graphics.DrawPath(pen, edge);
+            };
             _path = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Dock = DockStyle.Fill, Text = _target, ReadOnly = again, AccessibleName = T.S("Install location", "Thư mục cài đặt") };
             field.Controls.Add(_path);
             Add(field);
             if (!again)
             {
-                var browse = new Btn(Theme.Field, Theme.FieldHover, Theme.Text) { Text = T.S("Change…", "Thay đổi…"), Bounds = new Rectangle(S(532), S(177), S(110), S(42)) };
+                var browse = new Btn(Theme.Field, Theme.FieldHover, Theme.Text) { Text = T.S("Change…", "Thay đổi…"), Bounds = new Rectangle(S(532), S(189), S(110), S(42)) };
                 browse.Font = new Font("Segoe UI Semibold", 10.5f);
                 browse.Click += delegate { Browse(); };
                 Add(browse);
             }
-            _space = Para("", S(228), Theme.Muted);
+            _space = Para("", S(242), Theme.Muted);
             Para(again ? T.S("Reinstalling repairs the app and keeps your accounts and settings.",
                 "Cài lại để sửa ứng dụng. Tài khoản và cài đặt vẫn được giữ lại.") :
                 T.S("Choose any drive. Accounts and settings are stored separately in AppData.",
-                "Bạn có thể chọn ổ đĩa khác. Tài khoản và cài đặt được lưu riêng trong AppData."), S(261), Theme.Text);
-            var launch = new Check { Text = T.S("Open Bloxkeep after setup", "Mở Bloxkeep sau khi cài"), Checked = _openApp,
-                Font = new Font("Segoe UI Semibold", 11f), ForeColor = Theme.Text, Bounds = new Rectangle(S(58),S(307),S(584),S(36)) };
-            launch.Changed += delegate { _openApp = launch.Checked; };
-            Add(launch);
-            _problem = Para(_error ?? "", S(303), Theme.DangerText);
-            launch.Visible = _problem.Text.Length == 0;
-            _problem.TextChanged += delegate { if (!launch.IsDisposed) launch.Visible = _problem.Text.Length == 0; };
+                "Bạn có thể chọn ổ đĩa khác. Tài khoản và cài đặt được lưu riêng trong AppData."), S(276), Theme.Text);
+            _problem = Para(_error ?? "", S(314), Theme.DangerText);
             _error = null;
             _path.TextChanged += delegate { _target = _path.Text; ShowSpace(); _problem.Text = ""; };
             ShowSpace();
@@ -1416,8 +1417,8 @@ namespace BloxkeepSetup
         {
             Header("ok", T.S("Bloxkeep is installed", "Đã cài xong Bloxkeep"), _target, true);
             Para(T.S("Open it from the shortcut on your Desktop or in the Start menu. It keeps itself up to date.",
-                "Mở bằng shortcut trên Desktop hoặc trong Start menu. App tự cập nhật."), S(163), Theme.Text);
-            var open = new Check { Text = T.S("Open Bloxkeep now", "Mở Bloxkeep ngay"), ForeColor = Theme.Text, Bounds = new Rectangle(S(58), S(245), S(584), S(36)) };
+                "Mở bằng shortcut trên Desktop hoặc trong Start menu. App tự cập nhật."), S(182), Theme.Text);
+            var open = new Check { Text = T.S("Open Bloxkeep now", "Mở Bloxkeep ngay"), ForeColor = Theme.Text, Bounds = new Rectangle(S(58), S(250), S(584), S(36)) };
             open.Checked = _openApp;
             open.Changed += delegate { _openApp = open.Checked; };
             Add(open);

@@ -5665,6 +5665,15 @@ impl Window {
         }
     }
 
+    /// Bloxkeep: what `f` paints is cut by the window alone, not by the boxes it lies in (what hangs down from the
+    /// window's top edge into a page that scrolls).
+    pub fn past_the_clip<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let masks = mem::take(&mut self.content_mask_stack);
+        let result = f(self);
+        self.content_mask_stack = masks;
+        result
+    }
+
     /// Bloxkeep: what `f` paints is under the soft edges `fade` (inside those it is under already). None: as it is.
     pub fn with_mask_fade<R>(&mut self, fade: Option<MaskFade<Pixels>>, f: impl FnOnce(&mut Self) -> R) -> R {
         let Some(fade) = fade else { return f(self) };

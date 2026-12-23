@@ -441,6 +441,15 @@ fn words(text: impl Into<SharedString>, size: f32, weight: FontWeight, colour: H
     div().text_size(px(size)).line_height(px(size * 1.2)).font_weight(weight).text_color(colour).child(text.into())
 }
 
+/// How wide `text` is drawn on one line at `size` in `weight`.
+fn wide(text: &str, size: f32, weight: FontWeight, window: &Window) -> f32 {
+    let mut font = gpui_kit::font(crate::theme::FONT);
+    font.weight = weight;
+    font.features = tnum();
+    let run = TextRun { len: text.len(), font, color: c(pal::TEXT), background_color: None, underline: None, strikethrough: None };
+    f32::from(window.text_system().layout_line(text, px(size), &[run], None).width)
+}
+
 /// A block as the video draws them: its face over a darker base showing `depth` under it, `content` on the face.
 fn slab(face: u32, base: u32, radius: f32, depth: f32, content: impl IntoElement) -> Div {
     div()
@@ -994,8 +1003,8 @@ fn page_of(r: &Root, d: &RecapData, page: usize, t: f32, w: f32, h: f32, window:
     let u = unit(w, h);
     match kind(x, page) {
         Page::Intro => intro(r, d, t, u, window),
-        Page::Total => total(r, d, t, w, u),
-        Page::Compare => compare(r, d, t, w, h, u),
+        Page::Total => total(r, d, t, w, u, window),
+        Page::Compare => compare(r, d, t, w, h, u, window),
         Page::Busiest => busiest(r, d, t, w, h, u),
         Page::Game => game(r, d, t, w, h, u, cx),
         Page::Squad => squad(r, d, t, w, u, cx),
@@ -1029,14 +1038,12 @@ fn intro(r: &Root, d: &RecapData, t: f32, u: f32, window: &Window) -> AnyElement
 }
 
 // 2. The month's hours, huge on yellow; how many days straight that is on a dark tag beside them.
-fn total(r: &Root, d: &RecapData, t: f32, w: f32, u: f32) -> AnyElement {
+fn total(r: &Root, d: &RecapData, t: f32, w: f32, u: f32, window: &Window) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
     let land = on_beat(x, 1.2);
     let secs = d.total_seconds;
     let (hrs, mins) = (secs / 3600, secs % 3600 / 60);
     let figure = num(hrs);
-    let left_w = w * 0.5;
-    let size = (210. * u).min(left_w / (figure.chars().count() as f32 * 0.62 + 1.1));
     let ink = c(pal::INK);
     let days = secs / 86_400;
     let played = d.days_played.max(1);
@@ -1045,6 +1052,17 @@ fn total(r: &Root, d: &RecapData, t: f32, w: f32, u: f32) -> AnyElement {
     } else {
         (r.i18n.tv("rc.s.total.perDay", &[("t", &crate::time::span(secs / played))]), r.i18n.tv("rc.s.total.over", &[("n", &num(played))]))
     };
+    // The page's width is the figure's, its unit's and the tag's: the tag takes what its words need, up to near half,
+    // and the figure what is left, so no language or number of hours runs under the tag.
+    let room = w - 2. * (w * 0.07).max(40.) - 40. * u;
+    let most = room * 0.46 - 60. * u;
+    let (said1, said2) = (wide(&line1, 40. * u, FontWeight::BOLD, window), wide(&line2, 20. * u, FontWeight::MEDIUM, window));
+    let (fit1, fit2) = ((most / said1.max(1.)).min(1.), (most / said2.max(1.)).min(1.));
+    let said = (said1 * fit1).max(said2 * fit2);
+    // (The unit in the form the count takes: "1 hour", "2 hours".)
+    let unit = r.i18n.tv("rc.game.hours", &[("n", &figure)]).replace(&figure, "").trim().to_string();
+    let across = wide(&figure, 100., FontWeight::BOLD, window) + wide(&unit, 30., FontWeight::BOLD, window);
+    let size = (210. * u).min((room - said - 60. * u - 14. * u) * 0.97 / across * 100.);
     let tag = slab(
         pal::INK,
         0x000000,
@@ -1056,8 +1074,8 @@ fn total(r: &Root, d: &RecapData, t: f32, w: f32, u: f32) -> AnyElement {
             .flex()
             .flex_col()
             .gap(px(6. * u))
-            .child(words(line1, 40. * u, FontWeight::BOLD, c(pal::FACE)).whitespace_nowrap())
-            .child(words(line2, 20. * u, FontWeight::MEDIUM, c(pal::TEXT)).whitespace_nowrap()),
+            .child(words(line1, 40. * u * fit1, FontWeight::BOLD, c(pal::FACE)).whitespace_nowrap())
+            .child(words(line2, 20. * u * fit2, FontWeight::MEDIUM, c(pal::TEXT)).whitespace_nowrap()),
     );
     frame(w, u)
         .relative()
@@ -1077,7 +1095,7 @@ fn total(r: &Root, d: &RecapData, t: f32, w: f32, u: f32) -> AnyElement {
                         .items_end()
                         .gap(px(14. * u))
                         .child(big(&figure, t, land, size, 11, pal::INK))
-                        .child(div().pb(px(size * 0.16)).opacity(part(t, land, 0.3)).child(words(r.tr("rc.hours"), size * 0.3, FontWeight::BOLD, ink))),
+                        .child(div().pb(px(size * 0.16)).opacity(part(t, land, 0.3)).child(words(unit, size * 0.3, FontWeight::BOLD, ink).whitespace_nowrap())),
                 )
                 .when(mins > 0, |el| el.child(rise(words(r.i18n.tv("rc.s.total.minutes", &[("n", &num(mins))]), 30. * u, FontWeight::SEMIBOLD, ca(pal::INK, 0.62)), t, land + 0.3))),
         )
@@ -1087,7 +1105,7 @@ fn total(r: &Root, d: &RecapData, t: f32, w: f32, u: f32) -> AnyElement {
 }
 
 // 3. Against the month before: two bars, the change on a tag over this month's, and the hours more or less.
-fn compare(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32) -> AnyElement {
+fn compare(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32, window: &Window) -> AnyElement {
     let x = r.recap.as_ref().expect("shown");
     let before = d.before.clone().unwrap_or_default();
     let (now, prev) = (d.total_seconds, before.total_seconds.max(1));
@@ -1121,7 +1139,15 @@ fn compare(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32) -> AnyElemen
     let bar_w = (120. * u).min(w * 0.12);
     let bar = |secs: i64, at: f32, face: u32, base: u32, label_ink: u32, name: String, pill: Option<Div>| {
         let k = ease_out(part(t, at, 0.9));
-        let hgt = (tall * secs as f32 / most * k).max(30. * u);
+        let hgt = (tall * secs as f32 / most * k).max(44. * u);
+        // (Its hours stay on the bar: in short, and smaller, where the whole words are wider than it.)
+        let n = num(hours(secs));
+        let across = |s: &str| wide(s, 22. * u, FontWeight::BOLD, window);
+        let mut label = r.i18n.tv("rc.game.hours", &[("n", &n)]);
+        if across(&label) > bar_w - 14. * u {
+            label = r.i18n.tv("rc.hoursShort", &[("n", &n)]);
+        }
+        let label_size = 22. * u * ((bar_w - 14. * u) / across(&label).max(1.)).min(1.);
         div()
             .flex()
             .flex_col()
@@ -1134,7 +1160,7 @@ fn compare(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32) -> AnyElemen
                 16. * u,
                 if base == face { 0. } else { 6. * u },
                 div().w(px(bar_w)).h(px(hgt)).pt(px(14. * u)).flex().justify_center().child(
-                    div().opacity(part(t, at + 0.5, 0.3)).child(words(r.i18n.tv("rc.game.hours", &[("n", &num(hours(secs)))]), 22. * u, FontWeight::BOLD, c(label_ink)).whitespace_nowrap()),
+                    div().opacity(part(t, at + 0.5, 0.3)).child(words(label, label_size, FontWeight::BOLD, c(label_ink)).whitespace_nowrap()),
                 ),
             ))
             .child(words(name, 16. * u, FontWeight::SEMIBOLD, c(pal::MUTED)))
@@ -1372,6 +1398,8 @@ fn clock(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32) -> AnyElement 
         12..=17 => "rc.s.clock.day",
         _ => "rc.s.clock.evening",
     };
+    // The hours the words speak of are the lit ones: the night's when they say night, else the busiest.
+    let night = is_night(peak);
     let land = on_beat(x, 0.6);
     let size = (h * 0.68).min(w * 0.4);
     let grown: Vec<f32> = (0..24).map(|i| ease_out(part(t, land + i as f32 * 0.04, 0.6))).collect();
@@ -1390,7 +1418,7 @@ fn clock(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32) -> AnyElement 
                     pb.move_to(point(px(cx0 + from * a.cos()), px(cy0 + from * a.sin())));
                     pb.line_to(point(px(cx0 + to * a.cos()), px(cy0 + to * a.sin())));
                     if let Ok(path) = pb.build() {
-                        window.paint_path(path, c(if *v >= most * 0.6 { pal::FACE } else { pal::RAISED2 }));
+                        window.paint_path(path, c(if if night { is_night(i) } else { *v >= most * 0.6 } { pal::FACE } else { pal::RAISED2 }));
                     }
                 }
             },

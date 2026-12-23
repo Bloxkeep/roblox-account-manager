@@ -122,7 +122,7 @@ pub(crate) fn ring_bee(p: &mut Pen, t: f32, r: f32, front: bool) {
     }
     for (i, &(ang, s)) in [(130f32, 0.2f32), (170., 0.24), (200., 0.16)].iter().enumerate() {
         let a = ang.to_radians();
-        daisy(p, a.cos() * r * 1.12, a.sin() * r * 1.12, r * s, t * 0.2 + i as f32, ow, [0xffffff, 0xffb3cf, 0xffffff][i], 0xf5b02e);
+        daisy(p, a.cos() * r * 1.12, a.sin() * r * 1.12, r * s, super::rings_a::sway(t, i) + i as f32, ow, [0xffffff, 0xffb3cf, 0xffffff][i], 0xf5b02e);
     }
     honeycomb(p, r * 0.84, -r * 0.82, r * 0.16, ow);
     honeycomb(p, r * 1.1, -r * 0.66, r * 0.13, ow);
@@ -191,7 +191,7 @@ pub(crate) fn ring_rainbow(p: &mut Pen, t: f32, r: f32, front: bool) {
 // ======================= Donut =======================
 pub(crate) const SPRK: [u32; 5] = [0xff5a8a, 0x4fc3f7, 0xf5c933, 0x7ad35b, 0xffffff];
 
-pub(crate) fn ring_donut(p: &mut Pen, t: f32, r: f32, front: bool) {
+pub(crate) fn ring_donut(p: &mut Pen, _t: f32, r: f32, front: bool) {
     let ow = r * 0.03;
     if !front {
         return;
@@ -215,9 +215,9 @@ pub(crate) fn ring_donut(p: &mut Pen, t: f32, r: f32, front: bool) {
     p.line(&inner, ow, RIM, 1.);
     p.line(&arc(r * 1.17, 200f32.to_radians(), 250f32.to_radians(), 12, 0., 0.), r * 0.03, 0xffc4d9, 1.);
     for i in 0..28u32 {
-        let a = hash01(i + 3) * TAU + t * 0.15;
+        let a = hash01(i + 3) * TAU;
         let rr = r * (1.07 + 0.13 * hash01(i + 9));
-        let rot = hash01(i + 17) * TAU + t * 0.15;
+        let rot = hash01(i + 17) * TAU;
         let (x, y) = (a.cos() * rr, a.sin() * rr);
         let (dx, dy) = (rot.cos() * r * 0.04, rot.sin() * r * 0.04);
         p.line(&[(x - dx, y - dy), (x + dx, y + dy)], r * 0.032, SPRK[i as usize % 5], 1.);

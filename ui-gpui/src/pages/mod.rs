@@ -11,6 +11,7 @@ pub mod extras;
 pub mod farm;
 pub mod farm_hub;
 pub mod find;
+pub mod first;
 pub mod avatar;
 pub mod friends;
 pub mod preset_form;

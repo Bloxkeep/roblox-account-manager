@@ -96,6 +96,8 @@ pub const T_GROUP: f32 = 18.;
 pub const T_FIG: f32 = 22.;
 pub const T_TITLE: f32 = 30.;
 pub const T_STAGE: f32 = 28.;
+/// The headline of a screen that is the whole window (the first run's).
+pub const T_SHOW: f32 = 40.;
 
 /// Corners, px.
 pub const R_S: f32 = 8.;
@@ -918,19 +920,13 @@ pub fn group_of(id: &str) -> Option<&'static str> {
         .or_else(|| crate::theme_table::RETIRED.iter().find(|(r, _)| *r == id).map(|(_, g)| *g))
 }
 
-/// A picture's file, built into the program: Bloxkeep's own (the profile's rooms among them), else one of the web page's (an SVG gzipped by build.rs).
+/// A picture's file, built into the program: Bloxkeep's own, else one of the web page's (an SVG gzipped by build.rs).
 pub fn scene_bytes(name: &str) -> Option<&'static [u8]> {
     match name {
         "scene-music.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-music.svg"))),
         "scene-garden.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-garden.svg"))),
         "scene-skies.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-skies.svg"))),
         "scene-candies.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/scene-candies.svg"))),
-        "room-closet.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/room-closet.svg"))),
-        "room-bedroom.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/room-bedroom.svg"))),
-        "room-gaming.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/room-gaming.svg"))),
-        "room-library.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/room-library.svg"))),
-        "room-cafe.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/room-cafe.svg"))),
-        "room-greenhouse.svg" => Some(include_bytes!(concat!(env!("OUT_DIR"), "/scenes/room-greenhouse.svg"))),
         "scene-galaxy.jpg" => Some(include_bytes!("../assets/scenes/scene-galaxy.jpg")),
         "scene-snowcottage.jpg" => Some(include_bytes!("../assets/scenes/scene-snowcottage.jpg")),
         "scene-duskisland.jpg" => Some(include_bytes!("../assets/scenes/scene-duskisland.jpg")),

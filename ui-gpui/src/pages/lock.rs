@@ -13,6 +13,7 @@ use crate::{kit::*, shell::Root, theme::*};
 use crate::ask::answer;
 
 mod garland;
+mod season_card;
 
 #[derive(Default)]
 pub struct Data {
@@ -30,7 +31,7 @@ pub struct Data {
     noes: u32,
     refused: u32,
     /// An update found before the unlock: taken (the screen shows it installing) or left for later. None until decided.
-    updating: Option<bool>,
+    pub(super) updating: Option<bool>,
     /// This screen played the opening (below): its card stands as it is, with no second entrance.
     opened: std::cell::Cell<bool>,
 }
@@ -91,7 +92,17 @@ fn opening_ms(root: &Root, window: &Window) -> Option<f32> {
 /// The opening plays on this screen now (or is about to, under the window's start logo): it brings in everything on it
 /// itself, so the page isn't faded in as well (kit::app_in).
 pub fn opening_plays(root: &Root) -> bool {
-    up(root) && mode(root) != Mode::Pick && root.lock.updating != Some(true) && !OPENING_OVER.load(std::sync::atomic::Ordering::Relaxed)
+    up(root) && !super::first::up(root) && mode(root) != Mode::Pick && root.lock.updating != Some(true) && !OPENING_OVER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The card shown has a season's things hung on it.
+pub fn decorated(r: &Root) -> bool {
+    up(r) && super::first::has_password(r) && !super::deco::season::today().lock.is_empty()
+}
+
+/// The opening is over with for this run: the first run's screens (first.rs) come in their own way.
+pub fn opening_past() {
+    OPENING_OVER.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn out_back(t: f32) -> f32 {
@@ -133,7 +144,7 @@ fn edge_bricks(w: f32, h: f32) -> Vec<(f32, f32, f32, u32)> {
 }
 
 /// The lock screen at `ms` of the opening: `lines` are the card's lines under the logo.
-fn opening(layer: Div, lines: Vec<AnyElement>, sign: Div, ms: f32, window: &Window) -> AnyElement {
+fn opening(layer: Div, lang: Option<Div>, lines: Vec<AnyElement>, sign: Div, ms: f32, window: &Window) -> AnyElement {
     const W: f32 = 456.;
     let h = CARD_H.with(|c| c.get());
     // The logo: up to its place (a little past it, then back) and back to its own size, from .12 s for .7 s.
@@ -207,7 +218,7 @@ fn opening(layer: Div, lines: Vec<AnyElement>, sign: Div, ms: f32, window: &Wind
         card = card.child(div().w_full().flex().flex_col().items_center().relative().top(px((1. - e) * 12.)).opacity(e).child(line));
     }
     let late = ((ms - 450.) / 500.).clamp(0., 1.);
-    layer.child(middle(card)).child(sign.opacity(late)).into_any_element()
+    layer.child(middle(card)).child(sign.opacity(late)).children(lang).into_any_element()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -268,7 +279,7 @@ pub fn settle(r: &mut Root, cx: &mut Context<Root>) {
 }
 
 /// A command of this screen's; the app's refusal is said as a notice.
-fn run(r: &mut Root, cmd: Cmd, cx: &mut Context<Root>) {
+pub(super) fn run(r: &mut Root, cmd: Cmd, cx: &mut Context<Root>) {
     let Some(link) = r.link.clone() else { return };
     let rx = link.typed::<()>(cmd);
     cx.spawn(async move |this, cx| {
@@ -310,6 +321,7 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     } else if pw.is_empty() {
         return refuse(r, "lock.empty", 1, cx);
     }
+    let first = create && super::first::stage(r) == Some(super::first::Stage::Password);
     let name = if adding(r) { r.vault_name.read(cx).value().to_string() } else { String::new() };
     r.lock.busy = true;
     typed(r);
@@ -321,7 +333,12 @@ pub fn submit(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             r.lock.busy = false;
             match answer {
                 // The app's state, with the vault open (it sends it again as it goes on loading).
-                Ok(Ok(state)) => r.set_state(state.into(), window, cx),
+                Ok(Ok(state)) => {
+                    if first {
+                        super::first::vault_made();
+                    }
+                    r.set_state(state.into(), window, cx)
+                }
                 Ok(Err(why)) => {
                     r.lock.said = Some(why);
                     r.lock.wrong = 1;
@@ -542,7 +559,7 @@ fn card() -> Div {
 /// The card's ground: the panel's fill, and on a theme that frosts its picture the frosted picture under it with what
 /// the card's words need of the theme's ground (scene::frost_lazy). The fill alone, thin on a custom theme at a low
 /// fade, let the sharp picture through behind the words (over a light wallpaper).
-fn card_ground(card: Div) -> Div {
+pub(super) fn card_ground(card: Div) -> Div {
     if !crate::theme::frosted() {
         return card.bg(c(PANEL));
     }
@@ -668,36 +685,41 @@ fn language_lines(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
 
 pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     let mode = mode(root);
+    // The first run's password step (first.rs): the same card, its words beside it where there is room.
+    let first = mode == Mode::Create && super::first::up(root);
+    let beside = first && super::first::words_beside(window);
     // (The language step has the languages in its card: no switch in the corner over it.)
-    let asking = asks_language(root, mode);
+    let asking = !first && asks_language(root, mode);
     // The opening plays on the first password screen only (not over the vault picker, nor an update installing).
-    let intro = if mode == Mode::Pick || root.lock.updating == Some(true) { None } else { opening_ms(root, window) };
+    let intro = if first || mode == Mode::Pick || root.lock.updating == Some(true) { None } else { opening_ms(root, window) };
     let layer = match intro {
         // (The dots come up .1 s after the card starts, over .6 s; the language switch with the last lines.)
         Some(ms) => div()
             .size_full()
             .relative()
-            .child(div().absolute().top_0().left_0().size_full().opacity(((ms - 100.) / 600.).clamp(0., 1.)).child(dots()))
-            .when(!asking, |d| d.child(lang_switch(root, cx).opacity(((ms - 450.) / 500.).clamp(0., 1.)))),
-        None => div().size_full().relative().child(dots()).when(!asking, |d| d.child(lang_switch(root, cx))),
+            .child(div().absolute().top_0().left_0().size_full().opacity(((ms - 100.) / 600.).clamp(0., 1.)).child(dots())),
+        None => div().size_full().relative().child(dots()),
     };
+    // (Put down last: in a narrow window the season's flowers and lanterns reach the corner, and lay over its words.)
+    let lang = (!asking && !first).then(|| lang_switch(root, cx).opacity(intro.map_or(1., |ms| ((ms - 450.) / 500.).clamp(0., 1.))));
     let v = vaults(root);
     let current = v.current.as_deref().unwrap_or_default();
     if mode == Mode::Pick {
         return layer
             .when(!current.is_empty(), |d| d.child(back(root, Cmd::CloseVaultPicker, cx)))
             .child(middle(picker(root, window, cx)))
+            .children(lang)
             .into_any_element();
     }
     let adding = adding(root);
     let layer = layer.when(adding, |d| d.child(back(root, Cmd::CancelAddVault, cx)));
     if root.lock.updating == Some(true) {
-        return layer.child(middle(update(root, window, cx))).child(signature(root, cx)).into_any_element();
+        return layer.child(middle(update(root, window, cx))).child(signature(root, cx)).children(lang).into_any_element();
     }
 
     if asking {
         let lines = language_lines(root, cx);
-        return finish(root, layer, lines, intro, window, cx);
+        return finish(root, layer, lang, lines, intro, window, cx);
     }
     let create = mode == Mode::Create;
     let busy = root.lock.busy;
@@ -776,7 +798,10 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
                 .into_any_element(),
         );
     }
-    lines.push(
+    if beside {
+        lines.push(div().h(px(28.)).into_any_element());
+    }
+    lines.extend((!beside).then(|| {
         div()
             .mt(px(22.))
             .text_size(px(T_STAGE))
@@ -784,9 +809,9 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
             .font_weight(FontWeight::BOLD)
             .text_center()
             .child(root.tr(if adding { "vault.newTitle" } else if create { "lock.createTitle" } else { "lock.unlockTitle" }))
-            .into_any_element(),
-    );
-    lines.push(
+            .into_any_element()
+    }));
+    lines.extend((!beside).then(|| {
         div()
             .mt(px(8.))
             .mb(px(if notice.is_some() { 14. } else { 26. }))
@@ -795,8 +820,8 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
             .text_color(c(TEXT_2))
             .text_center()
             .child(plain(root.tr(if adding { "vault.newText" } else if create { "lock.createText" } else { "lock.unlockText" })))
-            .into_any_element(),
-    );
+            .into_any_element()
+    }));
     if let Some(n) = notice {
         lines.push(div().mb(px(24.)).px(px(12.)).py(px(9.)).rounded(px(R_M)).bg(ca(WHITE, 0.04)).text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).text_center().child(n).into_any_element());
     }
@@ -867,11 +892,12 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
             .gap(px(8.))
             .map(|d| if busy { d.opacity(0.75).child(spinner(15., c(INK))) } else { d.cursor_pointer().hover(|d| d.bg(c(FACE_HI))).active(|d| d.bg(c(FACE_DOWN))) })
             .on_click(cx.listener(|r, _, window, cx| submit(r, window, cx)))
-            .child(root.tr(if create { "lock.create" } else { "lock.unlock" })),
+            .child(root.tr(if first { "lock.langGo" } else if create { "lock.create" } else { "lock.unlock" })),
     )
     .into_any_element());
     // Set up: a backup instead. Unlock: a backup (a forgotten master password can't be recovered) or another vault.
-    if !screen_lock && !adding {
+    // (The first run has it on its welcome.)
+    if !screen_lock && !adding && !first {
         lines.push(
             div()
                 .mt(px(22.))
@@ -920,14 +946,24 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
         });
     }
 
-    finish(root, layer, lines, intro, window, cx)
+    if first {
+        let card = filled(root, lines, window);
+        return super::first::beside(root, card, window, cx);
+    }
+    finish(root, layer, lang, lines, intro, window, cx)
 }
 
 /// The card with its lines on the screen: the opening while it plays, else the card as it stands (or coming in).
-fn finish(root: &Root, layer: Div, lines: Vec<AnyElement>, intro: Option<f32>, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+fn finish(root: &Root, layer: Div, lang: Option<Div>, lines: Vec<AnyElement>, intro: Option<f32>, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     if let Some(ms) = intro {
-        return opening(layer, lines, signature(root, cx), ms, window);
+        return opening(layer, lang, lines, signature(root, cx), ms, window);
     }
+    let box_ = filled(root, lines, window);
+    layer.child(middle(box_)).child(signature(root, cx)).children(lang).into_any_element()
+}
+
+/// The card, its logo and its lines, coming in.
+fn filled(root: &Root, lines: Vec<AnyElement>, window: &mut Window) -> Div {
     // The screen that played the opening stands as it is (the page's .opened: no second entrance once it is over).
     // Any later one (after a lock): the logo pops out, and the lines under it come in one after another.
     let mut box_ = if root.lock.opened.get() {
@@ -940,7 +976,7 @@ fn finish(root: &Root, layer: Div, lines: Vec<AnyElement>, intro: Option<f32>, w
         let line = div().w_full().flex().flex_col().items_center().child(line);
         box_ = if root.lock.opened.get() { box_.child(line) } else { box_.child(line_in("lock-line", i.min(6), line)) };
     }
-    layer.child(middle(box_)).child(signature(root, cx)).into_any_element()
+    box_
 }
 
 /// An update found before the unlock, installing: its bar, and the way to unlock now instead (Lock.tsx's lock-update).

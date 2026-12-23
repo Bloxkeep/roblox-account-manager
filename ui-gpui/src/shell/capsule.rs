@@ -141,7 +141,27 @@ const ROLL_DUR: f32 = 0.42;
 const LEAD_ZERO: f32 = 0.28;
 
 /// The figures' own colours, here and on the bar's tags: CPU, RAM, GPU, then a fourth.
-pub(super) const TONES: [u32; 4] = [0x4db8ff, 0xb388ff, 0x3ddc84, 0xffb547];
+const TONES: [u32; 4] = [0x4db8ff, 0xb388ff, 0x3ddc84, 0xffb547];
+
+/// A light theme's pill of glass where the picture behind it is at its darkest (dark reds and greens under it).
+const PILL_LIGHT: u32 = 0xb4adad;
+
+/// Figure `i`'s tag: its colour, faint.
+pub(super) fn tag(i: usize) -> Hsla {
+    Hsla { a: 0.2, ..c(TONES[i % TONES.len()]) }
+}
+
+/// Figure `i`'s colour, dark or light enough for its small name to read on its own tag, whatever the theme.
+pub(super) fn tone(i: usize) -> Hsla {
+    let under = if crate::theme::light() {
+        // (Or the window's own ground through the glass, where that is darker still: Retro's teal.)
+        let (glass, own) = (gpui_kit::rgb(PILL_LIGHT).into(), crate::theme::over(gpui_kit::hsla(0., 0., 1., 0.38), Hsla { a: 1., ..c(GROUND) }));
+        if crate::theme::lightness(own) < crate::theme::lightness(glass) { own } else { glass }
+    } else {
+        Hsla { a: 1., ..c(PANEL) }
+    };
+    crate::kit::readable(Hsla { a: 1., ..tag(i) }, crate::theme::over(tag(i), under))
+}
 
 /// `text` drawn with its changed digits rolling (`key` is the figure's own; one row high, `h`). Its digits sit close
 /// as the font sets them; whoever draws it keeps the room it stands in the same.
@@ -270,8 +290,8 @@ impl Root {
         let open: Vec<AccountDto> = self.accounts_in(cx).iter().filter(|a| pages::accounts::is_local(a)).cloned().collect();
         let since = open.iter().filter_map(|a| a.since()).min();
         let ram_of = |id: &str| m.accounts.iter().find(|x| x.id == id).map(|x| x.ram_mb as f64);
-        let gauge = |name: &str, pct: f64, tone: u32| {
-            let col = if pct >= LOAD_FULL { c(BAD) } else if pct >= LOAD_BUSY { c(WARN) } else { c(tone) };
+        let gauge = |name: &str, pct: f64, tone: Hsla| {
+            let col = if pct >= LOAD_FULL { c(BAD) } else if pct >= LOAD_BUSY { c(WARN) } else { tone };
             div()
                 .flex()
                 .flex_col()
@@ -303,9 +323,9 @@ impl Root {
                 .flex_none()
                 .gap(px(14.))
                 .mt(px(4.))
-                .child(gauge("CPU", m.pc_cpu_pct.unwrap_or(0.), TONES[0]))
-                .child(gauge("RAM", f64::from(m.used_pct), TONES[1]))
-                .when_some(gpu, |d, g| d.child(gauge("GPU", g, TONES[2]))),
+                .child(gauge("CPU", m.pc_cpu_pct.unwrap_or(0.), tone(0)))
+                .child(gauge("RAM", f64::from(m.used_pct), tone(1)))
+                .when_some(gpu, |d, g| d.child(gauge("GPU", g, tone(2)))),
         );
         let rows = left_rows(open.len(), self.fly.view_h());
         let mut list = div().px(px(14.)).flex().flex_col().gap(px(ROW_GAP)).pb(px(ROW_GAP));
@@ -323,7 +343,7 @@ impl Root {
                 None => a.game().and_then(|g| g.icon_url.clone()).filter(|u| !u.is_empty()).and_then(|u| images::pic_at(&u, 106., 60., cx)),
             };
             let samples = RAM_HISTORY.with(|h| h.borrow().get(&a.id).map(|(_, s)| s.iter().copied().collect::<Vec<f32>>()).unwrap_or_default());
-            let tone = c(TONES[i % TONES.len()]);
+            let tone = tone(i);
             let ram = ram_of(&a.id).map(pages::accounts::mb_text).unwrap_or_default();
             let (front, close) = (a.id.clone(), a.id.clone());
             list = list.child(

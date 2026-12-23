@@ -170,6 +170,29 @@ pub fn logo(size: f32, window: &Window) -> ImageSource {
     }
 }
 
+/// The logo at `dots` pixels a side in the middle of a larger, empty square, so it can be turned without losing its
+/// corners, and how many times larger that is.
+pub fn logo_roomy(dots: u32) -> Option<(Arc<RenderImage>, f32)> {
+    thread_local! {
+        static KEPT: RefCell<Option<((u32, &'static str), Arc<RenderImage>)>> = const { RefCell::new(None) };
+    }
+    let key = (dots, crate::pages::deco::season::today().lock);
+    let edge = dots * 3 / 14;
+    let side = dots + 2 * edge;
+    let share = side as f32 / dots as f32;
+    if let Some(pic) = KEPT.with(|k| k.borrow().as_ref().filter(|(at, p)| *at == key && !crate::images::made_lost(p)).map(|(_, p)| p.clone())) {
+        return Some((pic, share));
+    }
+    let logo = image::RgbaImage::from_raw(dots, dots, draw(logo_file(), dots)?.as_bytes(0)?)?;
+    let mut room = image::RgbaImage::new(side, side);
+    image::imageops::replace(&mut room, &logo, edge as i64, edge as i64);
+    let pic = crate::images::made("logo", RenderImage::new(vec![image::Frame::new(room)]));
+    if let Some((_, old)) = KEPT.with(|k| k.borrow_mut().replace((key, pic.clone()))) {
+        RETIRED.with(|r| r.borrow_mut().push(old));
+    }
+    Some((pic, share))
+}
+
 /// The logo's blocks alone (no tile) in a box of `side` logical px, as `mark` draws the whole logo: for the rail.
 pub fn blocks(side: f32) -> impl IntoElement {
     let back = back_block();

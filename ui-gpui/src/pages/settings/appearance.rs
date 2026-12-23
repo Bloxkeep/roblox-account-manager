@@ -212,7 +212,7 @@ fn apply_code(r: &mut Root, cx: &mut Context<Root>) {
 }
 
 /// A theme picked: shown at once, then sent.
-fn pick(r: &mut Root, id: &str, cx: &mut Context<Root>) {
+pub(crate) fn pick(r: &mut Root, id: &str, cx: &mut Context<Root>) {
     r.settings.look.picked = Some((id.to_string(), Instant::now()));
     match id {
         "custom" => {
@@ -429,9 +429,75 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
             cx.notify();
         }),
     ));
+    more.push(row(root.tr("set.pet"), Some(root.tr("set.petDesc")), switch("s-pet", crate::pet::on(), cx, |_, on, cx| {
+        crate::pet::set_on(on);
+        cx.notify();
+    })));
+    if crate::pet::on() {
+        more.push(row(root.tr("set.petWho"), None, pets(cx)));
+    }
     more.push(super::fold(root, cx, "effects", root.tr("set.effects"), Some(root.tr("set.effectsDesc")), None, effects));
     let library = div().flex().flex_col().gap(px(8.)).child(theme_head).child(super::rows_card(rows));
     columns(wide, vec![library], vec![super::section("globe", root.tr("set.g.app"), more)])
+}
+
+/// The pets there are, each to be let out or put away.
+fn pets(cx: &mut Context<Root>) -> Div {
+    let out = crate::pet::out();
+    div().flex().flex_wrap().justify_end().gap(px(8.)).children(crate::pet::kinds().map(|k| {
+        let on = out.contains(&k);
+        hot(("s-pet-kind", k))
+            .relative()
+            .w(px(92.))
+            .pt(px(6.))
+            .pb(px(8.))
+            .rounded(px(R_M))
+            .border_1()
+            .border_color(if on { c(FACE) } else { ca(WHITE, 0.14) })
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .cursor_pointer()
+            .child(canvas(|_, _, _| (), move |b, _, window, _| crate::pet::portrait(k, b, window)).w_full().h(px(70.)))
+            .child(div().w_full().px(px(6.)).text_center().truncate().text_size(px(T_S)).text_color(if on { c(TEXT) } else { c(TEXT_2) }).child(crate::pet::name(k)))
+            .when(on, |d| d.child(tick_mark(18.).absolute().top(px(5.)).right(px(5.))))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                crate::pet::set_out(k, !on);
+                cx.notify();
+            }))
+    }))
+}
+
+/// A little window of the theme; `half` is one of Sync with Windows' two: its own whole window in half the tile (cut
+/// out of a whole one, the split went through the title line and left the dark half a lone bar, review 7.2).
+pub(crate) fn mini(p: &Palette, half: bool, (w, h): (u32, u32), cx: &mut Context<Root>) -> Div {
+    let mut ground = div().absolute().inset_0().bg(p.get(GROUND));
+    if let Some(b) = &p.backdrop {
+        let pic = crate::scene::thumb(&b.file, b.under, b.veil, w, h, cx);
+        ground = div()
+            .absolute()
+            .inset_0()
+            .bg(b.under)
+            .when_some(pic, |d, pic| d.child(img(ImageSource::Render(pic)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
+            .child(div().absolute().inset_0().bg(b.wash));
+    }
+    div()
+        .absolute()
+        .inset_0()
+        .child(ground)
+        .child(
+            div()
+                .absolute()
+                .left(px(if half { 8. } else { 12. }))
+                .right(px(if half { 8. } else { 12. }))
+                .top(px(12.))
+                .bottom(px(12.))
+                .rounded(px(7.))
+                .bg(p.get(PANEL))
+                .child(div().absolute().left(px(10.)).top(px(11.)).w(px(if half { 34. } else { 58. })).h(px(4.)).rounded_full().bg(p.get(TEXT)))
+                .child(div().absolute().left(px(10.)).top(px(25.)).w(px(if half { 24. } else { 34. })).h(px(12.)).rounded_full().bg(p.get(FACE))),
+        )
 }
 
 /// A theme's tile: a small window in its colours (its picture behind), a line of words and its accent, its name under.
@@ -439,47 +505,17 @@ pub(crate) fn tile(root: &Root, id: &'static str, i: usize, on: bool, uses: Opti
     let tile_h = (tile_w * 0.507).round();
     let scale = crate::kit::screen_scale();
     let (w, h) = ((tile_w * scale).round() as u32, (tile_h * scale).round() as u32);
-    // A little window of the theme; `half` is one of Sync with Windows' two: its own whole window in half the tile (cut
-    // out of a whole one, the split went through the title line and left the dark half a lone bar, review 7.2).
-    let mini = |p: &Palette, half: bool, cx: &mut Context<Root>| -> Div {
-        let mut ground = div().absolute().inset_0().bg(p.get(GROUND));
-        if let Some(b) = &p.backdrop {
-            let pic = crate::scene::thumb(&b.file, b.under, b.veil, w, h, cx);
-            ground = div()
-                .absolute()
-                .inset_0()
-                .bg(b.under)
-                .when_some(pic, |d, pic| d.child(img(ImageSource::Render(pic)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
-                .child(div().absolute().inset_0().bg(b.wash));
-        }
-        div()
-            .absolute()
-            .inset_0()
-            .child(ground)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(if half { 8. } else { 12. }))
-                    .right(px(if half { 8. } else { 12. }))
-                    .top(px(12.))
-                    .bottom(px(12.))
-                    .rounded(px(7.))
-                    .bg(p.get(PANEL))
-                    .child(div().absolute().left(px(10.)).top(px(11.)).w(px(if half { 34. } else { 58. })).h(px(4.)).rounded_full().bg(p.get(TEXT)))
-                    .child(div().absolute().left(px(10.)).top(px(25.)).w(px(if half { 24. } else { 34. })).h(px(12.)).rounded_full().bg(p.get(FACE))),
-            )
-    };
     let picture = match id {
         "system" => div()
             .absolute()
             .inset_0()
-            .child(div().absolute().left_0().top_0().bottom_0().w(relative(0.5)).overflow_hidden().child(mini(&palette_of("light"), true, cx)))
-            .child(div().absolute().right_0().top_0().bottom_0().w(relative(0.5)).overflow_hidden().child(mini(&palette_of("dark"), true, cx))),
+            .child(div().absolute().left_0().top_0().bottom_0().w(relative(0.5)).overflow_hidden().child(mini(&palette_of("light"), true, (w, h), cx)))
+            .child(div().absolute().right_0().top_0().bottom_0().w(relative(0.5)).overflow_hidden().child(mini(&palette_of("dark"), true, (w, h), cx))),
         "custom" => {
             let ct = custom_now(root);
-            mini(&custom_palette(&ct), false, cx)
+            mini(&custom_palette(&ct), false, (w, h), cx)
         }
-        _ => mini(&palette_of(id), false, cx),
+        _ => mini(&palette_of(id), false, (w, h), cx),
     };
     // (Its painting: got when it is picked, the old picture showing until then.)
     let painting = palette_of(id).backdrop.and_then(|b| crate::effect::painting(&b.file)).filter(|_| id != "custom");

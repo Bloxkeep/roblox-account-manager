@@ -1,5 +1,6 @@
-//! Paint only in the card's padding. No hitbox, timer per bulb or decoded frames.
-use crate::pages::deco::{Pen, rings_a, rings_b, season};
+//! The string of lights round the card, in winter and at Christmas; the other seasons have their own (season_card.rs).
+//! No hitbox, timer per bulb or decoded frames.
+use crate::pages::deco::{Pen, rings_b, season};
 use gpui_kit::{prelude::*, *};
 use std::{
     f32::consts::{FRAC_PI_2, TAU},
@@ -7,8 +8,16 @@ use std::{
     time::Duration,
 };
 
-pub(super) fn layer(progress: f32) -> impl IntoElement {
+pub(super) fn layer(progress: f32) -> AnyElement {
     let event = season::today().lock;
+    let own = super::season_card::layer(event, progress);
+    if !matches!(event, "xmas" | "winter") {
+        return own.into_any_element();
+    }
+    div().absolute().inset_0().child(lights(event, progress)).child(own).into_any_element()
+}
+
+fn lights(event: &'static str, progress: f32) -> AnyElement {
     let light = crate::theme::light();
     canvas(
         |_, _, _| (),
@@ -23,37 +32,23 @@ pub(super) fn layer(progress: f32) -> impl IntoElement {
                 &mut Pen {
                     w: window,
                     o: b.origin,
-                    scene: false,
                 },
                 w,
                 h,
-                event,
                 progress,
                 light,
             );
             window.paint_live(
                 Rc::new(move |window, cx| {
                     let t = crate::motion::clock(cx);
-                    let mut p = Pen {
-                        w: window,
-                        o: b.origin,
-                        scene: false,
-                    };
-                    paint(
-                        &mut p,
-                        w,
-                        h,
-                        &wire,
-                        event,
-                        progress,
-                        t.unwrap_or_default(),
-                        light,
-                    );
+                    let t0 = t.unwrap_or_default();
+                    // (The bulbs of the foot hang under the card's edge.)
+                    window.past_the_clip(|window| paint(&mut Pen { w: window, o: b.origin }, w, h, &wire, event, progress, t0, light));
                     if t.is_some()
                         && progress >= 1.
                         && (window.is_visible() || cfg!(feature = "shot"))
                     {
-                        crate::motion::ask_after(window, Duration::from_millis(33), cx);
+                        crate::motion::ask_after(window, Duration::from_nanos(1_000_000_000 / 60), cx);
                     }
                 }),
                 cx,
@@ -62,6 +57,7 @@ pub(super) fn layer(progress: f32) -> impl IntoElement {
     )
     .absolute()
     .inset_0()
+    .into_any_element()
 }
 
 fn edge(w: f32, h: f32, side: usize, u: f32) -> (f32, f32) {
@@ -77,14 +73,7 @@ fn edge(w: f32, h: f32, side: usize, u: f32) -> (f32, f32) {
     }
 }
 
-fn festive(key: &str) -> bool {
-    matches!(
-        key,
-        "xmas" | "tet" | "midautumn" | "party" | "valentine" | "halloween"
-    )
-}
-
-fn cable(p: &mut Pen, w: f32, h: f32, key: &str, progress: f32, light: bool) -> Vec<(f32, f32)> {
+fn cable(p: &mut Pen, w: f32, h: f32, progress: f32, light: bool) -> Vec<(f32, f32)> {
     let mut wire = Vec::with_capacity(4 * (37 + 9));
     for (i, (cx, cy)) in [
         (w - 24., 24.),
@@ -101,13 +90,12 @@ fn cable(p: &mut Pen, w: f32, h: f32, key: &str, progress: f32, light: bool) -> 
             wire.push((cx + 22. * a.cos(), cy + 22. * a.sin()));
         }
     }
-    let alpha = if festive(key) { 1. } else { 0.66 };
-    p.line(&wire, 1.65, 0x182433, progress * alpha * 0.8);
+    p.line(&wire, 1.65, 0x182433, progress * 0.8);
     p.line(
         &wire,
         0.8,
         if light { 0x806846 } else { 0xffdb97 },
-        progress * alpha * 0.58,
+        progress * 0.58,
     );
     wire
 }
@@ -123,30 +111,25 @@ fn paint(
     light: bool,
 ) {
     let palette = match key {
-        "tet" => [0xff5143, 0xffcf48, 0xff7a38, 0xffdf66],
-        "midautumn" => [0xffc047, 0xff7046, 0xffe796, 0xffaa4b],
-        "party" => [0xffde74, 0xbe91ff, 0xffad45, 0xfff1af],
-        "halloween" => [0xff8b16, 0xb087ff, 0xffbc3c, 0xcd8dff],
-        "valentine" => [0xff6388, 0xffb4d1, 0xff7276, 0xffe2bc],
-        "sakura" => [0xff88a8, 0xffdfbe, 0xffadd9, 0x90edbe],
-        "summer" => [0x31e2e1, 0xffca48, 0xff9752, 0x81ebff],
-        "autumn" => [0xf89342, 0xffc943, 0xff7551, 0xffdf85],
         "winter" => [0x6dc9ff, 0xebfbff, 0x77e7dd, 0xd7c7ff],
         _ => [0xff554c, 0xffcf51, 0x38e69d, 0x73cfff],
     };
-    let festive = festive(key);
-    around_logo(p, w * 0.5, key, t, progress, light, palette);
+    around_logo(p, w * 0.5, t, progress, light);
     for side in 0..4 {
         let count = if side % 2 == 0 {
             9
         } else {
             ((h - 48.) / 47.).round().clamp(4., 14.) as usize
         };
-        let (dx, dy) = [(0., 1.), (-1., 0.), (0., -1.), (1., 0.)][side];
+        // They all hang down: beside the wire, on a short lead, where it goes down the card's sides.
+        let (dx, dy, lead) = [(0., 1., 0.), (0., 1., -5.), (0., 1., 0.), (0., 1., 5.)][side];
         for j in 0..count {
-            let u = (j as f32 + 0.5) / count as f32;
-            let (ax, ay) = edge(w, h, side, u);
             let i = side * 17 + j;
+            // (Put up by hand: never quite as far apart.)
+            let off = 0.5 + 0.44 * (((i as f32 * 12.9898).sin() * 43_758.547).fract().abs() - 0.5);
+            let u = (j as f32 + off) / count as f32;
+            let (wx, wy) = edge(w, h, side, u);
+            let (ax, ay) = (wx + lead, wy + lead.abs() * 0.5);
             let phase = i as f32 * 2.39;
             let along = (side as f32 + u) * 0.25;
             let crest = (0.5 + 0.5 * ((t / 6.4 - along) * TAU * 2.).cos()).powi(5);
@@ -155,9 +138,14 @@ fn paint(
             let a = lit * (0.44 + 0.12 * wave + 0.68 * crest).min(1.);
             let hue = palette[i % 4];
             let (x, y) = (ax + dx * 7., ay + dy * 7.);
-            if key != "xmas" && j % 3 == 1 {
-                ornament(p, x, y, key, (i / 3) % 2 == 0, wave, lit, hue);
-            } else if festive {
+            if lead != 0. {
+                p.line(&[(wx, wy), (wx + lead * 0.6, wy + 0.6), (ax, ay + 1.5)], 1.2, if light { 0x6a5638 } else { 0xb08d55 }, lit * 0.9);
+            }
+            if key == "winter" && j % 3 == 1 {
+                let s = 8. * lit;
+                p.glow(x, y, 22., hue, lit * (0.61 + 0.15 * wave));
+                rings_b::flake(p, x, y, s * (0.86 + 0.28 * off), 0.4 * (off - 0.5) + 0.15 * wave, light.then_some(PAPER_SNOW), lit);
+            } else {
                 p.glow(x, y, 27. + 9. * crest, hue, a);
                 p.glow(x, y, 11., hue, a);
                 let capsule = |p: &mut Pen, d: f32, r: f32, l: f32, c, a| {
@@ -175,66 +163,10 @@ fn paint(
                 capsule(p, 7., 6.2, 3., hue, a);
                 capsule(p, 7.2, 3.3, 2.3, 0xfffadd, a * (0.36 + 0.50 * crest));
                 p.dot(x - 0.75, y - 0.8, 1.05, 0xffffff, a);
-            } else {
-                p.glow(ax, ay, 16., hue, 0.68 * a);
-                p.dot(ax, ay, 2.1, hue, a);
-                p.dot(ax, ay, 1.1, 0xffffff, 0.8 * a);
             }
         }
     }
     chase(p, wire, t, progress, palette);
-}
-
-fn ornament(p: &mut Pen, x: f32, y: f32, key: &str, even: bool, wave: f32, a: f32, hue: u32) {
-    let s = 8. * a;
-    if s < 0.5 {
-        return;
-    }
-    let rot = 0.15 * wave;
-    p.glow(x, y, 22., hue, a * (0.61 + rot));
-    match key {
-        "tet" if even => rings_b::round_lantern(p, x, y - s * 1.4, s * 1.5, rot, 0.9, a),
-        "tet" => rings_a::blossom(p, x, y, s, rot, 0.9),
-        "midautumn" if even => rings_b::star_lantern(p, x, y, s * 1.32, rot, 0.9, a),
-        "midautumn" => {
-            p.dot(x, y, s, 0xffbf55, a);
-            p.dot(x - 0.6, y - 0.8, s * 0.9, 0xffeba2, a);
-            p.dot(x + 2., y + 2., 1.7, 0xf5c570, a);
-            p.dot(x - 2., y - 3., 1.2, 0xf5c570, a);
-        }
-        "valentine" => rings_a::heart_full(p, x, y, s, 0.8, (0xff4574, 0xff8ea3, 0xffedec), a),
-        "halloween" => rings_a::pumpkin(p, x, y, s * 1.16, a, wave, 0.85, true),
-        "sakura" => rings_b::sakura(p, x, y, s, rot, 0.8),
-        "autumn" => rings_b::leaf(
-            p,
-            x,
-            y,
-            s * 1.25,
-            rot + if even { -0.6 } else { 0.6 },
-            1.,
-            (hue, 0xaa4321),
-            0.75,
-            a,
-        ),
-        "winter" => rings_b::flake(p, x, y, s, rot, 0.7, a),
-        _ => {
-            let sun = key == "summer";
-            for j in 0..8 {
-                let ang = TAU * j as f32 / 8. + rot;
-                let at = |r: f32| (x + ang.cos() * s * r, y + ang.sin() * s * r);
-                p.line(
-                    &[
-                        at(if sun { 0.75 } else { 0.35 }),
-                        at(if sun { 1.05 } else { 1.1 + rot }),
-                    ],
-                    1.5,
-                    if sun { 0xffbf32 } else { hue },
-                    a,
-                );
-            }
-            p.dot(x, y, if sun { s * 0.6 } else { s * 0.25 }, 0xffd552, a);
-        }
-    }
 }
 
 // Keep the logo at its native resolution. Only the painted position moves,
@@ -249,12 +181,23 @@ pub(super) fn mascot(logo: ImageSource, side: f32) -> AnyElement {
             let pic = pic.clone();
             window.paint_live(
                 Rc::new(move |window, cx| {
-                    let mut at = b;
-                    let time = crate::motion::clock(cx).unwrap_or_default();
-                    let dy = -3.2 * (TAU * time / 3.2).sin();
-                    let scale = window.scale_factor();
-                    at.origin.y = px(((f32::from(b.origin.y) + dy) * scale).round() / scale);
-                    let _ = window.paint_image(at, at, Corners::all(px(0.)), pic.clone(), 0, false);
+                    let event = season::today().lock;
+                    let (time, _) = super::season_card::time(cx);
+                    let (turn, now) = super::season_card::logo(event, time, b);
+                    let mut at = Bounds::new(b.origin + now.origin.map(px), now.size.map(px));
+                    window.past_the_clip(|window| {
+                        if turn == 0. && at.size == b.size {
+                            let scale = window.scale_factor();
+                            at.origin = at.origin.map(|v| px((f32::from(v) * scale).round() / scale));
+                            let _ = window.paint_image(at, at, Corners::all(px(0.)), pic.clone(), 0, false);
+                        } else if let Some((roomy, share)) = crate::crisp::logo_roomy(pic.size(0).width.0 as u32) {
+                            // (Turned or pressed, off the pixel grid: a picture with room for its corners.)
+                            at.origin -= point(at.size.width * ((share - 1.) / 2.), at.size.height * ((share - 1.) / 2.));
+                            at.size = at.size.map(|v| v * share);
+                            let _ = window.paint_turned_image(at, if turn == 0. { 1e-4 } else { turn }, roomy, 0);
+                        }
+                    });
+                    super::season_card::before_logo(event, time, b, window);
                 }),
                 cx,
             );
@@ -264,6 +207,9 @@ pub(super) fn mascot(logo: ImageSource, side: f32) -> AnyElement {
     .flex_none()
     .into_any_element()
 }
+
+/// The flakes on a white card.
+const PAPER_SNOW: u32 = 0x6d9fcb;
 
 fn gleam(p: &mut Pen, x: f32, y: f32, r: f32, a: f32) {
     if a < 0.03 {
@@ -313,84 +259,26 @@ fn chase(p: &mut Pen, wire: &[(f32, f32)], t: f32, fade: f32, colors: [u32; 4]) 
     }
 }
 
-// Two small fields either side of the logo. Particles fade before reaching
-// the heading. All positions are functions of time, with no retained emitters.
-fn around_logo(
-    p: &mut Pen,
-    center: f32,
-    key: &str,
-    t: f32,
-    fade: f32,
-    light: bool,
-    palette: [u32; 4],
-) {
-    let snow = matches!(key, "xmas" | "winter");
-    let down = snow || matches!(key, "autumn" | "sakura");
-    let count = if snow { 18 } else { 10 };
-    for i in 0..count {
+// Snow either side of the logo, fading before it reaches the heading. All positions are functions of time, with no
+// retained emitters.
+fn around_logo(p: &mut Pen, center: f32, t: f32, fade: f32, light: bool) {
+    for i in 0..18 {
         let k = i as f32;
         let sign = if i % 2 == 0 { -1. } else { 1. };
         let phase = (t / if i % 3 == 0 { 3.2 } else { 6.4 } + k * 0.382).fract();
-        let pulse = (phase * FRAC_PI_2 * 2.).sin().max(0.);
         let sway = (phase * TAU + k * 1.73).sin();
-        let x = center + sign * (52. + (k * 0.719).fract() * 78. + 7. * sway);
-        let y = 26. + (if down { phase } else { 1. - phase }) * 92.;
-        let a = fade * pulse;
-        let hue = palette[i % 4];
+        let x = center + sign * (52. + ((k * 12.9898).sin() * 43_758.547).fract().abs() * 78. + 7. * sway);
+        let y = 26. + phase * 92.;
+        let a = fade * (phase * FRAC_PI_2 * 2.).sin().max(0.);
         if a < 0.06 {
             continue;
         }
-        let s = if i % 3 == 0 { 6.4 } else { 4.5 };
-        match key {
-            "xmas" | "winter" => {
-                let c = if light { 0x5296cd } else { 0xe3f8ff };
-                if i % 4 == 0 {
-                    rings_b::flake(p, x, y, 6.2, phase * 2. + k, 0.6, a);
-                } else {
-                    p.glow(x, y, 10., 0x85d9ff, a * 0.65);
-                    p.dot(x, y, if i % 3 == 0 { 2.1 } else { 1.35 }, c, a);
-                }
-            }
-            "tet" if i % 3 == 0 => {
-                rings_b::round_lantern(p, x, y - s * a, s * 1.6 * a, sway * 0.27, 0.75, a)
-            }
-            "valentine" => rings_a::heart_full(p, x, y, s, 0.75, (0xff4975, 0xff96ab, 0xffeee4), a),
-            "sakura" => rings_b::petal(p, x, y, s, sway, phase * 4. + k, a),
-            "autumn" => rings_b::leaf(
-                p,
-                x,
-                y,
-                s * 1.2,
-                phase * 3. + k,
-                sign,
-                (hue, 0xaa4321),
-                0.6,
-                a,
-            ),
-            "halloween" if i % 3 == 0 => {
-                rings_a::bat(p, x, y, s * 1.35 * a, t * 1.875 + k, 0.7, sign * 0.03)
-            }
-            "summer" => {
-                p.circle(x, y, s, 1.3, 0x56dcff, a);
-                p.dot(x - 1.7, y - 1.7, 1.25, 0xe0ffff, a);
-            }
-            "party" => {
-                for j in 0..7 {
-                    let angle = TAU * j as f32 / 7.;
-                    p.dot(
-                        x + angle.cos() * phase * 12.,
-                        y + angle.sin() * phase * 12.,
-                        1.3,
-                        hue,
-                        a,
-                    );
-                }
-            }
-            _ => {
-                p.glow(x, y, 18., hue, a);
-                p.dot(x, y, 2., hue, a);
-                gleam(p, x, y, s * a, a);
-            }
+        // (A third of them, so both sides have some: the side goes by `i % 2`.)
+        if i % 3 == 0 {
+            rings_b::flake(p, x, y, 6.2, phase * 2. + k, light.then_some(PAPER_SNOW), a);
+        } else {
+            p.glow(x, y, 10., 0x85d9ff, a * 0.65);
+            p.dot(x, y, if i % 5 == 0 { 2.1 } else { 1.35 }, if light { 0x5296cd } else { 0xe3f8ff }, a);
         }
     }
 }

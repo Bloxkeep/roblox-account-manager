@@ -43,10 +43,35 @@ struct Part {
     /// How far it slides in a second (left below 0), its picture end to end; and the only box it is seen in.
     scroll: f32,
     clip: Option<[f32; 4]>,
+    /// It goes slowly from its corner and size to another, and starts over: a sky lantern, up and away.
+    climb: Option<Climb>,
     /// The part whose turn is right after this one's, and how far along what they show goes between them: a move drawn in
     /// a file a frame.
     next: Option<(usize, f32)>,
 }
+
+#[derive(Clone, Copy)]
+struct Climb {
+    /// How long the whole way takes, and the share of it behind it when the clock starts.
+    seconds: f32,
+    gone: f32,
+    /// Its top left corner and its size at the end.
+    x: f32,
+    y: f32,
+    scale: f32,
+}
+
+impl Climb {
+    /// The corner and size `t` seconds on, gone from `(x, y, scale)`.
+    fn at(&self, t: f32, (x, y, scale): (f32, f32, f32)) -> (f32, f32, f32) {
+        let u = (t / self.seconds + self.gone).rem_euclid(1.);
+        (x + (self.x - x) * u, y + (self.y - y) * u, scale + (self.scale - scale) * u)
+    }
+}
+
+/// The most a part is enlarged. Soft light is kept small and shown large (a lighthouse's beam 14 times, a firework's
+/// light on the sky 35): held to less, it is short of its place and turns about the wrong spot.
+const MOST: f32 = 64.;
 
 impl Room {
     pub(super) fn holds(&self, lost: &[ImageId]) -> bool {
@@ -89,14 +114,14 @@ impl Room {
                     if scroll != 0. {
                         png = joined(&png, frames);
                     }
-                    sprites.push(Sprite::cut(&png, frames, 1, 0., num(v, "fps").unwrap_or(10.).clamp(0.5, 30.)));
+                    sprites.push(Sprite::mixed(&png, frames, 1, 0., num(v, "fps").unwrap_or(10.).clamp(0.5, 30.)));
                     names.push((name, scroll != 0.));
                     names.len() - 1
                 }
             };
             if v.get("swim").and_then(|s| s.as_bool()) == Some(true) {
                 sprites[sprite].pair_up(crate::live::STROKE);
-                swimmers.push((sprite, num(v, "scale").unwrap_or(1.).clamp(0.1, 10.)));
+                swimmers.push((sprite, num(v, "scale").unwrap_or(1.).clamp(0.1, MOST)));
                 continue;
             }
             let clip = v.get("clip").and_then(|c| c.as_array()).filter(|c| c.len() == 4).map(|c| [0, 1, 2, 3].map(|i| c[i].as_f64().unwrap_or(0.) as f32));
@@ -104,12 +129,16 @@ impl Room {
                 sprite,
                 x: num(v, "x")?,
                 y: num(v, "y")?,
-                scale: num(v, "scale").unwrap_or(1.).clamp(0.1, 10.),
+                scale: num(v, "scale").unwrap_or(1.).clamp(0.1, MOST),
                 every: num(v, "every").map(|e| e.max(0.1)),
                 delay: num(v, "delay").unwrap_or(0.),
                 opacity: num(v, "opacity").unwrap_or(1.).clamp(0., 1.),
                 scroll,
                 clip,
+                climb: v.get("climb").and_then(|c| {
+                    let [seconds, x, y, scale] = ["seconds", "x", "y", "scale"].map(|k| num(c, k));
+                    Some(Climb { seconds: seconds?.max(1.), gone: num(c, "gone").unwrap_or(0.), x: x?, y: y?, scale: scale?.clamp(0.1, MOST) })
+                }),
                 next: None,
             });
         }
@@ -121,7 +150,7 @@ impl Room {
                 Some((j, way * p.scale))
             });
         }
-        let quickest = if parts.iter().any(|p| p.scroll != 0. || p.next.is_some() || sprites[p.sprite].frames.len() > 1) { 60. } else { 1. };
+        let quickest = if parts.iter().any(|p| p.scroll != 0. || p.climb.is_some() || p.next.is_some() || sprites[p.sprite].frames.len() > 1) { 60. } else { 1. };
         Some(Room { w: num(&json, "w")?.max(2.), h: num(&json, "h")?.max(2.), back, sprites, parts, swimmers, step: Duration::from_secs_f32(1. / quickest) })
     }
 
@@ -144,9 +173,9 @@ impl Room {
             let n = sp.frames.len();
             let Some((i, along)) = frame_at(t, sp.fps, n, p.every, p.delay) else { continue };
             let clip = p.clip.map_or(bounds, |[x, y, w, h]| at(x, y, w, h).intersect(&bounds));
-            let s = p.scale;
+            let (x, y, s) = p.climb.map_or((p.x, p.y, p.scale), |c| c.at(t, (p.x, p.y, p.scale)));
             if p.scroll == 0. {
-                let lie = Lie { x: x0 + p.x * k, y: y0 + p.y * k, k: s * k };
+                let lie = Lie { x: x0 + x * k, y: y0 + y * k, k: s * k };
                 if let Some((next, way)) = p.next {
                     let q = &self.parts[next];
                     let to = Lie { x: x0 + q.x * k, y: y0 + q.y * k, k: q.scale * k };
@@ -186,7 +215,7 @@ impl Room {
 
 /// The part that comes on as part `i`, one frame shown now and then, goes: the next frame of the same move.
 fn follows(parts: &[Part], sprites: &[Sprite], i: usize) -> Option<usize> {
-    let alone = |p: &Part| p.scroll == 0. && p.clip.is_none() && sprites[p.sprite].frames.len() == 1;
+    let alone = |p: &Part| p.scroll == 0. && p.climb.is_none() && p.clip.is_none() && sprites[p.sprite].frames.len() == 1;
     let p = &parts[i];
     let every = p.every.filter(|_| alone(p))?;
     let end = p.delay + 1. / sprites[p.sprite].fps;
@@ -302,7 +331,17 @@ fn play(id: &'static str, moves: bool, bounds: Bounds<Pixels>, window: &mut Wind
 
 #[cfg(test)]
 mod tests {
-    use super::frame_at;
+    use super::{frame_at, Climb};
+
+    #[test]
+    fn a_climbing_part_goes_up_and_starts_over() {
+        let c = Climb { seconds: 100., gone: 0.25, x: 200., y: -300., scale: 0.5 };
+        let from = (100., 1700., 1.5);
+        assert_eq!(c.at(0., from), (125., 1200., 1.25));
+        assert_eq!(c.at(25., from), (150., 700., 1.));
+        assert_eq!(c.at(75., from), from);
+        assert!(c.at(74., from).1 < -270.);
+    }
 
     #[test]
     fn parts_play_on_or_now_and_then() {

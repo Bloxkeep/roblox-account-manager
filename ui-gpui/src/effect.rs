@@ -102,7 +102,9 @@ pub fn still(id: &str) -> Option<&'static [u8]> {
 pub fn whole_still(id: &str) -> Option<Vec<u8>> {
     let e = fx(id)?;
     let back = |pack: Vec<u8>| packs::files(&pack)?.into_iter().find(|f| f.0 == "back.webp").map(|f| f.1.to_vec());
-    packs::read(&e.pack).and_then(back).or_else(|| packs::older(e.id, &e.pack).and_then(back))
+    // (The theme a new PC opens with has its picture in the app: its pack is still on its way then.)
+    let first = || (e.id == "themesunset").then(|| include_bytes!("../scenes/first.webp").to_vec());
+    packs::read(&e.pack).and_then(back).or_else(|| packs::older(e.id, &e.pack).and_then(back)).or_else(first)
 }
 
 /// The effect's name in `lang` ("vi" for Vietnamese, else English), from the list.
@@ -165,7 +167,7 @@ struct Cel {
     px: Vec<u8>,
 }
 
-struct Sprite {
+pub(crate) struct Sprite {
     /// Its pictures' key (`PICS`).
     id: u64,
     frames: Vec<Cel>,
@@ -241,6 +243,73 @@ struct Layer {
     /// width, so the distance it covers keeps to its height (its drawn stride) and a planted foot stands still. Layers
     /// that mark its steps share the same x. It moves on its own drawn frames.
     pace: Option<f32>,
+    /// It shows only for a part of every round: (from, to, how long a round is), its strip and its keys starting over as it
+    /// comes. A creature that rests and then acts is two of these, each taking over from the other.
+    seen: Option<[f32; 3]>,
+    /// Part of the place (its ground and what stands on it): left out where the scene plays over a room.
+    place: bool,
+    /// How far on in its strip it is beside the effect's clock (seconds): a copy of something loose keeps its own time.
+    ahead: f32,
+    /// How long after its keys' own times it plays, strip and keys (seconds): one of several set off together.
+    late: f32,
+}
+
+/// The loose things an effect shows several of (rocks, leaves, sparks, birds), by effect: each copy starts at its own
+/// frame of the strip. On the one clock they all turned, flickered and flapped as one. Only what stands alone and whose
+/// strip runs round: not pieces drawn to meet (a bamboo's joints, a wave and its foam, a light and its reflection), nor
+/// strips handed on from one to the next.
+const LOOSE: &[(&str, &[&str])] = &[
+    ("arcade", &["rock", "shard", "flame", "drone_b"]),
+    ("bigwave", &["wall"]),
+    ("blade", &["leag", "leay"]),
+    ("clockwork", &["key", "hand"]),
+    ("deepsea", &["school", "jelly", "prey"]),
+    ("dragon", &["crane"]),
+    ("ember", &["coal", "splint", "spark", "bird"]),
+    ("fallgust", &["clump1", "clump2", "clump3", "leaf1", "leaf2", "leaf3", "leaf4", "leaf5", "leaf6", "leaf7", "leaf8"]),
+    ("fossil", &["rock", "femur", "ammonite", "ptero"]),
+    ("galaxy", &["star"]),
+    ("ghosttrain", &["tree"]),
+    ("glitch", &["knob", "tube"]),
+    ("jazz", &["note1", "note2", "note3"]),
+    ("kaiju", &["chunk", "pigeon"]),
+    ("marshlights", &["spark", "swarm", "seed", "glint"]),
+    ("mecha", &["nut", "debris", "drone"]),
+    ("moth", &["leaf", "leaf2"]),
+    ("pirate", &["gull"]),
+    ("plush", &["squig"]),
+    ("retro90", &["block", "block_b", "marble", "marble_b", "ball", "plane", "yoyo"]),
+    ("saturn", &["iceA", "iceB", "iceC"]),
+    ("stainedglass", &["shard-a", "shard-b", "shard-c", "finch"]),
+    ("supercell", &["leaf"]),
+    ("terraces", &["bamboo"]),
+    ("thunder", &["crow", "leaf"]),
+    ("volcano", &["steam", "ash"]),
+    ("waterfall", &["fern", "vine"]),
+];
+
+/// What bursts out in several places at once, by effect: one after another, a few frames apart.
+const BURSTS: &[(&str, &[&str])] = &[("ember", &["flare"]), ("ninetails", &["burst", "slab"])];
+
+/// Gives each copy of the effect's loose things its own time.
+fn loosen(id: &str, layers: &mut [Layer], sprites: &HashMap<String, Sprite>) {
+    let of = |list: &'static [(&str, &[&str])]| list.iter().find(|e| e.0 == id).map_or(&[][..], |e| e.1);
+    for name in of(LOOSE) {
+        let Some(sp) = sprites.get(*name) else { continue };
+        for (i, l) in layers.iter_mut().filter(|l| l.sprite == *name && l.keys.is_some()).enumerate() {
+            l.ahead = ((i as f32 * 0.618_034).fract() * sp.frames.len() as f32).floor() / sp.fps;
+        }
+    }
+    for name in of(BURSTS) {
+        let Some(sp) = sprites.get(*name) else { continue };
+        let mut set_off: HashMap<i32, usize> = HashMap::new();
+        for l in layers.iter_mut().filter(|l| l.sprite == *name) {
+            let Some(seen) = l.keys.as_ref().and_then(|k| k.windows(2).find(|w| w[0][3].max(w[1][3]) > 0.02)).map(|w| w[0][0]) else { continue };
+            let n = set_off.entry((seen * 20.).round() as i32).or_default();
+            l.late = [0., 2., 3.5, 1., 2.7][*n % 5] / sp.fps;
+            *n += 1;
+        }
+    }
 }
 
 pub struct Effect {
@@ -252,6 +321,11 @@ pub struct Effect {
     /// loop runs on without a break.
     play: f32,
     rest: f32,
+    /// One scene drawn as a whole: its keyed layers are measured from the banner's middle as on one BANNER_WIDE times as
+    /// wide as high, whatever its width, so what stands on its ground stays there. A wider banner shows more of its ends.
+    scene: bool,
+    /// A whole place, this many times as wide as high: it covers the banner, cut where it overflows, as a room does.
+    cover: Option<f32>,
 }
 
 impl Effect {
@@ -390,13 +464,18 @@ fn layer(v: &Value) -> Option<Layer> {
         life: pair(v.get("life"), [3., 5.]),
         delay: pair(v.get("delay"), [0., 0.]),
         sway: v.get("sway").and_then(|s| s.as_f64()).unwrap_or(0.) as f32,
-        fade: v.get("fade").and_then(|s| s.as_bool()).unwrap_or(true),
+        // (One that comes and goes by turns is there at once: what it takes over from is gone.)
+        fade: v.get("fade").and_then(|s| s.as_bool()).unwrap_or(v.get("seen").is_none()),
         flip: v.get("flip").and_then(|s| s.as_bool()).unwrap_or(false),
         z: v.get("z").and_then(|s| s.as_i64()).unwrap_or(0) as i32,
         key_loop: v.get("loop").and_then(|s| s.as_bool()).unwrap_or(false),
         fill: v.get("fill").and_then(|s| s.as_bool()).unwrap_or(false),
         opacity: v.get("opacity").and_then(|s| s.as_f64()).unwrap_or(1.).clamp(0., 1.) as f32,
         pace: v.get("pace").and_then(|s| s.as_f64()).map(|x| x as f32),
+        seen: v.get("seen").and_then(|s| s.as_array()).filter(|s| s.len() == 3).map(|s| [0, 1, 2].map(|i| s[i].as_f64().unwrap_or(0.) as f32)).filter(|s| s[2] > 0.),
+        place: v.get("place").and_then(|s| s.as_bool()).unwrap_or(false),
+        ahead: 0.,
+        late: 0.,
         // (A fill with no keys stands centred, whole.)
         keys: keys.filter(|k| !k.is_empty()).or_else(|| (v.get("fill").and_then(|s| s.as_bool()) == Some(true)).then(|| vec![[0., 0.5, 0.5, 1., 0.]])),
     })
@@ -466,11 +545,32 @@ impl Sprite {
                 Cel { x: x0, y: y0, w, h, px }
             })
             .collect();
-        let mut sprite = Sprite { id: NEXT.fetch_add(1, Ordering::Relaxed), frames: cels, palette, scale, fw: fw * scale, fh: sh * scale, nat_h, fps, between: Vec::new(), pairs: HashMap::new() };
+        Sprite { id: NEXT.fetch_add(1, Ordering::Relaxed), frames: cels, palette, scale, fw: fw * scale, fh: sh * scale, nat_h, fps, between: Vec::new(), pairs: HashMap::new() }
+    }
+
+    /// `cut`, with the ways between its frames when they are to be shown going on into each other (not pixels).
+    fn mixed(strip: &image::RgbaImage, frames: u32, scale: u32, nat_h: f32, fps: f32) -> Sprite {
+        let mut sprite = Self::cut(strip, frames, scale, nat_h, fps);
         if scale == 1 {
             sprite.between = between::of(&sprite);
         }
         sprite
+    }
+
+    /// A strip shown one frame after the other as drawn, already as large as it shows (the cat's, pet.rs).
+    pub(crate) fn plain(strip: &image::RgbaImage, frames: u32) -> Sprite {
+        Self::cut(strip, frames, 1, 1., 1.)
+    }
+
+    /// One frame's size.
+    pub(crate) fn whole(&self) -> (u32, u32) {
+        (self.fw, self.fh)
+    }
+
+    /// Frame `i` with the whole frame's corner at `at`, each of its pixels `k` wide.
+    pub(crate) fn put(&self, window: &mut Window, i: usize, flip: bool, at: (f32, f32), k: f32, alpha: f32) {
+        let clip = window.content_mask().bounds;
+        self.show(window, i.min(self.frames.len() - 1), 0., true, flip, Lie { x: at.0, y: at.1, k }, alpha, clip);
     }
 
     /// Paints the moment `along` of the way (0 to 1) from frame `i` into the next one (`last`: into nothing), the frame
@@ -667,11 +767,11 @@ impl Sprite {
 
 fn read(id: &str, pack: &[u8]) -> Option<Drawn> {
     let files = packs::files(pack)?;
-    if files.iter().any(|f| f.0 == "room.json" || f.0 == "theme.json") { room::Room::read(id.strip_prefix("theme").unwrap_or(""), &files).map(Drawn::Room) } else { read_effect(&files).map(Drawn::Effect) }
+    if files.iter().any(|f| f.0 == "room.json" || f.0 == "theme.json") { room::Room::read(id.strip_prefix("theme").unwrap_or(""), &files).map(Drawn::Room) } else { read_effect(id, &files).map(Drawn::Effect) }
 }
 
 /// The effect read from its pack's files: sprites cut into frames, layers parsed.
-fn read_effect(files: &[(String, &[u8])]) -> Option<Effect> {
+fn read_effect(id: &str, files: &[(String, &[u8])]) -> Option<Effect> {
     let json: Value = serde_json::from_slice(files.iter().find(|f| f.0 == "effect.json")?.1).ok()?;
     let pixel = json.get("style").and_then(|s| s.as_str()) == Some("pixel");
     let layers = |k: &str| -> Vec<Layer> { json.get(k).and_then(|l| l.as_array()).map(|l| l.iter().filter_map(layer).collect()).unwrap_or_default() };
@@ -684,17 +784,21 @@ fn read_effect(files: &[(String, &[u8])]) -> Option<Effect> {
         let sh = png.height() as f32;
         let nat_h = if pixel { sh / PIXEL_ROWS } else { sh / 2. / SMOOTH_ROWS };
         let fps = def.get("fps").and_then(|f| f.as_f64()).unwrap_or(8.) as f32;
-        sprites.insert(name.clone(), Sprite::cut(&png, frames, if pixel { PIXEL_SCALE } else { 1 }, nat_h, fps));
+        sprites.insert(name.clone(), Sprite::mixed(&png, frames, if pixel { PIXEL_SCALE } else { 1 }, nat_h, fps));
     }
     let end = |ls: &[Layer]| ls.iter().map(|l| l.keys.as_ref().map_or(l.delay[1] + l.life[1], |k| k.last().map_or(0., |k| k[0]))).fold(0., f32::max);
     let intro_end = end(&intro);
     let (mut intro, mut looped) = (intro, looped);
+    loosen(id, &mut intro, &sprites);
+    loosen(id, &mut looped, &sprites);
     intro.sort_by_key(|l| l.z);
     looped.sort_by_key(|l| l.z);
     let num = |k: &str| json.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
     let rest = num("rest").unwrap_or(0.).clamp(0., 60.);
     let play = num("play").unwrap_or_else(|| end(&looped)).max(0.2);
-    Some(Effect { sprites, intro, looped, intro_end, play, rest })
+    let scene = json.get("scene").and_then(|s| s.as_bool()).unwrap_or(false);
+    let cover = num("cover").filter(|c| *c > 0.);
+    Some(Effect { sprites, intro, looped, intro_end, play, rest, scene, cover })
 }
 
 /// A number in 0..1 from three numbers (splitmix64): a layer's particle, its cycle, and which of its choices.
@@ -710,8 +814,15 @@ fn between(r: f32, range: [f32; 2]) -> f32 {
 }
 
 /// The effect for a box: `t` seconds since it began.
-/// `bounds`: the box the effect is laid out in; `clip`: the part of it that shows.
-fn paint(e: &Effect, t: f32, layer_seed: u64, bounds: Bounds<Pixels>, clip: Bounds<Pixels>, window: &mut Window) {
+/// `bounds`: the box the effect is laid out in; `clip`: the part of it that shows. `on_room`: it plays over a room.
+fn paint(e: &Effect, t: f32, layer_seed: u64, on_room: bool, bounds: Bounds<Pixels>, clip: Bounds<Pixels>, window: &mut Window) {
+    let bounds = match e.cover {
+        Some(wide) => {
+            let h = bounds.size.height.max(bounds.size.width / wide);
+            Bounds::centered_at(bounds.center(), size(h * wide, h))
+        }
+        None => bounds,
+    };
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     let (set, at) = if t < e.intro_end { (&e.intro, t) } else {
@@ -721,10 +832,20 @@ fn paint(e: &Effect, t: f32, layer_seed: u64, bounds: Bounds<Pixels>, clip: Boun
         }
     };
     for (li, l) in set.iter().enumerate() {
+        if l.place && on_room {
+            continue;
+        }
         let Some(sp) = e.sprites.get(&l.sprite) else { continue };
         let seed = layer_seed ^ ((li as u64 + 1) << 20);
         if let Some(keys) = &l.keys {
             let last = keys.last().map_or(0., |k| k[0]).max(0.001);
+            let mut at = at - l.late;
+            if let Some([from, to, round]) = l.seen {
+                at = (at - from).rem_euclid(round);
+                if at >= to - from {
+                    continue;
+                }
+            }
             // (A walker moves on its drawn frames: between two of them its planted foot would slide.)
             let at_key = if l.pace.is_some() { (at * sp.fps).floor() / sp.fps } else { at };
             let k = if l.key_loop { at_key % last } else { at_key.min(last) };
@@ -733,13 +854,15 @@ fn paint(e: &Effect, t: f32, layer_seed: u64, bounds: Bounds<Pixels>, clip: Boun
             // (A fill covers the box: its height is the box's, or more when the box is wider than the sprite.)
             let cover = (1f32).max(w / h * sp.fh as f32 / sp.fw as f32);
             let share = if l.fill { cover } else { l.size.map_or(sp.nat_h, |s| s[0]) } * lerp(3);
-            let frame = (at * sp.fps) as usize % sp.frames.len();
+            let drawn = (at + l.ahead) * sp.fps;
+            let frame = drawn as usize % sp.frames.len();
             let x = match l.pace {
                 Some(from) => from * w + (lerp(1) - from) * BANNER_WIDE * h,
+                None if e.scene && !l.fill => 0.5 * w + (lerp(1) - 0.5) * BANNER_WIDE * h,
                 None => lerp(1) * w,
             };
             // (A walker's planted foot would slide between two frames.)
-            let along = if l.pace.is_some() { None } else { Some((at * sp.fps).fract()) };
+            let along = if l.pace.is_some() { None } else { Some(drawn.max(0.).fract()) };
             put(window, sp, frame, along, l.flip, (ox + x, oy + lerp(2) * h), share * h, alpha, clip);
             continue;
         }
@@ -932,11 +1055,11 @@ fn laid_out(bounds: Bounds<Pixels>, wide: Option<(f32, f32)>) -> Bounds<Pixels> 
 pub const BANNER_WIDE: f32 = 4.5;
 
 #[cfg(feature = "shot")]
-fn paint_at(e: &Effect, t: f32, seed: u64, bounds: Bounds<Pixels>, wide: Option<(f32, f32)>, round: f32, window: &mut Window) {
+fn paint_at(e: &Effect, t: f32, seed: u64, bounds: Bounds<Pixels>, wide: Option<(f32, f32)>, round: f32, on_room: bool, window: &mut Window) {
     let place = laid_out(bounds, wide);
     let radii = Corners { top_left: px(round), top_right: px(round), bottom_right: px(0.), bottom_left: px(0.) };
     let shown = place.intersect(&bounds);
-    window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(e, t, seed, place, shown, win));
+    window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(e, t, seed, on_room, place, shown, win));
 }
 
 /// The effect's still, as the picker shows it: nothing is got or read for it.
@@ -988,13 +1111,13 @@ pub fn lost(lost: &[ImageId], cx: &mut App) {
 /// The effect `id` drawn over the box it is given (the whole of it, from its top left). `moving`: it plays; else it
 /// stands still part-way through its intro. Nothing is drawn until it is read.
 pub fn view(key: &str, id: &'static str, moving: bool) -> AnyElement {
-    view_in(key, id, moving, 0., None)
+    view_in(key, id, moving, 0., None, false)
 }
 
 /// As `view`, its top corners rounded `round`. `wide`: (how many times as wide as high, how much of the box's height)
 /// the effect is laid out as a banner of that shape and that height, across the middle of the box, the middle of it
-/// showing: a box of another shape shows the effect as the banner would.
-pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Option<(f32, f32)>) -> AnyElement {
+/// showing: a box of another shape shows the effect as the banner would. `on_room`: a room lies under it.
+pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Option<(f32, f32)>, on_room: bool) -> AnyElement {
     if !moving {
         if let Some(still) = thumb(id) {
             return still;
@@ -1011,8 +1134,8 @@ pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Opti
             // (A shot stands an effect at a set moment: the middle of its intro, or of a play of its loop.)
             #[cfg(feature = "shot")]
             let clock = match std::env::var("BLOXKEEP_SHOT_FX").as_deref() {
-                Ok("intro") => return { paint_at(e, e.intro_end * 0.6, seed, bounds, wide, round, window); false },
-                Ok("loop") => return { paint_at(e, e.intro_end + e.rest + e.play * 0.5, seed, bounds, wide, round, window); false },
+                Ok("intro") => return { paint_at(e, e.intro_end * 0.6, seed, bounds, wide, round, on_room, window); false },
+                Ok("loop") => return { paint_at(e, e.intro_end + e.rest + e.play * 0.5, seed, bounds, wide, round, on_room, window); false },
                 _ => clock,
             };
             let t = match clock {
@@ -1029,7 +1152,7 @@ pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Opti
             let radii = Corners { top_left: px(round), top_right: px(round), bottom_right: px(0.), bottom_left: px(0.) };
             // (Only the banner-shaped band shows, as the banner would.)
             let shown = place.intersect(&bounds);
-            window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(e, t, seed, place, shown, win));
+            window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(e, t, seed, on_room, place, shown, win));
             // (Resting between plays: nothing to draw until the next one, so no frame is asked for until then.)
             if clock.is_some() && t >= e.intro_end {
                 if let Err(left) = e.after_intro(t) {

@@ -1,11 +1,15 @@
 //! Rings, batch 1 (front/back like ring_part). r = the picture's radius; t = seconds.
-#![allow(dead_code)]
 use super::{art::*, Pen};
 
 pub(crate) const YE: u32 = 0xf5c933;
 pub(crate) const YE_D: u32 = 0xd99a17;
 pub(crate) const YE_L: u32 = 0xf9dc6e;
-pub(crate) const WHITE: u32 = 0xffffff;
+
+/// How a flower on its stalk leans now: a little to each side, each at its own pace, never round.
+pub(crate) fn sway(t: f32, i: usize) -> f32 {
+    let f = i as f32;
+    0.1 * (t * (1.1 + 0.13 * (f % 3.)) + f * 1.7).sin()
+}
 
 /// Points with the first two again on the end, so a line round them closes.
 fn shut(q: &[P]) -> Vec<P> {
@@ -235,7 +239,7 @@ pub(crate) fn ring_pumpkin(p: &mut Pen, t: f32, r: f32, front: bool) {
         return;
     }
     band(p, r, 0xe8731a, 0xffa860, ow);
-    p.line(&vine(r, t), r * 0.03, LEAF_D, 1.);
+    p.line(&vine(r, 0.), r * 0.03, LEAF_D, 1.);
     for i in 0..6 {
         let a = i as f32 / 6. * TAU + 0.5;
         let (lx, ly) = (a.cos() * r * 1.13, a.sin() * r * 1.13);
@@ -342,11 +346,11 @@ pub(crate) fn ring_mai(p: &mut Pen, t: f32, r: f32, front: bool) {
     p.line(&br, r * 0.028, 0x6b3a1e, 1.);
     for (i, ang) in [185f32, 212., 240., 268.].into_iter().enumerate() {
         let a = ang.to_radians();
-        blossom(p, a.cos() * r * 1.17, a.sin() * r * 1.17, r * if i % 2 == 0 { 0.17 } else { 0.13 }, t * 0.2 + i as f32, ow);
+        blossom(p, a.cos() * r * 1.17, a.sin() * r * 1.17, r * if i % 2 == 0 { 0.17 } else { 0.13 }, sway(t, i) + i as f32, ow);
     }
     for (i, ang) in [40f32, 70., 110.].into_iter().enumerate() {
         let a = ang.to_radians();
-        blossom(p, a.cos() * r * 1.1, a.sin() * r * 1.1, r * 0.12, -t * 0.25 + i as f32 * 2., ow);
+        blossom(p, a.cos() * r * 1.1, a.sin() * r * 1.1, r * 0.12, sway(t, i + 4) + i as f32 * 2., ow);
     }
     for (i, ang) in [-20f32, 5.].into_iter().enumerate() {
         let a = ang.to_radians();
@@ -364,7 +368,6 @@ pub(crate) fn ring_mai(p: &mut Pen, t: f32, r: f32, front: bool) {
 
 // ======================= Cat (new) =======================
 pub(crate) const CAT: u32 = 0x3b4250;
-pub(crate) const CAT_D: u32 = 0x262b36;
 pub(crate) const CAT_L: u32 = 0x5b6577;
 pub(crate) const PINK: u32 = 0xf29bb0;
 
@@ -435,7 +438,7 @@ pub(crate) fn ring_cat(p: &mut Pen, t: f32, r: f32, front: bool) {
 pub(crate) const SEA: u32 = 0x2f8fd8;
 pub(crate) const SEA_L: u32 = 0x7cc7ff;
 pub(crate) const FOAM: u32 = 0xe8f6ff;
-pub(crate) const FISH: [(u32, u32); 3] = [(0xf5c933, 0xd99a17), (0xff7a59, 0xd9502f), (0x7ad7c8, 0x3fa89a)];
+pub(crate) const FISH: [(u32, u32); 2] = [(0xff7a59, 0xd9502f), (0xf5c933, 0xd99a17)];
 
 pub(crate) fn fish(p: &mut Pen, x: f32, y: f32, s: f32, heading: f32, wag: f32, col: (u32, u32), ow: f32) {
     let (c, d) = col;
@@ -444,7 +447,10 @@ pub(crate) fn fish(p: &mut Pen, x: f32, y: f32, s: f32, heading: f32, wag: f32, 
     body.extend(quad((-0.45, 0.05), (0.15, 0.55), (0.55, 0.), 8).into_iter().take(7));
     let tail = [(-0.38, 0.), (-0.75, -0.32 + wag * 0.12), (-0.66, 0. + wag * 0.05), (-0.75, 0.32 + wag * 0.12)];
     let fin = [(0.05, -0.22), (-0.15, -0.48), (-0.22, -0.2)];
-    let rr = |pts: &[P]| rotp(&tr(pts, x, y, s, false), heading, x, y);
+    // (It rolls over as it turns back, so its belly stays below.)
+    let c0 = heading.cos() * 3.;
+    let roll = c0.clamp(-1., 1.).abs().max(0.3) * if c0 < 0. { -1. } else { 1. };
+    let rr = |pts: &[P]| rotp(&tr(&pts.iter().map(|q| (q.0, q.1 * roll)).collect::<Vec<_>>(), x, y, s, false), heading, x, y);
     blob(p, &rr(&tail), d, ow, 1.);
     blob(p, &rr(&fin), d, ow, 1.);
     blob(p, &rr(&body), c, ow, 1.);
@@ -469,9 +475,9 @@ pub(crate) fn ring_ocean(p: &mut Pen, t: f32, r: f32, front: bool) {
         })
         .collect();
     p.line(&crest, r * 0.035, FOAM, 0.95);
-    // seaweed growing up from below the ring at the lower left, swaying
-    for (k, (bx, h)) in [(-0.62f32, 0.62f32), (-0.46, 0.50), (-0.76, 0.42)].into_iter().enumerate() {
-        let by = r * 1.48;
+    // seaweed standing on the ring's left shoulder, swaying from its foot
+    for (k, (bx, h)) in [(212f32, 0.46f32), (222., 0.34), (203., 0.3)].into_iter().enumerate() {
+        let (by, bx) = (bx.to_radians().sin() * r * 1.08, bx.to_radians().cos() * 1.08);
         let pts: Vec<P> = (0..11)
             .map(|i| {
                 let u = i as f32 / 10.;
@@ -491,21 +497,11 @@ pub(crate) fn ring_ocean(p: &mut Pen, t: f32, r: f32, front: bool) {
         p.circle(x, y, rr, r * 0.014, FOAM, 0.9 * (1. - u * 0.7));
         p.dot(x - rr * 0.35, y - rr * 0.35, rr * 0.25, 0xffffff, 0.9 * (1. - u));
     }
-    for (i, sp) in [0.42f32, 0.42, 0.42].into_iter().enumerate() {
-        let a = t * sp + i as f32 * TAU / 3. + 0.3;
+    for (i, (sp, size)) in [(0.42f32, 0.42f32), (0.3, 0.3)].into_iter().enumerate() {
+        let a = t * sp + i as f32 * 2.4 + 0.3;
         let rad = r * (1.28 + 0.04 * (t * 1.7 + i as f32).sin());
-        fish(p, a.cos() * rad, a.sin() * rad, r * 0.4, a + PI / 2., (t * 8. + i as f32).sin(), FISH[i], ow);
+        fish(p, a.cos() * rad, a.sin() * rad, r * size, a + PI / 2., (t * 8. + i as f32).sin(), FISH[i], ow);
     }
-}
-
-/// `n` things round a tilted circle: x, y, whether in front, and the angle.
-pub(crate) fn orbit(n: usize, t: f32, speed: f32, rad: f32, tilt: f32) -> Vec<(f32, f32, bool, f32)> {
-    (0..n)
-        .map(|i| {
-            let a = t * speed + i as f32 * TAU / n as f32;
-            (a.cos() * rad, a.sin() * rad * tilt, a.sin() > 0., a)
-        })
-        .collect()
 }
 
 /// Draws the ring of that id; false if there is none.

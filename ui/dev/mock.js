@@ -1418,11 +1418,11 @@
         // "locked": Roblox locked the account after the puzzle; the attempt is over (the page goes back to the first step).
         case 'loginCaptcha': if (loginUser === 'captchaclosed') return { status: 'captcha', closed: true }; await wait(800); if (loginUser === 'locked') return { status: 'login', error: language === 'vi' ? 'Roblox đã khóa tài khoản này để bảo vệ nó.' : 'Roblox has locked this account to protect it.' }; return { status: 'added', added: { id: id(3), label: 'captcha', merged: false } };
         // Quick Login: ?ql=linked,adding,added,… walks the code through those answers, one a poll, and stays on the last;
-        // ?qlfail=1: the first code can't be had.
+        // ?qlfail=1: the first code can't be had. ?qr=<file>: a picture for its QR.
         case 'quickLoginStart':
           await wait(500);
           if (params.has('qlfail') && !qlFailed) { qlFailed = true; throw new Error(language === 'vi' ? 'Roblox không đưa mã. Thử lại sau giây lát.' : "Roblox didn't give a code. Try again in a moment."); }
-          return { code: 'K7Q2X' + 'WABCDEFGH'[Math.min(8, qlStarts++)], seconds: 120, qr: null }; // K7Q2XW first, then A, B…
+          return { code: 'K7Q2X' + 'WABCDEFGH'[Math.min(8, qlStarts++)], seconds: 120, qr: params.get('qr') }; // K7Q2XW first, then A, B…
         case 'quickLoginPoll': {
           await wait(200);
           const step = QL_STEPS[Math.min(qlStep++, QL_STEPS.length - 1)] || 'waiting';
@@ -1511,7 +1511,8 @@
             return { id: id(n), label: acc?.label || `Alt ${n}`, userId: [1, 156, 261, 16, 13645, 2][k], avatarUrl: acc?.avatarUrl || '', seconds: daily.reduce((s, x) => s + x, 0), longestSeconds: Math.round((60 - k * 8) * H),
               topGame: { key: 'u' + g[k % 3], name: games[g[k % 3]].name }, drops: 3 + k, fullDays: solo ? 0 : Math.max(0, 19 - k * 5), daily }; });
           accs.forEach((x, k) => { x.nightSeconds = Math.round(x.seconds * (solo ? .04 : .3 - k * .03)); if (solo) x.longestSeconds = Math.round(7.5 * H); });
-          const total = accs.reduce((s, x) => s + x.seconds, 0);
+          // (?recaphours=12345: that many hours in all, for the widest figures and the shortest.)
+          const total = +params.get('recaphours') * H || accs.reduce((s, x) => s + x.seconds, 0);
           const dailySeconds = Array.from({ length: dim }, (_, d) => accs.reduce((s, x) => s + x.daily[d], 0));
           const gs = (solo ? [[0, .81, 0], [1, .19, 0]] : [[0, .58, 0], [1, .27, 2], [2, .15, 3]]).map(([i, p, top]) => ({ key: 'u' + g[i], placeId: g[i], universeId: 0, name: games[g[i]].name, iconUrl: games[g[i]].iconUrl, seconds: Math.round(total * p),
             topAccount: { id: accs[top].id, label: accs[top].label, seconds: Math.round(accs[top].seconds * .9) } }));
