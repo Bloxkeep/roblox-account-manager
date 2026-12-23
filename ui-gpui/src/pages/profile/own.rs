@@ -1839,7 +1839,7 @@ pub(super) fn club_role(root: &Root, more: &ClubMore, inner: f32) -> Option<AnyE
                     .gap(px(8.))
                     .text_size(px(T_S))
                     .text_color(if *on { c(TEXT) } else { c(MUTED) })
-                    .child(icon(if *on { "check" } else { "x" }, 12., if *on { c(OK) } else { c(BAD) }))
+                    .child(icon(if *on { "check" } else { "x" }, 12., if *on { c(OK) } else { c(DIM) }))
                     .child(div().min_w_0().truncate().child(root.tr(&format!("club.p.{name}"))))
             }))
     }));

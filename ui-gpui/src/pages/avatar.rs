@@ -1968,6 +1968,12 @@ fn rooms_row(root: &Root, cx: &mut Context<Root>) -> Div {
     }))
 }
 
+/// Whether the avatar shown is the signed-in account's own. (A hidden shot has no sign-in: its model stands for one.)
+fn signed_as(root: &Root) -> bool {
+    let shot = cfg!(feature = "shot") && std::env::var("BLOXKEEP_SHOT_MODEL").is_ok();
+    friends::signed(root).is_some_and(|(_, u, c)| (shot || !c.is_empty()) && u == root.avatar.of)
+}
+
 /// The picture on the left (above, in a narrow window), what it wears and the saved outfits beside it.
 fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let av = &root.avatar;
@@ -2089,7 +2095,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
             )
             // What is worn kept as an outfit on Roblox, here too (it was only under Saved outfits, out of sight in this
             // view). Only signed in as this account.
-            .when(friends::signed(root).is_some_and(|(_, u, c)| !c.is_empty() && u == av.of), |d| {
+            .when(signed_as(root), |d| {
                 d.child(
                     Button::new("av3-outfit", root.tr(if av.saving_look { "av.savingLook" } else { "av.saveLook" }))
                         .icon("plus")
@@ -2123,12 +2129,13 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
         .gap(px(12.))
         .child(div().w_full().flex().justify_center().child(stage(root, a, if wide { side - 28. } else { (side - 28.).min(420.) }, cx)))
         .when(has_picture(av), |d| d.child(div().flex().flex_wrap().items_center().gap(px(8.)).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av3.rooms"))).child(rooms_row(root, cx))))
-        .children(worth(root, a))
-        .child(body(root, a, cx))
-        // Its pictures as Roblox shows them to everyone (signed in as it).
-        .when(friends::signed(root).is_some_and(|(_, u, c)| !c.is_empty() && u == av.of), |d| {
+        // Its pictures as Roblox shows them to everyone (signed in as it), above the settings: in sight
+        // without scrolling its side.
+        .when(signed_as(root), |d| {
             d.child(div().flex().child(Button::new("av-pic", root.tr("av.pic.open")).icon("image").small().disabled(busy.is_some()).on_click(cx.listener(|r, _, _, cx| open_pic(r, cx)))))
-        });
+        })
+        .children(worth(root, a))
+        .child(body(root, a, cx));
 
     let section = |title: String, count: Option<usize>, tiles: Vec<AnyElement>, none: &str| {
         div()
@@ -2318,10 +2325,19 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
         .child(outfits_section)
         .child(shelves(root, a, tile_w, cx));
 
-    crate::scrolled::body("av-body", 
-        div().px(px(PAGE_X)).pt(px(4.)).pb(px(24.)).flex().items_start().gap(px(24.)).when(!wide, |d| d.flex_col()).child(portrait).child(lists),
-    )
-    .into_any_element()
+    if !wide {
+        return crate::scrolled::body("av-body", div().px(px(PAGE_X)).pt(px(4.)).pb(px(24.)).flex().flex_col().items_start().gap(px(24.)).child(portrait).child(lists)).into_any_element();
+    }
+    // The avatar stays in its place while the lists go by: what is put on is seen on it from any shelf. Each side
+    // scrolls by itself (the avatar's only in a window too low for it).
+    div()
+        .flex_1()
+        .min_h_0()
+        .pl(px(PAGE_X))
+        .flex()
+        .child(div().w(px(side + 12.)).flex_none().h_full().min_h_0().child(crate::scrolled::body("av-side", div().pt(px(4.)).pb(px(24.)).child(portrait))))
+        .child(div().flex_1().min_w_0().h_full().min_h_0().child(crate::scrolled::body("av-body", div().pl(px(12.)).pr(px(PAGE_X)).pt(px(4.)).pb(px(24.)).child(lists))))
+        .into_any_element()
 }
 
 /// What the avatar is worth, which Roblox doesn't add up: the Robux of everything worn (roblox::worth), a bundle

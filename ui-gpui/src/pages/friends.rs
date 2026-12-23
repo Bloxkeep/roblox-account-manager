@@ -1313,7 +1313,7 @@ pub fn friends(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
                         .gap(px(12.))
                         .child(text_head(root.tr("fr.requests"), n, None).flex_1())
                         .when(n > cols.max(1), |d| {
-                            let words = if fr.requests_all { root.tr("gp.less") } else { root.i18n.tv("gc.all", &[("n", &n.to_string())]) };
+                            let words = if fr.requests_all { root.tr("gp.less") } else { root.i18n.tv("av.pic.allEmotes", &[("n", &n.to_string())]) };
                             d.child(Button::new("fr-req-all", words).small().quiet().on_click(cx.listener(|r, _, _, cx| {
                                 r.friends.requests_all = !r.friends.requests_all;
                                 cx.notify();
@@ -1334,6 +1334,10 @@ pub fn friends(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
                     }
                 }
                 lanes.sort_by(|a, b| a.0.is_empty().cmp(&b.0.is_empty()).then(b.2.len().cmp(&a.2.len())));
+                let playing_n: usize = lanes.iter().map(|l| l.2.len()).sum();
+                // Games stand beside each other, each as many columns wide as it has friends in it: one friend a game
+                // took a whole line, and three of them the window. A game goes in the first line with room for it.
+                let mut lines: Vec<(usize, Vec<AnyElement>)> = Vec::new();
                 for (name, pic, of) in lanes {
                     any = true;
                     const PIC_W: f32 = 78.;
@@ -1361,7 +1365,20 @@ pub fn friends(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
                         });
                     let title = if name.is_empty() { root.tr("fr.someGame") } else { name };
                     let head = group_head(picture, title, facts(vec![(root.i18n.tv("fr.playingHere", &[("n", &n.to_string())]), Some(c(OK)))]));
-                    blocks.push(block(head.into_any_element(), cards));
+                    let span = n.min(cols.max(1));
+                    let lane = block(head.into_any_element(), cards);
+                    let lane = div().flex_none().w(px(span as f32 * (card_w + GRID_GAP) - GRID_GAP)).child(lane).into_any_element();
+                    match lines.iter_mut().find(|l| l.0 + span <= cols) {
+                        Some(l) => {
+                            l.0 += span;
+                            l.1.push(lane);
+                        }
+                        None => lines.push((span, vec![lane])),
+                    }
+                }
+                if !lines.is_empty() {
+                    let lines = lines.into_iter().map(|(_, lanes)| div().w_full().flex().items_start().gap(px(GRID_GAP)).children(lanes));
+                    blocks.push(block_with(text_head(root.tr("chip.ingame"), playing_n, None).into_any_element(), div().w_full().flex().flex_col().gap(px(24.)).children(lines)));
                 }
                 for (g, key) in [(1, "chip.online"), (0, "chip.offline")] {
                     // Studio sits with Online: there, but not in a game to join.

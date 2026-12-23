@@ -203,6 +203,21 @@ impl Known {
     }
 }
 
+/// A grade's colour, by the word most games use for it, so Rare looks the same in every game. A word of a game's own
+/// ("Tier 3") stays plain: its place in the game's order isn't known from what is held.
+fn grade_tone(word: &str) -> u32 {
+    match word.trim().to_lowercase().as_str() {
+        "uncommon" => OK,
+        "rare" => ONLINE,
+        "epic" | "super rare" | "ultra rare" | "very rare" => {
+            if crate::theme::contrast(rgb(0xb98aff).into(), c(RAISED)) >= 4. { 0xb98aff } else { 0x6f35c9 }
+        }
+        "legendary" => WARN,
+        "mythic" | "mythical" | "godly" | "divine" | "secret" => BAD,
+        _ => MUTED,
+    }
+}
+
 /// The items as the filters leave them: the game picked, the words typed, fresh bags only.
 fn filtered<'a>(root: &Root, all: &'a [Held], q: &str, now: i64) -> Vec<Cow<'a, Held>> {
     all.iter()
@@ -509,7 +524,7 @@ fn results(root: &Root, k: &Known, items: Vec<Cow<Held>>, q: &str, bag_users: &H
                     .child(div().w_full().text_center().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(kind_words(&h.kind)))
                     .child(div().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(root.i18n.tv("find.countLine", &[("k", &thousands(h.count as i64)), ("n", &h.owners.len().to_string())])))
                     .child(div().max_w_full().flex().items_center().gap(px(5.)).text_size(px(T_XS)).text_color(c(MUTED)).child(game_pic(g, 14., cx)).child(div().min_w_0().truncate().child(k.game_name(&h.game))))
-                    .children(h.grade.as_ref().map(|(g, _)| tint_pill(g.clone(), FACE)))
+                    .children(h.grade.as_ref().map(|(g, _)| tint_pill(g.clone(), grade_tone(g))))
                     .on_click(cx.listener(move |r, _, window, cx| open_item(r, key.clone(), window, cx))),
             );
         }
@@ -529,7 +544,7 @@ fn results(root: &Root, k: &Known, items: Vec<Cow<Held>>, q: &str, bag_users: &H
                 result_row(("find-item", i))
                     .child(thing_pic(pic, 36., false))
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(kind_words(&h.kind))).child(game_line))
-                    .children(h.grade.as_ref().map(|(g, _)| tint_pill(g.clone(), FACE)))
+                    .children(h.grade.as_ref().map(|(g, _)| tint_pill(g.clone(), grade_tone(g))))
                     .child(div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(root.i18n.tv("find.countLine", &[("k", &thousands(h.count as i64)), ("n", &h.owners.len().to_string())])))
                     .on_click(cx.listener(move |r, _, window, cx| open_item(r, key.clone(), window, cx))),
             );
@@ -697,21 +712,6 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
                 })))),
         );
     }
-    let total_var = all_variants(h);
-    table = table.child(
-        div()
-            .h(px(44.))
-            .flex()
-            .items_center()
-            .border_t_1()
-            .border_color(c(LINE))
-            .child(col(c_acc).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.i18n.tv("find.total", &[("n", &h.owners.len().to_string())])))
-            .child(col(c_n).flex().justify_end().text_size(px(15.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(h.count as i64)))
-            .when(!narrow, |d| d.child(col(c_var).truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(variants_words(&total_var))))
-            .child(col(c_at))
-            .child(col(c_btn)),
-    );
-
     // Who played the game with no bag kept: nothing is known of their things.
     let bagged: HashSet<i64> = k.sizes.get(&h.game).map(|m| m.keys().copied().collect()).unwrap_or_default();
     let unknown = k.players.get(&h.game).map(|us| us.iter().filter(|u| !bagged.contains(u)).count()).unwrap_or(0);
@@ -733,7 +733,8 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
     // (On a block of its own like every page's: words laid straight on a theme's picture are lost in it.)
     let left = surface().flex_1().min_w_0().p(px(18.)).flex().flex_col().gap(px(12.)).child(crumbs).child(totals).child(table).children(note);
 
-    let detail = item_detail(root, k, h, now, cx);
+    // (How many and in how many accounts is said over the table beside it.)
+    let detail = item_detail(root, k, h, now, false, cx);
 
     if side {
         div().flex().gap(px(20.)).items_start().child(left).child(block_of(R_L, c(RAISED)).w(px(SIDE_W)).flex_none().p(px(18.)).child(detail))
@@ -743,7 +744,7 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
 }
 
 /// An item's detail: its picture, grade, figures, variants, and the oldest bag counted.
-fn item_detail(root: &Root, k: &Known, h: &Held, now: i64, cx: &mut Context<Root>) -> Div {
+fn item_detail(root: &Root, k: &Known, h: &Held, now: i64, figures: bool, cx: &mut Context<Root>) -> Div {
     let (urls, shared) = pictures(&[h], k, cx);
     let big = pic_of(h, &urls, &shared, 64., cx);
     let game_name = k.game_name(&h.game);
@@ -769,10 +770,10 @@ fn item_detail(root: &Root, k: &Known, h: &Held, now: i64, cx: &mut Context<Root
                         .gap(px(4.))
                         .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child(kind_words(&h.kind)))
                         .child(div().flex().items_center().gap(px(5.)).text_size(px(T_S)).text_color(c(MUTED)).child(game_pic(g, 14., cx)).child(root.i18n.tv("find.inGame", &[("game", &game_name)])))
-                        .children(h.grade.as_ref().map(|(gr, _)| div().flex().child(tint_pill(gr.clone(), FACE)))),
+                        .children(h.grade.as_ref().map(|(gr, _)| div().flex().child(tint_pill(gr.clone(), grade_tone(gr))))),
                 ),
         )
-        .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(h.count as i64))).child(tile(root.tr("find.tileAccounts"), h.owners.len().to_string())));
+        .when(figures, |d| d.child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(h.count as i64))).child(tile(root.tr("find.tileAccounts"), h.owners.len().to_string()))));
     if !total_var.is_empty() {
         let mut list = div().flex().flex_col().gap(px(8.)).child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("find.colVariants")));
         for (word, n) in total_var.iter().take(12) {
@@ -1291,7 +1292,7 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
     match n {
         Node::Item(g, kind) => {
             let Some(h) = all.iter().find(|h| h.game == *g && h.kind == *kind) else { return out };
-            out = out.child(item_detail(root, k, h, now, cx));
+            out = out.child(item_detail(root, k, h, now, true, cx));
             let mut owners = div().flex().flex_col().gap(px(8.)).child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("find.inBagsOf")));
             for o in h.owners.iter().take(8) {
                 let face = root.accounts().iter().find(|v| farm::user_of(v) == o.user).map(|v| acc::stacked(v, 26., RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 26.).into_any_element());

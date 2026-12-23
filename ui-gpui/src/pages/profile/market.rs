@@ -487,7 +487,7 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
     // (On the account, once tried: Roblox's drawing of it wearing the thing, in the thing's place.)
     let worn = view.tried.as_ref().and_then(|t| t.as_ref().ok()).filter(|_| view.on_me).cloned();
     let shown = worn.clone().unwrap_or_else(|| w.pic.clone());
-    let pic = (!shown.is_empty()).then(|| images::pic_pair(&shown, 260., 260., cx)).flatten();
+    let pic = (!shown.is_empty()).then(|| images::pic_pair(&shown, 200., 200., cx)).flatten();
     let lost = !shown.is_empty() && images::failed(&shown, cx);
     let watch_btn = (!w.bundle).then(|| {
         let ware = w.clone();
@@ -531,7 +531,10 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
     // At the right of a wide card, what it is in facts (as a profile's header has them): its kind, its maker, its
     // Roblox ID, and which of the accounts have it. Without them the right 60 % of the card stood empty (review 3f.2).
     let facts_side = (inner >= 1000.).then(|| {
-        let mut known: Vec<(String, String)> = vec![(root.tr("shop.f.kind"), root.tr(if w.bundle { "shop.f.bundle" } else { "shop.f.item" }))];
+        let mut known: Vec<(String, String)> = Vec::new();
+        if w.bundle {
+            known.push((root.tr("shop.f.kind"), root.tr("shop.f.bundle")));
+        }
         if !w.maker.is_empty() {
             known.push((root.tr("shop.f.maker"), w.maker.clone()));
         }
@@ -568,8 +571,8 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
         .gap(px(22.))
         // (The thing on a lit square with its hairline, as its tile in the Marketplace is: on the card's own ground it
         // had no edge, review 3f.2.)
-        .child(div().size(px(280.)).flex_none().rounded(px(R_L)).bg(c(RAISED)).border_1().border_color(c(LINE)).overflow_hidden().flex().items_center().justify_center().map(|d| match pic {
-                Some((src, key)) => d.child(fade_in(img(src).size(px(260.)).object_fit(ObjectFit::Contain), &key)),
+        .child(div().size(px(216.)).flex_none().rounded(px(R_L)).bg(c(RAISED)).border_1().border_color(c(LINE)).overflow_hidden().flex().items_center().justify_center().map(|d| match pic {
+                Some((src, key)) => d.child(fade_in(img(src).size(px(200.)).object_fit(ObjectFit::Contain), &key)),
                 None if lost => d.gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(icon("image", 13., c(MUTED))).child(root.tr("news.noPicture")),
                 None => d.child(icon("image", 28., c(DIM))),
             }))

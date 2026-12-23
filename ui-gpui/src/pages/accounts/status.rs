@@ -817,7 +817,6 @@ fn report(r: &Root, a: &AccountDto, s: &Snapshot, this: &WeakEntity<Root>, inlin
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(icon("repeat", 14., c(if rejoin_on(a) { FACE } else { MUTED })))
             .child(div().text_size(px(T_S)).text_color(c(TEXT_2)).child(r.tr("m.autoRejoin")))
             .child(badge(r.tr(if rejoin_on(a) { "pill.on" } else { "pill.off" }), Tone::Muted))
             .when_some(cap, |d, f| d.child(badge(format!("{f} FPS"), Tone::Muted)));

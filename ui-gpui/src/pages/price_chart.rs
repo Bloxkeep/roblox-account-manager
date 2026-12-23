@@ -73,15 +73,12 @@ pub fn view(root: &Root, data: &Resale, width: f32, cx: &mut Context<Root>) -> A
 
     let robux = |n: i64| div().flex().items_center().gap(px(6.)).child(icon("robux", 15., c(TEXT))).child(thousands(n));
     let tile = |key: &str, value: AnyElement| {
-        div()
+        // (A block's own ground: on a theme's picture the panel is clear, and the trees ran through the figures.)
+        block_of(R_L, c(PANEL))
             .flex_1()
             .min_w(px(150.))
             .px(px(14.))
             .py(px(12.))
-            .rounded(px(R_L))
-            .bg(c(PANEL))
-            .border_1()
-            .border_color(c(LINE))
             .flex()
             .flex_col()
             .gap(px(4.))
