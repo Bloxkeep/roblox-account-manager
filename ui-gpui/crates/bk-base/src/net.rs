@@ -379,6 +379,27 @@ fn proxy_setting() -> Option<String> {
     None
 }
 
+#[cfg(windows)]
+type ConnectivityHint = unsafe extern "system" fn(*mut windows_sys::Win32::Networking::WinSock::NL_NETWORK_CONNECTIVITY_HINT) -> u32;
+
+/// GetNetworkConnectivityHint, looked up while running: Windows 10 before 2004 has none, and a program that names it
+/// among its imports doesn't start there at all.
+#[cfg(windows)]
+fn connectivity_hint() -> Option<ConnectivityHint> {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    static FOUND: std::sync::OnceLock<Option<ConnectivityHint>> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        // SAFETY: a library of Windows' own, never let go; the function's type is the one Windows documents.
+        unsafe {
+            let library = LoadLibraryExW(windows_sys::w!("iphlpapi.dll"), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if library.is_null() {
+                return None;
+            }
+            GetProcAddress(library, c"GetNetworkConnectivityHint".as_ptr().cast()).map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, ConnectivityHint>(f))
+        }
+    })
+}
+
 /// Whether this PC can reach the internet now, for the "No connection" notice (as Discord's and Facebook's say it).
 /// Windows' own answer first (GetNetworkConnectivityHint: no network at all means offline at once; its "local only"
 /// is left to the tries below, as Windows says it wrongly where its own test address is blocked); then a
@@ -390,11 +411,11 @@ pub fn online_now() -> bool {
     use std::time::Duration;
     #[cfg(windows)]
     {
-        use windows_sys::Win32::NetworkManagement::IpHelper::GetNetworkConnectivityHint;
         use windows_sys::Win32::Networking::WinSock::{NL_NETWORK_CONNECTIVITY_HINT, NetworkConnectivityLevelHintNone};
-        // SAFETY: fills the struct it is given.
+        // SAFETY: a plain struct of numbers, all zero.
         let mut hint: NL_NETWORK_CONNECTIVITY_HINT = unsafe { std::mem::zeroed() };
-        if unsafe { GetNetworkConnectivityHint(&mut hint) } == 0 && hint.ConnectivityLevel == NetworkConnectivityLevelHintNone {
+        // SAFETY: fills the struct it is given.
+        if connectivity_hint().is_some_and(|ask| unsafe { ask(&mut hint) } == 0) && hint.ConnectivityLevel == NetworkConnectivityLevelHintNone {
             return false;
         }
     }

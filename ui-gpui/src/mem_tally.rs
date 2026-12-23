@@ -155,17 +155,27 @@ fn gpu() -> (usize, usize) {
 
 /// The process's heaps as Windows keeps them (HeapSummary): memory kept for each (committed) and what of it is in use,
 /// for the app's own heap (Rust's allocations) and for the others together (the graphics driver's, Windows'). Kept and
-/// not in use is freed memory the heap holds on to.
+/// not in use is freed memory the heap holds on to. HeapSummary is looked up while running, and the sizes are 0 without
+/// it: Microsoft names it only from build 20348 on, and a program that imports a function Windows lacks doesn't start.
 #[cfg(windows)]
 fn heaps() -> ((usize, usize), (usize, usize, usize)) {
     use windows_sys::Win32::{
         Foundation::HANDLE,
-        System::Memory::{GetProcessHeap, GetProcessHeaps, HEAP_SUMMARY, HeapSummary},
+        System::{
+            LibraryLoader::{GetModuleHandleW, GetProcAddress},
+            Memory::{GetProcessHeap, GetProcessHeaps, HEAP_SUMMARY},
+        },
+    };
+    type HeapSummary = unsafe extern "system" fn(HANDLE, u32, *mut HEAP_SUMMARY) -> i32;
+    // SAFETY: kernel32 is loaded in every process; the function's type is the one Windows documents.
+    let ask = unsafe {
+        GetProcAddress(GetModuleHandleW(windows_sys::w!("kernel32.dll")), c"HeapSummary".as_ptr().cast())
+            .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, HeapSummary>(f))
     };
     let summary = |h: HANDLE| {
         let mut s = HEAP_SUMMARY { cb: std::mem::size_of::<HEAP_SUMMARY>() as u32, cbAllocated: 0, cbCommitted: 0, cbReserved: 0, cbMaxReserve: 0 };
         // SAFETY: h is one of this process's heaps; s is this frame's own, its size in cb.
-        if unsafe { HeapSummary(h, 0, &mut s) } == 0 { (0, 0) } else { (s.cbCommitted, s.cbAllocated) }
+        if ask.is_none_or(|ask| unsafe { ask(h, 0, &mut s) } == 0) { (0, 0) } else { (s.cbCommitted, s.cbAllocated) }
     };
     let mut all: Vec<HANDLE> = vec![std::ptr::null_mut(); 256];
     // SAFETY: the buffer holds as many handles as it says; the call writes at most that many.
