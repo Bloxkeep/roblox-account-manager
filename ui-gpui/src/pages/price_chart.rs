@@ -62,7 +62,7 @@ pub fn view(root: &Root, data: &Resale, width: f32, cx: &mut Context<Root>) -> A
     };
 
     // The span's choices at the head's right.
-    let mut head = section_head(root.tr("pc.title"), None);
+    let mut head = section_head(root.tr("pc.title"), None).relative().child(flow_from("pc-spans"));
     for (i, (_, key)) in SPANS.iter().enumerate() {
         head = head.child(chip(("pc-span", i), span == i).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
             r.price_chart.span = i;
@@ -70,6 +70,7 @@ pub fn view(root: &Root, data: &Resale, width: f32, cx: &mut Context<Root>) -> A
             cx.notify();
         })));
     }
+    let head = head.child(flow_to());
 
     let robux = |n: i64| div().flex().items_center().gap(px(6.)).child(icon("robux", 15., c(TEXT))).child(thousands(n));
     let tile = |key: &str, value: AnyElement| {

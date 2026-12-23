@@ -18,13 +18,13 @@ pub(super) fn edit(cx: &mut Context<Root>, f: impl Fn(&mut Form) + 'static) -> i
 /// A row of choices; one that can't be picked now is dimmed.
 pub(super) fn pick(cx: &mut Context<Root>, key: &'static str, items: Vec<(String, String, bool)>, selected: &str, f: impl Fn(&mut Form, &str) + 'static) -> Div {
     let f = Rc::new(f);
-    let mut row = div().flex().flex_wrap().gap(px(6.));
+    let mut row = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from(key));
     for (i, (value, label, live)) in items.into_iter().enumerate() {
         let on = value == selected;
         let f = f.clone();
-        row = row.child(pill((key, i), on, live).child(label).when(live, |d| d.on_click(edit(cx, move |form| f(form, &value)))));
+        row = row.child(flow_pill((key, i), on, live).child(label).when(live, |d| d.on_click(edit(cx, move |form| f(form, &value)))));
     }
-    row
+    row.child(flow_to())
 }
 
 /// A row of choices that change the step at `i`.
@@ -279,17 +279,18 @@ pub(super) fn counter_pick(root: &Root, f: &Form, i: usize, path: &'static str, 
         items.insert(0, (cur.clone(), counter_name(m, &cur).to_string()));
     }
     let naming = f.naming == Some((i, path));
-    let mut row = div().flex().flex_wrap().gap(px(6.));
+    // (A step has one such row, but its pills' ids are every step's: the row's key tells them apart.)
+    let mut row = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from(SharedString::from(format!("mf-ctr-{i}-{path}"))));
     for (n, (name, label)) in items.into_iter().enumerate() {
         let on = !naming && name == cur;
-        row = row.child(pill(("mf-ctr", n), on, true).child(label).on_click(edit(cx, move |form| {
+        row = row.child(flow_pill(("mf-ctr", n), on, true).child(label).on_click(edit(cx, move |form| {
             form.naming = None;
             if let Some(st) = form.step_mut(i) {
                 put(st, path, name.as_str());
             }
         })));
     }
-    row = row.child(pill("mf-ctr-new", naming, true).gap(px(6.)).child(icon("plus", 13., if naming { crate::theme::on_text() } else { c(TEXT_2) })).child(t("macro.counter.new")).on_click(cx.listener(
+    row = row.child(flow_pill("mf-ctr-new", naming, true).gap(px(6.)).child(icon("plus", 13., if naming { crate::theme::on_text() } else { c(TEXT_2) })).child(t("macro.counter.new")).on_click(cx.listener(
         move |r, _, window, cx| {
             if let Some(f) = r.auto.macro_form.as_mut() {
                 f.naming = if f.naming == Some((i, path)) { None } else { Some((i, path)) };
@@ -301,7 +302,7 @@ pub(super) fn counter_pick(root: &Root, f: &Form, i: usize, path: &'static str, 
             }
             cx.notify();
         },
-    )));
+    ))).child(flow_to());
     let new_row = naming.then(|| {
         let typed = text(&f.counter_name, cx);
         let bad = !typed.is_empty() && !counter_ok(&typed);
@@ -1268,9 +1269,8 @@ pub(super) fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div 
             .min_w(px(240.))
             .p(px(4.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -1452,13 +1452,13 @@ pub(super) fn feat_tabs(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<
     if feats.is_empty() {
         return None;
     }
-    let mut row = div().flex().flex_wrap().items_center().gap(px(6.));
+    let mut row = div().relative().flex().flex_wrap().items_center().gap(px(6.)).child(flow_from("mf-ftabs"));
     let lists = std::iter::once((None, root.tr("macro.feat.main"), None, m.steps.len())).chain(feats.iter().map(|fe| (Some(fe.id.clone()), feat_label(root, m, fe), Some(feat_on(m, fe)), fe.steps.len())));
     for (k, (key, name, lit, n)) in lists.enumerate() {
         let on = f.sec == key;
         let bad = probs.iter().any(|p| !p.warn && p.sec == key);
         row = row.child(
-            pill(("mf-ftab", k), on, true)
+            flow_pill(("mf-ftab", k), on, true)
                 .gap(px(7.))
                 .when_some(lit, |d, lit| d.child(div().size(px(7.)).flex_none().rounded_full().bg(if lit { c(OK) } else if on { ca(INK, 0.3) } else { ca(WHITE, 0.3) })))
                 .child(name)
@@ -1467,6 +1467,7 @@ pub(super) fn feat_tabs(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<
                 .when(!on, |d| d.on_click(edit(cx, move |form| form.switch_to(key.clone())))),
         );
     }
+    row = row.child(flow_to());
     if feats.len() < MAX_FEATURES {
         let (name, full_feats, full_opts) = (root.tr("macro.feat.n"), root.i18n.tv("macro.feat.full", &[("n", &MAX_FEATURES.to_string())]), root.i18n.tv("macro.opt.full", &[("n", &MAX_OPTIONS.to_string())]));
         row = row.child(
@@ -1622,9 +1623,8 @@ pub(super) fn step_more(root: &Root, f: &Form, i: usize, kind: &str, too_many: S
             .w(px(200.))
             .p(px(6.))
             .rounded(px(R_L))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(ca(WHITE, 0.1))
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(move |r, _, _, cx| {

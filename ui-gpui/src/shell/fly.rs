@@ -36,7 +36,7 @@ pub(super) fn mix(a: f32, b: f32, t: f32) -> f32 {
 /// The quieter words on a form's glass: still 4.5 to 1 on it over the worst that can lie behind (drop_glass in
 /// shaders.hlsl holds back what is too bright or too dark there).
 pub(super) fn quiet() -> Hsla {
-    ca(TEXT, if crate::theme::light() { 0.74 } else { 0.66 })
+    crate::kit::glass_quiet()
 }
 
 /// Smoothly from 0 at `a` to 1 at `b`.

@@ -581,17 +581,18 @@ fn edit(cx: &mut Context<Root>, f: impl Fn(&mut Form) + 'static) -> impl Fn(&Cli
 /// A row of choices as chips (a choice a game is needed for is off without one).
 fn chips(cx: &mut Context<Root>, key: &'static str, items: Vec<(String, String, bool)>, selected: &str, f: impl Fn(&mut Form, &str) + 'static) -> Div {
     let f = std::rc::Rc::new(f);
-    let mut row = div().flex().flex_wrap().gap(px(6.));
+    let mut row = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from(key));
     for (i, (value, label, off)) in items.into_iter().enumerate() {
         let on = value == selected;
         let f = f.clone();
         row = row.child(
             pill((key, i), on, !off)
+                .when(on, |d| d.relative().tones(ca(WHITE, 0.), ca(WHITE, 0.)).child(chosen_mark((key, i), 14.)))
                 .child(label)
                 .when(!off, |d| d.on_click(edit(cx, move |form| f(form, &value)))),
         );
     }
-    row
+    row.child(flow_to())
 }
 
 /// Follow Settings / On / Off.
@@ -671,10 +672,8 @@ fn select(
         .overflow_y_scroll()
         .p(px(4.))
         .rounded(px(R_M))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(c(LINE))
-        .shadow_lg()
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
@@ -690,7 +689,7 @@ fn select(
             menu = menu.child(div().my(px(4.)).mx(px(6.)).h(px(1.)).bg(c(LINE)));
         }
         if let Some(h) = head {
-            menu = menu.child(div().px(px(10.)).pt(px(6.)).pb(px(4.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(h));
+            menu = menu.child(div().px(px(10.)).pt(px(6.)).pb(px(4.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(h));
         }
         for (value, label, off) in items {
             k += 1;

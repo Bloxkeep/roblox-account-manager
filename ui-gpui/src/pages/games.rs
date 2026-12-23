@@ -2016,7 +2016,7 @@ fn alerts(root: &Root, feed: &FeedGameDto, cx: &mut Context<Root>) -> Div {
         let this = cx.entity();
         cx.defer(move |cx| this.update(cx, |_, cx| cx.notify()));
     }
-    let mut seg = div().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(RAISED));
+    let mut seg = div().relative().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(RAISED)).child(flow_from("news-tell-row"));
     for m in ["off", "all", "words"] {
         let game = id.clone();
         seg = seg.child(
@@ -2038,7 +2038,7 @@ fn alerts(root: &Root, feed: &FeedGameDto, cx: &mut Context<Root>) -> Div {
         .items_center()
         .gap(px(12.))
         .child(div().flex().items_center().gap(px(7.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(icon("bell", 14., c(TEXT_2))).child(root.tr("news.tellMe")))
-        .child(seg)
+        .child(seg.child(flow_to()))
         .when(mode == "words", |d| d.child(field(&root.news_words, None).w(px(300.))))
 }
 

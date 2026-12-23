@@ -322,7 +322,7 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
     let shown_group = asked
         .filter(|g| groups.contains(g))
         .unwrap_or_else(|| crate::theme::group_of(&cur).unwrap_or("basic"));
-    let mut tabs = div().flex().flex_wrap().gap(px(4.));
+    let mut tabs = div().relative().flex().flex_wrap().gap(px(4.)).child(flow_from("ap-groups"));
     for (i, g) in groups.iter().copied().enumerate() {
         tabs = tabs.child(chip(("ap-group", i), g == shown_group).child(root.tr(&format!("theme.group.{g}"))).on_click(cx.listener(move |r, _, _, cx| {
             r.settings.look.group = Some(g);
@@ -345,7 +345,7 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
         grid = grid.child(tile(root, id, i, id == cur, uses, tile_w, cx));
     }
     // The theme: its groups as chips, its tiles under them, in a card of their own under "Theme · <the one in use>".
-    let themes = div().px(px(20.)).py(px(18.)).flex().flex_col().gap(px(18.)).child(tabs).child(grid).into_any_element();
+    let themes = div().px(px(20.)).py(px(18.)).flex().flex_col().gap(px(18.)).child(tabs.child(flow_to())).child(grid).into_any_element();
     let mut rows = vec![themes];
     if cur == "system" {
         // Which theme for Windows' light apps and which for its dark ones (VS Code keeps a preferred light and a

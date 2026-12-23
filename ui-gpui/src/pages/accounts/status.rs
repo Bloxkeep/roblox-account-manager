@@ -390,6 +390,8 @@ pub(super) fn panel(r: &Root, a: &AccountDto, cx: &mut Context<Root>) -> (Div, O
     let info = snap.is_some();
     let key = id_of(a);
     let mut tabs = div()
+        .relative()
+        .child(flow_from("detail-tabs"))
         .w_full()
         .flex()
         .items_center()
@@ -422,6 +424,7 @@ pub(super) fn panel(r: &Root, a: &AccountDto, cx: &mut Context<Root>) -> (Div, O
             }));
         tabs = tabs.child(tab);
     }
+    let tabs = tabs.child(flow_to());
     let body = snap.map(|s| {
         let owner = cx.weak_entity();
         let key = id_of(a);

@@ -606,7 +606,7 @@ fn mark(m: Mark, on: bool) -> Div {
     let tile = div().min_w(px(14.)).flex_none().flex().items_center().justify_center();
     match m {
         Mark::Icon(name) => tile.child(icon(name, 14., tone)),
-        Mark::Letter(l) => tile.text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(l.to_string()),
+        Mark::Letter(l) => tile.text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(if on { tone } else { glass_quiet() }).child(l.to_string()),
         Mark::Pic(p) => tile.child(img(p).size(px(16.)).flex_none()),
         Mark::Logo => tile.child(crate::crisp::mark(16.)),
         Mark::Src(p) => tile.child(img(p).size(px(16.)).flex_none().rounded(px(4.))),
@@ -625,7 +625,7 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
 ) -> Div {
     let f = std::rc::Rc::new(f);
     if items.len() <= 3 && marks.is_empty() && items.iter().map(|(_, l, _)| l.chars().count()).sum::<usize>() <= 26 {
-        let mut track = div().flex().flex_none().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE));
+        let mut track = div().relative().flex().flex_none().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).child(flow_from(key));
         for (i, (value, label, off)) in items.into_iter().enumerate() {
             let on = value == *current;
             let f = f.clone();
@@ -640,7 +640,7 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
                     .when(!off && !on, |d| d.on_click(cx.listener(move |r, _, w, cx| f(r, value.clone(), w, cx)))),
             );
         }
-        return track;
+        return track.child(flow_to());
     }
     let open = root.settings.menu == Some(key);
     let menu_height = (items.len() as f32 * 32. + 10.).min(320.);
@@ -705,10 +705,8 @@ fn menu_pop<T: Clone + PartialEq + 'static>(
             .overflow_y_scroll()
             .p(px(4.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(move |r, _, _, cx| {

@@ -278,9 +278,8 @@ fn more_button(root: &Root, user: i64, missing: &[&str], cx: &mut Context<Root>)
         .w(px(220.))
         .p(px(4.))
         .rounded(px(R_M))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(c(LINE))
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -365,9 +364,8 @@ fn part_menu(root: &Root, user: i64, kind: &str, at: usize, of: usize, cx: &mut 
         .w(px(200.))
         .p(px(4.))
         .rounded(px(R_M))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(c(LINE))
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -430,13 +428,13 @@ fn part_menu(root: &Root, user: i64, kind: &str, at: usize, of: usize, cx: &mut 
 }
 
 /// The × over a game under the mouse: takes it out of its section. Inside the picture's corner, not hanging off it:
-/// half outside, the mouse left the picture on its way to it and it faded away under it. Dark glass, as the buttons
-/// over the profile's pictures: a filled one went see-through under the mouse (its hover is a faint white), so it
-/// all but vanished over the picture as it was pointed at.
+/// half outside, the mouse left the picture on its way to it and it faded away under it. A dark plate, one on every
+/// game: a filled one went see-through under the mouse (its hover is a faint white), so it all but vanished over the
+/// picture as it was pointed at.
 fn take_out(root: &Root, user: i64, kind: &str, i: usize, group: SharedString, cx: &mut Context<Root>) -> Div {
     let k = kind.to_string();
     div().absolute().top(px(6.)).right(px(6.)).opacity(0.).group_hover(group, |s| s.opacity(1.)).child(
-        IconButton::new(SharedString::from(format!("gc-x-{kind}-{i}")), "x").size(28.).round().glass().tip(root.tr("gcol.remove")).on_click(cx.listener(move |r, _, _, cx| {
+        IconButton::new(SharedString::from(format!("gc-x-{kind}-{i}")), "x").size(28.).round().plate().tip(root.tr("gcol.remove")).on_click(cx.listener(move |r, _, _, cx| {
             let k = k.clone();
             change(user, |b| {
                 if let Some(p) = b.parts.iter_mut().find(|p| p.0 == k) {

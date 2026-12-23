@@ -459,7 +459,7 @@ fn cover(file: &str) -> Option<String> {
 fn more(root: &Root, user: i64, size: f32, grounded: bool, cx: &mut Context<Root>) -> Div {
     let open = root.profile.song_menu == Some(user);
     let row = |id: &'static str| hot(id).h(px(32.)).px(px(10.)).rounded(px(R_S)).flex().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).cursor_pointer();
-    let menu = div().id("pf-song-menu").occlude().w(px(200.)).p(px(4.)).rounded(px(R_M)).bg(c(RAISED)).border_1().border_color(c(LINE)).flex().flex_col()
+    let menu = div().id("pf-song-menu").occlude().w(px(200.)).p(px(4.)).rounded(px(R_M)).border_1().border_color(ca(WHITE, 0.)).flex().flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| { r.profile.song_menu = None; cx.notify(); }))
         .child(row("pf-song-add").child(icon("plus", 14., c(MUTED))).child(root.tr("pf.media.songAdd")).on_click(cx.listener(move |r, _, _, cx| {
             r.profile.song_menu = None;

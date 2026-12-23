@@ -518,10 +518,8 @@ fn body(root: &Root, a: &AccountDto, m: &Menu, cx: &mut Context<Root>) -> Statef
         .w(px(match m.sub { Sub::Main => 260., Sub::Servers => 300., _ => 220. }))
         .p(px(4.))
         .rounded(px(R_M))
-        .bg(c(RAISED_2))
         .border_1()
-        .border_color(ca(WHITE, 0.1))
-        .shadow_lg()
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         // (No live picture of a Roblox window over it.)
@@ -558,7 +556,7 @@ fn body(root: &Root, a: &AccountDto, m: &Menu, cx: &mut Context<Root>) -> Statef
                         .flex()
                         .flex_col()
                         .child(div().truncate().text_size(px(T_L)).font_weight(FontWeight::BOLD).child(if ids.len() > 1 { root.i18n.tv("stats.accountsN", &[("n", &ids.len().to_string())]) } else { label(a) }))
-                        .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(if ids.len() > 1 { label(a) } else { format!("@{}", a.username.as_str()) })),
+                        .child(div().truncate().text_size(px(T_S)).text_color(glass_quiet()).child(if ids.len() > 1 { label(a) } else { format!("@{}", a.username.as_str()) })),
                 ),
         ),
         sub => {
@@ -611,7 +609,7 @@ fn row(l: Line, cx: &mut Context<Root>) -> impl IntoElement {
         .when_some(l.icon, |d, name| d.child(icon(name, 14., c(mark))))
         .child(div().flex_1().min_w_0().truncate().child(l.text))
         .when_some(l.hint, |d, h| {
-            d.child(div().h(px(18.)).px(px(6.)).flex().flex_none().items_center().rounded(px(5.)).border_1().border_color(c(LINE)).text_size(px(T_XS)).text_color(c(MUTED)).child(h))
+            d.child(div().h(px(18.)).px(px(6.)).flex().flex_none().items_center().rounded(px(5.)).border_1().border_color(c(LINE)).text_size(px(T_XS)).text_color(glass_quiet()).child(h))
         })
         .when_some(l.tick, |d, t| {
             d.child(div().w(px(16.)).flex_none().flex().items_center().justify_center().map(|d| match t {

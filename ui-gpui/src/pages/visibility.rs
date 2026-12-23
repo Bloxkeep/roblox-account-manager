@@ -214,11 +214,11 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
             }
         };
         let setting = |key: &'static str, title: String, picked: Option<&'static str>, set: fn(&mut Data, Option<&'static str>)| {
-            let mut row = div().flex().flex_wrap().gap(px(6.));
+            let mut row = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from(key));
             let choices = std::iter::once((None, r.tr("vis.keep"))).chain(VALUES.iter().map(|v| (Some(*v), r.tr(&format!("vis.{v}")))));
             for (i, (value, label)) in choices.enumerate() {
                 let this = this.clone();
-                row = row.child(pill((key, i), picked == value, true).child(label).on_click(move |_, w, cx| {
+                row = row.child(flow_pill((key, i), picked == value, true).child(label).on_click(move |_, w, cx| {
                     let _ = this.update(cx, |r, _| {
                         set(&mut r.vis, value);
                         r.vis.said = None;
@@ -238,7 +238,7 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
                         .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title))
                         .children(now(if key == "vis-online" { "online" } else { "join" }).map(|t| div().text_size(px(T_S)).text_color(c(MUTED)).child(t))),
                 )
-                .child(row)
+                .child(row.child(flow_to()))
         };
         body = body.child(setting("vis-online", r.tr("vis.online"), d.online, |d, v| d.online = v)).child(setting("vis-join", r.tr("vis.join"), d.join, |d, v| d.join = v));
         body = body.child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(r.tr("vis.offlineHint")));
@@ -268,12 +268,12 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
                 _ => Some(r.tr("vis.mixed")),
             };
             let picked = d.more.get(i).cloned().flatten();
-            let mut row = div().flex().flex_wrap().gap(px(6.));
+            let mut row = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from(("vis-more-row", i)));
             let choices = std::iter::once((None, r.tr("vis.keep"))).chain(options.iter().map(|v| (Some(v.clone()), crate::pages::rsettings::vis_word(r, v))));
             for (j, (value, label)) in choices.enumerate() {
                 let this = this.clone();
                 let on = picked == value;
-                row = row.child(pill(("vis-more", (i * 100 + j) as u64), on, true).child(label).on_click(move |_, w, cx| {
+                row = row.child(flow_pill(("vis-more", (i * 100 + j) as u64), on, true).child(label).on_click(move |_, w, cx| {
                     let value = value.clone();
                     let _ = this.update(cx, |r, _| {
                         if r.vis.more.len() < roblox::MORE_PRIVACY.len() {
@@ -298,7 +298,7 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
                             .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr(&format!("rs.p.{key}"))))
                             .children(now.map(|t| div().text_size(px(T_S)).text_color(c(MUTED)).child(t))),
                     )
-                    .child(row),
+                    .child(row.child(flow_to())),
             );
         }
 

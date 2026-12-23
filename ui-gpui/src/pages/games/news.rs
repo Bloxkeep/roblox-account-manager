@@ -96,7 +96,7 @@ pub(super) fn news(root: &Root, feed: FeedGameDto, width: f32, cx: &mut Context<
     list.sort_by_key(|c| std::cmp::Reverse(c.at));
     let mut tell = surface().px(px(12.)).py(px(9.)).flex().flex_wrap().items_center().gap(px(16.)).child(alerts(root, &feed, cx));
     if sources.len() > 1 {
-        let mut seg = div().flex().flex_wrap().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(RAISED));
+        let mut seg = div().relative().flex().flex_wrap().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(RAISED)).child(flow_from("news-src-row"));
         let all: Vec<(Option<String>, String)> = std::iter::once((None, root.tr("news.all"))).chain(sources.iter().map(|(i, t)| (Some(i.clone()), t.clone()))).collect();
         for (n, (key, title)) in all.into_iter().enumerate() {
             let on = key == source;
@@ -105,7 +105,7 @@ pub(super) fn news(root: &Root, feed: FeedGameDto, width: f32, cx: &mut Context<
                 cx.notify();
             })));
         }
-        tell = tell.child(seg);
+        tell = tell.child(seg.child(flow_to()));
     }
     if list.is_empty() {
         return div()

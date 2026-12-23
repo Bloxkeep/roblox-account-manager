@@ -997,7 +997,7 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                     d.child(IconButton::new("in-refresh", "refresh").size(34.).busy(ib.reading[tab]).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| again(r, cx))))
                 }),
         )
-        .when(!(able.is_empty() || friends::nobody(root)), |d| d.child(div().flex().flex_wrap().items_center().gap(px(4.)).children(tabs.into_iter().enumerate().map(|(i, (text, count))| {
+        .when(!(able.is_empty() || friends::nobody(root)), |d| d.child(div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("in-tabs")).children(tabs.into_iter().enumerate().map(|(i, (text, count))| {
             let on = tab == i;
             chip(("in-tab", i), on)
                 .h(px(TOOL_H))
@@ -1010,7 +1010,7 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                     r.inbox.tab = i;
                     cx.notify();
                 }))
-        }))));
+        })).child(flow_to())));
 
     let failed = |why: &String| empty_note(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]));
     let body: AnyElement = if able.is_empty() || friends::nobody(root) {
@@ -1473,9 +1473,9 @@ fn trades(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         return div().flex_1().min_h_0().flex().flex_col().child(trade_window(root, t, cx)).into_any_element();
     }
     let list = ib.trade_list.min(roblox::TRADES.len() - 1);
-    let kinds = div().flex().flex_wrap().items_center().gap(px(4.)).children((0..roblox::TRADES.len()).map(|i| {
+    let kinds = div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("in-trade-kinds")).children((0..roblox::TRADES.len()).map(|i| {
         chip(("in-trades", i), list == i).h(px(TOOL_H)).px(px(12.)).cursor_pointer().child(root.tr(&format!("in.tr.{i}"))).on_click(cx.listener(move |r, _, _, cx| pick_trades(r, i, cx)))
-    }));
+    })).child(flow_to());
     // (A word with no rows stands on the tabs' block, as the other tabs' lists do: on the bare picture "No trades"
     // fell on the sun and couldn't be read.)
     let note = |t: String| div().px(px(PAGE_X)).pt(px(4.)).child(surface().w_full().py(px(28.)).child(empty_note(t))).into_any_element();
@@ -2120,13 +2120,13 @@ fn robux_summary(root: &Root, list: &[Deal], cx: &mut Context<Root>) -> AnyEleme
         })
         .collect();
     let f = root.inbox.deal_filter;
-    let filters = div().flex().flex_wrap().items_center().gap(px(4.)).children(["rbx.all", "rbx.spent", "rbx.earned", "rbx.pending"].into_iter().enumerate().map(|(k, w)| {
+    let filters = div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("in-rbx-filters")).children(["rbx.all", "rbx.spent", "rbx.earned", "rbx.pending"].into_iter().enumerate().map(|(k, w)| {
         let on = f as usize == k;
         chip(("in-rbx-f", k), on).h(px(TOOL_H)).px(px(12.)).cursor_pointer().child(root.tr(w)).on_click(cx.listener(move |r, _, _, cx| {
             r.inbox.deal_filter = k as u8;
             cx.notify();
         }))
-    }));
+    })).child(flow_to());
     div()
         .px(px(18.))
         .pt(px(16.))

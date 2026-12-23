@@ -754,9 +754,9 @@ fn source_of(x: &setup::Seen, rows: &std::collections::HashSet<String>) -> u8 {
 
 const SOURCES: [(u8, &str); 5] = [(0, "gs.cust.srcAny"), (1, "gs.whereSaved"), (2, "gs.cust.srcBoard"), (3, "gs.groupScreen"), (4, "gs.cust.srcShop")];
 
-/// A popup's frame (the page's menus): raised, with a hairline, closing when a click lands outside it.
+/// A popup's frame (the page's menus), on `popup`'s glass: it closes when a click lands outside it.
 fn menu_frame(id: &'static str, close: impl Fn(&mut Root, &mut Context<Root>) + 'static, cx: &mut Context<Root>) -> Stateful<Div> {
-    div().id(id).occlude().min_w(px(220.)).p(px(4.)).rounded(px(R_M)).bg(c(RAISED)).border_1().border_color(c(LINE)).flex().flex_col().on_mouse_down_out(cx.listener(move |r, _, _, cx| close(r, cx)))
+    div().id(id).occlude().min_w(px(220.)).p(px(4.)).rounded(px(R_M)).border_1().border_color(ca(WHITE, 0.)).flex().flex_col().on_mouse_down_out(cx.listener(move |r, _, _, cx| close(r, cx)))
 }
 
 /// A choice in a menu, with a line under it and a tick when it's the one.
@@ -775,14 +775,14 @@ fn menu_choice(id: impl Into<ElementId>, words: String, note: Option<String>, on
                 .flex_col()
                 .gap(px(2.))
                 .child(div().line_height(px(18.)).child(words))
-                .when_some(note, |d, n| d.child(div().text_size(px(T_XS)).line_height(px(15.)).text_color(c(MUTED)).child(n))),
+                .when_some(note, |d, n| d.child(div().text_size(px(T_XS)).line_height(px(15.)).text_color(glass_quiet()).child(n))),
         )
         .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
 }
 
 /// A row of choices that wraps when it has no room (a Segmented's look).
 fn choices(id: &'static str, items: Vec<(String, String)>, picked: &str, off: bool, pick: impl Fn(&mut Root, &str, &mut Context<Root>) + Clone + 'static, cx: &mut Context<Root>) -> Div {
-    let mut row = div().flex().flex_wrap().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).when(off, |d| d.opacity(0.45));
+    let mut row = div().relative().flex().flex_wrap().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).when(off, |d| d.opacity(0.45)).child(flow_from(id));
     for (i, (value, words)) in items.into_iter().enumerate() {
         let on = value == picked;
         let pick = pick.clone();
@@ -793,7 +793,7 @@ fn choices(id: &'static str, items: Vec<(String, String)>, picked: &str, off: bo
             }))
         }));
     }
-    row
+    row.child(flow_to())
 }
 
 /// A property's line: its label on the left (over it on a narrow pane), what sets it beside.
@@ -1533,7 +1533,7 @@ fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collect
         }))
     });
     let head = div().flex().items_center().gap(px(10.)).children(close).child(div().flex_1().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(root.tr("gs.cust.add")));
-    let mut tabs = div().flex().flex_wrap().gap(px(6.));
+    let mut tabs = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from("gs-add-tabs"));
     for (t, words, n) in [(0u8, "gs.cust.tabSuggest", suggested.len()), (1, "gs.cust.tabAll", everything.len()), (2, "gs.cust.tabHidden", hidden.len())] {
         let on = t == tab;
         tabs = tabs.child(chip(("gs-add-tab", t as usize), on).child(root.tr(words)).child(chip_count(n, on)).on_click(cx.listener(move |r, _, _, cx| {
@@ -1542,10 +1542,10 @@ fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collect
             cx.notify();
         })));
     }
-    let mut srcs = div().flex().flex_wrap().gap(px(6.));
+    let mut srcs = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from("gs-add-srcs"));
     for (v, words) in SOURCES {
         let on = v == src;
-        srcs = srcs.child(pill(("gs-add-src", v as usize), on, true).text_size(px(T_S)).child(root.tr(words)).on_click(cx.listener(move |r, _, _, cx| {
+        srcs = srcs.child(flow_pill(("gs-add-src", v as usize), on, true).text_size(px(T_S)).child(root.tr(words)).on_click(cx.listener(move |r, _, _, cx| {
             r.farm_hub.add_src = v;
             r.farm_hub.edit_page = 0;
             cx.notify();
@@ -1659,8 +1659,8 @@ fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collect
         .gap(px(12.))
         .child(head)
         .children(entity(&root.farm_hub.search).map(|e| field(&e, Some("search"))))
-        .child(tabs)
-        .child(srcs)
+        .child(tabs.child(flow_to()))
+        .child(srcs.child(flow_to()))
         .child(pool);
     if let Some(p) = crate::pages::pager(
         root,
@@ -1910,7 +1910,7 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         return page.child(div().py(px(30.)).text_center().text_color(c(WARN)).child(share_error(root, e)));
     }
     // The games, as chips: all, then each (its picture, its name, PCs tracking it now, setups shared).
-    let mut chips = div().flex().flex_wrap().gap(px(6.)).child(chip("gs-hub-all", place.is_none()).child(root.tr("gs.allGames")).on_click(cx.listener(|r, _, _, cx| {
+    let mut chips = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from("gs-hub-games")).child(chip("gs-hub-all", place.is_none()).child(root.tr("gs.allGames")).on_click(cx.listener(|r, _, _, cx| {
         r.farm_hub.hub.place = None;
         load_hub(r, false, cx);
         cx.notify();
@@ -1947,7 +1947,7 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
     }
     // Chips only when there are games to pick between.
     if matches!(&games, Some(Ok(list)) if !list.is_empty()) {
-        page = page.child(chips);
+        page = page.child(chips.child(flow_to()));
     }
     let rows = match list {
         Some((p, n, Ok(rows))) if p == place && n == newest => rows,

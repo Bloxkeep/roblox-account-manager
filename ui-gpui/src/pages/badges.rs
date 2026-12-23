@@ -146,9 +146,12 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         }))
     };
     let head = section_head(root.tr("bd.title"), Some(list.len()))
+        .relative()
+        .child(flow_from("bd-orders"))
         .child(order_seg("bd-o-roblox", Order::Roblox, "bd.orderRoblox"))
         .child(order_seg("bd-o-easy", Order::Easy, "bd.orderEasy"))
         .child(order_seg("bd-o-rare", Order::Rare, "bd.orderRare"))
+        .child(flow_to())
         .when_some(lacking.filter(|_| me > 0), |d, n| {
             d.child(div().w(px(1.)).h(px(18.)).mx(px(4.)).bg(c(LINE))).child(
                 chip("bd-missing", bd.missing).child(root.tr("bd.missing")).child(chip_count(n, bd.missing)).on_click(cx.listener(|r, _, _, cx| {

@@ -1005,7 +1005,7 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let q_now = root.wiki_q.read(cx).value().trim().to_string();
     let mut find = div().relative().w(px(340.)).flex_shrink(1.).min_w(px(180.)).child(field(&root.wiki_q, Some("search")));
     if !w.hits.is_empty() && w.hits_for == q_now {
-        let mut menu = div().w(px(440.)).p(px(6.)).rounded(px(R_L)).bg(c(RAISED_2)).border_1().border_color(ws().line).shadow_lg().flex().flex_col();
+        let mut menu = div().relative().w(px(440.)).p(px(6.)).rounded(px(R_L)).border_1().border_color(ca(WHITE, 0.)).flex().flex_col().child(menu_glass(R_L));
         for (i, h) in w.hits.iter().enumerate() {
             let title = h.clone();
             menu = menu.child(menu_row(("wk-hit", i)).px(px(10.)).py(px(7.)).rounded(px(R_S)).text_size(px(T_M)).child(h.clone()).on_click(cx.listener(move |r, _, window, cx| {

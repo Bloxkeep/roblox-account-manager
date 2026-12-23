@@ -678,8 +678,8 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         .gap(px(7.))
                         .text_size(px(T_S))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c(MUTED))
-                        .child(icon(e.kind.icon(), 13., c(MUTED)))
+                        .text_color(glass_quiet())
+                        .child(icon(e.kind.icon(), 13., glass_quiet()))
                         .child(heads[k].clone())
                         .into_any_element(),
                 );
@@ -687,7 +687,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             was = Some(e.kind);
             // The highlighted row is the one solid yellow block in the list (1.1's "chosen" look).
             let on = at == index;
-            let (ink, soft) = if on { (c(INK), ca(INK, 0.66)) } else { (c(TEXT), c(MUTED)) };
+            let (ink, soft) = if on { (c(INK), ca(INK, 0.66)) } else { (c(TEXT), glass_quiet()) };
             let lead = match &e.lead {
                 Lead::Face(a) => crate::pages::accounts::avatar(a, 36., RAISED, cx),
                 Lead::Pic(url) => {
@@ -772,10 +772,10 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             list.push(row.into_any_element());
         }
         if more > 0 {
-            list.push(div().px(px(12.)).pt(px(10.)).pb(px(6.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(more_text).into_any_element());
+            list.push(div().px(px(12.)).pt(px(10.)).pb(px(6.)).text_center().text_size(px(T_M)).text_color(glass_quiet()).child(more_text).into_any_element());
         }
         let body = if rows.is_empty() {
-            div().py(px(28.)).px(px(10.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(none).into_any_element()
+            div().py(px(28.)).px(px(10.)).text_center().text_size(px(T_M)).text_color(glass_quiet()).child(none).into_any_element()
         } else {
             div().id("pal-list").max_h(px(460.)).overflow_y_scroll().track_scroll(&scroll).px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(2.)).children(list).into_any_element()
         };
@@ -794,7 +794,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 .border_color(c(GROUND))
                 .text_size(px(T_XS))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c(TEXT_2))
+                .text_color(glass_quiet())
                 .child(t.to_string())
         };
         let [w_move, w_open, w_close] = foot_words;
@@ -808,7 +808,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             .border_t_1()
             .border_color(c(LINE))
             .text_size(px(T_S))
-            .text_color(c(MUTED))
+            .text_color(glass_quiet())
             .child(div().flex().items_center().gap(px(5.)).child(kbd("↑")).child(kbd("↓")).child(div().pl(px(2.)).child(w_move)))
             .child(div().flex().items_center().gap(px(5.)).child(kbd("Enter")).child(div().pl(px(2.)).child(w_open)))
             .child(div().flex().items_center().gap(px(5.)).child(kbd("Esc")).child(div().pl(px(2.)).child(w_close)));
@@ -834,9 +834,11 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             .on_action(move |_: &PalAltEnter, w, cx| run_at(&alt0, None, Some(0), w, cx))
             .on_action(move |_: &PalShiftEnter, w, cx| run_at(&alt1, None, Some(1), w, cx))
             .on_action(|_: &PalTab, _, _| {})
+            .relative()
             .w_full()
             .flex()
             .flex_col()
+            .child(Glassy { over: true, ..Glassy::panel(24.) }.ground())
             .child(div().p(px(14.)).border_b_1().border_color(c(LINE)).child(field(&input, Some("search")).h(px(56.)).px(px(16.)).text_size(px(17.)).rounded(px(R_L))))
             .child(div().pt(px(6.)).child(body))
             .child(foot);
@@ -846,6 +848,9 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             .p_0()
             .gap_0()
             .w(px(680.))
+            .bg(ca(WHITE, 0.))
+            .border_color(ca(WHITE, 0.))
+            .shadow_none()
             .margin_top(top)
             .entrance(DialogEntrance::FadeSlide)
             // (Esc, or a click beside it.)

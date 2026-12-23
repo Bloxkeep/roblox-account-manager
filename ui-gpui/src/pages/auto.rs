@@ -213,7 +213,7 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     };
 
     // Presets | Macros: the page's two lists, as the Accounts page's filters (the chosen one the yellow block).
-    let switch = div().flex().items_center().gap(px(4.)).children([(Tab::Presets, root.tr("ps.listTitle"), presets.len(), "layers"), (Tab::Macros, root.tr("macro.title"), macros.len(), "keyboard")].into_iter().map(
+    let switch = div().relative().flex().items_center().gap(px(4.)).child(flow_from("auto-tabs")).children([(Tab::Presets, root.tr("ps.listTitle"), presets.len(), "layers"), (Tab::Macros, root.tr("macro.title"), macros.len(), "keyboard")].into_iter().map(
         |(t, text, n, mark)| {
             let on = tab == t;
             chip(SharedString::from(format!("auto-tab-{text}")), on)
@@ -228,7 +228,7 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     cx.notify();
                 }))
         },
-    ));
+    )).child(flow_to());
     // Macros are still in Beta (MacrosView.tsx's title pill).
     let beta = (tab == Tab::Macros).then(|| {
         let tip: SharedString = format!("{} {}", root.tr("macro.betaTip"), root.tr("macro.honest")).into();
@@ -465,10 +465,8 @@ fn record_menu(root: &Root, cx: &mut Context<Root>) -> Option<Div> {
         .min_w(px(200.))
         .p(px(4.))
         .rounded(px(R_M))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(c(LINE))
-        .shadow_lg()
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -478,7 +476,7 @@ fn record_menu(root: &Root, cx: &mut Context<Root>) -> Option<Div> {
                 cx.notify();
             }
         }))
-        .child(div().px(px(10.)).py(px(6.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("macro.recordWhich")));
+        .child(div().px(px(10.)).py(px(6.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(root.tr("macro.recordWhich")));
     for (k, (acc, name)) in crate::pages::macro_form::record_windows(root).into_iter().enumerate() {
         menu = menu.child(
             menu_row(("mc-rec-i", k))
@@ -492,7 +490,7 @@ fn record_menu(root: &Root, cx: &mut Context<Root>) -> Option<Div> {
                 })),
         );
     }
-    Some(popup(PopAt::Under, "mc-rec-pop", true, menu.mt(px(6.))))
+    Some(popup(PopAt::Under, "mc-rec-pop", true, menu).mt(px(6.)))
 }
 
 /// A list of rows on one calm panel (a section's presets or macros): rows a hairline apart, each easing in under the
@@ -1008,10 +1006,8 @@ fn menu_list(id: String, key: &'static str, i: usize, items: Vec<Option<(&'stati
         .min_w(px(200.))
         .p(px(4.))
         .rounded(px(R_M))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(c(LINE))
-        .shadow_lg()
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(move |r, _, _, cx| {

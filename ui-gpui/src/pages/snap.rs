@@ -242,9 +242,8 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .overflow_y_scroll()
         .p(px(6.))
         .rounded(px(R_L))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(ca(WHITE, 0.1))
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -257,7 +256,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     // Which screen: the second step, once a layout is picked and there are several.
     if root.snap.screens {
         let (layout, _, _) = kept(root);
-        let mut m = shell.child(div().px(px(8.)).pt(px(4.)).pb(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("m.arrange")));
+        let mut m = shell.child(div().px(px(8.)).pt(px(4.)).pb(px(8.)).text_size(px(T_S)).text_color(glass_quiet()).child(root.tr("m.arrange")));
         for (i, (index, w, h, main)) in screens(root).into_iter().enumerate() {
             let mut text = root.i18n.tv("m.monitor", &[("n", &(index + 1).to_string()), ("w", &w.to_string()), ("h", &h.to_string())]);
             if main {
@@ -307,7 +306,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     let (layout, w, h) = kept(root);
     let pick: Pick = std::rc::Rc::new(|r: &mut Root, layout: &'static str, _: &mut Window, cx: &mut Context<Root>| picked(r, layout, cx));
     m.child(div().h(px(1.)).my(px(6.)).mx(px(4.)).bg(c(LINE)))
-        .child(div().px(px(8.)).pt(px(2.)).pb(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("m.arrange")))
+        .child(div().px(px(8.)).pt(px(2.)).pb(px(8.)).text_size(px(T_S)).text_color(glass_quiet()).child(root.tr("m.arrange")))
         .child(div().flex_none().px(px(1.)).pb(px(2.)).child(picker(root, "snap-menu", &layout, w, h, 3, MENU_TILE, pick, cx)))
 }
 

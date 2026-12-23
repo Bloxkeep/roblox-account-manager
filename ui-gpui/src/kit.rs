@@ -89,6 +89,96 @@ pub fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
     Rgba { r: g(a.r, b.r), g: g(a.g, b.g), b: g(a.b, b.b), a: alpha }.into()
 }
 
+/// Live glass as the ground of what floats over a page or a picture: what lies behind shows through it, bent at its
+/// edge (Window::paint_drop). It goes in first, under what it holds, and that is `relative`. Every one of them costs a
+/// copy of what is behind it at each frame: for what floats, a few at a time, never for a list's rows.
+#[derive(Clone, Copy)]
+pub struct Glassy {
+    pub radius: f32,
+    pub tint: Hsla,
+    /// How strongly what is behind is blurred (0 a small button, 1 a panel).
+    pub blur: f32,
+    /// How much of a shadow it throws on what is under it.
+    pub shadow: f32,
+    /// A light glass, for dark words.
+    pub light: bool,
+    /// Painted past the box it is in (a dialog's ground, from the content the dialog clips).
+    pub over: bool,
+}
+
+impl Glassy {
+    /// A panel's, in the theme's own ground.
+    pub fn panel(radius: f32) -> Self {
+        Self { radius, tint: c(RAISED_2), blur: 1., shadow: 0.8, light: crate::theme::light(), over: false }
+    }
+
+    pub fn paint(self, b: Bounds<Pixels>, window: &mut Window) {
+        let (x, y) = (f32::from(b.center().x), f32::from(b.center().y));
+        let (hw, hh) = (f32::from(b.size.width) / 2., f32::from(b.size.height) / 2.);
+        if hw <= 0. || hh <= 0. {
+            return;
+        }
+        let tint = self.tint.to_rgb();
+        let light = if self.light { 1. } else { 0. };
+        let look = DropLook {
+            at: [x, y],
+            half_size: [hw, hh],
+            rest_at: [x, y],
+            rest_half: [0.01, 0.01],
+            tint: [tint.r, tint.g, tint.b, tint.a],
+            radius: self.radius.min(hw).min(hh),
+            neck: 0.,
+            unit: 1.,
+            open: self.blur,
+            off: self.shadow,
+            light,
+            day: if crate::theme::light() { 1. } else { 0. },
+            glass: 1.,
+        };
+        // BLOXKEEP_SHOT_SOLID: as before there was glass, to measure what it costs.
+        #[cfg(feature = "shot")]
+        let look = DropLook { glass: if std::env::var_os("BLOXKEEP_SHOT_SOLID").is_some() { 0. } else { look.glass }, ..look };
+        let around = b.dilate(px(if self.shadow > 0. { 90. } else { 2. }));
+        if self.over { window.paint_drop_over(around, look) } else { window.paint_drop(around, look) }
+    }
+
+    pub fn ground(self) -> AnyElement {
+        canvas(|_, _, _| {}, move |b, _, window, _| self.paint(b, window)).absolute().inset_0().into_any_element()
+    }
+}
+
+/// A menu's or a small panel's ground of glass, for one that opens over the page: put in first; the panel is `relative`
+/// and rounded by `radius`, with no ground, edge or shadow of its own.
+pub fn menu_glass(radius: f32) -> AnyElement {
+    Glassy { shadow: 0.7, ..Glassy::panel(radius) }.ground()
+}
+
+/// Quieter words on glass: `MUTED` is too pale over whatever may lie behind it.
+pub fn glass_quiet() -> Hsla {
+    ca(TEXT, if crate::theme::light() { 0.74 } else { 0.66 })
+}
+
+/// White words and icons on `picture_glass`, which is dark in every theme.
+pub fn on_glass(a: f32) -> Hsla {
+    hsla(0., 0., 1., a)
+}
+
+/// A note's or a small control's ground of dark glass over a picture, for white words.
+pub fn picture_glass(radius: f32) -> AnyElement {
+    Glassy { radius, tint: hsla(0., 0., 0.2, 1.), blur: 0.3, shadow: 0., light: false, over: false }.ground()
+}
+
+/// A button's ground of glass over a picture: lighter under the mouse, giving a little while it is pressed.
+fn liquid_ground(radius: f32, round: bool, (rest, hot): (Hsla, Hsla), light: bool, over: bool, down: bool, give: f32) -> impl IntoElement {
+    let radius = if round { 999. } else { radius };
+    let back = div().absolute().inset_0().with_spring("ground", SpringAnimation::new(EASE).to(over), move |d, p| {
+        d.child(Glassy { radius, tint: mix(rest, hot, p.0), blur: 0., shadow: 0., light, over: false }.ground())
+    });
+    div().absolute().inset_0().child(back).with_spring("sink", SpringAnimation::new(if down { SNAP } else { BOUNCE }).to(if down { 1f32 } else { 0. }), move |d, v| {
+        d.top(px(v * give * 0.5)).bottom(px(v * give * 0.5)).left(px(v * give)).right(px(v * give))
+    })
+}
+
 /// A control's ground: its fill and edge, easing between how it rests and how it is under the mouse, and sinking a
 /// little while it is pressed (the web page's scale .96; the words stay, only the ground gives). The control puts it
 /// in first, under its icon and words, and is `relative`.
@@ -561,7 +651,8 @@ impl RenderOnce for Button {
             Kind::Quiet => ((ca(WHITE, 0.), ca(WHITE, 0.07)), (ca(WHITE, 0.), ca(WHITE, 0.)), if over && live { c(TEXT) } else { c(TEXT_2) }),
             Kind::Danger => ((ca(BAD, 0.12), ca(BAD, 0.22)), (ca(BAD, 0.32), ca(BAD, 0.45)), c(BAD)),
             Kind::Tint => ((ca(WARN, 0.16), ca(WARN, 0.26)), (ca(WARN, 0.), ca(WARN, 0.)), c(WARN)),
-            Kind::Smoke => ((hsla(0., 0., 0., 0.22), hsla(0., 0., 0., 0.34)), (ca(WHITE, 0.1), ca(WHITE, 0.18)), on_picture(1.)),
+            Kind::Smoke if crate::theme::light() => ((c(RAISED), c(RAISED_2)), (ca(WHITE, 0.), ca(WHITE, 0.)), on_picture(1.)),
+            Kind::Smoke => ((hsla(0., 0., 0.2, 1.), hsla(0., 0., 0.34, 1.)), (ca(WHITE, 0.), ca(WHITE, 0.)), on_picture(1.)),
         };
         // (app.css .btn: 38 high, .sm 30, .big 48; the big one here is 44, on a picture.)
         let h = if self.small { 30. } else if self.hero { 48. } else if self.big { 44. } else { 38. };
@@ -586,7 +677,10 @@ impl RenderOnce for Button {
             .text_size(px(if self.hero { T_SEC } else if self.big { T_H } else if self.small { T_S } else { T_M }))
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
-            .child(ground(radius, self.pill, bg, edge, over && live, down && live, 1.6))
+            .map(|d| match self.kind {
+                Kind::Smoke => d.child(liquid_ground(radius, self.pill, bg, crate::theme::light(), over && live, down && live, 1.6)),
+                _ => d.child(ground(radius, self.pill, bg, edge, over && live, down && live, 1.6)),
+            })
             .when_some(self.lead, |d, e| d.child(e))
             .when_some(self.icon, |d, i| d.child(icon(i, size, fg)))
             .child(self.label)
@@ -644,6 +738,7 @@ pub struct IconButton {
     filled: bool,
     primary: bool,
     glass: bool,
+    plate: bool,
     round: bool,
     off: bool,
     busy: bool,
@@ -673,6 +768,7 @@ impl IconButton {
             filled: false,
             primary: false,
             glass: false,
+            plate: false,
             round: false,
             off: false,
             busy: false,
@@ -702,6 +798,11 @@ impl IconButton {
     /// Over a picture: a dark see-through square.
     pub fn glass(mut self) -> Self {
         self.glass = true;
+        self
+    }
+    /// Over a picture in a list of many: `glass`'s place taken by a plain see-through square, which costs nothing.
+    pub fn plate(mut self) -> Self {
+        self.plate = true;
         self
     }
     /// Round instead of square (a preset's Run).
@@ -743,7 +844,7 @@ impl RenderOnce for IconButton {
             c(DIM)
         } else if self.primary {
             c(INK)
-        } else if self.selected || self.on || self.glass || self.filled || over {
+        } else if self.selected || self.on || self.glass || self.plate || self.filled || over {
             c(TEXT)
         } else {
             c(TEXT_2)
@@ -755,6 +856,8 @@ impl RenderOnce for IconButton {
         } else if self.primary {
             ((c(FACE), c(FACE_HI)), (clear, clear))
         } else if self.glass {
+            ((c(RAISED), c(RAISED_2)), (clear, clear))
+        } else if self.plate {
             ((ca(GROUND, 0.55), ca(GROUND, 0.75)), (ca(WHITE, 0.12), ca(WHITE, 0.22)))
         } else if self.filled {
             ((c(RAISED_2), ca(WHITE, 0.16)), (clear, clear))
@@ -780,7 +883,14 @@ impl RenderOnce for IconButton {
                 let k = p.0.max(0.);
                 d.inset(px((1. - k) * 9.)).opacity(k.min(1.))
             }))
-            .child(ground(radius, self.round, bg, edge, over && live, down && live, (self.size * 0.055).max(1.4)))
+            .map(|d| {
+                let give = (self.size * 0.055).max(1.4);
+                if self.glass && !self.selected && !self.primary {
+                    d.child(liquid_ground(radius, self.round, bg, crate::theme::light(), over && live, down && live, give))
+                } else {
+                    d.child(ground(radius, self.round, bg, edge, over && live, down && live, give))
+                }
+            })
             .map(|d| {
                 let size = (self.size * 0.48).round().min(20.);
                 if self.busy { d.child(spinner(size, fg)) } else { d.child(icon2(self.icon, size, fg, if self.selected { c(FACE) } else { fg })) }
@@ -1009,34 +1119,180 @@ impl Segmented {
 impl RenderOnce for Segmented {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let f = self.on_select.map(std::rc::Rc::new);
-        div().id(self.id).flex().flex_none().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).children(self.items.into_iter().enumerate().map(
+        div().id(self.id.clone()).relative().flex().flex_none().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).child(flow_from(self.id)).children(self.items.into_iter().enumerate().map(
             |(i, (value, label))| {
                 let on = value == self.selected;
                 let f = f.clone();
                 segment(i, on).h(px(30.)).px(px(14.)).child(label)
                     .when_some(f, move |d, f| d.on_click(move |_, w, cx| f(&value, w, cx)))
             },
-        ))
+        )).child(flow_to())
     }
 }
 
 /// One choice in a row of them (a Segmented's, a strip of pills): its ground eases in under the mouse, and the chosen
 /// one is Bloxkeep's yellow with dark words: the row's one bright thing.
 pub fn segment(id: impl Into<ElementId>, on: bool) -> Hot {
-    let h = hot(id).flex().flex_none().items_center().rounded(px(7.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD);
+    let id = id.into();
+    let h = hot(id.clone()).flex().flex_none().items_center().rounded(px(7.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD);
     if on {
-        h.tones(c(FACE), c(FACE_HI)).text_color(crate::theme::on_text())
+        let clear = ca(WHITE, 0.);
+        h.relative().tones(clear, clear).child(chosen_mark(id, 7.)).text_color(crate::theme::on_text())
     } else {
         h.tones(ca(WHITE, 0.), ca(WHITE, 0.05)).text_color(c(TEXT_2)).cursor_pointer().hover(|d| d.text_color(c(TEXT)))
+    }
+}
+
+// ── The chosen one's mark, flowing ──
+// In a row between `flow_from` and `flow_to` the yellow under the chosen `segment` runs to the next one chosen as a drop
+// does: its front goes ahead, its tail follows and thins, and it is round while it moves. Anywhere else it stands still.
+
+/// Where a row's mark is, across, from the row's left: its two ends, each a spring of its own.
+struct Flow {
+    on: Option<ElementId>,
+    /// The chosen one's box, as last laid out.
+    to: Option<Bounds<Pixels>>,
+    /// How high it was.
+    line: Option<Pixels>,
+    radius: f32,
+    ends: [(f32, f32); 2],
+    at: std::time::Instant,
+    moving: bool,
+}
+
+thread_local! {
+    static FLOWS: std::cell::RefCell<std::collections::HashMap<(WindowId, ElementId), Flow>> = Default::default();
+    /// The row being laid out.
+    static FLOW_NOW: std::cell::RefCell<Option<ElementId>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The first child of a row of segments of which one is chosen, the row being `relative`; `flow_to` is its last. `key`
+/// is the row's own: two rows on a page never share one.
+pub fn flow_from(key: impl Into<ElementId>) -> AnyElement {
+    let key = key.into();
+    let same = key.clone();
+    canvas(move |_, _, _| FLOW_NOW.with(|n| *n.borrow_mut() = Some(same)), move |row, _, window, _| flow_paint(&key, row, window)).absolute().inset_0().into_any_element()
+}
+
+/// See `flow_from`.
+pub fn flow_to() -> AnyElement {
+    canvas(|_, _, _| FLOW_NOW.with(|n| *n.borrow_mut() = None), |_, _, _, _| {}).absolute().size_0().into_any_element()
+}
+
+/// The yellow under the chosen segment: its row's to draw, or its own where it is in none.
+pub fn chosen_mark(id: impl Into<ElementId>, radius: f32) -> AnyElement {
+    let id = id.into();
+    canvas(
+        move |b, window, _| {
+            let Some(key) = FLOW_NOW.with(|n| n.borrow_mut().take()) else { return false };
+            FLOWS.with(|f| {
+                let mut f = f.borrow_mut();
+                if f.len() > 256 {
+                    f.retain(|_, f| f.moving);
+                }
+                let f = f.entry((window.window_handle().window_id(), key)).or_insert_with(|| Flow { on: None, to: None, line: None, radius, ends: [(0., 0.); 2], at: std::time::Instant::now(), moving: false });
+                // (Never to another line of a row that wraps, nor to a place another row had.)
+                let line = f.line.replace(b.top());
+                f.moving |= f.on.as_ref().is_some_and(|on| *on != id) && line == Some(b.top());
+                (f.on, f.to, f.radius) = (Some(id), Some(b), radius);
+            });
+            true
+        },
+        move |b, flows, window, _| {
+            if !flows {
+                window.paint_quad(fill(b, c(FACE)).corner_radii(px(radius)));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+fn flow_paint(key: &ElementId, row: Bounds<Pixels>, window: &mut Window) {
+    let key = (window.window_handle().window_id(), key.clone());
+    let Some((to, ends, moving, r)) = FLOWS.with(|f| {
+        let mut f = f.borrow_mut();
+        let f = f.get_mut(&key)?;
+        let to = f.to.take()?;
+        let left = f32::from(row.left());
+        let want = [f32::from(to.left()) - left, f32::from(to.right()) - left];
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(f.at).as_secs_f32();
+        f.at = now;
+        if !f.moving || !motion_allowed() {
+            f.moving = false;
+            f.ends = [(want[0], 0.), (want[1], 0.)];
+        } else {
+            // (The first frame of a move follows a long rest.)
+            let dt = if dt > 0.1 { 1. / 120. } else { dt };
+            let right = want[0] + want[1] > f.ends[0].0 + f.ends[1].0;
+            let steps = (dt * 480.).ceil().max(1.);
+            for _ in 0..steps as usize {
+                for (i, (x, v)) in f.ends.iter_mut().enumerate() {
+                    let (w, damp) = if (i == 1) == right { (36., 0.86) } else { (21., 0.92) };
+                    let h = dt / steps;
+                    *v += ((want[i] - *x) * w * w - 2. * damp * w * *v) * h;
+                    *x += *v * h;
+                }
+            }
+            f.moving = f.ends.iter().zip(want).any(|((x, v), w)| (x - w).abs() > 0.25 || v.abs() > 6.);
+            if !f.moving {
+                f.ends = [(want[0], 0.), (want[1], 0.)];
+            }
+        }
+        Some((to, f.ends, f.moving, f.radius))
+    }) else {
+        return;
+    };
+    if !moving {
+        window.paint_quad(fill(to, c(FACE)).corner_radii(px(r)));
+        return;
+    }
+    window.request_animation_frame();
+    let (x0, x1) = (f32::from(row.left()) + ends[0].0, f32::from(row.left()) + ends[1].0);
+    let (cy, half, long) = (f32::from(to.center().y), f32::from(to.size.height) / 2., (x1 - x0).max(2.));
+    let stretch = (long / f32::from(to.size.width).max(1.) - 1.).clamp(0., 1.2);
+    // The end that lags is the thin one; between the two it narrows as it is drawn out.
+    let thin = half * (1. - 0.42 * stretch.min(1.));
+    let (hl, hr) = if ends[0].1.abs() + ends[1].1.abs() < 1. {
+        (half, half)
+    } else if ends[1].1 + ends[0].1 > 0. {
+        (thin, half)
+    } else {
+        (half, thin)
+    };
+    let waist = hl.min(hr) * (1. - 0.45 * stretch.min(1.));
+    let round = |h: f32| (r + (h - r).max(0.) * (stretch * 2.5).min(1.)).min(h).min(long / 2.);
+    let (rl, rr) = (round(hl), round(hr));
+    let (a, b) = (x0 + rl, x1 - rr);
+    let bend = (b - a) * 0.42;
+    const K: f32 = 0.552;
+    let at = |x: f32, y: f32| point(px(x), px(cy + y));
+    let mut p = PathBuilder::fill();
+    p.move_to(at(a, -hl));
+    p.cubic_bezier_to(at(b, -hr), at(a + bend, -waist), at(b - bend, -waist));
+    p.cubic_bezier_to(at(x1, rr - hr), at(b + rr * K, -hr), at(x1, rr * (1. - K) - hr));
+    p.line_to(at(x1, hr - rr));
+    p.cubic_bezier_to(at(b, hr), at(x1, hr - rr * (1. - K)), at(b + rr * K, hr));
+    p.cubic_bezier_to(at(a, hl), at(b - bend, waist), at(a + bend, waist));
+    p.cubic_bezier_to(at(x0, hl - rl), at(a - rl * K, hl), at(x0, hl - rl * (1. - K)));
+    p.line_to(at(x0, rl - hl));
+    p.cubic_bezier_to(at(a, -hl), at(x0, rl * (1. - K) - hl), at(a - rl * K, -hl));
+    p.close();
+    if let Ok(path) = p.build() {
+        window.paint_path(path, c(FACE));
     }
 }
 
 /// A filter over a list (the web page's .chip): no track around the row; the chosen one is Bloxkeep's yellow with dark
 /// words, the one bright thing in the row, the others' ground eases in under the mouse.
 pub fn chip(id: impl Into<ElementId>, on: bool) -> Hot {
-    let h = hot(id).h(px(30.)).px(px(10.)).flex().flex_none().items_center().gap(px(7.)).rounded(px(9.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
+    let id = id.into();
+    let h = hot(id.clone()).h(px(30.)).px(px(10.)).flex().flex_none().items_center().gap(px(7.)).rounded(px(9.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
     if on {
-        h.tones(c(FACE), c(FACE_HI)).text_color(crate::theme::on_text())
+        let clear = ca(WHITE, 0.);
+        h.relative().tones(clear, clear).child(chosen_mark(id, 9.)).text_color(crate::theme::on_text())
     } else {
         h.tones(ca(WHITE, 0.), ca(WHITE, 0.07)).text_color(c(TEXT_2)).hover(|d| d.text_color(c(TEXT)))
     }
@@ -1088,6 +1344,16 @@ pub fn pill(id: impl Into<ElementId>, on: bool, live: bool) -> Hot {
     } else {
         h.tones(ca(WHITE, 0.04), ca(WHITE, 0.04)).edge(ca(WHITE, 0.), ca(WHITE, 0.)).text_color(c(TEXT_2)).opacity(0.4)
     }
+}
+
+/// A `pill` of a row between `flow_from` and `flow_to`: the chosen one's yellow is the row's to draw. (Out over the
+/// pill's own edge, so it is as large as the others.)
+pub fn flow_pill(id: impl Into<ElementId>, on: bool, live: bool) -> Hot {
+    let id = id.into();
+    pill(id.clone(), on, live).when(on, |d| {
+        let clear = ca(WHITE, 0.);
+        d.relative().tones(clear, clear).child(div().absolute().inset(px(-1.)).child(chosen_mark(id, 15.)))
+    })
 }
 
 /// A text box in Bloxkeep's look around gpui-component's Input (which does the typing, IME and selection), with an
@@ -1701,8 +1967,8 @@ pub fn tool_rule() -> Div {
 
 /// A view switch at a toolbar's height (cards | list): its [`view_choice`]s, icons only, each with its tip and click
 /// given by the caller; the chosen one is the yellow block.
-pub fn view_switch(items: Vec<Hot>) -> Div {
-    div().h(px(TOOL_H)).flex().flex_none().items_center().gap(px(2.)).p(px(2.)).rounded(px(R_S + 1.)).bg(c(INSET)).border_1().border_color(c(LINE)).children(items)
+pub fn view_switch(key: impl Into<ElementId>, items: Vec<Hot>) -> Div {
+    div().relative().h(px(TOOL_H)).flex().flex_none().items_center().gap(px(2.)).p(px(2.)).rounded(px(R_S + 1.)).bg(c(INSET)).border_1().border_color(c(LINE)).child(flow_from(key)).children(items).child(flow_to())
 }
 
 /// One choice of a [`view_switch`].
@@ -2270,13 +2536,13 @@ impl Pop {
 impl RenderOnce for Pop {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let at = present(ElementId::Name(self.key), self.open, if motion_allowed() { 185 } else { 1 }, window, cx);
-        // It stands off the page on the web page's menu shadow (app.css .menu: 0 18px 50px), so it reads as lying on
-        // top and not as part of what is under it.
+        // Its ground is glass, with its shadow, so it reads as lying on top and not as part of what is under it: a menu
+        // brings no ground, edge or shadow of its own (one that does lies over the glass, solid).
         let rising = self.rising;
         div().when_some(at, |d, t| {
             let offset = (1. - t) * if motion_allowed() { 7. } else { 0. };
             let d = d.relative().top(px(if rising { offset } else { -offset }));
-            d.opacity(t).rounded(px(R_M)).shadow(menu_shadow(t)).child(self.menu)
+            d.opacity(t).child(menu_glass(R_L)).child(div().relative().child(self.menu))
         })
     }
 }

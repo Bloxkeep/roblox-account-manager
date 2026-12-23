@@ -265,7 +265,7 @@ fn tag_rows(root: &Root, user: i64, from_face: bool, close: fn(&mut Root), cx: &
     out.push(
         base(("fr-m-newtag", k).into())
             .pl(px(18.))
-            .text_color(c(MUTED))
+            .text_color(glass_quiet())
             .child(icon("plus", 13., c(MUTED)))
             .child(root.tr("tag.new"))
             .on_click(cx.listener(move |r, _, window, cx| {
@@ -1060,10 +1060,8 @@ pub fn face_menu(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
         .w(px(220.))
         .p(px(4.))
         .rounded(px(R_M))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(c(LINE))
-        .shadow_lg()
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
@@ -1546,7 +1544,7 @@ fn header(root: &Root, list: &[Friend], viewer: Option<&AccountDto>, cx: &mut Co
                         })),
                 )
                 .when(fr.tags_open, |d| d.child(float(PopAt::BelowLeft(TOOL_H + 6.), 2, tags_box(root, cx))));
-            d.child(div().flex().flex_wrap().items_center().gap(px(4.)).children(chips.into_iter().enumerate().map(|(i, (f, text, count))| {
+            d.child(div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("fr-filters")).children(chips.into_iter().enumerate().map(|(i, (f, text, count))| {
                 let on = fr.filter == f;
                 let dot = match f {
                     Filter::All => None,
@@ -1565,6 +1563,7 @@ fn header(root: &Root, list: &[Friend], viewer: Option<&AccountDto>, cx: &mut Co
                     }))
                     .into_any_element()
             })
+            .chain(std::iter::once(flow_to()))
             .chain(has_tags.then(|| div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(c(LINE)).into_any_element()))
             .chain(tag_chips)
             .chain(std::iter::once(div().ml(px(4.)).child(tags_button).into_any_element()))))
@@ -1797,10 +1796,8 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
             .w(px(270.))
             .p(px(4.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {

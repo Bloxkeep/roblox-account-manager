@@ -112,7 +112,7 @@ fn effect_note(root: &Root, id: &'static str, at: &'static str, cx: &mut Context
         }), true),
         Stand::Away | Stand::Here => return None,
     };
-    let white = hsla(0., 0., 1., 0.92);
+    let white = on_glass(0.92);
     Some(
         div()
             .absolute()
@@ -124,6 +124,7 @@ fn effect_note(root: &Root, id: &'static str, at: &'static str, cx: &mut Context
             .justify_end()
             .child(
                 div()
+                    .relative()
                     .min_w_0()
                     .min_h(px(32.))
                     .pl(px(12.))
@@ -133,9 +134,9 @@ fn effect_note(root: &Root, id: &'static str, at: &'static str, cx: &mut Context
                     .items_center()
                     .gap(px(8.))
                     .rounded(px(R_S))
-                    .bg(hsla(0., 0., 0., 0.72))
                     .text_size(px(T_S))
                     .text_color(white)
+                    .child(picture_glass(R_S))
                     .child(if failed { icon("alert", 14., white).into_any_element() } else { crate::kit::spinner(14., white) })
                     .child(div().min_w_0().child(words))
                     .when(failed, |d| {
@@ -210,13 +211,13 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
             }))
     }));
     // Whose things: all, Roblox's or Bloxkeep's (Roblox's chips, in Bloxkeep's look).
-    let chips = div().flex().items_center().gap(px(6.)).children([root.tr("pf.closet.all"), "Roblox".into(), "Bloxkeep".into()].into_iter().enumerate().map(|(i, label)| {
+    let chips = div().relative().flex().items_center().gap(px(6.)).child(flow_from("pf-closet-whose")).children([root.tr("pf.closet.all"), "Roblox".into(), "Bloxkeep".into()].into_iter().enumerate().map(|(i, label)| {
         crate::kit::chip(("pf-closet-from", i), from as usize == i).child(label).on_click(cx.listener(move |r, _, _, cx| {
             r.profile.closet_from = i as u8;
             r.profile.closet_hover = None;
             cx.notify();
         }))
-    }));
+    })).child(flow_to());
     let search = div().flex().items_center().gap(px(12.)).child(chips).child(div().flex_1()).child(div().w(px((right_w - 300.).clamp(180., 300.))).child(field(&root.pf_closet_q, Some("search"))));
 
     let cols = ((right_w + GAP) / (150. + GAP)).floor().max(2.);
@@ -360,8 +361,8 @@ fn whose(roblox: bool) -> AnyElement {
         .bg(hsla(0., 0., 0., 0.62))
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(hsla(0., 0., 1., 0.92))
-        .when(roblox, |d| d.child(icon("roblox", 11., hsla(0., 0., 1., 0.92))))
+        .text_color(on_glass(0.92))
+        .when(roblox, |d| d.child(icon("roblox", 11., on_glass(0.92))))
         .child(if roblox { "Roblox".to_string() } else { "Bloxkeep".to_string() })
         .into_any_element()
 }
@@ -373,7 +374,7 @@ fn tag_note(note: String) -> AnyElement {
 
 /// A few words with their sign on a tile's picture; the caller puts it in a corner.
 fn tag(sign: &'static str, words: String) -> Div {
-    let white = hsla(0., 0., 1., 0.92);
+    let white = on_glass(0.92);
     div()
         .absolute()
         .h(px(20.))

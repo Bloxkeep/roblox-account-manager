@@ -1008,7 +1008,7 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
     let waiting = sv.wait_until.map(|t| t.saturating_duration_since(Instant::now()).as_secs().max(1));
 
     // The sorts as the page's filters: no track, the one used a yellow block.
-    let mut sorts = div().flex().flex_wrap().items_center().gap(px(4.));
+    let mut sorts = div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("srv-sorts"));
     for key in ["most", "fewest", "ping", "fps", "new"] {
         sorts = sorts.child(
             chip(SharedString::from(format!("srv-sort-{key}")), sort == key)
@@ -1019,6 +1019,7 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                 .on_click(cx.listener(move |r, _, _, cx| set_sort(r, key, cx))),
         );
     }
+    sorts = sorts.child(flow_to());
     if party > 1 {
         sorts = sorts.child(
             chip("srv-room", room)
@@ -1053,7 +1054,7 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
     }
     lands.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let countries = (lands.len() > 1 || sv.country.is_some()).then(|| {
-        let mut row = div().flex().flex_wrap().items_center().gap(px(4.)).child(
+        let mut row = div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("srv-countries")).child(
             chip("srv-cc-any", sv.country.is_none())
                 .h(px(TOOL_H))
                 .px(px(12.))
@@ -1084,7 +1085,7 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                     })),
             );
         }
-        row
+        row.child(flow_to())
     });
     let open: Vec<String> = rows.iter().filter(|v| !full(v)).map(|v| v.job_id.clone()).filter(|j| !j.is_empty()).collect();
     let head = section_head(root.tr("srv.publicTitle"), (!rows.is_empty()).then_some(rows.len())).flex_wrap().gap(px(12.)).child(sorts).child(

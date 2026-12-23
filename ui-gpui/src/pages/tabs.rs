@@ -579,10 +579,8 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
             .w(px(260.))
             .p(px(4.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(move |r, e: &MouseDownEvent, _, cx| {
@@ -600,7 +598,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
             || folded(a.username.as_str()).contains(query.as_str())).cloned().collect();
         let this = cx.weak_entity();
         if matches.is_empty() {
-            menu = menu.child(div().p(px(8.)).text_color(c(MUTED)).child(root.tr("tabs.noMatches")));
+            menu = menu.child(div().p(px(8.)).text_color(glass_quiet()).child(root.tr("tabs.noMatches")));
         } else {
             let height = (matches.len() as f32 * 36.).min(306.);
             let rows = uniform_list(SharedString::from(format!("rbx-tab-accounts-{query}")), matches.len(), move |range, _, cx| {

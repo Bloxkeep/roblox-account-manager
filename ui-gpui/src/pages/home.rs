@@ -1712,7 +1712,7 @@ fn shelf(root: &Root, all: &[Game], focus: usize, width: f32, library: Option<Ho
         .gap(px(12.))
         .child(
             section_head(root.tr("home.games"), None)
-                .child(view_switch(vec![pick(HomeTab::Games, "gamepad", root.tr("ui.myGames"), games_shown, cx), pick(HomeTab::Community, "globe", root.tr("ui.community"), community_shown, cx)]))
+                .child(view_switch(if library.is_some() { "home-library-tabs" } else { "home-tabs" }, vec![pick(HomeTab::Games, "gamepad", root.tr("ui.myGames"), games_shown, cx), pick(HomeTab::Community, "globe", root.tr("ui.community"), community_shown, cx)]))
                 .when(library.is_none(), |d| d.child(see_all("home-games-all", root.tr("home.all"), cx.listener(move |r, _, _, cx| {
                     r.games.open = None;
                     r.games.view = super::games::View::Games;

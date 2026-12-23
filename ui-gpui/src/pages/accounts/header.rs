@@ -125,7 +125,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                 cx.notify();
             })),
     );
-    let layout = view_switch(views);
+    let layout = view_switch("acc-layout", views);
     let typed = root.acc_search.read(cx).value().to_string();
     let t = tally(root, all, typed, cx);
     let playing = t.playing;
@@ -312,7 +312,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                     .when(compact, |d| d.flex_col().items_start().gap(px(10.)))
                     .when(!compact, |d| d.items_center().gap(px(12.)))
                     .child(
-                        div().when(compact, |d| d.w_full()).when(!compact, |d| d.flex_1()).min_w_0().flex().flex_wrap().items_center().gap(px(if compact { 2. } else { 4. })).children(chips.into_iter().map(|(f, text, count)| {
+                        div().relative().when(compact, |d| d.w_full()).when(!compact, |d| d.flex_1()).min_w_0().flex().flex_wrap().items_center().gap(px(if compact { 2. } else { 4. })).child(flow_from("acc-filters")).children(chips.into_iter().map(|(f, text, count)| {
                             let on = root.acc_filter == f;
                             let dot = match f {
                                 Filter::All => None,
@@ -333,7 +333,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                                     r.acc_filter = f;
                                     cx.notify();
                                 }))
-                        })),
+                        })).child(flow_to()),
                     )
                     .child(tools),
             )
@@ -405,10 +405,8 @@ pub(super) fn icon_menu(root: &Root, key: &'static str, button: IconButton, widt
             .w(px(width))
             .p(px(4.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
@@ -506,10 +504,8 @@ pub(crate) fn drop_list(root: &Root, key: &'static str, mark: &'static str, name
             .min_w(px(200.))
             .p(px(4.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
@@ -525,7 +521,7 @@ pub(crate) fn drop_list(root: &Root, key: &'static str, mark: &'static str, name
                 continue;
             }
             if let Some(head) = text.strip_prefix(HEAD_ITEM) {
-                menu = menu.child(div().px(px(10.)).pt(px(6.)).pb(px(2.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(head.to_string()));
+                menu = menu.child(div().px(px(10.)).pt(px(6.)).pb(px(2.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(head.to_string()));
                 continue;
             }
             menu = menu.child(

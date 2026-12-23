@@ -1182,7 +1182,7 @@ pub(super) fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Conte
         .child(head);
 
     // The tabs, as Roblox's page has them.
-    let tabs = div().flex().flex_wrap().gap(px(6.)).children(
+    let tabs = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from("club-tabs")).children(
         [("club.tab.about", None), ("club.tab.store", None), ("club.tab.games", Some(club.games.len() + club.hidden.len())), ("club.tab.allies", match &more.allies {
             Some(Some(Ok((_, n)))) => Some(*n as usize),
             _ => None,
@@ -1199,7 +1199,7 @@ pub(super) fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Conte
                 .when_some(count.filter(|n| *n > 0), |d, n| d.child(crate::kit::chip_count(n, on)))
                 .on_click(cx.listener(move |r, _, _, cx| club_tab(r, i as u8, cx)))
         }),
-    );
+    ).child(flow_to());
 
     let body: Vec<AnyElement> = match more.tab {
         1 => vec![club_store(root, more, inner, cx)],
@@ -1413,7 +1413,7 @@ pub(super) fn club_members(root: &Root, more: &ClubMore, club: &Club, inner: f32
                     .flex_none()
                     .text_color(if on { c(TEXT) } else { c(TEXT_2) })
                     .child(div().min_w_0().flex_1().truncate().child(x.name.clone()))
-                    .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(thousands(x.members)))
+                    .child(div().flex_none().text_size(px(T_S)).text_color(glass_quiet()).font_features(tnum()).child(thousands(x.members)))
                     .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
                     .on_click(cx.listener(move |r, _, _, cx| {
                         if let Some(v) = r.profile.club.as_mut() {
@@ -1434,10 +1434,8 @@ pub(super) fn club_members(root: &Root, more: &ClubMore, club: &Club, inner: f32
             .w(px(280.))
             .p(px(6.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
                 if let Some(v) = r.profile.club.as_mut().filter(|v| v.more.roles_open) {
                     v.more.roles_open = false;
@@ -1744,7 +1742,7 @@ fn member_menu(root: &Root, more: &ClubMore, club: &Club, user: i64, cx: &mut Co
     if crate::pages::accounts::pop_alive(&key, open) {
         let mut rows = div().id(SharedString::from(format!("club-mem-list-{user}"))).max_h(px(300.)).overflow_y_scroll().flex().flex_col();
         if rank {
-            rows = rows.child(div().px(px(8.)).pt(px(4.)).pb(px(6.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("club.setRank")));
+            rows = rows.child(div().px(px(8.)).pt(px(4.)).pb(px(6.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(root.tr("club.setRank")));
             for (i, x) in club.roles.iter().filter(|x| x.rank > 0 && x.rank < p.rank).enumerate() {
                 let (on, role) = (x.id == more.role, x.id);
                 rows = rows.child(
@@ -1789,10 +1787,8 @@ fn member_menu(root: &Root, more: &ClubMore, club: &Club, user: i64, cx: &mut Co
             .w(px(220.))
             .p(px(6.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
                 if let Some(v) = r.profile.club.as_mut().filter(|v| v.more.member_menu == Some(user)) {
                     v.more.member_menu = None;
@@ -2377,8 +2373,9 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
                         cx.notify();
                     }))
                     .child(div().absolute().left_0().right_0().bottom(px(12.)).flex().justify_center().child(
-                        div().flex().items_center().gap(px(10.)).pl(px(12.)).pr(px(6.)).py(px(6.)).rounded(px(R_M)).bg(ca(GROUND, 0.78)).text_size(px(T_S)).text_color(on_picture(0.92))
-                            .child(icon("grip", 14., on_picture(0.92)))
+                        div().flex().items_center().gap(px(10.)).pl(px(12.)).pr(px(6.)).py(px(6.)).relative().rounded(px(R_M)).text_size(px(T_S)).text_color(on_glass(0.92))
+                            .child(picture_glass(R_M))
+                            .child(icon("grip", 14., on_glass(0.92)))
                             .child(match small {
                                 Some((w, h)) => root.i18n.tv("pf.media.small", &[("w", &w.to_string()), ("h", &h.to_string()), ("nw", &((inner * crate::kit::screen_scale()).round() as i64).to_string()), ("nh", &((banner_h * crate::kit::screen_scale()).round() as i64).to_string())]),
                                 None => root.tr("pf.media.moveHint"),

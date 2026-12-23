@@ -139,7 +139,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             .child(lead)
             .child(div().flex_1().min_w_0().truncate().text_color(c(TEXT)).child(p.name.clone()))
             .when(scheduled, |d| d.child(icon("clock", 13., c(MUTED))))
-            .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(acc_count(root, n)));
+            .child(div().flex_none().text_size(px(T_S)).text_color(glass_quiet()).font_features(tnum()).child(acc_count(root, n)));
         row = if off {
             row.opacity(0.38).cursor_default()
         } else {
@@ -157,9 +157,8 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .w(px(320.))
         .p(px(6.))
         .rounded(px(R_L))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(ca(WHITE, 0.1))
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -169,7 +168,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 cx.notify();
             }
         }))
-        .child(div().px(px(10.)).pt(px(6.)).pb(px(6.)).flex().items_center().gap(px(6.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("ps.listTitle")).child(div().font_features(tnum()).text_color(c(DIM)).child(list.len().to_string())))
+        .child(div().px(px(10.)).pt(px(6.)).pb(px(6.)).flex().items_center().gap(px(6.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(root.tr("ps.listTitle")).child(div().font_features(tnum()).child(list.len().to_string())))
         .child(rows)
         .child(div().h(px(1.)).my(px(6.)).mx(px(4.)).bg(c(LINE)))
         .child(menu_row("bp-save").h(px(36.)).child(icon("plus", 15., c(TEXT_2))).child(div().flex_1().min_w_0().truncate().child(root.tr("ps.save"))).on_click(cx.listener(|r, _, window, cx| save_as(r, window, cx))))

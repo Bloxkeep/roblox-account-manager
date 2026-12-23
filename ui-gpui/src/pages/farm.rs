@@ -856,14 +856,14 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
 
     let mut out = div().flex().flex_col().gap(px(16.));
     if users.len() > 1 {
-        out = out.child(div().flex().flex_wrap().gap(px(6.)).children(users.iter().enumerate().map(|(i, u)| {
+        out = out.child(div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from("gs-bag-users")).children(users.iter().enumerate().map(|(i, u)| {
             let u = *u;
             chip(("gs-bag-user", i), u == user).child(name_of(u)).on_click(cx.listener(move |r, _, _, cx| {
                 r.farm.bag_user = u;
                 r.farm.bag_page = 0;
                 cx.notify();
             }))
-        })));
+        })).child(flow_to()));
     }
     let now = crate::time::now_secs();
     out = out.child(div().text_size(px(T_S)).text_color(c(TEXT_2)).child(root.tr("gs.bagScope")));
@@ -933,9 +933,8 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
                     .overflow_y_scroll()
                     .p(px(4.))
                     .rounded(px(R_M))
-                    .bg(c(RAISED))
                     .border_1()
-                    .border_color(c(LINE))
+                    .border_color(ca(WHITE, 0.))
                     .flex()
                     .flex_col()
                     .on_mouse_down_out(cx.listener(move |rt, _, _, cx| {
@@ -953,7 +952,7 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
                             .gap(px(8.))
                             .text_color(if on { c(TEXT) } else { c(TEXT_2) })
                             .child(div().min_w_0().flex_1().truncate().child(value.clone()))
-                            .child(div().flex_none().font_features(tnum()).text_color(c(DIM)).child(crate::kit::thousands(*count as i64)))
+                            .child(div().flex_none().font_features(tnum()).text_color(glass_quiet()).child(crate::kit::thousands(*count as i64)))
                             .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
                             .on_click(cx.listener(move |rt, _, _, cx| {
                                 let s = &mut rt.farm.bag_split;
@@ -1745,9 +1744,8 @@ fn rank_menu(root: &Root, names: &[(String, Kind)], trend: &str, pics: &Pics, cx
             .overflow_y_scroll()
             .p(px(4.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -1800,9 +1798,8 @@ fn columns_menu(root: &Root, names: &[(String, Kind)], cx: &mut Context<Root>) -
             .overflow_y_scroll()
             .p(px(4.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {

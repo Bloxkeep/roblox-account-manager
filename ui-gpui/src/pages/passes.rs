@@ -596,7 +596,7 @@ fn tile(root: &Root, i: usize, p: &Pass, w: f32, cx: &mut Context<Root>) -> impl
                             div().absolute().top(px(8.)).right(px(8.)).child(
                                 IconButton::new(("pass-cart", i), if carted { "check" } else { "plus" })
                                     .size(30.)
-                                    .glass()
+                                    .plate()
                                     .on(carted)
                                     .tip(root.tr(if carted { "cart.remove" } else { "cart.add" }))
                                     .on_click(cx.listener(move |r, _, _, cx| {

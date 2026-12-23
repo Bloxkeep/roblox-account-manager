@@ -1006,10 +1006,12 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
             div()
                 .flex_1()
                 .min_w_0()
+                .relative()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .gap(px(4.))
+                .child(flow_from("shop-kinds"))
                 .children(CATS.iter().enumerate().map(|(i, (key, _))| {
                     let on = !pf.free && !pf.watch_view && !pf.deals && pf.cat == i;
                     chip(("shop-cat", i), on).h(px(TOOL_H)).px(px(12.)).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
@@ -1048,7 +1050,8 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                             crate::itemwatch::seen();
                             cx.notify();
                         }))
-                }),
+                })
+                .child(flow_to()),
         )
         .when(!pf.free && !pf.watch_view && !pf.deals, |d| d.child(filter_drop(root, cx)).child(sort_drop(root, cx)));
     if let Some(view) = &pf.item {
@@ -1124,9 +1127,8 @@ pub(super) fn sort_drop(root: &Root, cx: &mut Context<Root>) -> Div {
         .min_w(px(200.))
         .p(px(4.))
         .rounded(px(R_M))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(c(LINE))
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -1168,16 +1170,15 @@ pub(super) fn filter_drop(root: &Root, cx: &mut Context<Root>) -> Div {
         r.profile.limited_pick = r.profile.limited;
         cx.notify();
     }));
-    let label = |key: &str| div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(key));
+    let label = |key: &str| div().text_size(px(T_S)).text_color(glass_quiet()).child(root.tr(key));
     let menu = div()
         .id("shop-fil-menu")
         .occlude()
         .w(px(300.))
         .p(px(14.))
         .rounded(px(R_M))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(c(LINE))
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .gap(px(12.))
@@ -1200,16 +1201,19 @@ pub(super) fn filter_drop(root: &Root, cx: &mut Context<Root>) -> Div {
         .child(
             div().flex().flex_col().gap(px(6.)).child(label("shop.fil.kind")).child(
                 div()
+                    .relative()
                     .flex()
                     .gap(px(6.))
-                    .child(pill("shop-fil-all", !pf.limited_pick, true).child(root.tr("shop.fil.any")).on_click(cx.listener(|r, _, _, cx| {
+                    .child(flow_from("shop-fil-kind"))
+                    .child(flow_pill("shop-fil-all", !pf.limited_pick, true).child(root.tr("shop.fil.any")).on_click(cx.listener(|r, _, _, cx| {
                         r.profile.limited_pick = false;
                         cx.notify();
                     })))
-                    .child(pill("shop-fil-lim", pf.limited_pick, true).child(root.tr("shop.fil.limited")).on_click(cx.listener(|r, _, _, cx| {
+                    .child(flow_pill("shop-fil-lim", pf.limited_pick, true).child(root.tr("shop.fil.limited")).on_click(cx.listener(|r, _, _, cx| {
                         r.profile.limited_pick = true;
                         cx.notify();
-                    }))),
+                    })))
+                    .child(flow_to()),
             ),
         )
         .child(
@@ -1490,10 +1494,12 @@ pub(super) fn deals(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
     let mut list: Vec<&LimitedDeal> = all.iter().filter(|d| d.off(by_value) >= DEAL_LEAST).collect();
     list.sort_by_key(|d| std::cmp::Reverse(d.off(by_value)));
     let bar = div()
+        .relative()
         .flex()
         .items_center()
         .gap(px(4.))
         .pb(px(12.))
+        .child(flow_from("deals-by"))
         .child(div().pr(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("shop.dealsBy")))
         .child(chip("deals-rap", !by_value).h(px(TOOL_H)).px(px(12.)).child("RAP").on_click(cx.listener(|r, _, _, cx| {
             r.profile.deal_value = false;
@@ -1504,7 +1510,8 @@ pub(super) fn deals(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
             cx.notify();
         })))
         .child(div().flex_1())
-        .child(div().text_size(px(T_S)).text_color(c(DIM)).child(root.tr("shop.dealsFrom")));
+        .child(div().text_size(px(T_S)).text_color(c(DIM)).child(root.tr("shop.dealsFrom")))
+        .child(flow_to());
     if list.is_empty() {
         return div().flex_1().flex().flex_col().child(div().px(px(PAGE_X)).child(bar)).child(empty_note(root.tr("shop.dealsNone"))).into_any_element();
     }

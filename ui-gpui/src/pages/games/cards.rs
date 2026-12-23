@@ -857,10 +857,8 @@ fn filter_menu(root: &Root, kind: &'static str, mark: &'static str, shown: Strin
             .w(px(240f32.min((width - 14.).max(165.))))
             .p(px(6.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .on_mouse_down_out(cx.listener(move |r, event: &MouseDownEvent, _, cx| {
                 if r.games.chart_menu == Some(kind) && !trigger.get().is_some_and(|b| b.contains(&event.position)) {
                     r.games.chart_menu = None;
@@ -903,7 +901,7 @@ pub(super) fn chart_pills(root: &Root, sorts: &[roblox::Sort], width: f32, cx: &
             cx.notify();
         }
     };
-    let mut row = div().flex().flex_none().items_center().gap(px(4.));
+    let mut row = div().relative().flex().flex_none().items_center().gap(px(4.)).child(flow_from("rx-sorts"));
     row = row.child(
         chip("rx-all", picked.is_none())
             .h(px(TOOL_H))
@@ -951,10 +949,8 @@ pub(super) fn chart_pills(root: &Root, sorts: &[roblox::Sort], width: f32, cx: &
                 .w(px(menu_w))
                 .p(px(4.))
                 .rounded(px(R_M))
-                .bg(c(RAISED))
                 .border_1()
-                .border_color(c(LINE))
-                .shadow_lg()
+                .border_color(ca(WHITE, 0.))
                 .flex()
                 .flex_wrap()
                 .on_mouse_down_out(cx.listener(move |r, event: &MouseDownEvent, _, cx| {
@@ -973,7 +969,7 @@ pub(super) fn chart_pills(root: &Root, sorts: &[roblox::Sort], width: f32, cx: &
         }
         row = row.child(more);
     }
-    div().flex().child(row)
+    div().flex().child(row.child(flow_to()))
 }
 
 /// How a row of square tiles fits a width: tiles a page, a tile's width (with its padding).
@@ -1512,10 +1508,11 @@ pub(super) fn lead(root: &Root, g: &roblox::Game, w: f32, h: f32, cx: &mut Conte
                             .text_color(crate::theme::on_text()).child("#1")))
                         .child(div().text_size(px(T_STAGE)).font_weight(FontWeight::BOLD).line_height(px(33.)).text_color(on_picture(1.)).line_clamp(2).child(clean(&g.name)))
                         .child(chart_stats(root, g, true))
-                        .child(div().mt(px(4.)).flex().child(div().px(px(10.)).h(px(30.)).flex().items_center()
-                            .gap(px(5.)).rounded(px(R_S)).bg(ca(GROUND, 0.82))
-                            .text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(on_picture(1.))
-                            .child(root.tr("home.gamePage")).child(icon("chevronRight", 13., on_picture(0.92))))),
+                        // (Dark glass on every theme: its words are white on a light one too.)
+                        .child(div().mt(px(4.)).flex().child(div().relative().px(px(10.)).h(px(30.)).flex().items_center()
+                            .gap(px(5.)).child(picture_glass(R_S))
+                            .text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(ca(WHITE, 1.))
+                            .child(root.tr("home.gamePage")).child(icon("chevronRight", 13., ca(WHITE, 0.92))))),
                 ),
         )
 }

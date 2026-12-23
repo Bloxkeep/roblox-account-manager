@@ -163,10 +163,8 @@ pub(super) fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -
         .w(px(250.))
         .p(px(4.))
         .rounded(px(R_M))
-        .bg(c(RAISED_2))
         .border_1()
-        .border_color(ca(WHITE, 0.1))
-        .shadow_lg()
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {

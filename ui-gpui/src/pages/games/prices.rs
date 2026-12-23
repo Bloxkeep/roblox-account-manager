@@ -70,10 +70,11 @@ pub(super) fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) 
             cx.notify();
         }))
     };
-    let mut chips = div().flex().flex_wrap().items_center().gap(px(4.)).child(pick(None, root.tr("news.all"), kind.is_none(), count(None), cx));
+    let mut chips = div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("price-kinds")).child(pick(None, root.tr("news.all"), kind.is_none(), count(None), cx));
     for k in &kinds {
         chips = chips.child(pick(Some(k.clone()), k.clone(), kind.as_deref() == Some(k), count(Some(k)), cx));
     }
+    let chips = chips.child(flow_to());
 
     // The items as cards on the page's grid, dearest first: the picture on its own colour, the name and kind, the value
     // large, then the permanent price, the demand and how it moves. (A table put the value 1300 px from its name on a

@@ -1693,6 +1693,7 @@ pub fn avatar(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEleme
 /// The avatar's square: with depth once Roblox's model is in (a drag turns and tilts it, the wheel brings it nearer,
 /// A word over the stage's corner: its model on its way (with a turning mark), or none to be had.
 fn stage_note(words: String, coming: bool) -> Div {
+    let white = on_glass(0.92);
     div()
         .absolute()
         .top(px(12.))
@@ -1703,10 +1704,10 @@ fn stage_note(words: String, coming: bool) -> Div {
         .px(px(8.))
         .py(px(4.))
         .rounded(px(R_S))
-        .bg(ca(GROUND, 0.74))
         .text_size(px(T_S))
-        .text_color(on_picture(0.92))
-        .when(coming, |d| d.child(spinner(12., on_picture(0.92))))
+        .text_color(white)
+        .child(picture_glass(R_S))
+        .when(coming, |d| d.child(spinner(12., white)))
         .child(words)
 }
 
@@ -1923,8 +1924,9 @@ fn stage(root: &Root, a: &Avatar, side: f32, cx: &mut Context<Root>) -> Stateful
                     .right(px(12.))
                     .flex()
                     .justify_center()
-                    .child(div().min_w_0().max_w_full().px(px(10.)).py(px(6.)).rounded(px(R_S))
-                        .bg(ca(GROUND, 0.78)).text_center().text_size(px(T_S)).text_color(on_picture(0.92))
+                    .child(div().relative().min_w_0().max_w_full().px(px(10.)).py(px(6.)).rounded(px(R_S))
+                        .text_center().text_size(px(T_S)).text_color(on_glass(0.92))
+                        .child(picture_glass(R_S))
                         .child(root.tr(if big { "av3.hintBig" } else { "av3.hint" }))),
             )
         })
@@ -2223,10 +2225,8 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                             .w(px(230.))
                             .p(px(4.))
                             .rounded(px(R_M))
-                            .bg(c(RAISED))
                             .border_1()
-                            .border_color(c(LINE))
-                            .shadow_lg()
+                            .border_color(ca(WHITE, 0.))
                             .flex()
                             .flex_col()
                             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -2415,14 +2415,14 @@ fn history(root: &Root, a: &Avatar, tile_w: f32, cx: &mut Context<Root>) -> impl
 fn body(root: &Root, a: &Avatar, cx: &mut Context<Root>) -> impl IntoElement {
     let busy = root.avatar.busy.is_some();
     let label = |key: &str| div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(key));
-    let rig = div().flex().items_center().gap(px(4.)).children([(false, "R6"), (true, "R15")].into_iter().map(|(r15, word)| {
+    let rig = div().relative().flex().items_center().gap(px(4.)).child(flow_from("av-rig")).children([(false, "R6"), (true, "R15")].into_iter().map(|(r15, word)| {
         let on = (a.rig == "R15") == r15;
         chip(SharedString::from(format!("av-rig-{word}")), on).h(px(TOOL_H)).px(px(14.)).cursor_pointer().child(word).on_click(cx.listener(move |r, _, _, cx| {
             if matches!(&r.avatar.got, Some(Ok(a)) if (a.rig == "R15") != r15) {
                 change(r, Change::Rig(r15), cx);
             }
         }))
-    }));
+    })).child(flow_to());
     let mut col = div().flex().flex_col().gap(px(14.)).when(busy, |d| d.opacity(0.6)).child(div().flex().child(rig));
     if !a.palette.is_empty() {
         // The colour worn leads when it isn't one of Roblox's skin tones (a colour set elsewhere), so what is worn
@@ -2488,9 +2488,9 @@ fn shelves(root: &Root, a: &Avatar, tile_w: f32, cx: &mut Context<Root>) -> impl
     let av = &root.avatar;
     let busy = av.busy;
     // The shelves as the page's filters: no track, the one shown a yellow block.
-    let track = div().flex().flex_wrap().items_center().gap(px(4.)).children(roblox::SHELVES.iter().enumerate().map(|(i, (key, _))| {
+    let track = div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("av-shelves")).children(roblox::SHELVES.iter().enumerate().map(|(i, (key, _))| {
         chip(("av-shelf", i), av.shelf == i).h(px(TOOL_H)).px(px(12.)).cursor_pointer().child(root.tr(&format!("av.shelf.{key}"))).on_click(cx.listener(move |r, _, _, cx| pick_shelf(r, i, cx)))
-    }));
+    })).child(flow_to());
     let said = |text: String| div().text_size(px(T_M)).text_color(c(MUTED)).child(text);
     let body: AnyElement = match &av.owned {
         None => waiting_tiles(10, tile_w, TGAP).into_any_element(),

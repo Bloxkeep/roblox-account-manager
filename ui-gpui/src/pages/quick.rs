@@ -240,7 +240,7 @@ pub fn open_for(r: &mut Root, vng: bool, for_name: String, for_user: String, win
         let q = &r.quick;
         let dead = matches!(q.phase, Phase::Cancelled | Phase::Expired | Phase::Failed);
         // Roblox's accounts, or Roblox VNG's (each confirms in its own app).
-        let mut realm = div().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET));
+        let mut realm = div().relative().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).child(flow_from("quick-realm"));
         for (label, vng) in [("Roblox", false), ("Roblox VNG", true)] {
             let this = this.clone();
             realm = realm.child(segment(label, q.vng == vng).flex_1().h(px(28.)).justify_center().text_size(px(T_M)).cursor_pointer().child(label).on_click(move |_, w, cx| {
@@ -253,6 +253,7 @@ pub fn open_for(r: &mut Root, vng: bool, for_name: String, for_user: String, win
                 });
             }));
         }
+        let realm = realm.child(flow_to());
         let step = |n: usize, key: &str| {
             div()
                 .flex()

@@ -361,7 +361,7 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     let key = if found.is_some() { "search" } else { TABS[tab] };
 
     // (One line always: "Popular" wrapped alone onto a second one. Longer words, as in Vietnamese, scroll sideways.)
-    let mut head = div().id("picker-tabs").flex().flex_nowrap().overflow_x_scroll().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET));
+    let mut head = div().id("picker-tabs").relative().flex().flex_nowrap().overflow_x_scroll().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).child(flow_from("picker-tabs-row"));
     for i in tabs {
         head = head.child(
             chip(SharedString::from(format!("picker-tab-{}", TABS[i])), i == tab)
@@ -391,12 +391,12 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             .flex_col()
             .gap(px(1.))
             .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(name))
-            .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(under))
+            .child(div().truncate().text_size(px(T_S)).text_color(glass_quiet()).child(under))
     };
     let mut body = div().id("picker-list").max_h(px(360.)).overflow_y_scroll().flex().flex_col();
     if key == "saved" {
         if saved.is_empty() {
-            body = body.child(div().p(px(14.)).text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).child(root.tr("picker.empty.saved")));
+            body = body.child(div().p(px(14.)).text_size(px(T_M)).line_height(px(19.)).text_color(glass_quiet()).child(root.tr("picker.empty.saved")));
         }
         for (i, sv) in saved.iter().enumerate() {
             let (id, name, link, code) = (sv.id.clone(), sv.name.clone(), sv.link.clone(), sv.code.clone());
@@ -462,7 +462,7 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 None if p.lists.is_none() => root.tr("av.reading"),
                 None => root.tr(&format!("picker.empty.{key}")),
             };
-            body = body.child(div().p(px(14.)).text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).child(text));
+            body = body.child(div().p(px(14.)).text_size(px(T_M)).line_height(px(19.)).text_color(glass_quiet()).child(text));
         }
         for (i, g) in rows.iter().enumerate() {
             let (place, universe, name) = (g.place_id, g.universe_id, g.name.clone());
@@ -496,10 +496,8 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .w(px(440.))
         .p(px(6.))
         .rounded(px(R_L))
-        .bg(c(RAISED_2))
         .border_1()
-        .border_color(ca(WHITE, 0.1))
-        .shadow_lg()
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .gap(px(6.))
@@ -511,8 +509,8 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         }))
         .when(!p.inline, |d| d.child(field(&root.picker_q, Some("search")).h(px(32.))))
         .child(match found {
-            Some((q, _)) => div().px(px(6.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("picker.results", &[("q", q)])).into_any_element(),
-            None => head.into_any_element(),
+            Some((q, _)) => div().px(px(6.)).text_size(px(T_M)).text_color(glass_quiet()).child(root.i18n.tv("picker.results", &[("q", q)])).into_any_element(),
+            None => head.child(flow_to()).into_any_element(),
         })
         .child(body)
 }

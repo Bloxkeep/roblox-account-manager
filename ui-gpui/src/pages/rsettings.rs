@@ -1329,9 +1329,8 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
             .overflow_y_scroll()
             .p(px(4.))
             .rounded(px(R_M))
-            .bg(c(RAISED))
             .border_1()
-            .border_color(c(LINE))
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
