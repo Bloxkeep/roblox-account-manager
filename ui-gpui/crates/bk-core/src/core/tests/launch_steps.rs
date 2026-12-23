@@ -1,6 +1,6 @@
 // How far a launch has got (app/launch_steps.rs), from lines a Roblox log really has (ids and addresses made up) and from
 // a launch's own turns: signed in, Roblox up, a server, in the game, and each way it can stop short.
-use std::{collections::HashSet, rc::Rc};
+use std::{collections::HashSet, rc::Rc, time::Duration};
 
 use bk_base::state::LaunchStepDto;
 
@@ -11,11 +11,13 @@ use super::{
 };
 use crate::core::{
     app::{controller::PendingLaunch, launch_steps::take_down},
-    base::{Stamp, new_guid},
+    base::{Cancel, Stamp, new_guid},
     close_plan::{Cause, End},
     game_target::GameTarget,
     models::Account,
     roblox_log_watcher::{Tail, apply_text},
+    rt,
+    system_memory::MemoryStatus,
 };
 
 const JOB: &str = "0f0e0d0c-1111-2222-3333-444455556666";
@@ -142,6 +144,87 @@ pub async fn run(c: &mut Checks, dir: &str) {
     app.steps_end(false);
     c.check("…and goes on", failed(0).is_none(), failed(0));
     app.steps_client_ended(&home, None, &End::Unasked);
+    // Roblox's human check, asked before it opens.
+    let how = |i: usize| app.launch_steps_dto().map(|s| (s.rows[i].check.clone().unwrap_or_default(), s.rows[i].checked.is_some()));
+    let is = |i: usize, check: &str, done: bool| how(i) == Some((check.to_string(), done));
+    app.steps_begin(start, None, Some(1818), ids[..2].iter().copied());
+    app.steps_turn(ids[0], Stamp::utc_now());
+    app.steps_check_says(ids[0], "auto");
+    c.check("a check of something else isn't this join's", is(0, "", false), how(0));
+    app.steps_held(ids[0], Some("update"));
+    c.check("held by Roblox's update", app.launch_steps_dto().is_some_and(|s| s.rows[0].note.as_deref() == Some("update")), "");
+    app.steps_held(ids[0], None);
+    app.steps_check_asked(ids[0]);
+    c.check("being asked", is(0, "ask", false), how(0));
+    app.steps_check_says(ids[0], "auto");
+    c.check("solved by Bloxkeep: under way", is(0, "auto", false), how(0));
+    app.steps_checked(ids[0], "solved");
+    c.check("solved", is(0, "solved", true), how(0));
+    app.steps_check_says(ids[0], "yours");
+    c.check("a late word of it changes nothing", is(0, "solved", true), how(0));
+    // Its window closed to be opened again: its way goes on with the next one.
+    let l = open(1);
+    app.steps_end(false);
+    app.steps_client_ended(&l, None, &End::Reopen(GameTarget::new(1818, None, None, None)));
+    c.check("closed to open again isn't an end", failed(1).is_none() && app.steps_goes_on(ids[1]) && app.launch_steps_dto().is_some_and(|s| s.rows[1].ticket.is_none()), failed(1));
+    app.steps_check(Stamp::utc_now().plus_secs(100.0));
+    c.check("it is waited for", failed(1).is_none(), failed(1));
+    app.steps_signed_in(ids[1]);
+    let l = Rc::new(PendingLaunch::new(ids[1], HashSet::new(), Stamp::utc_now(), Some(GameTarget::new(1818, None, None, None)), true, None));
+    app.steps_started(&l);
+    c.check("the window opened again is its own", !app.steps_goes_on(ids[1]) && app.steps_under_way(Stamp::utc_now()), "");
+    app.steps_client_ended(&l, None, &End::Reopen(GameTarget::new(1818, None, None, None)));
+    app.steps_check(Stamp::utc_now().plus_secs(200.0));
+    c.check("never opened again: said closed", failed(1).as_deref() == Some("closed") && !app.steps_goes_on(ids[1]), failed(1));
     app.steps_begin(start, None, Some(1818), ids[2..3].iter().copied());
     c.check("one that ended doesn't", app.launch_steps_dto().is_some_and(|s| s.rows.len() == 1), "");
+    // Between two accounts: the one that waits says what for.
+    let real_read = app.rejoin.read_memory.borrow().clone();
+    *app.rejoin.read_memory.borrow_mut() = Some(Rc::new(|| MemoryStatus { total_mb: 32768, available_mb: 20480, load_percent: 37, commit_limit_mb: 65536, commit_available_mb: 40960, page_file_room_mb: 0 }));
+    app.steps_begin(start, None, Some(1818), ids[..3].iter().copied());
+    app.steps_turn(ids[0], Stamp::utc_now());
+    app.steps_turn(ids[1], Stamp::utc_now());
+    app.steps_not_opened(ids[1], "Roblox says no.");
+    let wait = || app.launch_steps_dto().and_then(|s| s.wait);
+    c.check("nothing is waited for yet", wait().is_none(), wait());
+    let began = Stamp::utc_now();
+    let first = Account { id: ids[0], ..Default::default() };
+    let (app2, next) = (app.clone(), vec![ids[1], ids[2]]);
+    let waited = Rc::new(std::cell::Cell::new(false));
+    let over = waited.clone();
+    rt::spawn(async move {
+        let _ = app2.wait_before_next_launch(&first, began, 2, next, &Cancel::new()).await;
+        over.set(true);
+    });
+    rt::sleep(Duration::from_millis(300)).await;
+    let w = wait().unwrap_or_default();
+    c.check("the wait set between two accounts, with its end", w.why == "delay" && w.whole == 2 && w.until.is_some_and(|t| (t.secs_since(began) - 2.).abs() < 0.05), &w);
+    c.check("…on the next one still to open, after the one before it", w.id == ids[2].to_string() && w.after == ids[0].to_string(), &w);
+    while !waited.get() && Stamp::utc_now().secs_since(began) < 20. {
+        rt::sleep(Duration::from_millis(50)).await;
+    }
+    c.check("…and it was kept", waited.get() && Stamp::utc_now().secs_since(began) >= 1.9, Stamp::utc_now().secs_since(began));
+    // The window before it still opening once the wait is over.
+    let slow = Rc::new(PendingLaunch::new(ids[0], HashSet::new(), Stamp::utc_now(), None, false, None));
+    app.controller.pending.borrow_mut().push(slow);
+    let (app2, first) = (app.clone(), Account { id: ids[0], ..Default::default() });
+    let next = vec![ids[2]];
+    let stop = Cancel::new();
+    let ct = stop.clone();
+    rt::spawn(async move {
+        let _ = app2.wait_before_next_launch(&first, Stamp::utc_now(), 0, next, &ct).await;
+    });
+    rt::sleep(Duration::from_millis(400)).await;
+    c.check("the window before it still opening", wait().is_some_and(|w| w.why == "window" && w.until.is_none()), wait());
+    stop.cancel();
+    app.controller.pending.borrow_mut().clear();
+    rt::sleep(Duration::from_millis(300)).await;
+    app.steps_wait(&[ids[2]], ids[0], "ram", None, 0);
+    c.check("too little RAM for one more", wait().is_some_and(|w| w.why == "ram"), wait());
+    app.steps_turn(ids[2], Stamp::utc_now());
+    c.check("its turn ends the wait", wait().is_none(), wait());
+    app.steps_wait(&[ids[2]], ids[0], "join", None, 0);
+    app.steps_end(true);
+    c.check("so does Stop", wait().is_none(), wait());
+    *app.rejoin.read_memory.borrow_mut() = real_read;
 }

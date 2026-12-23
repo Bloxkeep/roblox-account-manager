@@ -95,7 +95,7 @@ fn effect_note(root: &Root, id: &'static str, at: &'static str, cx: &mut Context
         }), true),
         Stand::Away | Stand::Here => return None,
     };
-    let white = hsla(0., 0., 1., 0.92);
+    let white = on_glass(0.92);
     Some(
         div()
             .absolute()
@@ -107,6 +107,7 @@ fn effect_note(root: &Root, id: &'static str, at: &'static str, cx: &mut Context
             .justify_end()
             .child(
                 div()
+                    .relative()
                     .min_w_0()
                     .min_h(px(32.))
                     .pl(px(12.))
@@ -116,9 +117,9 @@ fn effect_note(root: &Root, id: &'static str, at: &'static str, cx: &mut Context
                     .items_center()
                     .gap(px(8.))
                     .rounded(px(R_S))
-                    .bg(hsla(0., 0., 0., 0.72))
                     .text_size(px(T_S))
                     .text_color(white)
+                    .child(picture_glass(R_S))
                     .child(if failed { icon("alert", 14., white).into_any_element() } else { crate::kit::spinner(14., white) })
                     .child(div().min_w_0().child(words))
                     .when(failed, |d| {
@@ -193,14 +194,14 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
             }))
     }));
     // Whose things: all, Roblox's or Bloxkeep's (Roblox's chips, in Bloxkeep's look).
-    let chips = div().flex().items_center().gap(px(6.)).children([root.tr("pf.closet.all"), "Roblox".into(), "Bloxkeep".into()].into_iter().enumerate().map(|(i, label)| {
+    let chips = div().relative().flex().items_center().gap(px(6.)).child(flow_from("pf-closet-whose")).children([root.tr("pf.closet.all"), "Roblox".into(), "Bloxkeep".into()].into_iter().enumerate().map(|(i, label)| {
         crate::kit::chip(("pf-closet-from", i), from as usize == i).child(label).on_click(cx.listener(move |r, _, _, cx| {
             r.profile.closet_from = i as u8;
             r.profile.closet_hover = None;
             cx.notify();
         }))
-    }));
-    let search = div().flex().items_center().gap(px(12.)).child(chips).child(div().flex_1()).child(div().w(px((right_w - 300.).clamp(180., 300.))).child(field(&root.pf_closet_q, Some("search"))));
+    })).child(flow_to());
+    let search = div().flex().items_center().gap(px(12.)).child(chips).child(div().flex_1()).child(div().w(px((right_w - 300.).clamp(180., 300.))).child(field(&root.pf_closet_q, Some("search")).h(px(H_M))));
 
     let cols = ((right_w + GAP) / (150. + GAP)).floor().max(2.);
     let tile_w = ((right_w - GAP * (cols - 1.)) / cols).floor();
@@ -283,7 +284,7 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
         }
     }
     let grid: AnyElement = if grid.is_empty() {
-        div().h(px(160.)).flex().child(empty_note(root.tr("pf.closet.nothing"))).into_any_element()
+        div().h(px(260.)).flex().child(friends::blank("search", root.tr("pf.closet.nothing"), None)).into_any_element()
     } else {
         div().flex().flex_wrap().gap(px(GAP)).children(grid).into_any_element()
     };
@@ -326,24 +327,25 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
         .into_any_element()
 }
 
-/// Whose a thing is, on its tile's picture: Roblox's (seen everywhere) or Bloxkeep's (seen in Bloxkeep only).
-fn whose(roblox: bool) -> AnyElement {
+/// On the picture of a thing that is Roblox's own (seen everywhere). The others are Bloxkeep's: the same word on nearly
+/// every tile said nothing, and the filter over them parts the two.
+fn whose() -> AnyElement {
     div()
         .absolute()
         .left(px(6.))
         .top(px(6.))
         .h(px(20.))
-        .px(px(7.))
+        .px(px(6.))
         .flex()
         .items_center()
         .gap(px(4.))
-        .rounded(px(6.))
+        .rounded(px(R_XS))
         .bg(hsla(0., 0., 0., 0.62))
-        .text_size(px(11.))
+        .text_size(px(T_XS))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(hsla(0., 0., 1., 0.92))
-        .when(roblox, |d| d.child(icon("roblox", 11., hsla(0., 0., 1., 0.92))))
-        .child(if roblox { "Roblox".to_string() } else { "Bloxkeep".to_string() })
+        .text_color(on_glass(0.92))
+        .child(icon("roblox", 11., on_glass(0.92)))
+        .child("Roblox")
         .into_any_element()
 }
 
@@ -354,17 +356,17 @@ fn tag_note(note: String) -> AnyElement {
 
 /// A few words with their sign on a tile's picture; the caller puts it in a corner.
 fn tag(sign: &'static str, words: String) -> Div {
-    let white = hsla(0., 0., 1., 0.92);
+    let white = on_glass(0.92);
     div()
         .absolute()
         .h(px(20.))
-        .px(px(7.))
+        .px(px(6.))
         .flex()
         .items_center()
         .gap(px(4.))
-        .rounded(px(6.))
+        .rounded(px(R_XS))
         .bg(hsla(0., 0., 0., 0.62))
-        .text_size(px(11.))
+        .text_size(px(T_XS))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(white)
         .child(icon(sign, 11., white))
@@ -389,7 +391,7 @@ fn tile(tab: u8, i: usize, w: f32, on: bool, roblox: bool, name: String, note: O
         .bg(c(PANEL))
         .hover(|d| d.bg(c(RAISED)))
         .cursor_pointer()
-        .child(div().relative().w_full().h(px(((w - 10.) * 0.58).round())).rounded(px(R_S)).overflow_hidden().bg(c(RAISED)).child(pic).when(i > 0, |d| d.child(whose(roblox))).when_some(note, |d, note| d.child(tag_note(note))).children(corner))
+        .child(div().relative().w_full().h(px(((w - 10.) * 0.58).round())).rounded(px(R_S)).overflow_hidden().bg(c(RAISED)).child(pic).when(i > 0 && roblox, |d| d.child(whose())).when_some(note, |d, note| d.child(tag_note(note))).children(corner))
         .child(div().px(px(3.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(if on { TEXT } else { TEXT_2 })).truncate().child(name))
         .on_hover(cx.listener(move |r, over: &bool, _, cx| {
             let me = Some((tab, i));

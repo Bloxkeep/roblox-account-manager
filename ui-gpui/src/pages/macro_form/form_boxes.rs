@@ -524,7 +524,7 @@ pub fn shot_more(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     // BLOXKEEP_SHOT_FEATURE=1 adds a feature with two steps and shows it (=main: then the main steps again);
     // BLOXKEEP_SHOT_TABS=1 adds a panel tab, moves the first setting to it and opens another's Move to tab;
     // BLOXKEEP_SHOT_COUNTER=1 opens New name… on the open step; BLOXKEEP_SHOT_DRAGSTEP="from,over" (counted from 1)
-    // drags a step's grip over another row and holds it there.
+    // drags a step's grip over another row and holds it there; BLOXKEEP_SHOT_DRAFT=1 finds an unsaved draft.
     let (feat_n, feat_full, opt_full, tab_first, tab_n, tab_full) = (
         r.tr("macro.feat.n"),
         r.i18n.tv("macro.feat.full", &[("n", &MAX_FEATURES.to_string())]),
@@ -551,6 +551,9 @@ pub fn shot_more(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 f.move_to_tab(first, &tab);
             }
             f.tab_menu = names.get(1).cloned().or_else(|| names.first().cloned());
+        }
+        if std::env::var("BLOXKEEP_SHOT_DRAFT").is_ok() {
+            f.recovery = f.start.clone();
         }
         if std::env::var("BLOXKEEP_SHOT_COUNTER").is_ok() {
             f.naming = f.open.map(|i| (i, "name"));

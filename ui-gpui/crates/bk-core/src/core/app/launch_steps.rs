@@ -1,12 +1,13 @@
-//! How far each account of a launch has got, for the launch form (shell/launch_form.rs): signed in, Roblox open, a server
-//! found, in the game. Every moment is one that was seen: the sign-in ticket as it came, and Roblox's own log lines with
+//! How far each account of a launch has got, for the launch form (shell/launch_form.rs): Roblox's human check behind it,
+//! signed in, Roblox open, a server found, in the game. Every moment is one that was seen: Roblox's answer to the join
+//! asked ahead, the sign-in ticket as it came, and Roblox's own log lines with
 //! their own times (roblox_log_watcher.rs › Marks). Nothing here changes a launch; it only takes down what happened.
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
-use bk_base::state::{LaunchStepDto, LaunchStepsDto};
+use bk_base::state::{LaunchStepDto, LaunchStepsDto, LaunchWaitDto};
 
 use super::{App, controller::PendingLaunch};
 use crate::core::{
@@ -21,6 +22,8 @@ use crate::core::{
 const WATCH_CLOSELY: f64 = 90.0;
 /// A log mark this much older than the start is another start's (a notification-area copy's log goes back days).
 const EARLIER: f64 = 2.0;
+/// A window closed to be opened again has this long to be: past it, it is said closed.
+const OPENS_AGAIN: f64 = 180.0;
 
 #[derive(Default)]
 pub struct LaunchStepsState {
@@ -33,6 +36,7 @@ pub struct Steps {
     began: Stamp,
     preset: Option<String>,
     stopped: bool,
+    wait: Option<LaunchWaitDto>,
     pub rows: Vec<Row>,
 }
 
@@ -44,6 +48,8 @@ pub struct Row {
     launch: Option<Rc<PendingLaunch>>,
     /// The address its server was asked the place of (once).
     asked: Option<String>,
+    /// Its window was closed to be opened again (Roblox's check solved, a restart): its way goes on with the next one.
+    again: bool,
     pub dto: LaunchStepDto,
 }
 
@@ -107,9 +113,9 @@ impl App {
         let new: Vec<Row> = ids.map(|id| Row { id, place, dto: LaunchStepDto { id: id.to_string(), ..Default::default() }, ..Default::default() }).collect();
         let mut now = self.launch_steps.now.borrow_mut();
         let mut rows = now.take().map_or(Vec::new(), |s| s.rows);
-        rows.retain(|r| r.launch.is_some() && !r.over() && !new.iter().any(|x| x.id == r.id));
+        rows.retain(|r| (r.launch.is_some() || r.again) && !r.over() && !new.iter().any(|x| x.id == r.id));
         rows.extend(new);
-        *now = Some(Steps { n, began, preset, stopped: false, rows });
+        *now = Some(Steps { n, began, preset, stopped: false, wait: None, rows });
     }
 
     fn step_row(&self, id: Guid, f: impl FnOnce(&mut Row)) {
@@ -123,13 +129,87 @@ impl App {
         self.step_row(id, |r| {
             r.launch = None;
             r.asked = None;
+            r.again = false;
             r.dto = LaunchStepDto { id: r.dto.id.clone(), from: Some(at), ..Default::default() };
         });
+        self.steps_go();
         self.push_state();
+    }
+
+    /// The next of `next` still to open waits for this, after `after` (LaunchWaitDto).
+    pub fn steps_wait(&self, next: &[Guid], after: Guid, why: &str, until: Option<Stamp>, whole: i32) {
+        let changed = self.launch_steps.now.borrow_mut().as_mut().is_some_and(|s| {
+            let id = next.iter().find(|id| s.rows.iter().any(|r| r.id == **id && !r.over()));
+            let wait = id.map(|id| LaunchWaitDto { id: id.to_string(), after: after.to_string(), why: why.into(), until, whole });
+            let changed = s.wait != wait;
+            s.wait = wait;
+            changed
+        });
+        if changed {
+            self.push_state();
+        }
+    }
+
+    /// The wait between two accounts is over.
+    pub fn steps_go(&self) {
+        if let Some(s) = self.launch_steps.now.borrow_mut().as_mut() {
+            s.wait = None;
+        }
     }
 
     pub fn steps_skipped(&self, id: Guid) {
         self.step_row(id, |r| r.dto.skipped = true);
+    }
+
+    /// What it waits for before Roblox opens ("update", "download"); None: no longer.
+    pub fn steps_held(&self, id: Guid, note: Option<&str>) {
+        let mut changed = false;
+        self.step_row(id, |r| {
+            if !r.over() && r.launch.is_none() && r.dto.note.as_deref() != note {
+                r.dto.note = note.map(str::to_string);
+                changed = true;
+            }
+        });
+        if changed {
+            self.push_state();
+        }
+    }
+
+    /// Roblox is asked whether it wants a human check of this join.
+    pub fn steps_check_asked(&self, id: Guid) {
+        self.step_row(id, |r| {
+            if !r.over() && r.dto.checked.is_none() {
+                r.dto.check = Some("ask".into());
+            }
+        });
+        self.push_state();
+    }
+
+    /// How a check under way goes, before Roblox opens or in its window (LaunchStepDto::check).
+    pub fn steps_check_says(&self, id: Guid, how: &str) {
+        self.step_row(id, |r| {
+            let under_way = r.dto.checked.is_none() && r.dto.check.is_some() || r.dto.note.as_deref() == Some("challenged");
+            if !r.over() && under_way {
+                r.dto.check = Some(how.into());
+            }
+        });
+        self.push_state();
+    }
+
+    /// The check is behind it.
+    pub fn steps_checked(&self, id: Guid, how: &str) {
+        self.step_row(id, |r| {
+            if !r.over() && r.dto.checked.is_none() {
+                r.dto.checked = Some(Stamp::utc_now());
+                r.dto.check = Some(how.into());
+            }
+        });
+        self.push_state();
+    }
+
+    /// Whether a window opened by itself for this account is the launch's still: the one before it was closed for it.
+    pub fn steps_goes_on(&self, id: Guid) -> bool {
+        self.launch_steps.now.borrow().as_ref().is_some_and(|s| s.rows.iter().any(|r| r.id == id && r.again && !r.over()))
     }
 
     /// Roblox gave the sign-in ticket.
@@ -142,6 +222,7 @@ impl App {
         self.step_row(launch.account_id, |r| {
             if !r.over() {
                 r.launch = Some(launch.clone());
+                r.again = false;
             }
         });
     }
@@ -155,8 +236,9 @@ impl App {
     pub fn steps_end(&self, stopped: bool) {
         if let Some(s) = self.launch_steps.now.borrow_mut().as_mut() {
             s.stopped = stopped;
+            s.wait = None;
             let now = Stamp::utc_now();
-            for r in s.rows.iter_mut().filter(|r| r.launch.is_none()) {
+            for r in s.rows.iter_mut().filter(|r| r.launch.is_none() && !r.again) {
                 r.fail("stopped", None, None, now);
             }
         }
@@ -170,7 +252,14 @@ impl App {
     /// The client ended before it was in its game (one ended after changes nothing here).
     pub fn steps_client_ended(&self, launch: &Rc<PendingLaunch>, log: Option<&ClientState>, end: &End) {
         self.of_launch(launch, |r| {
-            if matches!(end, End::Closed { cause: Cause::User | Cause::Stop, .. }) {
+            if matches!(end, End::Reopen(_)) {
+                if !r.over() {
+                    r.launch = None;
+                    r.asked = None;
+                    r.again = true;
+                    r.dto = LaunchStepDto { id: r.dto.id.clone(), from: Some(Stamp::utc_now()), ..Default::default() };
+                }
+            } else if matches!(end, End::Closed { cause: Cause::User | Cause::Stop, .. }) {
                 r.fail("stopped", None, None, Stamp::utc_now());
             } else if let Some(s) = log.filter(|s| matches!(s.status.as_str(), "left" | "disconnected" | "signedout")) {
                 r.fail(if s.banned_by_game { "banned" } else { &s.status }, s.reason, None, s.at);
@@ -207,7 +296,13 @@ impl App {
             let mut steps = self.launch_steps.now.borrow_mut();
             let Some(steps) = steps.as_mut() else { return false };
             for r in steps.rows.iter_mut() {
-                let Some(launch) = r.launch.clone() else { continue };
+                let Some(launch) = r.launch.clone() else {
+                    if r.again && !r.over() && r.dto.from.is_some_and(|from| now.secs_since(from) > OPENS_AGAIN) {
+                        r.fail("closed", None, None, now);
+                        changed = true;
+                    }
+                    continue;
+                };
                 // (A server's place may still be on its way to a row already in its game.)
                 if r.over() && (r.dto.done.is_none() || r.asked.is_some() || r.dto.region.is_some()) {
                     continue;
@@ -226,6 +321,9 @@ impl App {
                 }
                 if !r.over() && running.is_some() && !home {
                     r.dto.note = self.phase(pid).filter(|p| matches!(p.as_str(), "challenged" | "full"));
+                    if r.dto.note.as_deref() != Some("challenged") && matches!(r.dto.check.as_deref(), Some("auto" | "yours")) {
+                        r.dto.check = Some("solved".into());
+                    }
                 }
                 if r.dto.server.is_some()
                     && r.asked.is_none()
@@ -265,6 +363,7 @@ impl App {
             began: s.began,
             preset: s.preset.clone(),
             stopped: s.stopped,
+            wait: s.wait.clone(),
             rows: s.rows.iter().map(|r| LaunchStepDto { game: self.game_dto(r.place), ..r.dto.clone() }).collect(),
         })
     }

@@ -300,6 +300,7 @@ impl App {
                 break;
             }
             let percent = if job.total > 0 { job.done * 100 / job.total } else { 0 };
+            self.steps_held(account_id, Some("download"));
             self.progress(Some(&l::f("Downloading Roblox {0}… {1}%", &[&version, &percent.to_string()])));
             if let Err(stopped) = delay(ct, Duration::from_millis(500)).await {
                 log::note(&format!(
@@ -312,6 +313,7 @@ impl App {
             }
         }
         self.progress(None);
+        self.steps_held(account_id, None);
         if let Some(client) = roblox_builds::client_of(&folder) {
             self.controller.installs_read_at.set(stamp_min());
             return Ok(Some(client));

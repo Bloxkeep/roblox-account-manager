@@ -383,10 +383,6 @@ pub(super) fn try_on(r: &mut Root, cx: &mut Context<Root>) {
 pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Context<Root>) -> AnyElement {
     let w = &view.ware;
     let (id, kind) = (w.id, if w.bundle { "bundle" } else { "asset" });
-    let back = div().flex_none().px(px(PAGE_X)).pb(px(14.)).flex().child(Button::new("item-back", root.tr("nav.shop")).icon("chevronLeft").small().on_click(cx.listener(|r, _, _, cx| {
-        r.profile.item = None;
-        cx.notify();
-    })));
     let signed = friends::signed(root);
     let accounts = named(root);
     let me = signed.as_ref().map(|s| s.1).unwrap_or(0);
@@ -398,7 +394,7 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
         if p == 0 {
             div().text_size(px(T_STAGE)).font_weight(FontWeight::BOLD).text_color(c(OK)).child(root.tr("shop.free"))
         } else {
-            div().flex().items_center().gap(px(7.)).child(icon("robux", 18., c(TEXT))).child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(p)))
+            div().flex().items_center().gap(px(8.)).child(icon("robux", 18., c(TEXT))).child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(p)))
         }
     };
     let buying: Div = match &view.offer {
@@ -487,7 +483,7 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
     // (On the account, once tried: Roblox's drawing of it wearing the thing, in the thing's place.)
     let worn = view.tried.as_ref().and_then(|t| t.as_ref().ok()).filter(|_| view.on_me).cloned();
     let shown = worn.clone().unwrap_or_else(|| w.pic.clone());
-    let pic = (!shown.is_empty()).then(|| images::pic_pair(&shown, 260., 260., cx)).flatten();
+    let pic = (!shown.is_empty()).then(|| images::pic_pair(&shown, 200., 200., cx)).flatten();
     let lost = !shown.is_empty() && images::failed(&shown, cx);
     let watch_btn = (!w.bundle).then(|| {
         let ware = w.clone();
@@ -531,7 +527,10 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
     // At the right of a wide card, what it is in facts (as a profile's header has them): its kind, its maker, its
     // Roblox ID, and which of the accounts have it. Without them the right 60 % of the card stood empty (review 3f.2).
     let facts_side = (inner >= 1000.).then(|| {
-        let mut known: Vec<(String, String)> = vec![(root.tr("shop.f.kind"), root.tr(if w.bundle { "shop.f.bundle" } else { "shop.f.item" }))];
+        let mut known: Vec<(String, String)> = Vec::new();
+        if w.bundle {
+            known.push((root.tr("shop.f.kind"), root.tr("shop.f.bundle")));
+        }
         if !w.maker.is_empty() {
             known.push((root.tr("shop.f.maker"), w.maker.clone()));
         }
@@ -548,7 +547,8 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
             .border_color(c(LINE))
             .flex()
             .flex_wrap()
-            .content_center()
+            .content_start()
+            .pt(px(6.))
             .gap_x(px(20.))
             .gap_y(px(18.))
             .children(known.into_iter().map(|(name, value)| {
@@ -568,8 +568,8 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
         .gap(px(22.))
         // (The thing on a lit square with its hairline, as its tile in the Marketplace is: on the card's own ground it
         // had no edge, review 3f.2.)
-        .child(div().size(px(280.)).flex_none().rounded(px(R_L)).bg(c(RAISED)).border_1().border_color(c(LINE)).overflow_hidden().flex().items_center().justify_center().map(|d| match pic {
-                Some((src, key)) => d.child(fade_in(img(src).size(px(260.)).object_fit(ObjectFit::Contain), &key)),
+        .child(div().size(px(216.)).flex_none().rounded(px(R_L)).bg(c(RAISED)).border_1().border_color(c(LINE)).overflow_hidden().flex().items_center().justify_center().map(|d| match pic {
+                Some((src, key)) => d.child(fade_in(img(src).size(px(200.)).object_fit(ObjectFit::Contain), &key)),
                 None if lost => d.gap(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(icon("image", 13., c(MUTED))).child(root.tr("news.noPicture")),
                 None => d.child(icon("image", 28., c(DIM))),
             }))
@@ -587,7 +587,7 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
                 .when(!w.about.is_empty(), |d| d.child(div().max_h(px(100.)).overflow_hidden().text_size(px(T_M)).text_color(c(TEXT_2)).line_height(px(20.)).child(w.about.clone()))),
         )
         .children(facts_side)
-        .when(matches!(&view.offer, Some(Ok(o)) if o.open), |d| d.child(IconButton::new("item-ext", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: kind.to_string(), id: id.to_string() })))));
+        .when(matches!(&view.offer, Some(Ok(o)) if o.open), |d| d.child(IconButton::new("item-ext", "external").size(H_M).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: kind.to_string(), id: id.to_string() })))));
 
     let have: AnyElement = match &view.owners {
         None if signed.is_none() => div().into_any_element(),
@@ -598,7 +598,7 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
             .flex_wrap()
             .gap(px(8.))
             .children(l.iter().filter_map(|user| accounts.iter().find(|a| a.0 == *user)).map(|(_, name)| {
-                div().h(px(TOOL_H)).px(px(12.)).flex().items_center().gap(px(6.)).rounded(px(R_M)).bg(ca(OK, 0.12)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(OK)).child(icon("check", 13., c(OK))).child(name.clone())
+                div().h(px(TOOL_H)).px(px(12.)).flex().items_center().gap(px(6.)).rounded(px(R_S)).bg(ca(OK, 0.12)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(OK)).child(icon("check", 13., c(OK))).child(name.clone())
             }))
             .into_any_element(),
     };
@@ -616,7 +616,6 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
         .min_h_0()
         .flex()
         .flex_col()
-        .child(back)
         .child(
             crate::scrolled::body("item-body", 
                 div()
@@ -643,6 +642,19 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
         .into_any_element()
 }
 
+/// A list of the Marketplace's that couldn't be read: why (`key`'s words), and Retry.
+fn failed(root: &Root, id: &'static str, key: &str, why: &str, retry: fn(&mut Root, &mut Context<Root>), cx: &mut Context<Root>) -> AnyElement {
+    friends::blank(
+        "alert",
+        root.i18n.tv(key, &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+        Some(Button::new(id, root.tr("fr.retry")).icon("refresh").on_click(cx.listener(move |r, _, _, cx| {
+            retry(r, cx);
+            cx.notify();
+        }))),
+    )
+    .into_any_element()
+}
+
 /// Tiles still on their way for a list that takes Roblox many seconds, with what is being done said over them: grey tiles
 /// alone looked stuck.
 fn long_wait(words: String, tile_w: f32) -> AnyElement {
@@ -652,7 +664,7 @@ fn long_wait(words: String, tile_w: f32) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(div().h(px(TOOL_H)).flex().items_center().gap(px(9.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(spinner(15., c(FACE))).child(words))
+        .child(div().h(px(TOOL_H)).flex().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(spinner(15., c(FACE))).child(words))
         .child(waiting_tiles(14, tile_w - 12., 14.))
         .into_any_element()
 }
@@ -929,7 +941,7 @@ pub(super) fn collected_tile(root: &Root, n: usize, w: &Ware, tile_w: f32, cx: &
     let price = match w.price {
         None => div().text_color(c(MUTED)).child(root.tr("shop.off")),
         Some(0) => div().text_color(c(OK)).child(root.tr("shop.free")),
-        Some(r) => div().flex().items_center().gap(px(5.)).text_color(c(TEXT)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(r)),
+        Some(r) => div().flex().items_center().gap(px(4.)).text_color(c(TEXT)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(r)),
     };
     hot(("pf-col", n))
         .w(px(tile_w))
@@ -954,7 +966,7 @@ pub(super) fn ware_tile(root: &Root, key: &'static str, n: usize, w: &Ware, tile
     let price = match w.price {
         None => div().text_color(c(MUTED)).child(root.tr("shop.off")),
         Some(0) => div().text_color(c(OK)).child(root.tr("shop.free")),
-        Some(r) => div().flex().items_center().gap(px(5.)).text_color(c(TEXT)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(r)),
+        Some(r) => div().flex().items_center().gap(px(4.)).text_color(c(TEXT)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(r)),
     };
     // (Its own padding is the ground that comes up under the mouse; the focus ring takes a pixel each side.)
     hot((key, n))
@@ -988,6 +1000,13 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .items_center()
         .gap(px(10.))
         .child(crate::pages::games::brand(root))
+        // (Back beside the logo, where the profile's pages have it.)
+        .when(pf.item.is_some(), |d| {
+            d.child(Button::new("item-back", root.tr("nav.shop")).icon("chevronLeft").small().on_click(cx.listener(|r, _, _, cx| {
+                r.profile.item = None;
+                cx.notify();
+            })))
+        })
         .relative().child(crate::pages::games::island(root, cx))
         .child(div().flex_1())
         .when(!pf.free && !pf.deals && pf.item.is_none(), |d| d.child(div().w(px(if width < 900. { 220. } else { 300. })).min_w(px(140.)).flex_shrink(1.).child(field(&root.shop_search, Some("search")))));
@@ -1000,31 +1019,35 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .px(px(PAGE_X))
         .pb(px(16.))
         .flex()
-        .items_center()
+        // (The filters stand on the first line when the kinds take two.)
+        .items_start()
         .gap(px(8.))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
+                .relative()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .gap(px(4.))
+                .child(flow_from("shop-kinds"))
                 .children(CATS.iter().enumerate().map(|(i, (key, _))| {
                     let on = !pf.free && !pf.watch_view && !pf.deals && pf.cat == i;
-                    chip(("shop-cat", i), on).h(px(TOOL_H)).px(px(12.)).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
+                    chip(("shop-cat", i), on).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
                         refilter(r, i, sort, cx);
                         cx.notify();
                     }))
                 }))
-                .child(tool_rule())
-                .child(chip("shop-kind-free", pf.free).h(px(TOOL_H)).px(px(12.)).child(icon("tag", 15., c(if pf.free { INK } else { MUTED }))).child(root.tr("shop.freeNew")).on_click(cx.listener(|r, _, _, cx| {
+                // (No rule where the kinds wrap: it would hang at the end of the first line.)
+                .when(inner >= 1080., |d| d.child(tool_rule()))
+                .child(chip("shop-kind-free", pf.free).child(icon("tag", 15., c(if pf.free { INK } else { MUTED }))).child(root.tr("shop.freeNew")).on_click(cx.listener(|r, _, _, cx| {
                     r.profile.free = true;
                     r.profile.watch_view = false;
                     r.profile.deals = false;
                     cx.notify();
                 })))
-                .child(chip("shop-kind-deals", pf.deals).h(px(TOOL_H)).px(px(12.)).child(icon("activity", 15., c(if pf.deals { INK } else { MUTED }))).child(root.tr("shop.deals")).on_click(cx.listener(|r, _, _, cx| {
+                .child(chip("shop-kind-deals", pf.deals).child(icon("activity", 15., c(if pf.deals { INK } else { MUTED }))).child(root.tr("shop.deals")).on_click(cx.listener(|r, _, _, cx| {
                     r.profile.deals = true;
                     r.profile.free = false;
                     r.profile.watch_view = false;
@@ -1034,8 +1057,6 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                     let on = pf.watch_view;
                     let fresh = pf.watch.iter().any(|w| w.fresh);
                     chip("shop-kind-watch", on)
-                        .h(px(TOOL_H))
-                        .px(px(12.))
                         .child(icon("bell", 15., c(if on { INK } else { MUTED })))
                         .child(root.tr("watch.title"))
                         .when(!pf.watch.is_empty(), |d| d.child(chip_count(pf.watch.len(), on)))
@@ -1048,9 +1069,14 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                             crate::itemwatch::seen();
                             cx.notify();
                         }))
-                }),
+                })
+                .child(flow_to()),
         )
-        .when(!pf.free && !pf.watch_view && !pf.deals, |d| d.child(filter_drop(root, cx)).child(sort_drop(root, cx)));
+        .when(!pf.free && !pf.watch_view && !pf.deals, |d| {
+            // (Their values alone in a window with no room for their names too: the filters wrapped to a second line.)
+            let named = inner >= 1080.;
+            d.child(filter_drop(root, named, cx)).child(sort_drop(root, named, cx))
+        });
     if let Some(view) = &pf.item {
         return shell.child(header).child(item_page(root, view, inner, cx));
     }
@@ -1072,8 +1098,12 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     let body: AnyElement = match &pf.wares {
         _ if held => div().flex_1().px(px(PAGE_X)).child(waiting_tiles(cols as usize * 2, tile_w - 12., 14.)).into_any_element(),
         None => div().flex_1().px(px(PAGE_X)).child(waiting_tiles(cols as usize * 2, tile_w - 12., 14.)).into_any_element(),
-        Some(Err(why)) => empty_note(root.i18n.tv("shop.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
-        Some(Ok(l)) if l.is_empty() => empty_note(root.tr("shop.none")).into_any_element(),
+        Some(Err(why)) => failed(root, "shop-retry", "shop.failed", why, |r, cx| {
+            r.profile.wares = None;
+            r.profile.next.clear();
+            page(r, cx);
+        }, cx),
+        Some(Ok(l)) if l.is_empty() => friends::blank("search", root.tr("shop.none"), None).into_any_element(),
         Some(Ok(all)) => {
             // A page of them at a time (crate::pages::pager): only its tiles made, its pictures asked for.
             const PER: usize = crate::pages::LIST_PAGE;
@@ -1105,13 +1135,13 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
 }
 
 /// The Marketplace's order: "Sort: Best selling ▾", its short list under it (the one in use ticked).
-pub(super) fn sort_drop(root: &Root, cx: &mut Context<Root>) -> Div {
+pub(super) fn sort_drop(root: &Root, named: bool, cx: &mut Context<Root>) -> Div {
     let pf = &root.profile;
     let open = pf.sort_open;
     let words = pf.asked.as_deref().is_some_and(|q| !q.is_empty());
     // (Roblox's own order is the best match for words, the best sellers without.)
     let name_of = |i: usize| if i == 0 && words { root.tr("shop.sort.match") } else { root.tr(SORTS[i].0) };
-    let button = tool("shop-sort", Some("sort"), open).child(tool_words(Some(root.tr("shop.sort")), name_of(pf.sort.min(SORTS.len() - 1)))).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
+    let button = tool("shop-sort", Some("sort"), open).child(tool_words(named.then(|| root.tr("shop.sort")), name_of(pf.sort.min(SORTS.len() - 1)))).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
         // A click outside the open list closed it just now: this click on its own button only closes it.
         let just = r.profile.sort_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
         r.profile.sort_closed = None;
@@ -1123,10 +1153,9 @@ pub(super) fn sort_drop(root: &Root, cx: &mut Context<Root>) -> Div {
         .occlude()
         .min_w(px(200.))
         .p(px(4.))
-        .rounded(px(R_M))
-        .bg(c(RAISED))
+        .rounded(px(R_L))
         .border_1()
-        .border_color(c(LINE))
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -1156,28 +1185,27 @@ pub(super) fn sort_drop(root: &Root, cx: &mut Context<Root>) -> Div {
 
 /// Filters: the price from and to (Robux) and the maker's name, as roblox.com's catalog has them; Apply (or Enter in a
 /// box) reads the first page again, Clear takes them all off. The tool says how many are on.
-pub(super) fn filter_drop(root: &Root, cx: &mut Context<Root>) -> Div {
+pub(super) fn filter_drop(root: &Root, named: bool, cx: &mut Context<Root>) -> Div {
     let pf = &root.profile;
     let open = pf.fil_open;
     let on = filters_on(pf);
     let value = if on == 0 { root.tr("shop.fil.none") } else { root.i18n.tv("shop.fil.on", &[("n", &on.to_string())]) };
-    let button = tool("shop-fil", Some("sliders"), open).child(tool_words(Some(root.tr("shop.fil")), value)).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
+    let button = tool("shop-fil", Some("sliders"), open).child(tool_words((named || on == 0).then(|| root.tr("shop.fil")), value)).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
         let just = r.profile.fil_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
         r.profile.fil_closed = None;
         r.profile.fil_open = !just && !r.profile.fil_open;
         r.profile.limited_pick = r.profile.limited;
         cx.notify();
     }));
-    let label = |key: &str| div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(key));
+    let label = |key: &str| div().text_size(px(T_S)).text_color(glass_quiet()).child(root.tr(key));
     let menu = div()
         .id("shop-fil-menu")
         .occlude()
         .w(px(300.))
         .p(px(14.))
-        .rounded(px(R_M))
-        .bg(c(RAISED))
+        .rounded(px(R_L))
         .border_1()
-        .border_color(c(LINE))
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .gap(px(12.))
@@ -1200,16 +1228,19 @@ pub(super) fn filter_drop(root: &Root, cx: &mut Context<Root>) -> Div {
         .child(
             div().flex().flex_col().gap(px(6.)).child(label("shop.fil.kind")).child(
                 div()
+                    .relative()
                     .flex()
                     .gap(px(6.))
-                    .child(pill("shop-fil-all", !pf.limited_pick, true).child(root.tr("shop.fil.any")).on_click(cx.listener(|r, _, _, cx| {
+                    .child(flow_from("shop-fil-kind"))
+                    .child(flow_pill("shop-fil-all", !pf.limited_pick, true).child(root.tr("shop.fil.any")).on_click(cx.listener(|r, _, _, cx| {
                         r.profile.limited_pick = false;
                         cx.notify();
                     })))
-                    .child(pill("shop-fil-lim", pf.limited_pick, true).child(root.tr("shop.fil.limited")).on_click(cx.listener(|r, _, _, cx| {
+                    .child(flow_pill("shop-fil-lim", pf.limited_pick, true).child(root.tr("shop.fil.limited")).on_click(cx.listener(|r, _, _, cx| {
                         r.profile.limited_pick = true;
                         cx.notify();
-                    }))),
+                    })))
+                    .child(flow_to()),
             ),
         )
         .child(
@@ -1274,7 +1305,7 @@ fn own_copies(root: &Root, view: &ItemView, cx: &mut Context<Root>) -> Option<Di
         let state: Div = if cp.held {
             div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("shop.held"))
         } else if cp.on_sale {
-            div().flex().items_center().gap(px(5.)).text_size(px(T_S)).text_color(c(OK)).child(root.tr("shop.onSale")).child(icon("robux", 12., c(OK))).child(div().font_features(tnum()).child(thousands(cp.price)))
+            div().flex().items_center().gap(px(4.)).text_size(px(T_S)).text_color(c(OK)).child(root.tr("shop.onSale")).child(icon("robux", 12., c(OK))).child(div().font_features(tnum()).child(thousands(cp.price)))
         } else {
             div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("shop.offSale"))
         };
@@ -1285,7 +1316,7 @@ fn own_copies(root: &Root, view: &ItemView, cx: &mut Context<Root>) -> Option<Di
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(div().w(px(120.)).child(field(&root.shop_sell, Some("robux"))))
+                .child(div().w(px(120.)).child(field(&root.shop_sell, Some("robux")).h(px(H_M))))
                 .child(Button::new(("sell-go", k), root.tr("shop.putOnSale")).small().primary().disabled(busy).on_click(cx.listener(move |r, _, _, cx| sell_copy(r, k, true, cx))))
                 .child(Button::new(("sell-no", k), root.tr("gp.cancel")).small().quiet().on_click(cx.listener(|r, _, _, cx| {
                     if let Some(i) = r.profile.item.as_mut() {
@@ -1333,7 +1364,7 @@ fn own_copies(root: &Root, view: &ItemView, cx: &mut Context<Root>) -> Option<Di
                 .into_any_element()
         };
         div()
-            .py(px(9.))
+            .py(px(8.))
             .when(k > 0, |d| d.border_t_1().border_color(c(LINE)))
             .flex()
             .items_center()
@@ -1438,12 +1469,12 @@ fn resale_panel(root: &Root, view: &ItemView, list: &[roblox::ResaleOffer], cx: 
                 .into_any_element()
         };
         div()
-            .py(px(9.))
+            .py(px(8.))
             .when(k > 0, |d| d.border_t_1().border_color(c(LINE)))
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(div().w(px(96.)).flex_none().flex().items_center().gap(px(5.)).child(icon("robux", 14., c(TEXT))).child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(thousands(o.price))))
+            .child(div().w(px(96.)).flex_none().flex().items_center().gap(px(4.)).child(icon("robux", 14., c(TEXT))).child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(thousands(o.price))))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(div().truncate().text_size(px(T_M)).child(o.seller.clone())).when(o.serial > 0, |d| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(format!("#{}", thousands(o.serial))))))
             .child(act)
     });
@@ -1484,29 +1515,37 @@ pub(super) fn deals(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
     let by_value = pf.deal_value;
     let all = match &pf.deal_list {
         None => return long_wait(root.tr("shop.dealsWait"), tile_w),
-        Some(Err(why)) => return empty_note(root.i18n.tv("shop.dealsFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
+        Some(Err(why)) => return failed(root, "deals-retry", "shop.dealsFailed", why, |r, cx| {
+            r.profile.deal_list = None;
+            if !r.profile.deal_reading {
+                read_deals(r, cx);
+            }
+        }, cx),
         Some(Ok(l)) => l,
     };
     let mut list: Vec<&LimitedDeal> = all.iter().filter(|d| d.off(by_value) >= DEAL_LEAST).collect();
     list.sort_by_key(|d| std::cmp::Reverse(d.off(by_value)));
     let bar = div()
+        .relative()
         .flex()
         .items_center()
         .gap(px(4.))
         .pb(px(12.))
+        .child(flow_from("deals-by"))
         .child(div().pr(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("shop.dealsBy")))
-        .child(chip("deals-rap", !by_value).h(px(TOOL_H)).px(px(12.)).child("RAP").on_click(cx.listener(|r, _, _, cx| {
+        .child(chip("deals-rap", !by_value).px(px(12.)).child("RAP").on_click(cx.listener(|r, _, _, cx| {
             r.profile.deal_value = false;
             cx.notify();
         })))
-        .child(chip("deals-value", by_value).h(px(TOOL_H)).px(px(12.)).child(root.tr("shop.dealsValue")).on_click(cx.listener(|r, _, _, cx| {
+        .child(chip("deals-value", by_value).px(px(12.)).child(root.tr("shop.dealsValue")).on_click(cx.listener(|r, _, _, cx| {
             r.profile.deal_value = true;
             cx.notify();
         })))
         .child(div().flex_1())
-        .child(div().text_size(px(T_S)).text_color(c(DIM)).child(root.tr("shop.dealsFrom")));
+        .child(div().text_size(px(T_S)).text_color(c(DIM)).child(root.tr("shop.dealsFrom")))
+        .child(flow_to());
     if list.is_empty() {
-        return div().flex_1().flex().flex_col().child(div().px(px(PAGE_X)).child(bar)).child(empty_note(root.tr("shop.dealsNone"))).into_any_element();
+        return div().flex_1().flex().flex_col().child(div().px(px(PAGE_X)).child(bar)).child(friends::blank("activity", root.tr("shop.dealsNone"), None)).into_any_element();
     }
     let key = crate::near::sig((list.len(), list.first().map(|d| d.ware.id), by_value));
     let tile = |n: usize| {
@@ -1539,10 +1578,10 @@ pub(super) fn deals(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().flex().items_center().gap(px(5.)).text_size(px(T_M)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(c(TEXT)).child(icon("robux", 13., c(TEXT))).child(thousands(price)))
+                            .child(div().flex().items_center().gap(px(4.)).text_size(px(T_M)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(c(TEXT)).child(icon("robux", 13., c(TEXT))).child(thousands(price)))
                             .child(div().text_size(px(T_S)).font_features(tnum()).text_color(c(MUTED)).truncate().child(worth)),
                     )
-                    .child(div().absolute().top(px(8.)).left(px(8.)).px(px(7.)).h(px(20.)).flex().items_center().rounded(px(6.)).bg(c(OK)).text_color(c(INK)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(format!("−{off}%"))),
+                    .child(div().absolute().top(px(8.)).left(px(8.)).px(px(6.)).h(px(20.)).flex().items_center().rounded(px(R_XS)).bg(c(OK)).text_color(c(INK)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(format!("−{off}%"))),
             )
             .into_any_element()
     };
@@ -1563,8 +1602,13 @@ pub(super) fn frees(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
     let pf = &root.profile;
     let list = match &pf.frees {
         None => return long_wait(root.tr("shop.freeWait"), tile_w),
-        Some(Err(why)) => return empty_note(root.i18n.tv("shop.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
-        Some(Ok(l)) if l.is_empty() => return empty_note(root.tr("shop.freeNone")).into_any_element(),
+        Some(Err(why)) => return failed(root, "free-retry", "shop.failed", why, |r, cx| {
+            r.profile.frees = None;
+            if !r.profile.free_reading {
+                read_free(r, cx);
+            }
+        }, cx),
+        Some(Ok(l)) if l.is_empty() => return friends::blank("tag", root.tr("shop.freeNone"), None).into_any_element(),
         Some(Ok(l)) => l,
     };
     let key = crate::near::sig((list.len(), list.first().map(|f| f.id)));
@@ -1609,7 +1653,7 @@ pub(super) fn frees(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
                         )
                         .child(div().pt(px(8.)).pb(px(4.)).flex().child(act))
                         .when(pf.free_fresh.contains(&id), |d| {
-                            d.child(div().absolute().top(px(8.)).left(px(8.)).px(px(7.)).h(px(20.)).flex().items_center().rounded(px(6.)).bg(c(FACE)).text_color(c(INK)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(root.tr("shop.new")))
+                            d.child(div().absolute().top(px(8.)).left(px(8.)).px(px(6.)).h(px(20.)).flex().items_center().rounded(px(R_XS)).bg(c(FACE)).text_color(c(INK)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(root.tr("shop.new")))
                         }),
                 )
                 .into_any_element()
@@ -1662,7 +1706,7 @@ pub(super) fn watch_list(root: &Root, inner: f32, cx: &mut Context<Root>) -> Any
         };
         let state = match cost {
             Some(0) => div().text_color(c(OK)).child(root.tr("shop.free")),
-            Some(p) => div().flex().items_center().gap(px(5.)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(p)),
+            Some(p) => div().flex().items_center().gap(px(4.)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(p)),
             None => div().text_color(c(MUTED)).child(root.tr("shop.off")),
         };
         let can = cost.filter(|p| *p > 0).map(|p| robux.iter().filter(|r| **r >= p).count());

@@ -6947,12 +6947,24 @@ impl Window {
     ///
     /// This method should only be called as part of the paint phase of element drawing.
     #[cfg(target_os = "windows")]
-    pub fn paint_drop(&mut self, bounds: Bounds<Pixels>, mut look: crate::DropLook) {
+    pub fn paint_drop(&mut self, bounds: Bounds<Pixels>, look: crate::DropLook) {
+        let content_mask = self.snapped_content_mask();
+        self.paint_drop_in(bounds, look, content_mask);
+    }
+
+    /// (Bloxkeep) `paint_drop` past the box it is painted in: the ground of a dialog, from the content it clips.
+    #[cfg(target_os = "windows")]
+    pub fn paint_drop_over(&mut self, bounds: Bounds<Pixels>, look: crate::DropLook) {
+        let whole = self.cover_bounds(Bounds::new(Point::default(), self.viewport_size()));
+        self.paint_drop_in(bounds, look, PaintMask { bounds: whole, fade: Default::default() });
+    }
+
+    #[cfg(target_os = "windows")]
+    fn paint_drop_in(&mut self, bounds: Bounds<Pixels>, mut look: crate::DropLook, content_mask: PaintMask) {
         self.invalidator.debug_assert_paint();
         look.unit = 1. / self.scale_factor();
         look.tint[3] *= self.element_opacity();
         let bounds = self.snap_bounds(bounds);
-        let content_mask = self.snapped_content_mask();
         self.next_frame.scene.insert_primitive(crate::PaintSurface {
             order: 0,
             bounds,

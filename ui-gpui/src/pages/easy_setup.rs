@@ -250,12 +250,12 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 .flex_1()
                 .min_w_0()
                 .p(px(12.))
-                .rounded(px(R_M))
-                .bg(c(INSET))
+                .rounded(px(R_L))
+                .bg(super::release_notes::on_dialog())
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(div().flex().items_center().gap(px(6.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(icon(ic, 13., c(MUTED))).child(head))
+                .child(div().flex().items_center().gap(px(8.)).pb(px(4.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(super::release_notes::tile(ic, TEXT_2, 26.)).child(head))
                 .child(div().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(main))
                 .children(sub.map(|t| div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(t)))
         };
@@ -276,13 +276,12 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 let each = crate::pages::accounts::mb_text(f.each_mb);
                 div()
                     .p(px(14.))
-                    .rounded(px(R_M))
-                    .border_1()
-                    .border_color(c(LINE))
+                    .rounded(px(R_L))
+                    .bg(super::release_notes::on_dialog())
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .child(div().flex_none().text_size(px(30.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).font_features(tnum()).child(n.to_string()))
+                    .child(div().flex_none().min_w(px(38.)).text_center().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).font_features(tnum()).child(n.to_string()))
                     .child(
                         div()
                             .flex_1()
@@ -294,12 +293,12 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                             .child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(r.i18n.tv("es.why", &[("each", &each), ("by", &by)]))),
                     )
             }
-            None => div().p(px(14.)).rounded(px(R_M)).border_1().border_color(c(LINE)).text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(r.tr("es.measure")),
+            None => div().p(px(14.)).rounded(px(R_L)).bg(super::release_notes::on_dialog()).text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(r.tr("es.measure")),
         };
 
         // How many accounts at once: the plan follows it.
         let step = |id: &'static str, ic: &'static str, by: i64, this: WeakEntity<Root>| {
-            IconButton::new(id, ic).size(30.).on_click(move |_, w, cx| {
+            IconButton::new(id, ic).size(H_M).on_click(move |_, w, cx| {
                 let _ = this.update(cx, |r, cx| {
                     r.easy.target = (r.easy.target + by).clamp(1, most(r, cx));
                     r.easy.picked = None;
@@ -325,12 +324,12 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 div()
                     .id(("es-mode", i))
                     .p(px(12.))
-                    .rounded(px(R_M))
+                    .rounded(px(R_L))
                     .border_1()
-                    .border_color(if on { ca(WHITE, 0.5) } else { c(LINE) })
-                    .bg(if on { ca(WHITE, 0.06) } else { c(INSET) })
+                    .border_color(if on { c(FACE) } else { ca(WHITE, 0.) })
+                    .bg(if on { ca(FACE, 0.1) } else { super::release_notes::on_dialog() })
                     .cursor_pointer()
-                    .when(!on, |d| d.hover(|d| d.border_color(ca(WHITE, 0.18))))
+                    .when(!on, |d| d.hover(|d| d.border_color(ca(TEXT, 0.18))))
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -347,7 +346,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                                     .items_center()
                                     .gap(px(8.))
                                     .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr(&format!("es.goal.{id}"))))
-                                    .when(p.best == id, |d| d.child(div().px(px(6.)).rounded(px(R_S)).border_1().border_color(c(LINE)).text_size(px(T_XS)).text_color(c(TEXT_2)).child(r.tr("es.best")))),
+                                    .when(p.best == id, |d| d.child(div().px(px(6.)).rounded(px(R_XS)).border_1().border_color(c(LINE)).text_size(px(T_XS)).text_color(c(TEXT_2)).child(r.tr("es.best")))),
                             )
                             .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(r.tr(&format!("rc.level.{id}.says")).replace(" · ", ", "))),
                     )
@@ -357,7 +356,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                             .flex_none()
                             .rounded_full()
                             .border_1()
-                            .border_color(if on { c(FACE) } else { ca(WHITE, 0.25) })
+                            .border_color(if on { c(FACE) } else { ca(TEXT, 0.25) })
                             .bg(if on { c(FACE) } else { ca(WHITE, 0.) })
                             .flex()
                             .items_center()
@@ -382,7 +381,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             changes = changes.child(div().flex().items_start().gap(px(8.)).text_size(px(T_S)).line_height(px(17.)).text_color(c(WARN)).child(div().mt(px(2.)).child(icon("alert", 13., c(WARN)))).child(div().flex_1().min_w_0().child(r.tr("es.multi"))));
         }
 
-        let label = |t: String| div().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(t.to_uppercase());
+        let label = |t: String| div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(t);
         let body = div()
             .flex()
             .flex_col()

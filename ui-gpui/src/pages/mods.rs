@@ -304,7 +304,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
             cx.notify();
         })
     }
-    let mut row = div().flex().items_center().gap(px(4.));
+    let mut row = div().flex().flex_wrap().items_center().gap(px(4.));
     if m.words.is_empty() || m.mine {
         row = row.child(chip("mods-k-0", !m.mine && m.kind == 0).child(root.tr("mods.k.all")).on_click(pick_kind(0, cx)));
         for (id, name) in modstore::KINDS {
@@ -326,7 +326,9 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                 cx.notify();
             })),
     );
-    let mut bar = div().flex().items_center().gap(px(12.)).child(row).child(div().flex_1());
+    // (The sort and Import go under the kinds where the window is narrow or the words are long.)
+    let bar = div().flex().flex_wrap().items_center().gap_x(px(12.)).gap_y(px(8.)).child(row).child(div().flex_1());
+    let mut ends = div().flex().flex_none().items_center().gap(px(8.));
     if !m.mine && m.words.is_empty() {
         let now = if m.sort.is_empty() { "popular" } else { m.sort };
         let items: Vec<crate::pages::accounts::DropItem> = [("popular", "mods.s.popular"), ("new", "mods.s.new"), ("updated", "mods.s.updated")]
@@ -340,10 +342,17 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
             })
             .collect();
         let shown = root.tr(&format!("mods.s.{}", match now { "new" => "new", "updated" => "updated", _ => "popular" }));
-        bar = bar.child(crate::pages::accounts::drop_list(root, "mods-sort", "sort", None, shown, items, cx));
+        ends = ends.child(crate::pages::accounts::drop_list(root, "mods-sort", "sort", None, shown, items, cx));
     }
     // A mod from the PC (a .zip someone sent, one found elsewhere): put in the same way.
-    bar = bar.child(Button::new("mods-import", root.tr("mods.import")).icon("folder").disabled(m.importing).on_click(cx.listener(|r, _, window, cx| import_file(r, window, cx))));
+    // (Its icon alone where the window is narrow, so it stays on the kinds' line.)
+    let import = cx.listener(|r: &mut Root, _: &ClickEvent, window: &mut Window, cx: &mut Context<Root>| import_file(r, window, cx));
+    ends = ends.child(if width < 900. {
+        IconButton::new("mods-import", "folder").size(H_M).tip(root.tr("mods.import")).disabled(m.importing).on_click(import).into_any_element()
+    } else {
+        Button::new("mods-import", root.tr("mods.import")).icon("folder").disabled(m.importing).on_click(import).into_any_element()
+    });
+    let bar = bar.child(ends);
 
     let inner = width - 48.;
     let content = match &m.open {
@@ -394,6 +403,19 @@ fn note(text: String) -> Div {
     div().py(px(60.)).flex().items_center().justify_center().text_size(px(T_M)).text_color(c(MUTED)).child(text)
 }
 
+/// Nothing to list, or it couldn't be read: its mark, what it is, and what to press where there is something.
+fn bare(mark: &str, tone: u32, text: String, foot: Option<AnyElement>) -> Div {
+    div()
+        .py(px(56.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(14.))
+        .child(crate::pages::release_notes::tile(mark, tone, 48.))
+        .child(div().max_w(px(460.)).text_center().text_size(px(T_SEC)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).child(text))
+        .children(foot)
+}
+
 fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement {
     let m = &root.mods;
     let list = match &m.list {
@@ -401,15 +423,16 @@ fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement 
         None => {
             let cols = ((inner + 16.) / 300.).floor().clamp(1., 6.);
             let w = ((inner - 16. * (cols - 1.)) / cols).floor();
-            return div().child(waiting_rows(cols as usize * 2, w, (w * 9. / 16.).round() + 112., 16.));
+            return div().child(waiting_rows(cols as usize * 2, w, (w * 9. / 16.).round() + 114., 16.));
         }
         Some(Err(why)) => {
-            return div().flex().flex_col().items_center().gap(px(12.)).child(note(root.i18n.tv("mods.readFailed", &[("why", if why.is_empty() { "GameBanana" } else { why })]))).child(Button::new("mods-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| {
+            let again = Button::new("mods-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| {
                 read(r, false, cx);
                 cx.notify();
-            })));
+            }));
+            return bare("alert", WARN, root.i18n.tv("mods.readFailed", &[("why", if why.is_empty() { "GameBanana" } else { why })]), Some(again.into_any_element()));
         }
-        Some(Ok(l)) if l.is_empty() => return div().child(note(root.tr("mods.empty"))),
+        Some(Ok(l)) if l.is_empty() => return bare("search", TEXT_2, root.tr("mods.empty"), None),
         Some(Ok(l)) => l,
     };
     let cols = ((inner + 16.) / 300.).floor().clamp(1., 6.);
@@ -459,15 +482,25 @@ fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement 
                             .flex_col()
                             .gap(px(3.))
                             .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(x.name.clone()))
-                            .child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(format!("{}, {}", kind_words(root, &x.kind), x.by))),
+                            .child(
+                                // (How old it is at the line's end: beside the buttons under it, it had no room and was cut.)
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .text_size(px(T_S))
+                                    .text_color(c(MUTED))
+                                    .child(div().flex_1().min_w_0().truncate().child(format!("{}, {}", kind_words(root, &x.kind), x.by)))
+                                    .when(x.updated > 0, |d| d.child(div().flex_none().flex().items_center().gap(px(5.)).font_features(tnum()).child(icon("clock", 12., c(MUTED))).child(age(crate::time::now_secs() - x.updated)))),
+                            ),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(px(5.)).text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(icon("eye", 12., c(MUTED))).child(crate::kit::thousands(x.views)).when(x.updated > 0, |d| d.child(div().w(px(6.))).child(icon("clock", 12., c(MUTED))).child(div().min_w_0().truncate().child(age(crate::time::now_secs() - x.updated)))))
-                            .child(IconButton::new(("mod-web", i), "external").size(30.).tip(root.tr("mods.onBanana")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenModPage { id: id as i64 }))))
+                            .child(div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(px(5.)).text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(icon("eye", 12., c(MUTED))).child(crate::kit::thousands(x.views)))
+                            .child(IconButton::new(("mod-web", i), "external").size(H_M).tip(root.tr("mods.onBanana")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenModPage { id: id as i64 }))))
                             .child(act),
                     )
                     .children(why.map(|t| div().text_size(px(T_S)).text_color(c(WARN)).child(t)))
@@ -476,6 +509,7 @@ fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement 
                             let (item, ch2) = (x.clone(), ch.clone());
                             let about = if ch.about.is_empty() { ch.file.clone() } else { ch.about.clone() };
                             menu_row(("mod-pick", i * 100 + j))
+                                .h(px(44.))
                                 .gap(px(10.))
                                 .child(icon("download", 13., c(MUTED)))
                                 .child(div().flex_1().min_w_0().flex().flex_col().child(div().text_size(px(T_M)).text_color(c(TEXT)).truncate().child(about)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).truncate().child(format!("{}, {}", ch.file, size_words(ch.size)))))
@@ -493,7 +527,7 @@ fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement 
                             .bg(c(INSET))
                             .border_1()
                             .border_color(c(LINE))
-                            .child(div().px(px(8.)).py(px(4.)).flex().items_center().child(div().flex_1().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("mods.pickOne"))).child(IconButton::new(("mod-pick-x", i), "x").size(24.).tip(root.tr("common.cancel")).on_click(cx.listener(|r, _, _, cx| {
+                            .child(div().px(px(8.)).py(px(4.)).flex().items_center().child(div().flex_1().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("mods.pickOne"))).child(IconButton::new(("mod-pick-x", i), "x").size(H_S).tip(root.tr("common.cancel")).on_click(cx.listener(|r, _, _, cx| {
                                 r.mods.picking = None;
                                 cx.notify();
                             }))))
@@ -502,7 +536,7 @@ fn library(root: &Root, inner: f32, cx: &mut Context<Root>) -> impl IntoElement 
             )
             .into_any_element()
     };
-    let cards = crate::near::tiles_in(Some(&crate::scrolled::handle("mods-body")), "mods-cards", list.len(), w, 16., key, false, pic_h + 112., |i| card(i, cx));
+    let cards = crate::near::tiles_in(Some(&crate::scrolled::handle("mods-body")), "mods-cards", list.len(), w, 16., key, false, pic_h + 114., |i| card(i, cx));
     div()
         .flex()
         .flex_col()
@@ -548,7 +582,7 @@ fn detail(root: &Root, x: &Listed, inner: f32, cx: &mut Context<Root>) -> Div {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().text_size(px(26.)).line_height(px(32.)).font_weight(FontWeight::BOLD).truncate().child(x.name.clone()))
+                .child(div().text_size(px(T_STAGE)).line_height(px(32.)).font_weight(FontWeight::BOLD).truncate().child(x.name.clone()))
                 .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(format!("{}, {}", kind_words(root, &x.kind), x.by))),
         )
         .child(Button::new("modp-web", root.tr("mods.onBanana")).icon("external").on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenModPage { id: id as i64 }))))
@@ -640,7 +674,7 @@ fn detail(root: &Root, x: &Listed, inner: f32, cx: &mut Context<Root>) -> Div {
             .items_center()
             .gap(px(12.))
             .child(mark_chip(mark, tone, 36.))
-            .child(div().flex().flex_col().min_w_0().child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(name)).child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::BOLD).font_features(tnum()).truncate().child(value)))
+            .child(div().flex().flex_col().min_w_0().child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(name)).child(div().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).font_features(tnum()).truncate().child(value)))
     };
     let strip = match profile {
         Some(Ok(p)) => {
@@ -755,11 +789,11 @@ fn mine(root: &Root, _inner: f32, cx: &mut Context<Root>) -> impl IntoElement {
                     .child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(sub))
                     .children(clash.map(|t| div().text_size(px(T_S)).text_color(c(WARN)).truncate().child(t))),
             )
-            .child(IconButton::new(("mod-up", i), "chevronUp").size(30.).disabled(i == 0).tip(root.tr("mods.up")).on_click(cx.listener(move |r, _, _, cx| {
+            .child(IconButton::new(("mod-up", i), "chevronUp").size(H_M).disabled(i == 0).tip(root.tr("mods.up")).on_click(cx.listener(move |r, _, _, cx| {
                 reorder(r, id, true);
                 cx.notify();
             })))
-            .child(IconButton::new(("mod-down", i), "chevronDown").size(30.).disabled(i == last).tip(root.tr("mods.down")).on_click(cx.listener(move |r, _, _, cx| {
+            .child(IconButton::new(("mod-down", i), "chevronDown").size(H_M).disabled(i == last).tip(root.tr("mods.down")).on_click(cx.listener(move |r, _, _, cx| {
                 reorder(r, id, false);
                 cx.notify();
             })))
@@ -774,7 +808,7 @@ fn mine(root: &Root, _inner: f32, cx: &mut Context<Root>) -> impl IntoElement {
                     });
                 }
             }))
-            .child(Button::new(("mod-rm", i), root.tr(if armed { "mods.removeSure" } else { "mods.remove" })).icon("trash").small().on_click(cx.listener(move |r, _, _, cx| {
+            .child(Button::new(("mod-rm", i), root.tr(if armed { "mods.removeSure" } else { "mods.remove" })).icon("trash").small().when(armed, Button::danger).on_click(cx.listener(move |r, _, _, cx| {
                 if r.mods.armed == Some(id) {
                     r.mods.armed = None;
                     let done = crate::net::noted("Mod remove", modstore::remove(id));
@@ -786,7 +820,7 @@ fn mine(root: &Root, _inner: f32, cx: &mut Context<Root>) -> impl IntoElement {
             })))
     });
     let list = if m.have.is_empty() {
-        div().child(note(root.tr("mods.noneYet")))
+        surface().child(bare("layers", ONLINE, root.tr("mods.noneYet"), None))
     } else {
         surface().overflow_hidden().flex().flex_col().children(rows)
     };

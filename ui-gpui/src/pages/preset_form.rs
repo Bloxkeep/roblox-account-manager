@@ -578,20 +578,23 @@ fn edit(cx: &mut Context<Root>, f: impl Fn(&mut Form) + 'static) -> impl Fn(&Cli
     })
 }
 
-/// A row of choices as chips (a choice a game is needed for is off without one).
+/// A row of choices as chips (a choice a game is needed for is off without one). The first, "" (as Settings or each
+/// account has it), is told quietly when chosen: yellow is for what this preset sets itself.
 fn chips(cx: &mut Context<Root>, key: &'static str, items: Vec<(String, String, bool)>, selected: &str, f: impl Fn(&mut Form, &str) + 'static) -> Div {
     let f = std::rc::Rc::new(f);
-    let mut row = div().flex().flex_wrap().gap(px(6.));
+    let mut row = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from(key));
     for (i, (value, label, off)) in items.into_iter().enumerate() {
         let on = value == selected;
         let f = f.clone();
         row = row.child(
-            pill((key, i), on, !off)
+            pill((key, i), on && !value.is_empty(), !off)
+                .when(on && value.is_empty(), |d| d.tones(ca(TEXT, 0.13), ca(TEXT, 0.13)).text_color(c(TEXT)))
+                .when(on && !value.is_empty(), |d| d.relative().tones(ca(WHITE, 0.), ca(WHITE, 0.)).text_color(chosen_ink(&(key, i).into())).child(chosen_mark((key, i), R_S - 1.)))
                 .child(label)
                 .when(!off, |d| d.on_click(edit(cx, move |form| f(form, &value)))),
         );
     }
-    row
+    row.child(flow_to())
 }
 
 /// Follow Settings / On / Off.
@@ -615,7 +618,7 @@ fn labelled(label: String, body: impl IntoElement) -> Div {
 }
 
 fn boxed(e: &Entity<InputState>) -> Field {
-    field(e, None).h(px(36.)).px(px(12.))
+    field(e, None)
 }
 
 /// A choice box (the web form's base-select, no list of the system's): its choice and a chevron; clicked, its choices
@@ -638,7 +641,7 @@ fn select(
         shown = format!("{}{shown}", root.tr("ps.srvEachIn"));
     }
     let button = focusable(div().id(key))
-        .h(px(40.))
+        .h(px(H_L))
         .px(px(12.))
         .flex()
         .items_center()
@@ -670,11 +673,9 @@ fn select(
         .max_h(px(340.))
         .overflow_y_scroll()
         .p(px(4.))
-        .rounded(px(R_M))
-        .bg(c(RAISED))
+        .rounded(px(R_L))
         .border_1()
-        .border_color(c(LINE))
-        .shadow_lg()
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
@@ -690,7 +691,7 @@ fn select(
             menu = menu.child(div().my(px(4.)).mx(px(6.)).h(px(1.)).bg(c(LINE)));
         }
         if let Some(h) = head {
-            menu = menu.child(div().px(px(10.)).pt(px(6.)).pb(px(4.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(h));
+            menu = menu.child(div().px(px(10.)).pt(px(6.)).pb(px(4.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(h));
         }
         for (value, label, off) in items {
             k += 1;
@@ -700,7 +701,7 @@ fn select(
                 .child(div().flex_1().min_w_0().whitespace_nowrap().child(label))
                 .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))));
             menu = menu.child(if off {
-                row.cursor_default().hover(|d| d.text_color(c(DIM))).into_any_element()
+                row.tones(ca(WHITE, 0.), ca(WHITE, 0.)).cursor_default().hover(|d| d.text_color(c(DIM))).into_any_element()
             } else {
                 let set = set.clone();
                 row.on_click(cx.listener(move |r, _, _, cx| {
@@ -715,13 +716,18 @@ fn select(
             });
         }
     }
-    wrap.child(popup(PopAt::BelowLeft(44.), SharedString::from(format!("{key}-pop")), open, menu))
+    wrap.child(popup(PopAt::BelowLeft(H_L + 4.), SharedString::from(format!("{key}-pop")), open, menu))
+}
+
+/// A saved preset's game by name, while the box still has what was saved (its link alone said nothing at a glance).
+fn saved_game(root: &Root, f: &Form, place: &str) -> Option<String> {
+    root.state.set().presets.iter().find(|p| p.id == f.id && p.place_input.trim() == place).map(|p| crate::pages::home::clean(&p.game_name)).filter(|n| !n.is_empty())
 }
 
 /// The one-off date: typed, or picked from Bloxkeep's own calendar under the box's calendar button (TimeField.tsx's
 /// DateInput, past days off). A day picked goes into the box as the form opened it ("2026-12-24").
 fn date_box(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
-    let button = IconButton::new("ps-cal-btn", "calendar").size(28.).on(f.cal.is_some()).tip(root.tr("tf.pickDate")).on_click(cx.listener(|r, _, _, cx| {
+    let button = IconButton::new("ps-cal-btn", "calendar").size(H_S).on(f.cal.is_some()).tip(root.tr("tf.pickDate")).on_click(cx.listener(|r, _, _, cx| {
         if let Some(f) = r.auto.form.as_mut() {
             let just = f.cal_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
             f.cal_closed = None;
@@ -751,7 +757,8 @@ fn date_box(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
         }
         cx.notify();
     });
-    wrap.child(crate::calendar::popover("ps-cal", 40., panel))
+    // (From the box's left edge: hung from its right it lay over the settings' names.)
+    wrap.child(popup(PopAt::BelowLeft(40.), "ps-cal-pop", true, panel))
 }
 
 /// The page's sides (the Accounts page's).
@@ -761,7 +768,7 @@ const SIDE: f32 = 24.;
 fn section(title: String, sub: Option<String>, right: Option<AnyElement>, body: impl IntoElement) -> Div {
     let head = section_head(title, None).children(right);
     // (The glass itself where it is on the blocks only: on the clear panel there the picture ran through the words.)
-    block_of(R_L + 2., ca(WHITE, 0.03))
+    block_of(R_L, crate::kit::block_ground())
         .w_full()
         .flex()
         .flex_col()
@@ -827,7 +834,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
             .py(px(8.))
             .rounded(px(R_M))
             .bg(ca(WHITE, 0.04))
-            .child(div().size(px(32.)).flex_none().rounded(px(8.)).overflow_hidden().bg(ca(WHITE, 0.06)).when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover))))
+            .child(div().size(px(32.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(ca(WHITE, 0.06)).when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover))))
             .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(crate::pages::home::clean(s(g, "name"))))
             .child(icon("check", 14., c(OK)))
     });
@@ -845,10 +852,10 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .rounded(px(R_S))
+                    .rounded(px(R_M))
                     .tones(ca(WHITE, 0.), ca(WHITE, 0.06))
                     .cursor_pointer()
-                    .child(div().flex_none().size(px(38.)).rounded(px(8.)).overflow_hidden().bg(ca(WHITE, 0.06)).when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover))))
+                    .child(div().flex_none().size(px(38.)).rounded(px(R_S)).overflow_hidden().bg(ca(WHITE, 0.06)).when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover))))
                     .child(
                         div()
                             .flex_1()
@@ -875,16 +882,16 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
             let name = crate::pages::home::clean(s(&g, "name"));
             row = row.child(
                 hot((key, i))
-                    .h(px(34.))
+                    .h(px(H_M))
                     .pl(px(4.))
                     .pr(px(12.))
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .rounded(px(R_M))
+                    .rounded(px(R_S))
                     .tones(ca(WHITE, 0.04), ca(WHITE, 0.08))
                     .cursor_pointer()
-                    .child(div().size(px(26.)).flex_none().rounded(px(6.)).overflow_hidden().bg(ca(WHITE, 0.06)).when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover))))
+                    .child(div().size(px(26.)).flex_none().rounded(px(R_S - 3.)).overflow_hidden().bg(ca(WHITE, 0.06)).when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover))))
                     .child(div().max_w(px(200.)).truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).child(name))
                     .on_click(cx.listener(move |r, _, window, cx| choose(r, g.clone(), window, cx))),
             );
@@ -1050,8 +1057,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                     d
                         // An arrow that can't move it (the first one's up, the last one's down) leaves its place empty:
                         // greyed, the thin dim chevron read as another icon weight (review 4.5).
-                        .child(if k == 0 { div().size(px(28.)).flex_none().into_any_element() } else { IconButton::new(("ps-up", i), "chevronUp").size(28.).tip(root.tr("lo.up")).on_click(up).into_any_element() })
-                        .child(if k + 1 >= ticked_n { div().size(px(28.)).flex_none().into_any_element() } else { IconButton::new(("ps-down", i), "chevronDown").size(28.).tip(root.tr("lo.down")).on_click(down).into_any_element() })
+                        .child(if k == 0 { div().size(px(H_S)).flex_none().into_any_element() } else { IconButton::new(("ps-up", i), "chevronUp").size(H_S).tip(root.tr("lo.up")).on_click(up).into_any_element() })
+                        .child(if k + 1 >= ticked_n { div().size(px(H_S)).flex_none().into_any_element() } else { IconButton::new(("ps-down", i), "chevronDown").size(H_S).tip(root.tr("lo.down")).on_click(down).into_any_element() })
                 })
                 .cursor_pointer()
                 .on_mouse_move(cx.listener(move |r, ev: &MouseMoveEvent, _, cx| {
@@ -1218,7 +1225,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                 let on = f.days.contains(&d);
                 row = row.child(
                     segment(("ps-day", i), on)
-                        .h(px(34.))
+                        .h(px(H_M))
                         .min_w(px(42.))
                         .px(px(8.))
                         .justify_center()
@@ -1353,7 +1360,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         match (&f.game, server.as_str()) {
             (_, "follow") => root.i18n.tv("ps.following", &[("name", &input_text(&f.follow, cx))]),
             (Some(g), _) => crate::pages::home::clean(s(g, "name")),
-            (None, _) if !place.is_empty() => place.clone(),
+            (None, _) if !place.is_empty() => saved_game(root, f, &place).unwrap_or_else(|| place.clone()),
             _ => root.tr("ps.noGame"),
         },
         Some(c(TEXT_2)),
@@ -1421,7 +1428,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .py(px(14.))
         .border_t_1()
         .border_color(c(LINE))
-        .bg(ca(SHADE, 0.12))
+        .bg(ca(TEXT, 0.035))
         .flex()
         .items_center()
         .gap(px(12.))

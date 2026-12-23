@@ -180,6 +180,29 @@ fn idle(d: &Data) -> bool {
     d.online.is_none() && d.join.is_none() && d.more.iter().all(Option::is_none)
 }
 
+/// The marks of roblox::MORE_PRIVACY's settings, in its order.
+const MORE_ICONS: [(&str, u32); 4] = [("message", ONLINE), ("users", FACE), ("userPlus", FACE), ("backpack", WARN)];
+
+/// One of a setting's choices. Keep, chosen, is told quietly: yellow is for what Apply will change.
+fn choice(id: impl Into<ElementId>, on: bool, keep: bool) -> Hot {
+    let quiet = on && keep;
+    flow_pill(id, on && !quiet, true).when(quiet, |d| d.tones(ca(TEXT, 0.13), ca(TEXT, 0.13)).text_color(c(TEXT)))
+}
+
+/// A setting: its mark, its name, what the accounts have now, and its choices.
+fn one((mark, tone): (&str, u32), title: String, now: Option<String>, choices: Div) -> Div {
+    div().py(px(12.)).flex().gap(px(12.)).child(super::release_notes::tile(mark, tone, 34.)).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(div().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title))
+            .children(now.map(|t| div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).child(t)))
+            .child(choices.mt(px(8.))),
+    )
+}
+
 /// Opens the box for these accounts.
 pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Context<Root>) {
     if ids.is_empty() {
@@ -199,7 +222,7 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
         let d = &r.vis;
         let n = d.ids.len();
         let note = if n == 1 { r.i18n.tv("vis.note1", &[("name", &crate::pages::accounts::label_by_id(r, &d.ids[0]).unwrap_or_default())]) } else { r.i18n.tv("vis.noteN", &[("n", &n.to_string())]) };
-        let mut body = div().flex().flex_col().gap(px(16.)).child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(note));
+        let mut body = div().flex().flex_col().gap(px(12.)).child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(note));
 
         // What the accounts have now, said under each setting: one value when they agree.
         let read: Vec<&Value> = d.rows.iter().flatten().filter(|row| row.get("ok").and_then(Value::as_bool) == Some(true)).collect();
@@ -214,11 +237,11 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
             }
         };
         let setting = |key: &'static str, title: String, picked: Option<&'static str>, set: fn(&mut Data, Option<&'static str>)| {
-            let mut row = div().flex().flex_wrap().gap(px(6.));
+            let mut row = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from(key));
             let choices = std::iter::once((None, r.tr("vis.keep"))).chain(VALUES.iter().map(|v| (Some(*v), r.tr(&format!("vis.{v}")))));
             for (i, (value, label)) in choices.enumerate() {
                 let this = this.clone();
-                row = row.child(pill((key, i), picked == value, true).child(label).on_click(move |_, w, cx| {
+                row = row.child(choice((key, i), picked == value, value.is_none()).child(label).on_click(move |_, w, cx| {
                     let _ = this.update(cx, |r, _| {
                         set(&mut r.vis, value);
                         r.vis.said = None;
@@ -226,22 +249,19 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
                     w.refresh();
                 }));
             }
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(px(10.))
-                        .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title))
-                        .children(now(if key == "vis-online" { "online" } else { "join" }).map(|t| div().text_size(px(T_S)).text_color(c(MUTED)).child(t))),
-                )
-                .child(row)
+            let online = key == "vis-online";
+            one(if online { ("eye", OK) } else { ("userGo", ONLINE) }, title, now(if online { "online" } else { "join" }), row.child(flow_to()))
         };
-        body = body.child(setting("vis-online", r.tr("vis.online"), d.online, |d, v| d.online = v)).child(setting("vis-join", r.tr("vis.join"), d.join, |d, v| d.join = v));
-        body = body.child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(r.tr("vis.offlineHint")));
+        let card = || div().rounded(px(R_L)).bg(super::release_notes::on_dialog()).px(px(14.)).flex().flex_col();
+        let line = || div().h(px(1.)).bg(c(LINE));
+        body = body.child(
+            card()
+                .child(setting("vis-online", r.tr("vis.online"), d.online, |d, v| d.online = v))
+                .child(line())
+                .child(setting("vis-join", r.tr("vis.join"), d.join, |d, v| d.join = v))
+                .child(div().pb(px(12.)).text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(r.tr("vis.offlineHint"))),
+        );
+        let mut more: Vec<Div> = Vec::new();
         // Who may chat, party and see the inventory: the choices the accounts read offer (in Roblox's order), each with
         // Keep, and what they have now.
         for (i, key) in roblox::MORE_PRIVACY.iter().enumerate() {
@@ -268,12 +288,12 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
                 _ => Some(r.tr("vis.mixed")),
             };
             let picked = d.more.get(i).cloned().flatten();
-            let mut row = div().flex().flex_wrap().gap(px(6.));
+            let mut row = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from(("vis-more-row", i)));
             let choices = std::iter::once((None, r.tr("vis.keep"))).chain(options.iter().map(|v| (Some(v.clone()), crate::pages::rsettings::vis_word(r, v))));
             for (j, (value, label)) in choices.enumerate() {
                 let this = this.clone();
                 let on = picked == value;
-                row = row.child(pill(("vis-more", (i * 100 + j) as u64), on, true).child(label).on_click(move |_, w, cx| {
+                row = row.child(choice(("vis-more", (i * 100 + j) as u64), on, value.is_none()).child(label).on_click(move |_, w, cx| {
                     let value = value.clone();
                     let _ = this.update(cx, |r, _| {
                         if r.vis.more.len() < roblox::MORE_PRIVACY.len() {
@@ -285,21 +305,14 @@ pub fn open(r: &mut Root, ids: Vec<String>, window: &mut Window, cx: &mut Contex
                     w.refresh();
                 }));
             }
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(10.))
-                            .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr(&format!("rs.p.{key}"))))
-                            .children(now.map(|t| div().text_size(px(T_S)).text_color(c(MUTED)).child(t))),
-                    )
-                    .child(row),
-            );
+            more.push(one(MORE_ICONS.get(i).copied().unwrap_or(("shield", ONLINE)), r.tr(&format!("rs.p.{key}")), now, row.child(flow_to())));
+        }
+        if !more.is_empty() {
+            let mut rest = card();
+            for (i, el) in more.into_iter().enumerate() {
+                rest = rest.when(i > 0, |d| d.child(line())).child(el);
+            }
+            body = body.child(rest);
         }
 
         if d.rows.is_none() {

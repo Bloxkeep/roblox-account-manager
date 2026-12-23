@@ -323,25 +323,22 @@ pub(super) fn folk_page(root: &Root, which: &str, got: &Option<Result<Vec<Friend
         "followers" => "pf.followers",
         _ => "pf.following",
     });
-    let back = div()
-        .flex_none()
-        .px(px(PAGE_X))
-        .pb(px(14.))
-        .flex()
-        .items_center()
-        .gap(px(14.))
-        .child(Button::new("folk-back", root.tr("nav.profile")).icon("chevronLeft").small().on_click(cx.listener(|r, _, _, cx| {
-            r.profile.folk = None;
-            cx.notify();
-        })))
-        .child(div().text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD).child(match got {
-            Some(Ok(l)) => format!("{title} ({})", l.len()),
-            _ => title,
-        }));
+    // (The way back is beside the logo, as on every page opened from the profile.)
+    let head = div().flex_none().px(px(PAGE_X)).pb(px(14.)).child(section_head(title, got.as_ref().and_then(|g| g.as_ref().ok()).map(Vec::len)));
     let body: AnyElement = match got {
-        None => empty_note(root.tr("av.reading")).into_any_element(),
-        Some(Err(why)) => empty_note(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
-        Some(Ok(l)) if l.is_empty() => empty_note(root.tr("pf.nobody")).into_any_element(),
+        None => div().px(px(PAGE_X)).overflow_hidden().child(waiting_rows((cols * 4.) as usize, card_w, 60., GAP)).into_any_element(),
+        Some(Err(why)) => friends::blank(
+            "alert",
+            root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+            Some(Button::new("folk-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| {
+                if let Some(which) = r.profile.folk.as_ref().map(|f| f.0) {
+                    let of = r.profile.folk_of;
+                    open_folk(r, which, of, cx);
+                }
+            }))),
+        )
+        .into_any_element(),
+        Some(Ok(l)) if l.is_empty() => friends::blank("users", root.tr("pf.nobody"), None).into_any_element(),
         Some(Ok(l)) => {
             let cards: Vec<AnyElement> = l
                 .iter()
@@ -385,8 +382,8 @@ pub(super) fn folk_page(root: &Root, which: &str, got: &Option<Result<Vec<Friend
                                             .min_w_0()
                                             .flex()
                                             .items_center()
-                                            .gap(px(5.))
-                                            .when_some(game_pic, |d, p| d.child(img(p).size(px(14.)).flex_none().rounded(px(3.))))
+                                            .gap(px(4.))
+                                            .when_some(game_pic, |d, p| d.child(img(p).size(px(14.)).flex_none().rounded(px(R_XS))))
                                             .child(div().truncate().text_size(px(T_S)).text_color(c(tone)).child(words)),
                                     ),
                                     None if !f.name.is_empty() => d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(format!("@{}", f.name))),
@@ -400,7 +397,7 @@ pub(super) fn folk_page(root: &Root, which: &str, got: &Option<Result<Vec<Friend
             crate::scrolled::body("folk-body", div().px(px(PAGE_X)).pb(px(24.)).flex().flex_wrap().gap(px(GAP)).children(cards)).into_any_element()
         }
     };
-    div().flex_1().min_h_0().flex().flex_col().child(back).child(body).into_any_element()
+    div().flex_1().min_h_0().flex().flex_col().child(head).child(body).into_any_element()
 }
 
 /// Opens a community's page in the profile's place: its page is read, then which of the app's accounts are in it.
@@ -759,7 +756,7 @@ pub(super) fn club_cards(root: &Root, hits: &[roblox::ClubHit], inner: f32, list
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(5.))
+                            .gap(px(4.))
                             .min_w_0()
                             .child(div().min_w_0().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(h.name.clone()))
                             .when(h.verified, |d| d.child(icon("creatorVerified", 14., rgb(0x335fff).into()))),
@@ -1054,7 +1051,7 @@ pub(super) fn game_board(root: &Root, games: &[roblox::ClubGame], inner: f32, ke
                             }
                         })
                         .when(locked, |d| {
-                            d.child(div().absolute().top(px(8.)).left(px(8.)).size(px(26.)).rounded(px(R_M)).bg(c(PANEL)).border_1().border_color(c(LINE)).flex().items_center().justify_center().child(icon("lock", 13., c(TEXT_2))))
+                            d.child(div().absolute().top(px(8.)).left(px(8.)).size(px(26.)).rounded(px(R_S)).bg(c(PANEL)).border_1().border_color(c(LINE)).flex().items_center().justify_center().child(icon("lock", 13., c(TEXT_2))))
                         }),
                 )
                 .child(div().mt(px(8.)).h(px(18.)).flex_none().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).line_height(px(18.)).truncate().child(g.name.clone()))
@@ -1109,7 +1106,18 @@ pub(super) fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Conte
     let inner = width - 2. * (PAGE_X);
     let club = match &view.got {
         None => return waiting_page(inner, (inner * 456. / 1440.).round().min(260.) + 104.),
-        Some(Err(why)) => return div().flex_1().flex().flex_col().child(empty_note(root.i18n.tv("club.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]))).into_any_element(),
+        Some(Err(why)) => {
+            let (name, listed) = (view.name.clone(), view.listed);
+            return friends::blank(
+                "alert",
+                root.i18n.tv("club.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+                Some(Button::new("club-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(move |r, _, _, cx| {
+                    open_club(r, id, name.clone(), listed, cx);
+                    cx.notify();
+                }))),
+            )
+            .into_any_element();
+        }
         Some(Ok(c)) => c,
     };
     let more = &view.more;
@@ -1171,7 +1179,7 @@ pub(super) fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Conte
         )
         .child(count)
         .children(club_actions(root, view, cx))
-        .child(IconButton::new("club-open", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: "group".into(), id: id.to_string() }))));
+        .child(IconButton::new("club-open", "external").size(H_M).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: "group".into(), id: id.to_string() }))));
     let who = surface()
         .overflow_hidden()
         .flex()
@@ -1182,7 +1190,7 @@ pub(super) fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Conte
         .child(head);
 
     // The tabs, as Roblox's page has them.
-    let tabs = div().flex().flex_wrap().gap(px(6.)).children(
+    let tabs = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from("club-tabs")).children(
         [("club.tab.about", None), ("club.tab.store", None), ("club.tab.games", Some(club.games.len() + club.hidden.len())), ("club.tab.allies", match &more.allies {
             Some(Some(Ok((_, n)))) => Some(*n as usize),
             _ => None,
@@ -1193,13 +1201,12 @@ pub(super) fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Conte
             let on = more.tab as usize == i;
             // The app's chip, the one shown filled yellow as every other row of tabs (a ring was a look of its own).
             crate::kit::chip(("club-tab", i), on)
-                .h(px(TOOL_H))
                 .px(px(12.))
                 .child(root.tr(key))
                 .when_some(count.filter(|n| *n > 0), |d, n| d.child(crate::kit::chip_count(n, on)))
                 .on_click(cx.listener(move |r, _, _, cx| club_tab(r, i as u8, cx)))
         }),
-    );
+    ).child(flow_to());
 
     let body: Vec<AnyElement> = match more.tab {
         1 => vec![club_store(root, more, inner, cx)],
@@ -1254,7 +1261,7 @@ pub(super) fn club_about(root: &Root, view: &ClubView, club: &Club, inner: f32, 
             } else {
                 div().text_size(px(T_M)).text_color(c(TEXT_2)).line_height(px(21.)).child(club.about.clone())
             })
-            .when(!club.shout.is_empty(), |d| d.child(div().px(px(12.)).py(px(9.)).rounded(px(R_M)).bg(c(INSET)).text_size(px(T_M)).text_color(c(TEXT)).line_height(px(20.)).child(club.shout.clone())))
+            .when(!club.shout.is_empty(), |d| d.child(div().px(px(12.)).py(px(8.)).rounded(px(R_M)).bg(c(INSET)).text_size(px(T_M)).text_color(c(TEXT)).line_height(px(20.)).child(club.shout.clone())))
             .into_any_element(),
     );
     if !club.roles.is_empty() {
@@ -1413,7 +1420,7 @@ pub(super) fn club_members(root: &Root, more: &ClubMore, club: &Club, inner: f32
                     .flex_none()
                     .text_color(if on { c(TEXT) } else { c(TEXT_2) })
                     .child(div().min_w_0().flex_1().truncate().child(x.name.clone()))
-                    .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(thousands(x.members)))
+                    .child(div().flex_none().text_size(px(T_S)).text_color(glass_quiet()).font_features(tnum()).child(thousands(x.members)))
                     .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
                     .on_click(cx.listener(move |r, _, _, cx| {
                         if let Some(v) = r.profile.club.as_mut() {
@@ -1433,11 +1440,9 @@ pub(super) fn club_members(root: &Root, more: &ClubMore, club: &Club, inner: f32
             .occlude()
             .w(px(280.))
             .p(px(6.))
-            .rounded(px(R_M))
-            .bg(c(RAISED))
+            .rounded(px(R_L))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
                 if let Some(v) = r.profile.club.as_mut().filter(|v| v.more.roles_open) {
                     v.more.roles_open = false;
@@ -1483,7 +1488,7 @@ pub(super) fn club_members(root: &Root, more: &ClubMore, club: &Club, inner: f32
             let gap = if fit >= 2. { ((inner - 12. - fit * FACE_W) / (fit - 1.)).floor().clamp(4., 40.) } else { 4. };
             waiting_rows(fit as usize, FACE_W, 88., gap)
         }
-        Some(Err(why)) => div().h(px(104.)).flex().child(empty_note(root.i18n.tv("club.membersFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]))).into_any_element(),
+        Some(Err(why)) => club_failed(root, "club-members-retry", "club.membersFailed", why, |r, cx| ask_members(r, String::new(), 0, cx), cx),
         Some(Ok((list, _, _))) if list.is_empty() => div().h(px(80.)).flex().child(empty_note(root.tr("club.membersNone"))).into_any_element(),
         Some(Ok((list, _, _))) => {
             // (As many to a row as fit, ten at most: the gaps share what is left, so a full row reaches both edges.)
@@ -1670,7 +1675,7 @@ pub(super) fn club_manage(root: &Root, more: &ClubMore, cx: &mut Context<Root>) 
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(div().flex_1().min_w_0().child(field(&root.club_shout, Some("message")).h(px(36.)).pr(px(6.)).child(super::emoji::corner(root, "shout", &root.club_shout, false, cx))))
+                        .child(div().flex_1().min_w_0().child(field(&root.club_shout, Some("message")).h(px(H_M)).pr(px(6.)).child(super::emoji::corner(root, "shout", &root.club_shout, false, cx))))
                         .child(Button::new("club-shout-post", root.tr("club.post")).primary().small().disabled(busy || empty).on_click(cx.listener(|r, _, window, cx| post_shout(r, window, cx)))),
                 ),
         );
@@ -1744,7 +1749,7 @@ fn member_menu(root: &Root, more: &ClubMore, club: &Club, user: i64, cx: &mut Co
     if crate::pages::accounts::pop_alive(&key, open) {
         let mut rows = div().id(SharedString::from(format!("club-mem-list-{user}"))).max_h(px(300.)).overflow_y_scroll().flex().flex_col();
         if rank {
-            rows = rows.child(div().px(px(8.)).pt(px(4.)).pb(px(6.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("club.setRank")));
+            rows = rows.child(div().px(px(8.)).pt(px(4.)).pb(px(6.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(root.tr("club.setRank")));
             for (i, x) in club.roles.iter().filter(|x| x.rank > 0 && x.rank < p.rank).enumerate() {
                 let (on, role) = (x.id == more.role, x.id);
                 rows = rows.child(
@@ -1788,11 +1793,9 @@ fn member_menu(root: &Root, more: &ClubMore, club: &Club, user: i64, cx: &mut Co
             .occlude()
             .w(px(220.))
             .p(px(6.))
-            .rounded(px(R_M))
-            .bg(c(RAISED))
+            .rounded(px(R_L))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
                 if let Some(v) = r.profile.club.as_mut().filter(|v| v.more.member_menu == Some(user)) {
                     v.more.member_menu = None;
@@ -1839,11 +1842,29 @@ pub(super) fn club_role(root: &Root, more: &ClubMore, inner: f32) -> Option<AnyE
                     .gap(px(8.))
                     .text_size(px(T_S))
                     .text_color(if *on { c(TEXT) } else { c(MUTED) })
-                    .child(icon(if *on { "check" } else { "x" }, 12., if *on { c(OK) } else { c(BAD) }))
+                    .child(icon(if *on { "check" } else { "x" }, 12., if *on { c(OK) } else { c(DIM) }))
                     .child(div().min_w_0().truncate().child(root.tr(&format!("club.p.{name}"))))
             }))
     }));
     Some(club_block().child(head).child(parts).into_any_element())
+}
+
+/// A part of the community's page that couldn't be read: why, and the button that asks Roblox for it again.
+fn club_failed(root: &Root, id: &'static str, key: &str, why: &str, retry: fn(&mut Root, &mut Context<Root>), cx: &mut Context<Root>) -> AnyElement {
+    let words = root.i18n.tv(key, &[("why", crate::net::why_words(&root.i18n, why).as_str())]);
+    div()
+        .py(px(28.))
+        .px(px(12.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(12.))
+        .child(div().max_w(px(420.)).text_center().text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT_2)).child(words))
+        .child(Button::new(id, root.tr("fr.retry")).icon("refresh").small().on_click(cx.listener(move |r, _, _, cx| {
+            retry(r, cx);
+            cx.notify();
+        })))
+        .into_any_element()
 }
 
 /// The Store tab: what the community sells, as the Marketplace's tiles (a press opens it there), and Show more while
@@ -1854,7 +1875,12 @@ pub(super) fn club_store(root: &Root, more: &ClubMore, inner: f32, cx: &mut Cont
             let (cols, tile_w) = ware_fit(inner);
             waiting_tiles(cols as usize, tile_w - 12., 14.)
         }
-        Some(Err(why)) => div().h(px(160.)).flex().child(empty_note(root.i18n.tv("club.storeFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]))).into_any_element(),
+        Some(Err(why)) => club_failed(root, "club-store-retry", "club.storeFailed", why, |r, cx| {
+            if let Some(v) = &mut r.profile.club {
+                v.more.store = None;
+            }
+            club_more(r, cx);
+        }, cx),
         Some(Ok((list, _))) if list.is_empty() => div().h(px(160.)).flex().child(empty_note(root.tr("club.storeNone"))).into_any_element(),
         Some(Ok((list, next))) => {
             let (_, tile_w) = ware_fit(inner);
@@ -1932,7 +1958,12 @@ pub(super) fn club_games(root: &Root, club: &Club, inner: f32, cx: &mut Context<
 pub(super) fn club_allies(root: &Root, more: &ClubMore, listed: bool, inner: f32, cx: &mut Context<Root>) -> AnyElement {
     match more.allies.as_ref().and_then(|s| s.as_ref()) {
         None => waiting_rows(2, ((inner - GRID_GAP) / 2.).floor(), 84., GRID_GAP),
-        Some(Err(why)) => div().h(px(160.)).flex().child(empty_note(root.i18n.tv("club.alliesFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]))).into_any_element(),
+        Some(Err(why)) => club_failed(root, "club-allies-retry", "club.alliesFailed", why, |r, cx| {
+            if let Some(v) = &mut r.profile.club {
+                v.more.allies = None;
+            }
+            club_more(r, cx);
+        }, cx),
         Some(Ok((list, _))) if list.is_empty() => div().h(px(160.)).flex().child(empty_note(root.tr("club.alliesNone"))).into_any_element(),
         Some(Ok((list, _))) => club_cards(root, list, inner, listed, cx).into_any_element(),
     }
@@ -1958,7 +1989,7 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
         .child(crate::pages::games::brand(root))
         // Back, beside the logo while a person's page or a community's is over the profile (a user's mock-up,:
         // it was a row of its own under the header, pushing the page down).
-        .when(pf.person.is_some() || over.is_some() || closet.is_some(), |d| {
+        .when(pf.person.is_some() || over.is_some() || closet.is_some() || pf.folk.is_some(), |d| {
             d.child(Button::new("pf-back", root.tr("wiki.back")).icon("chevronLeft").small().on_click(cx.listener(|r, _, _, cx| {
                 // (The community first: it may have been opened from the person's page.)
                 if r.profile.club.as_ref().is_some_and(|c| !c.listed) {
@@ -1977,7 +2008,7 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
         .child(div().flex_1())
         // (A community's page has its own way out to roblox.com, and nothing of the profile's to read again.)
         .when(viewer.is_some() && over.is_none() && pf.folk.is_none() && pf.person.is_none() && closet.is_none(), |d| {
-            d.child(IconButton::new("pf-refresh", "refresh").size(34.).busy(pf.loading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.profile.loading, &mut r.profile.got), load))))
+            d.child(IconButton::new("pf-refresh", "refresh").size(H_M).busy(pf.loading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.profile.loading, &mut r.profile.got), load))))
         })
         // A person's profile: follow them, or no longer (shown once Roblox said which it is).
         .when_some(pf.follow.as_ref().filter(|f| pf.person.as_ref().is_some_and(|p| p.0 == f.user && matches!(p.1, Some(Ok(_))))).and_then(|f| f.on.map(|on| (f.user, on, f.busy))), |d, (who, on, busy)| {
@@ -2021,7 +2052,7 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
             )
         })
         .when((matches!(pf.got, Some(Ok(_))) || matches!(pf.person, Some((_, Some(Ok(_)))))) && over.is_none() && pf.folk.is_none() && closet.is_none(), |d| {
-            d.child(IconButton::new("pf-open", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenProfile { user_id: user as i64 }))))
+            d.child(IconButton::new("pf-open", "external").size(H_M).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenProfile { user_id: user as i64 }))))
         });
 
     let body: AnyElement = if let Some(view) = over {
@@ -2033,7 +2064,12 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
     } else if let Some((_, got)) = &pf.person {
         let content = match got {
             None => waiting_page(width - 2. * PAGE_X, ((width - 2. * PAGE_X) * 0.25).clamp(162., 290.) + 96.),
-            Some(Err(why)) => empty_note(root.i18n.tv("pf.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
+            Some(Err(why)) => friends::blank(
+                "alert",
+                root.i18n.tv("pf.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+                Some(Button::new("pf-person-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(move |r, _, _, cx| open_person(r, user, cx)))),
+            )
+            .into_any_element(),
             Some(Ok(p)) => filled(root, p, user, width, false, cx).into_any_element(),
         };
         div().flex_1().min_h_0().flex().flex_col().child(content).into_any_element()
@@ -2042,16 +2078,12 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
     } else {
         match &pf.got {
             None => waiting_page(width - 2. * PAGE_X, ((width - 2. * PAGE_X) * 0.25).clamp(162., 290.) + 96.),
-            Some(Err(why)) => div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(14.))
-                .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("pf.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])))
-                .child(Button::new("pf-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.profile.loading, &mut r.profile.got), load))))
-                .into_any_element(),
+            Some(Err(why)) => friends::blank(
+                "alert",
+                root.i18n.tv("pf.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+                Some(Button::new("pf-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.profile.loading, &mut r.profile.got), load)))),
+            )
+            .into_any_element(),
             Some(Ok(p)) => filled(root, p, pf.of, width, true, cx).into_any_element(),
         }
     };
@@ -2101,7 +2133,7 @@ pub(super) fn here_line(root: &Root, user: i64, own: bool, cx: &mut Context<Root
                     .gap(px(6.))
                     .rounded(px(R_S))
                     .when(place > 0, |d| d.cursor_pointer().hover(|d| d.opacity(0.8)).on_click(cx.listener(move |r, _, _, _| open_game(r, place, &name))))
-                    .when_some(pic, |d, p| d.child(img(p).size(px(20.)).flex_none().rounded(px(5.))))
+                    .when_some(pic, |d, p| d.child(img(p).size(px(20.)).flex_none().rounded(px(R_XS))))
                     .child(div().truncate().font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(words)),
             )
             .into_any_element(),
@@ -2377,8 +2409,9 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
                         cx.notify();
                     }))
                     .child(div().absolute().left_0().right_0().bottom(px(12.)).flex().justify_center().child(
-                        div().flex().items_center().gap(px(10.)).pl(px(12.)).pr(px(6.)).py(px(6.)).rounded(px(R_M)).bg(ca(GROUND, 0.78)).text_size(px(T_S)).text_color(on_picture(0.92))
-                            .child(icon("grip", 14., on_picture(0.92)))
+                        div().flex().items_center().gap(px(10.)).pl(px(12.)).pr(px(6.)).py(px(6.)).relative().rounded(px(R_M)).text_size(px(T_S)).text_color(on_glass(0.92))
+                            .child(picture_glass(R_M))
+                            .child(icon("grip", 14., on_glass(0.92)))
                             .child(match small {
                                 Some((w, h)) => root.i18n.tv("pf.media.small", &[("w", &w.to_string()), ("h", &h.to_string()), ("nw", &((inner * crate::kit::screen_scale()).round() as i64).to_string()), ("nh", &((banner_h * crate::kit::screen_scale()).round() as i64).to_string())]),
                                 None => root.tr("pf.media.moveHint"),

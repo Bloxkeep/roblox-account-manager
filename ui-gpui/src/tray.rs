@@ -185,7 +185,7 @@ impl Tray {
                     .flex()
                     .flex_col()
                     .gap(px(1.))
-                    .child(div().text_size(px(15.)).line_height(px(19.)).font_weight(FontWeight::SEMIBOLD).child("Bloxkeep"))
+                    .child(div().text_size(px(T_H)).line_height(px(19.)).font_weight(FontWeight::SEMIBOLD).child("Bloxkeep"))
                     .child(
                         div()
                             .flex()
@@ -202,7 +202,7 @@ impl Tray {
     }
 
     fn icon_button(&self, id: impl Into<ElementId>, name: &'static str, on: bool, small: bool, danger: bool, tip: String, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> Stateful<Div> {
-        let s = if small { 30. } else { 34. };
+        let s = if small { H_S } else { H_M };
         let tip: SharedString = tip.into();
         div()
             .id(id)
@@ -211,7 +211,7 @@ impl Tray {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(if small { 9. } else { 11. }))
+            .rounded(px(R_S))
             .cursor_pointer()
             .when(on, |d| d.bg(c(RAISED_2)))
             .hover(move |d| if danger { d.bg(ca(BAD, 0.16)) } else { d.bg(ca(WHITE, 0.07)) })
@@ -229,7 +229,7 @@ impl Tray {
             .w_full()
             .px(px(8.))
             .py(px(8.))
-            .rounded(px(11.))
+            .rounded(px(R_M))
             .cursor_pointer()
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|d| d.bg(ca(WHITE, 0.06)))
@@ -262,7 +262,7 @@ impl Tray {
                     .min_h(px(if small { 38. } else { 44. }))
                     .px(px(8.))
                     .py(px(6.))
-                    .rounded(px(11.))
+                    .rounded(px(R_M))
                     .when(running, |d| d.opacity(0.55))
                     .when(!running, |d| {
                         d.cursor_pointer().hover(|d| d.bg(ca(WHITE, 0.06))).on_click(cx.listener(move |t, _, _, _| t.act(TrayAction::Account { id })))
@@ -306,10 +306,10 @@ impl Tray {
                             .min_h(px(44.))
                             .px(px(8.))
                             .py(px(6.))
-                            .rounded(px(11.))
+                            .rounded(px(R_M))
                             .cursor_pointer()
                             .hover(|d| d.bg(ca(WHITE, 0.06)))
-                            .child(div().size(px(32.)).flex_none().rounded(px(9.)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("layers", 16., c(TEXT_2))))
+                            .child(div().size(px(32.)).flex_none().rounded(px(R_S)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("layers", 16., c(TEXT_2))))
                             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
                             .on_click(cx.listener(move |t, _, _, _| t.act(TrayAction::Preset { id }))),
                     );
@@ -348,7 +348,7 @@ impl Tray {
             .w_full()
             .px(px(14.))
             .py(px(12.))
-            .rounded(px(14.))
+            .rounded(px(R_L))
             .bg(ground)
             .border_1()
             .border_color(edge)
@@ -385,7 +385,7 @@ impl Tray {
                 .pl(px(14.))
                 .pr(px(10.))
                 .py(px(10.))
-                .rounded(px(14.))
+                .rounded(px(R_L))
                 .bg(c(RAISED))
                 .child(icon("lock", 18., c(TEXT_2)))
                 .child(div().flex_1().child(self.t("tray.isLocked")))
@@ -394,7 +394,7 @@ impl Tray {
                         .id("tray-unlock")
                         .px(px(12.))
                         .py(px(6.))
-                        .rounded(px(9.))
+                        .rounded(px(R_M))
                         .border_1()
                         .border_color(c(LINE))
                         .bg(c(RAISED_2))
@@ -426,7 +426,7 @@ impl Tray {
                             .id("tray-close-all")
                             .px(px(8.))
                             .py(px(3.))
-                            .rounded(px(8.))
+                            .rounded(px(R_S))
                             .cursor_pointer()
                             .text_color(if confirming { c(BAD) } else { c(TEXT_2) })
                             .when(confirming, |d| d.bg(ca(BAD, 0.14)))
@@ -472,7 +472,7 @@ impl Tray {
                             .w_full()
                             .min_h(px(44.))
                             .pr(px(6.))
-                            .rounded(px(11.))
+                            .rounded(px(R_M))
                             .hover(|d| d.bg(ca(WHITE, 0.06)))
                             .child(
                                 div()
@@ -508,7 +508,7 @@ impl Tray {
                         div()
                             .id("tray-more")
                             .p(px(8.))
-                            .rounded(px(9.))
+                            .rounded(px(R_S))
                             .flex()
                             .justify_center()
                             .text_size(px(T_S))
@@ -525,6 +525,8 @@ impl Tray {
         };
 
         let tile = |id: &'static str, name: &'static str, label: String, primary: bool| {
+            // (One long word, as German has, a size smaller: it broke in its middle.)
+            let long = label.split_whitespace().any(|w| w.chars().count() > 12);
             div()
                 .id(id)
                 .flex_1()
@@ -535,15 +537,16 @@ impl Tray {
                 .gap(px(6.))
                 .pt(px(12.))
                 .pb(px(10.))
-                .px(px(6.))
-                .rounded(px(14.))
+                .px(px(2.))
+                .rounded(px(R_L))
                 .cursor_pointer()
                 .bg(if primary { c(FACE) } else { c(RAISED) })
                 .when(!primary, |d| d.border_1().border_color(c(LINE)))
                 .hover(move |d| d.bg(if primary { c(FACE_HI) } else { c(RAISED_2) }))
                 .text_color(if primary { c(INK) } else { c(TEXT) })
                 .child(icon(name, 20., if primary { c(INK) } else { c(TEXT_2) }))
-                .child(div().max_w_full().truncate().font_weight(FontWeight::SEMIBOLD).child(label))
+                // (Whole, on two lines when it is long: a tile a third of the panel wide cut "Sign-in window" short.)
+                .child(div().w_full().text_center().text_size(px(if long { T_XS } else { T_S })).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).child(label))
         };
         let new_tip: SharedString = self.t("tray.newTip").into();
         let tiles = div()
@@ -566,11 +569,11 @@ impl Tray {
             .id(id)
             .flex()
             .items_center()
-            .gap(px(11.))
+            .gap(px(10.))
             .w_full()
             .px(px(10.))
             .py(px(8.))
-            .rounded(px(9.))
+            .rounded(px(R_S))
             .cursor_pointer()
             .hover(move |d| if danger { d.bg(ca(BAD, 0.14)).text_color(c(BAD)) } else { d.bg(ca(WHITE, 0.06)) })
             .child(icon(name, 17., if danger { c(BAD) } else { c(TEXT_2) }))
@@ -582,7 +585,7 @@ impl Tray {
     }
 
     fn sep() -> Div {
-        div().h(px(1.)).mx(px(8.)).my(px(5.)).bg(c(LINE))
+        div().h(px(1.)).mx(px(8.)).my(px(4.)).bg(c(LINE))
     }
 
     fn menu(&mut self, cx: &mut Context<Self>) -> Div {
@@ -628,10 +631,10 @@ impl Tray {
                             .id(("tray-macro", i))
                             .flex()
                             .items_center()
-                            .gap(px(11.))
+                            .gap(px(10.))
                             .px(px(10.))
                             .py(px(8.))
-                            .rounded(px(9.))
+                            .rounded(px(R_S))
                             .cursor_pointer()
                             .hover(|d| d.bg(ca(WHITE, 0.06)))
                             .child(div().mx(px(5.)).size(px(7.)).flex_none().rounded_full().bg(dot))
@@ -837,7 +840,7 @@ pub fn shot_layer(r: &Root, window: &mut Window, cx: &mut Context<Root>) -> Opti
             t
         }
     };
-    Some(div().absolute().top(px(60.)).left(px(80.)).rounded(px(12.)).overflow_hidden().border_1().border_color(c(LINE)).shadow_lg().child(tray).into_any_element())
+    Some(div().absolute().top(px(60.)).left(px(80.)).rounded(px(R_L)).overflow_hidden().border_1().border_color(c(LINE)).shadow_lg().child(tray).into_any_element())
 }
 
 // ── The check on a real window (--tray-window-check OUT) ───────────────────────────────────────────────────────────
@@ -865,12 +868,7 @@ pub fn window_check(out: std::path::PathBuf, assets: std::path::PathBuf) {
         cx.set_reduce_motion(false);
         crate::theme::dress(cx);
         images::init(cx);
-        let fonts = ["Regular", "Medium", "SemiBold", "Bold"]
-            .iter()
-            .filter_map(|w| std::fs::read(assets.join(format!("fonts/BeVietnamPro-{w}.ttf"))).ok())
-            .map(std::borrow::Cow::Owned)
-            .collect::<Vec<_>>();
-        cx.text_system().add_fonts(fonts).ok();
+        crate::theme::load_fonts(&assets, cx);
         let words = I18n::from_assets(&assets);
         CHECK.with(|c| *c.borrow_mut() = Some(Vec::new()));
         let state = json!({

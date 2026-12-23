@@ -54,6 +54,8 @@ pub struct Look {
     deleting: Option<String>,
     /// The name box is to be emptied (it was saved).
     clear_name: bool,
+    /// The language the name box's hint is written in.
+    hint_lang: &'static str,
 }
 
 /// Root's data changed while on Settings (shell.rs `settle`): the boxes made the first time, the name box emptied once
@@ -113,6 +115,14 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             } else if let Some(file) = what.strip_prefix("video:") {
                 r.send(bk_base::cmd::Cmd::DebugCustomTheme { picture: file.to_string(), video: true });
             }
+        }
+    }
+    // (The box can be made before the app's language is in, and the language can change after: its hint follows.)
+    if r.settings.look.hint_lang != r.i18n.lang {
+        r.settings.look.hint_lang = r.i18n.lang;
+        let hint = r.tr("ct.namePh");
+        if let Some(bx) = &r.settings.look.boxes {
+            bx.name.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
         }
     }
     if r.settings.look.clear_name {
@@ -322,7 +332,7 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
     let shown_group = asked
         .filter(|g| groups.contains(g))
         .unwrap_or_else(|| crate::theme::group_of(&cur).unwrap_or("basic"));
-    let mut tabs = div().flex().flex_wrap().gap(px(4.));
+    let mut tabs = div().relative().flex().flex_wrap().gap(px(4.)).child(flow_from("ap-groups"));
     for (i, g) in groups.iter().copied().enumerate() {
         tabs = tabs.child(chip(("ap-group", i), g == shown_group).child(root.tr(&format!("theme.group.{g}"))).on_click(cx.listener(move |r, _, _, cx| {
             r.settings.look.group = Some(g);
@@ -344,8 +354,8 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
     for (i, (id, uses)) in ids.into_iter().enumerate() {
         grid = grid.child(tile(root, id, i, id == cur, uses, tile_w, cx));
     }
-    // The theme: its groups as chips, its tiles under them, in a card of their own under "Theme · <the one in use>".
-    let themes = div().px(px(20.)).py(px(18.)).flex().flex_col().gap(px(18.)).child(tabs).child(grid).into_any_element();
+    // The theme: its groups as chips, its tiles under them, in one card under "Theme" and the name of the one in use.
+    let themes = div().px(px(20.)).py(px(18.)).flex().flex_col().gap(px(18.)).child(tabs.child(flow_to())).child(grid).into_any_element();
     let mut rows = vec![themes];
     if cur == "system" {
         // Which theme for Windows' light apps and which for its dark ones (VS Code keeps a preferred light and a
@@ -394,11 +404,15 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
         Some(who) => root.tr("set.paintedBy").replace("{theme}", &root.tr(&format!("theme.{cur}"))).replace("{who}", who),
         None => root.tr(&format!("theme.{cur}")),
     };
-    let theme_head = section_head(root.tr("set.theme"), None).child(div().text_size(px(T_SEC)).text_color(c(MUTED)).child(theme_name));
-    let theme_head = if super::finding() { div() } else { theme_head };
     let langs = super::chips(root, cx, "s-lang", crate::lang::picker_items(), &root.i18n.lang, |r, v, _| r.send(Cmd::SetLanguage { language: v.to_string() }));
     let hide = root.state.hide_names;
     let mut more = vec![super::spotted(root, "language", row(root.tr("set.language"), None, langs))];
+    more.push(row(root.tr("read.font"), None, chips(root, cx, "read-font",
+        theme::FONTS.iter().enumerate().map(|(i, (name, _))| (i as u8, name.to_string(), false)).collect(),
+        &theme::reading().font, |root, n, cx| {
+            theme::load_font(usize::from(n), cx);
+            update_reading(root, cx, |r| r.font = n);
+        })));
     more.push(setting(root, "set.hideNames", "set.hideNamesDesc", switch("s-hidenames", hide, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetHideNames { enabled: on }, cx, |_, _| {})),
     ));
     more.push(reading_options(root, cx));
@@ -437,7 +451,7 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
         more.push(row(root.tr("set.petWho"), None, pets(cx)));
     }
     more.push(super::fold(root, cx, "effects", root.tr("set.effects"), Some(root.tr("set.effectsDesc")), None, effects));
-    let library = div().flex().flex_col().gap(px(8.)).child(theme_head).child(super::rows_card(rows));
+    let library = super::section_now("image", root.tr("set.theme"), theme_name, rows);
     columns(wide, vec![library], vec![super::section("globe", root.tr("set.g.app"), more)])
 }
 
@@ -493,7 +507,7 @@ pub(crate) fn mini(p: &Palette, half: bool, (w, h): (u32, u32), cx: &mut Context
                 .right(px(if half { 8. } else { 12. }))
                 .top(px(12.))
                 .bottom(px(12.))
-                .rounded(px(7.))
+                .rounded(px(R_S))
                 .bg(p.get(PANEL))
                 .child(div().absolute().left(px(10.)).top(px(11.)).w(px(if half { 34. } else { 58. })).h(px(4.)).rounded_full().bg(p.get(TEXT)))
                 .child(div().absolute().left(px(10.)).top(px(25.)).w(px(if half { 24. } else { 34. })).h(px(12.)).rounded_full().bg(p.get(FACE))),
@@ -615,7 +629,10 @@ fn reading_options(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let reset = Button::new("read-reset", root.tr("read.reset")).small().quiet()
         .on_click(cx.listener(|root, _, _, cx| update_reading(root, cx, |r| *r = Reading::default())));
     rows.push(row(root.tr("read.preview"), None, reset));
-    super::fold(root, cx, "readability", root.tr("read.title"), None, None, rows)
+    let plain = Reading { font: r.font, ..Reading::default() };
+    let same = (r.focus, r.size, r.bold, r.panel, r.cards, r.rail, r.still_gif) == (plain.focus, plain.size, plain.bold, plain.panel, plain.cards, plain.rail, plain.still_gif);
+    let now = super::now_text(root.tr(if same { "read.normal" } else { "rc.level.own" }));
+    super::fold(root, cx, "readability", root.tr("read.title"), None, Some(now), rows)
 }
 
 /// Custom chosen: its two colours, its picture (fade and blur with one), saving it by name.
@@ -665,7 +682,7 @@ fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
                     r.ok(text);
                     cx.notify();
                 })))
-                .child(field(&bx.code, None).w(px(230.)).h(px(34.)))
+                .child(field(&bx.code, None).w(px(230.)).h(px(H_M)))
                 .child(Button::new("ct-code-apply", root.tr("ct.codeApply")).small().on_click(move |_, _, cx| {
                     let _ = t.update(cx, |r, cx| apply_code(r, cx));
                 })),
@@ -678,7 +695,7 @@ fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
         rows.push(row(
             root.tr("ct.save"),
             Some(root.tr("ct.saveDesc")),
-            div().flex().items_center().gap(px(8.)).child(field(&bx.name, None).w(px(210.)).h(px(34.))).child(Button::new("ct-save", root.tr("ct.saveBtn")).small().disabled(!can).on_click(move |_, _, cx| {
+            div().flex().items_center().gap(px(8.)).child(field(&bx.name, None).w(px(210.)).h(px(H_M))).child(Button::new("ct-save", root.tr("ct.saveBtn")).small().disabled(!can).on_click(move |_, _, cx| {
                 let _ = t.update(cx, |r, cx| save(r, cx));
             })),
         ));
@@ -708,7 +725,7 @@ fn saved_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
         let video = s.look.video;
         let p = custom_palette(&s.look);
         let on = using.as_deref() == Some(id.as_str());
-        let mut dot = div().relative().w(px(34.)).h(px(24.)).flex_none().rounded(px(6.)).overflow_hidden().border_1().border_color(ca(WHITE, 0.14)).bg(p.get(GROUND));
+        let mut dot = div().relative().w(px(34.)).h(px(24.)).flex_none().rounded(px(R_XS)).overflow_hidden().border_1().border_color(ca(WHITE, 0.14)).bg(p.get(GROUND));
         if let Some(bk) = &p.backdrop {
             let scale = crate::kit::screen_scale();
             if let Some(pic) = crate::scene::thumb(&bk.file, bk.under, bk.veil, (34. * scale) as u32, (24. * scale) as u32, cx) {
@@ -795,14 +812,14 @@ fn colour_field(root: &Root, which: &'static str, value: &str, cx: &mut Context<
     let mut wrap = div().relative().flex_none().child(
         hot(SharedString::from(format!("ct-colour-{which}")))
             .w(px(46.))
-            .h(px(32.))
+            .h(px(H_M))
             .p(px(3.))
             .rounded(px(R_M))
             .border_1()
             .tones(c(INSET), c(INSET))
             .edge(ca(TEXT, if open { 0.5 } else { 0.16 }), ca(TEXT, 0.4))
             .cursor_pointer()
-            .child(div().size_full().rounded(px(6.)).bg(shown).border_1().border_color(ca(WHITE, 0.12)))
+            .child(div().size_full().rounded(px(R_M - 4.)).bg(shown).border_1().border_color(ca(WHITE, 0.12)))
             .on_click(cx.listener(move |r, _, window, cx| {
                 r.settings.look.colour = if r.settings.look.colour == Some(which) { None } else { Some(which) };
                 if let Some(bx) = &r.settings.look.boxes {
@@ -815,7 +832,7 @@ fn colour_field(root: &Root, which: &'static str, value: &str, cx: &mut Context<
         return wrap;
     }
     let square = |id: (&'static str, usize), col: Hsla, chosen: bool| {
-        div().id(id).size(px(22.)).flex_none().rounded(px(6.)).bg(col).border_1().border_color(if chosen { c(TEXT) } else { ca(WHITE, 0.14) }).cursor_pointer().hover(|d| d.border_color(ca(TEXT, 0.7)))
+        div().id(id).size(px(22.)).flex_none().rounded(px(R_XS)).bg(col).border_1().border_color(if chosen { c(TEXT) } else { ca(WHITE, 0.14) }).cursor_pointer().hover(|d| d.border_color(ca(TEXT, 0.7)))
     };
     let mut ready = div().flex().flex_wrap().gap(px(6.));
     for (i, h) in READY.iter().enumerate() {
@@ -824,7 +841,7 @@ fn colour_field(root: &Root, which: &'static str, value: &str, cx: &mut Context<
         ready = ready.child(square(("ct-ready", i), col, hv == value).on_click(pick_colour(which, hv, cx)));
     }
     // The hues, then shades of the one shown (at its own strength; a grey's shades stay grey).
-    let mut hues = div().flex().h(px(16.)).rounded(px(4.)).overflow_hidden();
+    let mut hues = div().flex().h(px(16.)).rounded(px(R_XS)).overflow_hidden();
     for i in 0..24usize {
         let col = hsla(i as f32 / 24., 0.78, 0.52, 1.);
         hues = hues.child(div().id(("ct-hue", i)).flex_1().h_full().bg(col).cursor_pointer().on_click(pick_colour(which, hex(col), cx)));
@@ -836,17 +853,15 @@ fn colour_field(root: &Root, which: &'static str, value: &str, cx: &mut Context<
         let hv = hex(col);
         shades = shades.child(square(("ct-shade", i), col, hv == value).flex_1().w_auto().h(px(20.)).on_click(pick_colour(which, hv, cx)));
     }
-    let hex_box = root.settings.look.boxes.as_ref().map(|bx| field(&bx.hex, None).h(px(32.)));
+    let hex_box = root.settings.look.boxes.as_ref().map(|bx| field(&bx.hex, None));
     let panel = div()
         .id(SharedString::from(format!("ct-{which}-pop")))
         .occlude()
         .w(px(250.))
         .p(px(12.))
         .rounded(px(R_L))
-        .bg(c(RAISED))
-        .border_1()
-        .border_color(c(LINE))
-        .shadow_lg()
+        .relative()
+        .child(menu_glass(R_L))
         .flex()
         .flex_col()
         .gap(px(10.))

@@ -443,7 +443,7 @@ fn words(text: impl Into<SharedString>, size: f32, weight: FontWeight, colour: H
 
 /// How wide `text` is drawn on one line at `size` in `weight`.
 fn wide(text: &str, size: f32, weight: FontWeight, window: &Window) -> f32 {
-    let mut font = gpui_kit::font(crate::theme::FONT);
+    let mut font = crate::theme::ui_font();
     font.weight = weight;
     font.features = tnum();
     let run = TextRun { len: text.len(), font, color: c(pal::TEXT), background_color: None, underline: None, strikethrough: None };
@@ -902,6 +902,7 @@ fn top(r: &Root, now: Instant, ink: u32, cx: &mut Context<Root>) -> Div {
     };
     let button = |id: &'static str, mark: &'static str, tip: String| {
         hot(id)
+            .cursor_pointer()
             .size(px(36.))
             .rounded_full()
             .flex()
@@ -1460,7 +1461,7 @@ fn clock(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32) -> AnyElement 
             .flex()
             .items_center()
             .gap(px(18. * u))
-            .child(words(format!("{} %", num(night)), 50. * u, FontWeight::BOLD, c(pal::FACE)).whitespace_nowrap())
+            .child(words(format!("{}%", num(night)), 50. * u, FontWeight::BOLD, c(pal::FACE)).whitespace_nowrap())
             .child(div().max_w(px(220. * u)).child(words(r.tr("rc.s.clock.share"), 16. * u, FontWeight::MEDIUM, c(pal::TEXT2)))),
     );
     frame(w, u)
@@ -1529,8 +1530,15 @@ fn drops(r: &Root, d: &RecapData, t: f32, w: f32, u: f32) -> AnyElement {
                 .flex_col()
                 .gap(px(6. * u))
                 .child(rise(words(r.tr("rc.s.drops.kicker"), 20. * u, FontWeight::BOLD, ca(pal::INK, 0.62)), t, 0.1))
-                .child(big(&num(d.drops as i64), t, land, 170. * u, 31, pal::INK))
-                .child(rise(words(r.tr("rc.s.drops.unit"), 30. * u, FontWeight::BOLD, c(pal::INK)), t, land + 0.2))
+                // (Its word on the figure's own line, as the hours page has it: under it, it stood a line's air away.)
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap(px(14. * u))
+                        .child(big(&num(d.drops as i64), t, land, 170. * u, 31, pal::INK))
+                        .child(div().pb(px(170. * u * 0.16)).opacity(part(t, land, 0.3)).child(words(r.tr("rc.s.drops.unit"), 48. * u, FontWeight::BOLD, c(pal::INK)))),
+                )
                 .children(tag.map(|tg| div().pt(px(22. * u)).child(slide(tg, t, land + b * 4., -50. * u)))),
         )
         .child(div().flex_none().flex().flex_col().gap(px(12. * u)).children(rows))
@@ -1859,7 +1867,7 @@ fn share(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32, window: &Windo
             .id(SharedString::from(format!("rc-month-{key}")))
             .cursor_pointer()
             .px(px(12.))
-            .py(px(5.))
+            .py(px(6.))
             .rounded_full()
             .bg(c(if on { pal::FACE } else { pal::RAISED }))
             .text_size(px(T_M))
@@ -1881,7 +1889,7 @@ fn share(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32, window: &Windo
                 .id("rc-replay")
                 .cursor_pointer()
                 .px(px(12.))
-                .py(px(5.))
+                .py(px(6.))
                 .rounded_full()
                 .bg(c(pal::BLUE))
                 .text_size(px(T_M))
@@ -1919,7 +1927,7 @@ fn share_page(r: &Root, x: &Recap, spec: &RecapCard, under: Option<AnyElement>, 
                 let size = shrink(&text, T_H * u.min(1.2), side - 68., 10.);
                 div().min_w_0().truncate().text_size(px(size)).font_weight(FontWeight::BOLD).text_color(c(if main { pal::INK } else { pal::TEXT })).child(text)
             });
-        hot(id).w_full().rounded(px(16.)).child(if main { slab(pal::FACE, pal::FACE_BASE, 16., 5., inside) } else { slab(pal::RAISED, pal::PANEL, 16., 5., inside) })
+        hot(id).cursor_pointer().w_full().rounded(px(16.)).child(if main { slab(pal::FACE, pal::FACE_BASE, 16., 5., inside) } else { slab(pal::RAISED, pal::PANEL, 16., 5., inside) })
     };
     let buttons = div()
         .w(px(side))
@@ -1946,7 +1954,7 @@ fn share_page(r: &Root, x: &Recap, spec: &RecapCard, under: Option<AnyElement>, 
         })))
         .when(busy, |el| el.child(div().text_size(px(T_M)).text_color(c(pal::TEXT2)).child(r.tr("rc.making"))))
         .children(note.map(|(text, ok)| {
-            slab(if ok { pal::GREEN } else { pal::RED }, if ok { 0x1f8a50 } else { 0xa3322b }, 999., 4., div().px(px(16.)).py(px(7.)).flex().items_center().gap(px(8.)).child(icon(if ok { "check" } else { "alert" }, 15., c(pal::INK))).child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(text)))
+            slab(if ok { pal::GREEN } else { pal::RED }, if ok { 0x1f8a50 } else { 0xa3322b }, 999., 4., div().px(px(16.)).py(px(8.)).flex().items_center().gap(px(8.)).child(icon(if ok { "check" } else { "alert" }, 15., c(pal::INK))).child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(text)))
         }))
         .children(under);
     div().size_full().pt(px(78.)).pb(px(30.)).flex().items_center().justify_center().gap(px(48.)).child(card).child(buttons).into_any_element()
@@ -2154,9 +2162,10 @@ fn banner_view(
     let narrow = w < 640.;
     let tall = if narrow { 168. } else { 148. };
     let watch = hot("home-recap-watch")
-        .h(px(42.))
+        .cursor_pointer()
+        .h(px(H_XL))
         .px(px(20.))
-        .rounded(px(12.))
+        .rounded(px(R_M))
         .flex()
         .items_center()
         .gap(px(8.))
@@ -2166,7 +2175,8 @@ fn banner_view(
         .child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).child(r.tr("rc.readyOpen")))
         .on_click(cx.listener(move |r, _, window, cx| on_watch(r, window, cx)));
     let shut = hot("home-recap-close")
-        .size(px(32.))
+        .cursor_pointer()
+        .size(px(H_M))
         .rounded_full()
         .flex()
         .items_center()
@@ -2194,7 +2204,7 @@ fn banner_view(
         .flex_col()
         .gap(px(4.))
         .child(div().text_size(px(T_M)).font_weight(FontWeight::BOLD).text_color(ca(pal::INK, 0.7)).child(look.kicker))
-        .child(div().truncate().text_size(px(if narrow { 24. } else { 30. })).line_height(px(if narrow { 30. } else { 36. })).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(look.title))
+        .child(div().truncate().text_size(px(if narrow { T_FIG } else { T_TITLE })).line_height(px(if narrow { 30. } else { 36. })).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(look.title))
         .child(
             div()
                 .truncate()

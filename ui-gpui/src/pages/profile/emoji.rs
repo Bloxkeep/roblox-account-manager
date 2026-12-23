@@ -248,8 +248,8 @@ fn panel(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             .child(
                 div()
                     .id(("pf-emoji-tab", i))
-                    .size(px(32.))
-                    .rounded(px(8.))
+                    .size(px(H_M))
+                    .rounded(px(R_S))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -273,15 +273,15 @@ fn panel(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .pb(px(6.))
         .child(
             div()
-                .h(px(36.))
+                .h(px(H_L))
                 .px(px(12.))
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .rounded(px(11.))
-                .bg(ca(0x000000, 0.22))
+                .rounded(px(R_M))
+                .bg(ca(TEXT, 0.06))
                 .border_1()
-                .border_color(ca(WHITE, 0.1))
+                .border_color(ca(TEXT, 0.16))
                 .child(icon("search", 16., c(MUTED)))
                 .child(div().flex_1().min_w_0().text_size(px(T_M)).child(gpui_kit::component::input::Input::new(&root.pf_emoji_find).appearance(false).px_0())),
         );
@@ -319,7 +319,7 @@ fn panel(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(8.))
+                                .rounded(px(R_S))
                                 .cursor_pointer()
                                 .hover(|d| d.bg(ca(WHITE, 0.1)))
                                 .text_size(px(22.))
@@ -368,8 +368,8 @@ fn panel(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             .children(TONE_COLOURS.iter().enumerate().map(|(t, &hex)| {
                 div()
                     .id(("pf-emoji-tone", t))
-                    .size(px(28.))
-                    .rounded(px(8.))
+                    .size(px(H_M))
+                    .rounded(px(R_S))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -413,9 +413,9 @@ fn panel(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     };
     let tone_button = div()
         .id("pf-emoji-tones")
-        .size(px(30.))
+        .size(px(H_M))
         .flex_none()
-        .rounded(px(9.))
+        .rounded(px(R_S))
         .border_1()
         .border_color(ca(WHITE, 0.14))
         .flex()
@@ -436,13 +436,11 @@ fn panel(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .id("pf-emoji-panel")
         .occlude()
         .w(px(COLS as f32 * CELL + 28.))
-        .rounded(px(14.))
-        .bg(c(RAISED_2))
-        .border_1()
-        .border_color(ca(WHITE, 0.12))
+        .rounded(px(R_L))
+        .relative()
+        .child(menu_glass(R_L))
         .flex()
         .flex_col()
-        .overflow_hidden()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
             if r.profile.emoji.open {
                 close(r);
@@ -453,6 +451,6 @@ fn panel(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .child(div().flex().justify_between().px(px(8.)).pt(px(6.)).border_b_1().border_color(line).children(tabs))
         .child(search)
         .child(list)
-        .child(div().flex().items_center().gap(px(12.)).px(px(14.)).py(px(10.)).border_t_1().border_color(line).bg(ca(0x000000, 0.16)).child(foot_body).child(tone_button))
+        .child(div().flex().items_center().gap(px(12.)).px(px(14.)).py(px(10.)).border_t_1().border_color(line).child(foot_body).child(tone_button))
         .into_any_element()
 }

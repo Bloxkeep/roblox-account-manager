@@ -42,6 +42,8 @@ pub struct Data {
     /// One game's figures only (picked on the games' boxes), by its key.
     pub game: Option<String>,
     pub data: Option<PlayStats>,
+    /// The hue of each game of `data` (hues_of).
+    hues: std::collections::HashMap<String, f32>,
     failed: bool,
     seq: u64,
     /// 7 and 30 days: the account whose own timeline is open under the cards.
@@ -137,6 +139,7 @@ impl Default for Data {
             days,
             game: None,
             data: None,
+            hues: Default::default(),
             failed: false,
             seq: 0,
             open: None,
@@ -384,6 +387,7 @@ fn load_stats(r: &mut Root, cx: &mut Context<Root>) {
         }
         match got {
             Ok(Ok(v)) => {
+                r.stats.hues = hues_of(v.games.iter().map(|g| g.key.as_str()));
                 r.stats.data = Some(v);
                 r.stats.failed = false;
                 // BLOXKEEP_SHOT_SCROLL=900: a shot of the page scrolled down that far, once there is something to scroll.
@@ -558,9 +562,27 @@ pub(crate) fn oklch(l: f32, chroma: f32, deg: f32, alpha: f32) -> Hsla {
     Rgba { r: gamma(lin[0]), g: gamma(lin[1]), b: gamma(lin[2]), a: alpha }.into()
 }
 
+/// Games' hues, the biggest first: each its own (hue_of), moved on where one before it is too near to tell apart (two
+/// greens side by side in one bar).
+pub(crate) fn hues_of<'a>(keys: impl Iterator<Item = &'a str>) -> std::collections::HashMap<String, f32> {
+    let apart = |a: f32, b: f32| (a - b).abs().min(360. - (a - b).abs());
+    let mut taken: Vec<f32> = Vec::new();
+    let mut hues = std::collections::HashMap::new();
+    for key in keys {
+        let own = hue_of(key);
+        // (Seven fit 40 degrees apart in the 280 that aren't red.)
+        let hue = (0..14).map(|n| 40. + (own - 40. + n as f32 * 20.).rem_euclid(280.)).find(|h| taken.iter().all(|t| apart(*h, *t) >= 38.)).unwrap_or(own);
+        if taken.len() < 7 {
+            taken.push(hue);
+        }
+        hues.insert(key.to_string(), hue);
+    }
+    hues
+}
+
 /// A game's colour: its hue at the web page's lightness and strength (app.css --g-l .66, --g-c .14).
-fn game_color(key: &str) -> Hsla {
-    oklch(0.66, 0.14, hue_of(key), 1.)
+fn game_color(root: &Root, key: &str) -> Hsla {
+    oklch(0.68, 0.14, root.stats.hues.get(key).copied().unwrap_or_else(|| hue_of(key)), 1.)
 }
 
 // ───────────────────────── the page ─────────────────────────
@@ -647,7 +669,7 @@ pub fn stats(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 }))),
         )
         .when(on_stats && !never, |d| {
-            d.child(Button::new("st-recap", root.tr("rc.open")).icon("history").on_click(cx.listener(|r, _, window, cx| crate::pages::recap::open(r, None, window, cx))))
+            d.child(Button::new("st-recap", root.tr("rc.open")).icon("calendar").on_click(cx.listener(|r, _, window, cx| crate::pages::recap::open(r, None, window, cx))))
         })
         .when(on_stats && has_replay, |d| {
             d.child(Button::new("st-replay", format!("Roblox Replay {}", root.recap_home.replay.year)).icon("history").on_click(cx.listener(|r, _, window, cx| crate::pages::recap::replay::open(r, window, cx))))
@@ -756,8 +778,8 @@ fn who(root: &Root, e: &bk_base::reply::ActivityRow, w: f32, cx: &mut App) -> Di
         return cell
             .text_color(c(MUTED))
             .child(div().size(px(FACE)).flex_none().map(|d| match pic {
-                Some(p) => d.child(img(p).size(px(FACE)).rounded(px(5.))),
-                None => d.rounded(px(5.)).bg(c(RAISED_2)),
+                Some(p) => d.child(img(p).size(px(FACE)).rounded(px(R_XS))),
+                None => d.rounded(px(R_XS)).bg(c(RAISED_2)),
             }))
             .child(div().min_w_0().truncate().child(name.to_string()));
     }
@@ -891,7 +913,7 @@ fn entry_details(root: &Root, e: &bk_base::reply::ActivityRow) -> Option<Div> {
             Some(t) => (ca(t, 0.14), c(t)),
             None => (ca(WHITE, 0.06), c(TEXT_2)),
         };
-        div().h(px(20.)).px(px(7.)).flex().flex_none().items_center().gap(px(5.)).rounded(px(6.)).bg(ground).text_color(fore).text_size(px(T_XS)).font_features(tnum())
+        div().h(px(20.)).px(px(8.)).flex().flex_none().items_center().gap(px(4.)).rounded(px(R_XS)).bg(ground).text_color(fore).text_size(px(T_XS)).font_features(tnum())
             .child(icon(name, 12., fore))
             .child(div().max_w(px(220.)).truncate().child(text))
     };
@@ -964,15 +986,14 @@ pub(super) fn game_pic(url: &str, size: f32, fallback: &'static str, cx: &mut Ap
 
 // ───────────────────────── Statistics ─────────────────────────
 
-/// The figures still on their way, in the shapes they will have: the lead tile and the three beside it, the day's
+/// The figures still on their way, in the shapes they will have: the lead card and the three beside it, the day's
 /// timeline, two blocks under it, breathing (a lone "…" on the empty page read as broken while the first figures came).
 fn waiting_figures(w: f32) -> Div {
     let w = w.max(200.);
-    let row = if w >= 700. {
-        let lead = ((w - GRID_GAP) * 0.4).floor();
-        div().flex().gap(px(GRID_GAP)).child(waiting_rows(1, lead, 120., 0.)).child(waiting_rows(1, w - GRID_GAP - lead, 120., 0.))
+    let row = if w >= WIDE {
+        div().flex().gap(px(GRID_GAP)).child(waiting_rows(1, w - GRID_GAP - TRIO_W, 272., 0.)).child(waiting_rows(3, TRIO_W, 80., GRID_GAP))
     } else {
-        div().child(waiting_rows(2, w, 120., GRID_GAP))
+        div().flex().flex_col().gap(px(GRID_GAP)).child(waiting_rows(1, w, 272., 0.)).child(waiting_rows(1, w, 80., 0.))
     };
     let half = if w >= 700. { ((w - GRID_GAP) / 2.).floor() } else { w };
     div().flex().flex_col().gap(px(GRID_GAP)).child(row).child(waiting_rows(1, w, 300., 0.)).child(waiting_rows(2, half, 200., GRID_GAP))
@@ -1037,18 +1058,15 @@ fn figures(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         });
     }
     let hourly = d.hourly;
-    let mut page = div().flex().flex_col().gap(px(GRID_GAP)).child(tiles(root, d, w));
+    let mut page = div().flex().flex_col().gap(px(GRID_GAP)).child(lead(root, d, w, cx));
     let drops = drops(root, d, cx);
     if hourly {
         // On a wide window the day's clock and why they dropped stand side by side (no empty half under the clock's list).
-        // The top games go under it on that side: the column no longer ends in an empty half beside the clock.
-        let pair = w >= 1280.;
+        let pair = w >= 1280. && drops.is_some();
         let clock_w = if pair { (w * 0.6).floor() } else { w };
         let clock_card = card().child(card_title(root.tr("stats.timeline"))).child(clock(root, d, clock_w - 42., cx));
         if pair {
-            let side_w = w - clock_w - GRID_GAP;
-            let _ = side_w;
-            let side = div().flex_1().min_w_0().flex().flex_col().gap(px(GRID_GAP)).children(drops).child(game_list(root, d, 1, cx));
+            let side = div().flex_1().min_w_0().flex().flex_col().gap(px(GRID_GAP)).children(drops);
             return page
                 .child(div().flex().items_start().gap(px(GRID_GAP)).child(clock_card.w(px(clock_w)).flex_none()).child(side))
                 .child(account_cards(root, d, w, cx))
@@ -1073,7 +1091,7 @@ fn figures(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         }
         page = page.children(drops);
     }
-    page.child(game_list(root, d, if w >= 1000. { 2 } else { 1 }, cx)).child(account_cards(root, d, w, cx)).children(by_preset(root, d, cx)).child(alts_board(root, w, cx))
+    page.child(account_cards(root, d, w, cx)).children(by_preset(root, d, cx)).child(alts_board(root, w, cx))
 }
 
 /// One alt on the alts board: a little block head like Bloxkeep's own (Community.tsx's cm-head), eyes and a smile once
@@ -1157,11 +1175,11 @@ fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             let tone = if me { c(OK) } else { medal.map_or(ca(TEXT_2, 0.45), c) };
             let rank_cell = div().w(px(24.)).flex_none().flex().justify_center().map(|d| match medal {
                 Some(m) => d.child(
-                    div().size(px(22.)).rounded(px(R_S)).bg(c(m)).flex().items_center().justify_center().text_size(px(T_S)).font_weight(FontWeight::BOLD).text_color(c(EYE)).child((i + 1).to_string()),
+                    div().size(px(22.)).rounded(px(R_XS)).bg(c(m)).flex().items_center().justify_center().text_size(px(T_S)).font_weight(FontWeight::BOLD).text_color(c(EYE)).child((i + 1).to_string()),
                 ),
                 None => d.text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).font_features(tnum()).child((i + 1).to_string()),
             });
-            let you = div().flex_none().px(px(6.)).py(px(1.)).rounded(px(R_S)).bg(ca(OK, 0.16)).text_color(c(OK)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child(root.tr("cm.you"));
+            let you = div().flex_none().px(px(6.)).py(px(1.)).rounded(px(R_XS)).bg(ca(OK, 0.16)).text_color(c(OK)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child(root.tr("cm.you"));
             let name_cell = div()
                 .w(px(if narrow { 150. } else { 220. }))
                 .flex_none()
@@ -1268,128 +1286,234 @@ fn pick_game(r: &mut Root, key: Option<String>, cx: &mut Context<Root>) {
     cx.notify();
 }
 
-/// Play time, accounts played, drops, the longest stay; the first and third with the change from the period before.
-fn tiles(root: &Root, d: &PlayStats, w: f32) -> Div {
-    let hourly = d.hourly;
-    let period = if hourly { 1 } else { Some(d.days as i64).filter(|n| *n > 0).unwrap_or(d.buckets.len() as i64) };
+/// From this width the three figures stand beside the lead card, TRIO_W wide; under it they share a row under it.
+const WIDE: f32 = 900.;
+const TRIO_W: f32 = 300.;
+
+/// How a figure changed from the period before.
+fn change(root: &Root, d: &PlayStats, now: i64, before: Option<i64>, more_is_good: bool) -> Option<Div> {
+    let period = if d.hourly { 1 } else { Some(d.days as i64).filter(|n| *n > 0).unwrap_or(d.buckets.len() as i64) };
+    let before = before.filter(|b| *b > 0)?;
+    let pct = ((now - before) as f64 / before as f64 * 100.).round() as i64;
+    let vs = root.tr(&format!("stats.vs.{period}"));
+    let line = div().min_w_0().flex().items_center().gap(px(5.)).text_size(px(T_S)).line_height(px(16.));
+    Some(if pct == 0 {
+        line.text_color(c(MUTED)).child(div().min_w_0().truncate().child(format!("{} {vs}", root.tr("stats.noChange"))))
+    } else {
+        let good = (pct > 0) == more_is_good;
+        line.child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c(if good { OK } else { BAD }))
+                .flex_none()
+                .child(format!("{} {} %", if pct > 0 { "↑" } else { "↓" }, thousands(pct.abs()))),
+        )
+        .child(div().min_w_0().truncate().text_color(c(MUTED)).child(vs))
+    })
+}
+
+/// The page's first row: the period's play time with the games it went to, then accounts played, drops and the longest
+/// stay.
+fn lead(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> Div {
     let prev = d.previous.as_ref();
-    let change = |now: i64, before: Option<i64>, more_is_good: bool| -> Option<Div> {
-        let before = before.filter(|b| *b > 0)?;
-        let pct = ((now - before) as f64 / before as f64 * 100.).round() as i64;
-        let vs = root.tr(&format!("stats.vs.{period}"));
-        // (Cut where its tile is narrow: see the three tiles' panel below.)
-        let line = div().min_w_0().flex().items_center().gap(px(5.)).text_size(px(T_S));
-        Some(if pct == 0 {
-            line.text_color(c(MUTED)).child(div().min_w_0().truncate().child(format!("{} {vs}", root.tr("stats.noChange"))))
-        } else {
-            let good = (pct > 0) == more_is_good;
-            line.child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c(if good { OK } else { BAD }))
-                    .flex_none()
-                    .child(format!("{} {} %", if pct > 0 { "↑" } else { "↓" }, thousands(pct.abs()))),
-            )
-            .child(div().min_w_0().truncate().text_color(c(MUTED)).child(vs))
-        })
-    };
     let all = root.accounts().len() as i64;
     let played_n = d.accounts.iter().filter(|a| a.seconds > 0 && !a.deleted).count() as i64;
-    let longest = d.longest.as_ref();
-    let total = d.total_seconds;
     let kicks = d.kicks as i64;
-    // The period's play time leads (twice as wide, its figure at title size); the others follow, their figures smaller,
-    // what they compare with muted under them.
-    let tile = |hero: bool, label: String, value: Div, sub: Option<Div>, aside: Option<Div>| {
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .justify_between()
-            .gap(px(6.))
-            .child(div().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(MUTED)).truncate().child(label))
-            .child(value.text_size(px(if hero { T_TITLE + 6. } else { T_FIG + 2. })).line_height(px(if hero { 42. } else { 30. })).font_weight(FontWeight::BOLD).font_features(tnum()).truncate())
-            .child(sub.unwrap_or_else(|| div().text_size(px(T_S)).child(" ")));
-        // Only the lead is a panel of its own; the other three share one (below), so the row isn't four equal boxes.
-        div()
-            .when(w >= 700., |d| d.flex_basis(px(0.)).flex_grow(if hero { 2. } else { 1. }))
-            .min_w(px(if hero { 260. } else { 160. }))
-            .when(hero, |d| glass_ground(d.rounded(px(R_L)), R_L).shadow(block_edge()))
-            .px(px(20.))
-            .py(px(16.))
-            .flex()
-            .gap(px(20.))
-            .child(words)
-            .children(aside)
-    };
-    // The lead tile is twice as wide as its figure needs: the period's days as little bars beside it, the last (today)
-    // bright, so the width says something (review 6.3). Over a day, a bar per hour (none brighter); over 30 days, the bars
-    // thinner.
-    let spark = {
-        let mut sec: Vec<i64> = d.buckets.iter().map(|x| x.seconds).collect();
-        // Today's hours still to come are not drawn (they read as hours with no play).
-        if hourly {
-            while sec.last() == Some(&0) {
-                sec.pop();
-            }
-        }
-        let top = sec.iter().copied().max().unwrap_or(0);
-        // (From 1200 px: on a user's 1199 px window the bars cut "16 h 24 min" to "16 h 24…".)
-        (w >= 1200. && sec.len() >= 2 && top > 0).then(|| {
-            let n = sec.len();
-            let bar_w = if n > 10 { 6. } else { 12. };
-            div().flex_none().self_end().h(px(56.)).flex().items_end().gap(px(if n > 10 { 3. } else { 6. })).children(sec.iter().enumerate().map(|(i, v)| {
-                let h = (*v as f32 / top as f32 * 56.).max(3.);
-                div().w(px(bar_w)).h(px(h)).rounded(px(2.)).bg(if !hourly && i + 1 == n { c(ACCENT) } else { ca(WHITE, 0.16) })
-            }))
-        })
-    };
-    let long_sub = longest.map(|l| {
+    let beside = w >= WIDE;
+    let muted = |t: String| div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).truncate().child(t);
+    let long_sub = d.longest.as_ref().map(|l| {
         let id = l.account.to_string();
         let who = root.accounts().iter().find(|a| a.id.as_str() == id);
-        let hide = root.state.hide_names;
-        let name = if hide { who.map(|a| a.label.as_str().to_string()) } else { l.label.clone() }
+        let name = if root.state.hide_names { who.map(|a| a.label.as_str().to_string()) } else { l.label.clone() }
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| root.tr("stats.deleted"));
-        let text = [name, l.game.clone().unwrap_or_default()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
-        div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(text)
+        muted([name, l.game.clone().unwrap_or_default()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", "))
     });
-    div()
+    let figure = |mark: &'static str, tone: u32, label: String, value: Div, sub: Option<Div>| {
+        surface().flex_1().min_w_0().p(px(14.)).flex().items_center().gap(px(14.)).when(beside, |d| d.child(super::release_notes::tile(mark, tone, 40.))).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).truncate().child(label))
+                .child(value.text_size(px(T_GROUP)).line_height(px(26.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).font_features(tnum()).truncate())
+                .children(sub),
+        )
+    };
+    let idle = (all - played_n).max(0);
+    let trio = div()
         .flex()
-        .flex_wrap()
         .gap(px(GRID_GAP))
-        .when(w < 700., |d| d.flex_col())
-        .child(tile(true, root.tr("stats.total"), div().child(played(root, total)), change(total, prev.map(|p| p.total_seconds), true), spark))
+        .map(|d| if beside { d.w(px(TRIO_W)).flex_none().flex_col() } else if w < 560. { d.flex_col() } else { d })
+        .child(figure(
+            "users",
+            ONLINE,
+            root.tr("stats.played"),
+            div().flex().items_baseline().child(thousands(played_n)).child(div().text_size(px(T_L)).text_color(c(MUTED)).child(format!("/{}", thousands(all)))),
+            (all > 0).then(|| muted(if idle == 0 { root.tr("stats.allPlayed") } else { root.i18n.tv("stats.idleN", &[("n", &thousands(idle))]) })),
+        ))
+        .child(figure("power", BAD, root.tr("stats.kicks"), div().child(thousands(kicks)), change(root, d, kicks, prev.map(|p| p.kicks as i64), false)))
+        .child(figure("trophy", WARN, root.tr("stats.longest"), div().child(d.longest.as_ref().map(|l| played(root, l.seconds)).unwrap_or("—".into())), long_sub));
+    let lead_w = if beside { w - GRID_GAP - TRIO_W } else { w };
+    // (Beside the three figures the card is as tall as they are: with one row of games the bars take the room left.)
+    let one_row = d.games.iter().filter(|g| g.seconds > 0).count() <= games_per_row(lead_w - 40.) as usize;
+    let tall = if beside && one_row && root.stats.game.is_none() { 128. } else { 60. };
+    let head = div()
+        .flex()
+        .items_end()
+        .gap(px(20.))
         .child(
             div()
-                .when(w >= 700., |d| d.flex_basis(px(0.)).flex_grow(3.))
-                // Its three tiles' least widths, said for the panel itself: where the row can't hold the lead tile and
-                // that (a window 860 px wide), the panel goes to a line of its own under it, as wide as the page.
-                // Without it the panel was squeezed beside the lead tile, its tiles kept their least widths, and the
-                // third ran out past the page's edge ("4 giờ 55", the shots of every size, 2026-11-18).
-                // (210 a tile: "4 giờ 55 phút" whole, with the tile's sides.)
-                .min_w(px(if w >= 700. { 630. } else { 0. }))
-                .max_w_full()
+                .flex_1()
+                .min_w_0()
+                .self_start()
                 .flex()
-                .when(w < 700., |d| d.flex_col())
-                // (No hairline: a block's ground and edge, as every block now; see kit::surface.)
-                .rounded(px(R_L))
-                .map(|d| glass_ground(d, R_L))
-                .shadow(block_edge())
-        .child(tile(
-            false,
-            root.tr("stats.played"),
-            div().flex().items_baseline().child(thousands(played_n)).child(div().text_size(px(T_H)).text_color(c(MUTED)).child(format!("/{}", thousands(all)))),
-            (all > 0).then(|| {
-                let idle = (all - played_n).max(0);
-                div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(if idle == 0 { root.tr("stats.allPlayed") } else { root.i18n.tv("stats.idleN", &[("n", &thousands(idle))]) })
-            }),
-            None,
-        ))
-        .child(tile(false, root.tr("stats.kicks"), div().child(thousands(kicks)), change(kicks, prev.map(|p| p.kicks as i64), false), None))
-        .child(tile(false, root.tr("stats.longest"), div().child(longest.map(|l| played(root, l.seconds)).unwrap_or("—".into())), long_sub, None)),
+                .flex_col()
+                .child(div().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).truncate().child(root.tr("stats.total")))
+                .child(div().text_size(px(if lead_w >= 480. { 42. } else { T_TITLE })).line_height(px(54.)).font_weight(FontWeight::BOLD).font_features(tnum()).truncate().child(played(root, d.total_seconds)))
+                .children(change(root, d, d.total_seconds, prev.map(|p| p.total_seconds), true)),
         )
+        .children(day_bars(root, d, lead_w, tall));
+    let lead = surface().p(px(20.)).flex().flex_col().gap(px(18.)).child(head).child(games(root, d, lead_w - 40., cx));
+    if beside {
+        div().flex().gap(px(GRID_GAP)).child(lead.flex_1().min_w_0()).child(trio)
+    } else {
+        div().flex().flex_col().gap(px(GRID_GAP)).child(lead).child(trio)
+    }
+}
+
+/// Beside the play time: a bar a day (an hour, over one day), the last, today's, bright; each day of a week named.
+fn day_bars(root: &Root, d: &PlayStats, w: f32, tall: f32) -> Option<Div> {
+    let hourly = d.hourly;
+    let mut of: Vec<(i64, i64)> = d.buckets.iter().map(|x| (secs(x.start), x.seconds)).collect();
+    // Today's hours still to come are not drawn (they read as hours with no play).
+    if hourly {
+        while of.last().is_some_and(|x| x.1 == 0) {
+            of.pop();
+        }
+    }
+    let n = of.len();
+    let top = of.iter().map(|x| x.1).max().unwrap_or(0);
+    let many = n > 10;
+    if w < 620. || n < 2 || top <= 0 {
+        return None;
+    }
+    let bar_w = if many { 6. } else { 22. };
+    Some(div().flex_none().flex().items_end().gap(px(if many { 3. } else { 8. })).children(of.into_iter().enumerate().map(|(i, (start, v))| {
+        let last = !hourly && i + 1 == n;
+        let name = if hourly { clock_at(root, start) } else if last { root.tr("alog.today") } else { day_label(local_day(start), many) };
+        let under = if hourly { hour_mark(root, (start + offset()).rem_euclid(86400) / 3600) } else { day_label(local_day(start), false) };
+        let tip: SharedString = format!("{name}: {}", played(root, v)).into();
+        div()
+            .id(("st-day", i))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.))
+            .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+            .child(
+                div().h(px(tall)).w(px(bar_w)).flex().items_end().child(
+                    div()
+                        .w_full()
+                        .h(px((v as f32 / top as f32 * tall).max(4.)))
+                        .rounded(px(if many { 3. } else { R_XS }))
+                        .bg(if last { c(TEXT_2) } else { ca(TEXT, 0.16) }),
+                ),
+            )
+            .when(!many, |d| d.child(div().text_size(px(T_XS)).line_height(px(13.)).text_color(c(if last { TEXT } else { MUTED })).child(under)))
+    })))
+}
+
+/// How many of `games` stand side by side in `w`.
+fn games_per_row(w: f32) -> u16 {
+    ((w / 210.).floor() as u16).clamp(1, 4)
+}
+
+/// The games the time went to: one thick bar in pieces, the most played first, and under it each game with its time
+/// and share. A click counts only that game in every figure on the page; the game again, or the chip, counts all
+/// again.
+fn games(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> Div {
+    const SHOWN: usize = 12;
+    let of: Vec<&bk_base::reply::StatsGame> = d.games.iter().filter(|g| g.seconds > 0).collect();
+    let total = d.games_seconds.max(1);
+    let picked = root.stats.game.clone();
+    let rest: i64 = of.iter().skip(SHOWN).map(|g| g.seconds).sum();
+    let mut bar = div().h(px(12.)).w_full().flex().gap(px(4.));
+    let mut list = div().grid().grid_cols(games_per_row(w)).gap_x(px(12.)).gap_y(px(4.));
+    for (i, g) in of.iter().take(SHOWN).enumerate() {
+        let key = g.key.clone();
+        let share = (g.seconds as f64 / total as f64 * 100.).round() as i64;
+        let on = picked.as_deref() == Some(key.as_str());
+        let faint = picked.is_some() && !on;
+        let tone = game_color(root, &key);
+        let time = played(root, g.seconds);
+        let tip: SharedString = format!("{}: {time}, {} %", g.name, thousands(share)).into();
+        bar = bar.child(
+            div()
+                .id(("st-piece", i))
+                .flex_basis(px(0.))
+                .flex_grow(g.seconds as f32)
+                .min_w(px(12.))
+                .h_full()
+                .rounded_full()
+                .bg(if faint { Hsla { a: 0.3, ..tone } } else { tone })
+                .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
+        );
+        let pic = g.icon_url.as_deref().filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 34., cx));
+        let next = if on { None } else { Some(key.clone()) };
+        let quiet = ca(TEXT, 0.);
+        list = list.child(
+            hot(("gl", i))
+                .p(px(6.))
+                .ml(px(-6.))
+                .min_w_0()
+                .rounded(px(R_M))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .cursor_pointer()
+                .tones(if on { ca(TEXT, 0.08) } else { quiet }, ca(TEXT, 0.06))
+                // Its piece's colour, beside its picture.
+                .child(div().w(px(4.)).h(px(28.)).flex_none().rounded_full().bg(if faint { Hsla { a: 0.3, ..tone } } else { tone }))
+                .child(
+                    div()
+                        .size(px(34.))
+                        .flex_none()
+                        .rounded(px(R_S))
+                        .overflow_hidden()
+                        .bg(mix(c(RAISED), tone, 0.4))
+                        .when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().truncate().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(g.name.clone()))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .text_size(px(T_S))
+                                .line_height(px(16.))
+                                .font_features(tnum())
+                                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(format!("{} %", thousands(share))))
+                                .child(div().min_w_0().truncate().text_color(c(MUTED)).child(time)),
+                        ),
+                )
+                .on_click(cx.listener(move |r, _, _, cx| pick_game(r, next.clone(), cx))),
+        );
+    }
+    if rest > 0 {
+        bar = bar.child(div().flex_basis(px(0.)).flex_grow(rest as f32).min_w(px(12.)).h_full().rounded_full().bg(ca(TEXT, 0.16)));
+    }
+    let chip = picked.as_ref().map(|k| {
+        let name = d.games.iter().find(|g| g.key == *k).map(|g| g.name.clone()).unwrap_or("…".into());
+        div().flex().child(Button::new("gl-chip", root.i18n.tv("stats.onlyGame", &[("game", &name)])).icon_end("x").small().tint().on_click(cx.listener(|r, _, _, cx| pick_game(r, None, cx))))
+    });
+    div().flex().flex_col().gap(px(12.)).child(bar).child(list).children(chip)
 }
 
 /// Each account's stays from the period's start up to now (two hours at least), each in its game's colour with its icon
@@ -1411,7 +1535,7 @@ fn timeline(root: &Root, d: &PlayStats, only: Option<&str>, w: f32, cx: &mut Con
             continue;
         }
         let Some(a) = accounts.iter().find(|x| x.id == row.id) else { continue };
-        let mut track = div().relative().h(px(24.)).w(px(track_w)).rounded(px(6.)).bg(ca(WHITE, 0.04));
+        let mut track = div().relative().h(px(24.)).w(px(track_w)).rounded(px(R_XS)).bg(ca(WHITE, 0.04));
         // Where stays dropped: drawn over every stay once they are all down, as the stay after a drop (a rejoin a
         // minute later) starts where it ended and would cover a mark drawn inside the one that dropped.
         let mut drop_at: Vec<f32> = Vec::new();
@@ -1437,14 +1561,14 @@ fn timeline(root: &Root, d: &PlayStats, only: Option<&str>, w: f32, cx: &mut Con
                     .bottom_0()
                     .left(px(x0 * track_w))
                     .w(px(seg_w))
-                    .rounded(px(6.))
+                    .rounded(px(R_S))
                     .overflow_hidden()
-                    .bg(game_color(key))
+                    .bg(game_color(root, key))
                     .flex()
                     .items_center()
                     .gap(px(6.))
                     .px(px(3.))
-                    .when_some(pic, |d, p| d.child(img(p).size(px(18.)).flex_none().rounded(px(4.))))
+                    .when_some(pic, |d, p| d.child(img(p).size(px(18.)).flex_none().rounded(px(R_XS - 3.))))
                     .when(seg_w >= 110., |d| d.child(div().min_w_0().truncate().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name)))
                     .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
             );
@@ -1564,7 +1688,7 @@ fn clock(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> Div {
             if !games.iter().any(|(g, _)| g == key) {
                 games.push((key.to_string(), seg.name.clone().unwrap_or_default()));
             }
-            stays.push((a0, a1, game_color(key), dropped));
+            stays.push((a0, a1, game_color(root, key), dropped));
             // Its game's icon at the stay's start, where the arc is long and wide enough: a little over the arc's width
             // (at the arc's own width it came out ~12 px, unreadable, review 6.1), on a dark hairline so it parts from
             // the arc under it.
@@ -1578,7 +1702,7 @@ fn clock(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> Div {
                             .left(px((x - size / 2.) * k))
                             .top(px((y - size / 2.) * k))
                             .size(px(size * k))
-                            .rounded(px(4.))
+                            .rounded(px(R_XS))
                             .border_1()
                             .border_color(ca(0x000000, 0.55))
                             .when(dim, |i| i.opacity(0.25))
@@ -1709,7 +1833,7 @@ fn clock(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> Div {
                 .gap(px(12.))
                 .px(px(8.))
                 .py(px(5.))
-                .rounded(px(R_S))
+                .rounded(px(R_M))
                 .when(on, |d| d.bg(ca(WHITE, 0.06)))
                 .on_hover(cx.listener(move |r, over: &bool, _, cx| {
                     let next = if *over { Some(id.clone()) } else { None };
@@ -1746,7 +1870,7 @@ fn clock(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> Div {
     let mut key = div().flex().flex_wrap().gap_x(px(14.)).gap_y(px(6.)).text_size(px(T_S)).text_color(c(TEXT_2));
     for (g, name) in &games {
         let name = if name.is_empty() { "…".to_string() } else { name.clone() };
-        key = key.child(div().flex().items_center().gap(px(6.)).child(div().size(px(10.)).rounded(px(3.)).bg(game_color(g))).child(name));
+        key = key.child(div().flex().items_center().gap(px(6.)).child(div().size(px(10.)).rounded(px(3.)).bg(game_color(root, g))).child(name));
     }
     if any_drop {
         key = key.child(div().flex().items_center().gap(px(6.)).child(div().w(px(3.)).h(px(10.)).rounded(px(1.)).bg(c(BAD))).child(root.tr("stats.kicks")));
@@ -1801,9 +1925,10 @@ fn heat(root: &Root, d: &PlayStats, w: f32) -> Div {
     // Five steps of the heat colour (app.css .heat): an empty hour the well, the others the heat faded into it, so an hour
     // played still stands out from an empty one.
     // (An empty hour a faint light well, not black: black cells in a row of green read as holes, 2026-11-13.)
-    let tone = |l: usize| if l == 0 { ca(WHITE, 0.05) } else { ca(HEAT, [0., 0.55, 0.7, 0.85, 1.][l]) };
+    let tone = |l: usize| if l == 0 { ca(TEXT, 0.06) } else { ca(HEAT, [0., 0.55, 0.7, 0.85, 1.][l]) };
     let label_w = 58.;
-    let cell_h = if many { 9. } else { 16. };
+    let cell_h = if many { 9. } else { 18. };
+    let (gap, corner) = if many { (2., 2.) } else { (3., R_XS) };
     let cells_w = (w - 42. - label_w - 8.).max(240.);
     // Today's hours still to come: an outline, not the black of an hour nobody played (they read as broken, critique
     // 2026-11-13).
@@ -1811,7 +1936,7 @@ fn heat(root: &Root, d: &PlayStats, w: f32) -> Div {
     // A cell's tip is put together only when it shows (720 cells on 30 days): the words with their gaps, the hours.
     let tip_words: SharedString = root.i18n.tv("stats.heatTip", &[]).into();
     let marks: std::rc::Rc<Vec<String>> = std::rc::Rc::new((0..24).map(|h| hour_mark(root, h)).collect());
-    let mut grid = div().flex().flex_col().gap(px(2.));
+    let mut grid = div().flex().flex_col().gap(px(gap));
     let mut hours = div().relative().h(px(20.)).ml(px(label_w + 8.)).w(px(cells_w));
     for k in 0..8 {
         hours = hours.child(div().absolute().left(px(k as f32 * 3. / 24. * cells_w)).text_size(px(T_S)).text_color(c(MUTED)).child(hour_mark(root, k * 3)));
@@ -1830,7 +1955,7 @@ fn heat(root: &Root, d: &PlayStats, w: f32) -> Div {
                 .text_color(c(if i == last { TEXT } else { MUTED }))
                 .child(if shown { day_text.clone() } else { SharedString::default() }),
         );
-        let mut cells = div().flex().gap(px(2.)).w(px(cells_w));
+        let mut cells = div().flex().gap(px(gap)).w(px(cells_w));
         for (h, v) in row.iter().enumerate() {
             let v = *v;
             let (words, day, marks) = (tip_words.clone(), day_text.clone(), marks.clone());
@@ -1839,8 +1964,8 @@ fn heat(root: &Root, d: &PlayStats, w: f32) -> Div {
                     .id(SharedString::from(format!("ht-{i}-{h}")))
                     .flex_1()
                     .h(px(cell_h))
-                    .rounded(px(2.))
-                    .map(|d| if i == last && h as i64 > now_hour { d.border_1().border_color(ca(WHITE, 0.06)) } else { d.bg(tone(level(v))) })
+                    .rounded(px(corner))
+                    .map(|d| if i == last && h as i64 > now_hour { d.border_1().border_color(ca(TEXT, 0.07)) } else { d.bg(tone(level(v))) })
                     .tooltip(move |_, cx| {
                         let n = crate::lang::cur().decimal(&format!("{}", (v * 10.).round() / 10.));
                         let tip = words.replace("{d}", &day).replace("{h}", marks.get(h).map_or("", String::as_str)).replace("{n}", &n);
@@ -1853,7 +1978,7 @@ fn heat(root: &Root, d: &PlayStats, w: f32) -> Div {
     }
     let mut key = div().flex().items_center().gap(px(3.)).text_size(px(T_S)).text_color(c(MUTED)).child(div().mr(px(3.)).child(root.tr("stats.heatLess")));
     for l in 0..5 {
-        key = key.child(div().size(px(10.)).rounded(px(2.)).bg(tone(l)));
+        key = key.child(div().size(px(11.)).rounded(px(3.)).bg(tone(l)));
     }
     key = key.child(div().ml(px(3.)).child(root.tr("stats.heatMore")));
     card().child(card_title(root.tr("stats.byHour")).child(div().flex_1()).child(key)).child(grid)
@@ -1885,7 +2010,7 @@ fn drops(root: &Root, d: &PlayStats, cx: &mut Context<Root>) -> Option<Div> {
                 .gap(px(12.))
                 .py(px(12.))
                 .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
-                .child(div().size(px(8.)).flex_none().rounded_full().bg(c(if l.kind == "idle" { WARN } else { BAD })))
+                .child(if l.kind == "idle" { super::release_notes::tile("moon", WARN, 34.) } else { super::release_notes::tile("power", BAD, 34.) })
                 .child(
                     div()
                         .flex_1()
@@ -1926,73 +2051,9 @@ fn drops(root: &Root, d: &PlayStats, cx: &mut Context<Root>) -> Option<Div> {
     )
 }
 
-/// The top games as rows (a box map left a few games as big empty boxes with a tiny icon): each its icon, name, time
-/// and share, and a bar of its share in its colour; `cols` side by side on a wide page. A click counts only that game
-/// in every figure on the page; the row again, or the chip by the title, counts all again.
-fn game_list(root: &Root, d: &PlayStats, cols: u16, cx: &mut Context<Root>) -> Div {
-    let games: Vec<&bk_base::reply::StatsGame> = d.games.iter().filter(|g| g.seconds > 0).collect();
-    let total = d.games_seconds.max(1);
-    let most = games.iter().map(|g| g.seconds).max().unwrap_or(1).max(1);
-    let picked = root.stats.game.clone();
-    let mut list = if cols > 1 { div().grid().grid_cols(cols).gap_x(px(24.)).gap_y(px(4.)) } else { div().flex().flex_col().gap(px(4.)) };
-    for (i, g) in games.iter().take(6 * cols as usize).enumerate() {
-        let key = g.key.clone();
-        let share = (g.seconds as f64 / total as f64 * 100.).round() as i64;
-        let on = picked.as_deref() == Some(key.as_str());
-        let pic = g.icon_url.as_deref().filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 32., cx));
-        let next = if on { None } else { Some(key.clone()) };
-        let part = g.seconds as f32 / most as f32;
-        list = list.child(
-            hot(("gl", i))
-                .relative()
-                .px(px(8.))
-                .py(px(8.))
-                .rounded(px(R_M))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .cursor_pointer()
-                .tones(ca(WHITE, 0.), ca(WHITE, 0.05))
-                .child(
-                    div()
-                        .size(px(32.))
-                        .flex_none()
-                        .rounded(px(R_S))
-                        .overflow_hidden()
-                        .bg(mix(c(RAISED), game_color(&key), 0.4))
-                        .when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover))),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_baseline()
-                                .gap(px(10.))
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(g.name.clone()))
-                                .child(div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(format!("{}, {} %", played(root, g.seconds), thousands(share)))),
-                        )
-                        .child(div().h(px(4.)).rounded_full().bg(c(RAISED_2)).child(grow_bar(i, part, game_color(&key)))),
-                )
-                .when(on, |d| d.child(div().absolute().inset_0().rounded(px(R_M)).border_2().border_color(c(FACE))))
-                .on_click(cx.listener(move |r, _, _, cx| pick_game(r, next.clone(), cx))),
-        );
-    }
-    let chip = picked.as_ref().map(|k| {
-        let name = d.games.iter().find(|g| g.key == *k).map(|g| g.name.clone()).unwrap_or("…".into());
-        Button::new("gl-chip", root.i18n.tv("stats.onlyGame", &[("game", &name)])).icon_end("x").small().tint().on_click(cx.listener(|r, _, _, cx| pick_game(r, None, cx)))
-    });
-    card().child(section_head(root.tr("stats.topGames"), Some(games.len())).children(chip)).child(list)
-}
-
-/// A share bar's fill, easing out to its length.
-fn grow_bar(i: usize, part: f32, col: Hsla) -> impl IntoElement {
-    div().h_full().rounded_full().bg(col).with_spring(("gl-bar", i), SpringAnimation::new(EASE).to(part.clamp(0., 1.)), |d, v| d.w(relative(v.clamp(0., 1.))))
+/// A game's picture, from the period's games.
+fn game_icon<'a>(d: &'a PlayStats, key: &str) -> Option<&'a str> {
+    d.games.iter().find(|g| g.key == key).and_then(|g| g.icon_url.as_deref()).filter(|u| !u.is_empty())
 }
 
 fn account_cards(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> Div {
@@ -2013,12 +2074,15 @@ fn account_cards(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> 
         let on = can && open.as_deref() == Some(id.as_str());
         let label = name_of(root, a);
         let deleted = a.deleted;
-        let mut bars = div().h(px(34.)).flex().items_end().gap(px(2.));
+        // (In its most played game's colour, as that game's piece above.)
+        let tone = a.top_game.as_ref().map_or(ca(TEXT, 0.3), |g| game_color(root, &g.key));
+        let mut bars = div().h(px(34.)).flex().items_end().gap(px(3.));
         for v in a.buckets.iter().flatten().map(|v| *v as f64) {
             let h = if v > 0. { (v / most * 34.).max(3.) } else { 0. };
-            bars = bars.child(div().flex_1().h(px(h as f32)).rounded_t(px(2.)).bg(c(ACCENT)));
+            bars = bars.child(div().flex_1().h(px(h as f32)).rounded(px(3.)).bg(tone));
         }
         let top = a.top_game.as_ref();
+        let top_pic = top.and_then(|g| game_icon(d, &g.key)).and_then(|u| images::pic_sq(u, 18., cx));
         let kicks = a.kicks as i64;
         let streak = a.streak as i64;
         let streak_tip: SharedString = root.tr("stats.streakTip").into();
@@ -2026,9 +2090,7 @@ fn account_cards(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> 
             .id(("sa", i))
             .w(px(card_w))
             .rounded(px(R_L))
-            .bg(if on { ca(WHITE, 0.06) } else { ca(WHITE, 0.045) })
-            .border_1()
-            .border_color(if on { ca(WHITE, 0.4) } else { c(LINE) })
+            .bg(ca(TEXT, if on { 0.1 } else { 0.045 }))
             .p(px(14.))
             .flex()
             .flex_col()
@@ -2060,7 +2122,7 @@ fn account_cards(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> 
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .child(div().size(px(8.)).flex_none().rounded_full().bg(game_color(&g.key)))
+                                .children(top_pic.map(|p| img(p).size(px(18.)).flex_none().rounded(px(R_XS)).object_fit(ObjectFit::Cover)))
                                 .child(div().min_w_0().truncate().text_color(c(TEXT_2)).child(g.name.clone())),
                         )
                     })
@@ -2071,6 +2133,7 @@ fn account_cards(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> 
                 d.child(
                     div()
                         .id(("sa-streak", i))
+                        .self_start()
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -2085,7 +2148,7 @@ fn account_cards(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> 
         grid = grid.child(if can {
             focusable(body)
                 .cursor_pointer()
-                .hover(|d| d.bg(ca(WHITE, 0.06)))
+                .hover(move |d| d.bg(ca(TEXT, if on { 0.12 } else { 0.08 })))
                 .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
                 .on_click(cx.listener(move |r, _, _, cx| {
                     r.stats.open = if r.stats.open.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
@@ -2205,11 +2268,9 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
             .occlude()
             .w(px(240.))
             .p(px(4.))
-            .rounded(px(R_M))
-            .bg(c(RAISED))
+            .rounded(px(R_L))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(move |r, event: &MouseDownEvent, _, cx| {
@@ -2224,7 +2285,7 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
         }
         let this = cx.weak_entity();
         let selected = st.account.clone();
-        let height = (items.len() as f32 * 34.).min(306.);
+        let height = (items.len() as f32 * H_M).min(9. * H_M);
         let rows = uniform_list(SharedString::from(format!("al-accounts-{query}")), items.len(), move |range, _, cx| range.map(|i| {
             let (id, label, who) = &items[i];
             let on = *id == selected;
@@ -2235,7 +2296,7 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
                 None => div().size(px(22.)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("users", 12., c(TEXT_2))),
             };
             let (id, this) = (id.clone(), this.clone());
-            menu_row(("al-acc-i", i)).w_full().h(px(34.)).gap(px(10.))
+            menu_row(("al-acc-i", i)).w_full().gap(px(10.))
                 .text_color(if on { c(TEXT) } else { c(TEXT_2) })
                 .child(lead).child(div().min_w_0().flex_1().truncate().child(label.clone()))
                 .when(on, |d| d.child(icon("check", 13., c(TEXT))))
@@ -2252,18 +2313,17 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
                 })
         }).collect::<Vec<_>>()).h(px(height)).w_full();
         menu = menu.child(div().h(px(height)).overflow_hidden().child(rows));
-        picker = picker.child(popup(PopAt::BelowLeft(34.), "al-acc-pop", st.menu, menu));
+        picker = picker.child(popup(PopAt::BelowLeft(TOOL_H + 4.), "al-acc-pop", st.menu, menu));
     }
 
     // The kinds, as the Accounts page's filters (the chosen one the yellow block).
-    let mut kinds = div().flex().flex_wrap().items_center().gap(px(4.)).min_w_0().flex_1();
+    let mut kinds = div().relative().flex().flex_wrap().items_center().gap(px(4.)).min_w_0().flex_1().child(flow_from("al-kinds"));
     let mut all: Vec<(String, String)> = vec![(String::new(), root.tr("alog.allKinds"))];
     all.extend(GROUPS.iter().map(|g| (g.to_string(), root.tr(&format!("alog.g.{g}")))));
     for (i, (g, label)) in all.into_iter().enumerate() {
         let on = g == st.group;
         kinds = kinds.child(
             chip(("al-g", i), on)
-                .h(px(TOOL_H))
                 .child(label)
                 .on_click(cx.listener(move |r, _, _, cx| {
                     if r.stats.group != g {
@@ -2283,7 +2343,7 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
         .gap(px(8.))
         .child(picker)
         .child(tool_rule())
-        .child(kinds)
+        .child(kinds.child(flow_to()))
         .child(Button::new("al-export", root.tr("alog.export")).icon("download").small().disabled(total == 0).on_click(cx.listener(|r, _, _, cx| export(r, cx))));
 
     div().flex().flex_col().gap(px(GRID_GAP)).child(tools).child(card().child(log_list(root, cx)))
@@ -2489,7 +2549,7 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
 
     let (n_err, n_acc) = (all.iter().filter(|l| is_error(l)).count(), all.iter().filter(|l| is_account(l)).count());
     let kinds = [(0u8, root.tr("con.all"), all.len()), (1, root.tr("con.errors"), n_err), (2, root.tr("con.accounts"), n_acc)];
-    let mut row = div().flex().items_center().gap(px(6.));
+    let mut row = div().relative().flex().items_center().gap(px(6.)).child(flow_from("con-kinds"));
     for (k, label, n) in kinds {
         let on = st.con_kind == k;
         row = row.child(chip(("con-kind", k as usize), on).child(label).child(chip_count(n, on)).on_click(cx.listener(move |r, _, _, cx| {
@@ -2537,11 +2597,11 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
         r.stats.con = Some(Vec::new());
         r.stats.con_ver = r.stats.con_ver.wrapping_add(1);
         cx.notify();
-    })));
+    }))).child(flow_to());
 
     let q = folded(root.con_q.read(cx).value().trim());
     let rows = con_rows(st, all, &masks, hide, &q);
-    let mono = |d: Div| d.font_family("Consolas").text_size(px(12.5)).line_height(px(20.));
+    let mono = |d: Div| d.font_family("Consolas").text_size(px(T_M)).line_height(px(20.));
     let log = if st.con.is_none() || rows.is_empty() {
         let words = if st.con.is_none() {
             "…".to_string()
@@ -2621,7 +2681,7 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                 });
             mono(div()).id(("con-line", id))
                 .w(px(row_width)).mx(px(10.)).px(px(6.))
-                .rounded(px(4.)).hover(|d| d.bg(ca(WHITE, 0.035)))
+                .rounded(px(R_XS)).hover(|d| d.bg(ca(WHITE, 0.035)))
                 .whitespace_normal().text_color(body)
                 .when(row.bad, |d| d.bg(ca(BAD, 0.1)))
                 .child(words).into_any_element()

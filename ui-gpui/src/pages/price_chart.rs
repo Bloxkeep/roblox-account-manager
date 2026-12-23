@@ -62,7 +62,7 @@ pub fn view(root: &Root, data: &Resale, width: f32, cx: &mut Context<Root>) -> A
     };
 
     // The span's choices at the head's right.
-    let mut head = section_head(root.tr("pc.title"), None);
+    let mut head = section_head(root.tr("pc.title"), None).relative().child(flow_from("pc-spans"));
     for (i, (_, key)) in SPANS.iter().enumerate() {
         head = head.child(chip(("pc-span", i), span == i).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
             r.price_chart.span = i;
@@ -70,18 +70,16 @@ pub fn view(root: &Root, data: &Resale, width: f32, cx: &mut Context<Root>) -> A
             cx.notify();
         })));
     }
+    let head = head.child(flow_to());
 
     let robux = |n: i64| div().flex().items_center().gap(px(6.)).child(icon("robux", 15., c(TEXT))).child(thousands(n));
     let tile = |key: &str, value: AnyElement| {
-        div()
+        // (A block's own ground: on a theme's picture the panel is clear, and the trees ran through the figures.)
+        block_of(R_L, c(PANEL))
             .flex_1()
             .min_w(px(150.))
             .px(px(14.))
             .py(px(12.))
-            .rounded(px(R_L))
-            .bg(c(PANEL))
-            .border_1()
-            .border_color(c(LINE))
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -138,7 +136,7 @@ pub fn view(root: &Root, data: &Resale, width: f32, cx: &mut Context<Root>) -> A
                 }
                 let bh = (h * BARS - 2.) * d.2 as f32 / most_sold as f32;
                 let colour = if hover == Some(i) { bar_on } else { bar };
-                window.paint_quad(fill(Bounds::new(point(px(x_of(i) - bw / 2.), px(bars_top + h * BARS - bh)), size(px(bw), px(bh.max(1.)))), colour));
+                window.paint_quad(fill(Bounds::new(point(px(x_of(i) - bw / 2.), px(bars_top + h * BARS - bh)), size(px(bw), px(bh.max(1.)))), colour).corner_radii(px((bw / 2.).min(bh.max(1.) / 2.))));
             }
             // The price: a soft fill under it, then the line.
             let mut area = PathBuilder::fill();

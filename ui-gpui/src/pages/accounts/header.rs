@@ -125,7 +125,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                 cx.notify();
             })),
     );
-    let layout = view_switch(views);
+    let layout = view_switch("acc-layout", views);
     let typed = root.acc_search.read(cx).value().to_string();
     let t = tally(root, all, typed, cx);
     let playing = t.playing;
@@ -169,6 +169,10 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
     if look > 0 {
         summary.push((root.i18n.tn("acc.sum.look", look as i64, &[]), None));
     }
+    // (Narrow, they go on a line of their own over the whole width: beside the search they took three.)
+    let shows_facts = !all.is_empty() && (root.window_h.get() >= 620. || root.selected.is_empty());
+    let narrow = width < 1000.;
+    let (beside, under) = if !shows_facts { (None, None) } else if narrow { (None, Some(facts(summary))) } else { (Some(facts(summary)), None) };
     // The group shown, when the accounts have any (picked in the Group tool beside Sort: pages/accounts/groups.rs).
     // The order: kept by the app, so it is the same next time; under it, the order Play opens the picked accounts in.
     let how = root.state.settings.as_ref().map(|x| x.sort.as_str()).filter(|v| !v.is_empty()).unwrap_or("name").to_string();
@@ -254,7 +258,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                         )
                         // (Not in a low window while the selected accounts' bar is up: its three lines were the
                         // list's last room, 860×500.)
-                        .when(!all.is_empty() && (root.window_h.get() >= 620. || root.selected.is_empty()), |d| d.child(facts(summary))),
+                        .children(beside),
                 )
                 .child(
                     div()
@@ -266,7 +270,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                 // Online status asked again now (the app's refreshPresence; its icon turns until it answers).
                 .child({
                     let busy = cx.try_global::<menu::Ui>().is_some_and(|u| u.refreshing);
-                    IconButton::new("acc-refresh", "refresh").size(38.).busy(busy).tip(root.tr("acc.refreshTip")).on_click(cx.listener(|r, _, _, cx| refresh(r, cx)))
+                    IconButton::new("acc-refresh", "refresh").size(H_L).busy(busy).tip(root.tr("acc.refreshTip")).on_click(cx.listener(|r, _, _, cx| refresh(r, cx)))
                 })
                 .child(tools_menu(root, all, cx))
                 // Add account, and the other ways to add one beside it: one yellow button split by a hairline, as the C#
@@ -283,6 +287,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                         .child(add_menu(root, cx)),
                 ),
         )
+        .children(under.map(|f| f.mt(px(-10.))))
         // No Roblox on this PC: nothing can open until it is installed (the web page's sidebar card); Get Roblox opens
         // Roblox's download page.
         .when(!root.state.roblox_installed, |d| {
@@ -312,7 +317,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                     .when(compact, |d| d.flex_col().items_start().gap(px(10.)))
                     .when(!compact, |d| d.items_center().gap(px(12.)))
                     .child(
-                        div().when(compact, |d| d.w_full()).when(!compact, |d| d.flex_1()).min_w_0().flex().flex_wrap().items_center().gap(px(if compact { 2. } else { 4. })).children(chips.into_iter().map(|(f, text, count)| {
+                        div().relative().when(compact, |d| d.w_full()).when(!compact, |d| d.flex_1()).min_w_0().flex().flex_wrap().items_center().gap(px(if compact { 2. } else { 4. })).child(flow_from("acc-filters")).children(chips.into_iter().map(|(f, text, count)| {
                             let on = root.acc_filter == f;
                             let dot = match f {
                                 Filter::All => None,
@@ -333,7 +338,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                                     r.acc_filter = f;
                                     cx.notify();
                                 }))
-                        })),
+                        })).child(flow_to()),
                     )
                     .child(tools),
             )
@@ -404,11 +409,9 @@ pub(super) fn icon_menu(root: &Root, key: &'static str, button: IconButton, widt
             .occlude()
             .w(px(width))
             .p(px(4.))
-            .rounded(px(R_M))
-            .bg(c(RAISED))
+            .rounded(px(R_L))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
@@ -434,7 +437,7 @@ pub(super) fn icon_menu(root: &Root, key: &'static str, button: IconButton, widt
                 None => row.opacity(0.45).cursor_default(),
             });
         }
-        wrap = wrap.child(popup(PopAt::BelowRight(48.), SharedString::from(format!("{key}-pop")), open, menu));
+        wrap = wrap.child(popup(PopAt::BelowRight(H_L + 10.), SharedString::from(format!("{key}-pop")), open, menu));
     }
     wrap
 }
@@ -459,7 +462,7 @@ pub(super) fn tools_menu(root: &Root, all: &[AccountDto], cx: &mut Context<Root>
     lines.push(Some(("x", root.tr("m.killAll"), true, act(|r, window, cx| r.close_all(true, window, cx)))));
     lines.push(None);
     lines.push(Some(("book", root.tr("help.title"), false, act(|r, _, _| r.send(Cmd::OpenGuide)))));
-    icon_menu(root, "acc-tools", IconButton::new("acc-tools-btn", "more").size(38.).tip(root.tr("acc.moreTip")), 280., lines, cx)
+    icon_menu(root, "acc-tools", IconButton::new("acc-tools-btn", "more").size(H_L).tip(root.tr("acc.moreTip")), 280., lines, cx)
 }
 
 /// Beside Add account (app.js's add-menu): the other ways to add one, from another Bloxkeep file, and roblox.com.
@@ -476,7 +479,7 @@ pub(super) fn add_menu(root: &Root, cx: &mut Context<Root>) -> Div {
         None,
         Some(("external", root.tr("m.openWeb"), false, act(|r, _, _| r.send(Cmd::OpenWebsiteBlank)))),
     ];
-    icon_menu(root, "acc-addmore", IconButton::new("acc-addmore-btn", "chevronDown").size(38.).primary().tip(root.tr("acc.addMoreTip")), 320., lines, cx)
+    icon_menu(root, "acc-addmore", IconButton::new("acc-addmore-btn", "chevronDown").size(H_L).primary().tip(root.tr("acc.addMoreTip")), 320., lines, cx)
 }
 
 /// What a short list's row does when picked.
@@ -505,11 +508,9 @@ pub(crate) fn drop_list(root: &Root, key: &'static str, mark: &'static str, name
             .occlude()
             .min_w(px(200.))
             .p(px(4.))
-            .rounded(px(R_M))
-            .bg(c(RAISED))
+            .rounded(px(R_L))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
@@ -525,7 +526,7 @@ pub(crate) fn drop_list(root: &Root, key: &'static str, mark: &'static str, name
                 continue;
             }
             if let Some(head) = text.strip_prefix(HEAD_ITEM) {
-                menu = menu.child(div().px(px(10.)).pt(px(6.)).pb(px(2.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(head.to_string()));
+                menu = menu.child(div().px(px(10.)).pt(px(6.)).pb(px(2.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(head.to_string()));
                 continue;
             }
             menu = menu.child(

@@ -10,7 +10,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     images,
     kit::*,
-    pages::{friends, profile},
+    pages::{friends, games::nothing, profile},
     roblox::{self, Pass},
     shell::Root,
     theme::*,
@@ -290,7 +290,7 @@ fn cart_bar(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                         .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(i.game.clone())),
                 )
                 .child(state)
-                .child(IconButton::new(("cart-out", id as u64 as usize), "x").size(28.).disabled(cr.running.is_some()).tip(root.tr("cart.remove")).on_click(cx.listener(move |r, _, _, cx| {
+                .child(IconButton::new(("cart-out", id as u64 as usize), "x").size(H_S).disabled(cr.running.is_some()).tip(root.tr("cart.remove")).on_click(cx.listener(move |r, _, _, cx| {
                     change_cart(|l| l.retain(|x| x.pass.id != id));
                     r.passes.cart.armed = false;
                     cx.notify();
@@ -513,16 +513,33 @@ fn buy(r: &mut Root, cx: &mut Context<Root>) {
 
 pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let ps = &root.passes;
-    let said = |text: String| div().w_full().py(px(28.)).flex().justify_center().rounded(px(R_L)).bg(c(PANEL)).border_1().border_color(c(LINE)).text_size(px(T_M)).text_color(c(MUTED)).child(text);
+    let (cols, wait_w) = grid_fit(width - 2. * crate::theme::PAGE_X, 196., GRID_GAP);
     let list = match &ps.list {
-        None => return said(root.tr("av.reading")).into_any_element(),
-        Some(Err(why)) => return said(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
-        Some(Ok(l)) if l.is_empty() => return said(root.tr("pass.none")).into_any_element(),
+        // (The tiles it will have, under its title; the cart, another game's passes in it, stays.)
+        None => {
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .children(cart_bar(root, cx))
+                .child(section_head(root.tr("gp.passes"), None))
+                .child(waiting_tiles(cols, wait_w, GRID_GAP))
+                .into_any_element();
+        }
+        Some(Err(why)) => {
+            return nothing("alert", root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]), Some(Button::new("pass-retry", root.tr("srv.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| {
+                r.passes.list = None;
+                cx.notify();
+            }))))
+            .into_any_element();
+        }
+        Some(Ok(l)) if l.is_empty() => return nothing("key", root.tr("pass.none"), None).into_any_element(),
         Some(Ok(l)) => l,
     };
     // The passes as tiles on the page's grid, each its picture on the pass's own colour (a list of rows left the right
     // half of a wide window empty). The one open shows what it gives, who owns it and Buy in a panel over the grid.
-    let (_, tile_w) = grid_fit(width, 196., GRID_GAP);
+    let (_, tile_w) = grid_fit(width - 2. * crate::theme::PAGE_X, 196., GRID_GAP);
     let tiles: Vec<AnyElement> = list.iter().enumerate().map(|(i, p)| tile(root, i, p, tile_w, cx).into_any_element()).collect();
     let opened = ps.at.and_then(|id| list.iter().find(|p| p.id == id));
     div()
@@ -595,8 +612,8 @@ fn tile(root: &Root, i: usize, p: &Pass, w: f32, cx: &mut Context<Root>) -> impl
                         d.child(
                             div().absolute().top(px(8.)).right(px(8.)).child(
                                 IconButton::new(("pass-cart", i), if carted { "check" } else { "plus" })
-                                    .size(30.)
-                                    .glass()
+                                    .size(H_M)
+                                    .plate()
                                     .on(carted)
                                     .tip(root.tr(if carted { "cart.remove" } else { "cart.add" }))
                                     .on_click(cx.listener(move |r, _, _, cx| {
@@ -749,7 +766,7 @@ fn detail(root: &Root, p: &Pass, cx: &mut Context<Root>) -> impl IntoElement {
             )
             .child(div().min_w(px(220.)).flex_1().flex().flex_col().gap(px(8.)).child(label("shop.owners")).child(have))
             .child(div().min_w(px(220.)).flex_1().flex().flex_col().gap(px(10.)).children(act).children(failed.map(|f| line(WARN, f))))
-            .child(IconButton::new(("pass-close", id as usize), "x").size(32.).tip(root.tr("common.close")).on_click(cx.listener(move |r, _, _, cx| {
+            .child(IconButton::new(("pass-close", id as usize), "x").size(H_M).tip(root.tr("common.close")).on_click(cx.listener(move |r, _, _, cx| {
                 open(r, id, cx);
                 cx.notify();
             })))

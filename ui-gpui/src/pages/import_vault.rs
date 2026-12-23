@@ -19,6 +19,7 @@ use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{prelude::*, *};
 
+use crate::pages::release_notes::{on_dialog, tile};
 use crate::{kit::*, shell::Root, theme::*};
 
 /// Where the accounts come from.
@@ -317,12 +318,17 @@ fn opened(r: &mut Root, v: Option<ImportPreview>, window: &mut Window, cx: &mut 
     r.iv_pw.update(cx, |st, cx| st.set_value("", window, cx));
 }
 
-/// "Step n/total": a file without a password, and the pasted list, have two steps.
+/// "Step n/total".
 fn step_words(r: &Root) -> String {
+    let (n, total) = step_of(r);
+    r.i18n.tv("iv.stepOf", &[("n", &n.to_string()), ("total", &total.to_string())])
+}
+
+/// The step it is at, from 1, and how many there are: a file without a password, and the pasted list, have two.
+fn step_of(r: &Root) -> (usize, usize) {
     let f = &r.import;
     let short = f.kind == Kind::List || (f.kind == Kind::Ram && !f.locked && f.step != 1);
-    let (n, total) = if short { (if f.step == 0 { 1 } else { 2 }, 2) } else { (f.step as usize + 1, 3) };
-    r.i18n.tv("iv.stepOf", &[("n", &n.to_string()), ("total", &total.to_string())])
+    if short { (if f.step == 0 { 1 } else { 2 }, 2) } else { (f.step as usize + 1, 3) }
 }
 
 fn close(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
@@ -413,26 +419,33 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
         let fine = |icon_name: &'static str, key: &str| {
             div().flex().gap(px(8.)).text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).child(div().mt(px(1.)).flex_none().child(icon(icon_name, 13., c(MUTED)))).child(div().min_w_0().flex_1().child(r.tr(key)))
         };
-        let mut body = div().flex().flex_col().gap(px(12.)).child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(step_words(r)));
+        // How far it is: a piece for each step, the ones reached lit, and the words.
+        let (at, steps) = step_of(r);
+        let mut body = div().flex().flex_col().gap(px(14.)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .children((1..=steps).map(|n| div().h(px(4.)).flex_1().rounded_full().bg(if n <= at { c(FACE) } else { ca(TEXT, 0.12) })))
+                .child(div().flex_none().pl(px(6.)).text_size(px(T_S)).font_weight(FontWeight::MEDIUM).text_color(c(MUTED)).font_features(tnum()).child(step_words(r))),
+        );
         // The file picked, and the way to another.
         if f.step > 0 {
             let other = this.clone();
             body = body.child(
                 div()
+                    .p(px(10.))
+                    .rounded(px(R_L))
+                    .bg(on_dialog())
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .child(icon(if f.kind == Kind::List { "rows" } else { "folder" }, 15., c(TEXT_2)))
+                    .gap(px(12.))
+                    .child(tile(if f.kind == Kind::List { "rows" } else { "folder" }, ONLINE, 34.))
                     .child(div().min_w_0().flex_1().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(short_name(&f.file)))
                     .child(
-                        focusable(div().id("iv-other"))
-                            .flex_none()
-                            .text_size(px(T_M))
-                            .text_color(c(TEXT_2))
-                            .underline()
-                            .cursor_pointer()
-                            .hover(|st| st.text_color(c(TEXT)))
-                            .child(r.tr(if f.kind == Kind::List { "il.edit" } else { "iv.otherFile" }))
+                        Button::new("iv-other", r.tr(if f.kind == Kind::List { "il.edit" } else { "iv.otherFile" }))
+                            .small()
+                            .quiet()
                             .on_click(move |_, w, cx| {
                                 let _ = other.update(cx, |r, cx| {
                                     if r.import.kind == Kind::List {
@@ -461,7 +474,21 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                     Kind::Ram => "ir.intro",
                     Kind::List => "il.intro",
                 };
-                body = body.child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(crate::pages::lock::plain(r.tr(intro))));
+                let (mark, tone) = match f.kind {
+                    Kind::Vault => ("lock", OK),
+                    Kind::Ram => ("folder", ONLINE),
+                    Kind::List => ("cookie", WARN),
+                };
+                body = body.child(
+                    div()
+                        .p(px(14.))
+                        .rounded(px(R_L))
+                        .bg(on_dialog())
+                        .flex()
+                        .gap(px(12.))
+                        .child(tile(mark, tone, 40.))
+                        .child(div().flex_1().min_w_0().min_h(px(40.)).flex().items_center().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(div().w_full().child(crate::pages::lock::plain(r.tr(intro))))),
+                );
                 if let (Kind::List, Some(list)) = (f.kind, &f.list) {
                     body = body.child(text_area(list).when(f.error.is_some(), |d| d.border_color(ca(BAD, 0.55))));
                     // The lines taken, each hidden but for its last letters, with a way to drop it.
@@ -473,7 +500,7 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                                 .items_center()
                                 .gap(px(14.))
                                 .child(div().flex_1().text_size(px(T_M)).text_color(c(MUTED)).child(r.i18n.tn("il.lines", f.lines.len() as i64, &[])))
-                                .child(focusable(div().id("il-clear")).text_size(px(T_M)).text_color(c(TEXT_2)).underline().cursor_pointer().hover(|st| st.text_color(c(TEXT))).child(r.tr("il.clear")).on_click(move |_, w, cx| {
+                                .child(Button::new("il-clear", r.tr("il.clear")).small().quiet().on_click(move |_, w, cx| {
                                     let _ = all.update(cx, |r, _| r.import.lines.clear());
                                     w.refresh();
                                 })),
@@ -542,12 +569,12 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                     let (every, none) = (this.clone(), this.clone());
                     let new_keys: Vec<i64> = list.iter().filter(|a| !a.exists).map(key_of).collect();
                     let seen_keys: Vec<i64> = list.iter().map(key_of).collect();
-                    let word = |id: &'static str, key: &str| focusable(div().id(id)).text_size(px(T_M)).text_color(c(TEXT_2)).underline().cursor_pointer().hover(|st| st.text_color(c(TEXT))).child(r.tr(key));
+                    let word = |id: &'static str, key: &str| Button::new(id, r.tr(key)).small().quiet();
                     body = body.child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(14.))
+                            .gap(px(4.))
                             .child(div().flex_1().text_size(px(T_M)).text_color(c(MUTED)).child(r.i18n.tv("iv.count", &[("n", &n.to_string()), ("total", &all.len().to_string())])))
                             .child(word("iv-all", "iv.all").on_click(move |_, w, cx| {
                                 let _ = every.update(cx, |r, _| r.import.ticked.extend(new_keys.iter().copied()));
@@ -617,7 +644,10 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                                     });
                                     w.refresh();
                                 }))
-                                .child(face(&name, if hide { None } else { pics.get(&key).cloned() }, 34.))
+                                .child(match pics.get(&key).filter(|_| !hide) {
+                                    Some(p) => face(&name, Some(p.clone()), 34.),
+                                    None => crate::pages::accounts::letter_tile(&name, &key.to_string(), 34.),
+                                })
                                 .child(
                                     div()
                                         .min_w_0()
@@ -642,9 +672,8 @@ fn open_kind(r: &mut Root, kind: Kind, window: &mut Window, cx: &mut Context<Roo
                     body = body.child(
                         div()
                             .p(px(12.))
-                            .rounded(px(R_M))
-                            .border_1()
-                            .border_color(c(LINE))
+                            .rounded(px(R_L))
+                            .bg(on_dialog())
                             .flex()
                             .items_start()
                             .gap(px(10.))

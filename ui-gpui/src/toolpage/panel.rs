@@ -25,9 +25,11 @@ const AWAY_AFTER: u64 = 400;
 const REPEAT_AFTER: u64 = 400;
 const REPEAT_EVERY: u64 = 40;
 const WHEEL_REST: u64 = 300;
+/// The room at the sides in a card of rows.
+const CARD_X: f32 = 12.;
 const WIDTH: f32 = 360.;
 const MAX_ROWS: usize = 8;
-const ROW: f32 = 32.;
+const ROW: f32 = H_M;
 
 thread_local! {
     /// The tab last shown, by macro (the page kept it in localStorage).
@@ -74,6 +76,9 @@ pub struct Panel {
     pub natural: Rc<Cell<f32>>,
     /// Rows whose control is wider than 55 % of them: it goes under the label, at full width.
     stacked: Rc<RefCell<HashSet<String>>>,
+    /// A row has just turned out to need two lines (or one): the next frame lays it out so, and its height is the one
+    /// to tell the core, or the window opens too short and grows.
+    pub unsettled: Rc<Cell<bool>>,
     /// Where the title row was pressed (drag_row), kept between frames as the mini window keeps it: made anew each frame,
     /// the press on the title redrew the panel (it took the keyboard) and the move after it found no start, so the
     /// panel never moved.
@@ -110,6 +115,7 @@ impl Panel {
             hidden_rows: Rc::new(Cell::new(0.)),
             natural: Rc::new(Cell::new(0.)),
             stacked: Rc::new(RefCell::new(HashSet::new())),
+            unsettled: Rc::new(Cell::new(false)),
             from: Rc::new(Cell::new(None)),
         };
         p.data = data;
@@ -672,13 +678,13 @@ fn run_button(t: &ToolPage, p: &Panel, wide: bool, cx: &mut Context<ToolPage>) -
     };
     let off = !running && blocked.is_some();
     let link = t.link;
-    let (ground, over, ink) = if running { (c(BAD), mix(c(BAD), c(WHITE), 0.12), c(WHITE)) } else { (c(FACE), c(FACE_HI), c(INK)) };
+    let (ground, over, ink) = if running { (ca(BAD, 0.16), ca(BAD, 0.26), c(BAD)) } else { (c(FACE), c(FACE_HI), c(INK)) };
     let words = t.t(if running { "macro.stop" } else { "macro.run" });
     let mut b = hot(if wide { "pn-run" } else { "pn-run-pill" })
         .tones(ground, over)
-        .h(px(32.)).px(px(if wide { 11. } else { 9. }))
+        .h(px(H_M)).px(px(if wide { 12. } else { 8. }))
         .flex().flex_none().items_center().gap(px(6.))
-        .rounded(px(10.)).text_color(ink).text_size(px(T_S))
+        .rounded(px(R_S)).text_color(ink).text_size(px(T_S))
         .font_weight(FontWeight::SEMIBOLD)
         .child(icon(if running { "stop" } else { "play" }, 14., ink))
         .when(wide, |b| b.child(words));
@@ -906,9 +912,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             .items_center()
             .gap(px(6.))
             .rounded_full()
-            .bg(c(RAISED))
-            .border_1()
-            .border_color(c(LINE))
+            .bg(block_ground())
             .text_size(px(T_S))
             .text_color(c(TEXT_2))
             .when(clock, |d| d.child(icon("clock", 13., c(TEXT_2))))
@@ -928,12 +932,12 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
     });
 
     let tab_row = (!tabs.is_empty()).then(|| {
-        div().id("pn-tabs").w_full().h(px(32.)).flex().gap(px(2.)).p(px(2.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).overflow_x_scroll().children(tabs.iter().enumerate().map(|(i, x)| {
+        div().id("pn-tabs").relative().w_full().h(px(H_M)).flex().gap(px(2.)).p(px(2.)).rounded(px(R_S)).bg(c(INSET)).overflow_x_scroll().child(flow_from("pn-tabs-row")).children(tabs.iter().enumerate().map(|(i, x)| {
             let on = Some(x) == shown_tab.as_ref();
             let pick = x.clone();
             let tip: SharedString = x.clone().into();
             segment(("pn-tab", i), on)
-                .h(px(26.))
+                .h(px(H_M - 4.))
                 .px(px(10.))
                 .max_w(px(132.))
                 .text_size(px(T_S))
@@ -947,42 +951,44 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
                     }
                     cx.notify();
                 }))
-        }))
+        })).child(flow_to())
     });
 
     let settings=p.customize.then(|| {
-        let mut choices=div().id("hud-accounts").max_h(px(102.)).overflow_y_scroll().flex().flex_col().gap(px(2.));
+        let mut choices=div().id("hud-accounts").max_h(px(H_M * 3. + 12.)).overflow_y_scroll().flex().flex_col().gap(px(2.));
         for (i,(id,name)) in std::iter::once((String::new(),t.t("macro.hudAuto"))).chain(now.choices.iter().cloned()).enumerate() {
             let on=now.selected.as_deref().unwrap_or_default()==id;
             let locked=p.running();
-            choices=choices.child(div().id(("hud-target",i)).flex_none().h(px(30.)).px(px(8.)).rounded(px(7.)).flex().items_center().gap(px(8.))
-                .when(on,|d|d.bg(ca(FACE,0.14))).when(!locked,|d|d.cursor_pointer().hover(|d|d.bg(ca(WHITE,0.08))))
+            choices=choices.child(div().id(("hud-target",i)).flex_none().h(px(H_M)).px(px(8.)).rounded(px(R_S)).flex().items_center().gap(px(8.))
+                .when(on,|d|d.bg(ca(WHITE,0.07))).when(!locked,|d|d.cursor_pointer().hover(|d|d.bg(ca(WHITE,0.08))))
                 .child(icon(if i==0 {"layers"} else {"user"},14.,c(TEXT_2)))
                 .child(div().flex_1().min_w_0().truncate().child(name))
                 .when(on,|d|d.child(icon("check",14.,c(FACE))))
                 .on_click(move |_,_,_| if !locked {link.act(PanelAct::Target{id:id.clone()})}));
         }
-        let mut size=div().flex().gap(px(4.)).items_center().child(div().flex_1().child(t.t("macro.hudSize")));
+        let line=|words:String|div().flex().items_center().gap(px(10.)).pl(px(8.)).child(div().flex_1().min_w_0().truncate().child(words));
+        let track=|key:&'static str|div().relative().flex_none().h(px(H_S+2.)).p(px(2.)).flex().gap(px(2.)).rounded(px(R_S)).bg(c(INSET)).child(flow_from(key));
+        let mut size=track("hud-w-mark");
         for w in [360,420,480] {
-            size=size.child(tool(("hud-w",w as usize),None,p.width==w as f32).child(w.to_string())
+            size=size.child(segment(("hud-w",w as usize),p.width==w as f32).h_full().px(px(10.)).text_size(px(T_S)).child(w.to_string())
                 .on_click(cx.listener(move |t,_,_,cx|{ if let Some(p)=panel(t){p.width=w as f32;} cx.notify(); })));
         }
-        let mut opacity=div().flex().gap(px(4.)).items_center().child(div().flex_1().child(t.t("macro.hudAlpha")));
+        let mut opacity=track("hud-alpha-mark");
         for percent in [70u8,85,100] {
-            opacity=opacity.child(tool(("hud-alpha",percent as usize),None,p.opacity==percent).child(format!("{percent}%"))
+            opacity=opacity.child(segment(("hud-alpha",percent as usize),p.opacity==percent).h_full().px(px(10.)).text_size(px(T_S)).child(format!("{percent}%"))
                 .on_click(cx.listener(move |t,_,_,cx|{
                     if let Some(p)=panel(t){p.opacity=percent;}
                     link.act(PanelAct::Opacity{percent});
                     cx.notify();
                 })));
         }
-        div().flex().flex_col().gap(px(6.)).bg(c(INSET)).rounded(px(R_M)).p(px(8.)).text_size(px(T_S))
-            .when(!p.running(),|d|d.child(choices)).child(size).child(opacity)
+        div().flex().flex_col().gap(px(6.)).bg(block_ground()).rounded(px(R_L)).p(px(8.)).text_size(px(T_S))
+            .when(!p.running(),|d|d.child(choices)).child(line(t.t("macro.hudSize")).child(size.child(flow_to()))).child(line(t.t("macro.hudAlpha")).child(opacity.child(flow_to())))
     });
     let top = div().flex_none().flex().flex_col().gap(px(8.)).pt(px(12.)).px(px(12.)).pb(px(6.)).child(div().flex().items_center().justify_between().gap(px(6.)).child(status.flex_1())
         .children(now.current_step.map(|i|div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).child(format!("{} {i}",t.t("macro.hudStep")))))
         .children(p.data.r#macro.as_ref().and_then(|m| m.hotkey).filter(|_| now.hotkeys_on).map(|n|
-            div().flex_none().text_size(px(T_XS)).text_color(c(TEXT_2)).rounded(px(5.)).bg(c(INSET)).px(px(6.)).child(format!("Ctrl+Alt+{n}"))))
+            div().flex_none().text_size(px(T_XS)).text_color(c(TEXT_2)).rounded(px(R_XS)).bg(c(INSET)).px(px(6.)).child(format!("Ctrl+Alt+{n}"))))
         .child(title_icon("hud-settings","sliders",t.t("macro.hudOptions")).on_click(cx.listener(|t,_,_,cx|{
             let link=t.link;
             if let Some(p)=panel(t) {p.close_list(link);p.customize= !p.customize;}
@@ -1002,6 +1008,22 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             own == shown_tab
         })
         .collect();
+    // (The rows under one heading are one card.)
+    let mut cards: Vec<Div> = Vec::new();
+    let mut open_card = false;
+    for (i, o) in shown_rows.iter().enumerate() {
+        let el = row(t, p, o, i == 0, window, cx);
+        if o.kind == "heading" {
+            open_card = false;
+            cards.push(div().child(el));
+        } else if !open_card {
+            open_card = true;
+            cards.push(div().rounded(px(R_L)).bg(block_ground()).px(px(CARD_X)).py(px(3.)).child(el));
+        } else if let Some(card) = cards.pop() {
+            cards.push(card.child(div().h(px(1.)).bg(c(LINE))).child(el));
+        }
+    }
+    p.unsettled.set(false);
     let natural = p.hidden_rows.clone();
     let seen_h = Rc::new(Cell::new(0f32));
     let seen_w = seen_h.clone();
@@ -1016,10 +1038,10 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             div()
                 .relative()
                 .pt(px(2.))
-                .px(px(12.))
-                .pb(px(8.))
+                .px(px(10.))
+                .pb(px(10.))
                 .when(shown_rows.is_empty(), |d| d.hidden())
-                .children(shown_rows.iter().enumerate().map(|(i, o)| row(t, p, o, i == 0, window, cx)))
+                .children(cards)
                 .child(
                     canvas(
                         move |b, _, _| natural.set((f32::from(b.size.height) - seen_w.get()).max(0.)),
@@ -1041,11 +1063,9 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             .flex()
             .items_center()
             .gap(px(8.))
-            .pt(px(8.))
-            .px(px(12.))
-            .pb(px(12.))
-            .border_t_1()
-            .border_color(c(LINE))
+            .py(px(10.))
+            .px(px(10.))
+            .bg(ca(TEXT, 0.035))
             .when(areas > 0, |d| {
                 let off = !editing && !has_window;
                 let b = small("pn-areas", t.t(if editing { "panel.editingStop" } else { "panel.areas" }), off, off.then(|| t.t("panel.openGame")));
@@ -1093,21 +1113,20 @@ fn menu(t: &ToolPage, at: Point<Pixels>, active: usize, cx: &mut Context<ToolPag
     let items = [("screens", t.t("panel.snap")), ("edit", t.t("panel.editMacro")), ("eyeOff", t.t("panel.hide"))];
     let list = div()
         .id("pn-menu")
+        .occlude()
+        .relative()
         .w(px(190.))
         .p(px(4.))
         .flex()
         .flex_col()
-        .rounded(px(R_M))
-        .border_1()
-        .border_color(c(LINE))
-        .bg(solid_panel())
-        .shadow_lg()
+        .rounded(px(R_L))
+        .child(menu_glass(R_L))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .children(items.into_iter().enumerate().map(|(i, (mark, words))| {
             let on = i == active;
             div()
                 .id(("pn-menu-row", i))
-                .h(px(34.))
+                .h(px(H_M))
                 .px(px(10.))
                 .flex()
                 .items_center()
@@ -1149,9 +1168,9 @@ fn row(t: &ToolPage, p: &Panel, o: &PanelOption, first: bool, window: &mut Windo
     let label = o.label.clone();
     if kind == "heading" {
         return div()
-            .mt(px(if first { 4. } else { 10. }))
-            .mb(px(2.))
-            .when(!first, |d| d.pt(px(10.)).border_t_1().border_color(c(LINE)))
+            .mt(px(if first { 2. } else { 12. }))
+            .mb(px(6.))
+            .px(px(2.))
             .truncate()
             .text_size(px(T_S))
             .font_weight(FontWeight::BOLD)
@@ -1184,7 +1203,7 @@ fn row(t: &ToolPage, p: &Panel, o: &PanelOption, first: bool, window: &mut Windo
         _ => div().text_size(px(T_S)).text_color(c(TEXT_2)).child(o.shown.clone()).into_any_element(),
     };
     // The control's own width against the row's, read as drawn: stacked from the next frame when it doesn't fit.
-    let stacked = p.stacked.clone();
+    let (stacked, unsettled) = (p.stacked.clone(), p.unsettled.clone());
     let row_w = Rc::new(Cell::new(0f32));
     let rw = row_w.clone();
     let key = name.clone();
@@ -1198,6 +1217,7 @@ fn row(t: &ToolPage, p: &Panel, o: &PanelOption, first: bool, window: &mut Windo
                 } else {
                     st.insert(key.clone());
                 }
+                unsettled.set(true);
                 window.request_animation_frame();
             }
         },
@@ -1215,19 +1235,17 @@ fn row(t: &ToolPage, p: &Panel, o: &PanelOption, first: bool, window: &mut Windo
         .flex_wrap()
         .items_center()
         .gap_x(px(8.))
-        .min_h(px(36.))
+        .min_h(px(40.))
         .when(stack, |d| d.py(px(4.)).gap_y(px(4.)))
         .child(canvas(move |b, _, _| row_w.set(f32::from(b.size.width)), |_, _, _, _| {}).absolute().inset_0())
         .child(
             div()
-                .id(SharedString::from(format!("pn-label-{name}")))
                 .min_w_0()
-                .truncate()
-                .text_color(c(TEXT))
+                .flex()
                 // (45 % of the row, as .pn-label; a share of a width Taffy isn't given here came out as the words' own width.)
-                .map(|d| if stack { d.w_full() } else { d.w(px((WIDTH - 24.) * 0.45)).flex_none() })
-                .child(label)
-                .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
+                .map(|d| if stack { d.w_full() } else { d.w(px((WIDTH - 20. - 2. * CARD_X) * 0.45)).flex_none() })
+                // (As wide as its words: its tip isn't for the empty room after them.)
+                .child(div().id(SharedString::from(format!("pn-label-{name}"))).min_w_0().truncate().text_color(c(TEXT)).child(label).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())),
         )
         .child(div().flex_1().min_w_0().flex().map(|d| if stack { d.w_full().justify_start() } else { d.justify_end() }).child(inner))
         .children(hint.map(|h| div().w_full().mb(px(6.)).text_size(px(T_S)).text_color(c(BAD)).child(h)))
@@ -1320,7 +1338,7 @@ fn stepper(t: &ToolPage, p: &Panel, o: &PanelOption, cx: &mut Context<ToolPage>)
     let nw = name.clone();
     let mut box_ = div()
         .id(SharedString::from(format!("pn-stepper-{name}")))
-        .h(px(30.))
+        .h(px(H_M))
         .flex()
         .rounded(px(R_S))
         .border_1()
@@ -1369,7 +1387,7 @@ fn select(t: &ToolPage, p: &Panel, o: &PanelOption, many: bool, window: &mut Win
         .id(SharedString::from(format!("pn-select-{name}")))
         .w_full()
         .min_w_0()
-        .h(px(30.))
+        .h(px(H_M))
         .pl(px(10.))
         .pr(px(8.))
         .flex()
@@ -1414,11 +1432,7 @@ fn select(t: &ToolPage, p: &Panel, o: &PanelOption, many: bool, window: &mut Win
             .p(px(4.))
             .flex()
             .flex_col()
-            .rounded(px(R_M))
-            .border_1()
-            .border_color(c(LINE))
-            .bg(solid_panel())
-            .shadow_lg()
+            .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(rows.iter().enumerate().map(|(i, r)| {
                 let on = i == l.active;
@@ -1463,7 +1477,7 @@ fn select(t: &ToolPage, p: &Panel, o: &PanelOption, many: bool, window: &mut Win
                             .on_click(cx.listener(move |t, _, _, cx| list_pick(t, i, cx))),
                     )
             }));
-        wrap = wrap.child(float(PopAt::Under, 2, div().mt(px(4.)).child(list)));
+        wrap = wrap.child(float(PopAt::Under, 2, div().mt(px(4.)).relative().rounded(px(R_L)).child(menu_glass(R_L)).child(list)));
     }
     wrap.into_any_element()
 }
@@ -1475,7 +1489,7 @@ fn tick_box(on: bool) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(px(R_XS))
         .border_1()
         .border_color(if on { c(FACE) } else { ca(TEXT, 0.35) })
         .when(on, |d| d.bg(c(FACE)).child(icon("check", 12., crate::theme::on_text())))
@@ -1499,7 +1513,7 @@ fn key_field(t: &ToolPage, p: &Panel, o: &PanelOption, cx: &mut Context<ToolPage
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(5.))
+                .rounded(px(R_XS))
                 .border_1()
                 .border_color(if wait { ca(TEXT, 0.4) } else { ca(TEXT, 0.2) })
                 .when(wait, |d| d.border_dashed())
@@ -1538,7 +1552,7 @@ fn colour_field(t: &ToolPage, o: &PanelOption, cx: &mut Context<ToolPage>) -> An
         .flex()
         .items_center()
         .gap(px(6.))
-        .child(div().size(px(18.)).flex_none().rounded(px(4.)).border_1().border_color(ca(TEXT, 0.2)).bg(rgb_colour(rgb)))
+        .child(div().size(px(18.)).flex_none().rounded(px(R_XS)).border_1().border_color(ca(TEXT, 0.2)).bg(rgb_colour(rgb)))
         .child(div().font_family("Cascadia Mono").text_size(px(T_S)).text_color(c(TEXT_2)).whitespace_nowrap().child(hex))
         .child(small(SharedString::from(format!("pn-colour-{name}")), t.t("panel.pick"), false, None).on_click(cx.listener(move |t, _, _, cx| {
             link.act(PanelAct::PickColour { name: name.to_string() });
@@ -1574,7 +1588,7 @@ fn spot_field(t: &ToolPage, p: &Panel, o: &PanelOption, cx: &mut Context<ToolPag
                 .w(px(24.))
                 .h(px(16.))
                 .flex_none()
-                .rounded(px(3.))
+                .rounded(px(R_XS))
                 .border_1()
                 .border_color(ca(TEXT, 0.2))
                 .bg(c(INSET))

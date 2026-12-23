@@ -238,14 +238,56 @@ fn set(r: &mut Root, v: SettingsPatch, cx: &mut Context<Root>) {
 
 /// Rows in one card, under their section's head (kit::section_head) when it has one; a hairline between rows.
 fn group(title: Option<String>, rows: Vec<AnyElement>) -> Div {
-    settings_card(None, title, rows)
+    settings_card(None, title, None, rows)
 }
 
 fn section(mark: &'static str, title: String, rows: Vec<AnyElement>) -> Div {
-    settings_card(Some(mark), Some(title), rows)
+    settings_card(Some(mark), Some(title), None, rows)
 }
 
-fn settings_card(mark: Option<&'static str>, title: Option<String>, rows: Vec<AnyElement>) -> Div {
+/// The same with a quiet word at the head's right: what is chosen now.
+fn section_now(mark: &'static str, title: String, now: String, rows: Vec<AnyElement>) -> Div {
+    settings_card(Some(mark), Some(title), Some(now), rows)
+}
+
+/// The colour a subject's tile is drawn in, by its icon: one per kind of thing, never the accent (that is for what is
+/// chosen and the page's main button). Where the theme's accent is of the same colour (green in Light), violet.
+fn tone_of(mark: &str) -> u32 {
+    let tone = match mark {
+        "play" | "logIn" | "activity" | "shieldCheck" | "lock" | "key" | "download" => OK,
+        "gauge" | "chip" | "bell" | "folder" => WARN,
+        "sliders" | "code" | "search" => return TEXT_2,
+        _ => ONLINE,
+    };
+    if !alike(c(tone), c(FACE)) {
+        tone
+    } else if light() {
+        0x7446c4
+    } else {
+        0xb388ff
+    }
+}
+
+/// Two colours a glance takes for the same: both orange, both green, both blue.
+fn alike(a: Hsla, b: Hsla) -> bool {
+    let family = |h: f32| match h {
+        h if h < 0.03 => 0,
+        h if h < 0.11 => 1,
+        h if h < 0.2 => 2,
+        h if h < 0.48 => 3,
+        h if h < 0.7 => 4,
+        h if h < 0.93 => 5,
+        _ => 0,
+    };
+    b.s > 0.15 && (family(a.h) == family(b.h) || (a.h - b.h).abs() < 0.02)
+}
+
+/// What a folded row holds now, in quiet words at its right edge, so it needn't be opened to be read.
+fn now_text(text: String) -> AnyElement {
+    div().max_w(px(260.)).truncate().text_size(px(T_M)).text_color(c(MUTED)).font_features(tnum()).child(text).into_any_element()
+}
+
+fn settings_card(mark: Option<&'static str>, title: Option<String>, now: Option<String>, rows: Vec<AnyElement>) -> Div {
     // (While searched: its name is noted, for the search to find a part by the name of one of its groups.)
     if let Some(t) = &title {
         WORDS.with(|w| {
@@ -261,9 +303,10 @@ fn settings_card(mark: Option<&'static str>, title: Option<String>, rows: Vec<An
     }
     let mut rows = rows;
     if let Some(t) = title {
-        let head = div().px(px(ROW_X)).py(px(15.)).flex().items_center().gap(px(10.))
-            .when_some(mark, |d, name| d.child(icon(name, 19., c(FACE))))
-            .child(div().flex_1().min_w_0().text_size(px(T_SEC)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).child(t));
+        let head = div().px(px(ROW_X)).py(px(12.)).min_h(px(54.)).flex().items_center().gap(px(12.))
+            .when_some(mark, |d, name| d.child(crate::pages::release_notes::tile(name, tone_of(name), 30.)))
+            .child(div().flex_1().min_w_0().text_size(px(T_SEC)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).child(t))
+            .children(now.map(now_text));
         rows.insert(0, head.into_any_element());
     }
     rows_card(rows)
@@ -272,7 +315,7 @@ fn settings_card(mark: Option<&'static str>, title: Option<String>, rows: Vec<An
 /// A surface per settings group, with thin separators between its rows.
 fn rows_card(rows: Vec<AnyElement>) -> Div {
     // (Glass with glass on the blocks only: its faint tint alone left the sharp picture under every row.)
-    let mut card = crate::kit::block_of(R_L + 3., ca(WHITE, 0.032)).w_full().flex_none().flex().flex_col();
+    let mut card = crate::kit::block_of(R_L, crate::kit::block_ground()).w_full().flex_none().flex().flex_col();
     for (index, r) in rows.into_iter().enumerate() {
         card = card.child(div().when(index > 0, |d| d.border_t_1().border_color(c(LINE))).child(r));
     }
@@ -501,17 +544,17 @@ fn fold(root: &Root, cx: &mut Context<Root>, key: &'static str, title: String, d
         .gap_x(px(16.))
         .gap_y(px(8.))
         .child(
-            div()
+            // (The words alone fold it: not the empty room between them and the controls.)
+            div().flex_1().min_w(px(160.)).flex().child(div()
                 .id(SharedString::from(format!("fold-{key}")))
-                .flex_1()
-                .min_w(px(160.))
+                .min_w_0()
                 .cursor_pointer()
                 .flex()
                 .flex_col()
                 .gap(px(3.))
                 .child(name)
                 .when_some(desc, |d, t| d.child(div().text_size(px(T_M)).line_height(px(19.)).text_color(c(TEXT_2)).child(t)))
-                .on_click(cx.listener(move |r, _, _, cx| flip(r, cx))),
+                .on_click(cx.listener(move |r, _, _, cx| flip(r, cx)))),
         )
         .child(div().flex_none().flex().items_center().justify_end().gap(px(8.)).children(ctl))
         .into_any_element();
@@ -540,7 +583,7 @@ fn row_by_folds(title: impl Into<SharedString>, desc: Option<String>, ctl: impl 
 fn note(icon_name: &'static str, text: String, tone: u32) -> AnyElement {
     div()
         .px(px(ROW_X))
-        .py(px(11.))
+        .py(px(12.))
         .flex()
         .items_start()
         .gap(px(10.))
@@ -606,10 +649,10 @@ fn mark(m: Mark, on: bool) -> Div {
     let tile = div().min_w(px(14.)).flex_none().flex().items_center().justify_center();
     match m {
         Mark::Icon(name) => tile.child(icon(name, 14., tone)),
-        Mark::Letter(l) => tile.text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(l.to_string()),
+        Mark::Letter(l) => tile.text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(if on { tone } else { glass_quiet() }).child(l.to_string()),
         Mark::Pic(p) => tile.child(img(p).size(px(16.)).flex_none()),
         Mark::Logo => tile.child(crate::crisp::mark(16.)),
-        Mark::Src(p) => tile.child(img(p).size(px(16.)).flex_none().rounded(px(4.))),
+        Mark::Src(p) => tile.child(img(p).size(px(16.)).flex_none().rounded(px(R_XS))),
     }
 }
 
@@ -625,13 +668,13 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
 ) -> Div {
     let f = std::rc::Rc::new(f);
     if items.len() <= 3 && marks.is_empty() && items.iter().map(|(_, l, _)| l.chars().count()).sum::<usize>() <= 26 {
-        let mut track = div().flex().flex_none().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE));
+        let mut track = div().relative().flex().flex_none().gap(px(2.)).p(px(2.)).rounded(px(R_S + 1.)).bg(c(INSET)).border_1().border_color(c(LINE)).child(flow_from(key));
         for (i, (value, label, off)) in items.into_iter().enumerate() {
             let on = value == *current;
             let f = f.clone();
             track = track.child(
                 segment((key, i), on)
-                    .h(px(26.))
+                    .h(px(H_M - 6.))
                     .px(px(12.))
                     .text_size(px(T_M))
                     .whitespace_nowrap()
@@ -640,7 +683,7 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
                     .when(!off && !on, |d| d.on_click(cx.listener(move |r, _, w, cx| f(r, value.clone(), w, cx)))),
             );
         }
-        return track;
+        return track.child(flow_to());
     }
     let open = root.settings.menu == Some(key);
     let menu_height = (items.len() as f32 * 32. + 10.).min(320.);
@@ -648,15 +691,15 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
     let chosen_mark = items.iter().position(|(v, _, _)| v == current).and_then(|i| marks.get(i).cloned());
     let mut wrap = div().relative().flex_none().child(
         hot(key)
-            .h(px(34.))
+            .h(px(H_M))
             .min_w(px(132.))
             .max_w(px(260.))
             .pl(px(12.))
-            .pr(px(9.))
+            .pr(px(8.))
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(px(R_M))
+            .rounded(px(R_S))
             .border_1()
             .map(|d| if open { d.tones(c(RAISED_2), c(RAISED_2)).edge(ca(WHITE, 0.22), ca(WHITE, 0.22)) } else { d.tones(c(RAISED), c(RAISED_2)).edge(ca(WHITE, 0.08), ca(WHITE, 0.17)) })
             .cursor_pointer()
@@ -670,7 +713,7 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
                 // direction stable until it closes, even when the pointer moves.
                 let y = f32::from(event.position().y);
                 let below = f32::from(window.viewport_size().height) - y - 54.;
-                r.settings.menu_above = (below < menu_height + 38. && y - 48. > below).then_some(key);
+                r.settings.menu_above = (below < menu_height + H_M + 4. && y - 48. > below).then_some(key);
                 toggle_menu(r, key);
                 cx.notify();
             })),
@@ -704,11 +747,9 @@ fn menu_pop<T: Clone + PartialEq + 'static>(
             .max_h(px(320.))
             .overflow_y_scroll()
             .p(px(4.))
-            .rounded(px(R_M))
-            .bg(c(RAISED))
+            .rounded(px(R_L))
             .border_1()
-            .border_color(c(LINE))
-            .shadow_lg()
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
@@ -740,7 +781,7 @@ fn menu_pop<T: Clone + PartialEq + 'static>(
                     }),
             );
         }
-        let at = if root.settings.menu_above == Some(key) { PopAt::AboveRight(38.) } else { PopAt::BelowRight(38.) };
+        let at = if root.settings.menu_above == Some(key) { PopAt::AboveRight(H_M + 4.) } else { PopAt::BelowRight(H_M + 4.) };
         return Some(popup(at, SharedString::from(format!("{key}-pop")), open, menu));
 }
 
@@ -841,13 +882,13 @@ fn afk_key(root: &Root, st: &bk_base::state::SettingsDto, cx: &mut Context<Root>
             let label = crate::pages::macro_form::key_name(root, &k);
             grid = grid.child(
                 hot(("s-afk-k", n))
-                    .h(px(30.))
+                    .h(px(H_M))
                     .min_w(px(34.))
                     .px(px(8.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(7.))
+                    .rounded(px(R_S))
                     .map(|d| if on { d.tones(c(FACE), c(FACE_HI)).text_color(crate::theme::on_text()) } else { d.tones(ca(WHITE, 0.05), ca(WHITE, 0.12)).text_color(c(TEXT_2)) })
                     .cursor_pointer()
                     .text_size(px(T_S))
@@ -879,6 +920,7 @@ fn picker(
     cancel: impl Fn(&mut Root) + 'static,
 ) -> AnyElement {
     let toggle = std::rc::Rc::new(toggle);
+    let many = items.len() > 18;
     let mut list = div().flex().flex_wrap().gap_y(px(8.));
     for (i, (id, label, sub)) in items.into_iter().enumerate() {
         let toggle = toggle.clone();
@@ -908,7 +950,8 @@ fn picker(
         .gap(px(10.))
         .bg(ca(WHITE, 0.02))
         .child(div().text_size(px(T_S)).text_color(c(TEXT_2)).child(text))
-        .child(list)
+        // (A long list scrolls in its own room, so Done and Cancel stay in sight under it.)
+        .child(div().id(SharedString::from(format!("{key}-list"))).when(many, |d| d.max_h(px(300.)).overflow_y_scroll()).child(list))
         .child(
             div()
                 .flex()
@@ -977,7 +1020,7 @@ fn summary(root: &Root) -> Vec<(String, Option<Hsla>)> {
     let stopped = !d.stopped.as_deref().unwrap_or_default().is_empty() || !d.error.as_deref().unwrap_or_default().is_empty();
     let state = if !d.has_webhook {
         "set.dc.state.none"
-    } else if d.enabled {
+    } else if d.enabled && d.stopped.as_deref().unwrap_or_default().is_empty() {
         "set.dc.state.on"
     } else {
         "set.dc.state.off"
@@ -1030,7 +1073,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let tip: SharedString = root.tr(p.title()).into();
         nav = nav.child(
             menu_row(("set-nav", i)).relative()
-                .min_h(px(39.)).py(px(7.))
+                .h_auto().min_h(px(H_L)).py(px(6.))
                 .w_full()
                 .px(px(if compact { 0. } else { 12. }))
                 .when(compact, |d| d.justify_center().tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
@@ -1049,7 +1092,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                         .when(compact, |d| d.absolute().top(px(4.)).right(px(4.)))
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
                 })
-                .when(!on, |d| d.on_click(cx.listener(move |r, _, window, cx| open_part(r, p, window, cx)))),
+                .map(|d| if on { d.cursor_default() } else { d.on_click(cx.listener(move |r, _, window, cx| open_part(r, p, window, cx))) }),
         );
     }
     let wide = width - nav_w - 3. * PAGE_X >= 900.;
@@ -1130,8 +1173,13 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         (root.tr(part.title()), None)
     };
     let part_head = div().flex().items_center().gap(px(14.)).pt(px(4.)).pb(px(6.))
-        .child(div().size(px(46.)).flex_none().rounded(px(R_M)).bg(ca(FACE, 0.12)).flex().items_center().justify_center()
-            .child(icon(if searching { "search" } else { part.icon() }, 21., c(FACE))))
+        .child(if part == Part::Updates && !searching {
+            // (Bloxkeep's own part is under its own mark.)
+            div().size(px(46.)).flex_none().child(crate::crisp::mark(46.))
+        } else {
+            let mark = if searching { "search" } else { part.icon() };
+            crate::pages::release_notes::tile(mark, tone_of(mark), 46.)
+        })
         .child(div().min_w_0().flex().flex_col().gap(px(3.))
             .child(div().flex().items_center().gap(px(6.))
                 .child(div().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).child(part_title.clone()))
@@ -1140,7 +1188,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let header = div()
         .flex_none()
         .px(px(PAGE_X))
-        .pt(px(14.))
+        .pt(px(22.))
         .pb(px(14.))
         // (With glass on the blocks only the head stands on the picture itself: no line across it there.)
         .when(!crate::theme::glass_blocks(), |d| d.border_b_1().border_color(c(LINE)))
@@ -1154,7 +1202,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().text_size(px(26.)).line_height(px(32.)).font_weight(FontWeight::BOLD).child(root.tr("set.title")))
+                .child(div().text_size(px(T_TITLE)).line_height(px(38.)).font_weight(FontWeight::BOLD).child(root.tr("set.title")))
                 .child(facts(summary(root))),
         )
         .child(div().w(px(if narrow { 240. } else { 300. })).min_w(px(if compact { 120. } else { 160. })).flex_shrink(1.).child(field(&root.set_q, Some("search"))));
@@ -1371,6 +1419,7 @@ fn launch(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     ));
     let layout = Some(st.window_layout.as_str()).filter(|x| !x.is_empty()).unwrap_or("fill").to_string();
     let (w, h) = (st.window_width as i64, st.window_height as i64);
+    let layout_now = if layout == "custom" { format!("{w} × {h}") } else { crate::pages::snap::name_of(root, &layout) };
     // The layouts as small screen pictures (pages/snap.rs), as the web page's Settings had them.
     let pick: crate::pages::snap::Pick = std::rc::Rc::new(|r: &mut Root, v: &'static str, _: &mut Window, cx: &mut Context<Root>| set(r, SettingsPatch { window_layout: Some(v.to_string()), ..Default::default() }, cx));
     let mut layout_ctl = div().flex().flex_col().items_start().gap(px(12.)).child(crate::pages::snap::picker(root, "s-layout", &layout, w, h, 12, 74., pick, cx));
@@ -1397,16 +1446,16 @@ fn launch(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
                 .text_size(px(T_M))
                 .text_color(c(TEXT_2))
                 .child(root.tr("snap.width"))
-                .child(field(&root.win_w, None).w(px(84.)))
+                .child(field(&root.win_w, None).w(px(84.)).h(px(H_M)))
                 .child(div().text_color(c(MUTED)).child("×"))
                 .child(root.tr("snap.height"))
-                .child(field(&root.win_h, None).w(px(84.)))
+                .child(field(&root.win_h, None).w(px(84.)).h(px(H_M)))
                 .child(div().text_color(c(MUTED)).child("px"))
                 .child(div().w(px(6.)))
                 .child(Button::new("s-arrange", root.tr("m.arrange")).icon("screens").small().on_click(cx.listener(|r, _, _, cx| crate::pages::accounts::arrange(r, cx)))),
         );
     }
-    win.push(fold(root, cx, "layout", root.tr("set.winLayout"), Some(root.tr("set.winLayoutDesc")), None, vec![div().px(px(ROW_X)).py(px(14.)).child(layout_ctl).into_any_element()]));
+    win.push(fold(root, cx, "layout", root.tr("set.winLayout"), Some(root.tr("set.winLayoutDesc")), Some(now_text(layout_now)), vec![div().px(px(ROW_X)).py(px(14.)).child(layout_ctl).into_any_element()]));
     win.push(fold(root, cx, "on-window", root.tr("set.onWindow"), Some(root.tr("set.onWindowDesc")), None, shown_on));
 
     // What opens Roblox: other Bloxstrap-style launchers only when found here (or still the one chosen); VNG always last.
@@ -1517,7 +1566,7 @@ fn launch(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
         ),
     ));
     launcher.push(fold(root, cx, "launch-more", root.tr("set.g.rare"), None, None, rare));
-    columns(wide, vec![group(None, windows), section("play", root.tr("set.g.client"), launcher)],
+    columns(wide, vec![group(None, windows), section("logIn", root.tr("set.g.client"), launcher)],
         vec![section("monitor", root.tr("set.g.win"), win)])
 }
 
@@ -1665,7 +1714,7 @@ fn notify(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().w(px(240.)).child(crate::kit::field(&root.phone_topic, None)))
+                .child(div().w(px(240.)).child(crate::kit::field(&root.phone_topic, None).h(px(H_M))))
                 .child(Button::new("s-phone-copy", root.tr("set.phoneCopy")).icon("copy").small().quiet().on_click(cx.listener(move |r, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
                     r.ok(r.tr("set.phoneCopied"));
@@ -1699,7 +1748,12 @@ fn notify(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
         };
         daily_desc = format!("{daily_desc} {}", root.i18n.tv("set.dailyLast", &[("t", &when)]));
     }
-    let notify_sw = switch("s-notify", on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetNotifications { enabled: on, kind: None }, cx, |_, _| {})).into_any_element();
+    let notify_sw = switch("s-notify", on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetNotifications { enabled: on, kind: None }, cx, |_, _| {}));
+    // How many of the kinds are on, before the switch that turns them all on or off.
+    let kinds_on = NOTIFY_KINDS.iter().filter(|k| !off.iter().any(|o| o == *k)).count();
+    let notify_sw = div().flex().items_center().gap(px(10.))
+        .when(on && kinds_on < NOTIFY_KINDS.len(), |d| d.child(now_text(format!("{kinds_on}/{}", NOTIFY_KINDS.len()))))
+        .child(notify_sw).into_any_element();
     let mut main = vec![fold(root, cx, "notify", root.tr("set.notify"), Some(root.tr("set.notifyDesc")), Some(notify_sw), kinds)];
     let phone_sw = switch("s-phone", phone_on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetPhone { topic: None, enabled: Some(on) }, cx, |_, _| {})).into_any_element();
     if phone_rows.is_empty() {
@@ -1712,7 +1766,7 @@ fn notify(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
         Some(daily_desc),
         switch("s-daily", daily, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetDailySignInCheck { enabled: on }, cx, |_, _| {})),
     ));
-    columns(wide, vec![group(None, main)], vec![section("refresh", root.tr("set.g.asks"), asks)])
+    columns(wide, vec![group(None, main)], vec![section("message", root.tr("set.g.asks"), asks)])
 }
 
 // ───────────────────────── Security ─────────────────────────
@@ -1786,7 +1840,7 @@ fn security(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let open = vaults.open.as_deref().unwrap_or_default();
     if Some(&vaults.list).is_some_and(|l| l.iter().any(|v| v.id.as_str() == open && !open.is_empty())) {
         let name = Some(&vaults.list).and_then(|l| l.iter().find(|v| v.id.as_str() == open)).map(|v| v.name.as_str().to_string()).unwrap_or_default();
-        vault_group = Some(section("lock", root.tr("vault.group"),
+        vault_group = Some(section("key", root.tr("vault.group"),
             vec![
                 setting(root, "vault.name", "vault.nameDesc", field(&root.s_vault_name, None).w(px(220.))),
                 // Its picture on the lock screen, instead of the first letter of its name.
@@ -2056,7 +2110,7 @@ fn updates(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let keys_on = keys.on;
     // A single column inside the fold leaves room for translated action names.
     let mut chips_line = div().flex().flex_col().gap(px(8.)).py(px(12.)).pr(px(ROW_X)).text_size(px(T_S)).text_color(c(TEXT_2));
-    let kbd = |k: &str| div().px(px(5.)).py(px(1.)).rounded(px(4.)).bg(ca(WHITE, 0.08)).text_color(c(TEXT_2)).child(k.to_string());
+    let kbd = |k: &str| div().px(px(6.)).py(px(1.)).rounded(px(R_XS)).bg(ca(WHITE, 0.08)).text_color(c(TEXT_2)).child(k.to_string());
     for (k, key) in HOTKEYS.iter() {
         let combo = div().w(px(112.)).flex_none().flex().items_center().gap(px(3.)).text_color(c(MUTED)).child(kbd("Ctrl")).child("+").child(kbd("Alt")).child("+").child(kbd(k));
         chips_line = chips_line.child(div().flex().items_center().gap(px(8.)).min_w_0().child(combo).child(div().flex_1().min_w_0().child(root.tr(key))));

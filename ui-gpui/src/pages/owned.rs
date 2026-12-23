@@ -401,8 +401,40 @@ fn figure(name: String, value: impl IntoElement) -> Div {
     div().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(name)).child(div().flex().items_center().gap(px(6.)).text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(value))
 }
 
-fn note(text: String, looking: bool) -> Div {
-    div().w_full().py(px(48.)).flex().items_center().justify_center().gap(px(10.)).text_size(px(T_M)).text_color(c(MUTED)).when(looking, |d| d.child(spinner(14., c(MUTED)))).child(text)
+/// Between two shelves' names.
+const SHELF_GAP: f32 = 4.;
+
+/// The padding beside each shelf's name and how wide their lines may be, for names this wide in a page `inner` wide:
+/// one line while they fit it (closer together before a second one starts), else lines of about one length: the last
+/// one held two names alone.
+fn shelf_lines(names: &[f32], inner: f32) -> (f32, f32) {
+    let all = |pad: f32| names.iter().map(|w| w + 2. * pad + SHELF_GAP).sum::<f32>() - SHELF_GAP;
+    if let Some(pad) = [10., 9., 8., 7.].into_iter().find(|pad| all(*pad) <= inner) {
+        return (pad, inner);
+    }
+    let lines_at = |room: f32| {
+        let (mut lines, mut x) = (1, 0.);
+        for w in names.iter().map(|w| w + 20.) {
+            if x > 0. && x + w > room {
+                lines += 1;
+                x = 0.;
+            }
+            x += w + SHELF_GAP;
+        }
+        lines
+    };
+    // The narrowest room that takes no more lines than the whole width does.
+    let (most, mut room) = (lines_at(inner), inner);
+    while room > 200. && lines_at(room - 8.) == most {
+        room -= 8.;
+    }
+    (10., room)
+}
+
+/// A shelf on its way: the tiles it will have.
+fn waiting(inner: f32) -> AnyElement {
+    let (cols, w) = grid_fit(inner, 124., GRID_GAP);
+    waiting_tiles(cols, w, GRID_GAP)
 }
 
 pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
@@ -414,7 +446,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     } else {
         crate::pages::friends::signed(root).is_some_and(|(_, user, _)| o.things.get(&(user, o.shelf)).is_some_and(|s| s.reading))
     };
-    let refresh = IconButton::new("own-refresh", "refresh").size(34.).tip(root.tr("own.refresh")).disabled(reading).on_click(cx.listener(|r, _, _, cx| {
+    let refresh = IconButton::new("own-refresh", "refresh").size(H_M).tip(root.tr("own.refresh")).disabled(reading).on_click(cx.listener(|r, _, _, cx| {
         if r.owned.shelf == 0 {
             load(r, true, cx);
         } else if let Some((_, user, _)) = crate::pages::friends::signed(r) {
@@ -439,12 +471,15 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         )
         .child(refresh);
     // The shelves: the private servers (every account's), then the things of the account whose tab is shown.
-    let shelves = div().flex().flex_wrap().gap(px(6.)).children(std::iter::once("own.title").chain(shelves().into_iter().map(|s| s.0)).enumerate().map(|(i, key)| {
-        chip(("inv-shelf", i), o.shelf == i).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
+    let keys: Vec<&'static str> = std::iter::once("own.title").chain(shelves().into_iter().map(|s| s.0)).collect();
+    let widths: Vec<f32> = keys.iter().map(|k| text_w(cx, &root.tr(k), T_M, true)).collect();
+    let (pad, line_w) = shelf_lines(&widths, inner);
+    let shelves = div().relative().max_w(px(line_w)).flex().flex_wrap().gap_x(px(SHELF_GAP)).gap_y(px(6.)).child(flow_from("inv-shelves")).children(keys.into_iter().enumerate().map(|(i, key)| {
+        chip(("inv-shelf", i), o.shelf == i).px(px(pad)).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
             r.owned.shelf = i;
             cx.notify();
         }))
-    }));
+    })).child(flow_to());
     let body = if o.shelf == 0 { servers(root, inner, cx) } else { things(root, inner, cx) };
     let content = div().w_full().px(px(PAGE_X)).pb(px(28.)).flex().flex_col().gap(px(18.)).child(head).child(shelves).child(body);
     div().id("owned").relative().size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().flex().flex_col().child(top).child(crate::scrolled::body("owned-body", content))
@@ -477,15 +512,15 @@ fn things(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
         return if crate::pages::friends::nobody(root) {
             div().h(px(360.)).flex().flex_col().child(crate::pages::friends::need_account(root, "inv-add-acc", "inv.noAccount", "bookmark", cx)).into_any_element()
         } else {
-            note(root.tr("inv.reading"), true).into_any_element()
+            waiting(inner)
         };
     };
-    let Some(have) = o.things.get(&(user, o.shelf)) else { return note(root.tr("inv.reading"), true).into_any_element() };
+    let Some(have) = o.things.get(&(user, o.shelf)) else { return waiting(inner) };
     if have.list.is_empty() {
         return match (&have.failed, have.reading) {
-            (Some(why), _) => note(root.i18n.tv("own.failed", &[("why", why)]), false).into_any_element(),
-            (None, true) => note(root.tr("inv.reading"), true).into_any_element(),
-            (None, false) => note(root.tr("inv.empty"), false).into_any_element(),
+            (Some(why), _) => games::nothing("alert", root.i18n.tv("own.failed", &[("why", why)]), None).into_any_element(),
+            (None, true) => waiting(inner),
+            (None, false) => games::nothing("bookmark", root.tr("inv.empty"), None).into_any_element(),
         };
     }
     let kind = page_kind(o.shelf);
@@ -558,12 +593,12 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
     let ended: Vec<&OwnedServerRow> = all.iter().filter(|x| !x.active).collect();
     let shown: &Vec<&OwnedServerRow> = if o.ended { &ended } else { &running };
     let half = |id: &'static str, key: &str, count: usize, which: bool| {
-        segment(id, o.ended == which).h(px(28.)).px(px(12.)).gap(px(7.)).child(root.tr(key)).child(div().font_features(tnum()).opacity(0.6).child(count.to_string())).on_click(cx.listener(move |r, _, _, cx| {
+        segment(id, o.ended == which).h(px(H_S)).px(px(12.)).gap(px(7.)).child(root.tr(key)).child(div().font_features(tnum()).opacity(0.6).child(count.to_string())).on_click(cx.listener(move |r, _, _, cx| {
             r.owned.ended = which;
             cx.notify();
         }))
     };
-    let halves = (!all.is_empty()).then(|| div().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(10.)).bg(c(INSET)).border_1().border_color(c(LINE)).child(half("own-on", "own.running", running.len(), false)).child(half("own-off", "own.ended", ended.len(), true)));
+    let halves = (!all.is_empty()).then(|| div().relative().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).child(flow_from("own-halves")).child(half("own-on", "own.running", running.len(), false)).child(half("own-off", "own.ended", ended.len(), true)).child(flow_to()));
     // What they come to: how many renew, what that costs a month, and the next one due.
     let renewing: Vec<&&OwnedServerRow> = running.iter().filter(|x| x.renews && x.price > 0).collect();
     let monthly: i64 = renewing.iter().map(|x| x.price).sum();
@@ -600,18 +635,18 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
         // (Its servers' blocks breathing in their place, as the other lists still on their way: the lone words stood
         // on the bare picture over a theme's sun.)
         None => crate::kit::waiting_rows(2, inner, 150., GRID_GAP),
-        Some(Err(why)) => note(root.i18n.tv("own.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]), false).into_any_element(),
-        Some(Ok(_)) if asked == 0 => note(root.tr("own.noAccount"), false).into_any_element(),
-        Some(Ok(_)) if all.is_empty() => note(root.tr("own.none"), false).into_any_element(),
-        Some(Ok(_)) if shown.is_empty() => note(root.tr(if o.ended { "own.noneEnded" } else { "own.noneRunning" }), false).into_any_element(),
+        Some(Err(why)) => games::nothing("alert", root.i18n.tv("own.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]), None).into_any_element(),
+        Some(Ok(_)) if asked == 0 => div().h(px(300.)).flex().flex_col().child(crate::pages::friends::need_account(root, "own-add-acc", "own.noAccount", "key", cx)).into_any_element(),
+        Some(Ok(_)) if all.is_empty() => games::nothing("key", root.tr("own.none"), None).into_any_element(),
+        Some(Ok(_)) if shown.is_empty() => games::nothing("key", root.tr(if o.ended { "own.noneEnded" } else { "own.noneRunning" }), None).into_any_element(),
         Some(Ok(_)) => {
-            // Under each game, its servers (the list comes sorted by game).
+            // Under each game, its servers, one block a game wherever they stand in the list.
             let mut groups: Vec<(i64, Vec<&OwnedServerRow>)> = Vec::new();
             for x in shown.iter().copied() {
                 let u = x.universe_id;
-                match groups.last_mut() {
-                    Some((last, rows)) if *last == u => rows.push(x),
-                    _ => groups.push((u, vec![x])),
+                match groups.iter_mut().find(|g| g.0 == u) {
+                    Some((_, rows)) => rows.push(x),
+                    None => groups.push((u, vec![x])),
                 }
             }
             let (cols, _) = grid_fit(inner, 370., GRID_GAP);
@@ -721,5 +756,5 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
         }
     };
     let missed = (failed > 0).then(|| div().text_size(px(T_S)).text_color(c(WARN)).child(root.i18n.tv("own.missed", &[("n", &failed.to_string()), ("of", &asked.to_string())])));
-    div().flex().flex_col().gap(px(18.)).children(bar).children(missed).child(body).child(div().text_size(px(T_S)).text_color(crate::scene::bare_words(c(MUTED), cx)).child(root.tr("own.onRoblox"))).into_any_element()
+    div().flex().flex_col().gap(px(18.)).children(bar).children(missed).child(body).when(!shown.is_empty(), |d| d.child(div().text_size(px(T_S)).text_color(crate::scene::bare_words(c(MUTED), cx)).child(root.tr("own.onRoblox")))).into_any_element()
 }

@@ -21,7 +21,7 @@ const REST: Duration = Duration::from_millis(450);
 /// mouse elsewhere flashed the clip for a frame over the hero and the first tile while the mouse went about the back
 /// button (a video, ten times in 20 s): now the picture's own frame must see the mouse in it, and that long, before the
 /// clip shows.
-const SETTLE: Duration = Duration::from_millis(120);
+const SETTLE: Duration = Duration::from_millis(300);
 /// The clips kept ready to play (each its last frame; its decoder only while it is drawn): the ones played last; an older one is made again
 /// from its file on this PC when wanted.
 const READY_MAX: usize = 4;
@@ -38,10 +38,17 @@ enum Clip {
     Missing(Option<Instant>),
 }
 
+/// A hidden shot rests on a tile with no mouse at all; a try in a window of its own has one, as the app does.
+fn no_mouse() -> bool {
+    cfg!(feature = "shot") && std::env::var_os("BLOXKEEP_SHOT_LIVE").is_none()
+}
+
 /// The clips by place, and the tile the mouse rests on.
 #[derive(Default)]
 pub struct Clips {
-    over: Option<i64>,
+    /// The picture the mouse rests on: its game, and which of the game's pictures it is (the same game stands in the
+    /// hero and on a shelf at once: only the one under the mouse plays).
+    over: Option<(i64, SharedString)>,
     known: HashMap<i64, Clip>,
     /// The places whose clip is Ready, the one played last at the back.
     ready: VecDeque<i64>,
@@ -81,7 +88,7 @@ impl Clips {
         self.ready.retain(|p| *p != place);
         self.ready.push_back(place);
         while self.ready.len() > READY_MAX {
-            let Some(i) = self.ready.iter().position(|p| Some(*p) != self.over) else { break };
+            let Some(i) = self.ready.iter().position(|p| self.over.as_ref().is_none_or(|o| o.0 != *p)) else { break };
             if let Some(old) = self.ready.remove(i) {
                 self.known.remove(&old);
             }
@@ -91,13 +98,14 @@ impl Clips {
 
 /// The mouse came onto (or left) the picture of the game at `place`.
 /// `at`: the part the tile is drawn in (parts::here), drawn again alone as the mouse comes and goes.
-pub fn hover(r: &mut Root, place: i64, over: bool, at: Option<EntityId>, cx: &mut Context<Root>) {
+pub fn hover(r: &mut Root, (place, spot): (i64, SharedString), over: bool, at: Option<EntityId>, cx: &mut Context<Root>) {
     use crate::shell::parts::changed;
     if place <= 0 {
         return;
     }
+    let here = Some((place, spot));
     if !over {
-        if r.games.clips.over == Some(place) {
+        if r.games.clips.over == here {
             r.games.clips.over = None;
             r.games.clips.since = None;
             r.games.clips.sure.set(false);
@@ -105,15 +113,16 @@ pub fn hover(r: &mut Root, place: i64, over: bool, at: Option<EntityId>, cx: &mu
         }
         return;
     }
-    if r.games.clips.over != Some(place) {
-        r.games.clips.over = Some(place);
+    if r.games.clips.over != here {
+        r.games.clips.over.clone_from(&here);
         r.games.clips.since = Some(Instant::now());
-        r.games.clips.sure.set(cfg!(feature = "shot"));
+        r.games.clips.sure.set(no_mouse());
         // (Drawn again once settled: the clip shows then if the mouse is still seen on the picture.)
+        let here = here.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLE).await;
             let _ = this.update(cx, |r, cx| {
-                if r.games.clips.over == Some(place) {
+                if r.games.clips.over == here {
                     changed(at, cx);
                 }
             });
@@ -130,7 +139,7 @@ pub fn hover(r: &mut Root, place: i64, over: bool, at: Option<EntityId>, cx: &mu
         // Still resting on it, and nobody asked meanwhile.
         let ask = this
             .update(cx, |r, _| {
-                let ask = r.games.clips.over == Some(place) && !r.games.clips.has(place);
+                let ask = r.games.clips.over == here && !r.games.clips.has(place);
                 if ask {
                     r.games.clips.known.insert(place, Clip::Asking);
                 }
@@ -172,14 +181,15 @@ async fn fetch(this: WeakEntity<Root>, place: i64, cx: &mut AsyncApp) {
 /// The game whose tile the mouse rests on.
 #[cfg(feature = "shot")]
 pub fn resting(root: &Root) -> Option<i64> {
-    root.games.clips.over
+    root.games.clips.over.as_ref().map(|o| o.0)
 }
 
 /// The clip to lay over the picture of the game at `place`, while the mouse rests on it and the clip is here. As it
 /// is drawn it checks the mouse is still on some picture of that game; none has it: `over` is let go.
-pub fn playing(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<AnyElement> {
+fn playing(root: &Root, place: i64, spot: &SharedString, cx: &mut Context<Root>) -> Option<AnyElement> {
     let clips = &root.games.clips;
-    if clips.over != Some(place) {
+    // (A hidden shot names the game alone.)
+    if clips.over.as_ref().is_none_or(|(p, s)| *p != place || (s != spot && !s.is_empty())) {
         return None;
     }
     // The watch runs while the mouse is said to be on the game, clip here or not: a "mouse came" with the mouse
@@ -190,10 +200,10 @@ pub fn playing(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<AnyEle
     };
     let (hit, pending, sure, seen, this) = (clips.hit.clone(), clips.pending.clone(), clips.sure.clone(), clips.seen.clone(), cx.entity().downgrade());
     let at = crate::shell::parts::here();
+    let mine = clips.over.clone();
     let watch = canvas(
         move |bounds, window, cx| {
-            // (A hidden shot rests on a tile with no mouse at all.)
-            if cfg!(feature = "shot") {
+            if no_mouse() {
                 return;
             }
             let mouse = window.mouse_position();
@@ -209,7 +219,7 @@ pub fn playing(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<AnyEle
                     let inside = hit.replace(false);
                     let first = !sure.replace(inside);
                     let _ = this.update(cx, |r, cx| {
-                        if r.games.clips.over != Some(place) {
+                        if r.games.clips.over != mine {
                             return;
                         }
                         if !inside {
@@ -245,14 +255,12 @@ pub fn sound_button(root: &Root, id: (&'static str, u64), cx: &mut Context<Root>
             .absolute()
             .top(px(8.))
             .right(px(8.))
-            .size(px(30.))
+            .size(px(crate::theme::H_M))
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
-            .bg(gpui_kit::hsla(0., 0., 0., 0.55))
             .cursor_pointer()
-            .hover(|d| d.bg(gpui_kit::hsla(0., 0., 0., 0.75)))
+            .child(crate::kit::picture_glass(crate::theme::H_M / 2.))
             .child(crate::kit::icon(if on { "volume" } else { "volumeOff" }, 16., gpui_kit::hsla(0., 0., 1., 0.95)))
             .tooltip(move |_, cx| cx.new(|_| crate::kit::Tip(tip.clone())).into())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -270,9 +278,11 @@ pub struct TileClip {
     pub hover: Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>,
 }
 
-pub fn tile_clip(root: &Root, place: i64, cx: &mut Context<Root>) -> TileClip {
+/// `spot`: which picture of the game it is, apart from every other on the page.
+pub fn tile_clip(root: &Root, place: i64, spot: impl Into<SharedString>, cx: &mut Context<Root>) -> TileClip {
     let at = crate::shell::parts::here();
-    TileClip { layer: playing(root, place, cx), hover: Box::new(cx.listener(move |r, over: &bool, _, cx| hover(r, place, *over, at, cx))) }
+    let spot = spot.into();
+    TileClip { layer: playing(root, place, &spot, cx), hover: Box::new(cx.listener(move |r, over: &bool, _, cx| hover(r, (place, spot.clone()), *over, at, cx))) }
 }
 
 /// A "mouse came onto the picture" with the mouse not on it as drawn: written to error.log (once a minute at most), so

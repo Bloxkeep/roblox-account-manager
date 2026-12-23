@@ -1,4 +1,4 @@
-// The form a launch flies up as (fly.rs): the game's picture behind ribbed glass, and a tube with four stations the
+// The form a launch flies up as (fly.rs): the game's picture behind ribbed glass, and a tube with the stations the
 // launch runs through (signed in, Roblox open, a server found, in the game). A station fills as its part is done, and
 // the glass clears as far as the launch got; in the game, the whole picture is clear. Every step is one the core saw
 // done (state › launchSteps); between two of them the liquid creeps on at the pace the same game took last time, and
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bk_base::base::Stamp;
-use bk_base::state::{LaunchStepDto, LaunchStepsDto};
+use bk_base::state::{LaunchStepDto, LaunchStepsDto, LaunchWaitDto};
 
 use super::capsule::{Pill, Show};
 use super::fly::{Sp, clamp, mix, sm};
@@ -33,11 +33,12 @@ pub(super) const ROOM: f32 = 112.;
 const STAYS: f32 = 2.3;
 /// Where the stations stand along the tube, for a game and for Roblox's home screen (no server there); how long each
 /// part takes, before this PC has opened the game once; how much of the bar's small track each is.
-const MARKS: [f32; 4] = [0., 0.36, 0.70, 1.];
-const MARKS_HOME: [f32; 4] = [0., 0.5, 1., -1.];
-const TOOK: [f32; 4] = [1.2, 3.8, 1.7, 2.1];
-const PART: [f32; 4] = [0.12, 0.46, 0.18, 0.24];
-const PART_HOME: [f32; 4] = [0.15, 0.6, 0.25, 0.];
+const MARKS: [f32; 5] = [0., 0.25, 0.5, 0.75, 1.];
+const MARKS_HOME: [f32; 5] = [0., 0.5, 1., -1., -1.];
+const TOOK: [f32; 5] = [0.5, 0.7, 3.8, 1.7, 2.1];
+const TOOK_HOME: [f32; 5] = [1.2, 3.8, 2.1, 0., 0.];
+const PART: [f32; 5] = [0.06, 0.08, 0.44, 0.18, 0.24];
+const PART_HOME: [f32; 5] = [0.15, 0.6, 0.25, 0., 0.];
 /// How many games' times are remembered (ui-prefs "launchTook").
 const KEPT: usize = 40;
 
@@ -60,9 +61,9 @@ pub(super) enum Step {
 struct Pour {
     front: Sp,
     zoom: Sp,
-    fill: [Sp; 4],
-    pop: [Sp; 4],
-    hit: [bool; 4],
+    fill: [Sp; 5],
+    pop: [Sp; 5],
+    hit: [bool; 5],
     waves: Vec<(f32, Instant, f32)>,
     time: f32,
     bad: f32,
@@ -70,7 +71,9 @@ struct Pour {
     flow: f32,
     tick: Sp,
     /// How far each part has got (0 to 1).
-    f: [f32; 4],
+    f: [f32; 5],
+    /// The ring that turns round the station waited at: which one, and how much of it shows.
+    spin: (usize, f32),
     ended: Option<Instant>,
     /// The step taken last, and when it began.
     step: Step,
@@ -84,16 +87,17 @@ impl Pour {
         Self {
             front: s(0.55, 0.10),
             zoom: s(0.95, 0.12),
-            fill: [s(0.62, 0.30); 4],
-            pop: [s(0.50, 0.45); 4],
-            hit: [false; 4],
+            fill: [s(0.62, 0.30); 5],
+            pop: [s(0.50, 0.45); 5],
+            hit: [false; 5],
             waves: Vec::new(),
             time: 0.,
             bad: 0.,
             clear: 0.,
             flow: 1.,
             tick: s(0.42, 0.34),
-            f: [0.; 4],
+            f: [0.; 5],
+            spin: (0, 0.),
             ended: None,
             step: Step::Wait,
             since: Instant::now(),
@@ -109,13 +113,15 @@ pub(super) struct Item {
     row: LaunchStepDto,
     pour: Pour,
     /// How long each part and the whole took last time this game was opened here.
-    before: Option<[f32; 5]>,
+    before: Option<[f32; 6]>,
     kept: bool,
 }
 
-/// How far past the way's seen moments an account is.
+/// How far past the way's seen moments an account is. A game's stations: Roblox's human check, signed in, Roblox open, a
+/// server, in the game; the home screen's: signed in, Roblox open, its screen (Roblox checks no join there).
 fn step_of(r: &LaunchStepDto) -> Step {
     let home = r.game.is_none();
+    let first = usize::from(!home);
     match r.failed.as_deref() {
         Some("stopped") => return Step::Stopped,
         Some(_) => return Step::Bad,
@@ -124,11 +130,13 @@ fn step_of(r: &LaunchStepDto) -> Step {
     if r.done.is_some() {
         Step::Done
     } else if r.server.is_some() && !home {
-        Step::At(3)
+        Step::At(4)
     } else if r.app.is_some() {
-        Step::At(2)
+        Step::At(first + 2)
     } else if r.ticket.is_some() {
-        Step::At(1)
+        Step::At(first + 1)
+    } else if r.checked.is_some() {
+        Step::At(first)
     } else if r.from.is_some() {
         Step::At(0)
     } else {
@@ -150,12 +158,12 @@ impl Item {
         self.row.game.is_none()
     }
 
-    fn marks(&self) -> &'static [f32; 4] {
+    fn marks(&self) -> &'static [f32; 5] {
         if self.home() { &MARKS_HOME } else { &MARKS }
     }
 
     fn last_mark(&self) -> usize {
-        if self.home() { 2 } else { 3 }
+        if self.home() { 2 } else { 4 }
     }
 
     fn step(&self) -> Step {
@@ -173,8 +181,8 @@ impl Item {
             Step::At(k) => k,
             Step::Done => self.last_mark() + 1,
             Step::Bad | Step::Stopped => {
-                let r = &self.row;
-                if r.server.is_some() { 3 } else if r.app.is_some() { 2 } else if r.ticket.is_some() { 1 } else { 0 }
+                let (r, first) = (&self.row, usize::from(!self.home()));
+                if r.server.is_some() { 4 } else if r.app.is_some() { first + 2 } else if r.ticket.is_some() { first + 1 } else if r.checked.is_some() { first } else { 0 }
             }
         }
         .min(self.last_mark() + 1)
@@ -184,10 +192,11 @@ impl Item {
     fn at(&self, k: usize) -> Option<Stamp> {
         let r = &self.row;
         match (k, self.home()) {
-            (0, _) => r.ticket,
-            (1, _) => r.app,
-            (2, false) => r.server,
-            (3, false) | (2, true) => r.done,
+            (0, false) => r.checked,
+            (1, false) | (0, true) => r.ticket,
+            (2, false) | (1, true) => r.app,
+            (3, false) => r.server,
+            (4, false) | (2, true) => r.done,
             _ => None,
         }
     }
@@ -228,11 +237,11 @@ impl Item {
     /// What this game took is kept for its next launch.
     fn keep_times(&self) {
         let Some(whole) = self.secs() else { return };
-        let mut t = [0.; 5];
+        let mut t = [0.; 6];
         for (k, t) in t.iter_mut().enumerate().take(self.last_mark() + 1) {
             *t = self.part_took(k).unwrap_or(0.);
         }
-        t[4] = whole;
+        t[5] = whole;
         let key = key_of(&self.row).to_string();
         let mut all = crate::prefs::get("launchTook").and_then(|v| v.as_array().cloned()).unwrap_or_default();
         all.retain(|v| v.get(0).and_then(Value::as_str) != Some(key.as_str()));
@@ -261,13 +270,13 @@ impl Item {
         let (bad, stopped, done) = (step == Step::Bad, step == Step::Stopped, step == Step::Done);
         let halted = bad || stopped;
         let a = now.duration_since(p.since).as_secs_f32();
-        for k in 0..4 {
+        for k in 0..5 {
             let to = if k < parts {
                 1.
             } else if k == parts && halted {
                 0.55
             } else if step == Step::At(k) {
-                let whole = before.map(|b| b[k]).filter(|t| *t > 0.3).unwrap_or(TOOK[if home && k == 2 { 3 } else { k }]);
+                let whole = before.map(|b| b[k]).filter(|t| *t > 0.3).unwrap_or(if home { TOOK_HOME[k] } else { TOOK[k] });
                 if k == 0 { sm(0., whole, a) } else { 0.86 * (1. - (-2.6 * (a - 0.28).max(0.) / whole).exp()) }
             } else {
                 0.
@@ -278,7 +287,7 @@ impl Item {
         let n = (dt * 480.).ceil().max(1.) as usize;
         let dt1 = dt / n as f32;
         for _ in 0..n {
-            p.front.to = if done { 1. } else if parts > 0 { mix(marks[parts - 1], marks[parts.min(last)], p.f[parts.min(3)]) } else { 0. };
+            p.front.to = if done { 1. } else if parts > 0 { mix(marks[parts - 1], marks[parts.min(last)], p.f[parts.min(4)]) } else { 0. };
             p.front.step(dt1);
             // A station takes the liquid when the front has reached it; that sends a wave through the picture.
             for i in 0..=last {
@@ -302,6 +311,12 @@ impl Item {
         let near = |v: &mut f32, to: f32, over: f32| *v += (to - *v) * (1. - (-dt / over).exp());
         near(&mut p.flow, if halted { 0. } else { 1. }, 0.25);
         near(&mut p.bad, if bad { 1. } else { 0. }, 0.12);
+        // (From one station to the next it goes out, and comes in there.)
+        let at = if let Step::At(k) = step { Some(k) } else { None };
+        near(&mut p.spin.1, if at == Some(p.spin.0) && crate::kit::looping() { 1. } else { 0. }, 0.12);
+        if let Some(k) = at.filter(|k| *k != p.spin.0 && p.spin.1 < 0.06) {
+            p.spin.0 = k;
+        }
         near(&mut p.clear, if p.ended.is_some_and(|t| now.duration_since(t).as_secs_f32() > 0.10) { 1. } else { 0. }, 0.24);
         p.time += dt * p.flow;
         p.waves.retain(|(_, at, _)| now.duration_since(*at).as_secs_f32() < 2.6);
@@ -338,6 +353,8 @@ impl Item {
         }
         let good = p.hit.iter().rposition(|h| *h).map_or(0., |i| marks[i].max(0.));
         let v = p.front.v;
+        let filled = |i: usize| clamp(p.fill[i].x, 0., 1.05);
+        let popped = |i: usize| clamp(p.pop[i].x, -0.15, 0.3);
         LiquidLook {
             opacity: 1.,
             size: [w, h],
@@ -351,9 +368,11 @@ impl Item {
             tube: [a - half, b + half, y],
             bad: p.bad,
             waves,
-            marks: *marks,
-            fills: std::array::from_fn(|i| clamp(p.fill[i].x, 0., 1.05)),
-            pops: std::array::from_fn(|i| clamp(p.pop[i].x, -0.15, 0.3)),
+            marks: std::array::from_fn(|i| marks[i]),
+            fills: std::array::from_fn(filled),
+            pops: std::array::from_fn(popped),
+            fifth: [marks[4], filled(4), popped(4), marks[p.spin.0].max(0.)],
+            spin: p.spin.1,
             station,
             good_until: mix(a, b, good) + station,
             clear: p.clear,
@@ -377,21 +396,26 @@ fn look_place(g: &bk_base::state::GameDto) -> i64 {
     if g.start_place_id > 0 { g.start_place_id } else { g.place_id }
 }
 
-fn took(key: i64) -> Option<[f32; 5]> {
+fn took(key: i64) -> Option<[f32; 6]> {
     let all = crate::prefs::get("launchTook")?;
-    let key = key.to_string();
+    let (home, key) = (key == 0, key.to_string());
     let t = all.as_array()?.iter().find(|v| v.get(0).and_then(Value::as_str) == Some(key.as_str()))?.get(1)?.as_array()?;
-    let mut out = [0.; 5];
-    for (o, v) in out.iter_mut().zip(t) {
-        *o = v.as_f64()? as f32;
-    }
-    Some(out)
+    let t: Vec<f32> = t.iter().map(|v| v.as_f64().map(|v| v as f32)).collect::<Option<_>>()?;
+    Some(match t[..] {
+        // (Kept before the check had a station of its own: signing in took both.)
+        [sign_in, app, server, done, whole] if !home => [sign_in * 0.4, sign_in * 0.6, app, server, done, whole],
+        [sign_in, app, done, _, whole] => [sign_in, app, done, 0., 0., whole],
+        [a, b, c, d, e, whole] => [a, b, c, d, e, whole],
+        _ => return None,
+    })
 }
 
 /// A launch as its form shows it.
 pub(super) struct Launch {
     n: u64,
     began: Stamp,
+    /// What the next account waits for, between two accounts.
+    wait: Option<LaunchWaitDto>,
     pub items: Vec<Item>,
     ended: Option<Instant>,
     took: f32,
@@ -414,7 +438,7 @@ impl Launch {
                 }
             }
         }
-        Self { n: steps.n, began: steps.began, items, ended: None, took: 0., page: 0, paged: false, second: -1, leave_asked: false }
+        Self { n: steps.n, began: steps.began, wait: steps.wait.clone(), items, ended: None, took: 0., page: 0, paged: false, second: -1, leave_asked: false }
     }
 
     /// Whether this launch is of accounts already shown here that didn't get in: tried again, in the same form.
@@ -444,6 +468,7 @@ impl Launch {
     /// The core's record as it is now.
     pub fn follow(&mut self, steps: &LaunchStepsDto) {
         let mine = steps.n == self.n;
+        self.wait = steps.wait.clone().filter(|_| mine);
         self.items.retain_mut(|it| {
             match steps.rows.iter().find(|r| r.id == it.id) {
                 Some(r) if r.skipped && mine => return false,
@@ -685,6 +710,30 @@ fn tick(size: f32, grown: f32) -> Div {
         .child(div().size(px(s)).rounded_full().bg(c(DONE)).flex().items_center().justify_center().when(s > 4., |d| d.child(icon("check", s * 0.52, hsla(0.39, 0.6, 0.08, 1.)))))
 }
 
+/// The wait between two accounts: its seconds left in a ring that empties, or a turning mark when no one can say how
+/// long it will be.
+fn wait_mark(w: &LaunchWaitDto) -> AnyElement {
+    const SIZE: f32 = 34.;
+    let white = |a: f32| hsla(0., 0., 1., a);
+    let Some(until) = w.until.filter(|t| w.whole > 0 && *t > Stamp::utc_now()) else { return spinner(20., white(0.92)) };
+    let whole = w.whole as f32;
+    let left = secs(Stamp::utc_now(), until).min(whole);
+    let words = (left.ceil() as i64).to_string();
+    div()
+        .relative()
+        .size(px(SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(div().absolute().inset_0().child(crate::motion::here(move |b, _, window, _| {
+            let left = secs(Stamp::utc_now(), until).min(whole);
+            paint_ring(b, left / whole, 2.5, white(0.95), white(0.2), window);
+            left > 0.
+        }).size_full()))
+        .child(div().text_size(px(if words.len() > 2 { 11.5 } else { 14. })).font_weight(FontWeight::BOLD).text_color(white(1.)).child(words))
+        .into_any_element()
+}
+
 fn decimal(v: f32) -> String {
     crate::lang::cur().decimal(&format!("{v:.1}"))
 }
@@ -826,20 +875,49 @@ impl Root {
         (long, short)
     }
 
+    /// How Roblox's human check of its join goes, before Roblox opens or held in its window.
+    fn check_words(&self, it: &Item) -> String {
+        let held = it.row.note.as_deref() == Some("challenged");
+        self.tr(match it.row.check.as_deref() {
+            Some("auto") => "lf.check.auto",
+            Some("yours") => "lf.check.yours",
+            Some("asked") => "act.botCheck",
+            _ if held => "act.botCheck",
+            _ => "lf.check.ask",
+        })
+    }
+
+    /// What the next account waits for, in a line.
+    fn wait_words(&self, w: &LaunchWaitDto, cx: &App) -> String {
+        let key = match w.why.as_str() {
+            "delay" => "lf.wait.delay",
+            "window" => "lf.wait.window",
+            "join" => "lf.wait.join",
+            "ram" => "lf.wait.ram",
+            _ => "lf.wait",
+        };
+        self.i18n.tv(key, &[("name", &self.launch_name(&w.after, cx))])
+    }
+
     /// Where an account is, in a line.
     fn launch_words(&self, it: &Item, row: bool, cx: &App) -> String {
         match it.row.note.as_deref() {
             Some("full") if !it.over() => return self.tr("act.serverFull"),
-            Some("challenged") if !it.over() => return self.tr("act.botCheck"),
+            Some("challenged") if !it.over() => return self.check_words(it),
+            Some("update") if !it.over() => return self.tr("lf.update"),
+            Some("download") if !it.over() => return self.tr("lf.download"),
             _ => {}
         }
         let region = self.launch_region(it);
+        // (Counted from signing in on: the home screen's first.)
+        let from_sign_in = |k: usize| (k + usize::from(it.home())).checked_sub(1);
         match it.step() {
             Step::Wait => self.tr("lf.wait"),
-            Step::At(0) => self.tr("lf.signIn"),
-            Step::At(1) => self.tr("lf.roblox"),
-            Step::At(2) if it.home() => self.tr("lf.toHome"),
-            Step::At(2) => self.tr("lf.server"),
+            Step::At(k) if from_sign_in(k).is_none() => self.check_words(it),
+            Step::At(k) if from_sign_in(k) == Some(0) => self.tr("lf.signIn"),
+            Step::At(k) if from_sign_in(k) == Some(1) => self.tr("lf.roblox"),
+            Step::At(_) if it.home() => self.tr("lf.toHome"),
+            Step::At(3) => self.tr("lf.server"),
             Step::At(_) => region.map_or_else(|| self.tr("lf.join"), |r| self.i18n.tv("lf.joinAt", &[("place", &r)])),
             Step::Done if it.home() => self.tr("lf.inHome"),
             Step::Done if row => {
@@ -1047,7 +1125,9 @@ impl Root {
         let on_form = |x: f32, y: f32| (w / 2. + (x - form.0 / 2.) * fit - ox, h / 2. + (y - form.1 / 2.) * fit - oy);
         let marks = it.marks();
         let last = it.last_mark();
-        let (icons, names): (&[&str], &[&str]) = if it.home() { (&["key", "roblox", "home"], &["lf.s.signIn", "lf.s.roblox", "lf.s.home"]) } else { (&["key", "roblox", "server", "play"], &["lf.s.signIn", "lf.s.roblox", "lf.s.server", "lf.s.game"]) };
+        let (icons, names): (&[&str], &[&str]) = if it.home() { (&["key", "roblox", "home"], &["lf.s.signIn", "lf.s.roblox", "lf.s.home"]) } else { (&["shieldCheck", "key", "roblox", "server", "play"], &["lf.s.check", "lf.s.signIn", "lf.s.roblox", "lf.s.server", "lf.s.game"]) };
+        // (Roblox's check met later, in its window: the station waited at says so.)
+        let held = |k: usize| it.row.note.as_deref() == Some("challenged") && step == Step::At(k);
         let region = self.launch_region(it);
         let short = if bad { self.launch_why(it).1 } else { String::new() };
         let mut stations = div().absolute().inset_0();
@@ -1060,23 +1140,27 @@ impl Root {
             let size = 15. * fit * (1. + p.pop[k].x * 1.5);
             let tone = if no { white(1.) } else if hit && f > 0.5 { hsla(0.6, 0.48, 0.085, 1.) } else { white(1.) };
             let strong = inside * (0.55 + 0.45 * f.max(if no { 1. } else { 0. })) * if k == last { 1. - sm(0., 0.5, p.tick.x) } else { 1. };
-            stations = stations.child(div().absolute().left(px(x - size / 2.)).top(px(y - size / 2.)).opacity(strong).child(icon(if no { "x" } else { icons[k] }, size, tone)));
+            stations = stations.child(div().absolute().left(px(x - size / 2.)).top(px(y - size / 2.)).opacity(strong).child(icon(if no { "x" } else if held(k) { "shieldCheck" } else { icons[k] }, size, tone)));
             if k == last && p.tick.x > 0.01 {
                 stations = stations.child(div().absolute().left(px(x - 18.)).top(px(y - 18.)).child(tick(36., p.tick.x)));
             }
             let lit = hit || no || (!halted && matches!(step, Step::At(s) if s >= k));
-            let title = if k == 2 && !it.home() && hit { region.clone().unwrap_or_else(|| self.tr(names[k])) } else { self.tr(names[k]) };
+            let title = if held(k) { self.tr("lf.s.check") } else if k == 3 && hit { region.clone().unwrap_or_else(|| self.tr(names[k])) } else { self.tr(names[k]) };
             let under = if no {
                 short.clone()
+            } else if hit && k == 0 && it.row.check.as_deref() == Some("none") {
+                self.tr("lf.check.none")
+            } else if hit && k == 0 && it.row.check.as_deref() == Some("solved") {
+                self.tr("lf.check.solved")
             } else if hit {
                 it.part_took(k).map(|t| self.i18n.tv("set.seconds", &[("n", &decimal(t))])).unwrap_or_default()
             } else if k == last && !halted {
-                it.before.filter(|b| b[4] > 0.5).map(|b| self.i18n.tv("lf.lastTime", &[("n", &(b[4].round() as i64).to_string())])).unwrap_or_default()
+                it.before.filter(|b| b[5] > 0.5).map(|b| self.i18n.tv("lf.lastTime", &[("n", &(b[5].round() as i64).to_string())])).unwrap_or_default()
             } else {
                 String::new()
             };
             let tone = if no { c(BAD_WORDS) } else { white(1.) };
-            let wide = if it.home() { 170. } else { 150. };
+            let wide = if it.home() { 170. } else if k == 0 || k == last { 96. } else { 112. };
             let left = if k == 0 { 40. - 16. } else if k == last { 560. - wide + 16. } else { 40. + 520. * marks[k] - wide / 2. };
             stations = stations.child(
                 show.on(3, div())
@@ -1193,7 +1277,7 @@ impl Root {
                 .items_center()
                 .gap(px(4.))
                 .child(no_pick(IconButton::new("lf-prev", "chevronLeft").size(28.).round().tip(self.tr("rx.prev")).disabled(page == 0).on_click(turn(page.saturating_sub(1)))))
-                .child(div().min_w(px(34.)).text_center().text_size(px(12.5)).text_color(ca(TEXT, 0.7)).child(format!("{}/{pages}", page + 1)))
+                .child(div().min_w(px(34.)).text_center().text_size(px(12.5)).text_color(super::fly::quiet()).child(format!("{}/{pages}", page + 1)))
                 .child(no_pick(IconButton::new("lf-next", "chevronRight").size(28.).round().tip(self.tr("rx.next")).disabled(page + 1 >= pages).on_click(turn((page + 1).min(pages - 1)))))
         });
         let head = show
@@ -1209,7 +1293,7 @@ impl Root {
                     .min_w_0()
                     .flex_1()
                     .child(div().text_size(px(19.)).line_height(px(23.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).truncate().child(title))
-                    .child(div().mt(px(3.)).text_size(px(12.5)).text_color(ca(TEXT, 0.62)).truncate().child(sub)),
+                    .child(div().mt(px(3.)).text_size(px(12.5)).text_color(super::fly::quiet()).truncate().child(sub)),
             )
             .children(pager)
             .when(!over, |d| d.child(no_pick(key("lf-stop", None, &self.tr("lf.stopRest"), Look::Plain, None, cx.listener(|r, _, _, cx| r.launch_cancel(cx))))));
@@ -1222,7 +1306,8 @@ impl Root {
             let it = &l.items[i];
             let step = it.step();
             let (is_bad, id) = (step == Step::Bad, it.id.clone());
-            let words = self.launch_words(it, true, cx);
+            let wait = l.wait.as_ref().filter(|w| step == Step::Wait && w.id == it.id);
+            let words = wait.map_or_else(|| self.launch_words(it, true, cx), |w| self.wait_words(w, cx));
             let whole: SharedString = words.clone().into();
             let fresh = sm(0., 0.26, now.duration_since(it.pour.since).as_secs_f32());
             let last = {
@@ -1231,6 +1316,8 @@ impl Root {
                     d.opacity(fresh).child(no_pick(key(("lf-again", i), None, &self.tr("pw.retry"), Look::Main, None, cx.listener(move |r, _, _, cx| r.launch_retry(&id, cx))).when(launching, |d| d.opacity(0.5))))
                 } else if step == Step::Done && it.pour.tick.to > 0. {
                     d.child(tick(30., it.pour.tick.x))
+                } else if let Some(w) = wait {
+                    d.child(wait_mark(w))
                 } else {
                     d.when_some(it.secs().filter(|_| step != Step::Stopped), |d, s| d.child(div().text_size(px(21.)).font_weight(FontWeight::BOLD).text_color(white(1.)).child(self.i18n.tv("set.seconds", &[("n", &(s as i64).to_string())]))))
                 }

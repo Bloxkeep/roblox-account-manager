@@ -599,9 +599,12 @@
   });
   // The steps each account of a launch goes through (state › launchSteps), as the app reads them in Roblox's log: each
   // is opened once the one before it has Roblox up. ?lsbad=1,3: those (from 0) don't get in, each in its own way.
-  // ?lsslow=4: that many times slower.
+  // ?lsslow=4: that many times slower. ?lscheck=0,2: Roblox asks those for a captcha, solved by Bloxkeep; ?lsyours=1: for
+  // one that waits for the person. ?lshold=update (or download): what holds the first one before it.
   let launchSteps = null, launchOpen = false, launchRun = 0;
   const lsBad = (params.get('lsbad') || '').split(',').filter(Boolean).map(Number), lsSlow = Number(params.get('lsslow')) || 1;
+  const lsWho = k => (params.get(k) || '').split(',').filter(Boolean).map(Number), lsCheck = lsWho('lscheck'), lsYours = lsWho('lsyours');
+  const lsWait = (params.get('lswait') || '').split(',').filter(Boolean);
   async function openSteps(ids, place, say) {
     const run = ++launchRun, game = place ? { ...g(games[place] ? place : 2753915549), startPlaceId: place } : null;
     const kept = (launchSteps?.rows || []).filter(r => r.from && !r.done && !r.failed && !ids.includes(r.id));
@@ -617,7 +620,15 @@
       row.from = at();
       say(acc);
       push();
-      await step(1100, 'ticket');
+      if (i === 0 && params.has('lshold')) { row.note = params.get('lshold'); push(); await step(1500, 'x', { note: null }); }
+      if (game) {
+        const asked = lsCheck.includes(i) || lsYours.includes(i);
+        row.check = 'ask';
+        push();
+        await step(500, asked ? 'x' : 'checked', { check: asked ? (lsYours.includes(i) ? 'yours' : 'auto') : 'none' });
+        if (asked) await step(3600, 'checked', { check: 'solved' });
+      }
+      await step(700, 'ticket');
       await step(3300 + i * 170, 'app');
       up();
       const how = first && lsBad.includes(i) ? ['closed', 'disconnected', 'start', 'signedout'][lsBad.indexOf(i) % 4] : '';
@@ -636,7 +647,15 @@
     };
     for (let i = 0; i < ids.length && run === launchRun && !steps.stopped; i++) {
       const row = steps.rows.find(r => r.id === ids[i]);
+      const next = steps.rows.find(r => r.id === ids[i + 1]);
+      // ?lswait=delay,window,join,ram: what each account after the first waits for, 5 s each.
+      const why = next && lsWait[i % (lsWait.length || 1)];
+      const waits = (after, w, until) => { steps.wait = { id: next.id, after, why: w, until, whole: until ? 8 : 0 }; push(); };
+      if (why === 'delay') waits(row.id, why, new Date(Date.now() + 8000 * lsSlow).toISOString());
       await new Promise(up => go(row, i, up));
+      if (why === 'delay') await pause(Math.max(0, new Date(steps.wait.until) - Date.now()) / lsSlow);
+      else if (why) { waits(row.id, why, null); await pause(4000); }
+      steps.wait = null;
       await pause(250);
     }
     launchOpen = false;

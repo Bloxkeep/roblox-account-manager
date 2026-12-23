@@ -98,7 +98,7 @@ pub(super) fn add_box(root: &Root, _a: &Avatar, w: f32, counts: Div, cx: &mut Co
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .rounded(px(R_M))
+                    .rounded(px(R_S))
                     .when(busy, |d| d.opacity(0.5))
                     .child(div().size(px(32.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Contain))))
                     .child(div().flex_1().min_w_0().text_size(px(T_M)).truncate().child(o.name.clone()))
@@ -114,13 +114,13 @@ pub(super) fn add_box(root: &Root, _a: &Avatar, w: f32, counts: Div, cx: &mut Co
                     })
                     .into_any_element()
             });
-            Some(div().p(px(4.)).rounded(px(R_M)).border_1().border_color(c(LINE)).bg(c(RAISED)).flex().flex_col().children(rows).into_any_element())
+            Some(div().p(px(4.)).rounded(px(R_L)).border_1().border_color(c(LINE)).bg(c(RAISED)).flex().flex_col().children(rows).into_any_element())
         }
     };
     div()
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(div().flex().flex_wrap().items_center().gap(px(12.)).child(div().w(px(w)).child(field(e, Some("plus")).h(px(34.)))).child(counts))
+        .child(div().flex().flex_wrap().items_center().gap(px(12.)).child(div().w(px(w)).child(field(e, Some("plus")))).child(counts))
         .when_some(below, |d, b| d.child(div().w(px(w)).child(b)))
 }
