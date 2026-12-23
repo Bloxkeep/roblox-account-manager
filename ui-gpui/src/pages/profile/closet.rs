@@ -218,7 +218,7 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
             cx.notify();
         }))
     })).child(flow_to());
-    let search = div().flex().items_center().gap(px(12.)).child(chips).child(div().flex_1()).child(div().w(px((right_w - 300.).clamp(180., 300.))).child(field(&root.pf_closet_q, Some("search"))));
+    let search = div().flex().items_center().gap(px(12.)).child(chips).child(div().flex_1()).child(div().w(px((right_w - 300.).clamp(180., 300.))).child(field(&root.pf_closet_q, Some("search")).h(px(H_M))));
 
     let cols = ((right_w + GAP) / (150. + GAP)).floor().max(2.);
     let tile_w = ((right_w - GAP * (cols - 1.)) / cols).floor();
@@ -353,13 +353,13 @@ fn whose(roblox: bool) -> AnyElement {
         .left(px(6.))
         .top(px(6.))
         .h(px(20.))
-        .px(px(7.))
+        .px(px(6.))
         .flex()
         .items_center()
         .gap(px(4.))
-        .rounded(px(6.))
+        .rounded(px(R_XS))
         .bg(hsla(0., 0., 0., 0.62))
-        .text_size(px(11.))
+        .text_size(px(T_XS))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(on_glass(0.92))
         .when(roblox, |d| d.child(icon("roblox", 11., on_glass(0.92))))
@@ -378,13 +378,13 @@ fn tag(sign: &'static str, words: String) -> Div {
     div()
         .absolute()
         .h(px(20.))
-        .px(px(7.))
+        .px(px(6.))
         .flex()
         .items_center()
         .gap(px(4.))
-        .rounded(px(6.))
+        .rounded(px(R_XS))
         .bg(hsla(0., 0., 0., 0.62))
-        .text_size(px(11.))
+        .text_size(px(T_XS))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(white)
         .child(icon(sign, 11., white))

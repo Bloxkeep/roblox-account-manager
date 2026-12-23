@@ -108,13 +108,13 @@ pub fn button(root: &Root, all: &[AccountDto], cx: &mut Context<Root>) -> Div {
 pub fn bar_button(root: &Root, compact: bool, cx: &mut Context<Root>) -> Div {
     let open = root.acc_drop == Some(BAR);
     let trigger = if compact {
-        IconButton::new("bar-group-btn", "folder").size(32.).selected(open).tip(root.tr("grp.tip")).on_click(flip(BAR, cx)).into_any_element()
+        IconButton::new("bar-group-btn", "folder").size(H_L).selected(open).tip(root.tr("grp.tip")).on_click(flip(BAR, cx)).into_any_element()
     } else {
         Button::new("bar-group-btn", root.tr("grp.label")).icon("folder").quiet().on_click(flip(BAR, cx)).into_any_element()
     };
     let mut wrap = div().relative().flex_none().child(trigger);
     if pop_alive(BAR, open) {
-        wrap = wrap.child(popup(PopAt::AboveRight(38.), "bar-group-pop", open, panel(root, BAR, false, cx)));
+        wrap = wrap.child(popup(PopAt::AboveRight(H_L + 6.), "bar-group-pop", open, panel(root, BAR, false, cx)));
     }
     wrap
 }
@@ -134,7 +134,7 @@ fn panel(root: &Root, key: &'static str, filter: bool, cx: &mut Context<Root>) -
         .occlude()
         .w(px(300.))
         .p(px(8.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .bg(c(RAISED))
         .border_1()
         .border_color(c(LINE))
@@ -218,7 +218,7 @@ fn panel(root: &Root, key: &'static str, filter: bool, cx: &mut Context<Root>) -
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().min_w_0().child(field(&root.group_box, Some("folder")).h(px(36.))))
-            .child(Button::new(if key == TOOL { "acc-group-add" } else { "bar-group-add" }, root.tr("tag.add")).small().primary().disabled(!typed).on_click(cx.listener(|r, _, _, cx| add(r, cx)))),
+            .child(div().flex_1().min_w_0().child(field(&root.group_box, Some("folder"))))
+            .child(Button::new(if key == TOOL { "acc-group-add" } else { "bar-group-add" }, root.tr("tag.add")).primary().disabled(!typed).on_click(cx.listener(|r, _, _, cx| add(r, cx)))),
     )
 }

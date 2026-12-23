@@ -414,7 +414,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     } else {
         crate::pages::friends::signed(root).is_some_and(|(_, user, _)| o.things.get(&(user, o.shelf)).is_some_and(|s| s.reading))
     };
-    let refresh = IconButton::new("own-refresh", "refresh").size(34.).tip(root.tr("own.refresh")).disabled(reading).on_click(cx.listener(|r, _, _, cx| {
+    let refresh = IconButton::new("own-refresh", "refresh").size(H_M).tip(root.tr("own.refresh")).disabled(reading).on_click(cx.listener(|r, _, _, cx| {
         if r.owned.shelf == 0 {
             load(r, true, cx);
         } else if let Some((_, user, _)) = crate::pages::friends::signed(r) {
@@ -558,12 +558,12 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
     let ended: Vec<&OwnedServerRow> = all.iter().filter(|x| !x.active).collect();
     let shown: &Vec<&OwnedServerRow> = if o.ended { &ended } else { &running };
     let half = |id: &'static str, key: &str, count: usize, which: bool| {
-        segment(id, o.ended == which).h(px(28.)).px(px(12.)).gap(px(7.)).child(root.tr(key)).child(div().font_features(tnum()).opacity(0.6).child(count.to_string())).on_click(cx.listener(move |r, _, _, cx| {
+        segment(id, o.ended == which).h(px(H_S)).px(px(12.)).gap(px(7.)).child(root.tr(key)).child(div().font_features(tnum()).opacity(0.6).child(count.to_string())).on_click(cx.listener(move |r, _, _, cx| {
             r.owned.ended = which;
             cx.notify();
         }))
     };
-    let halves = (!all.is_empty()).then(|| div().relative().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(10.)).bg(c(INSET)).border_1().border_color(c(LINE)).child(flow_from("own-halves")).child(half("own-on", "own.running", running.len(), false)).child(half("own-off", "own.ended", ended.len(), true)).child(flow_to()));
+    let halves = (!all.is_empty()).then(|| div().relative().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).child(flow_from("own-halves")).child(half("own-on", "own.running", running.len(), false)).child(half("own-off", "own.ended", ended.len(), true)).child(flow_to()));
     // What they come to: how many renew, what that costs a month, and the next one due.
     let renewing: Vec<&&OwnedServerRow> = running.iter().filter(|x| x.renews && x.price > 0).collect();
     let monthly: i64 = renewing.iter().map(|x| x.price).sum();

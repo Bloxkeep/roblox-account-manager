@@ -994,7 +994,7 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                 .relative().child(crate::pages::games::island(root, cx))
                 .child(div().flex_1())
                 .when(viewer.is_some(), |d| {
-                    d.child(IconButton::new("in-refresh", "refresh").size(34.).busy(ib.reading[tab]).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| again(r, cx))))
+                    d.child(IconButton::new("in-refresh", "refresh").size(H_L).busy(ib.reading[tab]).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| again(r, cx))))
                 }),
         )
         .when(!(able.is_empty() || friends::nobody(root)), |d| d.child(div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("in-tabs")).children(tabs.into_iter().enumerate().map(|(i, (text, count))| {
@@ -1195,7 +1195,7 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
                         .gap(px(2.))
                         // In a group, who said it stands over their words.
                         .when(t.group && !mine, |d| d.child(div().px(px(4.)).text_size(px(T_S)).text_color(c(MUTED)).child(t.people.get(&l.sender).cloned().unwrap_or_default())))
-                        .child(div().px(px(14.)).py(px(9.)).rounded(px(R_L)).bg(if mine { tinted(RAISED, FACE, 0.2) } else { c(RAISED_2) }).text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT)).child(l.text.clone())),
+                        .child(div().px(px(14.)).py(px(8.)).rounded(px(R_L)).bg(if mine { tinted(RAISED, FACE, 0.2) } else { c(RAISED_2) }).text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT)).child(l.text.clone())),
                 )
             });
             div()
@@ -1218,7 +1218,7 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
                         .when(t.group, |d| {
                             d.child(
                                 IconButton::new("in-members", "users")
-                                    .size(32.)
+                                    .size(H_M)
                                     .when(ib.members, |b| b.filled())
                                     .tip(root.tr("in.members"))
                                     .on_click(cx.listener(|r, _, _, cx| {
@@ -1250,7 +1250,7 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
                                         .border_color(c(LINE))
                                         .when(ib.saying, |d| d.opacity(0.6))
                                         // (The picker opens above: the box is at the window's foot.)
-                                        .child(field(&root.chat_box, Some("message")).h(px(40.)).pl(px(14.)).pr(px(6.)).child(crate::pages::profile::emoji::corner(root, "chat", &root.chat_box, true, cx))),
+                                        .child(field(&root.chat_box, Some("message")).pl(px(14.)).pr(px(6.)).child(crate::pages::profile::emoji::corner(root, "chat", &root.chat_box, true, cx))),
                                 ),
                         )
                         .when(t.group && ib.members, |d| d.child(members(root, t, cx))),
@@ -1354,8 +1354,8 @@ fn composer(root: &Root, open: Option<&Talk>, cx: &mut Context<Root>) -> impl In
                 .flex_col()
                 .gap(px(10.))
                 .child(div().text_size(px(T_GROUP)).font_weight(FontWeight::SEMIBOLD).truncate().child(title))
-                .when(!adding, |d| d.child(field(&root.group_name, Some("edit")).h(px(40.)).px(px(14.))))
-                .child(field(&root.group_q, Some("search")).h(px(40.)).px(px(14.))),
+                .when(!adding, |d| d.child(field(&root.group_name, Some("edit")).px(px(14.))))
+                .child(field(&root.group_q, Some("search")).px(px(14.))),
         )
         .child(div().flex_1().min_h_0().child(picks))
         .child(
@@ -1398,7 +1398,7 @@ fn members(root: &Root, t: &Talk, cx: &mut Context<Root>) -> impl IntoElement {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(field(&root.group_name, Some("edit")).h(px(36.)).px(px(12.)))
+            .child(field(&root.group_name, Some("edit")))
             .child(
                 div()
                     .flex()
@@ -1416,7 +1416,7 @@ fn members(root: &Root, t: &Talk, cx: &mut Context<Root>) -> impl IntoElement {
             .items_center()
             .gap(px(6.))
             .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(t.name.clone()))
-            .child(IconButton::new("in-rename", "edit").size(28.).tip(root.tr("in.rename")).on_click(cx.listener(move |r, _, window, cx| {
+            .child(IconButton::new("in-rename", "edit").size(H_S).tip(root.tr("in.rename")).on_click(cx.listener(move |r, _, window, cx| {
                 let now = now.clone();
                 r.group_name.update(cx, |s, cx| s.set_value(now, window, cx));
                 r.inbox.renaming = true;
@@ -1439,7 +1439,7 @@ fn members(root: &Root, t: &Talk, cx: &mut Context<Root>) -> impl IntoElement {
                 d.child(if armed {
                     Button::new(("in-out-sure", i), root.tr("in.removeSure")).danger().small().disabled(ib.group_busy).on_click(cx.listener(move |r, _, _, cx| remove_member(r, who, cx))).into_any_element()
                 } else {
-                    IconButton::new(("in-out", i), "x").size(26.).tip(root.tr("in.remove")).on_click(cx.listener(move |r, _, _, cx| remove_member(r, who, cx))).into_any_element()
+                    IconButton::new(("in-out", i), "x").size(H_S).tip(root.tr("in.remove")).on_click(cx.listener(move |r, _, _, cx| remove_member(r, who, cx))).into_any_element()
                 })
             })
     }).collect::<Vec<_>>();
@@ -1504,7 +1504,7 @@ fn side(root: &Root, title: String, s: &TradeSide, cx: &mut Context<Root>) -> Di
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(5.))
+            .gap(px(6.))
             .text_size(px(T_M))
             .font_features(tnum())
             .text_color(c(if strong { TEXT } else { TEXT_2 }))
@@ -1675,7 +1675,7 @@ fn trade(root: &Root, i: usize, t: &Trade, list: usize, cx: &mut Context<Root>) 
 
 /// A row of a list in one card: a hairline above every row but the first.
 fn row(i: usize) -> Div {
-    div().px(px(18.)).py(px(13.)).when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
+    div().px(px(18.)).py(px(12.)).when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
 }
 
 /// Who something is from, round: their picture, or the first letter of their name.
@@ -1801,7 +1801,7 @@ fn body_line(k: usize, line: &str, cx: &mut Context<Root>) -> AnyElement {
             let shown = url.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").trim_end_matches('/').to_string();
             div().flex().child(
                 hot(SharedString::from(format!("in-url-{k}-{j}")))
-                    .h(px(34.))
+                    .h(px(H_L))
                     .max_w_full()
                     .px(px(14.))
                     .flex()
@@ -1928,7 +1928,7 @@ fn notice(root: &Root, i: usize, n: &Notice, times: usize, cx: &mut Context<Root
     let group: SharedString = format!("in-n-{i}").into();
     let x = dismiss.filter(|_| !n.id.is_empty()).map(|actions| {
         let nid = nid.clone();
-        div().opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).child(IconButton::new(("in-n-x", i), "x").size(28.).tip(root.tr("in.dismiss")).on_click(cx.listener(move |r, _, _, cx| {
+        div().opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).child(IconButton::new(("in-n-x", i), "x").size(H_S).tip(root.tr("in.dismiss")).on_click(cx.listener(move |r, _, _, cx| {
             cx.stop_propagation();
             notice_press(r, nid.clone(), sender, actions.clone(), cx)
         })))
@@ -2037,7 +2037,7 @@ fn times_pill(times: usize) -> Div {
     div()
         .flex_none()
         .h(px(20.))
-        .px(px(7.))
+        .px(px(8.))
         .flex()
         .items_center()
         .gap(px(2.))
@@ -2108,8 +2108,8 @@ fn robux_summary(root: &Root, list: &[Deal], cx: &mut Context<Root>) -> AnyEleme
         .map(|(w, n)| {
             div()
                 .px(px(10.))
-                .py(px(5.))
-                .rounded(px(R_M))
+                .py(px(6.))
+                .rounded(px(R_S))
                 .bg(c(RAISED_2))
                 .flex()
                 .items_center()

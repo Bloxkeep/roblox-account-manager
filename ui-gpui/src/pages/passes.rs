@@ -290,7 +290,7 @@ fn cart_bar(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
                         .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(i.game.clone())),
                 )
                 .child(state)
-                .child(IconButton::new(("cart-out", id as u64 as usize), "x").size(28.).disabled(cr.running.is_some()).tip(root.tr("cart.remove")).on_click(cx.listener(move |r, _, _, cx| {
+                .child(IconButton::new(("cart-out", id as u64 as usize), "x").size(H_S).disabled(cr.running.is_some()).tip(root.tr("cart.remove")).on_click(cx.listener(move |r, _, _, cx| {
                     change_cart(|l| l.retain(|x| x.pass.id != id));
                     r.passes.cart.armed = false;
                     cx.notify();
@@ -595,7 +595,7 @@ fn tile(root: &Root, i: usize, p: &Pass, w: f32, cx: &mut Context<Root>) -> impl
                         d.child(
                             div().absolute().top(px(8.)).right(px(8.)).child(
                                 IconButton::new(("pass-cart", i), if carted { "check" } else { "plus" })
-                                    .size(30.)
+                                    .size(H_M)
                                     .plate()
                                     .on(carted)
                                     .tip(root.tr(if carted { "cart.remove" } else { "cart.add" }))
@@ -749,7 +749,7 @@ fn detail(root: &Root, p: &Pass, cx: &mut Context<Root>) -> impl IntoElement {
             )
             .child(div().min_w(px(220.)).flex_1().flex().flex_col().gap(px(8.)).child(label("shop.owners")).child(have))
             .child(div().min_w(px(220.)).flex_1().flex().flex_col().gap(px(10.)).children(act).children(failed.map(|f| line(WARN, f))))
-            .child(IconButton::new(("pass-close", id as usize), "x").size(32.).tip(root.tr("common.close")).on_click(cx.listener(move |r, _, _, cx| {
+            .child(IconButton::new(("pass-close", id as usize), "x").size(H_M).tip(root.tr("common.close")).on_click(cx.listener(move |r, _, _, cx| {
                 open(r, id, cx);
                 cx.notify();
             })))

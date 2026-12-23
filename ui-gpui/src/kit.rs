@@ -654,8 +654,7 @@ impl RenderOnce for Button {
             Kind::Smoke if crate::theme::light() => ((c(RAISED), c(RAISED_2)), (ca(WHITE, 0.), ca(WHITE, 0.)), on_picture(1.)),
             Kind::Smoke => ((hsla(0., 0., 0.2, 1.), hsla(0., 0., 0.34, 1.)), (ca(WHITE, 0.), ca(WHITE, 0.)), on_picture(1.)),
         };
-        // (app.css .btn: 38 high, .sm 30, .big 48; the big one here is 44, on a picture.)
-        let h = if self.small { 30. } else if self.hero { 48. } else if self.big { 44. } else { 38. };
+        let h = if self.small { H_M } else if self.hero || self.big { H_XL } else { H_L };
         let bare = self.label.is_empty() && self.icon.is_some();
         let block = matches!(self.kind, Kind::Primary);
         let key = self.id.clone();
@@ -683,7 +682,8 @@ impl RenderOnce for Button {
             })
             .when_some(self.lead, |d, e| d.child(e))
             .when_some(self.icon, |d, i| d.child(icon(i, size, fg)))
-            .child(self.label)
+            // (An icon alone has no words after it: an empty one still took the row's gap, and pushed the icon left.)
+            .when(!self.label.is_empty(), |d| d.child(self.label))
             .when_some(self.icon_end, |d, i| d.child(icon(i, size - 2., fg)));
         if let Some(t) = self.tip {
             b = b.tooltip(move |_, cx| cx.new(|_| Tip(t.clone())).into());
@@ -718,7 +718,7 @@ pub fn text_w(cx: &App, s: &str, size: f32, bold: bool) -> f32 {
     if s.is_empty() {
         return 0.;
     }
-    let mut f = gpui_kit::font(FONT);
+    let mut f = gpui_kit::font(font_name());
     if bold {
         f.weight = FontWeight::BOLD;
     }
@@ -762,7 +762,7 @@ impl IconButton {
         Self {
             id: id.into(),
             icon,
-            size: 34.,
+            size: H_M,
             on: false,
             selected: false,
             filled: false,
@@ -1022,7 +1022,7 @@ impl RenderOnce for Check {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(5.))
+            .rounded(px(R_XS))
             .border_1()
             .child(tick)
             .with_spring("box", SpringAnimation::new(EASE).to(checked), move |d, p| {
@@ -1123,7 +1123,7 @@ impl RenderOnce for Segmented {
             |(i, (value, label))| {
                 let on = value == self.selected;
                 let f = f.clone();
-                segment(i, on).h(px(30.)).px(px(14.)).child(label)
+                segment(i, on).h(px(H_L - 8.)).px(px(14.)).child(label)
                     .when_some(f, move |d, f| d.on_click(move |_, w, cx| f(&value, w, cx)))
             },
         )).child(flow_to())
@@ -1134,10 +1134,10 @@ impl RenderOnce for Segmented {
 /// one is Bloxkeep's yellow with dark words: the row's one bright thing.
 pub fn segment(id: impl Into<ElementId>, on: bool) -> Hot {
     let id = id.into();
-    let h = hot(id.clone()).flex().flex_none().items_center().rounded(px(7.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD);
+    let h = hot(id.clone()).flex().flex_none().items_center().rounded(px(R_S - 2.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD);
     if on {
         let clear = ca(WHITE, 0.);
-        h.relative().tones(clear, clear).child(chosen_mark(id, 7.)).text_color(crate::theme::on_text())
+        h.relative().tones(clear, clear).child(chosen_mark(id, R_S - 2.)).text_color(crate::theme::on_text())
     } else {
         h.tones(ca(WHITE, 0.), ca(WHITE, 0.05)).text_color(c(TEXT_2)).cursor_pointer().hover(|d| d.text_color(c(TEXT)))
     }
@@ -1289,10 +1289,10 @@ fn flow_paint(key: &ElementId, row: Bounds<Pixels>, window: &mut Window) {
 /// words, the one bright thing in the row, the others' ground eases in under the mouse.
 pub fn chip(id: impl Into<ElementId>, on: bool) -> Hot {
     let id = id.into();
-    let h = hot(id.clone()).h(px(30.)).px(px(10.)).flex().flex_none().items_center().gap(px(7.)).rounded(px(9.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
+    let h = hot(id.clone()).h(px(H_M)).px(px(10.)).flex().flex_none().items_center().gap(px(7.)).rounded(px(R_S)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
     if on {
         let clear = ca(WHITE, 0.);
-        h.relative().tones(clear, clear).child(chosen_mark(id, 9.)).text_color(crate::theme::on_text())
+        h.relative().tones(clear, clear).child(chosen_mark(id, R_S)).text_color(crate::theme::on_text())
     } else {
         h.tones(ca(WHITE, 0.), ca(WHITE, 0.07)).text_color(c(TEXT_2)).hover(|d| d.text_color(c(TEXT)))
     }
@@ -1333,10 +1333,10 @@ pub fn chip_count(n: usize, on: bool) -> Div {
         .child(n.to_string())
 }
 
-/// A round choice among a few (a preset's server, a log's kind): the chosen one is ringed, the others' ground eases in
+/// A choice among a few, a [`chip`]'s shape on a faint ground (a preset's server, a log's kind): the chosen one is ringed, the others' ground eases in
 /// under the mouse. `live` is false for one that can't be picked now.
 pub fn pill(id: impl Into<ElementId>, on: bool, live: bool) -> Hot {
-    let h = hot(id).h(px(30.)).px(px(12.)).flex().flex_none().items_center().rounded_full().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).border_1();
+    let h = hot(id).h(px(H_M)).px(px(12.)).flex().flex_none().items_center().rounded(px(R_S)).text_size(px(T_M)).font_weight(FontWeight::MEDIUM).border_1();
     if on {
         h.tones(c(FACE), c(FACE_HI)).edge(ca(FACE, 0.), ca(FACE, 0.)).text_color(crate::theme::on_text())
     } else if live {
@@ -1352,7 +1352,7 @@ pub fn flow_pill(id: impl Into<ElementId>, on: bool, live: bool) -> Hot {
     let id = id.into();
     pill(id.clone(), on, live).when(on, |d| {
         let clear = ca(WHITE, 0.);
-        d.relative().tones(clear, clear).child(div().absolute().inset(px(-1.)).child(chosen_mark(id, 15.)))
+        d.relative().tones(clear, clear).child(div().absolute().inset(px(-1.)).child(chosen_mark(id, R_S)))
     })
 }
 
@@ -1365,7 +1365,7 @@ pub fn field(state: &Entity<InputState>, lead: Option<&'static str>) -> Field {
         state: state.clone(),
         lead,
         end: Vec::new(),
-        base: div().gap(px(8.)).h(px(38.)).px(px(12.)).flex().items_center().rounded(px(R_M)).bg(c(INSET)).border_1().border_color(ca(TEXT, FIELD_EDGE)).text_size(px(T_M)).text_color(c(TEXT)),
+        base: div().gap(px(8.)).h(px(H_L)).px(px(12.)).flex().items_center().rounded(px(R_M)).bg(c(INSET)).border_1().border_color(ca(TEXT, FIELD_EDGE)).text_size(px(T_M)).text_color(c(TEXT)),
     }
 }
 
@@ -1654,7 +1654,8 @@ fn glass_panes() -> (Hsla, Hsla) {
 
 /// A figure's or a block's own mark: its icon in its colour, on a ground faintly of that colour.
 pub fn mark_chip(name: &'static str, tone: u32, size: f32) -> Div {
-    div().size(px(size)).flex_none().rounded(px((size * 0.28).round())).bg(ca(tone, 0.13)).flex().items_center().justify_center().child(icon2(name, (size * 0.56).round(), c(TEXT), c(tone)))
+    let r = if size <= 22. { R_XS } else if size <= 40. { R_S } else { R_M };
+    div().size(px(size)).flex_none().rounded(px(r)).bg(ca(tone, 0.13)).flex().items_center().justify_center().child(icon2(name, (size * 0.56).round(), c(TEXT), c(tone)))
 }
 
 /// A state as a pill in its colour ("In game", "Banned").
@@ -1730,7 +1731,7 @@ pub fn progress(id: impl Into<ElementId>, part: f32, w: f32) -> Div {
 pub const SECTION_GAP: f32 = 32.;
 pub const GRID_GAP: f32 = 16.;
 /// The height of every control in a toolbar row (tool, view switch, Select all).
-pub const TOOL_H: f32 = 32.;
+pub const TOOL_H: f32 = H_M;
 
 /// A grid's columns: as many as fit with each at least `min` wide, and the width each then gets so a full row ends
 /// exactly where the room does. Sections that ask with the same `min` line up in the same columns.
@@ -2571,7 +2572,7 @@ pub const DIALOG_AUTH_W: f32 = 420.;
 /// A dialog in the web page's frame: no padding of GPUI Component's own (the head, body and foot bring theirs), and
 /// the head as its title. `close` is what the × does (the same as the dialog's Cancel or Close).
 pub fn framed(dialog: Dialog, title: impl Into<SharedString>, close_tip: impl Into<SharedString>, close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Dialog {
-    dialog.close_button(false).entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide).rounded(px(20.)).p_0().gap_0().title(dialog_head(title, close_tip, close))
+    dialog.close_button(false).entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide).rounded(px(R_HERO)).p_0().gap_0().title(dialog_head(title, close_tip, close))
 }
 
 /// Esc does what the dialog's × does, for one that may hold something typed: `close` closes it, or asks first.
@@ -2586,7 +2587,7 @@ pub fn esc_closes(dialog: Dialog, close: impl Fn(&mut Window, &mut App) + 'stati
 /// The sign-in dialog's frame (app.css .modal.auth): its title in the middle and no hairline under it, the × at the
 /// top right.
 pub fn framed_center(dialog: Dialog, title: impl Into<SharedString>, close_tip: impl Into<SharedString>, close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Dialog {
-    dialog.close_button(false).entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide).rounded(px(20.)).p_0().gap_0().title(
+    dialog.close_button(false).entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide).rounded(px(R_HERO)).p_0().gap_0().title(
         div()
             .w_full()
             .relative()
@@ -2658,7 +2659,7 @@ impl RenderOnce for DialogBody {
 
 /// A dialog's foot (.modal-foot): its buttons at the right, over a hairline. Put the buttons (or a row of them) in.
 pub fn dialog_foot() -> Div {
-    div().w_full().flex().items_center().justify_end().gap(px(10.)).px(px(24.)).pt(px(12.)).pb(px(16.)).rounded_b(px(20.)).bg(ca(TEXT,0.035))
+    div().w_full().flex().items_center().justify_end().gap(px(10.)).px(px(24.)).pt(px(12.)).pb(px(16.)).rounded_b(px(R_HERO)).bg(ca(TEXT,0.035))
 }
 
 /// Someone's face in a list (an account in a file, in the launch order): their picture, or their initials on a
@@ -2914,37 +2915,35 @@ pub fn ring(pct: f32, size: f32, width: f32, tone: Hsla) -> impl IntoElement {
 
 /// The same over a track of its own colour (the desktop widgets' glass).
 pub fn ring_on(pct: f32, size: f32, width: f32, tone: Hsla, track: Hsla) -> impl IntoElement {
-    let part = (pct / 100.).clamp(0., 1.);
-    canvas(
-        |_, _, _| (),
-        move |b, _, window, _| {
-            let r = (size - width) / 2.;
-            let (x0, y0) = (f32::from(b.origin.x) + size / 2., f32::from(b.origin.y) + size / 2.);
-            let at = |t: f32| {
-                let a = t * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-                point(px(x0 + r * a.cos()), px(y0 + r * a.sin()))
-            };
-            // An arc from one part of the ring to another, in halves (an arc of over half a turn draws wrong).
-            let arc = |window: &mut Window, to: f32, colour: Hsla| {
-                let to = to.min(0.9995);
-                let mut pb = PathBuilder::stroke(px(width));
-                pb.move_to(at(0.));
-                if to > 0.5 {
-                    pb.arc_to(point(px(r), px(r)), px(0.), false, true, at(0.5));
-                }
-                pb.arc_to(point(px(r), px(r)), px(0.), false, true, at(to));
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, colour);
-                }
-            };
-            arc(window, 1., track);
-            if part > 0.004 {
-                arc(window, part, tone);
-            }
-        },
-    )
-    .size(px(size))
-    .flex_none()
+    canvas(|_, _, _| (), move |b, _, window, _| paint_ring(b, pct / 100., width, tone, track, window)).size(px(size)).flex_none()
+}
+
+/// That ring painted in `b`, `part` of it (0 to 1) filled.
+pub fn paint_ring(b: Bounds<Pixels>, part: f32, width: f32, tone: Hsla, track: Hsla, window: &mut Window) {
+    let (part, size) = (part.clamp(0., 1.), f32::from(b.size.width));
+    let r = (size - width) / 2.;
+    let (x0, y0) = (f32::from(b.origin.x) + size / 2., f32::from(b.origin.y) + size / 2.);
+    let at = |t: f32| {
+        let a = t * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+        point(px(x0 + r * a.cos()), px(y0 + r * a.sin()))
+    };
+    // An arc from one part of the ring to another, in halves (an arc of over half a turn draws wrong).
+    let arc = |window: &mut Window, to: f32, colour: Hsla| {
+        let to = to.min(0.9995);
+        let mut pb = PathBuilder::stroke(px(width));
+        pb.move_to(at(0.));
+        if to > 0.5 {
+            pb.arc_to(point(px(r), px(r)), px(0.), false, true, at(0.5));
+        }
+        pb.arc_to(point(px(r), px(r)), px(0.), false, true, at(to));
+        if let Ok(path) = pb.build() {
+            window.paint_path(path, colour);
+        }
+    };
+    arc(window, 1., track);
+    if part > 0.004 {
+        arc(window, part, tone);
+    }
 }
 
 /// A page's word in the middle of its empty space: nothing here yet, reading…, why not.
@@ -3009,7 +3008,7 @@ fn digit_room(size: f32, weight: FontWeight, cx: &App) -> f32 {
         return w;
     }
     let ts = cx.text_system();
-    let mut f = gpui_kit::font(FONT);
+    let mut f = gpui_kit::font(font_name());
     f.weight = weight;
     let id = ts.resolve_font(&f);
     let w = ('0'..='9').filter_map(|d| ts.advance(id, px(size), d).ok()).map(|a| f32::from(a.width)).fold(0f32, f32::max);

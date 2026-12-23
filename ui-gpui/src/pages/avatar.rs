@@ -1665,7 +1665,7 @@ pub fn avatar(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEleme
         .relative().child(crate::pages::games::island(root, cx))
         .child(div().flex_1())
         .when(viewer.is_some(), |d| {
-            d.child(IconButton::new("av-refresh", "refresh").size(34.).busy(av.loading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| again(r, cx))))
+            d.child(IconButton::new("av-refresh", "refresh").size(H_L).busy(av.loading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| again(r, cx))))
         });
 
     let body: AnyElement = if able.is_empty() || friends::nobody(root) {
@@ -1738,7 +1738,7 @@ fn stage(root: &Root, a: &Avatar, side: f32, cx: &mut Context<Root>) -> Stateful
         return d.bg(c(INSET)).when_some(picture(&a.pic, cx), |d, p| d.child(fade_in(img(p.clone()).h_full().object_fit(ObjectFit::Contain), &p)))
             .when(coming || av.no_solid, |d| d.child(stage_note(root.tr(if coming { "av3.loading" } else { "av3.fallback" }), coming)));
     };
-    let glass = |id: &'static str, icon: &'static str, tip: String| IconButton::new(id, icon).size(30.).glass().tip(tip);
+    let glass = |id: &'static str, icon: &'static str, tip: String| IconButton::new(id, icon).size(H_M).glass().tip(tip);
     d.cursor(if av.drag.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
         .child(match frame {
             Shown::Picture(frame) => img(frame).size_full().object_fit(ObjectFit::Contain).into_any_element(),
@@ -1939,7 +1939,7 @@ fn rooms_row(root: &Root, cx: &mut Context<Root>) -> Div {
     let roblox_background = av.background.is_none() && !av.studio_override;
     div().flex().flex_wrap().items_center().gap(px(6.))
         .when(av.profile_background.is_some(), |d| d.child(
-            chip("av3-profile-background", roblox_background).h(px(30.))
+            chip("av3-profile-background", roblox_background)
                 .child(root.tr("av3.profileBackground"))
                 .on_click(cx.listener(|r, _, _, cx| {
                     r.avatar.background = None;
@@ -2163,7 +2163,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                 .child(
                     div().absolute().top(px(6.)).right(px(6.)).child(
                         IconButton::new(("av-off", id as usize), "x")
-                            .size(26.)
+                            .size(H_S)
                             .filled()
                             .disabled(busy.is_some())
                             .tip(root.tr("av.takeOff"))
@@ -2188,7 +2188,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                 .child(
                     div().absolute().top(px(6.)).right(px(6.)).child(
                         IconButton::new(("av-emote-off", slot as usize), "x")
-                            .size(26.)
+                            .size(H_S)
                             .filled()
                             .disabled(busy.is_some())
                             .tip(root.tr("av.takeOff"))
@@ -2213,7 +2213,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                 ))
                 // The menu: make it what is worn now, or delete it (a second click), as Roblox's own outfit menu.
                 .when(can_save, |d| {
-                    let mut more = div().absolute().top(px(6.)).right(px(6.)).child(IconButton::new(("av-of-more", n), "more").size(26.).filled().disabled(busy.is_some()).tip(root.tr("av.outfitMore")).on_click(cx.listener(move |r, _, _, cx| {
+                    let mut more = div().absolute().top(px(6.)).right(px(6.)).child(IconButton::new(("av-of-more", n), "more").size(H_S).filled().disabled(busy.is_some()).tip(root.tr("av.outfitMore")).on_click(cx.listener(move |r, _, _, cx| {
                         r.avatar.outfit_menu = if r.avatar.outfit_menu == Some(id) { None } else { Some(id) };
                         r.avatar.outfit_armed = None;
                         cx.notify();
@@ -2224,7 +2224,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                             .occlude()
                             .w(px(230.))
                             .p(px(4.))
-                            .rounded(px(R_M))
+                            .rounded(px(R_L))
                             .border_1()
                             .border_color(ca(WHITE, 0.))
                             .flex()
@@ -2234,10 +2234,9 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                                 r.avatar.outfit_armed = None;
                                 cx.notify();
                             }))
-                            .child(menu_row(("av-of-update", n)).h(px(34.)).px(px(8.)).child(icon("refresh", 14., c(TEXT_2))).child(root.tr("av.outfitUpdate")).on_click(cx.listener(move |r, _, _, cx| outfit_do(r, id, false, cx))))
+                            .child(menu_row(("av-of-update", n)).px(px(8.)).child(icon("refresh", 14., c(TEXT_2))).child(root.tr("av.outfitUpdate")).on_click(cx.listener(move |r, _, _, cx| outfit_do(r, id, false, cx))))
                             .child(
                                 menu_row(("av-of-delete", n))
-                                    .h(px(34.))
                                     .px(px(8.))
                                     .text_color(c(BAD))
                                     .child(icon("trash", 14., c(BAD)))
@@ -2251,7 +2250,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                                         }
                                     })),
                             );
-                        more = more.child(popup(PopAt::BelowRight(30.), format!("av-of-pop-{id}"), open, menu));
+                        more = more.child(popup(PopAt::BelowRight(H_S + 4.), format!("av-of-pop-{id}"), open, menu));
                     }
                     d.child(more)
                 })
@@ -2355,7 +2354,7 @@ fn worth(root: &Root, a: &Avatar) -> Option<Div> {
             .gap(px(10.))
             .child(
                 div().flex().flex_col().gap(px(2.)).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av.worth"))).child(
-                    div().flex().items_center().gap(px(7.)).child(icon("robux", 18., c(TEXT))).child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(sum))),
+                    div().flex().items_center().gap(px(8.)).child(icon("robux", 18., c(TEXT))).child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(sum))),
                 ),
             )
             .child(div().pb(px(4.)).text_size(px(T_S)).text_color(c(MUTED)).child(note)),
@@ -2365,7 +2364,7 @@ fn worth(root: &Root, a: &Avatar) -> Option<Div> {
 /// Under a worn thing's name: what it is worth, or that it is free or has no price; a Limited says so, and a part of
 /// a bundle that the price is the bundle's. Empty (the same height) until Roblox has said.
 fn price_row(root: &Root, known: Option<Option<Price>>) -> Div {
-    let row = div().px(px(2.)).pb(px(4.)).h(px(22.)).flex().items_center().gap(px(5.)).text_size(px(T_S)).font_features(tnum());
+    let row = div().px(px(2.)).pb(px(4.)).h(px(22.)).flex().items_center().gap(px(6.)).text_size(px(T_S)).font_features(tnum());
     match known {
         None => row,
         Some(None) => row.text_color(c(MUTED)).child(root.tr("av.offSale")),
@@ -2390,7 +2389,7 @@ fn history(root: &Root, a: &Avatar, tile_w: f32, cx: &mut Context<Root>) -> impl
         .map(|(i, l)| {
             let pic = picture(&l.pic, cx);
             tile(tile_w, pic, crate::time::day_time(l.at), busy == Some(-2 - i as i64))
-                .child(div().pb(px(4.)).h(px(34.)).flex().items_center().map(|d| {
+                .child(div().pb(px(4.)).h(px(H_M + 4.)).flex().items_center().map(|d| {
                     if i == a.now {
                         d.child(div().px(px(2.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av.now")))
                     } else {
@@ -2438,7 +2437,7 @@ fn body(root: &Root, a: &Avatar, cx: &mut Context<Root>) -> impl IntoElement {
             // Picked: the yellow ring round it, a gap between (as everything chosen in the app); the others a
             // hairline, so a dark one still shows on the card.
             focusable(div().id(("av-skin", i)))
-                .size(px(28.))
+                .size(px(H_S))
                 .p(px(2.))
                 .rounded_full()
                 .border_2()
@@ -2469,8 +2468,8 @@ fn body(root: &Root, a: &Avatar, cx: &mut Context<Root>) -> impl IntoElement {
                     .h(px(10.))
                     .rounded(px(3.))
                     .cursor_pointer()
-                    .bg(if i <= at { ca(WHITE, 0.55) } else { ca(WHITE, 0.1) })
-                    .hover(|d| d.bg(ca(WHITE, 0.8)))
+                    .bg(if i <= at { ca(TEXT, 0.55) } else { ca(TEXT, 0.12) })
+                    .hover(|d| d.bg(ca(TEXT, 0.8)))
                     .on_click(cx.listener(move |r, _, _, cx| {
                         if i != at {
                             change(r, Change::Scale(which, value), cx);
@@ -2511,7 +2510,7 @@ fn shelves(root: &Root, a: &Avatar, tile_w: f32, cx: &mut Context<Root>) -> impl
                     let background = kind == "AvatarBackground";
                     let previewed = av.background.as_ref().is_some_and(|asset| asset.id == id);
                     tile_of(tile_w, &o.pic, o.name.clone(), busy == Some(id), cx)
-                        .child(div().pb(px(4.)).h(px(34.)).flex().items_center().map(|d| {
+                        .child(div().pb(px(4.)).h(px(H_M + 4.)).flex().items_center().map(|d| {
                             if background {
                                 let asset = o.clone();
                                 d.child(Button::new(("av-background", n), root.tr(if previewed { "av3.backgroundRemove" } else { "av3.backgroundPreview" }))

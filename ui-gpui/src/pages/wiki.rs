@@ -890,7 +890,7 @@ pub(crate) fn ws() -> Ws {
 /// A box on the sheet (.ws-changed-item, .ws-odds, a table's ground): the sheet's own, never the app's block.
 fn boxed() -> Div {
     let k = ws();
-    div().rounded(px(8.)).bg(k.boxed).border_1().border_color(k.line)
+    div().rounded(px(R_L)).bg(k.boxed).border_1().border_color(k.line)
 }
 
 /// A box of the sheet that can be pressed (.ws-changed-item, .ws-kind): the box's ground and line; under the mouse
@@ -906,7 +906,7 @@ fn note(text: String) -> Div {
 
 /// A page's title: the app's own letters, bold.
 fn h1(text: impl Into<SharedString>) -> Div {
-    div().w_full().text_size(px(26.)).font_weight(FontWeight::BOLD).line_height(px(34.)).child(text.into())
+    div().w_full().text_size(px(T_STAGE)).font_weight(FontWeight::BOLD).line_height(px(34.)).child(text.into())
 }
 
 /// A part's heading, what it leaves unsaid beside it in quieter words.
@@ -919,7 +919,7 @@ fn h2(text: String, sub: Option<String>) -> Div {
         .items_baseline()
         .gap_x(px(10.))
         .gap_y(px(2.))
-        .child(div().text_size(px(17.)).font_weight(FontWeight::BOLD).line_height(px(24.)).child(text))
+        .child(div().text_size(px(T_SEC)).font_weight(FontWeight::BOLD).line_height(px(24.)).child(text))
         .when_some(sub, |d, s| d.child(div().text_size(px(T_M)).text_color(k.dim).child(s)))
 }
 
@@ -996,7 +996,7 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             Some(p) => d.child(div().h(px(24.)).max_w(px(140.)).child(img(p).h(px(24.)).object_fit(ObjectFit::Contain))),
             None => d.child(icon("book", 16., ws().link)),
         })
-        .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).truncate().max_w(px(320.)).hover(|st| st.underline()).child(about.name.clone()))
+        .child(div().text_size(px(T_SEC)).font_weight(FontWeight::BOLD).truncate().max_w(px(320.)).hover(|st| st.underline()).child(about.name.clone()))
         .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("wiki.articles", &[("n", &n_text(about.articles))])))
         .on_click(cx.listener(|r, _, _, cx| {
             home(r);
@@ -1148,13 +1148,13 @@ fn home_view(root: &Root, kinds: Option<&[Kind]>, width: f32, cx: &mut Context<R
                 row = row.child(
                     hot(("wk-fresh", i))
                         .w(px(card_w))
-                        .rounded(px(8.))
+                        .rounded(px(R_M))
                         .flex()
                         .flex_col()
                         .gap(px(4.))
                         .cursor_pointer()
                         .child(div().w(px(card_w)).h(px(104.)).rounded(px(R_M)).overflow_hidden().child(pic_box(p.pic.as_ref(), &p.title, card_w, 104., cx)))
-                        .child(div().text_size(px(13.)).line_height(px(17.)).font_weight(FontWeight::BOLD).line_clamp(2).child(shown))
+                        .child(div().text_size(px(T_M)).line_height(px(17.)).font_weight(FontWeight::BOLD).line_clamp(2).child(shown))
                         .child(div().text_size(px(T_S)).text_color(ws().dim).child(crate::time::ago(crate::time::now_secs() - p.at, &root.i18n)))
                         .on_click(cx.listener(move |r, _, _, cx| {
                             go(r, View::Page { title: title.clone(), table: None });
@@ -1187,7 +1187,7 @@ fn home_view(root: &Root, kinds: Option<&[Kind]>, width: f32, cx: &mut Context<R
                     );
                 }
                 grid = grid.child(
-                    ws_tile(("wk-changed", i), 8.)
+                    ws_tile(("wk-changed", i), R_L)
                         .w(px(col_w))
                         .p(px(10.))
                         .flex()
@@ -1244,7 +1244,7 @@ fn home_view(root: &Root, kinds: Option<&[Kind]>, width: f32, cx: &mut Context<R
             for (i, k) in ks.iter().enumerate() {
                 let t = k.template.clone();
                 grid = grid.child(
-                    ws_tile(("wk-kind", i), 4.)
+                    ws_tile(("wk-kind", i), R_L)
                         .w(px(tile_w))
                         .p(px(10.))
                         .flex()
@@ -1535,7 +1535,7 @@ fn table_view(root: &Root, template: &str, width: f32, cx: &mut Context<Root>) -
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(div().flex().flex_wrap().items_center().gap(px(16.)).child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(30.)).font_weight(FontWeight::NORMAL).line_height(px(38.)).child(name)).child(tag)).child(div().flex_1()).child(tools));
+        .child(div().flex().flex_wrap().items_center().gap(px(16.)).child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(T_TITLE)).font_weight(FontWeight::NORMAL).line_height(px(38.)).child(name)).child(tag)).child(div().flex_1()).child(tools));
 
     if w.filtering {
         let mut panel = boxed().p(px(14.)).flex().flex_col().gap(px(10.));
@@ -1547,9 +1547,9 @@ fn table_view(root: &Root, template: &str, width: f32, cx: &mut Context<Root>) -
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(field(lo, None).w(px(110.)).h(px(32.)))
+                    .child(field(lo, None).w(px(110.)).h(px(H_M)))
                     .child(div().text_color(c(MUTED)).child("–"))
-                    .child(field(hi, None).w(px(110.)).h(px(32.)));
+                    .child(field(hi, None).w(px(110.)).h(px(H_M)));
                 panel = panel.child(div().flex().items_center().gap(px(14.)).child(div().w(px(140.)).flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(word(root, &l.field))).child(range));
                 continue;
             }
@@ -1629,7 +1629,7 @@ fn table_view(root: &Root, template: &str, width: f32, cx: &mut Context<Root>) -
     let col_w = ((width - 40. - name_w) / (columns.len().max(1) as f32 + 1.)).clamp(96., 240.);
     let k = ws();
     let cell_line = k.line;
-    let mut head = div().flex().items_stretch().min_h(px(34.)).bg(k.head).text_size(px(13.5)).text_color(k.text).font_weight(FontWeight::BOLD).border_b_1().border_color(k.line);
+    let mut head = div().flex().items_stretch().min_h(px(34.)).bg(k.head).text_size(px(T_M)).text_color(k.text).font_weight(FontWeight::BOLD).border_b_1().border_color(k.line);
     head = head.child(div().w(px(34.)).flex_none()).child(div().flex_1().min_w(px(name_w)).px(px(10.)).flex().items_center().border_l_1().border_color(cell_line).child(root.tr("wiki.name")));
     for (ci, l) in columns.iter().enumerate() {
         let on = w.sort.as_ref().filter(|(f, _)| *f == l.field).map(|(_, d)| *d);
@@ -1673,7 +1673,7 @@ fn table_view(root: &Root, template: &str, width: f32, cx: &mut Context<Root>) -
             .flex()
             .items_stretch()
             .min_h(px(42.))
-            .text_size(px(13.5))
+            .text_size(px(T_M))
             .border_b_1()
             .border_color(k.line)
             .when(picked_on, |d| d.bg(Hsla { a: 0.12, ..k.own }))
@@ -1793,7 +1793,7 @@ fn compare(root: &Root, items: &[&Item], cx: &mut Context<Root>) -> Div {
                 .when(!ranked.is_empty(), |d| {
                     let words = format!("{}/{} {}", wins[n], ranked.len(), root.tr("wiki.winsOf"));
                     d.child(if lead {
-                        div().h(px(22.)).px(px(8.)).flex().items_center().rounded(px(7.)).bg(c(FACE)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(INK)).child(words)
+                        div().h(px(22.)).px(px(8.)).flex().items_center().rounded(px(R_XS)).bg(c(FACE)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(INK)).child(words)
                     } else {
                         div().h(px(22.)).flex().items_center().text_size(px(T_S)).text_color(c(MUTED)).child(words)
                     })
@@ -2090,7 +2090,7 @@ fn infobox_card(root: &Root, b: &Infobox, cx: &mut Context<Root>) -> Div {
     if let Some(t) = &b.title {
         // (--gt-ink: dark words on a light game colour, light on a dark one.)
         let ink: Hsla = if crate::theme::lightness(k.own) > 58. { rgb(0x15171c).into() } else { rgb(0xffffff).into() };
-        card = card.child(div().px(px(10.)).py(px(7.)).bg(k.own).text_color(ink).text_size(px(16.)).line_height(px(21.)).font_weight(FontWeight::BOLD).text_center().child(t.clone()));
+        card = card.child(div().px(px(10.)).py(px(7.)).bg(k.own).text_color(ink).text_size(px(T_SEC)).line_height(px(21.)).font_weight(FontWeight::BOLD).text_center().child(t.clone()));
     }
     if let Some(p) = p {
         card = card.child(div().h(px(204.)).p(px(12.)).bg(k.bg).border_b_1().border_color(k.line).flex().items_center().justify_center().child(img(p).size_full().object_fit(ObjectFit::Contain)));
@@ -2221,7 +2221,7 @@ fn odds(root: &Root, p: f64, cx: &mut Context<Root>) -> Div {
                     .text_color(c(MUTED))
                     .mt(px(4.))
                     .child(root.tr("wiki.oddsTried"))
-                    .child(field(&e, None).w(px(110.)).h(px(32.)))
+                    .child(field(&e, None).w(px(110.)))
                     .when_some(had, |d, had| {
                         // Nine in ten would have it by now: unlucky, said in the warning colour.
                         let words = root.i18n.tv(if had >= 0.5 { "wiki.oddsUnlucky" } else { "wiki.oddsNormal" }, &[("c", &share(had))]);

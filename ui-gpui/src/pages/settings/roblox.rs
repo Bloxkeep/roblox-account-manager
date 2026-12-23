@@ -99,7 +99,7 @@ fn status_pill(text: String, tone: Tone) -> Div {
         Tone::Bad => (BAD, "alert"),
         Tone::Muted => (MUTED, "info"),
     };
-    div().flex_none().flex().items_center().gap(px(5.)).rounded_full()
+    div().flex_none().flex().items_center().gap(px(4.)).rounded_full()
         .bg(ca(color, 0.12)).px(px(10.)).py(px(4.)).text_color(c(color))
         .text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD)
         .child(icon(mark, 14., c(color))).child(text)
@@ -214,10 +214,10 @@ pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div
     let inline = !concise && details != version_label;
     let mut head = div().px(px(ROW_X)).py(px(21.)).flex().flex_wrap().items_center().gap(px(16.))
         .child(div().flex_1().min_w(px(260.)).flex().items_center().gap(px(15.))
-            .child(div().flex_none().size(px(58.)).rounded(px(16.)).bg(ca(FACE, 0.11))
+            .child(div().flex_none().size(px(58.)).rounded(px(R_L)).bg(ca(FACE, 0.11))
                 .flex().items_center().justify_center().child(icon("roblox", 47., c(FACE))))
-            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(7.))
-                .child(div().flex().flex_wrap().items_center().gap(px(9.))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(8.))
+                .child(div().flex().flex_wrap().items_center().gap(px(8.))
                     .child(tip(div().id("ru-build").text_size(px(T_FIG)).font_features(tnum()).font_weight(FontWeight::BOLD).child(current), build_tip))
                     .child(div().flex().items_center().gap(px(4.))
                         .child(status_pill(version_label, pill_tone))
@@ -338,7 +338,7 @@ pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div
                     .items_center()
                     .gap(px(10.))
                     .child(crate::kit::progress("rbx-pick-bar", p as f32 / 100., 140.))
-                    .child(div().w(px(36.)).text_size(px(13.)).text_color(c(TEXT_2)).child(format!("{p}%")))
+                    .child(div().w(px(36.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(format!("{p}%")))
                     .into_any_element(),
                 None => Button::new("rbx-pick", root.tr(label)).icon(if old { "history" } else { "download" })
                     .small()
@@ -441,7 +441,7 @@ pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div
     let help = root.tr("exe.pickDesc");
     let status = selected.map(|e| root.tr(if e.updated { "exe.updated" } else { "exe.notYet" })).unwrap_or_default();
     let words = with_en(format!("{label} {picked} {help} {status}"), &[&label, &help, &status]);
-    let chooser = div().flex().flex_wrap().items_center().gap(px(5.))
+    let chooser = div().flex().flex_wrap().items_center().gap(px(4.))
         .child(picker).child(explanation(root, "exe-about", label, help));
     let mut chooser_row = div().px(px(ROW_X)).py(px(12.)).flex().flex_wrap().items_center().gap(px(10.))
         .justify_between().child(chooser);
@@ -803,7 +803,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
         // ONE box: the number is typed in it, and its chevron opens the usual ones. What is typed is kept on Enter or
         // on leaving the box (shell.rs).
         let open = root.settings.menu == Some("s-rc-fps");
-        let mut fps_box = field(&root.fps_box, None).w(px(150.)).h(px(34.));
+        let mut fps_box = field(&root.fps_box, None).w(px(150.)).h(px(H_M));
         if fps > 0 && fps != FPS_MAX {
             fps_box = fps_box.child(div().flex_none().text_color(c(MUTED)).child("FPS"));
         }
@@ -814,7 +814,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(R_S - 2.))
                 .cursor_pointer()
                 .child(icon(if open { "chevronUp" } else { "chevronDown" }, 14., c(MUTED)))
                 .on_click(cx.listener(|r, _, _, cx| {

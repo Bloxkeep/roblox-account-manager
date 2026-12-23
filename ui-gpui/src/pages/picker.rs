@@ -120,7 +120,7 @@ fn search(r: &mut Root, query: String, immediate: bool, cx: &mut Context<Root>) 
 /// Save server's button: there once the box holds a game Roblox knows.
 pub fn save_button(root: &Root, cx: &mut Context<Root>) -> Option<IconButton> {
     root.game.as_ref().filter(|g| g.get("ok").and_then(Value::as_bool) == Some(true))?;
-    Some(IconButton::new("bar-save-server", "bookmark").size(34.).tip(root.tr("sv.saveTip")).on_click(cx.listener(|r, _, window, cx| open_save(r, window, cx))))
+    Some(IconButton::new("bar-save-server", "bookmark").size(H_L).tip(root.tr("sv.saveTip")).on_click(cx.listener(|r, _, window, cx| open_save(r, window, cx))))
 }
 
 /// A hidden shot's Save server (BLOXKEEP_SHOT_ASK=saveserver): the box given Blox Fruits, then the box once the game is
@@ -334,7 +334,7 @@ pub fn button(root: &Root, cx: &mut Context<Root>) -> Div {
     div()
         .relative()
         .flex_none()
-        .child(IconButton::new("bar-browse", if open { "chevronDown" } else { "chevronUp" }).size(34.).selected(open).tip(root.tr("dock.browseTip")).on_click(cx.listener(|r, _, _, cx| {
+        .child(IconButton::new("bar-browse", if open { "chevronDown" } else { "chevronUp" }).size(H_L).selected(open).tip(root.tr("dock.browseTip")).on_click(cx.listener(|r, _, _, cx| {
             let just = r.picker.closed.take().is_some_and(|at| at.elapsed() < Duration::from_millis(300));
             if r.picker.open {
                 close(r);
@@ -345,7 +345,7 @@ pub fn button(root: &Root, cx: &mut Context<Root>) -> Div {
         })))
         // (The list built while open or fading out only, not every frame after its first opening.)
         .when(crate::pages::accounts::pop_alive("picker-pop", open), |d| {
-            d.child(popup(PopAt::AboveLeft(42.), "picker-pop", open, list(root, cx)))
+            d.child(popup(PopAt::AboveLeft(H_L + 8.), "picker-pop", open, list(root, cx)))
         })
 }
 
@@ -366,8 +366,8 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         head = head.child(
             chip(SharedString::from(format!("picker-tab-{}", TABS[i])), i == tab)
                 .flex_none()
-                .h(px(26.))
-                .px(px(9.))
+                .h(px(H_M - 6.))
+                .px(px(8.))
                 .text_size(px(T_M))
                 .cursor_pointer()
                 .child(root.tr(&format!("picker.{}", TABS[i])))
@@ -432,7 +432,7 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                         }
                     })))
                     .when(!code.is_empty(), |d| {
-                        d.child(IconButton::new(("picker-copy", i), "copy").size(28.).tip(root.tr("sv.copyCode")).on_click(cx.listener(move |r, _, _, cx| {
+                        d.child(IconButton::new(("picker-copy", i), "copy").size(H_S).tip(root.tr("sv.copyCode")).on_click(cx.listener(move |r, _, _, cx| {
                             tell::<bk_base::reply::ServerCode>(r, Cmd::CopyServerCode { id: copy_id.to_string() }, cx, |r, v, _| {
                                 if !v.code.is_empty() {
                                     r.toast = Some((r.tr("sv.codeCopiedShort"), "ok".into()));
@@ -440,7 +440,7 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                             });
                         })))
                     })
-                    .child(IconButton::new(("picker-del", i), "x").size(28.).tip(root.tr("sv.delete")).on_click(cx.listener(move |r, _, window, cx| {
+                    .child(IconButton::new(("picker-del", i), "x").size(H_S).tip(root.tr("sv.delete")).on_click(cx.listener(move |r, _, window, cx| {
                         let id = del_id.clone();
                         r.picker.open = false;
                         r.confirm(r.tr("sv.deleteQ"), del_name.clone(), r.tr("sv.delete"), true, None, window, cx, move |r, _| r.send(Cmd::DeleteServer { id: id.to_string() }));
@@ -479,11 +479,11 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                     .child(menu_row(("picker-game", i)).flex_1().min_w_0().h(px(46.)).gap(px(10.)).child(holder("gamepad", pic)).child(words(crate::pages::home::clean(&name), under)).on_click(cx.listener(move |r, _, window, cx| {
                         pick(r, format!("https://www.roblox.com/games/{place}"), window, cx);
                     })))
-                    .child(IconButton::new(("picker-pin", i), if pinned { "starFill" } else { "star" }).size(28.).tip(root.tr(if pinned { "picker.unpin" } else { "picker.pin" })).on_click(cx.listener(move |r, _, _, cx| {
+                    .child(IconButton::new(("picker-pin", i), if pinned { "starFill" } else { "star" }).size(H_S).tip(root.tr(if pinned { "picker.unpin" } else { "picker.pin" })).on_click(cx.listener(move |r, _, _, cx| {
                         tell::<()>(r, Cmd::PinGame { name: pin_name.to_string(), place_id: place as i64, universe_id: universe as i64 }, cx, |r, _, cx| load(r, cx));
                     })))
                     .when(key == "recent", |d| {
-                        d.child(IconButton::new(("picker-forget", i), "x").size(28.).tip(root.tr("dock.recentRemove")).on_click(cx.listener(move |r, _, _, cx| {
+                        d.child(IconButton::new(("picker-forget", i), "x").size(H_S).tip(root.tr("dock.recentRemove")).on_click(cx.listener(move |r, _, _, cx| {
                             tell::<()>(r, Cmd::RemoveRecent { place_id: place as i64 }, cx, |r, _, cx| load(r, cx));
                         })))
                     }),
@@ -507,7 +507,7 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 cx.notify();
             }
         }))
-        .when(!p.inline, |d| d.child(field(&root.picker_q, Some("search")).h(px(32.))))
+        .when(!p.inline, |d| d.child(field(&root.picker_q, Some("search"))))
         .child(match found {
             Some((q, _)) => div().px(px(6.)).text_size(px(T_M)).text_color(glass_quiet()).child(root.i18n.tv("picker.results", &[("q", q)])).into_any_element(),
             None => head.child(flow_to()).into_any_element(),

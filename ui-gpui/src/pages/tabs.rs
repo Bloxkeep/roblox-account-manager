@@ -258,7 +258,7 @@ pub fn play_selected(root: &Root, id: &str) -> bool {
 }
 
 fn vng_badge() -> Div {
-    div().flex_none().px(px(5.)).py(px(2.)).rounded(px(4.)).bg(ca(ONLINE, 0.12)).text_color(c(ONLINE)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child("VNG")
+    div().flex_none().px(px(6.)).py(px(2.)).rounded(px(R_XS)).bg(ca(ONLINE, 0.12)).text_color(c(ONLINE)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child("VNG")
 }
 
 /// The account of the tab shown: the one the app answered for, else the one it was opened for.
@@ -480,9 +480,9 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
         // (Its hover and press are its account's, not its place's: a place's went with it to the tab that came there.)
         let el = base.child(
             hot(SharedString::from(format!("rbx-tab-{key}")))
-                .h(px(34.))
+                .h(px(H_M))
                 .pl(px(8.))
-                .pr(px(if closable { 5. } else { 12. }))
+                .pr(px(if closable { 4. } else { 12. }))
                 .flex()
                 // (One tab keeps its whole name: shrunk, a user's showed "N…".)
                 .flex_none()
@@ -557,7 +557,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
 
     // "+": the accounts not open yet, under it (a second click closes it).
     let rest: Vec<&AccountDto> = able.into_iter().filter(|a| !open_ids.contains(a.id.as_str())).collect();
-    let add = IconButton::new("rbx-tab-add", "plus").size(30.).disabled(rest.is_empty());
+    let add = IconButton::new("rbx-tab-add", "plus").size(H_M).disabled(rest.is_empty());
     let add = if tabs.menu { add } else { add.tip(root.tr("tabs.open")) };
     let trigger = std::rc::Rc::new(std::cell::Cell::new(None::<Bounds<Pixels>>));
     let at = trigger.clone();
@@ -578,7 +578,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
             .occlude()
             .w(px(260.))
             .p(px(4.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .flex()
@@ -600,7 +600,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
         if matches.is_empty() {
             menu = menu.child(div().p(px(8.)).text_color(glass_quiet()).child(root.tr("tabs.noMatches")));
         } else {
-            let height = (matches.len() as f32 * 36.).min(306.);
+            let height = (matches.len() as f32 * H_M).min(H_M * 8.5);
             let rows = uniform_list(SharedString::from(format!("rbx-tab-accounts-{query}")), matches.len(), move |range, _, cx| {
                 range.map(|i| {
                     let acc = &matches[i];
@@ -608,7 +608,6 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                     let this = this.clone();
                     menu_row(("rbx-tab-acc", i))
                     .w_full()
-                    .h(px(36.))
                     .px(px(8.))
                     .child(avatar(acc, 22., RAISED, cx))
                     .child(div().min_w_0().flex_1().truncate().child(label(acc)))
@@ -624,11 +623,11 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
             }).h(px(height)).w_full();
             menu = menu.child(div().h(px(height)).overflow_hidden().child(rows));
         }
-        plus = plus.child(popup(PopAt::BelowLeft(36.), "rbx-tab-pop", tabs.menu, menu));
+        plus = plus.child(popup(PopAt::BelowLeft(H_M + 6.), "rbx-tab-pop", tabs.menu, menu));
     }
     let arrow = |id, glyph, label, direction| {
         let scroll = scroll.clone();
-        IconButton::new(id, glyph).size(26.).tip(root.tr(label)).on_click(move |_, window, _| {
+        IconButton::new(id, glyph).size(H_M).tip(root.tr(label)).on_click(move |_, window, _| {
             let jump = (scroll.bounds().size.width - px(TAB_WIDTH)).max(px(TAB_WIDTH));
             let x = (scroll.offset().x + jump * direction).clamp(-scroll.max_offset().x, px(0.));
             scroll.set_offset(point(x, px(0.)));

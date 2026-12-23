@@ -341,9 +341,9 @@ pub(super) fn pic_panel(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(div().size(px(44.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).flex().items_center().justify_center().when_some(picture(&url, cx), |d, pic| d.child(img(pic).size_full().object_fit(ObjectFit::Contain))))
+            .child(div().size(px(44.)).flex_none().rounded(px(R_M)).overflow_hidden().bg(c(RAISED_2)).flex().items_center().justify_center().when_some(picture(&url, cx), |d, pic| d.child(img(pic).size_full().object_fit(ObjectFit::Contain))))
             .child(div().flex_1().min_w_0().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-            .child(IconButton::new("pic-emote-off", "x").size(28.).disabled(p.saving).tip(root.tr("av.pic.emoteOff")).on_click(cx.listener(|r, _, _, cx| set_pic(r, cx, |l| l.emote = 0))))
+            .child(IconButton::new("pic-emote-off", "x").size(H_S).disabled(p.saving).tip(root.tr("av.pic.emoteOff")).on_click(cx.listener(|r, _, _, cx| set_pic(r, cx, |l| l.emote = 0))))
             .into_any_element()
     } else {
         match &p.emotes {

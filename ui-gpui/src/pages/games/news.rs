@@ -100,7 +100,7 @@ pub(super) fn news(root: &Root, feed: FeedGameDto, width: f32, cx: &mut Context<
         let all: Vec<(Option<String>, String)> = std::iter::once((None, root.tr("news.all"))).chain(sources.iter().map(|(i, t)| (Some(i.clone()), t.clone()))).collect();
         for (n, (key, title)) in all.into_iter().enumerate() {
             let on = key == source;
-            seg = seg.child(segment(("news-src", n), on).h(px(26.)).px(px(10.)).text_size(px(T_M)).cursor_pointer().child(title).on_click(cx.listener(move |r, _, _, cx| {
+            seg = seg.child(segment(("news-src", n), on).h(px(H_M - 6.)).px(px(10.)).text_size(px(T_M)).cursor_pointer().child(title).on_click(cx.listener(move |r, _, _, cx| {
                 r.games.source = key.clone();
                 cx.notify();
             })));

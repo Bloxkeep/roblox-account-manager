@@ -761,7 +761,7 @@ fn copy_job(r: &mut Root, job: &str, cx: &mut Context<Root>) {
 /// Copies a server's Job ID (a button beside its Join).
 fn copy_button(root: &Root, id: impl Into<ElementId>, job: &str, cx: &mut Context<Root>) -> IconButton {
     let job = job.to_string();
-    IconButton::new(id, "copy").size(30.).disabled(job.is_empty()).tip(root.tr("srv.copyJob")).on_click(cx.listener(move |r, _, _, cx| copy_job(r, &job, cx)))
+    IconButton::new(id, "copy").size(H_M).disabled(job.is_empty()).tip(root.tr("srv.copyJob")).on_click(cx.listener(move |r, _, _, cx| copy_job(r, &job, cx)))
 }
 
 /// The servers the accounts were in lately in this game, newest first (the one an account is in now on top, marked),
@@ -807,7 +807,7 @@ fn recent(root: &Root, root_place: i64, width: f32, cx: &mut Context<Root>) -> O
             let full: SharedString = job.clone().into();
             let join = job.clone();
             let when = if here {
-                div().flex_none().h(px(20.)).px(px(7.)).flex().items_center().gap(px(5.)).rounded(px(6.)).bg(ca(ONLINE, 0.16)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(ONLINE)).child(icon("play", 10., c(ONLINE))).child(root.tr("srv.inNow"))
+                div().flex_none().h(px(20.)).px(px(7.)).flex().items_center().gap(px(5.)).rounded(px(R_XS)).bg(ca(ONLINE, 0.16)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(ONLINE)).child(icon("play", 10., c(ONLINE))).child(root.tr("srv.inNow"))
             } else {
                 div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).child(crate::time::ago_far(now - at, &root.i18n))
             };
@@ -886,7 +886,7 @@ pub fn view(root: &Root, root_place: i64, width: f32, cx: &mut Context<Root>) ->
         .flex_wrap().gap(px(8.)).when(place > 0, |head| {
             let tip = root.tr(if eligible.is_empty() { "gp.createPrivateNoAccount" } else { "gp.createPrivateTip" });
             head.child(div().flex().items_center().gap(px(8.))
-                .child(IconButton::new("srv-refresh-private", "refresh").size(30.)
+                .child(IconButton::new("srv-refresh-private", "refresh").size(H_M)
                     .disabled(root.servers.loading || eligible.is_empty()).tip(root.tr("gp.refreshPrivate"))
                     .on_click(cx.listener(|r, _, _, cx| {
                         r.servers.private_fresh = true;
@@ -927,7 +927,7 @@ pub fn view(root: &Root, root_place: i64, width: f32, cx: &mut Context<Root>) ->
         // under it were out of sight.
         .child(div().flex().flex_col().gap(px(12.)).child(private_head)
             .when(n_private.is_some_and(|n| n > 8) || root.servers.search.as_ref().is_some_and(|e| !crate::kit::input_text(e, cx).is_empty()), |d| {
-                d.children(root.servers.search.as_ref().map(|e| div().max_w(px(320.)).w_full().child(field(e, Some("search")).h(px(34.)))))
+                d.children(root.servers.search.as_ref().map(|e| div().max_w(px(320.)).w_full().child(field(e, Some("search")))))
             })
             .children(picker).children(buying).children(error).child(private(root, width, cx)))
         .child(public(root, width, cx))
@@ -1182,7 +1182,7 @@ fn public(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                                             .flex()
                                             .items_center()
                                             .gap(px(5.))
-                                            .rounded(px(7.))
+                                            .rounded(px(R_XS))
                                             .bg(ca(ONLINE, 0.14))
                                             .text_size(px(T_S))
                                             .font_weight(FontWeight::SEMIBOLD)
@@ -1344,7 +1344,7 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     let input = format!("roblox://experiences/start?placeId={place}&accessCode={code}");
                     let (url, user) = account.as_ref().map_or((String::new(), 0), |a| (a.avatar_url.as_deref().unwrap_or_default().to_string(), a.user_id as i64));
                     let chip = hot(("ps-join", i * 64 + n))
-                        .h(px(30.))
+                        .h(px(H_M))
                         .max_w(px(170.))
                         .pl(px(4.))
                         .pr(px(10.))
@@ -1373,7 +1373,7 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .collect();
             let more = (!open).then(|| {
                 hot(("ps-more", i))
-                    .h(px(30.))
+                    .h(px(H_M))
                     .px(px(10.))
                     .flex()
                     .items_center()
@@ -1397,7 +1397,7 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     .px(px(8.))
                     .flex()
                     .items_center()
-                    .rounded(px(7.))
+                    .rounded(px(R_XS))
                     .bg(ca(tone, if strong { 0.18 } else { 0.08 }))
                     .text_size(px(T_XS))
                     .font_weight(FontWeight::SEMIBOLD)

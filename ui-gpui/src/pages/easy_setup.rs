@@ -282,7 +282,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .child(div().flex_none().text_size(px(30.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).font_features(tnum()).child(n.to_string()))
+                    .child(div().flex_none().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).font_features(tnum()).child(n.to_string()))
                     .child(
                         div()
                             .flex_1()
@@ -299,7 +299,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 
         // How many accounts at once: the plan follows it.
         let step = |id: &'static str, ic: &'static str, by: i64, this: WeakEntity<Root>| {
-            IconButton::new(id, ic).size(30.).on_click(move |_, w, cx| {
+            IconButton::new(id, ic).size(H_M).on_click(move |_, w, cx| {
                 let _ = this.update(cx, |r, cx| {
                     r.easy.target = (r.easy.target + by).clamp(1, most(r, cx));
                     r.easy.picked = None;
@@ -347,7 +347,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                                     .items_center()
                                     .gap(px(8.))
                                     .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr(&format!("es.goal.{id}"))))
-                                    .when(p.best == id, |d| d.child(div().px(px(6.)).rounded(px(R_S)).border_1().border_color(c(LINE)).text_size(px(T_XS)).text_color(c(TEXT_2)).child(r.tr("es.best")))),
+                                    .when(p.best == id, |d| d.child(div().px(px(6.)).rounded(px(R_XS)).border_1().border_color(c(LINE)).text_size(px(T_XS)).text_color(c(TEXT_2)).child(r.tr("es.best")))),
                             )
                             .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(r.tr(&format!("rc.level.{id}.says")).replace(" · ", ", "))),
                     )

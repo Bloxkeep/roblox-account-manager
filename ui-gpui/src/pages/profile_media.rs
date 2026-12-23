@@ -458,8 +458,8 @@ fn cover(file: &str) -> Option<String> {
 /// The song's ⋮: Change and Remove.
 fn more(root: &Root, user: i64, size: f32, grounded: bool, cx: &mut Context<Root>) -> Div {
     let open = root.profile.song_menu == Some(user);
-    let row = |id: &'static str| hot(id).h(px(32.)).px(px(10.)).rounded(px(R_S)).flex().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).cursor_pointer();
-    let menu = div().id("pf-song-menu").occlude().w(px(200.)).p(px(4.)).rounded(px(R_M)).border_1().border_color(ca(WHITE, 0.)).flex().flex_col()
+    let row = |id: &'static str| hot(id).h(px(H_M)).px(px(10.)).rounded(px(R_S)).flex().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).cursor_pointer();
+    let menu = div().id("pf-song-menu").occlude().w(px(200.)).p(px(4.)).rounded(px(R_L)).border_1().border_color(ca(WHITE, 0.)).flex().flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| { r.profile.song_menu = None; cx.notify(); }))
         .child(row("pf-song-add").child(icon("plus", 14., c(MUTED))).child(root.tr("pf.media.songAdd")).on_click(cx.listener(move |r, _, _, cx| {
             r.profile.song_menu = None;
@@ -708,14 +708,14 @@ fn spotify_cover(m: &crate::media::Playing, size: f32, cx: &mut Context<Root>) -
 /// the picture shown when the song carries none (the profile's banner, else the account's face).
 pub(super) fn card(root: &Root, user: i64, w: f32, ground: u32, art: Option<String>, cx: &mut Context<Root>) -> Div {
     const PIC: f32 = 64.;
-    let shell = div().w(px(w)).flex_none().max_w_full().rounded(px(24.)).bg(c(ground)).border_1().border_color(c(LINE)).p(px(18.)).flex().flex_col();
+    let shell = div().w(px(w)).flex_none().max_w_full().rounded(px(R_HERO)).bg(c(ground)).border_1().border_color(c(LINE)).p(px(18.)).flex().flex_col();
     // (`live`: a song is there, playing or paused: its line starts with the mark of a song that plays, kit::playing_bars.)
     // (`mark`: the music app's own mark at the right, in its colour, beside the name: Spotify's song.)
     let head = |pic: AnyElement, title: AnyElement, sub: String, live: Option<bool>, mark: Option<crate::media::Player>| div().flex().items_center().gap(px(12.))
         .child(div().relative().size(px(PIC)).flex_none().rounded(px(R_L)).overflow_hidden().bg(c(RAISED_2)).flex().items_center().justify_center()
             .child(icon("music", 24., c(MUTED))).child(pic))
         .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.))
-            .child(div().w_full().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().w_full().text_size(px(T_FIG)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child(title))
             .child(div().w_full().flex().items_center().gap(px(8.))
                 .when_some(live, |d, live| d.child(playing_bars("pf-song-bars", live, c(FACE))))
                 .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(c(TEXT_2)).child(sub))))
@@ -776,7 +776,7 @@ pub(super) fn card(root: &Root, user: i64, w: f32, ground: u32, art: Option<Stri
 /// Play.
 pub(super) fn row(root: &Root, user: i64, inner: f32, art: Option<String>, cx: &mut Context<Root>) -> Div {
     const PIC: f32 = 64.;
-    let tag = div().flex_none().h(px(20.)).px(px(8.)).rounded_full().bg(ca(FACE, 0.14)).flex().items_center().gap(px(5.))
+    let tag = div().flex_none().h(px(20.)).px(px(8.)).rounded_full().bg(ca(FACE, 0.14)).flex().items_center().gap(px(4.))
         .text_size(px(T_XS)).font_weight(FontWeight::BOLD).text_color(c(FACE)).child(icon("music", 11., c(FACE))).child(song_line(root, user).to_uppercase());
     let shell = div().w_full().rounded(px(R_HERO)).bg(c(RAISED)).border_1().border_color(c(LINE)).p(px(18.)).pr(px(20.)).flex().items_center().gap(px(12.));
     let Some(file) = path(Kind::Song, user) else {

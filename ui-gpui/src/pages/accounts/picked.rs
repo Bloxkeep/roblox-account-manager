@@ -37,7 +37,7 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         for (i, (name, url)) in people.iter().enumerate() {
             let step = |to: usize, key: &'static str, icon_name: &'static str, off: bool| {
                 let this = this.clone();
-                IconButton::new((key, i), icon_name).size(26.).disabled(off).tip(if to < i { tips[0].clone() } else { tips[1].clone() }).on_click(move |_, w, cx| {
+                IconButton::new((key, i), icon_name).size(H_S).disabled(off).tip(if to < i { tips[0].clone() } else { tips[1].clone() }).on_click(move |_, w, cx| {
                     let _ = this.update(cx, |r, _| {
                         if i < r.order_edit.len() && to < r.order_edit.len() {
                             r.order_edit.swap(i, to);
@@ -48,7 +48,7 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             };
             let pic = crate::images::pic_sq(url, 28., cx);
             let face = match pic {
-                Some(src) => div().size(px(28.)).flex_none().rounded(px(8.)).overflow_hidden().bg(c(RAISED_2)).child(img(src).size_full()),
+                Some(src) => div().size(px(28.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).child(img(src).size_full()),
                 None => crate::kit::face(name, None, 28.),
             };
             rows = rows.child(
@@ -150,7 +150,6 @@ pub(super) fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -
     let any_hidden = picked.iter().any(hidden);
     let row = |key: &'static str, icon_name: &'static str, label: String, danger: bool| {
         menu_row(key)
-            .h(px(32.))
             .gap(px(10.))
             .text_color(c(if danger { BAD } else { TEXT }))
             .child(icon(icon_name, 14., c(if danger { BAD } else { TEXT_2 })))
@@ -162,7 +161,7 @@ pub(super) fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -
         .occlude()
         .w(px(250.))
         .p(px(4.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .border_1()
         .border_color(ca(WHITE, 0.))
         .flex()
@@ -316,12 +315,12 @@ pub(super) fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -
     div()
         .relative()
         .flex_none()
-        .child(IconButton::new("bar-more", "more").size(32.).selected(open).tip(root.tr("acc.moreTip")).on_click(cx.listener(|r, _, _, cx| {
+        .child(IconButton::new("bar-more", "more").size(H_L).selected(open).tip(root.tr("acc.moreTip")).on_click(cx.listener(|r, _, _, cx| {
             let just = r.acc_drop_closed.is_some_and(|(k, at)| k == "acc-more" && at.elapsed().as_millis() < 300);
             r.acc_drop_closed = None;
             r.acc_menu = !just && !r.acc_menu;
             cx.notify();
         })))
-        .child(popup(PopAt::AboveRight(38.), "acc-more-pop", open, menu))
+        .child(popup(PopAt::AboveRight(H_L + 6.), "acc-more-pop", open, menu))
 }
 

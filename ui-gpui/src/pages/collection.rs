@@ -174,7 +174,7 @@ fn open_game(r: &mut Root, place: i64, name: &str) {
 fn art(root: &Root, g: &Game, size: f32, cx: &mut Context<Root>) -> Div {
     let url = icon_url(root, g);
     let pic = (!url.is_empty()).then(|| images::pic_pair(&url, size, size, cx)).flatten();
-    let r = if size >= 72. { R_L } else { R_M };
+    let r = if size >= 72. { R_L } else if size > 40. { R_M } else { R_S };
     div()
         .size(px(size))
         .flex_none()
@@ -256,7 +256,7 @@ fn starters(root: &Root, user: i64, inner: f32, cx: &mut Context<Root>) -> AnyEl
                 .items_center()
                 .gap(px(12.))
                 .cursor_pointer()
-                .child(div().size(px(40.)).flex_none().rounded(px(R_M)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon(glyph(&kind), 18., c(FACE))))
+                .child(div().size(px(40.)).flex_none().rounded(px(R_S)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon(glyph(&kind), 18., c(FACE))))
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(kind_word(root, &kind))).child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(cap_words)))
                 .child(icon("plus", 16., c(TEXT_2)))
                 .on_click(cx.listener(move |r, _, window, cx| {
@@ -277,7 +277,7 @@ fn more_button(root: &Root, user: i64, missing: &[&str], cx: &mut Context<Root>)
         .occlude()
         .w(px(220.))
         .p(px(4.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .border_1()
         .border_color(ca(WHITE, 0.))
         .flex()
@@ -328,7 +328,7 @@ fn part(root: &Root, user: i64, kind: &str, games: &[Game], at: usize, of: usize
         .gap(px(8.))
         // (Its mark in the starter card's tile, the name at a group's size and how many it holds beside it, as the
         // Home page's heads count theirs at 14 px.)
-        .child(div().size(px(40.)).flex_none().mr(px(4.)).rounded(px(R_M)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon(glyph(kind), 18., c(FACE))))
+        .child(div().size(px(40.)).flex_none().mr(px(4.)).rounded(px(R_S)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon(glyph(kind), 18., c(FACE))))
         .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
             .child(div().flex().items_baseline().gap(px(8.)).min_w_0()
                 .child(div().min_w_0().truncate().text_size(px(T_GROUP)).font_weight(FontWeight::SEMIBOLD).child(kind_word(root, kind)))
@@ -363,7 +363,7 @@ fn part_menu(root: &Root, user: i64, kind: &str, at: usize, of: usize, cx: &mut 
         .occlude()
         .w(px(200.))
         .p(px(4.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .border_1()
         .border_color(ca(WHITE, 0.))
         .flex()
@@ -417,14 +417,14 @@ fn part_menu(root: &Root, user: i64, kind: &str, at: usize, of: usize, cx: &mut 
         .relative()
         .flex_none()
         .child({
-            let b = IconButton::new(SharedString::from(format!("gc-more-{kind}-btn")), "more").size(30.);
+            let b = IconButton::new(SharedString::from(format!("gc-more-{kind}-btn")), "more").size(H_M);
             if open { b } else { b.tip(root.tr("gcol.partMore")) }
         }
         .on_click(cx.listener(move |r, _, _, cx| {
             r.collection.menu = if r.collection.menu.as_deref() == Some(k.as_str()) { None } else { Some(k.clone()) };
             cx.notify();
         })))
-        .child(popup(PopAt::BelowRight(34.), SharedString::from(format!("gc-menu-pop-{kind}")), open, menu))
+        .child(popup(PopAt::BelowRight(H_M + 4.), SharedString::from(format!("gc-menu-pop-{kind}")), open, menu))
 }
 
 /// The × over a game under the mouse: takes it out of its section. Inside the picture's corner, not hanging off it:
@@ -544,7 +544,7 @@ fn tags_row(root: &Root, user: i64, kind: &str, i: usize, g: &Game, cx: &mut Con
         let gid: SharedString = format!("gc-chip-{kind}-{i}-{t}").into();
         div()
             .group(gid.clone())
-            .h(px(26.))
+            .h(px(H_S))
             .pl(px(10.))
             .pr(px(4.))
             .flex()
@@ -613,10 +613,9 @@ fn tags_row(root: &Root, user: i64, kind: &str, i: usize, g: &Game, cx: &mut Con
         .occlude()
         .w(px(230.))
         .p(px(4.))
-        .rounded(px(R_M))
-        .bg(c(RAISED))
+        .rounded(px(R_L))
         .border_1()
-        .border_color(c(LINE))
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -642,7 +641,7 @@ fn tags_row(root: &Root, user: i64, kind: &str, i: usize, g: &Game, cx: &mut Con
                 .child(
                     div()
                         .id(SharedString::from(format!("gc-tag-add-{kind}-{i}")))
-                        .h(px(26.))
+                        .h(px(H_S))
                         .px(px(10.))
                         .flex()
                         .items_center()
@@ -662,7 +661,7 @@ fn tags_row(root: &Root, user: i64, kind: &str, i: usize, g: &Game, cx: &mut Con
                             cx.notify();
                         })),
                 )
-                .child(popup(PopAt::BelowLeft(30.), SharedString::from(format!("gc-tags-pop-{kind}-{i}")), open, menu)),
+                .child(popup(PopAt::BelowLeft(H_S + 4.), SharedString::from(format!("gc-tags-pop-{kind}-{i}")), open, menu)),
         )
         .into_any_element()
 }
@@ -831,8 +830,8 @@ fn add_body(root: &Entity<Root>, user: i64, kind: &str, this: &WeakEntity<Root>,
                     .gap(px(12.))
                     .when(!off, |d| d.cursor_pointer())
                     .when(off, |d| d.opacity(0.45))
-                    .child(div().size(px(40.)).flex_none().rounded(px(R_M)).overflow_hidden().bg(c(RAISED_2)).map(|d| match pic {
-                        Some((src, key)) => d.child(fade_in(img(src).size_full().rounded(px(R_M)).object_fit(ObjectFit::Cover), &key)),
+                    .child(div().size(px(40.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).map(|d| match pic {
+                        Some((src, key)) => d.child(fade_in(img(src).size_full().rounded(px(R_S)).object_fit(ObjectFit::Cover), &key)),
                         None => d.flex().items_center().justify_center().child(icon("gamepad", 16., c(MUTED))),
                     }))
                     .child(
@@ -950,7 +949,7 @@ pub fn row(root: &Root, user: i64, cx: &mut Context<Root>, go: impl Fn(&mut Root
             .cursor_pointer()
             .child(div().flex_1().min_w_0().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(root.tr("gcol.title")))
             .children(shown.iter().take(4).map(|g| art(root, g, 34., cx).into_any_element()))
-            .when(more > 0, |d| d.child(div().h(px(34.)).min_w(px(34.)).px(px(6.)).rounded(px(R_M)).bg(c(RAISED_2)).flex().items_center().justify_center().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).font_features(tnum()).child(format!("+{more}"))))
+            .when(more > 0, |d| d.child(div().h(px(34.)).min_w(px(34.)).px(px(6.)).rounded(px(R_S)).bg(c(RAISED_2)).flex().items_center().justify_center().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).font_features(tnum()).child(format!("+{more}"))))
             .on_click(cx.listener(move |r, _, _, cx| go(r, cx)))
             .into_any_element(),
     )

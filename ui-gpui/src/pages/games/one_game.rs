@@ -184,7 +184,7 @@ pub(super) fn open_buy(r: &mut Root, place: i64, price: i64, account: String, wi
     window.open_dialog(cx, move |dialog, _, cx| {
         let payer = who.as_ref().map(|(name, url)| {
             let face = match images::pic_sq(url, 24., cx) {
-                Some(src) => div().size(px(24.)).flex_none().rounded(px(7.)).overflow_hidden().bg(c(RAISED_2)).child(img(src).size_full()),
+                Some(src) => div().size(px(24.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).child(img(src).size_full()),
                 None => face(name, None, 24.),
             };
             div().flex().items_center().gap(px(8.)).child(face).child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).child(name.clone()))
@@ -521,7 +521,7 @@ pub(super) fn region_button(root: &Root, place: i64, cx: &mut Context<Root>) -> 
         .occlude()
         .w(px(300.))
         .p(px(4.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .border_1()
         .border_color(ca(WHITE, 0.))
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -535,7 +535,7 @@ pub(super) fn region_button(root: &Root, place: i64, cx: &mut Context<Root>) -> 
     div()
         .relative()
         .child(key)
-        .child(popup(PopAt::BelowLeft(42.), "gm-region-pop", open, menu))
+        .child(popup(PopAt::BelowLeft(H_XL + 4.), "gm-region-pop", open, menu))
         .into_any_element()
 }
 
@@ -675,7 +675,7 @@ pub(super) fn join(root: &Root, place: i64, ticked: HashSet<String>, width: f32,
     surface().p(px(18.)).flex().flex_col().gap(px(12.)).child(head)
         .when(ids.len() > 8 || !query.is_empty(), |d| {
             d.children(root.games.join_search.as_ref().map(|search| {
-                div().max_w(px(320.)).w_full().child(field(search, Some("search")).h(px(34.)))
+                div().max_w(px(320.)).w_full().child(field(search, Some("search")))
             }))
         })
         .child(body)
@@ -698,7 +698,7 @@ pub(super) fn join_account(i: usize, account: &AccountDto, ticked: &HashSet<Stri
             .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(name))
             .when(!group.is_empty(), |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(group.to_string()))))
         .when(is_local(account), |d| d.child(div().flex_none().child(icon("monitor", 14., c(ONLINE)))))
-        .child(div().size(px(16.)).flex_none().rounded(px(5.)).border_1()
+        .child(div().size(px(16.)).flex_none().rounded(px(R_XS)).border_1()
             .border_color(if on { c(FACE) } else { c(LINE) }).flex().items_center().justify_center()
             .when(on, |d| d.bg(c(FACE)).child(icon("check", 12., c(INK)))))
         .tooltip(move |_, cx| cx.new(|_| Tip(tooltip.clone())).into())
@@ -726,7 +726,7 @@ pub(super) fn tab_button(t: Tab, icon_name: &'static str, label: String, on: boo
         Tab::Codes => "gt-codes",
     };
     // (The tab shown: a Bloxkeep-yellow block in the row's dark track, as every chosen chip of the app is.)
-    let base = hot(id).h(px(34.)).px(px(if compact { 8. } else { 12. })).flex().flex_none().items_center().gap(px(6.)).rounded(px(R_M)).text_size(px(if compact { T_S } else { T_M })).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
+    let base = hot(id).h(px(H_M)).px(px(if compact { 8. } else { 12. })).flex().flex_none().items_center().gap(px(6.)).rounded(px(R_M)).text_size(px(if compact { T_S } else { T_M })).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
     let base = if on { base.relative().tones(ca(WHITE, 0.), ca(WHITE, 0.)).child(chosen_mark(id, R_M)).text_color(c(INK)) } else { base.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).text_color(c(TEXT_2)) };
     // (The row's own icons: Lucide's, in assets/icons/tab, for this row only; the rail and the rest of the app keep
     // Bloxkeep's set.)
@@ -739,7 +739,7 @@ pub(super) fn tab_button(t: Tab, icon_name: &'static str, label: String, on: boo
 pub(super) fn switcher(root: &Root, all: &[Game], open: &Open, name: &str, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // The title belongs to the experience, while wiki artwork belongs on its own tab.
     let own = all.iter().find(|g| g.id == open.id).and_then(|g| icon_of(root, g)).or_else(|| crate::pages::home::look(root, open.place, "icon").map(str::to_string));
-    let title = div().min_w_0().text_size(px(if width < 900. { 24. } else { 30. })).font_weight(FontWeight::BOLD)
+    let title = div().min_w_0().text_size(px(if width < 900. { T_FIG } else { T_TITLE })).font_weight(FontWeight::BOLD)
         .line_height(px(if width < 900. { 30. } else { 36. })).truncate().child(game_name(name.to_string(), own.as_deref(), cx));
     if !all.iter().any(|g| g.id != open.id) {
         return title.into_any_element();
@@ -822,7 +822,7 @@ pub(super) fn switcher(root: &Root, all: &[Game], open: &Open, name: &str, width
             .occlude()
             .w(px(320.))
             .p(px(4.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .flex()
@@ -835,7 +835,7 @@ pub(super) fn switcher(root: &Root, all: &[Game], open: &Open, name: &str, width
                     cx.notify();
                 }
             }))
-            .when_some(root.games.switch_q.as_ref(), |d, e| d.child(div().p(px(4.)).child(field(e, Some("search")).h(px(34.)))))
+            .when_some(root.games.switch_q.as_ref(), |d, e| d.child(div().p(px(4.)).child(field(e, Some("search")))))
             .child(rows);
         wrap = wrap.child(popup(PopAt::BelowLeft(40.), "gm-switch-pop", on, menu));
     }
@@ -958,13 +958,13 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
     // (Dark glass on every theme: the words on it are white on a light one too.)
     // (A light theme's own accent is too dark there.)
     let lit = if crate::theme::light() { on_glass(1.) } else { c(FACE) };
-    let plate = || div().relative().h(px(30.)).flex().items_center().child(picture_glass(R_M));
+    let plate = || div().relative().h(px(H_M)).flex().items_center().child(picture_glass(R_M));
     let dots = (pages > 1).then(|| {
         plate().px(px(6.)).gap(px(1.)).children((0..pages).map(|i| {
             let on = i == at;
             div()
                 .id(("gm-dot", i))
-                .h(px(28.)).px(px(4.)).flex().items_center()
+                .h(px(H_M - 2.)).px(px(4.)).flex().items_center()
                 .child(div().w(px(if on { 18. } else { 6. })).h(px(6.)).rounded_full()
                     .bg(if on { lit } else { ca(WHITE, 0.65) }))
                 .cursor_pointer()
@@ -1055,7 +1055,7 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
             }).into_any_element());
     }
     let line = div().flex().flex_wrap().items_center().gap_x(px(15.)).gap_y(px(5.))
-        .text_size(px(T_S + 0.5)).text_color(c(TEXT_2)).font_features(tnum()).children(facts);
+        .text_size(px(T_M)).text_color(c(TEXT_2)).font_features(tnum()).children(facts);
 
     // At the right of the head: where to play, then Play (or the price, for a game the account must buy first).
     let news = game.and_then(|g| g.news.clone());
@@ -1159,7 +1159,7 @@ pub(super) fn act_tiles(root: &Root, details: Option<&GameDetails>, place: i64, 
             )
             .when(live, |d| d.child(icon(end, 16., c(MUTED))))
     };
-    let mark = |name: &'static str| div().size(px(32.)).flex_none().rounded(px(R_M)).bg(ca(FACE, 0.09)).flex().items_center().justify_center().child(icon(name, 16., c(FACE))).into_any_element();
+    let mark = |name: &'static str| div().size(px(32.)).flex_none().rounded(px(R_S)).bg(ca(FACE, 0.09)).flex().items_center().justify_center().child(icon(name, 16., c(FACE))).into_any_element();
 
     // Friends in it now: their faces (three at most), how many; their list, each with Join.
     let here = friends_here(root, place, universe);
@@ -1428,9 +1428,9 @@ pub(super) fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64,
     let word = |t: String| div().max_w_full().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(t);
     let mut tiles: Vec<AnyElement> = Vec::new();
     let mut figure = |mark: &'static str, value: String, label: String| {
-        let glyph = div().flex_none().size(px(if compact { 28. } else { 36. })).rounded(px(R_M))
+        let glyph = div().flex_none().size(px(if compact { 28. } else { 36. })).rounded(px(R_S))
             .flex().items_center().justify_center().bg(ca(FACE, 0.10)).child(icon(mark, 17., c(FACE)));
-        let number = div().max_w_full().truncate().text_size(px(if compact { 19. } else { 22. }))
+        let number = div().max_w_full().truncate().text_size(px(if compact { T_GROUP } else { T_FIG }))
             .line_height(px(26.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value);
         tiles.push(div().flex_1().min_w_0().flex().items_center().justify_center().gap(px(if compact { 7. } else { 12. }))
             .child(glyph).child(div().min_w_0().flex().flex_col().gap(px(2.)).child(number).child(word(label)))
@@ -1468,7 +1468,7 @@ pub(super) fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64,
             .into();
             div()
                 .id(id)
-                .h(px(30.))
+                .h(px(H_M))
                 .px(px(8.))
                 .flex()
                 .items_center()
@@ -1524,7 +1524,7 @@ pub(super) fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64,
 }
 
 /// The height of Play and the keys beside it.
-pub(super) const ACT_H: f32 = 44.;
+pub(super) const ACT_H: f32 = H_XL;
 
 /// A key of the row beside Play (Roblox's page has its acts so): an icon in a hairline square, with a number when it
 /// has one, its words in a tip; in the face colour when on.
@@ -1565,7 +1565,7 @@ pub(super) fn link_row(root: &Root, place: i64, cx: &mut Context<Root>) -> Optio
             .min_w_0()
             .items_center()
             .gap(px(8.))
-            .child(div().w(px(260.)).min_w_0().child(field(&e, Some("link")).h(px(36.))))
+            .child(div().w(px(260.)).min_w_0().child(field(&e, Some("link"))))
             .child(Button::new("gm-link-join", root.tr("gp.linkJoin")).icon("logIn").on_click(cx.listener(|r, _, _, cx| {
                 join_link(r, cx);
                 cx.notify();
@@ -1698,14 +1698,14 @@ pub(super) fn about_block(root: &Root, d: &GameDetails, place: i64, about: &str,
         chips = chips.child(code_chip(root, ("gp-code", i), code, true, cx));
     }
     for g in &genres {
-        chips = chips.child(div().h(px(32.)).px(px(14.)).flex().items_center().gap(px(7.)).rounded_full().bg(c(RAISED_2)).text_size(px(T_S + 0.5)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(icon("gamepad", 15., c(TEXT_2))).child(g.clone()));
+        chips = chips.child(div().h(px(H_M)).px(px(14.)).flex().items_center().gap(px(7.)).rounded_full().bg(c(RAISED_2)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(icon("gamepad", 15., c(TEXT_2))).child(g.clone()));
     }
     let any_chip = !codes.is_empty() || !genres.is_empty();
     div()
         .flex()
         .flex_col()
         .child(heading(root.tr("gp.aboutTitle"), None))
-        .when_some(lead, |dv, lead| dv.child(div().mt(px(14.)).max_w(px(780.)).text_size(px(T_M + 1.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(lead)))
+        .when_some(lead, |dv, lead| dv.child(div().mt(px(14.)).max_w(px(780.)).text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(lead)))
         .when(!shown.is_empty(), |dv| dv.child(div().mt(px(6.)).max_w(px(780.)).text_size(px(T_M)).line_height(px(22.)).text_color(c(TEXT_2)).child(shown)))
         .when(long, |dv| {
             dv.child(
@@ -1830,7 +1830,7 @@ pub(super) fn heading(title: String, sub: Option<String>) -> Div {
     div()
         .flex()
         .map(|d| if under { d.flex_col().gap(px(3.)) } else { d.items_baseline().gap(px(12.)) })
-        .child(div().text_size(px(T_M + 1.)).font_weight(FontWeight::SEMIBOLD).line_height(px(20.)).text_color(c(TEXT)).child(title))
+        .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).line_height(px(20.)).text_color(c(TEXT)).child(title))
         .when_some(sub, |d, s| d.child(div().min_w_0().text_size(px(T_S)).text_color(c(MUTED)).child(s)))
 }
 
@@ -1927,7 +1927,7 @@ pub(super) fn overview(root: &Root, details: Option<&GameDetails>, place: i64, w
                         .flex_col()
                         .items_end()
                         .gap(px(1.))
-                        .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(played))
+                        .child(div().text_size(px(T_H)).font_weight(FontWeight::BOLD).font_features(tnum()).child(played))
                         .child(div().max_w_full().truncate().text_size(px(T_XS)).text_color(c(MUTED)).font_features(tnum()).child(under)),
                 )
                 .when(!why.is_empty(), |d| d.tooltip(move |_, cx| cx.new(|_| Tip(why.clone())).into())),

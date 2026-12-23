@@ -60,7 +60,7 @@ fn cols_of(shown: &[&AccountDto], width: f32, sectioned: bool) -> Cols {
     ];
     let takes = [FPS_W, 84., 26., 78., group, 92., GAME];
     // (The line's sides, the tick, the face, the name, the button and ⋮, with the gaps between them.)
-    let fixed = 20. + 30. + 46. + name + button + 40. + 28. + gap * 6.;
+    let fixed = 20. + 30. + 46. + name + button + 40. + H_M + gap * 6.;
     let left = |on: &[bool; 7]| width - fixed - on.iter().zip(takes).filter(|(o, _)| **o).map(|(_, w)| w + gap).sum::<f32>();
     for i in 0..on.len() {
         if left(&on) >= STATUS {
@@ -190,7 +190,7 @@ fn block(root: &Root, id: &'static str, shown: &[&AccountDto], cols: &Cols, cx: 
     let n = shown.len();
     let must = super::revealed_in(root, shown);
     let near = crate::near::Near::new_in(Some(&crate::scrolled::handle("acc-body")), n >= crate::near::ROWS_FROM, id, n, ROW_H, 1., must);
-    let mut list = crate::kit::block_of(R_L + 2., c(RAISED)).w_full().p(px(4.)).flex().flex_col();
+    let mut list = crate::kit::block_of(R_L, c(RAISED)).w_full().p(px(4.)).flex().flex_col();
     list = list.children(near.mark());
     for part in near.parts {
         match part {
@@ -293,7 +293,7 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
                 .id(SharedString::from(format!("row-tick-{id}")))
                 .size(px(22.))
                 .flex_none()
-                .rounded(px(7.))
+                .rounded(px(R_XS))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -383,8 +383,8 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
         })
         // Its button, every line's as wide; then the menu.
         .child(div().w(px(cols.button)).flex_none().flex().justify_end().children(main.filter(|_| !foreign(a)).map(no_pick)))
-        .when(!foreign(a), |d| d.child(super::status::shortcut(root, a, "row", 28., cx)))
-        .child(more_button(root, a, "row", 28., cx))
+        .when(!foreign(a), |d| d.child(super::status::shortcut(root, a, "row", H_M, cx)))
+        .child(more_button(root, a, "row", H_M, cx))
 }
 
 /// One account in full beside the list (its detail, the line clicked last): the face and name large, its number and
@@ -410,7 +410,7 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
     let main = action(root, a, "detail", cx);
     let fact = |mark: &'static str, text: String| small_line(mark, text).h(px(22.)).text_size(px(T_M)).text_color(c(TEXT_2));
     let hair = || div().h(px(1.)).flex_none().bg(c(LINE));
-    let panel = crate::kit::block_of(R_L + 2., c(RAISED))
+    let panel = crate::kit::block_of(R_L, c(RAISED))
         .w(px(DETAIL_W))
         .flex_none()
         .relative()
@@ -501,7 +501,7 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
                 .items_center()
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().children(main.filter(|_| !foreign(a)).map(no_pick)))
-                .child(edit_button(root, a, "detail", 34., cx)),
+                .child(edit_button(root, a, "detail", H_M, cx)),
         )
 }
 
@@ -553,8 +553,8 @@ fn game_block(root: &Root, a: &AccountDto, g: Option<&super::ShownGame>, cx: &mu
                 .items_center()
                 .gap(px(12.))
                 .child(match pic {
-                    Some(p) => img(p).size(px(size)).flex_none().rounded(px(R_S + 2.)).into_any_element(),
-                    None => div().size(px(size)).flex_none().rounded(px(R_S + 2.)).bg(c(INSET)).flex().items_center().justify_center().child(icon("gamepad", (size * 0.45).round(), c(MUTED))).into_any_element(),
+                    Some(p) => img(p).size(px(size)).flex_none().rounded(px(R_M)).into_any_element(),
+                    None => div().size(px(size)).flex_none().rounded(px(R_M)).bg(c(INSET)).flex().items_center().justify_center().child(icon("gamepad", (size * 0.45).round(), c(MUTED))).into_any_element(),
                 })
                 .child(
                     div()

@@ -86,7 +86,7 @@ mod wikitext;
 use bk_core::core;
 use bk_base::{countries, game_stats, history, i18n, lang, mesh, modstore, net, recap_shape, roblox, roblox_codes, target, theme_table, threads, time, val};
 
-use std::{borrow::Cow, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::*;
 
@@ -377,12 +377,7 @@ fn run_ui(link: Option<(link::Link, futures::channel::mpsc::UnboundedReceiver<li
         ]);
         pages::palette::bind(cx);
         pages::recap::bind(cx);
-        let fonts = ["Regular", "Medium", "SemiBold", "Bold"]
-            .iter()
-            .filter_map(|w| std::fs::read(assets.join(format!("fonts/BeVietnamPro-{w}.ttf"))).ok())
-            .map(Cow::Owned)
-            .collect::<Vec<_>>();
-        cx.text_system().add_fonts(fonts).ok();
+        theme::load_fonts(&assets, cx);
         let words = i18n::I18n::from_assets(&assets);
 
         let options = WindowOptions {

@@ -150,7 +150,7 @@ pub(super) fn corner(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoEle
     crate::pages::friends::signed(root)?;
     let k = &root.games.corner;
     let robux = hot("rbx-robux")
-        .h(px(34.))
+        .h(px(H_M))
         .px(px(11.))
         .flex()
         .items_center()
@@ -169,7 +169,7 @@ pub(super) fn corner(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoEle
     let bell = div()
         .relative()
         .flex_none()
-        .child(IconButton::new("rbx-bell", "bell").size(34.).tip(root.tr("rb.bellTip")).on_click(cx.listener(move |r, _, _, cx| {
+        .child(IconButton::new("rbx-bell", "bell").size(H_M).tip(root.tr("rb.bellTip")).on_click(cx.listener(move |r, _, _, cx| {
             to_inbox(r, 2);
             cx.notify();
         })))
@@ -444,7 +444,7 @@ pub fn open_agreements(r: &mut Root, window: &mut Window, cx: &mut Context<Root>
     window.open_dialog(cx, move |dialog, _, cx| {
         let account = who.as_ref().map(|(name, url)| {
             let face = match images::pic_sq(url, 24., cx) {
-                Some(src) => div().size(px(24.)).flex_none().rounded(px(7.)).overflow_hidden().bg(c(RAISED_2)).child(img(src).size_full()),
+                Some(src) => div().size(px(24.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).child(img(src).size_full()),
                 None => face(name, None, 24.),
             };
             div().flex().items_center().gap(px(8.)).child(face).child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).child(name.clone()))

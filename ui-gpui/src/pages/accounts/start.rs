@@ -30,7 +30,7 @@ pub fn steps(root: &Root, boxed: bool) -> Option<Div> {
         let mark = div()
             .size(px(24.))
             .flex_none()
-            .rounded(px(7.))
+            .rounded(px(R_XS))
             .flex()
             .items_center()
             .justify_center()
@@ -50,7 +50,7 @@ pub fn steps(root: &Root, boxed: bool) -> Option<Div> {
             div()
                 .flex()
                 .items_center()
-                .gap(px(9.))
+                .gap(px(8.))
                 .child(div().flex_none().child(mark))
                 .child(
                     div()

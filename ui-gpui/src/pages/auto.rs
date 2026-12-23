@@ -217,7 +217,6 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         |(t, text, n, mark)| {
             let on = tab == t;
             chip(SharedString::from(format!("auto-tab-{text}")), on)
-                .h(px(TOOL_H))
                 .child(icon(mark, 15., if on { crate::theme::on_text() } else { c(MUTED) }))
                 .child(text)
                 .child(chip_count(n, on))
@@ -239,7 +238,7 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .px(px(8.))
             .flex()
             .items_center()
-            .rounded(px(R_S - 2.))
+            .rounded(px(R_XS))
             .bg(ca(WARN, 0.16))
             .text_size(px(T_XS))
             .font_weight(FontWeight::BOLD)
@@ -464,7 +463,7 @@ fn record_menu(root: &Root, cx: &mut Context<Root>) -> Option<Div> {
         .occlude()
         .min_w(px(200.))
         .p(px(4.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .border_1()
         .border_color(ca(WHITE, 0.))
         .flex()
@@ -496,7 +495,7 @@ fn record_menu(root: &Root, cx: &mut Context<Root>) -> Option<Div> {
 /// A list of rows on one calm panel (a section's presets or macros): rows a hairline apart, each easing in under the
 /// mouse, as the Accounts page's panel of what needs a look.
 fn list_panel() -> Div {
-    block_of(R_L + 2., ca(WHITE, 0.03)).w_full().flex().flex_col().p(px(4.))
+    block_of(R_L, crate::kit::block_ground()).w_full().flex().flex_col().p(px(4.))
 }
 
 /// The hairline between a [`list_panel`]'s rows.
@@ -506,7 +505,7 @@ fn row_line() -> Div {
 
 /// A row of a [`list_panel`]. (Its ground eases under the mouse; what orders it shows only then: the web page's rows.)
 fn row_shell(id: (&'static str, usize)) -> Hot {
-    hover_only(id).group("auto-row").w_full().min_h(px(68.)).px(px(12.)).py(px(10.)).flex().items_center().gap(px(14.)).rounded(px(R_M)).tones(ca(WHITE, 0.), ca(WHITE, 0.04))
+    hover_only(id).group("auto-row").w_full().min_h(px(68.)).px(px(12.)).py(px(10.)).flex().items_center().gap(px(14.)).rounded(px(R_L - 4.)).tones(ca(WHITE, 0.), ca(WHITE, 0.04))
 }
 
 /// A section of the list: its head (title and count) over its rows on one panel.
@@ -615,7 +614,7 @@ fn delete_button(
 ) -> AnyElement {
     let del = std::rc::Rc::new(del);
     IconButton::new((key, i), "trash")
-        .size(30.)
+        .size(H_M)
         .tip(root.tr("ps.delete"))
         .on_click(cx.listener(move |r, _, window, cx| {
             let del = del.clone();
@@ -935,7 +934,7 @@ fn preset_menu(root: &Root, p: &PresetDto, i: usize, mates: &[String], cx: &mut 
     let open = root.auto.menu.as_deref() == Some(id.as_str());
     let button = {
         let pid = id.clone();
-        IconButton::new(("pv-more", i), "more").size(32.).selected(open).tip(root.tr("macro.moreActs")).on_click(cx.listener(move |r, _, _, cx| {
+        IconButton::new(("pv-more", i), "more").size(H_M).selected(open).tip(root.tr("macro.moreActs")).on_click(cx.listener(move |r, _, _, cx| {
             let just = r.auto.menu_closed.as_ref().is_some_and(|(k, at)| *k == pid && at.elapsed().as_millis() < 300);
             r.auto.menu_closed = None;
             r.auto.menu = if just || r.auto.menu.as_deref() == Some(pid.as_str()) { None } else { Some(pid.clone()) };
@@ -1005,7 +1004,7 @@ fn menu_list(id: String, key: &'static str, i: usize, items: Vec<Option<(&'stati
         .occlude()
         .min_w(px(200.))
         .p(px(4.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .border_1()
         .border_color(ca(WHITE, 0.))
         .flex()
@@ -1102,7 +1101,7 @@ fn ruler(root: &Root, presets: &[PresetDto], width: f32, cx: &mut Context<Root>)
                 .ml(px(-18.))
                 .top(px(if lift { 0. } else { 20. }))
                 .size(px(36.))
-                .rounded(px(8.))
+                .rounded(px(R_S))
                 .overflow_hidden()
                 .border_2()
                 .border_color(c(PANEL))
@@ -1281,7 +1280,7 @@ fn recording(root: &Root, rec: &MacroRecordingDto, cx: &mut Context<Root>) -> im
         .min_h(px(56.))
         .px(px(16.))
         .py(px(10.))
-        .rounded(px(R_L + 2.))
+        .rounded(px(R_L))
         .bg(tinted(PANEL, BAD, 0.08))
         .border_1()
         .border_color(ca(BAD, 0.28))
@@ -1382,7 +1381,7 @@ fn macro_row(
         };
         if narrow {
             IconButton::new(("mc-panel", i), "screens")
-                .size(30.)
+                .size(H_M)
                 .on(shown)
                 .tip(root.tr(if shown { "macro.panelHide" } else { "macro.panelShow" }))
                 .on_click(cx.listener(move |r, _, _, cx| toggle(r, cx)))
@@ -1462,7 +1461,7 @@ fn more_menu(root: &Root, m: &MacroDoc, i: usize, count: usize, stopped_at: Opti
     let enabled = m.enabled;
     let button = {
         let mid = id.clone();
-        IconButton::new(("mc-more", i), "more").size(32.).selected(open).tip(root.tr("macro.moreActs")).on_click(cx.listener(move |r, _, _, cx| {
+        IconButton::new(("mc-more", i), "more").size(H_M).selected(open).tip(root.tr("macro.moreActs")).on_click(cx.listener(move |r, _, _, cx| {
             let just = r.auto.menu_closed.as_ref().is_some_and(|(k, at)| *k == mid && at.elapsed().as_millis() < 300);
             r.auto.menu_closed = None;
             r.auto.menu = if just || r.auto.menu.as_deref() == Some(mid.as_str()) { None } else { Some(mid.clone()) };
@@ -1655,7 +1654,7 @@ fn shape(root: &Root, m: &MacroDoc, row_i: usize, max_w: f32, at: Option<usize>)
                 .items_center()
                 .justify_center()
                 .gap(px(3.))
-                .rounded(px(6.))
+                .rounded(px(R_XS))
                 .bg(ca(WHITE, 0.06))
                 .when(now, |d| d.border_1().border_color(c(OK)))
                 .text_size(px(T_S))

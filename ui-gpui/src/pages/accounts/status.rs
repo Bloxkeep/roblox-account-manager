@@ -287,7 +287,7 @@ pub(crate) fn open(root: &mut Root, id: String, window: &mut Window, cx: &mut Co
             .w_full()
             .flex()
             .items_center()
-            .gap(px(13.))
+            .gap(px(12.))
             .pb(px(3.))
             .child(avatar)
             .child(
@@ -321,7 +321,7 @@ pub(crate) fn open(root: &mut Root, id: String, window: &mut Window, cx: &mut Co
         let owner = this.clone();
         let key = id.clone();
         let refresh = IconButton::new("status-refresh", "refresh")
-            .size(32.)
+            .size(H_L)
             .round()
             .tip(r.tr(if a.cookie_valid == Some(false) { "m.check" } else { "fr.refresh" }))
             .disabled(s.busy)
@@ -398,7 +398,7 @@ pub(super) fn panel(r: &Root, a: &AccountDto, cx: &mut Context<Root>) -> (Div, O
         .gap(px(3.))
         .p(px(3.))
         .bg(c(INSET))
-        .rounded(px(10.));
+        .rounded(px(R_M));
     for (is_status, icon_name, label) in [(false, "activity", "alog.title"), (true, "shieldCheck", "m.status")] {
         let chosen = info == is_status;
         let id = key.clone();
@@ -407,8 +407,8 @@ pub(super) fn panel(r: &Root, a: &AccountDto, cx: &mut Context<Root>) -> (Div, O
             .flex_1()
             .min_w_0()
             .justify_center()
-            .h(px(32.))
-            .gap(px(5.))
+            .h(px(H_L - 6.))
+            .gap(px(6.))
             .text_size(px(T_S))
             .child(icon(icon_name, 14., color))
             .child(div().min_w_0().truncate().child(r.tr(label)))
@@ -430,7 +430,7 @@ pub(super) fn panel(r: &Root, a: &AccountDto, cx: &mut Context<Root>) -> (Div, O
         let key = id_of(a);
         let refresh = IconButton::new("side-refresh", "refresh")
             .round()
-            .size(30.)
+            .size(H_S)
             .disabled(s.busy)
             .tip(r.tr(if a.cookie_valid == Some(false) { "m.check" } else { "fr.refresh" }))
             .on_click(cx.listener(move |r, _, w, cx| {
@@ -580,7 +580,7 @@ fn metrics(r: &Root, a: &AccountDto, inline: bool) -> Div {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(5.))
+                        .gap(px(6.))
                         .text_size(px(T_S))
                         .text_color(c(TEXT_2))
                         .child(icon(mark, 13., c(FACE)))
@@ -666,7 +666,7 @@ fn checks_card(r: &Root, a: &AccountDto, s: &Snapshot, inline: bool) -> Div {
         .w_full()
         .flex()
         .items_center()
-        .gap(px(9.))
+        .gap(px(8.))
         .px(px(12.))
         .py(px(10.))
         .bg(ca(tone, 0.11))
@@ -738,7 +738,7 @@ fn checks_card(r: &Root, a: &AccountDto, s: &Snapshot, inline: bool) -> Div {
         HumanCheck::Unknown => "es.unknown",
     });
 
-    let mut rows = div().w_full().px(px(13.)).py(px(3.)).flex().flex_col();
+    let mut rows = div().w_full().px(px(12.)).py(px(3.)).flex().flex_col();
     for (i, (symbol, label, value)) in [
         ("key", "status.session", session),
         ("shield", "status.ban", ban),
@@ -781,7 +781,7 @@ fn checks_card(r: &Root, a: &AccountDto, s: &Snapshot, inline: bool) -> Div {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c(ink))
                         .when(matches!(check, Check::Attention | Check::Blocked), |d| {
-                            d.bg(ca(ink, 0.11)).rounded(px(6.)).px(px(7.)).py(px(2.))
+                            d.bg(ca(ink, 0.11)).rounded(px(R_XS)).px(px(7.)).py(px(2.))
                         })
                         .child(value),
                 ),
@@ -932,7 +932,7 @@ fn report(r: &Root, a: &AccountDto, s: &Snapshot, this: &WeakEntity<Root>, inlin
                 div()
                     .w_full()
                     .flex()
-                    .gap(px(9.))
+                    .gap(px(8.))
                     .items_start()
                     .text_color(c(TEXT_2))
                     .text_size(px(T_M))

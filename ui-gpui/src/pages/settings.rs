@@ -272,7 +272,7 @@ fn settings_card(mark: Option<&'static str>, title: Option<String>, rows: Vec<An
 /// A surface per settings group, with thin separators between its rows.
 fn rows_card(rows: Vec<AnyElement>) -> Div {
     // (Glass with glass on the blocks only: its faint tint alone left the sharp picture under every row.)
-    let mut card = crate::kit::block_of(R_L + 3., ca(WHITE, 0.032)).w_full().flex_none().flex().flex_col();
+    let mut card = crate::kit::block_of(R_L, crate::kit::block_ground()).w_full().flex_none().flex().flex_col();
     for (index, r) in rows.into_iter().enumerate() {
         card = card.child(div().when(index > 0, |d| d.border_t_1().border_color(c(LINE))).child(r));
     }
@@ -540,7 +540,7 @@ fn row_by_folds(title: impl Into<SharedString>, desc: Option<String>, ctl: impl 
 fn note(icon_name: &'static str, text: String, tone: u32) -> AnyElement {
     div()
         .px(px(ROW_X))
-        .py(px(11.))
+        .py(px(12.))
         .flex()
         .items_start()
         .gap(px(10.))
@@ -609,7 +609,7 @@ fn mark(m: Mark, on: bool) -> Div {
         Mark::Letter(l) => tile.text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(if on { tone } else { glass_quiet() }).child(l.to_string()),
         Mark::Pic(p) => tile.child(img(p).size(px(16.)).flex_none()),
         Mark::Logo => tile.child(crate::crisp::mark(16.)),
-        Mark::Src(p) => tile.child(img(p).size(px(16.)).flex_none().rounded(px(4.))),
+        Mark::Src(p) => tile.child(img(p).size(px(16.)).flex_none().rounded(px(R_XS))),
     }
 }
 
@@ -625,13 +625,13 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
 ) -> Div {
     let f = std::rc::Rc::new(f);
     if items.len() <= 3 && marks.is_empty() && items.iter().map(|(_, l, _)| l.chars().count()).sum::<usize>() <= 26 {
-        let mut track = div().relative().flex().flex_none().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).child(flow_from(key));
+        let mut track = div().relative().flex().flex_none().gap(px(2.)).p(px(2.)).rounded(px(R_S + 1.)).bg(c(INSET)).border_1().border_color(c(LINE)).child(flow_from(key));
         for (i, (value, label, off)) in items.into_iter().enumerate() {
             let on = value == *current;
             let f = f.clone();
             track = track.child(
                 segment((key, i), on)
-                    .h(px(26.))
+                    .h(px(H_M - 6.))
                     .px(px(12.))
                     .text_size(px(T_M))
                     .whitespace_nowrap()
@@ -648,15 +648,15 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
     let chosen_mark = items.iter().position(|(v, _, _)| v == current).and_then(|i| marks.get(i).cloned());
     let mut wrap = div().relative().flex_none().child(
         hot(key)
-            .h(px(34.))
+            .h(px(H_M))
             .min_w(px(132.))
             .max_w(px(260.))
             .pl(px(12.))
-            .pr(px(9.))
+            .pr(px(8.))
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(px(R_M))
+            .rounded(px(R_S))
             .border_1()
             .map(|d| if open { d.tones(c(RAISED_2), c(RAISED_2)).edge(ca(WHITE, 0.22), ca(WHITE, 0.22)) } else { d.tones(c(RAISED), c(RAISED_2)).edge(ca(WHITE, 0.08), ca(WHITE, 0.17)) })
             .cursor_pointer()
@@ -670,7 +670,7 @@ fn chips_marked<T: Clone + PartialEq + 'static>(
                 // direction stable until it closes, even when the pointer moves.
                 let y = f32::from(event.position().y);
                 let below = f32::from(window.viewport_size().height) - y - 54.;
-                r.settings.menu_above = (below < menu_height + 38. && y - 48. > below).then_some(key);
+                r.settings.menu_above = (below < menu_height + H_M + 4. && y - 48. > below).then_some(key);
                 toggle_menu(r, key);
                 cx.notify();
             })),
@@ -704,7 +704,7 @@ fn menu_pop<T: Clone + PartialEq + 'static>(
             .max_h(px(320.))
             .overflow_y_scroll()
             .p(px(4.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .flex()
@@ -738,7 +738,7 @@ fn menu_pop<T: Clone + PartialEq + 'static>(
                     }),
             );
         }
-        let at = if root.settings.menu_above == Some(key) { PopAt::AboveRight(38.) } else { PopAt::BelowRight(38.) };
+        let at = if root.settings.menu_above == Some(key) { PopAt::AboveRight(H_M + 4.) } else { PopAt::BelowRight(H_M + 4.) };
         return Some(popup(at, SharedString::from(format!("{key}-pop")), open, menu));
 }
 
@@ -839,13 +839,13 @@ fn afk_key(root: &Root, st: &bk_base::state::SettingsDto, cx: &mut Context<Root>
             let label = crate::pages::macro_form::key_name(root, &k);
             grid = grid.child(
                 hot(("s-afk-k", n))
-                    .h(px(30.))
+                    .h(px(H_M))
                     .min_w(px(34.))
                     .px(px(8.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(7.))
+                    .rounded(px(R_S))
                     .map(|d| if on { d.tones(c(FACE), c(FACE_HI)).text_color(crate::theme::on_text()) } else { d.tones(ca(WHITE, 0.05), ca(WHITE, 0.12)).text_color(c(TEXT_2)) })
                     .cursor_pointer()
                     .text_size(px(T_S))
@@ -1028,7 +1028,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let tip: SharedString = root.tr(p.title()).into();
         nav = nav.child(
             menu_row(("set-nav", i)).relative()
-                .min_h(px(39.)).py(px(7.))
+                .min_h(px(H_L)).py(px(6.))
                 .w_full()
                 .px(px(if compact { 0. } else { 12. }))
                 .when(compact, |d| d.justify_center().tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
@@ -1138,7 +1138,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let header = div()
         .flex_none()
         .px(px(PAGE_X))
-        .pt(px(14.))
+        .pt(px(22.))
         .pb(px(14.))
         // (With glass on the blocks only the head stands on the picture itself: no line across it there.)
         .when(!crate::theme::glass_blocks(), |d| d.border_b_1().border_color(c(LINE)))
@@ -1152,7 +1152,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().text_size(px(26.)).line_height(px(32.)).font_weight(FontWeight::BOLD).child(root.tr("set.title")))
+                .child(div().text_size(px(T_TITLE)).line_height(px(38.)).font_weight(FontWeight::BOLD).child(root.tr("set.title")))
                 .child(facts(summary(root))),
         )
         .child(div().w(px(if narrow { 240. } else { 300. })).min_w(px(if compact { 120. } else { 160. })).flex_shrink(1.).child(field(&root.set_q, Some("search"))));
@@ -1395,10 +1395,10 @@ fn launch(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
                 .text_size(px(T_M))
                 .text_color(c(TEXT_2))
                 .child(root.tr("snap.width"))
-                .child(field(&root.win_w, None).w(px(84.)))
+                .child(field(&root.win_w, None).w(px(84.)).h(px(H_M)))
                 .child(div().text_color(c(MUTED)).child("×"))
                 .child(root.tr("snap.height"))
-                .child(field(&root.win_h, None).w(px(84.)))
+                .child(field(&root.win_h, None).w(px(84.)).h(px(H_M)))
                 .child(div().text_color(c(MUTED)).child("px"))
                 .child(div().w(px(6.)))
                 .child(Button::new("s-arrange", root.tr("m.arrange")).icon("screens").small().on_click(cx.listener(|r, _, _, cx| crate::pages::accounts::arrange(r, cx)))),
@@ -1663,7 +1663,7 @@ fn notify(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().w(px(240.)).child(crate::kit::field(&root.phone_topic, None)))
+                .child(div().w(px(240.)).child(crate::kit::field(&root.phone_topic, None).h(px(H_M))))
                 .child(Button::new("s-phone-copy", root.tr("set.phoneCopy")).icon("copy").small().quiet().on_click(cx.listener(move |r, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
                     r.ok(r.tr("set.phoneCopied"));
@@ -2054,7 +2054,7 @@ fn updates(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let keys_on = keys.on;
     // A single column inside the fold leaves room for translated action names.
     let mut chips_line = div().flex().flex_col().gap(px(8.)).py(px(12.)).pr(px(ROW_X)).text_size(px(T_S)).text_color(c(TEXT_2));
-    let kbd = |k: &str| div().px(px(5.)).py(px(1.)).rounded(px(4.)).bg(ca(WHITE, 0.08)).text_color(c(TEXT_2)).child(k.to_string());
+    let kbd = |k: &str| div().px(px(6.)).py(px(1.)).rounded(px(R_XS)).bg(ca(WHITE, 0.08)).text_color(c(TEXT_2)).child(k.to_string());
     for (k, key) in HOTKEYS.iter() {
         let combo = div().w(px(112.)).flex_none().flex().items_center().gap(px(3.)).text_color(c(MUTED)).child(kbd("Ctrl")).child("+").child(kbd("Alt")).child("+").child(kbd(k));
         chips_line = chips_line.child(div().flex().items_center().gap(px(8.)).min_w_0().child(combo).child(div().flex_1().min_w_0().child(root.tr(key))));

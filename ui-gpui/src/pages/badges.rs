@@ -230,7 +230,7 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .child(div().flex_1().child(root.tr("bd.title")))
             .children(["bd.rarity", "bd.yesterday", "bd.ever"].into_iter().map(|k|
                 div().flex_none().w(px(128.)).child(root.tr(k))));
-        div().flex().flex_col().gap(px(7.)).children(wide.then(header)).children(rows).into_any_element()
+        div().flex().flex_col().gap(px(8.)).children(wide.then(header)).children(rows).into_any_element()
     };
     div().w_full().flex().flex_col().gap(px(16.)).child(head).children(progress).child(body).into_any_element()
 }
@@ -252,7 +252,7 @@ fn row(root: &Root, i: usize, b: &Badge, accounts: &[(i64, String)], wide: bool,
                 hot(("bd-who", i * 1000 + (u as u64 % 997) as usize))
                     .h(px(24.))
                     .px(px(8.))
-                    .rounded(px(R_S))
+                    .rounded(px(R_XS))
                     .flex()
                     .items_center()
                     .gap(px(5.))

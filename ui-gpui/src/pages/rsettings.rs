@@ -1067,7 +1067,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .child(crate::pages::games::brand(root))
         .relative().child(crate::pages::games::island(root, cx))
         .child(div().flex_1())
-        .when(viewer.is_some(), |d| d.child(IconButton::new("rs-refresh", "refresh").size(34.).busy(rs.reading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| again(r, cx)))));
+        .when(viewer.is_some(), |d| d.child(IconButton::new("rs-refresh", "refresh").size(H_M).busy(rs.reading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| again(r, cx)))));
 
     let body: AnyElement = if able.is_empty() || friends::nobody(root) {
         friends::need_account(root, "rs-add-acc", "rs.noAccount", "sliders", cx)
@@ -1103,7 +1103,7 @@ fn nav(root: &Root, compact: bool, width: f32, cx: &mut Context<Root>) -> AnyEle
         list = list.child(
             menu_row(("rs-nav", i))
                 .relative()
-                .h(px(39.))
+                .h(px(H_L))
                 .w_full()
                 .px(px(if compact { 0. } else { 12. }))
                 .when(compact, |d| d.justify_center().tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
@@ -1273,7 +1273,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().w(px(220.)).child(field(&root.rs_name, None)))
+                .child(div().w(px(220.)).child(field(&root.rs_name, None).h(px(H_M))))
                 .child(Button::new("rs-name-save", root.tr("rs.save")).primary().small().disabled(rs.name_busy).on_click(cx.listener(|r, _, _, cx| save_name(r, cx))))
                 .child(Button::new("rs-name-no", root.tr("gp.cancel")).quiet().small().on_click(cx.listener(|r, _, _, cx| {
                     r.rset.naming = false;
@@ -1328,7 +1328,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
             .max_h(px(320.))
             .overflow_y_scroll()
             .p(px(4.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .flex()
@@ -1425,7 +1425,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().w(px(220.)).child(field(&root.rs_pw_now, Some("lock"))))
+                    .child(div().w(px(220.)).child(field(&root.rs_pw_now, Some("lock")).h(px(H_M))))
                     .child(Button::new("ts-need-go", root.tr("rs.tsGo")).small().primary().disabled(busy_ts).on_click(cx.listener(move |r, _, _, cx| two_step_move(r, kind, on, cx)))),
             );
         }
@@ -1561,7 +1561,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
             .gap(px(14.))
             .child(icon("lock", 19., c(WARN)))
             .child(title(root.tr("rs.pinBar"), Some(rs.pin_said.clone().unwrap_or_else(|| root.tr("rs.pinSub")))))
-            .child(div().w(px(150.)).child(field(&root.rs_pin, Some("key"))))
+            .child(div().w(px(150.)).child(field(&root.rs_pin, Some("key")).h(px(H_M))))
             .child(Button::new("rs-pin-unlock", root.tr("rs.pinUnlock")).primary().small().disabled(rs.unlocking).on_click(cx.listener(|r, _, window, cx| unlock_pin(r, window, cx))))
     });
 
@@ -1665,7 +1665,7 @@ fn place_row(i: usize, mark: &'static str, what: String, sub: (String, Option<St
     div()
         .min_h(px(62.))
         .px(px(20.))
-        .py(px(11.))
+        .py(px(10.))
         .flex()
         .items_center()
         .gap(px(14.))

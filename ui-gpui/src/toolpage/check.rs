@@ -303,12 +303,7 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
             crate::theme::show(&theme, None, cx);
         }
         crate::images::init(cx);
-        let fonts = ["Regular", "Medium", "SemiBold", "Bold"]
-            .iter()
-            .filter_map(|w| std::fs::read(assets.join(format!("fonts/BeVietnamPro-{w}.ttf"))).ok())
-            .map(std::borrow::Cow::Owned)
-            .collect::<Vec<_>>();
-        cx.text_system().add_fonts(fonts).ok();
+        crate::theme::load_fonts(&assets, cx);
         let words = I18n::from_assets(&assets);
         let here_class = class("BloxkeepToolCheck", here_proc);
         // A hidden window of the interface's own kept open all along (the app's main window, here): GPUI ends its loop

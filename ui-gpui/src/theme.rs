@@ -11,19 +11,19 @@
 // and the steps wider, the words near white, the face a full gold, the state colours vivid.
 use gpui_kit::{Hsla, Rgba, rgb};
 
-// Dark's grounds, a step lighter each: the window, a panel on it, a block on the panel, a block on that. They were
-// near black (#08080a, #121317, #1b1c21, #27282f) and the page read as one dark mass with no blocks to tell apart
-// (beside a charcoal page whose cards and buttons stand out). Black stays a theme of its own for those who want it.
-pub const GROUND: u32 = 0x111215;
-pub const PANEL: u32 = 0x1a1b20;
-pub const RAISED: u32 = 0x25262c;
-pub const RAISED_2: u32 = 0x31323a;
-pub const TEXT: u32 = 0xf7f6f2;
-pub const TEXT_2: u32 = 0xc9c7c0;
+// Dark's grounds, a step lighter each: the window, a panel on it, a block on the panel, a block on that. Graphite, and
+// the words ivory: near black under near white tires the eyes and leaves no room for the steps between. Black stays a
+// theme of its own.
+pub const GROUND: u32 = 0x1c1d20;
+pub const PANEL: u32 = 0x25262a;
+pub const RAISED: u32 = 0x303136;
+pub const RAISED_2: u32 = 0x3b3d43;
+pub const TEXT: u32 = 0xecebe8;
+pub const TEXT_2: u32 = 0xc6c4bf;
 /// Meta text (times, "played 12 h"). As light as the old page's (#969cad there, neutral here): the first pick
 /// (#86868d) left most of a screen's words dim.
-pub const MUTED: u32 = 0x9a9890;
-pub const DIM: u32 = 0x6b6963;
+pub const MUTED: u32 = 0xa19f99;
+pub const DIM: u32 = 0x75736e;
 pub const FACE: u32 = 0xf6c63a;
 pub const FACE_HI: u32 = 0xffd75e;
 /// The base a yellow block stands on (the main button's, pressed down onto it).
@@ -36,12 +36,10 @@ pub const ONLINE: u32 = 0x5aa2ff;
 pub const BAD: u32 = 0xff6257;
 pub const WHITE: u32 = 0xffffff;
 /// The rail's own ground, a shade off the window's, and the hairline around panels and between parts.
-pub const RAIL_BG: u32 = 0x15161a;
-pub const LINE: u32 = 0x393a43;
+pub const RAIL_BG: u32 = 0x1f2024;
+pub const LINE: u32 = 0x45474e;
 /// A text box's ground: a shade below what it sits on, so it reads as a place to type.
-pub const INSET: u32 = 0x131418;
-/// The Roblox tab's view capsule: true black on every theme, as a phone's camera island is.
-pub const ISLAND: u32 = 0x000000;
+pub const INSET: u32 = 0x1f2023;
 /// The face yellow pressed.
 pub const FACE_DOWN: u32 = 0xdcae22;
 /// A switch's knob while it is off (on, it is the ink on the yellow).
@@ -49,13 +47,57 @@ pub const KNOB: u32 = 0xd4d2cc;
 /// Black, the same on every theme: what a block's base is darkened toward (kit::base_of), never a ground of its own.
 pub const SHADE: u32 = 0x000000;
 
-pub const FONT: &str = "Be Vietnam Pro";
+/// The fonts to choose from (Settings › Appearance): a family's name and its files' (assets/fonts/<file>-<weight>.ttf).
+/// Bloxkeep's own is the first; a choice is kept by its place here, so new ones go at the end.
+pub const FONTS: &[(&str, &str)] = &[
+    ("Be Vietnam Pro", "BeVietnamPro"),
+    ("Inter", "Inter"),
+    ("Geist", "Geist"),
+    ("Google Sans Flex", "GoogleSansFlex"),
+    ("Nunito", "Nunito"),
+    ("Roboto Flex", "RobotoFlex"),
+];
+
+/// The font in use.
+pub fn font_name() -> &'static str {
+    FONTS.get(usize::from(reading().font)).unwrap_or(&FONTS[0]).0
+}
+
+thread_local! {
+    /// The fonts read from their files so far, by their place in `FONTS`.
+    static FONTS_IN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A font's files read in, once: Bloxkeep's own and the chosen one as the app starts, another when it is chosen.
+pub fn load_font(n: usize, cx: &gpui_kit::App) {
+    let Some((_, file)) = FONTS.get(n) else { return };
+    if FONTS_IN.with(|f| f.replace(f.get() | 1 << n)) & (1 << n) != 0 {
+        return;
+    }
+    let Some(assets) = ASSETS.get() else { return };
+    let files = ["Regular", "Medium", "SemiBold", "Bold"]
+        .iter()
+        .filter_map(|w| std::fs::read(assets.join(format!("fonts/{file}-{w}.ttf"))).ok())
+        .map(std::borrow::Cow::Owned)
+        .collect::<Vec<_>>();
+    cx.text_system().add_fonts(files).ok();
+}
+
+/// Where the font files are (`load_fonts`).
+static ASSETS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// The fonts a program of Bloxkeep's needs as it starts.
+pub fn load_fonts(assets: &std::path::Path, cx: &gpui_kit::App) {
+    let _ = ASSETS.set(assets.to_path_buf());
+    load_font(0, cx);
+    load_font(usize::from(reading().font), cx);
+}
 
 /// The app's font, and for Japanese, Korean, Thai and Lao the Windows font made for that language for the characters
-/// Be Vietnam Pro lacks: Windows' own fallback goes by the PC's region, so a Vietnamese or English PC drew Japanese
+/// it lacks: Windows' own fallback goes by the PC's region, so a Vietnamese or English PC drew Japanese
 /// kanji in a Chinese font's shapes. Set at each window's root (and on tooltips, drawn apart from it).
 pub fn ui_font() -> gpui_kit::Font {
-    let mut f = gpui_kit::font(FONT);
+    let mut f = gpui_kit::font(font_name());
     let list: &[&str] = match crate::lang::cur().code {
         "ja" => &["Yu Gothic UI", "Meiryo UI", "Meiryo"],
         "ko" => &["Malgun Gothic"],
@@ -97,13 +139,22 @@ pub const T_FIG: f32 = 22.;
 pub const T_TITLE: f32 = 30.;
 pub const T_STAGE: f32 = 28.;
 
-/// Corners, px.
+/// Corners, px: tags, key caps and tick boxes; controls; tiles and rows; cards and menus; panels. (A box inside
+/// another takes the outer one's less the gap between them: `R_S - 2.`. A bar's ends are half its thickness.)
+pub const R_XS: f32 = 5.;
 pub const R_S: f32 = 8.;
 pub const R_M: f32 = 10.;
 pub const R_L: f32 = 12.;
 pub const R_PANEL: f32 = 16.;
 /// A page's big blocks (the profile's header and its song): rounder than its small cards.
 pub const R_HERO: f32 = 22.;
+
+/// A control's height, px: inside a list's row; toolbars, chips and menu rows; buttons and text boxes; a page's one
+/// main button.
+pub const H_S: f32 = 28.;
+pub const H_M: f32 = 32.;
+pub const H_L: f32 = 36.;
+pub const H_XL: f32 = 44.;
 
 // ───────────────────────── the theme in use ─────────────────────────
 //
@@ -258,12 +309,18 @@ pub struct Reading {
     pub cards: u8,
     pub rail: u8,
     pub still_gif: bool,
+    /// Its place in `FONTS`.
+    pub font: u8,
 }
 
 thread_local! {
-    static READING: std::cell::Cell<Reading> = std::cell::Cell::new(
-        crate::prefs::get("reading").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
-    );
+    static READING: std::cell::Cell<Reading> = std::cell::Cell::new({
+        let kept: Reading = crate::prefs::get("reading").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        // BLOXKEEP_SHOT_FONT=<n>: a hidden shot in that font.
+        #[cfg(feature = "shot")]
+        let kept = Reading { font: std::env::var("BLOXKEEP_SHOT_FONT").ok().and_then(|v| v.parse().ok()).unwrap_or(kept.font), ..kept };
+        kept
+    });
 }
 
 pub fn reading() -> Reading {
@@ -1125,6 +1182,13 @@ pub fn solid_panel() -> Hsla {
     Hsla { a: 1., ..over(panel, Hsla { a: 1., ..c(GROUND) }) }
 }
 
+/// The Roblox tab's view capsule: solid, for the page may pass under it, and of the theme's own shade: a step below a
+/// dark panel, above a light one.
+pub fn island_ground() -> Hsla {
+    let panel = solid_panel();
+    if light() { over(Hsla { a: 0.62, ..hx((WHITE, 1.)) }, panel) } else { over(Hsla { a: 0.34, ..hx((SHADE, 1.)) }, panel) }
+}
+
 /// The theme has a picture its panels are frosted glass over (scene::frost).
 pub fn frosted() -> bool {
     backdrop().is_some_and(|b| b.frost.is_some())
@@ -1167,7 +1231,7 @@ pub fn dress(cx: &mut gpui_kit::App) {
         if let Ok(ease) = gpui_kit::base::Easing::cubic_bezier(0.22, 0.64, 0.25, 1.) {
             t.motion.easing_enter = ease;
         }
-        t.font_family = FONT.into();
+        t.font_family = font_name().into();
         t.radius = px(R_M);
         t.radius_lg = px(R_PANEL);
         let k = &mut t.colors;

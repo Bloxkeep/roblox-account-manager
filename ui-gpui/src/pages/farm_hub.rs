@@ -213,7 +213,7 @@ fn rail_item(id: impl Into<ElementId>, on: bool) -> Hot {
         .rounded(px(R_M))
         .flex()
         .items_center()
-        .gap(px(11.))
+        .gap(px(12.))
         .cursor_pointer()
         .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { ca(WHITE, 0.06) })
 }
@@ -264,7 +264,7 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
         let group = SharedString::from(format!("gs-rail-g{i}"));
         let (hide_key, hide) = (g.key.clone(), !g.hidden);
         let toggle = div().absolute().top(px(0.)).bottom(px(0.)).right(px(6.)).flex().items_center().opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).child(
-            IconButton::new(("gs-rail-hide", i), if hide { "eyeOff" } else { "eye" }).size(26.).round().tip(root.tr(if hide { "gs.hideGame" } else { "gs.showGame" })).on_click(cx.listener(move |_, _, _, cx| {
+            IconButton::new(("gs-rail-hide", i), if hide { "eyeOff" } else { "eye" }).size(H_S).round().tip(root.tr(if hide { "gs.hideGame" } else { "gs.showGame" })).on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
                 crate::game_stats::set_hidden(&hide_key, hide);
                 cx.notify();
@@ -282,7 +282,7 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
                 .relative()
                 .when(g.muted || g.hidden, |d| d.opacity(0.55))
                 .child(match pic {
-                    Some(p) => img(p).size(px(36.)).flex_none().rounded(px(9.)).object_fit(ObjectFit::Cover).into_any_element(),
+                    Some(p) => img(p).size(px(36.)).flex_none().rounded(px(R_S)).object_fit(ObjectFit::Cover).into_any_element(),
                     None => mark_chip("trendUp", MUTED, 36.).into_any_element(),
                 })
                 .child(rail_words(g.name.clone(), under))
@@ -306,7 +306,7 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
     }
     let hub_on = v == View::Hub;
     let community = rail_item("gs-rail-hub", hub_on)
-        .child(div().size(px(36.)).flex_none().rounded(px(9.)).bg(c(RAISED)).flex().items_center().justify_center().child(icon("globe", 18., if hub_on { c(FACE) } else { c(TEXT_2) })))
+        .child(div().size(px(36.)).flex_none().rounded(px(R_S)).bg(c(RAISED)).flex().items_center().justify_center().child(icon("globe", 18., if hub_on { c(FACE) } else { c(TEXT_2) })))
         .child(rail_words(root.tr("gs.community"), div().truncate().child(root.tr("gs.communityShort"))))
         .on_click(cx.listener(|r, _, _, cx| {
             go(r, View::Hub);
@@ -317,7 +317,7 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
     if !side {
         return div().w_full().flex().flex_col().gap(px(2.)).children(search).child(label).child(list).child(div().mt(px(6.)).child(community));
     }
-    let title = div().px(px(10.)).pb(px(14.)).text_size(px(20.)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(root.tr("gs.title"));
+    let title = div().px(px(10.)).pb(px(14.)).text_size(px(T_FIG)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(root.tr("gs.title"));
     let column = div().w(px(RAIL_W)).flex_none().h_full().px(px(14.)).pt(px(22.)).pb(px(14.)).flex().flex_col().child(title).children(search);
     // With glass on the blocks only the column's words would sit on the bare picture: the games are a block of glass
     // of their own, as tall as the list and no more (Settings' list of parts does the same).
@@ -369,11 +369,11 @@ fn warn_ban(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         d.relative().top(px(9.*rest)).opacity(1.-rest)
                     });
                 let heading = div().w_full().flex().items_center().gap(px(14.)).pl(px(23.)).pr(px(14.)).pt(px(20.)).pb(px(16.))
-                    .bg(ca(WARN,0.07)).rounded_t(px(20.)).border_b_1().border_color(ca(WARN,0.17))
+                    .bg(ca(WARN,0.07)).rounded_t(px(R_HERO)).border_b_1().border_color(ca(WARN,0.17))
                     .child(div().flex_none().child(emblem))
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.))
                         .child(div().text_size(px(T_S)).text_color(c(WARN)).font_weight(FontWeight::SEMIBOLD).child(feature.clone()))
-                        .child(div().text_size(px(19.)).line_height(px(25.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(title.clone())))
+                        .child(div().text_size(px(T_GROUP)).line_height(px(25.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(title.clone())))
                     .child(div().flex_none().self_start().child(dialog_x(close.clone(), |_, w, cx| w.close_dialog(cx))));
                 let body = div().w_full().flex().flex_col().gap(px(16.)).pt(px(3.))
                     .child(div().w_full().text_size(px(T_M)).line_height(px(22.)).text_color(c(TEXT_2)).child(text.clone()));
@@ -381,7 +381,7 @@ fn warn_ban(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         ticked.set(*on);
                         w.refresh();
                     }));
-                dialog.close_button(false).rounded(px(20.)).p_0().gap_0().title(heading)
+                dialog.close_button(false).rounded(px(R_HERO)).p_0().gap_0().title(heading)
                     .w(px(520.))
                     .centered()
                     .entrance(DialogEntrance::FadeSlide)
@@ -756,7 +756,7 @@ const SOURCES: [(u8, &str); 5] = [(0, "gs.cust.srcAny"), (1, "gs.whereSaved"), (
 
 /// A popup's frame (the page's menus), on `popup`'s glass: it closes when a click lands outside it.
 fn menu_frame(id: &'static str, close: impl Fn(&mut Root, &mut Context<Root>) + 'static, cx: &mut Context<Root>) -> Stateful<Div> {
-    div().id(id).occlude().min_w(px(220.)).p(px(4.)).rounded(px(R_M)).border_1().border_color(ca(WHITE, 0.)).flex().flex_col().on_mouse_down_out(cx.listener(move |r, _, _, cx| close(r, cx)))
+    div().id(id).occlude().min_w(px(220.)).p(px(4.)).rounded(px(R_L)).border_1().border_color(ca(WHITE, 0.)).flex().flex_col().on_mouse_down_out(cx.listener(move |r, _, _, cx| close(r, cx)))
 }
 
 /// A choice in a menu, with a line under it and a tick when it's the one.
@@ -786,7 +786,7 @@ fn choices(id: &'static str, items: Vec<(String, String)>, picked: &str, off: bo
     for (i, (value, words)) in items.into_iter().enumerate() {
         let on = value == picked;
         let pick = pick.clone();
-        row = row.child(segment((id, i), on).h(px(30.)).px(px(11.)).text_size(px(T_S)).child(words).when(!off && !on, |d| {
+        row = row.child(segment((id, i), on).h(px(H_S)).px(px(12.)).text_size(px(T_S)).child(words).when(!off && !on, |d| {
             d.on_click(cx.listener(move |r, _, _, cx| {
                 pick(r, &value, cx);
                 cx.notify();
@@ -898,7 +898,7 @@ pub fn editor(root: &Root, place: i64, game: &str, game_icon: Option<&str>, acco
                 .items_start()
                 .gap(px(20.))
                 .child(div().w(px(left_width(w))).flex_none().min_w_0().child(left))
-                .child(crate::kit::block_of(R_L, ca(WHITE, 0.03)).flex_1().min_w_0().p(px(20.)).child(right)),
+                .child(crate::kit::block_of(R_L, crate::kit::block_ground()).flex_1().min_w_0().p(px(20.)).child(right)),
         );
     }
     // One column: the list, or the number (or the Add list) in its stead with a way back.
@@ -910,7 +910,7 @@ pub fn editor(root: &Root, place: i64, game: &str, game_icon: Option<&str>, acco
             }
             cx.notify();
         }));
-        return page.child(div().flex().flex_col().gap(px(12.)).child(div().flex().child(back)).child(crate::kit::block_of(R_L, ca(WHITE, 0.03)).p(px(16.)).child(right)));
+        return page.child(div().flex().flex_col().gap(px(12.)).child(div().flex().child(back)).child(crate::kit::block_of(R_L, crate::kit::block_ground()).p(px(16.)).child(right)));
     }
     page.child(left)
 }
@@ -946,7 +946,7 @@ fn top_bar(root: &Root, place: i64, game: &str, game_icon: Option<&str>, s: &set
         .gap(px(12.))
         .min_w_0()
         .child(match pic {
-            Some(p) => img(p).size(px(36.)).flex_none().rounded(px(9.)).object_fit(ObjectFit::Cover).into_any_element(),
+            Some(p) => img(p).size(px(36.)).flex_none().rounded(px(R_S)).object_fit(ObjectFit::Cover).into_any_element(),
             None => mark_chip("sliders", MUTED, 36.).into_any_element(),
         })
         .child(
@@ -1021,7 +1021,7 @@ fn scope_menu(root: &Root, place: i64, s: &setup::Setup, cx: &mut Context<Root>)
                 cx.notify();
             })));
         }
-        wrap = wrap.child(popup(PopAt::BelowRight(40.), "gs-scope-pop", open, menu));
+        wrap = wrap.child(popup(PopAt::BelowRight(H_M + 4.), "gs-scope-pop", open, menu));
     }
     wrap
 }
@@ -1224,7 +1224,7 @@ fn list_pane(root: &Root, k: &Ctx, chosen: Option<&str>, suggested: &[setup::See
             hot("gs-foot-suggest")
                 .flex_1()
                 .min_w(px(220.))
-                .h(px(40.))
+                .h(px(H_L))
                 .px(px(12.))
                 .rounded(px(R_M))
                 .border_1()
@@ -1258,7 +1258,7 @@ fn list_pane(root: &Root, k: &Ctx, chosen: Option<&str>, suggested: &[setup::See
     }
     let pane = div().flex().flex_col().min_w_0().child(head).child(rows).child(foot);
     // (With glass on the blocks only, the list is a block of its own, not words on the bare picture.)
-    if crate::theme::glass_blocks() { crate::kit::block_of(R_L, ca(WHITE, 0.03)).p(px(10.)).child(pane) } else { pane }
+    if crate::theme::glass_blocks() { crate::kit::block_of(R_L, crate::kit::block_ground()).p(px(10.)).child(pane) } else { pane }
 }
 
 /// The picked number's properties: its name, kind, how the accounts' numbers make one, where the page shows it, a
@@ -1393,7 +1393,7 @@ fn props(root: &Root, k: &Ctx, x: &setup::Seen, w: f32, cx: &mut Context<Root>) 
         .flex_col()
         .gap(px(6.))
         .child(div().flex().items_center().gap(px(8.)).child(k.look.mark(&name, 18., cx)).child(div().min_w_0().truncate().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(crate::game_stats::label(&name))))
-        .child(div().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).text_color(if pv.total.is_some() { c(TEXT) } else { c(DIM) }).child(crate::kit::steady_number(pv.total.clone().unwrap_or_else(|| "—".into()), 24., FontWeight::BOLD, cx)))
+        .child(div().text_size(px(T_FIG)).line_height(px(29.)).font_weight(FontWeight::BOLD).text_color(if pv.total.is_some() { c(TEXT) } else { c(DIM) }).child(crate::kit::steady_number(pv.total.clone().unwrap_or_else(|| "—".into()), T_FIG, FontWeight::BOLD, cx)))
         .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(of_n));
     const EACH_N: usize = 6;
     let mut each = div().flex().flex_col();
@@ -1435,9 +1435,9 @@ fn props(root: &Root, k: &Ctx, x: &setup::Seen, w: f32, cx: &mut Context<Root>) 
         .border_color(c(LINE))
         .child(
             hot("gs-prop-source")
-                .h(px(32.))
+                .h(px(H_M))
                 .px(px(6.))
-                .rounded(px(R_M))
+                .rounded(px(R_S))
                 .flex()
                 .items_center()
                 .gap(px(10.))
@@ -1527,7 +1527,7 @@ fn add_pane(root: &Root, k: &Ctx, suggested: &[setup::Seen], rows: &std::collect
     let in_group = |x: &setup::Seen| listed.iter().filter(|y| parent_of(&y.path) == parent_of(&x.path)).count();
 
     let close = k.list.first().map(|_| {
-        IconButton::new("gs-add-close", "chevronLeft").size(30.).tip(root.tr("gs.cust.backList")).on_click(cx.listener(|r, _, _, cx| {
+        IconButton::new("gs-add-close", "chevronLeft").size(H_M).tip(root.tr("gs.cust.backList")).on_click(cx.listener(|r, _, _, cx| {
             r.farm_hub.side = Side::Props;
             cx.notify();
         }))
@@ -1900,7 +1900,7 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                 });
             }
         }))
-        .child(IconButton::new("gs-hub-refresh", "refresh").size(32.).busy(loading).on_click(cx.listener(|r, _, _, cx| {
+        .child(IconButton::new("gs-hub-refresh", "refresh").size(H_M).busy(loading).on_click(cx.listener(|r, _, _, cx| {
             load_hub(r, true, cx);
             cx.notify();
         })));
@@ -1929,7 +1929,7 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                 let tip: SharedString = root.i18n.tv("gs.trackingNow", &[("n", &g.tracking.to_string())]).into();
                 chips = chips.child(
                     chip(("gs-hub-game", i), on)
-                        .when_some(img_el, |d, p| d.child(img(p).size(px(18.)).rounded(px(5.)).object_fit(ObjectFit::Cover)))
+                        .when_some(img_el, |d, p| d.child(img(p).size(px(18.)).rounded(px(R_XS)).object_fit(ObjectFit::Cover)))
                         .child(div().max_w(px(200.)).truncate().child(name))
                         .when(g.tracking > 0, |d| {
                             d.child(div().id(("gs-hub-tracking", i)).flex().items_center().gap(px(4.)).text_color(c(OK)).child(icon("users", 12., c(OK))).child(g.tracking.to_string()).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
@@ -1975,7 +1975,7 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         let doing = busy == Some(id);
         let mut tags = div().flex().flex_wrap().gap(px(6.));
         for t in s.stats.iter().take(8) {
-            tags = tags.child(div().h(px(22.)).px(px(8.)).flex().items_center().rounded(px(R_S)).bg(ca(WHITE, 0.06)).text_size(px(T_XS)).text_color(c(TEXT_2)).child(t.clone()));
+            tags = tags.child(div().h(px(22.)).px(px(8.)).flex().items_center().rounded(px(R_XS)).bg(ca(WHITE, 0.06)).text_size(px(T_XS)).text_color(c(TEXT_2)).child(t.clone()));
         }
         if s.stats.len() > 8 {
             tags = tags.child(div().h(px(22.)).px(px(4.)).flex().items_center().text_size(px(T_XS)).text_color(c(MUTED)).child(format!("+{}", s.stats.len() - 8)));
@@ -2015,9 +2015,9 @@ pub fn community(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             .child(votes)
             .child(Button::new(("gs-use", i), root.tr(if doing { "gs.taking" } else { "gs.use" })).primary().small().icon("download").on_click(cx.listener(move |r, _, _, cx| act(r, id, "take", cx))))
             .child(if s.mine {
-                IconButton::new(("gs-remove", i), "trash").size(30.).tip(root.tr("gs.removeMine")).on_click(cx.listener(move |r, _, _, cx| act(r, id, "remove", cx)))
+                IconButton::new(("gs-remove", i), "trash").size(H_M).tip(root.tr("gs.removeMine")).on_click(cx.listener(move |r, _, _, cx| act(r, id, "remove", cx)))
             } else {
-                IconButton::new(("gs-report", i), "alert").size(30.).tip(root.tr("gs.report")).on_click(cx.listener(move |r, _, _, cx| act(r, id, "report", cx)))
+                IconButton::new(("gs-report", i), "alert").size(H_M).tip(root.tr("gs.report")).on_click(cx.listener(move |r, _, _, cx| act(r, id, "report", cx)))
             });
         let game = s.game.clone().unwrap_or_default();
         let body = div()

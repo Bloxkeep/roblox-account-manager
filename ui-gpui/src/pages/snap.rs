@@ -73,7 +73,7 @@ pub fn picker(root: &Root, key: &'static str, value: &str, w: i64, h: i64, cols:
             let current = value == layout;
             let group = SharedString::from(format!("{key}-{layout}"));
             let lit = |d: Div, on: bool| d.when(on, |d| d.group_hover(group.clone(), |s| s.bg(c(TEXT_2))));
-            let screen = div().w(px(screen_w)).h(px(screen_h)).flex_none().p(px(3.)).rounded(px(6.)).border_1().border_color(ca(WHITE, 0.1)).bg(c(GROUND));
+            let screen = div().w(px(screen_w)).h(px(screen_h)).flex_none().p(px(3.)).rounded(px(R_M - 6.)).border_1().border_color(ca(WHITE, 0.1)).bg(c(GROUND));
             let screen = match grid_of(layout, count) {
                 Some((gc, gr)) => {
                     let on = count.min(gc * gr);
@@ -111,7 +111,7 @@ pub fn picker(root: &Root, key: &'static str, value: &str, w: i64, h: i64, cols:
                 .flex_col()
                 .items_center()
                 .gap(px(5.))
-                .rounded(px(R_M + 1.))
+                .rounded(px(R_M))
                 .border_1()
                 // The chosen layout is the solid yellow block (1.1's "chosen" look), its little screen dark on it.
                 .map(|d| if current { d.tones(c(FACE), c(FACE_HI)).edge(ca(FACE, 0.), ca(FACE, 0.)).text_color(c(INK)).font_weight(FontWeight::SEMIBOLD) } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).edge(ca(WHITE, 0.), ca(WHITE, 0.)).text_color(c(TEXT_2)).hover(|d| d.text_color(c(TEXT))) })
@@ -312,7 +312,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
 
 /// A line of the menu.
 fn row(id: impl Into<ElementId>, icon_name: &'static str, label: String) -> Hot {
-    menu_row(id).h(px(36.)).flex_none().child(icon(icon_name, 15., c(TEXT_2))).child(div().flex_1().min_w_0().truncate().child(label))
+    menu_row(id).flex_none().child(icon(icon_name, 15., c(TEXT_2))).child(div().flex_1().min_w_0().truncate().child(label))
 }
 
 /// A shot opens Accounts with the Windows menu open.

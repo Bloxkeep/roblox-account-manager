@@ -54,11 +54,11 @@ pub(super) fn bad_line(t: String, warn: bool) -> Div {
 pub(super) const SIDE: f32 = 24.;
 
 pub(super) fn card() -> Div {
-    block_of(R_L + 2., ca(WHITE, 0.03)).p(px(20.)).flex().flex_col().gap(px(18.))
+    block_of(R_L, crate::kit::block_ground()).p(px(20.)).flex().flex_col().gap(px(18.))
 }
 
 pub(super) fn swatch(hex: &str, size: f32) -> Div {
-    div().size(px(size)).flex_none().rounded(px(6.)).bg(hex_c(hex)).border_1().border_color(ca(WHITE, 0.2))
+    div().size(px(size)).flex_none().rounded(px(R_XS)).bg(hex_c(hex)).border_1().border_color(ca(WHITE, 0.2))
 }
 
 /// The key a step presses: chosen from the list, or the next key pressed in the "Press a key" box.
@@ -67,7 +67,7 @@ pub(super) fn key_box(root: &Root, f: &Form, i: usize, path: &'static str, mouse
     let cur = f.steps().get(i).and_then(|st| val(&f.m, st.val(path))).and_then(|v| v.text().map(str::to_string)).unwrap_or_default();
     let shown = if cur.is_empty() { "—".to_string() } else { key_name(root, &cur) };
     let list = hot("mf-key-btn")
-        .h(px(36.))
+        .h(px(H_M))
         .min_w(px(84.))
         .px(px(12.))
         .flex()
@@ -90,7 +90,7 @@ pub(super) fn key_box(root: &Root, f: &Form, i: usize, path: &'static str, mouse
     let cap = div()
         .id("mf-key-cap")
         .track_focus(&f.key_focus)
-        .h(px(36.))
+        .h(px(H_M))
         .px(px(12.))
         .flex()
         .items_center()
@@ -149,13 +149,13 @@ pub(super) fn key_box(root: &Root, f: &Form, i: usize, path: &'static str, mouse
             let label = key_name(root, &k);
             grid = grid.child(
                 hot(("mf-key", n))
-                    .h(px(30.))
+                    .h(px(H_M))
                     .min_w(px(34.))
                     .px(px(8.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(7.))
+                    .rounded(px(R_S))
                     .map(|d| if on { d.tones(c(FACE), c(FACE_HI)).text_color(crate::theme::on_text()) } else { d.tones(ca(WHITE, 0.05), ca(WHITE, 0.12)).text_color(c(TEXT_2)) })
                     .cursor_pointer()
                     .text_size(px(T_S))
@@ -316,8 +316,8 @@ pub(super) fn counter_pick(root: &Root, f: &Form, i: usize, path: &'static str, 
             .p(px(12.))
             .rounded(px(R_M))
             .bg(ca(WHITE, 0.04))
-            .child(lab(t("macro.e.counterL"), field(&f.counter_name, None).h(px(34.)).w(px(170.))))
-            .child(lab(t("macro.counter.label"), field(&f.counter_label, None).h(px(34.)).w(px(200.))))
+            .child(lab(t("macro.e.counterL"), field(&f.counter_name, None).h(px(H_M)).w(px(170.))))
+            .child(lab(t("macro.counter.label"), field(&f.counter_label, None).h(px(H_M)).w(px(200.))))
             .child(
                 Button::new("mf-ctr-add", t("macro.opt.add"))
                     .primary()
@@ -692,7 +692,7 @@ pub(super) fn step_body(root: &Root, f: &Form, i: usize, st: &StepDoc, others: &
         if bx == Bx::Colour {
             line = line.child(swatch(&shown_hex, 26.));
         }
-        line = line.child(field(b, None).h(px(36.)).w(px(width))).when_some(unit, |d, u| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(u)));
+        line = line.child(field(b, None).h(px(H_M)).w(px(width))).when_some(unit, |d, u| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(u)));
         if bx == Bx::Colour {
             line = line.child(
                 Button::new(("mf-pick-c", n), t("macro.e.pick"))
@@ -757,7 +757,7 @@ pub(super) fn step_body(root: &Root, f: &Form, i: usize, st: &StepDoc, others: &
         }
         l
     });
-    let note_row = lab(t("macro.note.label"), field(&f.note, None).h(px(34.)).w(px(300.)));
+    let note_row = lab(t("macro.note.label"), field(&f.note, None).h(px(H_M)).w(px(300.)));
     // What is wrong with it, each with its fix when it has one (an area to choose: MacroEditor.tsx's fixOf "area").
     let wrong: Vec<Div> = probs
         .iter()
@@ -1046,9 +1046,9 @@ pub(super) fn game_card(root: &Root, f: &Form, pic_w: f32, run: Option<&MacroRun
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().size(px(14.)).flex_none().rounded(px(3.)).border_2().border_color(hex_c(&a.colour)))
-                .child(field(b, None).h(px(32.)).flex_1().min_w_0())
-                .child(IconButton::new(("mf-area-del", k), "trash").size(30.).tip(t("macro.area.del")).on_click(cx.listener(move |r, _, window, cx| {
+                .child(div().size(px(14.)).flex_none().rounded(px(R_XS)).border_2().border_color(hex_c(&a.colour)))
+                .child(field(b, None).h(px(H_M)).flex_1().min_w_0())
+                .child(IconButton::new(("mf-area-del", k), "trash").size(H_S).tip(t("macro.area.del")).on_click(cx.listener(move |r, _, window, cx| {
                     let res = r.auto.macro_form.as_mut().map(|f| f.del_area(&name));
                     let err = match res {
                         Some(Err(by)) => Some(used_text(&r.i18n, &by)),
@@ -1120,8 +1120,8 @@ pub(super) fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div 
                         .flex()
                         .items_center()
                         .gap(px(2.))
-                        .child(field(&f.tab_name, None).h(px(30.)).w(px(130.)))
-                        .child(IconButton::new(("mf-tab-x", k), "x").size(28.).tip(t("macro.tab.remove")).on_click(edit(cx, move |form| form.remove_tab(&gone)))),
+                        .child(field(&f.tab_name, None).h(px(H_M)).w(px(130.)))
+                        .child(IconButton::new(("mf-tab-x", k), "x").size(H_S).tip(t("macro.tab.remove")).on_click(edit(cx, move |form| form.remove_tab(&gone)))),
                 );
             } else {
                 let to = x.clone();
@@ -1164,7 +1164,7 @@ pub(super) fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div 
                             .gap(px(10.))
                             .child(
                                 hot(("mf-opt-feat", k))
-                                    .h(px(28.))
+                                    .h(px(H_S))
                                     .px(px(10.))
                                     .rounded(px(R_S))
                                     .flex()
@@ -1208,7 +1208,7 @@ pub(super) fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div 
         };
         let choices = f.choice_boxes.iter().find(|(n, _)| *n == name).map(|(_, b)| {
             let tip: SharedString = root.tr("macro.opt.choicesTip").into();
-            div().id(SharedString::from(format!("mf-choices-{name}"))).child(field(b, None).h(px(32.)).w(px(200.))).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+            div().id(SharedString::from(format!("mf-choices-{name}"))).child(field(b, None).h(px(H_M)).w(px(200.))).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
         });
         let (n_up, n_down, n_del, n_tab) = (name.clone(), name.clone(), name.clone(), name.clone());
         let menu_open = f.tab_menu.as_deref() == Some(name.as_str());
@@ -1217,25 +1217,25 @@ pub(super) fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div 
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(field(label, None).h(px(32.)).w(px(190.)).when(kind == "heading", |d| d.font_weight(FontWeight::SEMIBOLD)))
+                .child(field(label, None).h(px(H_M)).w(px(190.)).when(kind == "heading", |d| d.font_weight(FontWeight::SEMIBOLD)))
                 .child(div().flex_1().min_w_0().text_size(px(T_M)).text_color(c(TEXT_2)).child(value))
                 .children(choices)
                 .when(!tabs.is_empty(), |d| {
-                    d.child(IconButton::new(("mf-opt-tab", k), if menu_open { "chevronDown" } else { "chevronRight" }).size(28.).tip(t("macro.tab.moveTo")).on_click(edit(cx, move |form| {
+                    d.child(IconButton::new(("mf-opt-tab", k), if menu_open { "chevronDown" } else { "chevronRight" }).size(H_S).tip(t("macro.tab.moveTo")).on_click(edit(cx, move |form| {
                         form.tab_menu = if form.tab_menu.as_deref() == Some(n_tab.as_str()) { None } else { Some(n_tab.clone()) };
                     })))
                 })
                 .child(if k == 0 {
-                    div().w(px(28.)).flex_none().into_any_element()
+                    div().w(px(H_S)).flex_none().into_any_element()
                 } else {
-                    IconButton::new(("mf-opt-up", k), "chevronUp").size(28.).tip(t("lo.up")).on_click(edit(cx, move |form| form.move_opt(&n_up, -1))).into_any_element()
+                    IconButton::new(("mf-opt-up", k), "chevronUp").size(H_S).tip(t("lo.up")).on_click(edit(cx, move |form| form.move_opt(&n_up, -1))).into_any_element()
                 })
                 .child(if k + 1 >= count {
-                    div().w(px(28.)).flex_none().into_any_element()
+                    div().w(px(H_S)).flex_none().into_any_element()
                 } else {
-                    IconButton::new(("mf-opt-down", k), "chevronDown").size(28.).tip(t("lo.down")).on_click(edit(cx, move |form| form.move_opt(&n_down, 1))).into_any_element()
+                    IconButton::new(("mf-opt-down", k), "chevronDown").size(H_S).tip(t("lo.down")).on_click(edit(cx, move |form| form.move_opt(&n_down, 1))).into_any_element()
                 })
-                .child(IconButton::new(("mf-opt-x", k), "x").size(28.).tip(t("macro.panel.remove")).on_click(cx.listener(move |r, _, window, cx| remove_row(r, &n_del, window, cx)))),
+                .child(IconButton::new(("mf-opt-x", k), "x").size(H_S).tip(t("macro.panel.remove")).on_click(cx.listener(move |r, _, window, cx| remove_row(r, &n_del, window, cx)))),
         );
         // Move to tab: the other tabs, in a row under it.
         if menu_open {
@@ -1268,7 +1268,7 @@ pub(super) fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div 
             .occlude()
             .min_w(px(240.))
             .p(px(4.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .flex()
@@ -1326,7 +1326,7 @@ pub(super) fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div 
                     })),
             );
         }
-        add_wrap = add_wrap.child(popup(PopAt::BelowRight(36.), "mf-opt-add-pop", true, menu));
+        add_wrap = add_wrap.child(popup(PopAt::BelowRight(H_M + 4.), "mf-opt-add-pop", true, menu));
     }
 
     // What the panel calls each counter (the steps' Set, Add and Read names); empty: the name itself.
@@ -1339,7 +1339,7 @@ pub(super) fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div 
                     .items_center()
                     .gap(px(10.))
                     .child(div().w(px(130.)).flex_none().truncate().text_size(px(T_M)).text_color(c(TEXT_2)).child(n.clone()))
-                    .child(field(b, None).h(px(32.)).w(px(190.))),
+                    .child(field(b, None).h(px(H_M)).w(px(190.))),
             );
         }
         section(t("macro.counter.label"), rows)
@@ -1387,7 +1387,7 @@ pub(super) fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div 
         .child(div().flex().flex_col().gap(px(2.)).child(section_head(t("macro.panel.title"), Some(all.len())).child(add_wrap)).child(small_note(t("macro.panel.sub"))))
         .child(preview)
         .children(names)
-        .child(div().pt(px(14.)).border_t_1().border_color(ca(WHITE, 0.05)).flex().flex_col().gap(px(10.)).child(auto_row).when(auto, |d| d.child(field(&f.place, Some("link")).h(px(36.)))))
+        .child(div().pt(px(14.)).border_t_1().border_color(ca(WHITE, 0.05)).flex().flex_col().gap(px(10.)).child(auto_row).when(auto, |d| d.child(field(&f.place, Some("link")))))
 }
 
 /// A row's × on the panel: a feature's switch takes its feature with it (asked first when it has steps); a setting a
@@ -1459,7 +1459,7 @@ pub(super) fn feat_tabs(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<
         let bad = probs.iter().any(|p| !p.warn && p.sec == key);
         row = row.child(
             flow_pill(("mf-ftab", k), on, true)
-                .gap(px(7.))
+                .gap(px(6.))
                 .when_some(lit, |d, lit| d.child(div().size(px(7.)).flex_none().rounded_full().bg(if lit { c(OK) } else if on { ca(INK, 0.3) } else { ca(WHITE, 0.3) })))
                 .child(name)
                 .child(div().text_size(px(T_XS)).font_features(tnum()).text_color(if on { ca(INK, 0.65) } else { c(MUTED) }).child(n.to_string()))
@@ -1499,10 +1499,10 @@ pub(super) fn feat_head(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<
         .flex()
         .items_end()
         .gap(px(14.))
-        .child(lab(t("macro.feat.name"), field(&f.feat_name, None).h(px(36.)).w(px(240.))))
+        .child(lab(t("macro.feat.name"), field(&f.feat_name, None).w(px(240.))))
         .child(
             div()
-                .h(px(36.))
+                .h(px(H_L))
                 .flex()
                 .items_center()
                 .gap(px(10.))
@@ -1518,7 +1518,7 @@ pub(super) fn feat_head(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<
                 .child(div().text_size(px(T_M)).text_color(c(TEXT_2)).child(t(if on { "macro.feat.isOn" } else { "macro.feat.isOff" }))),
         )
         .child(div().flex_1())
-        .child(IconButton::new("mf-feat-del", "trash").size(34.).tip(t("macro.feat.del")).on_click(cx.listener(move |r, _, window, cx| remove_row(r, &option, window, cx))));
+        .child(IconButton::new("mf-feat-del", "trash").size(H_L).tip(t("macro.feat.del")).on_click(cx.listener(move |r, _, window, cx| remove_row(r, &option, window, cx))));
     let when_items = vec![("round".to_string(), t("macro.feat.eachRound"), true), ("every".to_string(), t("macro.feat.everyOpt"), true)];
     let mut when = div().flex().flex_wrap().items_center().gap(px(10.)).child(pick(cx, "mf-feat-when", when_items, if every { "every" } else { "round" }, |form, v| {
         let every = v == "every";
@@ -1530,7 +1530,7 @@ pub(super) fn feat_head(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<
     if every {
         when = when
             .child(div().text_size(px(T_M)).text_color(c(TEXT_2)).child(t("macro.feat.everyL")))
-            .child(field(&f.feat_every, None).h(px(36.)).w(px(84.)))
+            .child(field(&f.feat_every, None).h(px(H_M)).w(px(84.)))
             .child(pick(cx, "mf-feat-unit", vec![("s".into(), t("macro.every.s"), true), ("min".into(), t("macro.every.min"), true)], if f.feat_every_min { "min" } else { "s" }, |form, v| {
                 let min = v == "min";
                 if form.feat_every_min == min {
@@ -1573,7 +1573,7 @@ pub(super) fn step_more(root: &Root, f: &Form, i: usize, kind: &str, too_many: S
     let t = |k: &str| root.tr(k);
     let open = f.step_menu == Some(i);
     let no_dup = kind == "else" || kind == "recover";
-    let button = IconButton::new(("mf-more", i), "more").size(30.).selected(open).tip(t("card.moreTip")).on_click(cx.listener(move |r, _, _, cx| {
+    let button = IconButton::new(("mf-more", i), "more").size(H_S).selected(open).tip(t("card.moreTip")).on_click(cx.listener(move |r, _, _, cx| {
         if let Some(f) = r.auto.macro_form.as_mut() {
             let just = f.step_menu_shut.take().is_some_and(|(k, at)| k == i && at.elapsed().as_millis() < 300);
             f.step_menu = if just || f.step_menu == Some(i) { None } else { Some(i) };
@@ -1636,7 +1636,7 @@ pub(super) fn step_more(root: &Root, f: &Form, i: usize, kind: &str, too_many: S
             }))
             .child(dup)
             .child(del);
-        wrap = wrap.child(popup(PopAt::BelowRight(34.), format!("mf-step-pop-{i}"), true, menu));
+        wrap = wrap.child(popup(PopAt::BelowRight(H_S + 4.), format!("mf-step-pop-{i}"), true, menu));
     }
     wrap
 }
@@ -1655,7 +1655,7 @@ pub(super) fn add_list(root: &Root, f: &Form, fit: &[&'static str], cx: &mut Con
             let too_many = too_many.clone();
             line = line.child(
                 pill(("mf-kind", n), false, true)
-                    .gap(px(7.))
+                    .gap(px(6.))
                     .child(icon(step_icon(kind), 14., c(TEXT_2)))
                     .child(t(&format!("macro.kind.{kind}")))
                     .on_click(cx.listener(move |r, _, window, cx| {
@@ -1676,7 +1676,7 @@ pub(super) fn add_list(root: &Root, f: &Form, fit: &[&'static str], cx: &mut Con
         line
     };
     let row = |label: String, line: Div| div().flex().items_start().gap(px(12.)).child(div().w(px(110.)).flex_none().pt(px(7.)).text_size(px(T_S)).text_color(c(MUTED)).child(label)).child(line.flex_1().min_w_0());
-    let mut panel = div().p(px(14.)).rounded(px(R_M)).bg(ca(WHITE, 0.04)).flex().flex_col().gap(px(12.)).child(field(&f.search, Some("search")).h(px(34.)).max_w(px(320.)));
+    let mut panel = div().p(px(14.)).rounded(px(R_M)).bg(ca(WHITE, 0.04)).flex().flex_col().gap(px(12.)).child(field(&f.search, Some("search")).max_w(px(320.)));
     let q = text(&f.search, cx);
     if !q.trim().is_empty() {
         let found = step_matches(root, &q, fit);
@@ -1764,7 +1764,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .flex()
         .items_end()
         .gap(px(10.))
-        .child(lab(t("macro.name"), field(&f.name, None).h(px(38.))).flex_1().min_w_0())
+        .child(lab(t("macro.name"), field(&f.name, None)).flex_1().min_w_0())
         .child(
             Button::new("mf-try", t(if trying { "macro.tryStop" } else if f.sec.is_some() { "macro.feat.try" } else { "macro.tryIt" }))
                 .icon(if trying { "stop" } else { "play" })
@@ -1829,7 +1829,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             };
             let step_n = root.i18n.tv("macro.stepN", &[("n", &(i + 1).to_string())]);
             let mut row = div()
-                .min_h(px(30.))
+                .min_h(px(H_M))
                 .flex()
                 .items_center()
                 .gap(px(10.))
@@ -1874,7 +1874,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .items_center()
                 .gap(px(10.))
                 .child(div().text_size(px(T_M)).text_color(c(TEXT_2)).child(t("macro.everyMin")))
-                .child(field(&f.every, None).h(px(36.)).w(px(84.)))
+                .child(field(&f.every, None).h(px(H_M)).w(px(84.)))
                 .child(pick(cx, "mf-unit", vec![("s".into(), t("macro.every.s"), true), ("min".into(), t("macro.every.min"), true)], if f.every_min { "min" } else { "s" }, |form, v| form.every_min = v == "min")),
         );
     }
@@ -1891,9 +1891,9 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                         .items_center()
                         .gap(px(10.))
                         .child(unit(t("macro.waitL")))
-                        .child(field(&f.wait, None).h(px(36.)).w(px(72.)))
+                        .child(field(&f.wait, None).w(px(72.)))
                         .child(unit(t("macro.waitTo")))
-                        .child(field(&f.wait_up, None).h(px(36.)).w(px(72.)))
+                        .child(field(&f.wait_up, None).w(px(72.)))
                         .child(unit(t("macro.unit.s"))),
                 )
                 .child(small_note(t("macro.waitDesc"))),
@@ -1981,9 +1981,9 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .flex_wrap()
         .gap_x(px(18.))
         .gap_y(px(12.))
-        .child(lab(t("macro.e.stopAfterL"), field(&f.max, None).h(px(36.)).w(px(84.))))
-        .child(lab(t("macro.e.randomMs"), div().flex().items_center().gap(px(8.)).child(field(&f.jit_ms, None).h(px(36.)).w(px(84.))).child(unit(t("macro.unit.s")))))
-        .child(lab(t("macro.e.randomPx"), div().flex().items_center().gap(px(8.)).child(field(&f.jit_px, None).h(px(36.)).w(px(84.))).child(unit("px".into()))));
+        .child(lab(t("macro.e.stopAfterL"), field(&f.max, None).w(px(84.))))
+        .child(lab(t("macro.e.randomMs"), div().flex().items_center().gap(px(8.)).child(field(&f.jit_ms, None).w(px(84.))).child(unit(t("macro.unit.s")))))
+        .child(lab(t("macro.e.randomPx"), div().flex().items_center().gap(px(8.)).child(field(&f.jit_px, None).w(px(84.))).child(unit("px".into()))));
 
     // When it runs, on whom, its hotkey: one line under the name (the web editor's), that opens to all of it.
     let mut run_words = crate::pages::auto::when_text(root, m);
@@ -1993,7 +1993,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let run_open = f.run_open;
     let run_line = hot("mf-run-line")
         .w_full()
-        .h(px(42.))
+        .h(px(H_L))
         .px(px(14.))
         .rounded(px(R_M))
         .border_1()
@@ -2054,7 +2054,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let (near_from, near_to) = (-near_top - NEAR_PX, -near_top + near_view + NEAR_PX);
     let near_guess = {
         let tall = f.near_tall.borrow();
-        if tall.is_empty() { 54. } else { tall.values().sum::<f32>() / tall.len() as f32 }
+        if tall.is_empty() { 52. } else { tall.values().sum::<f32>() / tall.len() as f32 }
     };
     if draw_near {
         let at = f.near_at.clone();
@@ -2146,12 +2146,12 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         });
         if f.add_here == Some(i) {
             if let Some(p) = add_kinds.take() {
-                rows = rows.child(div().ml(px(indent + 24.)).mr(px(126.)).mb(px(6.)).child(p));
+                rows = rows.child(div().ml(px(indent + 24.)).mr(px(4. * H_S + 6.)).mb(px(6.)).child(p));
             }
         }
         let fold_button = end.map(|_| {
             IconButton::new(("mf-fold", i), if fold { "chevronRight" } else { "chevronDown" })
-                .size(26.)
+                .size(H_S)
                 .tip(t(if fold { "macro.block.unfold" } else { "macro.block.fold" }))
                 .on_click(edit(cx, move |form| form.toggle_fold(i)))
         });
@@ -2179,12 +2179,12 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let main = hot(("mf-step", i))
             .flex_1()
             .min_w_0()
-            .h(px(38.))
+            .h(px(H_L))
             .px(px(10.))
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(px(R_S))
+            .rounded(px(R_M))
             .map(|d| if open { d.tones(ca(WHITE, 0.09), ca(WHITE, 0.09)) } else { d })
             .cursor_pointer()
             .child(div().w(px(24.)).flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child((i + 1).to_string()))
@@ -2212,7 +2212,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             div()
                 .id(("mf-grip", i))
                 .w(px(20.))
-                .h(px(38.))
+                .h(px(H_L))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -2253,7 +2253,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     }
                 }))
             })
-            .when(f.debug, |d| d.child(IconButton::new(("mf-break",i),"flag").size(28.)
+            .when(f.debug, |d| d.child(IconButton::new(("mf-break",i),"flag").size(H_S)
                 .selected(f.breakpoints.contains(&(f.sec.clone(),i))).tip(t("macro.break")).disabled(trying)
                 .on_click(edit(cx,move |f| {
                     let at=(f.sec.clone(),i);
@@ -2264,29 +2264,29 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .child(main)
             .child(if has_body {
                 IconButton::new(("mf-open", i), if open { "chevronUp" } else { "chevronDown" })
-                    .size(30.)
+                    .size(H_S)
                     .tip(t(if open { "macro.stepClose" } else { "macro.stepOpen" }))
                     .on_click(cx.listener(move |r, _, window, cx| open_step(r, if open { None } else { Some(i) }, window, cx)))
                     .into_any_element()
             } else {
-                div().w(px(30.)).flex_none().into_any_element()
+                div().w(px(H_S)).flex_none().into_any_element()
             })
             // An arrow that can't move the step (the first one's up, the last one's down, a block's end) leaves its
             // place empty, as the preset editor does: a greyed one read as another icon weight (review 5.3).
             .child(if i == 0 || ender(kind) {
-                div().w(px(30.)).flex_none().into_any_element()
+                div().w(px(H_S)).flex_none().into_any_element()
             } else {
-                IconButton::new(("mf-up", i), "chevronUp").size(30.).tip(t("lo.up")).on_click(edit(cx, move |form| form.move_step(i, -1))).into_any_element()
+                IconButton::new(("mf-up", i), "chevronUp").size(H_S).tip(t("lo.up")).on_click(edit(cx, move |form| form.move_step(i, -1))).into_any_element()
             })
             .child(if block_end(steps, i).unwrap_or(i) + 1 >= count || ender(kind) {
-                div().w(px(30.)).flex_none().into_any_element()
+                div().w(px(H_S)).flex_none().into_any_element()
             } else {
-                IconButton::new(("mf-down", i), "chevronDown").size(30.).tip(t("lo.down")).on_click(edit(cx, move |form| form.move_step(i, 1))).into_any_element()
+                IconButton::new(("mf-down", i), "chevronDown").size(H_S).tip(t("lo.down")).on_click(edit(cx, move |form| form.move_step(i, 1))).into_any_element()
             });
         if !ender(kind) {
             line = line.child(step_more(root, f, i, kind, too_many, cx));
         } else {
-            line = line.child(div().w(px(30.)).flex_none());
+            line = line.child(div().w(px(H_S)).flex_none());
         }
         rows = rows.child(line);
         // Under a closed row: its note, and where Try it stopped.
@@ -2299,7 +2299,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             rows = rows.child(div().ml(px(under_ml)).mb(px(4.)).child(bad_line(words, false)));
         }
         if open && has_body {
-            rows = rows.child(div().ml(px(indent + 56.)).mr(px(126.)).mt(px(2.)).mb(px(8.)).pl(px(16.)).py(px(4.)).border_l_2().border_color(ca(WHITE, 0.1)).child(step_body(root, f, i, st, &others, win.is_some(), &mine, cx)));
+            rows = rows.child(div().ml(px(indent + 56.)).mr(px(4. * H_S + 6.)).mt(px(2.)).mb(px(8.)).pl(px(16.)).py(px(4.)).border_l_2().border_color(ca(WHITE, 0.1)).child(step_body(root, f, i, st, &others, win.is_some(), &mine, cx)));
         } else if !mine.is_empty() {
             // What is wrong, under its row (not only a dot), and a closed row's Fix that opens it.
             // A step with no area to look in: its own fix (MacroEditor.tsx's fixOf "area"); else Fix opens it.
@@ -2314,7 +2314,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             rows = rows.child(
                 div()
                     .ml(px(indent + 66.))
-                    .mr(px(126.))
+                    .mr(px(4. * H_S + 6.))
                     .mb(px(6.))
                     .flex()
                     .items_center()
@@ -2467,7 +2467,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .child(div().min_w_0().flex_1().truncate().child(format!("{} · {}",t("macro.draftFound"),snap.boxes[0])))
         .child(Button::new("mf-recover",t("macro.restoreDraft")).small().disabled(trying)
             .on_click(cx.listener(|r,_,w,cx| restore_snap(r,0,w,cx))))
-        .child(IconButton::new("mf-drop","x").tip(t("macro.dropDraft")).on_click(cx.listener(|r,_,_,cx|{
+        .child(IconButton::new("mf-drop","x").size(H_M).tip(t("macro.dropDraft")).on_click(cx.listener(|r,_,_,cx|{
             if let Some(f)=r.auto.macro_form.as_mut() {
                 f.recovery=None;
                 f.history.borrow_mut().dirty=true;

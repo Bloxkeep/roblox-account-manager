@@ -4518,7 +4518,8 @@ impl Root {
                         .items_center()
                         .text_size(px(BAR_CHIP))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(c(chip_tone))
+                        // (Its pale colour made to read on a light theme.)
+                        .text_color(if crate::theme::light() { crate::kit::ink_of(chip_tone) } else { c(chip_tone) })
                         .child(name.to_uppercase()),
                 )
                 .child(
@@ -5126,7 +5127,7 @@ fn bar_text_w(window: &Window, s: &str, size: f32, weight: FontWeight) -> f32 {
     if s.is_empty() {
         return 0.;
     }
-    let mut f = gpui_kit::font(FONT);
+    let mut f = gpui_kit::font(crate::theme::font_name());
     f.weight = weight;
     f.features = tnum();
     let run = TextRun { len: s.len(), font: f, color: c(TEXT), background_color: None, underline: None, strikethrough: None };

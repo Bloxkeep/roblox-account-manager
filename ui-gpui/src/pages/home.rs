@@ -449,7 +449,7 @@ pub(crate) fn stage_block(head: String, body: AnyElement, foot: Option<AnyElemen
                 // (No button: the same room kept, so the insides of a row of blocks line up.)
                 .child(match foot {
                     Some(f) => div().px(px(10.)).pb(px(10.)).flex().flex_col().child(f),
-                    None => div().h(px(40.)),
+                    None => div().h(px(H_M + 10.)),
                 }),
         )
 }
@@ -461,7 +461,7 @@ pub(crate) fn block_text(mark: &'static str, title: Option<String>, sub: String,
         .flex()
         .items_start()
         .gap(px(14.))
-        .child(div().size(px(40.)).flex_none().rounded(px(R_M)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon(mark, 20., c(TEXT_2))))
+        .child(div().size(px(40.)).flex_none().rounded(px(R_S)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon(mark, 20., c(TEXT_2))))
         .child(
             div()
                 .flex_1()
@@ -652,7 +652,7 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .bg(c(RAISED))
             .cursor_pointer()
             .hover(|s| if on { s } else { s.border_color(c(MUTED)) })
-            .child(div().size(px(32.)).flex_none().rounded(px(R_M)).bg(c(INSET)).flex().items_center().justify_center().child(icon(mark, 17., if on { c(FACE) } else { c(TEXT_2) })))
+            .child(div().size(px(32.)).flex_none().rounded(px(R_S)).bg(c(INSET)).flex().items_center().justify_center().child(icon(mark, 17., if on { c(FACE) } else { c(TEXT_2) })))
             .child(
                 div()
                     .flex_1()
@@ -663,7 +663,7 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title.to_string()))
                     .child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(sub.to_string())),
             )
-            .child(div().mt(px(8.)).child(if on { tick_mark(16.) } else { div().size(px(16.)).flex_none().rounded(px(5.)).border_1().border_color(c(LINE)) }))
+            .child(div().mt(px(8.)).child(if on { tick_mark(16.) } else { div().size(px(16.)).flex_none().rounded(px(R_XS)).border_1().border_color(c(LINE)) }))
             .on_click(cx.listener(move |r, _, _, cx| {
                 r.home.sets = if r.home.sets & bit != 0 { r.home.sets & !bit } else { r.home.sets | bit };
                 cx.notify();
@@ -741,7 +741,7 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .justify_between()
             .gap(px(12.))
             .px(px(12.))
-            .py(px(9.))
+            .py(px(8.))
             .rounded(px(R_M))
             .when(on, |d| d.bg(c(RAISED)).border_1().border_color(ca(FACE, 0.35)))
             .when(!on, |d| d.border_1().border_color(ca(FACE, 0.)).when(crate::theme::backdrop().is_some(), |d| d.bg(ca(WHITE, 0.04))))
@@ -825,7 +825,7 @@ fn step_head(root: &Root, n: usize, of: usize, title: String, sub: String) -> Di
         .flex_col()
         .child(div().w(px(bar)).h(px(3.)).rounded_full().bg(c(LINE)).child(div().w(px((bar * n as f32 / of as f32).round())).h_full().rounded_full().bg(c(FACE))))
         .child(div().mt(px(20.)).text_size(px(T_S)).text_color(c(DIM)).child(root.i18n.tv("setup.step", &[("n", &n.to_string()), ("of", &of.to_string())])))
-        .child(div().mt(px(6.)).text_size(px(22.)).line_height(px(28.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(title))
+        .child(div().mt(px(6.)).text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(title))
         .child(div().mt(px(6.)).text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).child(sub))
 }
 
@@ -864,10 +864,10 @@ fn step_card(root: &Root, width: f32, left: Div, right: Option<Div>) -> AnyEleme
                 .w_full()
                 .max_w(px(900.))
                 .min_h(px(460.))
-                .rounded(px(R_L + 4.))
+                .rounded(px(R_PANEL))
                 .border_1()
                 .border_color(c(LINE))
-                .map(|d| crate::kit::glass_ground(d, R_L + 3.))
+                .map(|d| crate::kit::glass_ground(d, R_PANEL - 1.))
                 .overflow_hidden()
                 .flex()
                 .when(!side, |d| d.flex_col())
@@ -896,7 +896,7 @@ fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let f = crate::pages::easy_setup::facts(root, target, cx);
     let total = if has_pc(root) { 3 } else { 2 };
     let step = |id: &'static str, ic: &'static str, by: i64, off: bool| {
-        IconButton::new(id, ic).size(36.).disabled(off).on_click(cx.listener(move |r, _, _, cx| {
+        IconButton::new(id, ic).size(H_L).disabled(off).on_click(cx.listener(move |r, _, _, cx| {
             r.home.target = (target + by).clamp(1, most);
             cx.notify();
         }))
@@ -934,10 +934,10 @@ fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .items_center()
             .gap(px(12.))
             .px(px(12.))
-            .py(px(9.))
+            .py(px(8.))
             .rounded(px(R_M))
             .bg(if crate::theme::backdrop().is_some() { ca(WHITE, 0.05) } else { c(RAISED) })
-            .child(div().size(px(30.)).flex_none().rounded(px(R_M)).bg(c(INSET)).flex().items_center().justify_center().child(icon(ic, 15., c(TEXT_2))))
+            .child(div().size(px(30.)).flex_none().rounded(px(R_S)).bg(c(INSET)).flex().items_center().justify_center().child(icon(ic, 15., c(TEXT_2))))
             .child(
                 div()
                     .flex_1()
@@ -961,7 +961,7 @@ fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .rounded(px(R_M))
             .border_1()
             .border_color(c(LINE))
-            .child(div().flex_none().text_size(px(26.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(n.to_string()))
+            .child(div().flex_none().text_size(px(T_STAGE)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(n.to_string()))
             .child(
                 div()
                     .flex_1()
@@ -1234,7 +1234,7 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
         let fits = |ws: &[f32], put: f32, game: f32| ws.iter().sum::<f32>() + put + game + 8. * (ws.len() + 1) as f32 <= room;
         if fits(&widths, put, game) {
             (false, false)
-        } else if fits(&widths, put, 48.) || !running {
+        } else if fits(&widths, put, H_XL) || !running {
             (false, true)
         } else {
             (true, true)
@@ -1318,7 +1318,7 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
-                                .child(div().text_size(px(30.)).line_height(px(36.)).font_weight(FontWeight::BOLD).truncate().child(game_name(g.name.clone(), icon_url.as_deref(), cx)))
+                                .child(div().text_size(px(T_TITLE)).line_height(px(36.)).font_weight(FontWeight::BOLD).truncate().child(game_name(g.name.clone(), icon_url.as_deref(), cx)))
                                 .child(fact_line(std::iter::once(div().flex().items_center().gap(px(6.)).text_color(c(TEXT)).font_weight(FontWeight::MEDIUM).child(dot).child(state_word).into_any_element()).chain(bits).collect())),
                         ),
                 )
@@ -1365,7 +1365,7 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
             // (Smaller in a narrow room: at 48 px two lines of name, the faces and two rows of buttons stood taller
             // than the hero, whose top line was cut off; "Piece Online" was wider than the room besides.)
             .child({
-                let (size, line) = if room - lead < 380. { (28., 34.) } else { (T_TITLE + 4., T_TITLE + 10.) };
+                let (size, line) = if room - lead < 380. { (T_STAGE, 34.) } else { (T_TITLE + 4., T_TITLE + 10.) };
                 div().min_w_0().w_full().max_w(px((room - lead).clamp(120., 640.))).text_size(px(size)).line_height(px(line)).font_weight(FontWeight::BOLD).line_clamp(2).child(game_name(g.name.clone(), icon_url.as_deref(), cx))
             }),
     };
@@ -1414,7 +1414,7 @@ fn hero_figures(root: &Root, d: &bk_base::reply::GameDetails, room: f32, cx: &Ap
 }
 
 /// A figure's number on the hero.
-const FIG: f32 = 28.;
+const FIG: f32 = T_STAGE;
 
 /// A figure on the hero: the number large, its word small and faint under it. The figures sit on one baseline: a
 /// smaller value (the maker's name) is pushed down to it.
@@ -1530,7 +1530,7 @@ fn first_games(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
             .bg(ca(SHADE, 0.45))
             .border_1()
             .border_color(ca(WHITE, 0.1))
-            .child(div().size(px(36.)).flex_none().rounded(px(R_M)).overflow_hidden().bg(c(RAISED_2)).when_some(pic, |d, (s, o)| d.child(fade_in(img(s).size_full().object_fit(ObjectFit::Cover).rounded(px(R_M)), &o))))
+            .child(div().size(px(36.)).flex_none().rounded(px(R_L - 6.)).overflow_hidden().bg(c(RAISED_2)).when_some(pic, |d, (s, o)| d.child(fade_in(img(s).size_full().object_fit(ObjectFit::Cover).rounded(px(R_L - 6.)), &o))))
             .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
             .child(Button::new(("first-play", i), root.tr("home.tryPlay")).small().icon("play").on_click(cx.listener(move |r, _, _, cx| {
                 #[cfg(feature = "core")]
@@ -1838,7 +1838,7 @@ pub fn cover_tile(id: (&'static str, usize), cover: Option<String>, icon_url: Op
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(7.))
+                        .gap(px(8.))
                         .text_size(px(T_S))
                         .text_color(if live { c(OK) } else { caption.secondary })
                         .when(live, |d| d.font_weight(FontWeight::SEMIBOLD).child(crate::kit::playing_bars(if id.0 == "game" { "tile-bars" } else { "tile-bars-cm" }, true, c(OK)).flex_none()))
@@ -1967,7 +1967,7 @@ fn presets(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
                         }),
                 )
                 .child(crate::kit::no_pick(
-                    IconButton::new(("run", i), "play").size(34.).round().filled().disabled(n == 0).tip(root.tr("ui.run")).on_click(cx.listener(
+                    IconButton::new(("run", i), "play").size(H_M).round().filled().disabled(n == 0).tip(root.tr("ui.run")).on_click(cx.listener(
                         move |r, _, _, cx| r.launch(Cmd::RunPreset { force: false, id: id.to_string() }, false, cx),
                     )),
                 )));

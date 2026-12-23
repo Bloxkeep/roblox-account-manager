@@ -307,7 +307,7 @@ pub fn label(a: &AccountDto) -> String {
 // No numbered tags: the face's dot and the state line say how an account is.
 
 /// An account card's and an open window's tile corner.
-const R_CARD: f32 = 18.;
+const R_CARD: f32 = R_L;
 
 /// Free to join a game: not open, signed in, not banned (as the Accounts bar's Play).
 pub fn can_play(a: &AccountDto) -> bool {
@@ -858,7 +858,7 @@ fn tag(text: impl Into<SharedString>, col: u32) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .rounded(px(6.))
+        .rounded(px(R_XS))
         .bg(if col == TEXT_2 { ca(WHITE, 0.08) } else { ca(col, 0.14) })
         .text_color(c(col))
         .text_size(px(T_XS))
@@ -1615,7 +1615,7 @@ fn monitor_grid(count: usize, width: f32, height: f32, detail_lines: usize, many
     let (max_cols, _) = grid_fit(width, narrowest, GRID_GAP);
     let max_cols = max_cols.min(count).max(1);
     let minimum = width.min(narrowest);
-    let chrome = if many { 110. } else { 175. + 30. * detail_lines as f32 };
+    let chrome = if many { 112. } else { 177. + 30. * detail_lines as f32 };
     // When no layout fits the screen (30 windows of a farm), the most columns, the tiles across the whole width: they
     // stayed at their smallest and left a band empty at the right.
     let across_all = ((width - (max_cols - 1) as f32 * GRID_GAP) / max_cols as f32).min(MON_COL_MAX).max(minimum).floor();
@@ -1768,9 +1768,9 @@ fn look_row(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> impl IntoEle
         )
         .when(on, |d| d.child(tick_mark(22.)))
         .child(alert_fix(div().children(fix.map(no_pick))))
-        .child(main_button(root, a, "look", 28., cx))
-        .child(edit_button(root, a, "look", 28., cx))
-        .child(more_button(root, a, "look", 28., cx))
+        .child(main_button(root, a, "look", H_M, cx))
+        .child(edit_button(root, a, "look", H_M, cx))
+        .child(more_button(root, a, "look", H_M, cx))
         // Picked: the yellow ring every picked card has (the tick alone was easy to miss on a long row).
         .when(on, |d| d.child(div().absolute().inset_0().rounded(px(R_M)).border_2().border_color(c(FACE))))
 }

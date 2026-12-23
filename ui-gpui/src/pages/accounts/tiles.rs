@@ -62,7 +62,7 @@ pub(super) fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, line
             r.send(if any_hidden { Cmd::ShowWindows { ids } } else { Cmd::HideWindows { ids } })
         });
         // (An icon on every lane, its words the tip: lanes side by side look the same whatever their width.)
-        IconButton::new(("lane-win", i), mark).size(30.).tip(label).on_click(act).into_any_element()
+        IconButton::new(("lane-win", i), mark).size(H_M).tip(label).on_click(act).into_any_element()
     });
     let close_btn = {
         let label = format!("{} ({n})", root.tr("card.close"));
@@ -89,7 +89,7 @@ pub(super) fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, line
         // (Labelled: it is the lane's main button. A one-column lane short of room keeps its icon, its words the tip,
         // so the game's name isn't cut to "Brookhaven…", review 2.5.)
         if tight && col_w < 400. {
-            IconButton::new(("lane-close", i), "power").size(30.).tip(label).on_click(act).into_any_element()
+            IconButton::new(("lane-close", i), "power").size(H_M).tip(label).on_click(act).into_any_element()
         } else {
             Button::new(("lane-close", i), label).icon("power").small().on_click(act).into_any_element()
         }
@@ -116,7 +116,7 @@ pub(super) fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, line
         .filter(|(h, _)| !h.is_empty())
         .collect();
     let any_up = wins.iter().any(|(_, m)| !m);
-    let tool = |k: &'static str, mark: &'static str, tip: String| IconButton::new((k, i), mark).size(30.).tip(tip);
+    let tool = |k: &'static str, mark: &'static str, tip: String| IconButton::new((k, i), mark).size(H_M).tip(tip);
     let mut win_tools: Vec<AnyElement> = Vec::new();
     // The same buttons folded or not, whenever a window of the game is open: with one of two windows still joining
     // (no window yet), they showed only once the game was folded.
@@ -337,7 +337,7 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
         let what = if minimized { "restore" } else { "minimize" };
         no_pick(
             IconButton::new(SharedString::from(format!("tile-min-{id}")), if minimized { "winRestore" } else { "winMin" })
-                .size(30.)
+                .size(H_M)
                 .tip(root.tr(if minimized { "mon.restore" } else { "mon.minimize" }))
                 .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::MonitorAct { id: h.to_string(), what: what.to_string() }))),
         )
@@ -400,11 +400,11 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
                             .max_w(px(pic_w - 16.))
                             .px(px(8.))
                             .py(px(3.))
-                            .rounded(px(R_M))
+                            .rounded(px(R_S))
                             .bg(ca(GROUND, 0.78))
                             .flex()
                             .items_center()
-                            .gap(px(5.))
+                            .gap(px(6.))
                             .text_size(px(T_S))
                             .text_color(c(TEXT_2))
                             .child(icon(glyph, 13., c(TEXT_2)))
@@ -574,20 +574,20 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
                 // Its main button, Edit, its menu (also a right click); a window not opened by Bloxkeep keeps the room.
                 .child(
                     div()
-                        .h(px(36.)).pt(px(6.)).border_t_1().border_color(c(LINE))
+                        .h(px(H_M + 6.)).pt(px(6.)).border_t_1().border_color(c(LINE))
                         .flex()
                         .items_center()
                         .gap(px(4.))
                         .children(main.map(no_pick))
                         .child(div().flex_1().min_w_0().overflow_hidden().pl(px(6.)).text_size(px(T_S)).children(pid_foot))
                         .children(min_btn)
-                        .when(!other && !compact, |d| d.child(main_button(root, a, "tile", 30., cx)).child(edit_button(root, a, "tile", 30., cx)))
-                        .when(!other, |d| d.child(more_button(root, a, "tile", 30., cx)))
+                        .when(!other && !compact, |d| d.child(main_button(root, a, "tile", H_M, cx)).child(edit_button(root, a, "tile", H_M, cx)))
+                        .when(!other, |d| d.child(more_button(root, a, "tile", H_M, cx)))
                         // A window Bloxkeep didn't open has no account menu: its Close here (MonitorView.tsx's tile menu).
                         .when_some(hwnd.clone().filter(|_| other), |d, h| {
                             d.child(no_pick(
                                 IconButton::new(SharedString::from(format!("tile-close-{id}")), "power")
-                                    .size(30.)
+                                    .size(H_M)
                                     .tip(root.tr("mon.close"))
                                     .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::MonitorAct { id: h.to_string(), what: "close".into() }))),
                             ))

@@ -146,7 +146,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
         let secret = |e: &Entity<InputState>, at: usize| {
             let (this, shown) = (this.clone(), f.shown[at]);
             field(e, None).w_full().child(
-                IconButton::new(("af-eye", at), if shown { "eyeOff" } else { "eye" }).size(30.).tip(r.tr(if shown { "am.hide" } else { "common.show" })).on_click(move |_, w, cx| {
+                IconButton::new(("af-eye", at), if shown { "eyeOff" } else { "eye" }).size(H_S).tip(r.tr(if shown { "am.hide" } else { "common.show" })).on_click(move |_, w, cx| {
                     let _ = this.update(cx, |r, cx| reveal(r, at, w, cx));
                 }),
             )
@@ -176,7 +176,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
         }
         body = body.child(boxed(
             label("am.alias", None),
-            if !is_new && hide { div().h(px(38.)).px(px(12.)).flex().items_center().rounded(px(R_M)).bg(c(INSET)).border_1().border_color(ca(TEXT, 0.12)).text_size(px(T_M)).text_color(c(DIM)).child(r.tr("am.aliasHidden")).into_any_element() } else { field(&r.af_alias, None).into_any_element() },
+            if !is_new && hide { div().h(px(H_L)).px(px(12.)).flex().items_center().rounded(px(R_M)).bg(c(INSET)).border_1().border_color(ca(TEXT, 0.12)).text_size(px(T_M)).text_color(c(DIM)).child(r.tr("am.aliasHidden")).into_any_element() } else { field(&r.af_alias, None).into_any_element() },
         ));
         // The groups the other accounts are in, to pick with a click (one name typed the same way groups them).
         let typed = r.af_group.read(cx).value().trim().to_string();
@@ -191,7 +191,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
         for (n, g) in groups.iter().enumerate() {
             let on = g.eq_ignore_ascii_case(&typed);
             let (this, name) = (this.clone(), g.clone());
-            picks = picks.child(chip(("af-grp", n), on).h(px(28.)).text_size(px(T_S)).when(!on, |d| d.border_1().border_color(c(LINE))).child(icon("tag", 12., if on { c(INK) } else { c(MUTED) })).child(g.clone()).on_click(move |_, w, cx| {
+            picks = picks.child(chip(("af-grp", n), on).text_size(px(T_S)).when(!on, |d| d.border_1().border_color(c(LINE))).child(icon("tag", 12., if on { c(INK) } else { c(MUTED) })).child(g.clone()).on_click(move |_, w, cx| {
                 let name = if on { String::new() } else { name.clone() };
                 let _ = this.update(cx, |r, cx| r.af_group.update(cx, |st, cx| st.set_value(name, w, cx)));
                 w.refresh();
@@ -222,7 +222,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().flex_none().text_size(px(18.)).font_family("Consolas").font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(f.code.as_ref().map_or_else(|| "··· ···".to_string(), |(code, _)| split(code))))
+                        .child(div().flex_none().text_size(px(T_GROUP)).font_family("Consolas").font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(f.code.as_ref().map_or_else(|| "··· ···".to_string(), |(code, _)| split(code))))
                         .child(div().min_w_0().flex_1().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).when_some(left, |d, n| d.child(r.i18n.tv("am.totpLeft", &[("s", &n.to_string())]))))
                         .child(Button::new("af-totp-copy", r.tr("am.totpCopy")).icon("copy").small().on_click(move |_, _, cx| {
                             let id = id.clone();

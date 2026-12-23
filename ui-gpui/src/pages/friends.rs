@@ -228,7 +228,7 @@ fn invite(r: &mut Root, user: i64, window: &mut Window, cx: &mut Context<Root>) 
 /// A friend's menu's labels part: "Labels ›" and, open, each label to tick for them and "New label…" (the labels' box,
 /// for them).
 fn tag_rows(root: &Root, user: i64, from_face: bool, close: fn(&mut Root), cx: &mut Context<Root>) -> Vec<AnyElement> {
-    let base = |id: ElementId| hot(id).h(px(32.)).px(px(10.)).rounded(px(R_S)).flex().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).cursor_pointer();
+    let base = |id: ElementId| hot(id).h(px(H_M)).px(px(10.)).rounded(px(R_S)).flex().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).cursor_pointer();
     let k = from_face as usize;
     let open = root.friends.menu_tags;
     let mut out = vec![
@@ -301,7 +301,7 @@ fn tags_box(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
         .occlude()
         .w(px(300.))
         .p(px(14.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .bg(c(RAISED))
         .border_1()
         .border_color(c(LINE))
@@ -351,7 +351,7 @@ fn tags_box(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
                     )
                     .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).child(l.name.clone()))
                     .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(count(id).to_string()))
-                    .child(IconButton::new(("fr-tag-del", i), "trash").size(28.).tip(root.tr("tag.delete")).on_click(cx.listener(move |r, _, _, cx| {
+                    .child(IconButton::new(("fr-tag-del", i), "trash").size(H_S).tip(root.tr("tag.delete")).on_click(cx.listener(move |r, _, _, cx| {
                         change_labels(|lb| {
                             lb.list.retain(|x| x.id != id);
                             for v in lb.of.values_mut() {
@@ -367,7 +367,7 @@ fn tags_box(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
         })
         .child(div().h(px(1.)).bg(c(LINE)))
         .when_some(for_name, |d, n| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("tag.forWho", &[("name", &n)]))))
-        .child(field(&root.label_box, Some("tag")).h(px(36.)))
+        .child(field(&root.label_box, Some("tag")))
         .child(
             div()
                 .flex()
@@ -1051,7 +1051,7 @@ pub fn face_menu(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
         r.friends.menu_tags = false;
     }
     let row = |id: &'static str, glyph: &'static str, text: String| {
-        hot(id).h(px(32.)).px(px(10.)).rounded(px(R_S)).flex().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).cursor_pointer().child(icon(glyph, 14., c(MUTED))).child(text)
+        hot(id).h(px(H_M)).px(px(10.)).rounded(px(R_S)).flex().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).cursor_pointer().child(icon(glyph, 14., c(MUTED))).child(text)
     };
     let (place, job, name, game) = (f.place, f.job.clone(), f.name.clone(), f.game.clone());
     let mut menu = div()
@@ -1059,7 +1059,7 @@ pub fn face_menu(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
         .occlude()
         .w(px(220.))
         .p(px(4.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .border_1()
         .border_color(ca(WHITE, 0.))
         .flex()
@@ -1112,7 +1112,7 @@ pub fn face_menu(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
         .child(div().h(px(1.)).mx(px(6.)).my(px(4.)).bg(c(LINE)))
         .child(
             hot("ff-unfriend")
-                .h(px(32.))
+                .h(px(H_M))
                 .px(px(10.))
                 .rounded(px(R_S))
                 .flex()
@@ -1426,7 +1426,7 @@ fn add(root: &Root, friends: &[Friend], inner: f32, cx: &mut Context<Root>) -> i
         .child(div().text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD).child(root.tr("fr.add")))
         .child(div().w(px(300.)).min_w(px(160.)).flex_shrink(1.).child(field(&root.friend_search, Some("search"))))
         .child(div().flex_1())
-        .child(IconButton::new("fr-add-close", "x").size(30.).tip(root.tr("fr.close")).on_click(cx.listener(|r, _, _, cx| {
+        .child(IconButton::new("fr-add-close", "x").size(H_L).tip(root.tr("fr.close")).on_click(cx.listener(|r, _, _, cx| {
             r.friends.adding = false;
             cx.notify();
         })));
@@ -1498,7 +1498,7 @@ fn header(root: &Root, list: &[Friend], viewer: Option<&AccountDto>, cx: &mut Co
                     })))
                 })
                 .when(viewer.is_some(), |d| {
-                    d.child(IconButton::new("fr-refresh", "refresh").size(34.).busy(fr.loading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.friends.loading, &mut r.friends.list), load))))
+                    d.child(IconButton::new("fr-refresh", "refresh").size(H_L).busy(fr.loading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.friends.loading, &mut r.friends.list), load))))
                 }),
         )
         // The filters as the Accounts page's: no track, a dot of where they are, the count; the one shown a yellow block.
@@ -1709,7 +1709,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(7.))
+                        .gap(px(8.))
                         .min_w_0()
                         .child(div().min_w_0().flex_shrink(1.).text_size(px(T_L)).font_weight(FontWeight::MEDIUM).truncate().child(f.display.clone()))
                         .when(!tags.is_empty(), |d| {
@@ -1733,7 +1733,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
                         .text_size(px(T_S))
                         .text_color(c(MUTED))
                         .when_some(mark, |d, col| d.child(div().size(px(7.)).flex_none().rounded_full().bg(c(col))))
-                        .when_some(game_pic, |d, p| d.child(img(p).size(px(14.)).flex_none().rounded(px(3.))))
+                        .when_some(game_pic, |d, p| d.child(img(p).size(px(14.)).flex_none().rounded(px(R_XS))))
                         // A request: how long ago it was sent, after the @name and never cut. The comma ends the
                         // @name's own text (as a piece of its own it stood the row's gap away: "@name , 6 days ago").
                         .child(div().min_w_0().truncate().child(if matches!(kind, Kind::Request) && f.sent > 0 { format!("{line},") } else { line.to_string() }))
@@ -1749,7 +1749,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
                             .items_center()
                             .gap(px(6.))
                             .child(Button::new(("fr-accept", key), root.tr("fr.accept")).small().disabled(busy).on_click(cx.listener(move |r, _, _, cx| act(r, user, "accept", cx))))
-                            .child(IconButton::new(("fr-decline", key), "x").size(30.).disabled(busy).tip(root.tr("fr.decline")).on_click(cx.listener(move |r, _, _, cx| act(r, user, "decline", cx)))),
+                            .child(IconButton::new(("fr-decline", key), "x").size(H_M).disabled(busy).tip(root.tr("fr.decline")).on_click(cx.listener(move |r, _, _, cx| act(r, user, "decline", cx)))),
                     )
                 }),
         );
@@ -1779,8 +1779,8 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
         return with;
     }
     // A friend's card: Chat (their chat in the Inbox), and a menu with the profile and Unfriend (a second click does it).
-    let with = with.child(IconButton::new(("fr-chat", key), "message").size(30.).tip(root.tr("fr.chat")).on_click(cx.listener(move |r, _, _, cx| crate::pages::inbox::chat_with(r, user, cx))));
-    let mut more = div().relative().flex_none().child(IconButton::new(("fr-more", key), "more").size(30.).on_click(cx.listener(move |r, _, _, cx| {
+    let with = with.child(IconButton::new(("fr-chat", key), "message").size(H_M).tip(root.tr("fr.chat")).on_click(cx.listener(move |r, _, _, cx| crate::pages::inbox::chat_with(r, user, cx))));
+    let mut more = div().relative().flex_none().child(IconButton::new(("fr-more", key), "more").size(H_M).on_click(cx.listener(move |r, _, _, cx| {
         r.friends.card_menu = if r.friends.card_menu == Some(user) { None } else { Some(user) };
         r.friends.card_menu_was = Some(user);
         r.friends.sure = None;
@@ -1789,13 +1789,13 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
     })));
     if root.friends.card_menu == Some(user) || root.friends.card_menu_was == Some(user) {
         let sure = root.friends.sure == Some(user);
-        let row = |id: &'static str| hot((id, key)).h(px(32.)).px(px(10.)).rounded(px(R_S)).flex().items_center().gap(px(8.)).text_size(px(T_M)).cursor_pointer();
+        let row = |id: &'static str| hot((id, key)).h(px(H_M)).px(px(10.)).rounded(px(R_S)).flex().items_center().gap(px(8.)).text_size(px(T_M)).cursor_pointer();
         let menu = div()
             .id(("fr-card-menu", key))
             .occlude()
             .w(px(270.))
             .p(px(4.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .flex()
@@ -1835,7 +1835,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
                     cx.notify();
                 }),
             ));
-        more = more.child(popup(PopAt::BelowRight(34.), format!("fr-card-pop-{user}"), root.friends.card_menu == Some(user), menu));
+        more = more.child(popup(PopAt::BelowRight(H_M + 4.), format!("fr-card-pop-{user}"), root.friends.card_menu == Some(user), menu));
     }
     with.child(more)
 }
@@ -1847,7 +1847,7 @@ fn trust_rows(root: &Root, user: i64, key: usize, cx: &mut Context<Root>) -> Vec
     let busy = root.friends.trust_busy.contains(&user);
     let row = |id: &'static str, label: String, what: &'static str| -> AnyElement {
         hot((id, key))
-            .h(px(32.))
+            .h(px(H_M))
             .px(px(10.))
             .rounded(px(R_S))
             .flex()

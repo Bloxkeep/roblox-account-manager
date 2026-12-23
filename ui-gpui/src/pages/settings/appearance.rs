@@ -399,6 +399,12 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
     let langs = super::chips(root, cx, "s-lang", crate::lang::picker_items(), &root.i18n.lang, |r, v, _| r.send(Cmd::SetLanguage { language: v.to_string() }));
     let hide = root.state.hide_names;
     let mut more = vec![super::spotted(root, "language", row(root.tr("set.language"), None, langs))];
+    more.push(row(root.tr("read.font"), None, chips(root, cx, "read-font",
+        theme::FONTS.iter().enumerate().map(|(i, (name, _))| (i as u8, name.to_string(), false)).collect(),
+        &theme::reading().font, |root, n, cx| {
+            theme::load_font(usize::from(n), cx);
+            update_reading(root, cx, |r| r.font = n);
+        })));
     more.push(setting(root, "set.hideNames", "set.hideNamesDesc", switch("s-hidenames", hide, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetHideNames { enabled: on }, cx, |_, _| {})),
     ));
     more.push(reading_options(root, cx));
@@ -629,7 +635,7 @@ fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
                     r.ok(text);
                     cx.notify();
                 })))
-                .child(field(&bx.code, None).w(px(230.)).h(px(34.)))
+                .child(field(&bx.code, None).w(px(230.)).h(px(H_M)))
                 .child(Button::new("ct-code-apply", root.tr("ct.codeApply")).small().on_click(move |_, _, cx| {
                     let _ = t.update(cx, |r, cx| apply_code(r, cx));
                 })),
@@ -642,7 +648,7 @@ fn custom_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
         rows.push(row(
             root.tr("ct.save"),
             Some(root.tr("ct.saveDesc")),
-            div().flex().items_center().gap(px(8.)).child(field(&bx.name, None).w(px(210.)).h(px(34.))).child(Button::new("ct-save", root.tr("ct.saveBtn")).small().disabled(!can).on_click(move |_, _, cx| {
+            div().flex().items_center().gap(px(8.)).child(field(&bx.name, None).w(px(210.)).h(px(H_M))).child(Button::new("ct-save", root.tr("ct.saveBtn")).small().disabled(!can).on_click(move |_, _, cx| {
                 let _ = t.update(cx, |r, cx| save(r, cx));
             })),
         ));
@@ -672,7 +678,7 @@ fn saved_rows(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
         let video = s.look.video;
         let p = custom_palette(&s.look);
         let on = using.as_deref() == Some(id.as_str());
-        let mut dot = div().relative().w(px(34.)).h(px(24.)).flex_none().rounded(px(6.)).overflow_hidden().border_1().border_color(ca(WHITE, 0.14)).bg(p.get(GROUND));
+        let mut dot = div().relative().w(px(34.)).h(px(24.)).flex_none().rounded(px(R_XS)).overflow_hidden().border_1().border_color(ca(WHITE, 0.14)).bg(p.get(GROUND));
         if let Some(bk) = &p.backdrop {
             let scale = crate::kit::screen_scale();
             if let Some(pic) = crate::scene::thumb(&bk.file, bk.under, bk.veil, (34. * scale) as u32, (24. * scale) as u32, cx) {
@@ -759,14 +765,14 @@ fn colour_field(root: &Root, which: &'static str, value: &str, cx: &mut Context<
     let mut wrap = div().relative().flex_none().child(
         hot(SharedString::from(format!("ct-colour-{which}")))
             .w(px(46.))
-            .h(px(32.))
+            .h(px(H_M))
             .p(px(3.))
             .rounded(px(R_M))
             .border_1()
             .tones(c(INSET), c(INSET))
             .edge(ca(TEXT, if open { 0.5 } else { 0.16 }), ca(TEXT, 0.4))
             .cursor_pointer()
-            .child(div().size_full().rounded(px(6.)).bg(shown).border_1().border_color(ca(WHITE, 0.12)))
+            .child(div().size_full().rounded(px(R_M - 4.)).bg(shown).border_1().border_color(ca(WHITE, 0.12)))
             .on_click(cx.listener(move |r, _, window, cx| {
                 r.settings.look.colour = if r.settings.look.colour == Some(which) { None } else { Some(which) };
                 if let Some(bx) = &r.settings.look.boxes {
@@ -779,7 +785,7 @@ fn colour_field(root: &Root, which: &'static str, value: &str, cx: &mut Context<
         return wrap;
     }
     let square = |id: (&'static str, usize), col: Hsla, chosen: bool| {
-        div().id(id).size(px(22.)).flex_none().rounded(px(6.)).bg(col).border_1().border_color(if chosen { c(TEXT) } else { ca(WHITE, 0.14) }).cursor_pointer().hover(|d| d.border_color(ca(TEXT, 0.7)))
+        div().id(id).size(px(22.)).flex_none().rounded(px(R_XS)).bg(col).border_1().border_color(if chosen { c(TEXT) } else { ca(WHITE, 0.14) }).cursor_pointer().hover(|d| d.border_color(ca(TEXT, 0.7)))
     };
     let mut ready = div().flex().flex_wrap().gap(px(6.));
     for (i, h) in READY.iter().enumerate() {
@@ -788,7 +794,7 @@ fn colour_field(root: &Root, which: &'static str, value: &str, cx: &mut Context<
         ready = ready.child(square(("ct-ready", i), col, hv == value).on_click(pick_colour(which, hv, cx)));
     }
     // The hues, then shades of the one shown (at its own strength; a grey's shades stay grey).
-    let mut hues = div().flex().h(px(16.)).rounded(px(4.)).overflow_hidden();
+    let mut hues = div().flex().h(px(16.)).rounded(px(R_XS)).overflow_hidden();
     for i in 0..24usize {
         let col = hsla(i as f32 / 24., 0.78, 0.52, 1.);
         hues = hues.child(div().id(("ct-hue", i)).flex_1().h_full().bg(col).cursor_pointer().on_click(pick_colour(which, hex(col), cx)));
@@ -800,7 +806,7 @@ fn colour_field(root: &Root, which: &'static str, value: &str, cx: &mut Context<
         let hv = hex(col);
         shades = shades.child(square(("ct-shade", i), col, hv == value).flex_1().w_auto().h(px(20.)).on_click(pick_colour(which, hv, cx)));
     }
-    let hex_box = root.settings.look.boxes.as_ref().map(|bx| field(&bx.hex, None).h(px(32.)));
+    let hex_box = root.settings.look.boxes.as_ref().map(|bx| field(&bx.hex, None));
     let panel = div()
         .id(SharedString::from(format!("ct-{which}-pop")))
         .occlude()

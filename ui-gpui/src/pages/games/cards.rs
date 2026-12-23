@@ -159,7 +159,7 @@ pub(super) fn more_heading(id: &'static str, title: String) -> Hot {
         .gap(px(4.))
         .px(px(6.))
         .mx(px(-6.))
-        .h(px(28.))
+        .h(px(H_S))
         .rounded(px(R_S))
         .cursor_pointer()
         .text_size(px(T_H))
@@ -284,7 +284,7 @@ pub(super) fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> 
                 .when(!has_frame, |d| d.child(div().absolute().inset_0().rounded_full().border_2().border_color(ring)))
                 .when_some(dot, |d, col| d.child(div().absolute().right(px(2.)).bottom(px(2.)).size(px(16.)).rounded_full().bg(c(PANEL)).flex().items_center().justify_center().child(div().size(px(10.)).rounded_full().bg(c(col)))))
                 .when_some(game_pic, |d, (p, k)| {
-                    d.child(div().absolute().right(px(-4.)).bottom(px(-2.)).size(px(30.)).rounded(px(8.)).bg(c(OK)).p(px(2.)).child(div().size_full().rounded(px(6.)).overflow_hidden().child(fade_in(img(p).size_full().object_fit(ObjectFit::Cover), &k))))
+                    d.child(div().absolute().right(px(-4.)).bottom(px(-2.)).size(px(30.)).rounded(px(R_S)).bg(c(OK)).p(px(2.)).child(div().size_full().rounded(px(R_S - 2.)).overflow_hidden().child(fade_in(img(p).size_full().object_fit(ObjectFit::Cover), &k))))
                 }),
             )
             .child(
@@ -518,7 +518,7 @@ pub(super) fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f3
                 .gap(px(3.))
                 .child(match logo_img(root, place, &name, 40., 220., cx) {
                     Some(logo) => div().flex().child(logo),
-                    None => div().truncate().text_size(px(T_SEC + 2.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child(game_name(name.clone(), crate::pages::home::look(root, place, "icon").map(str::to_string).or(g.icon.clone()).as_deref(), cx)),
+                    None => div().truncate().text_size(px(T_GROUP)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child(game_name(name.clone(), crate::pages::home::look(root, place, "icon").map(str::to_string).or(g.icon.clone()).as_deref(), cx)),
                 })
                 .child(
                     div()
@@ -856,7 +856,7 @@ fn filter_menu(root: &Root, kind: &'static str, mark: &'static str, shown: Strin
             .occlude()
             .w(px(240f32.min((width - 14.).max(165.))))
             .p(px(6.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .on_mouse_down_out(cx.listener(move |r, event: &MouseDownEvent, _, cx| {
@@ -948,7 +948,7 @@ pub(super) fn chart_pills(root: &Root, sorts: &[roblox::Sort], width: f32, cx: &
                 .occlude()
                 .w(px(menu_w))
                 .p(px(4.))
-                .rounded(px(R_M))
+                .rounded(px(R_L))
                 .border_1()
                 .border_color(ca(WHITE, 0.))
                 .flex()
@@ -1265,7 +1265,7 @@ pub(super) fn rank_row(root: &Root, rank: usize, game: &roblox::Game, width: f32
     hot(SharedString::from(format!("rx-rank-{rank}-{place}")))
         .w(px(width)).h(px(height)).flex_none().rounded(px(R_L)).bg(c(RAISED))
         .border_1().border_color(c(LINE)).hover(|d| d.bg(c(RAISED_2)))
-        .flex().items_center().gap(px(9.)).px(px(9.)).cursor_pointer()
+        .flex().items_center().gap(px(8.)).px(px(8.)).cursor_pointer()
         .child(div().w(px(20.)).flex_none().text_size(px(T_S)).font_features(tnum()).text_color(c(MUTED)).child(rank.to_string()))
         .child(div().w(px(image_w)).h(px(image_h)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(INSET))
             .flex().items_center().justify_center()
@@ -1371,7 +1371,7 @@ pub(super) fn playing_pill(n: i64) -> Div {
         .flex()
         .items_center()
         .gap(px(6.))
-        .rounded(px(7.))
+        .rounded(px(R_XS))
         .bg(ca(GROUND, 0.8))
         .text_size(px(T_S))
         .font_weight(FontWeight::SEMIBOLD)
@@ -1431,7 +1431,7 @@ pub(super) fn tile(root: &Root, i: usize, g: &roblox::Game, ranked: bool, w: f32
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(7.))
+                            .rounded(px(R_XS))
                             .bg(ca(GROUND, 0.8))
                             .text_size(px(T_S))
                             .font_weight(FontWeight::BOLD)
@@ -1504,12 +1504,12 @@ pub(super) fn lead(root: &Root, g: &roblox::Game, w: f32, h: f32, cx: &mut Conte
                         .flex_col()
                         .gap(px(8.))
                         .child(div().flex().child(div().h(px(24.)).px(px(9.)).flex().items_center()
-                            .rounded(px(R_S)).bg(c(FACE)).text_size(px(T_S)).font_weight(FontWeight::BOLD)
+                            .rounded(px(R_XS)).bg(c(FACE)).text_size(px(T_S)).font_weight(FontWeight::BOLD)
                             .text_color(crate::theme::on_text()).child("#1")))
                         .child(div().text_size(px(T_STAGE)).font_weight(FontWeight::BOLD).line_height(px(33.)).text_color(on_picture(1.)).line_clamp(2).child(clean(&g.name)))
                         .child(chart_stats(root, g, true))
                         // (Dark glass on every theme: its words are white on a light one too.)
-                        .child(div().mt(px(4.)).flex().child(div().relative().px(px(10.)).h(px(30.)).flex().items_center()
+                        .child(div().mt(px(4.)).flex().child(div().relative().px(px(10.)).h(px(H_M)).flex().items_center()
                             .gap(px(5.)).child(picture_glass(R_S))
                             .text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(ca(WHITE, 1.))
                             .child(root.tr("home.gamePage")).child(icon("chevronRight", 13., ca(WHITE, 0.92))))),
@@ -1548,12 +1548,12 @@ pub(super) fn radar_all(root: &Root, cx: &mut App) -> Option<Div> {
         let pic = known.iter().find(|g| same(g.place, &g.name, place, &name)).and_then(|g| g.icon.clone());
         let what = root.i18n.tv(&format!("cm.radar.{}", r.why), &[("n", &r.pcs.to_string()), ("m", &r.minutes.to_string())]);
         row = row.child(
-            glass_ground(div().max_w(px(460.)).min_w_0().pl(px(8.)).pr(px(14.)).py(px(8.)).rounded(px(R_L + 2.)), R_L + 1.)
+            glass_ground(div().max_w(px(460.)).min_w_0().pl(px(8.)).pr(px(14.)).py(px(8.)).rounded(px(R_L)), R_L - 1.)
                 .border_1()
                 .border_color(ca(WARN, 0.3))
                 .flex()
                 .items_center()
-                .gap(px(11.))
+                .gap(px(12.))
                 .child(game_icon(pic, &name, 38., cx))
                 .child(
                     div()
@@ -1583,7 +1583,7 @@ pub(super) fn radar_lines(root: &Root, lines: Vec<RadarDto>, named: bool) -> Opt
     }
     // The Accounts page's calm panel for what needs a look: a faint ground of the warning's colour, the mark on its
     // own small block, the words in plain text.
-    let mut strip = glass_ground(div().px(px(12.)).py(px(8.)).rounded(px(R_L + 2.)), R_L + 1.).border_1().border_color(ca(WARN, 0.3)).flex().flex_col().gap(px(4.));
+    let mut strip = glass_ground(div().px(px(12.)).py(px(8.)).rounded(px(R_L)), R_L - 1.).border_1().border_color(ca(WARN, 0.3)).flex().flex_col().gap(px(4.));
     for r in &lines {
         let mut text = root.i18n.tv(&format!("cm.radar.{}", r.why), &[("n", &r.pcs.to_string()), ("m", &r.minutes.to_string())]);
         if named {
@@ -1638,7 +1638,7 @@ pub(super) fn game_icon(pic: Option<String>, name: &str, size: f32, cx: &mut App
     div()
         .size(px(size))
         .flex_none()
-        .rounded(px(if size > 40. { R_L } else { R_M }))
+        .rounded(px(if size > 40. { R_L } else { R_S }))
         .overflow_hidden()
         .bg(c(RAISED_2))
         .flex()

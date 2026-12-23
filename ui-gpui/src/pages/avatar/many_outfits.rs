@@ -224,7 +224,7 @@ pub(super) fn swap_panel(root: &Root, w: f32, cx: &mut Context<Root>) -> impl In
             .child(div().size(px(20.)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().text_size(px(T_XS)).font_weight(FontWeight::BOLD).child(n.to_string()))
             .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(title))
     };
-    let close = IconButton::new("sw-close", "x").size(30.).disabled(sw.running.is_some()).tip(root.tr("sw.close")).on_click(cx.listener(|r, _, _, cx| {
+    let close = IconButton::new("sw-close", "x").size(H_M).disabled(sw.running.is_some()).tip(root.tr("sw.close")).on_click(cx.listener(|r, _, _, cx| {
         r.avatar.swap = None;
         cx.notify();
     }));
@@ -829,7 +829,7 @@ pub(super) fn fit_panel(root: &Root, a: &Avatar, w: f32, cx: &mut Context<Root>)
             .gap(px(10.))
             .cursor_pointer()
             .child(
-                div().size(px(44.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).flex().items_center().justify_center()
+                div().size(px(44.)).flex_none().rounded(px(R_M)).overflow_hidden().bg(c(RAISED_2)).flex().items_center().justify_center()
                     .when_some(picture(&it.pic, cx), |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Contain))),
             )
             .child(
@@ -897,7 +897,7 @@ pub(super) fn fit_panel(root: &Root, a: &Avatar, w: f32, cx: &mut Context<Root>)
                 // (The number goes the way the knob does: on an axis Roblox runs the other way it is said with its
                 // sign turned, so a knob right of the middle never reads as minus.)
                 let lead = match letter {
-                    Some(l) => div().size(px(20.)).flex_none().rounded_full().bg(c(TONES[axis])).flex().items_center().justify_center().text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(c(WHITE)).child(l),
+                    Some(l) => div().size(px(20.)).flex_none().rounded_full().bg(c(TONES[axis])).flex().items_center().justify_center().text_size(px(T_XS)).font_weight(FontWeight::BOLD).text_color(c(WHITE)).child(l),
                     None => div().size(px(20.)).flex_none().flex().items_center().justify_center().child(icon("focus", 14., c(TEXT_2))),
                 };
                 sliders = sliders.child(fit_slider(way * 3 + axis, false, Some(lead), slider_at(v, lo, mid, hi, inv), fit_words(way, if inv { -v } else { v }), false, cx, move |r, s, cx| {

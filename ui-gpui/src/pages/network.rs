@@ -611,7 +611,7 @@ fn figure(name: String, value: Option<(String, &'static str, Hsla)>) -> Div {
                 .flex()
                 .items_baseline()
                 .gap(px(4.))
-                .child(div().text_size(px(28.)).line_height(px(34.)).font_weight(FontWeight::BOLD).text_color(ink).child(num))
+                .child(div().text_size(px(T_STAGE)).line_height(px(34.)).font_weight(FontWeight::BOLD).text_color(ink).child(num))
                 .when(!unit.is_empty(), |d| d.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(unit))),
         )
 }
@@ -631,7 +631,7 @@ fn verdict_block(v: &Verdict, ping: Option<Figures>, label: String, speed_anyway
                 .gap(px(14.))
                 .child(div().flex_none().size(px(40.)).rounded_full().bg(if v.kind == Kind::Plain { c(RAISED) } else { tone }).flex().items_center().justify_center().child(icon(v.kind.icon(), 20., mark_ink)))
                 // (Whole, on two lines when it is long: a cut verdict says nothing.)
-                .child(div().flex_1().min_w_0().text_size(px(28.)).line_height(px(40.)).font_weight(FontWeight::BOLD).child(v.title.clone()))
+                .child(div().flex_1().min_w_0().text_size(px(T_STAGE)).line_height(px(40.)).font_weight(FontWeight::BOLD).child(v.title.clone()))
                 .when_some(v.chip.clone(), |d, (text, ic)| d.child(chip(text, ic, if ic == "lock" { vpn_pic.clone() } else { None }))),
         )
         .child(div().text_size(px(T_SEC)).text_color(c(MUTED)).child(v.line.clone()))
@@ -731,7 +731,7 @@ fn checking(root: &Root, run: &Run, cx: &mut Context<Root>) -> Div {
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(div().flex().items_center().gap(px(14.)).child(div().flex_none().size(px(40.)).rounded_full().bg(c(RAISED)).flex().items_center().justify_center().child(spinner(20., c(FACE)))).child(div().text_size(px(32.)).line_height(px(40.)).font_weight(FontWeight::BOLD).child(root.tr("nw.checking"))))
+        .child(div().flex().items_center().gap(px(14.)).child(div().flex_none().size(px(40.)).rounded_full().bg(c(RAISED)).flex().items_center().justify_center().child(spinner(20., c(FACE)))).child(div().text_size(px(T_STAGE)).line_height(px(40.)).font_weight(FontWeight::BOLD).child(root.tr("nw.checking"))))
         .child(div().text_size(px(T_SEC)).text_color(c(MUTED)).child(root.tr(words)))
         .child(div().mt(px(6.)).h(px(6.)).w_full().max_w(px(420.)).child(bar.size_full()))
         .child(div().pt(px(4.)).child(Button::new("net-stop", root.tr("nw.stop")).icon("stop").on_click(cx.listener(|r, _, _, cx| stop(r, cx)))))
@@ -782,7 +782,7 @@ fn speed_panel(root: &Root, w: f32, rep: Option<&Report>, measuring: bool, skipp
 
 fn need_tag(root: &Root, slow: bool) -> Div {
     let tone = if slow { c(BAD) } else { c(OK) };
-    div().px(px(9.)).py(px(3.)).rounded(px(R_S)).bg(tone.opacity(0.16)).text_size(px(T_S)).font_weight(FontWeight::BOLD).text_color(tone).child(root.tr("nw.need"))
+    div().px(px(9.)).py(px(3.)).rounded(px(R_XS)).bg(tone.opacity(0.16)).text_size(px(T_S)).font_weight(FontWeight::BOLD).text_color(tone).child(root.tr("nw.need"))
 }
 
 /// Points across the line while the speed is measured: 8 seconds, one every quarter second (net_check's samples). The
@@ -1016,10 +1016,10 @@ fn way_line(way: &Way, w: f32, came: Option<Instant>, vpn_app: Option<&str>, cx:
         };
         let dot = if last && way.end == Leg::Bad { c(BAD) } else if reached { c(OK) } else { c(LINE) };
         el = el
-            .child(div().absolute().left(px(x - 28.)).top(px(block_top)).size(px(56.)).rounded(px(15.)).bg(ground).border_1().border_color(edge).flex().items_center().justify_center().child(face))
+            .child(div().absolute().left(px(x - 28.)).top(px(block_top)).size(px(56.)).rounded(px(R_L)).bg(ground).border_1().border_color(edge).flex().items_center().justify_center().child(face))
             // The country's flag on the block's lower right corner, ringed in the card's colour.
             .when(s.cc.len() == 2, |d| {
-                d.child(div().absolute().left(px(x + 12.)).top(px(block_top + 40.)).p(px(2.)).rounded(px(4.)).bg(c(PANEL)).child(super::games::flag(&s.cc, 20., cx)))
+                d.child(div().absolute().left(px(x + 12.)).top(px(block_top + 40.)).p(px(2.)).rounded(px(R_XS)).bg(c(PANEL)).child(super::games::flag(&s.cc, 20., cx)))
             })
             .child(div().absolute().left(px(x - 8.)).top(px(line_y - 8.)).size(px(16.)).rounded_full().bg(c(PANEL)).border_2().border_color(dot).flex().items_center().justify_center().when(dot != c(LINE), |d| d.child(div().size(px(6.)).rounded_full().bg(dot))))
             .child(div().absolute().left(px(x - 90.)).top(px(line_y + 18.)).w(px(180.)).text_center().truncate().text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(if reached { c(TEXT) } else { c(DIM) }).child(s.name.clone()))
@@ -1090,7 +1090,7 @@ fn conn_card(root: &Root, rep: &Report, cx: &mut Context<Root>) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(R_XS))
                 .cursor_pointer()
                 .hover(|d| d.bg(c(WHITE).opacity(0.08)))
                 .child(crate::kit::icon(if shown { "eyeOff" } else { "eye" }, 14., c(MUTED)))

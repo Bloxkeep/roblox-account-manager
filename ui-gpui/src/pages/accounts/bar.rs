@@ -122,7 +122,7 @@ pub(super) fn job_box(root: &Root, compact: bool, cx: &mut Context<Root>) -> Any
             .id("bar-job")
             .w(px(if compact { 170. } else { 230. }))
             .flex_none()
-            .child(field(&e, Some("server")).child(IconButton::new("bar-job-x", "x").size(26.).tip(root.tr("common.close")).on_click(cx.listener(|_, _, window, cx| {
+            .child(field(&e, Some("server")).child(IconButton::new("bar-job-x", "x").size(H_S).tip(root.tr("common.close")).on_click(cx.listener(|_, _, window, cx| {
                 let ui = cx.default_global::<menu::Ui>();
                 ui.job_open = false;
                 if let Some(e) = ui.job.clone() {
@@ -143,7 +143,7 @@ pub(super) fn job_box(root: &Root, compact: bool, cx: &mut Context<Root>) -> Any
                 cx.notify();
             });
             if compact {
-                IconButton::new("bar-job-open", "server").size(34.).tip(root.tr("dock.jobTip")).on_click(open).into_any_element()
+                IconButton::new("bar-job-open", "server").size(H_L).tip(root.tr("dock.jobTip")).on_click(open).into_any_element()
             } else {
                 div().id("bar-job-wrap").flex_none().child(Button::new("bar-job-open", root.tr("dock.job")).icon("server").quiet().on_click(open)).tooltip({
                     let tip: SharedString = root.tr("dock.jobTip").into();
@@ -179,7 +179,7 @@ pub(super) fn browse_servers(root: &Root, compact: bool, cx: &mut Context<Root>)
     });
     let tip: SharedString = root.tr(if off { "dock.serversFirst" } else { "dock.servers" }).into();
     Some(if compact {
-        IconButton::new("bar-servers", "screens").size(34.).disabled(off).tip(tip).on_click(go).into_any_element()
+        IconButton::new("bar-servers", "screens").size(H_L).disabled(off).tip(tip).on_click(go).into_any_element()
     } else {
         div()
             .id("bar-servers-wrap")
@@ -200,7 +200,7 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
     let open: Vec<String> = picked.iter().filter(|a| is_local(a) || launching(a)).map(id_of).collect();
     let profile = (n == 1).then(|| Some(picked[0].user_id as i64)).flatten().filter(|u| *u > 0);
     let game = root.game.as_ref().filter(|g| g.get("ok").and_then(Value::as_bool) == Some(true));
-    let gpic = game.and_then(|g| g.get("iconUrl").and_then(Value::as_str)).filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 34., cx));
+    let gpic = game.and_then(|g| g.get("iconUrl").and_then(Value::as_str)).filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, H_L, cx));
     let has_game = !root.place.read(cx).value().trim().is_empty();
     // Into a game, the open ones go too: one on Roblox's home screen (a launch stopped halfway) is sent into it, one in
     // another game switches (the launch asks first), one already there is left as it is. To the home screen, only the
@@ -224,7 +224,7 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
         // (Why Play counts fewer than are picked.)
         .when(expired > 0, |d| d.child(div().text_size(px(T_S)).text_color(c(WARN)).child(format!("{} {expired}", root.tr("chip.invalid")))))
         .when_some(profile, |d, user_id| {
-            d.child(IconButton::new("bar-profile", "external").size(32.).tip(root.tr("ui.profile")).on_click(cx.listener(move |r, _, _, _| {
+            d.child(IconButton::new("bar-profile", "external").size(H_L).tip(root.tr("ui.profile")).on_click(cx.listener(move |r, _, _, _| {
                 r.send(Cmd::OpenProfile { user_id: user_id as i64 })
             })))
         });
@@ -242,7 +242,7 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
             .gap(px(8.))
             .child(
                 div()
-                    .size(px(34.))
+                    .size(px(H_L))
                     .flex_none()
                     .rounded(px(R_M))
                     .overflow_hidden()
@@ -267,10 +267,10 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
             .children(browse_servers(root, compact, cx))
             .children(recents.into_iter().enumerate().map(|(i, r)| {
                 let place = r.place_id;
-                let pic = r.icon_url.as_deref().filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 34., cx));
+                let pic = r.icon_url.as_deref().filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, H_L, cx));
                 let name: SharedString = crate::pages::home::clean(&r.name).into();
                 focusable(div().id(("recent", i)))
-                    .size(px(34.))
+                    .size(px(H_L))
                     .flex_none()
                     .rounded(px(R_M))
                     .overflow_hidden()
@@ -315,7 +315,7 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
             let ids: Vec<String> = picked.iter().filter(|a| !foreign(a)).map(id_of).collect();
             let go = cx.listener(move |r: &mut Root, _: &ClickEvent, window: &mut Window, cx: &mut Context<Root>| crate::pages::join::open(r, ids.clone(), window, cx));
             if compact {
-                IconButton::new("bar-join-player", "userGo").size(32.).tip(root.tr("jp.buttonTip")).on_click(go).into_any_element()
+                IconButton::new("bar-join-player", "userGo").size(H_L).tip(root.tr("jp.buttonTip")).on_click(go).into_any_element()
             } else {
                 div().id("bar-join-wrap").flex_none().child(Button::new("bar-join-player", root.tr("jp.button")).icon("userGo").quiet().on_click(go)).tooltip({
                     let tip: SharedString = root.tr("jp.buttonTip").into();
@@ -328,7 +328,7 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
         .child(groups::bar_button(root, width < 880., cx))
         .child(crate::pages::preset_menu::button(root, !compact, cx))
         .child(more(root, picked, cx))
-        .child(IconButton::new("bar-clear", "x").size(32.).tip(root.tr("ui.clearPick")).on_click(cx.listener(|r, _, _, cx| {
+        .child(IconButton::new("bar-clear", "x").size(H_L).tip(root.tr("ui.clearPick")).on_click(cx.listener(|r, _, _, cx| {
             r.selected.clear();
             cx.notify();
         })));
@@ -361,7 +361,7 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
 }
 
 pub(super) fn dock_info(root: &Root, has_game: bool, cx: &mut Context<Root>) -> Div {
-    let line = div().h(px(18.)).min_w_0().flex().items_center().gap(px(8.)).pl(px(42.)).text_size(px(T_S)).text_color(c(TEXT_2));
+    let line = div().h(px(18.)).min_w_0().flex().items_center().gap(px(8.)).pl(px(H_L + 8.)).text_size(px(T_S)).text_color(c(TEXT_2));
     let g = root.game.as_ref();
     if !has_game {
         // (With accounts picked, what the button does without a game; else how the bar is used.)

@@ -697,7 +697,7 @@ fn profile_strip(values: &[ProfileValue<'_>], pics: &Pics, multi: bool, cx: &mut
                 .child(mark)
                 .child(div().min_w_0().flex().flex_col()
                     .child(div().truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(v.name.to_owned()))
-                    .child(div().line_clamp(2).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(v.value.to_owned())))
+                    .child(div().line_clamp(2).text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(v.value.to_owned())))
                 .when(multi, |d| d.child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(format!("×{}", v.accounts)))),
         );
     }
@@ -932,7 +932,7 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
                     .max_h(px(360.))
                     .overflow_y_scroll()
                     .p(px(4.))
-                    .rounded(px(R_M))
+                    .rounded(px(R_L))
                     .border_1()
                     .border_color(ca(WHITE, 0.))
                     .flex()
@@ -1083,7 +1083,7 @@ fn game_head(root: &Root, g: &Game, place: i64, updated: Option<i64>, now: i64, 
                 .flex()
                 .flex_col()
                 .gap(px(3.))
-                .child(div().truncate().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).child(g.name.clone()))
+                .child(div().truncate().text_size(px(T_FIG)).line_height(px(29.)).font_weight(FontWeight::BOLD).child(g.name.clone()))
                 .child(
                     div()
                         .flex()
@@ -1133,21 +1133,13 @@ fn toolbar(root: &Root, store: &game_stats::Store, place: i64, picked: &str, spa
     } else {
         Button::new("gs-track", root.tr("gs.startTracking")).icon("play").primary()
     };
-    let mut spans = div().h(px(36.)).flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(R_M)).bg(block_ground()).border_1().border_color(c(LINE));
+    let mut spans = div().relative().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).child(flow_from("gs-spans"));
     for (i, (_, key)) in SPANS.iter().enumerate() {
         let on = i == span_i;
         spans = spans.child(
-            hot(("gs-span", i))
-                .h_full()
+            segment(("gs-span", i), on)
+                .h(px(H_L - 8.))
                 .px(px(12.))
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .text_size(px(T_M))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c(if on { TEXT } else { MUTED }))
-                .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { c(RAISED) })
-                .when(!on, |d| d.cursor_pointer())
                 .child(root.tr(key))
                 .on_click(cx.listener(move |r, _, _, cx| {
                     r.farm.span = i;
@@ -1191,7 +1183,7 @@ fn toolbar(root: &Root, store: &game_stats::Store, place: i64, picked: &str, spa
                     }
                     cx.notify();
                 })))
-                .child(spans),
+                .child(spans.child(flow_to())),
         )
 }
 
@@ -1396,7 +1388,7 @@ fn local_mark(pics: &Pics, name: &str, size: f32, chip: bool) -> AnyElement {
 
 /// A change in its colour (Umami's and Tremor's badges): green up, red down, quiet when nothing moved.
 fn change_badge(words: String, tone: u32) -> Div {
-    div().flex_none().h(px(22.)).px(px(7.)).flex().items_center().rounded(px(6.)).bg(ca(tone, 0.14)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(words)
+    div().flex_none().h(px(22.)).px(px(8.)).flex().items_center().rounded(px(R_XS)).bg(ca(tone, 0.14)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(words)
 }
 
 /// What a stat's tile says: its words, its value now, its change over the span (in its colour) and the line under it.
@@ -1506,7 +1498,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                 .px(px(14.))
                 .pt(px(12.))
                 .pb(px(14.))
-                .rounded(px(9.))
+                .rounded(px(R_M))
                 .flex()
                 .flex_col()
                 .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { c(RAISED) })
@@ -1517,7 +1509,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(7.))
+                        .gap(px(8.))
                         .child(stat_mark(pics, name, 24., true, cx))
                         .child(div().min_w_0().line_clamp(2).text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(tile.label)),
                 )
@@ -1530,7 +1522,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                         .gap_x(px(8.))
                         .gap_y(px(4.))
                         // (The number whole: its change goes under it when the tile is narrow.)
-                        .child(div().flex_none().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(steady_number(tile.text.clone(), 24., FontWeight::BOLD, cx)))
+                        .child(div().flex_none().text_size(px(T_FIG)).line_height(px(29.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(steady_number(tile.text.clone(), T_FIG, FontWeight::BOLD, cx)))
                         .when_some(tile.change, |d, (words, tone)| d.child(change_badge(words, tone))),
                 )
                 .child(div().mt(px(5.)).truncate().text_size(px(T_S)).font_features(tnum()).text_color(c(if tile.sub_bad { BAD } else { MUTED })).child(tile.sub))
@@ -1688,7 +1680,7 @@ fn big_chart(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg:
 
 /// A state as a badge in its colour (Tremor's table): square-cornered as the change badges are.
 fn badge(words: String, tone: u32) -> Div {
-    div().h(px(22.)).max_w_full().min_w_0().px(px(8.)).flex().flex_none().items_center().rounded(px(6.)).bg(ca(tone, 0.14)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(div().min_w_0().truncate().child(words))
+    div().h(px(22.)).max_w_full().min_w_0().px(px(8.)).flex().flex_none().items_center().rounded(px(R_XS)).bg(ca(tone, 0.14)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(div().min_w_0().truncate().child(words))
 }
 
 /// A row's state: quiet too long (its script stopped), playing and for how long, or not playing. With the collector
@@ -1743,7 +1735,7 @@ fn rank_menu(root: &Root, names: &[(String, Kind)], trend: &str, pics: &Pics, cx
             .max_h(px(360.))
             .overflow_y_scroll()
             .p(px(4.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .flex()
@@ -1797,7 +1789,7 @@ fn columns_menu(root: &Root, names: &[(String, Kind)], cx: &mut Context<Root>) -
             .max_h(px(360.))
             .overflow_y_scroll()
             .p(px(4.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .flex()
@@ -1917,7 +1909,7 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
                     div()
                         .size(px(26.))
                         .flex_none()
-                        .rounded(px(8.))
+                        .rounded(px(R_S))
                         .bg(if first { c(FACE) } else { ca(WHITE, 0.10) })
                         .flex()
                         .items_center()
@@ -1936,7 +1928,7 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
                         .flex_col()
                         .gap(px(4.))
                         .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(who.name))
-                        .child(div().flex().items_center().gap(px(8.)).overflow_hidden().child(who.state).child(div().min_w_0().truncate().text_size(px(11.)).text_color(c(MUTED)).child(who.updated))),
+                        .child(div().flex().items_center().gap(px(8.)).overflow_hidden().child(who.state).child(div().min_w_0().truncate().text_size(px(T_XS)).text_color(c(MUTED)).child(who.updated))),
                 ),
         )
         // (An account the ranked number was never read from says so, instead of a dash over an empty line.)
@@ -1960,8 +1952,8 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().min_w_0().overflow_hidden().text_size(px(28.)).line_height(px(32.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(steady_number(words, 28., FontWeight::BOLD, cx)))
-                        .child(div().truncate().text_size(px(11.)).text_color(c(MUTED)).child(game_stats::label(trend))),
+                        .child(div().min_w_0().overflow_hidden().text_size(px(T_STAGE)).line_height(px(32.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(steady_number(words, T_STAGE, FontWeight::BOLD, cx)))
+                        .child(div().truncate().text_size(px(T_XS)).text_color(c(MUTED)).child(game_stats::label(trend))),
                 )
                 .map(|d| if moved {
                     d.child(div().w(px(110.)).h(px(34.)).flex_none().child(line_canvas(line, None, false)))
@@ -1972,7 +1964,7 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
                 .when_some(gain, |d, g| d.child(
                     div().flex().flex_col().items_end().gap(px(3.)).flex_none()
                         .child(change_badge(signed(g), if g > 0. { OK } else { BAD }))
-                        .child(div().text_size(px(11.)).text_color(c(MUTED)).child(session_word.to_owned())),
+                        .child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(session_word.to_owned())),
                 )),
         ))
         // (Cards of a row are one height: their other numbers line up at the foot.)
@@ -2134,7 +2126,7 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
                             .flex_col()
                             .gap(px(3.))
                             .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(one.name))
-                            .child(div().flex().items_center().gap(px(8.)).overflow_hidden().child(one.state).child(div().min_w_0().truncate().text_size(px(11.)).text_color(c(MUTED)).child(one.updated))),
+                            .child(div().flex().items_center().gap(px(8.)).overflow_hidden().child(one.state).child(div().min_w_0().truncate().text_size(px(T_XS)).text_color(c(MUTED)).child(one.updated))),
                     ),
                 );
             for (i, (name, _)) in cols.iter().enumerate() {
@@ -2157,7 +2149,7 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
                         .justify_end()
                         .gap(px(8.))
                         .when_some(gain, |d, g| d.child(change_badge(signed(g), if g > 0. { OK } else { BAD })))
-                        .child(div().min_w_0().overflow_hidden().text_size(px(if on { 14. } else { T_M })).line_height(px(18.)).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(c(tone)).child(steady_number(words, if on { 14. } else { T_M }, if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }, cx))),
+                        .child(div().min_w_0().overflow_hidden().text_size(px(if on { T_L } else { T_M })).line_height(px(18.)).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(c(tone)).child(steady_number(words, if on { T_L } else { T_M }, if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }, cx))),
                 );
             }
             if trend_w > 0. {
@@ -2187,11 +2179,11 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
         .text_color(c(MUTED))
         .font_features(tnum())
         .child(div().flex_1().min_w_0().truncate().when(total > 0, |d| d.child(root.i18n.tv("club.showing", &[("a", &n(from)), ("b", &n(to)), ("n", &n(total))]))))
-        .child(IconButton::new(("gs-page", 0usize), "chevronLeft").size(28.).tip(root.tr("rx.prev")).disabled(page == 0).on_click(cx.listener(move |r, _, _, cx| {
+        .child(IconButton::new(("gs-page", 0usize), "chevronLeft").size(H_S).tip(root.tr("rx.prev")).disabled(page == 0).on_click(cx.listener(move |r, _, _, cx| {
             r.farm.page = page.saturating_sub(1);
             cx.notify();
         })))
-        .child(IconButton::new(("gs-page", 1usize), "chevronRight").size(28.).tip(root.tr("rx.next")).disabled(to >= total).on_click(cx.listener(move |r, _, _, cx| {
+        .child(IconButton::new(("gs-page", 1usize), "chevronRight").size(H_S).tip(root.tr("rx.next")).disabled(to >= total).on_click(cx.listener(move |r, _, _, cx| {
             r.farm.page = page + 1;
             cx.notify();
         })));

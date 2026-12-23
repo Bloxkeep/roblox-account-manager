@@ -1831,7 +1831,7 @@ fn share(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32, window: &Windo
             .id(SharedString::from(format!("rc-month-{key}")))
             .cursor_pointer()
             .px(px(12.))
-            .py(px(5.))
+            .py(px(6.))
             .rounded_full()
             .bg(c(if on { pal::FACE } else { pal::RAISED }))
             .text_size(px(T_M))
@@ -1853,7 +1853,7 @@ fn share(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32, window: &Windo
                 .id("rc-replay")
                 .cursor_pointer()
                 .px(px(12.))
-                .py(px(5.))
+                .py(px(6.))
                 .rounded_full()
                 .bg(c(pal::BLUE))
                 .text_size(px(T_M))
@@ -1918,7 +1918,7 @@ fn share_page(r: &Root, x: &Recap, spec: &RecapCard, under: Option<AnyElement>, 
         })))
         .when(busy, |el| el.child(div().text_size(px(T_M)).text_color(c(pal::TEXT2)).child(r.tr("rc.making"))))
         .children(note.map(|(text, ok)| {
-            slab(if ok { pal::GREEN } else { pal::RED }, if ok { 0x1f8a50 } else { 0xa3322b }, 999., 4., div().px(px(16.)).py(px(7.)).flex().items_center().gap(px(8.)).child(icon(if ok { "check" } else { "alert" }, 15., c(pal::INK))).child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(text)))
+            slab(if ok { pal::GREEN } else { pal::RED }, if ok { 0x1f8a50 } else { 0xa3322b }, 999., 4., div().px(px(16.)).py(px(8.)).flex().items_center().gap(px(8.)).child(icon(if ok { "check" } else { "alert" }, 15., c(pal::INK))).child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(text)))
         }))
         .children(under);
     div().size_full().pt(px(78.)).pb(px(30.)).flex().items_center().justify_center().gap(px(48.)).child(card).child(buttons).into_any_element()
@@ -2126,9 +2126,9 @@ fn banner_view(
     let narrow = w < 640.;
     let tall = if narrow { 168. } else { 148. };
     let watch = hot("home-recap-watch")
-        .h(px(42.))
+        .h(px(H_XL))
         .px(px(20.))
-        .rounded(px(12.))
+        .rounded(px(R_M))
         .flex()
         .items_center()
         .gap(px(8.))
@@ -2138,7 +2138,7 @@ fn banner_view(
         .child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).child(r.tr("rc.readyOpen")))
         .on_click(cx.listener(move |r, _, window, cx| on_watch(r, window, cx)));
     let shut = hot("home-recap-close")
-        .size(px(32.))
+        .size(px(H_M))
         .rounded_full()
         .flex()
         .items_center()
@@ -2166,7 +2166,7 @@ fn banner_view(
         .flex_col()
         .gap(px(4.))
         .child(div().text_size(px(T_M)).font_weight(FontWeight::BOLD).text_color(ca(pal::INK, 0.7)).child(look.kicker))
-        .child(div().truncate().text_size(px(if narrow { 24. } else { 30. })).line_height(px(if narrow { 30. } else { 36. })).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(look.title))
+        .child(div().truncate().text_size(px(if narrow { T_FIG } else { T_TITLE })).line_height(px(if narrow { 30. } else { 36. })).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(look.title))
         .child(
             div()
                 .truncate()

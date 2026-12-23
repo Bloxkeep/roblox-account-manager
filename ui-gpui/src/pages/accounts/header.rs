@@ -266,7 +266,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                 // Online status asked again now (the app's refreshPresence; its icon turns until it answers).
                 .child({
                     let busy = cx.try_global::<menu::Ui>().is_some_and(|u| u.refreshing);
-                    IconButton::new("acc-refresh", "refresh").size(38.).busy(busy).tip(root.tr("acc.refreshTip")).on_click(cx.listener(|r, _, _, cx| refresh(r, cx)))
+                    IconButton::new("acc-refresh", "refresh").size(H_L).busy(busy).tip(root.tr("acc.refreshTip")).on_click(cx.listener(|r, _, _, cx| refresh(r, cx)))
                 })
                 .child(tools_menu(root, all, cx))
                 // Add account, and the other ways to add one beside it: one yellow button split by a hairline, as the C#
@@ -404,7 +404,7 @@ pub(super) fn icon_menu(root: &Root, key: &'static str, button: IconButton, widt
             .occlude()
             .w(px(width))
             .p(px(4.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .flex()
@@ -432,7 +432,7 @@ pub(super) fn icon_menu(root: &Root, key: &'static str, button: IconButton, widt
                 None => row.opacity(0.45).cursor_default(),
             });
         }
-        wrap = wrap.child(popup(PopAt::BelowRight(48.), SharedString::from(format!("{key}-pop")), open, menu));
+        wrap = wrap.child(popup(PopAt::BelowRight(H_L + 10.), SharedString::from(format!("{key}-pop")), open, menu));
     }
     wrap
 }
@@ -457,7 +457,7 @@ pub(super) fn tools_menu(root: &Root, all: &[AccountDto], cx: &mut Context<Root>
     lines.push(Some(("x", root.tr("m.killAll"), true, act(|r, window, cx| r.close_all(true, window, cx)))));
     lines.push(None);
     lines.push(Some(("book", root.tr("help.title"), false, act(|r, _, _| r.send(Cmd::OpenGuide)))));
-    icon_menu(root, "acc-tools", IconButton::new("acc-tools-btn", "more").size(38.).tip(root.tr("acc.moreTip")), 280., lines, cx)
+    icon_menu(root, "acc-tools", IconButton::new("acc-tools-btn", "more").size(H_L).tip(root.tr("acc.moreTip")), 280., lines, cx)
 }
 
 /// Beside Add account (app.js's add-menu): the other ways to add one, from another Bloxkeep file, and roblox.com.
@@ -474,7 +474,7 @@ pub(super) fn add_menu(root: &Root, cx: &mut Context<Root>) -> Div {
         None,
         Some(("external", root.tr("m.openWeb"), false, act(|r, _, _| r.send(Cmd::OpenWebsiteBlank)))),
     ];
-    icon_menu(root, "acc-addmore", IconButton::new("acc-addmore-btn", "chevronDown").size(38.).primary().tip(root.tr("acc.addMoreTip")), 320., lines, cx)
+    icon_menu(root, "acc-addmore", IconButton::new("acc-addmore-btn", "chevronDown").size(H_L).primary().tip(root.tr("acc.addMoreTip")), 320., lines, cx)
 }
 
 /// What a short list's row does when picked.
@@ -503,7 +503,7 @@ pub(crate) fn drop_list(root: &Root, key: &'static str, mark: &'static str, name
             .occlude()
             .min_w(px(200.))
             .p(px(4.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .flex()

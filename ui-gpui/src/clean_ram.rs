@@ -357,7 +357,7 @@ fn auto_part(r: &Root, this: &WeakEntity<Root>, total_mb: f64, each_mb: f64) -> 
         .flex()
         .items_center()
         .justify_between()
-        .h(px(28.))
+        .h(px(H_M))
         .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr("ram.auto")))
         .when(!best, |d| {
             d.child(Button::new("ram-best", r.tr("ram.useBest")).small().quiet().tip(best_tip).on_click(move |_, _, cx| {
@@ -395,7 +395,7 @@ fn areas_part(r: &Root, this: &WeakEntity<Root>) -> Div {
     let count = list.iter().filter(|(bit, _)| areas & bit != 0).count();
     let toggle = div()
         .id("ram-areas")
-        .h(px(28.))
+        .h(px(H_M))
         .flex()
         .items_center()
         .gap(px(8.))

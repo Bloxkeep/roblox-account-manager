@@ -68,7 +68,7 @@ pub fn strip(root: &Root, cx: &mut Context<Root>) -> Div {
         div()
             .flex()
             .items_center()
-            .gap(px(5.))
+            .gap(px(6.))
             .child(div().text_color(c(MUTED)).child(name))
             .child(div().min_w(px(30.)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(load_colour(v.unwrap_or(0.))).child(pct(v)))
     };
@@ -143,7 +143,7 @@ fn panel(root: &Root, load: &Load, cx: &mut Context<Root>) -> Stateful<Div> {
         .relative()
         .w(px(360.))
         .p(px(16.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .bg(c(RAISED))
         .border_1()
         .border_color(c(LINE))

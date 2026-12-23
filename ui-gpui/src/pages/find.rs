@@ -304,7 +304,7 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         .flex()
         .flex_col()
         .gap(px(2.))
-        .child(div().text_size(px(20.)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(root.tr("find.title")))
+        .child(div().text_size(px(T_TITLE)).line_height(px(38.)).font_weight(FontWeight::BOLD).child(root.tr("find.title")))
         .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(sub));
     let this = cx.entity().downgrade();
     let current = match root.find.view {
@@ -360,7 +360,7 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
 
     let scroll = root.find.scroll.clone();
     let inner = div().px(px(PAGE_X)).pt(px(22.)).pb(px(32.)).flex().flex_col().gap(px(16.)).child(head).child(body);
-    div().size_full().flex().flex_col().child(crate::scrolled::with_bar("find-body", &scroll, div().id("find-body").size_full().overflow_y_scroll().track_scroll(&scroll).child(inner)))
+    div().size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().flex().flex_col().child(crate::scrolled::with_bar("find-body", &scroll, div().id("find-body").size_full().overflow_y_scroll().track_scroll(&scroll).child(inner)))
 }
 
 /// The search box, the game, fresh bags only, and clearing them.
@@ -389,10 +389,9 @@ fn filter_row(root: &Root, k: &Known, cx: &mut Context<Root>) -> Div {
             .max_h(px(360.))
             .overflow_y_scroll()
             .p(px(4.))
-            .rounded(px(R_M))
-            .bg(c(RAISED))
+            .rounded(px(R_L))
             .border_1()
-            .border_color(c(LINE))
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -643,7 +642,7 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
         .items_baseline()
         .gap_x(px(12.))
         .gap_y(px(4.))
-        .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(root.i18n.tv("find.nItems", &[("n", &thousands(h.count as i64))])))
+        .child(div().text_size(px(T_FIG)).font_weight(FontWeight::BOLD).font_features(tnum()).child(root.i18n.tv("find.nItems", &[("n", &thousands(h.count as i64))])))
         .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("find.inBags", &[("n", &h.owners.len().to_string())])))
         .when(old > 0, |d| d.child(tint_pill(root.i18n.tv("find.oldBags", &[("n", &old.to_string())]), WARN)))
         .child(div().flex_1())
@@ -688,7 +687,7 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
                 .border_color(c(LINE))
                 .when(i == 0, |d| d.bg(ca(WHITE, 0.035)))
                 .child(col(c_acc).flex().items_center().gap(px(10.)).child(face).child(div().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(k.name(u))))
-                .child(col(c_n).flex().justify_end().text_size(px(15.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(o.count as i64)))
+                .child(col(c_n).flex().justify_end().text_size(px(T_H)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(o.count as i64)))
                 .when(!narrow, |d| d.child(col(c_var).truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(variants_words(&o.variants))))
                 .child(col(c_at).child(when))
                 .child(col(c_btn).flex().justify_end().child(Button::new(("find-open", i), root.tr("find.openBag")).small().on_click(cx.listener(move |r, _, _, cx| {
@@ -706,7 +705,7 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
             .border_t_1()
             .border_color(c(LINE))
             .child(col(c_acc).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.i18n.tv("find.total", &[("n", &h.owners.len().to_string())])))
-            .child(col(c_n).flex().justify_end().text_size(px(15.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(h.count as i64)))
+            .child(col(c_n).flex().justify_end().text_size(px(T_H)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(h.count as i64)))
             .when(!narrow, |d| d.child(col(c_var).truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(variants_words(&total_var))))
             .child(col(c_at))
             .child(col(c_btn)),
@@ -749,7 +748,7 @@ fn item_detail(root: &Root, k: &Known, h: &Held, now: i64, cx: &mut Context<Root
     let game_name = k.game_name(&h.game);
     let g = k.game(&h.game);
     let total_var = all_variants(h);
-    let tile = |label: String, value: String| div().flex_1().px(px(12.)).py(px(10.)).rounded(px(R_M)).bg(ca(WHITE, 0.05)).flex().flex_col().gap(px(2.)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(label)).child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value));
+    let tile = |label: String, value: String| div().flex_1().px(px(12.)).py(px(10.)).rounded(px(R_M)).bg(ca(WHITE, 0.05)).flex().flex_col().gap(px(2.)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(label)).child(div().text_size(px(T_GROUP)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value));
     let oldest = h.owners.iter().filter(|o| now - o.at > OLD).min_by_key(|o| o.at);
     let mut detail = div()
         .flex()
@@ -767,7 +766,7 @@ fn item_detail(root: &Root, k: &Known, h: &Held, now: i64, cx: &mut Context<Root
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child(kind_words(&h.kind)))
+                        .child(div().text_size(px(T_H)).font_weight(FontWeight::BOLD).child(kind_words(&h.kind)))
                         .child(div().flex().items_center().gap(px(5.)).text_size(px(T_S)).text_color(c(MUTED)).child(game_pic(g, 14., cx)).child(root.i18n.tv("find.inGame", &[("game", &game_name)])))
                         .children(h.grade.as_ref().map(|(gr, _)| div().flex().child(tint_pill(gr.clone(), FACE)))),
                 ),
@@ -833,7 +832,7 @@ fn text_w(cx: &App, s: &str, size: f32, bold: bool) -> f32 {
     if s.is_empty() {
         return 0.;
     }
-    let mut f = gpui_kit::font(FONT);
+    let mut f = gpui_kit::font(crate::theme::font_name());
     if bold {
         f.weight = FontWeight::BOLD;
     }
@@ -1285,7 +1284,7 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
             cx.notify();
         }))
     });
-    let tile = |label: String, value: String| div().flex_1().px(px(12.)).py(px(10.)).rounded(px(R_M)).bg(ca(WHITE, 0.05)).flex().flex_col().gap(px(2.)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(label)).child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value));
+    let tile = |label: String, value: String| div().flex_1().px(px(12.)).py(px(10.)).rounded(px(R_M)).bg(ca(WHITE, 0.05)).flex().flex_col().gap(px(2.)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(label)).child(div().text_size(px(T_GROUP)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value));
     let mut out = div().flex().flex_col().gap(px(16.));
     let mut buttons = div().flex().flex_col().gap(px(8.));
     match n {
@@ -1316,7 +1315,7 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
             let face = root.accounts().iter().find(|v| farm::user_of(v) == *u).map(|v| acc::stacked(v, 56., RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 56.).into_any_element());
             let games: Vec<(String, Option<usize>)> = k.players.iter().filter(|(_, us)| us.contains(u)).map(|(g, _)| (g.clone(), k.size(g, *u))).collect();
             let bagged = games.iter().filter(|(_, n)| n.is_some()).count();
-            out = out.child(div().flex().items_center().gap(px(12.)).child(face).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(k.name(*u)))
+            out = out.child(div().flex().items_center().gap(px(12.)).child(face).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_H)).font_weight(FontWeight::BOLD).truncate().child(k.name(*u)))
                 .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(if bagged > 0 { root.i18n.tv("find.bagsIn", &[("n", &bagged.to_string())]) } else { root.tr("find.noBagYet") }))));
             let mut list = div().flex().flex_col().gap(px(8.)).child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("find.playedGames")));
             for (g, n) in games.iter().take(10) {
@@ -1337,7 +1336,7 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
         }
         Node::Game(g) => {
             out = out
-                .child(div().flex().items_center().gap(px(12.)).child(game_pic(k.game(g), 56., cx)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(k.game_name(g))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(k.bagged_words(root, g)))))
+                .child(div().flex().items_center().gap(px(12.)).child(game_pic(k.game(g), 56., cx)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_H)).font_weight(FontWeight::BOLD).truncate().child(k.game_name(g))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(k.bagged_words(root, g)))))
                 .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(k.things(g) as i64))).child(tile(root.tr("find.tileAccounts"), k.bagged(g).to_string())));
             let key = g.clone();
             buttons = buttons.child(Button::new("find-node-filter", root.tr("find.filterGame")).on_click(cx.listener(move |r, _, _, cx| {
@@ -1351,13 +1350,13 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
             let mine: Vec<&Held> = all.iter().filter(|h| h.game == *g && h.group.as_ref() == Some(grp)).map(|h| &**h).collect();
             let count: u32 = mine.iter().map(|h| h.count).sum();
             out = out
-                .child(div().flex().items_center().gap(px(12.)).child(mark_chip("layers", MUTED, 56.)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(grp.clone())).child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(k.game_name(g)))))
+                .child(div().flex().items_center().gap(px(12.)).child(mark_chip("layers", MUTED, 56.)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_H)).font_weight(FontWeight::BOLD).truncate().child(grp.clone())).child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(k.game_name(g)))))
                 .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(count as i64))).child(tile(root.tr("find.tileKinds"), thousands(mine.len() as i64))));
         }
         Node::All => {
             let total: usize = k.games.iter().map(|g| k.things(&g.key)).sum();
             out = out
-                .child(div().flex().items_center().gap(px(12.)).child(mark_chip("grid", MUTED, 56.)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(root.tr("find.allGames"))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(games_words(root, all.iter().map(|h| h.game.as_str()).collect::<HashSet<_>>().len())))))
+                .child(div().flex().items_center().gap(px(12.)).child(mark_chip("grid", MUTED, 56.)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_H)).font_weight(FontWeight::BOLD).truncate().child(root.tr("find.allGames"))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(games_words(root, all.iter().map(|h| h.game.as_str()).collect::<HashSet<_>>().len())))))
                 .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(total as i64))));
         }
         Node::More(..) => {}

@@ -243,7 +243,7 @@ pub fn open_for(r: &mut Root, vng: bool, for_name: String, for_user: String, win
         let mut realm = div().relative().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).child(flow_from("quick-realm"));
         for (label, vng) in [("Roblox", false), ("Roblox VNG", true)] {
             let this = this.clone();
-            realm = realm.child(segment(label, q.vng == vng).flex_1().h(px(28.)).justify_center().text_size(px(T_M)).cursor_pointer().child(label).on_click(move |_, w, cx| {
+            realm = realm.child(segment(label, q.vng == vng).flex_1().h(px(H_L - 6.)).justify_center().text_size(px(T_M)).cursor_pointer().child(label).on_click(move |_, w, cx| {
                 let _ = this.update(cx, |r, cx| {
                     if r.quick.vng != vng {
                         r.quick.vng = vng;
@@ -296,8 +296,8 @@ pub fn open_for(r: &mut Root, vng: bool, for_name: String, for_user: String, win
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .child(div().when(dead, |d| d.opacity(0.3)).text_size(px(28.)).font_family("Consolas").font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(code))
-                    .when(!dead, |d| d.child(div().flex().flex_col().gap(px(5.)).child(step(1, if q.vng { "ql.step1Vng" } else { "ql.step1" })).child(step(2, "ql.step2")).child(step(3, "ql.step3")))),
+                    .child(div().when(dead, |d| d.opacity(0.3)).text_size(px(T_STAGE)).font_family("Consolas").font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(code))
+                    .when(!dead, |d| d.child(div().flex().flex_col().gap(px(6.)).child(step(1, if q.vng { "ql.step1Vng" } else { "ql.step1" })).child(step(2, "ql.step2")).child(step(3, "ql.step3")))),
             );
         let again = {
             let this = this.clone();
@@ -312,7 +312,7 @@ pub fn open_for(r: &mut Root, vng: bool, for_name: String, for_user: String, win
         // entered the code once they have, and each way it can end with its own mark and colour.
         let line = |tone: Option<u32>| {
             div()
-                .min_h(px(44.))
+                .min_h(px(H_M + 14.))
                 .pl(px(12.))
                 .pr(px(6.))
                 .py(px(6.))

@@ -412,7 +412,7 @@ fn ping(root: &Root, kind: &'static str, cx: &mut Context<Root>) -> Div {
     });
     // The ID beside the menu: a box while one is being typed, else the one saved.
     let beside: Option<AnyElement> = if editing.is_some() {
-        root.settings.dc.as_ref().map(|bx| div().w(px(200.)).child(field(&bx.ping_id, None)).into_any_element())
+        root.settings.dc.as_ref().map(|bx| div().w(px(200.)).child(field(&bx.ping_id, None).h(px(H_M))).into_any_element())
     } else if !saved_id.is_empty() {
         Some(div().max_w(px(180.)).truncate().text_size(px(T_S)).text_color(c(MUTED)).child(format!("ID {saved_id}")).into_any_element())
     } else {
@@ -506,7 +506,7 @@ pub(super) fn discord(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Di
             .flex()
             .flex_col()
             .gap(px(3.))
-            .child(div().flex().items_center().gap(px(5.)).child(title_t(root.tr("dc.webhook"))).child(explanation(root, "dc-hook-help", root.tr("dc.webhook"), root.tr("dc.webhookHelp"))))
+            .child(div().flex().items_center().gap(px(4.)).child(title_t(root.tr("dc.webhook"))).child(explanation(root, "dc-hook-help", root.tr("dc.webhook"), root.tr("dc.webhookHelp"))))
             .child(desc_t(shown.clone().unwrap_or_else(|| hint.clone()), TEXT_2).font_features(tnum()))
             .when(finding(), |d| d.child(desc_t(root.tr("dc.webhookHelp"), MUTED)));
         let ctl = div()
@@ -572,7 +572,7 @@ pub(super) fn discord(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Di
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().flex_1().min_w_0().child(field(&bx.link, Some("link"))))
+                        .child(div().flex_1().min_w_0().child(field(&bx.link, Some("link")).h(px(H_M))))
                         .child(Button::new("s-dc-link-no", root.tr("common.cancel")).small().quiet().on_click(cx.listener(|r, _, _, cx| {
                             r.settings.dc_link = None;
                             cx.notify();
@@ -618,7 +618,7 @@ pub(super) fn discord(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Di
     let mut strip = div().relative().w_full().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("s-dc-tabs"));
     for (i, (key, mark)) in [("summary", "activity"), ("alerts", "bell"), ("messages", "message"), ("control", "monitor")].into_iter().enumerate() {
         let picked = key == tab;
-        strip = strip.child(chip(("s-dc-tab", i), picked).h(px(TOOL_H)).px(px(12.)).child(icon(mark, 15., c(if picked { INK } else { MUTED }))).child(root.tr(&format!("set.dc.tab.{key}"))).when(!picked, |d| {
+        strip = strip.child(chip(("s-dc-tab", i), picked).px(px(12.)).child(icon(mark, 15., c(if picked { INK } else { MUTED }))).child(root.tr(&format!("set.dc.tab.{key}"))).when(!picked, |d| {
             d.on_click(cx.listener(move |r, _, _, cx| {
                 r.settings.dc_tab = key;
                 r.settings.menu = None;
@@ -1081,10 +1081,10 @@ fn preview(root: &Root, kind: Kind, cx: &mut Context<Root>) -> Div {
                                 .items_center()
                                 .gap(px(6.))
                                 .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(name))
-                                .child(div().px(px(4.)).rounded(px(3.)).bg(hsla(0.65, 0.55, 0.6, 1.)).text_size(px(10.)).font_weight(FontWeight::BOLD).text_color(c(WHITE)).child("APP"))
+                                .child(div().px(px(4.)).rounded(px(R_XS)).bg(hsla(0.65, 0.55, 0.6, 1.)).text_size(px(T_XS)).font_weight(FontWeight::BOLD).text_color(c(WHITE)).child("APP"))
                                 .child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(at)),
                         )
-                        .when_some(mention, |d, m| d.child(div().flex().child(div().px(px(3.)).rounded(px(3.)).bg(hsla(0.65, 0.5, 0.6, 0.25)).text_size(px(T_S)).text_color(hsla(0.65, 0.7, 0.8, 1.)).child(m))))
+                        .when_some(mention, |d, m| d.child(div().flex().child(div().px(px(4.)).rounded(px(R_XS)).bg(hsla(0.65, 0.5, 0.6, 0.25)).text_size(px(T_S)).text_color(hsla(0.65, 0.7, 0.8, 1.)).child(m))))
                         .child(body),
                 ),
         )
@@ -1137,7 +1137,7 @@ fn remote(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
                         .items_center()
                         .gap(px(8.))
                         .child(t(root.tr("dc.remoteCode")))
-                        .child(div().px(px(8.)).py(px(2.)).rounded(px(R_S)).bg(c(RAISED_2)).text_size(px(T_M)).font_weight(FontWeight::BOLD).child(code.to_string())),
+                        .child(div().px(px(8.)).py(px(2.)).rounded(px(R_XS)).bg(c(RAISED_2)).text_size(px(T_M)).font_weight(FontWeight::BOLD).child(code.to_string())),
                 )
                 .child(dsc(root.i18n.tv("dc.remoteCodeHelp", &[("n", &left.to_string())]), MUTED));
         } else {

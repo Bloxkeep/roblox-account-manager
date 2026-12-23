@@ -35,7 +35,7 @@ use crate::{
     kit::{LOAD_FULL, Tip, ring_on},
     pages::{accounts, farm, home},
     shell::{AccountDto, Root},
-    theme::{FONT, T_M},
+    theme::{T_M, font_name},
 };
 
 /// The switch, and where they were dragged to (the window's corner on the desktop, in its pixels).
@@ -1270,7 +1270,7 @@ impl Desk {
         let rings = div().flex().flex_none().children(gauge("CPU", p.cpu)).children(gauge("RAM", p.ram)).children(gauge("GPU", p.gpu));
         // The number as big as it can be with its words whole beside it, whatever the language.
         let width = |text: &str, size: f32, weight| {
-            let run = TextRun { len: text.len(), font: Font { weight, ..font(FONT) }, color: quiet, background_color: None, underline: None, strikethrough: None };
+            let run = TextRun { len: text.len(), font: Font { weight, ..font(font_name()) }, color: quiet, background_color: None, underline: None, strikethrough: None };
             f32::from(window.text_system().shape_line(SharedString::from(text.to_string()), px(size), &[run], None).width).ceil()
         };
         let gauges = [p.cpu, p.ram, p.gpu].iter().flatten().count() as f32;

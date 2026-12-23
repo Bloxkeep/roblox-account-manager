@@ -675,7 +675,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         .pb(px(6.))
                         .flex()
                         .items_center()
-                        .gap(px(7.))
+                        .gap(px(8.))
                         .text_size(px(T_S))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(glass_quiet())
@@ -703,11 +703,11 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 .id(("pal-row", at))
                 .min_h(px(52.))
                 .px(px(10.))
-                .py(px(7.))
+                .py(px(8.))
                 .flex()
                 .items_center()
                 .gap(px(14.))
-                .rounded(px(R_L))
+                .rounded(px(R_M))
                 .cursor_pointer()
                 .when(on, |d| d.bg(c(FACE)))
                 .child(lead)
@@ -729,11 +729,11 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         div()
                             .id(("pal-alt", k))
                             .flex_none()
-                            .h(px(30.))
+                            .h(px(H_M))
                             .px(px(10.))
                             .flex()
                             .items_center()
-                            .gap(px(7.))
+                            .gap(px(6.))
                             .rounded(px(R_S))
                             .bg(ca(INK, 0.1))
                             .hover(|d| d.bg(ca(INK, 0.18)))
@@ -788,7 +788,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(R_XS))
                 .bg(c(RAISED_2))
                 .border_b_2()
                 .border_color(c(GROUND))
@@ -809,9 +809,9 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             .border_color(c(LINE))
             .text_size(px(T_S))
             .text_color(glass_quiet())
-            .child(div().flex().items_center().gap(px(5.)).child(kbd("↑")).child(kbd("↓")).child(div().pl(px(2.)).child(w_move)))
-            .child(div().flex().items_center().gap(px(5.)).child(kbd("Enter")).child(div().pl(px(2.)).child(w_open)))
-            .child(div().flex().items_center().gap(px(5.)).child(kbd("Esc")).child(div().pl(px(2.)).child(w_close)));
+            .child(div().flex().items_center().gap(px(6.)).child(kbd("↑")).child(kbd("↓")).child(div().pl(px(2.)).child(w_move)))
+            .child(div().flex().items_center().gap(px(6.)).child(kbd("Enter")).child(div().pl(px(2.)).child(w_open)))
+            .child(div().flex().items_center().gap(px(6.)).child(kbd("Esc")).child(div().pl(px(2.)).child(w_close)));
 
         let moves = |by: i32, page: bool| {
             let this = this.clone();
@@ -838,8 +838,8 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             .w_full()
             .flex()
             .flex_col()
-            .child(Glassy { over: true, ..Glassy::panel(24.) }.ground())
-            .child(div().p(px(14.)).border_b_1().border_color(c(LINE)).child(field(&input, Some("search")).h(px(56.)).px(px(16.)).text_size(px(17.)).rounded(px(R_L))))
+            .child(Glassy { over: true, ..Glassy::panel(R_HERO) }.ground())
+            .child(div().p(px(14.)).border_b_1().border_color(c(LINE)).child(field(&input, Some("search")).h(px(H_XL)).px(px(16.)).text_size(px(T_SEC)).rounded(px(R_M))))
             .child(div().pt(px(6.)).child(body))
             .child(foot);
         let closed = this.clone();
@@ -871,5 +871,5 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 
 /// The square an icon or a game's picture sits in.
 fn lead_box(on: bool) -> Div {
-    div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(R_M)).overflow_hidden().bg(if on { ca(INK, 0.12) } else { c(RAISED_2) })
+    div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(R_S)).overflow_hidden().bg(if on { ca(INK, 0.12) } else { c(RAISED_2) })
 }

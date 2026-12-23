@@ -153,7 +153,7 @@ pub fn open_feedback(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) 
             kind = kind.child(
                 segment(key, f.idea == idea)
                     .flex_1()
-                    .h(px(28.))
+                    .h(px(H_L - 6.))
                     .px(px(10.))
                     .justify_center()
                     .text_size(px(T_M))
@@ -333,7 +333,7 @@ fn release(root: &Root, rel: &ReleaseDto, also: bool) -> Vec<Div> {
                 Some(t) => (ca(t, 0.14), c(t)),
                 None => (ca(WHITE, 0.07), c(TEXT_2)),
             };
-            div().flex().child(div().h(px(22.)).px(px(10.)).flex().items_center().rounded(px(R_S)).bg(ground).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(words).child(title))
+            div().flex().child(div().h(px(22.)).px(px(10.)).flex().items_center().rounded(px(R_XS)).bg(ground).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(words).child(title))
         };
         div().flex().flex_col().gap(px(8.)).when_some(text, |d, title| d.child(tag(title))).child(notes(items, tint.is_none()))
     };
@@ -446,7 +446,7 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
             .filter(|b| !b.file.is_empty() && b.video.is_none())
             .and_then(|b| crate::scene::thumb_kept(&b.file, b.veil, pw, ph, cx));
         let under = back.as_ref().map_or_else(|| c(RAISED), |b| b.under);
-        let pill = |text: String, bg: Hsla, fg: Hsla| div().px(px(8.)).py(px(2.)).rounded(px(999.)).bg(bg).text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(text);
+        let pill = |text: String, bg: Hsla, fg: Hsla| div().px(px(8.)).py(px(2.)).rounded_full().bg(bg).text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(text);
         let state_pill = if ready {
             pill(pill_done, rgba_(0x34d399, 0.22), rgb_(0xa7f3d0))
         } else {
@@ -475,7 +475,7 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
                             .flex()
                             .flex_col()
                             .gap(px(4.))
-                            .child(div().text_size(px(24.)).line_height(px(28.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(format!("Bloxkeep {v}")))
+                            .child(div().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(format!("Bloxkeep {v}")))
                             .child(
                                 div()
                                     .flex()
@@ -547,10 +547,10 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
                     .items_center()
                     .gap(px(10.))
                     .p(px(10.))
-                    .rounded(px(14.))
+                    .rounded(px(R_L))
                     .bg(rgba_(0xffffff, 0.05))
                     .min_w_0()
-                    .child(div().size(px(34.)).flex_none().rounded(px(10.)).bg(rgba_(tone, 0.15)).flex().items_center().justify_center().child(icon(glyph, 18., rgb_(tone))))
+                    .child(div().size(px(34.)).flex_none().rounded(px(R_S)).bg(rgba_(tone, 0.15)).flex().items_center().justify_center().child(icon(glyph, 18., rgb_(tone))))
                     .child(
                         div()
                             .flex()
@@ -568,7 +568,7 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
                     .child(
                         div()
                             .flex()
-                            .child(div().px(px(8.)).py(px(1.)).rounded(px(6.)).bg(rgba_(tone, 0.15)).text_size(px(T_XS)).line_height(px(16.)).font_weight(FontWeight::BOLD).text_color(rgb_(soft)).child(label.to_uppercase())),
+                            .child(div().px(px(8.)).py(px(1.)).rounded(px(R_XS)).bg(rgba_(tone, 0.15)).text_size(px(T_XS)).line_height(px(16.)).font_weight(FontWeight::BOLD).text_color(rgb_(soft)).child(label.to_uppercase())),
                     )
                     .child(div().grid().grid_cols(2).gap(px(8.)).children(tiles)),
             );
@@ -784,7 +784,7 @@ pub fn whats_new(r: &mut Root, releases: Vec<ReleaseDto>, window: &mut Window, c
         // The head: what this is, its version and day, the × at its end.
         let version = if when.is_empty() { r.i18n.tv("wn.version", &[("v", &latest.version)]) } else { format!("{}, {when}", r.i18n.tv("wn.version", &[("v", &latest.version)])) };
         let head = div().w_full().px(px(22.)).pt(px(20.)).pb(px(14.)).flex().items_center().gap(px(12.))
-            .child(div().size(px(40.)).flex_none().rounded(px(R_M)).bg(ca(FACE, 0.14)).flex().items_center().justify_center().child(icon("news", 20., c(FACE))))
+            .child(div().size(px(40.)).flex_none().rounded(px(R_S)).bg(ca(FACE, 0.14)).flex().items_center().justify_center().child(icon("news", 20., c(FACE))))
             .child(div().min_w_0().flex_1().flex().flex_col().gap(px(2.))
                 .child(div().text_size(px(T_GROUP)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr("wn.title")))
                 .child(div().text_size(px(T_M)).font_weight(FontWeight::NORMAL).text_color(c(TEXT_2)).child(version)))

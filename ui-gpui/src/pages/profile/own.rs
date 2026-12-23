@@ -385,8 +385,8 @@ pub(super) fn folk_page(root: &Root, which: &str, got: &Option<Result<Vec<Friend
                                             .min_w_0()
                                             .flex()
                                             .items_center()
-                                            .gap(px(5.))
-                                            .when_some(game_pic, |d, p| d.child(img(p).size(px(14.)).flex_none().rounded(px(3.))))
+                                            .gap(px(4.))
+                                            .when_some(game_pic, |d, p| d.child(img(p).size(px(14.)).flex_none().rounded(px(R_XS))))
                                             .child(div().truncate().text_size(px(T_S)).text_color(c(tone)).child(words)),
                                     ),
                                     None if !f.name.is_empty() => d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(format!("@{}", f.name))),
@@ -759,7 +759,7 @@ pub(super) fn club_cards(root: &Root, hits: &[roblox::ClubHit], inner: f32, list
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(5.))
+                            .gap(px(4.))
                             .min_w_0()
                             .child(div().min_w_0().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(h.name.clone()))
                             .when(h.verified, |d| d.child(icon("creatorVerified", 14., rgb(0x335fff).into()))),
@@ -1054,7 +1054,7 @@ pub(super) fn game_board(root: &Root, games: &[roblox::ClubGame], inner: f32, ke
                             }
                         })
                         .when(locked, |d| {
-                            d.child(div().absolute().top(px(8.)).left(px(8.)).size(px(26.)).rounded(px(R_M)).bg(c(PANEL)).border_1().border_color(c(LINE)).flex().items_center().justify_center().child(icon("lock", 13., c(TEXT_2))))
+                            d.child(div().absolute().top(px(8.)).left(px(8.)).size(px(26.)).rounded(px(R_S)).bg(c(PANEL)).border_1().border_color(c(LINE)).flex().items_center().justify_center().child(icon("lock", 13., c(TEXT_2))))
                         }),
                 )
                 .child(div().mt(px(8.)).h(px(18.)).flex_none().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).line_height(px(18.)).truncate().child(g.name.clone()))
@@ -1171,7 +1171,7 @@ pub(super) fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Conte
         )
         .child(count)
         .children(club_actions(root, view, cx))
-        .child(IconButton::new("club-open", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: "group".into(), id: id.to_string() }))));
+        .child(IconButton::new("club-open", "external").size(H_M).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: "group".into(), id: id.to_string() }))));
     let who = surface()
         .overflow_hidden()
         .flex()
@@ -1193,7 +1193,6 @@ pub(super) fn club_page(root: &Root, view: &ClubView, width: f32, cx: &mut Conte
             let on = more.tab as usize == i;
             // The app's chip, the one shown filled yellow as every other row of tabs (a ring was a look of its own).
             crate::kit::chip(("club-tab", i), on)
-                .h(px(TOOL_H))
                 .px(px(12.))
                 .child(root.tr(key))
                 .when_some(count.filter(|n| *n > 0), |d, n| d.child(crate::kit::chip_count(n, on)))
@@ -1254,7 +1253,7 @@ pub(super) fn club_about(root: &Root, view: &ClubView, club: &Club, inner: f32, 
             } else {
                 div().text_size(px(T_M)).text_color(c(TEXT_2)).line_height(px(21.)).child(club.about.clone())
             })
-            .when(!club.shout.is_empty(), |d| d.child(div().px(px(12.)).py(px(9.)).rounded(px(R_M)).bg(c(INSET)).text_size(px(T_M)).text_color(c(TEXT)).line_height(px(20.)).child(club.shout.clone())))
+            .when(!club.shout.is_empty(), |d| d.child(div().px(px(12.)).py(px(8.)).rounded(px(R_M)).bg(c(INSET)).text_size(px(T_M)).text_color(c(TEXT)).line_height(px(20.)).child(club.shout.clone())))
             .into_any_element(),
     );
     if !club.roles.is_empty() {
@@ -1433,7 +1432,7 @@ pub(super) fn club_members(root: &Root, more: &ClubMore, club: &Club, inner: f32
             .occlude()
             .w(px(280.))
             .p(px(6.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -1668,7 +1667,7 @@ pub(super) fn club_manage(root: &Root, more: &ClubMore, cx: &mut Context<Root>) 
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(div().flex_1().min_w_0().child(field(&root.club_shout, Some("message")).h(px(36.)).pr(px(6.)).child(super::emoji::corner(root, "shout", &root.club_shout, false, cx))))
+                        .child(div().flex_1().min_w_0().child(field(&root.club_shout, Some("message")).h(px(H_M)).pr(px(6.)).child(super::emoji::corner(root, "shout", &root.club_shout, false, cx))))
                         .child(Button::new("club-shout-post", root.tr("club.post")).primary().small().disabled(busy || empty).on_click(cx.listener(|r, _, window, cx| post_shout(r, window, cx)))),
                 ),
         );
@@ -1786,7 +1785,7 @@ fn member_menu(root: &Root, more: &ClubMore, club: &Club, user: i64, cx: &mut Co
             .occlude()
             .w(px(220.))
             .p(px(6.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
@@ -1973,7 +1972,7 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
         .child(div().flex_1())
         // (A community's page has its own way out to roblox.com, and nothing of the profile's to read again.)
         .when(viewer.is_some() && over.is_none() && pf.folk.is_none() && pf.person.is_none() && closet.is_none(), |d| {
-            d.child(IconButton::new("pf-refresh", "refresh").size(34.).busy(pf.loading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.profile.loading, &mut r.profile.got), load))))
+            d.child(IconButton::new("pf-refresh", "refresh").size(H_M).busy(pf.loading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.profile.loading, &mut r.profile.got), load))))
         })
         // A person's profile: follow them, or no longer (shown once Roblox said which it is).
         .when_some(pf.follow.as_ref().filter(|f| pf.person.as_ref().is_some_and(|p| p.0 == f.user && matches!(p.1, Some(Ok(_))))).and_then(|f| f.on.map(|on| (f.user, on, f.busy))), |d, (who, on, busy)| {
@@ -2017,7 +2016,7 @@ pub fn profile(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
             )
         })
         .when((matches!(pf.got, Some(Ok(_))) || matches!(pf.person, Some((_, Some(Ok(_)))))) && over.is_none() && pf.folk.is_none() && closet.is_none(), |d| {
-            d.child(IconButton::new("pf-open", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenProfile { user_id: user as i64 }))))
+            d.child(IconButton::new("pf-open", "external").size(H_M).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenProfile { user_id: user as i64 }))))
         });
 
     let body: AnyElement = if let Some(view) = over {
@@ -2097,7 +2096,7 @@ pub(super) fn here_line(root: &Root, user: i64, own: bool, cx: &mut Context<Root
                     .gap(px(6.))
                     .rounded(px(R_S))
                     .when(place > 0, |d| d.cursor_pointer().hover(|d| d.opacity(0.8)).on_click(cx.listener(move |r, _, _, _| open_game(r, place, &name))))
-                    .when_some(pic, |d, p| d.child(img(p).size(px(20.)).flex_none().rounded(px(5.))))
+                    .when_some(pic, |d, p| d.child(img(p).size(px(20.)).flex_none().rounded(px(R_XS))))
                     .child(div().truncate().font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(words)),
             )
             .into_any_element(),

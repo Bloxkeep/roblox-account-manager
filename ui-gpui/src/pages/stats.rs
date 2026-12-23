@@ -756,8 +756,8 @@ fn who(root: &Root, e: &bk_base::reply::ActivityRow, w: f32, cx: &mut App) -> Di
         return cell
             .text_color(c(MUTED))
             .child(div().size(px(FACE)).flex_none().map(|d| match pic {
-                Some(p) => d.child(img(p).size(px(FACE)).rounded(px(5.))),
-                None => d.rounded(px(5.)).bg(c(RAISED_2)),
+                Some(p) => d.child(img(p).size(px(FACE)).rounded(px(R_XS))),
+                None => d.rounded(px(R_XS)).bg(c(RAISED_2)),
             }))
             .child(div().min_w_0().truncate().child(name.to_string()));
     }
@@ -891,7 +891,7 @@ fn entry_details(root: &Root, e: &bk_base::reply::ActivityRow) -> Option<Div> {
             Some(t) => (ca(t, 0.14), c(t)),
             None => (ca(WHITE, 0.06), c(TEXT_2)),
         };
-        div().h(px(20.)).px(px(7.)).flex().flex_none().items_center().gap(px(5.)).rounded(px(6.)).bg(ground).text_color(fore).text_size(px(T_XS)).font_features(tnum())
+        div().h(px(20.)).px(px(8.)).flex().flex_none().items_center().gap(px(4.)).rounded(px(R_XS)).bg(ground).text_color(fore).text_size(px(T_XS)).font_features(tnum())
             .child(icon(name, 12., fore))
             .child(div().max_w(px(220.)).truncate().child(text))
     };
@@ -1157,11 +1157,11 @@ fn alts_board(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             let tone = if me { c(OK) } else { medal.map_or(ca(TEXT_2, 0.45), c) };
             let rank_cell = div().w(px(24.)).flex_none().flex().justify_center().map(|d| match medal {
                 Some(m) => d.child(
-                    div().size(px(22.)).rounded(px(R_S)).bg(c(m)).flex().items_center().justify_center().text_size(px(T_S)).font_weight(FontWeight::BOLD).text_color(c(EYE)).child((i + 1).to_string()),
+                    div().size(px(22.)).rounded(px(R_XS)).bg(c(m)).flex().items_center().justify_center().text_size(px(T_S)).font_weight(FontWeight::BOLD).text_color(c(EYE)).child((i + 1).to_string()),
                 ),
                 None => d.text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).font_features(tnum()).child((i + 1).to_string()),
             });
-            let you = div().flex_none().px(px(6.)).py(px(1.)).rounded(px(R_S)).bg(ca(OK, 0.16)).text_color(c(OK)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child(root.tr("cm.you"));
+            let you = div().flex_none().px(px(6.)).py(px(1.)).rounded(px(R_XS)).bg(ca(OK, 0.16)).text_color(c(OK)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child(root.tr("cm.you"));
             let name_cell = div()
                 .w(px(if narrow { 150. } else { 220. }))
                 .flex_none()
@@ -1309,7 +1309,7 @@ fn tiles(root: &Root, d: &PlayStats, w: f32) -> Div {
             .justify_between()
             .gap(px(6.))
             .child(div().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(MUTED)).truncate().child(label))
-            .child(value.text_size(px(if hero { T_TITLE + 6. } else { T_FIG + 2. })).line_height(px(if hero { 42. } else { 30. })).font_weight(FontWeight::BOLD).font_features(tnum()).truncate())
+            .child(value.text_size(px(if hero { T_TITLE + 6. } else { T_FIG })).line_height(px(if hero { 42. } else { 30. })).font_weight(FontWeight::BOLD).font_features(tnum()).truncate())
             .child(sub.unwrap_or_else(|| div().text_size(px(T_S)).child(" ")));
         // Only the lead is a panel of its own; the other three share one (below), so the row isn't four equal boxes.
         div()
@@ -1411,7 +1411,7 @@ fn timeline(root: &Root, d: &PlayStats, only: Option<&str>, w: f32, cx: &mut Con
             continue;
         }
         let Some(a) = accounts.iter().find(|x| x.id == row.id) else { continue };
-        let mut track = div().relative().h(px(24.)).w(px(track_w)).rounded(px(6.)).bg(ca(WHITE, 0.04));
+        let mut track = div().relative().h(px(24.)).w(px(track_w)).rounded(px(R_XS)).bg(ca(WHITE, 0.04));
         // Where stays dropped: drawn over every stay once they are all down, as the stay after a drop (a rejoin a
         // minute later) starts where it ended and would cover a mark drawn inside the one that dropped.
         let mut drop_at: Vec<f32> = Vec::new();
@@ -1437,14 +1437,14 @@ fn timeline(root: &Root, d: &PlayStats, only: Option<&str>, w: f32, cx: &mut Con
                     .bottom_0()
                     .left(px(x0 * track_w))
                     .w(px(seg_w))
-                    .rounded(px(6.))
+                    .rounded(px(R_XS))
                     .overflow_hidden()
                     .bg(game_color(key))
                     .flex()
                     .items_center()
                     .gap(px(6.))
                     .px(px(3.))
-                    .when_some(pic, |d, p| d.child(img(p).size(px(18.)).flex_none().rounded(px(4.))))
+                    .when_some(pic, |d, p| d.child(img(p).size(px(18.)).flex_none().rounded(px(R_XS - 3.))))
                     .when(seg_w >= 110., |d| d.child(div().min_w_0().truncate().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name)))
                     .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
             );
@@ -1578,7 +1578,7 @@ fn clock(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> Div {
                             .left(px((x - size / 2.) * k))
                             .top(px((y - size / 2.) * k))
                             .size(px(size * k))
-                            .rounded(px(4.))
+                            .rounded(px(R_XS))
                             .border_1()
                             .border_color(ca(0x000000, 0.55))
                             .when(dim, |i| i.opacity(0.25))
@@ -1709,7 +1709,7 @@ fn clock(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> Div {
                 .gap(px(12.))
                 .px(px(8.))
                 .py(px(5.))
-                .rounded(px(R_S))
+                .rounded(px(R_M))
                 .when(on, |d| d.bg(ca(WHITE, 0.06)))
                 .on_hover(cx.listener(move |r, over: &bool, _, cx| {
                     let next = if *over { Some(id.clone()) } else { None };
@@ -2205,7 +2205,7 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
             .occlude()
             .w(px(240.))
             .p(px(4.))
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(ca(WHITE, 0.))
             .flex()
@@ -2222,7 +2222,7 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
         }
         let this = cx.weak_entity();
         let selected = st.account.clone();
-        let height = (items.len() as f32 * 34.).min(306.);
+        let height = (items.len() as f32 * H_M).min(9. * H_M);
         let rows = uniform_list(SharedString::from(format!("al-accounts-{query}")), items.len(), move |range, _, cx| range.map(|i| {
             let (id, label, who) = &items[i];
             let on = *id == selected;
@@ -2233,7 +2233,7 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
                 None => div().size(px(22.)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("users", 12., c(TEXT_2))),
             };
             let (id, this) = (id.clone(), this.clone());
-            menu_row(("al-acc-i", i)).w_full().h(px(34.)).gap(px(10.))
+            menu_row(("al-acc-i", i)).w_full().gap(px(10.))
                 .text_color(if on { c(TEXT) } else { c(TEXT_2) })
                 .child(lead).child(div().min_w_0().flex_1().truncate().child(label.clone()))
                 .when(on, |d| d.child(icon("check", 13., c(TEXT))))
@@ -2250,7 +2250,7 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
                 })
         }).collect::<Vec<_>>()).h(px(height)).w_full();
         menu = menu.child(div().h(px(height)).overflow_hidden().child(rows));
-        picker = picker.child(popup(PopAt::BelowLeft(34.), "al-acc-pop", st.menu, menu));
+        picker = picker.child(popup(PopAt::BelowLeft(TOOL_H + 4.), "al-acc-pop", st.menu, menu));
     }
 
     // The kinds, as the Accounts page's filters (the chosen one the yellow block).
@@ -2261,7 +2261,6 @@ fn activity(root: &Root, cx: &mut Context<Root>) -> Div {
         let on = g == st.group;
         kinds = kinds.child(
             chip(("al-g", i), on)
-                .h(px(TOOL_H))
                 .child(label)
                 .on_click(cx.listener(move |r, _, _, cx| {
                     if r.stats.group != g {
@@ -2539,7 +2538,7 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
 
     let q = folded(root.con_q.read(cx).value().trim());
     let rows = con_rows(st, all, &masks, hide, &q);
-    let mono = |d: Div| d.font_family("Consolas").text_size(px(12.5)).line_height(px(20.));
+    let mono = |d: Div| d.font_family("Consolas").text_size(px(T_M)).line_height(px(20.));
     let log = if st.con.is_none() || rows.is_empty() {
         let words = if st.con.is_none() {
             "…".to_string()
@@ -2619,7 +2618,7 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
                 });
             mono(div()).id(("con-line", id))
                 .w(px(row_width)).mx(px(10.)).px(px(6.))
-                .rounded(px(4.)).hover(|d| d.bg(ca(WHITE, 0.035)))
+                .rounded(px(R_XS)).hover(|d| d.bg(ca(WHITE, 0.035)))
                 .whitespace_normal().text_color(body)
                 .when(row.bad, |d| d.bg(ca(BAD, 0.1)))
                 .child(words).into_any_element()

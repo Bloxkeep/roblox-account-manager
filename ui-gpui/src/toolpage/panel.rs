@@ -27,7 +27,7 @@ const REPEAT_EVERY: u64 = 40;
 const WHEEL_REST: u64 = 300;
 const WIDTH: f32 = 360.;
 const MAX_ROWS: usize = 8;
-const ROW: f32 = 32.;
+const ROW: f32 = H_M;
 
 thread_local! {
     /// The tab last shown, by macro (the page kept it in localStorage).
@@ -676,9 +676,9 @@ fn run_button(t: &ToolPage, p: &Panel, wide: bool, cx: &mut Context<ToolPage>) -
     let words = t.t(if running { "macro.stop" } else { "macro.run" });
     let mut b = hot(if wide { "pn-run" } else { "pn-run-pill" })
         .tones(ground, over)
-        .h(px(32.)).px(px(if wide { 11. } else { 9. }))
+        .h(px(H_M)).px(px(if wide { 12. } else { 8. }))
         .flex().flex_none().items_center().gap(px(6.))
-        .rounded(px(10.)).text_color(ink).text_size(px(T_S))
+        .rounded(px(R_S)).text_color(ink).text_size(px(T_S))
         .font_weight(FontWeight::SEMIBOLD)
         .child(icon(if running { "stop" } else { "play" }, 14., ink))
         .when(wide, |b| b.child(words));
@@ -928,12 +928,12 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
     });
 
     let tab_row = (!tabs.is_empty()).then(|| {
-        div().id("pn-tabs").relative().w_full().h(px(32.)).flex().gap(px(2.)).p(px(2.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).overflow_x_scroll().child(flow_from("pn-tabs-row")).children(tabs.iter().enumerate().map(|(i, x)| {
+        div().id("pn-tabs").relative().w_full().h(px(H_M)).flex().gap(px(2.)).p(px(2.)).rounded(px(R_S + 1.)).bg(c(INSET)).border_1().border_color(c(LINE)).overflow_x_scroll().child(flow_from("pn-tabs-row")).children(tabs.iter().enumerate().map(|(i, x)| {
             let on = Some(x) == shown_tab.as_ref();
             let pick = x.clone();
             let tip: SharedString = x.clone().into();
             segment(("pn-tab", i), on)
-                .h(px(26.))
+                .h(px(H_M - 6.))
                 .px(px(10.))
                 .max_w(px(132.))
                 .text_size(px(T_S))
@@ -951,11 +951,11 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
     });
 
     let settings=p.customize.then(|| {
-        let mut choices=div().id("hud-accounts").max_h(px(102.)).overflow_y_scroll().flex().flex_col().gap(px(2.));
+        let mut choices=div().id("hud-accounts").max_h(px(H_M * 3. + 12.)).overflow_y_scroll().flex().flex_col().gap(px(2.));
         for (i,(id,name)) in std::iter::once((String::new(),t.t("macro.hudAuto"))).chain(now.choices.iter().cloned()).enumerate() {
             let on=now.selected.as_deref().unwrap_or_default()==id;
             let locked=p.running();
-            choices=choices.child(div().id(("hud-target",i)).flex_none().h(px(30.)).px(px(8.)).rounded(px(7.)).flex().items_center().gap(px(8.))
+            choices=choices.child(div().id(("hud-target",i)).flex_none().h(px(H_M)).px(px(8.)).rounded(px(R_S)).flex().items_center().gap(px(8.))
                 .when(on,|d|d.bg(ca(FACE,0.14))).when(!locked,|d|d.cursor_pointer().hover(|d|d.bg(ca(WHITE,0.08))))
                 .child(icon(if i==0 {"layers"} else {"user"},14.,c(TEXT_2)))
                 .child(div().flex_1().min_w_0().truncate().child(name))
@@ -982,7 +982,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
     let top = div().flex_none().flex().flex_col().gap(px(8.)).pt(px(12.)).px(px(12.)).pb(px(6.)).child(div().flex().items_center().justify_between().gap(px(6.)).child(status.flex_1())
         .children(now.current_step.map(|i|div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).child(format!("{} {i}",t.t("macro.hudStep")))))
         .children(p.data.r#macro.as_ref().and_then(|m| m.hotkey).filter(|_| now.hotkeys_on).map(|n|
-            div().flex_none().text_size(px(T_XS)).text_color(c(TEXT_2)).rounded(px(5.)).bg(c(INSET)).px(px(6.)).child(format!("Ctrl+Alt+{n}"))))
+            div().flex_none().text_size(px(T_XS)).text_color(c(TEXT_2)).rounded(px(R_XS)).bg(c(INSET)).px(px(6.)).child(format!("Ctrl+Alt+{n}"))))
         .child(title_icon("hud-settings","sliders",t.t("macro.hudOptions")).on_click(cx.listener(|t,_,_,cx|{
             let link=t.link;
             if let Some(p)=panel(t) {p.close_list(link);p.customize= !p.customize;}
@@ -1097,7 +1097,7 @@ fn menu(t: &ToolPage, at: Point<Pixels>, active: usize, cx: &mut Context<ToolPag
         .p(px(4.))
         .flex()
         .flex_col()
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .border_1()
         .border_color(c(LINE))
         .bg(solid_panel())
@@ -1107,7 +1107,7 @@ fn menu(t: &ToolPage, at: Point<Pixels>, active: usize, cx: &mut Context<ToolPag
             let on = i == active;
             div()
                 .id(("pn-menu-row", i))
-                .h(px(34.))
+                .h(px(H_M))
                 .px(px(10.))
                 .flex()
                 .items_center()
@@ -1320,7 +1320,7 @@ fn stepper(t: &ToolPage, p: &Panel, o: &PanelOption, cx: &mut Context<ToolPage>)
     let nw = name.clone();
     let mut box_ = div()
         .id(SharedString::from(format!("pn-stepper-{name}")))
-        .h(px(30.))
+        .h(px(H_M))
         .flex()
         .rounded(px(R_S))
         .border_1()
@@ -1369,7 +1369,7 @@ fn select(t: &ToolPage, p: &Panel, o: &PanelOption, many: bool, window: &mut Win
         .id(SharedString::from(format!("pn-select-{name}")))
         .w_full()
         .min_w_0()
-        .h(px(30.))
+        .h(px(H_M))
         .pl(px(10.))
         .pr(px(8.))
         .flex()
@@ -1414,7 +1414,7 @@ fn select(t: &ToolPage, p: &Panel, o: &PanelOption, many: bool, window: &mut Win
             .p(px(4.))
             .flex()
             .flex_col()
-            .rounded(px(R_M))
+            .rounded(px(R_L))
             .border_1()
             .border_color(c(LINE))
             .bg(solid_panel())
@@ -1475,7 +1475,7 @@ fn tick_box(on: bool) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(px(R_XS))
         .border_1()
         .border_color(if on { c(FACE) } else { ca(TEXT, 0.35) })
         .when(on, |d| d.bg(c(FACE)).child(icon("check", 12., crate::theme::on_text())))
@@ -1499,7 +1499,7 @@ fn key_field(t: &ToolPage, p: &Panel, o: &PanelOption, cx: &mut Context<ToolPage
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(5.))
+                .rounded(px(R_XS))
                 .border_1()
                 .border_color(if wait { ca(TEXT, 0.4) } else { ca(TEXT, 0.2) })
                 .when(wait, |d| d.border_dashed())
@@ -1538,7 +1538,7 @@ fn colour_field(t: &ToolPage, o: &PanelOption, cx: &mut Context<ToolPage>) -> An
         .flex()
         .items_center()
         .gap(px(6.))
-        .child(div().size(px(18.)).flex_none().rounded(px(4.)).border_1().border_color(ca(TEXT, 0.2)).bg(rgb_colour(rgb)))
+        .child(div().size(px(18.)).flex_none().rounded(px(R_XS)).border_1().border_color(ca(TEXT, 0.2)).bg(rgb_colour(rgb)))
         .child(div().font_family("Cascadia Mono").text_size(px(T_S)).text_color(c(TEXT_2)).whitespace_nowrap().child(hex))
         .child(small(SharedString::from(format!("pn-colour-{name}")), t.t("panel.pick"), false, None).on_click(cx.listener(move |t, _, _, cx| {
             link.act(PanelAct::PickColour { name: name.to_string() });
@@ -1574,7 +1574,7 @@ fn spot_field(t: &ToolPage, p: &Panel, o: &PanelOption, cx: &mut Context<ToolPag
                 .w(px(24.))
                 .h(px(16.))
                 .flex_none()
-                .rounded(px(3.))
+                .rounded(px(R_XS))
                 .border_1()
                 .border_color(ca(TEXT, 0.2))
                 .bg(c(INSET))

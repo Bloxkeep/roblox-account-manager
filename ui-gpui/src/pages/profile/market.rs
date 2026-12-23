@@ -398,7 +398,7 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
         if p == 0 {
             div().text_size(px(T_STAGE)).font_weight(FontWeight::BOLD).text_color(c(OK)).child(root.tr("shop.free"))
         } else {
-            div().flex().items_center().gap(px(7.)).child(icon("robux", 18., c(TEXT))).child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(p)))
+            div().flex().items_center().gap(px(8.)).child(icon("robux", 18., c(TEXT))).child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(p)))
         }
     };
     let buying: Div = match &view.offer {
@@ -587,7 +587,7 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
                 .when(!w.about.is_empty(), |d| d.child(div().max_h(px(100.)).overflow_hidden().text_size(px(T_M)).text_color(c(TEXT_2)).line_height(px(20.)).child(w.about.clone()))),
         )
         .children(facts_side)
-        .when(matches!(&view.offer, Some(Ok(o)) if o.open), |d| d.child(IconButton::new("item-ext", "external").size(34.).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: kind.to_string(), id: id.to_string() })))));
+        .when(matches!(&view.offer, Some(Ok(o)) if o.open), |d| d.child(IconButton::new("item-ext", "external").size(H_M).tip(root.tr("shop.open")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: kind.to_string(), id: id.to_string() })))));
 
     let have: AnyElement = match &view.owners {
         None if signed.is_none() => div().into_any_element(),
@@ -598,7 +598,7 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
             .flex_wrap()
             .gap(px(8.))
             .children(l.iter().filter_map(|user| accounts.iter().find(|a| a.0 == *user)).map(|(_, name)| {
-                div().h(px(TOOL_H)).px(px(12.)).flex().items_center().gap(px(6.)).rounded(px(R_M)).bg(ca(OK, 0.12)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(OK)).child(icon("check", 13., c(OK))).child(name.clone())
+                div().h(px(TOOL_H)).px(px(12.)).flex().items_center().gap(px(6.)).rounded(px(R_S)).bg(ca(OK, 0.12)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(OK)).child(icon("check", 13., c(OK))).child(name.clone())
             }))
             .into_any_element(),
     };
@@ -652,7 +652,7 @@ fn long_wait(words: String, tile_w: f32) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(div().h(px(TOOL_H)).flex().items_center().gap(px(9.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(spinner(15., c(FACE))).child(words))
+        .child(div().h(px(TOOL_H)).flex().items_center().gap(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(spinner(15., c(FACE))).child(words))
         .child(waiting_tiles(14, tile_w - 12., 14.))
         .into_any_element()
 }
@@ -929,7 +929,7 @@ pub(super) fn collected_tile(root: &Root, n: usize, w: &Ware, tile_w: f32, cx: &
     let price = match w.price {
         None => div().text_color(c(MUTED)).child(root.tr("shop.off")),
         Some(0) => div().text_color(c(OK)).child(root.tr("shop.free")),
-        Some(r) => div().flex().items_center().gap(px(5.)).text_color(c(TEXT)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(r)),
+        Some(r) => div().flex().items_center().gap(px(4.)).text_color(c(TEXT)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(r)),
     };
     hot(("pf-col", n))
         .w(px(tile_w))
@@ -954,7 +954,7 @@ pub(super) fn ware_tile(root: &Root, key: &'static str, n: usize, w: &Ware, tile
     let price = match w.price {
         None => div().text_color(c(MUTED)).child(root.tr("shop.off")),
         Some(0) => div().text_color(c(OK)).child(root.tr("shop.free")),
-        Some(r) => div().flex().items_center().gap(px(5.)).text_color(c(TEXT)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(r)),
+        Some(r) => div().flex().items_center().gap(px(4.)).text_color(c(TEXT)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(r)),
     };
     // (Its own padding is the ground that comes up under the mouse; the focus ring takes a pixel each side.)
     hot((key, n))
@@ -1014,19 +1014,19 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                 .child(flow_from("shop-kinds"))
                 .children(CATS.iter().enumerate().map(|(i, (key, _))| {
                     let on = !pf.free && !pf.watch_view && !pf.deals && pf.cat == i;
-                    chip(("shop-cat", i), on).h(px(TOOL_H)).px(px(12.)).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
+                    chip(("shop-cat", i), on).px(px(12.)).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
                         refilter(r, i, sort, cx);
                         cx.notify();
                     }))
                 }))
                 .child(tool_rule())
-                .child(chip("shop-kind-free", pf.free).h(px(TOOL_H)).px(px(12.)).child(icon("tag", 15., c(if pf.free { INK } else { MUTED }))).child(root.tr("shop.freeNew")).on_click(cx.listener(|r, _, _, cx| {
+                .child(chip("shop-kind-free", pf.free).px(px(12.)).child(icon("tag", 15., c(if pf.free { INK } else { MUTED }))).child(root.tr("shop.freeNew")).on_click(cx.listener(|r, _, _, cx| {
                     r.profile.free = true;
                     r.profile.watch_view = false;
                     r.profile.deals = false;
                     cx.notify();
                 })))
-                .child(chip("shop-kind-deals", pf.deals).h(px(TOOL_H)).px(px(12.)).child(icon("activity", 15., c(if pf.deals { INK } else { MUTED }))).child(root.tr("shop.deals")).on_click(cx.listener(|r, _, _, cx| {
+                .child(chip("shop-kind-deals", pf.deals).px(px(12.)).child(icon("activity", 15., c(if pf.deals { INK } else { MUTED }))).child(root.tr("shop.deals")).on_click(cx.listener(|r, _, _, cx| {
                     r.profile.deals = true;
                     r.profile.free = false;
                     r.profile.watch_view = false;
@@ -1036,7 +1036,6 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                     let on = pf.watch_view;
                     let fresh = pf.watch.iter().any(|w| w.fresh);
                     chip("shop-kind-watch", on)
-                        .h(px(TOOL_H))
                         .px(px(12.))
                         .child(icon("bell", 15., c(if on { INK } else { MUTED })))
                         .child(root.tr("watch.title"))
@@ -1126,7 +1125,7 @@ pub(super) fn sort_drop(root: &Root, cx: &mut Context<Root>) -> Div {
         .occlude()
         .min_w(px(200.))
         .p(px(4.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .border_1()
         .border_color(ca(WHITE, 0.))
         .flex()
@@ -1176,7 +1175,7 @@ pub(super) fn filter_drop(root: &Root, cx: &mut Context<Root>) -> Div {
         .occlude()
         .w(px(300.))
         .p(px(14.))
-        .rounded(px(R_M))
+        .rounded(px(R_L))
         .border_1()
         .border_color(ca(WHITE, 0.))
         .flex()
@@ -1278,7 +1277,7 @@ fn own_copies(root: &Root, view: &ItemView, cx: &mut Context<Root>) -> Option<Di
         let state: Div = if cp.held {
             div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("shop.held"))
         } else if cp.on_sale {
-            div().flex().items_center().gap(px(5.)).text_size(px(T_S)).text_color(c(OK)).child(root.tr("shop.onSale")).child(icon("robux", 12., c(OK))).child(div().font_features(tnum()).child(thousands(cp.price)))
+            div().flex().items_center().gap(px(4.)).text_size(px(T_S)).text_color(c(OK)).child(root.tr("shop.onSale")).child(icon("robux", 12., c(OK))).child(div().font_features(tnum()).child(thousands(cp.price)))
         } else {
             div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("shop.offSale"))
         };
@@ -1289,7 +1288,7 @@ fn own_copies(root: &Root, view: &ItemView, cx: &mut Context<Root>) -> Option<Di
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(div().w(px(120.)).child(field(&root.shop_sell, Some("robux"))))
+                .child(div().w(px(120.)).child(field(&root.shop_sell, Some("robux")).h(px(H_M))))
                 .child(Button::new(("sell-go", k), root.tr("shop.putOnSale")).small().primary().disabled(busy).on_click(cx.listener(move |r, _, _, cx| sell_copy(r, k, true, cx))))
                 .child(Button::new(("sell-no", k), root.tr("gp.cancel")).small().quiet().on_click(cx.listener(|r, _, _, cx| {
                     if let Some(i) = r.profile.item.as_mut() {
@@ -1337,7 +1336,7 @@ fn own_copies(root: &Root, view: &ItemView, cx: &mut Context<Root>) -> Option<Di
                 .into_any_element()
         };
         div()
-            .py(px(9.))
+            .py(px(8.))
             .when(k > 0, |d| d.border_t_1().border_color(c(LINE)))
             .flex()
             .items_center()
@@ -1442,12 +1441,12 @@ fn resale_panel(root: &Root, view: &ItemView, list: &[roblox::ResaleOffer], cx: 
                 .into_any_element()
         };
         div()
-            .py(px(9.))
+            .py(px(8.))
             .when(k > 0, |d| d.border_t_1().border_color(c(LINE)))
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(div().w(px(96.)).flex_none().flex().items_center().gap(px(5.)).child(icon("robux", 14., c(TEXT))).child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(thousands(o.price))))
+            .child(div().w(px(96.)).flex_none().flex().items_center().gap(px(4.)).child(icon("robux", 14., c(TEXT))).child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(thousands(o.price))))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(div().truncate().text_size(px(T_M)).child(o.seller.clone())).when(o.serial > 0, |d| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(format!("#{}", thousands(o.serial))))))
             .child(act)
     });
@@ -1501,11 +1500,11 @@ pub(super) fn deals(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
         .pb(px(12.))
         .child(flow_from("deals-by"))
         .child(div().pr(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("shop.dealsBy")))
-        .child(chip("deals-rap", !by_value).h(px(TOOL_H)).px(px(12.)).child("RAP").on_click(cx.listener(|r, _, _, cx| {
+        .child(chip("deals-rap", !by_value).px(px(12.)).child("RAP").on_click(cx.listener(|r, _, _, cx| {
             r.profile.deal_value = false;
             cx.notify();
         })))
-        .child(chip("deals-value", by_value).h(px(TOOL_H)).px(px(12.)).child(root.tr("shop.dealsValue")).on_click(cx.listener(|r, _, _, cx| {
+        .child(chip("deals-value", by_value).px(px(12.)).child(root.tr("shop.dealsValue")).on_click(cx.listener(|r, _, _, cx| {
             r.profile.deal_value = true;
             cx.notify();
         })))
@@ -1546,10 +1545,10 @@ pub(super) fn deals(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().flex().items_center().gap(px(5.)).text_size(px(T_M)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(c(TEXT)).child(icon("robux", 13., c(TEXT))).child(thousands(price)))
+                            .child(div().flex().items_center().gap(px(4.)).text_size(px(T_M)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(c(TEXT)).child(icon("robux", 13., c(TEXT))).child(thousands(price)))
                             .child(div().text_size(px(T_S)).font_features(tnum()).text_color(c(MUTED)).truncate().child(worth)),
                     )
-                    .child(div().absolute().top(px(8.)).left(px(8.)).px(px(7.)).h(px(20.)).flex().items_center().rounded(px(6.)).bg(c(OK)).text_color(c(INK)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(format!("−{off}%"))),
+                    .child(div().absolute().top(px(8.)).left(px(8.)).px(px(6.)).h(px(20.)).flex().items_center().rounded(px(R_XS)).bg(c(OK)).text_color(c(INK)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(format!("−{off}%"))),
             )
             .into_any_element()
     };
@@ -1616,7 +1615,7 @@ pub(super) fn frees(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
                         )
                         .child(div().pt(px(8.)).pb(px(4.)).flex().child(act))
                         .when(pf.free_fresh.contains(&id), |d| {
-                            d.child(div().absolute().top(px(8.)).left(px(8.)).px(px(7.)).h(px(20.)).flex().items_center().rounded(px(6.)).bg(c(FACE)).text_color(c(INK)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(root.tr("shop.new")))
+                            d.child(div().absolute().top(px(8.)).left(px(8.)).px(px(6.)).h(px(20.)).flex().items_center().rounded(px(R_XS)).bg(c(FACE)).text_color(c(INK)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(root.tr("shop.new")))
                         }),
                 )
                 .into_any_element()
@@ -1669,7 +1668,7 @@ pub(super) fn watch_list(root: &Root, inner: f32, cx: &mut Context<Root>) -> Any
         };
         let state = match cost {
             Some(0) => div().text_color(c(OK)).child(root.tr("shop.free")),
-            Some(p) => div().flex().items_center().gap(px(5.)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(p)),
+            Some(p) => div().flex().items_center().gap(px(4.)).font_features(tnum()).child(icon("robux", 13., c(TEXT))).child(thousands(p)),
             None => div().text_color(c(MUTED)).child(root.tr("shop.off")),
         };
         let can = cost.filter(|p| *p > 0).map(|p| robux.iter().filter(|r| **r >= p).count());
