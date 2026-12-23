@@ -398,7 +398,7 @@ fn weigh() {
         SLOW.set((0, u64::MAX));
         let new = pace_for(took);
         PACE.set(new);
-        crate::core::log::note_file(&format!("The theme's living scene takes this graphics card {:.1} ms: {}", took as f32 / 1000., if new == Pace::Half { "drawn 30 times a second" } else { "its still picture shows" }));
+        bk_base::hooks::note_file(&format!("The theme's living scene takes this graphics card {:.1} ms: {}", took as f32 / 1000., if new == Pace::Half { "drawn 30 times a second" } else { "its still picture shows" }));
     }
 }
 

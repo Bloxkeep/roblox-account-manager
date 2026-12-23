@@ -594,6 +594,11 @@ impl App {
                 continue;
             }
             let account = account.expect("checked above");
+            // Roblox may have opened its window itself, the check solved: a second one of the account's would only put
+            // the first out of its game. It is the account's as soon as it joins (adopt_windows_opened_elsewhere).
+            if self.may_have_opened_itself(&account, since, now) {
+                continue;
+            }
             if now.secs_since(since) >= secs(CHECK_GIVE_UP) {
                 self.rejoin.check_waits.borrow_mut().remove(&id);
                 log::note(&format!("Rejoin: account {} still held by Roblox's human check after {} h; stopped asking.", short(id), CHECK_GIVE_UP.as_secs() / 3600));
@@ -665,7 +670,10 @@ impl App {
         self.rejoin.in_line.borrow_mut().retain(|pid, _| alive.contains(pid));
         let launches: Vec<Rc<PendingLaunch>> = running(self).into_iter().map(|(_, r)| r.1).collect();
         self.rejoin.join_refused.borrow_mut().retain(|l| has_launch(&launches, l));
-        self.rejoin.check_held.borrow_mut().retain(|l| has_launch(&launches, l));
+        // (One whose window Roblox may be opening itself is held still: wait_opens_itself.)
+        let opens_itself = self.launching.opens_itself.borrow();
+        self.rejoin.check_held.borrow_mut().retain(|l| has_launch(&launches, l) || opens_itself.iter().any(|(o, _)| Rc::ptr_eq(o, l)));
+        drop(opens_itself);
         if vault_now(self).is_some() && !self.settling() {
             self.tend_check_waits();
         }

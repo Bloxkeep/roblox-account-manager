@@ -38,6 +38,9 @@ use crate::{
     theme::{T_M, font_name},
 };
 
+mod life;
+use life::{Life, Stand};
+
 /// The switch, and where they were dragged to (the window's corner on the desktop, in its pixels).
 const ON: &str = "widgets";
 const PLACE: &str = "widgetsPlace";
@@ -55,6 +58,9 @@ const SMALL: f32 = (WIDE - GAP) / 2.;
 const LOW: f32 = 96.;
 /// How often the figures are looked at.
 const EVERY: Duration = Duration::from_secs(5);
+
+/// How long they take to go before their window does.
+const GOES: Duration = Duration::from_millis(360);
 
 /// What they show: compared with the last, so a state that changes nothing here draws nothing.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -111,6 +117,8 @@ struct Tile {
 #[derive(Default)]
 pub struct Widgets {
     open: Option<WindowHandle<Desk>>,
+    /// Switched off, and still on their way out.
+    going: Option<WindowHandle<Desk>>,
     shown: View,
     /// When one of them last asked something of the app: a question or a failure that comes back brings the app up.
     asked: Option<Instant>,
@@ -136,6 +144,31 @@ pub struct Desk {
     dark: bool,
     /// Buttons just clicked, quiet until the app's answer shows.
     pressed: Vec<(String, Instant)>,
+    life: Life,
+    flow: Flow,
+    /// The glass shown is one of those drawn on the way: drawn again where they stand.
+    flowed: bool,
+    bent: Instant,
+}
+
+/// Their glass while they are carried.
+#[derive(Default)]
+enum Flow {
+    #[default]
+    None,
+    /// The screen's wallpaper is being read, or a frame drawn.
+    Busy,
+    /// Ready for the next frame; for which screen, scale and pieces it is.
+    Ready(Box<glass::Carried>, Ground),
+}
+
+/// The screen (x, y, w, h), its scale and the pieces a glass is drawn for.
+#[derive(Clone, PartialEq)]
+struct Ground {
+    screen: (i32, i32, i32, i32),
+    scale: f32,
+    parts: Vec<Piece>,
+    size: (f32, f32),
 }
 
 /// What happens to the window from outside.
@@ -207,7 +240,8 @@ pub fn on() -> bool {
         return false;
     }
     match asked_by_shot() {
-        Some(_) => true,
+        // (In a try the switch works too.)
+        Some(to) => to != "show" || crate::prefs::get(ON).and_then(|v| v.as_bool()).unwrap_or(true),
         None if cfg!(feature = "shot") => false,
         None => crate::prefs::get(ON).and_then(|v| v.as_bool()).unwrap_or(false),
     }
@@ -224,10 +258,28 @@ pub fn toggle(r: &mut Root, cx: &mut Context<Root>) {
 pub fn follow(r: &mut Root, cx: &mut Context<Root>) {
     if !on() {
         if let Some(h) = r.widgets.open.take() {
-            let _ = h.update(cx, |_, window, _| window.remove_window());
             r.widgets = Widgets::default();
+            if cx.reduce_motion() || h.update(cx, |d, _, cx| d.leave(cx)).is_err() {
+                let _ = h.update(cx, |_, window, _| window.remove_window());
+                return;
+            }
+            r.widgets.going = Some(h);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(GOES).await;
+                let _ = this.update(cx, |r, cx| {
+                    if r.widgets.going == Some(h) {
+                        r.widgets.going = None;
+                        let _ = h.update(cx, |_, window, _| window.remove_window());
+                    }
+                });
+            })
+            .detach();
         }
         return;
+    }
+    // (On again already: the window there first, it takes its hook on the desktop with it.)
+    if let Some(h) = r.widgets.going.take() {
+        let _ = h.update(cx, |_, window, _| window.remove_window());
     }
     look_at_figure(r);
     let mut view = view_of(r, cx);
@@ -499,7 +551,7 @@ fn open(i18n: I18n, view: View, cx: &mut Context<Root>) -> anyhow::Result<Window
         ..Default::default()
     };
     let handle = cx.open_window_sync(options, move |_, cx| {
-        cx.new(|_| Desk { i18n, root, view, waiting: None, covered: false, glass: None, dark: true, pressed: Vec::new() })
+        cx.new(|_| Desk { i18n, root, view, waiting: None, covered: false, glass: None, dark: true, pressed: Vec::new(), life: Life::new(), flow: Flow::None, flowed: false, bent: Instant::now() })
     })?;
     let hwnd = handle.update(cx, |_, window, _| crate::hwnd_of(window))?.ok_or_else(|| anyhow::anyhow!("it has no handle"))?;
     gpui_windows::draw_when_asked(hwnd);
@@ -547,8 +599,16 @@ async fn live(handle: WindowHandle<Desk>, hwnd: isize, mut events: UnboundedRece
         let parts: Vec<Piece> = parts.into_iter().map(|p| p.1).collect();
         let to = |v: f32| (v * at.scale).round() as i32;
         GROUNDS.with(|g| *g.borrow_mut() = parts.iter().map(|p| RECT { left: to(p.x), top: to(p.y), right: to(p.x + p.w), bottom: to(p.y + p.h) }).collect());
+        // (While they are carried the glass is drawn frame by frame, and once more where they are put down.)
+        let Ok((moving, flowed)) = handle.update(cx, |d, _, _| {
+            let moving = !matches!(d.flow, Flow::None) || dragged_to(hwnd).is_some();
+            (moving, !moving && std::mem::take(&mut d.flowed))
+        }) else { return };
+        if flowed {
+            drawn = None;
+        }
         let last = drawn.clone();
-        let made = cx
+        let made = if moving && shown { None } else { cx
             .background_executor()
             .spawn(async move {
                 let now: Drawn = (glass::behind(at.screen), (at.x, at.y), at.scale.to_bits(), parts);
@@ -560,7 +620,7 @@ async fn live(handle: WindowHandle<Desk>, hwnd: isize, mut events: UnboundedRece
                 bk_base::hooks::note_file(&format!("Widgets: glass {}x{} drawn in {} ms, words' least contrast {:.1}.", g.w, g.h, t.elapsed().as_millis(), g.contrast));
                 Some((now, g))
             })
-            .await;
+            .await };
         if let Some((now, g)) = made {
             drawn = Some(now);
             if handle.update(cx, |d, window, cx| d.new_glass(g, window, cx)).is_err() {
@@ -571,8 +631,15 @@ async fn live(handle: WindowHandle<Desk>, hwnd: isize, mut events: UnboundedRece
             shown = true;
             // SAFETY: a plain call on our own window; it takes no keyboard.
             unsafe { ShowWindow(hwnd as HWND, SW_SHOWNOACTIVATE) };
+            if handle.update(cx, |d, _, cx| d.enter(cx)).is_err() {
+                return;
+            }
             #[cfg(feature = "shot")]
-            picture(handle, cx);
+            if let Some(to) = std::env::var_os("BLOXKEEP_SHOT_WIDGET_FILM") {
+                cx.spawn(async move |cx| film(handle, hwnd, to.into(), cx).await).detach();
+            } else {
+                picture(handle, cx);
+            }
         }
         // Then nothing, until something changes; each minute the times move on, and a wallpaper that changed without
         // Windows saying so (a slideshow) is seen.
@@ -628,6 +695,98 @@ async fn live(handle: WindowHandle<Desk>, hwnd: isize, mut events: UnboundedRece
     }
 }
 
+/// How long the last wallpaper took to read for a glass that is carried, and the last picture of it (µs).
+#[cfg(feature = "shot")]
+static MADE: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "shot")]
+static BENT: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(feature = "shot")]
+thread_local! {
+    /// How often they were drawn, and their glass.
+    static DRAWN: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+}
+
+/// A shot's: BLOXKEEP_SHOT_WIDGET_FILM=<a folder>: their coming, being carried and going, frame by frame (<n>.png, and
+/// film.txt: when each was taken, and where the window's corner was), unseen.
+#[cfg(feature = "shot")]
+async fn film(handle: WindowHandle<Desk>, hwnd: isize, to: std::path::PathBuf, cx: &mut AsyncApp) {
+    let h = hwnd as HWND;
+    let begun = Instant::now();
+    let mut frames: Vec<(u128, POINT, image::RgbaImage)> = Vec::new();
+    let mut take = |cx: &mut AsyncApp| {
+        if let Ok(Ok(p)) = handle.update(cx, |_, window, _| window.render_to_image()) {
+            frames.push((begun.elapsed().as_millis(), corner_of(h), p));
+        }
+    };
+    let wait = |ms| Duration::from_millis(ms);
+    for _ in 0..32 {
+        take(cx);
+        cx.background_executor().timer(wait(20)).await;
+    }
+    cx.background_executor().timer(wait(700)).await;
+    let at = corner_of(h);
+    DRAG.with(|d| d.set(Some((at, at, true))));
+    let _ = handle.update(cx, |d, _, cx| {
+        d.life.hold(1);
+        cx.notify();
+    });
+    let went = Instant::now();
+    let mut n = 0;
+    while went.elapsed().as_secs_f32() < 1.1 {
+        let ease = |a: f32| a.clamp(0., 1.).powi(2) * (3. - 2. * a.clamp(0., 1.));
+        let t = went.elapsed().as_secs_f32();
+        let (a, b) = (ease(t / 0.6), ease((t - 0.6) / 0.4));
+        // SAFETY: a plain call on our own window.
+        unsafe { SetWindowPos(h, std::ptr::null_mut(), at.x - (a * 1100.) as i32 + (b * 300.) as i32, at.y + (a * 120.) as i32 - (b * 420.) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+        if n % 4 == 0 {
+            take(cx);
+        }
+        n += 1;
+        cx.background_executor().timer(wait(7)).await;
+    }
+    put_down(h);
+    for _ in 0..16 {
+        take(cx);
+        cx.background_executor().timer(wait(26)).await;
+    }
+    cx.background_executor().timer(wait(900)).await;
+    take(cx);
+    // (Then carried once more with nobody taking pictures: how often they and their glass are drawn; and lying still.)
+    let count = || DRAWN.with(Cell::get);
+    let (at, before, went) = (corner_of(h), count(), Instant::now());
+    DRAG.with(|d| d.set(Some((at, at, true))));
+    let _ = handle.update(cx, |d, _, cx| {
+        d.life.hold(1);
+        cx.notify();
+    });
+    while went.elapsed().as_secs_f32() < 1. {
+        let t = went.elapsed().as_secs_f32() * 6.;
+        // SAFETY: a plain call on our own window.
+        unsafe { SetWindowPos(h, std::ptr::null_mut(), at.x + (t.sin() * 300.) as i32, at.y + ((1. - t.cos()) * 90.) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+        cx.background_executor().timer(wait(4)).await;
+    }
+    let carried = count();
+    put_down(h);
+    cx.background_executor().timer(wait(1600)).await;
+    let still = count();
+    cx.background_executor().timer(wait(1000)).await;
+    let told = format!("carried: {} pictures, {} glasses in a second; lying still: {} pictures, {} glasses in a second; the wallpaper read in {} us, a glass drawn in {} us", carried.0 - before.0, carried.1 - before.1, count().0 - still.0, count().1 - still.1, MADE.load(Ordering::Relaxed), BENT.load(Ordering::Relaxed));
+    let _ = std::fs::create_dir_all(&to);
+    let _ = std::fs::write(to.join("count.txt"), told);
+    let _ = handle.update(cx, |d, _, cx| d.leave(cx));
+    for _ in 0..14 {
+        take(cx);
+        cx.background_executor().timer(wait(20)).await;
+    }
+    let said: Vec<String> = frames.iter().map(|(t, c, _)| format!("{t} {} {}", c.x, c.y)).collect();
+    let _ = std::fs::create_dir_all(&to);
+    for (i, (_, _, p)) in frames.iter().enumerate() {
+        let _ = p.save(to.join(format!("{i:03}.png")));
+    }
+    let _ = std::fs::write(to.join("film.txt"), said.join("\n"));
+}
+
 /// A shot's: what the window draws, into a picture.
 #[cfg(feature = "shot")]
 fn picture(handle: WindowHandle<Desk>, cx: &mut AsyncApp) {
@@ -674,6 +833,25 @@ fn kept_place() -> Option<(i32, i32)> {
 fn place(hwnd: isize, size: (f32, f32)) -> At {
     let held = dragged_to(hwnd);
     let kept = held.map(|c| (c.x, c.y)).or_else(kept_place);
+    let (screen, work, scale) = screen_of(kept, size);
+    let px = |v: f32, k: f32| (v * k).round() as i32;
+    let (w, h) = (px(size.0, scale), px(size.1, scale));
+    let (x, y) = kept.unwrap_or((work.right - w, work.top));
+    let (x, y) = if held.is_some() { (x, y) } else { on_screen((x, y), (w, h), work, px(ROOM, scale)) };
+    let order = if LIFTED.with(Cell::get) { SWP_NOZORDER } else { 0 };
+    // SAFETY: a plain call on our own window.
+    unsafe { SetWindowPos(hwnd as HWND, HWND_BOTTOM, x, y, w, h, SWP_NOACTIVATE | order) };
+    At { x, y, scale, high: (work.bottom - work.top) as f32 / scale, screen: (screen.left, screen.top, screen.right - screen.left, screen.bottom - screen.top) }
+}
+
+/// The nearest place where a window's pieces are wholly on the screen, off the taskbar.
+fn on_screen((x, y): (i32, i32), (w, h): (i32, i32), work: RECT, room: i32) -> (i32, i32) {
+    (x.min(work.right - w + room).max(work.left - room), y.min(work.bottom - h + room).max(work.top - room))
+}
+
+/// The screen the window belongs to with its corner there (the main one without): all of it, without the taskbar, and
+/// its scale.
+fn screen_of(corner: Option<(i32, i32)>, size: (f32, f32)) -> (RECT, RECT, f32) {
     let near = |x: i32, y: i32| {
         // SAFETY: plain queries into values on this frame's stack.
         unsafe {
@@ -685,22 +863,14 @@ fn place(hwnd: isize, size: (f32, f32)) -> At {
             (info.rcMonitor, info.rcWork, dx.max(96) as f32 / 96.)
         }
     };
-    let px = |v: f32, k: f32| (v * k).round() as i32;
     // (By its middle: a corner may lie past the screen's edge.)
-    let (screen, work, scale) = match kept {
+    match corner {
         Some((x, y)) => {
             let (_, _, k) = near(x, y);
-            near(x + px(size.0 / 2., k), y + px(size.1 / 2., k))
+            near(x + (size.0 / 2. * k).round() as i32, y + (size.1 / 2. * k).round() as i32)
         }
         None => near(0, 0),
-    };
-    let (w, h, room) = (px(size.0, scale), px(size.1, scale), px(ROOM, scale));
-    let (x, y) = kept.unwrap_or((work.right - w, work.top));
-    let (x, y) = if held.is_some() { (x, y) } else { (x.min(work.right - w + room).max(work.left - room), y.min(work.bottom - h + room).max(work.top - room)) };
-    let order = if LIFTED.with(Cell::get) { SWP_NOZORDER } else { 0 };
-    // SAFETY: a plain call on our own window.
-    unsafe { SetWindowPos(hwnd as HWND, HWND_BOTTOM, x, y, w, h, SWP_NOACTIVATE | order) };
-    At { x, y, scale, high: (work.bottom - work.top) as f32 / scale, screen: (screen.left, screen.top, screen.right - screen.left, screen.bottom - screen.top) }
+    }
 }
 
 // ───────────────────────── the window under the others ─────────────────────────
@@ -708,6 +878,8 @@ fn place(hwnd: isize, size: (f32, f32)) -> At {
 thread_local! {
     /// While it is dragged: where the mouse and the window's corner were, and whether it moved yet.
     static DRAG: Cell<Option<(POINT, POINT, bool)>> = const { Cell::new(None) };
+    /// Put down past a screen's edge they glide back onto it: from where, where to, and since when.
+    static GLIDE: Cell<Option<(POINT, POINT, Instant)>> = const { Cell::new(None) };
     /// Lifted over the desktop while Windows shows the desktop (Win+D).
     static LIFTED: Cell<bool> = const { Cell::new(false) };
     /// The press that just ended moved them: not a click.
@@ -799,6 +971,7 @@ unsafe extern "system" fn under(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize,
             }
             LIFTED.with(|l| l.set(false));
             DRAG.with(|d| d.set(None));
+            GLIDE.with(|g| g.set(None));
         }
         _ => {}
     }
@@ -838,9 +1011,25 @@ fn put_down(h: HWND) {
     if let Some((_, _, true)) = DRAG.with(Cell::take) {
         DRAGGED.with(|d| d.set(true));
         let c = corner_of(h);
-        crate::prefs::set(PLACE, json!([c.x, c.y]));
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: a query into this frame's own value.
+        unsafe { GetClientRect(h, &mut r) };
+        let (_, work, scale) = screen_of(Some((c.x + r.right / 2, c.y + r.bottom / 2)), (0., 0.));
+        let (x, y) = on_screen((c.x, c.y), (r.right, r.bottom), work, (ROOM * scale).round() as i32);
+        crate::prefs::set(PLACE, json!([x, y]));
+        if (x, y) != (c.x, c.y) && !STILL.load(Ordering::Relaxed) {
+            GLIDE.with(|g| g.set(Some((c, POINT { x, y }, Instant::now()))));
+        }
         tell(Ev::Place);
     }
+}
+
+/// Motion turned down in Windows: they are where they belong at once.
+static STILL: AtomicBool = AtomicBool::new(false);
+
+/// On their way back onto the screen (never for long: a window that isn't drawn meanwhile is just put there).
+fn gliding() -> bool {
+    GLIDE.with(Cell::get).is_some_and(|(_, _, since)| since.elapsed() < Duration::from_millis(1200))
 }
 
 fn corner_of(h: HWND) -> POINT {
@@ -852,7 +1041,7 @@ fn corner_of(h: HWND) -> POINT {
 
 /// Where the mouse has them now, while they are dragged.
 fn dragged_to(hwnd: isize) -> Option<POINT> {
-    DRAG.with(Cell::get).filter(|d| d.2).map(|_| corner_of(hwnd as HWND))
+    (DRAG.with(Cell::get).is_some_and(|d| d.2) || gliding()).then(|| corner_of(hwnd as HWND))
 }
 
 fn start_drag(hwnd: isize) {
@@ -860,6 +1049,7 @@ fn start_drag(hwnd: isize) {
     // SAFETY: a query into this frame's own value.
     unsafe { GetCursorPos(&mut now) };
     DRAGGED.with(|d| d.set(false));
+    GLIDE.with(|g| g.set(None));
     DRAG.with(|d| d.set(Some((now, corner_of(hwnd as HWND), false))));
 }
 
@@ -966,7 +1156,112 @@ impl Desk {
         }
     }
 
+    fn enter(&mut self, cx: &mut Context<Self>) {
+        self.life.come();
+        cx.notify();
+    }
+
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.life.go();
+        cx.notify();
+    }
+
+    /// Their motion on to this frame, the next one asked for while there is any; whether there is.
+    fn live(&mut self, hwnd: isize, whats: &[What], ground: Ground, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        STILL.store(cx.reduce_motion(), Ordering::Relaxed);
+        if cx.reduce_motion() {
+            self.life.settle(whats);
+            self.flow = Flow::None;
+            return false;
+        }
+        let drag = DRAG.with(Cell::get);
+        if self.life.held() && drag.is_none() {
+            self.life.let_go();
+        }
+        let c = corner_of(hwnd as HWND);
+        // (Their window is put where it goes after this drawing, not in the middle of it.)
+        let mut glides = false;
+        if let Some((from, to, since)) = GLIDE.with(Cell::get).filter(|_| gliding()) {
+            let t = 1. - (1. - since.elapsed().as_secs_f32() / 0.42).max(0.).powi(3);
+            let on = |a: i32, b: i32| a + ((b - a) as f32 * t).round() as i32;
+            let next = POINT { x: on(from.x, to.x), y: on(from.y, to.y) };
+            glides = true;
+            cx.spawn(async move |_, _| {
+                // SAFETY: a plain call on our own window (gone meanwhile, it does nothing).
+                unsafe { SetWindowPos(hwnd as HWND, std::ptr::null_mut(), next.x, next.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+                if (next.x, next.y) == (to.x, to.y) {
+                    GLIDE.with(|g| g.set(None));
+                }
+            })
+            .detach();
+        }
+        let k = window.scale_factor();
+        // (Put down, the glass first takes the tone its place asks for.)
+        let tones = match &self.flow {
+            Flow::Busy => true,
+            Flow::Ready(g, of) => *of == ground && !g.settled(),
+            Flow::None => false,
+        };
+        let moving = self.life.step(whats, (c.x as f32 / k, c.y as f32 / k)) || glides || tones;
+        if moving {
+            window.request_animation_frame();
+        }
+        let carried = drag.is_some_and(|d| d.2) || (self.flowed && moving);
+        if carried || glides {
+            self.bend(hwnd, whats.len(), ground, window, cx);
+        } else if !moving && !matches!(self.flow, Flow::None) {
+            self.flow = Flow::None;
+            tell(Ev::Place);
+        }
+        moving
+    }
+
+    /// The next frame of their glass on the way, off this thread: what lies behind it where they are now.
+    fn bend(&mut self, hwnd: isize, n: usize, ground: Ground, window: &mut Window, cx: &mut Context<Self>) {
+        self.flowed = true;
+        let had = match std::mem::replace(&mut self.flow, Flow::Busy) {
+            Flow::Busy => return,
+            Flow::Ready(g, of) if of == ground => Some(g),
+            _ => None,
+        };
+        let c = corner_of(hwnd as HWND);
+        let off: Vec<(i32, i32)> = (0..n).map(|i| self.life.stand(i).off).map(|(x, y)| ((x * ground.scale).round() as i32, (y * ground.scale).round() as i32)).collect();
+        let dt = std::mem::replace(&mut self.bent, Instant::now()).elapsed().as_secs_f32().min(0.1);
+        cx.spawn_in(window, async move |this, cx| {
+            let of = ground.clone();
+            let (kept, glass) = cx
+                .background_executor()
+                .spawn(async move {
+                    #[cfg(feature = "shot")]
+                    let (t, anew) = (Instant::now(), had.is_none());
+                    let mut g = had.unwrap_or_else(|| Box::new(glass::Carried::new(&glass::behind(of.screen), of.screen, of.size, of.scale, &of.parts)));
+                    #[cfg(feature = "shot")]
+                    let t = if anew {
+                        MADE.store(t.elapsed().as_micros() as u32, Ordering::Relaxed);
+                        Instant::now()
+                    } else {
+                        t
+                    };
+                    let picture = g.draw((c.x, c.y), &off, dt);
+                    #[cfg(feature = "shot")]
+                    BENT.store(t.elapsed().as_micros() as u32, Ordering::Relaxed);
+                    (g, picture)
+                })
+                .await;
+            let _ = this.update_in(cx, |d, window, cx| {
+                // (They came to rest meanwhile, and what they stand on is being drawn.)
+                if matches!(d.flow, Flow::Busy) {
+                    d.flow = Flow::Ready(kept, ground);
+                    d.new_glass(glass, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     fn new_glass(&mut self, g: glass::Glass, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "shot")]
+        DRAWN.with(|d| d.set((d.get().0, d.get().1 + 1)));
         self.dark = g.dark;
         let Some(pixels) = image::RgbaImage::from_raw(g.w, g.h, g.bgra) else { return };
         if let Some(old) = self.glass.replace(images::made("widget glass", RenderImage::new(vec![image::Frame::new(pixels)]))) {
@@ -1466,26 +1761,49 @@ impl Render for Desk {
             tell(Ev::Wall);
         }
         let hwnd = crate::hwnd_of(window).unwrap_or(0);
-        let (parts, _) = pieces(&self.view);
+        #[cfg(feature = "shot")]
+        DRAWN.with(|d| d.set((d.get().0 + 1, d.get().1)));
+        let (parts, size) = pieces(&self.view);
+        let k = window.scale_factor();
+        let whats: Vec<What> = parts.iter().map(|p| p.0).collect();
+        let ground = Ground { screen: screen_there(hwnd), scale: k, parts: parts.iter().map(|p| p.1).collect(), size };
+        let grounds = ground.parts.clone();
+        let moving = self.live(hwnd, &whats, ground, window, cx);
         let mut body = Vec::new();
         // (No words on the bare desktop before their glass is there.)
         if self.glass.is_some() {
-            for (what, p) in &parts {
+            for (i, (what, p)) in parts.iter().enumerate() {
                 let inside = match what {
                     What::Playing => self.playing(ink, cx).id("widget-playing").cursor_pointer().on_click(|_, _, _| open_app()).into_any_element(),
                     What::Games => self.games(ink, cx).into_any_element(),
                     What::Figure => self.figure(ink, cx).into_any_element(),
                     What::Pc => self.pc(ink, p.w > SMALL, window).into_any_element(),
                 };
+                let stand = if moving { self.life.stand(i) } else { Stand::REST };
+                // (Whole pixels: words between two of them would tremble.)
+                let whole = |v: f32| (v * k).round() / k;
+                let off = (whole(stand.off.0), whole(stand.off.1));
+                if moving {
+                    body.push(part_of(self.glass.clone(), &grounds, i, size, off, stand, k));
+                }
                 body.push(
                     div()
                         .absolute()
-                        .left(px(p.x))
-                        .top(px(p.y))
+                        .left(px(p.x + off.0))
+                        .top(px(p.y + off.1))
                         .w(px(p.w))
                         .h(px(p.h))
-                        .on_mouse_down(MouseButton::Left, move |_, _, _| start_drag(hwnd))
-                        .child(inside),
+                        .when(stand.words < 1., |d| d.opacity(stand.words))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |d, _, _, cx| {
+                                start_drag(hwnd);
+                                d.life.hold(i);
+                                cx.notify();
+                            }),
+                        )
+                        .child(inside)
+                        .into_any_element(),
                 );
             }
         }
@@ -1495,7 +1813,56 @@ impl Render for Desk {
             .font(crate::theme::ui_font())
             .text_size(px(T_M))
             .text_color(rgb(ink.words))
-            .children(self.glass.clone().map(|g| img(ImageSource::Render(g)).absolute().inset_0().size_full()))
+            .children(self.glass.clone().filter(|_| !moving).map(|g| img(ImageSource::Render(g)).absolute().inset_0().size_full()))
             .children(body)
     }
+}
+
+/// The screen the window stands on: x, y, w, h.
+fn screen_there(hwnd: isize) -> (i32, i32, i32, i32) {
+    // SAFETY: plain queries into this frame's own value.
+    let r = unsafe {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..std::mem::zeroed() };
+        GetMonitorInfoW(MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONEAREST), &mut info);
+        info.rcMonitor
+    };
+    (r.left, r.top, r.right - r.left, r.bottom - r.top)
+}
+
+/// The part of the glass's picture a piece takes with it: as far as halfway to the pieces beside it, else to the edge.
+fn share(parts: &[Piece], i: usize, size: (f32, f32), k: f32) -> (f32, f32, f32, f32) {
+    let p = parts[i];
+    let half = |a: f32, b: f32| ((a + b) / 2. * k).round() / k;
+    let (mut x0, mut y0, mut x1, mut y1) = (0f32, 0f32, size.0, size.1);
+    for (j, q) in parts.iter().enumerate() {
+        if i == j {
+            continue;
+        }
+        let (across, down) = (q.x < p.x + p.w && p.x < q.x + q.w, q.y < p.y + p.h && p.y < q.y + q.h);
+        if across && q.y >= p.y + p.h {
+            y1 = y1.min(half(p.y + p.h, q.y));
+        } else if across && q.y + q.h <= p.y {
+            y0 = y0.max(half(q.y + q.h, p.y));
+        } else if down && q.x >= p.x + p.w {
+            x1 = x1.min(half(p.x + p.w, q.x));
+        } else if down && q.x + q.w <= p.x {
+            x0 = x0.max(half(q.x + q.w, p.x));
+        }
+    }
+    (x0, y0, x1, y1)
+}
+
+/// A piece's glass on its own, on its way.
+fn part_of(glass: Option<Arc<RenderImage>>, parts: &[Piece], i: usize, size: (f32, f32), off: (f32, f32), stand: Stand, k: f32) -> AnyElement {
+    let (p, (x0, y0, x1, y1)) = (parts[i], share(parts, i, size, k));
+    let (cx, cy) = (p.x + p.w / 2., p.y + p.h / 2.);
+    let grown = stand.size;
+    let picture = canvas(|_, _, _| {}, move |b, _, window, _| {
+        let Some(glass) = glass else { return };
+        let to = |x: f32, y: f32| point(b.origin.x + px(cx + off.0 + (x - cx) * grown), b.origin.y + px(cy + off.1 + (y - cy) * grown));
+        let _ = window.paint_image(Bounds::from_corners(to(x0, y0), to(x1, y1)), Bounds::from_corners(to(0., 0.), to(size.0, size.1)), Corners::default(), glass, 0, false);
+    })
+    .size_full();
+    // (Only an element around it hands a picture its opacity.)
+    div().absolute().inset_0().when(stand.glass < 1., |d| d.opacity(stand.glass)).child(picture).into_any_element()
 }

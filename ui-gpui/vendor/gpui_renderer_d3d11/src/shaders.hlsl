@@ -1767,13 +1767,34 @@ float drop_box(float2 p, float2 b, float r) {
     return min(max(q.x, q.y), 0.) + length(max(q, 0.)) - r;
 }
 
+// How far a pixel is from a drop's trailing end: the bar's round one drawn out by `tail` into half an oval, so that its
+// sides leave the bar's without a corner.
+float drop_tail(float2 m, float2 from, float2 tail, float big) {
+    float2 size = float2(big + abs(tail.x), big), p = m - from;
+    p.x *= tail.x < 0. ? -1. : 1.;
+    p.y -= tail.y * smoothstep(0., size.x, p.x) * saturate(abs(tail.x) / 12.);
+    if (p.x < 0.) {
+        return length(p) - big;
+    }
+    float2 q = p / size;
+    float one = length(q);
+    return one < .05 ? -big : one * (one - 1.) / length(q / size);
+}
+
 float drop_far(Drop l, float2 m) {
     float a = drop_box(m - l.at, l.half_size, l.radius);
     if (l.neck < .01) {
         return a;
     }
     float d = drop_box(m - l.rest_at, l.rest_half, min(l.rest_half.x, l.rest_half.y));
-    float h = max(l.neck - abs(a - d), 0.) / l.neck * smoothstep(l.at.y - 2., l.at.y + 14., m.y);
+    float h = max(l.neck - abs(a - d), 0.) / l.neck;
+    if (l.glass > 1.5) {
+        // (Smoked glass trails evenly behind itself; it swells nowhere but there, so its head and foot stay straight.)
+        float joined = min(a, d) - h * h * l.neck * .25 * smoothstep(0., 12., abs(m.x - l.at.x) - l.half_size.x + l.radius);
+        float2 tail = l.rest_at - l.at;
+        return min(joined, drop_tail(m, l.at + float2(sign(tail.x) * (l.half_size.x - l.radius), 0.), tail, l.radius));
+    }
+    h *= smoothstep(l.at.y - 2., l.at.y + 14., m.y);
     return min(a, d) - h * h * l.neck * .25;
 }
 

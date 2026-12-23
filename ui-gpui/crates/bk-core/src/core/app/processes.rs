@@ -449,7 +449,10 @@ impl App {
             }
             // Roblox's updater started since the launch is one too: an outdated client hands the launch to it. A window
             // Bloxkeep or the person closed hands nothing over: its end (a reopen, a rejoin, closed for good) is kept.
-            let hand_over = now.secs_since(info.1.started_at.get()) < secs(HAND_OVER_WINDOW)
+            // Held on Roblox's human check: solved in its window, Roblox may open another in its place, however long the
+            // person took over it (wait_opens_itself).
+            let opens_itself = !end.asked() && !closed_by_roblox && refused.is_none() && self.held_on_check(info.0);
+            let hand_over = opens_itself || now.secs_since(info.1.started_at.get()) < secs(HAND_OVER_WINDOW)
                 && !end.asked()
                 && !closed_by_roblox
                 && (pids.iter().any(|p| {
@@ -483,6 +486,9 @@ impl App {
                 self.controller.pending.borrow_mut().push(info.1.clone());
                 set_seen_alive(self, &info.1, now);
                 set_by(&mut self.launching.handed_over.borrow_mut(), &info.1, (info.0, log));
+                if opens_itself {
+                    self.wait_opens_itself(&info.1, &scanned, now);
+                }
             } else {
                 // Ended on its own (no leave, disconnect or sign-out in its log, not closed by anyone): what it left behind
                 // goes to error.log, off this thread. A disconnect is skipped: a server's shutdown ends many at once.
@@ -517,6 +523,7 @@ impl App {
             let still = pending(self);
             self.controller.pending_seen_alive.borrow_mut().retain(|l, _| has_launch(&still, &l.0));
             self.controller.pending_seen_pid.borrow_mut().retain(|l, _| has_launch(&still, &l.0));
+            self.launching.opens_itself.borrow_mut().retain(|(l, _)| has_launch(&still, l));
         }
 
         // The tray copy left by a closed client: ended while windowless, never one a launch could be waiting for.
@@ -1180,6 +1187,7 @@ impl App {
                 debug_port: Cell::new(0),
             });
             super::launching::note_window(p.pid, &launch, "external", Stamp::utc_now());
+            self.steps_came_back(&launch);
             self.controller.running.borrow_mut().insert(account_id, (p.pid, launch));
             // Not one Bloxkeep opened: Settings' Maximise leaves it as the person has it.
             self.presets.maximised.borrow_mut().insert(p.pid, "ingame".to_string());

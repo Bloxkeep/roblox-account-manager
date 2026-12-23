@@ -269,6 +269,33 @@ impl App {
         });
     }
 
+    /// Its window ended on Roblox's human check and Roblox may open the next one itself (launching.rs wait_opens_itself):
+    /// its way goes on from there, signed in as it was.
+    pub fn steps_opens_itself(&self, launch: &Rc<PendingLaunch>, now: Stamp) {
+        self.of_launch(launch, |r| {
+            if !r.over() {
+                r.asked = None;
+                r.dto = LaunchStepDto { id: r.dto.id.clone(), from: Some(now), checked: Some(now), ticket: Some(now), ..Default::default() };
+            }
+        });
+    }
+
+    /// A window opened outside Bloxkeep is this account's: one said closed a moment ago in the launch shown (its check
+    /// solved, Roblox took longer than it was waited for) is followed on into its game.
+    pub fn steps_came_back(&self, launch: &Rc<PendingLaunch>) {
+        let now = Stamp::utc_now();
+        self.step_row(launch.account_id, |r| {
+            let closed = r.dto.failed.as_deref() == Some("closed") && r.dto.failed_at.is_some_and(|at| now.secs_since(at) < OPENS_AGAIN);
+            if closed {
+                let from = launch.started_at.get();
+                r.launch = Some(launch.clone());
+                r.asked = None;
+                r.again = false;
+                r.dto = LaunchStepDto { id: r.dto.id.clone(), from: Some(from), checked: Some(from), ticket: Some(from), ..Default::default() };
+            }
+        });
+    }
+
     fn of_launch(&self, launch: &Rc<PendingLaunch>, f: impl FnOnce(&mut Row)) {
         if let Some(row) = self
             .launch_steps

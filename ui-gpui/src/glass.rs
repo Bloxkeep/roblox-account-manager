@@ -87,9 +87,10 @@ fn read(behind: &Behind, at: (i32, i32), w: usize, h: usize) -> RgbImage {
     // (A picture bigger than the screen: each pixel is the mean of those that fall on it.)
     let n = kx.max(ky).ceil().clamp(1., 4.) as usize;
     let mut out = plain();
-    for (px, py, to) in out.enumerate_pixels_mut() {
-        let x = (at.0 - sx + px as i32).clamp(0, sw - 1) as f32;
-        let y = (at.1 - sy + py as i32).clamp(0, sh - 1) as f32;
+    let rows = h.div_ceil(cores()).max(1);
+    let one = |px: i32, py: i32| {
+        let x = (at.0 - sx + px).clamp(0, sw - 1) as f32;
+        let y = (at.1 - sy + py).clamp(0, sh - 1) as f32;
         let mut sum = [0u32; 3];
         for j in 0..n {
             for i in 0..n {
@@ -105,8 +106,18 @@ fn read(behind: &Behind, at: (i32, i32), w: usize, h: usize) -> RgbImage {
             }
         }
         let n2 = (n * n) as u32;
-        to.0 = sum.map(|s| ((s + n2 / 2) / n2) as u8);
-    }
+        sum.map(|s| ((s + n2 / 2) / n2) as u8)
+    };
+    crate::threads::scope(|t| {
+        for (part, to) in out.as_flat_samples_mut().samples.chunks_mut(rows * w * 3).enumerate() {
+            let one = &one;
+            t.spawn(move || {
+                for (i, to) in to.chunks_exact_mut(3).enumerate() {
+                    to.copy_from_slice(&one((i % w) as i32, (part * rows + i / w) as i32));
+                }
+            });
+        }
+    });
     out
 }
 
@@ -193,6 +204,16 @@ impl Soft {
         }
     }
 
+    /// All three at once.
+    fn all(&self, x: f32, y: f32) -> [f32; 3] {
+        let (x, y) = ((x / SMALL as f32 - 0.5).clamp(0., (self.w - 1) as f32), (y / SMALL as f32 - 0.5).clamp(0., (self.h - 1) as f32));
+        let (x0, y0) = (x as usize, y as usize);
+        let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
+        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+        let (a, b, c, d) = (self.px[y0 * self.w + x0], self.px[y0 * self.w + x1], self.px[y1 * self.w + x0], self.px[y1 * self.w + x1]);
+        [0, 1, 2].map(|i| (a[i] * (1. - fx) + b[i] * fx) * (1. - fy) + (c[i] * (1. - fx) + d[i] * fx) * fy)
+    }
+
     /// One colour at a place in the picture it was made from.
     fn at(&self, x: f32, y: f32, c: usize) -> f32 {
         between(self.w, self.h, x / SMALL as f32, y / SMALL as f32, |i| self.px[i][c])
@@ -217,7 +238,12 @@ fn outside(x: f32, y: f32, hw: f32, hh: f32, r: f32) -> f32 {
 }
 
 fn luminance(p: [f32; 3]) -> f32 {
-    let l = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    // (Looked up: it is asked some hundred thousand times for each picture of a glass that is carried.)
+    static LIGHT: std::sync::LazyLock<Vec<f32>> = std::sync::LazyLock::new(|| {
+        (0..=4096).map(|i| i as f32 / 4096.).map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }).collect()
+    });
+    let light = &**LIGHT;
+    let l = |v: f32| light[(v.clamp(0., 1.) * 4096. + 0.5) as usize];
     0.2126 * l(p[0]) + 0.7152 * l(p[1]) + 0.0722 * l(p[2])
 }
 
@@ -251,31 +277,25 @@ fn words_on(p: [f32; 3], ink: &Ink) -> f32 {
     [quiet, rgb(ink.bad), rgb(ink.good)].map(|w| contrast(luminance(w), ground)).into_iter().fold(f32::MAX, f32::min)
 }
 
-/// A pixel of a piece before its tint: where it is, how near the rim (0 in the body, 1 at the rim), what of it is covered,
-/// the light on it, and the wallpaper seen through it.
-struct Seen {
-    at: usize,
+/// A pixel of a piece, whatever lies behind it: where it is and in which piece, how near the rim (0 in the body, 1 at the
+/// rim) and how clear it is there, what of it is covered, the light on it, and where from the wallpaper is seen in it.
+struct Spot {
+    at: u32,
+    piece: u8,
     near: f32,
+    clear: f32,
     cover: f32,
     light: f32,
+    pull: (f32, f32),
     /// Far enough in for words to stand on it.
     words: bool,
-    colour: [f32; 3],
 }
 
-/// The glass of `pieces` in a window of `size` logical pixels whose top left corner is at `at` on the desktop.
-pub fn draw(behind: &Behind, at: (i32, i32), size: (f32, f32), scale: f32, pieces: &[Piece]) -> Glass {
-    let (w, h) = ((size.0 * scale).round().max(1.) as usize, (size.1 * scale).round().max(1.) as usize);
-    let m = (REACH * scale).ceil() as i32;
-    let around = read(behind, (at.0 - m, at.1 - m), w + 2 * m as usize, h + 2 * m as usize);
-    let soft = Soft::of(&around, BLUR * scale);
-    let (aw, ah) = (around.width() as usize, around.height() as usize);
-    let raw = around.as_raw();
-    let m = m as f32;
-
-    let mut seen: Vec<Seen> = Vec::new();
+/// The pieces' shape in a window of `w`×`h` pixels, and their shadow.
+fn shape(w: usize, h: usize, scale: f32, pieces: &[Piece]) -> (Vec<Spot>, Vec<f32>) {
+    let mut spots = Vec::new();
     let mut shade = vec![0f32; w * h];
-    for p in pieces {
+    for (piece, p) in pieces.iter().enumerate() {
         let (hw, hh, r) = (p.w * scale / 2., p.h * scale / 2., RADIUS.min(p.w / 2.).min(p.h / 2.) * scale);
         let (cx, cy) = (p.x * scale + hw, p.y * scale + hh);
         let room = (ROOM + DROP) * scale;
@@ -299,59 +319,244 @@ pub fn draw(behind: &Behind, at: (i32, i32), size: (f32, f32), scale: f32, piece
                 let gy = outside(dx, dy + 1., hw, hh, rr) - outside(dx, dy - 1., hw, hh, rr);
                 let n = gx.hypot(gy) + 1e-5;
                 let (gx, gy) = (gx / n, gy / n);
-                // A round edge: it bends most at the rim, each colour a little apart there.
+                // A round edge: it bends most at the rim.
                 let near = (1. + d / (BAND * scale)).clamp(0., 1.);
                 let lens = 1. - (1. - near * near).max(0.).sqrt();
                 let clear = (near * 1.25 - 0.15).clamp(0., 1.).powf(1.6);
-                let mut colour = [0f32; 3];
-                for (c, to) in colour.iter_mut().enumerate() {
-                    let pull = -BEND * scale * lens * [1.07, 1., 0.93][c];
-                    let (u, v) = (x as f32 + 0.5 + m + gx * pull, y as f32 + 0.5 + m + gy * pull);
-                    let body = soft.at(u, v, c);
-                    *to = if clear > 0. { body * (1. - clear) + between(aw, ah, u, v, |i| raw[i * 3 + c] as f32 / 255.) * clear } else { body };
-                }
+                let pull = -BEND * scale * lens;
                 // Light from the upper left, leaving at the lower right.
                 let px = d / scale * 1.5;
                 let lit = gx * -0.62 + gy * -0.78;
                 let rim = (-((px + 1.3) / 1.25).powi(2)).exp() * (lit.max(0.).powf(1.5) * 0.95 + (-lit).max(0.).powi(2) * 0.6 + 0.14);
                 let inner = (-((px + 7.) / 6.).powi(2)).exp() * lit.max(0.).powi(2) * 0.10;
-                seen.push(Seen { at: i, near, cover, light: (rim + inner).clamp(0., 1.), words: d < -13. * scale, colour });
+                spots.push(Spot { at: i as u32, piece: piece as u8, near, clear, cover, light: (rim + inner).clamp(0., 1.), pull: (gx * pull, gy * pull), words: d < -13. * scale });
             }
         }
     }
+    // (In the picture's own order: it is painted in bands.)
+    spots.sort_unstable_by_key(|s| s.at);
+    (spots, shade)
+}
 
-    // A dark glass over a dark wallpaper, a light one over a light one; as strong a tint as its words need, no more.
-    let (sum, n) = seen.iter().step_by(7).fold((0f32, 0f32), |(s, n), p| (s + p.colour[0] * 0.3 + p.colour[1] * 0.59 + p.colour[2] * 0.11, n + 1.));
-    let dark = sum < n * 0.55;
-    let (ink, tint, base, edge) = if dark { (&ON_DARK, [0.085, 0.05, 0.11], 0.50, 0.60) } else { (&ON_LIGHT, [1., 1., 1.], 0.40, 0.60) };
-    let tinted = |p: &Seen, strength: f32| {
-        let a = strength * (1. - edge * p.near * p.near);
-        [0, 1, 2].map(|c| p.colour[c] * (1. - a) + tint[c] * a)
-    };
-    let least = |strength: f32| seen.iter().filter(|p| p.words).step_by(5).map(|p| words_on(tinted(p, strength), ink)).fold(f32::MAX, f32::min);
-    let mut strength = base;
-    let mut worst = least(strength);
-    while worst < WORDS && strength < 0.94 {
-        strength += 0.03;
-        worst = least(strength);
+/// The wallpaper, sharp and blurred: what a glass is drawn from.
+struct Under {
+    sharp: RgbImage,
+    soft: Soft,
+}
+
+impl Under {
+    fn new(sharp: RgbImage, scale: f32) -> Under {
+        Under { soft: Soft::of(&sharp, BLUR * scale), sharp }
     }
 
+    /// What is seen in a pixel that lies at (x, y) of it: each colour bent a little apart from the others.
+    fn seen(&self, s: &Spot, x: f32, y: f32) -> [f32; 3] {
+        let (w, h) = (self.sharp.width() as usize, self.sharp.height() as usize);
+        if s.near <= 0. {
+            return self.soft.all(x, y);
+        }
+        let raw = self.sharp.as_raw();
+        let mut colour = [0f32; 3];
+        for (c, to) in colour.iter_mut().enumerate() {
+            let k = [1.07, 1., 0.93][c];
+            let (u, v) = (x + s.pull.0 * k, y + s.pull.1 * k);
+            let body = self.soft.at(u, v, c);
+            *to = if s.clear > 0. { body * (1. - s.clear) + between(w, h, u, v, |i| raw[i * 3 + c] as f32 / 255.) * s.clear } else { body };
+        }
+        colour
+    }
+}
+
+/// How a glass is tinted, dark (0) to light (1), and how strongly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Tint {
+    day: f32,
+    strength: f32,
+}
+
+const BASE: [f32; 2] = [0.50, 0.40];
+const STEP: f32 = 0.03;
+const MOST: f32 = 0.94;
+
+impl Tint {
+    fn on(&self, near: f32, p: [f32; 3]) -> [f32; 3] {
+        let a = self.strength * (1. - 0.60 * near * near);
+        let dark = [0.085, 0.05, 0.11];
+        [0, 1, 2].map(|c| p[c] * (1. - a) + (dark[c] + (1. - dark[c]) * self.day) * a)
+    }
+    fn depth(&self) -> f32 {
+        0.34 + (0.18 - 0.34) * self.day
+    }
+}
+
+fn wants_dark(spots: &[Spot], seen: &[[f32; 3]]) -> bool {
+    let (sum, n) = spots.iter().zip(seen).step_by(7).fold((0f32, 0f32), |(s, n), (_, p)| (s + p[0] * 0.3 + p[1] * 0.59 + p[2] * 0.11, n + 1.));
+    sum < n * 0.55
+}
+
+/// The least contrast words have on it with this tint, by one in `every` of its pixels.
+fn least(spots: &[Spot], seen: &[[f32; 3]], tint: Tint, ink: &Ink, every: usize) -> f32 {
+    spots.iter().zip(seen).filter(|(s, _)| s.words).step_by(every).map(|(s, p)| words_on(tint.on(s.near, *p), ink)).fold(f32::MAX, f32::min)
+}
+
+fn ink(dark: bool) -> &'static Ink {
+    if dark { &ON_DARK } else { &ON_LIGHT }
+}
+
+/// The picture of it all: BGRA with plain alpha.
+fn paint(w: usize, h: usize, spots: &[Spot], shade: &[f32], seen: &[[f32; 3]], tint: Tint) -> Vec<u8> {
     let mut bgra = vec![0u8; w * h * 4];
-    let depth = if dark { 0.34 } else { 0.18 };
-    for (to, s) in bgra.chunks_exact_mut(4).zip(&shade) {
+    let depth = tint.depth();
+    let part = spots.len().div_ceil(cores()).max(1);
+    crate::threads::scope(|t| {
+        let (mut rest, mut from) = (&mut bgra[..], 0);
+        for (i, (some, seen)) in spots.chunks(part).zip(seen.chunks(part)).enumerate() {
+            // (A band ends where the next one's first pixel is, the last at the picture's end.)
+            let to = spots.get((i + 1) * part).map_or(w * h, |s| s.at as usize);
+            let (band, after) = std::mem::take(&mut rest).split_at_mut((to - from) * 4);
+            let (start, shade) = (from, &shade[from..to]);
+            (rest, from) = (after, to);
+            t.spawn(move || band_of(band, start, some, shade, seen, tint, depth));
+        }
+        // (No glass at all: only the shadow.)
+        if from == 0 {
+            band_of(rest, 0, &[], shade, &[], tint, depth);
+        }
+    });
+    bgra
+}
+
+fn band_of(band: &mut [u8], start: usize, spots: &[Spot], shade: &[f32], seen: &[[f32; 3]], tint: Tint, depth: f32) {
+    for (to, s) in band.chunks_exact_mut(4).zip(shade) {
         to[3] = (s * depth * 255. + 0.5) as u8;
     }
-    for p in &seen {
-        let g = tinted(p, strength).map(|v| v + (1. - v) * p.light);
-        let to = &mut bgra[p.at * 4..p.at * 4 + 4];
-        let under = to[3] as f32 / 255. * (1. - p.cover);
-        let a = p.cover + under;
+    for (s, p) in spots.iter().zip(seen) {
+        let g = tint.on(s.near, *p).map(|v| v + (1. - v) * s.light);
+        let i = (s.at as usize - start) * 4;
+        let to = &mut band[i..i + 4];
+        let under = to[3] as f32 / 255. * (1. - s.cover);
+        let a = s.cover + under;
         for c in 0..3 {
-            to[2 - c] = (g[c] * p.cover / a * 255. + 0.5).clamp(0., 255.) as u8;
+            to[2 - c] = (g[c] * s.cover / a * 255. + 0.5) as u8;
         }
         to[3] = (a * 255. + 0.5) as u8;
     }
-    Glass { w: w as u32, h: h as u32, bgra, dark, contrast: worst }
+}
+
+fn pixels(size: (f32, f32), scale: f32) -> (usize, usize) {
+    ((size.0 * scale).round().max(1.) as usize, (size.1 * scale).round().max(1.) as usize)
+}
+
+/// The glass of `pieces` in a window of `size` logical pixels whose top left corner is at `at` on the desktop.
+pub fn draw(behind: &Behind, at: (i32, i32), size: (f32, f32), scale: f32, pieces: &[Piece]) -> Glass {
+    let (w, h) = pixels(size, scale);
+    let m = (REACH * scale).ceil() as i32;
+    let under = Under::new(read(behind, (at.0 - m, at.1 - m), w + 2 * m as usize, h + 2 * m as usize), scale);
+    let (spots, shade) = shape(w, h, scale, pieces);
+    let seen: Vec<[f32; 3]> = spots.iter().map(|s| under.seen(s, (s.at as usize % w) as f32 + 0.5 + m as f32, (s.at as usize / w) as f32 + 0.5 + m as f32)).collect();
+
+    // A dark glass over a dark wallpaper, a light one over a light one; as strong a tint as its words need, no more.
+    let dark = wants_dark(&spots, &seen);
+    let mut tint = Tint { day: if dark { 0. } else { 1. }, strength: BASE[!dark as usize] };
+    let mut worst = least(&spots, &seen, tint, ink(dark), 5);
+    while worst < WORDS && tint.strength < MOST {
+        tint.strength += STEP;
+        worst = least(&spots, &seen, tint, ink(dark), 5);
+    }
+    Glass { w: w as u32, h: h as u32, bgra: paint(w, h, &spots, &shade, &seen, tint), dark, contrast: worst }
+}
+
+/// The same glass while it is carried across a screen: the whole wallpaper of that screen kept, so that each frame bends
+/// what lies behind it there and then. Only kept as long as it moves.
+pub struct Carried {
+    under: Under,
+    /// Its screen's corner on the desktop.
+    corner: (i32, i32),
+    w: usize,
+    h: usize,
+    spots: Vec<Spot>,
+    shade: Vec<f32>,
+    /// How many steps stronger than the least its tint is to be, and the tint on its way there.
+    steps: u32,
+    tint: Option<Tint>,
+    /// Whether its words are light ones, and for how many seconds the ground has asked for the others.
+    dark: bool,
+    asked: f32,
+    settled: bool,
+}
+
+/// How many seconds on end the ground asks for the other tone before it gets it: carried over something bright, the glass
+/// doesn't flash.
+const SURE: f32 = 0.4;
+
+impl Carried {
+    /// `screen`: x, y, w, h on the desktop.
+    pub fn new(behind: &Behind, screen: (i32, i32, i32, i32), size: (f32, f32), scale: f32, pieces: &[Piece]) -> Carried {
+        let (w, h) = pixels(size, scale);
+        let (spots, shade) = shape(w, h, scale, pieces);
+        Carried { under: Under::new(read(behind, (screen.0, screen.1), screen.2.max(1) as usize, screen.3.max(1) as usize), scale), corner: (screen.0, screen.1), w, h, spots, shade, steps: 0, tint: None, dark: true, asked: 0., settled: false }
+    }
+
+    /// Whether its tint is the one its ground asks for (put down, it goes on until then).
+    pub fn settled(&self) -> bool {
+        self.settled
+    }
+
+    /// With the window's corner at `at`, each piece `off` from its place in it (all in pixels), `dt` seconds after the last.
+    pub fn draw(&mut self, at: (i32, i32), off: &[(i32, i32)], dt: f32) -> Glass {
+        let (dx, dy) = ((at.0 - self.corner.0) as f32 + 0.5, (at.1 - self.corner.1) as f32 + 0.5);
+        let (under, w) = (&self.under, self.w);
+        let one = |s: &Spot| {
+            let o = off.get(s.piece as usize).copied().unwrap_or_default();
+            under.seen(s, (s.at as usize % w) as f32 + dx + o.0 as f32, (s.at as usize / w) as f32 + dy + o.1 as f32)
+        };
+        let part = self.spots.len().div_ceil(cores()).max(1);
+        let mut seen = vec![[0f32; 3]; self.spots.len()];
+        crate::threads::scope(|t| {
+            for (spots, seen) in self.spots.chunks(part).zip(seen.chunks_mut(part)) {
+                t.spawn(move || spots.iter().zip(seen).for_each(|(s, to)| *to = one(s)));
+            }
+        });
+        let first = self.tint.is_none();
+        let wants = wants_dark(&self.spots, &seen);
+        self.asked = if wants == self.dark { 0. } else { self.asked + dt };
+        if first || self.asked > SURE {
+            (self.dark, self.asked) = (wants, 0.);
+        }
+        let dark = self.dark;
+        let day = if dark { 0. } else { 1. };
+        let before = self.steps;
+        let to = |steps: u32| Tint { day, strength: BASE[!dark as usize] + STEP * steps as f32 };
+        let worst = |steps: u32| least(&self.spots, &seen, to(steps), ink(dark), 23);
+        // (One step a frame, and eased: over another part of the wallpaper it turns, it doesn't jump.)
+        loop {
+            if worst(self.steps) < WORDS && to(self.steps).strength < MOST {
+                self.steps += 1;
+            } else if self.steps > 0 && worst(self.steps - 1) >= WORDS {
+                self.steps -= 1;
+                break;
+            } else {
+                break;
+            }
+            if !first {
+                break;
+            }
+        }
+        let goal = to(self.steps);
+        let tint = self.tint.map_or(goal, |t| {
+            let part = 1. - (-15. * dt).exp();
+            let near = |a: f32, b: f32| if (b - a).abs() < 0.01 { b } else { a + (b - a) * part };
+            Tint { day: near(t.day, goal.day), strength: near(t.strength, goal.strength) }
+        });
+        self.tint = Some(tint);
+        self.settled = self.asked == 0. && self.steps == before && (tint.day, tint.strength) == (goal.day, goal.strength);
+        Glass { w: self.w as u32, h: self.h as u32, bgra: paint(self.w, self.h, &self.spots, &self.shade, &seen, tint), dark: tint.day < 0.5, contrast: worst(self.steps) }
+    }
+}
+
+/// How many threads share a picture: half the PC's, a game may want the others.
+fn cores() -> usize {
+    (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(1, 6)
 }
 
 /// What is behind the widgets on the screen `screen` (x, y, w, h on the desktop) now. Asks Windows and reads files' dates:
@@ -464,6 +669,57 @@ mod tests {
             assert!(alpha(0, y) <= 2 && alpha(g.w - 1, y) <= 2, "column edge at {y}");
         }
         assert_eq!(alpha(g.w / 2, g.h / 2), 255);
+    }
+
+    #[test]
+    fn carried_it_ends_as_it_is_drawn_standing() {
+        // A wallpaper with something to bend: put down, nothing on the glass may change at once.
+        let file = std::env::temp_dir().join(format!("bloxkeep-glass-{}.png", std::process::id()));
+        image::RgbImage::from_fn(1280, 720, |x, y| image::Rgb([(x / 5) as u8, (y / 3) as u8, if (x / 40 + y / 40) % 2 == 0 { 40 } else { 90 }])).save(&file).unwrap();
+        let b = Behind { file: Some(file.clone()), written: None, lay: Lay::Fill, colour: [0; 3], screen: (0, 0, 1280, 720) };
+        let mut c = Carried::new(&b, b.screen, (412., 294.), 1., &ONE);
+        c.draw((60, 40), &[(0, 0)], 1. / 60.);
+        let mut last = c.draw((700, 300), &[(-9, 4)], 1. / 60.);
+        for _ in 0..60 {
+            last = c.draw((700, 300), &[(0, 0)], 1. / 60.);
+        }
+        let stands = draw(&b, (700, 300), (412., 294.), 1., &ONE);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!((last.w, last.h, last.dark), (stands.w, stands.h, stands.dark));
+        let most = last.bgra.iter().zip(&stands.bgra).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(most <= 6, "{most} of 255 apart");
+        assert!(c.settled());
+    }
+
+    #[test]
+    fn carried_over_something_bright_it_keeps_its_tone() {
+        let file = std::env::temp_dir().join(format!("bloxkeep-glass-tone-{}.png", std::process::id()));
+        image::RgbImage::from_fn(1280, 720, |x, _| image::Rgb(if (600..1100).contains(&x) { [250; 3] } else { [12; 3] })).save(&file).unwrap();
+        let b = Behind { file: Some(file.clone()), written: None, lay: Lay::Fill, colour: [0; 3], screen: (0, 0, 1280, 720) };
+        let mut c = Carried::new(&b, b.screen, (412., 294.), 1., &ONE);
+        let _ = std::fs::remove_file(&file);
+        assert!(c.draw((0, 0), &[(0, 0)], 1. / 60.).dark);
+        assert!((0..15).all(|_| c.draw((640, 0), &[(0, 0)], 1. / 60.).dark), "it flashed");
+        assert!((0..15).all(|_| c.draw((0, 0), &[(0, 0)], 1. / 60.).dark));
+        assert!((0..90).map(|_| c.draw((640, 0), &[(0, 0)], 1. / 60.).dark).last() == Some(false), "it stays the wrong one");
+        assert!(c.settled());
+    }
+
+    /// How long a frame takes: `cargo test --release -- --ignored --nocapture frames_carried`.
+    #[test]
+    #[ignore]
+    fn frames_carried() {
+        let b = Behind { file: None, written: None, lay: Lay::Fill, colour: [40, 80, 160], screen: (0, 0, 2560, 1440) };
+        for scale in [1., 1.5] {
+            let t = std::time::Instant::now();
+            let mut c = Carried::new(&b, b.screen, (412., 620.), scale, &[Piece { x: 28., y: 28., w: 356., h: 564. }]);
+            let made = t.elapsed();
+            let t = std::time::Instant::now();
+            for i in 0..50 {
+                std::hint::black_box(c.draw((i * 8, 40), &[(0, 0)], 1. / 60.));
+            }
+            println!("scale {scale}: made in {made:?}, a frame {:?}", t.elapsed() / 50);
+        }
     }
 
     #[test]

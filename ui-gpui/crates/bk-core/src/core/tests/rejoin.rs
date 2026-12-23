@@ -2113,6 +2113,19 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
     {
         asked.at = now().plus_secs(-61.0);
     }
+    // Roblox opened its window itself meanwhile, not joined yet: a second one isn't opened for the account.
+    *app.processes.last_players.borrow_mut() = Some((
+        vec![crate::core::roblox_processes::PlayerProcess { pid: 900077, created: crate::core::win_kit::stamp_to_filetime(now()), ..Default::default() }],
+        now(),
+    ));
+    r.tick().await;
+    r.tick().await;
+    c.check(
+        "…let in, but a client that may be its own is starting: no second window opened",
+        r.queue_len() == 0 && app.rejoin.check_waits.borrow().contains_key(&id),
+        r.queue_len(),
+    );
+    *app.processes.last_players.borrow_mut() = None;
     r.told();
     r.tick().await; // asks again after its minute
     r.tick().await; // reads: let in

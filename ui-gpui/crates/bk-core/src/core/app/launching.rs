@@ -253,12 +253,20 @@ pub struct LaunchingState {
     /// Launches whose client quit early, waiting for the client it may have handed over to: the pid that quit
     /// (its children are the first choice) and what its log said last.
     pub handed_over: RefCell<Vec<(Rc<PendingLaunch>, (i32, Option<ClientState>))>>,
+    /// Of those, the ones that ended held on Roblox's human check (`wait_opens_itself`): the clients that ran then and
+    /// aren't what Roblox opened in its place.
+    pub opens_itself: RefCell<Vec<(Rc<PendingLaunch>, HashSet<i32>)>>,
     /// Launches whose window didn't come within PENDING_TIMEOUT: one appearing within LATE_TIMEOUT more is still
     /// claimed for it (see track_processes).
     pub late: RefCell<Vec<Rc<PendingLaunch>>>,
     /// Launches that took `launch_cts` so far (see launch_accounts).
     pub launch_generation: std::cell::Cell<u64>,
 }
+
+/// A window that ended held on Roblox's human check: how long the one Roblox opens in its place has to show up.
+pub const OPENS_ITSELF_GRACE: Duration = Duration::from_secs(15);
+/// A client started this long before the held one ended may be that one already.
+pub const OPENS_ITSELF_BEFORE: Duration = Duration::from_secs(30);
 
 /// Servers found closed in one launch before Roblox is left to pick one for each account.
 pub const MAX_SERVER_SWAPS: usize = 3;
@@ -1357,6 +1365,47 @@ impl App {
         !self.same_game(current, target.place_id)
     }
 
+    /// Roblox's human check holds this window, at its join or at a move its game asked for.
+    pub(crate) fn held_on_check(&self, pid: i32) -> bool {
+        let logs = self.controller.logs.borrow();
+        logs.join_challenged_at(pid).is_some() || logs.in_game_check_at(pid).is_some()
+    }
+
+    /// A window ended held on Roblox's human check and nobody closed it: once the check is solved, Roblox may close it and
+    /// open one of its own. That one is the same launch's, so it is waited for (OPENS_ITSELF_GRACE) before the end counts.
+    /// `players`: the clients running now; those older than OPENS_ITSELF_BEFORE are somebody else's.
+    pub(crate) fn wait_opens_itself(&self, launch: &Rc<PendingLaunch>, players: &[roblox_processes::PlayerProcess], now: Stamp) {
+        let claimed = running_pids(self);
+        let started = |p: &roblox_processes::PlayerProcess| win_kit::filetime_to_stamp(p.created);
+        let (new, old): (Vec<_>, Vec<_>) = players
+            .iter()
+            .partition(|p| p.created > 0 && !claimed.contains(&p.pid) && now.secs_since(started(p)) <= secs(OPENS_ITSELF_BEFORE));
+        // (What its log says from its own start on counts.)
+        let since = new.iter().map(|p| started(p)).min().map_or(now, |at| at.min(now));
+        log::note(&format!("Launch: account {}'s window ended on Roblox's human check; one Roblox opens in its place is waited for.", short(launch.account_id)));
+        launch.started_at.set(since);
+        set_by(&mut self.launching.opens_itself.borrow_mut(), launch, old.iter().map(|p| p.pid).collect());
+        add_launch(&mut self.rejoin.check_held.borrow_mut(), launch);
+        self.steps_opens_itself(launch, since);
+    }
+
+    /// A client nobody has claimed, started since about `since`, that may be the account's own: Roblox opened it in place
+    /// of the window its check held. Which account it is shows once it joins; one that never says stops counting.
+    pub(crate) fn may_have_opened_itself(&self, account: &Account, since: Stamp, now: Stamp) -> bool {
+        let claimed = running_pids(self);
+        self.processes.last_players.borrow().as_ref().is_some_and(|(players, _)| {
+            players.iter().any(|p| {
+                let started = win_kit::filetime_to_stamp(p.created);
+                p.created > 0
+                    && !claimed.contains(&p.pid)
+                    && !roblox_processes::is_closing(p.pid)
+                    && since.secs_since(started) < secs(OPENS_ITSELF_BEFORE)
+                    && now.secs_since(started) < secs(PENDING_TIMEOUT)
+                    && self.claim_user_matches(p.pid, account)
+            })
+        })
+    }
+
     /// A window naming a launch's tracker id is that launch's and never another's; only one naming none goes by the
     /// order of starts. By order alone, a late launch and the next account's swapped windows, and a website window
     /// could be taken for a launch's.
@@ -1387,15 +1436,21 @@ impl App {
                     Some(h) => children_of(h.0),
                     None => Vec::new(),
                 };
+                // Opened by Roblox itself in place of one its check held: under a tracker id of its own, it may only be
+                // told by the account that joined in it.
+                let old = get_by(&self.launching.opens_itself.borrow(), &launch);
+                let owner = old.as_ref().and_then(|_| self.find_account(launch.account_id));
+                let is_owners = |p: i32| owner.as_ref().is_some_and(|o| o.user_id > 0 && self.controller.logs.borrow().user_id_of(p) == Some(o.user_id));
                 // (A tray copy left as it started ran before it, and takes its start: see PendingLaunch::tray_copies.)
                 let mut candidates: Vec<(bool, bool, i32)> = sorted_pids
                     .iter()
                     .copied()
                     .filter(|p| (!launch.before.contains(p) || launch.tray_copies.contains(p)) && !claimed.contains(p))
+                    .filter(|p| old.as_ref().is_none_or(|o| !o.contains(p)) && owner.as_ref().is_none_or(|o| self.claim_user_matches(*p, o)))
                     .filter(|p| has_window(*p))
                     .filter_map(|p| {
                         let t = tracker_of(p);
-                        may_be_launch_of(t.as_deref(), &launch)
+                        (may_be_launch_of(t.as_deref(), &launch) || is_owners(p))
                             .then(|| (is_launch_of(t.as_deref(), &launch) || launch.tray_copies.contains(&p), children.contains(&p), p))
                     })
                     .collect();
@@ -1411,6 +1466,9 @@ impl App {
                 }
                 remove_launch(&mut self.controller.pending.borrow_mut(), &launch);
                 remove_by(&mut self.launching.handed_over.borrow_mut(), &launch);
+                if remove_by(&mut self.launching.opens_itself.borrow_mut(), &launch).is_some() {
+                    remove_launch(&mut self.rejoin.check_held.borrow_mut(), &launch); // (a window of its own, held anew if it is)
+                }
                 let close_it = closing_remove(&self, &launch);
                 note_window(pid, &launch, if handed.is_some() { "handover" } else { "opened" }, now);
                 if close_it {
@@ -1443,11 +1501,15 @@ impl App {
             // Every new client quit without a game window: stop waiting. Unless Roblox's updater started since: the
             // updated client comes from it a while later, and dropping the launch left that window nobody's.
             for launch in pending(self) {
-                if let Some(new) = pids.iter().copied().find(|p| !launch.before.contains(p) && !claimed.contains(p)) {
+                let old = get_by(&self.launching.opens_itself.borrow(), &launch);
+                let itself = old.is_some();
+                let grace = if itself { OPENS_ITSELF_GRACE } else { super::controller::PENDING_GONE_GRACE };
+                let old = old.unwrap_or_default();
+                if let Some(new) = pids.iter().copied().find(|p| !launch.before.contains(p) && !claimed.contains(p) && !old.contains(p)) {
                     set_seen_alive(&self, &launch, now);
                     self.controller.pending_seen_pid.borrow_mut().insert(LaunchRef(launch.clone()), new);
                 } else if let Some(seen) = seen_alive(&self, &launch)
-                    && now.secs_since(seen) > secs(super::controller::PENDING_GONE_GRACE)
+                    && now.secs_since(seen) > secs(grace)
                 {
                     if updating(&launch) {
                         set_seen_alive(&self, &launch, now);
@@ -1462,6 +1524,12 @@ impl App {
                             ));
                         }
                         set_seen_alive(&self, &launch, now);
+                        continue;
+                    }
+                    // Roblox opened none in place of the one its check held: that window's end counts now.
+                    if itself {
+                        self.drop_pending(&launch, false);
+                        changed = true;
                         continue;
                     }
                     log::warn(&format!("Launch: account {}'s Roblox quit before its window came.", short(launch.account_id)));
