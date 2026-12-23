@@ -71,6 +71,11 @@ pub enum ToolEvent {
         id: u64,
         by: f32,
     },
+    /// Its window is about to be hidden (the page goes in its own way first), or stays after all.
+    Leave {
+        id: u64,
+        leaves: bool,
+    },
     Close {
         id: u64,
     },

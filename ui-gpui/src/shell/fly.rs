@@ -15,6 +15,7 @@ use std::time::Instant;
 use super::capsule::{self, Pill, Show};
 use super::launch_form::{self, Launch};
 use super::*;
+pub(super) use crate::motion::{Sp, button_down};
 
 /// Room kept at the window's edges: right of the rail, before the right edge, under the top edge, over the bar.
 const LEFT: f32 = RAIL + 16.;
@@ -57,37 +58,6 @@ pub(super) fn quiet() -> Hsla {
 pub(super) fn sm(a: f32, b: f32, v: f32) -> f32 {
     let v = clamp((v - a) / (b - a), 0., 1.);
     v * v * (3. - 2. * v)
-}
-
-/// Apple's spring (a duration and a bounce) as a thing with a speed: sent somewhere else it turns, it doesn't restart.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Sp {
-    pub x: f32,
-    pub to: f32,
-    pub v: f32,
-    d: f32,
-    b: f32,
-}
-
-impl Sp {
-    pub fn new(x: f32, d: f32, b: f32) -> Self {
-        Self { x, to: x, v: 0., d, b }
-    }
-    pub fn go(&mut self, to: f32, d: f32, b: f32) {
-        (self.to, self.d, self.b) = (to, d, b);
-    }
-    pub fn step(&mut self, dt: f32) {
-        let w = std::f32::consts::TAU / self.d;
-        let c = 2. * std::f32::consts::TAU * (1. - self.b) / self.d;
-        self.v += (-w * w * (self.x - self.to) - c * self.v) * dt;
-        self.x += self.v * dt;
-    }
-    fn still(&self) -> bool {
-        (self.x - self.to).abs() < 0.05 && self.v.abs() < 2.
-    }
-    pub fn snap(&mut self, x: f32) {
-        (self.x, self.to, self.v) = (x, x, 0.);
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -432,19 +402,6 @@ struct Press {
     seen: bool,
 }
 
-/// Whether the mouse's main button is down now, wherever the mouse is and whichever window is in front. A window is not
-/// told of a button let go over another one once the mouse is no longer its own (Alt+Tab, a prompt over everything).
-fn button_down() -> bool {
-    use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
-        WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON},
-    };
-    unsafe {
-        let main = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
-        GetAsyncKeyState(main as i32) < 0
-    }
-}
-
 /// What the left pill shows: the open windows, or a launch.
 type Shown = Option<std::rc::Rc<std::cell::RefCell<Launch>>>;
 
@@ -648,7 +605,7 @@ impl Fly {
                     // Held back at first; then it comes off and catches the mouse up.
                     if l > LET_GO {
                         b.free = true;
-                        b.lag = (Sp { x: dx / l * m - dx, to: 0., v: 0., d: 0.3, b: 0. }, Sp { x: dy / l * m - dy, to: 0., v: 0., d: 0.3, b: 0. });
+                        b.lag = (Sp::home(dx / l * m - dx, 0.3, 0.), Sp::home(dy / l * m - dy, 0.3, 0.));
                     } else {
                         (x, y) = (hx + dx / l * m, hy + dy / l * m);
                     }
@@ -761,7 +718,7 @@ impl Fly {
         b.w.go(hw, 0.3, 0.12);
         b.h.go(BAR_PILL_H, 0.3, 0.12);
         if b.free {
-            let lag = |x: f32| Sp { x, to: 0., v: 0., d: 0.28, b: 0.1 };
+            let lag = |x: f32| Sp::home(x, 0.28, 0.1);
             b.lag = (lag(b.x.x - (at.0 - b.grab.0)), lag(b.y.x - (at.1 - b.grab.1)));
         }
         true

@@ -52,6 +52,8 @@ pub struct Who {
     pub bad: bool,
     /// Being closed.
     pub off: bool,
+    /// How much of its face is there (it pops up as it comes).
+    pub pop: f32,
 }
 
 /// What the mouse is on.
@@ -112,6 +114,8 @@ pub struct Bar {
     pub reach: (f32, f32),
     /// Its window put somewhere else under it: how often, and where the bar's middle stood in it then.
     pub moves: (usize, f32),
+    /// How far it has come, and how it is carried.
+    pub now: super::life::Now,
 }
 
 /// The bar's widths, and where its middle stands (from the window's) as it is now.
@@ -231,20 +235,46 @@ fn mark(w: &Who) -> Hsla {
 fn player(w: &Who, k: f32) -> Div {
     let to = |a: f32, b: f32| a + (b - a) * k;
     let icon = w.icon.clone().filter(|_| !w.bad && !w.off);
-    div().relative().flex_none().h(px(FACE)).w(px(if icon.is_some() { to(FACE, FACE + BESIDE) } else { FACE })).when(!w.off && !w.bad, |d| d.child(div().absolute().left(px(-2.5)).top(px(-2.5)).size(px(FACE + 5.)).rounded_full().border_2().border_color(mark(w)))).child(portrait(w, FACE)).children(icon.map(|pic| {
-        let size = to(GAME, FACE);
-        div()
-            .absolute()
-            .left(px(to(14., BESIDE - 1.5)))
-            .top(px(to(13., -1.5)))
-            .size(px(size + 3.))
-            .rounded(px(size * 0.28 + 1.5))
-            .bg(rgb(0x121214))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(img(pic).size(px(size)).rounded(px(size * 0.28)).object_fit(ObjectFit::Cover))
-    }))
+    if w.pop < 0.999 || w.pop > 1.001 {
+        // (On its way it is its face alone, about its own middle; the icon comes on it at the end.)
+        let size = FACE * w.pop;
+        let ring = !w.off && !w.bad;
+        return div()
+            .relative()
+            .flex_none()
+            .h(px(FACE))
+            .w(px(if icon.is_some() { to(FACE, FACE + BESIDE) } else { FACE }))
+            .opacity((w.pop * 1.6).min(1.))
+            .child(
+                div()
+                    .absolute()
+                    .left(px((FACE - size) / 2.))
+                    .top(px((FACE - size) / 2.))
+                    .size(px(size))
+                    .when(ring, |d| d.child(div().absolute().inset(px(-2.5)).rounded_full().border_2().border_color(mark(w))))
+                    .child(portrait(w, size)),
+            )
+            .children(icon.map(|pic| gamed(pic, k, ((w.pop - 0.4) / 0.6).max(0.))));
+    }
+    div().relative().flex_none().h(px(FACE)).w(px(if icon.is_some() { to(FACE, FACE + BESIDE) } else { FACE })).when(!w.off && !w.bad, |d| d.child(div().absolute().left(px(-2.5)).top(px(-2.5)).size(px(FACE + 5.)).rounded_full().border_2().border_color(mark(w)))).child(portrait(w, FACE)).children(icon.map(|pic| gamed(pic, k, 1.)))
+}
+
+/// The game's icon on its player's face; `pop`: how much of it is there.
+fn gamed(pic: ImageSource, k: f32, pop: f32) -> Div {
+    let to = |a: f32, b: f32| a + (b - a) * k;
+    let whole = to(GAME, FACE) + 3.;
+    let (size, room) = (to(GAME, FACE) * pop, whole * pop);
+    div()
+        .absolute()
+        .left(px(to(14., BESIDE - 1.5) + (whole - room) / 2.))
+        .top(px(to(13., -1.5) + (whole - room) / 2.))
+        .size(px(room))
+        .rounded(px(size * 0.28 + 1.5))
+        .bg(rgb(0x121214))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(img(pic).size(px(size)).rounded(px(size * 0.28)).object_fit(ObjectFit::Cover))
 }
 
 /// The memory after its mark, as the app's status bar shows it.
@@ -301,6 +331,7 @@ fn cell(i: usize, w: Who, open: bool, over: &Option<Over>, p: f32, width: f32, t
         .relative()
         .h(px(FACE + 12.))
         .flex_none()
+        .when(w.pop < 1., |d| d.opacity(w.pop))
         .px(px(NEAR / 2. + 2. * flat))
         .when(i > 0, |d| d.ml(px(10. * flat)))
         .rounded_full()
@@ -480,13 +511,14 @@ fn question(a: Ask, tell: &Tell) -> Div {
         .child(pill("strip-yes", a.yes, tell, || Did::Yes).bg(rgb(0xc93b36)).hover(|d| d.bg(rgb(0xd94943))))
 }
 
-pub fn bar(b: Bar, s: Sizes, tell: Tell) -> impl IntoElement {
+pub fn bar(b: Bar, s: Sizes, tell: Tell, carry: impl FnOnce(Stateful<Div>) -> Stateful<Div>) -> impl IntoElement {
     let few = b.few();
     let bad = b.who.iter().filter(|w| w.bad).count();
     let (open, asking) = (b.open && !b.asking, b.asking);
     let empty = b.who.is_empty();
     let (pressed, rolled) = (tell.clone(), tell.clone());
     let (moves, stood) = b.moves;
+    let now = b.now;
     let inside = move |d: Stateful<Div>, w: f32, q: f32| {
         let p = if asking { 1. } else { ((w - s.rest) / (s.full - s.rest).max(1.)).clamp(0., 1.1) };
         let flat = p.clamp(0., 1.);
@@ -499,18 +531,23 @@ pub fn bar(b: Bar, s: Sizes, tell: Tell) -> impl IntoElement {
             Some(Over::Hide) => Some((b.names[2].clone(), false)),
             _ => None,
         };
+        // (As it comes it is drawn out from a drop; what is on it goes with its ends.)
+        let high = BAR * now.size;
+        let w = (BAR + (w - BAR) * now.drawn) * now.size;
         let head = |a: f32| {
             div().flex().items_center().opacity(a).text_size(px(T_SEC)).child(figures(b.head.clone(), 0.7, if b.lead.is_empty() { rgb(PLAYING).into() } else { on_glass(1.) })).when(bad > 0, |d| {
                 d.child(div().flex().flex_none().items_center().ml(px(14.)).gap(px(5.)).text_size(px(T_M)).text_color(red()).child(icon("alert", 15., red())).child(bad.to_string()))
             })
         };
-        let calm = if empty { 1. } else { (1. - p * 6.).clamp(0., 1.) };
+        let late = (1. - now.words) * 12.;
+        let calm = if empty { 1. } else { (1. - p * 6.).clamp(0., 1.) } * now.words;
         let slide = if empty { 0. } else { (s.cells - s.faces) * flat };
-        let words = (calm > 0.).then(|| line().left(px(PAD + s.faces + 8. + slide)).child(head(calm)));
-        let mark = empty.then(|| line().left(px(PAD + 4.)).child(icon(b.lead, 18., on_glass(0.7))));
+        let words = (calm > 0.).then(|| line().left(px(PAD + s.faces + 8. + slide - late)).child(head(calm)));
+        let mark = empty.then(|| line().left(px(PAD + 4.)).opacity(now.words).child(icon(b.lead, 18., on_glass(0.7))));
         // (The memory keeps standing there, and makes room for the buttons.)
         let ram = line()
-            .right(px(PAD + 8. + (KNOBS + 10. - 14.) * flat))
+            .right(px(PAD + 8. + (KNOBS + 10. - 14.) * flat - late))
+            .opacity(now.words)
             .text_size(px(T_M))
             .font_features(tnum())
             .child(match label.filter(|_| flat > 0.9) {
@@ -519,7 +556,7 @@ pub fn bar(b: Bar, s: Sizes, tell: Tell) -> impl IntoElement {
                 None if b.ram.is_empty() => div().into_any_element(),
                 None => memory(b.ram.clone()).into_any_element(),
             });
-        let ends = ((p - 0.78) / 0.22).clamp(0., 1.);
+        let ends = ((p - 0.78) / 0.22).clamp(0., 1.) * now.words;
         let tail = (ends > 0.).then(|| {
             line()
                 .right(px(PAD - 6.))
@@ -529,7 +566,7 @@ pub fn bar(b: Bar, s: Sizes, tell: Tell) -> impl IntoElement {
                 .child(knob("strip-hide", "x", Over::Hide, true, &tell, || Did::Hide))
         });
         let over = b.over.clone();
-        let ready = open && p > 0.9;
+        let ready = open && p > 0.9 && now.words > 0.9;
         let glass = b.drop.as_ref().filter(|_| ready).and_then(|(which, what)| Some(lens(*which, spot(what, &b.who, &s, few, from, w)?, over.is_some())));
         // (Over the glass, so that it stays where it is while the glass bends what is under it.)
         let shut = over.as_ref().filter(|_| ready).and_then(|what| {
@@ -548,10 +585,9 @@ pub fn bar(b: Bar, s: Sizes, tell: Tell) -> impl IntoElement {
             many(b.who, &s, open, &over, b.named.as_deref(), from, p, &tell)
         };
         let all = (q < 1.).then(|| div().absolute().inset_0().opacity(1. - q).child(who).children(mark).children(words).child(ram).children(tail).children(glass).children(shut));
-        d.w(px(w)).child(smoke_glass(BAR / 2.)).child(div().absolute().inset_0().rounded(px(BAR / 2.)).overflow_hidden().children(all).children((q > 0.).then(|| question(b.ask, &tell).opacity(q))))
+        d.w(px(w)).h(px(high)).child(smoke_drop(high / 2., now.tail, now.lift * 1.5)).child(div().absolute().inset_0().rounded(px(high / 2.)).overflow_hidden().children(all).children((q > 0.).then(|| question(b.ask, &tell).opacity(q))))
     };
-    let glass = div()
-        .id("strip")
+    let glass = carry(div().id("strip"))
         .relative()
         .h(px(BAR))
         .flex_none()
@@ -567,9 +603,9 @@ pub fn bar(b: Bar, s: Sizes, tell: Tell) -> impl IntoElement {
             })
         })
         .with_spring("strip-wide", SpringAnimation::new(BOUNCE_SOFT).to(s.now), move |d, w| {
-            d.child(Asked { asking, w, inside: Some(Box::new(inside)) }).w(px(w))
+            d.child(Asked { asking, w, inside: Some(Box::new(inside)) }).w(px((BAR + (w - BAR) * now.drawn) * now.size)).h(px(BAR * now.size))
         });
-    div().absolute().inset_0().flex().items_center().justify_center().child(div().relative().flex_none().child(glass).with_spring(("strip-aside", moves), if moves == 0 { SpringAnimation::new(BOUNCE_SOFT).to(s.dx) } else { SpringAnimation::new(BOUNCE_SOFT).to(s.dx).from(stood) }, |d, x| d.left(px(x))))
+    div().absolute().inset_0().flex().items_center().justify_center().child(div().relative().flex_none().child(glass).with_spring(("strip-aside", moves), if moves == 0 { SpringAnimation::new(BOUNCE_SOFT).to(s.dx) } else { SpringAnimation::new(BOUNCE_SOFT).to(s.dx).from(stood) }, move |d, x| d.left(px(x)).top(px(12. * (1. - now.size).max(0.)))))
 }
 
 /// The bar's inside, with how far the question has come in its place.

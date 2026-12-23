@@ -22,6 +22,7 @@ mod check;
 #[cfg(feature = "core")]
 pub use check::{mini_window_try, window_check};
 mod dialog;
+mod life;
 pub mod mini;
 mod overlay;
 mod panel;
@@ -91,6 +92,9 @@ pub fn on_event(pages: &mut Pages, i18n: &I18n, data: bk_base::events::ToolEvent
             if let Some(h) = pages.0.get(&id).copied() {
                 let _ = h.update(cx, |t, _, cx| {
                     t.seq = seq;
+                    if let Body::Mini(m) = &mut t.body {
+                        m.life.come(true);
+                    }
                     cx.notify();
                 });
             }
@@ -100,6 +104,16 @@ pub fn on_event(pages: &mut Pages, i18n: &I18n, data: bk_base::events::ToolEvent
                 let _ = h.update(cx, |t, _, cx| {
                     if let Body::Mini(m) = &mut t.body {
                         m.moved(by);
+                    }
+                    cx.notify();
+                });
+            }
+        }
+        ToolEvent::Leave { id, leaves } => {
+            if let Some(h) = pages.0.get(&id).copied() {
+                let _ = h.update(cx, |t, _, cx| {
+                    if let Body::Mini(m) = &mut t.body {
+                        if leaves { m.life.go() } else { m.life.come(false) }
                     }
                     cx.notify();
                 });
@@ -363,13 +377,18 @@ impl ToolPage {
 /// The title row's drag: moves the window once the pointer moved a few pixels with the button down (a click stays a
 /// click). `from` keeps where the button went down.
 pub fn drag_row(d: Stateful<Div>, link: Link, from: Rc<Cell<Option<Point<Pixels>>>>) -> Stateful<Div> {
+    drag_row_with(d, from, move |_| link.drag())
+}
+
+/// The same, with what the drag is.
+pub fn drag_row_with(d: Stateful<Div>, from: Rc<Cell<Option<Point<Pixels>>>>, drag: impl Fn(&mut App) + 'static) -> Stateful<Div> {
     let down = from.clone();
     d.on_mouse_down(MouseButton::Left, move |e, _, _| down.set(Some(e.position)))
         .on_mouse_up(MouseButton::Left, {
             let from = from.clone();
             move |_, _, _| from.set(None)
         })
-        .on_mouse_move(move |e: &MouseMoveEvent, _, _| {
+        .on_mouse_move(move |e: &MouseMoveEvent, _, cx| {
             let Some(at) = from.get() else { return };
             if e.pressed_button != Some(MouseButton::Left) {
                 from.set(None);
@@ -377,7 +396,7 @@ pub fn drag_row(d: Stateful<Div>, link: Link, from: Rc<Cell<Option<Point<Pixels>
             }
             if (f32::from(e.position.x - at.x)).abs() + (f32::from(e.position.y - at.y)).abs() >= 3. {
                 from.set(None);
-                link.drag();
+                drag(cx);
             }
         })
 }

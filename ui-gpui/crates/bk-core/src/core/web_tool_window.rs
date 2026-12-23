@@ -35,7 +35,7 @@ use windows_sys::Win32::{
         Input::KeyboardAndMouse::{ReleaseCapture, SetFocus},
         WindowsAndMessaging::{
             CS_DROPSHADOW, DefWindowProcW, GetClientRect, HTCAPTION, MA_ACTIVATE, SW_HIDE, SendMessageW, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE,
-            WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_NCLBUTTONDOWN, WM_QUERYENDSESSION, WM_SIZE,
+            WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_MOVING, WM_NCLBUTTONDOWN, WM_QUERYENDSESSION, WM_SIZE,
             WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_CONTROLPARENT, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
     },
@@ -107,6 +107,10 @@ pub trait WebTool: 'static {
     /// The page went: hidden, and made again on the next show.
     fn on_browser_failed(&self) {
         self.tool().browser_failed_base(self.type_name());
+    }
+    /// Windows is about to put the dragged window at `to`: where it goes instead.
+    fn on_moving(&self, to: Rect) -> Rect {
+        to
     }
     /// The person moved the window by its page (the move has ended).
     fn on_dragged(&self) {}
@@ -329,6 +333,12 @@ impl WebToolWindow {
             WM_DPICHANGED => {
                 owner.on_dpi_changed(((wparam >> 16) & 0xFFFF) as u32, win_form::suggested_rect(lparam));
                 Some(0)
+            }
+            WM_MOVING if lparam != 0 => {
+                // SAFETY: WM_MOVING's lparam is the RECT Windows is to use, ours to change for the message's time.
+                let to = unsafe { &mut *(lparam as *mut RECT) };
+                *to = owner.on_moving(Rect::from_win(to)).to_win();
+                Some(1)
             }
             WM_GETMINMAXINFO => {
                 win_form::apply_min_max(lparam, self.minimum_size.get(), self.maximum_size.get());
@@ -700,6 +710,14 @@ impl WebToolWindow {
         let id = self.page_id.get();
         if id != 0 {
             tool_page::moved(id, by);
+        }
+    }
+
+    /// The page is told that its window hides in a moment, or stays after all (ToolEvent::Leave).
+    pub fn page_leaves(&self, leaves: bool) {
+        let id = self.page_id.get();
+        if id != 0 {
+            tool_page::leaves(id, leaves);
         }
     }
 

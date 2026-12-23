@@ -271,6 +271,10 @@ impl App {
                     } else if let Err(ref e) = other {
                         log::note(&format!("Bot check: in-window solve failed ({e}); opening Bloxkeep's solve window."));
                     }
+                    // (Closed meanwhile, or another one opened by Roblox in its place: nothing left to solve.)
+                    if run_of(&app, id).is_none_or(|now| now.0 != pid) {
+                        return;
+                    }
                     if let Err(fail) = app.solve_bot_check(id).await {
                         let text = super::controller::error_text(&fail);
                         app.tell_check(id, &text, "captchaError");

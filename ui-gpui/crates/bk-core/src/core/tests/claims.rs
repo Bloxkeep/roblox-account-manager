@@ -264,6 +264,83 @@ pub async fn run(c: &mut Checks, dir: &str) {
     c.check("…nor for ever: past 7 minutes, given up whatever the updater does", !has(&app.controller.pending.borrow(), &stuck), ());
     reset(&app);
 
+    // Held on Roblox's human check, solved in its window: Roblox closes it and opens one itself, minutes after the start.
+    const CHECK: &str = r#"2026-12-17T06:08:37.212Z,3.212799,8c50,12 [DFLog::HttpTraceError] HttpResponse(#18 0x18404155bf8) time:379.0ms (net:378.9ms timeInRetryQueue:0.0ms)status:403  bodySize:82 url:{ "https://gamejoin.roblox.com/v1/join-game" } ip:128.116.97.3 external:0 numberOfTimesRetried:0 challengedByGcs"#;
+    let log_of = |pid: i32, lines: &[&str]| {
+        let mut tail = Tail::new("stand-in.log".into(), pid);
+        apply_text(&mut tail, &(lines.join("\n") + "\n"));
+        app.controller.logs.borrow_mut().tails.insert(pid, tail);
+    };
+    let joined = |user: i64| format!("2026-12-17T06:09:33.195Z,3.195143,34b8,6 [FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1818, join_time:1.2, universeid:9, referral_page:RequestGame, sid:b7b8b8e7-5ce4-470b-acd6-1d78d112fe42, clienttime:1.2, userid:{user},");
+    let client = |pid: i32, ago: f64| roblox_processes::PlayerProcess { pid, created: crate::core::win_kit::stamp_to_filetime(Stamp::utc_now().plus_secs(-ago)), ..Default::default() };
+    let failed = || app.launch_steps_dto().and_then(|s| s.rows[0].failed.clone());
+    // What the process check does with a window that ended on the check (track_processes).
+    let ends_on_check = |l: &Rc<PendingLaunch>, players: &[roblox_processes::PlayerProcess]| {
+        reset(&app);
+        app.launching.handed_over.borrow_mut().clear();
+        app.steps_begin(Stamp::utc_now(), None, Some(1818), [a].into_iter());
+        app.steps_turn(a, Stamp::utc_now());
+        app.steps_started(l);
+        app.controller.pending.borrow_mut().push(l.clone());
+        app.launching.handed_over.borrow_mut().push((l.clone(), (6001, None)));
+        app.controller.pending_seen_alive.borrow_mut().insert(LaunchRef(l.clone()), Stamp::utc_now());
+        app.wait_opens_itself(l, players, Stamp::utc_now());
+    };
+    let seen_ago = |l: &Rc<PendingLaunch>, ago: f64| {
+        app.controller.pending_seen_alive.borrow_mut().insert(LaunchRef(l.clone()), Stamp::utc_now().plus_secs(-ago));
+    };
+    log_of(6001, &["2026-12-17T06:08:36.000Z,2.0,484c,6 [FLog::SingleSurfaceApp] launchUGCGameInternal", CHECK]);
+    c.check("a window held on Roblox's human check is known as one", app.held_on_check(6001) && !app.held_on_check(6002), ());
+    let l = launch(a, 300.0, FIRST, None);
+    ends_on_check(&l, &[client(6009, 900.0)]);
+    seen_ago(&l, 10.0);
+    claim(&[(6009, Some(""))]);
+    expire(false);
+    c.check("held on the check for minutes, its window ended: the one Roblox opens itself is waited for", has(&app.controller.pending.borrow(), &l) && failed().is_none(), failed());
+    c.check("…a window open since before is not taken for it", window(&app, a) == 0, window(&app, a));
+    claim(&[(6009, Some("")), (6002, Some(FIRST))]);
+    c.check("…its new window is the account's, and the form goes on", window(&app, a) == 6002 && failed().is_none() && !app.rejoin.check_held.borrow().iter().any(|x| Rc::ptr_eq(x, &l)), window(&app, a));
+    // Under a tracker id of its own: told by who joined in it.
+    let l = launch(a, 300.0, FIRST, None);
+    ends_on_check(&l, &[]);
+    log_of(6003, &[&joined(32)]);
+    claim(&[(6003, Some("999999999999"))]);
+    c.check("…another account's window is not taken", window(&app, a) == 0, window(&app, a));
+    claim(&[(6003, Some(""))]);
+    c.check("…nor one naming no tracker id", window(&app, a) == 0, window(&app, a));
+    log_of(6004, &[&joined(31)]);
+    claim(&[(6004, Some("999999999999"))]);
+    c.check("…the account's own is, whatever its tracker id", window(&app, a) == 6004 && failed().is_none(), window(&app, a));
+    // Already there as the held one ended: what its log said since its own start counts.
+    let l = launch(a, 300.0, FIRST, None);
+    ends_on_check(&l, &[client(6005, 6.0)]);
+    let since = Stamp::utc_now().secs_since(l.started_at.get());
+    c.check("…started before the held one ended: counted from its own start", (5.0..8.0).contains(&since), since);
+    // None came: the end counts, and the account waits for Roblox to let it in.
+    app.update_account(a, |x| { x.auto_rejoin = true; x.cookie = "c".into(); });
+    let l = launch(a, 300.0, FIRST, None);
+    ends_on_check(&l, &[]);
+    seen_ago(&l, 16.0);
+    claim(&[]);
+    c.check("…none came: said closed, and the account waits for Roblox's check", failed().as_deref() == Some("closed") && !has(&app.controller.pending.borrow(), &l) && app.rejoin.check_waits.borrow().contains_key(&a), failed());
+    // Later than that: no second window is opened for it, and the form follows it in once it says whose it is.
+    let owner = app.find_account(a).expect("seeded");
+    let at = Stamp::utc_now();
+    *app.processes.last_players.borrow_mut() = Some((vec![client(6006, 1.0)], at));
+    c.check("a client that came later, not yet known: it may be the account's", app.may_have_opened_itself(&owner, at, at), ());
+    log_of(6006, &[&joined(32)]);
+    c.check("…another account's is not", !app.may_have_opened_itself(&owner, at, at), ());
+    *app.processes.last_players.borrow_mut() = Some((vec![client(6007, 600.0)], at));
+    c.check("…nor one from long before", !app.may_have_opened_itself(&owner, at, at), ());
+    log_of(6008, &[&joined(31)]);
+    let adopted = app.adopt_windows_opened_elsewhere(&[client(6008, 3.0)]);
+    c.check("…once it joined it is the account's, and the form follows it", adopted && window(&app, a) == 6008 && failed().is_none(), failed());
+    *app.processes.last_players.borrow_mut() = None;
+    app.rejoin.check_waits.borrow_mut().clear();
+    app.controller.logs.borrow_mut().tails.clear();
+    app.launching.handed_over.borrow_mut().clear();
+    reset(&app);
+
     // Which client handed its launch to the updater, by its log.
     const UPDATE_START: &str = r#"2026-10-30T04:53:44.774Z,0.774840,9b3c,6,Info [FLog::UpdateController] Update thread: start ""C:\Users\A\AppData\Local\Roblox\Versions\version-1\RobloxPlayerInstaller.exe" roblox-player:1+launchmode:play+gameinfo:TICKET+launchtime:1+browsertrackerid:111111111111""#;
     const BACKGROUND: &str = "2026-10-30T04:53:44.770Z,0.770000,9b3c,6,Info [FLog::UpdateController] Update mode is chosen as BACKGROUND. Telemetry sent";

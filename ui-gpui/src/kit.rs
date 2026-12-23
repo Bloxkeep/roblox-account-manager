@@ -156,20 +156,28 @@ pub fn menu_glass(radius: f32) -> AnyElement {
 /// Smoked glass for white words, in a window of its own that lets what is behind it through: near black, clearing
 /// towards its foot. It draws nothing of what is behind it, so a game running there costs it nothing.
 pub fn smoke_glass(radius: f32) -> AnyElement {
+    smoke_drop(radius, (0., 0.), 0.)
+}
+
+/// The same being carried: `tail`: how far its glass trails behind it, drawn out as a drop is; `lift`: how much it has
+/// swelled, taken hold of (0 to 1).
+pub fn smoke_drop(radius: f32, tail: (f32, f32), lift: f32) -> AnyElement {
     canvas(|_, _, _| {}, move |b, _, window, _| {
         let (x, y) = (f32::from(b.center().x), f32::from(b.center().y));
         let (hw, hh) = (f32::from(b.size.width) / 2., f32::from(b.size.height) / 2.);
         if hw <= 0. || hh <= 0. {
             return;
         }
+        let (hw, hh) = (hw + lift, hh + lift);
+        let far = tail.0.abs().max(tail.1.abs() * 3.);
         let look = DropLook {
             at: [x, y],
             half_size: [hw, hh],
-            rest_at: [x, y],
-            rest_half: [0.01, 0.01],
+            rest_at: [x + tail.0, y + tail.1],
+            rest_half: [(hw - tail.0.abs() - tail.1.abs() * 2.5).max(hh * 0.5), hh],
             tint: [0., 0., 0., 1.],
-            radius: radius.min(hw).min(hh),
-            neck: 0.,
+            radius: (radius + lift).min(hw).min(hh),
+            neck: if far < 0.3 { 0. } else { 0.02 + 24. * (tail.1.abs() / 4.).min(1.) },
             unit: 1.,
             open: 1.,
             off: 0.42,
@@ -177,7 +185,7 @@ pub fn smoke_glass(radius: f32) -> AnyElement {
             day: 0.,
             glass: 2.,
         };
-        window.paint_drop(b.dilate(px(18.)), look)
+        window.paint_drop(b.dilate(px(18. + far)), look)
     })
     .absolute()
     .inset_0()

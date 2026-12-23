@@ -37,6 +37,8 @@ const GAP: i32 = 16;
 const NEAR: i32 = 60;
 /// The width of the window it was before it was a bar, which a place kept then is the corner of.
 const LIST_WIDTH: i32 = 300;
+/// How long the bar takes to go before its window is hidden (toolpage/life.rs).
+const GOES: u32 = 360;
 
 thread_local! {
     static CURRENT: RefCell<Weak<MiniWindow>> = RefCell::new(Weak::new());
@@ -57,6 +59,11 @@ pub struct MiniWindow {
     at: Cell<Point>,
     /// The bar in the window, as the page last said it: its middle from the window's, and its width.
     shape: Cell<(f32, f32)>,
+    /// Hidden already for everyone but the eye: its bar is still going.
+    leaving: Cell<bool>,
+    goes: Timer,
+    /// While it is dragged: where the mouse took hold of it, from the window's corner.
+    grip: Cell<Option<(i32, i32)>>,
     /// Dismissed, or its page couldn't start.
     pub on_dismissed: RefCell<Option<Box<dyn Fn()>>>,
     /// On screen (its page has drawn).
@@ -76,6 +83,9 @@ impl MiniWindow {
             page: Cell::new(PAGE),
             at: Cell::new(Point::new(0, 0)),
             shape: Cell::new((0., 0.)),
+            leaving: Cell::new(false),
+            goes: Timer::new(GOES),
+            grip: Cell::new(None),
             on_dismissed: RefCell::new(None),
             on_shown: RefCell::new(None),
         });
@@ -87,6 +97,12 @@ impl MiniWindow {
         me.timer.on_tick(move || {
             if let Some(m) = w.upgrade() {
                 m.tick();
+            }
+        });
+        let w = Rc::downgrade(&me);
+        me.goes.on_tick(move || {
+            if let Some(m) = w.upgrade() {
+                m.gone();
             }
         });
         CURRENT.with(|c| *c.borrow_mut() = Rc::downgrade(&me));
@@ -110,7 +126,15 @@ impl MiniWindow {
     }
 
     pub fn visible(&self) -> bool {
-        self.tool.visible()
+        self.tool.visible() && !self.leaving.get()
+    }
+
+    /// Its bar has gone: the window too.
+    fn gone(&self) {
+        self.goes.stop();
+        if self.leaving.replace(false) {
+            self.tool.hide();
+        }
     }
 
     /// `activate`: false when reopened at start, so the lock screen keeps the keyboard.
@@ -120,6 +144,13 @@ impl MiniWindow {
             let was_open = std::mem::replace(&mut prefs::lock().mini_open, true);
             prefs::save();
             if me.tool.visible() {
+                if me.leaving.replace(false) {
+                    me.goes.stop();
+                    me.tool.page_leaves(false);
+                    if let Some(f) = me.on_shown.borrow().as_ref() {
+                        f();
+                    }
+                }
                 me.push();
                 if activate {
                     log::note("Mini window: brought to the front (already open).");
@@ -154,6 +185,9 @@ impl MiniWindow {
 
     /// Hidden at the person's request (✕, Esc, Alt+F4, the page's button); forgotten as open, unlike the app's exit.
     pub fn dismiss(&self) {
+        if self.leaving.get() {
+            return;
+        }
         let was_showing = self.showing.replace(false);
         if !self.tool.visible() {
             // Closed while still opening (its page not drawn yet): open() had already noted it open, so the next
@@ -167,7 +201,9 @@ impl MiniWindow {
         self.save_bounds();
         prefs::lock().mini_open = false;
         prefs::save();
-        self.tool.hide();
+        self.leaving.set(true);
+        self.tool.page_leaves(true);
+        self.goes.start();
         log::note("Mini window: hidden by the person.");
         if let Some(f) = self.on_dismissed.borrow().as_ref() {
             f();
@@ -269,6 +305,20 @@ impl MiniWindow {
         self.tool.set_location(to.location());
         self.tool.set_bounds(to);
         self.cut();
+    }
+
+    /// The bar's middle and top on the screen with the window there.
+    fn bar_at(&self, window: Rect) -> Point {
+        let scale = self.tool.scale_now();
+        Point::new(window.x + window.width / 2 + (self.shape.get().0 * scale).round() as i32, window.y + px(ROOM, scale))
+    }
+
+    /// The nearest place where the bar's middle and all its height are on a screen.
+    fn kept_on(&self, bar: Point) -> Point {
+        let scale = self.tool.scale_now();
+        let area = win_form::screen_from_point(bar).working_area;
+        let near = px(NEAR, scale);
+        Point::new(bar.x.clamp(area.left() + near, area.right() - near), bar.y.clamp(area.top(), area.bottom() - px(BAR, scale)))
     }
 
     /// Only the bar takes clicks.
@@ -398,16 +448,29 @@ impl WebTool for MiniWindow {
         }
     }
 
+    /// Carried, it stops at the screen's edges as it would stand there put down: it never jumps back afterwards.
+    fn on_moving(&self, to: Rect) -> Rect {
+        let mouse = win_form::cursor_position();
+        // (From the mouse, not from `to`, which goes on from wherever it was last held back.)
+        let grip = self.grip.get().unwrap_or_else(|| {
+            let grip = (mouse.x - to.x, mouse.y - to.y);
+            self.grip.set(Some(grip));
+            grip
+        });
+        let to = Rect::new(mouse.x - grip.0, mouse.y - grip.1, to.width, to.height);
+        let bar = self.bar_at(to);
+        let at = self.kept_on(bar);
+        Rect::new(to.x + at.x - bar.x, to.y + at.y - bar.y, to.width, to.height)
+    }
+
     /// Put down: the window is laid round the bar where it now stands (an open bar near an edge stands beside its middle),
     /// its middle on a screen and all its height.
     fn on_dragged(&self) {
+        self.grip.set(None);
         let b = self.tool.bounds();
         let scale = self.tool.scale_now();
         let was = b.x + b.width / 2;
-        let bar = Point::new(was + (self.shape.get().0 * scale).round() as i32, b.y + px(ROOM, scale));
-        let area = win_form::screen_from_point(bar).working_area;
-        let near = px(NEAR, scale);
-        self.at.set(Point::new(bar.x.clamp(area.left() + near, area.right() - near), bar.y.clamp(area.top(), area.bottom() - px(BAR, scale))));
+        self.at.set(self.kept_on(self.bar_at(b)));
         let by = (self.at.get().x - was) as f32 / scale;
         let (x, w) = self.shape.get();
         self.shape.set((x - by, w));
@@ -455,7 +518,9 @@ impl WebTool for MiniWindow {
     }
 
     fn on_browser_failed(&self) {
-        let shown = self.tool.visible();
+        let shown = self.visible();
+        self.leaving.set(false);
+        self.goes.stop();
         self.tool.browser_failed_base(self.type_name());
         if shown {
             log::note("Mini window: opened again after its page crashed.");
@@ -480,6 +545,7 @@ impl WebTool for MiniWindow {
         // Closed for the exit (not dismissed): its place is kept, and it comes back next start if it was open.
         self.save_bounds();
         self.timer.dispose();
+        self.goes.dispose();
     }
 }
 

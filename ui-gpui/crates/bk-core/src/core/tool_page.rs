@@ -99,6 +99,11 @@ pub fn moved(id: u64, by: f32) {
     post(ToolEvent::Moved { id, by });
 }
 
+/// The host hides its window in a moment, or keeps it after all (see ToolEvent::Leave).
+pub fn leaves(id: u64, leaves: bool) {
+    post(ToolEvent::Leave { id, leaves });
+}
+
 /// Page `id` goes (its window with it).
 pub fn close(id: u64) {
     post(ToolEvent::Close { id });

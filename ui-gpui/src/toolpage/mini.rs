@@ -17,7 +17,7 @@ use gpui_kit::{prelude::*, *};
 use bk_base::events::{MiniRow, MiniView};
 
 use super::{
-    Body, ToolPage, drag_row, mb,
+    Body, ToolPage, drag_row_with, life::{self, Life}, mb,
     strip::{self, Ask, Bar, Did, Over, Who},
 };
 use crate::theme::*;
@@ -59,6 +59,8 @@ pub struct Mini {
     /// The bar's part of the window as it will rest, and as the core was last told.
     shape: Cell<Shape>,
     told: Cell<Shape>,
+    /// How it comes, goes and is carried.
+    pub life: Life,
     /// How often its window was put somewhere else under it, and where the bar's middle stood in it then.
     pub moves: (usize, f32),
 }
@@ -83,6 +85,7 @@ impl Mini {
             want: Rc::new(Cell::new((0., 0.))),
             shape: Cell::new((0., 0.)),
             told: Cell::new((0., 0.)),
+            life: Life::new(),
             moves: (0, 0.),
         };
         m.set(data);
@@ -146,6 +149,7 @@ impl Mini {
     #[cfg(feature = "shot")]
     pub fn stand(&mut self, open: bool, asking: bool) {
         (self.open, self.asking) = (open, asking);
+        self.life.settle();
     }
 }
 
@@ -182,6 +186,9 @@ pub fn key(t: &mut ToolPage, key: &str, cx: &mut Context<ToolPage>) -> bool {
 fn did(t: &mut ToolPage, what: Did, cx: &mut Context<ToolPage>) {
     let link = t.link;
     let Some(m) = mini(t) else { return };
+    if !m.life.here() {
+        return;
+    }
     match what {
         Did::Press if m.asking => return,
         Did::Press if m.open => m.shut(),
@@ -288,6 +295,49 @@ fn reach(window: &Window) -> (f32, f32) {
     }
 }
 
+/// Where the window stands on the screen, in its own pixels.
+fn place(window: &Window) -> Option<(f32, f32)> {
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{GetParent, GetWindowRect},
+    };
+    let h = crate::hwnd_of(window)?;
+    // SAFETY: a plain query of our own window into a struct on the stack.
+    unsafe {
+        let mut r = std::mem::zeroed();
+        (GetWindowRect(GetParent(h as HWND), &mut r) != 0).then(|| (r.left as f32 / window.scale_factor(), r.top as f32 / window.scale_factor()))
+    }
+}
+
+/// Its check carries it without a mouse button.
+#[cfg(feature = "core")]
+pub static CARRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn still_held() -> bool {
+    #[cfg(feature = "core")]
+    if CARRIED.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    crate::motion::button_down()
+}
+
+/// Its motion on to this frame, the next one asked for while there is any.
+fn live(m: &mut Mini, window: &mut Window, cx: &App) {
+    if cx.reduce_motion() {
+        m.life.let_go();
+        m.life.settle();
+        return;
+    }
+    // (The button itself says it was let go: the page is told nothing while Windows moves its window.)
+    if m.life.held() && !still_held() {
+        m.life.let_go();
+    }
+    let ids: Vec<String> = m.clients().iter().map(|c| c.id.clone()).collect();
+    if m.life.step(&ids, || place(window)) {
+        window.request_animation_frame();
+    }
+}
+
 /// Tells the core which part of the window is the bar's: at once when it takes more, once it rests when it takes less.
 fn tell_shape(t: &ToolPage, m: &Mini, now: Shape, cx: &mut Context<ToolPage>) {
     if m.shape.replace(now) == now {
@@ -323,7 +373,11 @@ fn tell_shape(t: &ToolPage, m: &Mini, now: Shape, cx: &mut Context<ToolPage>) {
 #[cfg(feature = "core")]
 pub static DRAWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> AnyElement {
+pub fn render(t: &mut ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> AnyElement {
+    if let Some(m) = mini(t) {
+        live(m, window, cx);
+    }
+    let t = &*t;
     let Body::Mini(m) = &t.body else { return div().into_any_element() };
     #[cfg(feature = "core")]
     DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -350,6 +404,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
             let off = m.closing.contains_key(&c.id);
             Who {
                 id: c.id.clone(),
+                pop: m.life.pop(&c.id),
                 face: c.avatar_url.as_deref().filter(|_| pictures).and_then(|url| crate::images::pic_sq(url, 28., cx)),
                 icon: c.icon_url.as_deref().filter(|_| pictures).and_then(|url| crate::images::pic_sq(url, 28., cx)),
                 hue: hues.get(&c.game).copied().unwrap_or(250.),
@@ -377,16 +432,32 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
         names: [t.t("tray.open"), t.t("sys.closeAll"), t.t("mini.hide")],
         reach: reach(window),
         moves: m.moves,
+        now: m.life.now(),
     };
     let s = b.sizes(window);
     m.last.set(clients.len() - s.seen.min(clients.len()));
     m.want.set((s.window, strip::BAR + strip::ROOM * 2.));
-    tell_shape(t, m, (s.dx, s.now), cx);
+    // (Room for the glass that trails behind it.)
+    tell_shape(t, m, (s.dx, s.now + if m.life.held() { life::TAIL.0 * 2. } else { 0. }), cx);
     let page = cx.entity().downgrade();
+    let carry = {
+        let (page, link) = (page.clone(), t.link);
+        move |cx: &mut App| {
+            let _ = page.update(cx, |t, cx| {
+                if let Some(m) = mini(t).filter(|m| m.life.here()) {
+                    m.life.hold();
+                    link.drag();
+                }
+                cx.notify();
+            });
+        }
+    };
     let tell: strip::Tell = Rc::new(move |what, _, cx| {
         let _ = page.update(cx, |t, cx| did(t, what, cx));
     });
-    drag_row(div().id("mini"), t.link, m.from.clone()).size_full().relative().text_color(c(WHITE)).child(strip::bar(b, s, tell)).into_any_element()
+    // (On the bar itself: it keeps the mouse from what is under it.)
+    let from = m.from.clone();
+    div().id("mini").size_full().relative().text_color(c(WHITE)).child(strip::bar(b, s, tell, move |d| drag_row_with(d, from, carry))).into_any_element()
 }
 
 /// BLOXKEEP_SHOT_STRIP=<a picture's file>: the bar over that picture, in place of the app, with the shot's accounts;

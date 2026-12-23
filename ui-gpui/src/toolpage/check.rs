@@ -146,6 +146,22 @@ fn post_move(child: isize, x: f32, y: f32, s: f32) {
     }
 }
 
+fn post_down(child: isize, x: f32, y: f32, s: f32) {
+    let l = (((y * s) as isize) << 16) | ((x * s) as isize & 0xFFFF);
+    // SAFETY: posted to our own face's window.
+    unsafe {
+        PostMessageW(child as HWND, WM_LBUTTONDOWN, 1, l);
+    }
+}
+
+fn post_held(child: isize, x: f32, y: f32, s: f32) {
+    let l = (((y * s) as isize) << 16) | ((x * s) as isize & 0xFFFF);
+    // SAFETY: posted to our own face's window.
+    unsafe {
+        PostMessageW(child as HWND, WM_MOUSEMOVE, 1, l);
+    }
+}
+
 fn post_click(child: isize, x: f32, y: f32, s: f32) {
     let l = (((y * s) as isize) << 16) | ((x * s) as isize & 0xFFFF);
     // SAFETY: posted to our own face's window.
@@ -677,7 +693,7 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
 /// The mini window as the app shows it (core/mini_window.rs), fed from `file` (a MiniView) in place of the core: what is
 /// clicked does nothing to Roblox. Ends when it is hidden, or after `seconds`. With BLOXKEEP_TRY_BEHIND=<picture> that
 /// picture stands behind it in a window of its own and what the screen shows there is written beside `file`, shut
-/// (<file>.shut.png) and open (<file>.open.png): how Windows puts the two together, which no picture of one window shows.
+/// (<file>.shut.png) and open (<file>.open.png), and its coming, being carried and going frame by frame: how Windows puts the two together, which no picture of one window shows.
 pub fn mini_window_try(file: PathBuf, assets: PathBuf, seconds: Option<u64>) {
     use crate::core::{gpui_host, mini_window::MiniWindow, win_form};
     use bk_base::events::{CoreEvent, MiniView};
@@ -718,8 +734,24 @@ pub fn mini_window_try(file: PathBuf, assets: PathBuf, seconds: Option<u64>) {
             let mini = MiniWindow::new(|| ());
             mini.open(false);
             let begun = std::time::Instant::now();
+            // Its coming, frame by frame: from the first picture it is in.
+            if let Some((x, y, w, h)) = under {
+                mini.send(view.clone());
+                while !mini.visible() && begun.elapsed().as_secs() < 20 {
+                    cx.background_executor().timer(Duration::from_millis(4)).await;
+                    mini.send(view.clone());
+                }
+                let mut film = Film::new((x + w - 520, y + h - 100, 520, 100));
+                for _ in 0..34 {
+                    film.take();
+                    cx.background_executor().timer(Duration::from_millis(26)).await;
+                }
+                film.save(&file.with_extension("comes.png"));
+            }
             let mut shown = false;
             let mut step = 0;
+            // (By hand: hidden, it comes back twice, so that its coming and going are seen; the third time it is over.)
+            let (mut hides, mut asked) = (0, begun);
             loop {
                 mini.send(view.clone());
                 cx.background_executor().timer(Duration::from_millis(500)).await;
@@ -789,10 +821,79 @@ pub fn mini_window_try(file: PathBuf, assets: PathBuf, seconds: Option<u64>) {
                         let half = (wide * k / 2.) as i32;
                         println!("moved: bar's middle from {stood} to {stands} (200 to the left), window {b:?}, bar {:?}", mini.bar());
                         println!("clicks are its own in the bar: {}, 40 px left of it: {}, 40 px right of it: {}", ours(stands), ours(stands - half - 40), ours(stands + half + 40));
+                        // Shut again and carried, as a hand carries it: off, round a corner, stopped and let go.
+                        let s = scale(face);
+                        let (cw, ch) = client(face);
+                        let (mid, wide) = mini.bar();
+                        post_click(face, cw as f32 / s / 2. + mid + wide / 2. - 190., ch as f32 / s / 2., s);
+                        cx.background_executor().timer(Duration::from_millis(1500)).await;
+                        let middle = cw as f32 / s / 2. + mini.bar().0;
+                        super::mini::CARRIED.store(true, std::sync::atomic::Ordering::Relaxed);
+                        post_down(face, middle, ch as f32 / s / 2., s);
+                        post_held(face, middle + 6., ch as f32 / s / 2., s);
+                        cx.background_executor().timer(Duration::from_millis(60)).await;
+                        let b = win_form::bounds(mini.handle());
+                        let mut film = Film::new((x + w - 1300, y, 1300, h));
+                        let drawn = || super::mini::DRAWN.swap(0, std::sync::atomic::Ordering::Relaxed);
+                        drawn();
+                        let began = std::time::Instant::now();
+                        let mut n = 0;
+                        while began.elapsed().as_millis() < 1300 {
+                            let t = began.elapsed().as_secs_f32();
+                            let ease = |a: f32| { let a = a.clamp(0., 1.); a * a * (3. - 2. * a) };
+                            let (go, back) = (ease(t / 0.55), ease((t - 0.6) / 0.4));
+                            let to = crate::core::win_kit::Point::new(b.x - (go * 620.) as i32 + (back * 260.) as i32, b.y - (back * 110.) as i32);
+                            win_form::set_location(mini.handle(), to);
+                            if n % 5 == 0 {
+                                film.take();
+                            }
+                            n += 1;
+                            if t > 1.0 && super::mini::CARRIED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                                // (Windows' own move keeps the button's release to itself.)
+                                crate::core::web_tool_window::WebTool::on_dragged(&*mini);
+                                break;
+                            }
+                            cx.background_executor().timer(Duration::from_millis(7)).await;
+                        }
+                        println!("carried: drawn {} times in a second, its window put {n} times", drawn());
+                        for _ in 0..8 {
+                            film.take();
+                            cx.background_executor().timer(Duration::from_millis(40)).await;
+                        }
+                        film.save(&file.with_extension("carried.png"));
+                        cx.background_executor().timer(Duration::from_millis(1500)).await;
+                        drawn();
+                        cx.background_executor().timer(Duration::from_millis(1000)).await;
+                        println!("put down: drawn {} times in a second", drawn());
+                        // And gone.
+                        let b = win_form::bounds(mini.handle());
+                        let mut film = Film::new((b.x + b.width / 2 + mini.bar().0 as i32 - 260, b.y - 9, 520, 100));
+                        mini.dismiss();
+                        let at = std::time::Instant::now();
+                        let mut hidden = None;
+                        for _ in 0..16 {
+                            film.take();
+                            cx.background_executor().timer(Duration::from_millis(26)).await;
+                            if hidden.is_none() && !crate::core::win_form::is_visible(mini.handle()) {
+                                hidden = Some(at.elapsed().as_millis());
+                            }
+                        }
+                        film.save(&file.with_extension("goes.png"));
+                        println!("gone: its window hidden after {hidden:?} ms");
+                        break;
                     }
                 }
-                if (shown && !mini.visible()) || seconds.is_some_and(|s| at > s as f32) || (!shown && at > 20.) {
+                if seconds.is_some_and(|s| at > s as f32) || (!shown && asked.elapsed().as_secs() > 20) {
                     break;
+                }
+                if shown && !mini.visible() {
+                    hides += 1;
+                    cx.background_executor().timer(Duration::from_millis(900)).await;
+                    if hides == 3 {
+                        break;
+                    }
+                    mini.open(false);
+                    (shown, asked) = (false, std::time::Instant::now());
                 }
             }
             println!("shown: {shown}");
@@ -823,8 +924,39 @@ fn under(pic: &std::path::Path, cx: &mut gpui_kit::App) -> (i32, i32, i32, i32) 
     (x, y, w, h)
 }
 
+/// Pictures of one place on the screen, one after another, under each other in one picture (only ever over the window
+/// `under` made).
+struct Film {
+    at: (i32, i32, i32, i32),
+    begun: std::time::Instant,
+    frames: Vec<(u128, Vec<u8>)>,
+}
+
+impl Film {
+    fn new(at: (i32, i32, i32, i32)) -> Film {
+        Film { at, begun: std::time::Instant::now(), frames: Vec::new() }
+    }
+    fn take(&mut self) {
+        self.frames.push((self.begun.elapsed().as_millis(), look(self.at)));
+    }
+    fn save(self, to: &std::path::Path) {
+        let (_, _, w, h) = self.at;
+        println!("{}: at {:?} ms", to.display(), self.frames.iter().map(|f| f.0).collect::<Vec<_>>());
+        let n = self.frames.len() as u32;
+        if let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32 * n, self.frames.into_iter().flat_map(|f| f.1).collect()) {
+            let _ = img.save(to);
+        }
+    }
+}
+
 /// What the screen shows there, as a picture (only ever over the window `under` made).
-fn grab((x, y, w, h): (i32, i32, i32, i32), to: &std::path::Path) {
+fn grab(at: (i32, i32, i32, i32), to: &std::path::Path) {
+    if let Some(img) = image::RgbaImage::from_raw(at.2 as u32, at.3 as u32, look(at)) {
+        let _ = img.save(to);
+    }
+}
+
+fn look((x, y, w, h): (i32, i32, i32, i32)) -> Vec<u8> {
     use windows_sys::Win32::Graphics::Gdi::{BitBlt, SRCCOPY};
     // SAFETY: a DIB of our own, filled from the screen and read back; everything freed after.
     unsafe {
@@ -845,8 +977,6 @@ fn grab((x, y, w, h): (i32, i32, i32, i32), to: &std::path::Path) {
             p.swap(0, 2);
             p[3] = 255;
         }
-        if let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32, rgba) {
-            let _ = img.save(to);
-        }
+        rgba
     }
 }

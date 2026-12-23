@@ -6,12 +6,15 @@
 // PORT: the C# made a job throw by setting `_maximised` (Settings' Maximise) to null, a NullReferenceException. Here the
 // same job (maximise_new_windows) is made to fail by holding its map borrowed, so its borrow panics; the error logged is
 // that panic. The steps are named by the code without C#'s "() => " (App::step).
-use std::path::Path;
+use std::{collections::HashSet, path::Path, rc::Rc};
 
 use super::rejoin::{no_network, quiet_app, seed_with};
 use super::{Checks, unlock};
-use crate::core::app::App;
-use crate::core::base::Stamp;
+use crate::core::app::{App, controller::PendingLaunch};
+use crate::core::base::{Stamp, new_guid};
+use crate::core::close_plan::{Cause, Then};
+use crate::core::game_target::GameTarget;
+use crate::core::roblox_log_watcher::{Tail, apply_text};
 use crate::core::prefs;
 
 /// One check in the tray: whether it panicked out, and the jobs that ran.
@@ -66,4 +69,33 @@ pub async fn run(c: &mut Checks, dir: &str) {
 
     let (thrown, ran) = tick(&app);
     c.check("the next check runs whole", thrown.is_none() && ran.iter().any(|r| r == "RunDueRejoin(now)"), &thrown);
+
+    // A window that ended five minutes after its start: its end counts at once, unless Roblox's human check held it (once
+    // solved, Roblox may open another in its place).
+    const START: &str = "2026-12-17T06:08:36.000Z,2.0,484c,6 [FLog::SingleSurfaceApp] launchUGCGameInternal\n";
+    const CHECK: &str = "2026-12-17T06:08:37.212Z,3.2,8c50,12 [DFLog::HttpTraceError] HttpResponse(#18 0x18404155bf8) time:379.0ms status:403  bodySize:82 url:{ \"https://gamejoin.roblox.com/v1/join-game\" } ip:128.116.97.3 external:0 numberOfTimesRetried:0 challengedByGcs\n";
+    let ends = |pid: i32, lines: String, asked: bool| {
+        let id = new_guid();
+        let launch = Rc::new(PendingLaunch::new(id, HashSet::new(), Stamp::utc_now().plus_secs(-300.0), Some(GameTarget::new(1818, None, None, None)), false, None));
+        let mut tail = Tail::new("stand-in.log".into(), pid);
+        apply_text(&mut tail, &lines);
+        app.controller.logs.borrow_mut().tails.insert(pid, tail);
+        app.controller.running.borrow_mut().insert(id, (pid, launch.clone()));
+        if asked {
+            app.ask_close(Some(id), pid, Cause::User, Then::StayClosed, false);
+        }
+        let _ = tick(&app);
+        let waited = app.controller.pending.borrow().iter().any(|l| Rc::ptr_eq(l, &launch)) && app.launching.opens_itself.borrow().iter().any(|(l, _)| Rc::ptr_eq(l, &launch));
+        let gone = !app.controller.running.borrow().contains_key(&id);
+        app.controller.pending.borrow_mut().clear();
+        app.launching.handed_over.borrow_mut().clear();
+        app.controller.tray_sweep.borrow_mut().clear();
+        (gone, waited)
+    };
+    let held = ends(777_000_001, format!("{START}{CHECK}"), false);
+    c.check("a window that ended on Roblox's human check: one Roblox opens itself is waited for", held == (true, true), held);
+    let plain = ends(777_000_003, START.into(), false);
+    c.check("…one no check held: its end counts at once", plain == (true, false), plain);
+    let closed = ends(777_000_005, format!("{START}{CHECK}"), true);
+    c.check("…nor one held that the person closed in Bloxkeep", closed == (true, false), closed);
 }

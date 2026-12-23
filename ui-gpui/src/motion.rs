@@ -346,6 +346,55 @@ pub fn fill_round(window: &mut Window, bounds: Bounds<Pixels>, radius: f32, colo
     window.paint_quad(fill(bounds, color).corner_radii(px(radius)));
 }
 
+/// Apple's spring (a duration and a bounce) as a thing with a speed: sent somewhere else it turns, it doesn't restart.
+#[derive(Clone, Copy, Debug)]
+pub struct Sp {
+    pub x: f32,
+    pub to: f32,
+    pub v: f32,
+    d: f32,
+    b: f32,
+}
+
+impl Sp {
+    pub fn new(x: f32, d: f32, b: f32) -> Self {
+        Self { x, to: x, v: 0., d, b }
+    }
+    /// On its way back to 0 from `x`.
+    pub fn home(x: f32, d: f32, b: f32) -> Self {
+        Self { x, to: 0., v: 0., d, b }
+    }
+    pub fn go(&mut self, to: f32, d: f32, b: f32) {
+        (self.to, self.d, self.b) = (to, d, b);
+    }
+    pub fn step(&mut self, dt: f32) {
+        let w = std::f32::consts::TAU / self.d;
+        let c = 2. * std::f32::consts::TAU * (1. - self.b) / self.d;
+        self.v += (-w * w * (self.x - self.to) - c * self.v) * dt;
+        self.x += self.v * dt;
+    }
+    pub fn still(&self) -> bool {
+        (self.x - self.to).abs() < 0.05 && self.v.abs() < 2.
+    }
+    pub fn snap(&mut self, x: f32) {
+        (self.x, self.to, self.v) = (x, x, 0.);
+    }
+}
+
+/// Whether the mouse's main button is down now, wherever the mouse is and whichever window is in front. A window is not
+/// told of a button let go over another one once the mouse is no longer its own (Alt+Tab, a prompt over everything).
+pub fn button_down() -> bool {
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
+        WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON},
+    };
+    // SAFETY: plain queries.
+    unsafe {
+        let main = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        GetAsyncKeyState(main as i32) < 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[::core::prelude::v1::test]
