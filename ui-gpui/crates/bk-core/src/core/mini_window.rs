@@ -1,8 +1,9 @@
-// MiniWindow.cs: a small always-on-top window listing the running accounts (status, name, game, RAM, Show and Close):
-// mini.html (ui/src/mini/MiniView.tsx) in the app's theme, the same chrome as a macro's panel (until 2026-11 hand-drawn
-// WinForms). It keeps working while the main window is in the tray (its own page, the shared browser profile). Esc or ✕
-// hides it; its place and height are kept in prefs' mini_window; its bottom edge sizes it. The page is let go 60 s
-// after it hides.
+// The mini window: one bar over everything that says how many accounts play and opens to them (its face:
+// ui-gpui/src/toolpage/mini.rs). It keeps working while the main window is in the tray. Esc or its cross hides it; where
+// it stands is kept in prefs' mini_window. The page is let go 60 s after it hides.
+//
+// The window is wider than the bar and see-through: the bar grows inside it. Only the bar's part of it is Windows' region
+// for it (`on_page_shape`); a click past that goes to what is behind.
 //
 // It lives on the windows thread; what it asks of the App goes through rt::post, and the App's answer comes back with
 // win_form::invoke to the one mini window (`current`).
@@ -13,22 +14,29 @@ use std::{
 };
 
 use bk_base::page_msg::{MiniAct, PageAct};
+use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
 
 use super::{
     app::App,
     base::Guid,
     log, prefs, rt,
+    themes::Color,
     web_tool_window::{WebTool, WebToolWindow, scale_at, scaled},
     win_form::{self, Timer},
     win_kit::{Point, Rect, Size, all_screens},
     window_report,
 };
 
-/// Its width and its heights in CSS pixels (the page's); the window is these times its monitor's scale.
-const PAGE_WIDTH: i32 = 300;
-const MIN_HEIGHT: i32 = 200;
-const DEFAULT_HEIGHT: i32 = 360;
+/// In the page's pixels (the window is these times its screen's scale): the window until the page says what it needs, the
+/// bar's height and the room above it (toolpage/strip.rs), how far from the screen's edges it first stands, and how near
+/// to them its middle may go.
+const PAGE: Size = Size { width: 1920, height: 82 };
+const BAR: i32 = 54;
+const ROOM: i32 = 14;
 const GAP: i32 = 16;
+const NEAR: i32 = 60;
+/// The width of the window it was before it was a bar, which a place kept then is the corner of.
+const LIST_WIDTH: i32 = 300;
 
 thread_local! {
     static CURRENT: RefCell<Weak<MiniWindow>> = RefCell::new(Weak::new());
@@ -43,8 +51,12 @@ pub struct MiniWindow {
     placed: Cell<bool>,
     /// What the page was last sent: the two-second refresh sends only a change.
     sent: RefCell<Option<bk_base::events::MiniView>>,
-    /// Its height in CSS pixels, as the person left it.
-    height: Cell<i32>,
+    /// The size the page needs.
+    page: Cell<Size>,
+    /// Where the middle of the window's width is on the screen, and the bar's top.
+    at: Cell<Point>,
+    /// The bar in the window, as the page last said it: its middle from the window's, and its width.
+    shape: Cell<(f32, f32)>,
     /// Dismissed, or its page couldn't start.
     pub on_dismissed: RefCell<Option<Box<dyn Fn()>>>,
     /// On screen (its page has drawn).
@@ -61,7 +73,9 @@ impl MiniWindow {
             failed: Cell::new(false),
             placed: Cell::new(false),
             sent: RefCell::new(None),
-            height: Cell::new(DEFAULT_HEIGHT),
+            page: Cell::new(PAGE),
+            at: Cell::new(Point::new(0, 0)),
+            shape: Cell::new((0., 0.)),
             on_dismissed: RefCell::new(None),
             on_shown: RefCell::new(None),
         });
@@ -82,6 +96,17 @@ impl MiniWindow {
     /// The mini window, on the windows thread.
     pub fn current() -> Option<Rc<MiniWindow>> {
         CURRENT.with(|c| c.borrow().upgrade())
+    }
+
+    /// Its window, its page's window, and the bar in it (its middle from the window's, its width): for its check.
+    pub fn handle(&self) -> isize {
+        self.tool.handle()
+    }
+    pub fn face(&self) -> isize {
+        self.tool.page_window()
+    }
+    pub fn bar(&self) -> (f32, f32) {
+        self.shape.get()
     }
 
     pub fn visible(&self) -> bool {
@@ -193,7 +218,7 @@ impl MiniWindow {
         });
     }
 
-    fn send(&self, message: bk_base::events::MiniView) {
+    pub fn send(&self, message: bk_base::events::MiniView) {
         if self.tool.is_disposed() || !self.tool.browser_ready() || (!self.tool.visible() && !self.showing.get()) {
             return;
         }
@@ -211,41 +236,17 @@ impl MiniWindow {
         }
     }
 
-    /// Only the height changes, between its least and the screen's.
-    fn limits(&self, scale: f32) {
-        let width = scaled(Size::new(PAGE_WIDTH, 1), scale).width;
-        self.tool.set_minimum_size(Size::default());
-        self.tool.set_maximum_size(Size::default());
-        self.tool.set_minimum_size(Size::new(width, scaled(Size::new(1, MIN_HEIGHT), scale).height));
-        // A maximum height of 0 isn't "any" to Windows' size limits: a huge one stands in.
-        self.tool.set_maximum_size(Size::new(width, 20000));
-    }
-
-    fn default_place(&self) -> Rect {
+    /// At the bottom right of the main screen (the page keeps the bar on the screen).
+    fn default_place(&self) -> Point {
         let area = win_form::primary_screen().working_area;
-        let size = scaled(Size::new(PAGE_WIDTH, self.height.get()), scale_at(area.location()));
-        let margin = scaled(Size::new(GAP, 1), scale_at(area.location())).width;
-        Rect::new(area.right() - size.width - margin, area.bottom() - size.height - margin, size.width, size.height)
+        let by = |n: i32| px(n, scale_at(area.location()));
+        Point::new(area.right() - by(GAP + NEAR), area.bottom() - by(GAP + BAR))
     }
 
-    /// The saved place (its height in CSS pixels), unless no screen shows its top any more (a monitor unplugged).
-    fn saved_place(&self) -> Option<Rect> {
-        let saved = prefs::lock().mini_window.clone()?;
-        let parts: Vec<&str> = saved.split(',').collect();
-        if parts.len() != 4 {
-            return None;
-        }
-        let x: i32 = parts[0].parse().ok()?;
-        let y: i32 = parts[1].parse().ok()?;
-        let h: i32 = parts[3].parse().ok()?;
-        if h <= 0 {
-            return None;
-        }
-        self.height.set(MIN_HEIGHT.max(h));
-        let size = scaled(Size::new(PAGE_WIDTH, self.height.get()), scale_at(Point::new(x, y)));
-        // The middle half of its title row must be somewhere it can be grabbed.
-        let grip = Rect::new(x + size.width / 4, y + 2, size.width / 2, 24);
-        if all_screens().iter().any(|s| win_form::intersects(s.working_area, grip)) { Some(Rect::new(x, y, size.width, size.height)) } else { None }
+    /// Where it was left, unless no screen shows that place any more (a monitor unplugged).
+    fn saved_place(&self) -> Option<Point> {
+        let at = kept_place(prefs::lock().mini_window.as_deref()?, |p| scale_at(p))?;
+        all_screens().iter().any(|s| win_form::intersects(s.working_area, Rect::new(at.x - 1, at.y, 2, px(BAR, scale_at(at))))).then_some(at)
     }
 
     /// Noted, not written: the callers save prefs once they are done.
@@ -253,9 +254,41 @@ impl MiniWindow {
         if !self.tool.visible() || !self.placed.get() {
             return;
         }
-        let b = self.tool.bounds();
-        self.height.set(MIN_HEIGHT.max((b.height as f32 / self.tool.scale_now()).round() as i32));
-        prefs::lock().mini_window = Some(format!("{},{},{},{}", b.x, b.y, PAGE_WIDTH, self.height.get()));
+        let at = self.at.get();
+        prefs::lock().mini_window = Some(format!("{},{},0,0", at.x, at.y));
+    }
+
+    /// The window round the place it stands at, at that screen's scale.
+    fn lay(&self) {
+        let at = self.at.get();
+        let scale = scale_at(at);
+        let size = scaled(self.page.get(), scale);
+        let to = Rect::new(at.x - size.width / 2, at.y - px(ROOM, scale), size.width, size.height);
+        // The place first, then the size: set together on a screen at another scale, Windows' scale change resized it
+        // again by the ratio (TrayWindow, 2026-10-30).
+        self.tool.set_location(to.location());
+        self.tool.set_bounds(to);
+        self.cut();
+    }
+
+    /// Only the bar takes clicks.
+    fn cut(&self) {
+        let h = self.tool.handle();
+        let (x, w) = self.shape.get();
+        if h == 0 || w <= 0. {
+            return;
+        }
+        let size = win_form::client_size(h);
+        let scale = self.tool.scale_now();
+        let half = ((w / 2. + ROOM as f32) * scale).ceil() as i32;
+        let mid = size.width / 2 + (x * scale).round() as i32;
+        // SAFETY: a region made here, taken over by Windows with the call (let go here when the call fails).
+        unsafe {
+            let rgn = CreateRoundRectRgn(mid - half, 0, mid + half + 1, size.height + 1, size.height, size.height);
+            if SetWindowRgn(h as _, rgn, 1) == 0 {
+                DeleteObject(rgn);
+            }
+        }
     }
 
     /// Shown where it was left (or at the bottom right of the main screen), once, while it opens.
@@ -264,16 +297,8 @@ impl MiniWindow {
             return;
         }
         self.showing.set(false);
-        let at = self.saved_place().unwrap_or_else(|| self.default_place());
-        let scale = scale_at(at.location());
-        self.limits(scale);
-        let area = win_form::screen_from_point(at.location()).working_area;
-        let size = Size::new(scaled(Size::new(PAGE_WIDTH, 1), scale).width, scaled(Size::new(1, self.height.get()), scale).height.min(area.height));
-        // The place first, then the size: set together on a screen at another scale, Windows' scale change resized it
-        // again by the ratio (TrayWindow, 2026-10-30).
-        let location = super::ui::inside(Rect::at(at.location(), size), area, 0);
-        self.tool.set_location(location);
-        self.tool.set_bounds(Rect::at(location, size));
+        self.at.set(self.saved_place().unwrap_or_else(|| self.default_place()));
+        self.lay();
         self.placed.set(true);
         self.tool.show();
         let activated = self.tool.activate_on_show();
@@ -292,6 +317,18 @@ impl MiniWindow {
 
 }
 
+fn px(css: i32, scale: f32) -> i32 {
+    (css as f32 * scale).round() as i32
+}
+
+/// A kept place: the bar's middle and top ("x,y,0,0"), or the corner of the list it was before (its height kept then).
+fn kept_place(kept: &str, scale: impl Fn(Point) -> f32) -> Option<Point> {
+    let n: Vec<i32> = kept.split(',').map(|v| v.trim().parse().ok()).collect::<Option<_>>()?;
+    let [x, y, _, h] = n[..] else { return None };
+    let at = Point::new(x, y);
+    Some(if h > 0 { Point::new(x + px(LIST_WIDTH / 2, scale(at)), y) } else { at })
+}
+
 impl WebTool for MiniWindow {
     fn tool(&self) -> &WebToolWindow {
         &self.tool
@@ -304,6 +341,18 @@ impl WebTool for MiniWindow {
     }
     fn starts_top_most(&self) -> bool {
         true
+    }
+    fn rounded(&self) -> bool {
+        false
+    }
+    fn shadow(&self) -> bool {
+        false
+    }
+    fn see_through(&self) -> bool {
+        true
+    }
+    fn backdrop(&self) -> Color {
+        Color::BLACK
     }
     fn keep_browser(&self) -> Duration {
         Duration::from_secs(60)
@@ -325,25 +374,45 @@ impl WebTool for MiniWindow {
         }
     }
 
-    /// The page has drawn: shown now, where it was left (or at the bottom right of the main screen).
-    fn on_page_size(&self, _css: Size, _pill: bool) {
+    /// The page has drawn: shown now, where it was left (or at the bottom right of the main screen), at the size it needs.
+    fn on_page_size(&self, css: Size, _pill: bool) {
+        let other = self.page.replace(css) != css;
+        if other && self.placed.get() {
+            self.lay();
+        }
         self.place_and_show();
     }
 
-    /// Moved to a screen with another scale: the same page size there (the base takes Windows' place).
-    fn on_dpi_changed(&self, new_dpi: u32, suggested: Rect) {
-        self.tool.dpi_changed_base(new_dpi, suggested);
-        let scale = new_dpi as f32 / 96.0;
-        self.limits(scale);
-        self.tool.set_size(scaled(Size::new(PAGE_WIDTH, self.height.get()), scale));
+    fn on_page_shape(&self, x: f32, w: f32) {
+        self.shape.set((x, w));
+        self.cut();
     }
 
+    /// Moved to a screen with another scale: the same page size there, round the same place.
+    fn on_dpi_changed(&self, _new_dpi: u32, suggested: Rect) {
+        self.tool.set_bounds(suggested);
+        if self.placed.get() {
+            self.at.set(Point::new(suggested.x + suggested.width / 2, suggested.y + px(ROOM, self.tool.scale_now())));
+            self.tool.set_size(scaled(self.page.get(), self.tool.scale_now()));
+            self.cut();
+        }
+    }
+
+    /// Put down: the window is laid round the bar where it now stands (an open bar near an edge stands beside its middle),
+    /// its middle on a screen and all its height.
     fn on_dragged(&self) {
-        self.save_bounds();
-        prefs::save();
-    }
-
-    fn on_resized(&self) {
+        let b = self.tool.bounds();
+        let scale = self.tool.scale_now();
+        let was = b.x + b.width / 2;
+        let bar = Point::new(was + (self.shape.get().0 * scale).round() as i32, b.y + px(ROOM, scale));
+        let area = win_form::screen_from_point(bar).working_area;
+        let near = px(NEAR, scale);
+        self.at.set(Point::new(bar.x.clamp(area.left() + near, area.right() - near), bar.y.clamp(area.top(), area.bottom() - px(BAR, scale))));
+        let by = (self.at.get().x - was) as f32 / scale;
+        let (x, w) = self.shape.get();
+        self.shape.set((x - by, w));
+        self.lay();
+        self.tool.page_moved(by);
         self.save_bounds();
         prefs::save();
     }
@@ -411,5 +480,21 @@ impl WebTool for MiniWindow {
         // Closed for the exit (not dismissed): its place is kept, and it comes back next start if it was open.
         self.save_bounds();
         self.timer.dispose();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_place_is_the_bars_middle_or_the_old_lists_corner() {
+        let at = |s: &str| kept_place(s, |_| 1.5).map(|p| (p.x, p.y));
+        assert_eq!(at("800,40,0,0"), Some((800, 40)));
+        assert_eq!(at("-1200,40,0,0"), Some((-1200, 40)));
+        assert_eq!(at("1000,200,300,360"), Some((1225, 200)));
+        for broken in ["", "1,2,3", "a,b,0,0", "1,2,3,4,5"] {
+            assert_eq!(at(broken), None, "{broken}");
+        }
     }
 }

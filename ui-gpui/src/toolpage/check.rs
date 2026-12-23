@@ -138,6 +138,14 @@ fn picture(h: isize, path: &PathBuf) -> Option<(f32, [u8; 4])> {
     }
 }
 
+fn post_move(child: isize, x: f32, y: f32, s: f32) {
+    let l = (((y * s) as isize) << 16) | ((x * s) as isize & 0xFFFF);
+    // SAFETY: posted to our own face's window.
+    unsafe {
+        PostMessageW(child as HWND, WM_MOUSEMOVE, 0, l);
+    }
+}
+
 fn post_click(child: isize, x: f32, y: f32, s: f32) {
     let l = (((y * s) as isize) << 16) | ((x * s) as isize & 0xFFFF);
     // SAFETY: posted to our own face's window.
@@ -145,6 +153,17 @@ fn post_click(child: isize, x: f32, y: f32, s: f32) {
         PostMessageW(child as HWND, WM_MOUSEMOVE, 0, l);
         PostMessageW(child as HWND, WM_LBUTTONDOWN, 1, l);
         PostMessageW(child as HWND, WM_LBUTTONUP, 0, l);
+    }
+}
+
+/// A notch of the wheel, away from the start.
+fn post_wheel(child: isize, x: f32, y: f32, s: f32) {
+    use windows_sys::Win32::{Foundation::POINT, Graphics::Gdi::ClientToScreen, UI::WindowsAndMessaging::WM_MOUSEWHEEL};
+    let mut at = POINT { x: (x * s) as i32, y: (y * s) as i32 };
+    // SAFETY: posted to our own face's window (a wheel message carries the screen's place).
+    unsafe {
+        ClientToScreen(child as HWND, &mut at);
+        PostMessageW(child as HWND, WM_MOUSEWHEEL, ((-120i16 as u16 as usize) << 16) as WPARAM, ((at.y as isize) << 16) | (at.x as isize & 0xFFFF));
     }
 }
 
@@ -234,11 +253,22 @@ fn cases() -> Vec<Case> {
             data: json!({ "unlocked": true, "robloxCount": 2, "askCloseAll": true, "language": "en", "clients": [
                 { "id": "a1", "name": "player_one", "game": "Blox Fruits", "pid": 11, "ramMb": 1180, "state": "game" },
                 { "id": "a2", "name": "second_alt", "game": "Pet Simulator 99", "pid": 12, "ramMb": 960, "state": "menu" }] }),
-            size: (300., 360.),
-            sized: false,
+            size: (1280., 82.),
+            sized: true,
             other_thread: false,
-            see_through: false,
-            poke: None,
+            see_through: true,
+            poke: Some((Poke::Key(0x1B), "hide")),
+        },
+        Case {
+            kind: "mini",
+            name: "mini-many",
+            data: json!({ "unlocked": true, "robloxCount": 30, "askCloseAll": true, "language": "en", "clients": (0..30).map(|i| json!(
+                { "id": format!("a{i}"), "name": format!("alt_{i}"), "game": "Blox Fruits", "pid": 100 + i, "ramMb": 900, "state": if i == 20 { "disconnected" } else { "game" } })).collect::<Vec<_>>() }),
+            size: (1280., 82.),
+            sized: true,
+            other_thread: false,
+            see_through: true,
+            poke: Some((Poke::Key(0x1B), "hide")),
         },
         Case {
             kind: "panel", name:"panel-paused",
@@ -360,12 +390,14 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
                 let mut child = 0isize;
                 let mut sizes: Vec<(i32, i32, i32, i32)> = Vec::new();
                 let mut acts: Vec<String> = Vec::new();
+                let shapes = std::cell::RefCell::new(Vec::<(f32, f32)>::new());
                 let read = |inbox: &Inbox, child: &mut isize, sizes: &mut Vec<(i32, i32, i32, i32)>, acts: &mut Vec<String>| {
                     for m in take(inbox) {
                         match m {
                             FromPage::Attached(c) => *child = c,
                             FromPage::Message(m) => match m {
                                 bk_base::page_msg::PageMsg::Size { w, h, vw, vh, .. } => sizes.push(tool_page::drawn(w, h, vw, vh)),
+                                bk_base::page_msg::PageMsg::Shape { x, w } => shapes.borrow_mut().push((x, w)),
                                 act @ bk_base::page_msg::PageMsg::Act(_) => {
                                     let v = serde_json::to_value(&act).unwrap_or_default();
                                     let what = v["args"]["what"].as_str().unwrap_or("");
@@ -418,7 +450,8 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
                         }
                         say(fits(&sizes), format!("given {gw}x{gh} (scale {s}); drawn again after {ms} ms: {:?}", sizes.last()), &mut lines);
                         let want = if case.kind == "dialog" { 460 } else if case.name == "panel-pill" { 260 } else { 360 };
-                        say(w == want, format!("as wide as its own design ({want}): {w}"), &mut lines);
+                        // (The mini window's: its bar, open, on either side of its middle.)
+                        say(if case.kind == "mini" { h == 82 && w >= 1280 } else { w == want }, format!("as wide as its own design ({want}): {w}"), &mut lines);
                     }
                 } else {
                     let (cw, chh) = client(parent);
@@ -497,6 +530,73 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
                     }
                     None => say(false, "no picture of the window".into(), &mut lines),
                 }
+                if case.kind == "mini" {
+                    // The bar in the middle of its window: pressed, it opens and says at once that it takes more; the
+                    // buttons at its end say what they do; pressed again, it says it takes less once it rests.
+                    let rest = shapes.borrow().last().copied().unwrap_or_default();
+                    let (w, h) = client(parent);
+                    let mid = (w as f32 / s / 2., h as f32 / s / 2.);
+                    let end = |x: f32| (mid.0 + rest.0 + rest.1 / 2. - x, mid.1);
+                    let (x, y) = end(24.);
+                    post_click(child, x, y, s);
+                    cx.background_executor().timer(Duration::from_millis(1200)).await;
+                    read(&inbox, &mut child, &mut sizes, &mut acts);
+                    let open = shapes.borrow().last().copied().unwrap_or_default();
+                    say(rest.1 > 100. && open.1 > rest.1 + 200., format!("pressed, the bar goes from {rest:?} to {open:?} (its middle, its width)"), &mut lines);
+                    say(open.1 < 1050., format!("no wider than with a few accounts: {}", open.1), &mut lines);
+                    let _ = picture(parent, &out.join(format!("{}-open.png", case.name)));
+                    if case.name == "mini-many" {
+                        // The wheel rolls the faces on; the one under the mouse is another then, and a click shows it.
+                        let first = (mid.0 + open.0 - open.1 / 2. + 32., mid.1);
+                        let mut shown = Vec::new();
+                        for turns in [0, 3, 40] {
+                            for _ in 0..turns {
+                                post_wheel(child, first.0, first.1, s);
+                            }
+                            cx.background_executor().timer(Duration::from_millis(700)).await;
+                            post_click(child, first.0, first.1, s);
+                            cx.background_executor().timer(Duration::from_millis(300)).await;
+                            for m in take(&inbox) {
+                                if let FromPage::Message(bk_base::page_msg::PageMsg::Act(bk_base::page_msg::PageAct::Mini(bk_base::page_msg::MiniAct::Show { id }))) = m {
+                                    shown.push(id);
+                                }
+                            }
+                        }
+                        // (The dropped one first; three notches are nine faces; and never past the last ones.)
+                        say(shown == ["a20", "a8", "a17"], format!("the first face clicked as the wheel turns: {shown:?}"), &mut lines);
+                        let _ = picture(parent, &out.join("mini-many-rolled.png"));
+                    }
+                    let right = mid.0 + open.0 + open.1 / 2.;
+                    acts.clear();
+                    for (from_end, what) in [(100., "open"), (28., "hide")] {
+                        post_click(child, right - from_end, mid.1, s);
+                        cx.background_executor().timer(Duration::from_millis(1100)).await;
+                        read(&inbox, &mut child, &mut sizes, &mut acts);
+                        say(acts.last().map(String::as_str) == Some(what), format!("its button {from_end} px from its end said {acts:?} (want {what:?})"), &mut lines);
+                        acts.clear();
+                    }
+                    let shut = shapes.borrow().last().copied().unwrap_or_default();
+                    say(shut == rest, format!("hidden, it is shut again: {shut:?}"), &mut lines);
+                    // (Open, then everything closed: asked in the bar first.)
+                    post_click(child, x, y, s);
+                    cx.background_executor().timer(Duration::from_millis(1100)).await;
+                    post_click(child, right - 64., mid.1, s);
+                    cx.background_executor().timer(Duration::from_millis(1100)).await;
+                    read(&inbox, &mut child, &mut sizes, &mut acts);
+                    let ask = shapes.borrow().last().copied().unwrap_or_default();
+                    say(acts.is_empty() && ask.1 != open.1, format!("Close all asks first: {ask:?}, said {acts:?}"), &mut lines);
+                    let _ = picture(parent, &out.join(format!("{}-ask.png", case.name)));
+                    post_click(child, mid.0 + ask.0 + ask.1 / 2. - 40., mid.1, s);
+                    cx.background_executor().timer(Duration::from_millis(1100)).await;
+                    read(&inbox, &mut child, &mut sizes, &mut acts);
+                    say(acts.last().map(String::as_str) == Some("closeAll"), format!("its yes said {acts:?} (want \"closeAll\")"), &mut lines);
+                    acts.clear();
+                    post_key(child, 0x1B);
+                    cx.background_executor().timer(Duration::from_millis(900)).await;
+                    read(&inbox, &mut child, &mut sizes, &mut acts);
+                    let shut = shapes.borrow().last().copied().unwrap_or_default();
+                    say(acts.is_empty() && shut == rest, format!("Esc shuts it first: {shut:?}, said {acts:?}"), &mut lines);
+                }
                 if let Some((poke, want)) = case.poke {
                     let what = match poke {
                         Poke::Click(x, mut y) => {
@@ -572,4 +672,181 @@ pub fn window_check(out: PathBuf, assets: PathBuf) {
         })
         .detach();
     });
+}
+
+/// The mini window as the app shows it (core/mini_window.rs), fed from `file` (a MiniView) in place of the core: what is
+/// clicked does nothing to Roblox. Ends when it is hidden, or after `seconds`. With BLOXKEEP_TRY_BEHIND=<picture> that
+/// picture stands behind it in a window of its own and what the screen shows there is written beside `file`, shut
+/// (<file>.shut.png) and open (<file>.open.png): how Windows puts the two together, which no picture of one window shows.
+pub fn mini_window_try(file: PathBuf, assets: PathBuf, seconds: Option<u64>) {
+    use crate::core::{gpui_host, mini_window::MiniWindow, win_form};
+    use bk_base::events::{CoreEvent, MiniView};
+    let Some(view) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<MiniView>(&t).ok()) else {
+        eprintln!("{}: no accounts in it", file.display());
+        std::process::exit(2);
+    };
+    let behind = std::env::var_os("BLOXKEEP_TRY_BEHIND").map(PathBuf::from);
+    gpui_kit::application().with_assets(crate::assets::FsAssets(assets.clone())).run(move |cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(false);
+        crate::theme::dress(cx);
+        crate::images::init(cx);
+        crate::theme::load_fonts(&assets, cx);
+        let words = I18n::from_assets(&assets);
+        win_form::attach();
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        gpui_host::set_receiver(move |m| {
+            let _ = tx.unbounded_send(m);
+        });
+        cx.spawn(async move |cx| {
+            use futures::StreamExt;
+            let mut pages = Pages::default();
+            while let Some(m) = rx.next().await {
+                if let gpui_host::Message::Event(CoreEvent::ToolPage(e)) = m {
+                    let _ = cx.update(|cx| super::on_event(&mut pages, &words, e, cx));
+                }
+            }
+        })
+        .detach();
+        let keeper = cx.open_window_sync(
+            WindowOptions { kind: WindowKind::PopUp, titlebar: None, focus: false, show: false, ..Default::default() },
+            |_, cx| cx.new(|_| gpui_kit::EmptyView),
+        );
+        let under = behind.as_ref().map(|pic| under(pic, cx));
+        cx.spawn(async move |cx| {
+            let _keeper = keeper;
+            let mini = MiniWindow::new(|| ());
+            mini.open(false);
+            let begun = std::time::Instant::now();
+            let mut shown = false;
+            let mut step = 0;
+            loop {
+                mini.send(view.clone());
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                shown |= mini.visible();
+                let at = begun.elapsed().as_secs_f32();
+                if let Some((x, y, w, h)) = under.filter(|_| mini.visible()) {
+                    let face = mini.face();
+                    if step == 0 && at > 3. {
+                        grab((x, y, w, h), &file.with_extension("shut.png"));
+                        let (cw, ch) = client(face);
+                        println!("window {:?}, page {cw}x{ch}, bar {:?}", win_form::bounds(mini.handle()), mini.bar());
+                        let s = scale(face);
+                        let (mid, wide) = mini.bar();
+                        let drawn = || super::mini::DRAWN.swap(0, std::sync::atomic::Ordering::Relaxed);
+                        for _ in 0..3 {
+                            drawn();
+                            cx.background_executor().timer(Duration::from_millis(1000)).await;
+                            println!("at rest: drawn {} times in a second", drawn());
+                        }
+                        post_click(face, cw as f32 / s / 2. + mid + wide / 2. - 24., ch as f32 / s / 2., s);
+                        cx.background_executor().timer(Duration::from_millis(250)).await;
+                        println!("opening: drawn {} times in the first quarter of a second", drawn());
+                        step = 1;
+                    } else if step == 1 && at > 5. {
+                        grab((x, y, w, h), &file.with_extension("open.png"));
+                        println!("open: bar {:?}", mini.bar());
+                        step = 2;
+                        // The mouse on the first account, then on the third: the glass flows there, and lies still.
+                        {
+                            let s = scale(face);
+                            let (cw, ch) = client(face);
+                            let (mid, wide) = mini.bar();
+                            let left = cw as f32 / s / 2. + mid - wide / 2.;
+                            let drawn = || super::mini::DRAWN.swap(0, std::sync::atomic::Ordering::Relaxed);
+                            let on = |x: f32| post_move(face, left + x, ch as f32 / s / 2., s);
+                            on(100.);
+                            cx.background_executor().timer(Duration::from_millis(900)).await;
+                            grab((x, y, w, h), &file.with_extension("on.png"));
+                            drawn();
+                            on(484.);
+                            cx.background_executor().timer(Duration::from_millis(90)).await;
+                            grab((x, y, w, h), &file.with_extension("flow.png"));
+                            cx.background_executor().timer(Duration::from_millis(1100)).await;
+                            println!("the glass on its way: drawn {} times", drawn());
+                            grab((x, y, w, h), &file.with_extension("there.png"));
+                            cx.background_executor().timer(Duration::from_millis(1000)).await;
+                            println!("the glass lying still: drawn {} times in a second", drawn());
+                        }
+                        // Carried away while open, as a drag leaves it: the bar stays where it was put, and a click
+                        // beside it is not the window's.
+                        let k = scale(face);
+                        let b = win_form::bounds(mini.handle());
+                        let stood = b.x + b.width / 2 + (mini.bar().0 * k) as i32;
+                        win_form::set_location(mini.handle(), crate::core::win_kit::Point::new(b.x - 200, b.y - 120));
+                        crate::core::web_tool_window::WebTool::on_dragged(&*mini);
+                        cx.background_executor().timer(Duration::from_millis(1300)).await;
+                        grab((x, y, w, h), &file.with_extension("moved.png"));
+                        let b = win_form::bounds(mini.handle());
+                        let (mid, wide) = mini.bar();
+                        let stands = b.x + b.width / 2 + (mid * k) as i32;
+                        let ours = |px: i32| {
+                            use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::WindowFromPoint};
+                            // SAFETY: a plain query.
+                            let at = unsafe { WindowFromPoint(POINT { x: px, y: b.y + b.height / 2 }) } as isize;
+                            at == mini.handle() || at == face
+                        };
+                        let half = (wide * k / 2.) as i32;
+                        println!("moved: bar's middle from {stood} to {stands} (200 to the left), window {b:?}, bar {:?}", mini.bar());
+                        println!("clicks are its own in the bar: {}, 40 px left of it: {}, 40 px right of it: {}", ours(stands), ours(stands - half - 40), ours(stands + half + 40));
+                    }
+                }
+                if (shown && !mini.visible()) || seconds.is_some_and(|s| at > s as f32) || (!shown && at > 20.) {
+                    break;
+                }
+            }
+            println!("shown: {shown}");
+            let _ = cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+}
+
+/// `pic` in a window at the bottom right of the main screen, without the keyboard; where that is.
+fn under(pic: &std::path::Path, cx: &mut gpui_kit::App) -> (i32, i32, i32, i32) {
+    use gpui_kit::*;
+    struct Picture(PathBuf);
+    impl Render for Picture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            img(self.0.clone()).size_full().object_fit(ObjectFit::Cover)
+        }
+    }
+    let area = crate::core::win_form::primary_screen().working_area;
+    let (w, h) = (area.width.min(1620), area.height.min(420));
+    let (x, y) = (area.right() - w, area.bottom() - h);
+    let pic = pic.to_path_buf();
+    let made = cx.open_window_sync(WindowOptions { kind: WindowKind::PopUp, titlebar: None, focus: false, show: true, ..Default::default() }, |_, cx| cx.new(|_| Picture(pic)));
+    if let Some(face) = made.ok().and_then(|m| m.update(cx, |_, window, _| crate::hwnd_of(window)).ok().flatten()) {
+        // SAFETY: plain call on our own window.
+        unsafe { SetWindowPos(face as HWND, windows_sys::Win32::UI::WindowsAndMessaging::HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE) };
+    }
+    (x, y, w, h)
+}
+
+/// What the screen shows there, as a picture (only ever over the window `under` made).
+fn grab((x, y, w, h): (i32, i32, i32, i32), to: &std::path::Path) {
+    use windows_sys::Win32::Graphics::Gdi::{BitBlt, SRCCOPY};
+    // SAFETY: a DIB of our own, filled from the screen and read back; everything freed after.
+    unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        let dc = CreateCompatibleDC(screen);
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader = BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..std::mem::zeroed() };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        let old = SelectObject(dc, bmp);
+        BitBlt(dc, 0, 0, w, h, screen, x, y, SRCCOPY);
+        let mut rgba = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec();
+        SelectObject(dc, old);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        for p in rgba.chunks_mut(4) {
+            p.swap(0, 2);
+            p[3] = 255;
+        }
+        if let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32, rgba) {
+            let _ = img.save(to);
+        }
+    }
 }

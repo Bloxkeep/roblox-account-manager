@@ -1301,6 +1301,7 @@ pub struct DropLook {
     /// The page under it is light (0 or 1): a softer shadow.
     pub day: f32,
     /// How much of a glass it is, 0 to 1: what is behind shows through it, bent at its edge as a lens bends it. 0: solid.
+    /// 2: smoked glass in a window that is itself see-through. 3: a clear lens over what it lies on.
     pub glass: f32,
 }
 

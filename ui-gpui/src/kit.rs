@@ -153,6 +153,49 @@ pub fn menu_glass(radius: f32) -> AnyElement {
     Glassy { shadow: 0.7, ..Glassy::panel(radius) }.ground()
 }
 
+/// Smoked glass for white words, in a window of its own that lets what is behind it through: near black, clearing
+/// towards its foot. It draws nothing of what is behind it, so a game running there costs it nothing.
+pub fn smoke_glass(radius: f32) -> AnyElement {
+    canvas(|_, _, _| {}, move |b, _, window, _| {
+        let (x, y) = (f32::from(b.center().x), f32::from(b.center().y));
+        let (hw, hh) = (f32::from(b.size.width) / 2., f32::from(b.size.height) / 2.);
+        if hw <= 0. || hh <= 0. {
+            return;
+        }
+        let look = DropLook {
+            at: [x, y],
+            half_size: [hw, hh],
+            rest_at: [x, y],
+            rest_half: [0.01, 0.01],
+            tint: [0., 0., 0., 1.],
+            radius: radius.min(hw).min(hh),
+            neck: 0.,
+            unit: 1.,
+            open: 1.,
+            off: 0.42,
+            light: 0.,
+            day: 0.,
+            glass: 2.,
+        };
+        window.paint_drop(b.dilate(px(18.)), look)
+    })
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+/// A clear lens of glass over what is already drawn in `b` (words and pictures stay sharp under it): what the mouse is on.
+/// `show`: how much of it is there. It costs a copy of what is under it at each frame that is drawn.
+pub fn paint_lens(b: Bounds<Pixels>, show: f32, window: &mut Window) {
+    let (hw, hh) = (f32::from(b.size.width) / 2., f32::from(b.size.height) / 2.);
+    if hw <= 0. || hh <= 0. || show <= 0.01 {
+        return;
+    }
+    let at = [f32::from(b.center().x), f32::from(b.center().y)];
+    let look = DropLook { at, half_size: [hw, hh], rest_at: at, rest_half: [0.01, 0.01], tint: [0., 0., 0., show.min(1.)], radius: hw.min(hh), neck: 0., unit: 1., open: 1., off: 0.3 * show.min(1.), light: 0., day: 0., glass: 3. };
+    window.paint_drop(b.dilate(px(12.)), look)
+}
+
 /// Quieter words on glass: `MUTED` is too pale over whatever may lie behind it.
 pub fn glass_quiet() -> Hsla {
     ca(TEXT, if crate::theme::light() { 0.74 } else { 0.66 })

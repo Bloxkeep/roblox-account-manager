@@ -211,6 +211,13 @@ fn main() {
         toolpage::window_check(PathBuf::from(out), assets);
         return;
     }
+    // --mini-window-try FILE [--seconds N]: the mini window itself, on screen, with the accounts of that JSON file and
+    // no core behind it (toolpage/check.rs): to try it over a running game.
+    #[cfg(feature = "core")]
+    if let Some(file) = arg("--mini-window-try") {
+        toolpage::mini_window_try(PathBuf::from(file), assets, arg("--seconds").and_then(|s| s.parse().ok()));
+        return;
+    }
     // --core-vault-test PATH --password PW: the port's own check of the vault file, on made-up data (core/selftest.rs).
     #[cfg(feature = "core")]
     if let (Some(path), Some(password)) = (arg("--core-vault-test"), arg("--password")) {

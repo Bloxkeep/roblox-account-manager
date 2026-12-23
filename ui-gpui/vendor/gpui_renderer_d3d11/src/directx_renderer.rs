@@ -210,9 +210,13 @@ struct DirectXGlobalElements {
     sampler: Option<ID3D11SamplerState>,
 }
 
-/// A drop that lets what is behind it through.
+/// Whether a drop lets through what its own window has drawn behind it (smoked glass, 2, leaves that to Windows).
+fn sees_behind(look: &gpui::DropLook) -> bool {
+    look.glass > 0. && !(1.5..2.5).contains(&look.glass)
+}
+
 fn is_glass(s: &PaintSurface) -> bool {
-    matches!(&s.own, Some(PaintOwn::Drop(look)) if look.glass > 0.)
+    matches!(&s.own, Some(PaintOwn::Drop(look)) if sees_behind(look))
 }
 
 struct Annotation<'a>(&'a ID3DUserDefinedAnnotation);
@@ -1159,8 +1163,12 @@ impl D3D11Renderer {
     /// (Bloxkeep) A pill on its way out of its place (Window::paint_drop).
     fn draw_drop(&mut self, s: &PaintSurface, look: &gpui::DropLook) -> Result<()> {
         let mut look = *look;
-        let behind = if look.glass > 0. { self.copy_behind(&look).log_err().flatten() } else { None };
-        if behind.is_none() {
+        let sees = sees_behind(&look);
+        let behind = if sees { self.copy_behind(&look).log_err().flatten() } else { None };
+        if sees && behind.is_none() {
+            if look.glass > 2.5 {
+                return Ok(());
+            }
             look.glass = 0.;
         }
         let devices = self.devices.as_ref().context("devices missing")?;

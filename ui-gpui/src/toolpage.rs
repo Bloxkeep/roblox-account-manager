@@ -20,11 +20,12 @@ use crate::{i18n::I18n, theme::*};
 #[cfg(feature = "core")]
 mod check;
 #[cfg(feature = "core")]
-pub use check::window_check;
+pub use check::{mini_window_try, window_check};
 mod dialog;
-mod mini;
+pub mod mini;
 mod overlay;
 mod panel;
+mod strip;
 
 /// The pages, by the core's id.
 #[derive(Default)]
@@ -48,10 +49,6 @@ impl Link {
     /// The title row dragged: the core's window moves with the pointer.
     pub fn drag(&self) {
         self.send(PageMsg::Drag);
-    }
-    /// The bottom grip dragged: the core's window grows or shrinks with the pointer.
-    pub fn resize(&self) {
-        self.send(PageMsg::Resize);
     }
 }
 
@@ -98,6 +95,16 @@ pub fn on_event(pages: &mut Pages, i18n: &I18n, data: bk_base::events::ToolEvent
                 });
             }
         }
+        ToolEvent::Moved { id, by } => {
+            if let Some(h) = pages.0.get(&id).copied() {
+                let _ = h.update(cx, |t, _, cx| {
+                    if let Body::Mini(m) = &mut t.body {
+                        m.moved(by);
+                    }
+                    cx.notify();
+                });
+            }
+        }
         ToolEvent::Close { id } => {
             if let Some(h) = pages.0.remove(&id) {
                 let _ = h.update(cx, |_, window, _| window.remove_window());
@@ -116,7 +123,7 @@ fn gone(id: u64) {
 
 fn open(pages: &mut Pages, i18n: &I18n, id: u64, kind: ToolKind, parent: isize, cx: &mut App) {
     let i18n = i18n.clone();
-    let see_through = kind == ToolKind::Overlay;
+    let see_through = matches!(kind, ToolKind::Overlay | ToolKind::Mini);
     let options = WindowOptions {
         kind: WindowKind::PopUp,
         window_background: if see_through { WindowBackgroundAppearance::Transparent } else { WindowBackgroundAppearance::Opaque },
@@ -143,6 +150,10 @@ fn open(pages: &mut Pages, i18n: &I18n, id: u64, kind: ToolKind, parent: isize, 
         let _ = h.update(cx, |_, window, _| window.remove_window());
         gone(id);
         return;
+    }
+    // (It stands over the game for hours: woken only when something in it changed.)
+    if kind == ToolKind::Mini {
+        gpui_windows::draw_when_asked(child);
     }
     pages.0.insert(id, h);
     #[cfg(feature = "core")]
@@ -252,6 +263,11 @@ impl ToolPage {
     /// Reports what was drawn, once per change (of its size, the window's, the showing or the event drawn).
     fn measure(&self, fill: bool) -> impl IntoElement {
         let (said, link, seq, events) = (self.said.clone(), self.link, self.seq, self.events);
+        // (The mini window: the size its bar needs in every state.)
+        let want = match &self.body {
+            Body::Mini(m) => Some(m.want.clone()),
+            _ => None,
+        };
         let (natural, pill, unsettled) = match &self.body {
             Body::Panel(p) => (Some(p.natural.clone()), p.pill, Some(p.unsettled.clone()).filter(|_| !p.pill)),
             _ => (None, false, None),
@@ -263,6 +279,12 @@ impl ToolPage {
                 }
                 let vp = window.viewport_size();
                 let (w, mut h) = if fill { (f32::from(vp.width), f32::from(vp.height)) } else { (f32::from(bounds.size.width), f32::from(bounds.size.height)) };
+                let w = if let Some((ww, hh)) = want.as_ref().map(|c| c.get()) {
+                    h = hh;
+                    ww
+                } else {
+                    w
+                };
                 // (A panel: the height it would take with nothing cut, which the core caps at the screen.)
                 if let Some(n) = natural.as_ref().map(|c| c.get()).filter(|n| *n > 0.) {
                     h = n;
@@ -301,7 +323,8 @@ impl Render for ToolPage {
             .text_color(c(TEXT))
             .on_key_down(cx.listener(|t, e: &KeyDownEvent, window, cx| t.key(e, window, cx)));
         let root = match &self.body {
-            Body::Overlay(_) => root,
+            Body::Overlay(_) | Body::Mini(_) => root,
+            Body::Waiting if self.kind == ToolKind::Mini => root,
             _ => root.bg(ground),
         };
         if fill {

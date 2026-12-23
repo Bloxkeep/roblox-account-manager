@@ -10,12 +10,13 @@ use crate::macro_doc::OptVal;
 pub enum PageMsg {
     /// What it drew (w, h), the window it drew in (vw, vh), the showing it drew for, and whether a panel is a pill.
     Size { w: f32, h: f32, vw: f32, vh: f32, seq: u64, pill: bool },
+    /// The mini window's bar in its window: how far its middle is from the window's, and its width (in the page's
+    /// pixels). Clicks past it go to what is behind.
+    Shape { x: f32, w: f32 },
     /// Something clicked.
     Act(PageAct),
     /// The title row dragged: the core's window moves with the pointer.
     Drag,
-    /// The bottom grip dragged: the core's window grows or shrinks with the pointer.
-    Resize,
 }
 
 /// A click, by the page it came from.

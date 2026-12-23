@@ -65,6 +65,12 @@ pub enum ToolEvent {
         id: u64,
         seq: u64,
     },
+    /// Its window stands somewhere else now: put this far to the right of where the page last knew it (the page's
+    /// pixels) with what it draws staying where it was.
+    Moved {
+        id: u64,
+        by: f32,
+    },
     Close {
         id: u64,
     },
@@ -103,6 +109,8 @@ pub struct MiniRow {
     pub state: String,
     /// Its Roblox picture (none while names are hidden).
     pub avatar_url: Option<String>,
+    /// The picture of the game it is in.
+    pub icon_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -5554,6 +5554,17 @@ enum Pending {
     UpdateReady(String),
 }
 
+impl Root {
+    #[cfg(feature = "shot")]
+    fn strip_shot(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        crate::toolpage::mini::shot(self, window, cx)
+    }
+    #[cfg(not(feature = "shot"))]
+    fn strip_shot(&self, _: &mut Window, _: &mut Context<Self>) -> Option<AnyElement> {
+        None
+    }
+}
+
 impl Render for Root {
     /// Drawn at every frame, most of which only move what motion.rs paints (a song's bars, a clip): only what the frame
     /// itself needs is worked out here; what follows from Root's data is worked out as it changes (`settle`).
@@ -5712,6 +5723,8 @@ impl Render for Root {
             .children(crate::scene::fade_layer(window, cx))
             // (The window's start logo, over all of it until the parts come in.)
             .children(self.start_layer(window))
+            // (The mini window's bar alone, for a shot: toolpage/mini.rs.)
+            .children(self.strip_shot(window, cx))
     }
 }
 

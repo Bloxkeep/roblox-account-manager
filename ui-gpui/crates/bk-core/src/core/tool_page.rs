@@ -5,7 +5,7 @@
 // top or not, its frame, the drag by its title row, the keyboard); only its face changed hands.
 //
 // The two talk as the page and its host did: the core sends events by name (send_event), the page sends back { cmd,
-// args } ("size" with the size it drew, "act" with what was clicked, "drag", "resize"). Each page has an id; the core
+// args } ("size" with the size it drew, "act" with what was clicked, "drag"). Each page has an id; the core
 // asks the interface to make it ("toolPage" { op: "open", id, kind, parent }), the interface puts it inside `parent`
 // and says so (`FromPage::Attached`). The dialogs live on a thread of their own, so each host says how its messages
 // reach it (`register`).
@@ -92,6 +92,11 @@ pub fn event(id: u64, payload: bk_base::events::ToolPayload) {
 /// The host showed its window (unseen until the page draws): the page draws once more and says so with `seq`.
 pub fn wake(id: u64, seq: u64) {
     post(ToolEvent::Wake { id, seq });
+}
+
+/// The host moved its window under page `id` (see ToolEvent::Moved).
+pub fn moved(id: u64, by: f32) {
+    post(ToolEvent::Moved { id, by });
 }
 
 /// Page `id` goes (its window with it).
