@@ -364,7 +364,7 @@ impl Root {
                             .w(px(106.))
                             .h(px(60.))
                             .child(match picture {
-                                Some(p) => img(p).size_full().rounded(px(9.)).object_fit(ObjectFit::Cover).into_any_element(),
+                                Some(p) => div().size_full().rounded(px(9.)).overflow_hidden().child(img(p).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
                                 None => div().size_full().rounded(px(9.)).bg(ca(WHITE, 0.07)).flex().items_center().justify_center().child(icon("gamepad", 20., ca(TEXT, 0.6))).into_any_element(),
                             })
                             .child(div().absolute().right(px(-7.)).bottom(px(-5.)).child(pages::accounts::stacked(a, 28., RAISED_2, cx))),

@@ -14,6 +14,7 @@ use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::{prelude::*, *};
 
+use crate::pages::release_notes::{on_dialog, tile};
 use crate::{kit::*, shell::Root, theme::*};
 
 #[derive(Default)]
@@ -126,7 +127,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
     window.open_dialog(cx, move |dialog, _, cx| {
         let Some(root) = this.upgrade() else { return dialog };
         let acc = account(root.read(cx));
-        let face = acc.as_ref().map(|a| div().p(px(2.)).rounded(px(R_PANEL + 2.)).border_1().border_color(ca(WHITE, 0.14)).child(crate::pages::accounts::avatar(a, 52., RAISED, cx)));
+        let face = acc.as_ref().map(|a| crate::pages::accounts::avatar(a, 52., RAISED, cx));
         let r = root.read(cx);
         let f = &r.acc_form;
         let is_new = f.id.is_none();
@@ -155,7 +156,9 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
         let mut body = div().flex().flex_col().gap(px(14.));
         if is_new {
             body = body
-                .child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(crate::pages::lock::plain(r.tr("am.callout"))))
+                .child(
+                    div().p(px(14.)).rounded(px(R_L)).bg(on_dialog()).flex().gap(px(12.)).child(tile("cookie", WARN, 36.)).child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(crate::pages::lock::plain(r.tr("am.callout")))),
+                )
                 .child(boxed(label("am.cookie", None), secret(&r.af_cookie, 0).into_any_element()));
         } else if let Some(a) = &acc {
             // Names hidden: no @username, and no user ID either (anyone can look an account up by it).
@@ -163,7 +166,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
             let id = a.user_id as i64;
             let under = [if user.is_empty() { String::new() } else { format!("@{user}") }, if hide || id == 0 { String::new() } else { format!("ID {id}") }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
             body = body.child(
-                div().flex().items_center().gap(px(14.)).pb(px(14.)).mb(px(2.)).border_b_1().border_color(c(LINE)).children(face).child(
+                div().p(px(12.)).rounded(px(R_L)).bg(on_dialog()).flex().items_center().gap(px(14.)).children(face).child(
                     div()
                         .min_w_0()
                         .flex()
@@ -174,10 +177,10 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
                 ),
             );
         }
-        body = body.child(boxed(
+        let alias = boxed(
             label("am.alias", None),
             if !is_new && hide { div().h(px(H_L)).px(px(12.)).flex().items_center().rounded(px(R_M)).bg(c(INSET)).border_1().border_color(ca(TEXT, 0.12)).text_size(px(T_M)).text_color(c(DIM)).child(r.tr("am.aliasHidden")).into_any_element() } else { field(&r.af_alias, None).into_any_element() },
-        ));
+        );
         // The groups the other accounts are in, to pick with a click (one name typed the same way groups them).
         let typed = r.af_group.read(cx).value().trim().to_string();
         let mut groups: Vec<String> = Vec::new();
@@ -191,15 +194,25 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
         for (n, g) in groups.iter().enumerate() {
             let on = g.eq_ignore_ascii_case(&typed);
             let (this, name) = (this.clone(), g.clone());
-            picks = picks.child(chip(("af-grp", n), on).text_size(px(T_S)).when(!on, |d| d.border_1().border_color(c(LINE))).child(icon("tag", 12., if on { c(INK) } else { c(MUTED) })).child(g.clone()).on_click(move |_, w, cx| {
+            picks = picks.child(chip(("af-grp", n), on).text_size(px(T_S)).when(!on, |d| d.border_1().border_color(c(LINE))).max_w_full().child(icon("tag", 12., if on { c(INK) } else { c(MUTED) })).child(div().min_w_0().truncate().child(g.clone())).on_click(move |_, w, cx| {
                 let name = if on { String::new() } else { name.clone() };
                 let _ = this.update(cx, |r, cx| r.af_group.update(cx, |st, cx| st.set_value(name, w, cx)));
                 w.refresh();
             }));
         }
         let group_box = div().flex().flex_col().gap(px(8.)).child(field(&r.af_group, None)).when(!groups.is_empty(), |d| d.child(picks));
-        body = body.child(boxed(label("am.group", None), group_box.into_any_element()));
-        body = body.child(boxed(label("am.pw", Some("am.pwHint")), secret(&r.af_password, 1).into_any_element()));
+        let group = boxed(label("am.group", None), group_box.into_any_element());
+        // (Side by side, so the whole form shows in a common window; one under the other once the groups need the width.)
+        body = if groups.len() <= 3 && groups.iter().all(|g| text_w(cx, g, T_S, true) < 130.) {
+            body.child(div().flex().items_start().gap(px(12.)).child(alias.flex_1().min_w_0()).child(group.flex_1().min_w_0()))
+        } else {
+            body.child(alias).child(group)
+        };
+        if let Some(note) = &f.note {
+            body = body.child(boxed(label("am.note", None), text_area(note).into_any_element()));
+        }
+        // What it signs in with, apart from what it is called: the password kept and, for an account there is, its key.
+        let mut keys = div().flex().flex_col().gap(px(14.)).p(px(14.)).rounded(px(R_L)).bg(on_dialog()).child(boxed(label("am.pw", Some("am.pwHint")), secret(&r.af_password, 1).into_any_element()));
         if !is_new {
             let has_key = acc.as_ref().is_some_and(|a| a.has_authenticator);
             let live = has_key && !f.remove_key;
@@ -254,11 +267,9 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
                     totp = totp.child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(if ok { OK } else { BAD })).child(text));
                 }
             }
-            body = body.child(totp.child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).child(r.tr("am.totpNote"))));
+            keys = keys.child(totp.child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).child(r.tr("am.totpNote"))));
         }
-        if let Some(note) = &f.note {
-            body = body.child(boxed(label("am.note", None), text_area(note).into_any_element()));
-        }
+        body = body.child(keys);
         if is_new {
             // About the cookie: only while one is being pasted.
             body = body.child(

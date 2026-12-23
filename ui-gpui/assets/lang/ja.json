@@ -1,5 +1,9 @@
 {
  "words": {
+  "rbx.earned": "受け取り",
+  "rbx.spent": "使った分",
+  "rbx.all": "すべて",
+  "rx.top-earning": "売上上位",
   "gs.bagScope": "バッグの中と手に持っているアイテムのうち、確認できたものだけを表示しています。倉庫にほかのアイテムがある可能性があります。",
   "gs.onScreen": "{screen}に表示",
   "gs.onScreenN": "{screen}に{n}件",
@@ -2700,6 +2704,7 @@
   "mon.load.busy": "負荷高め",
   "mon.load.easy": "余裕あり",
   "mon.load.first": "先に限界になるのは{by}",
+  "mon.load.moreGames": "ほか{n}ゲーム",
   "mon.load.full": "限界に近い",
   "mon.load.head": "Robloxのウィンドウ",
   "mon.load.pc": "PC全体: CPU {cpu}、RAM {ram}",

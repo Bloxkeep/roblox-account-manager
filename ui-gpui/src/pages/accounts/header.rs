@@ -169,6 +169,10 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
     if look > 0 {
         summary.push((root.i18n.tn("acc.sum.look", look as i64, &[]), None));
     }
+    // (Narrow, they go on a line of their own over the whole width: beside the search they took three.)
+    let shows_facts = !all.is_empty() && (root.window_h.get() >= 620. || root.selected.is_empty());
+    let narrow = width < 1000.;
+    let (beside, under) = if !shows_facts { (None, None) } else if narrow { (None, Some(facts(summary))) } else { (Some(facts(summary)), None) };
     // The group shown, when the accounts have any (picked in the Group tool beside Sort: pages/accounts/groups.rs).
     // The order: kept by the app, so it is the same next time; under it, the order Play opens the picked accounts in.
     let how = root.state.settings.as_ref().map(|x| x.sort.as_str()).filter(|v| !v.is_empty()).unwrap_or("name").to_string();
@@ -254,7 +258,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                         )
                         // (Not in a low window while the selected accounts' bar is up: its three lines were the
                         // list's last room, 860×500.)
-                        .when(!all.is_empty() && (root.window_h.get() >= 620. || root.selected.is_empty()), |d| d.child(facts(summary))),
+                        .children(beside),
                 )
                 .child(
                     div()
@@ -283,6 +287,7 @@ pub(super) fn header(root: &Root, all: &[AccountDto], width: f32, rows: bool, cx
                         .child(add_menu(root, cx)),
                 ),
         )
+        .children(under.map(|f| f.mt(px(-10.))))
         // No Roblox on this PC: nothing can open until it is installed (the web page's sidebar card); Get Roblox opens
         // Roblox's download page.
         .when(!root.state.roblox_installed, |d| {

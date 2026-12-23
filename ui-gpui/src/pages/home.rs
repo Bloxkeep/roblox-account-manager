@@ -192,7 +192,8 @@ pub fn home(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                         // (A month's first week: last month's Recap, till it's watched or put away.)
                         .children(crate::pages::recap::home_banner(root, inner, cx).map(banner_in))
                         // (No strip of the accounts here: the column beside the page lists them already.)
-                        .child(shelf(root, &all, focus, inner, None, cx))
+                        // (Nothing played and no community game to offer: the hero says it already, no empty shelf.)
+                        .when(!all.is_empty() || !community_games(root).is_empty(), |d| d.child(shelf(root, &all, focus, inner, None, cx)))
                         .child(presets(root, inner, cx))
                         .children(crate::pages::stats::recent(root, cx).map(|e| crate::kit::arrive("home-recent", e))),
                 ),
@@ -241,9 +242,9 @@ fn community_sum(root: &Root, key: &str) -> Option<i64> {
     if key == "alts" { d.alts } else { d.pcs }
 }
 
-/// A little line of capitals over a block.
-fn caps(text: String, color: Hsla) -> Div {
-    div().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(text.to_uppercase())
+/// A little head over a block or a title.
+fn small_head(text: String, color: Hsla) -> Div {
+    div().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(text)
 }
 
 /// A figure over its label.
@@ -293,6 +294,13 @@ fn hero_art(root: &Root, place: Option<i64>, w: f32, h: f32, (top, foot): (f32, 
     };
     let (src, orig) = images::pic_pair(&url, w, h, cx)?;
     Some(div().absolute().inset_0().child(fade_in(img(src).size_full().object_fit(ObjectFit::Cover).rounded_t(px(top)).rounded_b(px(foot)), &orig)).into_any_element())
+}
+
+/// What stands where the banner will, under it: a quiet ground with a mark in its middle, so the banner's half is
+/// never bare while it loads (or for good, where a game has none) and nothing moves as it comes in. (A plain mark:
+/// the game's own icon already stands beside its name.)
+fn hero_waits() -> Div {
+    div().absolute().inset_0().bg(block_ground()).flex().items_center().justify_center().child(icon("gamepad", 40., c(DIM)))
 }
 
 /// The hero's back, a billboard (Netflix's, Steam's library hero, the Xbox app's game page): the picture at the
@@ -368,19 +376,20 @@ fn hero_words(room: f32, h: f32, beside: Option<f32>) -> Div {
 }
 
 /// Bloxkeep's own hero: its banner at the right, a picture of its own (crisp::hero: no game's picture stands in for
-/// Bloxkeep); at the left its mark and a line of capitals, a title, a line on it, what to do, and `under`.
-fn own_hero(root: &Root, width: f32, kicker: String, title: String, sub: String, act: AnyElement, under: Option<AnyElement>) -> Div {
-    let h = hero_h(root, width);
+/// Bloxkeep), `h` tall; at the left its mark and a small head, a title, a line on it, what to do, and `under`.
+fn own_hero(h: f32, width: f32, kicker: String, title: String, sub: String, act: AnyElement, under: Option<AnyElement>) -> Div {
     let size = hero_card_size(width, h);
     let back = div().absolute().inset_0().children(size.map(|(w, tall)| hero_card_box(w, tall).children(crate::crisp::hero(w, tall).map(|p| img(p).size_full()))));
     let beside = size.map(|(_, tall)| tall).filter(|tall| *tall < h);
     let room = (width - 48. - size.map_or(48., |(w, _)| w + 24.)).max(160.);
     // (A narrow room: the title a size smaller, as a game's name is there.)
-    let (big, line) = if room < 460. { (36., 42.) } else { (48., 54.) };
+    let (big, line) = if room < 380. { (36., 42.) } else if room < 460. { (42., 48.) } else { (48., 54.) };
     hero_box(h, beside).child(back).child(
+        // (Room over and under the words where they are taller than the picture: a low window put them at the very edge.)
         hero_words(room, h, beside)
+            .py(px(28.))
             .gap(px(14.))
-            .child(div().flex().items_center().gap(px(10.)).child(crate::crisp::mark(26.)).child(caps(kicker, on_picture(0.78))))
+            .child(div().flex().items_center().gap(px(10.)).child(crate::crisp::mark(26.)).child(small_head(kicker, on_picture(0.78))))
             .child(div().max_w(px(620.)).text_size(px(big)).line_height(px(line)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(title))
             .child(div().max_w(px(520.)).text_size(px(T_L)).line_height(px(21.)).text_color(on_picture(0.82)).child(sub))
             .child(div().mt(px(4.)).flex().gap(px(8.)).child(act))
@@ -398,7 +407,7 @@ fn hero_back(root: &Root, place: Option<i64>, width: f32, h: f32, clip: Option<c
         let Some((w, tall)) = hero_card_size(width, h) else { return div().absolute().inset_0() };
         let art = hero_art(root, place, w, tall, (0., 0.), cx);
         // (At the hero's full height it fills the panel's corner, round as that is; less tall, it stands in the middle.)
-        return div().absolute().inset_0().child(hero_card_box(w, tall).id("hero-banner").when_some(hover, |d, f| d.on_hover(f)).children(art).children(over));
+        return div().absolute().inset_0().child(hero_card_box(w, tall).id("hero-banner").when_some(hover, |d, f| d.on_hover(f)).child(hero_waits()).children(art).children(over));
     }
     // (Its own 16:9, whole: nothing of the banner is cut.)
     let art_w = (h * 16. / 9.).min(width).round();
@@ -409,7 +418,7 @@ fn hero_back(root: &Root, place: Option<i64>, width: f32, h: f32, clip: Option<c
         .rounded_t(px(R_PANEL))
         .overflow_hidden()
         // (Short shades: the banner's own left edge and foot melt into the panel, the rest of it stays whole.)
-        .child(div().absolute().top_0().bottom_0().right_0().w(px(art_w)).children(art).children(over)
+        .child(div().absolute().top_0().bottom_0().right_0().w(px(art_w)).child(hero_waits()).children(art).children(over)
             // (Where the banner has melted into the panel there is nothing of it to see: the mouse is on it past that.)
             .when_some(hover, |d, f| d.child(div().id("hero-banner").absolute().top_0().bottom_0().right_0().left(px((art_w * 0.17).round())).on_hover(f)))
             .children(shade(90., PANEL, 0., 0.34, 1., (0., 0.))).children(shade(90., PANEL, 0., 0.12, 1., (0., 0.))))
@@ -421,7 +430,7 @@ pub(crate) fn shade(angle: f32, color: u32, from: f32, to: f32, strength: f32, (
     (0..2).map(|_| div().absolute().inset_0().rounded_t(px(top)).rounded_b(px(foot)).bg(linear_gradient(angle, linear_color_stop(ca(color, strength), from), linear_color_stop(ca(color, 0.), to)))).collect()
 }
 
-/// One of the blocks at the foot of a stage (Turtle's "WEEKLY ACTIVITY" panels): a line of capitals over a card, its
+/// One of the blocks at the foot of a stage (Turtle's "WEEKLY ACTIVITY" panels): a small head over a card, its
 /// insides in the middle, a quiet button across its foot.
 /// The row a stage's blocks stand in: abreast, the ones that find no room (`stage_block`'s least width) on a line
 /// under.
@@ -440,7 +449,7 @@ pub(crate) fn stage_block(head: String, body: AnyElement, foot: Option<AnyElemen
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(caps(head, on_picture(0.7)))
+        .child(small_head(head, on_picture(0.82)))
         .child(
             div()
                 .h(px(170.))
@@ -548,7 +557,7 @@ pub(crate) fn empty_stage(root: &Root, pic: usize, kicker: Option<String>, title
                         .flex_col()
                         .justify_center()
                         .gap(px(12.))
-                        .children(kicker.map(|k| caps(k, on_picture(0.7))))
+                        .children(kicker.map(|k| small_head(k, on_picture(0.78))))
                         .child(div().max_w(px(560.)).text_size(px(36.)).line_height(px(42.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(title))
                         .child(div().max_w(px(500.)).text_size(px(T_M)).line_height(px(19.)).text_color(on_picture(0.8)).child(sub))
                         .children(main.map(|m| div().mt(px(6.)).flex().child(m))),
@@ -668,7 +677,7 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                     .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title.to_string()))
                     .child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(sub.to_string())),
             )
-            .child(div().mt(px(8.)).child(if on { tick_mark(16.) } else { div().size(px(16.)).flex_none().rounded(px(R_XS)).border_1().border_color(c(LINE)) }))
+            .child(div().mt(px(8.)).child(if on { tick_mark(16.) } else { div().size(px(16.)).flex_none().rounded(px(R_XS)).border_1().border_color(c(DIM)) }))
             .on_click(cx.listener(move |r, _, _, cx| {
                 r.home.sets = if r.home.sets & bit != 0 { r.home.sets & !bit } else { r.home.sets | bit };
                 cx.notify();
@@ -764,12 +773,12 @@ fn setup(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let right = div()
         .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(root.tr("setup.willTurnOn")))
         .child(div().text_size(px(T_S)).text_color(c(DIM)).child(root.tr("setup.later")))
-        .child(div().mt(px(14.)).mb(px(4.)).child(caps(root.tr("setup.secRoblox"), c(DIM))))
+        .child(div().mt(px(14.)).mb(px(4.)).child(small_head(root.tr("setup.secRoblox"), c(MUTED))))
         .child(setting("set.multi", S_MULTI))
         .child(setting("set.openAs.tile", S_TILE))
         // (The risk is said where this turns it on, not where it was on already.)
         .when(multi && !already(S_MULTI), |d| d.child(div().mt(px(4.)).px(px(12.)).flex().gap(px(6.)).child(div().pt(px(1.)).child(icon("info", 13., c(WARN)))).child(div().flex_1().min_w_0().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).child(root.tr("set.multiConfirm")))))
-        .child(div().mt(px(14.)).mb(px(4.)).child(caps(root.tr("setup.secAfk"), c(DIM))))
+        .child(div().mt(px(14.)).mb(px(4.)).child(small_head(root.tr("setup.secAfk"), c(MUTED))))
         .child(setting("set.rejoin", S_REJOIN))
         .child(setting("set.antiAfk", S_AFK))
         .child(setting("set.tray", S_TRAY));
@@ -856,19 +865,22 @@ fn step_foot(root: &Root, back: Option<&'static str>, go: Button, cx: &mut Conte
 
 /// The first run's card: the step at the left, what it does at the right (side by side when there is room).
 fn step_card(root: &Root, width: f32, left: Div, right: Option<Div>) -> AnyElement {
-    let page_h = (root.window_h.get() - 110.).max(520.);
+    // (A low window: less air round the card and in it, so its foot, the main button, stands in view.)
+    let page_h = (root.window_h.get() - 110.).max(400.);
     let side = width >= 760.;
+    let low = page_h < 520.;
+    let (out, pad) = if low { (10., 18.) } else { (24., 28.) };
     div()
         .min_h(px(page_h))
         .flex()
         .items_center()
         .justify_center()
-        .p(px(24.))
+        .p(px(out))
         .child(
             div()
                 .w_full()
                 .max_w(px(900.))
-                .min_h(px(460.))
+                .min_h(px((page_h - 2. * out).min(460.)))
                 .rounded(px(R_PANEL))
                 .border_1()
                 .border_color(c(LINE))
@@ -876,11 +888,11 @@ fn step_card(root: &Root, width: f32, left: Div, right: Option<Div>) -> AnyEleme
                 .overflow_hidden()
                 .flex()
                 .when(!side, |d| d.flex_col())
-                .child(left.flex_1().min_w_0().p(px(28.)).flex().flex_col())
+                .child(left.flex_1().min_w_0().p(px(pad)).flex().flex_col())
                 .children(right.map(|r| {
                     r.flex_1()
                         .min_w_0()
-                        .p(px(24.))
+                        .p(px(pad.min(24.)))
                         // (On a picture theme the card is glass, as Home's blocks are: this half darker over it, so
                         // what is in it reads on any part of the picture.)
                         .bg(if crate::theme::backdrop().is_some() { ca(SHADE, 0.3) } else { c(INSET) })
@@ -986,12 +998,12 @@ fn setup_pc(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         changes = changes.child(div().flex().items_start().gap(px(8.)).text_size(px(T_S)).line_height(px(17.)).text_color(c(TEXT_2)).child(div().mt(px(2.)).child(icon("check", 13., c(OK)))).child(div().flex_1().min_w_0().child(row.clone())));
     }
     let right = div()
-        .child(div().mb(px(4.)).child(caps(root.tr("es.pc"), c(DIM))))
+        .child(div().mb(px(4.)).child(small_head(root.tr("es.pc"), c(MUTED))))
         .child(fact("chip", "CPU", f.cpu.clone().unwrap_or_else(|| unknown.clone()), (f.threads > 0).then(|| root.i18n.tv("es.threads", &[("n", &f.threads.to_string())]))))
         .child(fact("gauge", "RAM", f.ram.clone().unwrap_or_else(|| unknown.clone()), f.free.as_ref().map(|v| root.i18n.tv("es.free", &[("v", v)]))))
         .child(fact("monitor", "GPU", f.gpu.clone().unwrap_or(unknown), None))
         .child(fit)
-        .child(div().mt(px(16.)).mb(px(4.)).child(caps(root.tr("es.plan"), c(DIM))))
+        .child(div().mt(px(16.)).mb(px(4.)).child(small_head(root.tr("es.plan"), c(MUTED))))
         .child(changes);
     step_card(root, width, left, Some(right))
 }
@@ -1035,8 +1047,10 @@ fn welcome(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
         .iter()
         .filter_map(|(key, words)| community_sum(root, key).map(|n| (root.tr(words), crate::kit::thousands(n))))
         .collect();
-    // The panel's height: the hero at its top, the blocks at its foot.
+    // The panel's height: the hero takes what the blocks under it leave (their heads, 170 px and the page's foot),
+    // so no empty band stands between the two.
     let page_h = (root.window_h.get() - 110.).max(520.);
+    let hero = (page_h - 28. - 234.).min(620.).max(hero_h(root, width));
     // (One block alone, without the community's: not stretched across the page.)
     let alone = facts.is_empty() && list.is_empty();
     let block = |head: String, body: AnyElement, foot: AnyElement| stage_block(head, body, Some(foot), alone);
@@ -1068,22 +1082,25 @@ fn welcome(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
     // (Each in its half, its label on two lines where one is too long: side by side at their own widths the two
     // labels ran into each other in a narrow block.)
     let now = div().w_full().flex().gap(px(16.)).children(facts.iter().take(2).map(|(l, v)| figure(l.clone(), v.clone()).flex_1().min_w_0().items_center().text_center()));
-    // 3: the top games, faces in a row with their names under (72 px each: three fit the narrowest block).
-    let top = div().w_full().flex().justify_center().gap(px(12.)).children(list.iter().take(3).enumerate().map(|(i, x)| {
+    // 3: the top games, faces in a row with their names under, a third of the block each.
+    let top = div().w_full().flex().justify_center().gap(px(8.)).children(list.iter().take(3).enumerate().map(|(i, x)| {
         let place = x.0;
         let name = x.1.clone();
         let pic = look(root, place, "icon").map(str::to_string).and_then(|u| images::pic_pair(&u, 64., 64., cx));
         hot(("home-w-top", i))
             .lift(2.)
-            .w(px(72.))
+            .flex_1()
+            .min_w_0()
+            .max_w(px(92.))
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(8.))
+            .gap(px(6.))
             .cursor_pointer()
             .rounded(px(R_M))
-            .child(div().size(px(64.)).rounded(px(R_M)).overflow_hidden().bg(c(RAISED_2)).when_some(pic, |d, (s, o)| d.child(fade_in(img(s).size_full().object_fit(ObjectFit::Cover).rounded(px(R_M)), &o))))
-            .child(caps(x.1.clone(), c(TEXT_2)).max_w(px(72.)).truncate())
+            .child(div().size(px(56.)).flex_none().rounded(px(R_M)).overflow_hidden().bg(c(RAISED_2)).when_some(pic, |d, (s, o)| d.child(fade_in(img(s).size_full().object_fit(ObjectFit::Cover).rounded(px(R_M)), &o))))
+            // (Always two lines' room, so a name of one line and a long one keep the pictures level.)
+            .child(div().w_full().h(px(30.)).text_center().text_size(px(T_S)).line_height(px(15.)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).line_clamp(2).child(x.1.clone()))
             .on_click(cx.listener(move |r, _, _, cx| {
                 crate::pages::games::open_place(r, place, &name);
                 cx.notify();
@@ -1110,8 +1127,8 @@ fn welcome(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
         .min_h(px(page_h))
         .flex()
         .flex_col()
-        .child(own_hero(root, width, root.tr("brand.sub"), root.tr("home.welcome"), root.tr("home.welcomeSub"), add.into_any_element(), None))
-        .child(div().flex_1().min_h(px(24.)))
+        .child(own_hero(hero, width, root.tr("brand.sub"), root.tr("home.welcome"), root.tr("home.welcomeSub"), add.into_any_element(), None))
+        .child(div().h(px(28.)).flex_none())
         .child(
             stage_blocks()
                 .relative()
@@ -1324,7 +1341,22 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
                                 .flex_col()
                                 .gap(px(4.))
                                 .child(div().text_size(px(T_TITLE)).line_height(px(36.)).font_weight(FontWeight::BOLD).truncate().child(game_name(g.name.clone(), icon_url.as_deref(), cx)))
-                                .child(fact_line(std::iter::once(div().flex().items_center().gap(px(6.)).text_color(c(TEXT)).font_weight(FontWeight::MEDIUM).child(dot).child(state_word).into_any_element()).chain(bits).collect())),
+                                .child(fact_line(
+                                    std::iter::once(
+                                        // (Playing: the bars and the green the tall hero marks it with.)
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .text_color(c(if running { OK } else { TEXT }))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(if running { crate::kit::playing_bars("stage-bars", true, c(OK)).into_any_element() } else { dot.into_any_element() })
+                                            .child(state_word)
+                                            .into_any_element(),
+                                    )
+                                    .chain(bits)
+                                    .collect(),
+                                )),
                         ),
                 )
                 .child(div().flex_none().max_w_full().child(acts)),
@@ -1505,7 +1537,7 @@ fn bloxkeep_hero(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
     }));
     let tries = first_games(root, cx);
     let under = (!figures.is_empty() || tries.is_some()).then(|| div().flex().flex_col().children(tries).when(!figures.is_empty(), |d| d.child(div().mt(px(10.)).flex().gap(px(36.)).children(figures))).into_any_element());
-    div().w_full().child(own_hero(root, width, "Bloxkeep".into(), root.tr("home.noGame"), root.tr("home.noGameSub"), pick.into_any_element(), under))
+    div().w_full().child(own_hero(hero_h(root, width), width, "Bloxkeep".into(), root.tr("home.noGame"), root.tr("home.noGameSub"), pick.into_any_element(), under))
 }
 
 /// The first game, one click away: what Bloxkeep's users play most, each with Play for the first account
@@ -1531,9 +1563,9 @@ fn first_games(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
             .p(px(6.))
             .pr(px(8.))
             .rounded(px(R_L))
-            .bg(ca(SHADE, 0.45))
+            .bg(c(RAISED))
             .border_1()
-            .border_color(ca(WHITE, 0.1))
+            .border_color(c(LINE))
             .child(div().size(px(36.)).flex_none().rounded(px(R_L - 6.)).overflow_hidden().bg(c(RAISED_2)).when_some(pic, |d, (s, o)| d.child(fade_in(img(s).size_full().object_fit(ObjectFit::Cover).rounded(px(R_L - 6.)), &o))))
             .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(name))
             .child(Button::new(("first-play", i), root.tr("home.tryPlay")).small().icon("play").on_click(cx.listener(move |r, _, _, cx| {
@@ -1547,7 +1579,7 @@ fn first_games(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
     for (i, (place, name)) in games.into_iter().enumerate() {
         row = row.child(card(i, place, name, cx));
     }
-    Some(div().mt(px(14.)).flex().flex_col().gap(px(8.)).child(caps(root.tr("home.tryTitle"), on_picture(0.7))).child(row).into_any_element())
+    Some(div().mt(px(14.)).flex().flex_col().gap(px(8.)).child(small_head(root.tr("home.tryTitle"), on_picture(0.82))).child(row).into_any_element())
 }
 
 /// Facts on one line, a dot between each.
@@ -1727,7 +1759,21 @@ fn shelf(root: &Root, all: &[Game], focus: usize, width: f32, library: Option<Ho
                 })))),
         )
         .child(if tiles.is_empty() {
-            div().h(px(64.)).flex().items_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("home.noGameSub"))
+            let (mark, words) = match tab_now {
+                HomeTab::Games => ("gamepad", root.tr("home.noGameSub")),
+                HomeTab::Community => ("globe", root.tr("gs.errNetPlain")),
+            };
+            crate::kit::glass_ground(div(), R_L)
+                .rounded(px(R_L))
+                .min_h(px(if library.is_some() { 220. } else { 120. }))
+                .p(px(24.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(12.))
+                .child(super::release_notes::tile(mark, MUTED, 40.))
+                .child(div().max_w(px(420.)).text_center().text_size(px(T_M)).line_height(px(20.)).text_color(c(MUTED)).child(words))
         } else {
             grid(GRID_GAP).children(tiles)
         })

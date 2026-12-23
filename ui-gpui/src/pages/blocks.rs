@@ -715,13 +715,12 @@ fn block(root: &Root, id: &str, b: &Value, w: f32, cx: &mut Context<Root>) -> Op
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(8.))
                 .text_size(px(T_S))
                 .text_color(c(MUTED))
                 .when_some(pic, |d, p| d.child(img(p).size(px(16.)).rounded_full().flex_none()))
                 .when(!words.is_empty(), |d| d.child(div().min_w_0().child(inline(root, format!("{id}.w"), words, cx))))
-                .when(!words.is_empty() && at.is_some(), |d| d.child("•"))
-                .when_some(at, |d, t| d.child(div().flex_none().font_features(tnum()).child(t)))
+                .when_some(at, |d, t| d.child(div().flex_none().text_color(c(DIM)).font_features(tnum()).child(t)))
                 .into_any_element()
         }
         "sticker" => img(picture(s(b, "url"), cx)?).size(px(120.)).object_fit(ObjectFit::Contain).into_any_element(),

@@ -176,7 +176,6 @@ pub(super) fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) 
                                         .text_size(px(T_S))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(c(col))
-                                        .child(div().size(px(6.)).rounded_full().bg(c(col)))
                                         .child(trend_word.clone()),
                                 )
                             }),
@@ -209,7 +208,7 @@ pub(super) fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) 
                 }),
         )
         .child(if shown.is_empty() {
-            div().pt(px(8.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("prices.none", &[("q", &query)]))
+            nothing("search", root.i18n.tv("prices.none", &[("q", &query)]), None)
         } else {
             crate::kit::grid(GRID_GAP).pb(px(4.)).children(cards)
         })

@@ -62,7 +62,13 @@ pub(super) fn controls(root: &Root, cx: &mut Context<Root>) -> Div {
         Status::Stopping => div(),
     };
     div().flex().flex_wrap().items_center().justify_between().gap(px(12.))
-        .rounded(px(R_M)).bg(c(RAISED)).p(px(14.))
+        .rounded(px(R_L)).bg(block_ground()).p(px(14.))
+        .child(super::release_notes::tile("globe", match status {
+            Status::Ready(_) => OK,
+            Status::Failed => BAD,
+            Status::Idle | Status::Stopping => TEXT_2,
+            _ => ONLINE,
+        }, 34.))
         .child(div().flex().flex_col().gap(px(4.)).flex_1().min_w(px(230.))
             .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.tr("mon.remote.title")))
             .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(message))))

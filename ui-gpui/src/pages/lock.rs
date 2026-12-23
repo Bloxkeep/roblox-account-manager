@@ -840,7 +840,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
             .w_full()
             .min_h(px(18.))
             .mt(px(6.))
-            .mb(px(4.))
+            .mb(px(8.))
             .text_size(px(T_M))
             .line_height(px(18.))
             .text_color(c(BAD))

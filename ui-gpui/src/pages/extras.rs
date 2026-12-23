@@ -192,7 +192,8 @@ pub fn open_feedback(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) 
                 });
                 w.refresh();
             })))
-            .child(div().flex().child(Button::new("fb-look", r.tr("fb.preview")).icon("eye").quiet().small().on_click(move |_, w, cx| {
+            // (Its words start where the lines over it do: the button's own margin hangs out to the left.)
+            .child(div().ml(px(-10.)).flex().child(Button::new("fb-look", r.tr("fb.preview")).icon("eye").quiet().small().on_click(move |_, w, cx| {
                 let _ = see.update(cx, |r, cx| look(r, w, cx));
             })));
         if let Some(text) = &f.preview {

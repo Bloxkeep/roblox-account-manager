@@ -515,7 +515,7 @@ fn body(root: &Root, a: &AccountDto, m: &Menu, cx: &mut Context<Root>) -> Statef
         .id(SharedString::from(format!("cm-{}", m.id)))
         .occlude()
         .relative()
-        .w(px(match m.sub { Sub::Main => 260., Sub::Servers => 300., _ => 220. }))
+        .w(px(match m.sub { Sub::Copy => 220., Sub::Servers | Sub::Macro => 300., _ => 260. }))
         .p(px(4.))
         .rounded(px(R_L))
         .border_1()

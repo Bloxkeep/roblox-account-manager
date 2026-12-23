@@ -19,12 +19,12 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     window.open_dialog(cx, move |dialog, _, cx| {
         let Some(root) = this.upgrade() else { return dialog };
         // Names and pictures first: a picture's load needs the app, which the read of Root holds.
-        let (people, tips, words): (Vec<(String, String)>, [SharedString; 4], [SharedString; 4]) = {
+        let (people, tips, words): (Vec<Option<AccountDto>>, [SharedString; 4], [SharedString; 4]) = {
             let r = root.read(cx);
             let people = r
                 .order_edit
                 .iter()
-                .map(|id| r.accounts().iter().find(|a| a.id.as_str() == id).map(|a| (label(a), a.avatar_url.as_deref().unwrap_or_default().to_string())).unwrap_or_default())
+                .map(|id| r.accounts().iter().find(|a| a.id.as_str() == id).cloned())
                 .collect();
             (
                 people,
@@ -34,7 +34,7 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         };
         let count = people.len();
         let mut rows = div().flex().flex_col();
-        for (i, (name, url)) in people.iter().enumerate() {
+        for (i, a) in people.iter().enumerate() {
             let step = |to: usize, key: &'static str, icon_name: &'static str, off: bool| {
                 let this = this.clone();
                 IconButton::new((key, i), icon_name).size(H_S).disabled(off).tip(if to < i { tips[0].clone() } else { tips[1].clone() }).on_click(move |_, w, cx| {
@@ -46,11 +46,9 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                     w.refresh();
                 })
             };
-            let pic = crate::images::pic_sq(url, 28., cx);
-            let face = match pic {
-                Some(src) => div().size(px(28.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).child(img(src).size_full()),
-                None => crate::kit::face(name, None, 28.),
-            };
+            // (The face the list has: its picture or first letter, with its state.)
+            let name = a.as_ref().map(label).unwrap_or_default();
+            let face = a.as_ref().map(|a| avatar(a, 32., RAISED, cx));
             rows = rows.child(
                 div()
                     .h(px(46.))
@@ -60,8 +58,8 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                     .items_center()
                     .gap(px(10.))
                     .child(crate::kit::grip())
-                    .child(face)
-                    .child(div().min_w_0().flex_1().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).child(name.clone()))
+                    .children(face)
+                    .child(div().min_w_0().flex_1().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).child(name))
                     .child(step(i.saturating_sub(1), "lo-up", "chevronUp", i == 0))
                     .child(step((i + 1).min(count - 1), "lo-down", "chevronDown", i + 1 >= count)),
             );

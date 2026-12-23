@@ -493,7 +493,7 @@ fn list(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     div()
         .id("picker-menu")
         .occlude()
-        .w(px(440.))
+        .w(px(500.))
         .p(px(6.))
         .rounded(px(R_L))
         .border_1()

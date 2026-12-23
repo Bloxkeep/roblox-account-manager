@@ -1,5 +1,9 @@
 {
  "words": {
+  "rbx.earned": "Kazanılan",
+  "rbx.spent": "Harcanan",
+  "rbx.all": "Tümü",
+  "rx.top-earning": "En çok kazananlar",
   "gs.bagScope": "Yalnızca çantada veya elde görülen eşyalar gösterilir. Depoda başka eşyalar olabilir.",
   "gs.onScreen": "{screen} içinde",
   "gs.onScreenN": "{screen} içinde {n}",
@@ -2706,6 +2710,7 @@
   "mon.load.busy": "Yoğun",
   "mon.load.easy": "Rahat",
   "mon.load.first": "İlk tükenen: {by}",
+  "mon.load.moreGames": "{n} oyun daha",
   "mon.load.full": "Sınıra yakın",
   "mon.load.head": "Roblox pencereleri",
   "mon.load.pc": "Tüm bilgisayar: CPU {cpu}, RAM {ram}",

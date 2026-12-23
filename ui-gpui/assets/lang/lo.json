@@ -1,5 +1,9 @@
 {
  "words": {
+  "rbx.earned": "ໄດ້ຮັບ",
+  "rbx.spent": "ໃຊ້ໄປ",
+  "rbx.all": "ທັງໝົດ",
+  "rx.top-earning": "ລາຍຮັບສູງສຸດ",
   "gs.bagScope": "ສະແດງສະເພາະສິ່ງຂອງທີ່ພົບໃນກະເປົາ ຫຼື ໃນມື. ອາດຍັງມີສິ່ງຂອງອື່ນໃນສາງ.",
   "gs.onScreen": "ຢູ່ໃນ {screen}",
   "gs.onScreenN": "{n} ຢູ່ໃນ {screen}",
@@ -2705,6 +2709,7 @@
   "mon.load.busy": "ໜັກ",
   "mon.load.easy": "ສະບາຍ",
   "mon.load.first": "{by} ຈະໝົດກ່ອນ",
+  "mon.load.moreGames": "ອີກ {n} ເກມ",
   "mon.load.full": "ໃກ້ຂີດຈຳກັດ",
   "mon.load.head": "ໜ້າຕ່າງ Roblox",
   "mon.load.pc": "ທັງຄອມ: CPU {cpu}, RAM {ram}",

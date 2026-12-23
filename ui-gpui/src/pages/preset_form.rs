@@ -578,7 +578,8 @@ fn edit(cx: &mut Context<Root>, f: impl Fn(&mut Form) + 'static) -> impl Fn(&Cli
     })
 }
 
-/// A row of choices as chips (a choice a game is needed for is off without one).
+/// A row of choices as chips (a choice a game is needed for is off without one). The first, "" (as Settings or each
+/// account has it), is told quietly when chosen: yellow is for what this preset sets itself.
 fn chips(cx: &mut Context<Root>, key: &'static str, items: Vec<(String, String, bool)>, selected: &str, f: impl Fn(&mut Form, &str) + 'static) -> Div {
     let f = std::rc::Rc::new(f);
     let mut row = div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from(key));
@@ -586,8 +587,9 @@ fn chips(cx: &mut Context<Root>, key: &'static str, items: Vec<(String, String, 
         let on = value == selected;
         let f = f.clone();
         row = row.child(
-            pill((key, i), on, !off)
-                .when(on, |d| d.relative().tones(ca(WHITE, 0.), ca(WHITE, 0.)).child(chosen_mark((key, i), R_S - 1.)))
+            pill((key, i), on && !value.is_empty(), !off)
+                .when(on && value.is_empty(), |d| d.tones(ca(TEXT, 0.13), ca(TEXT, 0.13)).text_color(c(TEXT)))
+                .when(on && !value.is_empty(), |d| d.relative().tones(ca(WHITE, 0.), ca(WHITE, 0.)).text_color(chosen_ink(&(key, i).into())).child(chosen_mark((key, i), R_S - 1.)))
                 .child(label)
                 .when(!off, |d| d.on_click(edit(cx, move |form| f(form, &value)))),
         );
@@ -717,6 +719,11 @@ fn select(
     wrap.child(popup(PopAt::BelowLeft(H_L + 4.), SharedString::from(format!("{key}-pop")), open, menu))
 }
 
+/// A saved preset's game by name, while the box still has what was saved (its link alone said nothing at a glance).
+fn saved_game(root: &Root, f: &Form, place: &str) -> Option<String> {
+    root.state.set().presets.iter().find(|p| p.id == f.id && p.place_input.trim() == place).map(|p| crate::pages::home::clean(&p.game_name)).filter(|n| !n.is_empty())
+}
+
 /// The one-off date: typed, or picked from Bloxkeep's own calendar under the box's calendar button (TimeField.tsx's
 /// DateInput, past days off). A day picked goes into the box as the form opened it ("2026-12-24").
 fn date_box(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
@@ -750,7 +757,8 @@ fn date_box(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div {
         }
         cx.notify();
     });
-    wrap.child(crate::calendar::popover("ps-cal", 40., panel))
+    // (From the box's left edge: hung from its right it lay over the settings' names.)
+    wrap.child(popup(PopAt::BelowLeft(40.), "ps-cal-pop", true, panel))
 }
 
 /// The page's sides (the Accounts page's).
@@ -1352,7 +1360,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         match (&f.game, server.as_str()) {
             (_, "follow") => root.i18n.tv("ps.following", &[("name", &input_text(&f.follow, cx))]),
             (Some(g), _) => crate::pages::home::clean(s(g, "name")),
-            (None, _) if !place.is_empty() => place.clone(),
+            (None, _) if !place.is_empty() => saved_game(root, f, &place).unwrap_or_else(|| place.clone()),
             _ => root.tr("ps.noGame"),
         },
         Some(c(TEXT_2)),
@@ -1420,7 +1428,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .py(px(14.))
         .border_t_1()
         .border_color(c(LINE))
-        .bg(ca(SHADE, 0.12))
+        .bg(ca(TEXT, 0.035))
         .flex()
         .items_center()
         .gap(px(12.))

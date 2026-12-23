@@ -303,7 +303,7 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
         }
     }
     let grid: AnyElement = if grid.is_empty() {
-        div().h(px(160.)).flex().child(empty_note(root.tr("pf.closet.nothing"))).into_any_element()
+        div().h(px(260.)).flex().child(friends::blank("search", root.tr("pf.closet.nothing"), None)).into_any_element()
     } else {
         div().flex().flex_wrap().gap(px(GAP)).children(grid).into_any_element()
     };
@@ -346,8 +346,9 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
         .into_any_element()
 }
 
-/// Whose a thing is, on its tile's picture: Roblox's (seen everywhere) or Bloxkeep's (seen in Bloxkeep only).
-fn whose(roblox: bool) -> AnyElement {
+/// On the picture of a thing that is Roblox's own (seen everywhere). The others are Bloxkeep's: the same word on nearly
+/// every tile said nothing, and the filter over them parts the two.
+fn whose() -> AnyElement {
     div()
         .absolute()
         .left(px(6.))
@@ -362,8 +363,8 @@ fn whose(roblox: bool) -> AnyElement {
         .text_size(px(T_XS))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(on_glass(0.92))
-        .when(roblox, |d| d.child(icon("roblox", 11., on_glass(0.92))))
-        .child(if roblox { "Roblox".to_string() } else { "Bloxkeep".to_string() })
+        .child(icon("roblox", 11., on_glass(0.92)))
+        .child("Roblox")
         .into_any_element()
 }
 
@@ -409,7 +410,7 @@ fn tile(tab: u8, i: usize, w: f32, on: bool, roblox: bool, name: String, note: O
         .bg(c(PANEL))
         .hover(|d| d.bg(c(RAISED)))
         .cursor_pointer()
-        .child(div().relative().w_full().h(px(((w - 10.) * 0.58).round())).rounded(px(R_S)).overflow_hidden().bg(c(RAISED)).child(pic).when(i > 0, |d| d.child(whose(roblox))).when_some(note, |d, note| d.child(tag_note(note))).children(corner))
+        .child(div().relative().w_full().h(px(((w - 10.) * 0.58).round())).rounded(px(R_S)).overflow_hidden().bg(c(RAISED)).child(pic).when(i > 0 && roblox, |d| d.child(whose())).when_some(note, |d, note| d.child(tag_note(note))).children(corner))
         .child(div().px(px(3.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(if on { TEXT } else { TEXT_2 })).truncate().child(name))
         .on_hover(cx.listener(move |r, over: &bool, _, cx| {
             let me = Some((tab, i));

@@ -727,10 +727,10 @@ pub(super) fn tab_button(t: Tab, icon_name: &'static str, label: String, on: boo
     };
     // (The tab shown: a Bloxkeep-yellow block in the row's dark track, as every chosen chip of the app is.)
     let base = hot(id).h(px(H_M)).px(px(if compact { 8. } else { 12. })).flex().flex_none().items_center().gap(px(6.)).rounded(px(R_M)).text_size(px(if compact { T_S } else { T_M })).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
-    let base = if on { base.relative().tones(ca(WHITE, 0.), ca(WHITE, 0.)).child(chosen_mark(id, R_M)).text_color(c(INK)) } else { base.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).text_color(c(TEXT_2)) };
+    let base = if on { base.relative().tones(ca(WHITE, 0.), ca(WHITE, 0.)).child(chosen_mark(id, R_M)).text_color(chosen_ink(&id.into())) } else { base.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).text_color(c(TEXT_2)) };
     // (The row's own icons: Lucide's, in assets/icons/tab, for this row only; the rail and the rest of the app keep
     // Bloxkeep's set.)
-    let glyph = svg().path(SharedString::from(format!("icons/tab/{icon_name}.svg"))).size(px(15.)).flex_none().text_color(if on { c(INK) } else { c(MUTED) });
+    let glyph = svg().path(SharedString::from(format!("icons/tab/{icon_name}.svg"))).size(px(15.)).flex_none().text_color(if on { chosen_ink(&id.into()) } else { c(MUTED) });
     base.child(glyph).child(label)
 }
 
@@ -1043,7 +1043,7 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
         let tip = SharedString::from(message.clone());
         facts.push(hot("gm-fresh").flex().items_center().gap(px(5.)).cursor_pointer().tab_index(0)
             .rounded(px(R_S)).px(px(7.)).py(px(3.)).bg(ca(WARN, 0.11)).text_color(c(WARN))
-            .child(icon("refresh", 13., c(WARN))).child(format!("{title} · {ago}")).child(icon("info", 13., c(WARN)))
+            .child(icon("refresh", 13., c(WARN))).child(format!("{title}, {ago}")).child(icon("info", 13., c(WARN)))
             .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
             .on_click(move |_, window, cx| {
                 let (title, close, message) = (title.clone(), close.clone(), message.clone());
@@ -1140,23 +1140,22 @@ pub(super) fn act_tiles(root: &Root, details: Option<&GameDetails>, place: i64, 
             .items_center()
             .gap(px(10.))
             .rounded(px(R_M))
-            .tooltip({
-                let hint = SharedString::from(format!("{title} · {sub}"));
-                move |_, cx| cx.new(|_| Tip(hint.clone())).into()
-            })
             .when(live, |d| d.cursor_pointer().hover(|d| d.bg(c(RAISED_2))))
             .when(!live, |d| d.opacity(0.83))
             .child(lead)
-            .child(
+            // (Its words in full under the mouse, over the words alone: a narrow page cuts them.)
+            .child(div().flex_1().min_w_0().flex().child({
+                let hint = SharedString::from(sub.clone());
                 div()
-                    .flex_1()
+                    .id(SharedString::from(format!("{id}-words")))
                     .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(1.))
+                    .tooltip(move |_, cx| cx.new(|_| Tip(hint.clone())).into())
                     .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title))
-                    .when(id != "gm-copy-link", |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(sub))),
-            )
+                    .when(id != "gm-copy-link", |d| d.child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(sub)))
+            }))
             .when(live, |d| d.child(icon(end, 16., c(MUTED))))
     };
     let mark = |name: &'static str| div().size(px(32.)).flex_none().rounded(px(R_S)).bg(ca(FACE, 0.09)).flex().items_center().justify_center().child(icon(name, 16., c(FACE))).into_any_element();
@@ -1340,7 +1339,7 @@ pub(super) fn open_friends_here(r: &mut Root, place: i64, universe: i64, window:
                 let who = f.id;
                 let join = join_as.clone().filter(|_| f.place > 0 && !f.job.is_empty()).map(|acc| {
                     let (go, job, name, at) = (this.clone(), f.job.clone(), f.name.clone(), f.place);
-                    Button::new(("gm-fh-join", i), join_word.clone()).small().tint().on_click(move |_, w, cx| {
+                    Button::new(("gm-fh-join", i), join_word.clone()).small().on_click(move |_, w, cx| {
                         w.close_dialog(cx);
                         let args = Cmd::JoinServer { ids: vec![acc.to_string()], place_id: at, job_id: job.to_string(), force: false, follow: None, follow_user_id: who, follow_name: name.to_string() };
                         let _ = go.update(cx, |r, cx| r.launch(args, false, cx));
@@ -1437,10 +1436,10 @@ pub(super) fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64,
             .into_any_element());
     };
     if let Some(n) = count(d.visits) {
-        figure("globe", short_count(n), root.tr("gp.visits"));
+        figure("globe", big(root, n as f64), root.tr("gp.visits"));
     }
     if let Some(n) = count(d.playing) {
-        figure("users", short_count(n), root.tr("gp.playing"));
+        figure("users", big(root, n as f64), root.tr("gp.playing"));
     }
     if let Some(year) = d.created.map(|t| t.to_iso()).and_then(|t| t.get(0..4).map(str::to_string)).filter(|y| y.parse::<i32>().is_ok_and(|y| y > 2000)) {
         figure("calendar", year, root.tr("gp.created"));
@@ -1497,6 +1496,11 @@ pub(super) fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64,
         // child inside an auto-sized, clipped row can cause its first half to be clipped.
         let tile_w = (width * 0.30).clamp(248., 380.).floor();
         let content_w = tile_w - 20.;
+        // (The share alone where its words have no room between the two counts.)
+        let label = match liked {
+            Some(p) if crate::kit::text_w(cx, &label, T_S, false) > content_w - 150. => format!("{p:.0}%"),
+            _ => label,
+        };
         let votes = div().w(px(content_w)).flex().items_center()
             .child(div().flex_1().min_w_0().flex().justify_start().child(like))
             .child(div().max_w(px(content_w - 148.)).min_w_0().child(word(label)))
@@ -1565,12 +1569,11 @@ pub(super) fn link_row(root: &Root, place: i64, cx: &mut Context<Root>) -> Optio
             .min_w_0()
             .items_center()
             .gap(px(8.))
-            .child(div().w(px(260.)).min_w_0().child(field(&e, Some("link"))))
+            .child(div().id("gm-link-box").w(px(260.)).min_w_0().child(field(&e, Some("link"))).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
             .child(Button::new("gm-link-join", root.tr("gp.linkJoin")).icon("logIn").on_click(cx.listener(|r, _, _, cx| {
                 join_link(r, cx);
                 cx.notify();
             })))
-            .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
     })
 }
 
@@ -1866,8 +1869,12 @@ pub(super) const YOURS_FIRST: usize = 8;
 pub(super) fn overview(root: &Root, details: Option<&GameDetails>, place: i64, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
     let accounts = root.games.stays.get(&place);
     if accounts.is_none() && details.is_none() {
-        let key = if place > 0 { "news.connecting" } else { "gp.noneYet" };
-        return div().pt(px(8.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr(key));
+        if place <= 0 {
+            return nothing("gamepad", root.tr("gp.noneYet"), None);
+        }
+        // (Its figures and two blocks on their way, in the places they will have.)
+        let half = ((width - GAP - 2.) / 2.).floor();
+        return div().flex().flex_col().gap(px(GAP + 2.)).child(waiting_rows(1, width, 76., 0.)).child(waiting_rows(2, half, 220., GAP + 2.));
     }
     let accounts = accounts.map(Vec::as_slice).unwrap_or_default();
     let none = GameDetails::default();
@@ -1957,7 +1964,7 @@ pub(super) fn overview(root: &Root, details: Option<&GameDetails>, place: i64, w
                     })),
             )
         } else if in_game > 0 {
-            d.child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(FACE)).child(root.i18n.tv("gp.nInGame", &[("n", &in_game.to_string())])))
+            d.child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(OK)).child(root.i18n.tv("gp.nInGame", &[("n", &in_game.to_string())])))
         } else {
             d
         }
@@ -1982,8 +1989,8 @@ pub(super) fn overview(root: &Root, details: Option<&GameDetails>, place: i64, w
     // The quiet hours go where there is room: under About when the game has no events (beside a short About they made
     // the column beside run on far past it, a bare hole of the theme's picture left between), else under its details.
     let hush_main = beside && events.is_none();
-    let side_panel = surface().p(px(22.)).flex().flex_col().gap(px(30.)).child(info(root, d, place));
-    let (side_panel, hush_main) = if hush_main { (side_panel, Some(surface().p(px(22.)).child(hush))) } else { (side_panel.child(hush), None) };
+    let side_panel = surface().p(px(18.)).flex().flex_col().gap(px(30.)).child(info(root, d, place));
+    let (side_panel, hush_main) = if hush_main { (side_panel, Some(surface().p(px(18.)).child(hush))) } else { (side_panel.child(hush), None) };
     let main = div()
         .flex()
         .flex_col()
@@ -1992,14 +1999,14 @@ pub(super) fn overview(root: &Root, details: Option<&GameDetails>, place: i64, w
         .children(about)
         .children(hush_main)
         .children(events.map(|e| crate::kit::arrive("gp-events", e)))
-        .children(social_media(root, d.universe).map(|e| surface().p(px(22.)).child(e)));
+        .children(social_media(root, d.universe).map(|e| surface().p(px(18.)).child(e)));
     let column = div().flex().flex_col().gap(px(GAP + 2.)).child(yours).child(side_panel);
     div()
         .flex()
         .flex_col()
         .gap(px(GAP + 2.))
         .child(if details.is_none() {
-            column.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("news.connecting")))
+            column.child(waiting_rows(1, width, 220., 0.))
         } else if beside {
             div()
                 .flex()
@@ -2046,7 +2053,7 @@ pub(super) fn quiet(root: &Root, h: &[Option<f64>]) -> impl IntoElement {
                 .flex()
                 .flex_col()
                 .justify_end()
-                .child(grow_in("quiet-bar", i, part.max(0.04), div().rounded_t(px(3.)).bg(if v.is_none() { ca(WHITE, 0.05) } else if in_span(i) { c(OK) } else { ca(TEXT, 0.16 + 0.5 * part) })))
+                .child(grow_in("quiet-bar", i, part.max(0.04), div().rounded_full().bg(if v.is_none() { ca(WHITE, 0.05) } else if in_span(i) { c(OK) } else { ca(TEXT, 0.16 + 0.5 * part) })))
                 .into_any_element()
         })
         .collect();

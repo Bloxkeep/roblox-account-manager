@@ -238,14 +238,56 @@ fn set(r: &mut Root, v: SettingsPatch, cx: &mut Context<Root>) {
 
 /// Rows in one card, under their section's head (kit::section_head) when it has one; a hairline between rows.
 fn group(title: Option<String>, rows: Vec<AnyElement>) -> Div {
-    settings_card(None, title, rows)
+    settings_card(None, title, None, rows)
 }
 
 fn section(mark: &'static str, title: String, rows: Vec<AnyElement>) -> Div {
-    settings_card(Some(mark), Some(title), rows)
+    settings_card(Some(mark), Some(title), None, rows)
 }
 
-fn settings_card(mark: Option<&'static str>, title: Option<String>, rows: Vec<AnyElement>) -> Div {
+/// The same with a quiet word at the head's right: what is chosen now.
+fn section_now(mark: &'static str, title: String, now: String, rows: Vec<AnyElement>) -> Div {
+    settings_card(Some(mark), Some(title), Some(now), rows)
+}
+
+/// The colour a subject's tile is drawn in, by its icon: one per kind of thing, never the accent (that is for what is
+/// chosen and the page's main button). Where the theme's accent is of the same colour (green in Light), violet.
+fn tone_of(mark: &str) -> u32 {
+    let tone = match mark {
+        "play" | "logIn" | "activity" | "shieldCheck" | "lock" | "key" | "download" => OK,
+        "gauge" | "chip" | "bell" | "folder" => WARN,
+        "sliders" | "code" | "search" => return TEXT_2,
+        _ => ONLINE,
+    };
+    if !alike(c(tone), c(FACE)) {
+        tone
+    } else if light() {
+        0x7446c4
+    } else {
+        0xb388ff
+    }
+}
+
+/// Two colours a glance takes for the same: both orange, both green, both blue.
+fn alike(a: Hsla, b: Hsla) -> bool {
+    let family = |h: f32| match h {
+        h if h < 0.03 => 0,
+        h if h < 0.11 => 1,
+        h if h < 0.2 => 2,
+        h if h < 0.48 => 3,
+        h if h < 0.7 => 4,
+        h if h < 0.93 => 5,
+        _ => 0,
+    };
+    b.s > 0.15 && (family(a.h) == family(b.h) || (a.h - b.h).abs() < 0.02)
+}
+
+/// What a folded row holds now, in quiet words at its right edge, so it needn't be opened to be read.
+fn now_text(text: String) -> AnyElement {
+    div().max_w(px(260.)).truncate().text_size(px(T_M)).text_color(c(MUTED)).font_features(tnum()).child(text).into_any_element()
+}
+
+fn settings_card(mark: Option<&'static str>, title: Option<String>, now: Option<String>, rows: Vec<AnyElement>) -> Div {
     // (While searched: its name is noted, for the search to find a part by the name of one of its groups.)
     if let Some(t) = &title {
         WORDS.with(|w| {
@@ -261,9 +303,10 @@ fn settings_card(mark: Option<&'static str>, title: Option<String>, rows: Vec<An
     }
     let mut rows = rows;
     if let Some(t) = title {
-        let head = div().px(px(ROW_X)).py(px(15.)).flex().items_center().gap(px(10.))
-            .when_some(mark, |d, name| d.child(icon(name, 19., c(FACE))))
-            .child(div().flex_1().min_w_0().text_size(px(T_SEC)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).child(t));
+        let head = div().px(px(ROW_X)).py(px(12.)).min_h(px(54.)).flex().items_center().gap(px(12.))
+            .when_some(mark, |d, name| d.child(crate::pages::release_notes::tile(name, tone_of(name), 30.)))
+            .child(div().flex_1().min_w_0().text_size(px(T_SEC)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).child(t))
+            .children(now.map(now_text));
         rows.insert(0, head.into_any_element());
     }
     rows_card(rows)
@@ -877,6 +920,7 @@ fn picker(
     cancel: impl Fn(&mut Root) + 'static,
 ) -> AnyElement {
     let toggle = std::rc::Rc::new(toggle);
+    let many = items.len() > 18;
     let mut list = div().flex().flex_wrap().gap_y(px(8.));
     for (i, (id, label, sub)) in items.into_iter().enumerate() {
         let toggle = toggle.clone();
@@ -906,7 +950,8 @@ fn picker(
         .gap(px(10.))
         .bg(ca(WHITE, 0.02))
         .child(div().text_size(px(T_S)).text_color(c(TEXT_2)).child(text))
-        .child(list)
+        // (A long list scrolls in its own room, so Done and Cancel stay in sight under it.)
+        .child(div().id(SharedString::from(format!("{key}-list"))).when(many, |d| d.max_h(px(300.)).overflow_y_scroll()).child(list))
         .child(
             div()
                 .flex()
@@ -975,7 +1020,7 @@ fn summary(root: &Root) -> Vec<(String, Option<Hsla>)> {
     let stopped = !d.stopped.as_deref().unwrap_or_default().is_empty() || !d.error.as_deref().unwrap_or_default().is_empty();
     let state = if !d.has_webhook {
         "set.dc.state.none"
-    } else if d.enabled {
+    } else if d.enabled && d.stopped.as_deref().unwrap_or_default().is_empty() {
         "set.dc.state.on"
     } else {
         "set.dc.state.off"
@@ -1028,7 +1073,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let tip: SharedString = root.tr(p.title()).into();
         nav = nav.child(
             menu_row(("set-nav", i)).relative()
-                .min_h(px(H_L)).py(px(6.))
+                .h_auto().min_h(px(H_L)).py(px(6.))
                 .w_full()
                 .px(px(if compact { 0. } else { 12. }))
                 .when(compact, |d| d.justify_center().tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
@@ -1128,8 +1173,13 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         (root.tr(part.title()), None)
     };
     let part_head = div().flex().items_center().gap(px(14.)).pt(px(4.)).pb(px(6.))
-        .child(div().size(px(46.)).flex_none().rounded(px(R_M)).bg(ca(FACE, 0.12)).flex().items_center().justify_center()
-            .child(icon(if searching { "search" } else { part.icon() }, 21., c(FACE))))
+        .child(if part == Part::Updates && !searching {
+            // (Bloxkeep's own part is under its own mark.)
+            div().size(px(46.)).flex_none().child(crate::crisp::mark(46.))
+        } else {
+            let mark = if searching { "search" } else { part.icon() };
+            crate::pages::release_notes::tile(mark, tone_of(mark), 46.)
+        })
         .child(div().min_w_0().flex().flex_col().gap(px(3.))
             .child(div().flex().items_center().gap(px(6.))
                 .child(div().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).child(part_title.clone()))
@@ -1369,6 +1419,7 @@ fn launch(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     ));
     let layout = Some(st.window_layout.as_str()).filter(|x| !x.is_empty()).unwrap_or("fill").to_string();
     let (w, h) = (st.window_width as i64, st.window_height as i64);
+    let layout_now = if layout == "custom" { format!("{w} × {h}") } else { crate::pages::snap::name_of(root, &layout) };
     // The layouts as small screen pictures (pages/snap.rs), as the web page's Settings had them.
     let pick: crate::pages::snap::Pick = std::rc::Rc::new(|r: &mut Root, v: &'static str, _: &mut Window, cx: &mut Context<Root>| set(r, SettingsPatch { window_layout: Some(v.to_string()), ..Default::default() }, cx));
     let mut layout_ctl = div().flex().flex_col().items_start().gap(px(12.)).child(crate::pages::snap::picker(root, "s-layout", &layout, w, h, 12, 74., pick, cx));
@@ -1404,7 +1455,7 @@ fn launch(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
                 .child(Button::new("s-arrange", root.tr("m.arrange")).icon("screens").small().on_click(cx.listener(|r, _, _, cx| crate::pages::accounts::arrange(r, cx)))),
         );
     }
-    win.push(fold(root, cx, "layout", root.tr("set.winLayout"), Some(root.tr("set.winLayoutDesc")), None, vec![div().px(px(ROW_X)).py(px(14.)).child(layout_ctl).into_any_element()]));
+    win.push(fold(root, cx, "layout", root.tr("set.winLayout"), Some(root.tr("set.winLayoutDesc")), Some(now_text(layout_now)), vec![div().px(px(ROW_X)).py(px(14.)).child(layout_ctl).into_any_element()]));
     win.push(fold(root, cx, "on-window", root.tr("set.onWindow"), Some(root.tr("set.onWindowDesc")), None, shown_on));
 
     // What opens Roblox: other Bloxstrap-style launchers only when found here (or still the one chosen); VNG always last.
@@ -1515,7 +1566,7 @@ fn launch(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
         ),
     ));
     launcher.push(fold(root, cx, "launch-more", root.tr("set.g.rare"), None, None, rare));
-    columns(wide, vec![group(None, windows), section("play", root.tr("set.g.client"), launcher)],
+    columns(wide, vec![group(None, windows), section("logIn", root.tr("set.g.client"), launcher)],
         vec![section("monitor", root.tr("set.g.win"), win)])
 }
 
@@ -1697,7 +1748,12 @@ fn notify(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
         };
         daily_desc = format!("{daily_desc} {}", root.i18n.tv("set.dailyLast", &[("t", &when)]));
     }
-    let notify_sw = switch("s-notify", on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetNotifications { enabled: on, kind: None }, cx, |_, _| {})).into_any_element();
+    let notify_sw = switch("s-notify", on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetNotifications { enabled: on, kind: None }, cx, |_, _| {}));
+    // How many of the kinds are on, before the switch that turns them all on or off.
+    let kinds_on = NOTIFY_KINDS.iter().filter(|k| !off.iter().any(|o| o == *k)).count();
+    let notify_sw = div().flex().items_center().gap(px(10.))
+        .when(on && kinds_on < NOTIFY_KINDS.len(), |d| d.child(now_text(format!("{kinds_on}/{}", NOTIFY_KINDS.len()))))
+        .child(notify_sw).into_any_element();
     let mut main = vec![fold(root, cx, "notify", root.tr("set.notify"), Some(root.tr("set.notifyDesc")), Some(notify_sw), kinds)];
     let phone_sw = switch("s-phone", phone_on, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetPhone { topic: None, enabled: Some(on) }, cx, |_, _| {})).into_any_element();
     if phone_rows.is_empty() {
@@ -1710,7 +1766,7 @@ fn notify(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
         Some(daily_desc),
         switch("s-daily", daily, cx, |r, on, cx| r.ask_typed::<()>(Cmd::SetDailySignInCheck { enabled: on }, cx, |_, _| {})),
     ));
-    columns(wide, vec![group(None, main)], vec![section("refresh", root.tr("set.g.asks"), asks)])
+    columns(wide, vec![group(None, main)], vec![section("message", root.tr("set.g.asks"), asks)])
 }
 
 // ───────────────────────── Security ─────────────────────────
@@ -1784,7 +1840,7 @@ fn security(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let open = vaults.open.as_deref().unwrap_or_default();
     if Some(&vaults.list).is_some_and(|l| l.iter().any(|v| v.id.as_str() == open && !open.is_empty())) {
         let name = Some(&vaults.list).and_then(|l| l.iter().find(|v| v.id.as_str() == open)).map(|v| v.name.as_str().to_string()).unwrap_or_default();
-        vault_group = Some(section("lock", root.tr("vault.group"),
+        vault_group = Some(section("key", root.tr("vault.group"),
             vec![
                 setting(root, "vault.name", "vault.nameDesc", field(&root.s_vault_name, None).w(px(220.))),
                 // Its picture on the lock screen, instead of the first letter of its name.

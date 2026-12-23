@@ -207,7 +207,11 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
     // ones not open.
     let playable: Vec<String> = picked.iter().filter(|a| can_play(a) || (has_game && is_local(a) && can_join_game(a))).map(id_of).collect();
     let current = game.and_then(|g| g.get("placeId").and_then(Value::as_i64));
-    let recents: Vec<bk_base::state::SavedGameDto> = root.state.set().recent_games.iter().filter(|r| Some(r.place_id) != current).take(3).cloned().collect();
+    // (With the Job ID box out in a narrow window, the games played lately leave their room to it: Play ran off the bar.
+    // They are in the picker too.)
+    let tight = width < 880.;
+    let job_out = cx.try_global::<menu::Ui>().is_some_and(|u| u.job_open);
+    let recents: Vec<bk_base::state::SavedGameDto> = root.state.set().recent_games.iter().filter(|r| Some(r.place_id) != current).take(if tight && job_out { 0 } else { 3 }).cloned().collect();
     let verb = root.tr(if has_game { "dock.play" } else { "dock.openHome" });
     let k = playable.len();
     let expired = picked.iter().filter(|a| a.cookie_valid == Some(false)).count();
@@ -258,7 +262,7 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
             // Choose a game: the ones played lately, the pinned, the saved servers, favourites, popular.
             .child(crate::pages::picker::button(root, cx))
             .children(crate::pages::picker::save_button(root, cx))
-            .child(div().id("bar-place").flex_1().min_w(px(200.)).child(field(&root.place, None)).tooltip({
+            .child(div().id("bar-place").flex_1().min_w(px(if tight { 130. } else { 200. })).child(field(&root.place, None)).tooltip({
                 // What the box takes (Accounts.tsx's title).
                 let tip: SharedString = root.tr("dock.placeTip").into();
                 move |_, cx| cx.new(|_| Tip(tip.clone())).into()
@@ -325,7 +329,7 @@ pub(super) fn bar(root: &Root, picked: &[AccountDto], width: f32, cx: &mut Conte
         })
         // The presets to run, and Save as preset… with these accounts (pages/preset_menu.rs). (Named while
         // there is any room: as an icon among the others nobody found it.)
-        .child(groups::bar_button(root, width < 880., cx))
+        .child(groups::bar_button(root, tight, cx))
         .child(crate::pages::preset_menu::button(root, !compact, cx))
         .child(more(root, picked, cx))
         .child(IconButton::new("bar-clear", "x").size(H_L).tip(root.tr("ui.clearPick")).on_click(cx.listener(|r, _, _, cx| {

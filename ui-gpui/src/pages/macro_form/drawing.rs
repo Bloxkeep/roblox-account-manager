@@ -316,9 +316,10 @@ pub(super) fn counter_pick(root: &Root, f: &Form, i: usize, path: &'static str, 
             .p(px(12.))
             .rounded(px(R_M))
             .bg(ca(WHITE, 0.04))
-            .child(lab(t("macro.e.counterL"), field(&f.counter_name, None).h(px(H_M)).w(px(170.))))
-            .child(lab(t("macro.counter.label"), field(&f.counter_label, None).h(px(H_M)).w(px(200.))))
-            .child(
+            .child(lab(t("macro.e.counterL"), field(&f.counter_name, None).h(px(H_M)).w(px(150.))))
+            .child(lab(t("macro.counter.label"), field(&f.counter_label, None).h(px(H_M)).w(px(180.))))
+            // (The two buttons one group: Cancel alone went to a line of its own.)
+            .child(div().flex().flex_none().items_center().gap(px(6.)).child(
                 Button::new("mf-ctr-add", t("macro.opt.add"))
                     .primary()
                     .small()
@@ -335,7 +336,7 @@ pub(super) fn counter_pick(root: &Root, f: &Form, i: usize, path: &'static str, 
                         cx.notify();
                     })),
             )
-            .child(Button::new("mf-ctr-x", t("common.cancel")).quiet().small().on_click(edit(cx, |form| form.naming = None)))
+            .child(Button::new("mf-ctr-x", t("common.cancel")).quiet().small().on_click(edit(cx, |form| form.naming = None))))
             .child(div().w_full().text_size(px(T_S)).text_color(if bad || dup { c(BAD) } else { c(MUTED) }).child(t(if dup { "macro.counter.taken" } else { "macro.counter.nameHint" })))
     });
     (lab(t("macro.e.counterL"), row), new_row)
@@ -817,52 +818,47 @@ pub(super) fn frame(root: &Root, f: &Form, w: f32, cx: &mut Context<Root>) -> An
     let dots = f.steps().iter().filter(|st| point_of(st, m).is_some()).count();
     let areas = m.areas.len();
     let waits = (dots + areas > 0).then(|| root.i18n.tv("macro.pic.waits", &[("n", &dots.to_string()), ("a", &areas.to_string())]));
-    // No still yet: the box only as tall as what it says (a game-sized empty box was 400 px of nothing, review 5.5).
-    let h = if shown.is_none() { h.min(250.) } else { h };
-    let mut d = div()
-        .id("mf-pic")
-        .relative()
-        .w(px(w))
-        .h(px(h))
-        .flex_none()
-        .rounded(px(R_M))
-        .overflow_hidden()
-        .bg(c(INSET))
-        .border_1()
-        .border_color(if f.cutting.is_some() { ca(FACE, 0.7) } else { c(LINE) })
-        .child(canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {}).absolute().inset_0());
-    d = match shown {
-        Some(p) => d.child(img(p.image.clone()).absolute().inset_0().size_full().object_fit(ObjectFit::Fill)),
-        None => d.child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(10.))
-                .bg(ca(WHITE, 0.02))
-                .child(div().size(px(44.)).rounded(px(R_M)).bg(ca(WHITE, 0.05)).border_1().border_color(c(LINE)).flex().items_center().justify_center().child(icon("image", 20., c(MUTED))))
-                .child(div().px(px(24.)).max_w(px(340.)).text_center().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(root.tr("macro.pic.blank")))
-                .child(div().px(px(24.)).max_w(px(340.)).text_center().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(root.tr("macro.pic.why")))
-                .children(waits.map(|w| div().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(w)))
-                .child(
-                    div()
-                        .mt(px(4.))
-                        .flex()
-                        .gap(px(8.))
-                        .child(Button::new("mf-take", root.tr("macro.pic.take")).icon("image").small().disabled(!can_take).on_click(cx.listener(|r, _, window, cx| take_picture(r, window, cx))))
-                        // No window at all: the way to open one (MacroPicture.tsx's goAccounts).
-                        .when(window_of(root, f).is_none(), |d| d.child(Button::new("mf-go-acc", root.tr("macro.goAccounts")).small().quiet().on_click(cx.listener(|r, _, window, cx| go_accounts(r, window, cx))))),
-                ),
-        ),
+    let framed = |d: Stateful<Div>| {
+        d.relative()
+            .w(px(w))
+            .flex_none()
+            .rounded(px(R_M))
+            .overflow_hidden()
+            .bg(c(INSET))
+            .border_1()
+            .border_color(if f.cutting.is_some() { ca(FACE, 0.7) } else { c(LINE) })
+            .child(canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
     };
-    // No still yet: the empty box alone. The dots and boxes are places on a picture; without it they float on nothing
-    // (a lone "4" in the dark).
-    if shown.is_none() {
-        return d.into_any_element();
-    }
+    // No still yet: the empty box alone, as tall as what it says. The dots and boxes are places on a picture; without
+    // it they float on nothing (a lone "4" in the dark).
+    let Some(still) = shown else {
+        return framed(div().id("mf-pic"))
+            .min_h(px(h.min(210.)))
+            .py(px(20.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .child(crate::pages::release_notes::tile("image", TEXT_2, 44.))
+            .child(div().mt(px(2.)).px(px(20.)).max_w(px(340.)).text_center().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(root.tr("macro.pic.blank")))
+            .child(div().px(px(20.)).max_w(px(340.)).text_center().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(root.tr("macro.pic.why")))
+            .children(waits.map(|w| div().px(px(20.)).text_center().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(w)))
+            .child(
+                div()
+                    .mt(px(6.))
+                    .px(px(12.))
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(px(8.))
+                    .child(Button::new("mf-take", root.tr("macro.pic.take")).icon("image").small().disabled(!can_take).on_click(cx.listener(|r, _, window, cx| take_picture(r, window, cx))))
+                    // No window at all: the way to open one (MacroPicture.tsx's goAccounts).
+                    .when(window_of(root, f).is_none(), |d| d.child(Button::new("mf-go-acc", root.tr("macro.goAccounts")).small().quiet().on_click(cx.listener(|r, _, window, cx| go_accounts(r, window, cx))))),
+            )
+            .into_any_element();
+    };
+    let mut d = framed(div().id("mf-pic")).h(px(h)).child(img(still.image.clone()).absolute().inset_0().size_full().object_fit(ObjectFit::Fill));
     let live = f.drag.as_ref().map(|x| (x.kind.clone(), moved(x)));
     let at = |r: [f32; 4]| (r[0] * w, r[1] * h, r[2] * w, r[3] * h);
     let open_area = f.open.and_then(|i| f.steps().get(i)).and_then(|st| region_path(st).and_then(|p| area_ref(st.region_at(p)))).map(str::to_string);
@@ -925,15 +921,12 @@ pub(super) fn frame(root: &Root, f: &Form, w: f32, cx: &mut Context<Root>) -> An
         let (x, y, bw, bh) = at(*r);
         d = d.child(div().absolute().left(px(x)).top(px(y)).w(px(bw)).h(px(bh)).border_2().border_color(c(FACE)).bg(ca(FACE, 0.12)));
     }
-    if shown.is_some() {
-        d = d
-            .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, cx.listener(|r, e: &MouseDownEvent, _, cx| pic_down(r, e.position, cx)))
-            .on_mouse_move(cx.listener(|r, e: &MouseMoveEvent, _, cx| pic_move(r, e.position, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|r, e: &MouseUpEvent, window, cx| pic_up(r, e.position, window, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|r, e: &MouseUpEvent, window, cx| pic_up(r, e.position, window, cx)));
-    }
-    d.into_any_element()
+    d.cursor_pointer()
+        .on_mouse_down(MouseButton::Left, cx.listener(|r, e: &MouseDownEvent, _, cx| pic_down(r, e.position, cx)))
+        .on_mouse_move(cx.listener(|r, e: &MouseMoveEvent, _, cx| pic_move(r, e.position, cx)))
+        .on_mouse_up(MouseButton::Left, cx.listener(|r, e: &MouseUpEvent, window, cx| pic_up(r, e.position, window, cx)))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(|r, e: &MouseUpEvent, window, cx| pic_up(r, e.position, window, cx)))
+        .into_any_element()
 }
 
 /// The game: whose window, the still with the dots and boxes, Edit on game, Try it's outcome, the areas.
@@ -1463,7 +1456,7 @@ pub(super) fn feat_tabs(root: &Root, f: &Form, probs: &[Prob], cx: &mut Context<
                 .when_some(lit, |d, lit| d.child(div().size(px(7.)).flex_none().rounded_full().bg(if lit { c(OK) } else if on { ca(INK, 0.3) } else { ca(WHITE, 0.3) })))
                 .child(name)
                 .child(div().text_size(px(T_XS)).font_features(tnum()).text_color(if on { ca(INK, 0.65) } else { c(MUTED) }).child(n.to_string()))
-                .when(bad, |d| d.child(div().size(px(7.)).flex_none().rounded_full().bg(c(BAD))))
+                .when(bad, |d| d.child(icon("alert", 13., if on { crate::theme::on_text() } else { c(BAD) })))
                 .when(!on, |d| d.on_click(edit(cx, move |form| form.switch_to(key.clone())))),
         );
     }
@@ -1776,7 +1769,11 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // A template to start from (a new macro with no steps yet): what each does and what it needs from the game
     // (MacrosView.tsx's template cards), or that there are none.
     let templates = (f.is_new && f.steps().is_empty()).then(|| f.templates.as_ref()).flatten().map(|list| {
-        let mut tiles = div().flex().flex_wrap().gap(px(10.));
+        // (Two or three abreast across the whole card, each as tall as its row's tallest.)
+        let room = width - 2. * SIDE - 42. - if wide { side_w + GRID_GAP } else { 0. };
+        let (cols, tile_w) = grid_fit(room, 250., 10.);
+        let tile_w = if cols > 3 { ((room - 20.) / 3.).floor() } else { tile_w };
+        let mut tiles = grid(10.).items_stretch();
         if list.is_empty() {
             tiles = tiles.child(small_note(t("macro.noTemplates")));
         }
@@ -1786,23 +1783,25 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             let tp = &tp.r#macro;
             tiles = tiles.child(
                 crate::kit::card(("mf-tpl", k))
-                    .w(px(250.))
-                    .p(px(12.))
+                    .w(px(tile_w))
+                    // (On the form's own block a card's ground is the block's: these stand a step over it.)
+                    .tones(ca(TEXT, 0.05), ca(TEXT, 0.09))
+                    .p(px(14.))
                     .flex()
                     .items_start()
-                    .gap(px(10.))
+                    .gap(px(12.))
                     .cursor_pointer()
-                    .child(div().flex_none().child(icon(ic, 17., c(TEXT_2))))
+                    .child(crate::pages::release_notes::tile(ic, ONLINE, 36.))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(3.))
-                            .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(tp.name.clone()))
-                            .child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).child(tp_about))
-                            .when(!tp.steps.is_empty(), |d| d.child(div().pt(px(2.)).text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).child(needs_text(root, tp)))),
+                            .gap(px(4.))
+                            .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(tp.name.clone()))
+                            .child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(tp_about))
+                            .when(!tp.steps.is_empty(), |d| d.child(div().pt(px(2.)).text_size(px(T_S)).line_height(px(17.)).text_color(c(TEXT_2)).child(needs_text(root, tp)))),
                     )
                     .on_click(cx.listener(move |r, _, window, cx| use_template(r, k, window, cx))),
             );
@@ -1947,9 +1946,9 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // Hotkey: Ctrl+Alt and a digit; one another macro has can't be picked.
     let hot_now = m.hotkey.map(|n| n.to_string()).unwrap_or_default();
     let mut hk_items = vec![(String::new(), t("macro.hk.none"), true)];
-    // One another macro has says whose it is (MacroEditor.tsx's macro.hk.taken: "3 · Farm").
+    // One another macro has says whose it is ("3 (Farm)").
     hk_items.extend((1..=9i64).map(|n| match taken.get(&n) {
-        Some(owner) => (n.to_string(), root.i18n.tv("macro.hk.taken", &[("k", &n.to_string()), ("name", owner)]), false),
+        Some(owner) => (n.to_string(), format!("{n} ({owner})"), false),
         None => (n.to_string(), n.to_string(), true),
     }));
     let hk_title = if hot_now.is_empty() { t("macro.hotkey") } else { format!("{}: Ctrl+Alt+{hot_now}", t("macro.hotkey")) };
@@ -2188,7 +2187,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .map(|d| if open { d.tones(ca(WHITE, 0.09), ca(WHITE, 0.09)) } else { d })
             .cursor_pointer()
             .child(div().w(px(24.)).flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child((i + 1).to_string()))
-            .child(icon(step_icon(kind), 15., if opener(kind) { c(FACE) } else { c(TEXT_2) }))
+            // (What is wrong with it is said under it; its icon takes that colour.)
+            .child(icon(step_icon(kind), 15., if bad { c(BAD) } else if warn { c(WARN) } else if opener(kind) { c(ONLINE) } else { c(TEXT_2) }))
             .child(
                 div()
                     .map(|d| if fold { d.flex_shrink(1.) } else { d.flex_1() })
@@ -2202,7 +2202,6 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             .when_some(folded_words, |d, w| d.child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(w)).child(div().flex_1()))
             .children(hidden_mark)
             .when(running_at == Some(i), |d| d.child(div().flex_none().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(OK)).child(t("macro.run.here"))))
-            .when(bad || warn, |d| d.child(div().size(px(8.)).flex_none().rounded_full().bg(if bad { c(BAD) } else { c(WARN) })))
             .on_click(cx.listener(move |r, _, window, cx| open_step(r, if open { None } else { Some(i) }, window, cx)));
         let too_many = root.i18n.tv("macro.err.tooMany", &[("max", &MAX_STEPS.to_string())]);
         // The grip: an If or a Repeat takes its whole block with it; an End moves with its block only.
@@ -2232,7 +2231,11 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 )
                 .into_any_element()
         };
+        // The arrows that move it show while the mouse is on its row: beside the one that opens it, every row had two
+        // of the same mark.
+        let arrows = |up: AnyElement, down: AnyElement| div().ml(px(8.)).flex().flex_none().gap(px(2.)).opacity(0.).group_hover("mf-line", |d| d.opacity(1.)).child(up).child(down);
         let mut line = div()
+            .group("mf-line")
             .ml(px(indent))
             .flex()
             .items_center()
@@ -2273,16 +2276,15 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             })
             // An arrow that can't move the step (the first one's up, the last one's down, a block's end) leaves its
             // place empty, as the preset editor does: a greyed one read as another icon weight (review 5.3).
-            .child(if i == 0 || ender(kind) {
+            .child(arrows(if i == 0 || ender(kind) {
                 div().w(px(H_S)).flex_none().into_any_element()
             } else {
                 IconButton::new(("mf-up", i), "chevronUp").size(H_S).tip(t("lo.up")).on_click(edit(cx, move |form| form.move_step(i, -1))).into_any_element()
-            })
-            .child(if block_end(steps, i).unwrap_or(i) + 1 >= count || ender(kind) {
+            }, if block_end(steps, i).unwrap_or(i) + 1 >= count || ender(kind) {
                 div().w(px(H_S)).flex_none().into_any_element()
             } else {
                 IconButton::new(("mf-down", i), "chevronDown").size(H_S).tip(t("lo.down")).on_click(edit(cx, move |form| form.move_step(i, 1))).into_any_element()
-            });
+            }));
         if !ender(kind) {
             line = line.child(step_more(root, f, i, kind, too_many, cx));
         } else {
@@ -2443,8 +2445,23 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 
     let paused = run.is_some_and(|v| v.live() && v.reason.as_deref()==Some("manual"));
     let controls=div().flex().flex_wrap().items_center().gap(px(6.))
-        .child(tool("mf-simple",Some("layers"),f.simple).child(t("macro.basic")).on_click(edit(cx,|f| {f.simple=true;f.run_open=false;})))
-        .child(tool("mf-full",Some("sliders"),!f.simple).child(t("macro.advanced")).on_click(edit(cx,|f| f.simple=false)))
+        .child(Segmented::new("mf-simple", if f.simple { "basic" } else { "full" }).item("basic", t("macro.basic")).item("full", t("macro.advanced")).on_select({
+            let this = cx.weak_entity();
+            move |key, window, cx| {
+                let simple = key.as_ref() == "basic";
+                let _ = this.update(cx, |r, cx| {
+                    if let Some(f) = r.auto.macro_form.as_mut() {
+                        f.error = None;
+                        f.simple = simple;
+                        if simple {
+                            f.run_open = false;
+                        }
+                        fill(f, window, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        }))
         .child(div().flex_1())
         .child(Button::new("mf-undo",t("macro.undoEdit")).small().quiet().icon("chevronLeft").disabled(trying||f.history.borrow().past.is_empty())
             .on_click(cx.listener(|r,_,w,cx| restore_snap(r,-1,w,cx))))
@@ -2464,7 +2481,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     });
     let recover=f.recovery.as_ref().map(|snap|div().flex().items_center().gap(px(8.)).p(px(10.)).rounded(px(R_M)).bg(ca(WARN,0.12))
         .child(icon("history",16.,c(WARN)))
-        .child(div().min_w_0().flex_1().truncate().child(format!("{} · {}",t("macro.draftFound"),snap.boxes[0])))
+        .child(div().min_w_0().flex_1().truncate().child(format!("{}: {}",t("macro.draftFound"),snap.boxes[0])))
         .child(Button::new("mf-recover",t("macro.restoreDraft")).small().disabled(trying)
             .on_click(cx.listener(|r,_,w,cx| restore_snap(r,0,w,cx))))
         .child(IconButton::new("mf-drop","x").size(H_M).tip(t("macro.dropDraft")).on_click(cx.listener(|r,_,_,cx|{
@@ -2511,7 +2528,11 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 
     // When it runs, on whom, its hotkey, how many steps: the web editor's summary line, said at once under its name.
     let mut summary: Vec<(String, Option<Hsla>)> = Vec::new();
-    summary.push((root.i18n.tn("au.stepsN", m.steps.len() as i64, &[]), None));
+    summary.push((root.i18n.tn("au.stepsN", m.steps.len() as i64, &[]), Some(c(TEXT_2))));
+    // (The full editor says it on the line under the name, which opens.)
+    if f.simple {
+        summary.push((crate::pages::auto::when_text(root, m), None));
+    }
     if trying {
         summary.push((t("macro.run.here"), Some(c(OK))));
     }
@@ -2534,7 +2555,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .child(div().text_size(px(T_M)).text_color(c(DIM)).child("/"))
                 .child(div().px(px(6.)).text_size(px(T_M)).text_color(c(MUTED)).child(kind_title.clone())),
         )
-        .when(!typed.trim().is_empty(),|d|d.child(facts(summary)));
+        .child(div().text_size(px(T_TITLE)).line_height(px(38.)).font_weight(FontWeight::BOLD).truncate().child(if typed.trim().is_empty() { kind_title } else { typed }))
+        .child(facts(summary));
 
     let del = (!f.is_new).then(|| {
         let id = m.id.clone();
@@ -2574,7 +2596,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .py(px(14.))
         .border_t_1()
         .border_color(c(LINE))
-        .bg(ca(SHADE, 0.12))
+        .bg(ca(TEXT, 0.035))
         .flex()
         .items_center()
         .gap(px(10.))

@@ -365,16 +365,24 @@ fn tags_box(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
         })
         .child(div().h(px(1.)).bg(c(LINE)))
         .when_some(for_name, |d, n| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("tag.forWho", &[("name", &n)]))))
-        .child(field(&root.label_box, Some("tag")))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().child(field(&root.label_box, Some("tag"))))
+                .child(Button::new("fr-tag-add", root.tr("tag.add")).primary().disabled(!typed).on_click(cx.listener(|r, _, _, cx| add_label(r, cx)))),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
                 .children(LABEL_COLOURS.iter().enumerate().map(|(i, col)| {
                     div()
                         .id(("fr-tag-pick", i))
-                        .size(px(24.))
+                        .size(px(26.))
+                        .flex_none()
                         .p(px(3.))
                         .rounded_full()
                         .border_2()
@@ -385,9 +393,7 @@ fn tags_box(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
                             r.friends.tag_colour = i;
                             cx.notify();
                         }))
-                }))
-                .child(div().flex_1())
-                .child(Button::new("fr-tag-add", root.tr("tag.add")).small().primary().disabled(!typed).on_click(cx.listener(|r, _, _, cx| add_label(r, cx)))),
+                })),
         )
 }
 
@@ -426,21 +432,21 @@ pub fn nobody(r: &Root) -> bool {
 
 /// What a Roblox tab shows before there is a signed-in account: the tab's own mark, what it needs it for, and Add account.
 pub fn need_account(root: &Root, id: &'static str, key: &str, mark: &'static str, cx: &mut Context<Root>) -> AnyElement {
-    div()
-        .flex_1()
-        .flex()
-        .items_center()
-        .justify_center()
-        .pb(px(40.))
-        .child(note_ground(div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(16.))
-        .child(div().size(px(56.)).rounded_full().border_1().border_color(c(LINE)).flex().items_center().justify_center().child(icon(mark, 24., c(MUTED))))
-        .child(div().max_w(px(420.)).text_center().text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT_2)).child(root.tr(key)))
-        .child(Button::new(id, root.tr("acc.add")).icon("plus").primary().on_click(cx.listener(|r, _, _, cx| r.add_account(cx))))))
-        .into_any_element()
+    blank(mark, root.tr(key), Some(Button::new(id, root.tr("acc.add")).icon("plus").primary().on_click(cx.listener(|r, _, _, cx| r.add_account(cx))))).into_any_element()
+}
+
+/// A page (or a part of one) with nothing to show, in its middle: its mark in a ring, why, and what to do about it.
+pub fn blank(mark: &'static str, words: String, button: Option<Button>) -> Div {
+    div().flex_1().w_full().flex().items_center().justify_center().pb(px(40.)).child(note_ground(
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(16.))
+            .child(div().size(px(56.)).flex_none().rounded_full().border_1().border_color(c(LINE)).flex().items_center().justify_center().child(icon(mark, 24., c(MUTED))))
+            .child(div().max_w(px(420.)).text_center().text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT_2)).child(words))
+            .children(button),
+    ))
 }
 
 /// The accounts that can be looked through, and the one that is: the one the app answered for, else the one picked.
@@ -1254,16 +1260,19 @@ pub fn friends(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
     } else {
         match &fr.list {
             None => empty_note(root.tr("fr.loading")).into_any_element(),
-            Some(Err(why)) => div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(14.))
-                .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("fr.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])))
-                .child(Button::new("fr-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.friends.loading, &mut r.friends.list), load))))
-                .into_any_element(),
+            Some(Err(why)) => blank(
+                "alert",
+                root.i18n.tv("fr.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+                Some(Button::new("fr-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| r.again(cx, |r| (r.friends.loading, &mut r.friends.list), load)))),
+            )
+            .into_any_element(),
+            // No friends at all: the page says so and offers the one thing to do.
+            Some(Ok(l)) if l.is_empty() && fr.requests.is_empty() && fr.shifts.is_empty() && !fr.adding => blank(
+                "users",
+                root.tr("fr.none"),
+                Some(Button::new("fr-add-first", root.tr("fr.add")).icon("userPlus").primary().on_click(cx.listener(|r, _, window, cx| open_add(r, window, cx)))),
+            )
+            .into_any_element(),
             Some(Ok(l)) => {
                 let join_as = viewer.as_ref().map(|a| a.id.as_str().to_string());
                 let mut rows = div().flex().flex_col().gap(px(SECTION_GAP)).px(px(PAGE_X)).pt(px(4.)).pb(px(24.));
@@ -1309,7 +1318,7 @@ pub fn friends(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
                         .gap(px(12.))
                         .child(text_head(root.tr("fr.requests"), n, None).flex_1())
                         .when(n > cols.max(1), |d| {
-                            let words = if fr.requests_all { root.tr("gp.less") } else { root.i18n.tv("gc.all", &[("n", &n.to_string())]) };
+                            let words = if fr.requests_all { root.tr("gp.less") } else { root.tr("games.keepAll") };
                             d.child(Button::new("fr-req-all", words).small().quiet().on_click(cx.listener(|r, _, _, cx| {
                                 r.friends.requests_all = !r.friends.requests_all;
                                 cx.notify();
@@ -1405,13 +1414,22 @@ pub fn friends(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElem
                 if !any {
                     // (In the middle of the page, as every page's "nothing here": tucked at the top left it read as
                     // left over.)
-                    rows = rows.child(empty_note(root.tr(if l.is_empty() { "fr.none" } else { "fr.noneHere" })).w_full().py(px(96.)));
+                    rows = rows.child(blank("users", root.tr(if l.is_empty() { "fr.none" } else { "fr.noneHere" }), None).py(px(72.)));
                 }
                 crate::scrolled::body("fr-body", rows).into_any_element()
             }
         }
     };
     shell.child(header(root, list, viewer, cx)).child(body)
+}
+
+/// Opens Add friend, its box ready to type in.
+fn open_add(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    r.friends.adding = true;
+    read_suggestions(r, cx);
+    let h = r.friend_search.read(cx).focus_handle(cx);
+    window.focus(&h, cx);
+    cx.notify();
 }
 
 /// Add friend, open over the lists: the name box, then the people Roblox found for it.
@@ -1486,13 +1504,12 @@ fn header(root: &Root, list: &[Friend], viewer: Option<&AccountDto>, cx: &mut Co
                 .child(div().flex_1())
                 .when(matches!(fr.list, Some(Ok(_))), |d| {
                     d.child(Button::new("fr-add", root.tr("fr.add")).icon("userPlus").on_click(cx.listener(|r, _, window, cx| {
-                        r.friends.adding = !r.friends.adding;
                         if r.friends.adding {
-                            read_suggestions(r, cx);
-                            let h = r.friend_search.read(cx).focus_handle(cx);
-                            window.focus(&h, cx);
+                            r.friends.adding = false;
+                            cx.notify();
+                        } else {
+                            open_add(r, window, cx);
                         }
-                        cx.notify();
                     })))
                 })
                 .when(viewer.is_some(), |d| {
@@ -1527,9 +1544,8 @@ fn header(root: &Root, list: &[Friend], viewer: Option<&AccountDto>, cx: &mut Co
             let tags_button = div()
                 .relative()
                 .child(
-                    chip("fr-tags", fr.tags_open)
-                        .h(px(TOOL_H))
-                        .child(icon("tag", 13., c(if fr.tags_open { INK } else { MUTED })))
+                    // (A tool that opens a box, not a filter: no yellow beside the filter that is chosen.)
+                    tool("fr-tags", Some("tag"), fr.tags_open)
                         .child(root.tr(if has_tags { "tag.labels" } else { "tag.addFirst" }))
                         .on_click(cx.listener(|r, _, window, cx| {
                             r.friends.tags_open = !r.friends.tags_open;
@@ -1625,7 +1641,9 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
     let busy = state == Some(Act::Busy);
     let said = |key: &str| div().flex_none().px(px(6.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(key));
     // A request's Accept and Decline go under its name, so the name and @name keep the card's width.
+    // (Beside the name on a wide card: under it, the card stood half as tall again with its right side empty.)
     let request_buttons = matches!(kind, Kind::Request) && state != Some(Act::Refused);
+    let beside = w >= 350.;
     let first: String = f.display.trim().chars().next().or_else(|| f.name.chars().next()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
     let hue = (f.id.unsigned_abs() % 360) as f32 / 360.;
     let ring = match f.kind {
@@ -1739,30 +1757,24 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
                             d.child(div().flex_none().child(crate::time::ago_far(crate::time::now_secs() - f.sent, &root.i18n)))
                         }),
                 )
-                .when(request_buttons, |d| {
-                    d.child(
-                        div()
-                            .pt(px(6.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(Button::new(("fr-accept", key), root.tr("fr.accept")).small().disabled(busy).on_click(cx.listener(move |r, _, _, cx| act(r, user, "accept", cx))))
-                            .child(IconButton::new(("fr-decline", key), "x").size(H_M).disabled(busy).tip(root.tr("fr.decline")).on_click(cx.listener(move |r, _, _, cx| act(r, user, "decline", cx)))),
-                    )
-                }),
+                .when(request_buttons && !beside, |d| d.child(answer(root, key, user, busy, cx).pt(px(6.)))),
         );
+    // A friend's buttons stand close together, so the name keeps the width.
+    let mut tools = div().flex_none().flex().items_center().gap(px(2.));
     let with = match kind {
         Kind::Friend(join_as, _) => {
             let joinable = f.kind == 2 && f.place > 0 && !f.job.is_empty();
             let (place, job, name) = (f.place, f.job.clone(), f.name.clone());
-            base.when_some(join_as.filter(|_| joinable), |d, acc| {
-                d.child(Button::new(("fr-join", key), root.tr("fr.join")).small().on_click(cx.listener(move |r, _, _, cx| {
+            tools = tools.when_some(join_as.filter(|_| joinable), |d, acc| {
+                d.child(div().pr(px(4.)).child(Button::new(("fr-join", key), root.tr("fr.join")).small().on_click(cx.listener(move |r, _, _, cx| {
                     r.launch(Cmd::JoinServer { ids: vec![acc.to_string()], place_id: place, job_id: job.to_string(), force: false, follow: None, follow_user_id: user, follow_name: name.to_string() }, false, cx)
-                })))
-            })
+                }))))
+            });
+            base
         }
         Kind::Request => match state {
             Some(Act::Refused) => base.child(said("fr.refused")),
+            _ if beside => base.child(answer(root, key, user, busy, cx)),
             _ => base,
         },
         Kind::Note(..) => base,
@@ -1777,7 +1789,7 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
         return with;
     }
     // A friend's card: Chat (their chat in the Inbox), and a menu with the profile and Unfriend (a second click does it).
-    let with = with.child(IconButton::new(("fr-chat", key), "message").size(H_M).tip(root.tr("fr.chat")).on_click(cx.listener(move |r, _, _, cx| crate::pages::inbox::chat_with(r, user, cx))));
+    let tools = tools.child(IconButton::new(("fr-chat", key), "message").size(H_M).tip(root.tr("fr.chat")).on_click(cx.listener(move |r, _, _, cx| crate::pages::inbox::chat_with(r, user, cx))));
     let mut more = div().relative().flex_none().child(IconButton::new(("fr-more", key), "more").size(H_M).on_click(cx.listener(move |r, _, _, cx| {
         r.friends.card_menu = if r.friends.card_menu == Some(user) { None } else { Some(user) };
         r.friends.card_menu_was = Some(user);
@@ -1835,7 +1847,18 @@ fn card(root: &Root, f: &Friend, w: f32, kind: Kind, cx: &mut Context<Root>) -> 
             ));
         more = more.child(popup(PopAt::BelowRight(H_M + 4.), format!("fr-card-pop-{user}"), root.friends.card_menu == Some(user), menu));
     }
-    with.child(more)
+    with.child(tools.child(more))
+}
+
+/// A request's two answers: Accept, and Decline.
+fn answer(root: &Root, key: usize, user: i64, busy: bool, cx: &mut Context<Root>) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(Button::new(("fr-accept", key), root.tr("fr.accept")).small().disabled(busy).on_click(cx.listener(move |r, _, _, cx| act(r, user, "accept", cx))))
+        .child(IconButton::new(("fr-decline", key), "x").size(H_M).disabled(busy).tip(root.tr("fr.decline")).on_click(cx.listener(move |r, _, _, cx| act(r, user, "decline", cx))))
 }
 
 /// A friend's Trusted Connection rows in its card's menu: Accept and Ignore when they ask the account to be one, else
@@ -1873,9 +1896,8 @@ fn trust_rows(root: &Root, user: i64, key: usize, cx: &mut Context<Root>) -> Vec
 }
 
 /// A group's head with no picture (Requests, Online, Offline): its title and count set as a game's head sets its name,
-/// and a line under it (a note, or kept empty), so heads side by side stand on one baseline (review 3c.1).
+/// and its note, when it has one, a line under it.
 fn text_head(title: String, n: usize, note: Option<String>) -> Div {
-    let has_note = note.is_some();
     div()
         .w_full()
         .min_w_0()
@@ -1893,5 +1915,5 @@ fn text_head(title: String, n: usize, note: Option<String>) -> Div {
                 .child(div().flex_none().text_color(c(TEXT)).child(title))
                 .child(div().flex_none().text_color(c(MUTED)).font_weight(FontWeight::NORMAL).font_features(tnum()).child(n.to_string())),
         )
-        .child(facts(vec![(note.unwrap_or_else(|| "·".to_string()), None)]).when(!has_note, |d| d.opacity(0.)))
+        .children(note.map(|n| facts(vec![(n, None)])))
 }

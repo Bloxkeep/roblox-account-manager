@@ -54,6 +54,8 @@ pub struct Look {
     deleting: Option<String>,
     /// The name box is to be emptied (it was saved).
     clear_name: bool,
+    /// The language the name box's hint is written in.
+    hint_lang: &'static str,
 }
 
 /// Root's data changed while on Settings (shell.rs `settle`): the boxes made the first time, the name box emptied once
@@ -113,6 +115,14 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             } else if let Some(file) = what.strip_prefix("video:") {
                 r.send(bk_base::cmd::Cmd::DebugCustomTheme { picture: file.to_string(), video: true });
             }
+        }
+    }
+    // (The box can be made before the app's language is in, and the language can change after: its hint follows.)
+    if r.settings.look.hint_lang != r.i18n.lang {
+        r.settings.look.hint_lang = r.i18n.lang;
+        let hint = r.tr("ct.namePh");
+        if let Some(bx) = &r.settings.look.boxes {
+            bx.name.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
         }
     }
     if r.settings.look.clear_name {
@@ -344,7 +354,7 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
     for (i, (id, uses)) in ids.into_iter().enumerate() {
         grid = grid.child(tile(root, id, i, id == cur, uses, tile_w, cx));
     }
-    // The theme: its groups as chips, its tiles under them, in a card of their own under "Theme · <the one in use>".
+    // The theme: its groups as chips, its tiles under them, in one card under "Theme" and the name of the one in use.
     let themes = div().px(px(20.)).py(px(18.)).flex().flex_col().gap(px(18.)).child(tabs.child(flow_to())).child(grid).into_any_element();
     let mut rows = vec![themes];
     if cur == "system" {
@@ -394,8 +404,6 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
         Some(who) => root.tr("set.paintedBy").replace("{theme}", &root.tr(&format!("theme.{cur}"))).replace("{who}", who),
         None => root.tr(&format!("theme.{cur}")),
     };
-    let theme_head = section_head(root.tr("set.theme"), None).child(div().text_size(px(T_SEC)).text_color(c(MUTED)).child(theme_name));
-    let theme_head = if super::finding() { div() } else { theme_head };
     let langs = super::chips(root, cx, "s-lang", crate::lang::picker_items(), &root.i18n.lang, |r, v, _| r.send(Cmd::SetLanguage { language: v.to_string() }));
     let hide = root.state.hide_names;
     let mut more = vec![super::spotted(root, "language", row(root.tr("set.language"), None, langs))];
@@ -436,7 +444,7 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
         }),
     ));
     more.push(super::fold(root, cx, "effects", root.tr("set.effects"), Some(root.tr("set.effectsDesc")), None, effects));
-    let library = div().flex().flex_col().gap(px(8.)).child(theme_head).child(super::rows_card(rows));
+    let library = super::section_now("image", root.tr("set.theme"), theme_name, rows);
     columns(wide, vec![library], vec![super::section("globe", root.tr("set.g.app"), more)])
 }
 
@@ -585,7 +593,10 @@ fn reading_options(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let reset = Button::new("read-reset", root.tr("read.reset")).small().quiet()
         .on_click(cx.listener(|root, _, _, cx| update_reading(root, cx, |r| *r = Reading::default())));
     rows.push(row(root.tr("read.preview"), None, reset));
-    super::fold(root, cx, "readability", root.tr("read.title"), None, None, rows)
+    let plain = Reading { font: r.font, ..Reading::default() };
+    let same = (r.focus, r.size, r.bold, r.panel, r.cards, r.rail, r.still_gif) == (plain.focus, plain.size, plain.bold, plain.panel, plain.cards, plain.rail, plain.still_gif);
+    let now = super::now_text(root.tr(if same { "read.normal" } else { "rc.level.own" }));
+    super::fold(root, cx, "readability", root.tr("read.title"), None, Some(now), rows)
 }
 
 /// Custom chosen: its two colours, its picture (fade and blur with one), saving it by name.

@@ -1716,6 +1716,8 @@ impl Root {
                 self.news_words.update(cx, |s, cx| s.set_placeholder(p, window, cx));
                 let p = self.i18n.t("in.say");
                 self.chat_box.update(cx, |s, cx| s.set_placeholder(p, window, cx));
+                let p = self.tr("pf.emoji.find");
+                self.pf_emoji_find.update(cx, |s, cx| s.set_placeholder(p, window, cx));
                 let p = self.i18n.t("shop.find");
                 self.shop_search.update(cx, |s, cx| s.set_placeholder(p, window, cx));
                 let p = self.i18n.t("ps.namePlaceholder");
@@ -3302,13 +3304,30 @@ impl Root {
         let tick = std::rc::Rc::new(std::cell::Cell::new(false));
         window.open_dialog(cx, move |dialog, _, _| {
             let (this, yes, tick, ticked) = (this.clone(), yes.clone(), tick.clone(), tick.clone());
+            // (What the question lists, its "• " lines, on a card under its words, a row each.)
+            let (listed, said): (Vec<&str>, Vec<&str>) = text.lines().partition(|l| l.trim_start().starts_with("• "));
+            let text = said.join("\n");
+            let list = (!listed.is_empty()).then(|| {
+                div().px(px(14.)).py(px(4.)).rounded(px(R_L)).bg(pages::release_notes::on_dialog()).flex().flex_col().children(listed.iter().enumerate().map(|(i, l)| {
+                    div()
+                        .py(px(8.))
+                        .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
+                        .text_size(px(T_M))
+                        .line_height(px(19.))
+                        .text_color(c(TEXT))
+                        .child(l.trim_start().trim_start_matches("• ").to_string())
+                }))
+            });
             let body = div()
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .child(div().flex().gap(px(10.)).items_start()
+                .child(div().flex().gap(px(12.)).items_start()
                     .when(danger, |d| d.child(crate::kit::mark_chip("alert", BAD, 32.)))
-                    .child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT_2)).child(text.clone())))
+                    // (As tall as the mark at least, its words in the middle: one line stood above the mark's middle.)
+                    .child(div().flex_1().min_w_0().when(danger, |d| d.min_h(px(32.))).flex().items_center()
+                        .child(div().w_full().text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT_2)).child(text))))
+                .children(list)
                 .when(remember.is_some(), |d| {
                     d.child(div().w_full().flex().child(Check::new("ask-again", ticked.get()).label(again.clone()).on_toggle(move |on, w, _| {
                         ticked.set(*on);
@@ -3581,17 +3600,18 @@ impl Root {
                 body = body.child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(para.to_string()));
             }
             if !list.is_empty() {
-                let mut rows = div().max_h(px(300.)).id("ask-list").overflow_y_scroll().flex().flex_col().gap(px(6.));
-                for line in &list {
+                // One card, a row each with a hairline between.
+                let mut rows = div().max_h(px(300.)).id("ask-list").overflow_y_scroll().flex().flex_col().px(px(14.)).py(px(4.)).rounded(px(R_L)).bg(pages::release_notes::on_dialog());
+                for (i, line) in list.iter().enumerate() {
                     rows = rows.child(
                         div()
-                            .flex()
-                            .gap(px(8.))
+                            .flex_none()
+                            .py(px(9.))
+                            .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
                             .text_size(px(T_M))
                             .line_height(px(19.))
                             .text_color(c(TEXT_2))
-                            .child(div().mt(px(7.)).size(px(5.)).flex_none().rounded_full().bg(c(DIM)))
-                            .child(div().min_w_0().flex_1().child(line.clone())),
+                            .child(line.clone()),
                     );
                 }
                 body = body.child(rows);
@@ -3673,28 +3693,30 @@ impl Root {
             };
             let (enabled, armed) = (on("enabled"), on("armed"));
             let text = |key: &str| div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(pages::lock::plain(r.tr(key)));
-            let mut body = div().flex().flex_col().gap(px(14.));
+            let mut body = div().flex().flex_col().gap(px(12.));
+            // Where it stands: its mark, what that means, and a line under it.
+            let stands = |mark: &str, tone: u32, first: Div, second: Option<Div>| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .px(px(14.))
+                    .py(px(12.))
+                    .rounded(px(R_L))
+                    .bg(pages::release_notes::on_dialog())
+                    .child(pages::release_notes::tile(mark, tone, 40.))
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(first.text_color(c(TEXT)).font_weight(FontWeight::MEDIUM)).children(second.map(|s| s.text_color(c(MUTED)))))
+            };
             if !enabled {
-                let this = this.clone();
-                body = body.child(text("mh.off")).child(div().flex().child(Button::new("mh-enable", r.tr("mh.enable")).icon("layers").primary().on_click(move |_, w, cx| {
-                    w.close_dialog(cx);
-                    let _ = this.update(cx, |r, cx| {
-                        r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), w, cx, |r, _| {
-                            r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
-                        })
-                    });
-                })));
+                body = body.child(stands("layers", MUTED, text("mh.off"), None));
             } else if armed {
-                body = body
-                    .child(div().flex().justify_center().child(icon("check", 28., c(OK))))
-                    .child(text("mh.ok1").text_center().text_color(c(TEXT)))
-                    .child(text("mh.ok2").text_center().text_color(c(MUTED)));
+                body = body.child(stands("check", OK, text("mh.ok1"), Some(text("mh.ok2"))));
             } else {
                 let step = |n: usize, key: &str, button: Option<AnyElement>| {
                     div()
                         .flex()
                         .gap(px(10.))
-                        .child(div().size(px(20.)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(n.to_string()))
+                        .child(div().size(px(20.)).flex_none().rounded_full().bg(ca(TEXT, 0.12)).flex().items_center().justify_center().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(n.to_string()))
                         .child(div().min_w_0().flex_1().flex().flex_col().items_start().gap(px(8.)).child(text(key)).children(button))
                 };
                 let close = {
@@ -3703,7 +3725,7 @@ impl Root {
                         let _ = this.update(cx, |r, cx| r.close_all_now(false, cx));
                     })
                 };
-                let mut steps = div().flex().flex_col().gap(px(12.)).child(step(1, "mh.s1", Some(close.into_any_element())));
+                let mut steps = div().px(px(14.)).py(px(14.)).rounded(px(R_L)).bg(pages::release_notes::on_dialog()).flex().flex_col().gap(px(14.)).child(step(1, "mh.s1", Some(close.into_any_element())));
                 let mut n = 2;
                 if on("trayAutostart") {
                     let (this, done) = (this.clone(), tray_done.clone());
@@ -3727,15 +3749,13 @@ impl Root {
                     steps = steps.child(step(n, "mh.s2", Some(tray.into_any_element())));
                     n += 1;
                 }
-                body = body.child(text("mh.bad")).child(steps.child(step(n, "mh.s3", None)));
+                body = body.child(stands("alert", WARN, text("mh.bad"), None)).child(steps.child(step(n, "mh.s3", None)));
             }
             if enabled {
                 let flag = |id: &'static str, key: &str, setting: &'static str| {
                     let this = this.clone();
                     div()
-                        .pt(px(12.))
-                        .border_t_1()
-                        .border_color(c(LINE))
+                        .py(px(12.))
                         .flex()
                         .items_center()
                         .gap(px(16.))
@@ -3754,7 +3774,16 @@ impl Root {
                             let _ = this.update(cx, |r, _| r.send(Cmd::SetSettings(if setting == "multiWindowed" { SettingsPatch { multi_windowed: Some(v), ..Default::default() } } else { SettingsPatch { multi_tile: Some(v), ..Default::default() } })));
                         }))
                 };
-                body = body.child(flag("mh-windowed", "mh.windowed", "multiWindowed")).child(flag("mh-tile", "mh.tile", "multiTile"));
+                body = body.child(
+                    div()
+                        .px(px(14.))
+                        .rounded(px(R_L))
+                        .bg(pages::release_notes::on_dialog())
+                        .flex()
+                        .flex_col()
+                        .child(flag("mh-windowed", "mh.windowed", "multiWindowed"))
+                        .child(flag("mh-tile", "mh.tile", "multiTile").border_t_1().border_color(c(LINE))),
+                );
             }
             let mut foot = crate::kit::dialog_foot().justify_start();
             if enabled {
@@ -3764,7 +3793,20 @@ impl Root {
                     let _ = this.update(cx, |r, _| r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(false), ..Default::default() })));
                 }));
             }
-            foot = foot.child(div().flex_1()).child(Button::new("mh-done", r.tr("common.done")).primary().on_click(|_, w, cx| w.close_dialog(cx)));
+            // (One yellow button: what there is to do here, Turn on while it is off, else Done.)
+            let done = Button::new("mh-done", r.tr("common.done")).on_click(|_, w, cx| w.close_dialog(cx));
+            foot = foot.child(div().flex_1()).child(if enabled { done.primary() } else { done });
+            if !enabled {
+                let this = this.clone();
+                foot = foot.child(Button::new("mh-enable", r.tr("mh.enable")).icon("layers").primary().on_click(move |_, w, cx| {
+                    w.close_dialog(cx);
+                    let _ = this.update(cx, |r, cx| {
+                        r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), w, cx, |r, _| {
+                            r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
+                        })
+                    });
+                }));
+            }
             // In the dialogs' frame: its head and × over a hairline, the body, the foot over a hairline.
             crate::kit::framed(dialog, r.tr("multi.title"), r.tr("common.close"), |_, w, cx| w.close_dialog(cx))
                 .w(px(480.))
@@ -4076,6 +4118,13 @@ impl Root {
         if std::env::var_os("BLOXKEEP_SHOT_LIVE").is_some() {
             match action {
                 "minimize" => window.minimize_window(),
+                "zoom" if window.is_maximized() => {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync};
+                    if let Some(h) = crate::hwnd_of(window) {
+                        // SAFETY: a plain call on this app's own window.
+                        unsafe { ShowWindowAsync(h as _, SW_RESTORE) };
+                    }
+                }
                 "zoom" => window.zoom_window(),
                 _ => window.remove_window(),
             }
@@ -4252,9 +4301,9 @@ impl Root {
                         .cursor_pointer()
                         .text_size(px(T_S))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c(FACE))
+                        .text_color(c(TEXT_2))
                         .child(self.i18n.tv("home.moreN", &[("n", &more.to_string())]))
-                        .child(icon("chevronRight", 13., c(FACE)))
+                        .child(icon("chevronRight", 13., c(MUTED)))
                         .on_click(cx.listener(|r, _, _, cx| {
                             r.go(Page::Accounts);
                             cx.notify();
@@ -4274,7 +4323,9 @@ impl Root {
             .rounded(px(R_PANEL))
             .when(lifted, |d| d.shadow_lg().occlude())
             .children(ground)
-            .child(panel().absolute().inset_0())
+            // (Slid in over the page: solid, whatever the theme. A see-through panel let the page's buttons run through
+            // the names.)
+            .child(panel().absolute().inset_0().when(lifted, |d| d.bg(Hsla { a: 1., ..c(PANEL) })))
             // The column says what it holds, how many, and how to add one; the counts of who plays are on the cards.
             .child(
                 div().pl(px(18.)).pr(px(10.)).pt(px(12.)).pb(px(10.)).child(
@@ -5316,6 +5367,9 @@ fn side_groups(all: &[AccountDto], query: &str, state: u64) -> std::rc::Rc<SideG
             if !dropped && !menu {
                 g.fine.push(i);
             }
+        } else if a.state == "launching" {
+            // On its way in: with the ones playing, its line says it is opening.
+            g.fine.push(i);
         } else if side_trouble(a).is_some() {
             // Not open and in trouble: with the dropped ones, on top, said in red.
             troubled.push(i);
@@ -5357,7 +5411,7 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
     let id = a.id.clone();
     let can_open = pages::tabs::can_open_account(a);
     let open_tip: SharedString = root.tr("tabs.openAccount").into();
-    let trouble = side_trouble(a);
+    let trouble = side_trouble(a).filter(|_| a.state != "launching");
     // (Banned: grey, not red, critique 2026-11-13: nothing to do now, Play skips it; red is for a sign-in to do.)
     // What Roblox says of it when it isn't open here (as the Accounts page's dot): in a game elsewhere green, online blue.
     let presence = a.presence_type();
@@ -5396,7 +5450,9 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
         }
     });
     let game = game.or(last);
+    let opening = a.state == "launching";
     let (sub, sub_col) = match trouble {
+        _ if opening => (Some(root.tr("act.opening")), c(MUTED)),
         // (One account: the card's words, not the filter chip's: Spanish and Portuguese say the chip's in the plural.)
         Some(k) => (Some(root.tr(if k == "chip.banned" { "card.banned" } else { "card.expired" })), c(if k == "chip.banned" { MUTED } else { BAD })),
         // (Online in Roblox's blue, as the Accounts page writes it.)
@@ -5405,7 +5461,8 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
     let first: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
     let fix: Option<AnyElement> = if dropped {
         let me = vec![a.clone()];
-        Some(Button::new(SharedString::from(format!("rejoin-{id}")), root.tr("card.rejoinNow")).small().tint().on_click(cx.listener(move |r: &mut Root, _, _, cx| {
+        // (Its icon alone, as the sign-in one under it: the word took a third of the row and cut the name.)
+        Some(IconButton::new(SharedString::from(format!("rejoin-{id}")), "refresh").size(30.).filled().tip(root.tr("card.rejoinNow")).on_click(cx.listener(move |r: &mut Root, _, _, cx| {
             cx.stop_propagation();
             r.rejoin(&me, cx);
         })).into_any_element())
@@ -5427,7 +5484,6 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
         .rounded(px(R_M))
         .tones(ca(WHITE, 0.), ca(WHITE, if can_open { 0.045 } else { 0. }))
         .when(can_open, |d| d.cursor_pointer().tab_index(0)
-            .tooltip(move |_, cx| cx.new(|_| Tip(open_tip.clone())).into())
             .on_click(cx.listener(move |r, _, _, cx| {
                 r.go(Page::Games);
                 pages::tabs::open(r, id.clone());
@@ -5451,14 +5507,18 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
                 .child(div().absolute().right(px(-2.)).bottom(px(-2.)).size(px(12.)).rounded_full().border_2().border_color(c(PANEL)).bg(c(dot))),
         )
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .child(div().text_size(px(T_L)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).truncate().child(name))
-                .when_some(sub, |d, g| d.child(div().text_size(px(T_S)).line_height(px(16.)).text_color(sub_col).truncate().child(g))),
+            // (As wide as its words, in the room the row has: what a press does is told over them alone.)
+            div().flex_1().min_w_0().flex().child(
+                div()
+                    .id("words")
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .when(can_open, |d| d.tooltip(move |_, cx| cx.new(|_| Tip(open_tip.clone())).into()))
+                    .child(div().text_size(px(T_L)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).truncate().child(name))
+                    .when_some(sub, |d, g| d.child(div().text_size(px(T_S)).line_height(px(16.)).text_color(sub_col).truncate().child(g))),
+            ),
         )
         .map(|d| match fix {
             Some(b) => d.child(b),

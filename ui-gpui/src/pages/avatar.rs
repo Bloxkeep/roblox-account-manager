@@ -1680,23 +1680,18 @@ pub fn avatar(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEleme
         match &av.got {
             // (The page's blocks breathing in their place: a lone "Loading…" over a theme's picture stood on its sun.)
             None => waiting_page(width - 2. * PAGE_X, 300.),
-            Some(Err(why)) => div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(14.))
-                .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("av.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])))
-                .child(Button::new("av-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| again(r, cx))))
-                .into_any_element(),
+            Some(Err(why)) => friends::blank(
+                "alert",
+                root.i18n.tv("av.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+                Some(Button::new("av-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| again(r, cx)))),
+            )
+            .into_any_element(),
             Some(Ok(a)) => filled(root, a, width, cx).into_any_element(),
         }
     };
     shell.child(header).child(body)
 }
 
-/// The avatar's square: with depth once Roblox's model is in (a drag turns and tilts it, the wheel brings it nearer,
 /// A word over the stage's corner: its model on its way (with a turning mark), or none to be had.
 fn stage_note(words: String, coming: bool) -> Div {
     let white = on_glass(0.92);
@@ -1717,6 +1712,7 @@ fn stage_note(words: String, coming: bool) -> Div {
         .child(words)
 }
 
+/// The avatar's square: with depth once Roblox's model is in (a drag turns and tilts it, the wheel brings it nearer,
 /// a double click puts it back; its controls over it), else Roblox's flat picture.
 fn stage(root: &Root, a: &Avatar, side: f32, cx: &mut Context<Root>) -> Stateful<Div> {
     let av = &root.avatar;
@@ -1906,6 +1902,8 @@ fn stage(root: &Root, a: &Avatar, side: f32, cx: &mut Context<Root>) -> Stateful
                 .top(px(10.))
                 .right(px(10.))
                 .flex()
+                // (Down the edge of the small box: in a row, the five stood over the avatar's head.)
+                .when(side < 480., |d| d.flex_col())
                 .gap(px(6.))
                 // (Two quick presses here are not a double click on the stage, which puts the view back.)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -2093,6 +2091,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(8.))
                     .child(Button::new("av3-reset-b", root.tr("av3.reset")).icon("refresh").on_click(cx.listener(|r, _, _, cx| reset_view(r, cx))))
                     .child(Button::new("av3-save-b", root.tr("av3.save")).icon("download").disabled(av.saving).on_click(cx.listener(|r, _, _, cx| save_picture(r, cx)))),
@@ -2116,7 +2115,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                 .pt(px(4.))
                 .pb(px(24.))
                 .flex()
-                .when(side_by, |d| d.items_start().gap(px(24.)))
+                .when(side_by, |d| d.items_start().justify_center().gap(px(24.)))
                 .when(!side_by, |d| d.flex_col().items_center().gap(px(16.)))
                 .child(stage(root, a, stage_side, cx))
                 .child(panel),

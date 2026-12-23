@@ -64,9 +64,6 @@ struct Drag {
     order: Vec<String>,
 }
 
-/// The web page's accent on its default theme: today's ruler, where the day is now.
-const ACCENT: u32 = 0x22c55e;
-
 const AVATARS: usize = 4;
 /// The page's sides (the Accounts page's).
 const SIDE: f32 = PAGE_X;
@@ -391,7 +388,7 @@ fn import_macro(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     .detach();
 }
 
-/// No macros yet, in Home's welcome look: three ways to start as blocks, Record, From a template, Blank (each with its
+/// No macros yet: three ways to start as cards, Record, From a template, Blank (each with its
 /// button), and a file to import (MacrosView.tsx's mc-empty). Record needs a Roblox window open (it says so); a
 /// template is picked in the form, on its templates card.
 fn macro_start(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
@@ -417,38 +414,75 @@ fn macro_start(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
         crate::pages::macro_form::open(r, None, window, cx);
     }));
     let blocks = vec![
-        crate::pages::home::stage_block(
-            root.tr("macro.record").trim_end_matches(['…', '.']).to_string(),
-            crate::pages::home::block_text("record", None, root.tr("macro.tile.record"), None),
-            Some(wide(record.into_any_element()).children(record_menu(root, cx)).into_any_element()),
-            false,
-        ),
-        crate::pages::home::stage_block(
-            root.tr("macro.fromTemplate"),
-            crate::pages::home::block_text("layers", None, root.tr("macro.tile.template"), None),
-            Some(wide(template.into_any_element()).into_any_element()),
-            false,
-        ),
-        crate::pages::home::stage_block(
-            root.tr("macro.empty"),
-            crate::pages::home::block_text("plus", None, root.tr("macro.tile.blank"), None),
-            Some(wide(blank.into_any_element()).into_any_element()),
-            false,
-        ),
+        start_card("record", BAD, root.tr("macro.record").trim_end_matches(['…', '.']).to_string(), root.tr("macro.tile.record"), Some(wide(record.into_any_element()).children(record_menu(root, cx)))),
+        start_card("layers", ONLINE, root.tr("macro.fromTemplate"), root.tr("macro.tile.template"), Some(wide(template.into_any_element()))),
+        start_card("plus", OK, root.tr("macro.empty"), root.tr("macro.tile.blank"), Some(wide(blank.into_any_element()))),
     ];
     let import = Button::new("mc-import-link", root.tr("macro.importLink")).icon("folder").quiet().small().on_click(cx.listener(|r, _, window, cx| import_macro(r, window, cx)));
-    crate::pages::home::empty_stage(
-        root,
-        3,
-        None,
-        root.tr("macro.emptyTitle"),
-        root.tr("macro.emptyText"),
-        None,
-        blocks,
-        Some(div().flex().child(import).into_any_element()),
-        width - 2. * SIDE,
-        cx,
-    )
+    start_sheet(root.tr("macro.emptyTitle"), root.tr("macro.emptyText"), None, blocks, Some(div().ml(px(-10.)).mb(px(-8.)).flex().child(import).into_any_element()))
+}
+
+/// An empty list's one card, as tall as what it holds: what is missing and a line on it, its button at their right, and
+/// the ways to start (or what it keeps) in a row under them.
+fn start_sheet(title: String, text: String, main: Option<AnyElement>, ways: Vec<Div>, after: Option<AnyElement>) -> Div {
+    block_of(R_L, crate::kit::block_ground())
+        .w_full()
+        .p(px(24.))
+        .flex()
+        .flex_col()
+        .gap(px(20.))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(260.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(div().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).child(title))
+                        .child(div().text_size(px(T_M)).line_height(px(19.)).text_color(c(TEXT_2)).child(text)),
+                )
+                .children(main),
+        )
+        .child(div().flex().flex_wrap().gap(px(12.)).children(ways))
+        .children(after)
+}
+
+/// One of a [`start_sheet`]'s ways: its icon in a tile, what it is and a line on it, its button across the foot.
+fn start_card(mark: &str, tone: u32, title: String, text: String, foot: Option<Div>) -> Div {
+    div()
+        .flex_1()
+        .min_w(px(200.))
+        .p(px(16.))
+        .rounded(px(R_M))
+        .bg(ca(TEXT, 0.05))
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .child(crate::pages::release_notes::tile(mark, tone, 36.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(div().text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).child(text)),
+                ),
+        )
+        .children(foot)
 }
 
 const REC_MENU: &str = "\u{1}record";
@@ -644,27 +678,16 @@ fn preset_group(p: &PresetDto) -> u8 {
 fn preset_list(root: &Root, presets: &[PresetDto], narrow: bool, wide: bool, width: f32, cx: &mut Context<Root>) -> Div {
     let mut body = div().flex().flex_col().gap(px(SECTION_GAP)).px(px(SIDE)).pt(px(8.)).pb(px(32.));
     if presets.is_empty() {
-        // In Home's welcome look: what a preset keeps, a block each.
+        // What a preset keeps, a card each.
         let main = Button::new("pv-new-empty", root.tr("ps.new")).icon("plus").primary().on_click(cx.listener(|r, _, window, cx| {
             crate::pages::preset_form::open(r, None, window, cx)
         }));
         let blocks = vec![
-            crate::pages::home::stage_block(root.tr("nav.accounts"), crate::pages::home::block_text("users", Some(root.tr("pv.w.acc")), root.tr("pv.w.accSub"), None), None, false),
-            crate::pages::home::stage_block(root.tr("au.sec.game"), crate::pages::home::block_text("gamepad", Some(root.tr("pv.w.game")), root.tr("pv.w.gameSub"), None), None, false),
-            crate::pages::home::stage_block(root.tr("pv.w.whenHead"), crate::pages::home::block_text("clock", Some(root.tr("pv.w.when")), root.tr("pv.w.whenSub"), None), None, false),
+            start_card("users", ONLINE, root.tr("pv.w.acc"), root.tr("pv.w.accSub"), None),
+            start_card("gamepad", OK, root.tr("pv.w.game"), root.tr("pv.w.gameSub"), None),
+            start_card("clock", WARN, root.tr("pv.w.when"), root.tr("pv.w.whenSub"), None),
         ];
-        return body.child(crate::pages::home::empty_stage(
-            root,
-            2,
-            None,
-            root.tr("pv.emptyTitle"),
-            root.tr("pv.emptyText"),
-            Some(main.into_any_element()),
-            blocks,
-            None,
-            width - 2. * SIDE,
-            cx,
-        ));
+        return body.child(start_sheet(root.tr("pv.emptyTitle"), root.tr("pv.emptyText"), Some(main.into_any_element()), blocks, None));
     }
     // The search: over each preset's name and its game (accents don't matter), as PresetsView.tsx's.
     let typed = root.preset_search.read(cx).value().trim().to_string();
@@ -915,9 +938,9 @@ fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], b
                         .child(div().flex_shrink_0().max_w(relative(1.)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
                         .when(!game.is_empty(), |d| d.child(div().flex_shrink(1.).min_w_0().truncate().text_size(px(T_M)).text_color(c(MUTED)).child(game))),
                 )
-                // When it runs and what it sets on one line, wrapping rather than cut (the Presets list lost
-                // "Anti-AFK o…" at the side).
-                .child(div().flex().flex_wrap().items_center().gap_x(px(14.)).gap_y(px(2.)).child(line).when(!said_summary, |d| d.child(div().text_size(px(T_S)).line_height(px(18.)).text_color(c(MUTED)).child(summary))))
+                // When it runs, then what it sets on a line of its own in every row, wrapping rather than cut.
+                .child(line)
+                .when(!said_summary && !summary.is_empty(), |d| d.child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(summary)))
                 .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())),
         )
         .when(!narrow, |d| d.child(div().flex_none().w(px(128.)).flex().justify_start().child(faces)))
@@ -1056,40 +1079,41 @@ fn ruler(root: &Root, presets: &[PresetDto], width: f32, cx: &mut Context<Root>)
     }
     runs.sort_by_key(|(at, _)| *at);
     let pct = |m: i64| relative(m as f32 / 1440.);
-    let mut track = div().relative().h(px(76.)).mx(px(20.));
-    // The line, the part gone by, the hours.
+    // What runs next, big, at the left; the day at its right.
+    let next = runs.iter().find(|(at, _)| *at >= now).copied();
+    let next_w = if next.is_none() { 0. } else if width < 900. { 210. } else { 260. };
+    let mut track = div().relative().h(px(78.)).mx(px(20.));
+    // The day as a round-ended bar, the part gone by filled.
     track = track
-        .child(div().absolute().left_0().right_0().top(px(37.)).h(px(2.)).rounded_full().bg(ca(WHITE, 0.08)))
-        .child(div().absolute().left_0().top(px(37.)).h(px(2.)).w(pct(now)).rounded_full().bg(ca(WHITE, 0.24)));
-    // (An hour's words give way to the time now only where they would touch it, in pixels: review 4.2, "now" had no
-    // time on the line; a fixed 80 minutes hid 6 PM at 4:46 PM with 90 px between them, review round 5 4.1. An hour's
-    // words start at its tick, about 48 px wide; now's time is centred on its line, about 56 px.)
-    let per_min = ((width - 120.).max(400.)) / 1440.;
+        .child(div().absolute().left_0().right_0().top(px(33.)).h(px(10.)).rounded_full().bg(ca(TEXT, 0.09)))
+        .child(div().absolute().left_0().top(px(33.)).h(px(10.)).min_w(px(10.)).w(pct(now)).rounded_full().bg(ca(OK, if crate::theme::light() { 0.42 } else { 0.34 })));
+    // (An hour's words give way to the time now only where they would touch it, in pixels: an hour's words start at
+    // its tick, about 48 px wide; now's time is centred on its line, about 56 px.)
+    let per_min = ((width - 2. * SIDE - 48. - next_w).max(300.)) / 1440.;
     let near_now = |m: i64| {
         let gap = (m - now) as f32 * per_min;
         gap > -(48. + 28. + 6.) && gap < 28. + 6.
     };
+    // (On a narrow window every other hour is named, and 21:00 only where it stands clear of the day's end.)
+    let step = 180. * per_min;
+    let named = |h: i64| (step >= 54. || h % 6 == 0) && (h != 21 || step >= 48. + 48. + 6.);
     for h in [0, 3, 6, 9, 12, 15, 18, 21] {
         let mark = crate::lang::cur().hour(h);
         track = track
-            .child(div().absolute().left(pct(h * 60)).top(px(34.)).w(px(1.)).h(px(8.)).bg(ca(WHITE, 0.12)))
-            .when(!near_now(h * 60), |d| d.child(div().absolute().left(pct(h * 60)).top(px(56.)).text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(mark)));
+            .child(div().absolute().left(pct(h * 60)).top(px(48.)).w(px(1.)).h(px(5.)).bg(ca(TEXT, 0.2)))
+            .when(named(h) && !near_now(h * 60), |d| d.child(div().absolute().left(pct(h * 60)).top(px(56.)).text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(mark)));
     }
     // (The day's end, so the ruler doesn't stop at 9 PM.)
     let l = crate::lang::cur();
     let end = if l.meridiem.is_some() { l.hour(0) } else { format!("24{}00", l.time_sep) };
     track = track
-        .child(div().absolute().right_0().top(px(34.)).w(px(1.)).h(px(8.)).bg(ca(WHITE, 0.12)))
+        .child(div().absolute().right_0().top(px(48.)).w(px(1.)).h(px(5.)).bg(ca(TEXT, 0.2)))
         .when((1440 - now) as f32 * per_min > 48. + 28. + 6., |d| d.child(div().absolute().right_0().top(px(56.)).text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(end)));
     // Runs close together take turns above and below the line.
     let (mut last, mut lift) = (i64::MIN / 2, false);
-    let mut next: Option<(i64, String)> = None;
     for (k, (at, p)) in runs.into_iter().enumerate() {
         lift = if at - last < 58 { !lift } else { false };
         last = at;
-        if at >= now && next.is_none() {
-            next = Some((at, p.name.clone()));
-        }
         let pic = p.icon_url.as_deref().filter(|u| !u.is_empty()).and_then(|u| images::pic_sq(u, 32., cx));
         let tip: SharedString = format!("{}, {}", p.name, hm(at / 60, at % 60)).into();
         track = track.child(
@@ -1116,11 +1140,11 @@ fn ruler(root: &Root, presets: &[PresetDto], width: f32, cx: &mut Context<Root>)
                 .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
         );
     }
-    // Now: its line and, under it on the hours' row, its time in its colour (centred on the line, kept inside the
-    // ruler at the day's two ends).
+    // Now: its mark across the bar and, under it on the hours' row, its time in its colour (centred on the mark, kept
+    // inside the ruler at the day's two ends).
     let shift = if now < 40 { 0. } else if now > 1400 { -84. } else { -42. };
     track = track
-        .child(div().absolute().left(pct(now)).top(px(20.)).h(px(36.)).w(px(2.)).ml(px(-1.)).rounded_full().bg(c(ACCENT)))
+        .child(div().absolute().left(pct(now)).top(px(25.)).h(px(26.)).w(px(4.)).ml(px(-2.)).rounded_full().bg(c(OK)))
         .child(
             div()
                 .absolute()
@@ -1133,19 +1157,36 @@ fn ruler(root: &Root, presets: &[PresetDto], width: f32, cx: &mut Context<Root>)
                 .when(now < 40, |d| d.justify_start())
                 .when(now > 1400, |d| d.justify_end())
                 .text_size(px(T_S))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c(ACCENT))
+                .font_weight(FontWeight::BOLD)
+                .text_color(c(OK))
                 .font_features(tnum())
                 .child(hm(now / 60, now % 60)),
         );
-    // The head: Today, and at its right the next run's time and name (the time now is on the ruler).
-    let mut parts: Vec<(String, Option<Hsla>)> = Vec::new();
-    if let Some((at, name)) = next {
-        parts.push((root.i18n.tv("ps.next", &[("when", &hm(at / 60, at % 60))]), Some(c(TEXT_2))));
-        parts.push((name, None));
-    }
-    let head = section_head(root.tr("pv.today"), None).child(facts(parts));
-    Some(div().flex().flex_col().gap(px(12.)).child(head).child(list_panel().pt(px(8.)).pb(px(6.)).child(track)))
+    let coming = next.map(|(at, p)| {
+        // ("Next: 20:00": its words over the time, the time as the figure.)
+        let words = root.i18n.tv("ps.next", &[("when", "")]).trim().trim_end_matches([':', '：']).trim().to_string();
+        div()
+            .flex_none()
+            .w(px(next_w))
+            .pl(px(16.))
+            .pr(px(20.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(game_block(p.icon_url.as_deref().unwrap_or_default(), 48., if p.place_input.is_empty() { "monitor" } else { "gamepad" }, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(words))
+                    .child(div().text_size(px(T_FIG)).line_height(px(27.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(hm(at / 60, at % 60)))
+                    .child(div().truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(p.name.clone())),
+            )
+    });
+    let day = list_panel().flex_row().items_center().py(px(10.)).children(coming).child(div().flex_1().min_w_0().child(track));
+    Some(div().flex().flex_col().gap(px(12.)).child(section_head(root.tr("pv.today"), None)).child(day))
 }
 
 // ───────────────────────── macros ─────────────────────────
@@ -1325,6 +1366,9 @@ fn macro_row(
         if auto && !enabled {
             parts.push((root.tr("macro.autoOff"), Some(c(WARN))));
         }
+        if shown {
+            parts.push((root.tr("macro.panelOn"), Some(c(OK))));
+        }
         facts(parts)
     } else {
         let mut d = div().flex().items_center().gap(px(14.)).overflow_hidden().text_size(px(T_M));
@@ -1354,12 +1398,8 @@ fn macro_row(
     let tile = {
         div()
             .relative()
-            .size(px(26.))
             .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon(if auto { "repeat" } else { "keyboard" }, 22., if live_runs > 0 { c(OK) } else { c(TEXT_2) }))
+            .child(crate::pages::release_notes::tile(if auto { "repeat" } else { "keyboard" }, if live_runs > 0 { OK } else { TEXT_2 }, 40.))
             .when(failed, |d| {
                 let tip: SharedString = root.tr("macro.fixTip").into();
                 d.child(div().id(("mc-bad", i)).absolute().top(px(-3.)).right(px(-3.)).size(px(11.)).rounded_full().border_2().border_color(c(PANEL)).bg(c(BAD)).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
@@ -1371,31 +1411,18 @@ fn macro_row(
         (step, r.section.clone().filter(|x| !x.is_empty()))
     });
 
-    // Its panel beside the game, shown or not; a narrow window keeps only its icon.
+    // Its panel beside the game, shown or not: an icon, green while the panel is up (its words are the tooltip's, and
+    // the row's line says it too). With words it weighed as much as Run beside it.
     let panel = {
         let mid = id.clone();
-        let toggle = move |r: &mut Root, cx: &mut Context<Root>| {
-            let id = mid.clone();
-            r.ask_typed::<()>(if shown { Cmd::HidePanel { id } } else { Cmd::ShowPanel { id } }, cx, |_, _| {})
-        };
-        if narrow {
-            IconButton::new(("mc-panel", i), "screens")
-                .size(H_M)
-                .on(shown)
-                .tip(root.tr(if shown { "macro.panelHide" } else { "macro.panelShow" }))
-                .on_click(cx.listener(move |r, _, _, cx| toggle(r, cx)))
-                .into_any_element()
-        } else {
-            // Shown: the panel's icon stays (a lone green dot in its place read as an unexplained mark, review 5.2),
-            // in green, and the words say it is on; the filled "picked" look read as a choice nobody explained.
-            let tip: SharedString = root.tr(if shown { "macro.panelHide" } else { "macro.panelShow" }).into();
-            tool(("mc-panel", i), (!shown).then_some("screens"), false)
-                .when(shown, |d| d.text_color(c(OK)).child(icon("screens", 15., c(OK))))
-                .child(root.tr(if shown { "macro.panelOn" } else { "macro.panel" }))
-                .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-                .on_click(cx.listener(move |r, _, _, cx| toggle(r, cx)))
-                .into_any_element()
-        }
+        IconButton::new(("mc-panel", i), "screens")
+            .size(H_M)
+            .on(shown)
+            .tip(root.tr(if shown { "macro.panelHide" } else { "macro.panelShow" }))
+            .on_click(cx.listener(move |r, _, _, cx| {
+                let id = mid.clone();
+                r.ask_typed::<()>(if shown { Cmd::HidePanel { id } } else { Cmd::ShowPanel { id } }, cx, |_, _| {})
+            }))
     };
     let run = if live_runs > 0 {
         let mid = id.clone();
@@ -1417,6 +1444,10 @@ fn macro_row(
         grip(root, "mc-grip", i, held, cx, move |r| r.auto.drag = Some(Drag { macros: true, group, id: mid.clone(), order: all.clone() }))
     });
     let steps = m.steps.len() as i64;
+    // (As wide as the longer of Run and Stop in this language, so the icons before it stay in one column.)
+    let run_w = ["macro.run", "macro.stop"].iter().map(|w| text_w(cx, &root.tr(w), T_M, true)).fold(0., f32::max).max(36.) + 50.;
+    // (Shorter where the window is narrower and its runs are told: each account's state needs the room more.)
+    let track_w = if wide { 380. } else if runs.is_empty() { 270. } else { 180. };
 
     follow_drag(row_shell(("mc-row", i)), id.clone(), group, cx)
         .pl(px(if handle.is_some() { 4. } else { 12. }))
@@ -1441,9 +1472,9 @@ fn macro_row(
                 )
                 .child(line),
         )
-        .when(!narrow, |d| d.child(div().flex_none().w(px(if wide { 300. } else { 200. })).flex().justify_end().child(shape(root, m, i, if wide { 300. } else { 200. }, runs.iter().find(|r| r.status == "running").and_then(|r| r.step).and_then(|x| usize::try_from(x).ok())))))
-        .child(div().flex_none().w(px(if narrow { 34. } else { 124. })).flex().justify_end().child(panel))
-        .child(div().flex_none().w(px(84.)).flex().justify_end().child(run))
+        .when(!narrow, |d| d.child(div().flex_none().w(px(track_w)).flex().justify_start().overflow_hidden().child(shape(root, m, i, track_w, cx, runs.iter().find(|r| r.status == "running").and_then(|r| r.step).and_then(|x| usize::try_from(x).ok())))))
+        .child(div().flex_none().child(panel))
+        .child(div().flex_none().w(px(run_w)).flex().justify_end().child(run))
         // (Its place in the whole list, not in its section: Up and Down move it there.)
         .child(more_menu(root, m, ids.iter().position(|x| *x == id).unwrap_or(i), count, stopped_at, cx))
 }
@@ -1545,7 +1576,7 @@ fn more_menu(root: &Root, m: &MacroDoc, i: usize, count: usize, stopped_at: Opti
 /// on it), so the macro's rhythm shows: a burst of keys, then a long pause. A block's end a short blue bar. The step a
 /// run is on is ringed green.
 /// Each mark says what it is under the mouse ("Press a key: W", "Wait: 2s").
-fn shape(root: &Root, m: &MacroDoc, row_i: usize, max_w: f32, at: Option<usize>) -> Div {
+fn shape(root: &Root, m: &MacroDoc, row_i: usize, max_w: f32, cx: &App, at: Option<usize>) -> Div {
     let steps = m.steps.as_slice();
     // A value set by one of the macro's choices ("$o2") shows the choice's value.
     let num = |v: Option<&Val>| -> Option<f64> {
@@ -1565,6 +1596,17 @@ fn shape(root: &Root, m: &MacroDoc, row_i: usize, max_w: f32, at: Option<usize>)
     let mut row = div().flex_none().max_w(px(max_w)).flex().items_center().overflow_hidden();
     // Whether the last thing put down was a mark (the next mark is joined to it by a short thread).
     let mut after_mark = false;
+    // How far along the line is, and how many steps are on it: one that would run past the end (or into the "+12" that
+    // stands for the rest) is not begun, so no mark is ever cut in half beside the row's buttons.
+    let (mut used, mut drawn) = (0., 0);
+    let mut fits = |w: f32, k: usize| {
+        let room = if k + 1 < steps.len() { max_w - 44. } else { max_w };
+        used += w;
+        if used <= room {
+            drawn = k + 1;
+        }
+        used <= room
+    };
     for (k, st) in steps.iter().take(SHAPE_MAX).enumerate() {
         let kind = st.kind.as_str();
         let chip_id = SharedString::from(format!("mc-sh-{row_i}-{k}"));
@@ -1574,6 +1616,9 @@ fn shape(root: &Root, m: &MacroDoc, row_i: usize, max_w: f32, at: Option<usize>)
             let secs = format!("{}s", (ms / 100.).round() / 10.);
             // 0.5 s a short thread, each doubling a little longer (a 30 s wait doesn't take the whole line).
             let w = (18. + 9. * (1. + ms as f32 / 500.).log2()).clamp(18., 64.);
+            if !fits(w, k) {
+                break;
+            }
             let tip: SharedString = format!("{}: {secs}", what.trim_end_matches('…')).into();
             row = row.child(
                 div()
@@ -1591,7 +1636,7 @@ fn shape(root: &Root, m: &MacroDoc, row_i: usize, max_w: f32, at: Option<usize>)
                             .right_0()
                             .flex()
                             .justify_center()
-                            .text_size(px(10.))
+                            .text_size(px(T_XS))
                             .font_features(tnum())
                             .text_color(c(MUTED))
                             .child(secs),
@@ -1601,11 +1646,15 @@ fn shape(root: &Root, m: &MacroDoc, row_i: usize, max_w: f32, at: Option<usize>)
             after_mark = false;
             continue;
         }
-        if after_mark {
-            row = row.child(thread(8.));
-        }
-        after_mark = true;
+        let joined = if after_mark { 8. } else { 0. };
         if kind == "endIf" || kind == "endLoop" {
+            if !fits(joined + 5., k) {
+                break;
+            }
+            if after_mark {
+                row = row.child(thread(8.));
+            }
+            after_mark = true;
             let tip: SharedString = what.into();
             row = row.child(
                 div()
@@ -1627,6 +1676,15 @@ fn shape(root: &Root, m: &MacroDoc, row_i: usize, max_w: f32, at: Option<usize>)
             }),
             _ => None,
         };
+        let words = label.as_deref().map_or(0., |l| text_w(cx, l, T_S, true));
+        let mark = if label.is_none() || kind == "loop" { 13. + if label.is_some() { 3. } else { 0. } } else { 0. };
+        if !fits(joined + (words + mark + 12.).max(24.), k) {
+            break;
+        }
+        if after_mark {
+            row = row.child(thread(8.));
+        }
+        after_mark = true;
         let opens = matches!(kind, "if" | "loop" | "loopUntil");
         let now = at == Some(k);
         let tip: SharedString = match &label {
@@ -1663,8 +1721,8 @@ fn shape(root: &Root, m: &MacroDoc, row_i: usize, max_w: f32, at: Option<usize>)
                 .when_some(label, |d, l| d.child(l)),
         );
     }
-    if steps.len() > SHAPE_MAX {
-        row = row.child(thread(8.)).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(format!("+{}", steps.len() - SHAPE_MAX)));
+    if steps.len() > drawn {
+        row = row.child(thread(8.)).child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(format!("+{}", steps.len() - drawn)));
     }
     row
 }

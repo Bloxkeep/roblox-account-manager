@@ -1,5 +1,9 @@
 {
  "words": {
+  "rbx.earned": "ได้รับ",
+  "rbx.spent": "ใช้ไป",
+  "rbx.all": "ทั้งหมด",
+  "rx.top-earning": "รายได้สูงสุด",
   "gs.bagScope": "แสดงเฉพาะไอเทมที่พบในกระเป๋าหรือในมือ อาจมีไอเทมอื่นอยู่ในคลัง",
   "gs.onScreen": "อยู่ใน {screen}",
   "gs.onScreenN": "{n} อยู่ใน {screen}",
@@ -2602,6 +2606,7 @@
   "mon.load.busy": "หนัก",
   "mon.load.easy": "สบาย",
   "mon.load.first": "{by} จะหมดก่อน",
+  "mon.load.moreGames": "อีก {n} เกม",
   "mon.load.full": "ใกล้ขีดจำกัด",
   "mon.load.head": "หน้าต่าง Roblox",
   "mon.load.pc": "ทั้งพีซี: CPU {cpu}, RAM {ram}",

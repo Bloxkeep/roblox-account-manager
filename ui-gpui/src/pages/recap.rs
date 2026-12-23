@@ -1433,7 +1433,7 @@ fn clock(r: &Root, d: &RecapData, t: f32, w: f32, h: f32, u: f32) -> AnyElement 
             .flex()
             .items_center()
             .gap(px(18. * u))
-            .child(words(format!("{} %", num(night)), 50. * u, FontWeight::BOLD, c(pal::FACE)).whitespace_nowrap())
+            .child(words(format!("{}%", num(night)), 50. * u, FontWeight::BOLD, c(pal::FACE)).whitespace_nowrap())
             .child(div().max_w(px(220. * u)).child(words(r.tr("rc.s.clock.share"), 16. * u, FontWeight::MEDIUM, c(pal::TEXT2)))),
     );
     frame(w, u)
@@ -1502,8 +1502,15 @@ fn drops(r: &Root, d: &RecapData, t: f32, w: f32, u: f32) -> AnyElement {
                 .flex_col()
                 .gap(px(6. * u))
                 .child(rise(words(r.tr("rc.s.drops.kicker"), 20. * u, FontWeight::BOLD, ca(pal::INK, 0.62)), t, 0.1))
-                .child(big(&num(d.drops as i64), t, land, 170. * u, 31, pal::INK))
-                .child(rise(words(r.tr("rc.s.drops.unit"), 30. * u, FontWeight::BOLD, c(pal::INK)), t, land + 0.2))
+                // (Its word on the figure's own line, as the hours page has it: under it, it stood a line's air away.)
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap(px(14. * u))
+                        .child(big(&num(d.drops as i64), t, land, 170. * u, 31, pal::INK))
+                        .child(div().pb(px(170. * u * 0.16)).opacity(part(t, land, 0.3)).child(words(r.tr("rc.s.drops.unit"), 48. * u, FontWeight::BOLD, c(pal::INK)))),
+                )
                 .children(tag.map(|tg| div().pt(px(22. * u)).child(slide(tg, t, land + b * 4., -50. * u)))),
         )
         .child(div().flex_none().flex().flex_col().gap(px(12. * u)).children(rows))

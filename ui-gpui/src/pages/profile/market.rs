@@ -383,10 +383,6 @@ pub(super) fn try_on(r: &mut Root, cx: &mut Context<Root>) {
 pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Context<Root>) -> AnyElement {
     let w = &view.ware;
     let (id, kind) = (w.id, if w.bundle { "bundle" } else { "asset" });
-    let back = div().flex_none().px(px(PAGE_X)).pb(px(14.)).flex().child(Button::new("item-back", root.tr("nav.shop")).icon("chevronLeft").small().on_click(cx.listener(|r, _, _, cx| {
-        r.profile.item = None;
-        cx.notify();
-    })));
     let signed = friends::signed(root);
     let accounts = named(root);
     let me = signed.as_ref().map(|s| s.1).unwrap_or(0);
@@ -548,7 +544,8 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
             .border_color(c(LINE))
             .flex()
             .flex_wrap()
-            .content_center()
+            .content_start()
+            .pt(px(6.))
             .gap_x(px(20.))
             .gap_y(px(18.))
             .children(known.into_iter().map(|(name, value)| {
@@ -616,7 +613,6 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
         .min_h_0()
         .flex()
         .flex_col()
-        .child(back)
         .child(
             crate::scrolled::body("item-body", 
                 div()
@@ -641,6 +637,19 @@ pub(super) fn item_page(root: &Root, view: &ItemView, inner: f32, cx: &mut Conte
             ),
         )
         .into_any_element()
+}
+
+/// A list of the Marketplace's that couldn't be read: why (`key`'s words), and Retry.
+fn failed(root: &Root, id: &'static str, key: &str, why: &str, retry: fn(&mut Root, &mut Context<Root>), cx: &mut Context<Root>) -> AnyElement {
+    friends::blank(
+        "alert",
+        root.i18n.tv(key, &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+        Some(Button::new(id, root.tr("fr.retry")).icon("refresh").on_click(cx.listener(move |r, _, _, cx| {
+            retry(r, cx);
+            cx.notify();
+        }))),
+    )
+    .into_any_element()
 }
 
 /// Tiles still on their way for a list that takes Roblox many seconds, with what is being done said over them: grey tiles
@@ -988,6 +997,13 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .items_center()
         .gap(px(10.))
         .child(crate::pages::games::brand(root))
+        // (Back beside the logo, where the profile's pages have it.)
+        .when(pf.item.is_some(), |d| {
+            d.child(Button::new("item-back", root.tr("nav.shop")).icon("chevronLeft").small().on_click(cx.listener(|r, _, _, cx| {
+                r.profile.item = None;
+                cx.notify();
+            })))
+        })
         .relative().child(crate::pages::games::island(root, cx))
         .child(div().flex_1())
         .when(!pf.free && !pf.deals && pf.item.is_none(), |d| d.child(div().w(px(if width < 900. { 220. } else { 300. })).min_w(px(140.)).flex_shrink(1.).child(field(&root.shop_search, Some("search")))));
@@ -1000,7 +1016,8 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         .px(px(PAGE_X))
         .pb(px(16.))
         .flex()
-        .items_center()
+        // (The filters stand on the first line when the kinds take two.)
+        .items_start()
         .gap(px(8.))
         .child(
             div()
@@ -1014,19 +1031,20 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                 .child(flow_from("shop-kinds"))
                 .children(CATS.iter().enumerate().map(|(i, (key, _))| {
                     let on = !pf.free && !pf.watch_view && !pf.deals && pf.cat == i;
-                    chip(("shop-cat", i), on).px(px(12.)).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
+                    chip(("shop-cat", i), on).child(root.tr(key)).on_click(cx.listener(move |r, _, _, cx| {
                         refilter(r, i, sort, cx);
                         cx.notify();
                     }))
                 }))
-                .child(tool_rule())
-                .child(chip("shop-kind-free", pf.free).px(px(12.)).child(icon("tag", 15., c(if pf.free { INK } else { MUTED }))).child(root.tr("shop.freeNew")).on_click(cx.listener(|r, _, _, cx| {
+                // (No rule where the kinds wrap: it would hang at the end of the first line.)
+                .when(inner >= 1080., |d| d.child(tool_rule()))
+                .child(chip("shop-kind-free", pf.free).child(icon("tag", 15., c(if pf.free { INK } else { MUTED }))).child(root.tr("shop.freeNew")).on_click(cx.listener(|r, _, _, cx| {
                     r.profile.free = true;
                     r.profile.watch_view = false;
                     r.profile.deals = false;
                     cx.notify();
                 })))
-                .child(chip("shop-kind-deals", pf.deals).px(px(12.)).child(icon("activity", 15., c(if pf.deals { INK } else { MUTED }))).child(root.tr("shop.deals")).on_click(cx.listener(|r, _, _, cx| {
+                .child(chip("shop-kind-deals", pf.deals).child(icon("activity", 15., c(if pf.deals { INK } else { MUTED }))).child(root.tr("shop.deals")).on_click(cx.listener(|r, _, _, cx| {
                     r.profile.deals = true;
                     r.profile.free = false;
                     r.profile.watch_view = false;
@@ -1036,7 +1054,6 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                     let on = pf.watch_view;
                     let fresh = pf.watch.iter().any(|w| w.fresh);
                     chip("shop-kind-watch", on)
-                        .px(px(12.))
                         .child(icon("bell", 15., c(if on { INK } else { MUTED })))
                         .child(root.tr("watch.title"))
                         .when(!pf.watch.is_empty(), |d| d.child(chip_count(pf.watch.len(), on)))
@@ -1052,7 +1069,11 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                 })
                 .child(flow_to()),
         )
-        .when(!pf.free && !pf.watch_view && !pf.deals, |d| d.child(filter_drop(root, cx)).child(sort_drop(root, cx)));
+        .when(!pf.free && !pf.watch_view && !pf.deals, |d| {
+            // (Their values alone in a window with no room for their names too: the filters wrapped to a second line.)
+            let named = inner >= 1080.;
+            d.child(filter_drop(root, named, cx)).child(sort_drop(root, named, cx))
+        });
     if let Some(view) = &pf.item {
         return shell.child(header).child(item_page(root, view, inner, cx));
     }
@@ -1074,8 +1095,12 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     let body: AnyElement = match &pf.wares {
         _ if held => div().flex_1().px(px(PAGE_X)).child(waiting_tiles(cols as usize * 2, tile_w - 12., 14.)).into_any_element(),
         None => div().flex_1().px(px(PAGE_X)).child(waiting_tiles(cols as usize * 2, tile_w - 12., 14.)).into_any_element(),
-        Some(Err(why)) => empty_note(root.i18n.tv("shop.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
-        Some(Ok(l)) if l.is_empty() => empty_note(root.tr("shop.none")).into_any_element(),
+        Some(Err(why)) => failed(root, "shop-retry", "shop.failed", why, |r, cx| {
+            r.profile.wares = None;
+            r.profile.next.clear();
+            page(r, cx);
+        }, cx),
+        Some(Ok(l)) if l.is_empty() => friends::blank("search", root.tr("shop.none"), None).into_any_element(),
         Some(Ok(all)) => {
             // A page of them at a time (crate::pages::pager): only its tiles made, its pictures asked for.
             const PER: usize = crate::pages::LIST_PAGE;
@@ -1107,13 +1132,13 @@ pub fn shop(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
 }
 
 /// The Marketplace's order: "Sort: Best selling ▾", its short list under it (the one in use ticked).
-pub(super) fn sort_drop(root: &Root, cx: &mut Context<Root>) -> Div {
+pub(super) fn sort_drop(root: &Root, named: bool, cx: &mut Context<Root>) -> Div {
     let pf = &root.profile;
     let open = pf.sort_open;
     let words = pf.asked.as_deref().is_some_and(|q| !q.is_empty());
     // (Roblox's own order is the best match for words, the best sellers without.)
     let name_of = |i: usize| if i == 0 && words { root.tr("shop.sort.match") } else { root.tr(SORTS[i].0) };
-    let button = tool("shop-sort", Some("sort"), open).child(tool_words(Some(root.tr("shop.sort")), name_of(pf.sort.min(SORTS.len() - 1)))).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
+    let button = tool("shop-sort", Some("sort"), open).child(tool_words(named.then(|| root.tr("shop.sort")), name_of(pf.sort.min(SORTS.len() - 1)))).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
         // A click outside the open list closed it just now: this click on its own button only closes it.
         let just = r.profile.sort_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
         r.profile.sort_closed = None;
@@ -1157,12 +1182,12 @@ pub(super) fn sort_drop(root: &Root, cx: &mut Context<Root>) -> Div {
 
 /// Filters: the price from and to (Robux) and the maker's name, as roblox.com's catalog has them; Apply (or Enter in a
 /// box) reads the first page again, Clear takes them all off. The tool says how many are on.
-pub(super) fn filter_drop(root: &Root, cx: &mut Context<Root>) -> Div {
+pub(super) fn filter_drop(root: &Root, named: bool, cx: &mut Context<Root>) -> Div {
     let pf = &root.profile;
     let open = pf.fil_open;
     let on = filters_on(pf);
     let value = if on == 0 { root.tr("shop.fil.none") } else { root.i18n.tv("shop.fil.on", &[("n", &on.to_string())]) };
-    let button = tool("shop-fil", Some("sliders"), open).child(tool_words(Some(root.tr("shop.fil")), value)).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
+    let button = tool("shop-fil", Some("sliders"), open).child(tool_words((named || on == 0).then(|| root.tr("shop.fil")), value)).child(tool_chev()).on_click(cx.listener(|r, _, _, cx| {
         let just = r.profile.fil_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
         r.profile.fil_closed = None;
         r.profile.fil_open = !just && !r.profile.fil_open;
@@ -1487,7 +1512,12 @@ pub(super) fn deals(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
     let by_value = pf.deal_value;
     let all = match &pf.deal_list {
         None => return long_wait(root.tr("shop.dealsWait"), tile_w),
-        Some(Err(why)) => return empty_note(root.i18n.tv("shop.dealsFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
+        Some(Err(why)) => return failed(root, "deals-retry", "shop.dealsFailed", why, |r, cx| {
+            r.profile.deal_list = None;
+            if !r.profile.deal_reading {
+                read_deals(r, cx);
+            }
+        }, cx),
         Some(Ok(l)) => l,
     };
     let mut list: Vec<&LimitedDeal> = all.iter().filter(|d| d.off(by_value) >= DEAL_LEAST).collect();
@@ -1512,7 +1542,7 @@ pub(super) fn deals(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
         .child(div().text_size(px(T_S)).text_color(c(DIM)).child(root.tr("shop.dealsFrom")))
         .child(flow_to());
     if list.is_empty() {
-        return div().flex_1().flex().flex_col().child(div().px(px(PAGE_X)).child(bar)).child(empty_note(root.tr("shop.dealsNone"))).into_any_element();
+        return div().flex_1().flex().flex_col().child(div().px(px(PAGE_X)).child(bar)).child(friends::blank("activity", root.tr("shop.dealsNone"), None)).into_any_element();
     }
     let key = crate::near::sig((list.len(), list.first().map(|d| d.ware.id), by_value));
     let tile = |n: usize| {
@@ -1569,8 +1599,13 @@ pub(super) fn frees(root: &Root, tile_w: f32, cx: &mut Context<Root>) -> AnyElem
     let pf = &root.profile;
     let list = match &pf.frees {
         None => return long_wait(root.tr("shop.freeWait"), tile_w),
-        Some(Err(why)) => return empty_note(root.i18n.tv("shop.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
-        Some(Ok(l)) if l.is_empty() => return empty_note(root.tr("shop.freeNone")).into_any_element(),
+        Some(Err(why)) => return failed(root, "free-retry", "shop.failed", why, |r, cx| {
+            r.profile.frees = None;
+            if !r.profile.free_reading {
+                read_free(r, cx);
+            }
+        }, cx),
+        Some(Ok(l)) if l.is_empty() => return friends::blank("tag", root.tr("shop.freeNone"), None).into_any_element(),
         Some(Ok(l)) => l,
     };
     let key = crate::near::sig((list.len(), list.first().map(|f| f.id)));

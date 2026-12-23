@@ -1,5 +1,9 @@
 {
  "words": {
+  "rbx.earned": "Natanggap",
+  "rbx.spent": "Nagastos",
+  "rbx.all": "Lahat",
+  "rx.top-earning": "Pinakamalaki ang kita",
   "gs.bagScope": "Mga gamit lang na nakita sa bag o hawak ng karakter ang nakalista. Maaaring may iba pa sa imbakan.",
   "gs.onScreen": "Nasa {screen}",
   "gs.onScreenN": "{n} nasa {screen}",
@@ -3115,6 +3119,7 @@
   "mon.load.together1": "{n} window",
   "mon.load.ram": "{used} sa {total} (commit {commit})",
   "mon.load.first": "{by} ang unang mauubos",
+  "mon.load.moreGames": "{n} pang laro",
   "rc.fpsTo": "{n} FPS",
   "rc.fpsDesc": "Mag-type ng kahit anong numero, o pumili ng isa sa listahan.",
   "rc.fpsMax": "Walang limit",

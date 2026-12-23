@@ -1,5 +1,9 @@
 {
  "words": {
+  "rbx.earned": "Erhalten",
+  "rbx.spent": "Ausgegeben",
+  "rbx.all": "Alle",
+  "rx.top-earning": "Höchste Einnahmen",
   "gs.bagScope": "Hier siehst du nur Gegenstände aus dem Rucksack oder der Hand. Im Lager können weitere liegen.",
   "gs.onScreen": "In {screen}",
   "gs.onScreenN": "{n} in {screen}",
@@ -2751,6 +2755,7 @@
   "mon.load.busy": "Ausgelastet",
   "mon.load.easy": "Locker",
   "mon.load.first": "{by} geht zuerst aus",
+  "mon.load.moreGames": "{n} weitere Spiele",
   "mon.load.full": "Nahe am Limit",
   "mon.load.head": "Roblox-Fenster",
   "mon.load.pc": "Der ganze PC: CPU {cpu}, RAM {ram}",

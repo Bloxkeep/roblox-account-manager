@@ -422,7 +422,7 @@ pub fn button(root: &Root, place: i64, first: Option<String>, cx: &mut Context<R
     };
     let section = |root: &Root, title: &str, key: &'static str, choice: Option<&roblox::Choice>, chosen: Option<String>, cx: &mut Context<Root>| -> Div {
         let mut d = div().flex().flex_col();
-        d = d.child(div().px(px(10.)).pt(px(10.)).pb(px(4.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr(title).to_uppercase()));
+        d = d.child(div().px(px(10.)).pt(px(10.)).pb(px(4.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(root.tr(title)));
         for (i, w) in offered(choice).into_iter().enumerate() {
             let on = chosen.as_deref().map(norm) == Some(w);
             d = d.child(
@@ -441,7 +441,7 @@ pub fn button(root: &Root, place: i64, first: Option<String>, cx: &mut Context<R
         }
         if let Some(now) = choice.map(|c| c.now.clone()).filter(|n| !n.is_empty()) {
             let word = root.tr(&format!("vis.{}", norm(&now)));
-            d = d.child(div().px(px(10.)).pt(px(2.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tv("gpv.normally", &[("v", &word)])));
+            d = d.child(div().px(px(10.)).pt(px(2.)).text_size(px(T_S)).text_color(glass_quiet()).child(root.i18n.tv("gpv.normally", &[("v", &word)])));
         }
         d
     };
@@ -479,17 +479,16 @@ pub fn button(root: &Root, place: i64, first: Option<String>, cx: &mut Context<R
     let online_choice = ok.and_then(|x| x.1.as_ref());
     rows = rows.child(section(root, "gpv.join", "join", join_choice, p.join.clone(), cx));
     rows = rows.child(section(root, "gpv.online", "online", online_choice, p.online.clone(), cx));
-    rows = rows.child(div().mt(px(8.)).px(px(10.)).py(px(8.)).border_t_1().border_color(c(LINE)).text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(root.tr("gpv.note")));
+    rows = rows.child(div().mt(px(8.)).px(px(10.)).py(px(8.)).border_t_1().border_color(c(LINE)).text_size(px(T_S)).line_height(px(17.)).text_color(glass_quiet()).child(root.tr("gpv.note")));
 
     let menu = div()
         .id("gm-privacy-menu")
         .occlude()
         .w(px(300.))
         .p(px(4.))
-        .rounded(px(R_M))
-        .bg(c(RAISED))
-        .border_1()
-        .border_color(c(LINE))
+        .relative()
+        .rounded(px(R_L))
+        .child(menu_glass(R_L))
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
             if r.gpv.menu {
                 r.gpv.menu = false;

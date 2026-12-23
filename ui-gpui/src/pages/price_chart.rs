@@ -139,7 +139,7 @@ pub fn view(root: &Root, data: &Resale, width: f32, cx: &mut Context<Root>) -> A
                 }
                 let bh = (h * BARS - 2.) * d.2 as f32 / most_sold as f32;
                 let colour = if hover == Some(i) { bar_on } else { bar };
-                window.paint_quad(fill(Bounds::new(point(px(x_of(i) - bw / 2.), px(bars_top + h * BARS - bh)), size(px(bw), px(bh.max(1.)))), colour));
+                window.paint_quad(fill(Bounds::new(point(px(x_of(i) - bw / 2.), px(bars_top + h * BARS - bh)), size(px(bw), px(bh.max(1.)))), colour).corner_radii(px((bw / 2.).min(bh.max(1.) / 2.))));
             }
             // The price: a soft fill under it, then the line.
             let mut area = PathBuilder::fill();

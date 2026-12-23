@@ -114,18 +114,9 @@ pub(super) fn grid(root: &Root, all: &[Game], width: f32, cx: &mut Context<Root>
     }
     if all.is_empty() {
         let key = if root.games.wiki_games.is_some() { "news.noneTitle" } else { "news.connecting" };
-        body = body.child(
-            div()
-                .pt(px(40.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(6.))
-                .child(div().text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD).child(root.tr(key)))
-                .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("news.noneText"))),
-        );
+        body = body.child(nothing("gamepad", format!("{}. {}", root.tr(key).trim_end_matches(['.', '…']), root.tr("news.noneText")), None));
     } else if shown.is_empty() {
-        body = body.child(div().w_full().py(px(60.)).flex().justify_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("wiki.nothing")));
+        body = body.child(nothing("search", root.tr("wiki.nothing"), None));
     } else {
         let split = query.is_empty() && shown.iter().any(|g| mine(g)) && !shown.iter().all(|g| mine(g));
         let parts: Vec<(Option<String>, Vec<&Game>)> = if split {
@@ -262,7 +253,7 @@ pub(super) fn friends_strip(root: &Root, width: f32, cx: &mut Context<Root>) -> 
         let joinable = f.kind == 2 && f.place > 0 && !f.job.is_empty();
         let join = join_as.clone().filter(|_| joinable).map(|acc| {
             let (place, job, name) = (f.place, f.job.clone(), f.name.clone());
-            Button::new(("gf-join", i), root.tr("fr.join")).small().tint().on_click(cx.listener(move |r, _, _, cx| {
+            Button::new(("gf-join", i), root.tr("fr.join")).small().on_click(cx.listener(move |r, _, _, cx| {
                 cx.stop_propagation();
                 r.launch(Cmd::JoinServer { ids: vec![acc.to_string()], place_id: place, job_id: job.to_string(), force: false, follow: None, follow_user_id: who, follow_name: name.to_string() }, false, cx)
             }))
@@ -383,7 +374,8 @@ pub(super) fn keep_playing(root: &Root, width: f32, cx: &mut Context<Root>) -> O
     // ones.
     let open = root.games.keep_all && n > first;
     let head = section_head(root.tr("games.keepPlaying"), Some(n)).when(n > first, |d| {
-        d.child(
+        // (Its words end at the page's edge, where the tiles under it do: its own padding stands past it.)
+        d.child(div().flex_none().mr(px(-10.)).child(
             Button::new("gk-all", root.tr(if open { "gp.less" } else { "games.keepAll" }))
                 .icon_end(if open { "chevronUp" } else { "chevronDown" })
                 .quiet()
@@ -392,7 +384,7 @@ pub(super) fn keep_playing(root: &Root, width: f32, cx: &mut Context<Root>) -> O
                     r.games.keep_all = !r.games.keep_all;
                     cx.notify();
                 })),
-        )
+        ))
     });
     let tile = |i: usize, g: &crate::pages::home::Game, cx: &mut Context<Root>| -> AnyElement {
         let (place, name) = (g.place, g.name.clone());
@@ -474,7 +466,10 @@ pub(super) fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f3
     let (sub, running) = played(root, g);
     let cover = crate::pages::home::look(root, place, "cover").map(str::to_string);
     let picture = cover.as_deref().and_then(|u| crate::images::pic_pair(u, big_w, art_h, cx));
-    let badge = crate::pages::home::look(root, place, "icon").map(str::to_string).or(g.icon.clone()).and_then(|u| crate::images::pic_sq(&u, 44., cx));
+    let icon_url = crate::pages::home::look(root, place, "icon").map(str::to_string).or(g.icon.clone());
+    let badge = icon_url.as_deref().and_then(|u| crate::images::pic_sq(u, 44., cx));
+    // No wide picture (not come yet, or none): the game's own icon on its colour, not an empty slab.
+    let stand_in = picture.is_none().then(|| (icon_url.as_deref().and_then(|u| images::tone(u, cx)), game_icon(icon_url.clone(), &name, 128., cx)));
     let n = g.accounts.len();
     let mut acts = div().flex().gap(px(8.));
     if running {
@@ -489,15 +484,17 @@ pub(super) fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f3
         cx.notify();
     })));
     // One card: the picture whole at the top, its name and buttons on a quiet footer under it (no plate over the
-    // picture: the words under the picture).
+    // picture: the words under the picture). The only game there is has the page's width: its words stand beside the
+    // picture instead, where the next ones would be.
+    let alone = all.len() == 1;
     let plate = div()
-        .h(px(PLATE_H))
-        .flex_none()
-        .px(px(22.))
         .flex()
-        .items_center()
         .gap(px(16.))
-        .border_t_1()
+        .map(|d| if alone {
+            d.flex_1().min_w_0().h_full().px(px(28.)).py(px(24.)).flex_col().justify_center().items_start().border_l_1()
+        } else {
+            d.h(px(PLATE_H)).flex_none().px(px(22.)).items_center().border_t_1()
+        })
         .border_color(ca(WHITE, 0.06))
         .children(badge.map(|b| {
             div()
@@ -511,7 +508,7 @@ pub(super) fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f3
         }))
         .child(
             div()
-                .flex_1()
+                .map(|d| if alone { d.w_full().flex_none() } else { d.flex_1() })
                 .min_w_0()
                 .flex()
                 .flex_col()
@@ -531,26 +528,25 @@ pub(super) fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f3
                         .child(sub),
                 ),
         )
-        .child(div().flex_none().child(acts));
+        .child(div().flex_none().child(if alone { acts.flex_wrap() } else { acts }));
     let art = div()
         .id("gs-big-art")
         .on_hover(clip.hover)
         .relative()
-        .w_full()
-        .h(px(big_h - PLATE_H))
+        .map(|d| if alone { d.w(px(big_w)).rounded_l(px(R_L)) } else { d.w_full().rounded_t(px(R_L)) })
+        .h(px(art_h))
         .flex_none()
         .overflow_hidden()
         .bg(c(RAISED_2))
-        // (A picture is cut to its own corners, not to its box's: the card's top two.)
-        .children(picture.map(|(p, k)| fade_in(img(p).size_full().rounded_t(px(R_L)).object_fit(ObjectFit::Cover), &k).into_any_element()))
+        .when_some(stand_in, |d, (tone, own)| d.when_some(tone, |d, t| d.bg(ca(t, 0.35))).flex().items_center().justify_center().child(own))
+        // (A picture is cut to its own corners, not to its box's: the card's.)
+        .children(picture.map(|(p, k)| fade_in(img(p).size_full().map(|d| if alone { d.rounded_l(px(R_L)) } else { d.rounded_t(px(R_L)) }).object_fit(ObjectFit::Cover), &k).into_any_element()))
         .children(clip.layer);
     let big = hot("gs-big")
         .tones(c(RAISED), c(RAISED_2))
-        .w(px(big_w))
-        .h(px(big_h))
+        .map(|d| if alone { d.w(px(width)).h(px(art_h)).flex_row() } else { d.w(px(big_w)).h(px(big_h)).flex_col() })
         .flex_none()
         .flex()
-        .flex_col()
         .rounded(px(R_L))
         .overflow_hidden()
         .border_1()
@@ -562,6 +558,10 @@ pub(super) fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f3
             open_place(r, place, &name);
             cx.notify();
         }));
+
+    if alone {
+        return big.into_any_element();
+    }
 
     // The next ones, a picture and words each, filling the spotlight's height.
     // Two across when there is room for them (a wide window left the right half of this column empty, the spotlight
@@ -576,11 +576,17 @@ pub(super) fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f3
     // The picture stays 16:9 whatever room the row has (a cover cut to a tall strip lost its words).
     let pic_w = (row_h * 16. / 9.).min(cell_w * 0.6).round();
     let pic_h = (pic_w * 9. / 16.).round();
+    // Pictures a little lower than their rows: the rows close up to them and the gaps take the rest, so the first one
+    // starts and the last one ends level with the spotlight.
+    let spread = if rows > 1 { (big_h - pic_h * rows as f32) / (rows as f32 - 1.) } else { f32::MAX };
+    let (row_h, gap_y) = if spread <= 44. { (pic_h, spread) } else { (row_h, GAP_S) };
     let caption = GameCaption::new();
     let side = all.iter().skip(1).take(shown).enumerate().map(|(i, g)| {
         let (place, name) = (g.place, g.name.clone());
         let (sub, running) = played(root, g);
         let pic = crate::pages::home::look(root, place, "cover").map(str::to_string).and_then(|u| crate::images::pic_pair(&u, pic_w, pic_h, cx));
+        let icon_url = crate::pages::home::look(root, place, "icon").map(str::to_string).or(g.icon.clone());
+        let stand_in = pic.is_none().then(|| (icon_url.as_deref().and_then(|u| images::tone(u, cx)), game_icon(icon_url.clone(), &name, (pic_h * 0.42).clamp(28., 72.).round(), cx)));
         let clip = crate::pages::clips::tile_clip(root, place, format!("gk-side-{i}"), cx);
         let art = div()
             .id(SharedString::from(format!("gs-side-art-{place}")))
@@ -592,6 +598,7 @@ pub(super) fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f3
             .rounded(px(R_L))
             .overflow_hidden()
             .bg(c(RAISED))
+            .when_some(stand_in, |d, (tone, own)| d.when_some(tone, |d, t| d.bg(ca(t, 0.35))).flex().items_center().justify_center().child(own))
             .children(pic.map(|(p, k)| fade_in(img(p).size_full().rounded(px(R_L)).object_fit(ObjectFit::Cover), &k).into_any_element()))
             .children(clip.layer);
         let title = div().text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD);
@@ -644,7 +651,7 @@ pub(super) fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f3
         )
         .into_any_element()
     });
-    div().flex().gap(px(GAP_S)).child(big).child(div().w(px(side_w)).min_w_0().flex().flex_wrap().content_start().gap(px(GAP_S)).children(side)).into_any_element()
+    div().flex().gap(px(GAP_S)).child(big).child(div().w(px(side_w)).min_w_0().flex().flex_wrap().content_start().gap_x(px(GAP_S)).gap_y(px(gap_y)).children(side)).into_any_element()
 }
 
 pub(super) fn section(root: &Root, title: String, id: &'static str, games: &[&Game], card_w: f32, cx: &mut Context<Root>) -> impl IntoElement {
@@ -673,14 +680,14 @@ pub(super) fn recommended(root: &Root, width: f32, cx: &mut Context<Root>) -> Op
     Some(div().id("recommended-games").flex().flex_col().gap(px(12.))
         .child(div().flex().items_center().justify_between().gap(px(8.))
             .child(section_head(root.tr("games.recommended"), None))
-            .when(games.len() > visible, |d| d.child(
+            .when(games.len() > visible, |d| d.child(div().flex_none().mr(px(-10.)).child(
                 Button::new("recommended-all", root.tr(if open { "gp.less" } else { "games.keepAll" }))
                     .small().quiet().icon_end(if open { "chevronUp" } else { "chevronDown" })
                     .on_click(cx.listener(|r, _, _, cx| {
                         r.games.recommended_all = !r.games.recommended_all;
                         cx.notify();
                     }))
-            )))
+            ))))
         .child(board(root, &games[..shown], None, width, cx))
         .into_any_element())
 }
@@ -781,7 +788,13 @@ fn chart_filters(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
         let now = if now.is_empty() { f.picked.clone() } else { now.clone() };
         let name = |id: &str, roblox: &str| -> String {
             if kind == "country" {
-                if id == "all" { root.tr("chart.allPlaces") } else { super::one_game::country(root, id) }
+                if id == "all" {
+                    root.tr("chart.allPlaces")
+                } else {
+                    // (Roblox's own name for the few the app has none for, not their bare two letters.)
+                    let own = super::one_game::country(root, id);
+                    if own.eq_ignore_ascii_case(id) && !roblox.is_empty() { roblox.to_string() } else { own }
+                }
             } else {
                 let key = format!("chart.dev.{id}");
                 if root.i18n.has(&key) { root.tr(&key) } else { roblox.to_string() }
@@ -1022,7 +1035,7 @@ pub(super) fn chart_row(root: &Root, wide: bool, sort: &roblox::Sort, title: Str
         }
     };
     let arrows = (list.len() > cols).then(|| {
-        div().flex().flex_none().items_center().gap(px(6.))
+        div().flex().flex_none().items_center().gap(px(6.)).mr(px(-9.))
             .child(IconButton::new(SharedString::from(format!("rxr-back-{}", sort.id)), "chevronLeft").size(32.).tip(root.tr("rx.prev")).disabled(!can_back).on_click(cx.listener(go(false))))
             .child(IconButton::new(SharedString::from(format!("rxr-on-{}", sort.id)), "chevronRight").size(32.).tip(root.tr("rx.next")).disabled(!can_on).on_click(cx.listener(go(true))))
     });
@@ -1045,7 +1058,13 @@ pub(super) fn chart_row(root: &Root, wide: bool, sort: &roblox::Sort, title: Str
     Some(div().id(SharedString::from(format!("rxr-{}", sort.id))).flex().flex_col().gap(px(12.)).child(head).child(div().relative().child(body)).into_any_element())
 }
 
-/// Players as Roblox's charts write them: 301.5K, 1.2M.
+/// A part with nothing to show, in the middle of its place: its mark, why, and what to do about it. Half a page tall at
+/// most, so what stands under it stays in view.
+pub(crate) fn nothing(mark: &'static str, words: String, act: Option<Button>) -> Div {
+    div().w_full().min_h(px(240.)).pt(px(40.)).flex().flex_col().child(crate::pages::friends::blank(mark, words, act))
+}
+
+/// Players as Roblox's charts write them: 301.5K, 1.2M (the decimal mark is the language's).
 pub(super) fn short_count(n: i64) -> String {
     let f = n as f64;
     let (v, unit) = if f >= 1e9 {
@@ -1058,7 +1077,7 @@ pub(super) fn short_count(n: i64) -> String {
         return n.to_string();
     };
     let t = if v >= 100. { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{}{unit}", t.trim_end_matches(".0"))
+    format!("{}{unit}", crate::lang::cur().decimal(t.trim_end_matches(".0")))
 }
 
 /// A game in a chart row: its picture (wide in the first row, its square icon in the others), its name, and who plays
@@ -1176,12 +1195,14 @@ pub(super) fn roblox_section(root: &Root, title: String, pills: Option<Div>, cha
             let _ = art_h;
             waiting_rows(cols * 2, w - 2. * TPAD, tile_h - 2. * TPAD, TGAP + 2. * TPAD).into_any_element()
         }
-        Some(Err(_)) => note(root.tr(if charts { "games.chartsFailed" } else { "games.noResults" }), None),
+        Some(Err(_)) if charts => note(root.tr("games.chartsFailed"), None),
+        Some(Err(_)) => nothing("search", root.tr("games.noResults"), None).into_any_element(),
         Some(Ok(_)) if locked => note(
             root.tr("games.chartsSignIn"),
             Some(Button::new("rx-add-acc", root.tr("acc.add")).icon("plus").small().on_click(cx.listener(|r, _, _, cx| r.add_account(cx))).into_any_element()),
         ),
-        Some(Ok(list)) if list.is_empty() => note(root.tr(if !charts { "games.noResults" } else { "games.chartsFailed" }), None),
+        Some(Ok(list)) if list.is_empty() && charts => note(root.tr("games.chartsFailed"), None),
+        Some(Ok(list)) if list.is_empty() => nothing("search", root.tr("games.noResults"), None).into_any_element(),
         Some(Ok(list)) => board(root, list, chart, width, cx),
     };
     div()
@@ -1209,6 +1230,9 @@ pub(super) fn board_fit(width: f32) -> (usize, f32, f32, f32) {
     (cols, w, art_h, art_h + 2. * TPAD + GAME_PAD_TOP + 18. + 3. + 15. + GAME_PAD_BOTTOM)
 }
 
+/// The leading game's name and figures, under its picture.
+const LEAD_FOOT: f32 = 76.;
+
 /// The leading game and the next four ranks set the pace of the chart. The rest use the search grid.
 pub(super) fn board(root: &Root, list: &[roblox::Game], chart: Option<String>, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let (cols, w, art_h, tile_h) = board_fit(width);
@@ -1222,10 +1246,10 @@ pub(super) fn board(root: &Root, list: &[roblox::Game], chart: Option<String>, w
         let gap = 12.;
         let side_by_side = width >= 868. && from > 1;
         let hero_w = if side_by_side { (width * 0.62).floor() } else { width };
-        let hero_h = (hero_w * 9. / 16.).round().clamp(224., 372.);
+        let hero_h = (hero_w * 9. / 16.).round().clamp(224., 372.) + LEAD_FOOT;
         let side_w = if side_by_side { width - hero_w - gap } else { width };
         let rail_cols = if !side_by_side && side_w >= 560. { 2 } else { 1 };
-        let row_h = if side_by_side { ((hero_h - 8. * (from - 2) as f32) / (from - 1) as f32).clamp(55., 84.) } else { 64. };
+        let row_h = if side_by_side { ((hero_h - 8. * (from - 2) as f32) / (from - 1) as f32).clamp(55., 132.) } else { 64. };
         let row_w = ((side_w - gap * (rail_cols - 1) as f32) / rail_cols as f32).floor();
         let rail = div().w(px(side_w)).min_w_0().flex_none().flex().flex_col().gap(px(8.)).children(
             list[1..from].chunks(rail_cols).enumerate().map(|(row, games)| {
@@ -1258,19 +1282,20 @@ pub(super) fn board(root: &Root, list: &[roblox::Game], chart: Option<String>, w
 }
 
 pub(super) fn rank_row(root: &Root, rank: usize, game: &roblox::Game, width: f32, height: f32, cx: &mut Context<Root>) -> Hot {
-    let image_h = height - 8.;
-    let image_w = (image_h * 16. / 9.).min((width * 0.32).max(54.)).round();
+    // (Whole at 16:9 whatever room the row has: cut square, a cover lost its words.)
+    let image_w = ((height - 8.) * 16. / 9.).min((width * 0.4).max(54.)).round();
+    let image_h = (image_w * 9. / 16.).round();
     let picture = art(root, game, false, image_w, image_h, cx);
     let (place, name) = (game.place, game.name.clone());
     hot(SharedString::from(format!("rx-rank-{rank}-{place}")))
         .w(px(width)).h(px(height)).flex_none().rounded(px(R_L)).bg(c(RAISED))
         .border_1().border_color(c(LINE)).hover(|d| d.bg(c(RAISED_2)))
-        .flex().items_center().gap(px(8.)).px(px(8.)).cursor_pointer()
-        .child(div().w(px(20.)).flex_none().text_size(px(T_S)).font_features(tnum()).text_color(c(MUTED)).child(rank.to_string()))
+        .flex().items_center().gap(px(10.)).px(px(8.)).cursor_pointer()
+        .child(div().w(px(20.)).flex_none().text_center().text_size(px(T_S)).font_features(tnum()).text_color(c(MUTED)).child(rank.to_string()))
         .child(div().w(px(image_w)).h(px(image_h)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(INSET))
             .flex().items_center().justify_center()
             .map(|d| match picture {
-                Some((picture, key)) => d.child(fade_in(img(picture).size_full().object_fit(ObjectFit::Cover), &key)),
+                Some((picture, key)) => d.child(fade_in(img(picture).size_full().rounded(px(R_S)).object_fit(ObjectFit::Cover), &key)),
                 None => d.child(letter(&game.name, 22.)),
             }))
         .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.))
@@ -1283,7 +1308,7 @@ pub(super) fn chart_stats(root: &Root, game: &roblox::Game, full: bool) -> Div {
     let votes = game.up + game.down;
     let players = thousands(game.playing);
     div().flex().items_center().gap(px(7.)).text_size(px(T_S)).font_features(tnum())
-        .text_color(if full { on_picture(0.88) } else { c(MUTED) })
+        .text_color(c(if full { TEXT_2 } else { MUTED }))
         .when(game.playing > 0, |d| d.child(div().flex_none().size(px(6.)).rounded_full().bg(c(OK)))
             .child(if full { root.i18n.tv("rx.playingN", &[("n", &players)]) } else { players }))
         .when(game.playing > 0 && votes > 0, |d| d.child(sep()))
@@ -1458,15 +1483,24 @@ pub(super) fn tile(root: &Root, i: usize, g: &roblox::Game, ranked: bool, w: f32
         )
 }
 
+/// The chart's first game: its picture whole, and under it its place, name and figures, as the spotlight over it has them.
 pub(super) fn lead(root: &Root, g: &roblox::Game, w: f32, h: f32, cx: &mut Context<Root>) -> Hot {
-    let image = art(root, g, true, w, h, cx);
+    let art_h = h - LEAD_FOOT;
+    let image = art(root, g, true, w, art_h, cx);
     let (place, name) = (g.place, g.name.clone());
     let clip = crate::pages::clips::tile_clip(root, place, "rxg-lead", cx);
+    let open = name.clone();
     hot(SharedString::from(format!("rxg-lead-{}", g.place)))
+        .tones(c(RAISED), c(RAISED_2))
         .w(px(w))
         .h(px(h))
         .flex_none()
+        .flex()
+        .flex_col()
         .rounded(px(R_L))
+        .overflow_hidden()
+        .border_1()
+        .border_color(c(LINE))
         .cursor_pointer()
         // (No lift: a band this big rising off its place read as a gap under it.)
         .lift(0.)
@@ -1479,41 +1513,44 @@ pub(super) fn lead(root: &Root, g: &roblox::Game, w: f32, h: f32, cx: &mut Conte
                 .id(SharedString::from(format!("rxg-lead-art-{}", g.place)))
                 .on_hover(clip.hover)
                 .relative()
-                .size_full()
-                .rounded(px(R_L))
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .rounded_t(px(R_L))
                 .overflow_hidden()
                 .bg(c(RAISED_2))
                 .flex()
                 .items_center()
                 .justify_center()
                 .map(|d| match image {
-                    Some((p, k)) => d.child(fade_in(img(p).size_full().rounded(px(R_L)).object_fit(ObjectFit::Cover), &k)),
+                    Some((p, k)) => d.child(fade_in(img(p).size_full().rounded_t(px(R_L)).object_fit(ObjectFit::Cover), &k)),
                     None => d.child(letter(&g.name, 64.)),
                 })
-                .children(clip.layer)
-                // The words' ground: the picture darkens toward its foot. (Laid twice: GPUI's see-through gradients
-                // come out about half as strong as their stops say.)
-                .children((0..2).map(|_| div().absolute().inset_0().rounded(px(R_L)).bg(linear_gradient(180., linear_color_stop(ca(GROUND, 0.), 0.4), linear_color_stop(ca(GROUND, 0.9), 1.)))))
+                .children(clip.layer),
+        )
+        .child(
+            div()
+                .h(px(LEAD_FOOT))
+                .flex_none()
+                .px(px(18.))
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(div().h(px(H_S)).px(px(10.)).flex().flex_none().items_center().rounded(px(R_S)).bg(c(FACE)).text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(crate::theme::on_text()).child("#1"))
                 .child(
                     div()
-                        .absolute()
-                        .left(px(22.))
-                        .right(px(22.))
-                        .bottom(px(20.))
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap(px(8.))
-                        .child(div().flex().child(div().h(px(24.)).px(px(9.)).flex().items_center()
-                            .rounded(px(R_XS)).bg(c(FACE)).text_size(px(T_S)).font_weight(FontWeight::BOLD)
-                            .text_color(crate::theme::on_text()).child("#1")))
-                        .child(div().text_size(px(T_STAGE)).font_weight(FontWeight::BOLD).line_height(px(33.)).text_color(on_picture(1.)).line_clamp(2).child(clean(&g.name)))
-                        .child(chart_stats(root, g, true))
-                        // (Dark glass on every theme: its words are white on a light one too.)
-                        .child(div().mt(px(4.)).flex().child(div().relative().px(px(10.)).h(px(H_M)).flex().items_center()
-                            .gap(px(5.)).child(picture_glass(R_S))
-                            .text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(ca(WHITE, 1.))
-                            .child(root.tr("home.gamePage")).child(icon("chevronRight", 13., ca(WHITE, 0.92))))),
-                ),
+                        .gap(px(3.))
+                        .child(div().truncate().text_size(px(T_GROUP)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).child(clean(&g.name)))
+                        .child(chart_stats(root, g, true)),
+                )
+                .child(div().flex_none().child(Button::new("rxg-lead-page", root.tr("home.gamePage")).icon_end("chevronRight").on_click(cx.listener(move |r, _, _, cx| {
+                    open_place(r, place, &open);
+                    cx.notify();
+                })))),
         )
 }
 

@@ -1432,8 +1432,15 @@ fn table_view(root: &Root, template: &str, width: f32, cx: &mut Context<Root>) -
     let none = Table::default();
     let table = w.tables.get(&key(&w.site, template)).unwrap_or(&none);
     if table.items.is_empty() {
-        let says = if table.failed { "wiki.offline" } else if table.done { "wiki.nothing" } else { "news.connecting" };
-        return div().flex().flex_col().gap(px(8.)).child(h1(name)).child(note(root.tr(says))).into_any_element();
+        let page = div().flex().flex_col().gap(px(8.)).child(h1(name));
+        if table.failed {
+            return page.child(empty_state("alert", root.tr("wiki.offline"), None)).into_any_element();
+        }
+        if table.done {
+            return page.child(empty_state("search", root.tr("wiki.nothing"), None)).into_any_element();
+        }
+        // (The table's lines on their way, in the place they will have.)
+        return page.children((0..6).map(|_| waiting_rows(1, width, 44., 0.))).into_any_element();
     }
     let items: &[Item] = &table.items;
     let words: Vec<String> = fold(&root.wiki_tq.read(cx).value()).split_whitespace().map(str::to_string).collect();

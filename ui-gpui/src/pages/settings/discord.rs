@@ -432,18 +432,22 @@ pub(super) fn discord(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Di
     // ── the connection card, the old page's first group: sending on or off (what it does), the webhook link with what
     // to do with it and where to get one, then the last message sent with Send test.
     let shown = root.settings.dc_shown.as_ref().filter(|(_, h)| has_hook && *h == hint).map(|(u, _)| u.clone());
+    let stopped = !d.stopped.as_deref().unwrap_or_default().is_empty();
     let (state, tone) = if !has_hook {
-        (root.tr("set.dc.state.none"), Tone::Muted)
+        (root.tr("set.dc.state.none"), TEXT_2)
+    } else if on && stopped {
+        // (The link is gone: the switch is still on, but nothing is sent.)
+        (root.tr("set.dc.state.off"), WARN)
     } else if on {
-        (root.tr("set.dc.state.on"), Tone::Ok)
+        (root.tr("set.dc.state.on"), OK)
     } else {
-        (root.tr("set.dc.state.off"), Tone::Muted)
+        (root.tr("set.dc.state.off"), TEXT_2)
     };
     let this = cx.entity().downgrade();
     let pasting = root.settings.dc_link.is_some();
-    // The connection at a glance: Discord's mark on its block, the state in words (its dot) and what sending does; at
+    // The connection at a glance: a link's mark in the state's colour, the state in words and what sending does; at
     // the right the one thing to do: link a channel (the main action) or, once linked, sending on or off.
-    let mark = div().flex_none().child(icon("discord", 30., c(TEXT)));
+    let mark = crate::pages::release_notes::tile("link", tone, 46.);
     let head = div()
         .px(px(ROW_X))
         .py(px(15.))
@@ -459,14 +463,7 @@ pub(super) fn discord(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Di
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(div().size(px(8.)).flex_none().rounded_full().bg(c(match tone { Tone::Ok => OK, _ => DIM })))
-                        .child(div().text_size(px(T_GROUP)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).child(state)),
-                )
+                .child(div().text_size(px(T_GROUP)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).child(state))
                 .child(div().text_size(px(T_M)).line_height(px(18.)).text_color(c(TEXT_2)).child(root.tr("dc.onDesc"))),
         )
         .map(|d| {
@@ -490,7 +487,7 @@ pub(super) fn discord(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Di
             }
         });
     let mut card: Vec<AnyElement> = vec![found(&format!("{} {} Discord", root.tr("dc.on"), root.tr("dc.onDesc")), head.into_any_element())];
-    if !d.stopped.as_deref().unwrap_or_default().is_empty() {
+    if stopped {
         card.push(note("alert", root.tr("dc.gone"), WARN));
     }
     // A line of the card: its words on the left (a name, then muted lines), its buttons on the right.
@@ -763,7 +760,7 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
             ask_busy::<()>(r, "now", Cmd::DiscordSummaryNow, cx, |r, _| r.ok(r.tr("dc.sentOk")));
         })),
     ));
-    vec![group(None, sched), group(Some(root.tr("dc.summary")), what)]
+    vec![group(None, sched), super::section("clock", root.tr("dc.summary"), what)]
 }
 
 /// Alerts: on or off as a whole (every kind follows, one at a time), the ping for all, then each kind on its own line.
@@ -820,7 +817,7 @@ fn alerts_tab(root: &Root, cx: &mut Context<Root>) -> Vec<Div> {
         ));
     }
     kinds.push(note("info", root.tr("dc.idHelp"), MUTED));
-    vec![group(None, all), group(Some(root.tr("dc.kinds")), kinds)]
+    vec![group(None, all), super::section("bell", root.tr("dc.kinds"), kinds)]
 }
 
 /// How messages look: the status message, quiet hours, the sender's name and picture, language and style (the
@@ -865,8 +862,9 @@ fn messages_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
     let mut langs = vec![("app".to_string(), root.tr("dc.lang.app"), false)];
     langs.extend(crate::lang::picker_items().into_iter().map(|(code, name, off)| (code.to_string(), name, off)));
     let styles = ["embed", "plain"].into_iter().map(|v| (v.to_string(), root.tr(&format!("dc.style.{v}")), false)).collect();
-    out.push(group(
-        Some(root.tr("dc.look")),
+    out.push(super::section(
+        "edit",
+        root.tr("dc.look"),
         vec![
             setting(root, "dc.name", "dc.nameDesc", div().w(px(220.)).child(field(&bx.name, None))),
             setting(root, "dc.avatar", "dc.avatarDesc", div().w(px(220.)).child(field(&bx.avatar, None))),
@@ -1089,7 +1087,7 @@ fn preview(root: &Root, kind: Kind, cx: &mut Context<Root>) -> Div {
                 ),
         )
         .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(w("sample")));
-    group(Some(w("title")), vec![card.into_any_element()])
+    super::section("eye", w("title"), vec![card.into_any_element()])
 }
 
 /// Control from Discord: on, this PC takes /pc commands from the Discord account that typed its code into /pc link.

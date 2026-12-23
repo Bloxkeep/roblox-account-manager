@@ -1,5 +1,9 @@
 {
  "words": {
+  "rbx.earned": "받음",
+  "rbx.spent": "사용",
+  "rbx.all": "전체",
+  "rx.top-earning": "최고 수익",
   "gs.bagScope": "가방 안이나 손에 든 아이템 중 확인된 것만 표시됩니다. 보관함에 다른 아이템이 있을 수 있습니다.",
   "gs.onScreen": "{screen}에 있음",
   "gs.onScreenN": "{screen}에 {n}개",
@@ -2602,6 +2606,7 @@
   "mon.load.busy": "혼잡",
   "mon.load.easy": "여유",
   "mon.load.first": "{by}이(가) 먼저 부족해져요",
+  "mon.load.moreGames": "다른 게임 {n}개",
   "mon.load.full": "한계에 가까움",
   "mon.load.head": "Roblox 창",
   "mon.load.pc": "PC 전체: CPU {cpu}, RAM {ram}",

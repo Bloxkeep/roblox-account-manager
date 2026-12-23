@@ -156,13 +156,13 @@ fn note_name_w(i: usize, w: f32) {
     });
 }
 
-/// The yellow stepped on toward `to` (left, width) on the soft spring (kit::BOUNCE_SOFT: 260 stiff, 20 damping, a
-/// little past and back); true while it still moves.
+/// The yellow stepped on toward `to` (left, width) on a spring that hardly passes it (past by a tenth of the way, as a
+/// looser one went, it left the chosen pill's icon and first letter outside it); true while it still moves.
 fn slide_to(to: (f32, f32)) -> ((f32, f32), bool) {
     let now = std::time::Instant::now();
     let (mut x, mut w, mut vx, mut vw, at) = SLIDE.with(|s| s.get()).unwrap_or((to.0, to.1, 0., 0., now));
     let dt = now.duration_since(at).as_secs_f32();
-    let moving = spring_step(&mut x, &mut vx, to.0, 260., 20., dt) | spring_step(&mut w, &mut vw, to.1, 260., 20., dt);
+    let moving = spring_step(&mut x, &mut vx, to.0, 260., 28., dt) | spring_step(&mut w, &mut vw, to.1, 260., 28., dt);
     SLIDE.with(|s| s.set(Some((x, w, vx, vw, now))));
     ((x, w), moving)
 }
@@ -258,9 +258,10 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     // the last one's right.)
     let inside = spots.first().zip(spots.last()).map(|(a, b)| (a.0, b.0 + b.1));
     let at = at.map(|(x, w)| match inside {
+        // (Whole at either end: cut short there, it left the last one's icon and first letter outside it.)
         Some((lo, hi)) => {
-            let x = x.max(lo);
-            (x, w.min(hi - x))
+            let w = w.min(hi - lo);
+            (x.min(hi - w).max(lo), w)
         }
         None => (x, w),
     });
@@ -2127,7 +2128,7 @@ fn code_chip(root: &Root, id: (&'static str, usize), code: &str, works: bool, cx
 
 /// The Codes table's heads, for the expired codes' table under it.
 fn heads_again(root: &Root, col: f32, added: f32, copy: f32) -> Div {
-    let head = |words: String| div().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(words.to_uppercase());
+    let head = |words: String| div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(words);
     div()
         .flex()
         .items_center()
@@ -2187,7 +2188,7 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_size(px(T_M)).text_color(if on { c(FACE) } else { c(MUTED) }).when(!on, |d| d.line_through()).child(copy.clone()))
+                    .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_size(px(T_M)).text_color(if on { c(TEXT) } else { c(MUTED) }).when(!on, |d| d.line_through()).child(copy.clone()))
                     .when(new, |d| {
                         d.child(div().flex_none().h(px(20.)).px(px(7.)).flex().items_center().rounded(px(R_XS)).bg(ca(ONLINE, 0.16)).text_color(c(ONLINE)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child(root.tr("gc.new")))
                     }),
@@ -2224,10 +2225,10 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
             .cursor_pointer()
             .text_size(px(T_M))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(c(FACE))
-            .hover(|d| d.opacity(0.8))
+            .text_color(c(TEXT_2))
+            .hover(|d| d.text_color(c(TEXT)))
             .child(words)
-            .child(icon(if open { "chevronUp" } else { "chevronDown" }, 14., c(FACE)))
+            .child(icon(if open { "chevronUp" } else { "chevronDown" }, 14., c(MUTED)))
             .on_click(cx.listener(move |r, _, _, cx| {
                 f(r);
                 cx.notify();
@@ -2580,7 +2581,7 @@ fn open_event(r: &mut Root, place: i64, id: String, window: &mut Window, cx: &mu
                 }))
                 .child({
                     let ev_id = ev.id.clone();
-                    Button::new("gp-evd-roblox", r.tr("gp.evOpenRoblox")).icon_end("external").quiet().big().on_click(move |_, _, cx| {
+                    Button::new("gp-evd-roblox", r.tr("gp.evOpenRoblox")).icon_end("external").big().on_click(move |_, _, cx| {
                         let ev_id = ev_id.clone();
                         let _ = go2.update(cx, |r, _| r.send(Cmd::OpenRobloxPage { kind: "event".into(), id: ev_id.to_string() }));
                     })
@@ -2590,8 +2591,8 @@ fn open_event(r: &mut Root, place: i64, id: String, window: &mut Window, cx: &mu
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(T_FIG)).line_height(px(30.)).font_weight(FontWeight::BOLD).line_clamp(2).child(ev.title.clone()))
-                .when(!ev.sub.is_empty(), |d| d.child(div().mt(px(4.)).text_size(px(T_L)).line_height(px(20.)).text_color(c(TEXT_2)).line_clamp(2).child(ev.sub.clone())))
+                .child(div().text_size(px(T_FIG)).line_height(px(30.)).font_weight(FontWeight::BOLD).child(ev.title.clone()))
+                .when(!ev.sub.is_empty(), |d| d.child(div().mt(px(4.)).text_size(px(T_L)).line_height(px(20.)).text_color(c(TEXT_2)).child(ev.sub.clone())))
                 .child(div().mt(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).font_features(tnum()).child(ev_fact("calendar", format!("{} – {}", ev_moment(ev.start), ev_moment(ev.end)))))
                 .child(keys);
             let going = ev.count.map(|n| {
@@ -2607,7 +2608,7 @@ fn open_event(r: &mut Root, place: i64, id: String, window: &mut Window, cx: &mu
                     .gap(px(4.))
                     .child(icon("users", 18., c(FACE)))
                     .child(div().mt(px(4.)).text_size(px(T_STAGE)).line_height(px(30.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(n)))
-                    .child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(r.tr("gp.evGoingNow").to_uppercase()))
+                    .child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(r.tr("gp.evGoingNow")))
             });
             let time = div()
                 .flex_1()

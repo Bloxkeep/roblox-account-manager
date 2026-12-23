@@ -187,7 +187,7 @@ pub(super) fn corner(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoEle
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(9.5))
+                    .text_size(px(T_XS))
                     .font_weight(FontWeight::BOLD)
                     .text_color(c(INK))
                     .child(if n > 99 { "99+".to_string() } else { n.to_string() }),
@@ -236,7 +236,7 @@ pub(super) fn held_bar(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoE
                     .flex_col()
                     .gap(px(2.))
                     .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(head))
-                    .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(sub)),
+                    .child(div().text_size(px(T_M)).line_height(px(18.)).text_color(c(MUTED)).line_clamp(4).child(sub)),
             )
             .when(h.back, |d| {
                 d.child(Button::new("rb-agree", root.tr("rb.agree")).icon("check").primary().small().disabled(busy).on_click(cx.listener(|r, _, _, cx| agree(r, cx))))

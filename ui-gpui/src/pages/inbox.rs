@@ -253,7 +253,7 @@ fn stock(root: &Root, theirs: bool, list: &Option<Result<Vec<roblox::Tradable>, 
 
 /// Roblox's trade window: what the account gives and what it gets (each side's picks and what they come to by RAP,
 /// as an open trade shows them), who comes out ahead, Send (twice), and both inventories to pick from.
-fn trade_window(root: &Root, t: &Compose, cx: &mut Context<Root>) -> AnyElement {
+fn trade_window(root: &Root, t: &Compose, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let give = picked_side(&t.mine, &t.give, t.robux.0);
     let get = picked_side(&t.theirs, &t.take, t.robux.1);
     let gain = worth(&get) - worth(&give);
@@ -287,11 +287,14 @@ fn trade_window(root: &Root, t: &Compose, cx: &mut Context<Root>) -> AnyElement 
             cx.notify();
         })))
         .child(div().text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD).child(root.i18n.tv(if t.counter.is_some() { "trd.counterWith" } else { "trd.with" }, &[("name", &t.name)])));
-    let col_w = 420.;
+    // (The two inventories side by side, each filled to its edge with tiles; one under the other in a narrow window.)
+    let inner = width - 2. * PAGE_X;
+    let gap = GRID_GAP * 2.;
+    let col_w = if inner >= 600. + gap { ((inner - gap) / 2.).floor() } else { inner };
     let column = |title: String, theirs: bool, list: &Option<Result<Vec<roblox::Tradable>, String>>, picked: &[String], cx: &mut Context<Root>| {
         div()
-            .flex_1()
-            .min_w(px(300.))
+            .w(px(col_w))
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -762,6 +765,12 @@ fn read_lines(r: &mut Root, cx: &mut Context<Root>) {
         if r.inbox.of == user && r.inbox.talk_at.as_deref() == Some(id.as_str()) {
             // Lines that fail to come again leave the ones shown.
             if got.is_ok() || !matches!(r.inbox.lines, Some(Ok(_))) {
+                // A chat opens at its last line, and stays there as lines come while it is read at its foot (read
+                // further up, it keeps its place).
+                let h = crate::scrolled::handle("in-lines");
+                if !matches!(r.inbox.lines, Some(Ok(_))) || h.max_offset().y + h.offset().y < px(48.) {
+                    h.scroll_to_bottom();
+                }
                 r.inbox.lines = Some(got);
             }
             cx.notify();
@@ -797,6 +806,8 @@ pub fn say(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         r.chat_box.update(cx, |s, cx| s.set_value("", window, cx));
                     }
                     if here {
+                        // (To the foot, where what was said comes.)
+                        crate::scrolled::handle("in-lines").scroll_to_bottom();
                         read_lines(r, cx);
                     }
                 }
@@ -962,9 +973,6 @@ fn open(r: &mut Root, id: i64, cx: &mut Context<Root>) {
 
 pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
     let ib = &root.inbox;
-    // One column, newest first, as an inbox reads: two columns (the second going on where the first ended) put the
-    // dates out of order across the page.
-    let _ = width;
     let tab = ib.tab.min(4);
     let (able, viewer) = friends::looking_ref(root);
     let shell = div().id("inbox").relative().size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().flex().flex_col();
@@ -1012,26 +1020,33 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                 }))
         })).child(flow_to())));
 
-    let failed = |why: &String| empty_note(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]));
     let body: AnyElement = if able.is_empty() || friends::nobody(root) {
         friends::need_account(root, "in-add-acc", "in.noAccount", "message", cx)
     } else {
         let rows: Result<Option<Vec<AnyElement>>, AnyElement> = match tab {
             0 => match &ib.talks {
                 None => Ok(None),
-                Some(Err(e)) => Err(failed(e).into_any_element()),
-                Some(Ok(l)) => Err(chat(root, l, cx).into_any_element()),
+                Some(Err(e)) => Err(failed(root, "in-retry", e, again, cx)),
+                // (No chat at all: one word for the page and the way to start a group, not an empty list beside an empty
+                // pane.)
+                Some(Ok(l)) if l.is_empty() && ib.making.is_none() => Err(friends::blank(
+                    "message",
+                    root.tr("in.noChats"),
+                    Some(Button::new("in-first-group", root.tr("in.newGroup")).icon("plus").primary().on_click(cx.listener(|r, _, window, cx| start_making(r, None, window, cx)))),
+                )
+                .into_any_element()),
+                Some(Ok(l)) => Err(chat(root, l, width, cx).into_any_element()),
             },
             1 => match &ib.letters {
                 None => Ok(None),
-                Some(Err(e)) => Err(failed(e).into_any_element()),
-                Some(Ok(l)) if l.is_empty() => Err(empty_note(root.tr("in.noMessages")).into_any_element()),
+                Some(Err(e)) => Err(failed(root, "in-retry", e, again, cx)),
+                Some(Ok(l)) if l.is_empty() => Err(friends::blank("news", root.tr("in.noMessages"), None).into_any_element()),
                 Some(Ok(l)) => Err(letters(root, l, cx).into_any_element()),
             },
             2 => match &ib.notices {
                 None => Ok(None),
-                Some(Err(e)) => Err(failed(e).into_any_element()),
-                Some(Ok(l)) if l.is_empty() => Err(empty_note(root.tr("in.noNotices")).into_any_element()),
+                Some(Err(e)) => Err(failed(root, "in-retry", e, again, cx)),
+                Some(Ok(l)) if l.is_empty() => Err(friends::blank("bell", root.tr("in.noNotices"), None).into_any_element()),
                 Some(Ok(l)) => {
                     // Newest first, whatever order they came in.
                     let mut by: Vec<&Notice> = l.iter().collect();
@@ -1062,8 +1077,8 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
             },
             3 => match &ib.deals {
                 None => Ok(None),
-                Some(Err(e)) => Err(failed(e).into_any_element()),
-                Some(Ok(l)) if l.is_empty() => Err(empty_note(root.tr("in.noDeals")).into_any_element()),
+                Some(Err(e)) => Err(failed(root, "in-retry", e, again, cx)),
+                Some(Ok(l)) if l.is_empty() => Err(friends::blank("robux", root.tr("in.noDeals"), None).into_any_element()),
                 Some(Ok(l)) => {
                     // The same purchase or sale several times on one day is one row: how many times, and what they come to.
                     let f = root.inbox.deal_filter;
@@ -1100,7 +1115,7 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                     Ok(Some(out))
                 }
             },
-            _ => Err(trades(root, cx)),
+            _ => Err(trades(root, width, cx)),
         };
         match rows {
             Err(e) => e,
@@ -1125,26 +1140,38 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
     shell.child(header).child(body)
 }
 
+/// A list that couldn't be read: why, and Retry.
+fn failed(root: &Root, id: &'static str, why: &str, retry: fn(&mut Root, &mut Context<Root>), cx: &mut Context<Root>) -> AnyElement {
+    friends::blank(
+        "alert",
+        root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+        Some(Button::new(id, root.tr("fr.retry")).icon("refresh").on_click(cx.listener(move |r, _, _, cx| retry(r, cx)))),
+    )
+    .into_any_element()
+}
+
 /// Chat: the chats on the left, the one open on the right with the box to say something under its lines.
-fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement {
+fn chat(root: &Root, talks: &[Talk], width: f32, cx: &mut Context<Root>) -> impl IntoElement {
     let ib = &root.inbox;
     let me = ib.of;
+    let tight = width < 960.;
     let open = ib.talk_at.as_ref().and_then(|id| talks.iter().find(|t| t.id == *id));
     let list = div().id("in-talks").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(2.)).children(talks.iter().enumerate().map(|(i, t)| {
         let id = t.id.clone();
         let on = ib.talk_at.as_deref() == Some(t.id.as_str());
         let face = (!t.face.is_empty()).then(|| images::pic(&t.face, cx)).flatten();
         hot(("in-talk", i))
-            .h(px(64.))
+            .h(px(60.))
+            .flex_none()
             .px(px(10.))
             .flex()
             .items_center()
             .gap(px(12.))
             .rounded(px(R_M))
             .cursor_pointer()
-            .map(|d| if on { d.tones(tinted(PANEL, FACE, 0.12), tinted(PANEL, FACE, 0.16)) } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.05)) })
+            .map(|d| if on { d.tones(ca(WHITE, 0.08), ca(WHITE, 0.10)) } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.05)) })
             .on_click(cx.listener(move |r, _, _, cx| open_talk(r, id.clone(), cx)))
-            .child(round_face(face, &t.name, 42.))
+            .child(round_face(face, &t.name, 40.))
             .child(
                 div()
                     .flex_1()
@@ -1153,16 +1180,37 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
                     .flex_col()
                     .gap(px(2.))
                     .child(div().truncate().text_size(px(T_M)).font_weight(if t.unread > 0 { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).child(t.name.clone()))
-                    .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(t.last.clone())),
+                    .child(div().truncate().text_size(px(T_S)).text_color(c(if t.unread > 0 { TEXT_2 } else { MUTED })).child(t.last.clone())),
             )
-            .when(t.unread > 0, |d| d.child(div().size(px(8.)).flex_none().rounded_full().bg(c(FACE))))
+            .when(t.unread > 0, |d| {
+                d.child(
+                    div()
+                        .h(px(18.))
+                        .min_w(px(18.))
+                        .px(px(6.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(c(FACE))
+                        .text_size(px(T_XS))
+                        .font_weight(FontWeight::BOLD)
+                        .font_features(tnum())
+                        .text_color(crate::theme::on_text())
+                        .child(if t.unread > 99 { "99+".to_string() } else { t.unread.to_string() }),
+                )
+            })
     }));
 
     let making = ib.making.is_some();
     // (A block as the open talk beside it is: on the bare picture the talks' names and last lines stood on the trees
     // and flowers, as the Communities page's own list doesn't.)
+    // (A third of a small window at most: the talk itself is what needs the room.)
     let list = surface()
-        .w(px(340.))
+        .w(relative(0.36))
+        .min_w(px(270.))
+        .max_w(px(340.))
         .flex_none()
         .h_full()
         .p(px(6.))
@@ -1170,33 +1218,69 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
         .flex_col()
         .gap(px(8.))
         .child(
-            Button::new("in-new-group", root.tr("in.newGroup"))
-                .icon("users")
-                .small()
-                .disabled(making)
-                .on_click(cx.listener(|r, _, window, cx| start_making(r, None, window, cx))),
+            div()
+                .flex_none()
+                .pl(px(10.))
+                .pr(px(2.))
+                .pt(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(T_H))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(div().flex_1().min_w_0().flex().items_baseline().gap(px(8.)).child(div().truncate().child(root.tr("in.chat"))).child(div().flex_none().font_weight(FontWeight::NORMAL).text_color(c(MUTED)).font_features(tnum()).child(talks.len().to_string())))
+                .child(Button::new("in-new-group", root.tr("in.newGroup")).icon("plus").small().quiet().disabled(making).on_click(cx.listener(|r, _, window, cx| start_making(r, None, window, cx)))),
         )
         .child(list);
 
     let pane: AnyElement = match (open, &ib.lines) {
         _ if making => composer(root, open, cx).into_any_element(),
-        (None, _) if talks.is_empty() => empty_note(root.tr("in.noChats")).into_any_element(),
-        (None, _) => empty_note(root.tr("in.pickChat")).into_any_element(),
+        (None, _) => friends::blank("message", root.tr("in.pickChat"), None).into_any_element(),
         (Some(_), None) => div().size_full().px(px(18.)).py(px(14.)).overflow_hidden().child(waiting_talk()).into_any_element(),
-        (Some(_), Some(Err(why))) => empty_note(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
+        (Some(_), Some(Err(why))) => failed(root, "in-lines-retry", why, read_lines, cx),
         (Some(t), Some(Ok(lines))) => {
-            let bubbles = lines.iter().map(|l| {
+            // What one person says within minutes stands together, the time under the last of it; a new day has its
+            // date over it.
+            const RUN: i64 = 10 * 60;
+            let at: Vec<Option<i64>> = lines.iter().map(|l| crate::time::iso_secs(&l.when)).collect();
+            let day_of = |i: usize| at[i].map(|t| (t + crate::time::utc_offset_secs()).div_euclid(86400));
+            let joined = |a: usize, b: usize| {
+                lines[a].sender == lines[b].sender && day_of(a) == day_of(b) && at[a].zip(at[b]).is_none_or(|(x, y)| y - x < RUN)
+            };
+            let today = (crate::time::now_secs() + crate::time::utc_offset_secs()).div_euclid(86400);
+            let bubbles = lines.iter().enumerate().map(|(i, l)| {
                 let mine = l.sender == me;
-                div().flex().when(mine, |d| d.justify_end()).child(
+                let first = i == 0 || !joined(i - 1, i);
+                let last = i + 1 == lines.len() || !joined(i, i + 1);
+                let date = day_of(i).filter(|d| i == 0 || day_of(i - 1) != Some(*d)).map(|d| match today - d {
+                    0 => root.tr("alog.today"),
+                    1 => root.tr("alog.yesterday"),
+                    _ => short_day(&l.when),
+                });
+                let time = at[i].filter(|_| last).map(|t| {
+                    let s = (t + crate::time::utc_offset_secs()).rem_euclid(86400);
+                    crate::time::hm(s / 3600, s % 3600 / 60)
+                });
+                let line = div().flex().when(mine, |d| d.justify_end()).child(
                     div()
+                        .min_w_0()
                         .max_w(px(560.))
                         .flex()
                         .flex_col()
-                        .gap(px(2.))
+                        .gap(px(3.))
+                        .when(mine, |d| d.items_end())
+                        .when(!mine, |d| d.items_start())
                         // In a group, who said it stands over their words.
-                        .when(t.group && !mine, |d| d.child(div().px(px(4.)).text_size(px(T_S)).text_color(c(MUTED)).child(t.people.get(&l.sender).cloned().unwrap_or_default())))
-                        .child(div().px(px(14.)).py(px(8.)).rounded(px(R_L)).bg(if mine { tinted(RAISED, FACE, 0.2) } else { c(RAISED_2) }).text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT)).child(l.text.clone())),
-                )
+                        .when(t.group && !mine && first, |d| d.child(div().px(px(4.)).text_size(px(T_S)).text_color(c(MUTED)).child(t.people.get(&l.sender).cloned().unwrap_or_default())))
+                        .child(div().max_w_full().px(px(14.)).py(px(8.)).rounded(px(R_L)).bg(if mine { tinted(RAISED, FACE, 0.2) } else { c(RAISED_2) }).text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT)).child(l.text.clone()))
+                        .children(time.map(|t| div().px(px(4.)).text_size(px(T_XS)).text_color(c(MUTED)).font_features(tnum()).child(t))),
+                );
+                div()
+                    .flex()
+                    .flex_col()
+                    .when(i > 0, |d| d.pt(px(if first { 12. } else { 3. })))
+                    .children(date.map(|t| div().pt(px(if i == 0 { 0. } else { 6. })).pb(px(12.)).flex().justify_center().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(t)))
+                    .child(line)
             });
             div()
                 .size_full()
@@ -1234,14 +1318,15 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
                         .flex_1()
                         .min_h_0()
                         .flex()
-                        .child(
+                        // (In a small window the people stand in the talk's place, not beside a sliver of it.)
+                        .when(!(tight && t.group && ib.members), |d| d.child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .h_full()
                                 .flex()
                                 .flex_col()
-                                .child(crate::scrolled::body("in-lines", div().px(px(18.)).py(px(14.)).flex().flex_col().gap(px(8.)).children(bubbles)))
+                                .child(crate::scrolled::body("in-lines", div().px(px(18.)).py(px(14.)).flex().flex_col().children(bubbles)))
                                 .child(
                                     div()
                                         .flex_none()
@@ -1252,8 +1337,8 @@ fn chat(root: &Root, talks: &[Talk], cx: &mut Context<Root>) -> impl IntoElement
                                         // (The picker opens above: the box is at the window's foot.)
                                         .child(field(&root.chat_box, Some("message")).pl(px(14.)).pr(px(6.)).child(crate::pages::profile::emoji::corner(root, "chat", &root.chat_box, true, cx))),
                                 ),
-                        )
-                        .when(t.group && ib.members, |d| d.child(members(root, t, cx))),
+                        ))
+                        .when(t.group && ib.members, |d| d.child(members(root, t, tight, cx))),
                 )
                 .into_any_element()
         }
@@ -1290,7 +1375,11 @@ fn composer(root: &Root, open: Option<&Talk>, cx: &mut Context<Root>) -> impl In
     let q = root.group_q.read(cx).value().trim().to_lowercase();
     let picks: AnyElement = match &root.friends.list {
         None => empty_note(root.tr("in.loading")).into_any_element(),
-        Some(Err(why)) => empty_note(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
+        Some(Err(why)) => failed(root, "in-picks-retry", why, |r, cx| {
+            r.friends.list = None;
+            friends::want_list(r, cx);
+            cx.notify();
+        }, cx),
         Some(Ok(l)) => {
             let rows: Vec<AnyElement> = l
                 .iter()
@@ -1309,7 +1398,7 @@ fn composer(root: &Root, open: Option<&Talk>, cx: &mut Context<Root>) -> impl In
                         .gap(px(12.))
                         .rounded(px(R_M))
                         .cursor_pointer()
-                        .map(|d| if on { d.tones(tinted(PANEL, FACE, 0.12), tinted(PANEL, FACE, 0.16)) } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.05)) })
+                        .map(|d| if on { d.tones(ca(WHITE, 0.08), ca(WHITE, 0.10)) } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.05)) })
                         .child(round_face((!f.face.is_empty()).then(|| images::pic(&f.face, cx)).flatten(), &shown, 36.))
                         .child(
                             div()
@@ -1357,7 +1446,7 @@ fn composer(root: &Root, open: Option<&Talk>, cx: &mut Context<Root>) -> impl In
                 .when(!adding, |d| d.child(field(&root.group_name, Some("edit")).px(px(14.))))
                 .child(field(&root.group_q, Some("search")).px(px(14.))),
         )
-        .child(div().flex_1().min_h_0().child(picks))
+        .child(div().flex_1().min_h_0().flex().flex_col().child(picks))
         .child(
             div()
                 .flex_none()
@@ -1383,7 +1472,7 @@ fn composer(root: &Root, open: Option<&Talk>, cx: &mut Context<Root>) -> impl In
 
 /// A group's members beside its lines: its name (changed here), Add people, and each member (a second click on the
 /// mark beside one takes them out).
-fn members(root: &Root, t: &Talk, cx: &mut Context<Root>) -> impl IntoElement {
+fn members(root: &Root, t: &Talk, alone: bool, cx: &mut Context<Root>) -> impl IntoElement {
     let ib = &root.inbox;
     let me = ib.of;
     let faces: std::collections::HashMap<i64, String> = match &root.friends.list {
@@ -1444,11 +1533,8 @@ fn members(root: &Root, t: &Talk, cx: &mut Context<Root>) -> impl IntoElement {
             })
     }).collect::<Vec<_>>();
     div()
-        .w(px(270.))
-        .flex_none()
+        .map(|d| if alone { d.flex_1().min_w_0() } else { d.w(px(270.)).flex_none().border_l_1().border_color(c(LINE)) })
         .h_full()
-        .border_l_1()
-        .border_color(c(LINE))
         .flex()
         .flex_col()
         .when(ib.group_busy, |d| d.opacity(0.7))
@@ -1461,28 +1547,25 @@ fn members(root: &Root, t: &Talk, cx: &mut Context<Root>) -> impl IntoElement {
                 .gap(px(12.))
                 .child(name_row)
                 .child(Button::new("in-add-people", root.tr("in.addPeople")).icon("userPlus").small().on_click(cx.listener(move |r, _, window, cx| start_making(r, Some(id.clone()), window, cx))))
-                .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(format!("{} \u{00b7} {}", root.tr("in.members"), t.people.len()))),
+                .child(div().flex().items_center().gap(px(6.)).text_size(px(T_S)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(root.tr("in.members"))).child(div().text_color(c(MUTED)).font_features(tnum()).child(t.people.len().to_string()))),
         )
         .child(crate::scrolled::body("in-members-list", div().px(px(14.)).pb(px(12.)).flex().flex_col().children(rows)))
 }
 
 /// Trades: the four lists Roblox keeps, and under them the list shown; a trade opens in its row.
-fn trades(root: &Root, cx: &mut Context<Root>) -> AnyElement {
+fn trades(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let ib = &root.inbox;
     if let Some(t) = &ib.compose {
-        return div().flex_1().min_h_0().flex().flex_col().child(trade_window(root, t, cx)).into_any_element();
+        return div().flex_1().min_h_0().flex().flex_col().child(trade_window(root, t, width, cx)).into_any_element();
     }
     let list = ib.trade_list.min(roblox::TRADES.len() - 1);
     let kinds = div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("in-trade-kinds")).children((0..roblox::TRADES.len()).map(|i| {
         chip(("in-trades", i), list == i).h(px(TOOL_H)).px(px(12.)).cursor_pointer().child(root.tr(&format!("in.tr.{i}"))).on_click(cx.listener(move |r, _, _, cx| pick_trades(r, i, cx)))
     })).child(flow_to());
-    // (A word with no rows stands on the tabs' block, as the other tabs' lists do: on the bare picture "No trades"
-    // fell on the sun and couldn't be read.)
-    let note = |t: String| div().px(px(PAGE_X)).pt(px(4.)).child(surface().w_full().py(px(28.)).child(empty_note(t))).into_any_element();
     let body: AnyElement = match &ib.trades {
-        None => note(root.tr("in.loading")),
-        Some(Err(why)) => note(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])),
-        Some(Ok(l)) if l.is_empty() => note(root.tr("in.noTrades")),
+        None => div().px(px(PAGE_X)).pt(px(4.)).overflow_hidden().child(waiting_rows(6, width - 2. * PAGE_X, 68., GRID_GAP)).into_any_element(),
+        Some(Err(why)) => failed(root, "in-trades-retry", why, again, cx),
+        Some(Ok(l)) if l.is_empty() => friends::blank("repeat", root.tr("in.noTrades"), None).into_any_element(),
         Some(Ok(l)) => {
             let rows: Vec<AnyElement> = l.iter().enumerate().map(|(i, t)| trade(root, i, t, list, cx).into_any_element()).collect();
             crate::scrolled::body("in-trades-body", div().px(px(PAGE_X)).pt(px(4.)).pb(px(24.)).flex().flex_col().gap(px(GRID_GAP)).children(rows))
@@ -1588,7 +1671,6 @@ fn trade(root: &Root, i: usize, t: &Trade, list: usize, cx: &mut Context<Root>) 
                 .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(dates)),
         )
         .child(badge(status, match t.status.as_str() {
-            "Open" => Tone::Warn,
             "Completed" => Tone::Ok,
             "Declined" | "RejectedDueToError" => Tone::Bad,
             _ => Tone::Muted,
@@ -1740,7 +1822,7 @@ fn letters(root: &Root, list: &[Letter], cx: &mut Context<Root>) -> impl IntoEle
         }
         items.push(letter(root, i, m, at == Some(m.id), cx).into_any_element());
     }
-    let rows = surface().w(px(420.)).flex_none().h_full().overflow_hidden().child(div().id("in-letters").size_full().overflow_y_scroll().p(px(6.)).flex().flex_col().gap(px(2.)).children(items));
+    let rows = surface().w(relative(0.42)).min_w(px(290.)).max_w(px(420.)).flex_none().h_full().overflow_hidden().child(div().id("in-letters").size_full().overflow_y_scroll().p(px(6.)).flex().flex_col().gap(px(2.)).children(items));
     let pane: AnyElement = match shown {
         None => div().into_any_element(),
         Some(m) => {
@@ -2072,27 +2154,6 @@ fn robux_summary(root: &Root, list: &[Deal], cx: &mut Context<Root>) -> AnyEleme
         ("premiumPayoutsTotal", "rbx.premiumPay"),
         ("developerExchangeTotal", "rbx.devex"),
     ];
-    let tile = |label: String, n: Option<i64>, tone: u32| {
-        div()
-            .flex_1()
-            .min_w(px(150.))
-            .px(px(16.))
-            .py(px(14.))
-            .rounded(px(R_M))
-            .bg(c(INSET))
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(label))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(icon("robux", 18., c(tone)))
-                    .child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(tone)).child(n.map(thousands).unwrap_or_else(|| "–".into()))),
-            )
-    };
     let (came, went, pending) = (get("incomingRobuxTotal"), get("outgoingRobuxTotal"), get("pendingRobuxTotal"));
     let quiet = totals.is_some() && came.unwrap_or(0) == 0 && went.unwrap_or(0) == 0 && pending.unwrap_or(0) == 0;
     let note = quiet.then(|| {
@@ -2102,6 +2163,47 @@ fn robux_summary(root: &Root, list: &[Deal], cx: &mut Context<Root>) -> AnyEleme
             None => root.tr("rbx.quiet"),
         }
     });
+    // The month as one bar, its three sums the pieces and under it what each is; a month with none, the bare track.
+    let flows = [("rbx.in", came, OK), ("rbx.out", went, BAD), ("rbx.pending", pending, WARN)];
+    // (Roblox gives what was spent as a minus: its piece is as long as its size.)
+    let size = |n: Option<i64>| n.unwrap_or(0).saturating_abs();
+    let whole = flows.iter().map(|f| size(f.1)).sum::<i64>();
+    let track = div().w_full().h(px(12.)).flex().gap(px(4.)).map(|d| {
+        if whole == 0 {
+            return d.child(div().size_full().rounded_full().bg(ca(TEXT, 0.10)));
+        }
+        d.children(flows.iter().filter(|f| size(f.1) > 0).map(|f| {
+            div().h_full().min_w(px(12.)).flex_shrink(1.).flex_basis(relative(size(f.1) as f32 / whole as f32)).rounded_full().bg(c(f.2))
+        }))
+    });
+    let legend = div().flex().flex_wrap().gap_x(px(28.)).gap_y(px(10.)).children(flows.iter().map(|(w, n, tone)| {
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(div().mt(px(3.)).w(px(4.)).h(px(34.)).flex_none().rounded_full().bg(c(*tone)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(w)))
+                    .child(div().text_size(px(T_GROUP)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(n.map(thousands).unwrap_or_else(|| "–".into()))),
+            )
+    }));
+    let balance = div()
+        .flex_none()
+        .min_w(px(190.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("rbx.balance")))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(icon("robux", 22., c(TEXT)))
+                .child(div().text_size(px(T_TITLE)).line_height(px(38.)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(root.games.corner.robux.map(thousands).unwrap_or_else(|| "–".into()))),
+        );
     let parts: Vec<Div> = PARTS
         .iter()
         .filter_map(|(k, w)| get(k).filter(|n| *n != 0).map(|n| (w, n)))
@@ -2135,24 +2237,26 @@ fn robux_summary(root: &Root, list: &[Deal], cx: &mut Context<Root>) -> AnyEleme
         .flex_col()
         .gap(px(12.))
         .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.tr("rbx.month")))
-                .when_some(note, |d, t| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(t))),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(12.))
-                .child(tile(root.tr("rbx.balance"), root.games.corner.robux, TEXT))
-                .child(tile(root.tr("rbx.in"), came, OK))
-                .child(tile(root.tr("rbx.out"), went, BAD))
-                .child(tile(root.tr("rbx.pending"), pending, WARN)),
+            div().flex().flex_wrap().items_start().gap_x(px(36.)).gap_y(px(16.)).pb(px(6.)).child(balance).child(
+                div()
+                    .flex_1()
+                    .min_w(px(360.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.tr("rbx.month")))
+                            .when_some(note, |d, t| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(t))),
+                    )
+                    .child(track)
+                    .child(legend),
+            ),
         )
         .when(!parts.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(6.)).children(parts)))
         .child(div().pt(px(4.)).child(filters))

@@ -1,5 +1,9 @@
 {
  "words": {
+  "rbx.earned": "Получено",
+  "rbx.spent": "Потрачено",
+  "rbx.all": "Все",
+  "rx.top-earning": "Самые доходные",
   "gs.bagScope": "Показаны только предметы, замеченные в рюкзаке или в руках. В хранилище могут быть и другие.",
   "gs.onScreen": "В {screen}",
   "gs.onScreenN": "{n} в {screen}",
@@ -2889,6 +2893,7 @@
   "mon.load.busy": "Нагружен",
   "mon.load.easy": "Свободно",
   "mon.load.first": "Первым закончится {by}",
+  "mon.load.moreGames": "Другие игры: {n}",
   "mon.load.full": "Почти на пределе",
   "mon.load.head": "Окна Roblox",
   "mon.load.pc": "Весь ПК: ЦП {cpu}, RAM {ram}",

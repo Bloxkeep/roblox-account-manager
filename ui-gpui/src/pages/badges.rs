@@ -10,7 +10,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     images,
     kit::*,
-    pages::{friends, profile},
+    pages::{friends, games::nothing, profile},
     roblox::GameBadge as Badge,
     shell::Root,
     theme::*,
@@ -126,11 +126,17 @@ fn share(rate: f64) -> String {
 
 pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let bd = &root.badges;
-    let said = |text: String| div().w_full().py(px(28.)).flex().justify_center().rounded(px(R_L)).bg(c(PANEL)).border_1().border_color(c(LINE)).text_size(px(T_M)).text_color(c(MUTED)).child(text);
     let list = match &bd.list {
-        None => return said(root.tr("av.reading")).into_any_element(),
-        Some(Err(why)) => return said(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
-        Some(Ok(l)) if l.is_empty() => return said(root.tr("bd.none")).into_any_element(),
+        // (The rows it will have, under its title.)
+        None => return div().w_full().flex().flex_col().gap(px(16.)).child(section_head(root.tr("bd.title"), None)).children((0..4).map(|_| waiting_rows(1, width - 2. * PAGE_X, 82., 0.))).into_any_element(),
+        Some(Err(why)) => {
+            return nothing("alert", root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]), Some(Button::new("bd-retry", root.tr("srv.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| {
+                r.badges.list = None;
+                cx.notify();
+            }))))
+            .into_any_element();
+        }
+        Some(Ok(l)) if l.is_empty() => return nothing("star", root.tr("bd.none"), None).into_any_element(),
         Some(Ok(l)) => l,
     };
     let accounts = profile::named(root);
@@ -223,7 +229,7 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let rows: Vec<AnyElement> = shown.iter().enumerate().map(|(i, b)| row(root, i, b, &accounts, wide, cx).into_any_element()).collect();
     // On wide layouts share the column labels. A narrow row can wrap, so it carries its labels with it.
     let body: AnyElement = if rows.is_empty() {
-        said(root.tr("bd.allWon")).into_any_element()
+        nothing("star", root.tr("bd.allWon"), None).into_any_element()
     } else {
         let header = || surface().flex().items_center().gap(px(12.)).px(px(15.)).py(px(9.))
             .text_size(px(T_S)).text_color(c(TEXT_2)).font_weight(FontWeight::SEMIBOLD)

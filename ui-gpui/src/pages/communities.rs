@@ -155,7 +155,7 @@ fn row(root: &Root, key: &'static str, (id, name, pic, verified): (i64, &str, &s
 }
 
 pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
-    let top = div().flex_none().px(px(PAGE_X)).pt(px(22.)).pb(px(16.)).flex().items_center().gap(px(10.)).child(games::brand(root)).relative().child(games::island(root, cx)).child(div().flex_1());
+    let top = div().flex_none().px(px(PAGE_X)).pt(px(18.)).pb(px(18.)).flex().items_center().gap(px(10.)).child(games::brand(root)).relative().child(games::island(root, cx)).child(div().flex_1());
     let shell = div().id("communities").relative().size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().flex().flex_col().child(top);
     let Some((_, user, _)) = friends::signed(root) else {
         return if friends::nobody(root) {
@@ -171,9 +171,22 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     let got = root.communities.got.get(&user).and_then(|g| g.as_ref());
     let rows: AnyElement = match got {
         // (The list on its way: its rows, breathing.)
-        None => waiting_rows(8, list_w - PAGE_X - 2. * 10. - 14., 40., 6.),
-        Some(Err(why)) => div().px(px(4.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("club.listFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
-        Some(Ok(list)) if list.is_empty() => div().px(px(4.)).text_size(px(T_M)).text_color(c(MUTED)).line_height(px(20.)).child(root.tr("club.none")).into_any_element(),
+        None => waiting_rows(8, list_w - PAGE_X - 2. * 10. - 8., 44., 4.),
+        Some(Err(why)) => div()
+            .px(px(4.))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(12.))
+            .child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(MUTED)).child(root.i18n.tv("club.listFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])))
+            .child(Button::new("cm-retry", root.tr("fr.retry")).icon("refresh").small().on_click(cx.listener(move |r, _, _, cx| {
+                r.communities.got.remove(&user);
+                cx.notify();
+            })))
+            .into_any_element(),
+        // (With none open the page beside says it.)
+        Some(Ok(list)) if list.is_empty() && open.is_none() && words.is_empty() => div().into_any_element(),
+        Some(Ok(list)) if list.is_empty() && words.is_empty() => div().px(px(4.)).text_size(px(T_M)).text_color(c(MUTED)).line_height(px(20.)).child(root.tr("club.none")).into_any_element(),
         Some(Ok(list)) => {
             let shown: Vec<&Group> = list.iter().filter(|g| words.is_empty() || g.name.to_lowercase().contains(&words)).collect();
             let members = |n: i64| root.i18n.tv("pf.members", &[("n", &thousands(n))]);
@@ -215,12 +228,12 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
             .gap(px(8.))
             .child(div().px(px(4.)).flex().items_center().gap(px(8.)).child(div().text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).child(root.tr("nav.communities"))).when_some(count, |d, n| d.child(badge(n.to_string(), Tone::Muted))))
             .when_some(root.communities.search.as_ref(), |d, e| d.child(field(e, Some("search")).h(px(34.))))
-            .child(div().flex_1().min_h_0().child(crate::scrolled::body("cm-list", div().pb(px(4.)).pr(px(14.)).child(rows))))
-            .child(div().flex_none().flex().child(Button::new("cm-create", root.tr("club.create")).primary().small().wide().on_click(cx.listener(|r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: "groupCreate".into(), id: String::new() }))))),
+            .child(div().flex_1().min_h_0().child(crate::scrolled::body("cm-list", div().pb(px(4.)).pr(px(8.)).child(rows))))
+            .child(div().flex_none().flex().child(Button::new("cm-create", root.tr("club.create")).icon("plus").small().wide().on_click(cx.listener(|r, _, _, _| r.send(Cmd::OpenRobloxPage { kind: "groupCreate".into(), id: String::new() }))))),
     );
     let main: AnyElement = match open {
         Some(_) => profile::listed_club(root, width - list_w, cx),
-        None if count == Some(0) => div().flex_1().flex().child(empty_note(root.tr("club.none"))).into_any_element(),
+        None if count == Some(0) => friends::blank("users", root.tr("club.none"), None).into_any_element(),
         None => waiting_page(width - list_w - 2. * PAGE_X, ((width - list_w - 2. * PAGE_X) * 456. / 1440.).round().min(260.) + 104.),
     };
     shell.child(div().flex_1().min_h_0().flex().child(side).child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(main)))

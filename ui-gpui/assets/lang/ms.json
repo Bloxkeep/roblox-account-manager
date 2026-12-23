@@ -1,5 +1,9 @@
 {
  "words": {
+  "rbx.earned": "Diterima",
+  "rbx.spent": "Dibelanjakan",
+  "rbx.all": "Semua",
+  "rx.top-earning": "Pendapatan tertinggi",
   "gs.bagScope": "Hanya barang yang dikesan dalam beg atau di tangan dipaparkan. Mungkin ada barang lain dalam simpanan.",
   "gs.onScreen": "Dalam {screen}",
   "gs.onScreenN": "{n} dalam {screen}",
@@ -3115,6 +3119,7 @@
   "mon.load.together1": "{n} tetingkap",
   "mon.load.ram": "{used} daripada {total} (commit {commit})",
   "mon.load.first": "{by} habis dahulu",
+  "mon.load.moreGames": "{n} permainan lain",
   "rc.fpsTo": "{n} FPS",
   "rc.fpsDesc": "Taip sebarang nombor, atau pilih satu daripada senarai.",
   "rc.fpsMax": "Tanpa had",

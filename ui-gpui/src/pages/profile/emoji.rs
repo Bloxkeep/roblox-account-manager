@@ -279,9 +279,9 @@ fn panel(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 .items_center()
                 .gap(px(8.))
                 .rounded(px(R_M))
-                .bg(ca(0x000000, 0.22))
+                .bg(ca(TEXT, 0.06))
                 .border_1()
-                .border_color(ca(WHITE, 0.1))
+                .border_color(ca(TEXT, 0.16))
                 .child(icon("search", 16., c(MUTED)))
                 .child(div().flex_1().min_w_0().text_size(px(T_M)).child(gpui_kit::component::input::Input::new(&root.pf_emoji_find).appearance(false).px_0())),
         );
@@ -437,12 +437,10 @@ fn panel(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .occlude()
         .w(px(COLS as f32 * CELL + 28.))
         .rounded(px(R_L))
-        .bg(c(RAISED_2))
-        .border_1()
-        .border_color(ca(WHITE, 0.12))
+        .relative()
+        .child(menu_glass(R_L))
         .flex()
         .flex_col()
-        .overflow_hidden()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
             if r.profile.emoji.open {
                 close(r);
@@ -453,6 +451,6 @@ fn panel(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .child(div().flex().justify_between().px(px(8.)).pt(px(6.)).border_b_1().border_color(line).children(tabs))
         .child(search)
         .child(list)
-        .child(div().flex().items_center().gap(px(12.)).px(px(14.)).py(px(10.)).border_t_1().border_color(line).bg(ca(0x000000, 0.16)).child(foot_body).child(tone_button))
+        .child(div().flex().items_center().gap(px(12.)).px(px(14.)).py(px(10.)).border_t_1().border_color(line).child(foot_body).child(tone_button))
         .into_any_element()
 }

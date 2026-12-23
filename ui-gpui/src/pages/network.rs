@@ -320,7 +320,7 @@ fn way_of(root: &Root, rep: &Report) -> Way {
             // (The flag only where the place was kept: one the reply's time ruled out names no country.)
             let vpn_cc = exit.filter(|h| !h.city.is_empty() || !h.country.is_empty()).map(|h| h.country.clone()).unwrap_or_default();
             let name = match placed {
-                Some(p) => format!("{} · {p}", root.tr("nw.vpnserver")),
+                Some(p) => format!("{}, {p}", root.tr("nw.vpnserver")),
                 None => root.tr("nw.vpnserver"),
             };
             stops.push(Stop { spot: Spot::Vpn, name, ms: Some(server.ms), asn: 0, cc: vpn_cc });
@@ -585,11 +585,16 @@ fn verdict_side(root: &Root, rep: &Report, cx: &mut Context<Root>) -> Div {
 
 /// A time in ms as the page shows it: one decimal under 10 ms (0.4), whole above.
 fn ms_text(ms: f32) -> String {
-    if ms < 9.95 { format!("{ms:.1}") } else { format!("{}", ms.round() as u32) }
+    if ms < 9.95 { crate::lang::cur().decimal(&format!("{ms:.1}")) } else { format!("{}", ms.round() as u32) }
 }
 
 /// The verdict: its mark and title (a chip after it), the line under, the ping, the button and when.
 type Figures = (Option<(u32, Hsla)>, Vec<(String, Option<(String, &'static str, Hsla)>)>);
+
+/// The ground of a tile within a card: a tint of the words' colour, so it shows on a white card too.
+fn tile_ground() -> Hsla {
+    c(TEXT).opacity(0.045)
+}
 
 /// One figure in its own tile, the tiles side by side and of one width: its name small on top (as the Connection
 /// card's), then the number big and its unit.
@@ -597,15 +602,16 @@ fn figure(name: String, value: Option<(String, &'static str, Hsla)>) -> Div {
     let (num, unit, ink) = value.unwrap_or(("–".into(), "", c(DIM)));
     div()
         .flex_1()
-        .min_w_0()
+        // (Wide enough for its name whole: the tiles wrap two by two rather than cut it.)
+        .min_w(px(104.))
         .flex()
         .flex_col()
         .gap(px(4.))
         .px(px(14.))
         .py(px(12.))
         .rounded(px(R_L))
-        .bg(c(WHITE).opacity(0.03))
-        .child(div().truncate().text_size(px(T_S)).font_weight(FontWeight::BOLD).text_color(c(DIM)).child(name.to_uppercase()))
+        .bg(tile_ground())
+        .child(div().text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(name))
         .child(
             div()
                 .flex()
@@ -629,7 +635,7 @@ fn verdict_block(v: &Verdict, ping: Option<Figures>, label: String, speed_anyway
                 .flex()
                 .items_start()
                 .gap(px(14.))
-                .child(div().flex_none().size(px(40.)).rounded_full().bg(if v.kind == Kind::Plain { c(RAISED) } else { tone }).flex().items_center().justify_center().child(icon(v.kind.icon(), 20., mark_ink)))
+                .child(div().flex_none().size(px(40.)).rounded_full().bg(if v.kind == Kind::Plain { c(TEXT).opacity(0.1) } else { tone }).flex().items_center().justify_center().child(icon(v.kind.icon(), 20., mark_ink)))
                 // (Whole, on two lines when it is long: a cut verdict says nothing.)
                 .child(div().flex_1().min_w_0().text_size(px(T_STAGE)).line_height(px(40.)).font_weight(FontWeight::BOLD).child(v.title.clone()))
                 .when_some(v.chip.clone(), |d, (text, ic)| d.child(chip(text, ic, if ic == "lock" { vpn_pic.clone() } else { None }))),
@@ -639,6 +645,7 @@ fn verdict_block(v: &Verdict, ping: Option<Figures>, label: String, speed_anyway
             d.child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(10.))
                     .child(figure("Ping".into(), p.map(|p| (p.0.to_string(), "ms", p.1))))
                     .children(extra.into_iter().map(|(name, value)| figure(name, value))),
@@ -761,14 +768,14 @@ fn speed_panel(root: &Root, w: f32, rep: Option<&Report>, measuring: bool, skipp
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().text_size(px(T_XS)).font_weight(FontWeight::BOLD).text_color(c(DIM)).child(root.tr("nw.speed").to_uppercase()))
+                .child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("nw.speed")))
                 .child(
                     div()
                         .flex()
-                        .items_baseline()
+                        .items_end()
                         .gap(px(8.))
-                        .child(div().text_size(px(42.)).font_weight(FontWeight::BOLD).text_color(if figure.is_none() { c(DIM) } else if slow { c(BAD) } else { c(TEXT) }).child(figure.clone().unwrap_or("–".into())))
-                        .child(div().text_size(px(T_SEC)).text_color(c(MUTED)).child("Mbit/s")),
+                        .child(div().text_size(px(42.)).line_height(px(50.)).font_weight(FontWeight::BOLD).text_color(if figure.is_none() { c(DIM) } else if slow { c(BAD) } else { c(TEXT) }).child(figure.clone().unwrap_or("–".into())))
+                        .when(figure.is_some(), |d| d.child(div().pb(px(8.)).text_size(px(T_SEC)).line_height(px(22.)).text_color(c(MUTED)).child("Mbit/s"))),
                 ),
         )
         .map(|d| {
@@ -851,8 +858,25 @@ fn graph(samples: Vec<f32>, tone: Hsla, measuring: bool, kept: Rc<RefCell<LineMo
             let mut area = PathBuilder::fill();
             let mut poly: Vec<_> = curve.iter().map(|&(x, y)| point(px(x), px(y))).collect();
             let end_x = curve.last().map_or(x0, |p| p.0);
-            poly.push(point(px(end_x), px(ground)));
-            poly.push(point(px(x0), px(ground)));
+            // (Its foot follows the panel's round corners, so the fill doesn't stand square past them.)
+            let r = R_L;
+            let foot_at = |x: f32| {
+                let off = (x0 + r - x).max(x - (x0 + w - r)).clamp(0., r);
+                ground - r + (r * r - off * off).max(0.).sqrt()
+            };
+            poly.push(point(px(end_x), px(foot_at(end_x))));
+            for k in (0..=8).rev() {
+                let x = x0 + w - r + r * k as f32 / 8.;
+                if x < end_x {
+                    poly.push(point(px(x), px(foot_at(x))));
+                }
+            }
+            for k in (0..=8).rev() {
+                let x = x0 + r * k as f32 / 8.;
+                if x < end_x {
+                    poly.push(point(px(x), px(foot_at(x))));
+                }
+            }
             area.add_polygon(&poly, true);
             if let Ok(p) = area.build() {
                 window.paint_path(p, tone.opacity(0.16));
@@ -963,7 +987,7 @@ fn way_line(way: &Way, w: f32, came: Option<Instant>, vpn_app: Option<&str>, cx:
                 let order = i as f32;
                 let sweep = crate::motion::here(move |bx, _, window, _| {
                     let (x, y, w) = (f32::from(bx.origin.x), f32::from(bx.origin.y), f32::from(bx.size.width));
-                    crate::motion::fill_round(window, Bounds::new(point(px(x), px(y)), size(px(w), px(4.))), 2., c(WHITE).opacity(0.06));
+                    crate::motion::fill_round(window, Bounds::new(point(px(x), px(y)), size(px(w), px(4.))), 2., c(TEXT).opacity(0.1));
                     let t = came.map_or(1., |at| ((at.elapsed().as_secs_f32() - order * 0.18) / 0.5).clamp(0., 1.));
                     let k = 1. - (1. - t).powi(3);
                     if k > 0. {
@@ -989,14 +1013,14 @@ fn way_line(way: &Way, w: f32, came: Option<Instant>, vpn_app: Option<&str>, cx:
             match way.end {
                 Leg::Good => (c(OK).opacity(0.14), c(OK), c(OK)),
                 Leg::Bad => (c(BAD).opacity(0.14), c(BAD), c(BAD)),
-                _ => (c(WHITE).opacity(0.03), c(LINE), c(DIM)),
+                _ => (tile_ground(), c(LINE), c(DIM)),
             }
         } else if let Some(l @ (Leg::Bad | Leg::Warn)) = before {
             (l.tone().opacity(0.14), l.tone(), l.tone())
         } else if reached {
-            (c(WHITE).opacity(0.07), c(LINE), c(TEXT))
+            (c(TEXT).opacity(0.07), c(LINE), c(TEXT))
         } else {
-            (c(WHITE).opacity(0.03), c(LINE), c(DIM))
+            (tile_ground(), c(LINE), c(DIM))
         };
         let face = match stop_picture(s.spot, vpn_app, s.asn, cx) {
             Some(pic) => img(pic).size(px(34.)).into_any_element(),
@@ -1079,7 +1103,7 @@ fn dns_owner(root: &Root, rep: &Report, ip: std::net::IpAddr) -> String {
 /// The connection's own facts: the adapter the traffic leaves by, its DNS (whose, its address, how fast it found
 /// Roblox) and whether IPv4 and IPv6 reach the internet.
 fn conn_card(root: &Root, rep: &Report, cx: &mut Context<Root>) -> Div {
-    let title = |name: String| div().text_size(px(T_S)).font_weight(FontWeight::BOLD).text_color(c(DIM)).child(name.to_uppercase());
+    let title = |name: String| div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(name);
     let shown = root.stats.net.show_ip;
     // The title with the eye that shows or hides the addresses, on both IP cards at once.
     let eye_head = |id: &'static str, name: String| {
@@ -1092,7 +1116,7 @@ fn conn_card(root: &Root, rep: &Report, cx: &mut Context<Root>) -> Div {
                 .justify_center()
                 .rounded(px(R_XS))
                 .cursor_pointer()
-                .hover(|d| d.bg(c(WHITE).opacity(0.08)))
+                .hover(|d| d.bg(c(TEXT).opacity(0.08)))
                 .child(crate::kit::icon(if shown { "eyeOff" } else { "eye" }, 14., c(MUTED)))
                 .on_click(cx.listener(|r, _, _, cx| {
                     r.stats.net.show_ip = !r.stats.net.show_ip;
@@ -1110,10 +1134,11 @@ fn conn_card(root: &Root, rep: &Report, cx: &mut Context<Root>) -> Div {
             .gap(px(4.))
             .p(px(16.))
             .rounded(px(R_L))
-            .bg(c(WHITE).opacity(0.03))
+            .bg(tile_ground())
             .child(head)
             .child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(ink).truncate().child(value))
-            .when_some(under, |d, u| d.child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(u)))
+            // (A line each: the address and how fast it answered on one cut the second short.)
+            .children(under.into_iter().flat_map(|u| u.split('\n').map(str::to_string).collect::<Vec<_>>()).map(|u| div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(u)))
     };
     let fact = |name: String, value: String, ink: Hsla, under: Option<String>| fact_with(title(name), value, ink, under);
     let adapter = if rep.adapter.is_empty() { "–".to_string() } else { rep.adapter.clone() };
@@ -1131,8 +1156,8 @@ fn conn_card(root: &Root, rep: &Report, cx: &mut Context<Root>) -> Div {
                 (owner, c(TEXT))
             };
             let under = match rep.dns_ms {
-                Some(ms) => format!("{addrs}   {}", root.tr("nw.dns.time").replace("{0}", &format!("{}", ms.round() as u32))),
-                None => format!("{addrs}   {}", root.tr("nw.dns.silent")),
+                Some(ms) => format!("{addrs}\n{}", root.tr("nw.dns.time").replace("{0}", &format!("{}", ms.round() as u32))),
+                None => format!("{addrs}\n{}", root.tr("nw.dns.silent")),
             };
             fact(root.tr("nw.dns"), value, ink, Some(under))
         }
@@ -1143,7 +1168,7 @@ fn conn_card(root: &Root, rep: &Report, cx: &mut Context<Root>) -> Div {
         Some(p) => {
             let place = [p.city.as_str(), p.country.as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(", ");
             let head = if p.ip.is_empty() { title("IPv4".into()) } else { eye_head("nw-eye4", "IPv4".into()) };
-            fact_with(head, if p.org.is_empty() { root.tr("nw.works") } else { p.org.clone() }, c(TEXT), Some(format!("{}   {place}", addr(&p.ip))))
+            fact_with(head, if p.org.is_empty() { root.tr("nw.works") } else { p.org.clone() }, c(TEXT), Some(format!("{}\n{place}", addr(&p.ip)).trim_end().to_string()))
         }
         None if rep.internet => fact("IPv4".into(), root.tr("nw.works"), c(TEXT), None),
         None => fact("IPv4".into(), root.tr("nw.notthere"), c(BAD), None),
@@ -1188,9 +1213,9 @@ fn joins_card(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                 .gap(px(14.))
                 .p(px(20.))
                 .rounded(px(R_L))
-                .bg(c(WHITE).opacity(0.03))
-                .child(icon("gamepad", 26., c(DIM)))
-                .child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(c(MUTED)).child(root.tr("nw.joins.none.title"))).child(div().text_size(px(T_M)).text_color(c(DIM)).child(text))),
+                .bg(tile_ground())
+                .child(super::release_notes::tile("gamepad", MUTED, 40.))
+                .child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).text_color(c(MUTED)).child(root.tr("nw.joins.none.title"))).when(!text.is_empty(), |d| d.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(text)))),
         );
     }
     let cols = if w < 760. { 3 } else { joins.len().min(JOINS) };
@@ -1215,7 +1240,7 @@ fn joins_card(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
             .flex_none()
             .p(px(14.))
             .rounded(px(R_L))
-            .bg(c(WHITE).opacity(0.05))
+            .bg(tile_ground())
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -1228,7 +1253,7 @@ fn joins_card(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                     .child(div().min_w_0().flex().flex_col().gap(px(2.)).child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::BOLD).child(name)).child(div().text_size(px(T_S)).text_color(c(DIM)).child(when))),
             )
             .child(div().text_size(px(T_SEC)).font_weight(FontWeight::BOLD).text_color(tone).child(secs))
-            .child(div().h(px(4.)).w_full().rounded_full().bg(c(WHITE).opacity(0.08)).child(div().h_full().w(relative((j.secs / 2.).clamp(0.04, 1.))).rounded_full().bg(tone)))
+            .child(div().h(px(4.)).w_full().rounded_full().bg(c(TEXT).opacity(0.1)).child(div().h_full().w(relative((j.secs / 2.).clamp(0.04, 1.))).rounded_full().bg(tone)))
     });
     card().child(head).child(div().flex().flex_wrap().gap(px(gap)).children(tiles))
 }

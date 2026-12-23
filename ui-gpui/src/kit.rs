@@ -966,6 +966,8 @@ impl RenderOnce for Switch {
                 d.bg(mix(off, lit, p.0)).border_color(mix(ca(TEXT, 0.3), ca(WHITE, 0.), p.0))
             });
         focusable(div().id(self.id))
+            // (Its track ends where the buttons above and below it end, not its press room.)
+            .when(!small, |d| d.mr(px(-3.)))
             .p(px(3.))
             .rounded_full()
             .flex_none()
@@ -1138,7 +1140,8 @@ pub fn segment(id: impl Into<ElementId>, on: bool) -> Hot {
     let h = hot(id.clone()).flex().flex_none().items_center().rounded(px(R_S - 2.)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD);
     if on {
         let clear = ca(WHITE, 0.);
-        h.relative().tones(clear, clear).child(chosen_mark(id, R_S - 2.)).text_color(crate::theme::on_text())
+        let ink = chosen_ink(&id);
+        h.relative().tones(clear, clear).child(chosen_mark(id, R_S - 2.)).text_color(ink)
     } else {
         h.tones(ca(WHITE, 0.), ca(WHITE, 0.05)).text_color(c(TEXT_2)).cursor_pointer().hover(|d| d.text_color(c(TEXT)))
     }
@@ -1159,6 +1162,10 @@ struct Flow {
     ends: [(f32, f32); 2],
     at: std::time::Instant,
     moving: bool,
+    /// How long it was when the move began.
+    was: f32,
+    /// It has reached the chosen one: from then on its words are the ones on yellow.
+    there: bool,
 }
 
 thread_local! {
@@ -1191,10 +1198,12 @@ pub fn chosen_mark(id: impl Into<ElementId>, radius: f32) -> AnyElement {
                 if f.len() > 256 {
                     f.retain(|_, f| f.moving);
                 }
-                let f = f.entry((window.window_handle().window_id(), key)).or_insert_with(|| Flow { on: None, to: None, line: None, radius, ends: [(0., 0.); 2], at: std::time::Instant::now(), moving: false });
+                let f = f.entry((window.window_handle().window_id(), key)).or_insert_with(|| Flow { on: None, to: None, line: None, radius, ends: [(0., 0.); 2], at: std::time::Instant::now(), moving: false, was: 0., there: true });
                 // (Never to another line of a row that wraps, nor to a place another row had.)
                 let line = f.line.replace(b.top());
-                f.moving |= f.on.as_ref().is_some_and(|on| *on != id) && line == Some(b.top());
+                if f.on.as_ref().is_some_and(|on| *on != id) && line == Some(b.top()) {
+                    (f.moving, f.was) = (true, f.ends[1].0 - f.ends[0].0);
+                }
                 (f.on, f.to, f.radius) = (Some(id), Some(b), radius);
             });
             true
@@ -1210,6 +1219,12 @@ pub fn chosen_mark(id: impl Into<ElementId>, radius: f32) -> AnyElement {
     .into_any_element()
 }
 
+/// The chosen one's words: the ones on yellow, or a plain light until the mark on its way is under them.
+pub fn chosen_ink(id: &ElementId) -> Hsla {
+    let waits = FLOWS.with(|f| f.borrow().values().any(|f| !f.there && f.on.as_ref() == Some(id)));
+    if waits { c(TEXT) } else { crate::theme::on_text() }
+}
+
 fn flow_paint(key: &ElementId, row: Bounds<Pixels>, window: &mut Window) {
     let key = (window.window_handle().window_id(), key.clone());
     let Some((to, ends, moving, r)) = FLOWS.with(|f| {
@@ -1222,7 +1237,7 @@ fn flow_paint(key: &ElementId, row: Bounds<Pixels>, window: &mut Window) {
         let dt = now.duration_since(f.at).as_secs_f32();
         f.at = now;
         if !f.moving || !motion_allowed() {
-            f.moving = false;
+            (f.moving, f.there) = (false, true);
             f.ends = [(want[0], 0.), (want[1], 0.)];
         } else {
             // (The first frame of a move follows a long rest.)
@@ -1237,10 +1252,17 @@ fn flow_paint(key: &ElementId, row: Bounds<Pixels>, window: &mut Window) {
                     *x += *v * h;
                 }
             }
+            // (However far it goes it stays one drop: its tail is never left more than this behind.)
+            let long = f.was.max(want[1] - want[0]) + 40.;
+            let (front, tail) = if right { (1, 0) } else { (0, 1) };
+            if (f.ends[1].0 - f.ends[0].0) > long {
+                f.ends[tail] = (f.ends[front].0 + if right { -long } else { long }, f.ends[front].1);
+            }
             f.moving = f.ends.iter().zip(want).any(|((x, v), w)| (x - w).abs() > 0.25 || v.abs() > 6.);
             if !f.moving {
                 f.ends = [(want[0], 0.), (want[1], 0.)];
             }
+            f.there = !f.moving || f.ends[1].0.min(want[1]) - f.ends[0].0.max(want[0]) > (want[1] - want[0]) * 0.5;
         }
         Some((to, f.ends, f.moving, f.radius))
     }) else {
@@ -1293,7 +1315,8 @@ pub fn chip(id: impl Into<ElementId>, on: bool) -> Hot {
     let h = hot(id.clone()).h(px(H_M)).px(px(10.)).flex().flex_none().items_center().gap(px(7.)).rounded(px(R_S)).text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
     if on {
         let clear = ca(WHITE, 0.);
-        h.relative().tones(clear, clear).child(chosen_mark(id, R_S)).text_color(crate::theme::on_text())
+        let ink = chosen_ink(&id);
+        h.relative().tones(clear, clear).child(chosen_mark(id, R_S)).text_color(ink)
     } else {
         h.tones(ca(WHITE, 0.), ca(WHITE, 0.07)).text_color(c(TEXT_2)).hover(|d| d.text_color(c(TEXT)))
     }
@@ -1353,7 +1376,7 @@ pub fn flow_pill(id: impl Into<ElementId>, on: bool, live: bool) -> Hot {
     let id = id.into();
     pill(id.clone(), on, live).when(on, |d| {
         let clear = ca(WHITE, 0.);
-        d.relative().tones(clear, clear).child(div().absolute().inset(px(-1.)).child(chosen_mark(id, R_S)))
+        d.relative().tones(clear, clear).text_color(chosen_ink(&id)).child(div().absolute().inset(px(-1.)).child(chosen_mark(id, R_S)))
     })
 }
 

@@ -775,11 +775,20 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             list.push(div().px(px(12.)).pt(px(10.)).pb(px(6.)).text_center().text_size(px(T_M)).text_color(glass_quiet()).child(more_text).into_any_element());
         }
         let body = if rows.is_empty() {
-            div().py(px(28.)).px(px(10.)).text_center().text_size(px(T_M)).text_color(glass_quiet()).child(none).into_any_element()
+            div()
+                .py(px(36.))
+                .px(px(24.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(12.))
+                .child(super::release_notes::tile("search", MUTED, 40.))
+                .child(div().max_w_full().text_center().text_size(px(T_M)).line_height(px(20.)).text_color(glass_quiet()).child(none))
+                .into_any_element()
         } else {
             div().id("pal-list").max_h(px(460.)).overflow_y_scroll().track_scroll(&scroll).px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(2.)).children(list).into_any_element()
         };
-        // A key is a small block standing on its darker base, like the kit's buttons.
+        // A key: a small flat block.
         let kbd = |t: &str| {
             div()
                 .min_w(px(24.))
@@ -790,8 +799,6 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 .justify_center()
                 .rounded(px(R_XS))
                 .bg(c(RAISED_2))
-                .border_b_2()
-                .border_color(c(GROUND))
                 .text_size(px(T_XS))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(glass_quiet())

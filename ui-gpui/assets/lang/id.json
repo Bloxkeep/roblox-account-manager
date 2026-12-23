@@ -1,5 +1,9 @@
 {
  "words": {
+  "rbx.earned": "Diterima",
+  "rbx.spent": "Dibelanjakan",
+  "rbx.all": "Semua",
+  "rx.top-earning": "Pendapatan tertinggi",
   "gs.bagScope": "Hanya barang yang terlihat di tas atau di tangan yang ditampilkan. Mungkin masih ada barang lain di penyimpanan.",
   "gs.onScreen": "Di {screen}",
   "gs.onScreenN": "{n} di {screen}",
@@ -2747,6 +2751,7 @@
   "mon.load.busy": "Sibuk",
   "mon.load.easy": "Ringan",
   "mon.load.first": "{by} habis duluan",
+  "mon.load.moreGames": "{n} game lainnya",
   "mon.load.full": "Hampir penuh",
   "mon.load.head": "Jendela Roblox",
   "mon.load.pc": "Seluruh PC: CPU {cpu}, RAM {ram}",

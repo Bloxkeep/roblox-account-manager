@@ -339,7 +339,7 @@ fn blocked_card(root: &Root, cx: &mut Context<Root>) -> Div {
                 .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
                 .child(face(&shown, pic, 40.))
                 .child(title(shown, (!f.name.is_empty()).then(|| format!("@{}", f.name))))
-                .child(Button::new(("blk-un", i), root.tr("blk.unblock")).small().quiet().disabled(rs.unblocking.contains(&who)).on_click(cx.listener(move |r, _, window, cx| unblock(r, who, name.clone(), window, cx))))
+                .child(at_end(Button::new(("blk-un", i), root.tr("blk.unblock")).small().quiet().disabled(rs.unblocking.contains(&who)).on_click(cx.listener(move |r, _, window, cx| unblock(r, who, name.clone(), window, cx)))))
                 .into_any_element()
         })
         .collect();
@@ -914,29 +914,24 @@ fn more_card(root: &Root, busy: bool, cx: &mut Context<Root>) -> Div {
         Some(Ok(l)) => l,
     };
     card.children(list.iter().filter(|(_, ch)| !ch.options.is_empty()).enumerate().map(|(i, (key, ch))| {
-        let mut seg = Segmented::new(("rs-more", i), ch.now.clone());
-        for v in &ch.options {
-            seg = seg.item(v.clone(), vis_word(root, v));
-        }
         let this = cx.entity().downgrade();
         let k = key.clone();
-        let seg = seg.on_select(move |v, _, cx| {
+        let seg = choices(("rs-more", i), &ch.now, ch.options.iter().map(|v| (v.clone(), vis_word(root, v))).collect(), move |v, cx| {
             if busy {
                 return;
             }
-            let (k, v) = (k.clone(), v.to_string());
+            let k = k.clone();
             let _ = this.update(cx, |r, cx| set_more(r, k, v, cx));
         });
-        div()
-            .px(px(20.))
-            .pt(px(16.))
-            .pb(px(18.))
-            .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(title(root.tr(&format!("rs.p.{key}")), None))
-            .child(div().flex().flex_wrap().child(seg))
+        // (The marks the privacy box of several accounts has: pages/visibility.rs.)
+        let mark = match key.as_str() {
+            "whoCanChatWithMe" => ("message", ONLINE),
+            "whoCanOneOnOnePartyWithMe" => ("userPlus", FACE),
+            "whoCanGroupPartyWithMe" => ("users", FACE),
+            "whoCanSeeMyInventory" => ("backpack", WARN),
+            _ => ("link", TEXT_2),
+        };
+        choice_row(i, mark, root.tr(&format!("rs.p.{key}")), None, seg)
     }))
 }
 
@@ -1030,20 +1025,62 @@ fn title(text: String, sub: Option<String>) -> Div {
         .when_some(sub, |d, s| d.child(div().text_size(px(T_M)).line_height(px(18.)).text_color(c(MUTED)).child(s)))
 }
 
-/// A row of the account card: what, and its value (words, or a state word), a hairline above all but the first.
-fn row(i: usize, what: String, value: AnyElement) -> Div {
+/// A quiet button at the end of a row, its words (not its unseen edge) in line with the values over and under it.
+fn at_end(button: impl IntoElement) -> Div {
+    div().flex_none().mr(px(-10.)).child(button)
+}
+
+/// A setting picked from a few choices: its mark, what it is with what the one picked means under it, and the choices at
+/// the right of the same line, or under the words where the room is too narrow for both.
+fn choice_row(i: usize, (mark, tone): (&str, u32), what: String, means: Option<String>, choices: impl IntoElement) -> Div {
+    div()
+        .px(px(20.))
+        .py(px(14.))
+        .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
+        .flex()
+        .gap(px(14.))
+        .child(super::release_notes::tile(mark, tone, 36.))
+        .child(div().flex_1().min_w_0().min_h(px(36.)).flex().flex_wrap().items_center().gap_x(px(20.)).gap_y(px(10.)).child(title(what, means).min_w(px(175.))).child(choices))
+}
+
+/// The choices of a [`choice_row`]: kit's Segmented, going to another line where they don't fit on one.
+fn choices(id: impl Into<ElementId>, now: &str, items: Vec<(String, String)>, pick: impl Fn(String, &mut App) + 'static) -> Stateful<Div> {
+    let id = id.into();
+    let pick = std::rc::Rc::new(pick);
+    div()
+        .id(id.clone())
+        .relative()
+        .max_w_full()
+        .flex()
+        .flex_wrap()
+        .gap(px(2.))
+        .p(px(3.))
+        .rounded(px(R_M))
+        .bg(c(INSET))
+        .border_1()
+        .border_color(c(LINE))
+        .child(flow_from(id))
+        .children(items.into_iter().enumerate().map(|(i, (value, label))| {
+            let pick = pick.clone();
+            segment(i, value == now).h(px(H_L - 8.)).px(px(12.)).child(label).on_click(move |_, _, cx| pick(value.clone(), cx))
+        }))
+        .child(flow_to())
+}
+
+/// A row of the account card: its mark, what, and its value (words, or a state word), a hairline above all but the first.
+fn row(i: usize, mark: &str, what: String, value: AnyElement) -> Div {
     // At least a line's height, taller when its value is (2-step's two ways, a box being edited, recovery codes).
     div()
-        .min_h(px(52.))
-        .py(px(8.))
+        .min_h(px(54.))
+        .py(px(9.))
         .px(px(20.))
         .flex()
         .items_center()
-        .justify_between()
         .gap(px(14.))
         .text_size(px(T_L))
         .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
-        .child(div().flex_none().text_color(c(TEXT_2)).child(what))
+        .child(super::release_notes::tile(mark, TEXT_2, 32.))
+        .child(div().flex_1().min_w(px(90.)).font_weight(FontWeight::MEDIUM).child(what))
         .child(div().min_w_0().flex().items_center().gap(px(10.)).child(value))
 }
 
@@ -1078,14 +1115,17 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
             Some(Err(why)) => empty_note(root.i18n.tv("rs.readFailed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
             Some(Ok(s)) => {
                 let compact = width < 760.;
-                let nav_w = if compact { 64. } else if width < 1100. { 198. } else { 230. };
+                // (Wide enough for its longest name: "Wo du angemeldet bist" was cut.)
+                let longest = Part::ALL.into_iter().map(|p| text_w(cx, &root.tr(p.title()), T_L, true)).fold(0., f32::max);
+                let nav_w = if compact { 64. } else { (longest + 76.).clamp(if width < 1100. { 198. } else { 230. }, 280.) };
+                let room = width - nav_w - 2. * PAGE_X - if crate::theme::glass_blocks() { PAGE_X + 2. } else { PAGE_X - 9. };
                 div()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .flex()
                     .child(nav(root, compact, nav_w, cx))
-                    .child(div().flex_1().min_w_0().h_full().child(filled(root, s, viewer, cx)))
+                    .child(div().flex_1().min_w_0().h_full().child(filled(root, s, viewer, room, cx)))
                     .into_any_element()
             }
         }
@@ -1151,19 +1191,19 @@ fn part_head(root: &Root, p: Part) -> Div {
         .child(div().min_w_0().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).child(root.tr(p.title())))
 }
 
-fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::AccountDto>, cx: &mut Context<Root>) -> impl IntoElement {
+/// `room`: how wide the part's cards are.
+fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::AccountDto>, room: f32, cx: &mut Context<Root>) -> impl IntoElement {
     let rs = &root.rset;
     let dash = || div().text_color(c(MUTED)).child(root.tr("rs.unknown")).into_any_element();
     let words = |t: String| div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).font_features(tnum()).child(t).into_any_element();
 
     // The account: who, then what Roblox has of it.
-    let mut rows: Vec<(String, AnyElement)> = Vec::new();
+    // (Each with its place in the cards: under 20 how it signs in, from 20 on what Roblox knows of it; and its mark.)
+    let mut rows: Vec<(u8, &str, String, AnyElement)> = Vec::new();
     // Account status first: good standing, or what Roblox holds against it and until when, and Roblox's own page.
     let account_id = viewer.map(|a| a.id.clone()).unwrap_or_default();
-    let open = Button::new("rs-status-open", root.tr("rs.statusOpen")).small().quiet().icon_end("external").on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenAppeal { id: account_id.to_string() })));
-    rows.push((
-        root.tr("m.status"),
-        match &rs.held {
+    let open = at_end(Button::new("rs-status-open", root.tr("rs.statusOpen")).small().quiet().icon_end("external").on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenAppeal { id: account_id.to_string() }))));
+    let status: AnyElement = match &rs.held {
             None => div().text_color(c(MUTED)).child(root.tr("vis.reading")).into_any_element(),
             Some(Err(_)) => div().flex().items_center().gap(px(10.)).child(dash()).child(open).into_any_element(),
             Some(Ok(None)) => div().flex().items_center().gap(px(10.)).child(badge(root.tr("rs.statusGood"), Tone::Ok)).child(open).into_any_element(),
@@ -1175,8 +1215,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                 .when_some(h.ends, |d, t| d.child(div().text_color(c(MUTED)).font_features(tnum()).child(root.i18n.tv("rs.statusEnds", &[("t", &crate::time::day_time(t))]))))
                 .child(open)
                 .into_any_element(),
-        },
-    ));
+    };
     // Email: what Roblox has, and Change (the new address and the password, filled from Bloxkeep when kept there).
     let kept_pw = viewer.is_some_and(|a| a.has_password);
     let mail_now = match &s.email {
@@ -1194,6 +1233,8 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
         None => dash(),
     };
     rows.push((
+        1,
+        "message",
         root.tr("rs.email"),
         if rs.mail_edit {
             div()
@@ -1223,19 +1264,21 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                 .gap(px(10.))
                 .child(mail_now)
                 .when(s.email.is_some(), |d| {
-                    d.child(Button::new("rs-mail-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(|r, _, window, cx| {
+                    d.child(at_end(Button::new("rs-mail-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(|r, _, window, cx| {
                         r.rset.mail_edit = true;
                         r.rset.pw_edit = false;
                         for b in [r.rs_mail_new.clone(), r.rs_pw_now.clone()] {
                             b.update(cx, |s, cx| s.set_value("", window, cx));
                         }
                         cx.notify();
-                    })))
+                    }))))
                 })
                 .into_any_element()
         },
     ));
     rows.push((
+        2,
+        "hash",
         root.tr("rs.phone"),
         match s.phone {
             Some(true) => badge(root.tr("rs.verified"), Tone::Ok).into_any_element(),
@@ -1244,6 +1287,8 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
         },
     ));
     rows.push((
+        21,
+        "calendar",
         root.tr("rs.birthday"),
         match s.birthday {
             Some(_) if root.hides_names() => badge(root.tr("rs.hidden"), Tone::Muted).into_any_element(),
@@ -1254,6 +1299,8 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
     ));
     if let Some(a) = rs.age.as_ref().filter(|a| !roblox::age_words(&a.group).is_empty()) {
         rows.push((
+            22,
+            "users",
             root.tr("rs.ageGroup"),
             div()
                 .flex()
@@ -1268,6 +1315,8 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
     let shown_name = viewer.map(|a| a.display_name.clone()).unwrap_or_default();
     let hidden = root.hides_names();
     rows.push((
+        20,
+        "user",
         root.tr("rs.displayName"),
         if rs.naming {
             div()
@@ -1288,16 +1337,16 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                 .items_center()
                 .gap(px(10.))
                 .child(if hidden { badge(root.tr("rs.hidden"), Tone::Muted).into_any_element() } else if shown_name.is_empty() { dash() } else { words(shown_name.clone()) })
-                .child(Button::new("rs-name-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(move |r, _, window, cx| {
+                .child(at_end(Button::new("rs-name-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(move |r, _, window, cx| {
                     r.rset.naming = true;
                     let n = fill.clone();
                     r.rs_name.update(cx, |s, cx| s.set_value(n, window, cx));
                     cx.notify();
-                })))
+                }))))
                 .into_any_element()
         },
     ));
-    rows.push((root.tr("rs.country"), s.country.clone().map(words).unwrap_or_else(dash)));
+    rows.push((23, "globe", root.tr("rs.country"), s.country.clone().map(words).unwrap_or_else(dash)));
     // Roblox's own look (Light, Dark…) and language, as its Settings › Account info has them.
     if let Some((now, kinds)) = rs.rtheme.as_ref().filter(|t| !t.1.is_empty()) {
         let mut seg = Segmented::new("rs-rtheme", now.clone());
@@ -1311,7 +1360,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
             let v = v.to_string();
             let _ = this.update(cx, |r, cx| set_rtheme(r, v, cx));
         });
-        rows.push((root.tr("rs.rtheme"), div().flex().child(seg).into_any_element()));
+        rows.push((25, "palette", root.tr("rs.rtheme"), div().flex().child(seg).into_any_element()));
     }
     if let Some((now, langs)) = rs.rlang.as_ref().filter(|l| !l.1.is_empty()) {
         let open = rs.lang_open;
@@ -1352,10 +1401,12 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                     .on_click(cx.listener(move |r, _, _, cx| set_rlang(r, code.clone(), cx))),
             );
         }
-        rows.push((root.tr("rs.rlang"), div().relative().flex().child(button).child(popup(PopAt::BelowRight(TOOL_H + 4.), "rs-rlang-pop", open, menu)).into_any_element()));
+        rows.push((24, "languages", root.tr("rs.rlang"), div().relative().flex().child(button).child(popup(PopAt::BelowRight(TOOL_H + 4.), "rs-rlang-pop", open, menu)).into_any_element()));
     }
     // Password: Change (the one now, filled from Bloxkeep when kept there, and the new one); saved in Bloxkeep too.
     rows.push((
+        3,
+        "lock",
         root.tr("rs.pw"),
         if rs.pw_edit {
             div()
@@ -1383,14 +1434,14 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                 .items_center()
                 .gap(px(10.))
                 .child(badge(root.tr(if kept_pw { "rs.pwSaved" } else { "rs.pwNotSaved" }), Tone::Muted))
-                .child(Button::new("rs-pw-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(|r, _, window, cx| {
+                .child(at_end(Button::new("rs-pw-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(|r, _, window, cx| {
                     r.rset.pw_edit = true;
                     r.rset.mail_edit = false;
                     for b in [r.rs_pw_now.clone(), r.rs_pw_new.clone()] {
                         b.update(cx, |s, cx| s.set_value("", window, cx));
                     }
                     cx.notify();
-                })))
+                }))))
                 .into_any_element()
         },
     ));
@@ -1452,7 +1503,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                     })))),
             );
         }
-        rows.push((root.tr("rs.ts"), col.into_any_element()));
+        rows.push((4, "shieldCheck", root.tr("rs.ts"), col.into_any_element()));
     }
     // Social links on the profile: the ones set, and Change (a box for each; an empty box takes that link off).
     if let Some(Ok(l)) = &rs.links {
@@ -1482,20 +1533,22 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                 .items_center()
                 .gap(px(10.))
                 .child(if set.is_empty() { div().text_color(c(MUTED)).child(root.tr("rs.linksNone")).into_any_element() } else { words(set.iter().map(|(k, _)| root.tr(k)).collect::<Vec<_>>().join(", ")) })
-                .child(Button::new("rs-links-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(move |r, _, window, cx| {
+                .child(at_end(Button::new("rs-links-edit", root.tr("rs.change")).small().quiet().icon("edit").on_click(cx.listener(move |r, _, window, cx| {
                     r.rset.links_edit = true;
                     for (i, v) in fill.iter().enumerate() {
                         let v = v.clone();
                         r.rs_links[i].update(cx, |s, cx| s.set_value(v, window, cx));
                     }
                     cx.notify();
-                })))
+                }))))
                 .into_any_element()
         };
-        rows.push((root.tr("rs.links"), value));
+        rows.push((26, "link", root.tr("rs.links"), value));
     }
     // Voice chat: on, off (why), or locked: how long is left and when it ends, or for good.
     rows.push((
+        27,
+        "volume",
         root.tr("rs.voice"),
         match &s.voice {
             None => dash(),
@@ -1520,6 +1573,8 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
     // The account PIN: off, locked, or unlocked and for how long (Lock locks it again).
     if let Some(p) = rs.pin {
         rows.push((
+            5,
+            "key",
             root.tr("rs.pin"),
             match pin_left(rs) {
                 _ if !p.on => badge(root.tr("rs.pinOff"), Tone::Muted).into_any_element(),
@@ -1529,7 +1584,7 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
                     .items_center()
                     .gap(px(10.))
                     .child(badge(root.i18n.tv("rs.pinOpen", &[("t", &left(root, l))]), Tone::Ok))
-                    .child(Button::new("rs-pin-lock", root.tr("rs.pinLock")).small().quiet().icon("lock").on_click(cx.listener(|r, _, _, cx| lock_pin(r, cx))))
+                    .child(at_end(Button::new("rs-pin-lock", root.tr("rs.pinLock")).small().quiet().icon("lock").on_click(cx.listener(|r, _, _, cx| lock_pin(r, cx)))))
                     .into_any_element(),
             },
         ));
@@ -1538,10 +1593,21 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
         let user = Some(a.username.as_str()).filter(|u| !u.is_empty()).map(|u| format!("@{u}"));
         let (presence, tone) = roblox_presence(a);
         let said = vec![(user.unwrap_or_else(|| root.tr("rs.account")), None), (root.tr(presence), Some(c(tone)))];
-        div().px(px(20.)).pt(px(18.)).pb(px(16.)).border_b_1().border_color(c(LINE)).child(group_head(avatar(a, GROUP_PIC, RAISED, cx), label(a), facts(said)))
+        // (Its standing with Roblox beside its name, under it where the room is narrow.)
+        surface().px(px(20.)).py(px(18.)).flex().flex_wrap().items_center().gap_x(px(20.)).gap_y(px(12.))
+            .child(div().flex_1().min_w(px(240.)).child(group_head(avatar(a, 56., RAISED, cx), label(a), facts(said))))
+            .child(div().flex_none().flex().items_center().gap(px(12.)).child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("m.status"))).child(status))
     });
-    let account = surface().overflow_hidden().flex().flex_col().children(who)
-        .child(div().flex().flex_col().children(rows.into_iter().enumerate().map(|(i, (k, v))| row(i, k, v))));
+    rows.sort_by_key(|r| r.0);
+    let known = rows.split_off(rows.partition_point(|r| r.0 < 20));
+    let card_of = |rows: Vec<(u8, &str, String, AnyElement)>| surface().overflow_hidden().flex().flex_col().children(rows.into_iter().enumerate().map(|(i, (_, mark, k, v))| row(i, mark, k, v)));
+    let account = div()
+        .flex()
+        .flex_col()
+        .gap(px(SECTION_GAP))
+        .children(who)
+        .child(section(root.tr("set.g.security"), card_of(rows)))
+        .child(section(root.tr("rs.web.info"), card_of(known)));
 
     let busy = rs.saving.is_some();
     let trades = trades_card(root, s.trade_privacy.as_deref(), s.trade_value.as_deref(), busy, set_trade, cx);
@@ -1611,15 +1677,9 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
 
     // The rest is Roblox's own page, in the account's website window.
     let id = viewer.map(|a| a.id.clone()).unwrap_or_default();
-    let more = surface()
-        .px(px(20.))
-        .py(px(16.))
-        .flex()
-        .items_center()
-        .gap(px(14.))
-        .child(div().flex_none().child(icon("shield", 19., c(TEXT_2))))
-        .child(title(root.tr("rs.more"), Some(root.tr("rs.moreSub"))))
-        .child(Button::new("rs-web", root.tr("rs.open")).icon("external").small().on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenWebsite { page: "settings".into(), place_id: 0, id: id.to_string() }))));
+    let more = web_card("rs-web", ("shield", ONLINE), root.tr("rs.more"), root.tr("rs.moreSub"))
+        .w_full()
+        .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenWebsite { page: "settings".into(), place_id: 0, id: id.to_string() })));
 
     // The part picked: its head, its card, and what goes with it (About me with the account, the blocked people with
     // privacy).
@@ -1630,38 +1690,64 @@ fn filled(root: &Root, s: &AccountSettings, viewer: Option<&crate::shell::Accoun
         Part::Privacy => inner.child(privacy).child(section(root.tr("rs.morePrivacy"), more_card(root, busy, cx))).child(section(root.tr("rs.maturity"), maturity)).child(section(root.tr("blk.title"), blocked_card(root, cx))),
         Part::Places => inner.child(places_card(root, cx)),
         Part::Trades => inner.child(trades),
-        Part::More => inner.child(more).child(section(root.tr("rs.web"), web_pages(root, viewer, cx))),
+        Part::More => inner.child(more).child(section(root.tr("rs.web"), web_pages(root, viewer, room, cx))),
     };
     crate::scrolled::body("rs-body", inner)
 }
 
 /// Roblox's own pages for what it does only there (buying Robux, Premium, redeeming a gift card or promo code, a
 /// parent's controls…), each opened in the account's website window, signed in as it.
-fn web_pages(root: &Root, viewer: Option<&crate::shell::AccountDto>, cx: &mut Context<Root>) -> Div {
-    const PAGES: [(&str, &str); 9] = [
-        ("robux", "robux"),
-        ("premium", "robloxPlus"),
-        ("redeem", "gift"),
-        ("subscriptions", "calendar"),
-        ("billing", "tag"),
-        ("parental", "users"),
-        ("notifications", "bell"),
-        ("appPermissions", "key"),
-        ("info", "user"),
+fn web_pages(root: &Root, viewer: Option<&crate::shell::AccountDto>, room: f32, cx: &mut Context<Root>) -> Div {
+    const PAGES: [(&str, &str, u32); 9] = [
+        ("robux", "robux", OK),
+        ("premium", "robloxPlus", FACE),
+        ("redeem", "gift", WARN),
+        ("subscriptions", "calendar", ONLINE),
+        ("billing", "tag", TEXT_2),
+        ("parental", "users", ONLINE),
+        ("notifications", "bell", FACE),
+        ("appPermissions", "key", TEXT_2),
+        ("info", "user", TEXT_2),
     ];
     let id = viewer.map(|a| a.id.clone()).unwrap_or_default();
-    surface().flex().flex_col().children(PAGES.iter().enumerate().map(|(i, (page, mark))| {
-        let (id, page) = (id.clone(), page.to_string());
-        let open = Button::new(("rs-web-page", i), root.tr("rs.open")).icon("external").small().on_click(cx.listener(move |r, _, _, _| {
-            r.send(Cmd::OpenWebsite { page: page.clone(), place_id: 0, id: id.clone() })
-        }));
-        place_row(i, mark, root.tr(&format!("rs.web.{}", PAGES[i].0)), (root.tr(&format!("rs.web.{}Sub", PAGES[i].0)), None), Some(open.into_any_element()))
+    // (One to a line in a narrow window: lower, as their words take one line there.)
+    let (cols, w) = grid_fit(room, 270., 12.);
+    let (tall, gap) = if cols == 1 { (62., 8.) } else { (78., 12.) };
+    grid(gap).children(PAGES.into_iter().enumerate().map(|(i, (page, mark, tone))| {
+        let id = id.clone();
+        web_card(("rs-web-page", i), (mark, tone), root.tr(&format!("rs.web.{page}")), root.tr(&format!("rs.web.{page}Sub")))
+            .w(px(w))
+            .h(px(tall))
+            .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenWebsite { page: page.to_string(), place_id: 0, id: id.clone() })))
     }))
 }
 
-/// A place's row: its mark, what it is over where and when (the place cut short when long, never the time), and what
+/// A page of Roblox's website as a card: the whole of it opens the page.
+fn web_card(id: impl Into<ElementId>, (mark, tone): (&str, u32), what: String, sub: String) -> Hot {
+    card(id)
+        .h(px(78.))
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .cursor_pointer()
+        .child(super::release_notes::tile(mark, tone, 38.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().truncate().text_size(px(T_L)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).child(what))
+                .child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).line_clamp(2).child(sub)),
+        )
+        .child(icon("external", 14., c(DIM)))
+}
+
+/// A place's row: its mark in its colour, what it is over where and when (the place cut short when long, never the time), and what
 /// can be done to it.
-fn place_row(i: usize, mark: &'static str, what: String, sub: (String, Option<String>), end: Option<AnyElement>) -> AnyElement {
+fn place_row(i: usize, (mark, tone): (&str, u32), what: String, sub: (String, Option<String>), end: Option<AnyElement>) -> AnyElement {
     let (at, when) = sub;
     div()
         .min_h(px(62.))
@@ -1671,7 +1757,7 @@ fn place_row(i: usize, mark: &'static str, what: String, sub: (String, Option<St
         .items_center()
         .gap(px(14.))
         .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
-        .child(div().flex_none().child(icon(mark, 19., c(TEXT_2))))
+        .child(super::release_notes::tile(mark, tone, 36.))
         .child(
             div()
                 .flex_1()
@@ -1755,7 +1841,7 @@ fn violations_card(root: &Root, cx: &mut Context<Root>) -> Div {
                 }
                 Some(d.into_any_element())
             });
-            place_row(i, mark, root.tr(&format!("rs.vk.{}", v.kind)), (sub.join(", "), None), end)
+            place_row(i, (mark, if v.state == "accepted" || v.state == "inactive" { TEXT_2 } else { BAD }), root.tr(&format!("rs.vk.{}", v.kind)), (sub.join(", "), None), end)
         })
         .collect();
     if list.len() > 5 {
@@ -1981,7 +2067,7 @@ fn places_card(root: &Root, cx: &mut Context<Root>) -> Div {
     let mut rows: Vec<AnyElement> = Vec::new();
     if let Some(t) = &p.this {
         let sub = (place(root, t), (p.here > 0).then(|| root.i18n.tn("rs.thisWindows", p.here as i64, &[])));
-        rows.push(place_row(rows.len(), "monitor", root.tr("rs.thisDevice"), sub, Some(badge(root.tr("rs.inUse"), Tone::Ok).into_any_element())));
+        rows.push(place_row(rows.len(), ("monitor", OK), root.tr("rs.thisDevice"), sub, Some(badge(root.tr("rs.inUse"), Tone::Ok).into_any_element())));
     }
     let shown = if rs.places_all { p.known.len() } else { p.known.len().min(10) };
     for (i, s) in p.known.iter().take(shown).enumerate() {
@@ -1995,8 +2081,8 @@ fn places_card(root: &Root, cx: &mut Context<Root>) -> Div {
             .quiet()
             .disabled(leaving)
             .on_click(cx.listener(move |r, _, window, cx| log_out(r, vec![token.clone()], title.clone(), text.clone(), window, cx)));
-        let end = div().flex().items_center().gap(px(10.)).when(s.trusted, |d| d.child(badge(root.tr("rs.trusted"), Tone::Muted))).child(out);
-        rows.push(place_row(rows.len(), device_mark(s), what, sub, Some(end.into_any_element())));
+        let end = div().flex().items_center().gap(px(10.)).when(s.trusted, |d| d.child(badge(root.tr("rs.trusted"), Tone::Muted))).child(at_end(out));
+        rows.push(place_row(rows.len(), (device_mark(s), TEXT_2), what, sub, Some(end.into_any_element())));
     }
     // Show more, and once all are out Show less (it folds back to the first 10).
     if p.known.len() > 10 {
@@ -2022,7 +2108,7 @@ fn places_card(root: &Root, cx: &mut Context<Root>) -> Div {
             .quiet()
             .disabled(leaving)
             .on_click(cx.listener(move |r, _, window, cx| log_out(r, tokens.clone(), title.clone(), text.clone(), window, cx)));
-        rows.push(place_row(rows.len(), "monitor", root.i18n.tn("rs.unknownCount", n as i64, &[]), (root.tr("rs.unknownSub"), None), Some(out.into_any_element())));
+        rows.push(place_row(rows.len(), ("history", TEXT_2), root.i18n.tn("rs.unknownCount", n as i64, &[]), (root.tr("rs.unknownSub"), None), Some(at_end(out).into_any_element())));
     }
     let others: Vec<String> = p.known.iter().chain(&p.unknown).map(|s| s.token.clone()).collect();
     if rows.is_empty() {
@@ -2063,16 +2149,12 @@ pub(super) type Pick = fn(&mut Root, bool, String, &mut Context<Root>);
 pub(super) fn trades_card(root: &Root, privacy: Option<&str>, value: Option<&str>, busy: bool, pick: Pick, cx: &mut Context<Root>) -> Div {
     let choice = |is_privacy: bool| {
         let (list, at): (&[(&str, i64)], Option<&str>) = if is_privacy { (&TRADE_PRIVACY, privacy) } else { (&TRADE_VALUE, value) };
-        let mut seg = Segmented::new(if is_privacy { "rs-tp" } else { "rs-tv" }, at.unwrap_or_default().to_string());
-        for (name, _) in list {
-            seg = seg.item(*name, root.tr(&format!("{}.{name}", if is_privacy { "rs.tp" } else { "rs.tv" })));
-        }
+        let items = list.iter().map(|(name, _)| (name.to_string(), root.tr(&format!("{}.{name}", if is_privacy { "rs.tp" } else { "rs.tv" })))).collect();
         let this = cx.entity().downgrade();
-        seg.on_select(move |v, _, cx| {
+        choices(if is_privacy { "rs-tp" } else { "rs-tv" }, at.unwrap_or_default(), items, move |name, cx| {
             if busy {
                 return;
             }
-            let name = v.to_string();
             let _ = this.update(cx, |r, cx| pick(r, is_privacy, name, cx));
         })
     };
@@ -2080,8 +2162,8 @@ pub(super) fn trades_card(root: &Root, privacy: Option<&str>, value: Option<&str
         .overflow_hidden()
         .flex()
         .flex_col()
-        .child(div().px(px(20.)).pt(px(16.)).pb(px(18.)).flex().flex_col().gap(px(12.)).child(title(root.tr("rs.tradeWho"), None)).child(div().flex().child(choice(true))))
-        .child(div().px(px(20.)).pt(px(16.)).pb(px(18.)).border_t_1().border_color(c(LINE)).flex().flex_col().gap(px(12.)).child(title(root.tr("rs.tradeValue"), Some(root.tr("rs.tradeValueSub")))).child(div().flex().child(choice(false))))
+        .child(choice_row(0, ("repeat", ONLINE), root.tr("rs.tradeWho"), None, choice(true)))
+        .child(choice_row(1, ("sliders", WARN), root.tr("rs.tradeValue"), Some(root.tr("rs.tradeValueSub")), choice(false)))
 }
 
 /// Privacy: who sees it online and who may join it, with the choices Roblox offers this account (None while read,
@@ -2089,16 +2171,12 @@ pub(super) fn trades_card(root: &Root, privacy: Option<&str>, value: Option<&str
 /// was picked, and read as if it were).
 pub(super) fn privacy_card(root: &Root, vis: Option<(Option<&roblox::Choice>, Option<&roblox::Choice>)>, failed: Option<&str>, busy: bool, pick: Pick, cx: &mut Context<Root>) -> Div {
     let seen = |online: bool, choice: &roblox::Choice| {
-        let mut seg = Segmented::new(if online { "rs-online" } else { "rs-join" }, choice.now.clone());
-        for v in &choice.options {
-            seg = seg.item(v.clone(), vis_word(root, v));
-        }
+        let items = choice.options.iter().map(|v| (v.clone(), vis_word(root, v))).collect();
         let this = cx.entity().downgrade();
-        seg.on_select(move |v, _, cx| {
+        choices(if online { "rs-online" } else { "rs-join" }, &choice.now, items, move |v, cx| {
             if busy {
                 return;
             }
-            let v = v.to_string();
             let _ = this.update(cx, |r, cx| pick(r, online, v, cx));
         })
     };
@@ -2114,18 +2192,7 @@ pub(super) fn privacy_card(root: &Root, vis: Option<(Option<&roblox::Choice>, Op
                 .into_iter()
                 .filter_map(|(o, c)| c.filter(|c| !c.options.is_empty()).map(|c| (o, c)))
                 .enumerate()
-                .map(|(i, (o, ch))| {
-                    div()
-                        .px(px(20.))
-                        .pt(px(16.))
-                        .pb(px(18.))
-                        .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .child(title(root.tr(if o { "rs.online" } else { "rs.join" }), means(o, &ch.now)))
-                        .child(div().flex().flex_wrap().child(seen(o, ch)))
-                })
+                .map(|(i, (o, ch))| choice_row(i, if o { ("eye", OK) } else { ("userGo", ONLINE) }, root.tr(if o { "rs.online" } else { "rs.join" }), means(o, &ch.now), seen(o, ch)))
                 .collect();
             if rows.is_empty() { d.child(note(root.tr("rs.visNone"))) } else { d.children(rows) }
         }
@@ -2148,16 +2215,12 @@ fn maturity_card(root: &Root, busy: bool, viewer: Option<&crate::shell::AccountD
     if m.local {
         return card.child(note(root.tr("rs.matLocal")));
     }
-    let mut seg = Segmented::new("rs-maturity", m.now.clone());
-    for (v, _) in &m.options {
-        seg = seg.item(v.clone(), root.tr(&format!("rs.mat.{v}")));
-    }
+    let items = m.options.iter().map(|(v, _)| (v.clone(), root.tr(&format!("rs.mat.{v}")))).collect();
     let this = cx.entity().downgrade();
-    let seg = seg.on_select(move |v, _, cx| {
+    let seg = choices("rs-maturity", &m.now, items, move |v, cx| {
         if busy {
             return;
         }
-        let v = v.to_string();
         let _ = this.update(cx, |r, cx| set_maturity(r, v, cx));
     });
     let means = format!("rs.matIs.{}", m.now);
@@ -2175,18 +2238,9 @@ fn maturity_card(root: &Root, busy: bool, viewer: Option<&crate::shell::AccountD
             .child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(18.)).text_color(c(WARN)).child(words))
             .child(Button::new("rs-mat-verify", root.tr("rs.verify")).small().icon("external").on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenWebsite { page: "settings".into(), place_id: 0, id: id.to_string() }))))
     });
-    card.child(
-        div()
-            .px(px(20.))
-            .pt(px(16.))
-            .pb(px(18.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(title(root.tr("rs.matLevel"), Some(root.tr("rs.maturitySub"))))
-            .child(div().flex().flex_wrap().child(seg))
-            .when(root.i18n.has(&means), |d| d.child(div().text_size(px(T_M)).line_height(px(18.)).text_color(c(TEXT_2)).child(root.tr(&means)))),
-    )
+    card.child(choice_row(0, ("shieldCheck", OK), root.tr("rs.matLevel"), Some(root.tr("rs.maturitySub")), seg))
+        // (What the level picked may hold, from the words' own edge.)
+        .when(root.i18n.has(&means), |d| d.child(div().pl(px(70.)).pr(px(20.)).pb(px(16.)).text_size(px(T_M)).line_height(px(18.)).text_color(c(TEXT_2)).child(root.tr(&means))))
     .children(gate)
 }
 

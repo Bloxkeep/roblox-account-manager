@@ -423,35 +423,66 @@ fn filter_row(root: &Root, k: &Known, cx: &mut Context<Root>) -> Div {
         game = game.child(popup(PopAt::BelowRight(40.), "find-game-pop", open, menu));
     }
     let fresh_on = root.find.fresh;
-    let fresh = tool("find-fresh", None, fresh_on)
-        .child(div().relative().w(px(30.)).h(px(18.)).flex_none().rounded_full().bg(if fresh_on { c(FACE) } else { c(RAISED_2) }).child(
-            div().absolute().top(px(3.)).left(px(if fresh_on { 15. } else { 3. })).size(px(12.)).rounded_full().bg(c(WHITE)),
-        ))
-        .child(root.tr("find.fresh"))
-        .on_click(cx.listener(|r, _, _, cx| {
-            r.find.fresh = !r.find.fresh;
-            r.find.page = 0;
-            cx.notify();
-        }));
-    let any = root.find.game.is_some() || root.find.fresh || root.find.q.as_ref().is_some_and(|e| !input_text(e, cx).trim().is_empty());
-    let clear = any.then(|| {
-        tool("find-clear", None, false).child(root.tr("find.clear")).on_click(cx.listener(|r, _, window, cx| {
-            r.find.game = None;
-            r.find.fresh = false;
-            r.find.picked = None;
-            r.find.page = 0;
-            restart_graph(r);
-            if let Some(e) = r.find.q.clone() {
-                e.update(cx, |s, cx| s.set_value("", window, cx));
-            }
-            cx.notify();
+    let turn = |r: &mut Root, cx: &mut Context<Root>| {
+        r.find.fresh = !r.find.fresh;
+        r.find.page = 0;
+        cx.notify();
+    };
+    let this = cx.entity().downgrade();
+    let fresh = div()
+        .h(px(H_L))
+        .px(px(6.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .child(Switch::new("find-fresh", fresh_on).small().on_toggle(move |_, _, cx| {
+            let _ = this.update(cx, turn);
         }))
-    });
+        .child(
+            div()
+                .id("find-fresh-words")
+                .cursor_pointer()
+                .text_size(px(T_M))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c(if fresh_on { TEXT } else { TEXT_2 }))
+                .child(root.tr("find.fresh"))
+                .on_click(cx.listener(move |r, _, _, cx| turn(r, cx))),
+        );
+    let any = root.find.game.is_some() || root.find.fresh || root.find.q.as_ref().is_some_and(|e| !input_text(e, cx).trim().is_empty());
+    let clear = any.then(|| tool("find-clear", Some("x"), false).child(root.tr("find.clear")).on_click(cx.listener(|r, _, window, cx| clear_all(r, window, cx))));
     div().flex().flex_wrap().items_center().gap(px(8.)).children(search).child(game).child(fresh).children(clear)
 }
 
+/// Every filter off, the words typed emptied.
+fn clear_all(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    r.find.game = None;
+    r.find.fresh = false;
+    r.find.picked = None;
+    r.find.page = 0;
+    restart_graph(r);
+    if let Some(e) = r.find.q.clone() {
+        e.update(cx, |s, cx| s.set_value("", window, cx));
+    }
+    cx.notify();
+}
+
+/// Nothing fits the filters: said in the middle, with the way back to everything.
+fn no_match(root: &Root, cx: &mut Context<Root>) -> Div {
+    div().py(px(56.)).flex().justify_center().child(note_ground(
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(14.))
+            .child(crate::pages::release_notes::tile("search", TEXT_2, 48.))
+            .child(div().max_w(px(420.)).text_center().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(root.tr("find.noMatch")))
+            .child(Button::new("find-clear-none", root.tr("find.clear")).small().on_click(cx.listener(|r, _, window, cx| clear_all(r, window, cx)))),
+    ))
+}
+
 fn group_label(text: String) -> Div {
-    div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(DIM)).child(text)
+    div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(text)
 }
 
 fn result_row(id: impl Into<ElementId>) -> Hot {
@@ -519,17 +550,61 @@ fn results(root: &Root, k: &Known, items: Vec<Cow<Held>>, q: &str, bag_users: &H
         in_list = true;
         list = list.child(group_label(root.tr("find.items")));
         // (The same name in two games: the game under each tells them apart.)
+        // The columns: the thing, its kinds, who carries it, how many. A narrow page drops the kinds, then the faces.
+        const FACES: usize = 5;
+        let (kinds_w, faces_w) = (if w >= 900. { (w * 0.26).min(340.) } else { 0. }, if w >= 620. { 150. } else { 0. });
+        let vault: HashMap<i64, &crate::shell::AccountDto> = if faces_w > 0. { root.accounts().iter().map(|v| (farm::user_of(v), v)).collect() } else { HashMap::new() };
         for (i, h) in shown.iter().enumerate() {
-            let pic = pic_of(h, &urls, &shared, 36., cx);
+            let pic = pic_of(h, &urls, &shared, 40., cx);
             let g = k.game(&h.game);
-            let game_line = div().flex().items_center().gap(px(5.)).text_size(px(T_XS)).text_color(c(MUTED)).child(game_pic(g, 14., cx)).child(div().truncate().child(k.game_name(&h.game)));
+            let game_line = div().flex().items_center().gap(px(5.)).text_size(px(T_S)).text_color(c(MUTED)).child(game_pic(g, 14., cx)).child(div().min_w_0().truncate().child(k.game_name(&h.game)));
             let key = (h.game.clone(), h.kind.clone());
+            let kinds = (kinds_w > 0.).then(|| div().w(px(kinds_w)).flex_none().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(variants_words(&all_variants(h))));
+            let faces = (faces_w > 0.).then(|| {
+                let mine: Vec<&&crate::shell::AccountDto> = h.owners.iter().filter_map(|o| vault.get(&o.user)).take(FACES).collect();
+                let more = h.owners.len() - mine.len();
+                div()
+                    .w(px(faces_w))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .children(mine.into_iter().enumerate().map(|(n, v)| div().when(n > 0, |d| d.ml(px(-8.))).child(acc::stacked(v, 26., RAISED, cx))).collect::<Vec<_>>())
+                    .when(more > 0, |d| d.child(div().ml(px(6.)).text_size(px(T_S)).font_weight(FontWeight::MEDIUM).text_color(c(MUTED)).font_features(tnum()).child(format!("+{more}"))))
+            });
             list = list.child(
                 result_row(("find-item", i))
-                    .child(thing_pic(pic, 36., false))
-                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(kind_words(&h.kind))).child(game_line))
-                    .children(h.grade.as_ref().map(|(g, _)| tint_pill(g.clone(), FACE)))
-                    .child(div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(root.i18n.tv("find.countLine", &[("k", &thousands(h.count as i64)), ("n", &h.owners.len().to_string())])))
+                    .h(px(60.))
+                    .child(thing_pic(pic, 40., false))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(div().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(kind_words(&h.kind)))
+                                    .children(h.grade.as_ref().map(|(g, _)| tint_pill(g.clone(), FACE).h(px(20.)))),
+                            )
+                            .child(game_line),
+                    )
+                    .children(kinds)
+                    .children(faces)
+                    .child(
+                        div()
+                            .w(px(130.))
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap(px(1.))
+                            .child(div().text_size(px(T_SEC)).line_height(px(21.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(h.count as i64)))
+                            .child(div().max_w_full().truncate().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(root.i18n.tv("gs.accountsN", &[("n", &h.owners.len().to_string())]))),
+                    )
                     .on_click(cx.listener(move |r, _, window, cx| open_item(r, key.clone(), window, cx))),
             );
         }
@@ -594,8 +669,7 @@ fn results(root: &Root, k: &Known, items: Vec<Cow<Held>>, q: &str, bag_users: &H
         }
     }
     if !any {
-        in_list = true;
-        list = list.child(div().px(px(10.)).py(px(14.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("find.noMatch")));
+        return no_match(root, cx);
     }
     let pager = crate::pages::pager(root, "find-pager", page, per, items.len(), false, false, |r: &mut Root, p, cx| {
         r.find.page = p;
@@ -672,17 +746,19 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
         let playing = k.playing.contains(&(h.game.clone(), u));
         let face = root.accounts().iter().find(|v| farm::user_of(v) == u).map(|v| acc::stacked(v, 34., RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 34.).into_any_element());
         let key = h.game.clone();
+        // (The state under the time: side by side the column cut the pill.)
         let when = div()
             .flex()
-            .items_center()
-            .gap(px(8.))
+            .flex_col()
+            .items_start()
+            .gap(px(3.))
             .text_size(px(T_S))
-            .child(div().flex_none().child(crate::time::ago(now - o.at, &root.i18n)))
+            .child(div().max_w_full().truncate().child(crate::time::ago(now - o.at, &root.i18n)))
             .when(playing, |d| d.child(tint_pill(root.tr("find.playing"), OK)))
             .when(!playing && now - o.at > OLD, |d| d.child(tint_pill(root.tr("find.old"), WARN)));
         table = table.child(
             div()
-                .h(px(56.))
+                .h(px(60.))
                 .flex()
                 .items_center()
                 .border_t_1()
@@ -732,7 +808,7 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
     });
 
     // (On a block of its own like every page's: words laid straight on a theme's picture are lost in it.)
-    let left = surface().flex_1().min_w_0().p(px(18.)).flex().flex_col().gap(px(12.)).child(crumbs).child(totals).child(table).children(note);
+    let left = block_of(R_L, c(RAISED)).flex_1().min_w_0().p(px(18.)).flex().flex_col().gap(px(12.)).child(crumbs).child(totals).child(table).children(note);
 
     let detail = item_detail(root, k, h, now, cx);
 
@@ -801,7 +877,7 @@ const ROW: f32 = 80.;
 const COL_GAP: f32 = 120.;
 const PAD: f32 = 24.;
 /// The window's height the graph doesn't get: the title bar, the page's head, its filters, the path and the buttons.
-const GRAPH_CHROME: f32 = 330.;
+const GRAPH_CHROME: f32 = 392.;
 const ZOOM_MIN: f32 = 0.25;
 const ZOOM_MAX: f32 = 2.5;
 /// The graph's block's padding.
@@ -976,7 +1052,7 @@ fn edge_label(text: String, x: f32, y: f32, w: f32, z: f32) -> Div {
 #[allow(clippy::too_many_arguments)]
 fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Context<Root>) -> Div {
     let Some(centre) = centre(root, all) else {
-        return div().pt(px(40.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("find.noMatch"));
+        return no_match(root, cx);
     };
     let side = w >= SIDE_FROM;
     let room = if side { w - SIDE_W - 20. } else { w };
@@ -1247,7 +1323,7 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
         }));
     // (The path, the graph, its buttons and note on one block like every page's: laid straight on a theme's picture
     // the lines and words were lost in it.)
-    let left_col = surface().w(px(room)).flex_none().min_w_0().p(px(GRAPH_PAD)).flex().flex_col().gap(px(12.)).child(crumbs).child(board).child(controls);
+    let left_col = block_of(R_L, c(RAISED)).w(px(room)).flex_none().min_w_0().p(px(GRAPH_PAD)).flex().flex_col().gap(px(12.)).child(crumbs).child(board).child(controls);
     let detail = node_detail(root, k, all, &sel, &centre, now, cx);
     if side {
         div().flex().gap(px(20.)).items_start().child(left_col).child(block_of(R_L, c(RAISED)).w(px(SIDE_W)).flex_none().p(px(18.)).child(detail))

@@ -269,7 +269,7 @@ pub(crate) fn open(root: &mut Root, id: String, window: &mut Window, cx: &mut Co
                 .overflow_hidden()
                 .bg(c(RAISED_2))
                 .child(img(src).size_full().object_fit(ObjectFit::Cover)),
-            None => crate::kit::face(&name, None, 52.),
+            None => super::letter_tile(&name, &a.id, 52.),
         };
         let sub = if hidden {
             String::new()
@@ -281,7 +281,7 @@ pub(crate) fn open(root: &mut Root, id: String, window: &mut Window, cx: &mut Co
             if a.user_id > 0 {
                 parts.push(format!("ID {}", a.user_id));
             }
-            parts.join("   ·   ")
+            parts.join("    ")
         };
         let head = div()
             .w_full()
@@ -719,7 +719,7 @@ fn checks_card(r: &Root, a: &AccountDto, s: &Snapshot, inline: bool) -> Div {
     let standing = match &data.standing {
         Some((kind, until)) if !kind.is_empty() => {
             let suffix = until
-                .map(|t| format!(" · {}", r.i18n.tv("rs.statusEnds", &[("t", &crate::time::day_time(t))])))
+                .map(|t| format!(", {}", r.i18n.tv("rs.statusEnds", &[("t", &crate::time::day_time(t))])))
                 .unwrap_or_default();
             format!("{kind}{suffix}")
         }
@@ -861,7 +861,7 @@ fn report(r: &Root, a: &AccountDto, s: &Snapshot, this: &WeakEntity<Root>, inlin
             let age = r
                 .i18n
                 .tv("rc.s.cal.days", &[("n", &thousands((crate::time::now_secs() - t).max(0) / 86_400))]);
-            let separator = if inline { "\n" } else { "  ·  " };
+            let separator = if inline { "\n" } else { ", " };
             format!("{}  {}{separator}{age}", r.tr("tabs.vngJoined"), stamp(t))
         });
         let mut more = div().w_full().flex().flex_col().gap(px(4.)).child(

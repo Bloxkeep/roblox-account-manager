@@ -525,6 +525,8 @@ impl Tray {
         };
 
         let tile = |id: &'static str, name: &'static str, label: String, primary: bool| {
+            // (One long word, as German has, a size smaller: it broke in its middle.)
+            let long = label.split_whitespace().any(|w| w.chars().count() > 12);
             div()
                 .id(id)
                 .flex_1()
@@ -535,7 +537,7 @@ impl Tray {
                 .gap(px(6.))
                 .pt(px(12.))
                 .pb(px(10.))
-                .px(px(6.))
+                .px(px(2.))
                 .rounded(px(R_L))
                 .cursor_pointer()
                 .bg(if primary { c(FACE) } else { c(RAISED) })
@@ -543,7 +545,8 @@ impl Tray {
                 .hover(move |d| d.bg(if primary { c(FACE_HI) } else { c(RAISED_2) }))
                 .text_color(if primary { c(INK) } else { c(TEXT) })
                 .child(icon(name, 20., if primary { c(INK) } else { c(TEXT_2) }))
-                .child(div().max_w_full().truncate().font_weight(FontWeight::SEMIBOLD).child(label))
+                // (Whole, on two lines when it is long: a tile a third of the panel wide cut "Sign-in window" short.)
+                .child(div().w_full().text_center().text_size(px(if long { T_XS } else { T_S })).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).child(label))
         };
         let new_tip: SharedString = self.t("tray.newTip").into();
         let tiles = div()

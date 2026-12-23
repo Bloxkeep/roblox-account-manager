@@ -1,5 +1,9 @@
 {
  "words": {
+  "rbx.earned": "Recebido",
+  "rbx.spent": "Gasto",
+  "rbx.all": "Tudo",
+  "rx.top-earning": "Maior faturamento",
   "gs.bagScope": "Só aparecem os itens detectados na mochila ou na mão. Pode haver outros no depósito.",
   "gs.onScreen": "Em {screen}",
   "gs.onScreenN": "{n} em {screen}",
@@ -2787,6 +2791,7 @@
   "mon.load.busy": "Ocupado",
   "mon.load.easy": "Tranquilo",
   "mon.load.first": "{by} acaba primeiro",
+  "mon.load.moreGames": "mais {n} jogos",
   "mon.load.full": "Perto do limite",
   "mon.load.head": "Janelas do Roblox",
   "mon.load.pc": "O PC todo: CPU {cpu}, RAM {ram}",

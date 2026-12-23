@@ -1,7 +1,6 @@
 // ───────────────────────── the windows: lanes and their tiles ─────────────────────────
 use super::*;
-/// A window in trouble: dropped, held by Roblox's bot check, signed out in its window. It stands on a red base, its
-/// state in words on it.
+/// A window in trouble: dropped, held by Roblox's bot check, signed out in its window. Its tile's ground is tinted red.
 pub(super) fn trouble(a: &AccountDto) -> bool {
     !foreign(a) && (is_kicked(a) || held(a) || (is_local(a) && conn(a) == "signedout"))
 }
@@ -186,8 +185,6 @@ pub(super) fn lane(root: &Root, i: usize, l: Lane, col_w: f32, span: usize, line
         .map(|a| {
             let base = if root.selected.contains(&id_of(a)) {
                 c(FACE_BASE)
-            } else if trouble(a) {
-                bad_base()
             } else {
                 game_base
             };
@@ -258,13 +255,12 @@ pub(super) fn still_of(_h: &str, _cx: &mut Context<Root>) -> Option<std::sync::A
     SHOT.with(Clone::clone)
 }
 
-/// The lines of facts a tile has under its state: its chips and Robux, its note.
+/// The lines of facts a tile has under its name: one, when it has any (its chips, its note, its Robux).
 pub(super) fn tile_lines(root: &Root, a: &AccountDto) -> usize {
     if foreign(a) {
         return 0;
     }
-    let chips = !tags_of(root, a).is_empty() || old_build(a) || fps_limit(a).is_some() || robux_of(a).is_some();
-    chips as usize + note_of(a).is_some() as usize
+    (!tags_of(root, a).is_empty() || old_build(a) || fps_limit(a).is_some() || robux_of(a).is_some() || note_of(a).is_some()) as usize
 }
 
 /// `lines`: the most lines of facts a tile on the page has (`tile_lines`), so all of them are one height.
@@ -279,12 +275,12 @@ pub(super) const SRV_TONES: [u32; 4] = [0x60a5fa, 0xf472b6, 0x34d399, 0xfbbf24];
 
 /// One Roblox window. Its picture first, across the top at 16:9: the live one the app lays there (Windows draws it
 /// over this window, so nothing of ours goes on it), for a hidden or minimised window its picture taken every
-/// half minute, else the game's own while there's none (opening, or not sent yet). Under it the face, name and time on one line, then a line of facts: the state's dot and
-/// words at the left, RAM and PID at the right; its chips and note, today's strip, then its main button (Close, or the
-/// way back in: Rejoin, Verify), Edit and its menu at the foot. A click brings the window to the
-/// front, as the old Game monitor did; the round tick (or Ctrl+click) picks the account for the bar.
+/// half minute, else the game's own while there's none (opening, or not sent yet). Under it the face, the name and
+/// handle, then the state in words, its time and the RAM; a line of chips with its note and Robux; today's strip, then
+/// its main button (Close, or the way back in: Rejoin, Verify), its PID, Edit and its menu at the foot. A click brings
+/// the window to the front, as the old Game monitor did; the round tick (or Ctrl+click) picks the account for the bar.
 /// `compact`: one of many windows (MON_MANY): the picture, the name, the state, the RAM and Close with the menu; the
-/// handle, playing time, PID, chips, note, day strip, Main and Edit go (Edit stays in the menu).
+/// handle, playing time, chips, note, day strip, Main and Edit go (Edit stays in the menu).
 pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Option<char>, compact: bool, cx: &mut Context<Root>) -> Hot {
     const INSET_PAD: f32 = 6.;
     let lines = if compact { 0 } else { lines };
@@ -310,10 +306,8 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
     // dropped or held on Roblox's bot check; then Edit and its menu (review 2.2: a playing tile had no Edit).
     let main = action(root, a, "tile", cx);
     let ram = ram_mb(root, a, cx).map(|m| mb_text(m));
-    let pid = (!compact).then(|| pid_el(root, a, cx)).flatten();
-    // A pared-down tile keeps its PID too, in the room beside Close (farms tell windows apart by it).
-    let pid_foot = compact.then(|| pid_el(root, a, cx)).flatten();
-    let both = ram.is_some() && pid.is_some();
+    // Its PID in the room beside Close (farms tell windows apart by it).
+    let pid = pid_el(root, a, cx);
     let old = old_build(a).then(|| old_tag(root, a, cx));
     let fps = fps_limit(a);
     // Who it is and what it holds (a window not opened by Bloxkeep is no account: none of these).
@@ -359,7 +353,7 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
                 // grounds.)
                 d.tones(c(RAISED), c(RAISED_2)).edge(c(FACE), c(FACE))
             } else if bad {
-                d.tones(tinted(RAISED, BAD, 0.09), tinted(RAISED_2, BAD, 0.11)).edge(ca(BAD, 0.38), ca(BAD, 0.52))
+                d.tones(tinted(RAISED, BAD, 0.1), tinted(RAISED_2, BAD, 0.12)).edge(ca(BAD, 0.), ca(BAD, 0.4))
             } else if crate::theme::glass_blocks() {
                 // (A glass tile keeps the glass's own light edge.)
                 d.tones(c(RAISED), c(RAISED_2))
@@ -432,8 +426,8 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
         .child(
             div()
                 .px(px(if compact { 4. } else { 8. }))
-                .pt(px(if compact { 10. } else { 13. }))
-                .pb(px(if compact { 2. } else { 6. }))
+                .pt(px(if compact { 10. } else { 12. }))
+                .pb(px(2.))
                 .flex()
                 .flex_col()
                 .gap(px(if compact { 8. } else { 10. }))
@@ -441,8 +435,8 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(if compact { 8. } else { 10. }))
-                        .child(avatar(a, if compact { 28. } else { 36. }, RAISED, cx))
+                        .gap(px(10.))
+                        .child(avatar(a, if compact { 32. } else { 40. }, RAISED, cx))
                         .child(
                             div()
                                 .flex_1()
@@ -452,16 +446,50 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
                                 .child(
                                     div()
                                         .flex()
-                                        .items_center()
+                                        .items_baseline()
                                         .gap(px(6.))
-                                        .child(div().min_w_0().text_size(px(if compact { T_M } else { T_L })).line_height(px(20.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).truncate().child(label(a))),
+                                        .line_height(px(20.))
+                                        .child(div().min_w_0().text_size(px(if compact { T_M } else { T_L })).font_weight(FontWeight::BOLD).text_color(c(TEXT)).truncate().child(label(a)))
+                                        // (The handle gives way to the name.)
+                                        .when_some(under, |d, u| d.child(div().flex_1().min_w_0().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(u)))
+                                        // Windows with the same letter are in the same server.
+                                        .when_some(srv.filter(|_| compact), |d, ch| d.child(div().flex_1()).child(server_mark(root, &id, ch, true))),
                                 )
-                                .when_some(under, |d, u| d.child(div().min_w_0().truncate().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).child(u))),
+                                // The state, how long it plays, its RAM.
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .text_size(px(T_S))
+                                        .line_height(px(18.))
+                                        .font_features(tnum())
+                                        .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(c(tone)).child(state))
+                                        .when_some(up_of(a).filter(|_| !compact), |d, t| {
+                                            let tip: SharedString = root.tr("card.upTip").into();
+                                            d.child(div().id(SharedString::from(format!("up-{id}"))).flex_none().text_color(c(MUTED)).child(t).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
+                                        })
+                                        .child(div().flex_1())
+                                        // (A pared-down tile in trouble keeps the line for the reason.)
+                                        .when_some(ram.filter(|_| !(compact && bad)), |d, r| {
+                                            // "RAM in use", with the FPS limit it was opened with when there is one (Accounts.tsx).
+                                            let tip: SharedString = match fps {
+                                                Some(f) => format!("{}, {f} FPS. {}", root.tr("card.ramTip"), root.tr("card.fpsTip")),
+                                                None => root.tr("card.ramTip"),
+                                            }
+                                            .into();
+                                            d.child(
+                                                div()
+                                                    .id(SharedString::from(format!("tile-ram-{id}")))
+                                                    .flex_none()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(c(TEXT_2))
+                                                    .child(r)
+                                                    .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
+                                            )
+                                        }),
+                                ),
                         )
-                        .when_some(up_of(a).filter(|_| !compact), |d, t| {
-                            let tip: SharedString = root.tr("card.upTip").into();
-                            d.child(div().id(SharedString::from(format!("up-{}", id_of(a)))).flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).px(px(7.)).py(px(4.)).rounded(px(R_S)).bg(c(INSET)).font_features(tnum()).child(t).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
-                        })
                         // The round tick: picks the account for the bar below (a window not opened by Bloxkeep has none).
                         .when(!other, |d| {
                             d.child(
@@ -478,7 +506,7 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
                                         if on {
                                             d.bg(c(FACE)).border_color(c(FACE)).child(icon("check", 13., c(INK)))
                                         } else {
-                                            d.border_color(ca(WHITE, 0.18)).group_hover(group.clone(), |s| s.border_color(ca(WHITE, 0.45)))
+                                            d.border_color(ca(TEXT, 0.2)).group_hover(group.clone(), |s| s.border_color(ca(TEXT, 0.45)))
                                         }
                                     })
                                     .tooltip({
@@ -493,80 +521,28 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
                             )
                         }),
                 )
-                // The facts: the state at the left, RAM and PID at the right in tabular figures.
-                .child(
-                    div()
-                        .h(px(28.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .text_size(px(T_M))
-                        .child(div().min_w_0().flex().items_center().gap(px(6.)).h(px(25.)).px(px(8.)).rounded(px(R_S)).bg(c(INSET))
-                            .child(div().size(px(6.)).flex_none().rounded_full().bg(c(tone)))
-                            .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(if tone == TEXT_2 { c(TEXT) } else { c(tone) }).child(state)))
-                        .child(div().flex_1())
-                        // Windows with the same letter are in the same server.
-                        .when_some(srv, |d, ch| {
-                            let tip: SharedString = root.tr("mon.serverTip").into();
-                            let tone = SRV_TONES[((ch as u8 - b'A') % 4) as usize];
-                            d.child(
-                                div()
-                                    .id(SharedString::from(format!("srv-{id}")))
-                                    .flex_none()
-                                    .child(tag(root.i18n.tv("mon.server", &[("s", &ch.to_string())]), tone))
-                                    .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
-                            )
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(px(6.))
-                                .text_color(c(TEXT_2))
-                                .font_features(tnum())
-                                .when_some(ram, |d, r| {
-                                    // "RAM in use", with the FPS limit it was opened with when there is one (Accounts.tsx).
-                                    let tip: SharedString = match fps {
-                                        Some(f) => format!("{}, {f} FPS. {}", root.tr("card.ramTip"), root.tr("card.fpsTip")),
-                                        None => root.tr("card.ramTip"),
-                                    }
-                                    .into();
-                                    d.child(div().id(SharedString::from(format!("tile-ram-{id}"))).child(r).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
-                                })
-                                .when(both, |d| d.child(sep()))
-                                .children(pid),
-                        ),
-                )
-                // Main and its group, an older Roblox than the newest, the FPS limit it was opened with, and its Robux
-                // at the right: a line of their own, so the state and the RAM keep their room.
-                // (Held at the height of the fullest tile's lines, so tiles in a row end together.)
-                .when(lines > 0, |d| {
+                // Main and its group, its server, an older Roblox than the newest, the FPS limit it was opened with, its
+                // note, and its Robux at the right.
+                // (Held at one line on every tile when any has one, so tiles in a row end together.)
+                .when(lines > 0 || (srv.is_some() && !compact), |d| {
                     let tip: SharedString = root.tr("card.fpsTip").into();
-                    let chips = !tags.is_empty() || old.is_some() || fps.is_some() || robux.is_some();
                     d.child(
                         div()
-                            .h(px(lines as f32 * 20. + (lines as f32 - 1.) * 10.))
+                            .h(px(20.))
                             .flex()
-                            .flex_col()
-                            .gap(px(10.))
-                            .when(chips, |d| {
-                                d.child(
-                                    div()
-                                        .h(px(20.))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .children(tags)
-                                        .children(old)
-                                        .when_some(fps, |d, f| {
-                                            d.child(div().id(SharedString::from(format!("fps-{id}"))).flex_none().child(tag(format!("{f} FPS"), TEXT_2)).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
-                                        })
-                                        .child(div().flex_1())
-                                        .children(robux),
-                                )
+                            .items_center()
+                            .gap(px(6.))
+                            .children(srv.map(|ch| server_mark(root, &id, ch, false)))
+                            .children(tags)
+                            .children(old)
+                            .when_some(fps, |d, f| {
+                                d.child(div().id(SharedString::from(format!("fps-{id}"))).flex_none().child(tag(format!("{f} FPS"), TEXT_2)).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
                             })
-                            .when_some(note, |d, n| d.child(small_line("message", n).h(px(20.)))),
+                            .child(div().flex_1().min_w_0().overflow_hidden().children(note.map(|n| {
+                                let tip: SharedString = n.clone().into();
+                                div().id(SharedString::from(format!("note-{id}"))).child(small_line("message", n)).tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+                            })))
+                            .children(robux),
                     )
                 })
                 // Today, as a strip (a window not opened by Bloxkeep: its room, empty).
@@ -574,12 +550,12 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
                 // Its main button, Edit, its menu (also a right click); a window not opened by Bloxkeep keeps the room.
                 .child(
                     div()
-                        .h(px(H_M + 6.)).pt(px(6.)).border_t_1().border_color(c(LINE))
+                        .h(px(H_M))
                         .flex()
                         .items_center()
                         .gap(px(4.))
                         .children(main.map(no_pick))
-                        .child(div().flex_1().min_w_0().overflow_hidden().flex().pl(px(6.)).text_size(px(T_S)).children(pid_foot))
+                        .child(div().flex_1().min_w_0().overflow_hidden().flex().pl(px(6.)).text_size(px(T_S)).children(pid))
                         .children(min_btn)
                         .when(!other && !compact, |d| d.child(main_button(root, a, "tile", H_M, cx)).child(edit_button(root, a, "tile", H_M, cx)))
                         .when(!other, |d| d.child(more_button(root, a, "tile", H_M, cx)))
@@ -596,4 +572,14 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
         )
 }
 
-
+/// The letter of the server a window is in, for windows that share one: "Server A", or the letter alone (`short`).
+fn server_mark(root: &Root, id: &str, ch: char, short: bool) -> Stateful<Div> {
+    let tone = SRV_TONES[((ch as u8 - b'A') % 4) as usize];
+    let words = root.i18n.tv("mon.server", &[("s", &ch.to_string())]);
+    let tip: SharedString = if short { format!("{words}. {}", root.tr("mon.serverTip")) } else { root.tr("mon.serverTip") }.into();
+    div()
+        .id(SharedString::from(format!("srv-{id}")))
+        .flex_none()
+        .child(tag(if short { ch.to_string() } else { words }, tone))
+        .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+}

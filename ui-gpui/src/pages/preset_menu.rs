@@ -170,8 +170,8 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .child(div().px(px(10.)).pt(px(6.)).pb(px(6.)).flex().items_center().gap(px(6.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(root.tr("ps.listTitle")).child(div().font_features(tnum()).child(list.len().to_string())))
         .child(rows)
         .child(div().h(px(1.)).my(px(6.)).mx(px(4.)).bg(c(LINE)))
-        .child(menu_row("bp-save").child(icon("plus", 15., c(TEXT_2))).child(div().flex_1().min_w_0().truncate().child(root.tr("ps.save"))).on_click(cx.listener(|r, _, window, cx| save_as(r, window, cx))))
-        .child(menu_row("bp-manage").child(icon("edit", 15., c(TEXT_2))).child(div().flex_1().min_w_0().truncate().child(root.tr("ps.manage"))).on_click(cx.listener(|r, _, _, cx| {
+        .child(menu_row("bp-save").child(div().w(px(26.)).flex_none().flex().justify_center().child(icon("plus", 15., c(TEXT_2)))).child(div().flex_1().min_w_0().truncate().child(root.tr("ps.save"))).on_click(cx.listener(|r, _, window, cx| save_as(r, window, cx))))
+        .child(menu_row("bp-manage").child(div().w(px(26.)).flex_none().flex().justify_center().child(icon("edit", 15., c(TEXT_2)))).child(div().flex_1().min_w_0().truncate().child(root.tr("ps.manage"))).on_click(cx.listener(|r, _, _, cx| {
             shut(r, cx);
             r.auto.tab = Tab::Presets;
             r.go(Page::Auto);

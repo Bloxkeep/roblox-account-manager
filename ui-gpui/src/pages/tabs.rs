@@ -43,6 +43,8 @@ pub struct Data {
     /// The last tab that stood aside for the one dragged: its place now, the way it went (-1 left, 1 right) and which
     /// move it was (so its slide starts again for the next).
     slid: Option<(usize, f32, usize)>,
+    /// One tab's place along the strip as last drawn (a tab's width and the gap after it), while there are several.
+    step: std::cell::Cell<f32>,
     account_query: Option<Entity<InputState>>,
     /// Each account Roblox was told is here (`pulse`), by its Roblox user: its session's id for this run and when it
     /// was last told.
@@ -61,28 +63,31 @@ struct Drag {
     moves: usize,
 }
 
-/// One tab's place along the strip (a tab's width and the gap after it), while there are several.
-const STEP: f32 = 154.;
+/// The narrowest and widest a tab is while there are several, and the gap after it.
+const TAB_MIN: f32 = 150.;
+const TAB_MAX: f32 = 260.;
+const TAB_GAP: f32 = 4.;
 
 /// How far the held tab is drawn from its place: the mouse's way since the press, less the places it has taken,
 /// kept inside the strip.
-fn held_offset(d: &Drag, n: usize) -> f32 {
-    let raw = (d.x - d.x0).clamp(-(d.from as f32) * STEP, (n.saturating_sub(1) - d.from.min(n.saturating_sub(1))) as f32 * STEP);
-    raw - (d.at as f32 - d.from as f32) * STEP
+fn held_offset(d: &Drag, n: usize, step: f32) -> f32 {
+    let raw = (d.x - d.x0).clamp(-(d.from as f32) * step, (n.saturating_sub(1) - d.from.min(n.saturating_sub(1))) as f32 * step);
+    raw - (d.at as f32 - d.from as f32) * step
 }
 
 /// The mouse moved with a tab held: past half a tab's width, it takes that place, as a browser's tabs do; the tab
 /// passed slides over to the place it left.
 fn drag_to(r: &mut Root, x: f32) {
     let n = r.tabs.list.len();
+    let step = r.tabs.step.get();
     let Some(mut d) = r.tabs.dragging else { return };
     d.x = x;
     if !d.moved && (x - d.x0).abs() >= 4. {
         d.moved = true;
     }
     if d.moved && n > 1 {
-        let raw = (x - d.x0).clamp(-(d.from as f32) * STEP, (n - 1 - d.from) as f32 * STEP);
-        let want = (d.from as f32 + (raw / STEP).round()).clamp(0., (n - 1) as f32) as usize;
+        let raw = (x - d.x0).clamp(-(d.from as f32) * step, (n - 1 - d.from) as f32 * step);
+        let want = (d.from as f32 + (raw / step).round()).clamp(0., (n - 1) as f32) as usize;
         while d.at != want {
             let next = if want > d.at { d.at + 1 } else { d.at - 1 };
             move_tab(r, d.at, next);
@@ -97,7 +102,7 @@ fn drag_to(r: &mut Root, x: f32) {
 
 impl Default for Data {
     fn default() -> Self {
-        Data { list: vec![Tab::default()], at: 0, scroll: ScrollHandle::new(), menu: false, account_query: None, pulses: Default::default(), dragging: None, slid: None }
+        Data { list: vec![Tab::default()], at: 0, scroll: ScrollHandle::new(), menu: false, account_query: None, pulses: Default::default(), dragging: None, slid: None, step: std::cell::Cell::new(TAB_MIN + TAB_GAP) }
     }
 }
 
@@ -242,7 +247,7 @@ pub fn picker(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
                 .child(div().text_size(px(T_M)).text_color(c(TEXT_2)).child(root.tr("tabs.pickSub"))),
         )
         .when(many, |d| d.child(div().w(px(340.)).max_w_full().child(field(&root.pick_q, Some("search")))))
-        .when(none, |d| d.child(div().py(px(24.)).text_color(c(MUTED)).child(root.tr("tabs.noMatches"))))
+        .when(none, |d| d.child(crate::pages::games::nothing("search", root.tr("tabs.noMatches"), None)))
         .child(div().w_full().max_w(px(1000.)).flex().flex_wrap().justify_center().gap(px(8.)).children(tiles));
     // (Its bar at the right edge, as every page that scrolls.)
     crate::scrolled::body("rbx-pick-scroll", inner)
@@ -432,9 +437,19 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
     // the same at once).
     let closable = many || (able.len() > 1 && (tabs.list[0].account.is_some() || friends::signed(root).is_some()));
     let mut open_ids = std::collections::HashSet::new();
-    const TAB_WIDTH: f32 = 150.;
     let scroll = tabs.scroll.clone();
-    let crowded = many && tabs.list.len() as f32 * (TAB_WIDTH + 4.) + 180. > width;
+    // Several: all one width, as wide as the longest name needs while the strip has the room (names were cut at the
+    // narrowest width with most of the strip empty).
+    let room = (width - 180.) / tabs.list.len().max(1) as f32 - TAB_GAP;
+    let needs = tabs.list.iter().enumerate().map(|(i, t)| {
+        let acc = if i == tabs.at { active.clone() } else { find(&t.account) };
+        let vng = acc.as_ref().is_some_and(|a| a.realm.as_str() == "vng");
+        text_w(cx, &acc.as_ref().map(label).unwrap_or_else(|| "Roblox".into()), T_M, true) + if vng { 126. } else { 78. }
+    }).fold(TAB_MIN, f32::max);
+    let tab_w = needs.min(TAB_MAX).min(room).max(TAB_MIN).floor();
+    let step = tab_w + TAB_GAP;
+    tabs.step.set(step);
+    let crowded = many && tabs.list.len() as f32 * step + 180. > width;
     let mut row = div()
         .id("rbx-tab-strip")
         .flex_shrink(1.)
@@ -466,7 +481,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
         // so the one dragged is always the one shown.
         let key = t.account.clone().unwrap_or_else(|| format!("#{i}"));
         let held = tabs.dragging.filter(|d| d.moved && d.at == i);
-        let offset = held.map(|d| held_offset(&d, tabs.list.len())).unwrap_or(0.);
+        let offset = held.map(|d| held_offset(&d, tabs.list.len(), step)).unwrap_or(0.);
         let slide = tabs.dragging.and(tabs.slid).filter(|(at, _, _)| *at == i);
         let base = div().flex_none().relative()
                 .when(held.is_some(), |d| d.left(px(offset)))
@@ -486,21 +501,25 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                 .flex()
                 // (One tab keeps its whole name: shrunk, a user's showed "N…".)
                 .flex_none()
-                .when(many, |d| d.w(px(TAB_WIDTH)))
+                .when(many, |d| d.w(px(tab_w)))
                 .items_center()
                 .gap(px(8.))
                 .rounded(px(R_M))
                 .text_size(px(T_M))
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
-                .map(|d| if on { d.tones(c(PANEL), c(PANEL)).text_color(c(TEXT)) } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).text_color(c(TEXT_2)).hover(|d| d.text_color(c(TEXT))) })
+                .map(|d| if on { {
+                    // (Held over the others it is solid: a see-through one had their names in its own.)
+                    let ground = if held.is_some() { crate::theme::solid_panel() } else { c(PANEL) };
+                    d.tones(ground, ground).text_color(c(TEXT))
+                } } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).text_color(c(TEXT_2)).hover(|d| d.text_color(c(TEXT))) })
                 .map(|d| match acc.as_ref() {
                     // (One dot, the face's own: Roblox's status. A second at its top stood for the Bloxkeep-only
                     // label, gone 2026-11-18, and was left showing the same thing twice.)
                     Some(a) => d.child(avatar(a, 22., if on { PANEL } else { GROUND }, cx)),
                     None => d.child(div().size(px(22.)).flex_none().rounded_full().bg(ca(WHITE, 0.06)).flex().items_center().justify_center().child(icon("globe", 13., c(MUTED)))),
                 })
-                .child(div().max_w(px(150.)).min_w_0().truncate().child(name))
+                .child(div().map(|d| if many { d.flex_1() } else { d.max_w(px(TAB_MAX)) }).min_w_0().truncate().child(name))
                 .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
                 .when(acc.as_ref().is_some_and(|a| a.realm.as_str() == "vng"), |d| d.child(vng_badge()))
                 .when(closable, |d| {
@@ -517,7 +536,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                     cx.notify();
                 })));
         row = row.child(match slide {
-            Some((_, dir, n)) => el.with_animation(SharedString::from(format!("rbx-tab-slide-{key}-{n}")), Animation::new(std::time::Duration::from_millis(150)).with_easing(ease_out_quint()), move |d, t| d.left(px(dir * STEP * (1. - t)))).into_any_element(),
+            Some((_, dir, n)) => el.with_animation(SharedString::from(format!("rbx-tab-slide-{key}-{n}")), Animation::new(std::time::Duration::from_millis(150)).with_easing(ease_out_quint()), move |d, t| d.left(px(dir * step * (1. - t)))).into_any_element(),
             None => el.into_any_element(),
         });
     }
@@ -628,7 +647,7 @@ pub fn strip(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
     let arrow = |id, glyph, label, direction| {
         let scroll = scroll.clone();
         IconButton::new(id, glyph).size(H_M).tip(root.tr(label)).on_click(move |_, window, _| {
-            let jump = (scroll.bounds().size.width - px(TAB_WIDTH)).max(px(TAB_WIDTH));
+            let jump = (scroll.bounds().size.width - px(tab_w)).max(px(tab_w));
             let x = (scroll.offset().x + jump * direction).clamp(-scroll.max_offset().x, px(0.));
             scroll.set_offset(point(x, px(0.)));
             window.refresh();
