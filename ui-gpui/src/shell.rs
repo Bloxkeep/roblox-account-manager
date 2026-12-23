@@ -4489,7 +4489,7 @@ impl Root {
         let upd_words = self.tr("bar.update");
         capsule::note_ram(&m);
         // (The song's pill casts a faint shadow of its cover's colour, as Dynamic Island's does.)
-        let music_shade = song.as_ref().and_then(|(s, _)| s.cover.as_deref()).and_then(|p| images::tone(p, cx)).map(|t| ca(t, 0.38));
+        let music_shade = song_shade(song.as_ref().and_then(|(s, _)| s.cover.as_deref()), cx);
 
         // ── Measuring ─────────────────────────────────────────────────────────────────────────────────────────────
         // Each pill's width at each level, from its words' real widths (the font the bar draws them in).
@@ -4699,7 +4699,8 @@ impl Root {
                         .flex_none()
                         .items_center()
                         .gap(px(6.))
-                        .child(icon("roblox", 13., ca(TEXT, 0.6)))
+                        // (Growing into its form, the pill has it drawn over these words, fly.rs `pill_mark`.)
+                        .child(icon("roblox", 13., ca(TEXT, if only.is_some() && self.fly.grows(capsule::Pill::Left) { 0. } else { 0.6 })))
                         .child(value(words).when(windows == 0, |d| d.text_color(ca(TEXT, 0.6))))
                         .when_some(tip, |d, tip| d.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())),
                 )
@@ -5280,13 +5281,24 @@ fn bar_pill(id: &'static str, now: f32, to: f32, pad_l: f32, pad_r: f32, alpha: 
         .overflow_hidden()
         .opacity(alpha)
         .cursor_pointer()
-        .shadow(vec![
-            BoxShadow { color: hsla(0., 0., 0., if light { 0.12 } else { 0.3 }), offset: point(px(0.), px(1.)), blur_radius: px(1.5), spread_radius: px(0.), inset: false },
-            BoxShadow { color: shade.unwrap_or(hsla(0., 0., 0., if light { 0.18 } else { 0.45 })), offset: point(px(0.), px(8.)), blur_radius: px(22.), spread_radius: px(-8.), inset: false },
-        ])
+        .shadow(bar_shade(shade, 1.))
         .child(capsule::note_at(id))
         .children(bar_skin(r, Some(group)))
         .child(bar_words(to, pad_l, pad_r, inner))
+}
+
+/// The shadow under a pill, `on` of it (0 to 1). It shows through the pill's glass too, and darkens it.
+fn bar_shade(shade: Option<Hsla>, on: f32) -> Vec<BoxShadow> {
+    let light = crate::theme::light();
+    vec![
+        BoxShadow { color: hsla(0., 0., 0., if light { 0.12 } else { 0.3 }).opacity(on), offset: point(px(0.), px(1.)), blur_radius: px(1.5), spread_radius: px(0.), inset: false },
+        BoxShadow { color: shade.unwrap_or(hsla(0., 0., 0., if light { 0.18 } else { 0.45 })).opacity(on), offset: point(px(0.), px(8.)), blur_radius: px(22.), spread_radius: px(-8.), inset: false },
+    ]
+}
+
+/// A song's pill's own: of its cover's colour.
+fn song_shade(cover: Option<&str>, cx: &mut App) -> Option<Hsla> {
+    cover.and_then(|p| images::tone(p, cx)).map(|t| ca(t, 0.38))
 }
 
 /// A pill's things, laid out at `to` wide.
@@ -6179,15 +6191,19 @@ impl Root {
 
     fn over_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let toast = self.toast_layer(window, cx);
-        let out = capsule::Pill::ALL.map(|p| self.fly.out(p));
+        let told = capsule::Pill::ALL.map(|p| self.fly.out(p));
         let pet = self.pet_layer(window, cx);
         let pills = self.fly_layer(window, cx);
-        // The status bar leaves out a pill that is out of it: drawn before this part, it is told to draw again when that
-        // changes (one frame after, where the two lie over each other, so it doesn't show).
-        if capsule::Pill::ALL.map(|p| self.fly.out(p)) != out
-            && let Some(status) = self.parts.as_ref().map(|p| p.status.entity_id())
-        {
-            window.on_next_frame(move |_, cx| cx.notify(status));
+        // The status bar leaves out a pill that is out of it, and was drawn before this part: a pill that left or came
+        // back just now goes from the one to the other at the next frame, in both at once.
+        if self.fly.away() != told || self.fly.away() != capsule::Pill::ALL.map(|p| self.fly.out(p)) {
+            let this = cx.weak_entity();
+            window.on_next_frame(move |_, cx| {
+                let _ = this.update(cx, |r, cx| {
+                    r.bar_changed(cx);
+                    r.over_changed(cx);
+                });
+            });
         }
         #[cfg(feature = "shot")]
         let tray_shot = crate::tray::shot_layer(self, window, cx);
