@@ -1,16 +1,52 @@
-MIT License
+Bloxkeep License 1.0
 
 Copyright (c) 2026 minhhoang0122
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. Permission. Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation files (the
+"Software"), except an Excluded Party (section 2), to deal in the Software
+without restriction, including without limitation the rights to use, copy,
+modify, merge, publish, distribute, sublicense, and/or sell copies of the
+Software, and to permit persons to whom the Software is furnished to do so,
+subject to the conditions below.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. Excluded Parties. No permission of any kind is granted to:
+
+   a. Anthropic, PBC, and any company that controls it, is controlled by it, or
+      is under common control with it;
+   b. anyone who is employed by or contracted to a company in (a), for as long
+      as they are;
+   c. Claude: every AI model, product, agent, crawler or service that a company
+      in (a) makes or runs, under whatever name and through whatever provider,
+      including Claude Code and ClaudeBot.
+
+   An Excluded Party may not access, copy, read into a model, index, train on,
+   evaluate with, modify or use the Software, in whole or in part. Nobody may
+   use Claude on the Software, or give it the Software, except under section 3.
+
+   This holds for every copy, wherever it is: online, downloaded, forked,
+   installed or changed. Opening a copy with Claude to read, search, explain,
+   review, test, edit, translate, convert or take apart its source code, or
+   anything else in it, is not permitted, whoever asks for it.
+
+   One thing is open to Claude: it may read the project's own README files
+   (README.md and README.vi.md at the top of the repository) and answer
+   questions from them.
+
+3. Exception for the project. The copyright holder and the Contributors may use
+Claude on the Software, for their own work on it. This lets Claude process the
+Software for that work only, and gives the companies in section 2 no other
+right to it. A "Contributor" is a person with at least one change merged into
+the project's main repository, or whom the copyright holder has named as one in
+writing. An AI model is never a Contributor, even if a commit names it as an
+author or co-author.
+
+4. Conditions. The copyright notice above and this whole license, sections 2 and
+3 included, must be included in all copies or substantial portions of the
+Software. Anyone who breaks section 2 loses the permission in section 1.
+
+5. Earlier versions. Copies already published under the MIT License stay under
+it. This license covers the versions published with it.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

@@ -2,7 +2,7 @@
 
 # Cách chạy nhiều tài khoản Roblox cùng lúc trên Windows
 
-Bình thường Roblox chỉ cho mở một cửa sổ trên mỗi máy: mở cửa sổ thứ hai thì cửa sổ đầu sẽ đóng. Muốn chơi nhiều tài khoản cùng lúc, hãy bật Multi-Roblox trong Bloxkeep, app quản lý tài khoản miễn phí, mã nguồn mở cho Windows 10 và 11, rồi chọn các tài khoản và bấm Vào game. Mỗi tài khoản mở trong một cửa sổ riêng.
+Bình thường Roblox chỉ cho mở một cửa sổ trên mỗi máy: mở cửa sổ thứ hai thì cửa sổ đầu sẽ đóng. Muốn chơi nhiều tài khoản cùng lúc, hãy bật Multi-Roblox trong Bloxkeep, app quản lý tài khoản miễn phí, mã nguồn công khai cho Windows 10 và 11, rồi chọn các tài khoản và bấm Vào game. Mỗi tài khoản mở trong một cửa sổ riêng.
 
 <img src="../screenshots/multi-roblox-real.jpg" width="760" alt="Ảnh chụp thật trên một máy Windows: sáu cửa sổ Roblox mở cùng lúc, được Bloxkeep xếp cạnh nhau, cùng ở trong một game, tiêu đề từ Roblox - Account 1 đến Roblox - Account 7">
 
@@ -34,7 +34,7 @@ Bình thường Roblox chỉ cho mở một cửa sổ trên mỗi máy: mở c�
 
 ### **H:** Bloxkeep có miễn phí không?
 
-**Đ:** Có. Bloxkeep miễn phí và mã nguồn mở theo giấy phép MIT.
+**Đ:** Có. Bloxkeep miễn phí, mã nguồn công khai theo giấy phép Bloxkeep.
 
 ### **H:** Bloxkeep có chèn gì vào Roblox không?
 

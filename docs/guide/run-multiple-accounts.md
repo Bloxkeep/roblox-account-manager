@@ -2,7 +2,7 @@
 
 # How to run multiple Roblox accounts at once on Windows
 
-Roblox normally allows one window on a PC: opening a second one closes the first. To play on several accounts at once, turn on Multi-Roblox in Bloxkeep, a free, open-source account manager for Windows 10 and 11, then select your accounts and press Play. Each account opens in its own window.
+Roblox normally allows one window on a PC: opening a second one closes the first. To play on several accounts at once, turn on Multi-Roblox in Bloxkeep, a free account manager for Windows 10 and 11, then select your accounts and press Play. Each account opens in its own window.
 
 <img src="../screenshots/multi-roblox-real.jpg" width="760" alt="A real screenshot of one Windows PC: six Roblox windows open at once, tiled side by side by Bloxkeep, all in the same game, titled Roblox - Account 1 to Roblox - Account 7">
 
@@ -34,7 +34,7 @@ Roblox normally allows one window on a PC: opening a second one closes the first
 
 ### **Q:** Is Bloxkeep free?
 
-**A:** Yes. It is free and open source under the MIT license.
+**A:** Yes. It is free, and its source code is public under the Bloxkeep License.
 
 ### **Q:** Does it inject anything into Roblox?
 
