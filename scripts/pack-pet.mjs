@@ -1,4 +1,4 @@
-// Packs the pets' drawings into ui-gpui/assets/pet/pets.bin, the pack the app reads them from (src/pet.rs): each folder
+// Packs the pets' drawings into ui-gpui/scenes/pet/pets.bin, the pack the app reads them from (src/pet.rs): each folder
 // with a pet.json (one kind: its pet.json and strips) and things/ (what they share), all PNG.
 // node scripts/pack-pet.mjs <drawings folder>
 import fs from 'node:fs';
@@ -16,7 +16,7 @@ const body = Buffer.concat([Buffer.from('BKFX'), long(names.length), ...names.fl
   const name = Buffer.from(n), file = fs.readFileSync(path.join(from, n));
   return [long(name.length), name, long(file.length), file];
 })]);
-const to = path.join(import.meta.dirname, '..', 'ui-gpui', 'assets', 'pet');
+const to = path.join(import.meta.dirname, '..', 'ui-gpui', 'scenes', 'pet');
 fs.mkdirSync(to, { recursive: true });
 fs.writeFileSync(path.join(to, 'pets.bin'), body);
 console.log(`${folders.join(', ')}: ${names.length} files, ${(body.length / 1024).toFixed(0)} KB`);

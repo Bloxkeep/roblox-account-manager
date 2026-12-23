@@ -76,9 +76,9 @@ pub fn set_name(kind: usize, name: &str) {
 }
 
 // ── Its pictures ────────────────────────────────────────────────────────────────────────────────────────────────────
-/// assets/pet/pets.bin (scripts/pack-pet.mjs): a folder for each kind with its pet.json and its strips (one drawing's
+/// scenes/pet/pets.bin (scripts/pack-pet.mjs): a folder for each kind with its pet.json and its strips (one drawing's
 /// frames side by side), and things/, which they share.
-static PACK: &[u8] = include_bytes!("../assets/pet/pets.bin");
+static PACK: &[u8] = include_bytes!("../scenes/pet/pets.bin");
 /// How large a pixel of the things shows, in the window's px.
 const THINGS: f32 = 0.4;
 

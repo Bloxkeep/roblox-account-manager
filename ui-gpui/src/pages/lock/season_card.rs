@@ -1,7 +1,7 @@
 //! The lock card's decorations by season, each its own: blossom branches in spring, palms in summer, maple in autumn,
 //! lanterns at Mid-Autumn, balloons on Valentine's… Winter and Christmas wear the string of lights (garland.rs).
 //!
-//! Drawn pieces (assets/seasons/card), one picture each, turned about where they are held (a branch about its foot, a
+//! Drawn pieces (scenes/seasons/card), one picture each, turned about where they are held (a branch about its foot, a
 //! lantern about its string), so they sway at the screen's pace without a strip of frames. They lie at the card's
 //! corners and beside it, never under its words. Read when the card first shows, let go with it.
 //!
@@ -31,7 +31,7 @@ struct File {
 
 macro_rules! files {
     ($(($name:literal, $w:literal, $h:literal, $of:literal)),* $(,)?) => {
-        const FILES: &[File] = &[$(File { name: $name, w: $w, h: $h, of: $of, data: include_bytes!(concat!("../../../assets/seasons/card/", $name, ".webp")) }),*];
+        const FILES: &[File] = &[$(File { name: $name, w: $w, h: $h, of: $of, data: include_bytes!(concat!("../../../scenes/seasons/card/", $name, ".webp")) }),*];
     };
 }
 
