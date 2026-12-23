@@ -798,7 +798,25 @@ pub struct LaunchStepsDto {
     pub preset: Option<String>,
     /// Stopped by the person before every account had its turn.
     pub stopped: bool,
+    /// What the next account waits for, between two accounts.
+    pub wait: Option<LaunchWaitDto>,
     pub rows: Vec<LaunchStepDto>,
+}
+
+/// Why the next account of a launch isn't opened yet.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchWaitDto {
+    /// The account that waits, and the one opened before it.
+    pub id: String,
+    pub after: String,
+    /// "delay" (the wait set between two accounts: over at `until`, `whole` seconds long), "window" (the window before
+    /// it is still opening), "join" (the account before it is still joining its game), "ram" (the windows still loading
+    /// leave too little RAM for one more).
+    pub why: String,
+    pub until: Option<Stamp>,
+    pub whole: i32,
 }
 
 /// One account's way into its game: when each part was seen done, None while it hasn't.

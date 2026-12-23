@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
 };
 
-use bk_base::state::{LaunchStepDto, LaunchStepsDto};
+use bk_base::state::{LaunchStepDto, LaunchStepsDto, LaunchWaitDto};
 
 use super::{App, controller::PendingLaunch};
 use crate::core::{
@@ -36,6 +36,7 @@ pub struct Steps {
     began: Stamp,
     preset: Option<String>,
     stopped: bool,
+    wait: Option<LaunchWaitDto>,
     pub rows: Vec<Row>,
 }
 
@@ -114,7 +115,7 @@ impl App {
         let mut rows = now.take().map_or(Vec::new(), |s| s.rows);
         rows.retain(|r| (r.launch.is_some() || r.again) && !r.over() && !new.iter().any(|x| x.id == r.id));
         rows.extend(new);
-        *now = Some(Steps { n, began, preset, stopped: false, rows });
+        *now = Some(Steps { n, began, preset, stopped: false, wait: None, rows });
     }
 
     fn step_row(&self, id: Guid, f: impl FnOnce(&mut Row)) {
@@ -131,7 +132,29 @@ impl App {
             r.again = false;
             r.dto = LaunchStepDto { id: r.dto.id.clone(), from: Some(at), ..Default::default() };
         });
+        self.steps_go();
         self.push_state();
+    }
+
+    /// The next of `next` still to open waits for this, after `after` (LaunchWaitDto).
+    pub fn steps_wait(&self, next: &[Guid], after: Guid, why: &str, until: Option<Stamp>, whole: i32) {
+        let changed = self.launch_steps.now.borrow_mut().as_mut().is_some_and(|s| {
+            let id = next.iter().find(|id| s.rows.iter().any(|r| r.id == **id && !r.over()));
+            let wait = id.map(|id| LaunchWaitDto { id: id.to_string(), after: after.to_string(), why: why.into(), until, whole });
+            let changed = s.wait != wait;
+            s.wait = wait;
+            changed
+        });
+        if changed {
+            self.push_state();
+        }
+    }
+
+    /// The wait between two accounts is over.
+    pub fn steps_go(&self) {
+        if let Some(s) = self.launch_steps.now.borrow_mut().as_mut() {
+            s.wait = None;
+        }
     }
 
     pub fn steps_skipped(&self, id: Guid) {
@@ -213,6 +236,7 @@ impl App {
     pub fn steps_end(&self, stopped: bool) {
         if let Some(s) = self.launch_steps.now.borrow_mut().as_mut() {
             s.stopped = stopped;
+            s.wait = None;
             let now = Stamp::utc_now();
             for r in s.rows.iter_mut().filter(|r| r.launch.is_none() && !r.again) {
                 r.fail("stopped", None, None, now);
@@ -339,6 +363,7 @@ impl App {
             began: s.began,
             preset: s.preset.clone(),
             stopped: s.stopped,
+            wait: s.wait.clone(),
             rows: s.rows.iter().map(|r| LaunchStepDto { game: self.game_dto(r.place), ..r.dto.clone() }).collect(),
         })
     }

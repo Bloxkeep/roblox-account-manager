@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bk_base::base::Stamp;
-use bk_base::state::{LaunchStepDto, LaunchStepsDto};
+use bk_base::state::{LaunchStepDto, LaunchStepsDto, LaunchWaitDto};
 
 use super::capsule::{Pill, Show};
 use super::fly::{Sp, clamp, mix, sm};
@@ -414,6 +414,8 @@ fn took(key: i64) -> Option<[f32; 6]> {
 pub(super) struct Launch {
     n: u64,
     began: Stamp,
+    /// What the next account waits for, between two accounts.
+    wait: Option<LaunchWaitDto>,
     pub items: Vec<Item>,
     ended: Option<Instant>,
     took: f32,
@@ -436,7 +438,7 @@ impl Launch {
                 }
             }
         }
-        Self { n: steps.n, began: steps.began, items, ended: None, took: 0., page: 0, paged: false, second: -1, leave_asked: false }
+        Self { n: steps.n, began: steps.began, wait: steps.wait.clone(), items, ended: None, took: 0., page: 0, paged: false, second: -1, leave_asked: false }
     }
 
     /// Whether this launch is of accounts already shown here that didn't get in: tried again, in the same form.
@@ -466,6 +468,7 @@ impl Launch {
     /// The core's record as it is now.
     pub fn follow(&mut self, steps: &LaunchStepsDto) {
         let mine = steps.n == self.n;
+        self.wait = steps.wait.clone().filter(|_| mine);
         self.items.retain_mut(|it| {
             match steps.rows.iter().find(|r| r.id == it.id) {
                 Some(r) if r.skipped && mine => return false,
@@ -707,6 +710,30 @@ fn tick(size: f32, grown: f32) -> Div {
         .child(div().size(px(s)).rounded_full().bg(c(DONE)).flex().items_center().justify_center().when(s > 4., |d| d.child(icon("check", s * 0.52, hsla(0.39, 0.6, 0.08, 1.)))))
 }
 
+/// The wait between two accounts: its seconds left in a ring that empties, or a turning mark when no one can say how
+/// long it will be.
+fn wait_mark(w: &LaunchWaitDto) -> AnyElement {
+    const SIZE: f32 = 34.;
+    let white = |a: f32| hsla(0., 0., 1., a);
+    let Some(until) = w.until.filter(|t| w.whole > 0 && *t > Stamp::utc_now()) else { return spinner(20., white(0.92)) };
+    let whole = w.whole as f32;
+    let left = secs(Stamp::utc_now(), until).min(whole);
+    let words = (left.ceil() as i64).to_string();
+    div()
+        .relative()
+        .size(px(SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(div().absolute().inset_0().child(crate::motion::here(move |b, _, window, _| {
+            let left = secs(Stamp::utc_now(), until).min(whole);
+            paint_ring(b, left / whole, 2.5, white(0.95), white(0.2), window);
+            left > 0.
+        }).size_full()))
+        .child(div().text_size(px(if words.len() > 2 { 11.5 } else { 14. })).font_weight(FontWeight::BOLD).text_color(white(1.)).child(words))
+        .into_any_element()
+}
+
 fn decimal(v: f32) -> String {
     crate::lang::cur().decimal(&format!("{v:.1}"))
 }
@@ -858,6 +885,18 @@ impl Root {
             _ if held => "act.botCheck",
             _ => "lf.check.ask",
         })
+    }
+
+    /// What the next account waits for, in a line.
+    fn wait_words(&self, w: &LaunchWaitDto, cx: &App) -> String {
+        let key = match w.why.as_str() {
+            "delay" => "lf.wait.delay",
+            "window" => "lf.wait.window",
+            "join" => "lf.wait.join",
+            "ram" => "lf.wait.ram",
+            _ => "lf.wait",
+        };
+        self.i18n.tv(key, &[("name", &self.launch_name(&w.after, cx))])
     }
 
     /// Where an account is, in a line.
@@ -1267,7 +1306,8 @@ impl Root {
             let it = &l.items[i];
             let step = it.step();
             let (is_bad, id) = (step == Step::Bad, it.id.clone());
-            let words = self.launch_words(it, true, cx);
+            let wait = l.wait.as_ref().filter(|w| step == Step::Wait && w.id == it.id);
+            let words = wait.map_or_else(|| self.launch_words(it, true, cx), |w| self.wait_words(w, cx));
             let whole: SharedString = words.clone().into();
             let fresh = sm(0., 0.26, now.duration_since(it.pour.since).as_secs_f32());
             let last = {
@@ -1276,6 +1316,8 @@ impl Root {
                     d.opacity(fresh).child(no_pick(key(("lf-again", i), None, &self.tr("pw.retry"), Look::Main, None, cx.listener(move |r, _, _, cx| r.launch_retry(&id, cx))).when(launching, |d| d.opacity(0.5))))
                 } else if step == Step::Done && it.pour.tick.to > 0. {
                     d.child(tick(30., it.pour.tick.x))
+                } else if let Some(w) = wait {
+                    d.child(wait_mark(w))
                 } else {
                     d.when_some(it.secs().filter(|_| step != Step::Stopped), |d, s| d.child(div().text_size(px(21.)).font_weight(FontWeight::BOLD).text_color(white(1.)).child(self.i18n.tv("set.seconds", &[("n", &(s as i64).to_string())]))))
                 }

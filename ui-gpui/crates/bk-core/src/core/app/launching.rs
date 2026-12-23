@@ -849,6 +849,7 @@ impl App {
                 if (i as usize) < accounts.len() - 1 {
                     let next: Vec<Guid> = accounts[(i as usize + 1)..].iter().map(|acc| acc.id).collect();
                     self.wait_before_next_launch(&account, started_at, delay_seconds, next, &ct).await?;
+                    self.steps_go();
                     let Some(t) = target.clone() else {
                         i += 1;
                         continue;
@@ -1148,7 +1149,15 @@ impl App {
     /// `next`: the accounts still to open: their own rejoins don't go during the wait.
     pub(crate) async fn wait_before_next_launch(self: &Rc<Self>, account: &Account, started_at: Stamp, delay_seconds: i32, next: Vec<Guid>, ct: &Cancel) -> Res<()> {
         let waiting_for_it = |app: &App| app.controller.pending.borrow().iter().any(|p| p.account_id == account.id);
+        // (The launch form says it on the account that waits.)
+        let wait_ends = |from: Stamp| from.plus_secs(delay_seconds as f64);
+        if delay_seconds > 0 {
+            self.steps_wait(&next, account.id, "delay", Some(wait_ends(started_at)), delay_seconds);
+        }
         while waiting_for_it(self) && Stamp::utc_now().secs_since(started_at) < secs(PENDING_TIMEOUT) {
+            if Stamp::utc_now().secs_since(started_at) >= delay_seconds as f64 {
+                self.steps_wait(&next, account.id, "window", None, 0);
+            }
             if Stamp::utc_now().secs_since(started_at) > (delay_seconds.max(10)) as f64 {
                 let version = self.roblox_version_dto();
                 let n = self.name(account);
@@ -1178,12 +1187,12 @@ impl App {
         // Rejoins may go during the wait, or one dropped early in a long launch would wait for all of it. A rejoin
         // started meanwhile counts as a start, so windows still open one every delay_seconds.
         if delay_seconds <= 0 {
-            return self.wait_for_ram(account, ct).await;
+            return self.wait_for_ram(account, &next, ct).await;
         }
         let own_start = self.controller.last_session_start.get();
         let mut said: Option<String> = None;
         let mut waited_join = false;
-        *self.controller.launch_waiting.borrow_mut() = Some(next.into_iter().collect());
+        *self.controller.launch_waiting.borrow_mut() = Some(next.iter().copied().collect());
         let result: Res<()> = async {
             loop {
                 let last = self.controller.last_session_start.get();
@@ -1201,7 +1210,7 @@ impl App {
                             if joined { "joined its game" } else { "not in its game" }
                         ));
                     }
-                    return self.wait_for_ram(account, ct).await;
+                    return self.wait_for_ram(account, &next, ct).await;
                 }
                 waited_join |= rest <= 0.0 && !opening && joining;
                 let text = if rest > 0.0 {
@@ -1212,6 +1221,11 @@ impl App {
                 } else {
                     l::t("Waiting for the previous account to join its game…")
                 };
+                if rest > 0.0 {
+                    self.steps_wait(&next, account.id, "delay", Some(wait_ends(from)), delay_seconds);
+                } else {
+                    self.steps_wait(&next, account.id, if opening { "window" } else { "join" }, None, 0);
+                }
                 if said.as_deref() != Some(text.as_str()) {
                     self.progress(Some(&text));
                     said = Some(text);
@@ -1235,7 +1249,7 @@ impl App {
     /// `launch_room`): windows opened a few seconds apart all load at once, about 2.5 GB each before they settle, and on
     /// a 16 GB PC three of them ran it out of RAM and Roblox closed all three on its own low-memory signal. With none
     /// loading any more, it goes on. Off with the memory warnings, as a rejoin's hold for memory is.
-    async fn wait_for_ram(self: &Rc<Self>, account: &Account, ct: &Cancel) -> Res<()> {
+    async fn wait_for_ram(self: &Rc<Self>, account: &Account, next: &[Guid], ct: &Cancel) -> Res<()> {
         if self.vault(|d| d.settings.memory_warnings).ok() == Some(false) {
             return Ok(());
         }
@@ -1272,6 +1286,7 @@ impl App {
                     room.need_mb
                 ));
                 self.progress(Some(&l::t("Waiting for the windows still loading to free RAM before the next account…")));
+                self.steps_wait(next, account.id, "ram", None, 0);
                 said = true;
             }
             delay(ct, Duration::from_secs(1)).await?;
