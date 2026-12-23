@@ -19,7 +19,6 @@ mod ear;
 
 pub use ear::{BANDS, Beat, LOW};
 use ear::QUIET;
-#[cfg(feature = "shot")]
 use ear::punch;
 
 /// Whose sound: the music app's, or Bloxkeep's own (the profile's song file plays in Bloxkeep).
@@ -62,11 +61,16 @@ pub fn listen(src: Source) -> Beat {
     b
 }
 
-/// A song made up for the screen shots: 124 beats a minute, the bands rolling.
+/// The sample song for the screen shots, now or at the moment they ask for.
 #[cfg(feature = "shot")]
 fn made_up() -> Beat {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| (d.as_millis() % 1_000_000) as f32 / 1000.).unwrap_or(0.);
     let t = std::env::var("BLOXKEEP_SHOT_BEAT").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.).unwrap_or(t);
+    sample(t)
+}
+
+/// A made-up song `t` seconds in: 124 beats a minute, the bands rolling (the Closet's tiles move to it).
+pub fn sample(t: f32) -> Beat {
     let period = 60. / 124.;
     let since = t.rem_euclid(period);
     let kick = (-since / 0.16).exp();

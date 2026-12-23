@@ -6761,14 +6761,18 @@ impl Window {
         let fitted = bounds.intersect(&image_bounds);
         // Bloxkeep: cut to the rounded boxes it lies in (with_rounded_content_mask), rounded where its corner is
         // theirs; its own rounding stays only where its corner is still its own (not cut off by a box or a scroll).
+        // (A turned one is cut as it stands on the screen, not before it is turned: by its mask, in the shader.)
+        let turned = self.image_turn != 0.;
         let mut visible_bounds = fitted;
-        for (clip, _) in &self.rounded_clip_stack {
+        for (clip, _) in self.rounded_clip_stack.iter().filter(|_| !turned) {
             visible_bounds = visible_bounds.intersect(clip);
         }
         if visible_bounds.size.width <= Pixels::ZERO || visible_bounds.size.height <= Pixels::ZERO {
             return Ok(());
         }
-        let corner_radii = {
+        let corner_radii = if turned {
+            self.rounded_by_clips(self.content_mask().bounds, Corners::default())
+        } else {
             let own = [corner_radii.top_left, corner_radii.top_right, corner_radii.bottom_right, corner_radii.bottom_left];
             let mut r = [Pixels::ZERO; 4];
             for i in 0..4 {
@@ -6843,7 +6847,7 @@ impl Window {
 
         let content_mask = self.snapped_content_mask();
         let corner_radii = corner_radii
-            .clamp_radii_for_quad_size(visible_bounds.size)
+            .clamp_radii_for_quad_size(if turned { self.content_mask().bounds.size } else { visible_bounds.size })
             .scale(self.scale_factor());
         let opacity = self.element_opacity();
 

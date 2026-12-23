@@ -1,6 +1,7 @@
 // ───────────────────────── Closet ─────────────────────────
 // The account's own look in Bloxkeep, laid out as Roblox's Closet: what they wear on the left (the picture in its
-// room, the theme playing over it, the ring round it), the borders, decorations and rooms to pick from on the right,
+// room, the theme playing over it, the ring round it), the borders, decorations, rooms and what moves with their song
+// to pick from on the right,
 // a tab each, with a search. Roblox's own (the profile frame and the avatar background they wear on Roblox) are told
 // apart from Bloxkeep's: Roblox's are seen by everyone, everywhere; Bloxkeep's are kept in Bloxkeep (pages/deco.rs) and
 // seen in Bloxkeep only. Each tile says whose it is, and a filter lists one or the other. Bloxkeep only shows the Roblox
@@ -12,7 +13,7 @@
 use super::*;
 use bk_base::packs::{Stand, Why};
 
-const TABS: [&str; 3] = ["pf.closet.borders", "pf.closet.decorations", "pf.closet.rooms"];
+const TABS: [&str; 4] = ["pf.closet.borders", "pf.closet.decorations", "pf.closet.rooms", "pf.closet.music"];
 const GAP: f32 = 12.;
 
 /// Opens the Closet on tab `tab`, the search emptied.
@@ -156,7 +157,7 @@ fn ring_now(user: i64, framed: bool) -> &'static str {
 }
 
 pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &mut Context<Root>) -> AnyElement {
-    let tab = closet_tab(root).unwrap_or(0).min(2);
+    let tab = closet_tab(root).unwrap_or(0).min(3);
     let inner = width - 2. * PAGE_X;
     let stacked = inner < 820.;
     let card_w = if stacked { inner.min(420.) } else { (inner * 0.3).clamp(300., 400.) };
@@ -209,6 +210,8 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
     let found = |name: &str| words.is_empty() || name.to_lowercase().contains(&words);
 
     let mut grid: Vec<AnyElement> = Vec::new();
+    // (The Music tab's second list, under its own heading.)
+    let mut air: Vec<AnyElement> = Vec::new();
     match tab {
         0 => {
             let now = ring_now(user, framed);
@@ -253,6 +256,25 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
                 }, user));
             }
         }
+        3 => {
+            let now = deco::song::pick(user);
+            for (behind, list) in [(true, &deco::song::BACKS[..]), (false, &deco::song::AIRS[..])] {
+                for (n, &id) in list.iter().enumerate() {
+                    let name = song_name(root, id);
+                    let i = if behind { n } else { 50 + n };
+                    let on = id == if behind { now.0 } else { now.1 };
+                    let pic = song_tile(id, behind, on || hover == Some(i));
+                    let one = tile(tab, i, tile_w, on, false, name, None, None, pic, cx, move |user| {
+                        if behind { deco::song::keep_back(user, id) } else { deco::song::keep_air(user, id) }
+                        // (Picked while nothing moves with the song: it does from now on.)
+                        if id != "none" && deco::pulse(user) == "off" {
+                            deco::keep_pulse(user, "medium");
+                        }
+                    }, user);
+                    if behind { grid.push(one) } else { air.push(one) }
+                }
+            }
+        }
         _ => {
             let picked = deco::pick(user);
             for (i, id) in deco::room_ids().into_iter().enumerate() {
@@ -283,10 +305,14 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
             }
         }
     }
-    let grid: AnyElement = if grid.is_empty() {
+    let list = |some: Vec<AnyElement>| div().flex().flex_wrap().gap(px(GAP)).children(some);
+    let grid: AnyElement = if grid.is_empty() && air.is_empty() {
         div().h(px(260.)).flex().child(friends::blank("search", root.tr("pf.closet.nothing"), None)).into_any_element()
+    } else if tab == 3 {
+        let part = |title: &str, some: Vec<AnyElement>| (!some.is_empty()).then(|| div().flex().flex_col().gap(px(10.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(root.tr(title))).child(list(some)));
+        div().flex().flex_col().gap(px(20.)).children(part("pf.song.back", grid)).children(part("pf.song.air", air)).into_any_element()
     } else {
-        div().flex().flex_wrap().gap(px(GAP)).children(grid).into_any_element()
+        list(grid).into_any_element()
     };
 
     let right = div()
@@ -296,9 +322,11 @@ pub(super) fn closet_page(root: &Root, p: &Profile, user: i64, width: f32, cx: &
         .flex_col()
         .gap(px(18.))
         .child(tabs)
-        .child(search)
+        .when(tab == 3, |d| d.child(song_row(root, user)))
+        // (All of the Music tab's are Bloxkeep's, and few.)
+        .when(tab != 3, |d| d.child(search))
         .child(grid)
-        .when(tab == 1, |d| d.child(deco_rows(root, user, cx)));
+        .when(tab == 1, |d| d.child(deco_rows(root, user)));
 
     div()
         .flex_1()
@@ -410,19 +438,64 @@ fn tile(tab: u8, i: usize, w: f32, on: bool, roblox: bool, name: String, note: O
         .into_any_element()
 }
 
-/// Following the season, and moving with the song (the Decorations tab's foot).
-fn deco_rows(root: &Root, user: i64, cx: &mut Context<Root>) -> AnyElement {
-    let picked = deco::pick(user);
-    let row = |title: &str, sub: &str| {
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(div().text_size(px(T_M)).child(root.tr(title)))
-            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(sub)))
+/// A kind of music effect's name in the language shown.
+fn song_name(root: &Root, id: &str) -> String {
+    if id == "none" { root.tr("pf.deco.t.none") } else { root.tr(&format!("pf.song.{id}")) }
+}
+
+/// A kind of music effect on its tile, moving to a sample song or standing still.
+fn song_tile(id: &'static str, behind: bool, moving: bool) -> AnyElement {
+    let sign = match id {
+        "none" => Some("x"),
+        "auto" => Some("shuffle"),
+        _ => None,
     };
+    div()
+        .relative()
+        .size_full()
+        .bg(rgb(0x221d29))
+        .flex()
+        .items_center()
+        .justify_center()
+        .map(|d| match sign {
+            Some(sign) => d.child(icon(sign, 20., on_glass(0.7))),
+            None => d.child(deco::song::tile(id, behind, moving)),
+        })
+        .into_any_element()
+}
+
+/// A row's words: what it is, and a line under it.
+fn words(root: &Root, title: &str, sub: &str) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(div().text_size(px(T_M)).child(root.tr(title)))
+        .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(sub)))
+}
+
+/// How strongly the profile moves with its song (the Music tab's head).
+fn song_row(root: &Root, user: i64) -> AnyElement {
+    surface()
+        .rounded(px(R_L))
+        .px(px(16.))
+        .py(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(words(root, "pf.deco.pulse", "pf.deco.pulseSub"))
+        .child(deco::PULSES.iter().fold(Segmented::new("pf-closet-pulse", deco::pulse(user)), |s, &v| s.item(v, root.tr(&format!("pf.deco.pulse.{v}")))).on_select(move |v, _, cx| {
+            deco::keep_pulse(user, v);
+            cx.refresh_windows();
+        }))
+        .into_any_element()
+}
+
+/// Following the season (the Decorations tab's foot).
+fn deco_rows(root: &Root, user: i64) -> AnyElement {
+    let picked = deco::pick(user);
     surface()
         .rounded(px(R_L))
         .px(px(16.))
@@ -430,24 +503,15 @@ fn deco_rows(root: &Root, user: i64, cx: &mut Context<Root>) -> AnyElement {
         .flex()
         .flex_col()
         .child(
-            div().py(px(12.)).flex().items_center().gap(px(12.)).child(row("pf.deco.season", "pf.deco.seasonSub")).child(Switch::new("pf-closet-season", picked.season).on_toggle(move |on, _, cx| {
+            div().py(px(12.)).flex().items_center().gap(px(12.)).child(words(root, "pf.deco.season", "pf.deco.seasonSub")).child(Switch::new("pf-closet-season", picked.season).on_toggle(move |on, _, cx| {
                 deco::keep(user, deco::Pick { season: *on, ..deco::pick(user) });
                 cx.refresh_windows();
             })),
         )
-        .child(div().h(px(1.)).bg(c(LINE)))
-        .child(
-            div().py(px(12.)).flex().items_center().gap(px(12.)).child(row("pf.deco.pulse", "pf.deco.pulseSub")).child(
-                deco::PULSES.iter().fold(Segmented::new("pf-closet-pulse", deco::pulse(user)), |s, &v| s.item(v, root.tr(&format!("pf.deco.pulse.{v}")))).on_select(move |v, _, cx| {
-                    deco::keep_pulse(user, v);
-                    cx.refresh_windows();
-                }),
-            ),
-        )
         .into_any_element()
 }
 
-/// What they wear: their picture in its room, the theme over it and the ring round it, their name, and the three
+/// What they wear: their picture in its room, the theme over it and the ring round it, their name, and the four
 /// picks (each opens its tab).
 fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> AnyElement {
     let (theme, _) = deco::shown(user);
@@ -562,6 +626,11 @@ fn card(root: &Root, p: &Profile, user: i64, w: f32, cx: &mut Context<Root>) -> 
                     (picked.room != "none").then_some(picked.room == "roblox"),
                     cx,
                 ))
+                .child({
+                    let (back, air) = deco::song::pick(user);
+                    let value = if deco::pulse(user) == "off" { root.tr("pf.deco.pulse.off") } else if back == air { song_name(root, back) } else { format!("{}, {}", song_name(root, back), song_name(root, air)) };
+                    worn(3, "pf.closet.music", value, song_tile(back, true, false), 3, Some(false), cx)
+                })
                 .when_some(set_ring, |d, set| {
                     d.child(
                         div()

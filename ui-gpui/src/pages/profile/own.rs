@@ -2207,6 +2207,8 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
     // the profile's picture swells.
     let (sx, sy) = beat_now.map_or((0., 0.), |(b, _, power)| deco::shake(b.punch, power));
     let shake = beat_now.map(|(b, _, power)| (5. + 16. * b.punch * power, sx, sy));
+    // (A drawn ring stands out past the picture on all sides: room for it before the card's edge.)
+    let left = 22_f32.max(deco::past(deco_ring) * avatar_size / 2. + 4.);
     let grow = beat_now.map_or(0., |(b, _, power)| avatar_size * 0.14 * b.punch * power);
     let flash = beat_now.map_or(0., |(b, _, power)| deco::picture_flash(b, power));
     let shaken = move |el: AnyElement| match shake {
@@ -2426,13 +2428,13 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
             .when_some(banner_gif, |d, path| d.child(shaken(img(std::path::PathBuf::from(path)).size_full().object_fit(ObjectFit::Cover).into_any_element())))
             .when(!tiles.is_empty(), |d| d.child(div().absolute().inset_0().flex().justify_end().gap(px(2.)).children(tiles)))
             .children(room_pic.map(shaken))
-            // (The song's bars and lights: behind whoever stands in the banner.)
-            .when_some(beat_now, |d, (b, hex, power)| d.child(deco::pulse_back(b, hex, power, 22. + avatar_size / 2. + sx, (avatar_size + grow) / 2.)))
+            // (The song's figure and lights: behind whoever stands in the banner.)
+            .when_some(beat_now, |d, (b, hex, power)| d.child(deco::song::back(user, b, hex, power, (left + avatar_size / 2. + sx, banner_h - avatar_size * 0.1 + sy), (avatar_size + grow) / 2.)))
             .when(deco_theme != "none" && !crate::effect::is_effect(deco_theme), |d| d.child(deco::theme("pf-deco-banner", deco_theme, !on_room)))
             // (An effect plays in the banner, over its pictures, under the picture of the face; the mouse goes through it.)
             .when(crate::effect::is_effect(deco_theme), |d| d.child(crate::effect::view_in("pf-effect-banner", deco_theme, true, R_HERO, None, on_room, beat_now.map(|(b, _, power)| crate::effect::Dance { shift: (sx, sy), up: deco::hop(&b, power) }))))
             .children(get_note)
-            .when_some(beat_now, |d, (b, hex, power)| d.child(deco::pulse_banner(b, hex, power, (22. + avatar_size / 2. + sx, banner_h - avatar_size * 0.1 + sy))))
+            .when_some(beat_now, |d, (b, hex, power)| d.child(deco::song::air(user, b, hex, power, (left + avatar_size / 2. + sx, banner_h - avatar_size * 0.1 + sy), (avatar_size + grow) / 2.)))
             .when(beat_now.is_some(), |d| d.child(deco::clock("pf-deco-clock")))
             .when(own, |d| d.child(div().absolute().right(px(12.)).top(px(12.)).flex().gap(px(6.))
                 .when(can_move && !moving, |d| d.child(IconButton::new("pf-move-banner", "grip").glass().tip(root.tr("pf.media.move"))
@@ -2449,10 +2451,10 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
                 .child(IconButton::new("pf-pick-banner", "image").glass().tip(root.tr("pf.media.banner"))
                     .on_click(cx.listener(move |r, _, _, cx| profile_media::choose(r, MediaKind::Banner, user, cx)))))))
         // (The song's rings under the name and the rest, which stay readable over them.)
-        .when_some(beat_now, |d, (b, hex, power)| d.child(pulse_box(b, hex, power, banner_h, avatar_size, grow, (sx, sy))))
+        .when_some(beat_now, |d, (b, hex, power)| d.child(pulse_box(b, hex, power, banner_h, avatar_size, grow, (left + sx, sy))))
         .child(
             div()
-                .pl(px(24. + avatar_size + 20.))
+                .pl(px(left + avatar_size + 22.))
                 .pr(px(24.))
                 .pt(px(14.))
                 .pb(px(22.))
@@ -2464,11 +2466,11 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
                 .when(song_in_head, |d| d.child(profile_media::card(root, user, 400., PANEL, song_art.clone(), cx)))
                 .children(side),
         )
-        .when(deco_ring != "none", |d| d.child(ring_box(deco_ring, banner_h, avatar_size, false, (sx, sy))))
+        .when(deco_ring != "none", |d| d.child(ring_box(deco_ring, banner_h, avatar_size, false, (left + sx, sy))))
         .child(
             div()
                 .absolute()
-                .left(px(22. - grow / 2. + sx))
+                .left(px(left - grow / 2. + sx))
                 .top(px(banner_h - avatar_size * 0.60 - grow / 2. + sy))
                 .size(px(avatar_size + grow))
                 .rounded_full()
@@ -2481,8 +2483,8 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
                 .when_some(face.filter(|_| own_face.is_none()), |d, (src, key)| d.child(fade_in(img(src).size_full().rounded_full().object_fit(ObjectFit::Cover), &key)))
                 .when(flash > 0.01, |d| d.child(div().absolute().inset_0().rounded_full().bg(hsla(0., 0., 1., flash)))),
         )
-        .when(deco_ring != "none", |d| d.child(ring_box(deco_ring, banner_h, avatar_size, true, (sx, sy))))
-        .children(bubble(root, user, own, banner_h, avatar_size, cx));
+        .when(deco_ring != "none", |d| d.child(ring_box(deco_ring, banner_h, avatar_size, true, (left + sx, sy))))
+        .children(bubble(root, user, own, banner_h, avatar_size, left, cx));
 
     let groups: Vec<AnyElement> = p
         .groups

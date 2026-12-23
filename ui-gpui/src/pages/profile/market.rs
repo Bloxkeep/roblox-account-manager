@@ -7,7 +7,7 @@ pub(super) fn pulse_box(b: crate::beat::Beat, hex: u32, power: f32, banner_h: f3
     let room = avatar_size * 0.6;
     div()
         .absolute()
-        .left(px(22. - room + at.0))
+        .left(px(at.0 - room))
         .top(px(banner_h - avatar_size * 0.60 - room + at.1))
         .size(px(avatar_size + room * 2.))
         .child(deco::pulse_ring(b, hex, power, (avatar_size + grow) / 2.))
@@ -19,7 +19,7 @@ pub(super) fn ring_box(id: &'static str, banner_h: f32, avatar_size: f32, front:
     let room = avatar_size * 0.6;
     div()
         .absolute()
-        .left(px(22. - room + at.0))
+        .left(px(at.0 - room))
         .top(px(banner_h - avatar_size * 0.60 - room + at.1))
         .size(px(avatar_size + room * 2.))
         .child(deco::ring(id, avatar_size / 2., front))
@@ -88,7 +88,7 @@ pub(super) fn uploaded(asset: i64, cx: &mut Context<Root>) -> Option<String> {
 }
 
 /// The thought bubble over their picture, two small rounds trailing down to it; its box while it is written.
-pub(super) fn bubble(root: &Root, user: i64, own: bool, banner_h: f32, avatar_size: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
+pub(super) fn bubble(root: &Root, user: i64, own: bool, banner_h: f32, avatar_size: f32, left: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
     let editing = own && root.profile.bubble_edit;
     #[cfg(feature = "shot")]
     let editing = editing || (own && std::env::var("BLOXKEEP_SHOT_EMOJI").is_ok());
@@ -120,7 +120,7 @@ pub(super) fn bubble(root: &Root, user: i64, own: bool, banner_h: f32, avatar_si
     Some(
         div()
             .absolute()
-            .left(px(22. + avatar_size * 0.82))
+            .left(px(left + avatar_size * 0.82))
             .top(px((banner_h - avatar_size * 0.60 - 66.).max(8.)))
             .child(div().relative().child(pill).child(dot(10.).left(px(8.)).bottom(px(-13.))).child(dot(6.).left(px(-1.)).bottom(px(-22.))).when(editing, |d| d.child(super::emoji::hanging(root, "bubble", PopAt::BelowRight(48.), cx))))
             .into_any_element(),

@@ -1410,7 +1410,8 @@ SubpixelSpriteFragmentOutput subpixel_sprite_fragment(MonochromeSpriteFragmentIn
 
 struct PolychromeSprite {
     uint order;
-    // Bloxkeep: how far it is turned about its middle, in radians (0: upright, and cut to its mask on the card).
+    // Bloxkeep: how far it is turned about its middle, in radians (0: upright, and cut to its mask by its
+    // corners; a turned one is cut per pixel, its corner_radii being the mask's).
     float turn;
     AtlasTile tile;
     uint grayscale;
@@ -1459,7 +1460,7 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     PolychromeSpriteFragmentInput output;
     output.position = device_position;
     output.tile_position = tile_position;
-    bool simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u && !has_fade(sprite.content_mask.fade);
+    bool simple = sprite.turn == 0.0 && !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u && !has_fade(sprite.content_mask.fade);
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
     output.pixelated = sprite.pixelated;
@@ -1485,7 +1486,11 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
     if (sprite.grayscale != 0u) {
         color.rgb = dot(color.rgb, GRAYSCALE_FACTORS);
     }
-    float distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+    Bounds within = sprite.bounds;
+    if (sprite.turn != 0.0) {
+        within = sprite.content_mask.bounds;
+    }
+    float distance = quad_sdf(input.position.xy, within, sprite.corner_radii);
     color.a *= input.opacity * saturate(0.5 - distance) * mask_fade(input.position.y, sprite.content_mask.fade);
     return color;
 }

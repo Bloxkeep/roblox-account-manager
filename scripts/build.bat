@@ -57,7 +57,7 @@ if defined BLOXKEEP_STATS_COLLECTOR (
 )
 rem (The theme paintings and the recap's song are built into the program.)
 rem robocopy's exit codes below 8 mean it copied.
-robocopy ui-gpui\assets artifacts\app\assets /e /xd scenes /xf photo-keep.jpg tray.ico elevate.mp3 /njh /njs /ndl /nfl /np >nul
+robocopy ui-gpui\assets artifacts\app\assets /e /xd scenes drawn /xf photo-keep.jpg tray.ico elevate.mp3 /njh /njs /ndl /nfl /np >nul
 if errorlevel 8 goto :fail
 if not exist artifacts\app\assets\scenes mkdir artifacts\app\assets\scenes
 copy /y ui-gpui\assets\scenes\CREDITS.md artifacts\app\assets\scenes\ >nul || goto :fail
