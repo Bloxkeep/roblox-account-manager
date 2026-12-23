@@ -26,7 +26,7 @@ use bk_base::packs::{self, Stand, Want};
 use gpui_kit::*;
 use serde_json::Value;
 
-mod between;
+pub(crate) mod between;
 mod flow;
 mod room;
 pub use room::{Swimmer, behind, room, swim, swimmers};
@@ -165,6 +165,37 @@ struct Cel {
     h: u32,
     /// One byte a pixel (its colour in the sprite's palette), or four (BGRA) when the sprite has no palette.
     px: Vec<u8>,
+    /// In place of `px` for a drawing of flat colours (`Sprite::plain`): how many pixels on from the last are of a colour,
+    /// and which. A quarter of the bytes or less.
+    runs: Vec<(u8, [u8; 4])>,
+}
+
+impl Cel {
+    /// Its pixels, unpacked when they are kept as runs.
+    fn open(&self) -> std::borrow::Cow<'_, [u8]> {
+        if self.runs.is_empty() {
+            return (&self.px[..]).into();
+        }
+        let mut px = Vec::with_capacity((self.w * self.h * 4) as usize);
+        for (n, c) in &self.runs {
+            (0..*n).for_each(|_| px.extend_from_slice(c));
+        }
+        px.into()
+    }
+
+    fn pack(&mut self) {
+        let mut runs: Vec<(u8, [u8; 4])> = Vec::new();
+        for c in self.px.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]) {
+            match runs.last_mut() {
+                Some((n, last)) if *last == c && *n < u8::MAX => *n += 1,
+                _ => runs.push((1, c)),
+            }
+        }
+        if runs.len() * 5 < self.px.len() {
+            runs.shrink_to_fit();
+            (self.px, self.runs) = (Vec::new(), runs);
+        }
+    }
 }
 
 pub(crate) struct Sprite {
@@ -184,6 +215,8 @@ pub(crate) struct Sprite {
     between: Vec<between::Between>,
     /// The ways between frames that do not simply follow each other (`pair_up`).
     pairs: HashMap<(usize, usize), (between::Box4, flow::Flow)>,
+    /// How each frame goes on into the next in a drawing with thin lines (`find_ways`), once that is found.
+    passes: std::sync::OnceLock<Vec<between::Pass>>,
 }
 
 /// Where a sprite's frame lies on the screen: its top left corner and how large one of its pixels shows.
@@ -524,7 +557,7 @@ impl Sprite {
                     }
                 }
                 if x1 == 0 {
-                    return Cel { x: 0, y: 0, w: 0, h: 0, px: Vec::new() };
+                    return Cel { x: 0, y: 0, w: 0, h: 0, px: Vec::new(), runs: Vec::new() };
                 }
                 let (w, h) = (x1 - x0, y1 - y0);
                 let mut px = Vec::with_capacity(w as usize * h as usize * if palette.is_empty() { 4 } else { 1 });
@@ -542,10 +575,10 @@ impl Sprite {
                         px.push(last.1.unwrap_or(0));
                     }
                 }
-                Cel { x: x0, y: y0, w, h, px }
+                Cel { x: x0, y: y0, w, h, px, runs: Vec::new() }
             })
             .collect();
-        Sprite { id: NEXT.fetch_add(1, Ordering::Relaxed), frames: cels, palette, scale, fw: fw * scale, fh: sh * scale, nat_h, fps, between: Vec::new(), pairs: HashMap::new() }
+        Sprite { id: NEXT.fetch_add(1, Ordering::Relaxed), frames: cels, palette, scale, fw: fw * scale, fh: sh * scale, nat_h, fps, between: Vec::new(), pairs: HashMap::new(), passes: Default::default() }
     }
 
     /// `cut`, with the ways between its frames when they are to be shown going on into each other (not pixels).
@@ -557,9 +590,42 @@ impl Sprite {
         sprite
     }
 
-    /// A strip shown one frame after the other as drawn, already as large as it shows (the cat's, pet.rs).
+    /// A strip already as large as it shows (the pets', pet.rs), its frames shown as drawn until `find_ways` is done.
     pub(crate) fn plain(strip: &image::RgbaImage, frames: u32) -> Sprite {
-        Self::cut(strip, frames, 1, 1., 1.)
+        let mut sprite = Self::cut(strip, frames, 1, 1., 1.);
+        if sprite.palette.is_empty() {
+            sprite.frames.iter_mut().for_each(Cel::pack);
+        }
+        sprite
+    }
+
+    /// Finds how each frame goes on into the next, the last (`looped`) into the first.
+    pub(crate) fn find_ways(&self, looped: bool) {
+        let n = self.frames.len();
+        let last = if looped && n > 1 { n } else { n - 1 };
+        let _ = self.passes.set((0..last).map(|i| between::pass((self, i, false), (self, (i + 1) % n, false))).collect());
+    }
+
+    /// How frame `i` goes on into the next, once found.
+    pub(crate) fn way_on(&self, i: usize) -> Option<&between::Pass> {
+        self.passes.get()?.get(i)
+    }
+
+    /// The bytes it is kept in.
+    #[cfg(test)]
+    pub(crate) fn weight(&self) -> usize {
+        let ways: usize = self.passes.get().into_iter().flatten().filter_map(|p| p.ways.as_ref()).map(|w| w.1.ways.len() * 8).sum();
+        self.frames_weight() + ways
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unpacked_weight(&self) -> usize {
+        self.frames.iter().map(|c| c.open().len()).sum::<usize>() + self.palette.len() * 4
+    }
+
+    #[cfg(test)]
+    pub(crate) fn frames_weight(&self) -> usize {
+        self.frames.iter().map(|c| c.px.len() + c.runs.len() * 5).sum::<usize>() + self.palette.len() * 4
     }
 
     /// One frame's size.
@@ -571,6 +637,75 @@ impl Sprite {
     pub(crate) fn put(&self, window: &mut Window, i: usize, flip: bool, at: (f32, f32), k: f32, alpha: f32) {
         let clip = window.content_mask().bounds;
         self.show(window, i.min(self.frames.len() - 1), 0., true, flip, Lie { x: at.0, y: at.1, k }, alpha, clip);
+    }
+
+    /// Paints the moment `along` of the way (0 to 1) from one frame into another (of this strip or of another as large),
+    /// their corner at `at`, each of their pixels `k` wide. `how`: the way, found for them as they are seen, or
+    /// (`mirrored`) for them the other way round; none: each is shown as drawn, half the time.
+    ///
+    /// Two that can't be mixed are never seen at once: the first is carried along its ways up to the middle, then the
+    /// second along what is left of them. The shader carries a picture as far as it is mixed in, so there the ways are
+    /// made that much longer and next to nothing of the other is mixed in.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn pour(window: &mut Window, a: between::Seen, b: between::Seen, how: Option<&between::Pass>, mirrored: bool, along: f32, at: (f32, f32), k: f32) {
+        let one = if along < 0.5 { a } else { b };
+        let alike = a.0.id == b.0.id && (a.1, a.2) == (b.1, b.2);
+        let Some(how) = how.filter(|p| along > 0. && along < 1. && !alike && (p.mixed || p.ways.is_some())) else {
+            return one.0.put(window, one.1, one.2, at, k, 1.);
+        };
+        let (mixed, longer) = how.at(along);
+        let placed = |(s, i, flip): between::Seen| {
+            let (x, y, w, h) = s.area(i, flip);
+            ([at.0 + x as f32 * k, at.1 + y as f32 * k, w as f32 * k, h as f32 * k], [0., 0., w as f32, h as f32])
+        };
+        let ((from_at, from_cut), (to_at, to_cut)) = (placed(a), placed(b));
+        let net = how.ways.as_ref().map(|(b, flow)| {
+            let left = if mirrored { a.0.fw as f32 - b[0] - b[2] } else { b[0] };
+            let unit = [if mirrored { -k } else { k } * longer, k * longer];
+            gpui::MixNet { at: [at.0 + left * k, at.1 + b[1] * k, b[2] * k, b[3] * k], unit, cols: flow.cols as u32, rows: flow.rows as u32, ways: flow.ways.clone() }
+        });
+        let (from, to) = (a.0.picture(a.1, a.2, window), b.0.picture(b.1, b.2, window));
+        let clip = window.content_mask().bounds;
+        let _ = window.paint_mixed(clip, from.as_ref(), to.as_ref(), vec![MixPiece { from_at, to_at, from_cut, to_cut }], mixed, net, None);
+    }
+
+    /// What `pour` paints, worked out here as the shader does it (vendor/gpui_renderer_d3d11, `mix_fragment`), for looking
+    /// at and measuring.
+    #[cfg(test)]
+    pub(crate) fn poured(a: between::Seen, b: between::Seen, how: Option<&between::Pass>, mirrored: bool, along: f32) -> image::RgbaImage {
+        let (fw, fh) = (a.0.fw, a.0.fh);
+        let whole = |(s, i, flip): between::Seen| {
+            let (left, top, w, h) = s.area(i, flip);
+            let px = s.pixels(i, flip);
+            move |x: f32, y: f32| -> [f32; 4] {
+                let (x, y) = (x - left as f32 - 0.5, y - top as f32 - 0.5);
+                let (x0, y0) = (x.floor(), y.floor());
+                let mut sum = [0f32; 4];
+                for (i, j) in [(0., 0.), (1., 0.), (0., 1.), (1., 1.)] {
+                    let (cx, cy) = (x0 + i, y0 + j);
+                    if cx >= 0. && cy >= 0. && cx < w as f32 && cy < h as f32 {
+                        let k = (cy as usize * w as usize + cx as usize) * 4;
+                        let part = (1. - (x - cx).abs()) * (1. - (y - cy).abs()) * px[k + 3] as f32 / 255.;
+                        (0..3).for_each(|c| sum[c] += px[k + 2 - c] as f32 * part);
+                        sum[3] += part;
+                    }
+                }
+                sum
+            }
+        };
+        let (from, to) = (whole(a), whole(b));
+        let (mixed, longer) = how.map_or((if along < 0.5 { 0. } else { 1. }, 0.), |h| if h.mixed || h.ways.is_some() { h.at(along) } else { (if along < 0.5 { 0. } else { 1. }, 0.) });
+        image::RgbaImage::from_fn(fw, fh, |x, y| {
+            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+            let way = how.and_then(|h| h.ways.as_ref()).map_or([0.; 2], |(b, flow)| {
+                let u = (if mirrored { fw as f32 - x } else { x } - b[0]) / b[2];
+                let w = flow.at(u, (y - b[1]) / b[3]);
+                [if mirrored { -w[0] } else { w[0] } * longer, w[1] * longer]
+            });
+            let (p, q) = (from(x - way[0] * mixed, y - way[1] * mixed), to(x + way[0] * (1. - mixed), y + way[1] * (1. - mixed)));
+            let c = [0, 1, 2, 3].map(|i| p[i] * (1. - mixed) + q[i] * mixed);
+            if c[3] <= 0.0005 { image::Rgba([0; 4]) } else { image::Rgba([(c[0] / c[3]).min(255.) as u8, (c[1] / c[3]).min(255.) as u8, (c[2] / c[3]).min(255.) as u8, (c[3] * 255.).round() as u8]) }
+        })
     }
 
     /// Paints the moment `along` of the way (0 to 1) from frame `i` into the next one (`last`: into nothing), the frame
@@ -721,12 +856,13 @@ impl Sprite {
         let (row, scale, edge) = (w as usize * 4, self.scale as usize, EDGE as usize);
         let mut out = vec![0u8; row * h as usize];
         let c = &self.frames[i];
+        let px = c.open();
         let cw = c.w as usize;
         for y in 0..c.h as usize {
             let top = (y + edge) * scale * row;
             for x in 0..cw {
                 let k = y * cw + x;
-                let p = if self.palette.is_empty() { [c.px[k * 4], c.px[k * 4 + 1], c.px[k * 4 + 2], c.px[k * 4 + 3]] } else { self.palette[c.px[k] as usize] };
+                let p = if self.palette.is_empty() { [px[k * 4], px[k * 4 + 1], px[k * 4 + 2], px[k * 4 + 3]] } else { self.palette[px[k] as usize] };
                 if p[3] == 0 {
                     continue;
                 }
@@ -1090,6 +1226,7 @@ pub fn sweep(cx: &mut App) {
         })
     });
     PICS.with(|p| p.borrow_mut().retain(|_, (_, at)| now.duration_since(*at) < LINGER));
+    crate::pet::let_go(now);
     DRAWN.with(|d| {
         d.borrow_mut().retain(|id, at| {
             let kept = now.duration_since(*at) < KEPT;

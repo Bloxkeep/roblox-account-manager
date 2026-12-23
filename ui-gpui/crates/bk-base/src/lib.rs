@@ -10,6 +10,7 @@ pub mod clean_ram;
 pub mod cmd;
 pub mod countries;
 pub mod data_folder;
+pub mod durable_file;
 pub mod events;
 pub mod game_stats;
 pub mod history;

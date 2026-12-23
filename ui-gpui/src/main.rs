@@ -41,6 +41,8 @@ mod mem_regions;
 mod mem_tally;
 #[cfg(all(test, feature = "shot"))]
 mod hover_test;
+#[cfg(all(test, feature = "shot"))]
+mod live_paint_test;
 mod images;
 mod kit;
 mod link;

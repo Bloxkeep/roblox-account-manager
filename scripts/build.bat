@@ -55,9 +55,12 @@ if defined BLOXKEEP_STATS_COLLECTOR (
 ) else (
     echo BloxkeepStats.exe not bundled. Set BLOXKEEP_STATS_COLLECTOR to enable automatic Game stats.
 )
+rem (The theme paintings and the recap's song are built into the program.)
 rem robocopy's exit codes below 8 mean it copied.
-robocopy ui-gpui\assets artifacts\app\assets /e /xf photo-keep.jpg tray.ico /njh /njs /ndl /nfl /np >nul
+robocopy ui-gpui\assets artifacts\app\assets /e /xd scenes /xf photo-keep.jpg tray.ico elevate.mp3 /njh /njs /ndl /nfl /np >nul
 if errorlevel 8 goto :fail
+if not exist artifacts\app\assets\scenes mkdir artifacts\app\assets\scenes
+copy /y ui-gpui\assets\scenes\CREDITS.md artifacts\app\assets\scenes\ >nul || goto :fail
 rem Only what the app loads at run time: the sign-in browser's top bar (browser.html with its bundle and stylesheet),
 rem the newest version's What's new pictures (the box shows no other's) and, below, the remote viewer.
 robocopy RobloxManager\wwwroot artifacts\app\wwwroot browser.html ui-browser.js ui-browser.css /njh /njs /ndl /nfl /np >nul

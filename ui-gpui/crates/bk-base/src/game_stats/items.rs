@@ -382,8 +382,7 @@ fn write(text: String) {
         if let Some(dir) = FILE.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let tmp = FILE.with_extension("json.tmp");
-        crate::net::wrote("Game items", &FILE, std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &*FILE)));
+        crate::net::wrote("Game items", &FILE, crate::durable_file::write(&*FILE, text.as_bytes()));
     });
 }
 

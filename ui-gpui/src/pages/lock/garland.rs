@@ -48,7 +48,7 @@ fn lights(event: &'static str, progress: f32) -> AnyElement {
                         && progress >= 1.
                         && (window.is_visible() || cfg!(feature = "shot"))
                     {
-                        crate::motion::ask_after(window, Duration::from_nanos(1_000_000_000 / 60), cx);
+                        crate::motion::ask_after(window, crate::motion::step(), cx);
                     }
                 }),
                 cx,

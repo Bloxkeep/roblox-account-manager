@@ -99,27 +99,28 @@ fn watch_still(cx: &mut App) {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let now = Instant::now();
             // (With its size and whether it is the one in front: a window shown at no size gets no paint from Windows.)
-            let windows: Vec<(gpui_kit::WindowId, bool, bool, String)> = cx.update(|cx| {
+            let windows: Vec<(gpui_kit::WindowId, bool, Duration, bool, String)> = cx.update(|cx| {
                 cx.windows()
                     .into_iter()
                     .filter_map(|w| {
                         w.update(cx, |_, window, _| {
                             let size = window.bounds().size;
                             let about = format!("{:.0}×{:.0}, {}", f32::from(size.width), f32::from(size.height), if window.is_window_active() { "in front" } else { "behind" });
-                            (w.window_id(), window.is_visible() && window.draw_pending() && window.since_draw() >= NOT_DRAWN, crate::motion::is_main(window), about)
+                            (w.window_id(), window.is_visible() && window.draw_pending() && window.since_draw() >= NOT_DRAWN, window.since_draw(), crate::motion::is_main(window), about)
                         })
                         .ok()
                     })
                     .collect()
             });
-            for (id, stuck, main, about) in &windows {
+            for (id, stuck, since_draw, main, about) in &windows {
                 let what = if *main { format!("Bloxkeep's window ({about})") } else { format!("A window of Bloxkeep's (not the main one; {about})") };
                 match (waiting.get_mut(id), stuck) {
                     (None, true) => {
                         waiting.insert(*id, (now, false));
                     }
                     (Some((since, told)), true) => {
-                        if !*told && now.duration_since(*since) >= STILL {
+                        // (One that draws once a second, each time just after this look, is found waiting at every look.)
+                        if !*told && now.duration_since(*since) >= STILL && *since_draw >= STILL {
                             *told = true;
                             write(&format!("{what} is on screen but hasn't drawn for {} s although asked to: its picture stands still.{}", STILL.as_secs(), still_detail()));
                         }
@@ -133,7 +134,7 @@ fn watch_still(cx: &mut App) {
                     (None, false) => {}
                 }
             }
-            waiting.retain(|id, _| windows.iter().any(|(w, _, _, _)| w == id));
+            waiting.retain(|id, _| windows.iter().any(|(w, ..)| w == id));
             brought_back();
             hitches(cx);
         }
@@ -180,7 +181,7 @@ fn hitches(cx: &mut gpui_kit::AsyncApp) {
     let shown = cx.update(|cx| {
         cx.windows().into_iter().find_map(|w| {
             w.update(cx, |view, window, cx| {
-                let page = view.downcast::<crate::shell::Root>().ok().map(|r| format!("{:?}", r.read(cx).page)).unwrap_or_else(|| "a tool window".into());
+                let page = view.downcast::<gpui_kit::base::Root>().ok().and_then(|r| r.read(cx).view().clone().downcast::<crate::shell::Root>().ok()).map(|r| format!("{:?}", r.read(cx).page)).unwrap_or_else(|| "a tool window".into());
                 (crate::motion::is_main(window) && window.is_visible() && window.is_window_active()).then_some(page)
             })
             .ok()

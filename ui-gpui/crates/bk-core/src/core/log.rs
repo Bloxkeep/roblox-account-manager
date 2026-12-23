@@ -20,6 +20,8 @@ use regex::Regex;
 /// a half, 2026-11-17). Only appended to and its size looked at while the app runs; a bug report sends the end
 /// (FEEDBACK_LOG_MAX), so a bigger file costs nothing there.
 pub const MAX_SIZE: u64 = 1024 * 1024;
+/// How far it may grow while something holds it open.
+const HELD_SIZE: u64 = 8 * MAX_SIZE;
 // A short per-process tag survives rotation even when the start line is in a different file.
 static RUN: LazyLock<String> = LazyLock::new(|| format!("{:x}-{}", Stamp::utc_now().unix_ms(), std::process::id()));
 
@@ -263,13 +265,14 @@ fn put(at: Stamp, level: Level, thread: &str, site: &str, text: &str) -> std::io
     // becomes error.log.1, so a report sent days after the trouble still has its lines.
     if let Ok(meta) = std::fs::metadata(&path) {
         // Not a reason to stop logging: a file held open (read, scanned) makes a rename fail, and the line is still
-        // written; if the log can't be moved aside it starts over, so it can't grow without end either.
+        // written, the move tried again at the next one. Only a log that could never be moved for HELD_SIZE starts
+        // over, so it can't grow without end either.
         if meta.len() > MAX_SIZE {
             let (older, oldest) = (dir.join("error.log.1"), dir.join("error.log.2"));
             if older.is_file() {
                 let _ = std::fs::rename(&older, &oldest);
             }
-            if std::fs::rename(&path, &older).is_err() {
+            if std::fs::rename(&path, &older).is_err() && meta.len() > HELD_SIZE {
                 let _ = std::fs::File::create(&path);
             }
         }

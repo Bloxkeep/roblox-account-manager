@@ -11,7 +11,13 @@ use serde_json::{Map, Value};
 static FILE: LazyLock<PathBuf> = LazyLock::new(|| bk_base::data_folder::kept_or_data().join("ui-prefs.json"));
 
 static ALL: LazyLock<Mutex<Map<String, Value>>> =
-    LazyLock::new(|| Mutex::new(crate::net::saved("Interface choices", &FILE).unwrap_or_default()));
+    LazyLock::new(|| Mutex::new(crate::net::saved("Interface choices", &FILE).unwrap_or_else(|| {
+        // (There but unreadable: put aside, as the next choice would write over it.)
+        if FILE.is_file() {
+            let _ = std::fs::rename(&*FILE, FILE.with_extension("damaged.json"));
+        }
+        Map::new()
+    })));
 
 pub fn get(key: &str) -> Option<Value> {
     ALL.hold().get(key).cloned()
@@ -33,6 +39,6 @@ pub fn set(key: &str, v: Value) {
         if let Some(dir) = FILE.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        crate::net::wrote("Interface choices", &FILE, std::fs::write(&*FILE, text));
+        crate::net::wrote("Interface choices", &FILE, bk_base::durable_file::write(&*FILE, text.as_bytes()));
     }
 }

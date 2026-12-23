@@ -20,6 +20,8 @@ const BALL_STAYS: f32 = 45.;
 const DIZZY: f32 = 2.6;
 pub const ANSWERS: usize = 5;
 const LIGHT_RUNS: f32 = 25.;
+/// The drawings that go round and round (as pet.json has them): one of them going on into the next step goes on.
+pub const ROUND: [&str; 12] = ["walk", "run", "sit", "groom", "sleep", "purr", "held", "eat", "carry", "bat", "stare", "beg"];
 
 /// A piece of ground, from the left: where it starts and ends, and how high it lies.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -189,8 +191,11 @@ pub struct Cat {
     left: bool,
     pose: Pose,
     steps: VecDeque<Step>,
-    /// Seconds into the present step's drawing.
+    /// Seconds into the drawing shown, and into the present step.
     t: f32,
+    into: f32,
+    /// A step has just begun: a drawing that plays once starts over, though it is the one shown.
+    fresh: bool,
     strip: &'static str,
     back: bool,
     pub held: Option<(f32, f32)>,
@@ -216,6 +221,8 @@ pub struct Cat {
     busy: f32,
     /// The menu is open over it: it stays where it is and looks up.
     pub asked: bool,
+    /// Where the others are or are going: it makes its own way to somewhere clear of them.
+    others: Vec<f32>,
     seed: u32,
     lasts: Lasts,
 }
@@ -234,6 +241,8 @@ impl Cat {
             pose: Pose::Up,
             steps: VecDeque::new(),
             t: 0.,
+            into: 0.,
+            fresh: true,
             strip: "sit",
             back: false,
             held: None,
@@ -253,9 +262,35 @@ impl Cat {
             did: usize::MAX,
             busy: 0.,
             asked: false,
+            others: Vec::new(),
             seed: seed | 1,
             lasts,
         }
+    }
+
+    /// Where it is going to stop, or stands.
+    fn end(&self) -> f32 {
+        self.steps.iter().rev().find_map(|s| if let Step::Go(to, _) = s { Some(*to) } else { None }).unwrap_or(self.x)
+    }
+
+    /// How far `x` is from the nearest of the others.
+    fn alone(&self, x: f32) -> f32 {
+        self.others.iter().map(|o| (o - x).abs()).fold(f32::MAX, f32::min)
+    }
+
+    /// The place to stay nearest to `x` with `room` between it and the others (the clearest there is, where none has).
+    fn clear(&self, x: f32, room: f32, ground: &Ground) -> f32 {
+        let mut best = ground.stay(x);
+        for i in 0..160 {
+            let to = ground.stay(x + (i / 2) as f32 * if i % 2 == 0 { 12. } else { -12. });
+            if self.alone(to) >= room {
+                return to;
+            }
+            if self.alone(to) > self.alone(best) {
+                best = to;
+            }
+        }
+        best
     }
 
     fn rnd(&mut self) -> f32 {
@@ -291,15 +326,23 @@ impl Cat {
         self.air || self.held.is_some() || self.light.is_some() || matches!(self.steps.front(), Some(Step::Go(..) | Step::Chase | Step::Bring)) || self.ball.is_some_and(|b| b.how != Hold::Free || b.vx != 0. || b.vy != 0.) || self.bowl.is_some_and(|b| b.fade < 1.)
     }
 
+    /// The only way a drawing comes to be shown. (Nothing else starts `t` over while it stands: the drawing before
+    /// would show its first frame once more, or none, for a moment.)
     fn show(&mut self, strip: &'static str, back: bool) {
-        if self.strip != strip || self.back != back {
+        if self.strip != strip || self.back != back || (self.fresh && !ROUND.contains(&strip)) {
             (self.strip, self.back, self.t) = (strip, back, 0.);
         }
+        self.fresh = false;
+    }
+
+    /// The next step begins.
+    fn next(&mut self) {
+        (self.into, self.fresh) = (0., true);
     }
 
     fn drop_plans(&mut self) {
         self.steps.clear();
-        self.t = 0.;
+        self.next();
         if let Some(b) = self.ball.as_mut().filter(|b| b.how == Hold::Mouth) {
             b.how = Hold::Free;
             (b.vx, b.vy) = (0., 0.);
@@ -358,19 +401,26 @@ impl Cat {
         }
     }
 
+    /// Stroked, it leaves what it does for it (asleep, or with its mouth full, it only has its hearts).
+    fn purrs(&self) -> bool {
+        self.strip != "sleep" && !matches!(self.strip, "eat" | "carry")
+    }
+
     fn stroke(&mut self) {
         let was = self.purr > 0.;
         self.purr = 1.3;
         self.rest = (self.rest + 0.01).min(1.);
-        // (Asleep, or with its mouth full, it only has its hearts.)
-        if !was && !self.asleep() && !matches!(self.strip, "eat" | "carry") {
+        if !was && self.purrs() {
             self.drop_plans();
-            self.pose = Pose::Sitting;
         }
     }
 
     /// Stroked for a good while (asked for from its menu).
     pub fn pat(&mut self) {
+        if self.asleep() {
+            self.drop_plans();
+            self.show("lie", true);
+        }
         self.wake();
         self.stroke();
         self.purr = 3.4;
@@ -383,6 +433,7 @@ impl Cat {
         self.pose = Pose::Up;
         self.purr = 0.;
         self.held = Some(at);
+        self.t = 0.;
     }
 
     /// Let go, with the hand's speed.
@@ -558,9 +609,6 @@ impl Cat {
     }
 
     fn wake(&mut self) {
-        if self.pose == Pose::Lying {
-            self.pose = Pose::Up;
-        }
         self.rest = self.rest.max(0.35);
         self.cushion = None;
     }
@@ -574,6 +622,7 @@ impl Cat {
     pub fn tick(&mut self, dt: f32, ground: &Ground) {
         let dt = dt.clamp(0., 0.05);
         self.t += dt;
+        self.into += dt;
         for p in &mut self.puffs {
             p.age += dt;
         }
@@ -590,8 +639,14 @@ impl Cat {
             self.y += (to.1 - self.y) * k;
             return;
         }
+        let mut dt = dt;
         if self.air {
-            return self.fly(dt, ground);
+            self.fly(dt, ground);
+            if self.air {
+                return;
+            }
+            // (Down: what it does next shows at once.)
+            dt = 0.;
         }
         self.x = ground.keep(self.x);
         // (The ground went, a pill having left or the window grown: it falls; it rose: it is put on top.)
@@ -608,8 +663,12 @@ impl Cat {
                 self.puff_in = 0.42;
                 self.puff("heart");
             }
-            if !self.asleep() && !matches!(self.strip, "eat") {
-                return self.show("purr", false);
+            if self.purrs() {
+                // (Drawn sitting: from its feet or its side it comes to that first.)
+                if self.pose == Pose::Sitting || self.do_step(Step::Into(Pose::Sitting), dt, ground) {
+                    self.show("purr", false);
+                }
+                return;
             }
         }
         if self.asleep() {
@@ -620,20 +679,24 @@ impl Cat {
                 self.puff("zz");
             }
         }
-        if self.asked && self.steps.is_empty() {
-            if self.pose == Pose::Up && !self.sat() {
+        // (A step done, the next begins in the same moment: what is shown always belongs to a step under way.)
+        for _ in 0..12 {
+            if self.asked && self.steps.is_empty() {
+                if self.pose == Pose::Up && !self.sat() {
+                    return;
+                }
+                return self.show("lookup", false);
+            }
+            let Some(s) = self.steps.front().copied() else {
+                self.make_plans(ground);
+                continue;
+            };
+            if !self.do_step(s, dt, ground) {
                 return;
             }
-            return self.show("lookup", false);
-        }
-        match self.steps.front().copied() {
-            None => self.make_plans(ground),
-            Some(s) => {
-                if self.do_step(s, dt, ground) {
-                    self.steps.pop_front();
-                    self.t = 0.;
-                }
-            }
+            self.steps.pop_front();
+            self.next();
+            dt = 0.;
         }
     }
 
@@ -693,7 +756,11 @@ impl Cat {
     }
 
     fn fly(&mut self, dt: f32, ground: &Ground) {
+        let rose = self.vy < 0.;
         self.vy += PULL * dt;
+        if rose && self.vy >= 0. {
+            self.t = 0.;
+        }
         self.y += self.vy * dt;
         // (Beside a pill it isn't over yet, it goes on up along its side.)
         let to = ground.keep(self.x + self.vx * dt);
@@ -703,7 +770,10 @@ impl Cat {
         let floor = ground.at(self.x);
         if self.vy > 0. && self.y >= floor {
             let hard = self.vy > 420.;
-            (self.y, self.air, self.vx, self.vy, self.t) = (floor, false, 0., 0., 0.);
+            (self.y, self.air, self.vx, self.vy) = (floor, false, 0., 0.);
+            // (Its drawing in the air was not `strip`: whichever comes now starts.)
+            self.strip = "";
+            self.next();
             if hard || self.steps.is_empty() {
                 self.steps.push_front(Step::Play("land", 0., false));
             }
@@ -725,28 +795,29 @@ impl Cat {
     fn walk(&mut self, to: f32, run: bool, strip: &'static str, dt: f32, ground: &Ground) -> bool {
         let to = ground.keep(to);
         let far = to - self.x;
-        if far.abs() < 1.5 {
+        // (A step or two away: there already, not a blink of walking.)
+        if far.abs() < if self.strip == strip { 1.5 } else { 1.5 + 0.06 * if run { RUN } else { WALK } } {
             return true;
         }
         let left = far < 0.;
         if left != self.left {
             // (It turns round first.)
             self.show("turn", false);
-            if self.t >= (self.lasts)(self.kind, "turn") {
-                self.left = left;
-                self.t = 0.;
+            if self.t < (self.lasts)(self.kind, "turn") {
+                return false;
             }
-            return false;
+            self.left = left;
         }
-        self.show(strip, false);
         let v = if run { RUN } else { WALK } * far.signum();
-        // (Before the ground steps, a jump over the edge.)
+        // (Before the ground steps, a jump over the edge; from a little further, not a blink of walking to it.)
+        let off = if run { 34. } else { 20. } + if self.strip == strip { 0. } else { v.abs() * 0.05 };
         if let Some(e) = ground.step(self.x, to)
-            && (e - self.x).abs() < if run { 34. } else { 20. }
+            && (e - self.x).abs() < off
         {
             self.jump(ground.keep(e + far.signum() * HALF * 0.8), ground);
             return false;
         }
+        self.show(strip, false);
         self.x += (v * dt).clamp(-far.abs(), far.abs());
         self.rest = (self.rest - dt / if run { 70. } else { 260. }).max(0.);
         false
@@ -758,7 +829,8 @@ impl Cat {
         if self.t < (self.lasts)(self.kind, "sitdown") {
             return false;
         }
-        (self.pose, self.t) = (Pose::Sitting, 0.);
+        self.pose = Pose::Sitting;
+        self.next();
         true
     }
 
@@ -770,17 +842,17 @@ impl Cat {
                     return true;
                 }
                 self.show("turn", false);
-                if self.t >= (self.lasts)(self.kind, "turn") {
-                    self.left = x < self.x;
-                    return true;
+                if self.t < (self.lasts)(self.kind, "turn") {
+                    return false;
                 }
-                false
+                self.left = x < self.x;
+                true
             }
             // (Drawn sitting: it sits down to it.)
             Step::Play("sit" | "lookup" | "groom" | "yawn", ..) if self.pose == Pose::Up && !self.sat() => false,
             Step::Play(strip, long, back) => {
                 self.show(strip, back);
-                self.t >= if long > 0. { long } else { (self.lasts)(self.kind, strip) }
+                self.into >= if long > 0. { long } else { (self.lasts)(self.kind, strip) }
             }
             Step::Into(to) => {
                 let (strip, back, then) = match (self.pose, to) {
@@ -792,12 +864,12 @@ impl Cat {
                     (Pose::Lying, _) => ("wake", false, Pose::Up),
                 };
                 self.show(strip, back);
-                if self.t >= (self.lasts)(self.kind, strip) {
-                    self.pose = then;
-                    self.t = 0.;
-                    self.strip = if then == Pose::Up { "" } else { strip };
+                if self.t < (self.lasts)(self.kind, strip) {
+                    return false;
                 }
-                self.pose == to
+                self.pose = then;
+                self.next();
+                then == to || self.do_step(s, 0., ground)
             }
             Step::Chase => {
                 if let Some((x, y, _)) = self.light {
@@ -823,8 +895,6 @@ impl Cat {
                 }
                 // (A paw first, now and then, then the leap on it; it comes back with it.)
                 let bat = self.rnd() < 0.35 && b.vx.abs() < 60.;
-                self.steps.pop_front();
-                self.t = 0.;
                 if bat {
                     if let Some(b) = self.ball.as_mut() {
                         b.vx = if self.left { -240. } else { 240. };
@@ -837,7 +907,7 @@ impl Cat {
                     }
                     self.steps.extend([Step::Play("pounce", 0., false), Step::Take, Step::Bring, Step::Play("dropball", 0., false), Step::Put, Step::Play("lookup", 3., false)]);
                 }
-                false
+                true
             }
             Step::Take => {
                 if let Some(b) = self.ball.as_mut() {
@@ -849,7 +919,7 @@ impl Cat {
             Step::Bring => {
                 let to = self.mouse.map_or(self.x, |m| m.0);
                 let near = ground.keep(to + if to > self.x { -40. } else { 40. });
-                (near - self.x).abs() < 6. || self.t > 9. || self.walk(near, false, "carry", dt * 1.7, ground)
+                (near - self.x).abs() < 6. || self.into > 9. || self.walk(near, false, "carry", dt * 1.7, ground)
             }
             Step::Put => {
                 let ahead = if self.left { -22. } else { 22. };
@@ -893,7 +963,11 @@ impl Cat {
             return self.plan([Step::Into(Pose::Sitting), Step::Play("yawn", 0., false), Step::Into(Pose::Lying), Step::Play("sleep", 95., false), Step::Slept, Step::Into(Pose::Up)]);
         }
         let (r, far, long) = (self.rnd(), self.rnd(), self.rnd());
-        let somewhere = ground.stay(ground.x0 + (ground.x1 - ground.x0) * far);
+        let somewhere = self.clear(ground.x0 + (ground.x1 - ground.x0) * far, ROOMY, ground);
+        // (Left beside another, by a game or a nap: it goes its own way.)
+        if self.alone(self.x) < ROOMY * 0.75 && self.alone(somewhere) > self.alone(self.x) + 20. && r < 0.8 {
+            return self.plan([Step::Into(Pose::Up), Step::Go(somewhere, false), Step::Into(Pose::Sitting), Step::Play("sit", 4. + 9. * long, false)]);
+        }
         // (The mouse resting close by is worth a look.)
         if let Some((mx, my)) = self.mouse
             && (mx - self.x).abs() < 130.
@@ -923,14 +997,20 @@ impl Cat {
 }
 
 // ── Several of them ─────────────────────────────────────────────────────────────────────────────────────────────────
-/// How near two of them stand to each other when they mean to, and how near is too near when they don't.
-const BESIDE: f32 = 52.;
-const CROWDED: f32 = 38.;
+/// How near two of them stand to each other when they mean to (a sitting one reaches about 34 px before its middle and 42
+/// behind it), and how near is too near.
+const BESIDE: f32 = 86.;
+const CROWDED: f32 = 78.;
+/// How far from the others each makes its own way.
+const ROOMY: f32 = 200.;
+/// How long they keep to themselves between two games, from and to.
+const ALONE: (f32, f32) = (45., 110.);
 
 impl Cat {
-    /// Nobody asks anything of it, and it is up or sitting: it may be drawn into a game.
+    /// Nobody asks anything of it, it is up or sitting, and what it shows has not only just begun: it may be drawn into
+    /// a game.
     fn free(&self) -> bool {
-        self.held.is_none() && !self.air && !self.asked && self.purr <= 0. && self.ball.is_none() && self.light.is_none() && self.bowl.is_none() && self.cushion.is_none() && self.pose != Pose::Lying
+        self.t > 0.2 && self.held.is_none() && !self.air && !self.asked && self.purr <= 0. && self.ball.is_none() && self.light.is_none() && self.bowl.is_none() && self.cushion.is_none() && self.pose != Pose::Lying
     }
 
     fn going(&self) -> bool {
@@ -956,7 +1036,7 @@ pub struct Company {
 
 impl Default for Company {
     fn default() -> Self {
-        Self { wait: 6., look: 1., lying: 0. }
+        Self { wait: 20., look: 1., lying: 0. }
     }
 }
 
@@ -968,6 +1048,9 @@ impl Company {
         self.look -= dt;
         if self.look <= 0. {
             self.look = 1.;
+            for i in 0..cats.len() {
+                cats[i].others = (0..cats.len()).filter(|j| *j != i).map(|j| cats[j].end()).collect();
+            }
             apart(cats, ground);
             self.lying = if cats.iter().any(left_lying) { self.lying + 1. } else { 0. };
             if self.lying > 5. && steal(cats, ground) {
@@ -979,7 +1062,7 @@ impl Company {
         if self.wait > 0. {
             return;
         }
-        self.wait = 9. + 14. * cats[0].rnd();
+        self.wait = ALONE.0 + (ALONE.1 - ALONE.0) * cats[0].rnd();
         let free: Vec<usize> = (0..cats.len()).filter(|i| cats[*i].free()).collect();
         if free.len() < 2 {
             return;
@@ -989,8 +1072,8 @@ impl Company {
         let game = cats[0].rnd();
         let Ok([a, b]) = cats.get_disjoint_mut([free[one], free[other]]) else { return };
         match game {
-            g if g < 0.4 => greet(a, b, ground),
-            g if g < 0.78 => race(a, b, ground),
+            g if g < 0.35 => greet(a, b, ground),
+            g if g < 0.85 => race(a, b, ground),
             _ => nap(a, b, ground),
         }
     }
@@ -1000,7 +1083,9 @@ impl Company {
 fn beside(a: &Cat, b: &Cat, ground: &Ground) -> f32 {
     let side = if a.x < b.x { -BESIDE } else { BESIDE };
     let x = ground.stay(b.x + side);
-    if (x - b.x).abs() < CROWDED { ground.stay(b.x - side) } else { x }
+    let to = if (x - b.x).abs() < CROWDED { ground.stay(b.x - side) } else { x };
+    // (A third one there: as near as there is room.)
+    a.clear(to, BESIDE, ground)
 }
 
 /// About how long `a` is on its way to `x`.
@@ -1055,21 +1140,23 @@ fn steal(cats: &mut [Cat], ground: &Ground) -> bool {
     true
 }
 
-/// Two that came to rest in the same place: the one that can goes a little way off.
+/// Two that came to rest in the same place, or are about to: the one that can goes where there is room.
 fn apart(cats: &mut [Cat], ground: &Ground) {
     for i in 0..cats.len() {
-        for j in 0..cats.len() {
-            let (a, b) = (&cats[i], &cats[j]);
-            if i == j || !a.free() || a.going() || b.going() || b.air || b.held.is_some() || (a.y - b.y).abs() > 4. || (a.x - b.x).abs() >= CROWDED {
-                continue;
-            }
-            let side = if a.x < b.x || (a.x == b.x && i < j) { -1. } else { 1. };
-            let mut to = ground.stay(b.x + side * (BESIDE + 10.));
-            if (to - b.x).abs() < CROWDED {
-                to = ground.stay(b.x - side * (BESIDE + 10.));
-            }
-            cats[i].begin([Step::Go(to, false), Step::Into(Pose::Sitting), Step::Play("sit", 5., false)]);
-            break;
+        let (a, x) = (&cats[i], cats[i].end());
+        if !a.free() || a.going() || a.alone(x) >= CROWDED {
+            continue;
+        }
+        let to = a.clear(x, BESIDE, ground);
+        // (No room anywhere, a narrow window: it stays.)
+        if a.alone(to) < a.alone(x) + 6. {
+            continue;
+        }
+        cats[i].begin([Step::Go(to, false), Step::Into(Pose::Sitting), Step::Play("sit", 5., false)]);
+        // (The next one sees where this one goes.)
+        for j in (0..cats.len()).filter(|j| *j != i) {
+            let others = (0..cats.len()).filter(|k| *k != j).map(|k| cats[k].end()).collect();
+            cats[j].others = others;
         }
     }
 }
@@ -1184,7 +1271,7 @@ mod tests {
             let mut c = Cat::new(x, &g, 3, lasts);
             c.to_bed(&g);
             run(&mut c, &g, 14., |_| {});
-            assert!(c.asleep() && c.cushion.is_some_and(|b| (b.0 - c.x).abs() < 3.), "from {x}");
+            assert!(c.asleep() && c.cushion.is_some_and(|b| (b.0 - c.x).abs() < 5.), "from {x}");
             c.called();
             assert!(c.cushion.is_none());
             run(&mut c, &g, 3., |_| {});
@@ -1273,12 +1360,94 @@ mod tests {
             met |= cats.iter().filter(|c| c.puffs.iter().any(|p| p.what == "heart")).count() >= 2;
             both_ran |= cats.iter().filter(|c| c.look().strip == "run").count() >= 2;
             let still = |c: &Cat| !c.going() && !c.air;
-            let close = (0..cats.len()).any(|i| (0..i).any(|j| still(&cats[i]) && still(&cats[j]) && cats[i].free() && (cats[i].x - cats[j].x).abs() < CROWDED - 2. && (cats[i].y - cats[j].y).abs() < 4.));
+            let close = (0..cats.len()).any(|i| (0..i).any(|j| still(&cats[i]) && still(&cats[j]) && (cats[i].x - cats[j].x).abs() < CROWDED - 2.));
             crowded = if close { crowded + 1. / 60. } else { 0. };
             longest = longest.max(crowded);
         });
         assert!(met && both_ran, "{met} {both_ran}");
         assert!(longest < 8., "one stood in another for {longest} s");
+    }
+
+    #[test]
+    fn they_keep_to_themselves_more_than_together() {
+        for (width, most) in [(1400., 0.15), (900., 0.25)] {
+            let g = Ground { x1: width, pills: Vec::new(), ..ground() };
+            let (mut near, mut all) = (0u32, 0u32);
+            for seed in 1..5 {
+                let mut cats = several(&[300., 500., 700.], &g, seed);
+                run_all(&mut cats, &g, 3600., |cats| {
+                    all += 1;
+                    // (Going by each other is not being together.)
+                    near += (0..3).any(|i| (0..i).any(|j| !cats[i].going() && !cats[j].going() && (cats[i].x - cats[j].x).abs() < BESIDE + 14.)) as u32;
+                });
+            }
+            assert!((near as f32) < all as f32 * most, "close together {:.0} % of the time, {width} wide", near as f32 / all as f32 * 100.);
+        }
+    }
+
+    /// (Shown for one frame only, a picture is a blink: the drawing before starting over, or none at all.)
+    #[test]
+    fn no_drawing_is_shown_for_a_blink() {
+        let g = ground();
+        let mut seen = std::collections::HashSet::new();
+        for seed in 1..5 {
+            let mut cats = several(&[300., 700., 1000.], &g, seed);
+            let mut runs: Vec<Vec<(&str, bool, bool, u32)>> = vec![Vec::new(); 3];
+            let mut n = 0;
+            run_all(&mut cats, &g, 1800., |cats| {
+                n += 1;
+                for (c, runs) in cats.iter().zip(&mut runs) {
+                    let l = c.look();
+                    seen.insert(l.strip);
+                    assert!(!l.strip.is_empty(), "nothing shown at {n}");
+                    match runs.last_mut() {
+                        Some(r) if (r.0, r.1, r.2) == (l.strip, l.back, l.left) => r.3 += 1,
+                        _ => runs.push((l.strip, l.back, l.left, 1)),
+                    }
+                }
+            });
+            for w in runs.iter().flat_map(|r| r.windows(3)) {
+                assert!(w[1].3 > 2 || matches!(w[1].0, "up" | "down"), "a blink: {w:?}");
+            }
+        }
+        assert!(seen.len() > 12, "{seen:?}");
+    }
+
+    /// Whatever the person does to it, whatever it was about.
+    #[test]
+    fn nothing_asked_of_it_makes_it_blink() {
+        let g = ground();
+        let asks: [fn(&mut Cat, &Ground); 9] = [
+            |c, _| c.pat(),
+            |c, g| c.feed(g),
+            |c, _| c.give_ball((600., 700.)),
+            |c, _| c.shine((900., 860.)),
+            |c, g| c.to_bed(g),
+            |c, _| c.called(),
+            |c, _| c.cheer(),
+            |c, _| c.lift((c.x, 700.)),
+            |c, _| c.dizzy(),
+        ];
+        for (i, ask) in asks.iter().enumerate() {
+            for after in 0..60 {
+                let mut c = Cat::new(700., &g, 77 + after, lasts);
+                run(&mut c, &g, after as f32 * 1.7, |_| {});
+                ask(&mut c, &g);
+                let (mut last, mut shown) = (c.look(), 9);
+                run(&mut c, &g, 8., |c| {
+                    let l = c.look();
+                    assert!(!l.strip.is_empty(), "nothing, ask {i} after {after}");
+                    if (l.strip, l.back, l.left) == (last.strip, last.back, last.left) {
+                        assert!(l.at >= last.at || ROUND.contains(&l.strip) || shown > 4, "{} starts over, ask {i} after {after}", l.strip);
+                        shown += 1;
+                    } else {
+                        assert!(shown > 2 || matches!(last.strip, "up" | "down"), "a blink of {last:?} before {l:?}, ask {i} after {after}");
+                        shown = 1;
+                    }
+                    last = l;
+                });
+            }
+        }
     }
 
     #[test]

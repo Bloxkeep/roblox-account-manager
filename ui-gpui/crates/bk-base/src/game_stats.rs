@@ -597,6 +597,8 @@ static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| {
 pub(crate) static VERSION: AtomicU64 = AtomicU64::new(1);
 static SAVED_AT: Mutex<i64> = Mutex::new(0);
 static DIRTY: AtomicBool = AtomicBool::new(false);
+/// A save of the last numbers is already waited for.
+static SAVE_WAITS: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
 
 pub fn version() -> u64 {
@@ -951,10 +953,12 @@ fn take(v: &Value, now: i64) -> Result<(), String> {
     };
     if due {
         save_now();
-    } else {
-        // (The last numbers of a run are written a minute later at the most.)
+    } else if !SAVE_WAITS.swap(true, Ordering::AcqRel) {
+        // (The last numbers of a run are written a minute later at the most: one wait for all the reports till then.)
         crate::threads::after(Duration::from_secs(SAVE_EVERY as u64 + 1), || {
+            SAVE_WAITS.store(false, Ordering::Release);
             if DIRTY.load(Ordering::Acquire) {
+                *SAVED_AT.hold() = crate::time::now_secs();
                 save_now();
             }
         });
@@ -1193,8 +1197,7 @@ fn save_now() {
         if let Some(dir) = FILE.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let tmp = FILE.with_extension("json.tmp");
-        crate::net::wrote("Game stats", &FILE, std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &*FILE)));
+        crate::net::wrote("Game stats", &FILE, crate::durable_file::write(&*FILE, text.as_bytes()));
     });
 }
 

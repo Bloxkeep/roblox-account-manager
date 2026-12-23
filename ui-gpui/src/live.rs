@@ -28,9 +28,6 @@ pub(crate) mod water;
 
 const W: f32 = 1600.;
 const H: f32 = 1000.;
-/// 60 frames a second, as the page's own motion asks for them (`with_max_fps(60.)`): the same step of the shared clock.
-const STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
-
 /// The themes that move, by their picture (scene-<id>.svg).
 const MOVING: [&str; 11] = ["koipond", "fireflies", "rainglass", "blockworld", "peachfall", "starrynight", "greatwave", "waterlilies", "cubism", "blocksart", "goldleaf"];
 
@@ -306,7 +303,7 @@ pub fn ticker(window: &mut Window, cx: &mut Context<crate::shell::Root>) -> Task
     fn step(handle: AnyWindowHandle, alive: std::rc::Weak<()>, cx: &mut App) {
         let moving = handle.update(cx, |_, window, _| running(window)).unwrap_or(false);
         if moving {
-            on_frame_step(cx, STEP, move |cx| {
+            on_frame_step(cx, crate::motion::step(), move |cx| {
                 if alive.upgrade().is_some() && handle.update(cx, |_, window, _| if running(window) { window.redraw() }).is_ok() {
                     step(handle, alive, cx);
                 }

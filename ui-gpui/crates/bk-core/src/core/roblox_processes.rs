@@ -82,6 +82,7 @@ struct ProcessMemoryCountersEx {
 #[link(name = "psapi")]
 unsafe extern "system" {
     fn EmptyWorkingSet(process: *mut c_void) -> i32;
+    fn EnumProcesses(pids: *mut u32, cb: u32, needed: *mut u32) -> i32;
     fn GetProcessMemoryInfo(process: *mut c_void, counters: *mut ProcessMemoryCountersEx, cb: u32) -> i32;
 }
 
@@ -1669,6 +1670,24 @@ fn is_store_player(pid: i32, created: i64) -> bool {
     store
 }
 
+/// The number of every process running now.
+fn every_pid() -> Option<HashSet<u32>> {
+    let mut pids = vec![0u32; 4096];
+    loop {
+        let (cb, mut used) = ((pids.len() * 4) as u32, 0u32);
+        // SAFETY: the buffer holds `cb` bytes; `used` says how many were filled.
+        if unsafe { EnumProcesses(pids.as_mut_ptr(), cb, &mut used) } == 0 {
+            return None;
+        }
+        // (Filled whole: there may be more.)
+        if used < cb {
+            pids.truncate(used as usize / 4);
+            return Some(pids.into_iter().collect());
+        }
+        pids.resize(pids.len() * 2, 0);
+    }
+}
+
 /// The Store edition's notification-area copy ("--launch-to-tray", left when one of its windows closes while another
 /// stays open) takes every later start and does nothing with it; ended later, its stale record makes every start
 /// crash (1400) until all Roblox is closed. Ended within its first tens of milliseconds it writes no record and the
@@ -1682,9 +1701,26 @@ fn watch_store_trays() {
     crate::threads::run(|| {
         let mut judged: HashSet<(i32, i64)> = HashSet::new();
         let mut idle = 0u32;
+        // (A look at every process with its name and times takes over 4 ms, their numbers alone under 0.1: the whole look
+        // is taken when a number is new, when one just born couldn't be read yet, and once a second.)
+        let mut known: HashSet<u32> = HashSet::new();
+        let (mut again, mut looked) = (true, std::time::Instant::now());
         loop {
+            if let Some(now) = every_pid() {
+                let came = now.iter().any(|p| !known.contains(p));
+                known = now;
+                if !came && !again && looked.elapsed() < std::time::Duration::from_secs(1) {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    continue;
+                }
+            }
+            looked = std::time::Instant::now();
             let players = snapshot().unwrap_or_else(snapshot_by_name);
             let store: Vec<(i32, i64)> = players.iter().filter(|p| is_store_player(p.pid, p.created)).map(|p| (p.pid, p.created)).collect();
+            again = {
+                let read = STORE_PIDS.lock().unwrap_or_else(|e| e.into_inner());
+                players.iter().any(|p| !read.contains_key(&(p.pid, p.created)))
+            };
             if store.is_empty() {
                 idle += 1;
                 if idle >= 60 {
@@ -1701,7 +1737,10 @@ fn watch_store_trays() {
                     continue;
                 }
                 // (Unread yet, the process still starting: asked again in 20 ms.)
-                let Some(line) = command_line_of(pid, 0) else { continue };
+                let Some(line) = command_line_of(pid, 0) else {
+                    again = true;
+                    continue;
+                };
                 judged.insert((pid, created));
                 // (Only one just born (proven at 26–36 ms; slower not measured): one that has run a while has written its record, and ending it then is the
                 // crash this avoids; the start time unknown, it is left alone.)

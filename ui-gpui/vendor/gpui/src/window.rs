@@ -5502,6 +5502,25 @@ impl Window {
     }
 
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>, cx: &mut App) {
+        // (Bloxkeep) What live paints painted (paint_live) is painted anew where it was, the rest taken over round it.
+        // Nothing of the old live paint comes along: taken over beside the new one, each list grew by it at every
+        // frame, and a picture let go of went on counting as painted, so its room on the card was never given back.
+        let Range { start: mut at, end } = range;
+        while let Some((from, live, to, after)) = self
+            .rendered_frame
+            .scene
+            .next_live(at.scene_index..end.scene_index)
+            .map(|(from, live, to, after)| (from.clone(), live, to.clone(), after))
+        {
+            self.reuse_painted(at..from);
+            self.paint_live_again(live, cx);
+            at = PaintIndex { scene_index: after, ..to };
+        }
+        self.reuse_painted(at..end);
+    }
+
+    /// (Bloxkeep) What the last frame has in `range`, which holds no live paint, taken over into this one.
+    fn reuse_painted(&mut self, range: Range<PaintIndex>) {
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
         for (selector, bounds) in &self.rendered_frame.debug_bounds_records
@@ -5541,14 +5560,10 @@ impl Window {
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-        // (Bloxkeep) What live paints painted (paint_live) is painted anew where it was, the rest replayed round it.
-        let (mut at, end) = (range.start.scene_index, range.end.scene_index);
-        while let Some((start, live, after)) = self.rendered_frame.scene.next_live(at..end) {
-            self.next_frame.scene.replay(at..start, &self.rendered_frame.scene);
-            self.paint_live_again(live, cx);
-            at = after;
-        }
-        self.next_frame.scene.replay(at..end, &self.rendered_frame.scene);
+        self.next_frame.scene.replay(
+            range.start.scene_index..range.end.scene_index,
+            &self.rendered_frame.scene,
+        );
         self.next_frame.painted_images.extend_from_slice(
             &self.rendered_frame.painted_images
                 [range.start.painted_images_index..range.end.painted_images_index],
@@ -5575,7 +5590,8 @@ impl Window {
     }
 
     fn paint_live_again(&mut self, live: std::rc::Rc<crate::scene::LivePaint>, cx: &mut App) {
-        self.next_frame.scene.start_live(live.clone());
+        let from = self.paint_index();
+        self.next_frame.scene.start_live(live.clone(), from);
         let masks = mem::replace(&mut self.content_mask_stack, vec![live.content_mask.clone()]);
         let opacity = mem::replace(&mut self.element_opacity, live.opacity);
         let rounded = mem::replace(&mut self.rounded_clip_stack, live.rounded.clone());
@@ -5585,7 +5601,8 @@ impl Window {
         self.content_mask_stack = masks;
         self.element_opacity = opacity;
         self.rounded_clip_stack = rounded;
-        self.next_frame.scene.end_live();
+        let to = self.paint_index();
+        self.next_frame.scene.end_live(to);
     }
 
     /// Push a text style onto the stack, and call a function with that style active.
@@ -7142,6 +7159,12 @@ impl Window {
                 image_id,
                 frame_index,
             }))
+    }
+
+    /// (Bloxkeep) How many pictures the frame shown counts as painted.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_image_count(&self) -> usize {
+        self.rendered_frame.painted_images.len()
     }
 
     /// Returns whether every frame of an image is present in the sprite atlas.

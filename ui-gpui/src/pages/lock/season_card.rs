@@ -328,7 +328,7 @@ pub(super) fn layer(key: &'static str, progress: f32) -> impl IntoElement {
                         Card { set: &set, w, h, grown: progress, t, p }.paint(key);
                     });
                     if runs && progress >= 1. && (window.is_visible() || cfg!(feature = "shot")) {
-                        crate::motion::ask_after(window, Duration::from_nanos(1_000_000_000 / 60), cx);
+                        crate::motion::ask_after(window, crate::motion::step(), cx);
                     }
                 }),
                 cx,

@@ -75,12 +75,14 @@ pub fn start() -> Result<(), Error> {
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let mut child = command.spawn().map_err(|_| Error::Launch)?;
+    let pid = child.id();
     let latest = std::sync::Arc::new(Mutex::new(Vec::new()));
     let sink = latest.clone();
     let pipe = child.stdout.take().expect("piped stdout");
     if crate::threads::own("stats-status", move || {
         read_status(std::io::BufReader::new(pipe), &sink);
         sink.hold().clear();
+        ended(pid);
     })
     .is_err()
     {
@@ -92,6 +94,34 @@ pub fn start() -> Result<(), Error> {
     collector.child = Some(child);
     collector.status = Status::Running;
     Ok(())
+}
+
+/// The collector `pid` closed its pipe: one that wasn't stopped ended by itself, and with tracking on is started again
+/// (a run of days would otherwise have no numbers till someone opens the page), a few times in ten minutes at most.
+fn ended(pid: u32) {
+    use std::time::{Duration, Instant};
+    const TRIES: usize = 3;
+    const WITHIN: Duration = Duration::from_secs(600);
+    static STARTED: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+    if COLLECTOR.hold().child.as_ref().is_none_or(|c| c.id() != pid) {
+        return;
+    }
+    crate::threads::after(Duration::from_secs(5), || {
+        if status() != Status::Exited || !wanted_file().is_file() {
+            return;
+        }
+        let mut started = STARTED.hold();
+        started.retain(|at| at.elapsed() < WITHIN);
+        if started.len() >= TRIES {
+            crate::hooks::note("Game stats: the collector ended by itself again and again; not started again.");
+            return;
+        }
+        started.push(Instant::now());
+        crate::hooks::note(&match start() {
+            Ok(()) => "Game stats: the collector ended by itself and was started again.".to_string(),
+            Err(e) => format!("Game stats: the collector ended by itself and didn't start again ({e:?})."),
+        });
+    });
 }
 
 /// Turns tracking on or off from the page's button, and keeps the choice: with it on, the collector is started

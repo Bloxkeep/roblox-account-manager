@@ -204,8 +204,8 @@ static SCENES: &[Scene] = &[
     Scene {
         id: "sunset",
         picture: include_bytes!("../scenes/water/sunset.webp"),
-        look: LivingLook { shore: 0.617, level: 0.6, height: 0.5, deep: [0.12, 0.05, 0.16], glow: [1., 0.72, 0.45], light: [0.585, 0.505, 0.06, 0.8], ..STILL },
-        instead: &["ripple.png", "glint.png"],
+        look: LivingLook { shore: 0.73, level: 0.714, height: 0.5, deep: [0.12, 0.05, 0.16], glow: [1., 0.72, 0.45], light: [0.573, 0.59, 0.06, 0.8], ..STILL },
+        instead: &["glint.png"],
     },
     Scene {
         id: "valentine",

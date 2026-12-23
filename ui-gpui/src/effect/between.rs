@@ -313,20 +313,104 @@ fn follow_bits(s: &Sprite, i: usize, j: usize) -> Option<(Box4, Flow)> {
     }
     let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
     let (w, h) = ((a.x + a.w).max(b.x + b.w) - x0, (a.y + a.h).max(b.y + b.h) - y0);
-    let plane = |c: &super::Cel| {
-        let mut px = vec![0u8; (w * h) as usize];
-        for y in 0..c.h {
-            for x in 0..c.w {
-                let k = (y * c.w + x) as usize;
-                let p = if s.palette.is_empty() { [c.px[k * 4], c.px[k * 4 + 1], c.px[k * 4 + 2], c.px[k * 4 + 3]] } else { s.palette[c.px[k] as usize] };
-                // How light it is, and that it is drawn at all.
-                let light = (p[0] as u32 * 11 + p[1] as u32 * 59 + p[2] as u32 * 30) / 100;
-                px[((c.y - y0 + y) * w + c.x - x0 + x) as usize] = ((light * 3 + 255 * 2) * p[3] as u32 / (255 * 5)) as u8;
-            }
+    let on = [x0, y0, w, h];
+    Some(([x0 as f32, y0 as f32, w as f32, h as f32], flow::between(&plane((s, i, false), on), &plane((s, j, false), on))?))
+}
+
+/// A frame as it is seen: its strip, which one, and mirrored or not.
+pub(crate) type Seen<'a> = (&'a Sprite, usize, bool);
+
+/// How far from the left a frame's drawing lies, as it is seen.
+fn left((s, i, flip): Seen) -> u32 {
+    let c = &s.frames[i];
+    if flip { s.fw - c.x - c.w } else { c.x }
+}
+
+/// How light each pixel of the box `on` (left, top, width, height) is, and that something is drawn there at all.
+fn plane(seen: Seen, on: [u32; 4]) -> Plane {
+    let ((s, i, flip), [x0, y0, w, h]) = (seen, on);
+    let (c, x) = (&s.frames[i], left(seen) - x0);
+    let own = c.open();
+    let mut px = vec![0u8; (w * h) as usize];
+    for cy in 0..c.h {
+        for cx in 0..c.w {
+            let k = (cy * c.w + cx) as usize;
+            let p = if s.palette.is_empty() { [own[k * 4], own[k * 4 + 1], own[k * 4 + 2], own[k * 4 + 3]] } else { s.palette[own[k] as usize] };
+            let light = (p[0] as u32 * 11 + p[1] as u32 * 59 + p[2] as u32 * 30) / 100;
+            let to = x + if flip { c.w - 1 - cx } else { cx };
+            px[((c.y - y0 + cy) * w + to) as usize] = ((light * 3 + 255 * 2) * p[3] as u32 / (255 * 5)) as u8;
         }
-        Plane { w: w as usize, h: h as usize, px }
-    };
-    Some(([x0 as f32, y0 as f32, w as f32, h as f32], flow::between(&plane(a), &plane(b))?))
+    }
+    Plane { w: w as usize, h: h as usize, pad: 0, px }
+}
+
+/// What is left between two frames in a place this many pixels wide says whether they can be mixed there.
+const PLACE: usize = 12;
+/// At most this much left there (0 to 255, a pixel) is a line getting softer; more is a thing seen twice: an eye open and
+/// shut at once, a paw in two places.
+const SOFT: f32 = 12.;
+/// Up to this much left all over (a pixel drawn) every bit goes its own way; from so much on, nearly all of them as one.
+const ALIKE: f32 = 9.;
+const UNLIKE: f32 = 15.;
+/// How much of its own way a bit then keeps.
+const OWN: f32 = 0.3;
+
+/// How one frame of a drawing with thin lines goes on into another: each bit along its way, and whether the two are mixed
+/// meanwhile or the one is shown up to the middle and the other from there on.
+pub(crate) struct Pass {
+    pub ways: Option<(Box4, Flow)>,
+    pub mixed: bool,
+}
+
+impl Pass {
+    /// `along` of the way: how much of the second is mixed in, and how many times as long the ways are for it (see
+    /// `Sprite::pour`).
+    pub fn at(&self, along: f32) -> (f32, f32) {
+        const NEXT_TO_NOTHING: f32 = 1. / 1024.;
+        match self.mixed {
+            true => (along, 1.),
+            false if along < 0.5 => (NEXT_TO_NOTHING, along / NEXT_TO_NOTHING),
+            false => (1. - NEXT_TO_NOTHING, (1. - along) / NEXT_TO_NOTHING),
+        }
+    }
+}
+
+/// The way from `a` into `b`, both frames as large and as they are seen.
+pub(crate) fn pass(a: Seen, b: Seen) -> Pass {
+    let (p, q) = (&a.0.frames[a.1], &b.0.frames[b.1]);
+    if p.w == 0 || q.w == 0 {
+        return Pass { ways: None, mixed: false };
+    }
+    let (ax, bx) = (left(a), left(b));
+    let (x0, y0) = (ax.min(bx), p.y.min(q.y));
+    let on = [x0, y0, (ax + p.w).max(bx + q.w) - x0, (p.y + p.h).max(q.y + q.h) - y0];
+    let (from, to) = (plane(a, on), plane(b, on));
+    let mut flow = flow::close(&from, &to);
+    let (mut all, mut most) = left_between(&from, &to, flow.as_ref());
+    if let Some(f) = flow.as_mut().filter(|_| all > ALIKE) {
+        *f = f.calm(&from, &to, 1. - (1. - OWN) * ((all - ALIKE) / (UNLIKE - ALIKE)).min(1.));
+        (all, most) = left_between(&from, &to, Some(f));
+    }
+    Pass { ways: flow.map(|f| (on.map(|v| v as f32), f)), mixed: most <= SOFT && all <= ALIKE }
+}
+
+/// What is left between two frames half way along their ways: for a pixel drawn, and in the place where it is most.
+fn left_between(a: &Plane, b: &Plane, flow: Option<&Flow>) -> (f32, f32) {
+    let (w, h, half) = (a.w, a.h, PLACE / 2);
+    let (cols, rows) = (w.div_ceil(half), h.div_ceil(half));
+    let (mut left, mut drawn) = (vec![0f32; cols * rows], 0f32);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32, y as f32);
+            let way = flow.map_or([0.; 2], |f| f.at(fx / (w - 1).max(1) as f32, fy / (h - 1).max(1) as f32));
+            let (p, q) = (a.between(fx - way[0] / 2., fy - way[1] / 2.), b.between(fx + way[0] / 2., fy + way[1] / 2.));
+            left[y / half * cols + x / half] += (p - q).abs();
+            drawn += if p.max(q) > 60. { 1. } else { 0. };
+        }
+    }
+    let at = |x: usize, y: usize| if x < cols && y < rows { left[y * cols + x] } else { 0. };
+    let most = (0..cols * rows).map(|k| (k % cols, k / cols)).map(|(x, y)| at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1)).fold(0., f32::max);
+    (left.iter().sum::<f32>() / drawn.max(1.), most / (PLACE * PLACE) as f32)
 }
 
 #[cfg(test)]

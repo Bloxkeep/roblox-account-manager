@@ -1152,13 +1152,13 @@ impl Root {
                 }
             }));
         }
-        // The connection, as Discord's and Facebook's notice says it: the internet (every 4 s, net::online_now) and
-        // Roblox itself (every 15 s, and at once when a call to it got no answer): with a VPN turned off, the internet
-        // works and Roblox is blocked, which said nothing before. Lost after two failed looks in a row, so one slow
+        // The connection, as Discord's and Facebook's notice says it: the internet (net::online_now, every 10 s while
+        // the window is seen, every minute while it isn't) and Roblox itself (every minute), both at once when a call
+        // to Roblox got no answer: with a VPN turned off, the internet works and Roblox is blocked. Lost after two failed looks in a row, so one slow
         // answer (waking from sleep, a VPN switching) says nothing; back at the first good one, and what failed to
         // load meanwhile is read again. (A shot shows the notice with BLOXKEEP_SHOT_OFFLINE=1 or =roblox, without
         // looking.)
-        root.tasks.push(cx.spawn(async move |this, cx| {
+        root.tasks.push(cx.spawn_in(window, async move |this, cx| {
             #[cfg(feature = "shot")]
             if let Ok(v) = std::env::var("BLOXKEEP_SHOT_OFFLINE") {
                 let _ = this.update(cx, |r, cx| {
@@ -1167,10 +1167,22 @@ impl Root {
                 });
                 return;
             }
-            let (mut failed, mut since_roblox) = (0u32, u32::MAX);
+            let mut failed = 0u32;
+            let (mut asked, mut asked_roblox) = (None::<std::time::Instant>, None::<std::time::Instant>);
+            let due = |at: Option<std::time::Instant>, every: u64| at.is_none_or(|at| at.elapsed() >= Duration::from_secs(every));
             loop {
                 let urgent = crate::net::take_roblox_failed();
-                let ask_roblox = urgent || failed > 0 || since_roblox >= 15;
+                let Ok(seen) = cx.update(|window, _| window.is_visible()) else { break };
+                let every = match (failed > 0, seen) {
+                    (true, true) => 0,
+                    (false, false) => 60,
+                    _ => 10,
+                };
+                if !urgent && !due(asked, every) {
+                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                    continue;
+                }
+                let ask_roblox = urgent || failed > 0 || due(asked_roblox, 60);
                 // On the shared pool, not the drawing's background threads (4 to 16, which shrink pictures and read
                 // the theme's): asking Roblox can wait 12 s when it doesn't answer.
                 let now = crate::threads::call(move || {
@@ -1186,7 +1198,10 @@ impl Root {
                 .ok()
                 .and_then(|r| r.ok())
                 .flatten();
-                since_roblox = if ask_roblox { 0 } else { since_roblox.saturating_add(2) };
+                asked = Some(std::time::Instant::now());
+                if ask_roblox {
+                    asked_roblox = asked;
+                }
                 failed = if now.is_some() { failed + 1 } else { 0 };
                 let alive = this.update(cx, |r, cx| {
                     let shown = if failed >= 2 { now } else if failed == 0 { None } else { r.offline };

@@ -15,14 +15,31 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 
 use gpui_kit::*;
 
-/// 60 frames a second, the step of the shared clock the page's other motion and the animated theme use (30 looked
-/// stepped on a fast screen).
-const STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
+/// How many frames a second the page's motion, the pets and the animated theme are drawn at (30 looked stepped on a
+/// fast screen).
+static FPS: AtomicU32 = AtomicU32::new(60);
+
+pub fn fps() -> f32 {
+    #[cfg(feature = "shot")]
+    {
+        static ASKED: std::sync::LazyLock<Option<f32>> = std::sync::LazyLock::new(|| std::env::var("BLOXKEEP_SHOT_FPS").ok()?.parse().ok());
+        if let Some(n) = *ASKED {
+            return n;
+        }
+    }
+    FPS.load(Ordering::Relaxed) as f32
+}
+
+/// The step of the shared clock at that many.
+pub fn step() -> Duration {
+    Duration::from_secs_f32(1. / fps())
+}
 
 /// How a place's motion is drawn: in its bounds, at `t` seconds of the motion's clock, or standing still (`None`: the
 /// window behind, or motion turned down in Windows).
@@ -188,7 +205,7 @@ pub fn ask_step(window: &Window, cx: &mut App) {
         return;
     }
     ASKED.with(|a| a.borrow_mut().push(id));
-    on_frame_step(cx, STEP, move |cx| {
+    on_frame_step(cx, step(), move |cx| {
         ASKED.with(|a| a.borrow_mut().retain(|w| *w != id));
         let _ = handle.update(cx, |_, window, _| window.redraw());
     });

@@ -294,7 +294,7 @@ pub mod sites {
         }
         rows.sort_by(|a, b| b.1.cmp(&a.1));
         let mut out = format!("# Heap sites: one sample per {} KB asked for, {} bytes sampled, exe build {}
-", RATE / 1024, all, env!("CARGO_PKG_VERSION"));
+", RATE / 1024, all, option_env!("BLOXKEEP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")));
         for (ips, w, n) in rows {
             let calls: Vec<String> = ips.iter().filter(|&&ip| ip != 0).map(|&ip| if ip > base && ip - base < 1 << 30 { format!("{:x}", ip - base) } else { "x".into() }).collect();
             out += &format!("{w}	{n}	{}
@@ -315,7 +315,7 @@ pub mod sites {
             "Heap holders (one sample per {} KB asked for, {:.0} MB sampled, exe build {}): {}",
             RATE / 1024,
             all as f64 / 1048576.,
-            env!("CARGO_PKG_VERSION"),
+            option_env!("BLOXKEEP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
             list.join("; ")
         )
     }
