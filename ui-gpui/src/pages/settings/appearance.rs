@@ -437,6 +437,13 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
         crate::theme::dress(cx);
         cx.notify();
     })));
+    effects.push(setting(root, "set.motionFps", "set.motionFpsDesc", chips(root, cx, "motion-fps",
+        crate::motion::FPS_CHOICES.iter().map(|&n| (n, format!("{n} FPS"), false)).collect(),
+        &crate::motion::fps_chosen(), |_, n, cx| {
+            crate::motion::choose_fps(n);
+            cx.notify();
+        }),
+    ));
     let still = crate::kit::still_behind();
     effects.push(setting(root, "set.stillBehind", "set.stillBehindDesc", switch("s-still", still, cx, |_, on, cx| {
             crate::prefs::set("stillBehind", json!(on));

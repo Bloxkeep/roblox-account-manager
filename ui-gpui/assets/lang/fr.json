@@ -4610,6 +4610,8 @@
   "set.search": "Chercher un réglage",
   "set.seconds": "{n} s",
   "set.showFile": "Afficher le fichier",
+  "set.motionFps": "Images par seconde",
+  "set.motionFpsDesc": "La fluidité des thèmes animés, des effets et des chatons. Plus d'images demandent plus de CPU et de GPU. 120 ne se voit que sur un écran de plus de 60 Hz.",
   "set.popupMotion": "Animations des fenêtres contextuelles",
   "read.title": "Lisibilité",
   "read.focus": "Mode lecture",

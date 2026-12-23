@@ -1,6 +1,6 @@
 // Pictures by address, as the page shows them: Roblox's (https, avatars and game icons), the app's own files (a path),
 // and data: addresses (the dev mock's drawn faces). Each is fetched once by worker threads and kept for the session;
-// a view asks with `pic(url, cx)` and gets None until it is there, then every window is drawn again.
+// a view asks with `pic(url, cx)` and gets None until it is there, then the views that asked are drawn again (`Askers`).
 //
 // Made quick (slow everywhere, avatars, items): a picture from the web is kept on this PC too (cache/pictures), so
 // the next run draws it at once; the last asked is fetched first (what the page shows now, not what scrolled past);
@@ -26,8 +26,8 @@ use gpui_kit::{App, Global, Image, ImageCacheError, ImageFormat, ImageSource, Re
 
 enum Slot {
     /// On its way: how often it failed before (above 0: still failed() till it comes, so a place shrunk for it
-    /// doesn't spring back to full size for the moment the retry takes), and when a draw last asked for it.
-    Loading(u32, Arc<AtomicU64>),
+    /// doesn't spring back to full size for the moment the retry takes), when a draw last asked for it, and who did.
+    Loading(u32, Arc<AtomicU64>, Askers),
     /// The picture, its own colour when it has one (`tone`), when it was last asked for (a draw asks for every
     /// picture it shows, each time), and its size in pixels when it can be made smaller (not an SVG or a GIF).
     Ready(Arc<Image>, Option<u32>, Instant, Option<(u32, u32)>),
@@ -35,6 +35,50 @@ enum Slot {
     /// FAILED_RETRY, twice that after the next failure and so on (a moment offline, Roblox's CDN busy), not for the rest
     /// of the run; one the server refused only after GONE_RETRY.
     Failed(Instant, u32, bool),
+}
+
+/// The views that asked for something on its way while they were drawn: they alone are drawn again when it comes. Every
+/// picture that came drew all of every window anew, with nothing kept as it was, so a page of a hundred pictures was
+/// followed by a string of frames that made the rail, the bars and the accounts again as well.
+#[derive(Clone, Default)]
+pub struct Askers(std::rc::Rc<std::cell::RefCell<(bool, Vec<gpui_kit::EntityId>)>>);
+
+impl Askers {
+    /// The view being drawn asks (asked outside a draw: whoever shows it isn't known, and every window is drawn).
+    pub fn note(&self) {
+        let mut a = self.0.borrow_mut();
+        match gpui_kit::view_being_drawn() {
+            Some(view) if !a.1.contains(&view) => a.1.push(view),
+            Some(_) => {}
+            None => a.0 = true,
+        }
+    }
+
+    /// The same views, to be told on their own.
+    fn copy(&self) -> Askers {
+        Askers(std::rc::Rc::new(std::cell::RefCell::new(self.0.borrow().clone())))
+    }
+
+    /// It came, or didn't: who asked is drawn again.
+    pub fn tell(&self, cx: &mut App) {
+        let (all, views) = std::mem::take(&mut *self.0.borrow_mut());
+        if all {
+            #[cfg(feature = "shot")]
+            if std::env::var_os("BLOXKEEP_PIC_LOG").is_some() {
+                eprintln!("[pic] asked for outside a draw");
+            }
+            cx.refresh_windows();
+            return;
+        }
+        for view in views {
+            // (BLOXKEEP_PIC_LOG=1: one asked for by no part of the main window: the whole of it is made for it.)
+            #[cfg(feature = "shot")]
+            if std::env::var_os("BLOXKEEP_PIC_LOG").is_some() && !crate::shell::parts::all().contains(&view) {
+                eprintln!("[pic] asked for outside the parts, by {view:?}");
+            }
+            cx.notify(view);
+        }
+    }
 }
 
 const FAILED_RETRY: Duration = Duration::from_secs(60);
@@ -73,6 +117,8 @@ struct Smaller {
     look: Option<(Fade, u32, u32)>,
     state: CopyState,
     used: Instant,
+    /// Who waits for it while it is made.
+    askers: Askers,
 }
 
 /// How a banner copy of a picture melts away (`banner_at`): from each side, the share of its width or height (in
@@ -297,12 +343,18 @@ pub fn init(cx: &mut App) {
             let some = cx.update(|cx| {
                 let some = may_be_away(cx.global::<Images>(), asked);
                 if some {
-                    cx.refresh_windows();
+                    crate::motion::refresh_others(cx);
                 }
                 some
             });
             if !some {
                 continue;
+            }
+            // (The main window's parts one after another, each in a frame of its own: all in one was a frame twice as
+            // long as a fast screen's, once a minute on a page left open.)
+            for part in crate::shell::parts::all() {
+                cx.update(|cx| cx.notify(part));
+                cx.background_executor().timer(Duration::from_millis(30)).await;
             }
             cx.background_executor().timer(SETTLE).await;
             cx.update(|cx| {
@@ -1035,11 +1087,13 @@ fn copy(url: &str, long: u32, original: &Arc<Image>, (w, h): (u32, u32), sigma: 
             match &c.state {
                 CopyState::Ready(r) => return Use::Copy(r.clone()),
                 CopyState::Failed => return Use::Original,
-                CopyState::Loading => {}
+                CopyState::Loading => c.askers.note(),
             }
         }
         None if may_make => {
-            copies.push(Smaller { long, look, state: CopyState::Loading, used: now });
+            let askers = Askers::default();
+            askers.note();
+            copies.push(Smaller { long, look, state: CopyState::Loading, used: now, askers });
             let discard = !images.keep_pixels.contains(url);
             let bytes = original.clone();
             let (cw, ch) = copy_dims(w, h, long);
@@ -1065,8 +1119,8 @@ fn copy(url: &str, long: u32, original: &Arc<Image>, (w, h): (u32, u32), sigma: 
                         }
                         None => CopyState::Failed,
                     };
-                    trim(cx, None);
-                    cx.refresh_windows();
+                    let askers = c.askers.clone();
+                    came(&askers, cx);
                 });
             })
             .detach();
@@ -1116,8 +1170,8 @@ pub fn tone(url: &str, cx: &mut App) -> Option<u32> {
 /// Lets go of the pictures not asked for longest once more than MAX_READY are kept, and starts the failed list over
 /// past MAX_FAILED; the smaller copies the same way, and also those whose picture went, and those not drawn for
 /// SUPERSEDED while another size of theirs was drawn since. Run outside any window's drawing (a picture's arrival), so
-/// every window's atlas can be reached.
-fn trim(cx: &mut App, asked: Option<Instant>) {
+/// every window's atlas can be reached. Says whether any went: a part kept as drawn may still show it.
+fn trim(cx: &mut App, asked: Option<Instant>) -> bool {
     let images = cx.global_mut::<Images>();
     // (The pictures away: every window drew after `asked`, so one last asked for more than AWAY before it is on none.)
     let away = |used: Instant| asked.is_some_and(|a| used + AWAY < a);
@@ -1209,7 +1263,7 @@ fn trim(cx: &mut App, asked: Option<Instant>) {
         images.copies.retain(|_, l| !l.is_empty());
     }
     if gone.is_empty() && gone_copies.is_empty() {
-        return;
+        return false;
     }
     for window in cx.windows() {
         let _ = window.update(cx, |_, window, cx| {
@@ -1225,6 +1279,21 @@ fn trim(cx: &mut App, asked: Option<Instant>) {
     }
     for i in gone {
         i.remove_asset(cx);
+    }
+    true
+}
+
+/// A picture (or a copy of one) came or failed: the views that asked for it are drawn again; all of every window when
+/// others were let go for it.
+fn came(askers: &Askers, cx: &mut App) {
+    if trim(cx, None) {
+        #[cfg(feature = "shot")]
+        if std::env::var_os("BLOXKEEP_PIC_LOG").is_some() {
+            eprintln!("[pic] others let go");
+        }
+        cx.refresh_windows();
+    } else {
+        askers.tell(cx);
     }
 }
 
@@ -1331,6 +1400,10 @@ pub fn banner_at(url: &str, w: f32, h: f32, fade: Fade, cx: &mut App) -> Option<
 pub fn dims(url: &str, cx: &App) -> Option<(u32, u32)> {
     match cx.global::<Images>().slots.get(url) {
         Some(Slot::Ready(_, _, _, dims)) => *dims,
+        Some(Slot::Loading(_, _, askers)) => {
+            askers.note();
+            None
+        }
         _ => None,
     }
 }
@@ -1346,7 +1419,10 @@ pub fn pic_pair(url: &str, w: f32, h: f32, cx: &mut App) -> Option<(ImageSource,
 pub fn failed(url: &str, cx: &App) -> bool {
     match cx.global::<Images>().slots.get(url) {
         Some(Slot::Failed(..)) => true,
-        Some(Slot::Loading(n, _)) => *n > 0,
+        Some(Slot::Loading(n, _, askers)) => {
+            askers.note();
+            *n > 0
+        }
         _ => false,
     }
 }
@@ -1367,8 +1443,9 @@ pub fn pic(url: &str, cx: &mut App) -> Option<Arc<Image>> {
             *used = Instant::now();
             return Some(i.clone());
         }
-        Some(Slot::Loading(_, asked)) => {
+        Some(Slot::Loading(_, asked, askers)) => {
             asked.store(ms_now(), Ordering::Relaxed);
+            askers.note();
             return None;
         }
         Some(Slot::Failed(at, n, gone)) if at.elapsed() < wait_after(*n, *gone) => return None,
@@ -1379,7 +1456,9 @@ pub fn pic(url: &str, cx: &mut App) -> Option<Arc<Image>> {
         _ => 0,
     };
     let asked = Arc::new(AtomicU64::new(ms_now()));
-    images.slots.insert(url.to_string(), Slot::Loading(fails, asked.clone()));
+    let askers = Askers::default();
+    askers.note();
+    images.slots.insert(url.to_string(), Slot::Loading(fails, asked.clone(), askers.clone()));
     let (tx, rx) = oneshot::channel();
     images.queue.jobs.hold().push((url.to_string(), tx, asked));
     images.queue.ready.notify_one();
@@ -1389,9 +1468,11 @@ pub fn pic(url: &str, cx: &mut App) -> Option<Arc<Image>> {
         let _ = cx.update(|cx| {
             let images = cx.global_mut::<Images>();
             let slot = match got {
-                // Not asked for lately: let go, queued again when a draw asks.
+                // Not asked for lately: let go. (A part kept as drawn asks for nothing meanwhile: drawn again, it asks
+                // anew if it still shows it.)
                 Got::Dropped => {
                     images.slots.remove(&key);
+                    askers.tell(cx);
                     return;
                 }
                 Got::Bytes((b, tone, dims)) => match format_of(&b) {
@@ -1400,9 +1481,18 @@ pub fn pic(url: &str, cx: &mut App) -> Option<Arc<Image>> {
                 },
                 Got::Failed(gone) => Slot::Failed(Instant::now(), fails + 1, gone),
             };
+            let retry = if let Slot::Failed(_, n, gone) = &slot { Some(wait_after(*n, *gone)) } else { None };
             images.slots.insert(key, slot);
-            trim(cx, None);
-            cx.refresh_windows();
+            // (Failed: who asked asks again once it may be fetched anew; a part kept as drawn wouldn't by itself.)
+            if let Some(wait) = retry {
+                let again = askers.copy();
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(wait + Duration::from_millis(50)).await;
+                    cx.update(|cx| again.tell(cx));
+                })
+                .detach();
+            }
+            came(&askers, cx);
         });
     })
     .detach();

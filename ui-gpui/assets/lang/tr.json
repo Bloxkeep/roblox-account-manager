@@ -4397,6 +4397,8 @@
   "set.search": "Ayarlarda ara",
   "set.seconds": "{n} sn",
   "set.showFile": "Dosyayı göster",
+  "set.motionFps": "Hareket kare hızı",
+  "set.motionFpsDesc": "Hareketli temaların, efektlerin ve yavru kedilerin akıcılığı. Daha çok kare daha fazla CPU ve GPU kullanır. 120 yalnızca 60 Hz'den hızlı ekranlarda fark edilir.",
   "set.popupMotion": "Açılır pencere animasyonları",
   "read.title": "Okunabilirlik",
   "read.focus": "Okuma modu",

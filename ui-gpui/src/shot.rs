@@ -332,7 +332,7 @@ async fn frames(h: AnyWindowHandle, out: &std::path::Path, n: usize, bench: bool
                 // (BLOXKEEP_SHOT_ASKS_EACH=1: each frame's line ends with what asked for it; the report's "asked by"
                 // is then left empty.)
                 if std::env::var_os("BLOXKEEP_SHOT_ASKS_EACH").is_some() {
-                    asks_each.push(gpui_kit::take_frame_asks().iter().take(4).map(|(at, n)| format!("{}x{n}", at.rsplit(['\\', '/']).next().unwrap_or(at))).collect::<Vec<_>>().join(","));
+                    asks_each.push(gpui_kit::take_frame_asks().iter().take(12).map(|(at, n)| format!("{}x{n}", at.rsplit(['\\', '/']).next().unwrap_or(at))).collect::<Vec<_>>().join(","));
                 }
                 let t0 = std::time::Instant::now();
                 let c0 = thread_cycles();

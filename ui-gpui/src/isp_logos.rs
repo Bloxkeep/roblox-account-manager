@@ -7,14 +7,14 @@
 //! (fetched.rs), and the one logo a page shows is fetched from it (that part of it) and kept. Until then, and while a
 //! failed fetch waits to be tried again, the page draws the globe.
 
-use gpui_kit::{App, AppContext, RenderImage};
+use gpui_kit::{App, RenderImage};
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 include!(concat!(env!("OUT_DIR"), "/isp_pack.rs"));
 static INDEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/isp_index.bin"));
 
 enum Made {
-    Asked,
+    Asked(crate::images::Askers),
     Got(Option<Arc<RenderImage>>),
 }
 
@@ -51,20 +51,28 @@ fn file_of(asn: u32) -> Option<(usize, u64, u64)> {
     None
 }
 
-/// Network `asn`'s logo, `side` dots across: kept, else fetched once in the background (the windows drawn again when it
+/// Network `asn`'s logo, `side` dots across: kept, else fetched once in the background (the views that asked drawn again when it
 /// comes). None while it is fetched, for a network without a logo, and while a failed fetch waits.
 pub fn logo(asn: u32, side: u32, cx: &mut App) -> Option<Arc<RenderImage>> {
     if asn == 0 {
         return None;
     }
-    if let Some(made) = MADE.with(|m| m.borrow().get(&(asn, side)).map(|m| if let Made::Got(p) = m { p.clone() } else { None })) {
+    if let Some(made) = MADE.with(|m| m.borrow().get(&(asn, side)).map(|m| match m {
+        Made::Got(p) => p.clone(),
+        Made::Asked(askers) => {
+            askers.note();
+            None
+        }
+    })) {
         return made;
     }
     let (file, from, len) = file_of(asn)?;
     if !TRIES.with(|t| t.borrow().get(&asn).is_none_or(|t| t.due())) {
         return None;
     }
-    MADE.with(|m| m.borrow_mut().insert((asn, side), Made::Asked));
+    let askers = crate::images::Askers::default();
+    askers.note();
+    MADE.with(|m| m.borrow_mut().insert((asn, side), Made::Asked(askers.clone())));
     let task = cx.background_executor().spawn(async move {
         let good = |b: &[u8]| b.len() as u64 == len && image::load_from_memory(b).is_ok();
         let b = crate::fetched::bytes("logos", &format!("{}-{file}.webp", &PACK_SHA[..16]), &format!("isp/{PACK_SHA}.bin"), Some((from, from + len - 1)), good)?;
@@ -80,7 +88,7 @@ pub fn logo(asn: u32, side: u32, cx: &mut App) -> Option<Arc<RenderImage>> {
                 TRIES.with(|t| t.borrow_mut().entry(asn).or_default().failed());
                 MADE.with(|m| m.borrow_mut().remove(&(asn, side)));
             }
-            cx.refresh_windows();
+            askers.tell(cx);
         });
     })
     .detach();

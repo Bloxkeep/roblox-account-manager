@@ -4471,6 +4471,8 @@
   "set.search": "Cari pengaturan",
   "set.seconds": "{n} dtk",
   "set.showFile": "Tampilkan file",
+  "set.motionFps": "Laju bingkai gerakan",
+  "set.motionFpsDesc": "Seberapa mulus tema bergerak, efek, dan anak kucing. Makin banyak bingkai, makin banyak CPU dan GPU yang dipakai. 120 hanya terlihat di layar di atas 60 Hz.",
   "set.popupMotion": "Animasi pop-up",
   "read.title": "Keterbacaan",
   "read.focus": "Mode baca",

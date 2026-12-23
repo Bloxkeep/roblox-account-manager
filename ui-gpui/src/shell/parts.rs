@@ -143,6 +143,11 @@ pub fn owner(window: &Window) -> Option<EntityId> {
     })
 }
 
+/// Every part of the main window (none before its first frame).
+pub fn all() -> Vec<EntityId> {
+    IDS.with(|i| i.borrow().clone())
+}
+
 /// A part is being made.
 fn rendering(me: EntityId) {
     MAKING.with(|m| m.set(Some(me)));

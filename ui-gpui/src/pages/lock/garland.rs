@@ -5,7 +5,6 @@ use gpui_kit::{prelude::*, *};
 use std::{
     f32::consts::{FRAC_PI_2, TAU},
     rc::Rc,
-    time::Duration,
 };
 
 pub(super) fn layer(progress: f32) -> AnyElement {

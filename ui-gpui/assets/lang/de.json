@@ -4543,6 +4543,8 @@
   "set.search": "Einstellungen suchen",
   "set.seconds": "{n} s",
   "set.showFile": "Datei zeigen",
+  "set.motionFps": "Bildrate der Bewegung",
+  "set.motionFpsDesc": "Wie flüssig sich animierte Themes, Effekte und die Kätzchen bewegen. Mehr Bilder brauchen mehr CPU und GPU. 120 sieht man nur auf einem Bildschirm mit mehr als 60 Hz.",
   "set.popupMotion": "Popup-Animationen",
   "read.title": "Lesbarkeit",
   "read.focus": "Lesemodus",

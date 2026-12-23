@@ -346,7 +346,7 @@ fn clouds(pic: &mut image::RgbaImage) {
 /// How much of a living scene this graphics card can do.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Pace {
-    /// 60 a second.
+    /// As often as the person chose (`rate`).
     Full,
     /// 30 a second.
     Half,
@@ -364,8 +364,21 @@ fn pace_for(micros: u64) -> Pace {
     }
 }
 
+/// How many times a second a scene is drawn at `pace`, when the person chose `fps` and the card takes `micros` over one
+/// picture of it (0: not known yet): above 60 only on a card with as much of each shorter frame to spare.
+fn rate(pace: Pace, fps: u32, micros: u64) -> u32 {
+    let most = match pace {
+        Pace::Half | Pace::Still => 30,
+        Pace::Full if (1..=2_500).contains(&micros) => 120,
+        Pace::Full => 60,
+    };
+    fps.min(most)
+}
+
 thread_local! {
     static PACE: Cell<Pace> = const { Cell::new(Pace::Full) };
+    /// How long the card last took over one picture (µs; 0: not known yet).
+    static TOOK: Cell<u64> = const { Cell::new(0) };
     /// Counts in a row that asked for a slower pace, and the least time among them.
     static SLOW: Cell<(u32, u64)> = const { Cell::new((0, u64::MAX)) };
 }
@@ -386,6 +399,7 @@ fn weigh() {
         }
         (took as f32 * slower.unwrap_or(1.)) as u64
     };
+    TOOK.set(took);
     let now = PACE.get();
     if pace_for(took) as u8 <= now as u8 {
         SLOW.set((0, u64::MAX));
@@ -404,7 +418,7 @@ fn weigh() {
 
 /// How often a living scene is drawn.
 pub fn step() -> Duration {
-    Duration::from_nanos(1_000_000_000 / if PACE.get() == Pace::Half { 30 } else { 60 })
+    Duration::from_secs_f32(1. / rate(PACE.get(), crate::motion::fps() as u32, TOOK.get()) as f32)
 }
 
 /// Paints theme `id`'s living scene over `whole` (where its picture lies), as it is at `time`; whether there is one.
@@ -461,11 +475,20 @@ pub fn frosted(id: &'static str, bounds: Bounds<Pixels>, whole: Bounds<Pixels>, 
 
 #[cfg(test)]
 mod tests {
-    use super::{Pace, SCENES, decode, pace_for};
+    use super::{Pace, SCENES, decode, pace_for, rate};
 
     #[test]
     fn a_slow_card_draws_them_less_often_or_not_at_all() {
         assert_eq!([800, 5_000, 5_001, 8_000, 8_001].map(pace_for), [Pace::Full, Pace::Full, Pace::Half, Pace::Half, Pace::Still]);
+    }
+
+    #[test]
+    fn as_often_as_chosen_if_the_card_can() {
+        let of = |pace, micros| [30, 60, 120].map(|fps| rate(pace, fps, micros));
+        assert_eq!(of(Pace::Full, 0), [30, 60, 60], "not timed yet");
+        assert_eq!(of(Pace::Full, 800), [30, 60, 120]);
+        assert_eq!(of(Pace::Full, 4_000), [30, 60, 60]);
+        assert_eq!(of(Pace::Half, 6_000), [30, 30, 30]);
     }
 
     #[test]

@@ -4313,6 +4313,8 @@
   "tabs.vngJoined": "Menyertai",
   "tabs.vngUnverified": "Tidak disahkan",
   "tabs.noMatches": "Tiada akaun yang sepadan.",
+  "set.motionFps": "Kadar bingkai gerakan",
+  "set.motionFpsDesc": "Kelancaran tema bergerak, kesan dan anak kucing. Lebih banyak bingkai menggunakan lebih banyak CPU dan GPU. 120 hanya kelihatan pada skrin melebihi 60 Hz.",
   "set.popupMotion": "Animasi pop timbul",
   "read.title": "Kebolehbacaan",
   "read.focus": "Mod bacaan",

@@ -287,13 +287,21 @@ fn banner(place: i64, cx: &mut Context<Root>) -> Option<String> {
 /// The hero's picture, sharp, filling its box; None while it loads or when there is no game to show.
 fn hero_art(root: &Root, place: Option<i64>, w: f32, h: f32, (top, foot): (f32, f32), cx: &mut Context<Root>) -> Option<AnyElement> {
     let place = place?;
-    // The banner as uploaded once it is here (roblox::place_banner), Roblox's smaller cover until then.
-    let url = match banner(place, cx) {
-        Some(file) => file,
-        None => look(root, place, "cover")?.to_string(),
+    // The banner as uploaded once it is here and read (roblox::place_banner), Roblox's smaller cover until then, and
+    // under it while it fades in. (The cover went as soon as the banner's file was here: the box stood bare for the
+    // second it took to read, and for good where it couldn't be.)
+    let whole = banner(place, cx).and_then(|file| images::pic_pair(&file, w, h, cx));
+    let cover = match &whole {
+        Some((_, orig)) if crate::kit::has_faded_in(orig) => None,
+        _ => look(root, place, "cover").map(|u| u.to_string()).and_then(|url| images::pic_pair(&url, w, h, cx)),
     };
-    let (src, orig) = images::pic_pair(&url, w, h, cx)?;
-    Some(div().absolute().inset_0().child(fade_in(img(src).size_full().object_fit(ObjectFit::Cover).rounded_t(px(top)).rounded_b(px(foot)), &orig)).into_any_element())
+    if whole.is_none() && cover.is_none() {
+        return None;
+    }
+    let layer = |(src, orig): (ImageSource, std::sync::Arc<Image>)| {
+        div().absolute().inset_0().child(fade_in(img(src).size_full().object_fit(ObjectFit::Cover).rounded_t(px(top)).rounded_b(px(foot)), &orig))
+    };
+    Some(div().absolute().inset_0().children(cover.map(layer)).children(whole.map(layer)).into_any_element())
 }
 
 /// What stands where the banner will, under it: a quiet ground with a mark in its middle, so the banner's half is

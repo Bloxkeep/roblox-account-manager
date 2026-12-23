@@ -4615,6 +4615,8 @@
   "set.search": "Buscar configurações",
   "set.seconds": "{n} s",
   "set.showFile": "Mostrar arquivo",
+  "set.motionFps": "Quadros por segundo",
+  "set.motionFpsDesc": "A fluidez dos temas animados, dos efeitos e dos gatinhos. Mais quadros usam mais CPU e GPU. 120 só aparece em uma tela acima de 60 Hz.",
   "set.popupMotion": "Animações de pop-up",
   "read.title": "Legibilidade",
   "read.focus": "Modo de leitura",

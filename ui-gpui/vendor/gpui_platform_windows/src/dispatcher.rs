@@ -178,7 +178,9 @@ impl PlatformDispatcher for WindowsDispatcher {
     }
 
     fn dispatch_after(&self, duration: Duration, runnable: RunnableVariant) {
-        self.dispatch_on_threadpool_after(runnable, duration);
+        if let Err(runnable) = crate::fine_timer::after(duration, runnable) {
+            self.dispatch_on_threadpool_after(runnable, duration);
+        }
     }
 
     fn spawn_realtime(&self, f: Box<dyn FnOnce() + Send>) {
@@ -199,8 +201,12 @@ impl PlatformDispatcher for WindowsDispatcher {
         unsafe {
             timeBeginPeriod(1);
         }
-        gpui_util::defer(Box::new(|| unsafe {
-            timeEndPeriod(1);
+        crate::fine_timer::asked();
+        gpui_util::defer(Box::new(|| {
+            crate::fine_timer::let_go();
+            unsafe {
+                timeEndPeriod(1);
+            }
         }))
     }
 }

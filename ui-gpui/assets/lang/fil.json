@@ -4313,6 +4313,8 @@
   "tabs.vngJoined": "Sumali",
   "tabs.vngUnverified": "Hindi verified",
   "tabs.noMatches": "Walang tugmang account.",
+  "set.motionFps": "Bilis ng frame ng galaw",
+  "set.motionFpsDesc": "Gaano kakinis ang galaw ng mga animated na theme, effect at kuting. Mas maraming frame, mas malaking gamit ng CPU at GPU. Makikita lang ang 120 sa screen na higit sa 60 Hz.",
   "set.popupMotion": "Mga animation ng pop-up",
   "read.title": "Pagbasa",
   "read.focus": "Mode ng pagbabasa",

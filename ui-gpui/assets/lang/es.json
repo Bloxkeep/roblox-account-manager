@@ -4544,6 +4544,8 @@
   "set.search": "Buscar ajustes",
   "set.seconds": "{n} s",
   "set.showFile": "Mostrar archivo",
+  "set.motionFps": "Fotogramas por segundo",
+  "set.motionFpsDesc": "La fluidez de los temas animados, los efectos y los gatitos. Más fotogramas usan más CPU y GPU. 120 solo se nota en una pantalla de más de 60 Hz.",
   "set.popupMotion": "Animaciones de ventanas emergentes",
   "read.title": "Legibilidad",
   "read.focus": "Modo de lectura",

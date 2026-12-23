@@ -4390,6 +4390,8 @@
   "set.search": "設定を検索",
   "set.seconds": "{n}秒",
   "set.showFile": "ファイルを表示",
+  "set.motionFps": "動きのフレームレート",
+  "set.motionFpsDesc": "動くテーマ、エフェクト、子猫のなめらかさ。フレームが多いほどCPUとGPUを使います。120は60 Hzを超える画面でのみ違いが出ます。",
   "set.popupMotion": "ポップアップのアニメーション",
   "read.title": "読みやすさ",
   "read.focus": "読書モード",

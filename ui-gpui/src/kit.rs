@@ -2510,6 +2510,11 @@ thread_local! {
     static FADED: std::cell::RefCell<(std::collections::HashMap<usize, std::sync::Weak<Image>>, usize)> = Default::default();
 }
 
+/// Whether this picture has faded in (`fade_in`) and is drawn as it is.
+pub fn has_faded_in(of: &std::sync::Arc<Image>) -> bool {
+    faded(std::sync::Arc::as_ptr(of) as *const () as usize, of)
+}
+
 fn faded(key: usize, of: &std::sync::Arc<Image>) -> bool {
     FADED.with(|f| f.borrow().0.get(&key).and_then(std::sync::Weak::upgrade).is_some_and(|p| std::sync::Arc::ptr_eq(&p, of)))
 }

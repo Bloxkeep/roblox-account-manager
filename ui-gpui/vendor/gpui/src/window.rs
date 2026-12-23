@@ -1930,6 +1930,8 @@ pub fn frame_grid_wait(interval: Duration) -> Duration {
 /// tick late: 30 a second came 31 and 47 ms apart, about 24 a second and uneven (the owner's error.log, 2026-11-21:
 /// "most in one second 24"; "motion cứ 30fps kiểu gì ấy"). While anything moves on the clock, the tick is 1 ms (as a
 /// browser does while it animates); a second after the last step it is let go, so a still app wakes Windows no oftener.
+/// (On newer Windows the thread pool's timers keep to 15.6 ms whatever the tick: while this is asked for, short waits are
+/// kept on a timer of their own, fine_timer.rs in gpui_platform_windows.)
 /// Also asked by what moves on timers of its own (a playing clip, the 3D avatar), at each of its frames.
 #[doc(hidden)]
 pub fn fine_timers(cx: &mut App) {
@@ -2332,6 +2334,31 @@ thread_local! {
     /// Bloxkeep's bench: the last frame's request_layout (render), prepaint (layout) and paint times.
     static BENCH_PHASES: std::cell::Cell<[std::time::Duration; 4]> = const { std::cell::Cell::new([std::time::Duration::ZERO; 4]) };
     static BENCH_TAFFY: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+thread_local! {
+    static VIEW_DRAWN: Cell<Option<EntityId>> = const { Cell::new(None) };
+}
+
+/// (Bloxkeep) The view being rendered, laid out or painted now, where no window is at hand (`Window::current_view`):
+/// what it shows can be noted as its own, and it alone drawn again when that changes. None outside a draw.
+pub fn view_being_drawn() -> Option<EntityId> {
+    VIEW_DRAWN.get()
+}
+
+/// `view_being_drawn` while it lives; then the view it was drawn in again.
+struct ViewDrawn(Option<EntityId>);
+
+impl ViewDrawn {
+    fn set(id: EntityId) -> Self {
+        Self(VIEW_DRAWN.replace(Some(id)))
+    }
+}
+
+impl Drop for ViewDrawn {
+    fn drop(&mut self) {
+        VIEW_DRAWN.set(self.0);
+    }
 }
 
 impl Window {
@@ -7427,6 +7454,7 @@ impl Window {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.rendered_entity_stack.push(id);
+        let _drawn = ViewDrawn::set(id);
         let result = f(self);
         self.rendered_entity_stack.pop();
         result

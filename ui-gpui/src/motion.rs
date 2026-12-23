@@ -21,9 +21,35 @@ use std::{
 
 use gpui_kit::*;
 
-/// How many frames a second the page's motion, the pets and the animated theme are drawn at (30 looked stepped on a
-/// fast screen).
-static FPS: AtomicU32 = AtomicU32::new(60);
+/// How many frames a second the page's motion, the pets and the animated theme are drawn at: one of FPS_CHOICES, the
+/// person's (Settings › Appearance; 30 looked stepped on a fast screen, so 60 until they choose). 0: not read yet.
+static FPS: AtomicU32 = AtomicU32::new(0);
+/// What it can be: each a whole share of the next, so what keeps a slower step of its own falls on the same frames.
+pub const FPS_CHOICES: [u32; 3] = [30, 60, 120];
+const FPS_USUAL: u32 = 60;
+
+/// The choice a kept value stands for (one that isn't on offer: the usual).
+fn fps_of(kept: Option<u64>) -> u32 {
+    FPS_CHOICES.into_iter().find(|n| kept == Some(u64::from(*n))).unwrap_or(FPS_USUAL)
+}
+
+/// The person's choice.
+pub fn fps_chosen() -> u32 {
+    match FPS.load(Ordering::Relaxed) {
+        0 => {
+            let n = fps_of(crate::prefs::get("fps").and_then(|v| v.as_u64()));
+            FPS.store(n, Ordering::Relaxed);
+            n
+        }
+        n => n,
+    }
+}
+
+/// Chosen: from the next step on.
+pub fn choose_fps(n: u32) {
+    FPS.store(fps_of(Some(u64::from(n))), Ordering::Relaxed);
+    crate::prefs::set("fps", serde_json::json!(fps_chosen()));
+}
 
 pub fn fps() -> f32 {
     #[cfg(feature = "shot")]
@@ -33,7 +59,7 @@ pub fn fps() -> f32 {
             return n;
         }
     }
-    FPS.load(Ordering::Relaxed) as f32
+    fps_chosen() as f32
 }
 
 /// The step of the shared clock at that many.
@@ -97,6 +123,17 @@ pub fn redraw_main(cx: &mut App) {
         let _ = handle.update(cx, |_, window, _| {
             if is_main(window) {
                 window.redraw();
+            }
+        });
+    }
+}
+
+/// Every window but the main one drawn anew.
+pub fn refresh_others(cx: &mut App) {
+    for handle in cx.windows() {
+        let _ = handle.update(cx, |_, window, _| {
+            if !is_main(window) {
+                window.refresh();
             }
         });
     }
@@ -307,4 +344,14 @@ fn now(cx: &App) -> Option<f32> {
 /// A rounded box filled with `color`.
 pub fn fill_round(window: &mut Window, bounds: Bounds<Pixels>, radius: f32, color: Hsla) {
     window.paint_quad(fill(bounds, color).corner_radii(px(radius)));
+}
+
+#[cfg(test)]
+mod tests {
+    #[::core::prelude::v1::test]
+    fn only_a_rate_on_offer_is_taken() {
+        for (kept, n) in [(None, 60), (Some(30), 30), (Some(60), 60), (Some(120), 120), (Some(0), 60), (Some(240), 60)] {
+            assert_eq!(super::fps_of(kept), n);
+        }
+    }
 }

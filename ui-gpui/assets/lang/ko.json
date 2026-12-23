@@ -4213,6 +4213,8 @@
   "set.search": "설정 검색",
   "set.seconds": "{n}초",
   "set.showFile": "파일 보기",
+  "set.motionFps": "움직임 프레임 속도",
+  "set.motionFpsDesc": "움직이는 테마, 효과, 아기 고양이의 부드러움입니다. 프레임이 많을수록 CPU와 GPU를 더 씁니다. 120은 60 Hz보다 빠른 화면에서만 차이가 보입니다.",
   "set.popupMotion": "팝업 애니메이션",
   "read.title": "가독성",
   "read.focus": "읽기 모드",

@@ -2267,6 +2267,12 @@ impl Root {
             if self.settings.part == Part::Discord {
                 pages::settings::ensure_discord(self, window, cx);
             }
+            // BLOXKEEP_SHOT_SETOPEN=effects (a fold's key): that fold open.
+            if let Ok(key) = std::env::var("BLOXKEEP_SHOT_SETOPEN") {
+                if !self.settings.open.contains(key.as_str()) {
+                    self.settings.open.insert(key.leak());
+                }
+            }
             // BLOXKEEP_SHOT_SETSCROLL=<px>: the part scrolled down that far (to the bottom when it is shorter).
             if let Some(y) = std::env::var("BLOXKEEP_SHOT_SETSCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
                 self.settings.scroll.set_offset(point(px(0.), px(-y)));

@@ -4721,6 +4721,8 @@
   "set.search": "Szukaj ustawień",
   "set.seconds": "{n} s",
   "set.showFile": "Pokaż plik",
+  "set.motionFps": "Liczba klatek animacji",
+  "set.motionFpsDesc": "Płynność animowanych motywów, efektów i kociaków. Więcej klatek zużywa więcej CPU i GPU. 120 widać tylko na ekranie powyżej 60 Hz.",
   "set.popupMotion": "Animacje wyskakujących okien",
   "read.title": "Czytelność",
   "read.focus": "Tryb czytania",

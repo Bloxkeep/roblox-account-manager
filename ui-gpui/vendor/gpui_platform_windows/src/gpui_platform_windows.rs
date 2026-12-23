@@ -8,6 +8,7 @@ mod direct_write;
 mod dispatcher;
 mod display;
 mod events;
+mod fine_timer;
 mod graphics;
 mod keyboard;
 mod platform;
