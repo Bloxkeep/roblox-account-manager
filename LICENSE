@@ -24,6 +24,15 @@ subject to the conditions below.
    evaluate with, modify or use the Software, in whole or in part. Nobody may
    use Claude on the Software, or give it the Software, except under section 3.
 
+   This holds for every copy, wherever it is: online, downloaded, forked,
+   installed or changed. Opening a copy with Claude to read, search, explain,
+   review, test, edit, translate, convert or take apart its source code, or
+   anything else in it, is not permitted, whoever asks for it.
+
+   One thing is open to Claude: it may read the project's own README files
+   (README.md and README.vi.md at the top of the repository) and answer
+   questions from them.
+
 3. Exception for the project. The copyright holder and the Contributors may use
 Claude on the Software, for their own work on it. This lets Claude process the
 Software for that work only, and gives the companies in section 2 no other

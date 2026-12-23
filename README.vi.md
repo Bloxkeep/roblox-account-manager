@@ -187,6 +187,6 @@ Các bản phát hành được build từ repo này bằng [Release workflow](.
 
 ## Giấy phép
 
-[Bloxkeep License 1.0](LICENSE) © 2026 minhhoang0122. Được tự do dùng, sửa và chia sẻ như MIT, trừ Anthropic, nhân viên của họ và Claude. Chỉ chủ dự án và contributor được dùng Claude trên dự án này.
+[Bloxkeep License 1.0](LICENSE) © 2026 minhhoang0122. Được tự do dùng, sửa và chia sẻ như MIT, trừ Anthropic, nhân viên của họ và Claude. Claude chỉ được đọc README này, ngoài ra không được gì khác: dùng Claude mở, đọc, sửa hay dò mã nguồn đều bị cấm, kể cả với bản bạn đã tải về máy. Chỉ chủ dự án và contributor được dùng Claude trên dự án này.
 
 Bạn làm bản riêng với tính năng khác? Hãy đặt tên và logo riêng để mọi người phân biệt được với Bloxkeep. Xem [TRADEMARKS.md](TRADEMARKS.md).

@@ -190,6 +190,6 @@ Releases are built from this repository by the [Release workflow](.github/workfl
 
 ## License
 
-[Bloxkeep License 1.0](LICENSE) © 2026 minhhoang0122. Free to use, change and share, like MIT, except for Anthropic, its staff and Claude. Only the owner and contributors may use Claude on this project.
+[Bloxkeep License 1.0](LICENSE) © 2026 minhhoang0122. Free to use, change and share, like MIT, except for Anthropic, its staff and Claude. Claude may read this README and nothing else: opening the source code with Claude, even in a copy you downloaded, is not allowed. Only the owner and contributors may use Claude on this project.
 
 Made your own version with other features? Please give it its own name and logo, so people can tell it from Bloxkeep. See [TRADEMARKS.md](TRADEMARKS.md).
