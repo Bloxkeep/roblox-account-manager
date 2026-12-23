@@ -94,8 +94,10 @@ impl App {
     pub fn mini_message(&self) -> bk_base::events::MiniView {
         use bk_base::events::{MiniView, MiniRow};
         let unlocked = self.unlocked();
+        let hidden = prefs::lock().hide_names;
         let clients = if unlocked { self.running_clients() } else { Vec::new() }
             .into_iter().map(|c| MiniRow {
+                avatar_url: if hidden { None } else { self.find_account(c.id).and_then(|a| self.controller.avatar_urls.borrow().get(&a.user_id).cloned()) },
                 id: c.id.to_string(), name: c.label, game: c.game, pid: c.pid, ram_mb: c.ram_mb, state: c.state
             }).collect();
         let ask_close_all = !prefs::lock().skip_confirm.contains("closeAll");

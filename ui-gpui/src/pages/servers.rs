@@ -1367,7 +1367,7 @@ fn private(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                             }))
                             .into_any_element()
                     } else {
-                        chip.opacity(0.6).into_any_element()
+                        chip.tones(ca(WHITE, 0.08), ca(WHITE, 0.08)).opacity(0.6).into_any_element()
                     }
                 })
                 .collect();

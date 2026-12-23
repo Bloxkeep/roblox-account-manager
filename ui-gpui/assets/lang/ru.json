@@ -5565,6 +5565,7 @@
   "ram.cache": "Системный кэш",
   "ram.used": "Занято",
   "ram.free": "Свободно",
+  "ram.others": "Другие приложения",
   "ram.total": "Всего",
   "ram.cleaning": "Очистка…",
   "ram.freedPill": "−{n}",

@@ -128,17 +128,15 @@ fn panel(root: &Root, key: &'static str, filter: bool, cx: &mut Context<Root>) -
     let n = ids.len();
     let now = root.acc_group.clone().filter(|g| names.contains(g));
     let typed = !root.group_box.read(cx).value().trim().is_empty();
-    let head = |text: String| div().px(px(6.)).pt(px(4.)).pb(px(4.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(text);
+    let head = |text: String| div().px(px(6.)).pt(px(4.)).pb(px(4.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(text);
     let mut b = div()
         .id(SharedString::from(format!("{key}-box")))
         .occlude()
         .w(px(300.))
         .p(px(8.))
         .rounded(px(R_L))
-        .bg(c(RAISED))
-        .border_1()
-        .border_color(c(LINE))
-        .shadow_lg()
+        .relative()
+        .child(menu_glass(R_L))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(move |r, _, _, cx| {

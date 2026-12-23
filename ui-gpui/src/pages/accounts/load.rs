@@ -69,7 +69,7 @@ pub fn strip(root: &Root, cx: &mut Context<Root>) -> Div {
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(div().text_color(c(MUTED)).child(name))
+            .child(div().text_color(glass_quiet()).child(name))
             .child(div().min_w(px(30.)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(load_colour(v.unwrap_or(0.))).child(pct(v)))
     };
     let tip: SharedString = root.tr("mon.load.tip").into();
@@ -126,7 +126,7 @@ fn panel(root: &Root, load: &Load, cx: &mut Context<Root>) -> Stateful<Div> {
                     .flex_col()
                     .gap(px(2.))
                     .child(div().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(name))
-                    .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(words)),
+                    .child(div().text_size(px(T_S)).text_color(glass_quiet()).child(words)),
             )
     };
     let pc = root.i18n.tv("mon.load.pc", &[("cpu", &pct(load.pc_cpu)), ("ram", &pct(Some(load.pc_ram)))]);
@@ -144,10 +144,7 @@ fn panel(root: &Root, load: &Load, cx: &mut Context<Root>) -> Stateful<Div> {
         .w(px(360.))
         .p(px(16.))
         .rounded(px(R_L))
-        .bg(c(RAISED))
-        .border_1()
-        .border_color(c(LINE))
-        .shadow_lg()
+        .child(menu_glass(R_L))
         .flex()
         .flex_col()
         .gap(px(14.))
@@ -173,5 +170,5 @@ fn panel(root: &Root, load: &Load, cx: &mut Context<Root>) -> Stateful<Div> {
         .child(row("CPU", load.cpu, together.clone()))
         .child(row("RAM", Some(load.ram), ram_words))
         .when(load.gpu.is_some(), |d| d.child(row("GPU", load.gpu, together)))
-        .when_some(fit, |d, t| d.child(div().pt(px(10.)).border_t_1().border_color(c(LINE)).text_size(px(T_S)).text_color(c(MUTED)).child(t)))
+        .when_some(fit, |d, t| d.child(div().pt(px(10.)).border_t_1().border_color(c(LINE)).text_size(px(T_S)).text_color(glass_quiet()).child(t)))
 }

@@ -5218,6 +5218,7 @@
   "ram.cache": "Caché del sistema",
   "ram.used": "En uso",
   "ram.free": "Libre",
+  "ram.others": "Otras apps",
   "ram.total": "Total",
   "ram.cleaning": "Limpiando…",
   "ram.freedPill": "−{n}",

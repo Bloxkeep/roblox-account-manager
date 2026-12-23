@@ -349,7 +349,7 @@ pub(super) fn card(root: &Root, a: &AccountDto, w: f32, lines: usize, cx: &mut C
                         .child(div().min_w_0().truncate().text_color(c(if tone == TEXT_2 || tone == OK || tone == ONLINE || tone == MUTED { TEXT_2 } else { tone })).child(line)),
                 )
                 .child(div().h(px(24.)).mt(px(2.)).flex().items_center().child(game_line))
-                .when_some(opened, |d, t| d.child(last_line(root, a, t)))
+                .when_some(opened, |d, t| d.child(div().flex().child(last_line(root, a, t))))
                 .when_some(note, |d, n| d.child(small_line("message", n)))
                 // Today, at the foot of the facts (the room a card with fewer lines keeps is above it, not a gap).
                 .child(div().flex_1())

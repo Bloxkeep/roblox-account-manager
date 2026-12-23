@@ -1344,6 +1344,9 @@ impl Root {
                         && bar_line_moved(r.music(cx).as_ref())
                     {
                         App::notify(cx, p.status.entity_id());
+                        if r.fly.out(capsule::Pill::Music) {
+                            r.over_changed(cx);
+                        }
                     }
                 });
                 if alive.is_err() {
@@ -2300,7 +2303,7 @@ impl Root {
         #[cfg(feature = "shot")]
         if let Ok(place) = std::env::var("BLOXKEEP_SHOT_CLIP").map(|p| p.parse::<i64>().unwrap_or(0)) {
             if pages::clips::resting(self) != Some(place) {
-                pages::clips::hover(self, place, true, None, cx);
+                pages::clips::hover(self, (place, "".into()), true, None, cx);
             }
         }
         // BLOXKEEP_SHOT_TOAST="words": a notice set the way a page sets one (straight into `toast`, no timer of its
@@ -3622,7 +3625,7 @@ impl Root {
             let dialog = if closable {
                 crate::kit::framed(dialog, title.clone(), close_tip, |_, w, cx| w.close_dialog(cx))
             } else {
-                dialog.close_button(false).p_0().gap_0().title(
+                dialog.close_button(false).rounded(px(R_HERO)).p_0().gap_0().title(
                     div().w_full().px(px(24.)).pt(px(16.)).pb(px(12.)).border_b_1().border_color(c(LINE)).text_size(px(T_GROUP)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title.clone()),
                 )
             };
@@ -4067,6 +4070,21 @@ impl Root {
                 .child(IconButton::new("lock", "lock").size(42.).tip(self.tr("side.lockTip")).on_click(cx.listener(|r, _, window, cx| r.lock_app(window, cx)))))
     }
 
+    /// The window's own buttons: the core's to do. (A try behind the made-up core does them itself.)
+    fn window_act(&self, action: &str, window: &mut Window) {
+        #[cfg(feature = "shot")]
+        if std::env::var_os("BLOXKEEP_SHOT_LIVE").is_some() {
+            match action {
+                "minimize" => window.minimize_window(),
+                "zoom" => window.zoom_window(),
+                _ => window.remove_window(),
+            }
+            return;
+        }
+        let _ = window;
+        self.send(Cmd::Window { action: action.into() });
+    }
+
     /// The top bar, which is the window's title bar too: pressing and moving on its empty part moves the window, a double
     /// click maximises it, and the window's buttons sit at its end.
     fn top(&self, with_side: bool, locked: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -4085,10 +4103,10 @@ impl Root {
             .when(!locked && !crate::scene::top_reads(cx), |d| d.px(px(8.)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|r, e: &MouseDownEvent, _, _| {
+                cx.listener(|r, e: &MouseDownEvent, window, _| {
                     if e.click_count == 2 {
                         r.drag_from = None;
-                        r.send(Cmd::Window { action: "zoom".into() });
+                        r.window_act("zoom", window);
                     } else {
                         r.drag_from = Some(e.position);
                     }
@@ -4122,8 +4140,10 @@ impl Root {
                         }),
                     )),
             )
+            // (What is free between them: a status bar pill put up here stands in it, shell/fly.rs.)
+            .child(div().relative().flex_1().h_full().child(capsule::note_at(fly::TOP_ROOM_KEY)))
             .child(
-                own(div().ml_auto().flex().items_center())
+                own(div().flex().items_center())
                     // Quick search (Ctrl+K): every place, action, preset, game and account, also reached from here
                     // (the old sidebar's Game monitor and Mini window are in it too).
                     .when(!locked, |d| {
@@ -4150,9 +4170,9 @@ impl Root {
             // (The lock screen over a picture too light along its top: the window's buttons on the ground the language
             // switch under them has. Unlocked, the whole bar is glass there: scene::top_glass.)
             .child(own(div().flex().items_center().gap(px(2.))).when(locked && !crate::scene::top_reads(cx), |d| d.p(px(3.)).rounded(px(R_M)).bg(c(RAISED))).children([
-                window_button("win-min", WinGlyph::Minimize, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "minimize".into() }))),
-                window_button("win-zoom", WinGlyph::Maximize, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "zoom".into() }))),
-                window_button("win-close", WinGlyph::Close, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "close".into() }))),
+                window_button("win-min", WinGlyph::Minimize, cx.listener(|r, _, window, _| r.window_act("minimize", window))),
+                window_button("win-zoom", WinGlyph::Maximize, cx.listener(|r, _, window, _| r.window_act("zoom", window))),
+                window_button("win-close", WinGlyph::Close, cx.listener(|r, _, window, _| r.window_act("close", window))),
             ]))
     }
 
@@ -4781,19 +4801,8 @@ impl Root {
             };
             return bar_words(to, pad_l, pad_r, inner.unwrap_or_else(|| div().into_any_element()));
         }
-        // (A pill out of the bar leaves its room there; a press on it brings the pill back.)
-        let away = |p: capsule::Pill, now: f32, cx: &mut Context<Self>| {
-            div()
-                .id((p.key(), 1usize))
-                .relative()
-                .flex_none()
-                .w(px(now.max(0.)))
-                .h(px(BAR_PILL_H))
-                .cursor_pointer()
-                .child(capsule::note_at(p.key()))
-                .on_click(cx.listener(move |r, _, _, cx| r.pill_home(p, cx)))
-                .into_any_element()
-        };
+        // (A pill out of the bar leaves its room there, with a mark that brings it back: fly.rs, `fly_slot`.)
+        let away = |p: capsule::Pill, now: f32| div().relative().flex_none().w(px(now.max(0.))).h(px(BAR_PILL_H)).child(capsule::note_at(p.key())).into_any_element();
         let [hold_left, hold_music, hold_right] = capsule::Pill::ALL.map(|p| cx.listener(move |r: &mut Root, e: &MouseDownEvent, window, cx| r.pill_down(p, e.position, window, cx)));
         div()
             .relative()
@@ -4825,15 +4834,15 @@ impl Root {
             // (A press on a pill's empty part takes hold of it: let go at once it opens, pulled it comes along,
             // shell/fly.rs. Its buttons keep their own presses.)
             .child(match self.fly.out(capsule::Pill::Left) {
-                true => away(capsule::Pill::Left, lw_now, cx),
+                true => away(capsule::Pill::Left, lw_now),
                 false => bar_pill("bar-left", lw_now, lw, BAR_PAD, left_pad_r, 1., None, left.into_any_element()).on_mouse_down(MouseButton::Left, hold_left).into_any_element(),
             })
             .child(div().flex_1().min_w_0().flex().justify_center().children(music.map(|d| match self.fly.out(capsule::Pill::Music) {
-                true => away(capsule::Pill::Music, mw_now, cx),
+                true => away(capsule::Pill::Music, mw_now),
                 false => bar_pill("bar-music", mw_now, mw, BAR_RING_IN, 4., m_fade, music_shade, d.into_any_element()).on_mouse_down(MouseButton::Left, hold_music).into_any_element(),
             })))
             .child(match self.fly.out(capsule::Pill::Right) {
-                true => away(capsule::Pill::Right, rw_now, cx),
+                true => away(capsule::Pill::Right, rw_now),
                 false => bar_pill("bar-right", rw_now, rw, if ready { 4. } else { BAR_PAD }, BAR_PAD, 1., None, right.into_any_element()).on_mouse_down(MouseButton::Left, hold_right).into_any_element(),
             })
             .child(crate::scene::on_page(false))
@@ -5416,7 +5425,7 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
         .items_center()
         .gap(px(12.))
         .rounded(px(R_M))
-        .tones(ca(WHITE, 0.), ca(WHITE, 0.045))
+        .tones(ca(WHITE, 0.), ca(WHITE, if can_open { 0.045 } else { 0. }))
         .when(can_open, |d| d.cursor_pointer().tab_index(0)
             .tooltip(move |_, cx| cx.new(|_| Tip(open_tip.clone())).into())
             .on_click(cx.listener(move |r, _, _, cx| {

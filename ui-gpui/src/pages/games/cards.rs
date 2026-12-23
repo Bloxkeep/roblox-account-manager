@@ -400,7 +400,7 @@ pub(super) fn keep_playing(root: &Root, width: f32, cx: &mut Context<Root>) -> O
         cascade(
             "gk-in",
             i,
-            crate::pages::home::cover_tile(("gk-tile", i), crate::pages::home::look(root, g.place, "cover").map(str::to_string), icon_url, g.name.clone(), played(root, g), g.accounts.len(), false, w, false, crate::pages::clips::tile_clip(root, place, cx), cx).on_click(
+            crate::pages::home::cover_tile(("gk-tile", i), crate::pages::home::look(root, g.place, "cover").map(str::to_string), icon_url, g.name.clone(), played(root, g), g.accounts.len(), false, w, false, crate::pages::clips::tile_clip(root, place, format!("gk-{i}"), cx), cx).on_click(
                 cx.listener(move |r, _, _, cx| {
                     open_place(r, place, &name);
                     cx.notify();
@@ -470,7 +470,7 @@ pub(super) fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f3
     let side_w = width - big_w - GAP_S;
     let Some(g) = all.first() else { return div().into_any_element() };
     let (place, name) = (g.place, g.name.clone());
-    let clip = crate::pages::clips::tile_clip(root, place, cx);
+    let clip = crate::pages::clips::tile_clip(root, place, "gk-big", cx);
     let (sub, running) = played(root, g);
     let cover = crate::pages::home::look(root, place, "cover").map(str::to_string);
     let picture = cover.as_deref().and_then(|u| crate::images::pic_pair(u, big_w, art_h, cx));
@@ -581,7 +581,7 @@ pub(super) fn spotlight(root: &Root, all: &[crate::pages::home::Game], width: f3
         let (place, name) = (g.place, g.name.clone());
         let (sub, running) = played(root, g);
         let pic = crate::pages::home::look(root, place, "cover").map(str::to_string).and_then(|u| crate::images::pic_pair(&u, pic_w, pic_h, cx));
-        let clip = crate::pages::clips::tile_clip(root, place, cx);
+        let clip = crate::pages::clips::tile_clip(root, place, format!("gk-side-{i}"), cx);
         let art = div()
             .id(SharedString::from(format!("gs-side-art-{place}")))
             .on_hover(clip.hover)
@@ -1075,7 +1075,7 @@ pub(super) fn chart_tile(root: &Root, row: &str, i: usize, g: &roblox::Game, wid
     let tone = art_tone(root, g, cx);
     let votes = g.up + g.down;
     let (place, name) = (g.place, g.name.clone());
-    let clip = crate::pages::clips::tile_clip(root, place, cx);
+    let clip = crate::pages::clips::tile_clip(root, place, format!("rxt-{row}-{i}"), cx);
     let figure = |mark: &'static str, text: String| div().flex().items_center().gap(px(4.)).child(icon(mark, 12., GAME_INK_2)).child(text);
     // (The block stands where the tile's padding was, so rows keep their places and gaps.)
     game_block(SharedString::from(format!("rxt-{row}-{i}-{place}")), tone)
@@ -1389,7 +1389,7 @@ pub(super) fn tile(root: &Root, i: usize, g: &roblox::Game, ranked: bool, w: f32
     let tone = art_tone(root, g, cx);
     let votes = g.up + g.down;
     let (place, name) = (g.place, g.name.clone());
-    let clip = crate::pages::clips::tile_clip(root, place, cx);
+    let clip = crate::pages::clips::tile_clip(root, place, format!("rxg-{i}"), cx);
     game_block(SharedString::from(format!("rxg-{i}-{}", g.place)), tone)
         .w(px(w - 2. * TPAD))
         .h(px(tile_h - 2. * TPAD))
@@ -1461,7 +1461,7 @@ pub(super) fn tile(root: &Root, i: usize, g: &roblox::Game, ranked: bool, w: f32
 pub(super) fn lead(root: &Root, g: &roblox::Game, w: f32, h: f32, cx: &mut Context<Root>) -> Hot {
     let image = art(root, g, true, w, h, cx);
     let (place, name) = (g.place, g.name.clone());
-    let clip = crate::pages::clips::tile_clip(root, place, cx);
+    let clip = crate::pages::clips::tile_clip(root, place, "rxg-lead", cx);
     hot(SharedString::from(format!("rxg-lead-{}", g.place)))
         .w(px(w))
         .h(px(h))

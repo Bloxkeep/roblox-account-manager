@@ -17,7 +17,6 @@ pub fn press(r: &Root, cx: &mut Context<Root>) {
     }
     cx.notify();
     let areas = areas(&r.state);
-    let before = meters().0.part();
     let got = crate::threads::call(move || clean(areas));
     cx.spawn(async move |this, cx| {
         let got = got.await.ok().and_then(|g| g.ok());
@@ -25,7 +24,7 @@ pub fn press(r: &Root, cx: &mut Context<Root>) {
         let _ = this.update(cx, |r, cx| {
             match got {
                 // With the panel open it shows there (the figure, the bar's old place); else a toast.
-                Some(Cleaned::Freed(bytes)) if PANEL.with(std::cell::Cell::get) => FREED.with(|f| f.set(Some((bytes, before)))),
+                Some(Cleaned::Freed(bytes)) if PANEL.with(std::cell::Cell::get) => FREED.with(|f| f.set(Some(bytes))),
                 Some(Cleaned::Freed(bytes)) => {
                     let mb = (bytes / (1 << 20)) as f64;
                     let text = r.i18n.tv("ram.cleaned", &[("n", &crate::lang::cur().mb(mb))]);
@@ -93,8 +92,8 @@ thread_local! {
     static PANEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The opening whose once-a-second loop runs.
     static TICK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// The last clean from the panel: the bytes it freed, and how full RAM was before (a mark on the bar).
-    static FREED: std::cell::Cell<Option<(u64, f32)>> = const { std::cell::Cell::new(None) };
+    /// The last clean from the panel: the bytes it freed.
+    static FREED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     /// The areas are shown (folded to a count, as Mem Reduct keeps them on a page of their own).
     static AREAS_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -182,19 +181,17 @@ pub fn open(_r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
         let r = root.read(cx);
         let title = r.tr("ram.clean");
         let close = r.tr("common.close");
-        let body = body(r, &this, crate::pages::easy_setup::each_mb(r, cx));
-        let foot = foot(r, &this);
+        let body = body(r, &this, crate::pages::easy_setup::each_mb(r, cx), r.windows_room(cx), (r.metrics(cx).total_mb.max(0) as u64) << 20);
         // (Closed by its ×, the dialog's on_close isn't called: close_dialog skips it, so both say it is closed.)
         framed(dialog, title, close, |_, w, cx| {
             PANEL.with(|p| p.set(false));
             w.close_dialog(cx);
         })
-            .w(px(500.))
+            .w(px(540.))
             .centered()
             .entrance(DialogEntrance::FadeSlide)
             .on_close(|_, _, _| PANEL.with(|p| p.set(false)))
-            .child(dialog_body(body))
-            .footer(foot)
+            .child(dialog_body(body).no_foot())
     });
 }
 
@@ -207,110 +204,211 @@ pub fn shot_open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     }
     open(r, window, cx);
     if let Ok(mb) = std::env::var("BLOXKEEP_SHOT_RAM_FREED").map(|v| v.parse::<u64>().unwrap_or(0)) {
-        let (ram, _, _) = meters();
-        let bytes = mb << 20;
-        FREED.with(|f| f.set(Some((bytes, (ram.part() + bytes as f32 / ram.total.max(1) as f32).min(1.)))));
+        FREED.with(|f| f.set(Some(mb << 20)));
     }
 }
 
 /// The figures, auto clean and the areas.
-fn body(r: &Root, this: &WeakEntity<Root>, each_mb: f64) -> Div {
+fn body(r: &Root, this: &WeakEntity<Root>, each_mb: f64, room: Option<String>, roblox: u64) -> Div {
     let (ram, virt, cache) = meters();
     let freed = FREED.with(std::cell::Cell::get);
+    let busy = running();
+    let at = r.state.settings.as_ref().map_or(0, |x| x.auto_clean_at as i64);
+    let part = ram.part();
+    let tone = if part as f64 * 100. >= LOAD_FULL { c(BAD) } else if part as f64 * 100. >= LOAD_BUSY { c(WARN) } else { c(TEXT) };
 
-    // RAM: the big figure, the bar, its three facts; after a clean, what it freed and where the bar stood before.
-    let fact = |label: String, value: String| {
-        div()
-            .flex()
-            .flex_col()
-            .items_end()
-            .gap(px(2.))
-            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(label))
-            .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).font_features(tnum()).child(value))
-    };
-    let mut big = div()
-        .flex()
-        .items_end()
-        .gap(px(10.))
-        .child(div().text_size(px(40.)).line_height(px(44.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).font_features(tnum()).child(percent(ram.part())));
-    if let Some((bytes, _)) = freed {
-        big = big.child(
+    // RAM as a ring in pieces: Roblox's windows, everything else, and what is free, which a clean makes grow. Where
+    // auto clean starts is a mark across it.
+    let of_roblox = if ram.used > 0 { (roblox as f64 / ram.used as f64).min(1.) as f32 } else { 0. };
+    let gauge = div()
+        .relative()
+        .flex_none()
+        .size(px(RING))
+        .child(div().absolute().inset_0().with_spring("ram-ring", SpringAnimation::new(crate::kit::EASE).to(part), move |d, v| {
+            let v = v.clamp(0., 1.);
+            d.child(pieces([(v * of_roblox, c(ROBLOX_TONE)), (v * (1. - of_roblox), c(OTHER_TONE)), (1. - v, c(FREE_TONE))], at as f32 / 100.))
+        }))
+        .child(
             div()
-                .mb(px(7.))
-                .px(px(8.))
-                .h(px(22.))
+                .absolute()
+                .inset_0()
                 .flex()
+                .flex_col()
                 .items_center()
-                .rounded_full()
-                .bg(ca(OK, 0.14))
-                .text_size(px(T_S))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c(OK))
-                .font_features(tnum())
-                .child(r.i18n.tv("ram.freedPill", &[("n", &size(bytes))])),
+                .justify_center()
+                .child(div().text_size(px(T_TITLE)).line_height(px(34.)).font_weight(FontWeight::BOLD).text_color(tone).font_features(tnum()).child(percent(part)))
+                .child(div().text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(r.tr("ram.used"))),
         );
-    }
-    let mut bar_box = div().relative().w_full().child(bar("ram-p", ram.part(), None).w_full().h(px(8.)));
-    if let Some((_, before)) = freed {
-        bar_box = bar_box.child(div().absolute().top(px(-3.)).h(px(14.)).w(px(2.)).rounded_full().left(relative(before.clamp(0., 1.))).bg(ca(TEXT, 0.55)));
-    }
-    let hero = div()
+    let me = this.clone();
+    let words = div()
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(12.))
+        .items_start()
+        .child(div().text_size(px(T_M)).line_height(px(18.)).text_color(c(TEXT_2)).child(r.tr("ram.free")))
         .child(
             div()
                 .flex()
-                .items_end()
-                .justify_between()
-                .gap(px(16.))
-                .child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(r.tr("ram.physical"))).child(big))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(20.))
-                        .pb(px(6.))
-                        .child(fact(r.tr("ram.used"), size(ram.used)))
-                        .child(fact(r.tr("ram.free"), size(ram.total.saturating_sub(ram.used))))
-                        .child(fact(r.tr("ram.total"), size(ram.total))),
-                ),
+                .items_center()
+                .gap(px(10.))
+                .child(div().text_size(px(T_STAGE)).line_height(px(36.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).font_features(tnum()).child(size(ram.total.saturating_sub(ram.used))))
+                .when_some(freed, |d, bytes| {
+                    d.child(
+                        div()
+                            .px(px(9.))
+                            .h(px(24.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(ca(OK, 0.15))
+                            .text_size(px(T_M))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c(OK))
+                            .font_features(tnum())
+                            .child(format!("+{}", size(bytes))),
+                    )
+                }),
         )
-        .child(bar_box);
+        .child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(MUTED)).font_features(tnum()).child(format!("{} {} / {}", r.tr("ram.physical"), size(ram.used), size(ram.total))))
+        .children(room.map(|t| div().text_size(px(T_M)).line_height(px(20.)).text_color(c(MUTED)).child(t)))
+        .child(div().mt(px(12.)).child(Button::new("ram-clean", r.tr(if busy { "ram.cleaning" } else { "ram.cleanNow" })).icon("shield").primary().disabled(busy).on_click(move |_, _, cx| {
+            let _ = me.update(cx, |r, cx| press(r, cx));
+        })));
+    let hero = div().py(px(6.)).flex().items_center().gap(px(26.)).child(gauge).child(words);
 
-    // The other two: a line each, the bar under it.
-    let small = |id: &'static str, name: String, m: Meter| {
+    // The ring's pieces, told: a name, its colour as a bar of its share, and how much it is.
+    let share = |name: String, bytes: u64, tone: u32| {
+        let part = if ram.total > 0 { (bytes as f64 / ram.total as f64).min(1.) as f32 } else { 0. };
         div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .child(div().truncate().text_size(px(T_M)).line_height(px(16.)).text_color(c(TEXT_2)).child(name))
+            .child(div().h(px(5.)).w_full().rounded_full().bg(ca(TEXT, 0.09)).child(div().h_full().rounded_full().w(relative(part)).when(part > 0., |d| d.min_w(px(5.))).bg(c(tone))))
+            .child(div().text_size(px(T_L)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).font_features(tnum()).child(size(bytes)))
+    };
+    let roblox = roblox.min(ram.used);
+    let told = card()
+        .flex()
+        .gap(px(18.))
+        .child(share("Roblox".into(), roblox, ROBLOX_TONE))
+        .child(share(r.tr("ram.others"), ram.used - roblox, OTHER_TONE))
+        .child(share(r.tr("ram.free"), ram.total.saturating_sub(ram.used), FREE_TONE));
+
+    // Virtual memory and the system cache, side by side.
+    let small = |id: &'static str, name: String, m: Meter| {
+        card()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(
                 div()
                     .flex()
-                    .items_center()
+                    .items_baseline()
                     .gap(px(8.))
-                    .text_size(px(T_M))
-                    .child(div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(name))
-                    .child(div().text_color(c(MUTED)).font_features(tnum()).child(format!("{} / {}", size(m.used), size(m.total))))
-                    .child(div().w(px(40.)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).font_features(tnum()).child(percent(m.part()))),
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(name))
+                    .child(div().flex_none().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).font_features(tnum()).child(percent(m.part()))),
             )
-            .child(bar(id, m.part(), None).w_full())
+            .child(bar(id, m.part(), None).w_full().bg(ca(TEXT, 0.09)))
+            .child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).font_features(tnum()).child(format!("{} / {}", size(m.used), size(m.total))))
     };
-    let mut others = div().flex().flex_col().gap(px(14.)).child(small("ram-v", r.tr("ram.virtual"), virt));
-    if let Some(cache) = cache {
-        others = others.child(small("ram-c", r.tr("ram.cache"), cache));
-    }
+    let others = div().flex().gap(px(10.)).child(small("ram-v", r.tr("ram.virtual"), virt)).children(cache.map(|m| small("ram-c", r.tr("ram.cache"), m)));
 
     div()
         .flex()
         .flex_col()
-        .pt(px(4.))
-        .pb(px(8.))
-        .gap(px(20.))
-        .child(hero)
+        .pb(px(4.))
+        .gap(px(10.))
+        .child(hero.mb(px(8.)))
+        .child(told)
         .child(others)
-        .child(div().h(px(1.)).bg(c(LINE)))
         .child(auto_part(r, this, ram.total as f64 / (1u64 << 20) as f64, each_mb))
         .child(areas_part(r, this))
+}
+
+const RING: f32 = 148.;
+const RING_W: f32 = 13.;
+/// The ring's pieces and their columns under it.
+const ROBLOX_TONE: u32 = crate::shell::capsule::TONES[1];
+const OTHER_TONE: u32 = ONLINE;
+const FREE_TONE: u32 = OK;
+
+/// A ring of round-ended pieces with gaps between, clockwise from the top, each its share of the whole (one of nothing
+/// left out, a small one still a full dot), and a mark across it at `at` (0: none).
+fn pieces(of: [(f32, Hsla); 3], at: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |b, _, window, _| {
+            let r = (RING - RING_W) / 2. - 3.;
+            let (x, y) = (f32::from(b.origin.x) + RING / 2., f32::from(b.origin.y) + RING / 2.);
+            let spot = |t: f32, r: f32| {
+                let a = t * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                point(px(x + r * a.cos()), px(y + r * a.sin()))
+            };
+            let round = |w: f32| PathStyle::Stroke(StrokeOptions { line_width: w, line_cap: LineCap::Round, ..Default::default() });
+            // (A piece's round end and half the gap, as a share of the turn.)
+            let end = (RING_W / 2. + 2.) / (r * std::f32::consts::TAU);
+            let least = 2. * end + 0.002;
+            let shown = of.iter().filter(|(s, _)| *s > 0.002);
+            let few = shown.clone().filter(|(s, _)| *s < least).count() as f32;
+            let rest: f32 = shown.clone().filter(|(s, _)| *s >= least).map(|(s, _)| s).sum();
+            let mut from = 0.;
+            for (share, col) in shown {
+                let share = if *share < least { least } else { share * (1. - few * least) / rest };
+                let (a, z) = (from + end, from + share - end);
+                from += share;
+                let mut line = PathBuilder::stroke(px(RING_W)).with_style(round(RING_W));
+                line.move_to(spot(a, r));
+                // (In halves: an arc of over half a turn draws wrong.)
+                for to in [(a + z) / 2., z] {
+                    line.arc_to(point(px(r), px(r)), px(0.), false, true, spot(to, r));
+                }
+                if let Ok(line) = line.build() {
+                    window.paint_path(line, *col);
+                }
+            }
+            if at > 0. {
+                let mut line = PathBuilder::stroke(px(3.)).with_style(round(3.));
+                line.move_to(spot(at, r - RING_W / 2. - 2.));
+                line.line_to(spot(at, r + RING_W / 2. + 2.));
+                if let Ok(line) = line.build() {
+                    window.paint_path(line, c(TEXT));
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// A card of the panel's.
+fn card() -> Div {
+    div().p(px(14.)).rounded(px(R_L)).bg(crate::pages::release_notes::on_dialog())
+}
+
+/// A row of choices as wide as its card, each as wide as the next.
+fn choices(id: &'static str, now: i64, items: Vec<(i64, String)>, pick: impl Fn(i64, &mut App) + 'static) -> Div {
+    let pick = std::rc::Rc::new(pick);
+    div()
+        .relative()
+        .w_full()
+        .h(px(H_M))
+        .p(px(2.))
+        .flex()
+        .gap(px(2.))
+        .rounded(px(R_S))
+        .bg(c(INSET))
+        .child(flow_from(id))
+        .children(items.into_iter().map(|(n, label)| {
+            let (on, pick) = (n == now, pick.clone());
+            segment((id, n as usize), on).flex_1().min_w_0().h_full().justify_center().whitespace_nowrap().text_size(px(T_S)).child(label).when(!on, |d| d.on_click(move |_, _, cx| pick(n, cx)))
+        }))
+        .child(flow_to())
 }
 
 /// Auto clean, as Mem Reduct has it: above a RAM level, every so many minutes, or both. Turning one on asks Windows
@@ -320,29 +418,20 @@ fn auto_part(r: &Root, this: &WeakEntity<Root>, total_mb: f64, each_mb: f64) -> 
     let every = r.state.settings.as_ref().map(|x| &x.auto_clean_every).map(|v| *v as i64).unwrap_or(0);
     let areas = areas(&r.state);
     let off = r.tr("ram.autoOff");
-    let mut ats = Segmented::new("ram-at", at.to_string()).item("0", off.clone());
-    for n in [80, 85, 90, 95] {
-        ats = ats.item(n.to_string(), format!("{n}%"));
-    }
+    let mut levels = vec![(0, off.clone())];
+    levels.extend([80, 85, 90, 95].map(|n| (n, format!("{n}%"))));
     let me = this.clone();
-    let ats = ats.on_select(move |v, _, cx| {
-        let v = v.parse::<i64>().unwrap_or(0);
+    let ats = choices("ram-at", at, levels, move |v, cx| {
         let _ = me.update(cx, |r, cx| choose_auto(r, cx, v, every));
     });
-    let mut everys = Segmented::new("ram-every", every.to_string()).item("0", off);
-    for n in [5, 10, 15, 30] {
-        everys = everys.item(n.to_string(), r.i18n.tv("ram.min", &[("n", &n.to_string())]));
-    }
-    everys = everys.item("60", r.tr("ram.hour"));
+    let mut times = vec![(0, off)];
+    times.extend([5, 10, 15, 30].map(|n| (n, r.i18n.tv("ram.min", &[("n", &n.to_string())]))));
+    times.push((60, r.tr("ram.hour")));
     let me = this.clone();
-    let everys = everys.on_select(move |v, _, cx| {
-        let v = v.parse::<i64>().unwrap_or(0);
+    let everys = choices("ram-every", every, times, move |v, cx| {
         let _ = me.update(cx, |r, cx| choose_auto(r, cx, at, v));
     });
-    // (A row whose choices don't fit beside its label, in a long language or the timer's six, puts them under it.)
-    let line = |label: String, ctl: Segmented| {
-        div().flex().flex_wrap().items_center().justify_between().gap_x(px(12.)).gap_y(px(8.)).child(div().flex_none().whitespace_nowrap().text_size(px(T_M)).text_color(c(TEXT_2)).child(label)).child(ctl)
-    };
+    let line = |label: String, ctl: Div| div().flex().flex_col().gap(px(6.)).child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(TEXT_2)).child(label)).child(ctl);
     // The recommended setting in one press, worked out for this PC (best_at): no timer, Mem Reduct's default areas
     // (the standby cache, Windows' copy of what was read lately, kept). Its tip says why, in this PC's own figures.
     let best_at = best_at(total_mb, each_mb);
@@ -356,9 +445,10 @@ fn auto_part(r: &Root, this: &WeakEntity<Root>, total_mb: f64, each_mb: f64) -> 
     let head = div()
         .flex()
         .items_center()
-        .justify_between()
-        .h(px(H_M))
-        .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr("ram.auto")))
+        .gap(px(10.))
+        .h(px(H_S))
+        .child(crate::pages::release_notes::tile("clock", WARN, 28.))
+        .child(div().flex_1().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr("ram.auto")))
         .when(!best, |d| {
             d.child(Button::new("ram-best", r.tr("ram.useBest")).small().quiet().tip(best_tip).on_click(move |_, _, cx| {
                 let _ = me.update(cx, |r, cx| {
@@ -367,14 +457,14 @@ fn auto_part(r: &Root, this: &WeakEntity<Root>, total_mb: f64, each_mb: f64) -> 
                 });
             }))
         });
-    div()
+    card()
         .flex()
         .flex_col()
-        .gap(px(10.))
+        .gap(px(12.))
         .child(head)
         .child(line(r.tr("ram.whenAbove"), ats))
         .child(line(r.tr("ram.onTimer"), everys))
-        .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(r.tr("ram.autoDesc")))
+        .child(div().text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).child(r.tr("ram.autoDesc")))
 }
 
 /// The areas, Mem Reduct's list: folded to a count; open, a tick each in two columns (the last one can't be
@@ -395,11 +485,12 @@ fn areas_part(r: &Root, this: &WeakEntity<Root>) -> Div {
     let count = list.iter().filter(|(bit, _)| areas & bit != 0).count();
     let toggle = div()
         .id("ram-areas")
-        .h(px(H_M))
+        .h(px(H_S))
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(10.))
         .cursor_pointer()
+        .child(crate::pages::release_notes::tile("layers", ONLINE, 28.))
         .child(div().flex_1().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr("ram.areas")))
         .child(div().text_size(px(T_M)).text_color(c(MUTED)).font_features(tnum()).child(r.i18n.tv("ram.areasCount", &[("n", &count.to_string())])))
         .child(icon(if open { "chevronUp" } else { "chevronDown" }, 14., c(MUTED)))
@@ -407,7 +498,7 @@ fn areas_part(r: &Root, this: &WeakEntity<Root>) -> Div {
             AREAS_OPEN.with(|o| o.set(!o.get()));
             w.refresh();
         });
-    let mut part = div().flex().flex_col().gap(px(12.)).child(toggle);
+    let mut part = card().flex().flex_col().gap(px(12.)).child(toggle);
     if open {
         let mut grid = div().w_full().grid().grid_cols(2).gap_x(px(16.)).gap_y(px(10.));
         for (bit, key) in list {
@@ -423,21 +514,4 @@ fn areas_part(r: &Root, this: &WeakEntity<Root>) -> Div {
         part = part.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(r.tr("ram.areasDesc"))).child(grid);
     }
     part
-}
-
-/// The clean, at the right.
-fn foot(r: &Root, this: &WeakEntity<Root>) -> Div {
-    let busy = running();
-    let me = this.clone();
-    dialog_foot()
-        .justify_end()
-        .child(
-            Button::new("ram-clean", r.tr(if busy { "ram.cleaning" } else { "ram.cleanNow" }))
-                .icon("shield")
-                .primary()
-                .disabled(busy)
-                .on_click(move |_, _, cx| {
-                    let _ = me.update(cx, |r, cx| press(r, cx));
-                }),
-        )
 }

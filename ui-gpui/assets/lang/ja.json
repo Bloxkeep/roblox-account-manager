@@ -5071,6 +5071,7 @@
   "ram.cache": "システムキャッシュ",
   "ram.used": "使用中",
   "ram.free": "空き",
+  "ram.others": "他のアプリ",
   "ram.total": "合計",
   "ram.cleaning": "クリーン中…",
   "ram.freedPill": "−{n}",

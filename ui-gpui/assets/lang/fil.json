@@ -4968,6 +4968,7 @@
   "ram.cache": "System cache",
   "ram.used": "Ginagamit",
   "ram.free": "Libre",
+  "ram.others": "Ibang app",
   "ram.total": "Kabuuan",
   "ram.cleaning": "Naglilinis…",
   "ram.freedPill": "−{n}",

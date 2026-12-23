@@ -1115,6 +1115,7 @@ fn nav(root: &Root, compact: bool, width: f32, cx: &mut Context<Root>) -> AnyEle
                 .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .child(icon(p.icon(), 17., if on { c(FACE) } else { c(MUTED) }))
                 .when(!compact, |d| d.child(div().flex_1().min_w_0().truncate().child(root.tr(p.title()))))
+                .when(on, |d| d.cursor_default())
                 .when(!on, |d| {
                     d.on_click(cx.listener(move |r, _, _, cx| {
                         r.rset.part = p;

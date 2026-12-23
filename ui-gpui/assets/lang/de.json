@@ -5219,6 +5219,7 @@
   "ram.cache": "Systemcache",
   "ram.used": "Belegt",
   "ram.free": "Frei",
+  "ram.others": "Andere Apps",
   "ram.total": "Gesamt",
   "ram.cleaning": "Wird bereinigt…",
   "ram.freedPill": "−{n}",

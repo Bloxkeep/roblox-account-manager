@@ -1283,7 +1283,7 @@ pub(super) fn player_card(root: &Root, f: &Form, cx: &mut Context<Root>) -> Div 
         let full = root.i18n.tv("macro.opt.full", &[("n", &MAX_OPTIONS.to_string())]);
         for (k, kind) in ["check", "feature", "choice", "list", "heading"].into_iter().enumerate() {
             let row = menu_row(("mf-opt-add", k))
-                .when(!room, |d| d.text_color(c(DIM)).cursor_default().hover(|d| d.text_color(c(DIM))))
+                .when(!room, |d| d.tones(ca(WHITE, 0.), ca(WHITE, 0.)).text_color(c(DIM)).cursor_default().hover(|d| d.text_color(c(DIM))))
                 .child(icon(match kind {
                     "feature" => "layers",
                     "check" => "power",
@@ -2580,7 +2580,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .gap(px(10.))
         .children(del)
         .child(
-            div().id("mf-foot-say").flex_1().min_w_0().when_some(say, |d, e| {
+            // (As wide as its words: the empty rest of the foot leads nowhere.)
+            div().flex_1().min_w_0().flex().child(div().id("mf-foot-say").min_w_0().when_some(say, |d, e| {
                 d.flex()
                     .items_center()
                     .gap(px(8.))
@@ -2596,7 +2597,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                             cx.notify();
                         }))
                     })
-            }),
+            })),
         )
         .children(name_fix)
         .child(Button::new("mf-cancel", t("common.cancel")).quiet().on_click(cx.listener(|r, _, window, cx| leave(r, window, cx))))

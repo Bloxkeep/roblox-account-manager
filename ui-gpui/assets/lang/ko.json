@@ -5078,6 +5078,7 @@
   "ram.cache": "시스템 캐시",
   "ram.used": "사용 중",
   "ram.free": "여유",
+  "ram.others": "다른 앱",
   "ram.total": "전체",
   "ram.cleaning": "정리 중…",
   "ram.freedPill": "−{n}",

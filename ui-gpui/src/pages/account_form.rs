@@ -126,7 +126,7 @@ pub fn open(r: &mut Root, id: Option<String>, window: &mut Window, cx: &mut Cont
     window.open_dialog(cx, move |dialog, _, cx| {
         let Some(root) = this.upgrade() else { return dialog };
         let acc = account(root.read(cx));
-        let face = acc.as_ref().map(|a| div().p(px(2.)).rounded(px(18.)).border_1().border_color(ca(WHITE, 0.14)).child(crate::pages::accounts::avatar(a, 52., RAISED, cx)));
+        let face = acc.as_ref().map(|a| div().p(px(2.)).rounded(px(R_PANEL + 2.)).border_1().border_color(ca(WHITE, 0.14)).child(crate::pages::accounts::avatar(a, 52., RAISED, cx)));
         let r = root.read(cx);
         let f = &r.acc_form;
         let is_new = f.id.is_none();

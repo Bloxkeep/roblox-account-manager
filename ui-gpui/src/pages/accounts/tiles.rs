@@ -579,7 +579,7 @@ pub(super) fn tile(root: &Root, a: &AccountDto, w: f32, lines: usize, srv: Optio
                         .items_center()
                         .gap(px(4.))
                         .children(main.map(no_pick))
-                        .child(div().flex_1().min_w_0().overflow_hidden().pl(px(6.)).text_size(px(T_S)).children(pid_foot))
+                        .child(div().flex_1().min_w_0().overflow_hidden().flex().pl(px(6.)).text_size(px(T_S)).children(pid_foot))
                         .children(min_btn)
                         .when(!other && !compact, |d| d.child(main_button(root, a, "tile", H_M, cx)).child(edit_button(root, a, "tile", H_M, cx)))
                         .when(!other, |d| d.child(more_button(root, a, "tile", H_M, cx)))

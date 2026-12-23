@@ -101,6 +101,8 @@ pub struct MiniRow {
     pub pid: i32,
     pub ram_mb: i64,
     pub state: String,
+    /// Its Roblox picture (none while names are hidden).
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

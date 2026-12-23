@@ -470,7 +470,7 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
                 .when_some(ram, |d, r| d.child(fact("chip", r)))
                 .when_some(pid, |d, p| d.child(div().h(px(22.)).flex().items_center().gap(px(6.)).text_size(px(T_M)).child(icon("screens", 12., c(MUTED))).child(p)))
                 // (Not when the state above says it already.)
-                .when(opened != line_said && opened != root.tr("card.never"), |d| d.child(last_line(root, a, opened)))
+                .when(opened != line_said && opened != root.tr("card.never"), |d| d.child(div().flex().child(last_line(root, a, opened))))
                 .when_some(today, |d, t| d.child(fact("calendar", t)))
                 .when_some(note, |d, n| d.child(fact("message", n))),
         )

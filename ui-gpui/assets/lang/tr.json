@@ -5079,6 +5079,7 @@
   "ram.cache": "Sistem önbelleği",
   "ram.used": "Kullanımda",
   "ram.free": "Boş",
+  "ram.others": "Diğer uygulamalar",
   "ram.total": "Toplam",
   "ram.cleaning": "Temizleniyor…",
   "ram.freedPill": "−{n}",

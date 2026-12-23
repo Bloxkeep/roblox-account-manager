@@ -1320,7 +1320,7 @@ fn composer(root: &Root, open: Option<&Talk>, cx: &mut Context<Root>) -> impl In
                                 .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).child(shown))
                                 .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(format!("@{}", f.name))),
                         )
-                        .child(if on { tick_mark(20.) } else { div().size(px(20.)).flex_none().rounded(px(6.)).border_1().border_color(ca(TEXT, 0.3)) })
+                        .child(if on { tick_mark(20.) } else { div().size(px(20.)).flex_none().rounded(px(R_XS)).border_1().border_color(ca(TEXT, 0.3)) })
                         .on_click(cx.listener(move |r, _, _, cx| toggle_pick(r, id, cx)))
                         .into_any_element()
                 })
@@ -1943,7 +1943,7 @@ fn notice(root: &Root, i: usize, n: &Notice, times: usize, cx: &mut Context<Root
         .items_center()
         .gap(px(12.))
         .rounded(px(R_M))
-        .tones(ca(WHITE, 0.), ca(WHITE, 0.06))
+        .tones(ca(WHITE, 0.), ca(WHITE, if tappable { 0.06 } else { 0. }))
         .when(tappable, |d| d.cursor_pointer().on_click(cx.listener(move |r, _, _, cx| notice_press(r, nid.clone(), sender, tap.clone(), cx))))
         .child(div().size(px(7.)).flex_none().rounded_full().when(n.fresh, |d| d.bg(c(FACE))))
         .child(mark)

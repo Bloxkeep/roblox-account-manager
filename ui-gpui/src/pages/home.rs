@@ -388,7 +388,9 @@ fn own_hero(root: &Root, width: f32, kicker: String, title: String, sub: String,
     )
 }
 
-fn hero_back(root: &Root, place: Option<i64>, width: f32, h: f32, over: Option<AnyElement>, cx: &mut Context<Root>) -> Div {
+/// `clip`: the game's gameplay clip, which plays while the mouse is on the banner itself (never on the words beside it).
+fn hero_back(root: &Root, place: Option<i64>, width: f32, h: f32, clip: Option<crate::pages::clips::TileClip>, cx: &mut Context<Root>) -> Div {
+    let (over, hover) = clip.map_or((None, None), |c| (c.layer, Some(c.hover)));
     // A panel of thin glass, or a clear one, is no ground to melt into: the banner stood there cut square on three
     // corners, round only at the panel's own. It is a picture of its own there, its four corners round, and
     // nothing shaded.
@@ -396,7 +398,7 @@ fn hero_back(root: &Root, place: Option<i64>, width: f32, h: f32, over: Option<A
         let Some((w, tall)) = hero_card_size(width, h) else { return div().absolute().inset_0() };
         let art = hero_art(root, place, w, tall, (0., 0.), cx);
         // (At the hero's full height it fills the panel's corner, round as that is; less tall, it stands in the middle.)
-        return div().absolute().inset_0().child(hero_card_box(w, tall).children(art).children(over));
+        return div().absolute().inset_0().child(hero_card_box(w, tall).id("hero-banner").when_some(hover, |d, f| d.on_hover(f)).children(art).children(over));
     }
     // (Its own 16:9, whole: nothing of the banner is cut.)
     let art_w = (h * 16. / 9.).min(width).round();
@@ -407,7 +409,10 @@ fn hero_back(root: &Root, place: Option<i64>, width: f32, h: f32, over: Option<A
         .rounded_t(px(R_PANEL))
         .overflow_hidden()
         // (Short shades: the banner's own left edge and foot melt into the panel, the rest of it stays whole.)
-        .child(div().absolute().top_0().bottom_0().right_0().w(px(art_w)).children(art).children(over).children(shade(90., PANEL, 0., 0.34, 1., (0., 0.))).children(shade(90., PANEL, 0., 0.12, 1., (0., 0.))))
+        .child(div().absolute().top_0().bottom_0().right_0().w(px(art_w)).children(art).children(over)
+            // (Where the banner has melted into the panel there is nothing of it to see: the mouse is on it past that.)
+            .when_some(hover, |d, f| d.child(div().id("hero-banner").absolute().top_0().bottom_0().right_0().left(px((art_w * 0.17).round())).on_hover(f)))
+            .children(shade(90., PANEL, 0., 0.34, 1., (0., 0.))).children(shade(90., PANEL, 0., 0.12, 1., (0., 0.))))
         .children(shade(0., PANEL, 0., 0.24, 1., (0., 0.)))
 }
 
@@ -1283,7 +1288,7 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
                 d.child(div().ml(px(-8.)).h(px(30.)).px(px(9.)).flex().items_center().rounded_full().bg(c(RAISED_2)).border_2().border_color(c(RAISED)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).font_features(tnum()).child(format!("+{more}")))
             })
     });
-    let clip = crate::pages::clips::tile_clip(root, g.place, cx);
+    let clip = crate::pages::clips::tile_clip(root, g.place, "hero", cx);
     if compact {
         // One low band: the game's icon, its name and what it is doing at the left, what to do at the right (wrapping
         // under them on a very narrow window).
@@ -1332,7 +1337,7 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
     // panel at its foot, as the welcome's does.)
     let hero_h = hero_h(root, width);
     let beside = hero_beside(width, hero_h);
-    let back = hero_back(root, Some(g.place), width, hero_h, clip.layer, cx);
+    let back = hero_back(root, Some(g.place), width, hero_h, Some(clip), cx);
     // What it is doing, in words of the page's size: a game being played has the bars music apps mark a song that
     // plays with (Spotify's, Apple Music's), in green; one played before its clock. It was a dot and a line of
     // capitals, then a glass pill with a dot (picked A of three).
@@ -1371,7 +1376,6 @@ fn stage(root: &Root, all: &[Game], focus: usize, width: f32, cx: &mut Context<R
     };
     div().w_full().child(hero_box(hero_h, beside)
         .id("stage-hero")
-        .on_hover(clip.hover)
         .child(back)
         .child(
             hero_words(room, hero_h, beside)
@@ -1638,7 +1642,7 @@ fn shelf(root: &Root, all: &[Game], focus: usize, width: f32, library: Option<Ho
                 cascade(
                     "home-games",
                     i,
-                    cover_tile(("game", i), cover, icon_url, g.name.clone(), sub, g.accounts.len(), library.is_none() && i == focus && root.picked.is_some(), tile_w, short, crate::pages::clips::tile_clip(root, place, cx), cx).on_click(cx.listener(move |r, _, _, cx| {
+                    cover_tile(("game", i), cover, icon_url, g.name.clone(), sub, g.accounts.len(), library.is_none() && i == focus && root.picked.is_some(), tile_w, short, crate::pages::clips::tile_clip(root, place, format!("game-{i}"), cx), cx).on_click(cx.listener(move |r, _, _, cx| {
                         if library.is_some() {
                             super::games::open_place(r, place, &name);
                         } else {
@@ -1672,7 +1676,7 @@ fn shelf(root: &Root, all: &[Game], focus: usize, width: f32, library: Option<Ho
                         false,
                         tile_w,
                         short,
-                        crate::pages::clips::tile_clip(root, place, cx),
+                        crate::pages::clips::tile_clip(root, place, format!("more-{i}"), cx),
                         cx,
                     )
                     .on_click(cx.listener(move |r, _, _, cx| {

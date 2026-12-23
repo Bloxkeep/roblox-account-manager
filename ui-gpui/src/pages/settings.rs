@@ -501,17 +501,17 @@ fn fold(root: &Root, cx: &mut Context<Root>, key: &'static str, title: String, d
         .gap_x(px(16.))
         .gap_y(px(8.))
         .child(
-            div()
+            // (The words alone fold it: not the empty room between them and the controls.)
+            div().flex_1().min_w(px(160.)).flex().child(div()
                 .id(SharedString::from(format!("fold-{key}")))
-                .flex_1()
-                .min_w(px(160.))
+                .min_w_0()
                 .cursor_pointer()
                 .flex()
                 .flex_col()
                 .gap(px(3.))
                 .child(name)
                 .when_some(desc, |d, t| d.child(div().text_size(px(T_M)).line_height(px(19.)).text_color(c(TEXT_2)).child(t)))
-                .on_click(cx.listener(move |r, _, _, cx| flip(r, cx))),
+                .on_click(cx.listener(move |r, _, _, cx| flip(r, cx)))),
         )
         .child(div().flex_none().flex().items_center().justify_end().gap(px(8.)).children(ctl))
         .into_any_element();
@@ -1047,7 +1047,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                         .when(compact, |d| d.absolute().top(px(4.)).right(px(4.)))
                         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
                 })
-                .when(!on, |d| d.on_click(cx.listener(move |r, _, window, cx| open_part(r, p, window, cx)))),
+                .map(|d| if on { d.cursor_default() } else { d.on_click(cx.listener(move |r, _, window, cx| open_part(r, p, window, cx))) }),
         );
     }
     let wide = width - nav_w - 3. * PAGE_X >= 900.;

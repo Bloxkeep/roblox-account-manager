@@ -1680,7 +1680,7 @@ fn table_view(root: &Root, template: &str, width: f32, cx: &mut Context<Root>) -
             .when(!picked_on, |d| d.hover(|st| st.bg(Hsla { a: 0.05, ..k.text })))
             .child(
                 // (Its tip as WikiView.tsx's wk-check title; a full comparison takes no more, as its disabled box.)
-                div().id(("wk-pick-tip", ri)).w(px(34.)).flex_none().flex().items_center().justify_center().when(full, |d| d.opacity(0.4)).tooltip(move |_, cx| cx.new(|_| Tip(pick_tip.clone())).into()).child(Check::new(("wk-pick", ri), picked_on).on_toggle({
+                div().w(px(34.)).flex_none().flex().items_center().justify_center().when(full, |d| d.opacity(0.4)).child(div().id(("wk-pick-tip", ri)).tooltip(move |_, cx| cx.new(|_| Tip(pick_tip.clone())).into()).child(Check::new(("wk-pick", ri), picked_on).on_toggle({
                     let this = cx.entity().downgrade();
                     move |_, _, cx| {
                         if full {
@@ -1696,7 +1696,7 @@ fn table_view(root: &Root, template: &str, width: f32, cx: &mut Context<Root>) -
                             cx.notify();
                         });
                     }
-                })),
+                }))),
             )
             .child(
                 focusable(div().id(("wk-item", ri)))

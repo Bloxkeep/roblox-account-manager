@@ -5334,6 +5334,7 @@
   "ram.cache": "Cache système",
   "ram.used": "Utilisée",
   "ram.free": "Libre",
+  "ram.others": "Autres applis",
   "ram.total": "Total",
   "ram.cleaning": "Nettoyage…",
   "ram.freedPill": "−{n}",

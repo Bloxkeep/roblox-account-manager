@@ -5077,6 +5077,7 @@
   "ram.cache": "แคชระบบ",
   "ram.used": "ใช้อยู่",
   "ram.free": "ว่าง",
+  "ram.others": "แอปอื่น",
   "ram.total": "ทั้งหมด",
   "ram.cleaning": "กำลังล้าง…",
   "ram.freedPill": "−{n}",

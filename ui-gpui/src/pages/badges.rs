@@ -256,7 +256,7 @@ fn row(root: &Root, i: usize, b: &Badge, accounts: &[(i64, String)], wide: bool,
                     .flex()
                     .items_center()
                     .gap(px(5.))
-                    .tones(ca(OK, 0.10), ca(OK, 0.16))
+                    .tones(ca(OK, 0.10), ca(OK, 0.10))
                     .text_size(px(T_S))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(TEXT))

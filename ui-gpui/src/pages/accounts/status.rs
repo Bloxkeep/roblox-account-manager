@@ -265,7 +265,7 @@ pub(crate) fn open(root: &mut Root, id: String, window: &mut Window, cx: &mut Co
             Some(src) => div()
                 .size(px(52.))
                 .flex_none()
-                .rounded(px(16.))
+                .rounded(px(R_PANEL))
                 .overflow_hidden()
                 .bg(c(RAISED_2))
                 .child(img(src).size_full().object_fit(ObjectFit::Cover)),

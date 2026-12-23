@@ -2071,6 +2071,7 @@ fn account_cards(root: &Root, d: &PlayStats, w: f32, cx: &mut Context<Root>) -> 
                 d.child(
                     div()
                         .id(("sa-streak", i))
+                        .self_start()
                         .flex()
                         .items_center()
                         .gap(px(6.))

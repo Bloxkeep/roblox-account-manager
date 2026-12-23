@@ -104,10 +104,10 @@ pub(super) fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) 
             let demand = it.get("demand").and_then(Value::as_f64);
             let perm = it.get("perm").and_then(Value::as_f64).filter(|v| *v > 0.);
             let name = div().id(("pk-item", i)).text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(s(it, "name").to_string());
-            let name = match Some(s(it, "url").to_string()).filter(|u| u.starts_with("http")) {
-                Some(url) => focusable(name).cursor_pointer().hover(|st| st.underline()).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: url.to_string() }))).into_any_element(),
+            let name = div().flex().child(match Some(s(it, "url").to_string()).filter(|u| u.starts_with("http")) {
+                Some(url) => focusable(name).cursor_pointer().hover(|st| st.underline()).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: url.to_string() }))).min_w_0().into_any_element(),
                 None => name.into_any_element(),
-            };
+            });
             let mut figures: Vec<(String, Option<Hsla>)> = Vec::new();
             if let Some(p) = perm {
                 figures.push((format!("{} {}", root.tr("prices.perm"), big(root, p)), None));

@@ -500,7 +500,8 @@ fn note_line(root: &Root, user: i64, g: &Game, cx: &mut Context<Root>) -> AnyEle
     }
     let empty = g.note.trim().is_empty();
     let note = g.note.clone();
-    div()
+    // (In a row of its own, so it is as wide as its words.)
+    div().flex().child(div()
         .id("gc-note")
         .flex()
         .items_center()
@@ -518,7 +519,7 @@ fn note_line(root: &Root, user: i64, g: &Game, cx: &mut Context<Root>) -> AnyEle
             r.gc_note.update(cx, |st, cx| st.set_value(v, window, cx));
             r.gc_note.update(cx, |st, cx| st.focus(window, cx));
             cx.notify();
-        }))
+        })))
         .into_any_element()
 }
 

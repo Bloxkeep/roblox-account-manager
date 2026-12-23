@@ -699,7 +699,7 @@ fn select(
                 .child(div().flex_1().min_w_0().whitespace_nowrap().child(label))
                 .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))));
             menu = menu.child(if off {
-                row.cursor_default().hover(|d| d.text_color(c(DIM))).into_any_element()
+                row.tones(ca(WHITE, 0.), ca(WHITE, 0.)).cursor_default().hover(|d| d.text_color(c(DIM))).into_any_element()
             } else {
                 let set = set.clone();
                 row.on_click(cx.listener(move |r, _, _, cx| {

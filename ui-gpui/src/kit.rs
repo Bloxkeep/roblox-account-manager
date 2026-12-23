@@ -689,7 +689,8 @@ impl RenderOnce for Button {
             b = b.tooltip(move |_, cx| cx.new(|_| Tip(t.clone())).into());
         }
         if self.disabled {
-            b = b.opacity(0.45);
+            // (Greyed, a press on it is still on it: not on the card it sits in.)
+            b = b.opacity(0.45).on_click(|_, _, cx| cx.stop_propagation());
         } else {
             b = sense(b, &st).cursor_pointer();
             // (A press on a button is the button's alone: not also a press on what it lies over, a picture that opens
@@ -897,7 +898,7 @@ impl RenderOnce for IconButton {
             })
             .when(live, |d| sense(d, &st).cursor_pointer());
         // (Its press is its own, as a Button's: not also one on the picture or card under it.)
-        with_tip(d, self.tip).when_some(self.on_click.filter(|_| live), |d, f| {
+        with_tip(d, self.tip).when(!live, |d| d.on_click(|_, _, cx| cx.stop_propagation())).when_some(self.on_click.filter(|_| live), |d, f| {
             d.on_click(move |e, w, cx| {
                 cx.stop_propagation();
                 f(e, w, cx)
@@ -2629,7 +2630,15 @@ pub fn dialog_head(title: impl Into<SharedString>, close_tip: impl Into<SharedSt
 /// The body is never taller than the window leaves it: the dialog keeps DIALOG_GUTTER clear above and below (off the
 /// title bar), its head and foot stay put, and only the body scrolls, its bar always shown while there is more.
 pub fn dialog_body(content: impl IntoElement) -> DialogBody {
-    DialogBody { content: content.into_any_element() }
+    DialogBody { content: content.into_any_element(), foot: true }
+}
+
+impl DialogBody {
+    /// Of a dialog without a foot: it has that room too.
+    pub fn no_foot(mut self) -> Self {
+        self.foot = false;
+        self
+    }
 }
 
 /// What a dialog keeps clear of the window's top and bottom edges.
@@ -2637,15 +2646,18 @@ pub const DIALOG_GUTTER: f32 = 56.;
 /// A dialog's head and foot together, with GPUI Component's gaps between them and the body (dialog_head ≈ 58,
 /// dialog_foot ≈ 69, two gaps of 8 and the hairline frame).
 const DIALOG_CHROME: f32 = 146.;
+/// The foot's share of it, with its gap.
+const DIALOG_FOOT: f32 = 77.;
 
 #[derive(IntoElement)]
 pub struct DialogBody {
     content: AnyElement,
+    foot: bool,
 }
 
 impl RenderOnce for DialogBody {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let room = (f32::from(window.viewport_size().height) - 2. * DIALOG_GUTTER - DIALOG_CHROME).max(120.);
+        let room = (f32::from(window.viewport_size().height) - 2. * DIALOG_GUTTER - DIALOG_CHROME + if self.foot { 0. } else { DIALOG_FOOT }).max(120.);
         let h = window.with_element_namespace("dialog-body", |w| w.use_keyed_state("scroll", cx, |_, _| ScrollHandle::new())).read(cx).clone();
         // (GPUI draws a clipping box that lies wholly outside the body's clip unclipped: a picture in a box with
         // overflow_hidden, scrolled below the body, showed over the foot. Pictures in a body keep their own corners.)

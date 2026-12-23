@@ -1561,6 +1561,12 @@ fn change(r: &mut Root, what: Change, cx: &mut Context<Root>) {
     if r.avatar.busy.is_some() || user != r.avatar.of {
         return;
     }
+    // (Its tile goes from under the mouse and never hears it leave: the avatar stops looking there.)
+    if let Change::Off(id) = &what
+        && r.avatar.focus_to.is_some_and(|(i, _)| i == *id)
+    {
+        r.avatar.focus_to = None;
+    }
     // (The body's changes have no thing of their own to fade: a mark below zero says one is under way.)
     r.avatar.busy = Some(match &what {
         Change::Off(id) | Change::Outfit(id) | Change::On(id, _) | Change::EmoteOff(id, _) | Change::Add(id) => *id,
@@ -1901,6 +1907,8 @@ fn stage(root: &Root, a: &Avatar, side: f32, cx: &mut Context<Root>) -> Stateful
                 .right(px(10.))
                 .flex()
                 .gap(px(6.))
+                // (Two quick presses here are not a double click on the stage, which puts the view back.)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(glass("av3-spin", "repeat", root.tr("av3.spin")).on(av.spin).on_click(cx.listener(|r, _, _, cx| {
                     let on = !r.avatar.spin;
                     set_spin(r, on, cx)

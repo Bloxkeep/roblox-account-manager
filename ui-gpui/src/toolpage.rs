@@ -252,12 +252,15 @@ impl ToolPage {
     /// Reports what was drawn, once per change (of its size, the window's, the showing or the event drawn).
     fn measure(&self, fill: bool) -> impl IntoElement {
         let (said, link, seq, events) = (self.said.clone(), self.link, self.seq, self.events);
-        let (natural, pill) = match &self.body {
-            Body::Panel(p) => (Some(p.natural.clone()), p.pill),
-            _ => (None, false),
+        let (natural, pill, unsettled) = match &self.body {
+            Body::Panel(p) => (Some(p.natural.clone()), p.pill, Some(p.unsettled.clone()).filter(|_| !p.pill)),
+            _ => (None, false, None),
         };
         canvas(
             move |bounds, window, _| {
+                if unsettled.as_ref().is_some_and(|u| u.get()) {
+                    return;
+                }
                 let vp = window.viewport_size();
                 let (w, mut h) = if fill { (f32::from(vp.width), f32::from(vp.height)) } else { (f32::from(bounds.size.width), f32::from(bounds.size.height)) };
                 // (A panel: the height it would take with nothing cut, which the core caps at the screen.)
@@ -359,11 +362,6 @@ pub fn drag_row(d: Stateful<Div>, link: Link, from: Rc<Cell<Option<Point<Pixels>
 /// RAM in MB or GB (the pages' fmtMb).
 pub fn mb(mb: i64) -> String {
     crate::lang::cur().mb(mb as f64)
-}
-
-/// A small round state light (the pages' .pn-dot).
-pub fn dot(col: Hsla) -> Div {
-    div().size(px(8.)).flex_none().rounded_full().bg(col)
 }
 
 /// The icon button of a title row (.pn-icon): 28 px, quiet until hovered.

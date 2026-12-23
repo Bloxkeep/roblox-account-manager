@@ -5507,6 +5507,7 @@
   "ram.cache": "Pamięć podręczna systemu",
   "ram.used": "W użyciu",
   "ram.free": "Wolne",
+  "ram.others": "Inne aplikacje",
   "ram.total": "Razem",
   "ram.cleaning": "Czyszczenie…",
   "ram.freedPill": "−{n}",

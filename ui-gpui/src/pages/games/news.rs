@@ -217,14 +217,15 @@ pub(super) fn news_card(root: &Root, post: &bk_base::events::FeedCard, n: usize,
         .when(!title.is_empty(), |d| {
             // With a link the title opens it, as the old page's did (the card's blocks carry their own buttons).
             let head = div().id(SharedString::from(format!("nc-title-{card_id}"))).text_size(px(T_H)).font_weight(FontWeight::SEMIBOLD).child(title);
-            d.child(match link.clone() {
+            d.child(div().flex().child(match link.clone() {
                 Some(url) => head
+                    .min_w_0()
                     .cursor_pointer()
                     .hover(|s| s.underline())
                     .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::FeedOpen { url: url.to_string() })))
                     .into_any_element(),
                 None => head.into_any_element(),
-            })
+            }))
         })
         // Drawn as Discord drew it when the bot sent its blocks; else the words, fields and picture of before.
         .when_some(blocks, |d, b| d.child(b))

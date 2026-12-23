@@ -899,9 +899,8 @@ fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], b
         .children(gap)
         .child(tile)
         .child(
-            div()
+            div().flex_1().min_w_0().flex().child(div()
                 .id(("pv-info", i))
-                .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
@@ -919,7 +918,7 @@ fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], b
                 // When it runs and what it sets on one line, wrapping rather than cut (the Presets list lost
                 // "Anti-AFK o…" at the side).
                 .child(div().flex().flex_wrap().items_center().gap_x(px(14.)).gap_y(px(2.)).child(line).when(!said_summary, |d| d.child(div().text_size(px(T_S)).line_height(px(18.)).text_color(c(MUTED)).child(summary))))
-                .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()),
+                .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())),
         )
         .when(!narrow, |d| d.child(div().flex_none().w(px(128.)).flex().justify_start().child(faces)))
         // (The faces start at one x in every row: right-aligned, a row of one face and a row of four began apart.)
@@ -1024,7 +1023,7 @@ fn menu_list(id: String, key: &'static str, i: usize, items: Vec<Option<(&'stati
         let tone = if danger { c(BAD) } else if off { c(DIM) } else { c(TEXT_2) };
         let row = menu_row(SharedString::from(format!("{key}-i-{i}-{k}"))).text_color(tone).child(icon(mark, 15., tone)).child(div().flex_1().whitespace_nowrap().child(label));
         menu = menu.child(if off {
-            row.cursor_default().hover(|d| d.text_color(c(DIM))).into_any_element()
+            row.tones(ca(WHITE, 0.), ca(WHITE, 0.)).cursor_default().hover(|d| d.text_color(c(DIM))).into_any_element()
         } else {
             row.when(danger, |d| d.hover(|d| d.text_color(c(BAD))))
                 .on_click(cx.listener(move |r, _, window, cx| {

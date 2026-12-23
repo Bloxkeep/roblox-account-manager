@@ -449,7 +449,7 @@ pub fn open_agreements(r: &mut Root, window: &mut Window, cx: &mut Context<Root>
             };
             div().flex().items_center().gap(px(8.)).child(face).child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).child(name.clone()))
         });
-        let links = div().flex().flex_col().gap(px(10.)).children(docs.iter().enumerate().map(|(i, (name, url))| {
+        let links = div().flex().flex_col().items_start().gap(px(10.)).children(docs.iter().enumerate().map(|(i, (name, url))| {
             let url = url.clone();
             div()
                 .id(("rn-doc-pop", i))

@@ -9,6 +9,7 @@ mod remote_watch;
 pub mod auto;
 pub mod extras;
 pub mod farm;
+pub mod release_notes;
 pub mod farm_hub;
 pub mod find;
 pub mod avatar;

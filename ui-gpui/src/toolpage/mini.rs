@@ -12,7 +12,7 @@ use std::{
 use gpui_kit::{prelude::*, *};
 use bk_base::events::{MiniView, MiniRow};
 
-use super::{Body, ToolPage, dot, drag_row, mb, title_icon};
+use super::{Body, ToolPage, drag_row, mb, title_icon};
 use crate::{kit::*, theme::*};
 
 /// No click this soon after a row appeared or moved: it was meant for what was there before.
@@ -108,35 +108,24 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
     let link = t.link;
 
     let title = drag_row(div().id("mini-title"), link, m.from.clone())
-        .h(px(36.))
+        .h(px(44.))
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .pl(px(12.))
-        .pr(px(4.))
-        .border_b_1()
-        .border_color(c(LINE))
-        .child(div().size(px(18.)).flex_none().child(crate::crisp::mark(18.)))
-        .child(div().flex_1().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child("Bloxkeep"))
-        .when(unlocked && n > 0, |d| {
-            d.child(
-                div()
-                    .min_w(px(20.))
-                    .h(px(20.))
-                    .px(px(6.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(c(RAISED_2))
-                    .text_size(px(T_XS))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c(TEXT_2))
-                    .child(n.to_string()),
-            )
-        })
+        .gap(px(9.))
+        .pl(px(14.))
+        .pr(px(8.))
+        .child(div().size(px(20.)).flex_none().child(crate::crisp::mark(20.)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_baseline()
+                .gap(px(7.))
+                .child(div().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child("Bloxkeep"))
+                .when(unlocked && n > 0, |d| d.child(div().flex_none().text_size(px(T_M)).text_color(c(MUTED)).font_features(tnum()).child(n.to_string()))),
+        )
         .child(title_icon("mini-x", "x", t.t("mini.hide")).on_click(move |_, _, _| link.act(MiniAct::Hide)));
 
     let empty = |icon_name: &'static str, words: String, more: Option<String>| {
@@ -153,13 +142,15 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
             .child(div().text_size(px(T_M)).child(words))
             .children(more.map(|m| div().text_size(px(T_S)).text_color(c(MUTED)).child(m)))
     };
-    let mut list = div().id("mini-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&m.scroll).py(px(4.)).flex().flex_col();
+    let mut list = div().id("mini-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&m.scroll).px(px(10.)).pb(px(10.)).flex().flex_col();
     if !unlocked {
         list = list.child(empty("lock", t.t("mini.locked"), None));
     } else if n == 0 {
         let count = m.data.roblox_count as i64;
         list = list.child(empty("screens", t.t("mini.none"), (count > 0).then(|| t.tn("tray.openCount", count))));
     } else {
+        // (All of them in one card, a line between two.)
+        let mut card = div().flex_none().rounded(px(R_L)).bg(block_ground()).flex().flex_col();
         for (i, cl) in clients.iter().enumerate() {
             let id = cl.id.clone();
             let state = cl.state.clone();
@@ -172,35 +163,41 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
             let ram_mb = cl.ram_mb;
             let (show_id, close_id) = (id.clone(), id.clone());
             let tip: SharedString = format!("PID {}, {}", cl.pid, t.t(words)).into();
-            list = list.child(
+            let picture = cl.avatar_url.as_deref().filter(|_| cx.has_global::<crate::images::Images>()).and_then(|url| crate::images::pic(url, cx));
+            card = card.child(
                 div()
                     .id(("mini-row", i))
                     .flex()
                     .items_center()
-                    .gap(px(12.))
-                    .min_h(px(52.))
-                    .pl(px(12.))
-                    .pr(px(10.))
-                    .py(px(6.))
+                    .gap(px(11.))
+                    .h(px(56.))
+                    .mx(px(10.))
                     .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
                     .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-                    .child(div().self_start().mt(px(6.)).child(dot(tone)))
+                    // (Its state at its face's corner, in a ring of the card's own ground.)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .child(face(&cl.name, picture, 34.))
+                            .child(div().absolute().right(px(-3.)).bottom(px(-3.)).size(px(13.)).rounded_full().bg(block_ground()).flex().items_center().justify_center().child(div().size(px(9.)).rounded_full().bg(tone))),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
-                            .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(cl.name.clone()))
+                            .child(div().truncate().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).child(cl.name.clone()))
                             .child(
                                 div()
                                     .flex()
                                     .min_w_0()
                                     .text_size(px(T_S))
+                                    .line_height(px(16.))
                                     .text_color(c(TEXT_2))
-                                    .child(div().min_w_0().truncate().child(cl.game.clone()))
-                                    .when(ram_mb > 0, |d| d.child(div().flex_none().w(px(10.))).child(div().flex_none().child(mb(ram_mb)))),
+                                    .child(div().min_w_0().truncate().child(if off { t.t("mini.closing") } else { cl.game.clone() }))
+                                    .when(ram_mb > 0 && !off, |d| d.child(div().flex_none().w(px(10.))).child(div().flex_none().child(mb(ram_mb)))),
                             ),
                     )
                     .child(
@@ -208,13 +205,13 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
                             .flex()
                             .flex_none()
                             .gap(px(4.))
-                            .child(Button::new(("mini-show", i), t.t("tray.show")).small().disabled(off).on_click(cx.listener(move |t, _, _, _| {
+                            .child(IconButton::new(("mini-show", i), "eye").size(30.).round().filled().tip(t.t("tray.show")).disabled(off).on_click(cx.listener(move |t, _, _, _| {
                                 let link = t.link;
                                 if mini(t).is_some_and(|m| m.settled(&show_id)) {
                                     link.act(MiniAct::Show { id: show_id.to_string() });
                                 }
                             })))
-                            .child(Button::new(("mini-close", i), t.t(if off { "mini.closing" } else { "tray.close" })).small().quiet().disabled(off).on_click(cx.listener(move |t, _, _, cx| {
+                            .child(IconButton::new(("mini-close", i), "power").size(30.).round().filled().tip(t.t(if off { "mini.closing" } else { "tray.close" })).disabled(off).on_click(cx.listener(move |t, _, _, cx| {
                                 let link = t.link;
                                 let Some(m) = mini(t) else { return };
                                 if !m.settled(&close_id) || m.closing.contains_key(&close_id) {
@@ -238,6 +235,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
                     ),
             );
         }
+        list = list.child(card);
     }
 
     let can = m.can_close_all();
@@ -247,11 +245,10 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
         .items_center()
         .justify_between()
         .gap(px(8.))
-        .px(px(12.))
-        .pt(px(8.))
-        .pb(px(10.))
-        .border_t_1()
-        .border_color(c(LINE))
+        .px(px(10.))
+        .pt(px(9.))
+        .pb(px(11.))
+        .bg(ca(TEXT, 0.035))
         .child(
             Button::new("mini-close-all", t.t("sys.closeAll"))
                 .small()
@@ -294,10 +291,7 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
             .gap(px(12.))
             .p(px(14.))
             .rounded(px(R_L))
-            .border_1()
-            .border_color(c(LINE))
-            .bg(c(RAISED))
-            .shadow_lg()
+            .child(menu_glass(R_L))
             .child(div().text_size(px(T_M)).line_height(px(19.)).child(t.t("t.closeAllQ")))
             .child(div().flex().child(Check::new("mini-remember", remember).label(t.t("common.dontAsk")).on_toggle(cx.listener(|t, on: &bool, _, cx| {
                 if let Some(m) = mini(t) {

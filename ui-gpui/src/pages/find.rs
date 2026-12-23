@@ -551,6 +551,8 @@ fn results(root: &Root, k: &Known, items: Vec<Cow<Held>>, q: &str, bag_users: &H
                 let first = games.iter().find(|g| k.size(g, u).is_some()).cloned();
                 list = list.child(
                     result_row(("find-user", i))
+                        // (No bag to open: nothing to press.)
+                        .when(first.is_none(), |d| d.cursor_default().tones(ca(WHITE, 0.), ca(WHITE, 0.)))
                         .child(face)
                         .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(name)).child(
                             div().text_size(px(T_XS)).text_color(c(MUTED)).child(if bag_users.contains(&u) { root.i18n.tv("find.bagsIn", &[("n", &with_bag.to_string())]) } else { root.tr("find.noBagYet") }),

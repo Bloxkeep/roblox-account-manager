@@ -112,7 +112,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     // (A long list scrolls while Save and Edit stay at its foot.)
     let mut rows = div().id("bar-presets-list").max_h(px(320.)).overflow_y_scroll().flex().flex_col();
     if list.is_empty() {
-        rows = rows.child(menu_row("bp-none").opacity(0.38).cursor_default().child(icon("layers", 15., c(TEXT_2))).child(div().flex_1().child(root.tr("pv.emptyTitle"))));
+        rows = rows.child(menu_row("bp-none").tones(ca(WHITE, 0.), ca(WHITE, 0.)).opacity(0.38).cursor_default().child(icon("layers", 15., c(TEXT_2))).child(div().flex_1().child(root.tr("pv.emptyTitle"))));
     }
     for (i, p) in list.iter().enumerate() {
         let n = accounts_of(root, p);
@@ -140,7 +140,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             .when(scheduled, |d| d.child(icon("clock", 13., c(MUTED))))
             .child(div().flex_none().text_size(px(T_S)).text_color(glass_quiet()).font_features(tnum()).child(acc_count(root, n)));
         row = if off {
-            row.opacity(0.38).cursor_default()
+            row.tones(ca(WHITE, 0.), ca(WHITE, 0.)).opacity(0.38).cursor_default()
         } else {
             row.on_click(cx.listener(move |r, _, _, cx| {
                 shut(r, cx);

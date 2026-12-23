@@ -5077,6 +5077,7 @@
   "ram.cache": "ແຄດລະບົບ",
   "ram.used": "ກຳລັງໃຊ້",
   "ram.free": "ຫວ່າງ",
+  "ram.others": "ແອັບອື່ນ",
   "ram.total": "ທັງໝົດ",
   "ram.cleaning": "ກຳລັງລ້າງ…",
   "ram.freedPill": "−{n}",

@@ -5205,6 +5205,7 @@
   "ram.cache": "Cache sistem",
   "ram.used": "Terpakai",
   "ram.free": "Kosong",
+  "ram.others": "Aplikasi lain",
   "ram.total": "Total",
   "ram.cleaning": "Membersihkan…",
   "ram.freedPill": "−{n}",

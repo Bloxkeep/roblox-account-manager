@@ -893,6 +893,7 @@ fn top(r: &Root, now: Instant, ink: u32, cx: &mut Context<Root>) -> Div {
     };
     let button = |id: &'static str, mark: &'static str, tip: String| {
         hot(id)
+            .cursor_pointer()
             .size(px(36.))
             .rounded_full()
             .flex()
@@ -1891,7 +1892,7 @@ fn share_page(r: &Root, x: &Recap, spec: &RecapCard, under: Option<AnyElement>, 
                 let size = shrink(&text, T_H * u.min(1.2), side - 68., 10.);
                 div().min_w_0().truncate().text_size(px(size)).font_weight(FontWeight::BOLD).text_color(c(if main { pal::INK } else { pal::TEXT })).child(text)
             });
-        hot(id).w_full().rounded(px(16.)).child(if main { slab(pal::FACE, pal::FACE_BASE, 16., 5., inside) } else { slab(pal::RAISED, pal::PANEL, 16., 5., inside) })
+        hot(id).cursor_pointer().w_full().rounded(px(16.)).child(if main { slab(pal::FACE, pal::FACE_BASE, 16., 5., inside) } else { slab(pal::RAISED, pal::PANEL, 16., 5., inside) })
     };
     let buttons = div()
         .w(px(side))
@@ -2126,6 +2127,7 @@ fn banner_view(
     let narrow = w < 640.;
     let tall = if narrow { 168. } else { 148. };
     let watch = hot("home-recap-watch")
+        .cursor_pointer()
         .h(px(H_XL))
         .px(px(20.))
         .rounded(px(R_M))
@@ -2138,6 +2140,7 @@ fn banner_view(
         .child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).child(r.tr("rc.readyOpen")))
         .on_click(cx.listener(move |r, _, window, cx| on_watch(r, window, cx)));
     let shut = hot("home-recap-close")
+        .cursor_pointer()
         .size(px(H_M))
         .rounded_full()
         .flex()

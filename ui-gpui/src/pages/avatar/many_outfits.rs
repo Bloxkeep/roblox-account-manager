@@ -344,7 +344,7 @@ pub(super) fn swap_panel(root: &Root, w: f32, cx: &mut Context<Root>) -> impl In
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .cursor_pointer()
+                .when(!locked, |d| d.cursor_pointer())
                 .child(div().size(px(40.)).flex_none().rounded(px(R_S)).bg(c(INSET)).overflow_hidden().when_some(pic, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Contain))))
                 .child(div().max_w(px(160.)).truncate().text_size(px(T_M)).text_color(c(if on { TEXT } else { MUTED })).child(p.name.clone()))
                 .child(icon(if on { "check" } else { "plus" }, 14., c(if on { FACE } else { MUTED })))

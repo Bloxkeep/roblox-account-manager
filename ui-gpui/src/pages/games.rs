@@ -533,7 +533,7 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
         .items_center()
         .gap(px(8.))
         .rounded_full()
-        .tones(ca(WHITE, 0.), ca(WHITE, 0.06))
+        .tones(ca(WHITE, 0.), ca(WHITE, if act.is_some() && !join { 0.06 } else { 0. }))
         .when(act.is_some() && !join, |d| d.cursor_pointer())
         .child(mark)
         .child(words)
@@ -2503,8 +2503,10 @@ fn events_block(root: &Root, place: i64, width: f32, cx: &mut Context<Root>) -> 
             .flex()
             .flex_col()
             .child(
-                div()
+                // (In a row of its own: the title is as wide as its words, and takes the mouse there alone.)
+                div().flex().child(div()
                     .id(("gp-ev-name", idx))
+                    .min_w_0()
                     .cursor_pointer()
                     .text_size(px(T_SEC))
                     .line_height(px(22.))
@@ -2512,7 +2514,7 @@ fn events_block(root: &Root, place: i64, width: f32, cx: &mut Context<Root>) -> 
                     .truncate()
                     .hover(|d| d.text_color(c(FACE)))
                     .on_click(event_page(place, &e.id, cx))
-                    .child(e.title.clone()),
+                    .child(e.title.clone())),
             )
             .when_some(sub, |d, t| d.child(div().mt(px(2.)).text_size(px(T_M)).text_color(c(MUTED)).truncate().child(t)))
             .when_some(about, |d, a| d.child(div().mt(px(8.)).text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).line_clamp(3).child(a)))
